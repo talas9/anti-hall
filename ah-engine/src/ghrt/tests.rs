@@ -615,7 +615,7 @@ fn shipped_defaults_are_inside_their_own_bounds() {
 // ---- the real command runner against a shell stub `gh` -----------------------------------------------------------
 
 fn runner_in(dir: &Path) -> GhRunner {
-    let stub = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stub-gh");
+    let stub = crate::repo::root().join("tests/fixtures/stub-gh");
     let argv = json!(["sh", stub.to_string_lossy(), dir.to_string_lossy(), "api", "-i"]);
     GhRunner::new(&Cfg::shipped().with_field("github_rt.gh", "argv", argv))
 }
@@ -661,7 +661,7 @@ fn a_whole_tick_through_the_shell_stub_ends_in_an_edge() {
     let runs = format!("repos/acme/widgets/actions/runs?head_sha={}&per_page=30", sha.trim());
     put(&checks, "\"c1\"", r#"{"check_runs":[{"name":"b","status":"in_progress","conclusion":null}]}"#);
     put(&runs, "\"w\"", r#"{"workflow_runs":[]}"#);
-    let stub = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stub-gh");
+    let stub = crate::repo::root().join("tests/fixtures/stub-gh");
     let cfg = Cfg::shipped().in_dir(&fx.dir.join("state")).with_field(
         "github_rt.gh",
         "argv",

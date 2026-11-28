@@ -94,12 +94,19 @@ fn no_test_builds_a_scratch_path_from_the_bare_temp_dir() {
     // A test scratch dir built as `temp_dir().join(..)` is never removed (#757: 60 GB of `ah-<tag>-<pid>` dirs). Test code takes
     // its scratch paths from `testtmp::path(..)`, which removes them when the test process exits.
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files = Vec::new();
-    rs_files(&root.join("src"), &mut files);
-    rs_files(&root.join("tests"), &mut files);
+    // every source root by logical path `src/<rel>` (rs_files() panics on a walk that finds too few files), then the root
+    // package's tests/ and every member crate's tests/
+    let mut files = crate::common::srcroots::rs_files();
+    let mut tests = Vec::new();
+    rs_files(&root.join("tests"), &mut tests);
+    for c in std::fs::read_dir(root.join("crates")).into_iter().flatten().flatten() {
+        if c.path().join("tests").is_dir() {
+            rs_files(&c.path().join("tests"), &mut tests);
+        }
+    }
+    files.extend(tests.into_iter().map(|p| (p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"), p)));
     let mut bad = Vec::new();
-    for f in files {
-        let rel = f.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+    for (rel, f) in files {
         if rel == "tests/common/testtmp.rs" || rel == "tests/it/temp_leaks.rs" {
             continue; // the helper itself, and this scan's own needle
         }

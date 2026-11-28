@@ -724,7 +724,7 @@ fn violations(file: &Path, text: &str) -> Vec<String> {
 #[test]
 fn no_hardcoded_tunables() {
     let mut files = Vec::new();
-    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    crate::common::srcroots::walk_roots(&mut files, 450, rust_files);
     files.sort();
     let mut all = Vec::new();
     for f in &files {
@@ -736,7 +736,7 @@ fn no_hardcoded_tunables() {
 #[test]
 fn allowlist_entries_are_justified_and_still_needed() {
     let mut files = Vec::new();
-    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    crate::common::srcroots::walk_roots(&mut files, 450, rust_files);
     for (suffix, sub, reason) in ALLOW {
         assert!(reason.split_whitespace().count() >= 3, "allowlist entry for {suffix} {sub:?} needs a reason");
         let used = files.iter().filter(|f| f.to_string_lossy().ends_with(suffix)).any(|f| fs::read_to_string(f).unwrap().contains(sub));
@@ -752,7 +752,7 @@ fn no_versioned_model_ids_in_source_or_plugin_config() {
     // Price tables key on exact model names without the vendor prefix, so they are not matched at all.
     let mut hits = Vec::new();
     let mut files = Vec::new();
-    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    crate::common::srcroots::walk_roots(&mut files, 450, rust_files);
     for f in &files {
         for (n, line) in code_lines(&fs::read_to_string(f).unwrap()) {
             if re.is_match(&line) {
@@ -869,7 +869,7 @@ fn baseline_path() -> PathBuf {
 #[test]
 fn no_new_hardcoded_literals() {
     let mut files = Vec::new();
-    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    crate::common::srcroots::walk_roots(&mut files, 450, rust_files);
     files.sort();
     let mut now: Vec<String> = Vec::new();
     for f in &files {

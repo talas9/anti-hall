@@ -290,7 +290,7 @@ fn the_waiting_scan_in_the_engine_equals_the_script_it_replaced() {
     use crate::reqenv::RequestEnv;
     use serde_json::Value;
     use std::io::Write;
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = crate::repo::root();
     let shipped = std::fs::read_to_string(manifest.join("../plugins/anti-hall/engine/logic/idle-agent-sweep.js")).unwrap();
     let old = std::fs::read_to_string(manifest.join("tests/fixtures/idle-waiting-before-953.js")).unwrap();
     // the shipped script with the old function beside the new one, and a `decide` that answers both as text

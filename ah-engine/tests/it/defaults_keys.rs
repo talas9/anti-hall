@@ -38,7 +38,7 @@ mod keyscan;
 /// sibling_sweep (`t.num("sibling_sweep.*")`), and keys built from a prefix (`git.*` short names, `files.*`, `store.*`).
 #[test]
 fn the_compiled_key_list_is_the_scanned_one_and_covers_every_call_shape() {
-    let scanned = keyscan::scan(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+    let scanned = keyscan::scan_roots(&keyscan::source_roots(Path::new(env!("CARGO_MANIFEST_DIR"))));
     let compiled: BTreeSet<&str> = ah_engine::defaults::required().iter().map(|(k, _)| *k).collect();
     assert_eq!(compiled, scanned.keys().map(String::as_str).collect::<BTreeSet<_>>(), "build.rs and the scanner disagree");
     for k in ["env.done_file", "files.log", "store.kv_cap", "dispatch.msg_no_fallback"] {
@@ -53,9 +53,9 @@ fn the_compiled_key_list_is_the_scanned_one_and_covers_every_call_shape() {
 #[test]
 fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
     let mut files = Vec::new();
-    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    crate::common::srcroots::walk_roots(&mut files, crate::common::srcroots::MIN_RS_FILES, rust_files);
     let shipped: BTreeSet<String> = ah_engine::defaults::all().iter().map(|e| e.key.to_string()).collect();
-    let used: BTreeSet<String> = keyscan::scan(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).into_keys().collect();
+    let used: BTreeSet<String> = keyscan::scan_roots(&keyscan::source_roots(Path::new(env!("CARGO_MANIFEST_DIR")))).into_keys().collect();
     let missing: Vec<&String> = used.iter().filter(|k| k.contains('.') && !shipped.contains(*k)).collect();
     assert!(missing.is_empty(), "keys read by the source but not shipped: {missing:?}");
     // A shipped key counts as read when its full name appears as a string literal in the source, or, for sections whose
@@ -325,7 +325,7 @@ fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
 #[test]
 fn every_metric_and_impact_kind_the_source_records_is_registered() {
     let mut files = Vec::new();
-    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    crate::common::srcroots::walk_roots(&mut files, crate::common::srcroots::MIN_RS_FILES, rust_files);
     let metric_calls = regex::Regex::new(r#"\b(?:inc|add|observe|set)\("([a-z_]+)""#).unwrap();
     let impact_calls = regex::Regex::new(r#"\.impact\("([a-z_]+)""#).unwrap();
     for f in &files {

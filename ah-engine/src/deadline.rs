@@ -486,7 +486,7 @@ mod tests {
         assert_eq!(ceiling_ms("SessionEnd"), base("SessionEnd"), "an event not listed keeps its ceiling");
         assert_eq!(load_factor(""), 1000);
         let hooks: serde_json::Value =
-            serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../plugins/anti-hall/hooks/hooks.json"))).unwrap();
+            serde_json::from_str(&std::fs::read_to_string(crate::repo::plugin().join("hooks/hooks.json")).unwrap()).unwrap();
         let num = crate::defaults::num;
         let (grace, margin) = (num("diagnostics.deadline_grace_cap_ms"), num("client.slow_wait_margin_ms"));
         // what the ah-hook launcher fits the factor into: the event's outer bound, min(hooks.json timeout, the wrapper cap), less the

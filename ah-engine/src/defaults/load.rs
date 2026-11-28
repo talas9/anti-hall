@@ -1116,8 +1116,8 @@ mod tests {
         let base = crate::testtmp::path(format!("ah-defaults-load-{tag}-{}", std::process::id()));
         crate::discard::harmless(std::fs::remove_dir_all(&base));
         let root = base.join("plugin");
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
-        let node = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall-node");
+        let src = crate::repo::root().join("../plugins/anti-hall");
+        let node = crate::repo::root().join("../plugins/anti-hall-node");
         cp(&src.join(bootstrap::DEFAULTS_DIR), &root.join(bootstrap::DEFAULTS_DIR));
         std::fs::create_dir_all(base.join("anti-hall-node/hooks")).unwrap();
         for l in ["ah-fallback.list", "ah-fallback.codex.list"] {
@@ -1194,7 +1194,7 @@ mod tests {
     /// [`plugin_copy`] with the pristine copy too.
     fn plugin_with_pristine(tag: &str) -> PathBuf {
         let root = plugin_copy(tag);
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall").join(bootstrap::PRISTINE_DIR);
+        let src = crate::repo::root().join("../plugins/anti-hall").join(bootstrap::PRISTINE_DIR);
         let to = root.join(bootstrap::PRISTINE_DIR);
         std::fs::create_dir_all(&to).unwrap();
         for e in std::fs::read_dir(src).unwrap().flatten() {

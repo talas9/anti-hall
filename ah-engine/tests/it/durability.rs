@@ -253,24 +253,12 @@ fn whole_file_state_is_written_atomically_outside_the_listed_exceptions() {
         ("src/dssup/recon/sweep.rs", "a scratch copy of the sweep state the Node function runs against (never the real state)"),
         ("src/bin/", "developer generators, not the engine"),
     ];
-    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-        for e in std::fs::read_dir(dir).unwrap().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                walk(&p, out);
-            } else if p.extension().is_some_and(|x| x == "rs") && p.file_name().is_some_and(|n| n != "tests.rs") {
-                out.push(p);
-            }
-        }
-    }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files = Vec::new();
-    walk(&root.join("src"), &mut files);
+    // every source root, by logical path `src/<rel>` (the EXCEPTIONS keys); rs_files() panics on a walk that finds too few files
+    let files = crate::common::srcroots::rs_files().into_iter().filter(|(_, p)| p.file_name().is_some_and(|n| n != "tests.rs"));
     // files compiled only into the unit tests (`#[cfg(test)] mod x;` in their parent)
     let test_only = ["src/checks/guardkit/jsdiff_sites.rs", "src/checks/jsport/testkit.rs", "src/script/golden.rs"];
     let mut found = Vec::new();
-    for f in files {
-        let rel = f.strip_prefix(root).unwrap().to_string_lossy().to_string();
+    for (rel, f) in files {
         let text = std::fs::read_to_string(&f).unwrap();
         // the code before the file's unit-test module (`#[cfg(test)]` then a `mod`), and none of a test-only file
         let lines: Vec<&str> = text.lines().collect();

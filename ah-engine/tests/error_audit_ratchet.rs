@@ -3,6 +3,8 @@
 #![allow(clippy::panic, clippy::unreachable)] // integration tests: a panic is the failure report; production crates deny these in Cargo.toml
 
 use std::path::Path;
+#[path = "common/srcroots.rs"]
+mod srcroots;
 
 fn src_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -153,14 +155,13 @@ fn code_only(text: &str) -> String {
 
 #[test]
 fn panic_and_unreachable_do_not_reenter_non_test_code() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
-    src_files(&root, &mut files);
+    srcroots::walk_roots(&mut files, 400, src_files);
     let mut offenders = Vec::new();
     for file in files {
         let text = code_only(&non_test_text(&file));
         if text.contains("panic!(") || text.contains("unreachable!(") {
-            offenders.push(file.strip_prefix(&root).unwrap().display().to_string());
+            offenders.push(srcroots::logical(&file).trim_start_matches("src/").to_string());
         }
     }
     assert!(offenders.is_empty(), "non-test panic!/unreachable! sites: {offenders:?}");
@@ -168,9 +169,8 @@ fn panic_and_unreachable_do_not_reenter_non_test_code() {
 
 #[test]
 fn indexing_slicing_count_only_goes_down() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
-    src_files(&root, &mut files);
+    srcroots::walk_roots(&mut files, 400, src_files);
     let mut count = 0_usize;
     for file in files {
         let text = code_only(&non_test_text(&file));

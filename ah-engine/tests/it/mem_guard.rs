@@ -197,14 +197,17 @@ fn allowlist() -> Vec<Entry> {
         .collect()
 }
 
-fn src() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+/// [`scan_tree`] over every source root (src/ and crates/*/src); a module's path is relative to its root, so it does not
+/// change when the module moves to a member crate. `rs_files` panics on a walk that finds too few files.
+fn scan_engine() -> Vec<Site> {
+    let _floor = crate::common::srcroots::rs_files();
+    crate::common::srcroots::source_roots().iter().flat_map(|r| scan_tree(r)).collect()
 }
 
 #[test]
 fn long_lived_collections_outside_the_memory_module_are_listed_with_their_bound() {
     let list = allowlist();
-    let bad: Vec<String> = scan_tree(&src())
+    let bad: Vec<String> = scan_engine()
         .into_iter()
         .filter(|s| !list.iter().any(|e| e.file == s.file && e.symbol == s.symbol))
         .map(|s| format!("{} {} : {}", s.file, s.symbol, s.ty))
@@ -218,7 +221,7 @@ fn long_lived_collections_outside_the_memory_module_are_listed_with_their_bound(
 
 #[test]
 fn every_allowlist_entry_states_a_bound_and_a_reason_and_still_matches_something() {
-    let sites = scan_tree(&src());
+    let sites = scan_engine();
     for e in allowlist() {
         assert!(e.bound.len() >= 8 && e.reason.len() >= 8, "{} {}: state the bound and the reason", e.file, e.symbol);
         assert!(sites.iter().any(|s| s.file == e.file && s.symbol == e.symbol), "stale allowlist entry (nothing matches it any more): {} {}", e.file, e.symbol);

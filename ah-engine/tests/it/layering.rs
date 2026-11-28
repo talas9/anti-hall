@@ -64,18 +64,6 @@ impl Layers {
     }
 }
 
-/// The directories whose `.rs` files make up the engine: `src/` of the root package and, once the split has started,
-/// `crates/*/src`. Module paths are relative to each of them.
-fn source_roots(root: &Path) -> Vec<PathBuf> {
-    let mut v = vec![root.join("src")];
-    if let Ok(rd) = std::fs::read_dir(root.join("crates")) {
-        let mut c: Vec<PathBuf> = rd.flatten().map(|e| e.path().join("src")).filter(|p| p.is_dir()).collect();
-        c.sort();
-        v.extend(c);
-    }
-    v
-}
-
 fn rs_files(dir: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
@@ -164,11 +152,11 @@ struct Scan {
     files: usize,
 }
 
-fn scan(root: &Path, l: &Layers) -> Scan {
+fn scan(l: &Layers) -> Scan {
     let mut out: BTreeMap<String, usize> = BTreeMap::new();
     let mut add = |s: String| *out.entry(s).or_default() += 1;
     let mut files = Vec::new();
-    for base in source_roots(root) {
+    for base in crate::common::srcroots::source_roots() {
         rs_files(&base, &base, &mut files);
     }
     let super_re = Regex::new(r"\b((?:super::)+)((?:\w+::)*\w+)").unwrap();
@@ -319,7 +307,7 @@ fn parse_baseline(text: &str) -> BTreeMap<String, usize> {
 fn layering_back_edges_only_shrink() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let l = layers(root);
-    let s = scan(root, &l);
+    let s = scan(&l);
     // a moved or renamed source tree must not make this gate pass vacuously
     assert!(s.files >= 500, "layering scanned only {} .rs files: are src/ and crates/*/src all found?", s.files);
     let base_path = root.join("tests/layering_baseline.txt");
@@ -341,7 +329,7 @@ fn every_module_has_a_layer() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let l = layers(root);
     let mut files = Vec::new();
-    for base in source_roots(root) {
+    for base in crate::common::srcroots::source_roots() {
         rs_files(&base, &base, &mut files);
     }
     let missing: Vec<&String> = files.iter().map(|(r, _)| r).filter(|r| !is_root_file(r) && !is_test_file(r)).filter(|r| l.of_path(r.strip_suffix("/mod").unwrap_or(r)).is_none()).collect();

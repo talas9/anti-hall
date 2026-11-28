@@ -100,21 +100,13 @@ fn no_rule_text_is_embedded_in_the_binary() {
 
 #[test]
 fn the_source_embeds_no_defaults_or_rules_file() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut stack = vec![src];
-    while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(d).unwrap().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if p.extension().is_some_and(|x| x == "rs") {
-                let text = std::fs::read_to_string(&p).unwrap();
-                let text = text.split("#[cfg(test)]\nmod tests {").next().unwrap_or("");
-                for (i, l) in text.lines().enumerate() {
-                    let embeds = l.contains("include_str!") || l.contains("include_bytes!") || (l.contains("include!(") && !l.contains("required_keys.rs"));
-                    assert!(!embeds, "{}:{}: embeds a file into the binary: {}", p.display(), i + 1, l.trim());
-                }
-            }
+    // every source root (src/ and crates/*/src); rs_files() panics on a walk that finds too few files
+    for (_, p) in crate::common::srcroots::rs_files() {
+        let text = std::fs::read_to_string(&p).unwrap();
+        let text = text.split("#[cfg(test)]\nmod tests {").next().unwrap_or("");
+        for (i, l) in text.lines().enumerate() {
+            let embeds = l.contains("include_str!") || l.contains("include_bytes!") || (l.contains("include!(") && !l.contains("required_keys.rs"));
+            assert!(!embeds, "{}:{}: embeds a file into the binary: {}", p.display(), i + 1, l.trim());
         }
     }
 }

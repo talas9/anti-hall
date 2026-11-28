@@ -1827,8 +1827,10 @@ mod tests {
     fn capacity_hold_corpus_holds_every_risky_spelling_and_passes_plain_reads() {
         let class = |c: &str| capacity_hold(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}));
         let (mut held, mut passed, mut wrong) = (0, 0, Vec::<String>::new());
-        let fix = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/capacity_scripts");
-        for line in include_str!("../../tests/fixtures/capacity_hold_corpus.txt").lines() {
+        let fix = crate::repo::root().join("tests/fixtures/capacity_scripts").to_string_lossy().into_owned();
+        let fix = fix.as_str();
+        let corpus = std::fs::read_to_string(crate::repo::root().join("tests/fixtures/capacity_hold_corpus.txt")).unwrap();
+        for line in corpus.lines() {
             let (want, cmd) = match line.split_once(' ') {
                 Some(("H", c)) => (true, c.replace("\\n", "\n").replace("{fix}", fix)),
                 Some(("P" | "R", c)) => (false, c.replace("\\n", "\n").replace("{fix}", fix)),
@@ -1855,8 +1857,8 @@ mod tests {
         };
         let sudo = d("sudo -u deploy ls /var/log", None);
         assert_eq!((sudo.rule, sudo.exempt), (None, vec!["wrapper_opt"]));
-        let fix = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/capacity_scripts");
-        let local = d("tool --ci", Some(fix));
+        let fix = crate::repo::root().join("tests/fixtures/capacity_scripts").to_string_lossy().into_owned();
+        let local = d("tool --ci", Some(fix.as_str()));
         assert_eq!((local.rule, local.exempt), (None, vec!["local_tool"]));
         // outside the repo's tool directories the same name is an unknown command: #969 holds it only when the command names
         // something risky (unknown.risky_only)
@@ -1871,7 +1873,8 @@ mod tests {
     /// at another path, or any edit of it, are checked like any other script. The seeded entries are the repo's own test scripts.
     #[test]
     fn capacity_hold_trusts_a_script_by_path_and_content_hash_only() {
-        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let root = crate::repo::root();
+        let repo = root.parent().unwrap();
         let real = std::fs::read(repo.join("ah-engine/test.sh")).unwrap();
         let d = |c: &str, cwd: &std::path::Path| {
             capacity_decide(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}, "cwd": cwd.to_str().unwrap()}))

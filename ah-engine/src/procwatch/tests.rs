@@ -990,7 +990,7 @@ fn the_shipped_dev_example_classes_parse_and_separate_a_test_daemon_from_the_liv
     let h = scratch("example");
     let dir = h.join(".anti-hall/ah-engine");
     std::fs::create_dir_all(&dir).expect("state dir");
-    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/examples/procwatch-dev.toml"), dir.join("procwatch-classes.toml"))
+    std::fs::copy(crate::repo::root().join("../plugins/anti-hall/engine/examples/procwatch-dev.toml"), dir.join("procwatch-classes.toml"))
         .expect("copy example");
     let mut f = Fake {
         rows: vec![

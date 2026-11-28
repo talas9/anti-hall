@@ -279,7 +279,7 @@ mod nodelock_tests {
         let d = dir("interop");
         let p = format!("{d}/x.lock");
         let a = acquire(&p, quick()).unwrap();
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let root = crate::repo::root().join("..");
         let out = std::process::Command::new("node")
             .arg("-e")
             .arg("const L=require('./plugins/anti-hall-node/companion/lib/lock.js');const h=L.inspect(process.argv[1]);process.stdout.write(JSON.stringify({known:h.known,alive:h.alive,dead:h.dead,pid:h.pid,hasToken:typeof h.token==='string'}))")

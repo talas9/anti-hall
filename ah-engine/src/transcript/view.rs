@@ -836,7 +836,7 @@ mod tests {
     #[test]
     fn the_verify_budget_cannot_be_set_below_one_block() {
         let toml: toml::Table =
-            std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/defaults/transcript.toml"))
+            std::fs::read_to_string(crate::repo::root().join("../plugins/anti-hall/engine/defaults/transcript.toml"))
                 .unwrap()
                 .parse()
                 .unwrap();

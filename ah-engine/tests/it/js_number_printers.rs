@@ -3,29 +3,15 @@
 //! halfway ties where two shortest candidates are equally close), and fails when a new ad-hoc f64 formatter appears.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::path::{Path, PathBuf};
 
-fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    for e in std::fs::read_dir(dir).unwrap().flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            rs_files(&p, out);
-        } else if p.extension().is_some_and(|x| x == "rs") {
-            out.push(p);
-        }
-    }
-}
 
 /// A second `String(number)` implementation (a `{:e}` digit-layout routine) or a bare float `Display` in a byte-compat
 /// path would reintroduce the halfway-tie bug. Only `jsport/num.rs` may format a double's digits.
 #[test]
 fn no_ad_hoc_float_formatter_outside_the_one_printer() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    rs_files(&src, &mut files);
     let mut hits = Vec::new();
-    for f in files {
-        let rel = f.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+    for (logical, f) in crate::common::srcroots::rs_files() {
+        let rel = logical.trim_start_matches("src/").to_string();
         if rel == "checks/jsport/num.rs" || rel.ends_with("tests.rs") || rel.contains("/tests/") {
             continue;
         }

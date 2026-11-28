@@ -17,6 +17,8 @@
 //! Crash tests kill a child process with SIGKILL at every op boundary and then let Node's next sweep converge.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report
 
+#[path = "common/srcroots.rs"]
+mod srcroots;
 use ah_engine::checks::git::util::Settings;
 use ah_engine::checks::guardkit::ojson::OVal;
 use ah_engine::dsact::runner::System;
@@ -1791,7 +1793,7 @@ fn s6_survey_plans_over_a_snapshot() {
 #[test]
 fn no_message_row_is_deleted_or_updated() {
     let re = regex::Regex::new(r"(?i)(delete\s+from\s+messages|update\s+messages|drop\s+table\s+messages)").unwrap();
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/dssup/recon");
+    let dir = srcroots::src_file("dssup/recon");
     let mut checked = 0;
     // every source file of the module tree, sub-modules included
     let mut todo = vec![dir.clone()];
@@ -1808,7 +1810,7 @@ fn no_message_row_is_deleted_or_updated() {
     }
     assert!(checked >= 7);
     // the SQL the ported modules use lives in sql.rs under the RECON_ prefix
-    let sql = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/sql.rs")).unwrap();
+    let sql = std::fs::read_to_string(srcroots::src_file("sql.rs")).unwrap();
     for line in sql.lines().filter(|l| l.contains("pub const RECON_")) {
         assert!(!re.is_match(line), "{line}");
     }

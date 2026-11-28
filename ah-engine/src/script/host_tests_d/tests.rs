@@ -257,7 +257,7 @@ fn ah_state_readtext_remove_and_sweep_are_installed_and_scoped() {
 #[test]
 fn every_ahhost_function_the_api_scripts_call_is_registered() {
     use std::collections::BTreeSet;
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = crate::repo::root();
     let mut used = BTreeSet::new();
     let logic = root.join("../plugins/anti-hall/engine/logic");
     let mut files: Vec<_> = std::fs::read_dir(logic.join("lib")).unwrap().flatten().map(|e| e.path()).collect();

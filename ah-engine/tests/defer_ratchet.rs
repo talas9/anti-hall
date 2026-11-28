@@ -21,6 +21,8 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+#[path = "common/srcroots.rs"]
+mod srcroots;
 
 fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -185,14 +187,13 @@ fn defer_sites(code: &str) -> usize {
 }
 
 fn counts() -> BTreeMap<String, usize> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
-    src_files(&root, &mut files);
+    srcroots::walk_roots(&mut files, 400, src_files);
     let mut out = BTreeMap::new();
     for file in files {
         let n = defer_sites(&code_only(&non_test_text(&file)));
         if n > 0 {
-            out.insert(file.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/"), n);
+            out.insert(srcroots::logical(&file).trim_start_matches("src/").to_string(), n);
         }
     }
     out
@@ -249,10 +250,9 @@ fn defer_count_per_file_only_goes_down() {
 #[test]
 fn hot_path_files_have_no_defers() {
     let (now, base) = (counts(), baseline());
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut bad = Vec::new();
     for file in &base.hot_path {
-        assert!(root.join(file).exists(), "hot_path file {file} does not exist under src/");
+        assert!(srcroots::source_roots().iter().any(|r| r.join(file).exists()), "hot_path file {file} does not exist under any source root");
         if let Some(n) = now.get(file) {
             bad.push(format!("{file}: {n}"));
         }

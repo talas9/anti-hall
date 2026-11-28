@@ -294,7 +294,7 @@ fn call_fn_applies_a_rule_function_of_a_rules_script_and_answers_none_for_what_d
 #[test]
 fn every_documented_ahhost_primitive_is_registered() {
     use std::collections::BTreeSet;
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/script");
+    let dir = crate::repo::root().join("src/script");
     let mut documented = BTreeSet::new();
     let mut registered = BTreeSet::new();
     for e in std::fs::read_dir(&dir).unwrap().flatten() {

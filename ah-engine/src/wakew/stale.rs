@@ -181,7 +181,7 @@ mod tests {
     /// Two marketplaces as on a development machine: `anti-hall` (the clone `update` installs from, 0.300.2) and a directory-source
     /// deploy `engine-live` (0.301.0) whose build is the one running.
     fn world(tag: &str) -> Proc {
-        let home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target").join("test-wakew").join(format!("stale-{tag}-{}", std::process::id()));
+        let home = crate::repo::root().join("target").join("test-wakew").join(format!("stale-{tag}-{}", std::process::id()));
         crate::discard::harmless(std::fs::remove_dir_all(&home)); // keep: cleanup that raced; an absent dir is the goal state
         let plugins = home.join(".claude/plugins");
         let (clone, live) = (plugins.join("marketplaces/anti-hall"), home.join("live-mk"));

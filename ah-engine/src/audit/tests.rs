@@ -2,7 +2,7 @@
 //! fold never saw a leftover js/sh file or a stale command line in a skill or doc. The scope is the one the preflight uses
 //! (`routine.audit_args`): the plugin tree, without the machine section (a test never looks at the real machine).
 use super::{Opts, run};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn scratch(tag: &str) -> PathBuf {
     let d = crate::testtmp::path(format!("ah-audit-{tag}-{}", std::process::id()));
@@ -14,7 +14,7 @@ fn scratch(tag: &str) -> PathBuf {
 #[test]
 fn the_shipped_plugin_tree_has_no_js_sh_or_wrong_entry_leftover() {
     let home = scratch("home");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
+    let root = crate::repo::root().join("../plugins/anti-hall");
     let report = run(&Opts { root, home: home.clone(), live: false });
     crate::discard::harmless(std::fs::remove_dir_all(&home)); // the scratch home is ours and empty
     let shown: Vec<String> = report.findings.iter().map(|f| format!("{} {}:{} [{}] {}", f.section, f.path, f.line, f.rule, f.text)).collect();

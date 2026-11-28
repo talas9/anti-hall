@@ -1949,7 +1949,7 @@ mod sibling {
 
     #[test]
     fn the_matcher_keeps_its_precision_and_recall_over_the_message_corpus() {
-        let text = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/sibling-sweep-corpus.ndjson"))
+        let text = std::fs::read_to_string(crate::repo::root().join("tests/golden/sibling-sweep-corpus.ndjson"))
             .expect("the corpus file is readable");
         let d = h("sw-corpus");
         let (mut n, mut wrong) = (0, Vec::new());
@@ -4077,7 +4077,7 @@ mod claim_evidence_guard {
     /// expected verdict. A suppressor covers a claim only when it is local to it (claim_evidence.suppress reach).
     #[test]
     fn every_row_of_the_claim_corpus_gets_its_expected_verdict() {
-        let corpus = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claim_evidence_corpus.ndjson"))
+        let corpus = std::fs::read_to_string(crate::repo::root().join("tests/fixtures/claim_evidence_corpus.ndjson"))
             .expect("the corpus file is readable");
         let mut wrong: Vec<String> = Vec::new();
         let mut n = 0;
@@ -5174,7 +5174,7 @@ mod afk_mode {
 }
 
 fn plugin_root() -> Value {
-    json!({"plugin_root": concat!(env!("CARGO_MANIFEST_DIR"), "/../plugins/anti-hall")})
+    json!({"plugin_root": crate::repo::plugin().to_string_lossy()})
 }
 
 fn run_event(name: &str, event: &str, pairs: &[(&str, &str)], h: &str) -> Option<Option<Verdict>> {
@@ -6327,7 +6327,7 @@ mod pair_rule_counters {
         let list = tasks_400_401();
         let tag = "pr-id-throw";
         let h = home(tag);
-        let shipped = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../plugins/anti-hall/engine/logic/task-pair-guard.js")).unwrap();
+        let shipped = std::fs::read_to_string(crate::repo::plugin().join("engine/logic/task-pair-guard.js")).unwrap();
         std::fs::write(
             format!("{h}/.anti-hall/logic/task-pair-guard.js"),
             format!("{shipped}\ntk.tasksOf = function () {{ throw new Error('injected'); }};\n"),

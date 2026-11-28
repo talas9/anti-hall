@@ -75,7 +75,7 @@ pub fn state_dir() -> Option<PathBuf> {
     }
     // unit tests of this crate never touch the real home: without an explicit AH_ENGINE_DIR they use a scratch dir in target/
     if cfg!(test) {
-        return Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target").join("test-state"));
+        return Some(crate::repo::root().join("target").join("test-state"));
     }
     let home = std::env::var_os(HOME_ENV).filter(|h| !h.is_empty())?;
     Some(STATE_REL.iter().fold(PathBuf::from(home), |p, s| p.join(s)))
@@ -165,7 +165,7 @@ mod tests {
     #[test]
     fn the_dev_checkout_is_found_from_the_test_binary() {
         let exe = std::env::current_exe().unwrap();
-        let local = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        let local = crate::repo::root().join("target");
         if exe.starts_with(&local) {
             assert!(dev_checkout().is_some(), "an in-checkout target tree finds the repository");
         } else {
@@ -178,7 +178,7 @@ mod tests {
         let real = dirs_home();
         for (what, dir) in [("bootstrap::state_dir", state_dir().unwrap()), ("paths::dir", crate::paths::dir())] {
             assert!(
-                dir.starts_with(Path::new(env!("CARGO_MANIFEST_DIR")).join("target")) || std::env::var_os(STATE_ENV).is_some(),
+                dir.starts_with(crate::repo::root().join("target")) || std::env::var_os(STATE_ENV).is_some(),
                 "{what} = {} is not a scratch dir",
                 dir.display()
             );
@@ -195,12 +195,12 @@ mod tests {
     #[test]
     fn tests_read_this_checkout_and_a_scratch_state_dir_never_the_real_home() {
         // `.cargo/config.toml` pins both for every test; without it the snapshot cache in the real home names the installed plugin
-        let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall").canonicalize().unwrap();
+        let plugin = crate::repo::root().join("../plugins/anti-hall").canonicalize().unwrap();
         crate::defaults::init().expect("defaults load in a test");
         let root = crate::defaults::root().expect("a loaded root");
         assert_eq!(root.canonicalize().unwrap(), plugin, "a test loaded the plugin at {}", root.display());
         let state = state_dir().expect("a state dir");
-        let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("target"));
+        let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| crate::repo::root().join("target"));
         assert!(state.starts_with(&target), "state dir {} is outside {}", state.display(), target.display());
     }
 }

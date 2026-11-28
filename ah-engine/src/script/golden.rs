@@ -19,7 +19,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 fn dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden")
+    crate::repo::root().join("tests/golden")
 }
 
 pub fn load(check: &str) -> Vec<Value> {

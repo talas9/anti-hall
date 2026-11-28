@@ -17,6 +17,8 @@
 //! child process between items. The static test greps every reconcile module for a message-row mutation.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report
 
+#[path = "common/srcroots.rs"]
+mod srcroots;
 use ah_engine::checks::git::util::Settings;
 use ah_engine::checks::guardkit::ojson::OVal;
 use ah_engine::dsact::runner::System;
@@ -239,7 +241,7 @@ fn crashed(stage: usize, point: &str) -> Fix {
 #[test]
 fn no_reconcile_module_can_delete_or_rewrite_a_message_row() {
     let re = regex::Regex::new(r"(?i)(delete\s+from\s+messages|update\s+messages|insert\s+(or\s+\w+\s+)?into\s+messages|drop\s+table|truncate)").unwrap();
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/dssup/recon");
+    let dir = srcroots::src_file("dssup/recon");
     let mut n = 0;
     for e in std::fs::read_dir(&dir).unwrap().flatten() {
         let p = e.path();
@@ -252,7 +254,7 @@ fn no_reconcile_module_can_delete_or_rewrite_a_message_row() {
     assert!(n >= 12, "all the reconcile modules were read ({n})");
     // the SQL the port owns: the only statements that remove a row are registry deletes: the guarded one (the fold) and the re-home's
     // removal of the source store's registry row after the copy was verified (Node's `removeRegistry`)
-    let sql = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/sql.rs")).unwrap();
+    let sql = std::fs::read_to_string(srcroots::src_file("sql.rs")).unwrap();
     let removers: Vec<&str> = sql.lines().filter(|l| l.contains("pub const RECON_") && l.to_ascii_uppercase().contains("DELETE")).collect();
     assert_eq!(removers.len(), 2, "{removers:?}");
     assert!(removers.iter().all(|l| l.contains("FROM registry WHERE id = ?")), "{removers:?}");

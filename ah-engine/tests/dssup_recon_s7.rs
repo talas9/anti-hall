@@ -17,6 +17,8 @@
 //! every op boundary and then let Node's next run converge. Each parity test prints a `PARITY` line.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report
 
+#[path = "common/srcroots.rs"]
+mod srcroots;
 use ah_engine::checks::git::util::Settings;
 use ah_engine::checks::guardkit::ojson::OVal;
 use ah_engine::dsact::runner::{Runner, System};
@@ -443,11 +445,11 @@ fn the_sweep_tail_is_node_s_unless_the_setting_says_engine() {
 #[test]
 fn the_archive_module_cannot_address_a_message_row() {
     let re = regex::Regex::new(r"(?i)(delete\s+from\s+messages|update\s+messages|insert\s+into\s+messages)").unwrap();
-    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/dssup/recon/archive.rs")).unwrap();
+    let text = std::fs::read_to_string(srcroots::src_file("dssup/recon/archive.rs")).unwrap();
     assert!(!re.is_match(&text));
     // the only SQL steps that remove anything are registry deletes: the conditional one (the fold) and the re-home's removal of the
     // SOURCE store's registry row, made after the copy was verified (Node's `removeRegistry`); never a message row
-    let sql = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/sql.rs")).unwrap();
+    let sql = std::fs::read_to_string(srcroots::src_file("sql.rs")).unwrap();
     let removers: Vec<&str> = sql.lines().filter(|l| l.contains("pub const RECON_") && l.to_ascii_uppercase().contains("DELETE")).collect();
     assert_eq!(removers.len(), 2, "{removers:?}");
     assert!(removers.iter().all(|l| l.contains("FROM registry WHERE id = ?")), "{removers:?}");

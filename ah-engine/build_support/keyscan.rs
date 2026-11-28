@@ -200,10 +200,24 @@ fn add(keys: &mut BTreeMap<String, Kind>, k: String, kind: Kind) {
         .or_insert(kind);
 }
 
-/// The keys the source under `src` reads, with the type each read expects.
-pub fn scan(src: &Path) -> BTreeMap<String, Kind> {
+/// The engine's source directories under the engine checkout `manifest`: the root package's `src/` and every `crates/*/src`
+/// (#848: one scan over all of them, so the section rule below sees the whole key set wherever a module lives).
+pub fn source_roots(manifest: &Path) -> Vec<PathBuf> {
+    let mut v = vec![manifest.join("src")];
+    if let Ok(rd) = std::fs::read_dir(manifest.join("crates")) {
+        let mut c: Vec<PathBuf> = rd.flatten().map(|e| e.path().join("src")).filter(|p| p.is_dir()).collect();
+        c.sort();
+        v.extend(c);
+    }
+    v
+}
+
+/// The keys the source under all of `roots` reads, with the type each read expects (one scan: see [`source_roots`]).
+pub fn scan_roots(roots: &[PathBuf]) -> BTreeMap<String, Kind> {
     let mut files = Vec::new();
-    rust_files(src, &mut files);
+    for r in roots {
+        rust_files(r, &mut files);
+    }
     files.sort();
     let texts: Vec<(String, String)> = files
         .iter()
