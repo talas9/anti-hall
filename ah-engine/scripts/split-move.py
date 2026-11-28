@@ -134,6 +134,31 @@ def main():
     root_lib = (src / "lib.rs").read_text()
     attrs = [l for l in root_lib.splitlines() if l.startswith("#![")]
     report = []
+    # Stub parents of every layer, computed up front: a module name P can be held (owned or stubbed) by several crates.
+    stubs_of = {}
+    for m, L in owner.items():
+        if m in referrer: continue  # a #[path] file is reached through its referrer, not the directory tree
+        parts = m.split("/")
+        for i in range(1, len(parts)):
+            parent, child = "/".join(parts[:i]), parts[i]
+            if owner.get(parent) != L: stubs_of.setdefault(L, {}).setdefault(parent, set()).add(child)
+
+    def holders(P):
+        return [L for L in order if owner.get(P) == L or P in stubs_of.get(L, {})]
+
+    def nearest_lower(P, L):
+        lo = [h for h in holders(P) if rank[h] < rank[L]]
+        return lo[-1] if lo else None
+
+    def disambiguate(layers, own_tops):
+        """`pub use <highest>::T;` for each top name T that 2+ of `layers` export and this crate does not define itself
+        (otherwise two glob re-exports make T ambiguous)."""
+        out = []
+        for T in sorted({t.split("/")[0] for t in list(owner) if "/" not in t} | {p for L in layers for p in stubs_of.get(L, {}) if "/" not in p}):
+            hs = [h for h in holders(T) if h in layers]
+            if len(hs) >= 2 and T not in own_tops: out.append(f"pub use {ident(CRATE[hs[-1]])}::{T};")
+        return out
+
     for L in targets:
         C = CRATE[L]; cdir = root / "crates" / C; csrc = cdir / "src"
         mine = sorted(m for m, ol in owner.items() if ol == L)
@@ -144,19 +169,13 @@ def main():
             if a.apply: dst.parent.mkdir(parents=True, exist_ok=True)
             sh(["git", "mv", str(f.relative_to(root)), str(dst.relative_to(root))], a.apply)
         # 2. partial parents: every ancestor of a moved module that is not itself moved here
-        stubs = {}
-        for m in mine:
-            if m in referrer: continue  # a #[path] file is reached through its referrer, not the directory tree
-            parts = m.split("/")
-            for i in range(1, len(parts)):
-                parent, child = "/".join(parts[:i]), parts[i]
-                if owner.get(parent) == L: continue
-                stubs.setdefault(parent, set()).add(child)
+        stubs = stubs_of.get(L, {})
         tops = sorted({m.split("/")[0] for m in mine})
         for parent, children in sorted(stubs.items()):
             po = owner.get(parent)
             lines = [f"//! Part of `{parent}` that lives in {C} (#848 split; the rest is in {CRATE[po] if po else 'the facade'})."]
-            if po and rank[po] < rank[L]: lines.append(f"pub use {ident(CRATE[po])}::{parent.replace('/', '::')}::*;")
+            lo = nearest_lower(parent, L)  # chain to the nearest lower crate holding `parent` (owner or stub)
+            if lo: lines.append(f"pub use {ident(CRATE[lo])}::{parent.replace('/', '::')}::*;")
             lines += [f"pub mod {c};" for c in sorted(children) if (parent + "/" + c) in mine or (parent + "/" + c) in stubs]
             stub = csrc / parent / "mod.rs"
             print(f"stub {stub.relative_to(root)}: {lines[1:]}")
@@ -180,8 +199,9 @@ def main():
         # 3. lib.rs
         lowers = [CRATE[x] for x in order[:order.index(L)]]
         lib = [f"//! {C}: layer `{L}` of ah-engine (#848). Lower crates are glob re-exported so `crate::<mod>` paths resolve."]
-        lib += attrs + [f"pub use {ident(x)}::*;" for x in lowers] + [f"pub mod {m};" for m in tops]
-        print(f"lib crates/{C}/src/lib.rs: {len(lowers)} re-exports, mods {tops}")
+        lib += attrs + [f"pub use {ident(x)}::*;" for x in lowers] + disambiguate(order[:order.index(L)], set(tops))
+        lib += [f"pub mod {m};" for m in tops]
+        print(f"lib crates/{C}/src/lib.rs: {len(lowers)} re-exports, {[x for x in lib if x.startswith('pub use') and x.count('::') == 1 and not x.endswith('*;')]}, mods {tops}")
         if a.apply: (csrc / "lib.rs").write_text("\n".join(lib) + "\n")
         # 4. Cargo.toml
         deps = tomllib.loads((root / "Cargo.toml").read_text()).get("dependencies", {})
@@ -208,6 +228,11 @@ def main():
             if re.search(r"\bsuper::super::", txt): report.append(f"{C} {m}: super::super:: chain, check the crate edge")
             n = len(re.findall(r"pub\(crate\)", txt))
             if n: report.append(f"{C} {m}: pub(crate) x{n}")
+    # facade: names exported by 2+ moved crates that src/ no longer defines itself
+    moved = [L for L in order if L in done or L in targets]
+    in_src = {m for m, L in owner.items() if "/" not in m and L not in moved}
+    for line in disambiguate(moved, in_src):
+        if line not in root_lib: root_lib = root_lib.rstrip("\n") + "\n" + line + "\n"; print(f"facade: {line}")
     if a.apply: (src / "lib.rs").write_text(root_lib)
     print("\n== report (the fix chunk's starting list)")
     for r in report: print("  " + r)
