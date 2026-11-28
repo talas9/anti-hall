@@ -1214,16 +1214,16 @@ fn call(name: &str, libs: &Fingerprint, own: &Fingerprint, payload: &Value, opts
     }
 }
 
-/// The script's answer `js` gives, or (in a test) what a held call ([`hold`]) gives first.
+/// The script's answer `js` gives, or (in an isolated test process, `testkit::isolated`) what a held call ([`hold`]) gives first.
+/// In production the hold table is never consulted: one relaxed atomic load.
 fn held_or(name: &str, js: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
-    #[cfg(test)]
-    match hold::run(name) {
-        Ok(None) => {}
-        Ok(Some(answer)) => return Ok(answer),
-        Err(e) => return Err(e),
+    if crate::testkit::isolated() {
+        match hold::run(name) {
+            Ok(None) => {}
+            Ok(Some(answer)) => return Ok(answer),
+            Err(e) => return Err(e),
+        }
     }
-    #[cfg(not(test))]
-    let _ = name;
     js()
 }
 
@@ -1231,8 +1231,8 @@ fn held_or(name: &str, js: impl FnOnce() -> Result<String, String>) -> Result<St
 /// policy decides whether and when it is cut: the scan looks at its cut the way the transcript scans do ([`host::unless_cut`]), and a cut
 /// fails the call exactly as a cut scan does (the call's `was_cut`, then [`cut`]). A check that may not be cut (fails closed on a guard
 /// event, or `finish`) is never armed, so it runs the whole hold.
-#[cfg(test)]
-pub(crate) mod hold {
+#[doc(hidden)]
+pub mod hold {
     use std::cell::RefCell;
     use std::time::{Duration, Instant};
 
@@ -1242,7 +1242,7 @@ pub(crate) mod hold {
 
     /// Hold the calls of these checks on this thread: (check, how long its scan runs, the verdict JSON it answers when the scan is not
     /// cut; `None` runs the real script after it). An empty list ends every hold.
-    pub(crate) fn set(rows: &[(&str, Duration, Option<&str>)]) {
+    pub fn set(rows: &[(&str, Duration, Option<&str>)]) {
         HELD.with(|h| *h.borrow_mut() = rows.iter().map(|(n, d, v)| (n.to_string(), *d, v.map(str::to_string))).collect());
     }
 

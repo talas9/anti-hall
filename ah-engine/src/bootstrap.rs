@@ -73,8 +73,9 @@ pub fn state_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os(STATE_ENV).filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(d));
     }
-    // unit tests of this crate never touch the real home: without an explicit AH_ENGINE_DIR they use a scratch dir in target/
-    if cfg!(test) {
+    // tests never touch the real home: without an explicit AH_ENGINE_DIR a unit test of this crate, or a test of another engine
+    // crate that called `testkit::isolate()`, uses a scratch dir in target/
+    if crate::testkit::isolated() {
         return Some(crate::repo::root().join("target").join("test-state"));
     }
     let home = std::env::var_os(HOME_ENV).filter(|h| !h.is_empty())?;

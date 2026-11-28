@@ -59,7 +59,7 @@ pub fn inbox_path() -> PathBuf {
 
 /// Record `ev` now: to the daemon's recorder when this is the daemon, else appended to the inbox.
 pub fn event(ev: Event) {
-    if cfg!(test) && SINK.get().is_none() {
+    if crate::testkit::isolated() && SINK.get().is_none() {
         // a unit test must not write the real state directory: its events wait in the thread's batch for `take_queued`
         BATCH.with(|b| b.borrow_mut().push(ev));
         return;
@@ -85,8 +85,8 @@ pub fn take_queued() -> Vec<Event> {
 
 /// Write the events collected by [`queue`] on this thread, in one append.
 pub fn flush() {
-    if cfg!(test) {
-        BATCH.with(|b| b.borrow_mut().clear()); // a unit test must not write the real state directory
+    if crate::testkit::isolated() {
+        BATCH.with(|b| b.borrow_mut().clear()); // a test must not write the real state directory
         return;
     }
     let evs = BATCH.with(|b| std::mem::take(&mut *b.borrow_mut()));

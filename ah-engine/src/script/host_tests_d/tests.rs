@@ -272,7 +272,7 @@ fn every_ahhost_function_the_api_scripts_call_is_registered() {
         }
     }
     let mut registered = BTreeSet::new();
-    for e in std::fs::read_dir(root.join("src/script")).unwrap().flatten() {
+    for e in crate::repo::source_dirs("script").iter().flat_map(|d| std::fs::read_dir(d).unwrap().flatten()) {
         if e.path().extension().is_some_and(|x| x == "rs") {
             let text = std::fs::read_to_string(e.path()).unwrap();
             let mut rest = text.as_str();

@@ -1,0 +1,21 @@
+//! Run-time test isolation (#848, design v2 §2.5). A unit test of this crate is isolated by `cfg(test)`; a test of ANOTHER crate of
+//! the engine (once it is a workspace) links this crate as a normal, non-test library, where `cfg(test)` is off. Such a test calls
+//! [`isolate`] first, which switches the same behaviour on at run time, in this process only:
+//! - the state directory is the scratch `target/test-state` of the checkout (what `cfg(test)` gives), never the real HOME;
+//! - telemetry events wait in the thread's batch (`telemetry::emit::take_queued`) instead of being written to the inbox.
+//!
+//! Nothing in a production process calls [`isolate`] (no cargo feature turns it on, so the shipped binary and the binary the
+//! integration tests run are the same build): [`isolated`] is one relaxed atomic load that reads `false`.
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static ISOLATED: AtomicBool = AtomicBool::new(false);
+
+/// Isolate this test process from the real home: see the module docs. Idempotent; never undone.
+pub fn isolate() {
+    ISOLATED.store(true, Ordering::Relaxed);
+}
+
+/// Has this process been isolated by [`isolate`] (or is this a unit-test build of this crate)?
+pub fn isolated() -> bool {
+    cfg!(test) || ISOLATED.load(Ordering::Relaxed)
+}

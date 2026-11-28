@@ -294,10 +294,9 @@ fn call_fn_applies_a_rule_function_of_a_rules_script_and_answers_none_for_what_d
 #[test]
 fn every_documented_ahhost_primitive_is_registered() {
     use std::collections::BTreeSet;
-    let dir = crate::repo::root().join("src/script");
     let mut documented = BTreeSet::new();
     let mut registered = BTreeSet::new();
-    for e in std::fs::read_dir(&dir).unwrap().flatten() {
+    for e in crate::repo::source_dirs("script").iter().flat_map(|d| std::fs::read_dir(d).unwrap().flatten()) {
         if !e.path().extension().is_some_and(|x| x == "rs") {
             continue;
         }

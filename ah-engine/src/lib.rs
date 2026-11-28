@@ -86,6 +86,8 @@ pub mod procwatch;
 pub mod qos;
 pub mod refresh;
 pub mod repo;
+#[doc(hidden)]
+pub mod testkit;
 pub mod reqenv;
 pub mod roles;
 pub mod rules;

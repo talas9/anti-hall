@@ -18,6 +18,7 @@ mod lane_waste;
 mod layering;
 mod replies;
 mod roles;
+mod shipped_state_dir;
 mod transcript_support;
 
 mod agent_cli;
