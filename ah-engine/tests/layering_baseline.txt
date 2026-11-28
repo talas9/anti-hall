@@ -15,22 +15,6 @@ edge jev -> mesh jev/sweep/act.rs meshw::common::Inv
 edge jev -> mesh jev/sweep/act.rs meshw::plan::log_needs_rotation
 edge jev -> mesh jev/sweep/act.rs meshw::plan::record
 edge jev -> mesh jev/sweep/act.rs meshw::plan::update_with
-edge jev -> ops jev/report.rs ops
-edge jev -> script jev/report.rs script::call_fn
-edge mesh -> agents dswire/cli.rs agents::wake::run_merged
-edge mesh -> agents meshw/send.rs agents::native_wake::wake
-edge mesh -> host meshw/actverbs.rs script::host_seat::seat_verdict
-edge mesh -> host meshw/dsbverbs.rs script::host_seat::seat_verdict
-edge mesh -> ops dswire/cli.rs refresh::devswarm_compat::cached
-edge mesh -> ops meshw/tickarm.rs ops::codex::conserving_active
-edge mesh -> ops migrate/mod.rs hooksgen::upgrade_hooks
-edge mesh -> ops migrate/mod.rs operator::install_codex::write_changed
-edge mesh -> ops migrate/mod.rs ops::slcfg::upgrade_commands
-edge mesh -> ops wakew/stale.rs operator::update
-edge mesh -> ops wakew/stale.rs operator::update::marketplace_dir
-edge mesh -> script dsact/decide.rs script::run_forced
-edge mesh -> script dswire/consume.rs script::run_forced
-edge mesh -> script ghrt/parse.rs script::call_fn x2
 edge ops -> daemon migration.rs cli::commands
 edge ops -> daemon nodeback/shadow.rs dispatch
 edge ops -> daemon web/describe.rs docs

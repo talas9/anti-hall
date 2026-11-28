@@ -14,7 +14,7 @@
 //! The post-pull stages (ingest-daemon heal, reconcile, folds, migrations, ...) are [`super::postpull`]'s: the engine answers the
 //! cases that need no work itself and runs the script's own stage function for the rest.
 use super::{out, t, warn};
-use crate::checks::guardkit::paths::{basename, is_absolute, join, resolve_abs};
+use crate::checks::guardkit::paths::{basename, join, resolve_abs};
 use crate::checks::guardkit::text::{js_number_of_str, js_trim, js_trim_end};
 use crate::checks::jsport::json::{self, J, stringify};
 use crate::checks::jsport::text::slice16_lossy;
@@ -101,20 +101,7 @@ fn resolve_paths(env: &Env, home: &str) -> Paths {
     }
 }
 
-/// The marketplace clone `update` pulls from and installs out of (the one source an "update available" notice may compare with),
-/// and the note for an override that was ignored. `over` is the value of the override variable.
-pub(crate) fn marketplace_dir(over: Option<&str>, home: &str) -> (String, String) {
-    let mut marketplace = join(home, t("update.marketplace_rel"));
-    let mut override_ignored = String::new();
-    if let Some(o) = over {
-        if is_absolute(o) && std::fs::metadata(o).is_ok_and(|m| m.is_dir()) {
-            marketplace = o.to_string();
-        } else {
-            override_ignored = defaults::render("update_msg.override_ignored", &[("path", &o)]);
-        }
-    }
-    (marketplace, override_ignored)
-}
+pub(crate) use crate::paths::marketplace_dir;
 
 // ---- reading ----------------------------------------------------------------------------------------------------------------
 

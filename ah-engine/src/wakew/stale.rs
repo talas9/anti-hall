@@ -5,7 +5,8 @@ use super::read;
 use super::who::Proc;
 use crate::checks::jsport::json::J;
 use crate::defaults;
-use crate::operator::update::{compare_versions, semver_ok};
+use crate::operator::update::compare_versions;
+use crate::operator::update::semver_ok;
 use std::path::{Path, PathBuf};
 
 /// A newer build.
@@ -100,7 +101,7 @@ pub fn check(p: &Proc, own: Option<&str>) -> Option<Stale> {
     // (a development deploy) can carry a newer build that `/anti-hall:update` will never install, and advertising it sends the user
     // to an update that cannot deliver it.
     let updater = canon(Path::new(
-        &crate::operator::update::marketplace_dir(
+        &crate::paths::marketplace_dir(
             p.env.get(defaults::text("env.update_marketplace_dir")).map(String::as_str).filter(|o| !o.is_empty()),
             &p.home.to_string_lossy(),
         )

@@ -58,6 +58,7 @@ mod exit_flush;
 mod fail_closed_matrix;
 mod flip_parity;
 mod gitcache_parity;
+mod ghrt_advisory;
 mod gitcheck;
 mod handover_codex_e2e;
 mod handover_hygiene;

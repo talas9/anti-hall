@@ -108,45 +108,7 @@ fn is_full_uuid(id: &str) -> bool {
     pattern("devswarm_prompt.uuid_full_re", true).is_some_and(|f| f.is_match(id))
 }
 
-/// The text with every lone surrogate `\uXXXX` escape replaced by U+FFFD, `None` when it held none. JavaScript's `JSON.parse` takes such
-/// an escape, a Rust string cannot hold it.
-pub(super) fn without_lone_surrogates(text: &str) -> Option<String> {
-    let b = text.as_bytes();
-    let hex4 =
-        |i: usize| b.get(i..i + 4).filter(|h| h.iter().all(u8::is_ascii_hexdigit)).and_then(|h| u32::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
-    let (mut out, mut i, mut hit) = (String::with_capacity(text.len()), 0, false);
-    while i < b.len() {
-        if b[i] != b'\\' {
-            let n = text[i..].chars().next().map_or(1, char::len_utf8);
-            out.push_str(&text[i..i + n]);
-            i += n;
-            continue;
-        }
-        if b.get(i + 1) == Some(&b'u')
-            && let Some(c) = hex4(i + 2)
-        {
-            let low_next = b.get(i + 6) == Some(&b'\\') && b.get(i + 7) == Some(&b'u') && hex4(i + 8).is_some_and(|d| (0xDC00..0xE000).contains(&d));
-            if (0xD800..0xDC00).contains(&c) && low_next {
-                out.push_str(&text[i..i + 12]);
-                i += 12;
-                continue;
-            }
-            if (0xD800..0xE000).contains(&c) {
-                out.push_str("\\uFFFD");
-                hit = true;
-                i += 6;
-                continue;
-            }
-            out.push_str(&text[i..i + 6]);
-            i += 6;
-            continue;
-        }
-        let n = text[i + 1..].chars().next().map_or(0, char::len_utf8);
-        out.push_str(&text[i..i + 1 + n]);
-        i += 1 + n;
-    }
-    hit.then_some(out)
-}
+pub(super) use crate::seatverdict::without_lone_surrogates;
 
 /// The descriptor the hook merges over (`registerChildDescriptor`: `JSON.parse(readFileSync)` in a try, `{}` for anything that does not
 /// read or is not an object): the object's own fields, and the object a `__proto__` field names. An array merges as its indices.

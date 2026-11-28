@@ -72,6 +72,7 @@ pub mod mem;
 pub mod memdiag;
 pub mod memstat;
 pub mod mesh;
+pub mod meshup;
 pub mod meshw;
 pub mod metrics;
 pub mod migrate;
@@ -97,6 +98,8 @@ pub mod roles;
 pub mod rules;
 pub mod schedule;
 pub mod script;
+pub mod scriptrun;
+pub mod seatverdict;
 pub mod setup;
 pub mod skillgen;
 pub mod spool;
@@ -144,6 +147,15 @@ pub fn init() {
         funnel::install_tail(script::host::tail_entries);
         rules::install_compose(skillgen::compose);
         obs::diagverbs::install_transcript_path(agents::transcript_path);
+        scriptrun::install(scriptrun::ScriptRunner { run_forced: script::run_forced, call_fn: script::call_fn });
+        meshup::install_wake(meshup::MeshWake { run_merged: agents::wake::run_merged, wake: agents::native_wake::wake });
+        meshup::install_upgrade(meshup::MeshUpgrade {
+            compat_cached: refresh::devswarm_compat::cached,
+            conserving_active: ops::codex::conserving_active,
+            upgrade_hooks: hooksgen::upgrade_hooks,
+            write_changed: operator::install_codex::write_changed,
+            upgrade_commands: |home, cwd, env, dry| ops::slcfg::upgrade_commands(home, cwd, env, dry).into_iter().map(|u| (u.status, u.msg)).collect(),
+        });
         procwatch::shared::install_settings(checks::guardkit::settings::get_bool, checks::guardkit::settings::get_number, checks::guardkit::settings::get_enum);
     });
 }

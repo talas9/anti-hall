@@ -24,6 +24,7 @@ pub(crate) mod cwbaseline;
 pub(crate) mod defect;
 pub(crate) mod dispatch_report;
 pub(crate) mod finding_dedup;
+pub(crate) mod jevreport;
 pub(crate) mod js;
 pub(crate) mod jsio;
 pub(crate) mod phase;

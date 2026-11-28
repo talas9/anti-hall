@@ -11,8 +11,8 @@ core = ["clientcfg", "isotime", "dispatch_rows", "defaults", "registry", "repo",
 store = ["sql", "sqlalloc", "db", "storage", "store", "maintain", "backup", "impact", "telemetry", "actlog", "spool", "funnel", "budget", "learn", "obs"]
 scan = ["transcript", "load", "checks/guardkit", "checks/jsport", "checks/git", "checks/replykit", "checks/taskkit", "checks/devswarm_role", "checks/session", "checks/spawnctx", "cfgstore", "hookcfg", "layers", "rules", "config", "install", "roles", "failopen", "hookio", "binguard"]
 ipc = ["client"]
-jev = ["jev", "judge", "delivery"]
-mesh = ["mesh", "meshw", "wakew", "migrate", "dssup", "dsact", "dswire", "devswarm_rt", "hcguard", "ghrt"]
+jev = ["jev", "judge", "delivery", "scriptrun"]
+mesh = ["mesh", "meshup", "seatverdict", "meshw", "wakew", "migrate", "dssup", "dsact", "dswire", "devswarm_rt", "hcguard", "ghrt"]
 tasks = ["checks/taskstate", "checks/agent_scan", "script/tasks_cache"]
 script = ["script"]
 agents = ["agents"]
@@ -28,4 +28,4 @@ store = ["daemon::block_text_of"]
 
 # Upward registry slots (`OnceLock<fn ...>` / `OnceLock<Box<dyn Fn ...>>` statics) that init() fills. A new slot must be listed here.
 [registry]
-slots = ["METRICS_IN_DAEMON", "METRICS_EMIT", "THREADS_PROBES", "MEMSTAT_REFRESH", "SETTINGS_BOOL", "SETTINGS_NUMBER", "SETTINGS_ENUM", "HEALTH_BINGUARD", "HEALTH_STOP_CONTEXT", "DEFAULTS_HOOKS_VALIDATOR", "DEFAULTS_DAEMON_DOWN", "TELEMETRY_DRAIN_STATS", "TELEMETRY_AGENT_COST", "TELEMETRY_CTL_JSON", "SPOOL_EXCHANGE", "SPOOL_START", "FUNNEL_TAIL", "RULES_COMPOSE", "DIAG_TRANSCRIPT_PATH"]
+slots = ["METRICS_IN_DAEMON", "METRICS_EMIT", "THREADS_PROBES", "MEMSTAT_REFRESH", "SETTINGS_BOOL", "SETTINGS_NUMBER", "SETTINGS_ENUM", "HEALTH_BINGUARD", "HEALTH_STOP_CONTEXT", "DEFAULTS_HOOKS_VALIDATOR", "DEFAULTS_DAEMON_DOWN", "TELEMETRY_DRAIN_STATS", "TELEMETRY_AGENT_COST", "TELEMETRY_CTL_JSON", "SPOOL_EXCHANGE", "SPOOL_START", "FUNNEL_TAIL", "RULES_COMPOSE", "DIAG_TRANSCRIPT_PATH", "SCRIPT_RUNNER", "MESH_WAKE", "MESH_UPGRADE"]

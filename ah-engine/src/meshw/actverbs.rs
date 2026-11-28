@@ -434,7 +434,7 @@ pub fn primary(inv: &Inv, a: &Args) -> R<Answer> {
 /// takeover of it through `register-primary --force`.
 fn primary_seat(inv: &Inv, sub: Option<&str>, sid: Option<&str>) -> R<Answer> {
     let t = |k: &str| defaults::text(k);
-    let verdict = crate::script::host_seat::seat_verdict(inv, sid.unwrap_or_default(), inv.now as f64)?;
+    let verdict = crate::seatverdict::seat_verdict(inv, sid.unwrap_or_default(), inv.now as f64)?;
     let field = |k: &str| verdict.get(k).and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
     let state = field("state");
     let ov = |k: &str| verdict.get(k).and_then(|v| OVal::parse(&v.to_string())).unwrap_or(OVal::Null);

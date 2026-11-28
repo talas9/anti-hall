@@ -163,7 +163,7 @@ pub(crate) fn decide(inv: &Inv, id: &str, child: bool, lock_armed: bool) -> Arme
         return Armed::Skip(defaults::text("mesh_write.armed_idle_skip"));
     }
     let env: std::collections::BTreeMap<String, String> = inv.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    if crate::ops::codex::conserving_active(&inv.home.to_string_lossy(), &env) {
+    if crate::meshup::conserving_active(&inv.home.to_string_lossy(), &env) {
         return Armed::Skip(defaults::text("mesh_write.armed_limit_skip"));
     }
     Armed::No

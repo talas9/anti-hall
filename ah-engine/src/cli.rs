@@ -80,7 +80,7 @@ fn handlers() -> &'static [(&'static str, Handler)] {
         ("mesh", crate::mesh::run_cmd),
         ("settings", crate::ops::cmd_settings),
         ("defect", crate::ops::cmd_defect),
-        ("jev-report", crate::jev::report::run_cmd),
+        ("jev-report", crate::ops::jevreport::run_cmd),
         ("auto-handover-config", crate::ops::cmd_auto_handover_config),
         ("dispatch-report", crate::ops::cmd_dispatch_report),
         ("finding-dedup", crate::ops::cmd_finding_dedup),

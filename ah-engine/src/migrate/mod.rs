@@ -603,7 +603,7 @@ pub(crate) fn hooks_upgrade(ctx: &Ctx, rows: &mut Vec<Row>) {
         }
         let Some(text) = read_text_note(ctx, &path) else { continue };
         let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
-        let n = crate::hooksgen::upgrade_hooks(&mut value, target.str_field("host"));
+        let n = crate::meshup::upgrade_hooks(&mut value, target.str_field("host"));
         if n == 0 {
             continue;
         }
@@ -614,7 +614,7 @@ pub(crate) fn hooks_upgrade(ctx: &Ctx, rows: &mut Vec<Row>) {
                 continue;
             }
         };
-        match crate::operator::install_codex::write_changed(&path, &body, ctx.dry_run) {
+        match crate::meshup::write_changed(&path, &body, ctx.dry_run) {
             Ok(_) => rows.push(Row::new(
                 id,
                 id,
@@ -634,8 +634,8 @@ pub(crate) fn hooks_upgrade(ctx: &Ctx, rows: &mut Vec<Row>) {
 /// nothing to upgrade reports exactly what Node reports.
 fn statusline_upgrade(ctx: &Ctx, rows: &mut Vec<Row>) {
     let id = step("statusline");
-    for u in crate::ops::slcfg::upgrade_commands(&ctx.home, &ctx.cwd, &ctx.env, ctx.dry_run) {
-        rows.push(Row::new(id, id, u.status, u.msg));
+    for (status, msg) in crate::meshup::upgrade_commands(&ctx.home, &ctx.cwd, &ctx.env, ctx.dry_run) {
+        rows.push(Row::new(id, id, status, msg));
     }
 }
 
