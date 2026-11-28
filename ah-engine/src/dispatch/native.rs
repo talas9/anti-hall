@@ -251,7 +251,7 @@ pub fn evaluate(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, observe:
                     crate::metrics::bump("verdicts_saved_by_cpu_budget", &[("event", &meta.event)]);
                 }
                 // a block that keeps coming back from the same guard tells what is allowed and asks for a different approach
-                crate::learn::annotate(meta, p, check, a)
+                annotate_repeat(meta, p, check, a)
             }
         };
         crate::deadline::beat();
@@ -272,8 +272,53 @@ pub fn evaluate(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, observe:
         observe(e, &a, started.elapsed().as_micros() as u64);
         out.push((e.id.clone(), a));
     }
-    crate::learn::upfront_notice(meta, p, &mut out);
+    upfront_notice(meta, p, &mut out);
     out
+}
+
+/// Is this answer a block (exit 2, or exit 0 with a blocking JSON decision)?
+fn is_block(r: &HookResult) -> bool {
+    r.code == Some(2) || (r.code == Some(0) && super::combine::json_blocks(&r.out))
+}
+
+/// A block that keeps coming back from the same guard gets the learner's lines (the learner works on the raw fields).
+fn annotate_repeat(meta: &Meta, p: &Value, check: &str, a: Answer) -> Answer {
+    match a {
+        Answer::Decided(mut r, routes) => {
+            let blocked = is_block(&r);
+            let code = r.code;
+            crate::learn::annotate(&meta.env, p, check, blocked, code, &mut r.out, &mut r.err);
+            Answer::Decided(r, routes)
+        }
+        Answer::Defer => Answer::Defer,
+    }
+}
+
+/// Put the up-front switch line on the first answer that says nothing. A block among the answers hides stdout from the host, so the
+/// check does not run then (it would mark the line as told).
+fn upfront_notice(meta: &Meta, p: &Value, out: &mut [(String, Answer)]) {
+    if out.iter().any(|(_, a)| matches!(a, Answer::Decided(r, _) if is_block(r))) {
+        return;
+    }
+    let name = crate::defaults::text("upfront.check");
+    let Some(slot) =
+        out.iter().position(|(id, a)| id == name && matches!(a, Answer::Decided(r, _) if r.code == Some(0) && r.out.is_empty() && r.err.is_empty()))
+    else {
+        return;
+    };
+    if !crate::learn::upfront_due(&meta.env, &meta.event, p) {
+        return;
+    }
+    if let Answer::Decided(r, _) = run_check(name, name, meta, p)
+        && r.code == Some(0)
+        && !r.out.is_empty()
+    {
+        let routes = match &out[slot].1 {
+            Answer::Decided(_, routes) => routes.clone(),
+            Answer::Defer => Vec::new(),
+        };
+        out[slot].1 = Answer::Decided(HookResult { id: out[slot].0.clone(), ..r }, routes);
+    }
 }
 
 /// How long `check` (on `event`) may run when that is less than the request has left (#763): what is left less the time reserved for

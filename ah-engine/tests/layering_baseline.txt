@@ -71,11 +71,4 @@ edge script -> host script/host_ts.rs checks::idle_agent_sweep::codex
 edge script -> host script/host_ts.rs checks::idle_agent_sweep::scan x4
 edge script -> host script/mod.rs checks
 edge script -> host script/tool_use_scan.rs script::host_b3::read_tail
-edge store -> daemon learn.rs dispatch::native
-edge store -> daemon learn.rs dispatch::native::evaluate
-edge store -> mesh actlog.rs dsact::exec::append_line
-edge store -> mesh actlog.rs dsact::exec::write_atomic
-edge store -> scan learn.rs checks::git::util
-edge store -> scan learn.rs checks::guardkit::settings
-edge store -> scan learn.rs dispatch::combine
 edge tasks -> host checks/taskstate/store.rs script::host_d::guard_open_tasks
