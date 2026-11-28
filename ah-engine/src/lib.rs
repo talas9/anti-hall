@@ -127,6 +127,7 @@ pub fn init() {
         metrics::install_sink(telemetry::emit::in_daemon, |name, labels, by| telemetry::emit::queue(telemetry::emit::counter(name, labels, by)));
         threads::install_probes(work_probes);
         memstat::install_refresh(script::recache::refresh_estimate);
+        procwatch::shared::install_settings(checks::guardkit::settings::get_bool, checks::guardkit::settings::get_number, checks::guardkit::settings::get_enum);
     });
 }
 

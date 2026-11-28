@@ -5,8 +5,6 @@
 // - an absent field is the empty value
 // A failure that must be seen goes through `crate::discard` instead.
 
-use std::collections::HashMap;
-
 /// Lexical normalization like Node `path.posix.normalize`.
 pub fn posix_normalize(p: &str) -> String {
     if p.is_empty() {
@@ -114,25 +112,5 @@ pub fn path_join(a: &str, b: &str) -> String {
     posix_normalize(&j)
 }
 
-/// Process environment plus home, read once per request; every switch the Node guard consults resolves through it.
-#[derive(Clone)]
-pub struct Settings {
-    /// The home directory (`HOME`, else `USERPROFILE`).
-    pub home: String,
-    /// Snapshot of the environment.
-    pub env: HashMap<String, String>,
-}
-
-impl Settings {
-    /// The environment of one request (D76): never the daemon's own.
-    pub fn from_env(request_env: &crate::reqenv::RequestEnv) -> Settings {
-        let mut env: HashMap<String, String> = request_env.to_map();
-        // the request's sender, under a name the allowlist never forwards (a client cannot set it); host functions that
-        // walk the process ancestry start there
-        if let Some(pid) = request_env.peer_pid() {
-            env.insert(crate::defaults::text("request_env.peer_pid_key").to_string(), pid.to_string());
-        }
-        let home = env.get(crate::defaults::env_name("home")).cloned().or_else(|| env.get(crate::defaults::env_name("home_alt")).cloned()).unwrap_or_default();
-        Settings { home, env }
-    }
-}
+/// The request's environment snapshot (moved down to core, #848 step 12-3).
+pub use crate::procwatch::shared::Settings;

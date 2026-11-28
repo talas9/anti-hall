@@ -12,17 +12,6 @@ edge core -> scan health.rs binguard::last_rollback
 edge core -> scan health.rs binguard::on_crashloop_trip
 edge core -> scan health.rs checks::taskkit::time
 edge core -> scan health.rs config::ClientConfig
-edge core -> scan procwatch/broker.rs checks::git::util
-edge core -> scan procwatch/broker.rs checks::guardkit::settings
-edge core -> scan procwatch/disk.rs checks::git::util
-edge core -> scan procwatch/disk.rs checks::guardkit::settings
-edge core -> scan procwatch/mod.rs checks::git::util
-edge core -> scan procwatch/mod.rs checks::guardkit::settings x2
-edge core -> scan procwatch/orphan.rs checks::git::util
-edge core -> scan procwatch/orphan.rs checks::guardkit::settings
-edge core -> scan procwatch/resource.rs checks::git::util
-edge core -> scan procwatch/resource.rs checks::guardkit::msg
-edge core -> scan procwatch/resource.rs checks::guardkit::settings
 edge core -> scan reqenv.rs checks::run_env_guarded
 edge host -> ops checks/mod.rs memdiag::note_check_mem
 edge host -> ops script/host_port.rs setup::jev_setup::review x2
@@ -66,7 +55,6 @@ edge ops -> daemon web/mod.rs cli
 edge scan -> daemon rules.rs skillgen::compose
 edge scan -> host hookio.rs checks
 edge scan -> ops binguard.rs ops::env_snapshot
-edge scan -> script checks/guardkit/settings.rs script::session
 edge scan -> tasks checks/guardkit/jsdiff_sites.rs checks::agent_scan::parse_json x2
 edge scan -> tasks checks/guardkit/tail.rs checks::agent_scan::read_line_bounded
 edge scan -> tasks transcript/persist.rs checks::agent_scan::lines x2

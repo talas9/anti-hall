@@ -91,6 +91,7 @@ fn marked(owner: u32) -> Vec<(String, String)> {
 }
 
 fn scratch(tag: &str) -> PathBuf {
+    crate::init(); // every sweep test resolves its switches through the `settings` registry slot
     let d = crate::testtmp::path(format!("ah-procwatch-{tag}-{}", std::process::id()));
     std::fs::remove_dir_all(&d).ok(); // harmless: the scratch dir of this test process
     std::fs::create_dir_all(&d).expect("scratch dir");
@@ -98,6 +99,7 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 fn settings_for(home: &Path) -> Settings {
+    crate::init(); // the switch accessors resolve through the `settings` registry slot
     Settings::from_env(&RequestEnv::from_pairs([("HOME", home.to_string_lossy().to_string())]))
 }
 

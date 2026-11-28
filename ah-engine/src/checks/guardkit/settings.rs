@@ -362,7 +362,7 @@ pub fn is_skipped(st: &Settings, guard: &str) -> bool {
     let Some(o) = read_object(st, defaults::text("guardkit.skip_file")) else { return false };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0);
     let live = |k: &str| o.get(k).and_then(Value::as_f64).is_some_and(|t| t > now);
-    let payload_session = crate::script::session();
+    let payload_session = crate::procwatch::shared::session();
     let session = (!payload_session.is_empty())
         .then_some(payload_session.as_str())
         .or_else(|| defaults::list("guardkit.skip_session_env").into_iter().find_map(|k| st.env.get(k).filter(|s| !s.is_empty()).map(String::as_str)));

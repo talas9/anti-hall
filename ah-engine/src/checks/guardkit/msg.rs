@@ -87,30 +87,5 @@ pub fn advisory_json(event: &str, text: &str) -> String {
     format!("{{\"hookSpecificOutput\":{{\"hookEventName\":{ev},\"additionalContext\":{t}}}}}")
 }
 
-/// The message `key` with each `{name}` replaced by its value in one pass, so a value that itself contains `{other}`
-/// is never expanded again (`defaults::render` replaces name by name and would).
-pub fn render(key: &str, args: &[(&str, &str)]) -> String {
-    render_with(defaults::text(key), args)
-}
-
-/// [`render`] for a template that did not come from the shipped defaults (one resolved from the user's config layers).
-pub fn render_with(t: &str, args: &[(&str, &str)]) -> String {
-    let mut out = String::with_capacity(t.len() + defaults::num("guardkit.render_reserve") as usize);
-    let mut rest = t;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let tail = &rest[open..];
-        match args.iter().find(|(n, _)| tail[1..].starts_with(n) && tail[1 + n.len()..].starts_with('}')) {
-            Some((n, v)) => {
-                out.push_str(v);
-                rest = &tail[n.len() + 2..];
-            }
-            None => {
-                out.push('{');
-                rest = &tail[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
+/// The one-pass renderer (moved down to core, #848 step 12-3).
+pub use crate::procwatch::shared::{render, render_with};

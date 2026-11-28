@@ -4,8 +4,8 @@
 //! unnoticed. A new slot is added here in the same change that adds its `install()` call to `init()`.
 use std::sync::Mutex;
 
-/// Every registry slot, by name. `schema`: the settings keys this build reads (`defaults::install_schema`).
-pub const SLOTS: &[&str] = &["schema", "METRICS_IN_DAEMON", "METRICS_EMIT", "THREADS_PROBES", "MEMSTAT_REFRESH"];
+/// Every registry slot, by name. `schema`: the settings keys this build reads (`defaults::install_schema`). `settings`: the switch resolvers (`procwatch::shared::install_settings`).
+pub const SLOTS: &[&str] = &["schema", "METRICS_IN_DAEMON", "METRICS_EMIT", "THREADS_PROBES", "MEMSTAT_REFRESH", "settings"];
 
 static FILLED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 

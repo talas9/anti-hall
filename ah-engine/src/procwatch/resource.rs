@@ -6,8 +6,7 @@
 
 use super::host::{MemInfo, Pressure, ProcRow};
 use super::orphan::Cfg;
-use crate::checks::git::util::Settings;
-use crate::checks::guardkit::settings::{get_bool, get_number};
+use super::shared::{Settings, get_bool, get_number};
 use crate::defaults;
 use std::collections::{HashMap, HashSet};
 
@@ -89,7 +88,7 @@ fn base_name(cmd: &str) -> String {
 }
 
 fn render(key: &str, args: &[(&str, &str)]) -> String {
-    crate::checks::guardkit::msg::render(key, args)
+    super::shared::render(key, args)
 }
 
 impl State {
