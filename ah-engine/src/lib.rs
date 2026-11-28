@@ -88,6 +88,7 @@ pub mod refresh;
 pub mod repo;
 #[doc(hidden)]
 pub mod testkit;
+pub mod registry;
 pub mod reqenv;
 pub mod roles;
 pub mod rules;
@@ -115,6 +116,15 @@ pub mod wire;
 /// version in production, arbitrary in tests).
 pub fn version() -> String {
     defaults::env_var("version").unwrap_or_else(|| build_version().to_string())
+}
+
+/// Start-up of the engine library: fill every registry slot ([`registry::SLOTS`]) with this build's implementations. Every
+/// entry point (the binaries, the facade's integration tests, benches, examples) calls it first; idempotent.
+pub fn init() {
+    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| {
+        defaults::install_schema(defaults::generated_schema());
+    });
 }
 
 /// What this build can do that an updater must know before it hands work to it (`version --json` lists them): a build fact, not a setting.

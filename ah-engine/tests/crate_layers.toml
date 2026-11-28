@@ -7,7 +7,7 @@ order = ["shellwords", "core", "store", "scan", "ipc", "jev", "mesh", "tasks", "
 
 [layers]
 shellwords = ["dispatch/shellwords"]
-core = ["defaults", "repo", "testkit", "discard", "bootstrap", "paths", "atomic", "error", "limits", "health", "reqenv", "proc", "procid", "procwatch", "deadline", "loadscale", "tier", "mem", "memstat", "metrics", "compat", "buildid", "daemonenv", "tmpsweep", "qos", "wire", "frame", "threads", "watch", "gate", "crash", "burst", "burstsym", "web/io"]
+core = ["defaults", "registry", "repo", "testkit", "discard", "bootstrap", "paths", "atomic", "error", "limits", "health", "reqenv", "proc", "procid", "procwatch", "deadline", "loadscale", "tier", "mem", "memstat", "metrics", "compat", "buildid", "daemonenv", "tmpsweep", "qos", "wire", "frame", "threads", "watch", "gate", "crash", "burst", "burstsym", "web/io"]
 store = ["sql", "sqlalloc", "db", "storage", "store", "maintain", "backup", "impact", "telemetry", "actlog", "spool", "funnel", "budget", "learn", "obs"]
 scan = ["transcript", "load", "checks/guardkit", "checks/jsport", "checks/git", "checks/replykit", "checks/taskkit", "checks/devswarm_role", "checks/session", "checks/spawnctx", "cfgstore", "hookcfg", "layers", "rules", "config", "install", "roles", "failopen", "hookio", "binguard"]
 ipc = ["client"]

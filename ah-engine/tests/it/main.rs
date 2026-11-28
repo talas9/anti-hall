@@ -17,6 +17,7 @@ mod invisible_channel;
 mod lane_waste;
 mod layering;
 mod replies;
+mod registry;
 mod roles;
 mod shipped_state_dir;
 mod transcript_support;
