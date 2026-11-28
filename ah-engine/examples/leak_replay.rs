@@ -11,6 +11,7 @@ fn hms(t: &str) -> u64 {
 }
 
 fn main() {
+    ah_engine::init();
     ah_engine::defaults::init().expect("defaults");
     let a: Vec<String> = std::env::args().skip(1).collect();
     let mut ring: Vec<Sample> = Vec::new();

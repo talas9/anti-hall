@@ -25,6 +25,7 @@ fn editing_an_enforced_rule_message_changes_the_digest_and_makes_the_committed_d
         std::env::set_var("AH_ENGINE_DIR", root.join("eng"));
         std::env::set_var("AH_ENGINE_PLUGIN_ROOT", &plugin);
     }
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let before = ah_engine::skillgen::digest_file();
     assert!(!before.contains(EDITED));

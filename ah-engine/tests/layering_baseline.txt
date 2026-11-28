@@ -2,16 +2,6 @@
 # N times. Cuts remove lines; nothing may be added. Regenerate with AH_LAYERING_BLESS=1.
 edge agents -> ops agents/ctl.rs web::actions::finish
 edge agents -> ops agents/wake.rs web::actions::register
-edge core -> daemon health.rs dispatch::stopchan::health_to_context
-edge core -> ipc defaults/load.rs client::daemon_down_marked
-edge core -> scan defaults/load.rs dispatch::table
-edge core -> scan defaults/load.rs hookcfg::check_shipped
-edge core -> scan error.rs dispatch::table::hosts
-edge core -> scan health.rs binguard::cooldown_binary_replaced
-edge core -> scan health.rs binguard::last_rollback
-edge core -> scan health.rs binguard::on_crashloop_trip
-edge core -> scan health.rs checks::taskkit::time
-edge core -> scan health.rs config::ClientConfig
 edge core -> scan reqenv.rs checks::run_env_guarded
 edge host -> ops checks/mod.rs memdiag::note_check_mem
 edge host -> ops script/host_port.rs setup::jev_setup::review x2

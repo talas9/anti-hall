@@ -67,6 +67,7 @@ fn rules_and_settings_layer_shipped_user_project() {
         std::env::set_var(defaults::env_name("settings"), &settings_json);
         std::env::remove_var(defaults::env_name("rules"));
     }
+    ah_engine::init();
     defaults::init().unwrap();
     let base = paths::rules_file();
     assert!(base.is_file(), "the shipped rules file: {}", base.display());

@@ -130,6 +130,7 @@ fn read_only_verbs_create_no_state_beyond_the_documented_process_audit() {
 
 #[test]
 fn every_read_only_command_in_the_registry_is_exercised_above() {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let covered: Vec<&str> = runs(&std::env::temp_dir()).iter().map(|r| r.0).collect();
     for c in ah_engine::cli::commands().iter().filter(|c| c.read_only || !c.read_only_args.is_empty() || !c.read_only_flags.is_empty()) {

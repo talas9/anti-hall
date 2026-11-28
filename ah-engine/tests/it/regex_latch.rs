@@ -24,6 +24,7 @@ fn settings(toml: &str) {
         std::env::set_var("HOME", &dir);
         std::env::set_var("AH_ENGINE_DIR", dir.join("state"));
     }
+    ah_engine::init();
     defaults::init().unwrap();
     // SAFETY: as above
     unsafe { std::env::set_var(defaults::env_name("config"), &cfg) };

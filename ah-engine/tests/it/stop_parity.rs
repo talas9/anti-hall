@@ -25,6 +25,7 @@ fn setup(tag: &str) -> PathBuf {
         std::env::set_var("AH_ENGINE_DIR", d.join("state"));
         std::env::set_var("AH_ENGINE_PLUGIN_ROOT", concat!(env!("CARGO_MANIFEST_DIR"), "/../plugins/anti-hall"));
     }
+    ah_engine::init();
     ah_engine::defaults::init().expect("defaults load");
     std::fs::create_dir_all(ah_engine::paths::dir()).unwrap();
     d

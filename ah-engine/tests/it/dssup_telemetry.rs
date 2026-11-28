@@ -30,6 +30,7 @@ struct Fx {
 }
 
 fn fx(tag: &str) -> Fx {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let t = TempDir::new(tag);
     let dir = std::fs::canonicalize(&t.0).unwrap();

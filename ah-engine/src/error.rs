@@ -224,7 +224,7 @@ impl fmt::Display for DispatchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             DispatchError::Host(h) => {
-                f.write_str(&defaults::render("dispatch.msg_unknown_host", &[("host", h), ("hosts", &crate::dispatch::table::hosts().join(", "))]))
+                f.write_str(&defaults::render("dispatch.msg_unknown_host", &[("host", h), ("hosts", &crate::dispatch_rows::hosts().join(", "))]))
             }
             DispatchError::Map { path, detail } => f.write_str(&defaults::render("dispatch.msg_bad_map", &[("path", &path.display()), ("err", detail)])),
         }

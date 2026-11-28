@@ -31,6 +31,7 @@ fn pct(v: &mut [f64], p: f64) -> f64 {
 }
 
 fn main() {
+    ah_engine::init();
     ah_engine::defaults::init().expect("defaults");
     let args: Vec<String> = std::env::args().collect();
     let sample = args.get(1).expect("sample.ndjson");
