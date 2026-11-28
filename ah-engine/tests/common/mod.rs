@@ -5,6 +5,20 @@
 //! test if the process is still alive afterwards, so a leak is a test failure, never silent.
 #![allow(dead_code)] // each test binary uses a subset
 
+/// Runs `ah_engine::init()` before `main` of every test process that includes this module (nextest runs each test in its own process,
+/// so a per-test or per-file call would be missed by whichever test reaches `defaults::*` / `dispatch::table` first). The defaults'
+/// hook validator is a fail-closed registry slot: with `init()` not run, shipped defaults are unavailable by design. `init()` is
+/// idempotent, so the explicit calls tests already make stay harmless.
+#[used]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(any(target_os = "linux", target_os = "android"), unsafe(link_section = ".init_array"))]
+static ENGINE_INIT_BEFORE_MAIN: extern "C" fn() = {
+    extern "C" fn run() {
+        ah_engine::init();
+    }
+    run
+};
+
 pub mod scale;
 pub mod srcroots;
 pub mod testtmp;
