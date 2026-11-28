@@ -39,6 +39,7 @@ fn a_changed_integer_entry_leaks_only_its_own_entry_not_a_second_copy_of_its_tex
         std::env::set_var("AH_ENGINE_DIR", root.join("eng"));
         std::env::set_var("AH_ENGINE_PLUGIN_ROOT", &plugin);
     }
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     // warm up: one edit so the first-reload one-offs are not counted
     set_gc_every_calls(&plugin, 2001);

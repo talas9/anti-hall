@@ -80,6 +80,7 @@ fn the_sweep_removes_only_old_entries_with_a_listed_prefix() {
 
 #[test]
 fn the_prefixes_and_the_age_come_from_the_shipped_config() {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     assert_eq!(ah_engine::defaults::num("disk_watch.tmp_sweep_max_age_s"), 3600);
     let p = ah_engine::defaults::list("disk_watch.tmp_sweep_prefixes");

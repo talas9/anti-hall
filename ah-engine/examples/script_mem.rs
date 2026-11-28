@@ -10,6 +10,7 @@ use std::time::Instant;
 static ALLOC: ah_engine::memstat::Counting = ah_engine::memstat::Counting;
 
 fn main() {
+    ah_engine::init();
     ah_engine::defaults::init().expect("defaults");
     let home = std::env::temp_dir().join(format!("ah-script-mem-{}", std::process::id()));
     std::fs::create_dir_all(home.join(".anti-hall")).unwrap();

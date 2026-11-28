@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 const NOW: i64 = 1_791_500_000_000;
 
 fn cfg() -> Cfg {
+    ah_engine::init();
     ah_engine::defaults::init().expect("defaults load");
     Cfg::from_defaults()
 }

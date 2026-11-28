@@ -1464,6 +1464,7 @@ fn lg_logs_huge_corrupt_and_quarantined_spool() {
     let q = st.join("spool.quarantine");
     fs::create_dir_all(&q).unwrap();
     fs::write(q.join("a.bad"), "x").unwrap();
+    ah_engine::init();
     let name = ah_engine::defaults::init().ok().map(|()| ah_engine::defaults::text("files.spool_quarantine")).unwrap_or("spool.quarantine");
     let q2 = st.join(name);
     fs::create_dir_all(&q2).unwrap();
@@ -1797,6 +1798,7 @@ fn fw3_codex_hooks_that_still_run_node_era_scripts_are_named_not_called_absent()
 
 #[test]
 fn fw3_the_codex_installer_pattern_covers_both_node_era_command_shapes() {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let re = regex::Regex::new(ah_engine::defaults::text("codex_install.hook_group_re")).unwrap();
     // `install-codex.js` run from a repo clone, and from a plugin-cache version directory (the form that was not matched before)

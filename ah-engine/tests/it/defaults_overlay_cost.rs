@@ -41,6 +41,7 @@ fn the_overlay_adds_at_most_the_configured_nanoseconds_per_read() {
     // SAFETY: set before the first load and before any other thread exists; the defaults then come from this checkout, never from
     // a snapshot cache in the real state directory
     unsafe { std::env::set_var("AH_ENGINE_DIR", &dir) };
+    ah_engine::init();
     defaults::init().unwrap();
     // the overlay holds `n` integer settings, one of them the measured key, so the lookup searches a realistic table
     let mut values: Vec<(&str, serde_json::Value)> = defaults::all()

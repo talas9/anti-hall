@@ -52,6 +52,7 @@ fn defaults_reads_follow_the_config_layers_and_reloads() {
         std::env::set_var("HOME", &dir);
         std::env::set_var("AH_ENGINE_DIR", dir.join("state"));
     }
+    ah_engine::init();
     defaults::init().unwrap();
     let env_num = defaults::env_of(NUM).unwrap();
     // SAFETY: as above
