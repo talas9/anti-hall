@@ -23,7 +23,7 @@ filter = '''
 test(=measuring_a_check_adds_nothing_measurable_to_its_call)
 | test(=agents::tests::progress_clears_the_cpu_baseline_so_a_later_stall_is_not_delayed)
 | test(=transcript_scan_peak::four_concurrent_requests_on_a_big_transcript_stay_under_the_budget_and_do_not_grow_with_its_size)
-| test(=fifty_defaults_reloads_do_not_keep_a_copy_of_the_defaults_each)
+| test(=mem_reload::fifty_defaults_reloads_do_not_keep_a_copy_of_the_defaults_each)
 '''
 retries = 2
 
@@ -46,7 +46,7 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 retries = 0
 default-filter = '''
 test(/^(no_hardcoded_tunables|no_compiled_config|compiled_logic_gate|process_env_reads|temp_leaks|defaults_keys|docs_coverage|reference|hooks_files|template_drift|dep_budget|mem_guard|event_budgets|stop_scripts_guardrail|layering)::/)
-| binary(no_node) | binary(error_audit_ratchet) | binary(script_cut_knob)
+| binary(no_node) | (binary(it) & test(/^(error_audit_ratchet|script_cut_knob)::/))
 '''
 
 # The `quick` pack: the PR-into-dev gate (ah-engine.yml job `quick`, target a few minutes). It is the `lane` base (no Node parity lanes, benches,
@@ -62,6 +62,7 @@ retries = 0
 default-filter = '''
 not (test(/parity/) | test(/matches_node|match_node|_node_answer|node_silence|what_node_does|node_and_engine/)
 | binary(/parity|^mesh_|^devswarm_(l8|ds|cli)|^dssup_recon|^no_node|^mem_(measure|reload)|watch_bench|script_latency|telemetry_overhead|^memory_soak|hardening_bar/)
+| (binary(it) & test(/^(stop_parity|mesh_group_union|mesh_read_primary_hops|mesh_shipped_commands_never_unable|dssup_recon|dssup_recon_s7|dssup_recon_s8|dssup_recon_w4b|mem_reload|hardening_bar)::/))
 | test(/^(reliability|crashloop_drill|fail_closed_matrix|spool|schedule|dispatch_e2e|session_e2e|mem_measure[a-z_]*|mem_restart_e2e|mem_reload|memory_soak)::/)
 | test(the_thread_stays_inside_its_budget_at_scale) | test(every_guard_event_fails_closed) | test(a_seeded_combination_fuzz)
 | test(no_defaults_text_is_embedded) | test(verify_first_through_the_dispatcher)
@@ -74,7 +75,7 @@ filter = '''
 test(=measuring_a_check_adds_nothing_measurable_to_its_call)
 | test(=agents::tests::progress_clears_the_cpu_baseline_so_a_later_stall_is_not_delayed)
 | test(=transcript_scan_peak::four_concurrent_requests_on_a_big_transcript_stay_under_the_budget_and_do_not_grow_with_its_size)
-| test(=fifty_defaults_reloads_do_not_keep_a_copy_of_the_defaults_each)
+| test(=mem_reload::fifty_defaults_reloads_do_not_keep_a_copy_of_the_defaults_each)
 '''
 retries = 2
 
@@ -88,6 +89,7 @@ retries = 0
 default-filter = '''
 not (test(/parity/) | test(/matches_node|match_node|_node_answer|node_silence|what_node_does|node_and_engine/)
 | binary(/parity|^mesh_|^devswarm_(l8|ds|cli)|^dssup_recon|watch_bench|script_latency|telemetry_overhead|memory_soak/)
+| (binary(it) & test(/^(stop_parity|mesh_group_union|mesh_read_primary_hops|mesh_shipped_commands_never_unable|dssup_recon|dssup_recon_s7|dssup_recon_s8|dssup_recon_w4b)::/))
 | test(/^(reliability|crashloop_drill|fail_closed_matrix|spool|schedule|memory_soak)::/))
 '''
 
@@ -99,9 +101,9 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 retries = 0
 default-filter = '''
 test(/^(no_hardcoded_tunables|no_compiled_config|compiled_logic_gate|process_env_reads|temp_leaks|defaults_keys|docs_coverage|reference|hooks_files|dep_budget|mem_guard|event_budgets|stop_scripts_guardrail|layering)::/)
-| binary(no_node) | binary(error_audit_ratchet) | binary(script_cut_knob)
+| binary(no_node) | (binary(it) & test(/^(error_audit_ratchet|script_cut_knob)::/))
 | test(/^(broad_kill|crashloop_drill|e2e|session_e2e|dispatch_table|dispatch_config|defaults_failover)::/)
-| binary(config_hotswap) | binary(runtime_config) | binary(defaults_overlay) | binary(debug_mode)
+| (binary(it) & test(/^(config_hotswap|runtime_config|defaults_overlay|debug_mode)::/))
 | test(/^(config|defaults|cfgstore|frame|client|failopen|crash|deadline|limits|gate|hooksgen|budget|atomic|load|reqenv)::/)
 | test(=script::tests::command_script_matches_the_compiled_port)
 | test(=script::tests::git_script_matches_the_compiled_port)
@@ -231,5 +233,5 @@ slow-timeout = { period = "300s", terminate-after = 6 }
 # alone in 50-120 s, so the cut was the load, not a hang. 300 s for all of them, in every profile; a real hang is still killed, 120 s later.
 # (The heavy-sweeps override above wins for the tests it names: it is matched first and keeps its own 1800 s.)
 [[profile.default.overrides]]
-filter = 'test(/parity/) | binary(/parity|^mesh_|^dssup_/) | test(/^(devswarm_parent_inbox_parity|devswarm_child_turn_parity)::/)'
+filter = 'test(/parity/) | (binary(it) & test(/^(stop_parity|mesh_group_union|mesh_read_primary_hops|mesh_shipped_commands_never_unable|dssup_recon|dssup_recon_s7|dssup_recon_s8|dssup_recon_w4b)::/)) | test(/^(devswarm_parent_inbox_parity|devswarm_child_turn_parity)::/)'
 slow-timeout = { period = "60s", terminate-after = 5 }

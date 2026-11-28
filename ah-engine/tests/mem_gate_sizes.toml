@@ -1,4 +1,4 @@
-# The line-size mix of the synthetic transcript the memory gate generates (tests/mem_gate.rs).
+# The line-size mix of the synthetic transcript the memory gate generates (tests/it/mem_gate.rs).
 #
 # Why these numbers: they are the measured shape of real Claude Code session transcripts, not a guess. The line sizes were
 # counted over the 8 largest local transcripts (711,922 lines, ~1.4 GB). About 94% of lines are under 4 KiB, a few percent are

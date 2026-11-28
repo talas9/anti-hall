@@ -1,7 +1,7 @@
 //! Allocation budget of the scripted checks on a LONG command: one PreToolUse Bash call must not allocate in proportion to
 //! (length x characters). A 15 KB command used to make `git`, `command` and `coordinator-work-guard` allocate 38-42 MB each (and
 //! `merge-side-pick` 79 MB on a heredoc commit) because the logic built strings one character at a time (see
-//! `tests/logic_charwise_concat.rs`). Budgets are in `tests/logic_lint.toml` `[logic_alloc]`. Own test binary: the counting
+//! `tests/it/logic_charwise_concat.rs`). Budgets are in `tests/logic_lint.toml` `[logic_alloc]`. Own test binary: the counting
 //! allocator is process-wide.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unreachable)]
 
