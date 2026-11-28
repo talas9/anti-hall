@@ -1,7 +1,7 @@
 //! Reading the GitHub answers into small summaries, and deriving a repo's status and its edges from them.
 //!
 //! The rules are not compiled: they are the plugin script `engine/logic/rules/gh-rt.js` (D88), called through
-//! [`crate::script::call_fn`] with the settings it needs (the status words, the conflict states, the push-watch window) read here from
+//! [`crate::scriptrun::call_fn`] with the settings it needs (the status words, the conflict states, the push-watch window) read here from
 //! `github_rt.toml` and the owner's overrides of it. These functions only carry the data across. A script that cannot answer (it is
 //! missing, switched off, or failed: the reason is logged) gives no summary, which the poller reads as "nothing known": no status, so
 //! no edge.
@@ -9,7 +9,7 @@ use super::cfg::Cfg;
 use serde_json::{Value, json};
 
 fn call(func: &str, args: Value) -> Option<Value> {
-    crate::script::call_fn(crate::defaults::text("github_rt.rules_script"), func, &args)
+    crate::scriptrun::call_fn(crate::defaults::text("github_rt.rules_script"), func, &args)
 }
 
 /// The pull request of a branch from the pulls list (newest first): an open one wins, else the newest. `Null` when none.

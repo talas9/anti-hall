@@ -1290,7 +1290,7 @@ pub fn respawn(inv: &Inv, a: &Args) -> R<Answer> {
         .or_else(|| inv.env.get(text("mesh_write.env_session_id")).filter(|x| !x.is_empty()).cloned())
         .unwrap_or_default();
     // a seat verdict that cannot be read is the state `unknown`
-    let seat = crate::script::host_seat::seat_verdict(inv, &session, now as f64)
+    let seat = crate::seatverdict::seat_verdict(inv, &session, now as f64)
         .ok()
         .and_then(|v| v.get("state").and_then(serde_json::Value::as_str).map(str::to_string))
         .unwrap_or_else(|| text("devswarm_cli.seat_state_unknown").to_string());

@@ -156,34 +156,17 @@ fn ws_of(id: Option<&str>, wt: Option<&str>, now: f64) -> R<Value> {
 // the archive state of a row
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// `String(v)` of a parsed value: an array joins its elements with commas (null as nothing), an object reads as the shipped object text.
-pub(super) fn js_text(v: &OVal) -> String {
-    match v {
-        OVal::Null => String::new(),
-        OVal::Str(t) => t.clone(),
-        OVal::Num(x) => crate::checks::jsport::num::to_js_string(*x),
-        OVal::Bool(b) => b.to_string(),
-        OVal::Arr(items) => items.iter().map(js_text).collect::<Vec<_>>().join(","),
-        OVal::Obj(_) => defaults::text("devswarm_parent.js_object_text").to_string(),
-    }
-}
+pub(super) use crate::seatverdict::js_text;
+pub(super) use crate::seatverdict::pattern;
+#[cfg(test)]
+use crate::seatverdict::head_cwd;
+pub(super) use crate::seatverdict::{project_dir, sessions_for};
 
 /// `realSid(v)`: the session id as text; `None` for absent, null or empty.
 fn real_sid(v: Option<&OVal>) -> Option<String> {
     match v {
         None | Some(OVal::Null) => None,
         Some(x) => Some(js_text(x)).filter(|t| !t.is_empty()),
-    }
-}
-
-/// A pattern of the shipped settings; one that does not compile (a broken override) matches nothing, and says so.
-fn pattern(key: &'static str) -> Option<regex::Regex> {
-    match regex::Regex::new(defaults::text(key)) {
-        Ok(re) => Some(re),
-        Err(e) => {
-            crate::discard::note("parentinbox.pattern", &format!("{key}: {e}"));
-            None
-        }
     }
 }
 
@@ -515,126 +498,6 @@ fn derive_text(inv: &Inv, key: &str) -> R<Value> {
 // ---------------------------------------------------------------------------------------------------------------------
 // session drift
 // ---------------------------------------------------------------------------------------------------------------------
-
-/// A session of the worktree: its id and the last time its transcript was written.
-#[derive(Clone)]
-pub(super) struct Session {
-    pub(super) id: String,
-    pub(super) last_ms: f64,
-}
-
-/// `projectDirFor(worktree, home)`.
-pub(super) fn project_dir(home: &Path, worktree: &str) -> std::path::PathBuf {
-    let from = defaults::text("devswarm_sup.lv_encode_chars");
-    let enc: String =
-        worktree.chars().map(|c| if from.contains(c) { defaults::text("devswarm_sup.lv_encode_to").to_string() } else { c.to_string() }).collect();
-    home.join(defaults::text("mesh_write.claude_dir")).join(defaults::text("devswarm_sup.lv_projects_dir")).join(enc)
-}
-
-/// The `cwd` a transcript starts with: the first `"cwd"` of its head, read as a JSON string (`transcriptInfo`).
-fn head_cwd(file: &Path) -> R<Option<String>> {
-    use std::io::Read;
-    let Ok(mut f) = std::fs::File::open(file) else { return Ok(None) };
-    let mut buf = vec![0u8; defaults::num("devswarm_parent.drift_head_bytes") as usize];
-    let mut n = 0;
-    loop {
-        match f.read(&mut buf[n..]) {
-            Ok(0) | Err(_) => break,
-            Ok(k) => {
-                n += k;
-                if n == buf.len() {
-                    break;
-                }
-            }
-        }
-    }
-    let head = String::from_utf8_lossy(&buf[..n]).into_owned();
-    let Some(re) = pattern("devswarm_parent.drift_cwd_re") else { return Ok(None) };
-    let Some(m) = re.captures(&head) else { return Ok(None) };
-    let quoted = format!("\"{}\"", &m[1]);
-    match serde_json::from_str::<String>(&quoted) {
-        Ok(c) => Ok(Some(c)),
-        // JSON.parse reads a lone-surrogate escape that serde rejects; the lone surrogate matches no character of a real path, so U+FFFD stands for it
-        Err(_) => Ok(super::host_childturn::without_lone_surrogates(&quoted).and_then(|q| serde_json::from_str::<String>(&q).ok())),
-    }
-}
-
-/// `sessionsForWorktree(worktree, { home })`, newest activity first.
-pub(super) fn sessions_for(home: &Path, worktree: &str) -> R<Vec<Session>> {
-    // the listing (a directory read, a stat of every transcript and the head of the newest ones) is reused for
-    // `devswarm_parent.drift_cache_ms`: a notice about a newer session is no worse for being a few seconds old, and the walk ran on every
-    // prompt of a parent session
-    type Cache = std::collections::HashMap<(std::path::PathBuf, String), (std::time::Instant, Vec<Session>)>;
-    static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
-    let key = (project_dir(home, worktree), worktree.to_string());
-    let ttl = std::time::Duration::from_millis(defaults::num("devswarm_parent.drift_cache_ms"));
-    if let Some((at, v)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|c| c.get(&key))
-        && at.elapsed() < ttl
-    {
-        return Ok(v.clone());
-    }
-    let fresh = sessions_uncached(home, worktree)?;
-    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    let c = g.get_or_insert_with(Default::default);
-    if c.len() >= defaults::num("devswarm_parent.drift_cache_keys_max") as usize {
-        c.clear();
-    }
-    c.insert(key, (std::time::Instant::now(), fresh.clone()));
-    Ok(fresh)
-}
-
-/// The first-line `cwd` of a transcript, read once per file (inode and length 0 excluded): the head of a transcript never changes.
-fn head_cwd_cached(file: &Path) -> R<Option<String>> {
-    use std::os::unix::fs::MetadataExt;
-    #[allow(clippy::type_complexity)] // (dev, inode) -> cwd cache
-    static CWDS: std::sync::Mutex<Option<std::collections::HashMap<(u64, u64), Option<String>>>> = std::sync::Mutex::new(None);
-    let id = std::fs::metadata(file).ok().filter(|m| m.len() > 0).map(|m| (m.dev(), m.ino()));
-    if let Some(id) = id
-        && let Some(hit) = CWDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|c| c.get(&id))
-    {
-        return Ok(hit.clone());
-    }
-    let cwd = head_cwd(file)?;
-    if let Some(id) = id {
-        let mut g = CWDS.lock().unwrap_or_else(|e| e.into_inner());
-        let c = g.get_or_insert_with(Default::default);
-        if c.len() >= defaults::num("devswarm_parent.drift_cache_keys_max") as usize * defaults::num("devswarm_parent.drift_cache_cwd_factor") as usize {
-            c.clear();
-        }
-        c.insert(id, cwd.clone());
-    }
-    Ok(cwd)
-}
-
-fn sessions_uncached(home: &Path, worktree: &str) -> R<Vec<Session>> {
-    let dir = project_dir(home, worktree);
-    let Ok(rd) = std::fs::read_dir(&dir) else { return Ok(Vec::new()) };
-    let mut names: Vec<String> = rd.flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
-    names.sort();
-    let ext = defaults::text("devswarm_sup.lv_transcript_ext");
-    let sid_re = pattern("devswarm_parent.drift_sid_re");
-    let mut files: Vec<Session> = Vec::new();
-    for n in names {
-        let Some(id) = n.strip_suffix(ext) else { continue };
-        if !sid_re.as_ref().is_some_and(|re| re.is_match(id)) {
-            continue;
-        }
-        let Ok(md) = std::fs::metadata(dir.join(&n)) else { continue };
-        files.push(Session { id: id.to_string(), last_ms: liveness::mtime_ms(&md) });
-    }
-    files.sort_by(|a, b| b.last_ms.partial_cmp(&a.last_ms).unwrap_or(std::cmp::Ordering::Equal));
-    let mut out: Vec<Session> = Vec::new();
-    for s in files.into_iter().take(defaults::num("devswarm_parent.drift_max_scan") as usize) {
-        let Some(cwd) = head_cwd_cached(&dir.join(format!("{}{ext}", s.id)))? else { continue };
-        let sep_prefix = format!("{worktree}{}", std::path::MAIN_SEPARATOR);
-        if !(cwd == worktree || cwd.starts_with(&sep_prefix)) {
-            continue;
-        }
-        out.push(s);
-    }
-    out.sort_by(|a, b| b.last_ms.partial_cmp(&a.last_ms).unwrap_or(std::cmp::Ordering::Equal));
-    Ok(out)
-}
 
 /// `anchorSessionDrift({ anchorSessionId, worktree, home, currentSessionId, currentTranscriptPath })`.
 fn drift_of(home: &Path, worktree: &str, anchor: &str, current: &str, transcript: Option<&str>) -> R<Value> {

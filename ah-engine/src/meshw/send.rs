@@ -482,7 +482,7 @@ fn wake_target(inv: &Inv, out: &mut Obj) {
         crate::metrics::bump_shared("mesh_wake_suppressed", &[("reason", defaults::text("mesh_wake.suppressed_ack"))]);
         return;
     }
-    if let Some(w) = crate::meshw::stages::time("wake", || crate::agents::native_wake::wake(&inv.home, &to, "", &inv.env, Some(&inv.cwd)))
+    if let Some(w) = crate::meshw::stages::time("wake", || crate::meshup::wake(&inv.home, &to, "", &inv.env, Some(&inv.cwd)))
         && let Some(v) = OVal::parse(&w.to_string())
     {
         out.put("nativeWake", v);

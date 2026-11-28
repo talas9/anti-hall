@@ -76,6 +76,22 @@ pub fn rules_file() -> PathBuf {
     plugin_rules_file().unwrap_or_else(user_rules_file)
 }
 
+/// The marketplace clone `update` pulls from and installs out of (the one source an "update available" notice may compare with),
+/// and the note for an override that was ignored. `over` is the value of the override variable. Lives here so the wake watcher
+/// (mesh) and the updater (ops) share it without the lower layer reaching up.
+pub fn marketplace_dir(over: Option<&str>, home: &str) -> (String, String) {
+    let mut marketplace = std::path::Path::new(home).join(defaults::text("update.marketplace_rel")).components().collect::<PathBuf>().to_string_lossy().into_owned();
+    let mut override_ignored = String::new();
+    if let Some(o) = over {
+        if o.starts_with('/') && std::fs::metadata(o).is_ok_and(|m| m.is_dir()) {
+            marketplace = o.to_string();
+        } else {
+            override_ignored = defaults::render("update_msg.override_ignored", &[("path", &o)]);
+        }
+    }
+    (marketplace, override_ignored)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

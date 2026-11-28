@@ -207,7 +207,7 @@ pub fn advisory(rt: &Rt, state_dir: &Path, session: &str, now: i64) -> Option<St
         "sessionOk": path.is_some(), "seen": seen, "generation": gen_now, "edges": edges,
     });
     let env = crate::reqenv::RequestEnv::from_pairs([(defaults::env_name("home"), rt.detection().home.to_string_lossy().into_owned())]);
-    let ans = match crate::script::run_forced(
+    let ans = match crate::scriptrun::run_forced(
         defaults::text("devswarm_wire.check_script"),
         &payload,
         &Value::Null,

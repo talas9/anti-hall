@@ -10,7 +10,7 @@ use serde_json::Value;
 pub fn decide(home: &str, payload: &Value) -> Result<Value, String> {
     let env = RequestEnv::from_pairs([(defaults::env_name("home"), home)]);
     let name = defaults::text("devswarm_act.script_name");
-    match crate::script::run_forced(name, payload, &Value::Null, defaults::text("devswarm_act.script_event"), &env) {
+    match crate::scriptrun::run_forced(name, payload, &Value::Null, defaults::text("devswarm_act.script_event"), &env) {
         None => Err(defaults::text("devswarm_act.msg_no_script").to_string()),
         Some(Some(Verdict::Exact(x))) => serde_json::from_str(&x.out).map_err(|e| e.to_string()),
         Some(_) => Err(defaults::text("devswarm_act.msg_no_script").to_string()),
