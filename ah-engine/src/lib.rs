@@ -144,6 +144,7 @@ pub fn init() {
         funnel::install_tail(script::host::tail_entries);
         rules::install_compose(skillgen::compose);
         obs::diagverbs::install_transcript_path(agents::transcript_path);
+        transcript::agent_state::install_ingest(checks::agent_scan::lines::ingest);
         procwatch::shared::install_settings(checks::guardkit::settings::get_bool, checks::guardkit::settings::get_number, checks::guardkit::settings::get_enum);
     });
 }

@@ -9,7 +9,7 @@
 //! The format is JSON (`serde_json` is already a dependency; a binary format would be a new one).
 use super::facts::{AgentRow, Fact, FifoMap, TaskRow};
 use super::store::Session;
-use crate::checks::agent_scan::lines::AgentState;
+use super::agent_state::AgentState;
 use crate::defaults;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -80,7 +80,7 @@ impl Snap {
             agents: self.agents,
             task_ids: self.task_ids,
             // digests made under other agent-scan settings answer nothing: they start again at the snapshot's offset
-            agent: if self.agent.stamp == crate::checks::agent_scan::lines::config_stamp() { self.agent } else { AgentState::starting_at(self.offset) },
+            agent: if self.agent.stamp == super::agent_state::config_stamp() { self.agent } else { AgentState::starting_at(self.offset) },
             ..Session::default()
         }
     }

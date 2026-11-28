@@ -1457,7 +1457,7 @@ fn scan_store(path: &str, file: &std::fs::File, tail: u64, opts: &Opts) -> Optio
         let size = v.size();
         let s = size - window_len(size, tail);
         let oversize = v.oversize();
-        v.agent_digests().replay(s, &oversize, &mut |off| line_at(file, off, size)).map(|r| r.map(|w| (w, size)))
+        lines::replay(v.agent_digests(), s, &oversize, &mut |off| line_at(file, off, size)).map(|r| r.map(|w| (w, size)))
     });
     let ((mut walk, loads), size) = match replayed {
         Err(u) => {
