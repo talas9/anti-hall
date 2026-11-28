@@ -5,16 +5,6 @@ edge agents -> ops agents/wake.rs web::actions::register
 edge host -> ops script/host_port.rs setup::jev_setup::review x2
 edge ipc -> daemon client.rs dispatch::no_node_answer
 edge ipc -> ops client.rs setup::supervise::kickstart
-edge jev -> mesh jev/arrival.rs meshw::common::rotate_if_over
-edge jev -> mesh jev/arrival.rs meshw::store::hex
-edge jev -> mesh jev/sweep.rs devswarm_rt::Cfg::from_defaults
-edge jev -> mesh jev/sweep.rs devswarm_rt::Snapshot x2
-edge jev -> mesh jev/sweep.rs devswarm_rt::state
-edge jev -> mesh jev/sweep.rs mesh::MeshReader
-edge jev -> mesh jev/sweep/act.rs meshw::common::Inv
-edge jev -> mesh jev/sweep/act.rs meshw::plan::log_needs_rotation
-edge jev -> mesh jev/sweep/act.rs meshw::plan::record
-edge jev -> mesh jev/sweep/act.rs meshw::plan::update_with
 edge jev -> ops jev/report.rs ops
 edge jev -> script jev/report.rs script::call_fn
 edge mesh -> agents dswire/cli.rs agents::wake::run_merged
