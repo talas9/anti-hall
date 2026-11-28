@@ -1,0 +1,133 @@
+# Allowed layering exceptions of the #848 split (see tests/it/layering.rs). One line per <kind> <detail>, `xN` when it occurs
+# N times. Cuts remove lines; nothing may be added. Regenerate with AH_LAYERING_BLESS=1.
+edge agents -> ops agents/ctl.rs web::actions::finish
+edge agents -> ops agents/wake.rs web::actions::register
+edge core -> daemon health.rs dispatch::stopchan::health_to_context
+edge core -> ipc defaults/load.rs client::daemon_down_marked
+edge core -> mesh threads.rs devswarm_rt::sources::PROBE_BYTES_READ
+edge core -> mesh threads.rs devswarm_rt::sources::PROBE_CACHE_HITS
+edge core -> mesh threads.rs devswarm_rt::sources::PROBE_FILES_READ
+edge core -> mesh threads.rs dswire::facts::GIT_CACHE_HITS
+edge core -> mesh threads.rs dswire::facts::GIT_RUNS
+edge core -> mesh threads.rs dswire::global
+edge core -> mesh threads.rs dswire::watching::work
+edge core -> ops burst.rs memdiag::allocator_stats
+edge core -> scan defaults/load.rs dispatch::table
+edge core -> scan defaults/load.rs hookcfg::check_shipped
+edge core -> scan error.rs dispatch::table::hosts
+edge core -> scan health.rs binguard::cooldown_binary_replaced
+edge core -> scan health.rs binguard::last_rollback
+edge core -> scan health.rs binguard::on_crashloop_trip
+edge core -> scan health.rs checks::taskkit::time
+edge core -> scan health.rs config::ClientConfig
+edge core -> scan procwatch/broker.rs checks::git::util
+edge core -> scan procwatch/broker.rs checks::guardkit::settings
+edge core -> scan procwatch/disk.rs checks::git::util
+edge core -> scan procwatch/disk.rs checks::guardkit::settings
+edge core -> scan procwatch/mod.rs checks::git::util
+edge core -> scan procwatch/mod.rs checks::guardkit::settings x2
+edge core -> scan procwatch/orphan.rs checks::git::util
+edge core -> scan procwatch/orphan.rs checks::guardkit::settings
+edge core -> scan procwatch/resource.rs checks::git::util
+edge core -> scan procwatch/resource.rs checks::guardkit::msg
+edge core -> scan procwatch/resource.rs checks::guardkit::settings
+edge core -> scan reqenv.rs checks::run_env_guarded
+edge core -> script memstat.rs script::recache::refresh_estimate
+edge core -> store metrics.rs telemetry::emit::counter
+edge core -> store metrics.rs telemetry::emit::in_daemon x2
+edge core -> store metrics.rs telemetry::emit::queue
+edge core -> store metrics.rs telemetry::emit::write_child_counts
+edge host -> ops checks/mod.rs memdiag::note_check_mem
+edge host -> ops script/host_port.rs setup::jev_setup::review x2
+edge ipc -> daemon client.rs dispatch::no_node_answer
+edge ipc -> ops client.rs setup::supervise::kickstart
+edge jev -> mesh jev/arrival.rs meshw::common::rotate_if_over
+edge jev -> mesh jev/arrival.rs meshw::store::hex
+edge jev -> mesh jev/sweep.rs devswarm_rt::Cfg::from_defaults
+edge jev -> mesh jev/sweep.rs devswarm_rt::Snapshot x2
+edge jev -> mesh jev/sweep.rs devswarm_rt::state
+edge jev -> mesh jev/sweep.rs mesh::MeshReader
+edge jev -> mesh jev/sweep/act.rs meshw::common::Inv
+edge jev -> mesh jev/sweep/act.rs meshw::plan::log_needs_rotation
+edge jev -> mesh jev/sweep/act.rs meshw::plan::record
+edge jev -> mesh jev/sweep/act.rs meshw::plan::update_with
+edge jev -> ops jev/report.rs ops
+edge jev -> script jev/report.rs script::call_fn
+edge mesh -> agents dswire/cli.rs agents::wake::run_merged
+edge mesh -> agents meshw/send.rs agents::native_wake::wake
+edge mesh -> host meshw/actverbs.rs script::host_seat::seat_verdict
+edge mesh -> host meshw/dsbverbs.rs script::host_seat::seat_verdict
+edge mesh -> ops dswire/cli.rs refresh::devswarm_compat::cached
+edge mesh -> ops meshw/tickarm.rs ops::codex::conserving_active
+edge mesh -> ops migrate/mod.rs hooksgen::upgrade_hooks
+edge mesh -> ops migrate/mod.rs operator::install_codex::write_changed
+edge mesh -> ops migrate/mod.rs ops::slcfg::upgrade_commands
+edge mesh -> ops wakew/stale.rs operator::update
+edge mesh -> ops wakew/stale.rs operator::update::marketplace_dir
+edge mesh -> script dsact/decide.rs script::run_forced
+edge mesh -> script dswire/consume.rs script::run_forced
+edge mesh -> script ghrt/parse.rs script::call_fn x2
+edge mesh -> tasks devswarm_rt/sources.rs checks::taskstate::tail
+edge mesh -> tasks dssup/retention/apply.rs checks::agent_scan::iso_utc
+edge mesh -> tasks meshw/archiveverb.rs checks::agent_scan::iso_utc
+edge mesh -> tasks meshw/dsbverbs.rs checks::agent_scan::iso_utc x2
+edge mesh -> tasks meshw/plan.rs checks::agent_scan::iso_utc
+edge ops -> daemon migration.rs cli::commands
+edge ops -> daemon nodeback/shadow.rs dispatch
+edge ops -> daemon web/describe.rs docs
+edge ops -> daemon web/mod.rs cli
+edge scan -> daemon rules.rs skillgen::compose
+edge scan -> host hookio.rs checks
+edge scan -> ops binguard.rs ops::env_snapshot
+edge scan -> script checks/guardkit/settings.rs script::session
+edge scan -> tasks checks/guardkit/jsdiff_sites.rs checks::agent_scan::parse_json x2
+edge scan -> tasks checks/guardkit/tail.rs checks::agent_scan::read_line_bounded
+edge scan -> tasks transcript/persist.rs checks::agent_scan::lines x2
+edge scan -> tasks transcript/store.rs checks::agent_scan::lines x2
+edge scan -> tasks transcript/view.rs script::tasks_cache::digest_at x4
+edge scan -> tasks transcript/view.rs script::tasks_cache::first_line_start
+edge script -> agents script/host.rs agents::Env
+edge script -> agents script/host.rs agents::guard_rows
+edge script -> agents script/host.rs agents::owner_named x2
+edge script -> host script/golden.rs script::host_b3::local_time x2
+edge script -> host script/host.rs checks::compact_decl
+edge script -> host script/host.rs script::host_b3::install
+edge script -> host script/host.rs script::host_childturn::install
+edge script -> host script/host.rs script::host_childturn::reset_call
+edge script -> host script/host.rs script::host_d::install
+edge script -> host script/host.rs script::host_d::rec_json x2
+edge script -> host script/host.rs script::host_mesh::drop_store_cache
+edge script -> host script/host.rs script::host_mesh::install
+edge script -> host script/host.rs script::host_mesh::reset_call
+edge script -> host script/host.rs script::host_parentinbox::end_call
+edge script -> host script/host.rs script::host_parentinbox::install
+edge script -> host script/host.rs script::host_parentinbox::reset_call
+edge script -> host script/host.rs script::host_port::install
+edge script -> host script/host.rs script::host_seat::install
+edge script -> host script/host_transcript.rs checks::emit_dedupe::scan_tail
+edge script -> host script/host_ts.rs checks::idle_agent_sweep::codex
+edge script -> host script/host_ts.rs checks::idle_agent_sweep::scan x4
+edge script -> host script/mod.rs checks
+edge script -> host script/tool_use_scan.rs script::host_b3::read_tail
+edge store -> agents obs/diagverbs.rs agents::transcript_path
+edge store -> agents telemetry/cli.rs agents::cost_report
+edge store -> agents telemetry/mod.rs agents::cost_report
+edge store -> daemon learn.rs dispatch::native
+edge store -> daemon learn.rs dispatch::native::evaluate
+edge store -> ipc backup.rs client::exchange
+edge store -> ipc spool.rs client
+edge store -> ipc telemetry/cli.rs client
+edge store -> jev telemetry/mod.rs jev::shared::drain_stats x2
+edge store -> mesh actlog.rs dsact::exec::append_line
+edge store -> mesh actlog.rs dsact::exec::write_atomic
+edge store -> scan funnel.rs dispatch::combine::HookResult
+edge store -> scan funnel.rs dispatch::combine::channel_keys
+edge store -> scan learn.rs checks::git::util
+edge store -> scan learn.rs checks::guardkit::settings
+edge store -> scan learn.rs dispatch::combine
+edge store -> scan telemetry/mod.rs checks::Verdict
+edge store -> scan telemetry/mod.rs dispatch::combine::HookResult
+edge store -> scan telemetry/mod.rs dispatch::combine::json_blocks
+edge store -> scan telemetry/mod.rs rules::Action
+edge store -> script funnel.rs script::host::tail_entries
+edge tasks -> host checks/taskstate/store.rs script::host_d::guard_open_tasks

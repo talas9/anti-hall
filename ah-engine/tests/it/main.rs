@@ -15,6 +15,7 @@ mod event_budgets;
 mod fw1_command;
 mod invisible_channel;
 mod lane_waste;
+mod layering;
 mod replies;
 mod roles;
 mod transcript_support;

@@ -38,13 +38,14 @@ retries = 2
 # RELEASE `cargo nextest run --profile release`: everything, the goldens, replay, soak and benches.
 
 # The policy gates: no hardcoded tunables, compiled config / logic, process environment reads, temp-dir leaks, defaults keys, docs
-# coverage and reference, the generated hook files, the Node-free `no_node` gate, the cut knob, the error-audit ratchet and the memory guard.
+# coverage and reference, the generated hook files, the Node-free `no_node` gate, the cut knob, the error-audit ratchet, the memory guard
+# and the crate-split layering ratchet (#848).
 [profile.policy]
 inherits = "default"
 slow-timeout = { period = "60s", terminate-after = 5 }
 retries = 0
 default-filter = '''
-test(/^(no_hardcoded_tunables|no_compiled_config|compiled_logic_gate|process_env_reads|temp_leaks|defaults_keys|docs_coverage|reference|hooks_files|template_drift|dep_budget|mem_guard|event_budgets|stop_scripts_guardrail)::/)
+test(/^(no_hardcoded_tunables|no_compiled_config|compiled_logic_gate|process_env_reads|temp_leaks|defaults_keys|docs_coverage|reference|hooks_files|template_drift|dep_budget|mem_guard|event_budgets|stop_scripts_guardrail|layering)::/)
 | binary(no_node) | binary(error_audit_ratchet) | binary(script_cut_knob)
 '''
 
@@ -97,7 +98,7 @@ inherits = "default"
 slow-timeout = { period = "60s", terminate-after = 5 }
 retries = 0
 default-filter = '''
-test(/^(no_hardcoded_tunables|no_compiled_config|compiled_logic_gate|process_env_reads|temp_leaks|defaults_keys|docs_coverage|reference|hooks_files|dep_budget|mem_guard|event_budgets|stop_scripts_guardrail)::/)
+test(/^(no_hardcoded_tunables|no_compiled_config|compiled_logic_gate|process_env_reads|temp_leaks|defaults_keys|docs_coverage|reference|hooks_files|dep_budget|mem_guard|event_budgets|stop_scripts_guardrail|layering)::/)
 | binary(no_node) | binary(error_audit_ratchet) | binary(script_cut_knob)
 | test(/^(broad_kill|crashloop_drill|e2e|session_e2e|dispatch_table|dispatch_config|defaults_failover)::/)
 | binary(config_hotswap) | binary(runtime_config) | binary(defaults_overlay) | binary(debug_mode)
