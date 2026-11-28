@@ -2,8 +2,7 @@
 //! build or cache directories as a suggestion. It never deletes or changes anything.
 
 use super::host::{Host, Space};
-use crate::checks::git::util::Settings;
-use crate::checks::guardkit::settings::{get_bool, get_number};
+use super::shared::{Settings, get_bool, get_number};
 use crate::defaults;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

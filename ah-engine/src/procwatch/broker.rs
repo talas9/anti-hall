@@ -8,8 +8,7 @@
 
 use super::host::{Host, ProcRow};
 use super::orphan::{Finding, Mode, Outcome, cut};
-use crate::checks::git::util::Settings;
-use crate::checks::guardkit::settings::get_enum;
+use super::shared::{Settings, get_enum};
 use crate::defaults;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};

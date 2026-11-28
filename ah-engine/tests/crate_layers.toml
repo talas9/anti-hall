@@ -28,4 +28,4 @@ store = ["daemon::block_text_of"]
 
 # Upward registry slots (`OnceLock<fn ...>` / `OnceLock<Box<dyn Fn ...>>` statics) that init() fills. A new slot must be listed here.
 [registry]
-slots = []
+slots = ["SETTINGS_BOOL", "SETTINGS_NUMBER", "SETTINGS_ENUM"]

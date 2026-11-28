@@ -98,6 +98,7 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 fn settings_for(home: &Path) -> Settings {
+    crate::init(); // the switch accessors resolve through the `settings` registry slot
     Settings::from_env(&RequestEnv::from_pairs([("HOME", home.to_string_lossy().to_string())]))
 }
 

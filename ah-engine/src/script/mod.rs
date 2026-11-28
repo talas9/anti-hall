@@ -707,25 +707,9 @@ fn failure_verdict(name: &str, event: &str, why: &str, mode: &str) -> Verdict {
     Verdict::Allow
 }
 
-/// The session of the request being answered on each serving thread (set by [`set_session`]), by thread; bounded by `script.notice_max`.
-static SESSIONS: std::sync::Mutex<std::collections::BTreeMap<String, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
-
-fn thread_key() -> String {
-    format!("{:?}", std::thread::current().id())
-}
-
-/// Names the session of the request this thread is answering, so a guard that is not guarding is told to the user once per session.
-pub fn set_session(id: &str) {
-    let mut m = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
-    if m.len() >= defaults::num("script.notice_max") as usize {
-        m.clear();
-    }
-    m.insert(thread_key(), id.to_string());
-}
-
-pub(crate) fn session() -> String {
-    SESSIONS.lock().unwrap_or_else(|e| e.into_inner()).get(&thread_key()).cloned().unwrap_or_default()
-}
+/// The session of the request on this thread (moved down to core, #848 step 12-3).
+pub(crate) use crate::procwatch::shared::session;
+pub use crate::procwatch::shared::set_session;
 
 /// The (session, check) pairs already told; bounded by `script.notice_max` (cleared when full: at worst one notice repeats).
 fn noticed() -> &'static std::sync::Mutex<std::collections::HashSet<(String, String)>> {

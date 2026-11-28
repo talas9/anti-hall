@@ -9,8 +9,7 @@
 // A failure that must be seen goes through `crate::discard` instead.
 
 use super::host::{Host, ProcRow, env_get};
-use crate::checks::git::util::Settings;
-use crate::checks::guardkit::settings::get_enum;
+use super::shared::{Settings, get_enum};
 use crate::defaults;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};

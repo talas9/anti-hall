@@ -11,14 +11,14 @@ pub mod disk;
 pub mod host;
 pub mod orphan;
 pub mod resource;
+pub mod shared;
 pub mod table;
 #[cfg(test)]
 mod tests;
 
-use crate::checks::git::util::Settings;
-use crate::checks::guardkit::settings::get_bool;
 use crate::defaults;
 use crate::reqenv::RequestEnv;
+use shared::{Settings, get_bool};
 use host::{Host, RealHost, env_get};
 use orphan::{Cfg, Finding, Mode, Outcome};
 use serde_json::{Value, json};
@@ -175,7 +175,7 @@ pub fn run_with(host: &mut dyn Host, sw: &mut Sweep, state_dir: &Path, home: &st
         }
         let vols = disk::volumes(host, &paths, &floors);
         let worst = vols.iter().map(|v| v.level).max().unwrap_or(disk::Level::Ok);
-        let cool = crate::checks::guardkit::settings::get_number(&st, defaults::raw("disk_watch.cooldown_s")) as u64;
+        let cool = shared::get_number(&st, defaults::raw("disk_watch.cooldown_s")) as u64;
         for v in vols.iter().filter(|v| v.level != disk::Level::Ok) {
             let again = sw.disk_seen.get(&v.space.dev).is_none_or(|(l, t)| *l != v.level || now.saturating_sub(*t) >= cool);
             if again {
