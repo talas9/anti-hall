@@ -37,8 +37,6 @@ edge ops -> daemon web/describe.rs docs
 edge ops -> daemon web/mod.rs cli
 edge scan -> host hookio.rs checks
 edge scan -> ops binguard.rs ops::env_snapshot
-edge scan -> tasks transcript/persist.rs checks::agent_scan::lines x2
-edge scan -> tasks transcript/store.rs checks::agent_scan::lines x2
 edge script -> agents script/host.rs agents::Env
 edge script -> agents script/host.rs agents::guard_rows
 edge script -> agents script/host.rs agents::owner_named x2

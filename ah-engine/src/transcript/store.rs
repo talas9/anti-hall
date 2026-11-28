@@ -20,7 +20,7 @@ use super::facts::{AgentRow, Cut, Fact, FactKind, FifoMap, TaskRow};
 use super::persist;
 use super::reader::{LineReader, ReadCfg};
 use super::record::{Notification, Prompt, TaskEvent, ToolUse, cap_text, js_trim, parse_line};
-use crate::checks::agent_scan::lines::AgentState;
+use super::agent_state::AgentState;
 use crate::defaults;
 use regex::Regex;
 use serde_json::Value;
@@ -1037,7 +1037,7 @@ impl Store {
         let size = meta.len();
         let changed = s.id.is_some_and(|i| i != (meta.dev(), meta.ino()))
             || size < s.offset
-            || s.agent.stamp != crate::checks::agent_scan::lines::config_stamp()
+            || s.agent.stamp != super::agent_state::config_stamp()
             || !prefix_intact(s, file)?;
         if changed {
             self.stats.rebuilds.fetch_add(1, Relaxed);
