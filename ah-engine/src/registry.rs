@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 
 /// Every registry slot, by name. `schema`: the settings keys this build reads (`defaults::install_schema`).
-pub const SLOTS: &[&str] = &["schema"];
+pub const SLOTS: &[&str] = &["schema", "METRICS_IN_DAEMON", "METRICS_EMIT", "THREADS_PROBES", "MEMSTAT_REFRESH"];
 
 static FILLED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
@@ -26,4 +26,18 @@ pub fn missing() -> Vec<&'static str> {
 /// The slots filled so far, in fill order (including any not on [`SLOTS`], which `init_is_complete` reports).
 pub fn filled_slots() -> Vec<&'static str> {
     FILLED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+static REPORTED_SLOTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A sink/probe slot was read while empty: log one `registry_missing` event-log line per slot per process (the slot goes in the
+/// detail, so the kind stays stable) and say whether this call was the first for `slot`. The caller then does its empty-slot
+/// fallback (a sink drops, a probe reports nothing).
+pub fn missing_slot(slot: &'static str) -> bool {
+    let bit = SLOTS.iter().position(|s| *s == slot).map_or(0, |i| 1u64 << (i % 64));
+    let first = REPORTED_SLOTS.fetch_or(bit, std::sync::atomic::Ordering::SeqCst) & bit == 0;
+    if first {
+        crate::health::log_event("registry_missing", "slot_empty", slot);
+    }
+    first
 }

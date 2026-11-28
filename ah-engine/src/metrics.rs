@@ -168,7 +168,7 @@ type Pending = BTreeMap<String, PendingRow>;
 static PENDING: std::sync::Mutex<Pending> = std::sync::Mutex::new(BTreeMap::new());
 
 /// The counts a scheduled subprocess action bumped, same shape and bounds as [`PENDING`]; written to its counts file at exit
-/// ([`crate::telemetry::emit::write_child_counts`]).
+/// (`telemetry::emit::write_child_counts`).
 static CHILD: std::sync::Mutex<Pending> = std::sync::Mutex::new(BTreeMap::new());
 
 /// The counts file the daemon named for this process, when it started it as a scheduled job: the variable `schedule.child_counts_env`
@@ -242,13 +242,37 @@ pub fn bump(name: &str, labels: &[(&str, &str)]) {
     bump_by(name, labels, 1);
 }
 
+/// Upward slot: whether this process is the daemon (the telemetry sink is installed); filled by `init()`. Empty: not the daemon.
+static METRICS_IN_DAEMON: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
+/// Upward slot: queue a `counter` telemetry event for the daemon's inbox; filled by `init()`. Empty: the count is dropped.
+static METRICS_EMIT: std::sync::OnceLock<fn(&str, &[(&str, &str)], u64)> = std::sync::OnceLock::new();
+
+/// Fill the telemetry sink slots (called by `init()`; the first call wins).
+pub fn install_sink(in_daemon: fn() -> bool, emit: fn(&str, &[(&str, &str)], u64)) {
+    crate::discard::harmless(METRICS_IN_DAEMON.set(in_daemon).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::discard::harmless(METRICS_EMIT.set(emit).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("METRICS_IN_DAEMON");
+    crate::registry::filled("METRICS_EMIT");
+}
+
+/// Whether this process is the daemon; false while the slot is empty.
+fn in_daemon() -> bool {
+    match METRICS_IN_DAEMON.get() {
+        Some(f) => f(),
+        None => {
+            crate::registry::missing_slot("METRICS_IN_DAEMON");
+            false
+        }
+    }
+}
+
 /// Add `by` to the counter `name` from code that has no `Metrics` at hand ([`bump`] with a count; the same bounds); `0` adds nothing.
 pub fn bump_by(name: &str, labels: &[(&str, &str)], by: u64) {
     if by == 0 || !is_registered(name) {
         return;
     }
     // a scheduled subprocess action (it carries the daemon's marker) keeps its counts apart: the daemon reads them from the file it named
-    if !crate::telemetry::emit::in_daemon() && child_counts().is_some() {
+    if !in_daemon() && child_counts().is_some() {
         let mut g = CHILD.lock().unwrap_or_else(|e| e.into_inner());
         add_bounded(&mut g, name, labels, by);
         return;
@@ -274,7 +298,7 @@ fn add_bounded(g: &mut Pending, name: &str, labels: &[(&str, &str)], by: u64) {
 /// (`PENDING` dies with it, and the daemon's snapshots drain the daemon's table), so there the count goes to the telemetry inbox as a
 /// `counter` event and the daemon adds it to its registry when it reads the inbox ([`add_from_event`]). In the daemon it is [`bump_by`].
 pub fn bump_by_shared(name: &str, labels: &[(&str, &str)], by: u64) {
-    if crate::telemetry::emit::in_daemon() {
+    if in_daemon() {
         return bump_by(name, labels, by);
     }
     if by == 0 || !is_registered(name) {
@@ -289,7 +313,12 @@ pub fn bump_by_shared(name: &str, labels: &[(&str, &str)], by: u64) {
     let registered = defaults::raw(&format!("metric.{name}")).get("labels").map(defaults::V::strings).unwrap_or_default();
     let ordered: Vec<(&str, &str)> = registered.iter().filter_map(|l| labels.iter().find(|(n, _)| n == l).copied()).collect();
     let labels = if ordered.len() == registered.len() { &ordered[..] } else { labels };
-    crate::telemetry::emit::queue(crate::telemetry::emit::counter(name, labels, by));
+    match METRICS_EMIT.get() {
+        Some(f) => f(name, labels, by),
+        None => {
+            crate::registry::missing_slot("METRICS_EMIT");
+        }
+    }
 }
 
 /// [`bump_by_shared`] with a count of one.
@@ -558,6 +587,7 @@ mod tests {
     #[test]
     fn a_shared_count_carries_its_labels_in_the_registered_order() {
         use crate::telemetry::emit;
+        crate::init(); // the sink slots the unit tests do not fill themselves
         emit::take_queued();
         // delivery_funnel registers check, model, project, stage; the call site names them in another order
         bump_shared("delivery_funnel", &[("stage", "sent"), ("project", "p"), ("model", "m"), ("check", "c")]);
