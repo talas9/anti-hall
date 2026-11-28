@@ -55,6 +55,12 @@ impl HookResult {
     }
 }
 
+impl crate::funnel::Answer for HookResult {
+    fn channel_keys(&self, event: &str) -> Vec<&'static str> {
+        channel_keys(event, self)
+    }
+}
+
 /// The combined answer.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Combined {

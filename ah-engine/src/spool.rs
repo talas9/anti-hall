@@ -13,7 +13,6 @@
 //!
 //! Record format: `AHS1 <body-len> <crc32-hex>\n<JSON body>\n`, where the body is
 //! `{"id", "session", "cwd", "verb", "args", "ts_ms"}`.
-use crate::client::{self, Exch};
 use crate::defaults;
 use crate::frame::{Kind, crc32};
 use serde_json::{Value, json};
@@ -295,6 +294,51 @@ pub enum Outcome {
     Failed(String),
 }
 
+/// What one exchange with the daemon came to, as the spool needs it.
+#[derive(Debug)]
+pub enum Answer {
+    /// A complete reply frame.
+    Reply(Kind, String),
+    /// Nothing is listening.
+    Absent,
+    /// Anything else (a failed or late exchange).
+    Other,
+}
+
+/// Upward slot: one exchange with the daemon over its socket (filled by `init()`).
+static SPOOL_EXCHANGE: std::sync::OnceLock<fn(&Path, &[u8], Duration) -> Answer> = std::sync::OnceLock::new();
+/// Upward slot: start the daemon for a client that found none, `true` when it was started (filled by `init()`).
+static SPOOL_START: std::sync::OnceLock<fn(&str) -> bool> = std::sync::OnceLock::new();
+
+/// Fill [`SPOOL_EXCHANGE`] and [`SPOOL_START`] (called by `init()`; the first call wins).
+pub fn install_client(exchange: fn(&Path, &[u8], Duration) -> Answer, start: fn(&str) -> bool) {
+    crate::discard::harmless(SPOOL_EXCHANGE.set(exchange).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("SPOOL_EXCHANGE");
+    crate::discard::harmless(SPOOL_START.set(start).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("SPOOL_START");
+}
+
+/// One exchange with the daemon; an empty slot reads as no daemon.
+pub fn exchange(sock: &Path, payload: &[u8], deadline: Duration) -> Answer {
+    match SPOOL_EXCHANGE.get() {
+        Some(f) => f(sock, payload, deadline),
+        None => {
+            crate::registry::missing_slot("SPOOL_EXCHANGE");
+            Answer::Absent
+        }
+    }
+}
+
+fn start_daemon(why: &str) -> bool {
+    match SPOOL_START.get() {
+        Some(f) => f(why),
+        None => {
+            crate::registry::missing_slot("SPOOL_START");
+            false
+        }
+    }
+}
+
 /// Backoff before retry `n` (0-based): exponential from `spool.backoff_ms`, capped at `spool.backoff_max_ms`, with
 /// jitter of up to half the delay so concurrent clients do not retry in step.
 fn backoff(n: u32) -> Duration {
@@ -314,10 +358,10 @@ pub fn write(cwd: &str, verb: &str, args: &str, session: &str) -> Outcome {
     let retries = defaults::num("spool.retries") as u32;
     let mut spawned = false;
     for n in 0..=retries {
-        match client::exchange(&sock, req.as_bytes(), deadline) {
-            Exch::Reply(Kind::Ok, body) => return Outcome::Answered(body),
-            Exch::Reply(Kind::Err, why) => return Outcome::Refused(why),
-            Exch::Absent if !spawned => spawned = client::start_daemon(true, "spool").is_some(),
+        match exchange(&sock, req.as_bytes(), deadline) {
+            Answer::Reply(Kind::Ok, body) => return Outcome::Answered(body),
+            Answer::Reply(Kind::Err, why) => return Outcome::Refused(why),
+            Answer::Absent if !spawned => spawned = start_daemon("spool"),
             _ => {}
         }
         if n < retries {
@@ -330,9 +374,9 @@ pub fn write(cwd: &str, verb: &str, args: &str, session: &str) -> Outcome {
         if spawned {
             let until = std::time::Instant::now() + defaults::millis("spool.read_wait_ms");
             while std::time::Instant::now() < until {
-                match client::exchange(&sock, req.as_bytes(), deadline) {
-                    Exch::Reply(Kind::Ok, body) => return Outcome::Answered(body),
-                    Exch::Reply(Kind::Err, why) => return Outcome::Refused(why),
+                match exchange(&sock, req.as_bytes(), deadline) {
+                    Answer::Reply(Kind::Ok, body) => return Outcome::Answered(body),
+                    Answer::Reply(Kind::Err, why) => return Outcome::Refused(why),
                     _ => std::thread::sleep(defaults::millis("spool.read_poll_ms")),
                 }
             }

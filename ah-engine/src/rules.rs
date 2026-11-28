@@ -59,6 +59,39 @@ fn enabled_by_default() -> bool {
     true
 }
 
+/// Upward slot: the text a rule shows, composed from its defaults entries by action and source key (filled by `init()`).
+static RULES_COMPOSE: std::sync::OnceLock<fn(&str, &str) -> String> = std::sync::OnceLock::new();
+
+/// Fill [`RULES_COMPOSE`] (called by `init()`; the first call wins).
+pub fn install_compose(f: fn(&str, &str) -> String) {
+    crate::discard::harmless(RULES_COMPOSE.set(f).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("RULES_COMPOSE");
+}
+
+/// The composed text of a rule whose message lives in the defaults; empty when the slot is empty (the rule still acts).
+fn compose_message(action: &str, source: &str) -> String {
+    match RULES_COMPOSE.get() {
+        Some(f) => f(action, source),
+        None => {
+            crate::registry::missing_slot("RULES_COMPOSE");
+            String::new()
+        }
+    }
+}
+
+impl crate::telemetry::RuleAction for Action {
+    fn is_deny(&self) -> bool {
+        *self == Action::Deny
+    }
+    fn labels(&self) -> (&'static str, &'static str) {
+        match self {
+            Action::Deny => ("deny", "block"),
+            Action::Warn => ("warn", "warning"),
+            Action::Context => ("context", "context"),
+        }
+    }
+}
+
 /// What a matching rule does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -162,7 +195,7 @@ impl RuleSet {
                 re,
                 action,
                 message: match r.message_ref.as_deref() {
-                    Some(k) if !k.is_empty() => crate::skillgen::compose(&r.action, k),
+                    Some(k) if !k.is_empty() => compose_message(&r.action, k),
                     _ => r.message,
                 },
                 paths: r.paths,

@@ -7,6 +7,26 @@ use crate::{defaults, health, paths};
 use serde_json::{Value, json};
 use std::path::Path;
 
+/// Upward slot: the transcript file of a known agent id (filled by `init()`).
+static DIAG_TRANSCRIPT_PATH: std::sync::OnceLock<fn(&str) -> Option<String>> = std::sync::OnceLock::new();
+
+/// Fill [`DIAG_TRANSCRIPT_PATH`] (called by `init()`; the first call wins).
+pub fn install_transcript_path(f: fn(&str) -> Option<String>) {
+    crate::discard::harmless(DIAG_TRANSCRIPT_PATH.set(f).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("DIAG_TRANSCRIPT_PATH");
+}
+
+/// The transcript file of agent `id`; an empty slot reads as unknown.
+fn transcript_path(id: &str) -> Option<String> {
+    match DIAG_TRANSCRIPT_PATH.get() {
+        Some(f) => f(id),
+        None => {
+            crate::registry::missing_slot("DIAG_TRANSCRIPT_PATH");
+            None
+        }
+    }
+}
+
 /// The topics `diag` accepts (`diagnostics.diag_topics`).
 pub fn topics() -> Vec<&'static str> {
     defaults::list("diagnostics.diag_topics")
@@ -80,7 +100,7 @@ pub fn file(id: &str) -> Value {
         let Some(root) = defaults::root().filter(|_| plain(n)) else { return refuse(defaults::text("diagnostics.why_not_plain_name")) };
         root.join("engine").join("defaults").join(n)
     } else if let Some(a) = id.strip_prefix(tr) {
-        match crate::agents::transcript_path(a) {
+        match transcript_path(a) {
             Some(p) => std::path::PathBuf::from(p),
             None => return refuse(defaults::text("diagnostics.why_not_found")),
         }
