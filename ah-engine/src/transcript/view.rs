@@ -169,7 +169,7 @@ fn miss_reason(k: &mut Kept, f: &std::fs::File, m: &std::fs::Metadata, fls: u64)
     }
     let fp = defaults::num("transcript.evidence_fingerprint_bytes").max(1);
     let n = fp.min(k.parsed_to - k.base);
-    let d = crate::script::tasks_cache::digest_at;
+    let d = crate::transcript::jsonl::digest_at;
     if d(f, k.base, n) != Some(k.head) || d(f, k.parsed_to - n, n) != Some(k.back) {
         return Some("digest");
     }
@@ -209,7 +209,7 @@ fn miss_reason(k: &mut Kept, f: &std::fs::File, m: &std::fs::Metadata, fls: u64)
 /// Seal the consumed bytes `[from, to)` into `recs`, in pieces of at most `seg` bytes (the last record is grown first while it is
 /// shorter, so that many small appends do not make many records). False: the file could not be read there.
 fn seal(recs: &mut VecDeque<Rec>, f: &std::fs::File, from: u64, to: u64, seg: u64) -> bool {
-    let d = crate::script::tasks_cache::digest_at;
+    let d = crate::transcript::jsonl::digest_at;
     let mut at = from;
     if let Some(l) = recs.back().copied().filter(|l| l.start + l.len == from && l.len < seg) {
         let len = l.len + (seg - l.len).min(to - from);
@@ -258,7 +258,7 @@ pub fn digests(path: &str, q: &DigestQuery) -> Result<Option<Digests>, ()> {
     let size = m.len();
     let truncated = size > q.window;
     let fls = if truncated {
-        match crate::script::tasks_cache::first_line_start(&f, size - q.window, size) {
+        match crate::transcript::jsonl::first_line_start(&f, size - q.window, size) {
             None => return Ok(None),
             // the window holds no newline: its one piece is the cut first line, which is dropped
             Some(None) => return Ok(Some(Digests { items: Vec::new(), starts: Vec::new(), truncated: true, seen: false, oversize: 0, size })),
@@ -387,7 +387,7 @@ pub fn digests(path: &str, q: &DigestQuery) -> Result<Option<Digests>, ()> {
     let w = weight(&k);
     if sealed
         && w as u64 <= entry_max
-        && let (Some(head), Some(back)) = (crate::script::tasks_cache::digest_at(&f, k.base, n), crate::script::tasks_cache::digest_at(&f, k.parsed_to - n, n))
+        && let (Some(head), Some(back)) = (crate::transcript::jsonl::digest_at(&f, k.base, n), crate::transcript::jsonl::digest_at(&f, k.parsed_to - n, n))
     {
         k.head = head;
         k.back = back;
@@ -561,10 +561,10 @@ mod tests {
             let (mut cold, mut warm_same) = ((0, 0, 0), (0, 0, 0));
             let run = |out: &mut (u64, u64, u64)| {
                 crate::load::take_check_scan();
-                crate::script::tasks_cache::take_digest_read();
+                crate::transcript::jsonl::take_digest_read();
                 let c0 = cpu();
                 ask(&p, window, false, 0);
-                *out = (crate::load::take_check_scan(), crate::script::tasks_cache::take_digest_read(), cpu() - c0);
+                *out = (crate::load::take_check_scan(), crate::transcript::jsonl::take_digest_read(), cpu() - c0);
             };
             run(&mut cold);
             run(&mut warm_same);
@@ -814,16 +814,16 @@ mod tests {
         assert!(all.len() as u64 > defaults::num("transcript.view_entry_max_bytes"));
         let big = d.join("big.jsonl").to_string_lossy().to_string();
         std::fs::write(&big, &all).unwrap();
-        crate::script::tasks_cache::take_digest_read();
+        crate::transcript::jsonl::take_digest_read();
         let got = ask(&big, window, false, 0).unwrap();
         assert_eq!(got.lines.len(), 60_000, "the answer is whole whether or not the entry is kept");
-        assert_eq!(crate::script::tasks_cache::take_digest_read(), 0, "nothing was hashed for an entry that cannot be kept");
+        assert_eq!(crate::transcript::jsonl::take_digest_read(), 0, "nothing was hashed for an entry that cannot be kept");
         assert!(cache().values().iter().all(|k| k.lines.len() != 60_000), "and it was not kept");
         // a small one is kept, charged for its lines, its slack and its records
         let small = d.join("small.jsonl").to_string_lossy().to_string();
         std::fs::write(&small, lines_file(300, "a")).unwrap();
         ask(&small, window, false, 0);
-        assert!(crate::script::tasks_cache::take_digest_read() > 0, "a keepable entry is sealed");
+        assert!(crate::transcript::jsonl::take_digest_read() > 0, "a keepable entry is sealed");
         let k = cache().values().into_iter().find(|k| k.lines.len() == 300).expect("the small view is kept");
         let floor: usize = k.lines.iter().map(|l| l.weight).sum::<usize>() + k.recs.len() * std::mem::size_of::<Rec>();
         assert!(

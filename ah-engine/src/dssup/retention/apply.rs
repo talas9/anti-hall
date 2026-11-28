@@ -170,7 +170,7 @@ pub fn log_event(home: &Path, rec: &[(&str, OVal)]) {
     if let Some(d) = p.parent() {
         crate::discard::harmless(std::fs::create_dir_all(d)); // keep: logging never breaks retention
     }
-    let mut pairs: Vec<(String, OVal)> = vec![("ts".into(), OVal::Str(crate::checks::agent_scan::iso_utc(super::now_ms() as f64)))];
+    let mut pairs: Vec<(String, OVal)> = vec![("ts".into(), OVal::Str(crate::transcript::jsonl::iso_utc(super::now_ms() as f64)))];
     pairs.extend(rec.iter().map(|(k, v)| ((*k).to_string(), v.clone())));
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
         crate::discard::harmless(writeln!(f, "{}", OVal::Obj(pairs).stringify())); // keep: logging never breaks retention

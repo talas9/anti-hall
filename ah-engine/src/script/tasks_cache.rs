@@ -73,50 +73,7 @@ fn cache() -> &'static BoundedCache<String, Kept> {
     })
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Bytes this thread's [`digest_at`] read since [`take_digest_read`] (tests measure the verification reads with it).
-    static DIGEST_READ: std::cell::Cell<u64> = std::cell::Cell::default();
-}
-
-/// The bytes [`digest_at`] read on this thread since the last call, and reset.
-#[cfg(test)]
-pub(crate) fn take_digest_read() -> u64 {
-    DIGEST_READ.with(std::cell::Cell::take)
-}
-
-pub(crate) fn digest_at(f: &std::fs::File, at: u64, len: u64) -> Option<u64> {
-    use std::hash::Hasher;
-    #[cfg(test)]
-    DIGEST_READ.with(|c| c.set(c.get() + len));
-    let mut b = vec![0u8; len as usize];
-    f.read_exact_at(&mut b, at).ok()?;
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    h.write(&b);
-    Some(h.finish())
-}
-
-/// Where the first line of a window starts: the byte after the first newline at or after `from` (`Ok(None)`: no newline follows,
-/// so the window holds no whole line).
-pub(crate) fn first_line_start(f: &std::fs::File, from: u64, size: u64) -> Option<Option<u64>> {
-    // a line is usually short: look in small steps first, then in larger ones up to the configured chunk
-    let chunk = defaults::num("transcript.evidence_read_chunk_bytes").max(1);
-    let mut step = chunk.min(defaults::num("transcript.tasks_cache_probe_bytes").max(1));
-    let mut at = from;
-    let mut buf: Vec<u8> = Vec::new();
-    while at < size {
-        let n = step.min(size - at) as usize;
-        buf.resize(n, 0);
-        f.read_exact_at(&mut buf, at).ok()?;
-        crate::load::note_scan(n as u64);
-        if let Some(i) = buf.iter().position(|b| *b == b'\n') {
-            return Some(Some(at + i as u64 + 1));
-        }
-        at += n as u64;
-        step = (step * 2).min(chunk);
-    }
-    Some(None)
-}
+pub use crate::transcript::jsonl::{digest_at, first_line_start};
 
 /// Whether a line can change a reconstruction. `record` stores the ids of the task calls the line makes (a line still being
 /// written is judged without recording).

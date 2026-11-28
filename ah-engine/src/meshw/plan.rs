@@ -772,7 +772,7 @@ pub fn record(inv: &Inv, typ: &str, fields: &[(String, OVal)], now: f64) -> Opti
         std::fs::create_dir_all(d).ok()?;
     }
     crate::dssup::suplog::rotate_if_needed(&inv.home);
-    let mut row = vec![("ts".to_string(), s(&crate::checks::agent_scan::iso_utc(now))), ("type".to_string(), s(typ))];
+    let mut row = vec![("ts".to_string(), s(&crate::transcript::jsonl::iso_utc(now))), ("type".to_string(), s(typ))];
     row.extend(fields.iter().cloned());
     let line = format!("{}\n", stringify(&OVal::Obj(row)));
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&p).ok()?;

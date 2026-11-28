@@ -16,20 +16,14 @@ use crate::mem::{BoundedCache, Spec};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::sync::OnceLock;
 
 pub mod lines;
+pub use crate::transcript::jsonl::{LineRead, Res, Unsupported, hhmm, iso_utc, mtime_ms, parse_json, read_line_bounded};
 #[cfg(test)]
 mod tests;
-
-/// The Node hook must decide: this port cannot reproduce JavaScript's answer exactly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Unsupported;
-
-/// A scan result, or the request to defer to Node.
-pub type Res<T> = Result<T, Unsupported>;
 
 /// What a caller controls about one scan (`scanTranscript`'s `opts`).
 #[derive(Debug, Clone, Copy)]
@@ -189,7 +183,6 @@ struct Pats {
     queued: Regex,
     iso_dt: Regex,
     iso_d: Regex,
-    surrogate: Regex,
 }
 
 fn pats() -> std::sync::Arc<Pats> {
@@ -210,7 +203,6 @@ fn pats() -> std::sync::Arc<Pats> {
         queued: jsre::compile(defaults::text("agent_scan.re_queued_message"), false),
         iso_dt: crate::checks::lit_re(defaults::text("agent_scan.re_iso_datetime")),
         iso_d: crate::checks::lit_re(defaults::text("agent_scan.re_iso_date")),
-        surrogate: crate::checks::lit_re(defaults::text("agent_scan.re_surrogate_escape")),
     })
 }
 
@@ -251,27 +243,6 @@ fn is_terminal_status(s: &str) -> bool {
 
 fn in_list(key: &str, name: &str) -> bool {
     defaults::list(key).contains(&name)
-}
-
-/// `JSON.parse`, with the two outcomes a caller needs: not JSON (JavaScript throws too), or JSON that only JavaScript
-/// reads (nesting past serde's limit, a number past f64 range). Text that holds a surrogate escape and that serde rejects is
-/// never called garbage: JavaScript may read it. A line whose only difference is a lone surrogate escape is read as JavaScript
-/// reads it, the surrogate held as U+FFFD (one UTF-16 unit, as the lone surrogate is; see
-/// [`parse_as_js`](crate::checks::guardkit::jsdiff::parse_as_js)), so one such line in a tail is not a scan the engine cannot make.
-pub fn parse_json(s: &str) -> Res<Option<Value>> {
-    match serde_json::from_str::<Value>(s) {
-        Ok(v) => Ok(Some(v)),
-        Err(e) => {
-            let m = e.to_string();
-            if defaults::list("agent_scan.json_unsupported").iter().any(|k| m.contains(k)) {
-                Err(Unsupported)
-            } else if pats().surrogate.is_match(s) {
-                crate::checks::guardkit::jsdiff::parse_as_js(s).map(Some).ok_or(Unsupported)
-            } else {
-                Ok(None)
-            }
-        }
-    }
 }
 
 /// `Date.parse` for the timestamp forms a transcript carries; NaN for text with no digit at all (V8 reads none of
@@ -417,28 +388,6 @@ pub fn home_dir(env: &crate::reqenv::RequestEnv) -> Option<String> {
     env.get(defaults::env_name("home")).filter(|h| h.starts_with('/')).map(str::to_string)
 }
 
-/// `new Date(ms).toISOString()` for a finite time in range.
-pub fn iso_utc(ms: f64) -> String {
-    let t = ms.floor() as i64;
-    let (days, rem) = (t.div_euclid(86_400_000), t.rem_euclid(86_400_000));
-    let (z, doe_era) = (days + 719_468, (days + 719_468).div_euclid(146_097));
-    let doe = z - doe_era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + doe_era * 400 + i64::from(m <= 2);
-    let (h, mi, sec, milli) = (rem / 3_600_000, rem / 60_000 % 60, rem / 1000 % 60, rem % 1000);
-    format!("{y:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{sec:02}.{milli:03}Z")
-}
-
-/// `toISOString().slice(11, 16) + ' UTC'`.
-pub fn hhmm(ms: f64) -> String {
-    let iso = iso_utc(ms);
-    format!("{}{}", iso.get(11..16).unwrap_or("00:00"), defaults::text("agent_scan.utc_suffix"))
-}
-
 /// A string's length in UTF-16 units (`.length`).
 pub fn utf16_len(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
@@ -474,71 +423,6 @@ impl Tail {
     fn read_line(&mut self, buf: &mut Vec<u8>) -> Result<Option<LineRead>, std::io::Error> {
         read_line_bounded(&mut self.r, buf, defaults::num("agent_scan.max_line_bytes"))
     }
-}
-
-/// One line read by [`read_line_bounded`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LineRead {
-    /// Bytes the line took in the file, its newline included: what a reader's offset moves by, whether or not the line was kept.
-    pub len: u64,
-    /// The line ended with a newline (the last line of a file may not).
-    pub newline: bool,
-    /// The line was longer than the bound: `buf` is empty and the rest of the line was read past without being held.
-    pub oversize: bool,
-}
-
-/// The next line of `r` into `buf` (cleared first, newline not kept), holding at most `max` bytes: `None` at the end. A line
-/// longer than `max` is read through the reader's own buffer and dropped, so a single huge `tool_result` line never grows `buf`
-/// (or anything else) past `max`; `LineRead::oversize` says so. `max` 0 holds any line whole (the unbounded read).
-pub fn read_line_bounded<R: BufRead>(r: &mut R, buf: &mut Vec<u8>, max: u64) -> Result<Option<LineRead>, std::io::Error> {
-    buf.clear();
-    let (mut len, mut oversize, mut newline) = (0u64, false, false);
-    loop {
-        let chunk = match r.fill_buf() {
-            Ok(c) => c,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        };
-        if chunk.is_empty() {
-            break;
-        }
-        let (body, used) = match chunk.iter().position(|&b| b == b'\n') {
-            Some(i) => {
-                newline = true;
-                (&chunk[..i], i + 1)
-            }
-            None => (chunk, chunk.len()),
-        };
-        if !oversize {
-            if max > 0 && (buf.len() as u64).saturating_add(body.len() as u64) > max {
-                oversize = true;
-                buf.clear();
-                buf.shrink_to(0);
-            } else {
-                if max > 0 {
-                    // grow by doubling but never past the bound: the default doubling would take up to twice `max`
-                    let need = buf.len() + body.len();
-                    let want = need.max(buf.capacity().saturating_mul(2)).min(max as usize);
-                    buf.reserve_exact(want - buf.len());
-                }
-                buf.extend_from_slice(body);
-            }
-        }
-        len += used as u64;
-        r.consume(used);
-        if newline {
-            break;
-        }
-    }
-    Ok((len > 0).then_some(LineRead { len, newline, oversize }))
-}
-
-/// `fs.statSync(p).mtimeMs`: Node computes `sec * 1000 + nsec / 1e6` in doubles, and so does this (the rounding is part
-/// of the value other state, such as a nudge snapshot, is keyed by).
-pub fn mtime_ms(p: &std::path::Path) -> Option<f64> {
-    use std::os::unix::fs::MetadataExt;
-    let m = std::fs::metadata(p).ok()?;
-    Some(m.mtime() as f64 * 1000.0 + m.mtime_nsec() as f64 / 1e6)
 }
 
 /// `path.basename(p, '.jsonl')`.

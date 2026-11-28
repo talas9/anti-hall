@@ -992,7 +992,7 @@ pub(crate) fn needs_park(st: &WtState) -> bool {
 
 /// `parkBranchName(branch, now)`: `park/<branch>-<yyyymmdd-hhmmss>`.
 fn park_branch_name(branch: &str, now: i64) -> String {
-    let iso = crate::checks::agent_scan::iso_utc(now as f64);
+    let iso = crate::transcript::jsonl::iso_utc(now as f64);
     let stamp: String = iso.chars().filter(|c| *c != '-' && *c != ':').take_while(|c| *c != '.').map(|c| if c == 'T' { '-' } else { c }).collect();
     format!("{}{branch}-{stamp}", text("devswarm_cli.rs_park_prefix"))
 }
@@ -1183,7 +1183,7 @@ fn handover_text(i: &Respawning<'_>) -> String {
         tpl("devswarm_cli.rs_h_old", &[("id", i.id), ("branch", shown)]),
         tpl("devswarm_cli.rs_h_new", &[("new", i.new_branch), ("default", i.default_branch)]),
         tpl("devswarm_cli.rs_h_merge", &[("ref", i.merge_ref), ("parked", parked)]),
-        tpl("devswarm_cli.rs_h_written", &[("at", &crate::checks::agent_scan::iso_utc(i.now as f64))]),
+        tpl("devswarm_cli.rs_h_written", &[("at", &crate::transcript::jsonl::iso_utc(i.now as f64))]),
         String::new(),
         text("devswarm_cli.rs_h_done_head").to_string(),
     ];
