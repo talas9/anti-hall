@@ -129,7 +129,7 @@ fn text(v: ValueRef<'_>) -> Option<String> {
 
 /// `YYYY-MM-DDTHH:MM:SS[.fff]Z` as epoch ms (the engine's one ISO parser, shared with the task-state reader); `None` for any other shape.
 pub fn parse_iso_ms(s: &str) -> Option<i64> {
-    crate::checks::taskstate::tail::parse_iso_ms(s).ok().flatten().map(|f| f as i64)
+    crate::transcript::jsonl::parse_iso_ms(s).ok().flatten().map(|f| f as i64)
 }
 
 fn have_cols(conn: &rusqlite::Connection, table: &str) -> Option<Vec<String>> {

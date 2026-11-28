@@ -66,7 +66,7 @@ impl Iterator for TailLines {
         if self.done {
             return None;
         }
-        match crate::checks::agent_scan::read_line_bounded(&mut self.rd, &mut self.buf, self.line_max) {
+        match crate::transcript::jsonl::read_line_bounded(&mut self.rd, &mut self.buf, self.line_max) {
             Ok(None) | Err(_) => {
                 self.done = true;
                 // a window that ended on a newline has one more, empty, element

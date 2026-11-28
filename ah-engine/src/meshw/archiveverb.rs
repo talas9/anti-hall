@@ -1258,7 +1258,7 @@ fn log_override(inv: &Inv, id: &str, cwd_project: Option<&str>, target: &str) {
         None => inv.home.join(text("mesh_write.dir_anti_hall")).join(text("mesh_write.dir_logs")),
     };
     let mut e = Obj::default();
-    e.put("ts", s(&crate::checks::agent_scan::iso_utc(inv.now as f64)))
+    e.put("ts", s(&crate::transcript::jsonl::iso_utc(inv.now as f64)))
         .put("verb", s(text("devswarm_cli.action_archive")))
         .put("id", s(id))
         .put("cwdProject", cwd_project.map_or(OVal::Null, s))

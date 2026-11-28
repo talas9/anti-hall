@@ -19,6 +19,7 @@
 //! (see its header). The consumers migrate onto it lane by lane; [`index`] goes when the last one has.
 pub mod facts;
 pub mod index;
+pub mod jsonl;
 pub mod persist;
 pub mod reader;
 pub mod record;

@@ -36,8 +36,8 @@ fn the_message_classified_parsers_defer_on_every_class() {
         assert!(crate::checks::replykit::transcript::parse_line(&line).is_err(), "replykit: {name}");
         // the agent scan reads a lone surrogate escape as JavaScript does (U+FFFD in its place, #248); every other class is unsure
         match name {
-            "lone surrogate" => assert!(matches!(crate::checks::agent_scan::parse_json(&line), Ok(Some(_))), "agent_scan: {name}"),
-            _ => assert!(crate::checks::agent_scan::parse_json(&line).is_err(), "agent_scan: {name}"),
+            "lone surrogate" => assert!(matches!(crate::transcript::jsonl::parse_json(&line), Ok(Some(_))), "agent_scan: {name}"),
+            _ => assert!(crate::transcript::jsonl::parse_json(&line).is_err(), "agent_scan: {name}"),
         }
         assert!(crate::checks::jsport::text::parse_line(&line).is_err(), "jsport::text: {name}");
         assert!(matches!(crate::checks::session::jval::parse(&line), crate::checks::session::jval::Parsed::Unsure), "session::jval: {name}");
