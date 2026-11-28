@@ -476,7 +476,7 @@ fn build(ctx: &Ctx<'_>, checks: &[(String, u64)], growth: u64, live: u64, now: u
         "sample_interval_bytes": INTERVAL.load(Relaxed),
         "unrecorded_sampled_bytes": dropped,
         "sites": sites,
-        "allocator": crate::memdiag::allocator_stats(),
+        "allocator": crate::memstat::allocator_stats(),
         "note": crate::defaults::text("diagnostics.burst_dump_note"),
     })
 }

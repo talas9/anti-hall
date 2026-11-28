@@ -172,22 +172,30 @@ mod os {
 #[cfg(not(target_os = "macos"))]
 pub use os::parse_stat;
 
+/// Upward slot: the work counters of the subsystems above this layer (`dswire_*`, the probe and git counters), as name/value pairs;
+/// filled by `init()`. Empty: those counters are absent.
+static THREADS_PROBES: std::sync::OnceLock<fn(&mut dyn FnMut(&str, u64))> = std::sync::OnceLock::new();
+
+/// Fill [`THREADS_PROBES`] (called by `init()`; the first call wins).
+pub fn install_probes(f: fn(&mut dyn FnMut(&str, u64))) {
+    crate::discard::harmless(THREADS_PROBES.set(f).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("THREADS_PROBES");
+}
+
 /// The work counters: what the subsystems did since the process started (cumulative; the report turns them into rates).
 pub fn work() -> Value {
-    use std::sync::atomic::Ordering::Relaxed;
     let mut m = serde_json::Map::new();
-    for (k, v) in crate::dswire::watching::work::snapshot() {
-        m.insert(format!("dswire_{k}"), json!(v));
+    match THREADS_PROBES.get() {
+        Some(f) => f(&mut |k, v| {
+            m.insert(k.to_string(), json!(v));
+        }),
+        None => {
+            crate::registry::missing_slot("THREADS_PROBES");
+        }
     }
     for (k, v) in lk(&TALLY).iter() {
         m.insert(k.clone(), json!(v));
     }
-    m.insert("dswire_reconciles".into(), json!(crate::dswire::global().map_or(0, |w| w.reconciles())));
-    m.insert("probe_files_read".into(), json!(crate::devswarm_rt::sources::PROBE_FILES_READ.load(Relaxed)));
-    m.insert("probe_cache_hits".into(), json!(crate::devswarm_rt::sources::PROBE_CACHE_HITS.load(Relaxed)));
-    m.insert("probe_bytes_read".into(), json!(crate::devswarm_rt::sources::PROBE_BYTES_READ.load(Relaxed)));
-    m.insert("git_runs".into(), json!(crate::dswire::facts::GIT_RUNS.load(Relaxed)));
-    m.insert("git_cache_hits".into(), json!(crate::dswire::facts::GIT_CACHE_HITS.load(Relaxed)));
     Value::Object(m)
 }
 

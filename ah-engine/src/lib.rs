@@ -124,7 +124,24 @@ pub fn init() {
     static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     ONCE.get_or_init(|| {
         defaults::install_schema(defaults::generated_schema());
+        metrics::install_sink(telemetry::emit::in_daemon, |name, labels, by| telemetry::emit::queue(telemetry::emit::counter(name, labels, by)));
+        threads::install_probes(work_probes);
+        memstat::install_refresh(script::recache::refresh_estimate);
     });
+}
+
+/// The work counters of the mesh subsystems, for `threads::work` (the `THREADS_PROBES` slot).
+fn work_probes(put: &mut dyn FnMut(&str, u64)) {
+    use std::sync::atomic::Ordering::Relaxed;
+    for (k, n) in dswire::watching::work::snapshot() {
+        put(&format!("dswire_{k}"), n as u64);
+    }
+    put("dswire_reconciles", dswire::global().map_or(0, |w| w.reconciles()) as u64);
+    put("probe_files_read", devswarm_rt::sources::PROBE_FILES_READ.load(Relaxed) as u64);
+    put("probe_cache_hits", devswarm_rt::sources::PROBE_CACHE_HITS.load(Relaxed) as u64);
+    put("probe_bytes_read", devswarm_rt::sources::PROBE_BYTES_READ.load(Relaxed) as u64);
+    put("git_runs", dswire::facts::GIT_RUNS.load(Relaxed) as u64);
+    put("git_cache_hits", dswire::facts::GIT_CACHE_HITS.load(Relaxed) as u64);
 }
 
 /// What this build can do that an updater must know before it hands work to it (`version --json` lists them): a build fact, not a setting.

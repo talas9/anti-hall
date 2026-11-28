@@ -260,9 +260,9 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ),
     ("src/memstat.rs", "static TL_", "per-thread byte counters initialised to zero (the allocator cannot allocate or read the config): state, not tunables"),
     ("src/main.rs", "static ALLOC", "the global allocator item: a language construct, not a value"),
-    ("src/memdiag.rs", "static ON", "a thread-local flag initialised off: state, not a tunable"),
+    ("src/memstat.rs", "static ON", "a thread-local flag initialised off: state, not a tunable"),
     (
-        "src/memdiag.rs",
+        "src/memstat.rs",
         "static NOTE",
         "a thread-local slot initialised empty (the checks and transcript path of the request in progress): state, not a tunable",
     ),

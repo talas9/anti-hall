@@ -10,127 +10,15 @@
 //! Nothing here changes a decision; every function is best-effort and a failed write is dropped.
 use crate::defaults;
 use serde_json::{Value, json};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
-/// Allocator figures in bytes; `None` where the build has no jemalloc statistics.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Alloc {
-    /// Bytes the program has allocated (`stats.allocated`).
-    pub allocated: u64,
-    /// Bytes in pages the allocator holds resident (`stats.resident`).
-    pub resident: u64,
-}
-
-#[cfg(any(all(target_os = "macos", target_arch = "aarch64"), all(target_os = "linux", target_env = "gnu")))]
-mod je {
-    use tikv_jemalloc_sys::mallctl;
-
-    fn read(name: &str) -> Option<u64> {
-        let key = std::ffi::CString::new(name).ok()?;
-        let mut v: usize = 0;
-        let mut len = std::mem::size_of::<usize>();
-        // SAFETY: `key` is NUL-terminated, `v` is a writable `usize` of `len` bytes, and no value is written (null, 0).
-        let rc = unsafe { mallctl(key.as_ptr(), (&mut v as *mut usize).cast(), &mut len, std::ptr::null_mut(), 0) };
-        (rc == 0).then_some(v as u64)
-    }
-
-    /// Statistics are cached until the epoch is advanced.
-    fn advance() {
-        let key = c"epoch";
-        let mut new: u64 = 1;
-        let mut old: u64 = 0;
-        let mut len = std::mem::size_of::<u64>();
-        // SAFETY: `key` is NUL-terminated; `old` and `new` are `u64` as jemalloc's `epoch` expects, `len` is the size of `old`.
-        unsafe { mallctl(key.as_ptr(), (&mut old as *mut u64).cast(), &mut len, (&mut new as *mut u64).cast(), std::mem::size_of::<u64>()) };
-    }
-
-    /// `arenas.<key>` / `arena.<ALL>.<key>` hold a signed size (`ssize_t`).
-    fn read_signed(name: &str) -> Option<i64> {
-        let key = std::ffi::CString::new(name).ok()?;
-        let mut v: isize = 0;
-        let mut len = std::mem::size_of::<isize>();
-        // SAFETY: `key` is NUL-terminated, `v` is a writable `isize` of `len` bytes, and no value is written (null, 0).
-        let rc = unsafe { mallctl(key.as_ptr(), (&mut v as *mut isize).cast(), &mut len, std::ptr::null_mut(), 0) };
-        (rc == 0).then_some(v as i64)
-    }
-
-    fn write_signed(name: &str, value: i64) -> Result<(), i32> {
-        let key = std::ffi::CString::new(name).map_err(|_| -1)?;
-        let mut v = value as isize;
-        // SAFETY: `key` is NUL-terminated; `v` is an `isize` of the size passed, as these controls expect; nothing is read back.
-        let rc = unsafe { mallctl(key.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut(), (&mut v as *mut isize).cast(), std::mem::size_of::<isize>()) };
-        if rc == 0 { Ok(()) } else { Err(rc) }
-    }
-
-    /// `arenas.narenas`, an `unsigned`.
-    fn narenas() -> u32 {
-        let mut v: u32 = 0;
-        let mut len = std::mem::size_of::<u32>();
-        // SAFETY: the key is NUL-terminated, `v` is a writable `u32` of `len` bytes, and no value is written (null, 0).
-        let rc = unsafe { mallctl(c"arenas.narenas".as_ptr(), (&mut v as *mut u32).cast(), &mut len, std::ptr::null_mut(), 0) };
-        if rc == 0 { v } else { 0 }
-    }
-
-    /// The default decay of new arenas for `key`, if the control exists.
-    pub fn default_decay(key: &str) -> Option<i64> {
-        read_signed(&format!("arenas.{key}"))
-    }
-
-    /// Set decay `key` for the defaults of new arenas and for every arena that exists. `arena.<i>.<key>` does not accept the
-    /// all-arenas index (it indexes past the arena table), so each index below `arenas.narenas` is written; one the allocator has
-    /// not created yet refuses (`EFAULT`) and picks up the new default when it is created.
-    pub fn set_decay(key: &str, ms: i64) -> Result<(), i32> {
-        write_signed(&format!("arenas.{key}"), ms)?;
-        for i in 0..narenas() {
-            crate::discard::harmless(write_signed(&format!("arena.{i}.{key}"), ms)); // keep: an arena not created yet refuses and takes the default
-        }
-        Ok(())
-    }
-
-    pub fn alloc() -> Option<super::Alloc> {
-        if crate::memstat::active_allocator() == crate::memstat::Allocator::System {
-            return None;
-        }
-        advance();
-        Some(super::Alloc { allocated: read("stats.allocated")?, resident: read("stats.resident")? })
-    }
-
-    pub fn detail() -> serde_json::Value {
-        if crate::memstat::active_allocator() == crate::memstat::Allocator::System {
-            return serde_json::json!({"active": "system", "jemalloc": "n/a"});
-        }
-        advance();
-        let mut m = serde_json::Map::new();
-        for k in ["allocated", "active", "metadata", "resident", "mapped", "retained"] {
-            m.insert(k.into(), read(&format!("stats.{k}")).map_or(serde_json::Value::Null, Into::into));
-        }
-        for k in crate::defaults::list("daemon.malloc_decay_keys") {
-            m.insert(k.into(), default_decay(k).map_or(serde_json::Value::Null, Into::into));
-        }
-        serde_json::json!({"active": crate::memstat::active_allocator().as_str(), "jemalloc": serde_json::Value::Object(m)})
-    }
-}
-
-#[cfg(not(any(all(target_os = "macos", target_arch = "aarch64"), all(target_os = "linux", target_env = "gnu"))))]
-mod je {
-    pub fn default_decay(_: &str) -> Option<i64> {
-        None
-    }
-    pub fn set_decay(_: &str, _: i64) -> Result<(), i32> {
-        Err(-1)
-    }
-    pub fn alloc() -> Option<super::Alloc> {
-        None
-    }
-    pub fn detail() -> serde_json::Value {
-        serde_json::Value::Null
-    }
-}
+pub use crate::memstat::{Alloc, allocator_stats, je, note_check_mem};
+use crate::memstat::{NOTE, ON, Note};
 
 /// The C library's allocator totals (what jemalloc's figures leave out: bundled SQLite and anything else that calls `malloc`).
 #[derive(Debug, Clone, Copy, Default)]
@@ -273,11 +161,6 @@ fn sqlite_status(op: i32) -> i64 {
     if rc == 0 { cur } else { -1 }
 }
 
-/// The active allocator and jemalloc statistics, or `jemalloc: "n/a"` when the system allocator is active.
-pub fn allocator_stats() -> Value {
-    je::detail()
-}
-
 // ---- per-request log -----------------------------------------------------------------------------------------------
 
 /// What was measured when a request started.
@@ -304,19 +187,6 @@ fn probe() -> Probe {
     }
 }
 
-#[derive(Default)]
-struct Note {
-    checks: Vec<String>,
-    /// Per check call: its name, the most it grew the heap and the bytes it allocated (`diagnostics.check_mem`).
-    check_mem: Vec<(String, u64, u64)>,
-    transcript: Option<String>,
-}
-
-thread_local! {
-    static ON: Cell<bool> = const { Cell::new(false) };
-    static NOTE: RefCell<Note> = RefCell::new(Note::default());
-}
-
 /// Start measuring a request on this thread; `None` (and nothing noted afterwards) when the log is off.
 pub fn begin(on: bool) -> Option<Before> {
     ON.with(|c| c.set(on));
@@ -331,18 +201,6 @@ pub fn note_check(id: &str) {
             let mut n = n.borrow_mut();
             if !n.checks.iter().any(|c| c == id) {
                 n.checks.push(id.to_string());
-            }
-        });
-    }
-}
-
-/// A check of the request in progress on this thread allocated `alloc` bytes and grew the heap by at most `peak`.
-pub fn note_check_mem(id: &str, peak: u64, alloc: u64) {
-    if ON.with(Cell::get) {
-        NOTE.with(|n| {
-            let mut n = n.borrow_mut();
-            if n.check_mem.len() < defaults::num("diagnostics.mem_log_checks_cap") as usize {
-                n.check_mem.push((id.to_string(), peak, alloc));
             }
         });
     }

@@ -4,14 +4,6 @@ edge agents -> ops agents/ctl.rs web::actions::finish
 edge agents -> ops agents/wake.rs web::actions::register
 edge core -> daemon health.rs dispatch::stopchan::health_to_context
 edge core -> ipc defaults/load.rs client::daemon_down_marked
-edge core -> mesh threads.rs devswarm_rt::sources::PROBE_BYTES_READ
-edge core -> mesh threads.rs devswarm_rt::sources::PROBE_CACHE_HITS
-edge core -> mesh threads.rs devswarm_rt::sources::PROBE_FILES_READ
-edge core -> mesh threads.rs dswire::facts::GIT_CACHE_HITS
-edge core -> mesh threads.rs dswire::facts::GIT_RUNS
-edge core -> mesh threads.rs dswire::global
-edge core -> mesh threads.rs dswire::watching::work
-edge core -> ops burst.rs memdiag::allocator_stats
 edge core -> scan defaults/load.rs dispatch::table
 edge core -> scan defaults/load.rs hookcfg::check_shipped
 edge core -> scan error.rs dispatch::table::hosts
@@ -32,11 +24,6 @@ edge core -> scan procwatch/resource.rs checks::git::util
 edge core -> scan procwatch/resource.rs checks::guardkit::msg
 edge core -> scan procwatch/resource.rs checks::guardkit::settings
 edge core -> scan reqenv.rs checks::run_env_guarded
-edge core -> script memstat.rs script::recache::refresh_estimate
-edge core -> store metrics.rs telemetry::emit::counter
-edge core -> store metrics.rs telemetry::emit::in_daemon x2
-edge core -> store metrics.rs telemetry::emit::queue
-edge core -> store metrics.rs telemetry::emit::write_child_counts
 edge host -> ops checks/mod.rs memdiag::note_check_mem
 edge host -> ops script/host_port.rs setup::jev_setup::review x2
 edge ipc -> daemon client.rs dispatch::no_node_answer
