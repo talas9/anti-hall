@@ -7,6 +7,7 @@ const NOW: i64 = 1_790_000_000_000;
 const MIN: i64 = 60_000;
 
 fn home(tag: &str) -> PathBuf {
+    crate::init(); // the mesh store and plan writers are a registry slot
     let h = crate::testtmp::path(format!("ah-sweep-{tag}-{}", std::process::id()));
     crate::discard::harmless(std::fs::remove_dir_all(&h));
     std::fs::create_dir_all(&h).unwrap();
@@ -454,7 +455,7 @@ fn the_realtime_state_answers_archived_paused_and_ci_without_the_sweep_deriving_
         let h = home(tag);
         fixture(&h, plan(40), &six_tools(NOW - 45 * MIN));
         mesh_store(&h, &[("kid", NOW - 90 * MIN, "parent", false)]);
-        let r = sweep_rt(&h, &env("on", "off", "off"), NOW, None, Some(&snap));
+        let r = sweep_rt(&h, &env("on", "off", "off"), NOW, None, Some(&|id, wt| crate::dswire::jevhost::rt_of(&snap, id, wt, NOW)));
         (r["decided"][0]["rule"].clone(), r["decided"][0]["label"].clone())
     };
     assert_eq!(run("rt-archived", rt_snap(true, false, None)).0, "child_archived");

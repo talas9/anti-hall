@@ -456,17 +456,7 @@ pub fn jev_record_answered(inv: &Inv, from: &str, to: &str) {
     }
 }
 
-/// `shiftRotated(p, keep)` once `p` is over `max` bytes: `p.(keep-1)` onto `p.keep`, ..., `p` onto `p.1`.
-pub(crate) fn rotate_if_over(p: &Path, max: u64, keep: u64) {
-    if std::fs::metadata(p).map_or(true, |m| m.len() <= max) {
-        return;
-    }
-    let gen_path = |n: u64| PathBuf::from(format!("{}.{n}", p.display()));
-    for i in (1..keep.max(1)).rev() {
-        crate::discard::harmless(std::fs::rename(gen_path(i), gen_path(i + 1))); // keep: a gap in the chain is fine
-    }
-    crate::discard::harmless(std::fs::rename(p, gen_path(1))); // keep: on failure the row lands in the oversized file
-}
+pub(crate) use crate::rotate::rotate_if_over;
 
 /// A freshly sent direct message is queued for Jev arrival labelling; the scheduled job
 /// `jev_arrival` drains the queue, so the send never waits for Jev. Disabled or already-labelled texts write nothing.

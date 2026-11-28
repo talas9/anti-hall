@@ -182,7 +182,7 @@ fn paths(home: &Path) -> Paths {
 /// `hashMessage(text)`: the first `mesh_write.jev_hash_hex` hex digits of the SHA-256 of the text.
 pub fn hash_message(text: &str) -> String {
     let d = ring::digest::digest(&ring::digest::SHA256, text.as_bytes());
-    crate::meshw::store::hex(d.as_ref()).chars().take(defaults::num("mesh_write.jev_hash_hex") as usize).collect()
+    crate::hex::hex(d.as_ref()).chars().take(defaults::num("mesh_write.jev_hash_hex") as usize).collect()
 }
 
 fn js_len(s: &str) -> usize {
@@ -293,7 +293,7 @@ fn append_log(p: &Paths, keep: u64, hash: &str, l: &Label) {
     if let Some(dir) = p.log.parent() {
         crate::discard::harmless(std::fs::create_dir_all(dir)); // keep: the triage log is advisory
     }
-    crate::meshw::common::rotate_if_over(&p.log, defaults::num("mesh_write.jev_triage_log_max_bytes"), keep);
+    crate::rotate::rotate_if_over(&p.log, defaults::num("mesh_write.jev_triage_log_max_bytes"), keep);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p.log) {
         use std::io::Write;
         crate::discard::harmless(f.write_all(format!("{}\n", json::stringify(&J::Obj(row))).as_bytes())); // keep: the triage log is advisory

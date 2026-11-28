@@ -17,6 +17,7 @@ pub mod cli;
 pub mod consume;
 pub mod facts;
 pub mod gate;
+pub mod jevhost;
 pub mod live;
 pub mod nudges;
 pub mod stall;
@@ -131,7 +132,8 @@ pub type JevSweeper = Arc<dyn Fn(&Path, &[String], &Arc<crate::devswarm_rt::stat
 /// The production sweeper: the engine's own Jev sweep under the process environment.
 fn sweep_jev(home: &Path, only: &[String], snap: &Arc<crate::devswarm_rt::state::Snapshot>) {
     let env = crate::jev::settings::Env::process();
-    crate::jev::sweep::sweep_rt(home, &env, now_ms(), Some(only), Some(snap));
+    let now = now_ms();
+    crate::jev::sweep::sweep_rt(home, &env, now, Some(only), Some(&|id, wt| jevhost::rt_of(snap, id, wt, now)));
 }
 
 /// Resolves the `devswarm_rt.mode` in force now.

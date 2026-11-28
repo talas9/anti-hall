@@ -11,7 +11,6 @@
 use super::evidence;
 use super::settings::{Env, Mode};
 use crate::defaults;
-use crate::mesh::MeshReader;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -247,6 +246,35 @@ fn ci(wt: &str, now: i64) -> Option<(bool, Vec<String>)> {
     Some((runs.iter().any(is_running), lines))
 }
 
+/// What the sweep needs from the layers above it (the mesh store and the plan/supervision files of the mesh writers), filled
+/// once by `init()` through [`install_host`] (registry slot `JEV_SWEEP_HOST`). An empty slot means no mesh coverage and no effect
+/// written, and logs one `registry_missing` line.
+#[derive(Clone, Copy)]
+pub struct Host {
+    /// `(sent by id, last message to id)` of the mesh store file at the path, `None` when it cannot be read.
+    pub mesh_facts: fn(&Path, &str, u64) -> Option<(Vec<Value>, Vec<Value>)>,
+    /// One supervision-log event line for the plan owner (skipped by the callee while the log wants rotating): `(home, env, now, type, fields)`.
+    pub log_event: fn(&Path, &std::collections::HashMap<String, String>, i64, &str, &[(String, crate::checks::guardkit::ojson::OVal)]),
+    /// Write `inferred_step` into the plan `key` under the plan lock: `(home, env, now, key, step)`; true when it was written.
+    pub set_inferred_step: fn(&Path, &std::collections::HashMap<String, String>, i64, &str, i64) -> bool,
+}
+
+static HOST: std::sync::OnceLock<Host> = std::sync::OnceLock::new();
+
+/// Fill [`HOST`] (called by `init()`; the first call wins).
+pub fn install_host(h: Host) {
+    crate::discard::harmless(HOST.set(h).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("JEV_SWEEP_HOST");
+}
+
+pub(super) fn host() -> Option<Host> {
+    let h = HOST.get().copied();
+    if h.is_none() {
+        crate::registry::missing_slot("JEV_SWEEP_HOST");
+    }
+    h
+}
+
 struct MeshFacts {
     unanswered: bool,
     newer: bool,
@@ -258,9 +286,7 @@ fn mesh(base: &Path, desc: &Value, id: &str, now: i64) -> Option<MeshFacts> {
     let store = base.join(path_cfg("store"));
     let repo = desc["repoKey"].as_str().or(desc["ownerKey"].as_str()).filter(|k| !k.is_empty());
     let db = repo.map_or_else(|| store.join(path_cfg("store_file")), |k| store.join(k).join(path_cfg("store_file")));
-    let r = MeshReader::open(&db).ok()?;
-    let sent = r.sent_by(id, lim("mesh_sent") as u64).ok()?;
-    let inbound = r.last_messages(id, 1).ok()?;
+    let (sent, inbound) = (host()?.mesh_facts)(&db, id, lim("mesh_sent") as u64)?;
     let (last_out, last_in) = (sent.last(), inbound.last());
     let last_q = sent.iter().rev().find(|m| m["needsReply"] == Value::Bool(true));
     let in_ts = last_in.and_then(|m| num(m, "ts")).unwrap_or(0);
@@ -316,23 +342,6 @@ pub struct Rt {
     pub ci: Option<(bool, String)>,
     /// The linked PR's number.
     pub pr: Option<i64>,
-}
-
-fn rt_of(snap: &crate::devswarm_rt::Snapshot, id: &str, wt: &str, now: i64) -> Option<Rt> {
-    use crate::devswarm_rt::state::{Ci, Lifecycle, Paused};
-    let cfg = crate::devswarm_rt::Cfg::from_defaults();
-    let w = snap.workspaces.get(id).or_else(|| snap.workspaces.values().find(|w| !wt.is_empty() && w.worktree.as_deref() == Some(wt)))?;
-    let fresh = |observed: i64| now.saturating_sub(observed) <= cfg.stale_ms;
-    let finished = fresh(w.lifecycle.observed_ms) && matches!(w.lifecycle.value, Lifecycle::Archived | Lifecycle::Closed | Lifecycle::Hidden);
-    let paused = fresh(w.paused.observed_ms) && matches!(w.paused.value, Paused::Yes(_));
-    let pr = w.pr.value.as_ref().filter(|_| fresh(w.pr.observed_ms));
-    let ci = pr.and_then(|p| match p.checks {
-        Ci::Running => Some((true, "running".to_string())),
-        Ci::Passing => Some((false, "passing".to_string())),
-        Ci::Failing => Some((false, "failing".to_string())),
-        Ci::Unknown => None,
-    });
-    Some(Rt { finished, paused, ci, pr: pr.and_then(|p| p.number) })
 }
 
 impl Child {
@@ -545,9 +554,9 @@ pub fn sweep_only(home: &Path, env: &Env, now: i64, only: Option<&[String]>) -> 
     sweep_rt(home, env, now, only, None)
 }
 
-/// [`sweep_only`] with the DevSwarm realtime snapshot, when the caller has one: what it already knows about a workspace (archived,
+/// [`sweep_only`] with the DevSwarm realtime lookup `(id, worktree) -> Rt`, when the caller has one (it reads its snapshot): what it already knows about a workspace (archived,
 /// paused, the linked PR's CI) is used instead of being derived again.
-pub fn sweep_rt(home: &Path, env: &Env, now: i64, only: Option<&[String]>, rt: Option<&crate::devswarm_rt::Snapshot>) -> Value {
+pub fn sweep_rt(home: &Path, env: &Env, now: i64, only: Option<&[String]>, rt: Option<&dyn Fn(&str, &str) -> Option<Rt>>) -> Value {
     let ids: Vec<&str> = defaults::list("sweep.integrations");
     let live: Vec<&str> = ids.iter().copied().filter(|id| super::shared::mode_of(home, env, id) != Mode::Off).collect();
     if live.is_empty() {
@@ -632,7 +641,7 @@ pub fn sweep_rt(home: &Path, env: &Env, now: i64, only: Option<&[String]>, rt: O
             rt: None,
         };
         let wt = child.wt();
-        child.rt = rt.and_then(|s| rt_of(s, &id, &wt, now));
+        child.rt = rt.and_then(|f| f(&id, &wt));
         for (integ, subject) in due {
             let req = match integ {
                 "devswarmWaitKind" => wait_kind(&mut child),

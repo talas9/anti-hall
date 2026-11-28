@@ -54,6 +54,7 @@ pub mod gitcache;
 pub mod handovers;
 pub mod hcguard;
 pub mod health;
+pub mod hex;
 pub mod hookcfg;
 pub mod hookio;
 pub mod hooksgen;
@@ -94,6 +95,7 @@ pub mod testkit;
 pub mod registry;
 pub mod reqenv;
 pub mod roles;
+pub mod rotate;
 pub mod rules;
 pub mod schedule;
 pub mod script;
@@ -144,6 +146,7 @@ pub fn init() {
         funnel::install_tail(script::host::tail_entries);
         rules::install_compose(skillgen::compose);
         obs::diagverbs::install_transcript_path(agents::transcript_path);
+        jev::sweep::install_host(dswire::jevhost::host());
         procwatch::shared::install_settings(checks::guardkit::settings::get_bool, checks::guardkit::settings::get_number, checks::guardkit::settings::get_enum);
     });
 }

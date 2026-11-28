@@ -15,7 +15,6 @@
 use super::evidence::Outcome;
 use super::*;
 use crate::checks::guardkit::ojson::OVal;
-use crate::meshw::common::Inv;
 
 fn act_str(k: &str) -> &'static str {
     defaults::raw("sweep.act").str_field(k)
@@ -48,17 +47,6 @@ pub(super) struct Ctx<'a> {
 impl Ctx<'_> {
     fn stray_file(&self) -> PathBuf {
         self.base.join(act_str("stray_dir")).join(format!("{}{}", self.key, path_cfg("plan_ext")))
-    }
-    fn inv(&self) -> Inv {
-        Inv {
-            home: self.home.to_path_buf(),
-            env: self.env.to_map(),
-            cwd: String::new(),
-            now: self.now,
-            stdin: None,
-            write_home: self.home.to_path_buf(),
-            store_override: None,
-        }
     }
 }
 
@@ -188,12 +176,9 @@ fn attach(ctx: &Ctx, hosts: &[&str], note: &Value, advisory: bool) -> (bool, Opt
 }
 
 fn log_event(ctx: &Ctx, typ: &str, fields: Vec<(&str, OVal)>) {
-    let inv = ctx.inv();
-    if crate::meshw::plan::log_needs_rotation(&inv) {
-        return; // Node rotates the log; the engine only appends
-    }
+    let Some(h) = host() else { return };
     let f: Vec<(String, OVal)> = fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-    crate::meshw::plan::record(&inv, typ, &f, ctx.now as f64);
+    (h.log_event)(ctx.home, &ctx.env.to_map(), ctx.now, typ, &f);
 }
 
 fn s(x: &str) -> OVal {
@@ -263,16 +248,7 @@ pub(super) fn apply(ctx: &Ctx, integ: &str, o: &Outcome) -> Option<(Value, &'sta
             if n < 1 || n > steps || ctx.plan["inferred_step"].as_i64() == Some(n) {
                 return None;
             }
-            let wrote = crate::meshw::plan::update_with(&ctx.inv(), ctx.key, |cur| {
-                Ok(match cur {
-                    Some(mut p) if p.get("inferred_step").is_none_or(|v| !matches!(v, OVal::Num(x) if *x == n as f64)) => {
-                        p.set("inferred_step", OVal::Num(n as f64));
-                        ((), Some(p))
-                    }
-                    _ => ((), None),
-                })
-            });
-            let written = matches!(wrote, Ok(Some((_, Some(_)))));
+            let written = host().is_some_and(|h| (h.set_inferred_step)(ctx.home, &ctx.env.to_map(), ctx.now, ctx.key, n));
             let cur = current_step(ctx.plan).and_then(|c| c["n"].as_i64());
             event(cur == Some(n));
             written.then_some((Value::Null, "inferred_step"))

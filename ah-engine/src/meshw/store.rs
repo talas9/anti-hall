@@ -471,10 +471,7 @@ pub fn mesh_message_hash(from: Option<&str>, to: Option<&str>, mtype: &str, urge
     format!("{}{}", defaults::text("mesh_write.mesh_hash_prefix"), hex(d.as_ref()))
 }
 
-/// Lowercase hex.
-pub fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
+pub use crate::hex::hex;
 
 /// `appendMeshMessage(store, fields)`'s mapping to a physical row: a direct lands in the recipient's partition, a
 /// broadcast (heartbeat included) in the shared broadcast partition.
