@@ -21,6 +21,7 @@ pub mod cfgstore;
 pub mod checks;
 pub mod cli;
 pub mod client;
+pub mod clientcfg;
 pub mod compat;
 pub mod config;
 pub mod crash;
@@ -37,6 +38,7 @@ pub mod devswarm_rt;
 pub mod diag;
 pub mod discard;
 pub mod dispatch;
+pub mod dispatch_rows;
 pub mod docs;
 pub mod doctor;
 pub mod dsact;
@@ -56,6 +58,7 @@ pub mod hookcfg;
 pub mod hookio;
 pub mod hooksgen;
 pub mod impact;
+pub mod isotime;
 pub mod install;
 pub mod jev;
 pub mod judge;
@@ -127,6 +130,14 @@ pub fn init() {
         metrics::install_sink(telemetry::emit::in_daemon, |name, labels, by| telemetry::emit::queue(telemetry::emit::counter(name, labels, by)));
         threads::install_probes(work_probes);
         memstat::install_refresh(script::recache::refresh_estimate);
+        health::install_binguard(health::BinGuardHooks {
+            cooldown_binary_replaced: binguard::cooldown_binary_replaced,
+            last_rollback: binguard::last_rollback,
+            on_crashloop_trip: binguard::on_crashloop_trip,
+        });
+        health::install_stop_context(dispatch::stopchan::health_to_context);
+        defaults::install_hooks_validator(hookcfg::check_shipped);
+        defaults::install_daemon_down(client::daemon_down_marked);
         procwatch::shared::install_settings(checks::guardkit::settings::get_bool, checks::guardkit::settings::get_number, checks::guardkit::settings::get_enum);
     });
 }

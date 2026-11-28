@@ -4,7 +4,7 @@
 pub mod exits;
 pub mod starts;
 
-use crate::config::ClientConfig;
+use crate::clientcfg::ClientConfig;
 use crate::defaults;
 use crate::paths;
 use regex::Regex;
@@ -429,7 +429,7 @@ pub fn crash_summary(report: &Value) -> String {
         _ => missing.to_string(),
     };
     let crumb = &report["breadcrumb"];
-    let ts = report.get("ts").and_then(Value::as_i64).map_or_else(|| missing.to_string(), crate::checks::taskkit::time::iso);
+    let ts = report.get("ts").and_then(Value::as_i64).map_or_else(|| missing.to_string(), crate::isotime::iso);
     let mem_mb = crumb["memory"]["footprint_kb"].as_u64().map_or_else(|| missing.to_string(), |kb| (kb / 1024).to_string());
     defaults::render(
         "msg.crash_summary",
@@ -791,6 +791,63 @@ pub(crate) fn reap_marker_at(boot_ms: Option<u64>) {
 #[cfg(test)]
 pub(crate) static STATE_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+// ---- upward slots (#848): what the binary guard and the Stop channel answer, filled by `init()` -----------------------
+
+/// The binary guard's side of the crash-loop rule (`binguard`, a higher layer): the three calls the rule makes.
+#[derive(Clone, Copy)]
+pub struct BinGuardHooks {
+    /// True (and the cooldown stamp dropped) when the binary that tripped the rule has been replaced.
+    pub cooldown_binary_replaced: fn() -> bool,
+    /// The last roll-back the integrity check recorded, as one line (empty when none).
+    pub last_rollback: fn() -> String,
+    /// The rule just tripped: whether a roll-back to the last known-good binary was requested.
+    pub on_crashloop_trip: fn() -> bool,
+}
+
+/// The `HEALTH_BINGUARD` slot, filled by `init()`. Empty: no replaced-binary reset, no roll-back, no last roll-back line (the
+/// cooldown then just runs its time out, the safe direction).
+static HEALTH_BINGUARD: std::sync::OnceLock<BinGuardHooks> = std::sync::OnceLock::new();
+
+/// Fill [`HEALTH_BINGUARD`] (called by `init()`; the first call wins).
+pub fn install_binguard(h: BinGuardHooks) {
+    crate::discard::harmless(HEALTH_BINGUARD.set(h).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("HEALTH_BINGUARD");
+}
+
+fn binguard() -> Option<BinGuardHooks> {
+    #[cfg(test)]
+    crate::init();
+    let h = HEALTH_BINGUARD.get().copied();
+    if h.is_none() {
+        crate::registry::missing_slot("HEALTH_BINGUARD");
+    }
+    h
+}
+
+/// Whether a Stop advisory goes to `additionalContext`: the dispatcher's Stop-channel rule (`host`, `event`, payload, the reply so far, the text).
+type StopContext = fn(&str, &str, &str, &str, &str) -> bool;
+
+/// The `HEALTH_STOP_CONTEXT` slot, filled by `init()`. Empty: the advisory stays on `systemMessage` (the pre-channel behaviour).
+static HEALTH_STOP_CONTEXT: std::sync::OnceLock<StopContext> = std::sync::OnceLock::new();
+
+/// Fill [`HEALTH_STOP_CONTEXT`] (called by `init()`; the first call wins).
+pub fn install_stop_context(f: StopContext) {
+    crate::discard::harmless(HEALTH_STOP_CONTEXT.set(f).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("HEALTH_STOP_CONTEXT");
+}
+
+fn stop_context(host: &str, event: &str, raw: &str, existing: &str, text: &str) -> bool {
+    #[cfg(test)]
+    crate::init();
+    match HEALTH_STOP_CONTEXT.get() {
+        Some(f) => f(host, event, raw, existing, text),
+        None => {
+            crate::registry::missing_slot("HEALTH_STOP_CONTEXT");
+            false
+        }
+    }
+}
+
 // ---- crash-loop protection (daemon deaths) -------------------------------------------------------
 
 fn halted(key: &str) -> Option<Duration> {
@@ -809,7 +866,7 @@ fn halt(key: &str, cooldown: Duration) {
 /// Time left in a crash-loop cooldown, if one is active.
 pub fn crashloop_remaining() -> Option<Duration> {
     let left = halted("crashloop_until")?;
-    if crate::binguard::cooldown_binary_replaced() {
+    if binguard().is_some_and(|b| (b.cooldown_binary_replaced)()) {
         clear_crashloop();
         return None;
     }
@@ -841,7 +898,7 @@ pub fn crashloop_tripped(cfg: &ClientConfig) -> bool {
     // say which rule fired: the crashes within their window, or the starts within theirs
     let (n, window) = if starts >= cfg.spawn_n && starts >= n { (starts, cfg.spawn_window) } else { (n, cfg.crash_window) };
     halt("crashloop_until", cfg.crash_cooldown);
-    let rolled = crate::binguard::on_crashloop_trip();
+    let rolled = binguard().is_some_and(|b| (b.on_crashloop_trip)());
     // a crash loop caused by the environment keeps that cause; otherwise it is a permanent failure
     let env_code = events().into_iter().rev().find(|e| crashy().contains(&e.kind.as_str())).filter(|e| classify(&e.code).0 == Class::Env).map(|e| e.code);
     let reason = defaults::render("msg.reason_crashloop", &[("n", &n.to_string()), ("secs", &window.as_secs().to_string())]);
@@ -1048,7 +1105,7 @@ fn summary_from(ev: &[Event], now: u64, loop_left: Option<Duration>, breaker_lef
         "system_restarts": {"total": system_restarts, "last": last("system_restart")},
         "crashloop": {"tripped": loop_left.is_some(), "remaining_s": loop_left.map(|d| d.as_secs() + 1), "last_trip": last("crashloop")},
         "breaker": {"open": breaker_left.is_some(), "remaining_s": breaker_left.map(|d| d.as_secs() + 1), "last_open": last("breaker_open")},
-        "rollback": {"last": crate::binguard::last_rollback(), "last_request": last("rollback_request")},
+        "rollback": {"last": binguard().map_or_else(String::new, |b| (b.last_rollback)()), "last_request": last("rollback_request")},
         "fallbacks": {"total": total(&fallbacks), "by_reason": fallbacks},
         "defaults": {"total": total(&defaults_fb), "by_reason": defaults_fb, "last": last_defaults},
         "last_crash": last_crash(),
@@ -1148,12 +1205,12 @@ pub fn merge_advisory(event: &str, existing: &str, text: &str) -> Option<String>
 }
 
 /// [`merge_advisory`] for a call of `host` with payload `raw` (the dispatcher knows both): a Stop advisory goes to `additionalContext` (it reaches
-/// the model) when the Stop channel is on for it and its cap and pending-work guard allow it (`dispatch::stopchan::health_to_context`, GH #540),
+/// the model) when the Stop channel is on for it and its cap and pending-work guard allow it (the `HEALTH_STOP_CONTEXT` slot, `dispatch::stopchan::health_to_context`, GH #540),
 /// else to `systemMessage` as before.
 pub fn merge_advisory_for(host: &str, event: &str, raw: &str, existing: &str, text: &str) -> Option<String> {
     let mut v: Value = if existing.trim().is_empty() { json!({}) } else { serde_json::from_str(existing).ok()? };
     let obj = v.as_object_mut()?;
-    if defaults::list("health.context_events").contains(&event) || crate::dispatch::stopchan::health_to_context(host, event, raw, existing, text) {
+    if defaults::list("health.context_events").contains(&event) || stop_context(host, event, raw, existing, text) {
         let hso = obj.entry("hookSpecificOutput").or_insert_with(|| json!({}));
         let h = hso.as_object_mut()?;
         h.entry("hookEventName").or_insert_with(|| json!(event));
@@ -1238,7 +1295,7 @@ mod tests {
     fn hung_kills_under_load_never_latch_the_crash_loop_but_idle_ones_still_do() {
         let _turn = STATE_TURN.lock().unwrap_or_else(|e| e.into_inner());
         let prev = std::env::var_os("AH_ENGINE_DIR");
-        let cfg = crate::config::ClientConfig::from_env();
+        let cfg = crate::clientcfg::ClientConfig::from_env();
         let dead_pid = || {
             let mut c = std::process::Command::new("true").spawn().expect("spawn true");
             c.wait().expect("wait");
@@ -1285,7 +1342,7 @@ mod tests {
     fn rss_exits_under_load_never_latch_the_crash_loop_but_idle_ones_still_do() {
         let _turn = STATE_TURN.lock().unwrap_or_else(|e| e.into_inner());
         let prev = std::env::var_os("AH_ENGINE_DIR");
-        let cfg = crate::config::ClientConfig::from_env();
+        let cfg = crate::clientcfg::ClientConfig::from_env();
         let run = |name: &str, load: Option<f64>| -> bool {
             let dir = crate::testtmp::path(format!("ah-r0-rss-{name}-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();

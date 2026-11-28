@@ -13,7 +13,7 @@
 //! call actually asks for. The cache is derived data, never configuration: delete it and the next load rebuilds it.
 use super::{Entry, Kind, V};
 use crate::bootstrap;
-use crate::dispatch::table;
+use crate::dispatch_rows as table;
 use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::fmt;
@@ -540,7 +540,7 @@ fn finish(root: &Path, picks: Vec<Pick>, prev: Option<&Data>) -> Result<Data, De
             ));
         }
     }
-    crate::hookcfg::check_shipped(&entries).map_err(|e| DefaultsError::new("hooks", "", "", e))?;
+    check_hooks(&entries)?;
     check_rows(root, &entries).map_err(|e| DefaultsError::new("dispatch", "", "", e))?;
     Ok(Data { root: root.to_path_buf(), entries: entries.into(), index, canon, report: Report::default(), print: String::new() })
 }
@@ -736,10 +736,64 @@ fn has_backup(path: &Path) -> bool {
     std::fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(&prefix))))
 }
 
+// ---- upward slots (#848): the hook-section validator and the daemon-down marker, filled by `init()` ---------------------------
+
+/// The post-load validator of the hook sections (`hookcfg::check_shipped`): `Err` is the reason a candidate set is rejected.
+type HooksValidator = fn(&[&Entry]) -> Result<(), String>;
+
+/// The `DEFAULTS_HOOKS_VALIDATOR` slot, filled by `init()`. Empty: a candidate set is rejected (fail closed), never loaded unchecked.
+static DEFAULTS_HOOKS_VALIDATOR: std::sync::OnceLock<HooksValidator> = std::sync::OnceLock::new();
+
+/// Fill [`DEFAULTS_HOOKS_VALIDATOR`] (called by `init()`; the first call wins).
+pub fn install_hooks_validator(f: HooksValidator) {
+    crate::discard::harmless(DEFAULTS_HOOKS_VALIDATOR.set(f).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("DEFAULTS_HOOKS_VALIDATOR");
+}
+
+/// Run the hook-section validator on a candidate set; an empty slot is an error.
+fn check_hooks(entries: &[&'static Entry]) -> Result<(), DefaultsError> {
+    #[cfg(test)]
+    crate::init();
+    let check = DEFAULTS_HOOKS_VALIDATOR.get().copied();
+    check_hooks_with(check, entries)
+}
+
+/// [`check_hooks`] with the validator given (`None`: the slot is empty, which fails closed).
+fn check_hooks_with(check: Option<HooksValidator>, entries: &[&Entry]) -> Result<(), DefaultsError> {
+    let Some(check) = check else {
+        return Err(DefaultsError::new("hooks", "", "", "the hook-section validator is not installed (the engine's init() did not run)"));
+    };
+    check(entries).map_err(|e| DefaultsError::new("hooks", "", "", e))
+}
+
+/// The daemon-down marker reading (`client::daemon_down_marked`).
+type DownMarked = fn() -> bool;
+
+/// The `DEFAULTS_DAEMON_DOWN` slot, filled by `init()`. Empty: no marker is read, so an automatic heal is not held back.
+static DEFAULTS_DAEMON_DOWN: std::sync::OnceLock<DownMarked> = std::sync::OnceLock::new();
+
+/// Fill [`DEFAULTS_DAEMON_DOWN`] (called by `init()`; the first call wins).
+pub fn install_daemon_down(f: DownMarked) {
+    crate::discard::harmless(DEFAULTS_DAEMON_DOWN.set(f).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("DEFAULTS_DAEMON_DOWN");
+}
+
+fn daemon_down_marked() -> bool {
+    #[cfg(test)]
+    crate::init();
+    match DEFAULTS_DAEMON_DOWN.get() {
+        Some(f) => f(),
+        None => {
+            crate::registry::missing_slot("DEFAULTS_DAEMON_DOWN");
+            false
+        }
+    }
+}
+
 /// Heal every file of `report.missing` under `root`. An automatic heal (`force` false) never writes into a
 /// version-controlled checkout ([`in_checkout`]); `ah-engine config heal` passes `force`.
 pub fn heal(root: &Path, report: &Report, force: bool) -> Vec<Healed> {
-    heal_with(root, report, force, !force && crate::client::daemon_down_marked())
+    heal_with(root, report, force, !force && daemon_down_marked())
 }
 
 /// [`heal`] with the deploy-hold reading given: an automatic heal never writes into a plugin root while a hold is active (a deploy is
@@ -1097,6 +1151,15 @@ pub fn report_unavailable(e: &DefaultsError) {
 
 #[cfg(test)]
 mod tests {
+    /// An empty validator slot rejects the candidate set (fail closed), and a filled one decides.
+    #[test]
+    fn an_empty_hooks_validator_slot_fails_closed() {
+        let err = super::check_hooks_with(None, &[]).expect_err("an empty slot must reject");
+        assert_eq!(err.code, "hooks");
+        assert!(super::check_hooks_with(Some(|_| Ok(())), &[]).is_ok());
+        assert_eq!(super::check_hooks_with(Some(|_| Err("bad".into())), &[]).expect_err("a validator error rejects").code, "hooks");
+    }
+
     use super::*;
 
     /// A copy of the repository plugin's `engine/defaults/` and `hooks/` fallback lists under a fresh temporary root,

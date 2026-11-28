@@ -29,6 +29,7 @@ pub(crate) fn cache_root(path: &std::path::Path) -> Option<std::path::PathBuf> {
     load::cache_root(path)
 }
 pub use load::{DefaultsError, Fingerprint, Healed, Layer, Note, Report, fingerprint, heal, heal_file, heal_line, in_checkout, load_from, write_lkg};
+pub use load::{install_daemon_down, install_hooks_validator};
 // Discard triage (E3): every `.ok()` / `unwrap_or_default()` in this file is a deliberate keep, for these reasons:
 // - an absent field is the empty value
 // - text that does not parse or decode is the absent value (Node Number()/JSON.parse catch parity)
