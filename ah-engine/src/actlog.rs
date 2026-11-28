@@ -54,7 +54,7 @@ fn append(dir: &Path, rec: &Value) {
         let aside = dir.join(format!("{stem}.{}.{ext}", crate::health::now_ms()));
         crate::discard::logged("actlog_rotate", std::fs::rename(&path, aside));
     }
-    crate::dsact::exec::append_line(&path, rec);
+    crate::atomic::append_line(&path, rec);
 }
 
 /// A value made safe for a telemetry field: only the characters of `actions.token_chars` besides letters and digits, at most
@@ -94,7 +94,7 @@ fn followup_load(dir: &Path, feature: &str) -> Vec<Value> {
 }
 
 fn followup_save(dir: &Path, feature: &str, all: &[Value]) {
-    crate::dsact::exec::write_atomic(&followups_path(dir, feature), &Value::Array(all.to_vec()).to_string());
+    crate::atomic::write_atomic(&followups_path(dir, feature), &Value::Array(all.to_vec()).to_string());
 }
 
 /// Schedule a check of `action` on `target` for `due_ms`; `ctx` is whatever the check needs later. One pending follow-up per
@@ -371,7 +371,7 @@ mod tests {
         let d = scratch("torn");
         record(&d, &act("stall", "poke", "a", "ok"), 10);
         std::fs::OpenOptions::new().append(true).open(log_path(&d)).unwrap();
-        crate::dsact::exec::append_line(&log_path(&d), &json!("not an object"));
+        crate::atomic::append_line(&log_path(&d), &json!("not an object"));
         let r = report(&d, Some("stall"), 20, 0);
         assert_eq!(r["features"]["stall"]["ok"], json!(1));
     }

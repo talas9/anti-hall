@@ -1,16 +1,14 @@
 //! What the dispatcher teaches an agent that keeps hitting the same wall (owner 2026-10-24). Two steps, both run by
-//! [`crate::dispatch::native::evaluate`] and both configured in `session_switches.toml`:
+//! the dispatcher's `evaluate` and both configured in `session_switches.toml`:
 //!
 //! * [`annotate`]: a guard that blocks the same session again inside the repeat window appends, once, the guard's own allowed-forms
 //!   text and, every time, a line saying how often it was blocked and to change approach. The repeat count is recorded with the
 //!   block (`guard_blocks.repeat`) and counted per guard for `status --json` (`repeat_blocks`).
 //! * [`upfront_notice`]: the up-front line about the session-wide switches (spawn stop, limit conserve, guard skips) rides on the
 //!   first quiet answer of the event; the check that decides it is `engine/logic/switch-notice.js`.
-use crate::checks::git::util::Settings;
-use crate::checks::guardkit::settings::get_bool;
 use crate::defaults::{self, V};
-use crate::dispatch::combine::{self, HookResult};
-use crate::dispatch::native::{self, Answer, Meta};
+use crate::procwatch::shared::{Settings, get_bool};
+use crate::reqenv::RequestEnv;
 use serde_json::Value;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -54,24 +52,17 @@ fn session_of(p: &Value) -> String {
     crate::telemetry::Who::of(p).session
 }
 
-fn is_block(r: &HookResult) -> bool {
-    r.code == Some(2) || (r.code == Some(0) && combine::json_blocks(&r.out))
-}
-
-/// Add the learner's lines to a block that comes back. Anything that is not a block, or is the first block of its guard in the
-/// window, is returned as it is.
-pub fn annotate(meta: &Meta, p: &Value, check: &str, a: Answer) -> Answer {
+/// Add the learner's lines to the answer of `check` (exit `code`, stdout `out`, stderr `err`) when `blocked` says it is a block.
+/// Anything that is not a block, or is the first block of its guard in the window, is left as it is. The caller (the dispatcher)
+/// decides `blocked`, because the rule for a JSON block lives in a higher layer.
+pub fn annotate(env: &RequestEnv, p: &Value, check: &str, blocked: bool, code: Option<i32>, out: &mut String, err: &mut String) {
     LAST_REPEAT.with(|c| c.set(0));
-    let (mut r, routes) = match a {
-        Answer::Decided(r, routes) => (r, routes),
-        Answer::Defer => return Answer::Defer,
-    };
-    if !is_block(&r) {
-        return Answer::Decided(r, routes);
+    if !blocked {
+        return;
     }
     let session = session_of(p);
-    if session.is_empty() || !get_bool(&Settings::from_env(&meta.env), defaults::raw("repeat.setting")) {
-        return Answer::Decided(r, routes);
+    if session.is_empty() || !get_bool(&Settings::from_env(env), defaults::raw("repeat.setting")) {
+        return;
     }
     let guard = defaults::raw("repeat.guard_names").get(check).and_then(V::as_str).unwrap_or(check);
     let overrides = defaults::raw("repeat.overrides").get(guard).or_else(|| defaults::raw("repeat.overrides").get(check));
@@ -101,7 +92,7 @@ pub fn annotate(meta: &Meta, p: &Value, check: &str, a: Answer) -> Answer {
             }
         }
         if n < min {
-            return Answer::Decided(r, routes);
+            return;
         }
         *l.repeats.entry(check.to_string()).or_insert(0) += 1;
         (n, l.hinted.insert(key))
@@ -115,57 +106,40 @@ pub fn annotate(meta: &Meta, p: &Value, check: &str, a: Answer) -> Answer {
     }
     add.push(defaults::render("repeat.msg_changed", &[("n", &n), ("minutes", &minutes)]));
     let add = add.join("\n");
-    if r.code == Some(2) {
-        r.err = format!("{}\n{add}\n", r.err.trim_end());
-    } else if let Ok(Value::Object(mut o)) = serde_json::from_str::<Value>(r.out.trim())
+    if code == Some(2) {
+        *err = format!("{}\n{add}\n", err.trim_end());
+    } else if let Ok(Value::Object(mut o)) = serde_json::from_str::<Value>(out.trim())
         && let Some(Value::String(reason)) = o.get_mut("reason")
     {
         reason.push('\n');
         reason.push_str(&add);
-        r.out = format!("{}\n", Value::Object(o));
+        *out = format!("{}\n", Value::Object(o));
     }
-    Answer::Decided(r, routes)
 }
 
-/// Run the up-front switch check for this event and, when it has a line, put it on the first answer that says nothing. A block among
-/// the answers hides stdout from the host, so the check does not run then (it would mark the line as told).
-pub fn upfront_notice(meta: &Meta, p: &Value, out: &mut [(String, Answer)]) {
-    if !defaults::list("upfront.events").contains(&meta.event.as_str()) {
-        return;
+/// Whether the up-front switch notice is due for this event: it is an event the notice rides on, the request has a session, the
+/// switch is on and the session was not told within the minimum interval. A true answer marks the session as told now. The caller
+/// has already found the quiet answer to put it on and that no block hides stdout (it would mark the line as told for nothing),
+/// runs the check named by `upfront.check` and puts its line on that answer.
+pub fn upfront_due(env: &RequestEnv, event: &str, p: &Value) -> bool {
+    if !defaults::list("upfront.events").contains(&event) {
+        return false;
     }
     let session = session_of(p);
-    if session.is_empty() || out.iter().any(|(_, a)| matches!(a, Answer::Decided(r, _) if is_block(r))) {
-        return;
-    }
-    let name = defaults::text("upfront.check");
-    let Some(slot) =
-        out.iter().position(|(id, a)| id == name && matches!(a, Answer::Decided(r, _) if r.code == Some(0) && r.out.is_empty() && r.err.is_empty()))
-    else {
-        return;
-    };
-    if !get_bool(&Settings::from_env(&meta.env), defaults::raw("upfront.setting")) {
-        return;
+    if session.is_empty() || !get_bool(&Settings::from_env(env), defaults::raw("upfront.setting")) {
+        return false;
     }
     let now = crate::health::now_ms();
     {
         let mut l = lock();
         let gap = defaults::num("upfront.min_interval_ms");
         if l.last_notice.get(&session).is_some_and(|t| now.saturating_sub(*t) < gap) {
-            return;
+            return false;
         }
         if l.last_notice.len() as u64 > defaults::num("repeat.max_keys") {
             l.last_notice.clear();
         }
         l.last_notice.insert(session, now);
     }
-    if let Answer::Decided(r, _) = native::run_check(name, name, meta, p)
-        && r.code == Some(0)
-        && !r.out.is_empty()
-    {
-        let routes = match &out[slot].1 {
-            Answer::Decided(_, routes) => routes.clone(),
-            Answer::Defer => Vec::new(),
-        };
-        out[slot].1 = Answer::Decided(HookResult { id: out[slot].0.clone(), ..r }, routes);
-    }
+    true
 }

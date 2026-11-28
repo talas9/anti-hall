@@ -11,7 +11,6 @@ use crate::defaults;
 use crate::reqenv::RequestEnv;
 use serde_json::{Value, json};
 use std::cell::RefCell;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Who started the action.
@@ -651,20 +650,4 @@ fn merge(a: &Value, b: Value) -> Value {
     Value::Object(o)
 }
 
-/// Append one JSON line; a failure loses the line, never the action's result.
-pub fn append_line(path: &Path, rec: &Value) {
-    if let Some(d) = path.parent() {
-        crate::discard::harmless(std::fs::create_dir_all(d)); // keep: the open below reports the failure
-    }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        crate::discard::harmless(writeln!(f, "{rec}")); // keep: a lost log line never changes an action
-    }
-}
-
-/// Write `text` to `path` through a temp file and a rename (best effort).
-pub fn write_atomic(path: &Path, text: &str) {
-    if let Some(d) = path.parent() {
-        crate::discard::harmless(std::fs::create_dir_all(d)); // keep: the write below reports the failure
-    }
-    crate::discard::harmless(crate::atomic::write(path, text)); // keep: best effort, and the atomic writer removes its own staged temp on failure
-}
+pub use crate::atomic::{append_line, write_atomic};
