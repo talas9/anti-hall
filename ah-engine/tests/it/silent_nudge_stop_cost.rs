@@ -1,6 +1,6 @@
 //! Cost of a Stop through silent-agent-nudge on a large, growing transcript with background-agent launches: wall time and thread CPU
 //! per call for the cold call, calls on an unchanged file (cache hit), and calls after an append. Own test binary: it measures time.
-//! `cargo test --release --test silent_nudge_stop_cost -- --nocapture`
+//! `cargo test --release --test it -- silent_nudge_stop_cost:: --nocapture`
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unreachable)]
 
 use crate::common::testtmp;

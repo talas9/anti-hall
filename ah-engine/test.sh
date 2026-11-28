@@ -68,10 +68,10 @@ else
   cargo test --release "$@"
   rc=$?
 fi
-# The reload-memory guard (tests/it/mem_reload.rs, module mem_reload of the `it` binary) has a release-build heap cap and is ignored in debug builds: run it here, in
+# The reload-memory guard (tests/it/mem_reload.rs) has a release-build heap cap and is ignored in debug builds: run it here, in
 # release, with --include-ignored, print its figure, and fail the gate when it did not run, so it cannot drop out silently.
 if [ "$rc" -eq 0 ]; then
-  mem_out="$(cargo test --release --test it -- --include-ignored --nocapture mem_reload:: 2>&1)"
+  mem_out="$(cargo test --release --test it -- mem_reload:: --include-ignored --nocapture 2>&1)"
   mem_rc=$?
   printf '%s\n' "$mem_out" | grep -E 'RELOAD x|test result' >&2
   if [ "$mem_rc" -ne 0 ] || ! printf '%s\n' "$mem_out" | grep -q '1 passed'; then

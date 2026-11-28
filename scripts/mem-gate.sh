@@ -11,4 +11,4 @@
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 cd "$here/ah-engine"
-exec cargo test --release --test mem_gate -- --ignored --nocapture --test-threads=1
+exec cargo test --release --test it -- mem_gate:: --ignored --nocapture --test-threads=1

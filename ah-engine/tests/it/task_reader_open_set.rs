@@ -11,7 +11,7 @@
 //! * The golden open sets are captured from the base decision path (the JS `tk.tasks` the task-guard Stop calls, through the script
 //!   host, plus the Rust ladder `store::session_has_open` and the task-guard Stop verdict) and committed in
 //!   `tests/fixtures/task-reader-open-sets.json`. Regenerate ONLY on the base commit named in the file:
-//!   `AH_REGEN_TASK_READER_GOLDEN=1 cargo test --test task_reader_open_set`.
+//!   `AH_REGEN_TASK_READER_GOLDEN=1 cargo test --test it -- task_reader_open_set::`.
 //! * A PROVEN ghost is an id whose every mention, found by DECODING each transcript row's JSON (never by matching raw bytes), sits in a
 //!   row of a type in `taskstate.skipped_row_types`. An id that also appears in a conversation row, an unknown-typed row, a store record
 //!   or a snapshot is never proven.
@@ -672,7 +672,7 @@ fn the_matrix_names_the_shapes_of_the_failed_rounds() {
 // The fixtures are the cells above (`build`, `probe`, `plant_snapshot`: the adapter section is reused, nothing is regenerated), the two
 // extra store shapes of the #445 round-2 review, and the pair-guard cells at the end of this section. The golden is
 // `tests/fixtures/task-reader-consumer-decisions.json`; regenerate ONLY on the base commit named in it:
-// `AH_REGEN_TASK_READER_CONSUMERS=1 AH_GOLDEN_BASE=<sha> cargo test --test task_reader_open_set the_consumers`.
+// `AH_REGEN_TASK_READER_CONSUMERS=1 AH_GOLDEN_BASE=<sha> cargo test --test it -- task_reader_open_set::the_consumers`.
 // Consumers not driven, and why: tests/fixtures/reader-mutations/README.md.
 
 use ah_engine::checks::Verdict;

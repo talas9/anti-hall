@@ -259,7 +259,7 @@ fn hot_path_files_have_no_defers() {
     assert!(bad.is_empty(), "hot-path files must have 0 defer sites:\n  {}", bad.join("\n  "));
 }
 
-/// Prints a fresh baseline: `cargo test --test defer_ratchet print_baseline -- --ignored --nocapture`.
+/// Prints a fresh baseline: `cargo test --test it -- defer_ratchet::print_baseline --ignored --nocapture`.
 #[test]
 #[ignore = "helper that prints the current counts"]
 fn print_baseline() {

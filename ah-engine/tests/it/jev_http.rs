@@ -5,8 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report, and E2 exempts tests
 #![allow(clippy::panic, clippy::unreachable)] // integration tests: a panic is the failure report; production crates deny these in Cargo.toml
 
-#[path = "common/testtmp.rs"]
-mod testtmp;
+use crate::common::testtmp;
 
 use ah_engine::jev::Question;
 use ah_engine::jev::assist::{AskRequest, Backend, Jev, Trust};

@@ -4,7 +4,7 @@
 //! are process-global, so this file holds a single test that walks the scenarios in order.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report, and E2 exempts tests
 #![allow(clippy::panic, clippy::unreachable)] // integration tests: a panic is the failure report; production crates deny these in Cargo.toml
-mod common;
+use crate::common;
 use ah_engine::client;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};

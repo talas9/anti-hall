@@ -1,6 +1,6 @@
 //! Cost of a Stop through task-guard on a large, growing transcript (the shape the hardening bar sends): measured per call, and the
 //! pieces (kept-lines reconstruction vs. a read of the whole window) timed alone. Own test binary: it measures wall time.
-//! `cargo test --release --test task_guard_stop_cost -- --nocapture`
+//! `cargo test --release --test it -- task_guard_stop_cost:: --nocapture`
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unreachable)]
 
 use crate::common::testtmp;

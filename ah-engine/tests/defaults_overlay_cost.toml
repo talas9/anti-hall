@@ -1,4 +1,4 @@
-# Thresholds of tests/defaults_overlay_cost.rs (#195): what reading a setting through the owner's config overlay may add to one
+# Thresholds of tests/it/defaults_overlay_cost.rs (#195): what reading a setting through the owner's config overlay may add to one
 # `defaults::num` call. Tuning is an edit here, never in the test source.
 
 # Settings the overlay holds while measuring (a large hand-written config.toml plus settings.json).

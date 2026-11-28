@@ -1,6 +1,6 @@
 //! Cost of the task-state checks of one Stop on a large transcript: wall time, process CPU and scanned bytes per check, in Stop
 //! order, cold (first request), on an unchanged file, and after an append. Own test binary: it measures time.
-//! `cargo test --release --test task_stop_cost -- --nocapture`
+//! `cargo test --release --test it -- task_stop_cost:: --nocapture`
 //! Knobs: AH_TSCOST_MB (transcript size, default 200), AH_TSCOST_ROOT (scratch dir; the HOME is made under it), AH_TSCOST_RUNS.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unreachable)]
 
@@ -83,7 +83,7 @@ fn pct(v: &mut [u128], p: usize) -> u128 {
 }
 
 // A benchmark that builds a 200 MB transcript and asserts nothing about cost: it never runs in a default or gate run. On demand:
-// `cargo nextest run --release --run-ignored only -E 'binary(task_stop_cost)' --no-capture` (test.sh does so after its timed pass).
+// `cargo nextest run --release --run-ignored only -E 'binary(it) & test(/^task_stop_cost::/)' --no-capture` (test.sh does so after its timed pass).
 #[test]
 #[ignore = "benchmark: builds a 200 MB transcript; run on demand with --run-ignored"]
 fn task_stop_cost_is_measured() {

@@ -1,6 +1,6 @@
 # Mutation proof for the task-reader open-set gate
 
-`ah-engine/tests/task_reader_open_set.rs` (with the golden `../task-reader-open-sets.json`) must FAIL when the reader drops a task the
+`ah-engine/tests/it/task_reader_open_set.rs` (with the golden `../task-reader-open-sets.json`) must FAIL when the reader drops a task the
 base reader keeps. This directory is the re-runnable proof: four small production-code patches, each of which makes the reader worse
 in one known way. They apply to the base the golden was captured on (`c2ebe24d`) and are documentation, not a CI test.
 
@@ -17,7 +17,8 @@ in one known way. They apply to the base the golden was captured on (`c2ebe24d`)
 git worktree add --detach /path/to/scratch c2ebe24d      # a scratch copy, never the gate branch
 cd /path/to/scratch
 git apply <gate-checkout>/ah-engine/tests/fixtures/reader-mutations/M1.patch
-cp <gate-checkout>/ah-engine/tests/task_reader_open_set.rs ah-engine/tests/
+cp <gate-checkout>/ah-engine/tests/it/task_reader_open_set.rs ah-engine/tests/   # the base runs it as its own test binary:
+sed -i.orig 's|^use crate::common::testtmp;|#[path = "common/testtmp.rs"] mod testtmp;|' ah-engine/tests/task_reader_open_set.rs
 mkdir -p ah-engine/tests/fixtures && cp <gate-checkout>/ah-engine/tests/fixtures/task-reader-open-sets.json ah-engine/tests/fixtures/
 (cd ah-engine && cargo test --test task_reader_open_set -- --test-threads=1 --nocapture)   # expect: FAILED, N violation(s)
 git checkout -- . && git worktree remove --force /path/to/scratch   # when done

@@ -3,7 +3,7 @@
 //! largest cost of the PreToolUse judge on a loaded machine. Plus the profiling bench (ignored; run by hand): the CPU the `git` PreToolUse check spends per Bash command over a corpus of
 //! real commands (`AH_PROF_CORPUS`, one `{"command": ...}` per line), with the request's cwd in a real git checkout (`AH_PROF_CWD`).
 //! Prints the thread CPU per call (p50, p95, mean, total) and the costliest commands.
-//! `AH_PROF_CORPUS=<file> AH_PROF_CWD=<repo> cargo test --profile ci-test --test git_program_scan -- --ignored --nocapture`
+//! `AH_PROF_CORPUS=<file> AH_PROF_CWD=<repo> cargo test --profile ci-test --test it -- git_program_scan:: --ignored --nocapture`
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report
 #![allow(clippy::panic, clippy::unreachable)]
 

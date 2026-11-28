@@ -7,7 +7,7 @@
 //! engine answers "unavailable" (the exit code the wrapper turns into the Node fallback), never a built-in default.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report, and E2 exempts tests
 #![allow(clippy::panic, clippy::unreachable)] // integration tests: a panic is the failure report; production crates deny these in Cargo.toml
-mod common;
+use crate::common;
 use ah_engine::client;
 use serde_json::Value;
 use std::path::{Path, PathBuf};

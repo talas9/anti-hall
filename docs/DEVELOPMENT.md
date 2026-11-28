@@ -96,10 +96,14 @@ Measured on one Apple-silicon machine (16 cores, `-j4`, single runs, so read dif
 | Engine, lint and docs | `cargo fmt --check`, clippy, `cargo doc` | `ah-engine/` |
 
 All engine integration tests are ONE binary (`ah-engine/tests/it/main.rs`, one `mod` per former `tests/<name>.rs`), so the
-crate compiles and links once instead of once per file. Three tests keep their own binary under `ah-engine/tests/` because they
-`set_var` process-global variables (`HOME`, the proxy variables) and need a process to themselves under plain `cargo test`:
-`config_hotswap`, `runtime_config` and `jev_http` (select them with `--test <name>`). Under nextest every test is its own
-process anyway. Add a new test as a module of `tests/it/` (declare it in `main.rs`), not as a new file in `tests/`.
+crate compiles and links once instead of once per file. Only two kinds of test keep their own binary under `ah-engine/tests/`:
+a test that installs its own `#[global_allocator]` (the allocation and memory budgets: `burst_profile`, `check_mem`,
+`logic_alloc_budget`, `mem_measure*`, `regex_scratch`, `regex_trim`, `regex_unmeasured`, `scan_kept_no_clone`, `scan_line_bound`,
+`sqlite_alloc`, `transcript_scan_blocks`) and the three wall-clock benches (`script_latency`, `telemetry_overhead`, `watch_bench`),
+plus the `no_node` harness (`tests/no_node/`). Some modules `set_var` process-global variables (`HOME`, the proxy variables:
+`config_hotswap`, `runtime_config`, `jev_http` and others); nextest runs every test in its own process, so that is safe there.
+Under plain `cargo test`, run such a module on its own (`cargo test --test it -- <name>::`), never the whole `it` binary at
+once. Add a new test as a module of `tests/it/` (declare it in `main.rs`), not as a new file in `tests/`.
 
 **Engine.** `./test.sh` runs the whole suite, then fails if any `ah-engine serve` daemon from this build tree is still alive (tests reap their own daemons and use their own `HOME`). Run one test runner at a time.
 
