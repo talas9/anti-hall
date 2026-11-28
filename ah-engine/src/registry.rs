@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 
 /// Every registry slot, by name. `schema`: the settings keys this build reads (`defaults::install_schema`). `settings`: the switch resolvers (`procwatch::shared::install_settings`).
-pub const SLOTS: &[&str] = &["schema", "METRICS_IN_DAEMON", "METRICS_EMIT", "THREADS_PROBES", "MEMSTAT_REFRESH", "settings"];
+pub const SLOTS: &[&str] = &["schema", "METRICS_IN_DAEMON", "METRICS_EMIT", "THREADS_PROBES", "MEMSTAT_REFRESH", "settings", "TELEMETRY_DRAIN_STATS", "TELEMETRY_AGENT_COST", "TELEMETRY_CTL_JSON", "SPOOL_EXCHANGE", "SPOOL_START", "FUNNEL_TAIL", "RULES_COMPOSE", "DIAG_TRANSCRIPT_PATH"];
 
 static FILLED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 

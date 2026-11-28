@@ -13,7 +13,6 @@
 // A failure that must be seen goes through `crate::discard` instead.
 
 use crate::defaults;
-use crate::dispatch::combine::HookResult;
 use crate::telemetry::Telemetry;
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
@@ -85,7 +84,11 @@ fn payload_model(p: &Value) -> Option<&'static str> {
 /// the tail holds none.
 fn transcript_model(p: &Value) -> Option<&'static str> {
     let path = p.get("transcript_path").and_then(Value::as_str).filter(|t| std::path::Path::new(t).is_absolute())?;
-    let raw = crate::script::host::tail_entries(
+    let Some(tail) = FUNNEL_TAIL.get() else {
+        crate::registry::missing_slot("FUNNEL_TAIL");
+        return None;
+    };
+    let raw = tail(
         path,
         defaults::num("model_routing.session_model_window_bytes") as f64,
         defaults::num("model_routing.session_model_line_max_bytes") as f64,
@@ -167,13 +170,28 @@ pub fn dropped(check: &str, reason: &str) {
     crate::metrics::bump("delivery_funnel", &[("check", check), ("model", &c.model), ("project", &c.project), ("stage", defaults::text(key))]);
 }
 
+/// An answer whose output channels the funnel counts (implemented by the dispatcher's hook result).
+pub trait Answer {
+    /// The channel keys the answer used for `event`.
+    fn channel_keys(&self, event: &str) -> Vec<&'static str>;
+}
+
+/// Upward slot: the newest lines of a transcript, cut down to the keep list (filled by `init()`).
+static FUNNEL_TAIL: std::sync::OnceLock<fn(&str, f64, f64, &str, f64) -> Option<String>> = std::sync::OnceLock::new();
+
+/// Fill [`FUNNEL_TAIL`] (called by `init()`; the first call wins).
+pub fn install_tail(f: fn(&str, f64, f64, &str, f64) -> Option<String>) {
+    crate::discard::harmless(FUNNEL_TAIL.set(f).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("FUNNEL_TAIL");
+}
+
 /// Count the output channels one answer of `check` used.
-pub fn channels(t: &Telemetry, check: &str, event: &str, r: &HookResult, c: &Ctx) {
+pub fn channels(t: &Telemetry, check: &str, event: &str, r: &dyn Answer, c: &Ctx) {
     if !enabled() {
         return;
     }
     let labels = defaults::raw("delivery.channel_label");
-    for key in crate::dispatch::combine::channel_keys(event, r) {
+    for key in r.channel_keys(event) {
         t.with_metrics(|m| m.inc("delivery_channel", &[("check", check), ("channel", labels.str_field(key)), ("model", &c.model), ("project", &c.project)]));
     }
 }

@@ -23,10 +23,8 @@ pub mod rollup;
 pub mod route;
 pub mod spawn_result;
 
-use crate::checks::Verdict;
 use crate::defaults;
 use crate::metrics::Metrics;
-use crate::rules::Action;
 use crate::storage::{ImpactEvent, ImpactFilter, MemStore, Store};
 use event::{Event, Extras, Kind, Outcome};
 use persist::{Flushed, TelDb};
@@ -99,19 +97,82 @@ fn now_ms() -> u64 {
     crate::health::now_ms()
 }
 
+/// What a check's answer means to the telemetry, as the answer's own type reports it (the telemetry sits below the checks and cannot
+/// name their verdict type; the verdict implements [`Observed`] where it is defined).
+pub struct Seen {
+    /// The decision name, as used in metric labels and impact reasons.
+    pub decision: &'static str,
+    /// The outcome the record counts.
+    pub outcome: Outcome,
+    /// The bytes the answer injected.
+    pub injected: u64,
+    /// The message of a block (a block, an exit-2 answer, or an exit-0 answer whose JSON blocks), `None` for anything else.
+    pub block_text: Option<String>,
+    /// The impact the answer leaves in the ledger.
+    pub impact: Impact,
+}
+
+/// The impact ledger entry an answer leaves.
+pub enum Impact {
+    /// None.
+    None,
+    /// An impact of this kind (the check's block or advisory).
+    Kind(&'static str),
+    /// A deferral: the node hook runs instead, so the ledger records a fallback with the reason the budget kept.
+    Fallback,
+}
+
+/// An answer a check gave, seen by the telemetry (implemented by the verdict type of the checks).
+pub trait Observed {
+    /// The decision name, as used in metric labels and impact reasons.
+    fn decision(&self) -> &'static str;
+    /// Everything the telemetry records about this answer.
+    fn seen(&self) -> Seen;
+}
+
+/// What a matching rule's action means to the telemetry (implemented by the rules' action type).
+pub trait RuleAction {
+    /// Whether the action blocks the call.
+    fn is_deny(&self) -> bool;
+    /// The action's label and the impact kind it counts under.
+    fn labels(&self) -> (&'static str, &'static str);
+}
+
 /// The decision name of a verdict, as used in metric labels and impact reasons.
-pub fn decision_name(v: &Verdict) -> &'static str {
-    match v {
-        Verdict::Routed(inner, _) => decision_name(inner),
-        Verdict::Allow => "allow",
-        Verdict::Block(_) => "block",
-        Verdict::Advisory(_) => "advisory",
-        Verdict::Exact(x) if x.code == 2 => "block",
-        // any other non-zero exit is the host's non-blocking error, not an allow
-        Verdict::Exact(x) if x.code != 0 => "error",
-        Verdict::Exact(x) if !x.out.is_empty() => "advisory",
-        Verdict::Exact(_) => "allow",
-        Verdict::Defer => "defer",
+pub fn decision_name(v: &dyn Observed) -> &'static str {
+    v.decision()
+}
+
+/// Upward slot: add the jev lanes' counters to a metrics snapshot (filled by `init()`).
+static TELEMETRY_DRAIN_STATS: std::sync::OnceLock<fn(&mut Metrics)> = std::sync::OnceLock::new();
+/// Upward slot: the agents' cost report, for the `summary` body (filled by `init()`).
+static TELEMETRY_AGENT_COST: std::sync::OnceLock<fn() -> Value> = std::sync::OnceLock::new();
+
+/// Fill [`TELEMETRY_DRAIN_STATS`] and [`TELEMETRY_AGENT_COST`] (called by `init()`; the first call wins).
+pub fn install_upward(drain_stats: fn(&mut Metrics), agent_cost: fn() -> Value) {
+    crate::discard::harmless(TELEMETRY_DRAIN_STATS.set(drain_stats).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("TELEMETRY_DRAIN_STATS");
+    crate::discard::harmless(TELEMETRY_AGENT_COST.set(agent_cost).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("TELEMETRY_AGENT_COST");
+}
+
+fn drain_stats(m: &mut Metrics) {
+    match TELEMETRY_DRAIN_STATS.get() {
+        Some(f) => f(m),
+        None => {
+            crate::registry::missing_slot("TELEMETRY_DRAIN_STATS");
+        }
+    }
+}
+
+/// The agents' cost report (`null` when the slot is empty).
+pub(crate) fn agent_cost() -> Value {
+    match TELEMETRY_AGENT_COST.get() {
+        Some(f) => f(),
+        None => {
+            crate::registry::missing_slot("TELEMETRY_AGENT_COST");
+            Value::Null
+        }
     }
 }
 
@@ -133,19 +194,6 @@ impl Who {
     pub fn of(p: &Value) -> Who {
         let pick = |list: &str| defaults::list(list).into_iter().find_map(|k| p.get(k).and_then(Value::as_str)).unwrap_or("").to_string();
         Who { session: pick("hook.session_keys"), agent: pick("hook.agent_keys"), tool: pick("hook.tool_keys"), event: String::new() }
-    }
-}
-
-/// The message of a block verdict (a block, or an exit-2 answer, or an exit-0 answer whose JSON blocks), `None` for anything else.
-fn block_text(v: &Verdict) -> Option<String> {
-    match v {
-        Verdict::Block(t) => Some(t.clone()),
-        Verdict::Exact(x) if x.code == 2 || (x.code == 0 && crate::dispatch::combine::json_blocks(&x.out)) => {
-            let r = crate::dispatch::combine::HookResult { id: String::new(), code: Some(x.code), out: x.out.clone(), err: x.err.clone() };
-            Some(crate::daemon::block_text_of(&r))
-        }
-        Verdict::Routed(inner, _) => block_text(inner),
-        _ => None,
     }
 }
 
@@ -351,7 +399,7 @@ impl Telemetry {
             _ => {
                 let mut v = report::summary_json(self.tel.as_ref(), Some(&self.rec), days, now);
                 v["dropped"]["inbox_refused"] = json!(self.inbox_bad.load(std::sync::atomic::Ordering::Relaxed));
-                v["agent_cost"] = crate::agents::cost_report();
+                v["agent_cost"] = agent_cost();
                 self.add_check_mem(&mut v);
                 v
             }
@@ -395,39 +443,20 @@ impl Telemetry {
     }
 
     /// A built-in check finished (outside a hook event): see [`Telemetry::observe_check_in`].
-    pub fn observe_check(&self, check: &str, rule_id: &str, verdict: &Verdict, micros: u64, project: &str) {
+    pub fn observe_check(&self, check: &str, rule_id: &str, verdict: &dyn Observed, micros: u64, project: &str) {
         self.observe_check_in(defaults::text("telemetry.no_event_label"), check, rule_id, verdict, micros, project);
     }
 
     /// A built-in check finished while serving hook event `event`: count the run, time it, record its telemetry (outcome,
     /// latency, bytes injected) and the impact of a block or advisory.
-    pub fn observe_check_in(&self, event: &str, check: &str, rule_id: &str, verdict: &Verdict, micros: u64, project: &str) {
+    pub fn observe_check_in(&self, event: &str, check: &str, rule_id: &str, verdict: &dyn Observed, micros: u64, project: &str) {
         self.observe_check_who(event, check, rule_id, verdict, micros, project, &Who::default());
     }
 
     /// [`Telemetry::observe_check_in`] that also says whose call it was, so a block can be asked about afterwards.
     #[allow(clippy::too_many_arguments)]
-    pub fn observe_check_who(&self, event: &str, check: &str, rule_id: &str, verdict: &Verdict, micros: u64, project: &str, who: &Who) {
-        let decision = decision_name(verdict);
-        let effective;
-        let verdict = match verdict {
-            Verdict::Routed(inner, _) => {
-                effective = &**inner;
-                effective
-            }
-            _ => verdict,
-        };
-        let (outcome, injected) = match verdict {
-            Verdict::Allow => (Outcome::Allow, 0),
-            Verdict::Block(_) => (Outcome::Block, 0),
-            Verdict::Advisory(j) => (Outcome::Advise, j.len() as u64),
-            Verdict::Exact(x) if x.code == 2 => (Outcome::Block, 0),
-            Verdict::Exact(x) if x.code != 0 => (Outcome::Error, 0),
-            Verdict::Exact(x) if !x.out.is_empty() => (Outcome::Advise, x.out.len() as u64),
-            Verdict::Exact(_) => (Outcome::Allow, 0),
-            Verdict::Defer => (Outcome::Defer, 0),
-            Verdict::Routed(_, _) => (Outcome::Allow, 0),
-        };
+    pub fn observe_check_who(&self, event: &str, check: &str, rule_id: &str, verdict: &dyn Observed, micros: u64, project: &str, who: &Who) {
+        let Seen { decision, outcome, injected, block_text, impact } = verdict.seen();
         self.record(Kind::Check, check, event, outcome, micros, injected);
         cohort::observe(check, &who.session, outcome);
         {
@@ -436,7 +465,7 @@ impl Telemetry {
             m.inc("check_decisions", &[("check", check), ("decision", decision)]);
             m.observe("check_latency_us", &[("check", check)], micros);
         }
-        if let Some(text) = block_text(verdict) {
+        if let Some(text) = block_text {
             let cap = defaults::num("telemetry.block_reason_chars") as usize;
             let reason = keep_block_text(&text, cap);
             self.sink(Staged::Block(crate::storage::BlockRow {
@@ -452,31 +481,25 @@ impl Telemetry {
                 repeat: crate::learn::take_repeat(),
             }));
         }
-        match verdict {
-            Verdict::Block(_) => self.impact("block", check, rule_id, project),
-            Verdict::Advisory(_) => self.impact("advisory", check, rule_id, project),
-            Verdict::Exact(_) if decision == "block" || decision == "advisory" => self.impact(decision, check, rule_id, project),
-            Verdict::Defer => {
+        match impact {
+            Impact::Kind(kind) => self.impact(kind, check, rule_id, project),
+            Impact::Fallback => {
                 let why = crate::budget::take_drop_reason().unwrap_or_else(|| defaults::text("telemetry.no_answer_reason").to_string());
                 self.impact("fallback", check, &why, project)
             }
-            Verdict::Allow | Verdict::Exact(_) | Verdict::Routed(_, _) => {}
+            Impact::None => {}
         }
     }
 
     /// A regex rule matched (outside a hook event): see [`Telemetry::observe_rule_in`].
-    pub fn observe_rule(&self, rule_id: &str, action: Action, project: &str) {
+    pub fn observe_rule(&self, rule_id: &str, action: impl RuleAction, project: &str) {
         self.observe_rule_in(defaults::text("telemetry.no_event_label"), rule_id, action, project);
     }
 
     /// A regex rule matched while serving hook event `event`.
-    pub fn observe_rule_in(&self, event: &str, rule_id: &str, action: Action, project: &str) {
-        self.record(Kind::Check, defaults::text("telemetry.rule_label"), event, if action == Action::Deny { Outcome::Block } else { Outcome::Advise }, 0, 0);
-        let (name, kind) = match action {
-            Action::Deny => ("deny", "block"),
-            Action::Warn => ("warn", "warning"),
-            Action::Context => ("context", "context"),
-        };
+    pub fn observe_rule_in(&self, event: &str, rule_id: &str, action: impl RuleAction, project: &str) {
+        self.record(Kind::Check, defaults::text("telemetry.rule_label"), event, if action.is_deny() { Outcome::Block } else { Outcome::Advise }, 0, 0);
+        let (name, kind) = action.labels();
         lk(&self.metrics).inc("rule_hits", &[("action", name)]);
         self.impact(kind, "", rule_id, project);
     }
@@ -498,7 +521,7 @@ impl Telemetry {
         let body = {
             let mut m = lk(&self.metrics);
             self.rec.mirror_into(&mut m);
-            crate::jev::shared::drain_stats(&mut m);
+            drain_stats(&mut m);
             crate::metrics::drain_pending(&mut m);
             m.export_persisted()
         };
@@ -526,7 +549,7 @@ impl Telemetry {
         let snap = self.snapshot_ms.load(std::sync::atomic::Ordering::SeqCst);
         let mut m = lk(&self.metrics);
         self.rec.mirror_into(&mut m);
-        crate::jev::shared::drain_stats(&mut m);
+        drain_stats(&mut m);
         crate::metrics::drain_pending(&mut m);
         for (n, v) in gauges {
             m.set(n, *v);
@@ -629,6 +652,8 @@ impl Default for Telemetry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checks::Verdict;
+    use crate::rules::Action;
     use std::io::Write;
 
     #[test]

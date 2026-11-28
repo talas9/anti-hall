@@ -25,7 +25,7 @@ pub fn presence_only(name: &str) -> bool {
 /// It is *incomplete* when the checks cannot trust it to say what the Node guards would read: the client's variables
 /// were dropped (over `request_env.max_bytes`), the request carried no environment line, or the client had no usable
 /// `HOME`. An incomplete environment makes every check that reads the environment take its failure policy instead (see
-/// [`crate::checks::run_env_guarded`]), because evaluating with no home and default switches would answer for a
+/// `run_env_guarded` in the checks), because evaluating with no home and default switches would answer for a
 /// different session (a gate that is on would read as off, and the engine would allow what Node blocks).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(from = "BTreeMap<String, String>")]

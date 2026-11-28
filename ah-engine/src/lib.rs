@@ -127,8 +127,23 @@ pub fn init() {
         metrics::install_sink(telemetry::emit::in_daemon, |name, labels, by| telemetry::emit::queue(telemetry::emit::counter(name, labels, by)));
         threads::install_probes(work_probes);
         memstat::install_refresh(script::recache::refresh_estimate);
+        telemetry::install_upward(jev::shared::drain_stats, agents::cost_report);
+        telemetry::cli::install_ctl_json(client::ctl_json);
+        spool::install_client(spool_exchange, |why| client::start_daemon(true, why).is_some());
+        funnel::install_tail(script::host::tail_entries);
+        rules::install_compose(skillgen::compose);
+        obs::diagverbs::install_transcript_path(agents::transcript_path);
         procwatch::shared::install_settings(checks::guardkit::settings::get_bool, checks::guardkit::settings::get_number, checks::guardkit::settings::get_enum);
     });
+}
+
+/// The spool's exchange with the daemon (the `SPOOL_EXCHANGE` slot): the client's answer narrowed to what the spool tells apart.
+fn spool_exchange(sock: &std::path::Path, payload: &[u8], deadline: std::time::Duration) -> spool::Answer {
+    match client::exchange(sock, payload, deadline) {
+        client::Exch::Reply(k, body) => spool::Answer::Reply(k, body),
+        client::Exch::Absent => spool::Answer::Absent,
+        _ => spool::Answer::Other,
+    }
 }
 
 /// The work counters of the mesh subsystems, for `threads::work` (the `THREADS_PROBES` slot).

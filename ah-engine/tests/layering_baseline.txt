@@ -12,8 +12,6 @@ edge core -> scan health.rs binguard::last_rollback
 edge core -> scan health.rs binguard::on_crashloop_trip
 edge core -> scan health.rs checks::taskkit::time
 edge core -> scan health.rs config::ClientConfig
-edge core -> scan reqenv.rs checks::run_env_guarded
-edge host -> ops checks/mod.rs memdiag::note_check_mem
 edge host -> ops script/host_port.rs setup::jev_setup::review x2
 edge ipc -> daemon client.rs dispatch::no_node_answer
 edge ipc -> ops client.rs setup::supervise::kickstart
@@ -52,7 +50,6 @@ edge ops -> daemon migration.rs cli::commands
 edge ops -> daemon nodeback/shadow.rs dispatch
 edge ops -> daemon web/describe.rs docs
 edge ops -> daemon web/mod.rs cli
-edge scan -> daemon rules.rs skillgen::compose
 edge scan -> host hookio.rs checks
 edge scan -> ops binguard.rs ops::env_snapshot
 edge scan -> tasks checks/guardkit/jsdiff_sites.rs checks::agent_scan::parse_json x2
@@ -84,25 +81,11 @@ edge script -> host script/host_ts.rs checks::idle_agent_sweep::codex
 edge script -> host script/host_ts.rs checks::idle_agent_sweep::scan x4
 edge script -> host script/mod.rs checks
 edge script -> host script/tool_use_scan.rs script::host_b3::read_tail
-edge store -> agents obs/diagverbs.rs agents::transcript_path
-edge store -> agents telemetry/cli.rs agents::cost_report
-edge store -> agents telemetry/mod.rs agents::cost_report
 edge store -> daemon learn.rs dispatch::native
 edge store -> daemon learn.rs dispatch::native::evaluate
-edge store -> ipc backup.rs client::exchange
-edge store -> ipc spool.rs client
-edge store -> ipc telemetry/cli.rs client
-edge store -> jev telemetry/mod.rs jev::shared::drain_stats x2
 edge store -> mesh actlog.rs dsact::exec::append_line
 edge store -> mesh actlog.rs dsact::exec::write_atomic
-edge store -> scan funnel.rs dispatch::combine::HookResult
-edge store -> scan funnel.rs dispatch::combine::channel_keys
 edge store -> scan learn.rs checks::git::util
 edge store -> scan learn.rs checks::guardkit::settings
 edge store -> scan learn.rs dispatch::combine
-edge store -> scan telemetry/mod.rs checks::Verdict
-edge store -> scan telemetry/mod.rs dispatch::combine::HookResult
-edge store -> scan telemetry/mod.rs dispatch::combine::json_blocks
-edge store -> scan telemetry/mod.rs rules::Action
-edge store -> script funnel.rs script::host::tail_entries
 edge tasks -> host checks/taskstate/store.rs script::host_d::guard_open_tasks

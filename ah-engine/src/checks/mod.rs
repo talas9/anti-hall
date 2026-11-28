@@ -49,6 +49,64 @@ pub enum Verdict {
     Routed(Box<Verdict>, Vec<RouteMeta>),
 }
 
+impl crate::telemetry::Observed for Verdict {
+    fn decision(&self) -> &'static str {
+        match self {
+            Verdict::Routed(inner, _) => crate::telemetry::Observed::decision(&**inner),
+            Verdict::Allow => "allow",
+            Verdict::Block(_) => "block",
+            Verdict::Advisory(_) => "advisory",
+            Verdict::Exact(x) if x.code == 2 => "block",
+            // any other non-zero exit is the host's non-blocking error, not an allow
+            Verdict::Exact(x) if x.code != 0 => "error",
+            Verdict::Exact(x) if !x.out.is_empty() => "advisory",
+            Verdict::Exact(_) => "allow",
+            Verdict::Defer => "defer",
+        }
+    }
+
+    fn seen(&self) -> crate::telemetry::Seen {
+        use crate::telemetry::{Impact, Seen, event::Outcome};
+        let decision = self.decision();
+        let effective = match self {
+            Verdict::Routed(inner, _) => &**inner,
+            _ => self,
+        };
+        let (outcome, injected) = match effective {
+            Verdict::Allow => (Outcome::Allow, 0),
+            Verdict::Block(_) => (Outcome::Block, 0),
+            Verdict::Advisory(j) => (Outcome::Advise, j.len() as u64),
+            Verdict::Exact(x) if x.code == 2 => (Outcome::Block, 0),
+            Verdict::Exact(x) if x.code != 0 => (Outcome::Error, 0),
+            Verdict::Exact(x) if !x.out.is_empty() => (Outcome::Advise, x.out.len() as u64),
+            Verdict::Exact(_) => (Outcome::Allow, 0),
+            Verdict::Defer => (Outcome::Defer, 0),
+            Verdict::Routed(_, _) => (Outcome::Allow, 0),
+        };
+        let impact = match effective {
+            Verdict::Block(_) => Impact::Kind("block"),
+            Verdict::Advisory(_) => Impact::Kind("advisory"),
+            Verdict::Exact(_) if decision == "block" || decision == "advisory" => Impact::Kind(decision),
+            Verdict::Defer => Impact::Fallback,
+            Verdict::Allow | Verdict::Exact(_) | Verdict::Routed(_, _) => Impact::None,
+        };
+        Seen { decision, outcome, injected, block_text: block_text(effective), impact }
+    }
+}
+
+/// The message of a block verdict (a block, or an exit-2 answer, or an exit-0 answer whose JSON blocks), `None` for anything else.
+fn block_text(v: &Verdict) -> Option<String> {
+    match v {
+        Verdict::Block(t) => Some(t.clone()),
+        Verdict::Exact(x) if x.code == 2 || (x.code == 0 && crate::dispatch::combine::json_blocks(&x.out)) => {
+            let r = crate::dispatch::combine::HookResult { id: String::new(), code: Some(x.code), out: x.out.clone(), err: x.err.clone() };
+            Some(crate::daemon::block_text_of(&r))
+        }
+        Verdict::Routed(inner, _) => block_text(inner),
+        _ => None,
+    }
+}
+
 /// The exact output of a Node guard: exit code, stdout and stderr, byte for byte.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct Exact {
@@ -142,7 +200,7 @@ pub fn run_env_guarded(check: &dyn Check, subject: &Subject<'_>, payload: &Value
     let (verdict, mem) = crate::mem::measure(|| run_env_unmeasured(check, subject, payload, opts, env));
     crate::load::note_check_mem(mem);
     if let Some(d) = mem {
-        crate::memdiag::note_check_mem(check.name(), d.peak, d.alloc);
+        crate::memstat::note_check_mem(check.name(), d.peak, d.alloc);
         crate::burst::note_check(check.name(), d.peak);
     }
     verdict

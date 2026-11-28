@@ -9,8 +9,28 @@
 use super::persist::TelDb;
 use super::report;
 use crate::discard::Logged;
-use crate::{client, defaults, paths};
+use crate::{defaults, paths};
 use serde_json::{Value, json};
+
+/// Upward slot: send a control verb that answers with JSON, `None` with no daemon (filled by `init()`).
+static TELEMETRY_CTL_JSON: std::sync::OnceLock<fn(&str) -> Option<Value>> = std::sync::OnceLock::new();
+
+/// Fill [`TELEMETRY_CTL_JSON`] (called by `init()`; the first call wins).
+pub fn install_ctl_json(f: fn(&str) -> Option<Value>) {
+    crate::discard::harmless(TELEMETRY_CTL_JSON.set(f).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("TELEMETRY_CTL_JSON");
+}
+
+/// Ask the daemon (an empty slot reads as no daemon, so the command falls back to the files).
+fn ctl_json(verb: &str) -> Option<Value> {
+    match TELEMETRY_CTL_JSON.get() {
+        Some(f) => f(verb),
+        None => {
+            crate::registry::missing_slot("TELEMETRY_CTL_JSON");
+            None
+        }
+    }
+}
 
 /// A flag's value: the word after `--<name>` (empty when absent).
 fn flag(rest: &[String], name: &str) -> String {
@@ -62,7 +82,7 @@ pub fn run(rest: &[String]) -> (Value, i32) {
             if !limit.is_empty() {
                 verb.push_str(&format!(" limit={limit}"));
             }
-            if let Some(mut v) = client::ctl_json(&verb) {
+            if let Some(mut v) = ctl_json(&verb) {
                 v["from"] = json!("daemon");
                 if sub == "summary" {
                     v["advisory"] = advisory_counts();
@@ -77,7 +97,7 @@ pub fn run(rest: &[String]) -> (Value, i32) {
                 report::summary_json(tel.as_ref(), None, days, now_ms())
             };
             if sub == "summary" {
-                v["agent_cost"] = crate::agents::cost_report();
+                v["agent_cost"] = super::agent_cost();
                 v["advisory"] = advisory_counts();
             }
             v["from"] = json!("files");
@@ -95,7 +115,7 @@ pub fn run(rest: &[String]) -> (Value, i32) {
             if !since.is_empty() {
                 ask.push_str(&format!(" window={since}"));
             }
-            match client::ctl_json(&ask) {
+            match ctl_json(&ask) {
                 Some(v) => {
                     let code = if v.get("error").is_some() { 64 } else { 0 };
                     (v, code)
