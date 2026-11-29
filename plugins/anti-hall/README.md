@@ -78,6 +78,18 @@ Everything else (logs, handovers, defect reports) stays in `~/.anti-hall/` and `
 
 Details and every setting: [PRIVACY.md](https://github.com/talas9/anti-hall/blob/main/PRIVACY.md).
 
+## Agents
+
+Subagents shipped with the plugin (Codex uses the same `AH-<name>` names, see the Codex README):
+
+| Agent | Model | Use for |
+|---|---|---|
+| `anti-hall:AH-reviewer` | opus | read-only correctness review of a diff or PR |
+| `anti-hall:AH-critic` | opus | read-only challenge of a design and its assumptions |
+| `anti-hall:AH-auditor` | opus | read-only audit against acceptance criteria and evidence |
+| `anti-hall:AH-worker` | sonnet | one bounded implementation task, commit per item |
+| `anti-hall:AH-mechanic` | haiku | mechanical, well-specified edits only |
+
 ## Documentation
 
 Everything else (every guard and setting, all skills, legacy statusline cleanup, troubleshooting, the
