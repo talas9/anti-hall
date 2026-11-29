@@ -2553,24 +2553,24 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `model_routing.msg_handover_what` | `this spawn looks like it writes a session handover.` |  |  | Handover-delegation advisory headline. |
 | `model_routing.msg_handover_why` | `A subagent never lived this session, so its reconstruction loses decision/tri...` |  |  | Handover-delegation advisory reason. |
 | `model_routing.msg_row1_digest` | `2 entries` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). A table by host: each host names only its own models. |
-| `model_routing.msg_row1_instead` | `respawn as the AH-mechanic agent (haiku), or AH-worker (sonnet) if it authors...` |  |  | Row-1 block advice. |
-| `model_routing.msg_row1_jev_instead` | `if it is genuinely mechanical work, prefer the AH-mechanic agent (Claude: ant...` |  |  | Row-1 Jev relaxation advisory advice. |
+| `model_routing.msg_row1_instead` | `use anti-hall:AH-mechanic (mechanical) or AH-worker (code) if installed, else...` |  |  | Row-1 block advice. |
+| `model_routing.msg_row1_jev_instead` | `if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'...` |  |  | Row-1 Jev relaxation advisory advice. |
 | `model_routing.msg_row1_jev_what` | `flagship spawn allowed after a non-mechanical verdict.` |  |  | Row-1 Jev relaxation advisory headline. |
 | `model_routing.msg_row1_research_what` | `flagship spawn allowed for research.` |  |  | Row-1 research-exempt advisory headline. |
-| `model_routing.msg_row1_role_instead` | `if it is genuinely mechanical work, prefer the AH-mechanic agent (Claude: ant...` |  |  | Row-1 role-exempt advisory advice. |
+| `model_routing.msg_row1_role_instead` | `if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'...` |  |  | Row-1 role-exempt advisory advice. |
 | `model_routing.msg_row1_role_what` | `flagship spawn allowed for a debate role.` |  |  | Row-1 role-exempt advisory headline. |
 | `model_routing.msg_row1_what` | `routine execution was assigned to a flagship model.` |  |  | Row-1 block headline. |
 | `model_routing.msg_row1_why` | `This hook cannot see the parent model; execution-only work needs an explicit ...` |  |  | Row-1 block reason. |
-| `model_routing.msg_row2_adv_instead` | `spawn the AH-mechanic agent (or AH-worker if it authors code; Claude: anti-ha...` |  |  | Row-2 advisory advice. |
+| `model_routing.msg_row2_adv_instead` | `use anti-hall:AH-mechanic (mechanical) or AH-worker (code) if installed, else...` |  |  | Row-2 advisory advice. |
 | `model_routing.msg_row2_adv_what` | `execution-shaped spawn sets no explicit model.` |  |  | Row-2 advisory headline. |
 | `model_routing.msg_row2_adv_why` | `An omitted model inherits the orchestrator's, so mechanical work may run on a...` |  |  | Row-2 advisory reason. |
-| `model_routing.msg_row2_block_instead` | `spawn the AH-mechanic agent (or AH-worker for code; Claude: anti-hall:AH-mech...` |  |  | Row-2 strict block advice. |
+| `model_routing.msg_row2_block_instead` | `use anti-hall:AH-mechanic (mechanical) or AH-worker (code) if installed, else...` |  |  | Row-2 strict block advice. |
 | `model_routing.msg_row2_block_override` | `set ANTIHALL_MODEL_ROUTING=advisory to downgrade this block to an advisory` |  |  | Row-2 strict block override text. |
 | `model_routing.msg_row2_block_what` | `execution-shaped spawn with no explicit model is blocked (strict default).` |  |  | Row-2 strict block headline. |
 | `model_routing.msg_row2_block_why` | `An omitted model inherits the orchestrator's and cannot be verified here; on ...` |  |  | Row-2 strict block reason. |
-| `model_routing.msg_row2_jev_instead` | `if it is genuinely mechanical work, prefer the AH-mechanic agent (Claude: ant...` |  |  | Row-2 Jev relaxation advisory advice. |
+| `model_routing.msg_row2_jev_instead` | `if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'...` |  |  | Row-2 Jev relaxation advisory advice. |
 | `model_routing.msg_row2_jev_what` | `default-model spawn allowed after a non-mechanical verdict.` |  |  | Row-2 Jev relaxation advisory headline. |
-| `model_routing.msg_row3_instead` | `choose a cheaper model (AH-mechanic is haiku, AH-worker sonnet; Claude: anti-...` |  |  | Row-3 advisory advice. |
+| `model_routing.msg_row3_instead` | `use a cheaper model (anti-hall:AH-mechanic haiku, AH-worker sonnet) unless th...` |  |  | Row-3 advisory advice. |
 | `model_routing.msg_row3_what` | `a custom agent uses a flagship model for execution.` |  |  | Row-3 advisory headline. |
 | `model_routing.msg_row4_instead` | `consider opus or fable for deeper reasoning.` |  |  | Row-4 advisory advice. |
 | `model_routing.msg_row4_what` | `planning work was assigned to haiku.` |  |  | Row-4 advisory headline. |
