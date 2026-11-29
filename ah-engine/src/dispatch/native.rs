@@ -156,6 +156,7 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
     {
         crate::gate::global().turn(sid);
     }
+    crate::script::set_call_env(&meta.env);
     crate::script::set_call(p); // a closed guard that cannot answer tells a read-only call from a risky one
     let guard_event = crate::defaults::list("dispatch.guard_events").contains(&meta.event.as_str());
     let mut out = Vec::new();

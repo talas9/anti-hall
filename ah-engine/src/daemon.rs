@@ -1927,6 +1927,7 @@ fn next_request(sh: &Shared) -> Option<(crate::overload::Item<UnixStream>, bool)
 fn run_recorders(sh: &Shared) {
     let ran = crate::dispatch::recorders::run_pending(&|p| {
         crate::script::set_call(&p.payload);
+        crate::script::set_call_env(&p.meta.env);
         crate::dispatch::native::run_entry(&p.entry, &p.meta, &p.payload)
     });
     if ran.is_empty() {
