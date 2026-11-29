@@ -231,7 +231,7 @@ pub fn teammates(path: &str, tail: f64) -> String {
     let parts: Vec<&str> = std::iter::once("teammates").chain(marks.iter().copied()).collect();
     let key = crate::transcript::view::key_of(&parts);
     let digest = |line: &str| -> Option<Option<(crate::transcript::view::Item, usize)>> {
-        Some(crate::checks::idle_agent_sweep::scan::digest_line(line).map(|f| {
+        Some(crate::transcript::idle_scan::digest_line(line).map(|f| {
             let weight = f.weight();
             (std::sync::Arc::new(f) as crate::transcript::view::Item, weight)
         }))
@@ -243,9 +243,9 @@ pub fn teammates(path: &str, tail: f64) -> String {
         crate::load::note_count("transcript_line_skipped_oversize", "reader", "teammates");
         return unsure();
     }
-    let facts: Vec<&crate::checks::idle_agent_sweep::scan::LineFacts> =
-        found.items.iter().filter_map(|i| i.downcast_ref::<crate::checks::idle_agent_sweep::scan::LineFacts>()).collect();
-    match crate::checks::idle_agent_sweep::scan::finished_from(facts) {
+    let facts: Vec<&crate::transcript::idle_scan::LineFacts> =
+        found.items.iter().filter_map(|i| i.downcast_ref::<crate::transcript::idle_scan::LineFacts>()).collect();
+    match crate::transcript::idle_scan::finished_from(facts) {
         Ok(v) => {
             json!({"teammates": v.iter().map(|f| json!({"name": f.name, "idleSinceMs": f.idle_since_ms, "stopId": f.stop_id})).collect::<Vec<_>>()}).to_string()
         }
@@ -346,7 +346,7 @@ pub fn codex_agents(path: &str, tail: f64) -> String {
     let cap = defaults::num("script.tail_max_bytes");
     let n = if tail.is_finite() && tail > 0.0 { (tail as u64).min(cap) } else { cap };
     let Some((mut lines, _)) = tail_lines_bounded(path, n, defaults::num("agent_scan.max_line_bytes")) else { return "null".into() };
-    let found = crate::checks::idle_agent_sweep::codex::finished(lines.by_ref());
+    let found = crate::transcript::idle_codex::finished(lines.by_ref());
     if lines.skipped() > 0 {
         crate::load::note_count("transcript_line_skipped_oversize", "reader", "codex_agents");
         return unsure();

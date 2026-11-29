@@ -57,13 +57,16 @@ pub mod host_shell;
 pub mod host_spawn;
 pub mod host_transcript;
 pub mod host_ts;
+pub mod hostlib;
 pub mod recache;
 pub mod sysmem;
 pub mod tasks_cache;
 pub mod tool_use_scan;
 
 use crate::checks::git::util::Settings;
-use crate::checks::{Exact, RouteMeta, Verdict};
+use crate::checks::Exact;
+use crate::checks::RouteMeta;
+use crate::checks::Verdict;
 use crate::defaults;
 use crate::reqenv::RequestEnv;
 use rquickjs::{CatchResultExt, Context, Function, Runtime, Value as JsValue};

@@ -15,7 +15,11 @@
 // - an absent field is the empty value
 // A failure that must be seen goes through `crate::discard` instead.
 
-use crate::checks::{self, Verdict};
+use crate::checks::Exact;
+use crate::checks::RouteMeta;
+use crate::checks::Verdict;
+use crate::checks::get;
+use crate::checks::run_env_guarded;
 use crate::defaults;
 use crate::reqenv::RequestEnv;
 use crate::rules::{Action, Budget, RuleSet, Subject};
@@ -24,7 +28,7 @@ use serde_json::{Value, json};
 /// Reply-body prefix for a built-in check that blocks the way the Node guards do (exit 2, reason on stderr);
 /// the rest of the body is the stderr text. JSON bodies start with `{`, so the two cannot be confused.
 pub const EXIT2: &str = "AHEXIT 2\n";
-/// Reply-body prefix for a built-in check whose answer is exact bytes ([`crate::checks::Exact`]); the rest of the body is
+/// Reply-body prefix for a built-in check whose answer is exact bytes ([`crate::Exact`]); the rest of the body is
 /// the JSON array `[exit code, stdout, stderr]`. JSON bodies start with `{`, so it cannot be confused with one.
 pub const EXACT: &str = "AHEXACT ";
 /// Reply body of a built-in check that must defer to the Node hook (the daemon turns it into an ERR frame).
@@ -36,7 +40,7 @@ pub trait Observer {
     /// A built-in check ran: its name, the id of the rule that named it, what it decided and how long it took.
     fn check(&self, check: &str, rule_id: &str, verdict: &Verdict, micros: u64);
     /// Rich route telemetry emitted by a routing check.
-    fn route(&self, check: &str, event: &str, route: &checks::RouteMeta);
+    fn route(&self, check: &str, event: &str, route: &RouteMeta);
     /// A regex rule matched.
     fn rule(&self, rule_id: &str, action: Action);
 }
@@ -46,7 +50,7 @@ pub struct NoObserver;
 
 impl Observer for NoObserver {
     fn check(&self, _: &str, _: &str, _: &Verdict, _: u64) {}
-    fn route(&self, _: &str, _: &str, _: &checks::RouteMeta) {}
+    fn route(&self, _: &str, _: &str, _: &RouteMeta) {}
     fn rule(&self, _: &str, _: Action) {}
 }
 
@@ -163,13 +167,13 @@ fn respond_inner(p: &Value, rules: &RuleSet, over: &dyn Fn() -> bool, obs: &dyn 
 }
 
 /// True for an exact answer that exits 0 and prints nothing: it decides nothing, so evaluation goes on past it.
-fn quiet_exact(x: &checks::Exact) -> bool {
+fn quiet_exact(x: &Exact) -> bool {
     x.code == 0 && x.out.is_empty() && x.err.is_empty()
 }
 
 /// Run a built-in check by name; `None` when it is unknown or does not apply to this payload.
 fn builtin(rule: &crate::rules::Rule, s: &Subject, payload: &Value, env: &RequestEnv) -> Option<Verdict> {
-    checks::run_env_guarded(checks::get(rule.check.as_deref()?)?, s, payload, &rule.options, env)
+    run_env_guarded(get(rule.check.as_deref()?)?, s, payload, &rule.options, env)
 }
 
 #[cfg(test)]
@@ -178,7 +182,7 @@ mod tests {
 
     #[test]
     fn an_exact_exit_zero_with_no_output_is_quiet_and_anything_else_is_an_answer() {
-        let x = |code, out: &str, err: &str| checks::Exact { code, out: out.into(), err: err.into() };
+        let x = |code, out: &str, err: &str| Exact { code, out: out.into(), err: err.into() };
         assert!(quiet_exact(&x(0, "", "")));
         assert!(!quiet_exact(&x(0, "{}\n", "")) && !quiet_exact(&x(0, "", "w\n")) && !quiet_exact(&x(1, "", "")) && !quiet_exact(&x(2, "", "")));
     }

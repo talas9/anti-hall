@@ -65,12 +65,12 @@ fn time_text(kind: &str, now: f64, off: i64) -> String {
         "DATE" => crate::checks::agent_scan::iso_utc(t)[..10].to_string(),
         "LDATE" => {
             // the machine's local calendar date (what a hook that names a directory after "today" sees)
-            let v: Value = serde_json::from_str(&super::host_b3::local_time(t)).unwrap();
+            let v: Value = serde_json::from_str(&super::hostlib::local_time(t)).unwrap();
             format!("{:04}-{:02}-{:02}", v["year"].as_i64().unwrap(), v["month"].as_i64().unwrap(), v["day"].as_i64().unwrap())
         }
         "LSTART" => {
             // `ps -o lstart=` as macOS and Linux print it: `Mon Jan  5 03:04:05 2026`, in the local zone
-            let v: Value = serde_json::from_str(&super::host_b3::local_time(t)).unwrap();
+            let v: Value = serde_json::from_str(&super::hostlib::local_time(t)).unwrap();
             let (wd, mon) =
                 (["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]);
             let n = |k: &str| v[k].as_i64().unwrap();

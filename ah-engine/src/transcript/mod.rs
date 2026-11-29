@@ -18,6 +18,9 @@
 //! [`store`] is the successor of [`index`]: one fact store per session, a fixed read buffer, facts with byte offsets, byte budgets
 //! (see its header). The consumers migrate onto it lane by lane; [`index`] goes when the last one has.
 pub mod agent_state;
+pub mod dedupe_tail;
+pub mod idle_codex;
+pub mod idle_scan;
 pub mod facts;
 pub mod index;
 pub mod jsonl;

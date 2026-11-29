@@ -2,19 +2,10 @@
 # N times. Cuts remove lines; nothing may be added. Regenerate with AH_LAYERING_BLESS=1.
 edge agents -> ops agents/ctl.rs web::actions::finish
 edge agents -> ops agents/wake.rs web::actions::register
-edge host -> ops script/host_port.rs setup::jev_setup::review x2
 edge ipc -> daemon client.rs dispatch::no_node_answer
 edge ipc -> ops client.rs setup::supervise::kickstart
 edge ops -> daemon migration.rs cli::commands
 edge ops -> daemon nodeback/shadow.rs dispatch
 edge ops -> daemon web/describe.rs docs
 edge ops -> daemon web/mod.rs cli
-edge scan -> host hookio.rs checks
 edge scan -> ops binguard.rs ops::env_snapshot
-edge script -> host script/golden.rs script::host_b3::local_time x2
-edge script -> host script/host_transcript.rs checks::emit_dedupe::scan_tail
-edge script -> host script/host_ts.rs checks::idle_agent_sweep::codex
-edge script -> host script/host_ts.rs checks::idle_agent_sweep::scan x4
-edge script -> host script/mod.rs checks
-edge script -> host script/tool_use_scan.rs script::host_b3::read_tail
-edge tasks -> host checks/taskstate/store.rs script::host_d::guard_open_tasks

@@ -178,6 +178,11 @@ pub fn init() {
         script::host::register_call_hooks(script::host::CallHooks { reset: Some(script::host_mesh::reset_call), end: Some(script::host_mesh::drop_store_cache) });
         script::host::register_call_hooks(script::host::CallHooks { reset: Some(script::host_childturn::reset_call), end: None });
         script::host::register_call_hooks(script::host::CallHooks { reset: Some(script::host_parentinbox::reset_call), end: Some(script::host_parentinbox::end_call) });
+        checks::taskstate::store::install_guard_open(script::host_d::guard_open_tasks);
+        script::host_port::install_jev_review(script::host_port::JevReview {
+            due: setup::jev_setup::review::hook_review_due,
+            shown: setup::jev_setup::review::hook_reminder_shown,
+        });
         procwatch::shared::install_settings(checks::guardkit::settings::get_bool, checks::guardkit::settings::get_number, checks::guardkit::settings::get_enum);
     });
 }

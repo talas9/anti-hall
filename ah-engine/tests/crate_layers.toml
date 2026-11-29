@@ -23,9 +23,9 @@ daemon = ["dispatch", "overload", "daemon", "cli", "schedule", "debug", "gitcach
 # item path (crate-relative, `::`-separated) -> layer it is counted in
 [moves]
 core = ["cli::Parsed", "cli::human", "debug::enabled", "debug::log", "debug::violated", "dispatch::capacity_held", "dispatch::capacity_hold", "dispatch::capacity_open", "dispatch::capacity_pass", "dispatch::capacity_why_key", "dispatch::inject::iso_ms", "hooksgen::event_timeout", "hooksgen::events", "operator::update::compare_versions", "operator::update::semver_ok", "ops::plugin_root", "setup::jsfmt", "threads::report", "web::io"]
-scan = ["checks::Check", "checks::Exact", "checks::Verdict", "checks::compact_decl::turn_texts", "checks::get", "checks::lit_re", "checks::run_env_guarded", "client::Outcome", "dispatch::combine", "dispatch::table"]
+scan = ["checks::Check", "checks::Exact", "checks::RouteMeta", "checks::Verdict", "checks::compact_decl::turn_texts", "checks::get", "checks::lit_re", "checks::run_env_guarded", "client::Outcome", "dispatch::combine", "dispatch::table"]
 store = ["daemon::block_text_of"]
 
 # Upward registry slots (`OnceLock<fn ...>` / `OnceLock<Box<dyn Fn ...>>` statics) that init() fills. A new slot must be listed here.
 [registry]
-slots = ["METRICS_IN_DAEMON", "METRICS_EMIT", "THREADS_PROBES", "MEMSTAT_REFRESH", "SETTINGS_BOOL", "SETTINGS_NUMBER", "SETTINGS_ENUM", "HEALTH_BINGUARD", "HEALTH_STOP_CONTEXT", "DEFAULTS_HOOKS_VALIDATOR", "DEFAULTS_DAEMON_DOWN", "TELEMETRY_DRAIN_STATS", "TELEMETRY_AGENT_COST", "TELEMETRY_CTL_JSON", "SPOOL_EXCHANGE", "SPOOL_START", "FUNNEL_TAIL", "RULES_COMPOSE", "DIAG_TRANSCRIPT_PATH", "AGENT_INGEST", "JEV_SWEEP_HOST", "SCRIPT_RUNNER", "MESH_WAKE", "MESH_UPGRADE", "HOST_INSTALLERS", "HOST_CALL_HOOKS", "HOST_UP"]
+slots = ["METRICS_IN_DAEMON", "METRICS_EMIT", "THREADS_PROBES", "MEMSTAT_REFRESH", "SETTINGS_BOOL", "SETTINGS_NUMBER", "SETTINGS_ENUM", "HEALTH_BINGUARD", "HEALTH_STOP_CONTEXT", "DEFAULTS_HOOKS_VALIDATOR", "DEFAULTS_DAEMON_DOWN", "TELEMETRY_DRAIN_STATS", "TELEMETRY_AGENT_COST", "TELEMETRY_CTL_JSON", "SPOOL_EXCHANGE", "SPOOL_START", "FUNNEL_TAIL", "RULES_COMPOSE", "DIAG_TRANSCRIPT_PATH", "AGENT_INGEST", "JEV_SWEEP_HOST", "SCRIPT_RUNNER", "MESH_WAKE", "MESH_UPGRADE", "HOST_INSTALLERS", "HOST_CALL_HOOKS", "HOST_UP", "TASKSTATE_GUARD_OPEN", "SCRIPT_JEV_REVIEW"]

@@ -12,7 +12,7 @@
 //!   Only an entry with a string `ts` or at least one use is listed (the loop's timestamp check can defer even with no use).
 //!
 //! A line that is blank or that JSON rejects is left out (the loop skips it). `null` instead of an array: the file is unreadable.
-use super::host_b3::read_tail;
+use super::hostlib::read_tail;
 use crate::checks::replykit::io::truthy;
 use crate::checks::replykit::transcript::prop;
 use crate::checks::taskstate::parse::{Line, parse_line};
