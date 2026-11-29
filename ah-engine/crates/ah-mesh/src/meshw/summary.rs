@@ -1003,6 +1003,38 @@ pub fn compute(st: &MeshStore, inv: &Inv, _touched: Option<&str>) -> R<OVal> {
                 wake_seq = Some(wake_seq.map_or(q, |m| m.max(q)));
             }
         }
+        // the unread owner broadcasts that need a non-Primary workspace (needsReply or urgent): its prompt hook turns each into an order,
+        // since a child gets only a wake line with no body (the Primary's owner chat rides pendingQuestions)
+        let mut owner_bc: Vec<OVal> = Vec::new();
+        if !crate::meshw::wakepolicy::is_primary(&d.id) {
+            let urgent = defaults::list("devswarm_parent.high_urgencies");
+            let max_age = defaults::num("mesh_write.owner_chat_max_age_ms") as f64;
+            let body_max = defaults::num("mesh_write.owner_chat_body_max") as usize;
+            // a reply never clears a row (it names none, and a newer unread row must not drop with an older one answered): a row
+            // leaves this list only when the child's acking read moves its broadcast cursor past it, and the prompt hook shows each
+            // row once per session
+            for (_, r) in unread_bc.iter().filter(|(_, r)| from_others(r)) {
+                let needs = r.needs_reply || r.urgency.as_deref().is_some_and(|u| urgent.contains(&u));
+                if !(is_owner_kind(r.sender_kind.as_deref()) && needs && (!r.ts.is_finite() || now - r.ts <= max_age)) {
+                    continue;
+                }
+                let mut body: String = r.body.chars().take(body_max).collect();
+                if r.body.chars().count() > body_max {
+                    body.push_str(&defaults::render("mesh_write.owner_bc_truncated", &[("seq", &r.store_seq.map_or(String::new(), |q| (q as i64).to_string()))]));
+                }
+                owner_bc.push(OVal::Obj(vec![
+                    ("from".into(), s_or_null(r.sender.as_deref())),
+                    ("seq".into(), opt_num(r.store_seq)),
+                    ("ts".into(), num(r.ts)),
+                    ("urgency".into(), s_or_null(r.urgency.as_deref())),
+                    ("needsReply".into(), OVal::Bool(r.needs_reply)),
+                    ("body".into(), s(&body)),
+                ]));
+            }
+            let keep = defaults::num("mesh_write.owner_chat_cap") as usize;
+            let skip = owner_bc.len().saturating_sub(keep);
+            owner_bc.drain(..skip);
+        }
         let working_on = last_heartbeats.get(d.id.as_str()).map_or(OVal::Null, |body| s(body));
         let mut w = vec![
             ("id".to_string(), d.raw_id.clone()),
@@ -1075,6 +1107,9 @@ pub fn compute(st: &MeshStore, inv: &Inv, _touched: Option<&str>) -> R<OVal> {
         }
         if let Some(p) = previews {
             w.push(("pendingQuestionPreviews".into(), p));
+        }
+        if !owner_bc.is_empty() {
+            w.push((defaults::text("mesh_write.owner_bc_field").into(), OVal::Arr(owner_bc)));
         }
         if dropped > 0 {
             w.push((
