@@ -6,6 +6,25 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## 0.307.2
+
+Ships engine 0.3.37. Highlights:
+
+- New uninstall skill: removes anti-hall cleanly from a machine.
+- Engine "too busy" holds fixed: the load scaling now reaches the client's late-reply timer (it was read on the wrong thread); risky commands wait up to `client.risky_wait_ms` for a real verdict instead of being held on a shared slow flag.
+- `ah-engine metrics` no longer says "no daemon" for large rollups (the reply is capped and marked truncated); `doctor --quiet` names failing checks and waits briefly for a restarting engine.
+- DevSwarm parent gate: scope briefs parse to real path globs (punctuation and backticks stripped, `dir/` means everything under it, an unparsed scope says so), and files that only arrived through a merge of the base no longer count as the child's edits; it also keeps currently flagged items when trimming its memory (no re-block).
+- Task guard: the re-confirm hint fits inline again and names both ways to satisfy it. Heavy-command golden coverage restored.
+- Settings CLI: `afk.*`, `handover.*` and task-window settings are now settable; safety switches (commit audit and credit checks, transcript protection) need `--confirmed`. The Codex engine-rules skill no longer lists Claude-only rules.
+- Codex: `ah-engine install-codex` installs the AH agents into `~/.codex/agents` and registers them in `config.toml` inside a marked region (idempotent, refuses a broken region, uninstall restores the file byte-for-byte).
+- Task store: a blocking update that can't be saved (lock timeout, unreadable store) now tells the agent instead of passing silently; the duplicate-number hint fits on one line.
+- DevSwarm children see and are pushed the owner's urgent broadcasts; nothing is acked unseen.
+- Speculation guard: a clause-ending number counts as an obligation again (decimals and comma clauses excluded).
+- Script soft limits raised for scan-heavy checks.
+- Dependency patch updates: regex and toml.
+- Settings: the `nudges.compliance` tunables table is renamed to `nudges.compliance_cfg` (it collided with the switch of the same name).
+- Guard fixes: the cache-time-limit guard reads the session's real cache TTL; "similar bugs" fires only after a real edit (including `sed -i` and `git apply`); a helper agent's test run counts as evidence only from its own runner output, not its prose; read-only research briefs get one consistent route, while rollback, credentials and deploy keep the stronger model.
+
 ## 0.307.1
 
 Plugin-only release; the engine stays at 0.3.36. Highlights:
