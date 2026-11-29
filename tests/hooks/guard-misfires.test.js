@@ -43,7 +43,7 @@ test('speculation_guard: a numeric or empty target after must-be is a requiremen
   assert.equal(after('- empty lists, which must be 0'), true);
   for (const ok of ['it must be zero', 'it must be empty', 'it must be at least 3', 'it must be at most 3', 'it must be under 5',
     'it must be no more than 2', 'it must be exactly 4', 'it must be verified']) assert.equal(after(ok), true, ok);
-  for (const bad of ['the bug must be in the cache', 'it should be a race', 'this must be the config']) assert.equal(after(bad), false, bad);
+  for (const bad of ['the bug must be in the cache', 'it should be a race', 'this must be the config', 'it must be 2 hours', 'it must be 3 times the size']) assert.equal(after(bad), false, bad);
 });
 
 function boundedFixture(cfg) {
