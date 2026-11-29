@@ -18,11 +18,11 @@ fn run(home: &Path, args: &[&str]) -> String {
         .env("HOME", home)
         .env("CODEX_HOME", home.join(".codex"))
         .env("AH_ENGINE_DIR", home.join("eng"))
-        .env_remove("AH_ENGINE_NOSPAWN")
         .current_dir(home)
         .output()
         .unwrap();
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    eprintln!("INSTALL-OUT {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -79,7 +79,6 @@ fn run_raw(home: &Path, args: &[&str]) -> std::process::Output {
         .args(args)
         .env("HOME", home)
         .env("AH_ENGINE_DIR", home.join("eng"))
-        .env_remove("AH_ENGINE_NOSPAWN")
         .current_dir(home)
         .output()
         .unwrap()
