@@ -8,7 +8,7 @@ description: Completely remove anti-hall (plugin, hooks, engine, background jobs
 ## When to use
 
 The user asks to uninstall anti-hall, remove the plugin, or remove all anti-hall hooks.
-Run the steps in order (this skill covers the Claude plugin too when both are installed; do the Codex items in step 3 for Codex). Discover first, change nothing until step 2. Never delete
+Run the steps in order (this skill covers the Claude plugin too when both are installed; do the Codex items in step 2 for Codex). Discover first, change nothing until step 2. Never delete
 user data before the step 4 answer. Steps that stop the engine or its service unit are
 main-session verbs (`units`, `ctl`, `stop` are refused to subagents): run them from the
 main session or hand the exact command to the user.
@@ -31,7 +31,7 @@ Codex (skip if `~/.codex` is absent):
 ```bash
 codex plugin list
 grep -n -i -E 'anti-hall|ah-hook' ~/.codex/hooks.json ./.codex/hooks.json 2>/dev/null
-grep -o '^\[hooks.state."[^"]*' ~/.codex/config.toml   # every project-level .codex/hooks.json Codex tracks
+grep -o '^\[hooks.state."[^"]*' ~/.codex/config.toml | sed -E 's/:[^:]*:[0-9]+:[0-9]+$//' | sort -u   # every project-level .codex/hooks.json Codex tracks (file list, de-duplicated)
 ls ~/.codex/agents | grep -E '^ah-'                  # ah-reviewer, ah-critic, ah-auditor, ah-worker, ah-mechanic
 grep -n -E '^\[agents\.ah-' ~/.codex/config.toml
 ```
@@ -48,12 +48,12 @@ comes back on the next hook call while any anti-hall hook is still registered. U
 Claude:
 
 ```bash
-claude plugin uninstall anti-hall@<marketplace> [--scope user|project|local] [--keep-data]
+claude plugin uninstall anti-hall@<marketplace> [--scope user|project|local] --keep-data
 claude plugin marketplace remove <marketplace>
 ```
 
-Use the marketplace name `claude plugin list` printed. `--keep-data` preserves
-`~/.claude/plugins/data/<id>/`; without it that directory goes too. Then delete any settings
+Use the marketplace name `claude plugin list` printed. Always pass `--keep-data` (verify with `claude plugin uninstall --help`): it preserves
+`~/.claude/plugins/data/<id>/` so no data goes before the step 4 choice; that directory is handled in step 4 per the answer. Then delete any settings
 entry step 1 found (`enabledPlugins`, hooks, `statusLine` pointing at anti-hall) by editing the
 file, after copying it to `<file>.bak-<date>`.
 
@@ -68,7 +68,7 @@ codex plugin marketplace remove <marketplace>
 (project, or `~/.codex/hooks.json` with `--global`) and the `hooks` feature in `config.toml`. Reverse them by
 hand, backing each file up first (`<file>.bak-<date>`):
 
-0. List every project-level `.codex/hooks.json` Codex knows: the `[hooks.state."<path>:..."]` keys in `~/.codex/config.toml` (`grep -o '^\[hooks.state."[^"]*' ~/.codex/config.toml`), not only the current folder.
+0. List every project-level `.codex/hooks.json` Codex knows: the `[hooks.state."<path>:..."]` keys in `~/.codex/config.toml` (`grep -o '^\[hooks.state."[^"]*' ~/.codex/config.toml | sed -E 's/:[^:]*:[0-9]+:[0-9]+$//' | sort -u`, one line per file), not only the current folder.
 1. In each of those `hooks.json` files (and `~/.codex/hooks.json`), delete the groups whose command contains `ah-hook` or `anti-hall`; leave every other group.
 2. Leave `[features] hooks = true` if any other hook remains; remove it only when nothing else uses hooks.
 3. Delete `~/.codex/agents/ah-*.toml` and the matching `[agents.ah-*]` blocks, if you copied them in.
@@ -105,13 +105,15 @@ du -sh ~/.anti-hall ./.anti-hall 2>/dev/null
 | (b) Keep everything | Only unhook (steps 2-3); leave every data directory in place |
 | (c) Delete everything | Remove `~/.anti-hall` and each project `.anti-hall/` |
 
-Before any delete, check for unpushed work: `git -C <clone> log @{u}..HEAD` in each clone under `~/.anti-hall/work` (and `git status --short`); warn the user about every clone that has commits or changes.
+**Stop the engine again right before ANY copy or delete.** The uninstalling session's own still-loaded hooks can restart the daemon on demand. Re-check `pgrep -f "ah-engine serve"`; if it prints a PID, run `~/.anti-hall/ah-engine/bin/ah-engine stop`, then `kill <pid>` if it is still alive, and re-check until nothing is listed. Do not copy or delete while the daemon runs.
 
-Keep-list for (a), copied with `cp -R` (verify the copy, e.g. `diff -r`, before removing anything):
+Before any delete, check for unpushed work in each clone under `~/.anti-hall/work`: `git -C <clone> log --branches --not --remotes --oneline` (works with no upstream; any output, or a branch with no remote, counts as unpushed) and `git -C <clone> status --short`; warn the user about every clone with unpushed commits or changes.
+
+Keep-list for (a), copied with `cp -R` (engine stopped, see above) (verify the copy, e.g. `diff -r`, before removing anything):
 
 - `~/.anti-hall/logs/`, `~/.anti-hall/history/`, `~/.anti-hall/progress/`, `~/.anti-hall/auto-handover/`, `~/.anti-hall/defects/`
 - `~/.anti-hall/ah-engine/*.log` and `~/.anti-hall/ah-engine/*.ndjson` (engine logs and action ledgers)
-- `~/.anti-hall/ah-engine/archive.db` and `~/.anti-hall/ah-engine/hot.db` (engine data)
+- `~/.anti-hall/ah-engine/*.db*` (engine SQLite data, e.g. `archive.db`, `hot.db`): with the engine stopped, copy each DB WITH its `-wal` and `-shm` files (the `*.db*` glob), or better `sqlite3 <db> ".backup <dest>"`. Rows committed but still in the WAL are lost if only the bare `.db` is copied and the originals are deleted.
 - `~/.anti-hall/wip-snapshots/` and `~/.anti-hall/uncommitted/` (saved uncommitted work)
 - any `~/.anti-hall/work/<clone>` the unpushed check flagged
 - per project: `.anti-hall/handovers/`, `.anti-hall/history/`, `.anti-hall/progress/`, `.anti-hall/plans/`
@@ -124,7 +126,7 @@ Project `.anti-hall/` directories are found by looking in the repos the user nam
 
 ```bash
 claude plugin list | grep -i anti-hall               # expect no output
-pgrep -fl ah-engine                                  # expect no output; run only after Claude Code/Codex restarted (a live session's hook client restarts the daemon)
+pgrep -fl ah-engine                                  # expect no output; run after Claude Code/Codex restarted. If it shows ah-engine after a restart, stop it (`ah-engine stop`, then `kill <pid>`)
 ls ~/Library/LaunchAgents ~/.config/systemd/user 2>/dev/null | grep -i anti-hall   # expect no output
 grep -n -i -E 'anti-hall|ah-hook' ~/.claude/settings.json ./.claude/settings*.json ~/.codex/hooks.json ./.codex/hooks.json 2>/dev/null   # expect none
 ```
