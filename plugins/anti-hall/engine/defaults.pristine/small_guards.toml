@@ -796,6 +796,10 @@ value = '\b(deploy\w*|redeploy\w*|migrat\w*|rollbacks?|roll\s+back|token\s+rotat
 doc = "Weak deploy/migration/secret words; two distinct kinds activate the deploy floor."
 value = '\b(prod|production|secrets?|credentials?)\b'
 
+[model_routing.deploy_never_exempt_re]
+doc = "Words that keep the deploy floor on a read-only research brief (the research exemption covers only the weak prod/production words): rotate, roll back, rollback, terraform, wrangler, secret(s), credential(s). A credentials audit reads secrets; a find-and-roll-back brief changes production."
+value = '\b(rotat\w*|roll\s*-?\s*back\w*|terraform|wrangler|secrets?|credentials?)\b'
+
 [model_routing.deploy_weak_aliases]
 doc = "Weak deploy/migration/secret words normalized before distinct-kind counting. This mirrors Node's production -> prod policy."
 value = { production = "prod" }
