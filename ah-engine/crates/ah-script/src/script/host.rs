@@ -696,7 +696,7 @@ pub fn set_flock_errno(errno: Option<i32>) {
 /// One non-blocking `flock(LOCK_EX)`: `Ok` when taken, else the errno.
 fn try_flock(file: &std::fs::File) -> Result<(), i32> {
     use std::os::unix::io::AsRawFd;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     match FLOCK_ERRNO.with(|f| f.load(std::sync::atomic::Ordering::Relaxed)) {
         0 => {}
         e => return Err(e),

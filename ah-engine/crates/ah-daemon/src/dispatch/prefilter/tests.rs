@@ -157,7 +157,7 @@ fn the_git_golden_corpus_agrees_with_the_prefilter() {
 
 #[test]
 fn every_bash_case_of_the_other_goldens_agrees_with_the_git_check() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    let dir = crate::repo::root().join("tests/golden");
     let (mut passed, mut total) = (0, 0);
     let mut names: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
@@ -189,7 +189,7 @@ fn every_bash_case_of_the_other_goldens_agrees_with_the_git_check() {
 
 #[test]
 fn the_capacity_corpus_holds_stay_with_the_check_and_its_passes_agree() {
-    let text = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/capacity_hold_corpus.txt")).unwrap();
+    let text = std::fs::read_to_string(crate::repo::root().join("tests/fixtures/capacity_hold_corpus.txt")).unwrap();
     let (mut passed, mut total) = (0, 0);
     for line in text.lines() {
         let Some((kind, cmd)) = line.split_once(' ') else { continue };

@@ -1028,8 +1028,10 @@ impl ConfigStore {
     /// defaults are read and validated first; an invalid set keeps EVERYTHING as it was (one snapshot, never a mixture).
     pub fn reload(&self) -> Reload {
         let Some(paths) = &self.paths else { return Reload::Unchanged };
-        #[cfg(test)]
-        lk(&self.reloaded_on).push(std::thread::current().name().unwrap_or_default().to_string());
+        #[cfg(any(test, feature = "test-hooks"))]
+        if crate::testkit::isolated() {
+            lk(&self.reloaded_on).push(std::thread::current().name().unwrap_or_default().to_string());
+        }
         let root = self.target_root();
         lk(&self.watch).seen = fingerprint(paths, root.as_deref());
         let prev = self.snapshot();
