@@ -955,7 +955,13 @@ fn write_plan(inv: &Inv, runner: &dyn Runner, rest: &[&str], wt: Option<&str>, m
 
 /// `parseScope(text)`: the globs of the first `scope:` line.
 fn re_scope(brief: &str) -> Vec<String> {
-    jsre::compile_multiline(t("devswarm_cli.sp_scope_re"), true).captures(brief).map(|c| planverbs::split_globs(cap(&c, 1))).unwrap_or_default()
+    jsre::compile_multiline(t("devswarm_cli.sp_scope_re"), true).captures(brief).map(|c| prose_scope_globs(planverbs::split_globs(cap(&c, 1)))).unwrap_or_default()
+}
+
+/// A `scope:` line is prose ("admin-next/ (Next.js 16) only."): keep only the path-like words (one with a path or glob character).
+fn prose_scope_globs(words: Vec<String>) -> Vec<String> {
+    let marks = t("devswarm_cli.sp_scope_pathlike_chars");
+    words.into_iter().filter(|w| w.chars().any(|c| marks.contains(c))).collect()
 }
 
 /// The launch-evidence poll (`checkSpawnLaunch`): `{launched, evidence, waitedMs, windowMs[, launchWindowClamped, launchWindowRequestedMs]}`.

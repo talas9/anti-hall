@@ -233,3 +233,9 @@ fn a_submodule_whose_branch_is_checked_out_elsewhere_is_repaired_detached_at_the
     assert_eq!(std::fs::read_to_string(format!("{p}/.env")).unwrap(), "K=1\n", "the pre-copied file is moved back");
     crate::discard::harmless(std::fs::remove_dir_all(&base)); // keep: cleanup
 }
+
+#[test]
+fn a_prose_scope_brief_keeps_only_its_path_globs() {
+    assert_eq!(re_scope("scope: admin-next/ (Next.js 16) only."), vec!["admin-next/".to_string()]);
+    assert_eq!(re_scope("Scope: src/**, docs/*.md and nothing else"), vec!["src/**".to_string(), "docs/*.md".to_string()]);
+}
