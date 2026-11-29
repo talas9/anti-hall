@@ -4175,11 +4175,11 @@ value = "/*?"
 
 [devswarm_cli.sp_scope_strip_lead]
 doc = "Characters stripped from the start of each word of a `scope:` line."
-value = "()[]{}\"'"
+value = "()[]{}`\"'"
 
 [devswarm_cli.sp_scope_strip_trail]
 doc = "Characters stripped from the end of each word of a `scope:` line."
-value = "()[]{}.,;:\"'"
+value = "()[]{}`.,;:\"'"
 
 [devswarm_cli.sp_scope_unparsed]
 doc = "The note of a spawn whose `scope:` line gave no usable glob (or has none)."

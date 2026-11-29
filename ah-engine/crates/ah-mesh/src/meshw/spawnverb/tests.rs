@@ -243,6 +243,7 @@ fn a_prose_scope_brief_keeps_only_its_path_globs() {
     assert_eq!(re_scope("scope: admin-next/ (Next.js 16) only.", w), vec!["admin-next/**".to_string()]);
     assert_eq!(re_scope("scope: admin-next/.", w), vec!["admin-next/**".to_string()]);
     assert_eq!(re_scope("scope: (src/**), `docs/*.md`;", w), vec!["src/**".to_string(), "docs/*.md".to_string()]);
+    assert_eq!(re_scope("scope: (`src/`)", w), vec!["src/**".to_string()]);
     assert_eq!(re_scope("scope: src only", w), vec!["src/**".to_string()]);
     assert_eq!(re_scope("scope: Cargo.toml and src", w), vec!["Cargo.toml".to_string(), "src/**".to_string()]);
     assert!(re_scope("scope: nothing matching here", w).is_empty());
