@@ -258,7 +258,7 @@ impl JevClient {
     /// The model name sent to `vendor`.
     /// The direct vendor gets the pinned versioned id (`jev.modelPin`, else the shipped `jev.model_pin`); an empty pin falls
     /// back to the moving alias `jev.model_typesafe`. The gateway id is never pinned (no documented versioned form).
-    pub(crate) fn model_for(s: &JevSettings, vendor: Vendor) -> String {
+    pub fn model_for(s: &JevSettings, vendor: Vendor) -> String {
         match vendor {
             Vendor::Vercel => defaults::text("jev.model_vercel").to_string(),
             Vendor::Typesafe => {

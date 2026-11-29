@@ -63,7 +63,7 @@ pub fn js_key_order(pairs: Vec<(String, String)>) -> Vec<(String, String)> {
 }
 
 /// A JSON string literal exactly as `JSON.stringify` writes it.
-pub(crate) fn json_str(s: &str) -> String {
+pub fn json_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| String::from("\"\""))
 }
 

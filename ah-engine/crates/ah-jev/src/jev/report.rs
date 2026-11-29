@@ -9,12 +9,13 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(crate) fn rules(func: &str, input: &Value) -> Option<Value> {
+/// Report helper `rules` (used by the engine's `jev report` verb).
+pub fn rules(func: &str, input: &Value) -> Option<Value> {
     crate::scriptrun::call_fn(defaults::text("jevrep.rules_script"), func, input)
 }
 
 /// The report's thresholds, texts and table header, as the script reads them.
-pub(crate) fn cfg() -> Value {
+pub fn cfg() -> Value {
     let strip = |prefix: &str| -> serde_json::Map<String, Value> {
         defaults::with_prefix(prefix).into_iter().filter_map(|e| e.key.strip_prefix(prefix).map(|k| (k.to_string(), e.value.to_json()))).collect()
     };
@@ -24,12 +25,13 @@ pub(crate) fn cfg() -> Value {
     json!({"thresholds": Value::Object(strip("jevrep.thr_")), "texts": Value::Object(texts)})
 }
 
-pub(crate) fn now_ms() -> u64 {
+/// Report helper `now_ms` (used by the engine's `jev report` verb).
+pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// `retainedLogFiles`: the numbered generations oldest first, then the live file when it exists.
-pub(crate) fn retained(p: &Path) -> Vec<PathBuf> {
+pub fn retained(p: &Path) -> Vec<PathBuf> {
     let (Some(dir), Some(base)) = (p.parent(), p.file_name().map(|n| n.to_string_lossy().into_owned())) else { return Vec::new() };
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let prefix = format!("{base}.");
@@ -50,16 +52,17 @@ pub(crate) fn retained(p: &Path) -> Vec<PathBuf> {
 }
 
 /// The texts of `files` that could be read (an unreadable file is skipped).
-pub(crate) fn texts(files: &[PathBuf]) -> Vec<String> {
+pub fn texts(files: &[PathBuf]) -> Vec<String> {
     files.iter().filter_map(|f| std::fs::read(f).ok()).map(|b| String::from_utf8_lossy(&b).into_owned()).collect()
 }
 
-pub(crate) fn read_one(p: &Path) -> Option<String> {
+/// Report helper `read_one` (used by the engine's `jev report` verb).
+pub fn read_one(p: &Path) -> Option<String> {
     std::fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
 /// The daily rollups' texts, by file name.
-pub(crate) fn rollups(base: &Path) -> Vec<String> {
+pub fn rollups(base: &Path) -> Vec<String> {
     let dir = base.join(defaults::text("jevrep.rollup_dir"));
     let Ok(re) = Regex::new(defaults::text("jevrep.rollup_name_re")) else { return Vec::new() };
     let Ok(rd) = std::fs::read_dir(&dir) else { return Vec::new() };
@@ -68,11 +71,13 @@ pub(crate) fn rollups(base: &Path) -> Vec<String> {
     names.iter().filter_map(|n| read_one(&dir.join(n))).collect()
 }
 
-pub(crate) fn base_of(home: &Path) -> PathBuf {
+/// Report helper `base_of` (used by the engine's `jev report` verb).
+pub fn base_of(home: &Path) -> PathBuf {
     home.join(defaults::text("paths.base_dir"))
 }
 
-pub(crate) fn settings_for(home: &Path) -> JevSettings {
+/// Report helper `settings_for` (used by the engine's `jev report` verb).
+pub fn settings_for(home: &Path) -> JevSettings {
     JevSettings::resolve(home, Sources::load(home, Env::process()))
 }
 
@@ -80,7 +85,7 @@ pub(crate) fn settings_for(home: &Path) -> JevSettings {
 /// settings chain (environment, `settings.json`, plugin options and the legacy `jev.json` tier of a schema id) is the real
 /// home's, while the legacy file the caller hands in is the one under `--home`: it supplies the `enabled` fallback when no
 /// tier of the real home answers, the `integrations` entry of an id with no schema entry, and the bare `triage` switch.
-pub(crate) fn weekly_settings(real_home: &Path, given: Option<&Path>) -> JevSettings {
+pub fn weekly_settings(real_home: &Path, given: Option<&Path>) -> JevSettings {
     let real = Sources::load(real_home, Env::process());
     let Some(other) = given.filter(|g| *g != real_home) else { return JevSettings::resolve(real_home, real) };
     let file = Sources::load(other, Env::process()).legacy;
@@ -114,7 +119,7 @@ pub(crate) fn weekly_settings(real_home: &Path, given: Option<&Path>) -> JevSett
 
 
 /// `String(v)` of a JSON value inside an array's `join`: null is empty, a nested array joins with commas.
-pub(crate) fn js_join_text(v: &Value) -> String {
+pub fn js_join_text(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
         Value::Bool(b) => b.to_string(),
@@ -127,7 +132,7 @@ pub(crate) fn js_join_text(v: &Value) -> String {
 
 /// What the report is made of, read into `input` (the logs with every retained generation, the rollups, the labels, `jev.json`,
 /// the budget settings and state). No credit balance and no modes yet.
-pub(crate) fn read_data(input: &mut Value, base: &Path, home_dir: &Path) {
+pub fn read_data(input: &mut Value, base: &Path, home_dir: &Path) {
     let path = |key: &str| base.join(defaults::text(key));
     let logs = |key: &str| texts(&retained(&path(key)));
     input["assist"] = json!(texts(&retained(&base.join(defaults::text("jev.log_file")))));
@@ -150,7 +155,7 @@ pub(crate) fn read_data(input: &mut Value, base: &Path, home_dir: &Path) {
 /// The weekly scorecard of `home` (the 7-day verdict of every integration with its current mode), as the `--weekly --json` report
 /// builds it, or `None` when it could not be built (the rules script is off or failed, or its output is not a scorecard). Read-only.
 /// The rules script runs on a thread of its own: the calling check's thread already holds the per-thread script pool.
-pub(crate) fn weekly_scorecard(home: &Path) -> Option<Value> {
+pub fn weekly_scorecard(home: &Path) -> Option<Value> {
     let argv: Vec<&str> = defaults::list("jevrep.weekly_argv");
     std::thread::scope(|sc| {
         sc.spawn(|| {

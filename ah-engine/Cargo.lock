@@ -42,6 +42,7 @@ name = "ah-engine"
 version = "0.3.35"
 dependencies = [
  "ah-core",
+ "ah-jev",
  "ah-loadscale",
  "ah-scan",
  "ah-shellwords",
@@ -64,6 +65,31 @@ dependencies = [
  "serde_json",
  "tikv-jemalloc-sys",
  "tikv-jemallocator",
+ "toml",
+ "unicode-normalization",
+ "ureq",
+]
+
+[[package]]
+name = "ah-jev"
+version = "0.0.0"
+dependencies = [
+ "ah-core",
+ "ah-loadscale",
+ "ah-scan",
+ "ah-shellwords",
+ "ah-store",
+ "arc-swap",
+ "dhat",
+ "hdrhistogram",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rquickjs",
+ "rusqlite",
+ "serde",
+ "serde_json",
  "toml",
  "unicode-normalization",
  "ureq",

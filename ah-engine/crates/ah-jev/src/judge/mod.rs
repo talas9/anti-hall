@@ -40,18 +40,20 @@ pub fn allow_blocking_calls() {
 /// Test-only: allow blocking calls until the returned guard drops, then restore the daemon's "not allowed". The flag is process-wide, so
 /// a test that flips it for good leaves every later test (and any concurrent one that checks the daemon's behaviour) in the dispatcher's
 /// mode. Hold `crate::jev::cascade::MODEL_LOCK` for as long as the guard lives, and declare the guard after the lock so it drops first.
-#[cfg(test)]
-pub(crate) struct BlockingCallsGuard;
+#[cfg(any(test, feature = "test-hooks"))]
+pub struct BlockingCallsGuard;
 
-#[cfg(test)]
+/// Guard constructors.
+#[cfg(any(test, feature = "test-hooks"))]
 impl BlockingCallsGuard {
-    pub(crate) fn allow() -> Self {
+    /// Allow blocking calls until the guard drops.
+    pub fn allow() -> Self {
         allow_blocking_calls();
         BlockingCallsGuard
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 impl Drop for BlockingCallsGuard {
     fn drop(&mut self) {
         BLOCKING_OK.store(false, Ordering::Relaxed);

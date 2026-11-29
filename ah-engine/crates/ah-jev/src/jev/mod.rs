@@ -51,8 +51,9 @@ pub mod shared;
 pub mod sweep;
 pub mod transport;
 
-#[cfg(test)]
-pub(crate) mod testkit;
+/// Test doubles for the jev layer (tests and the facade's tests via `test-hooks`).
+#[cfg(any(test, feature = "test-hooks"))]
+pub mod testkit;
 
 pub use assist::{AskRequest, Decision, Jev, Trust};
 pub use error::{JevError, Reason};
@@ -60,7 +61,7 @@ pub use question::Question;
 pub use settings::{Env, JevSettings, Mode, Vendor};
 
 /// True for the characters JavaScript's `String.prototype.trim` and the `\s` class treat as whitespace.
-pub(crate) fn is_js_whitespace(c: char) -> bool {
+pub fn is_js_whitespace(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{B}' | '\u{C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
@@ -69,6 +70,6 @@ pub(crate) fn is_js_whitespace(c: char) -> bool {
 }
 
 /// `text.trim()` as JavaScript does it (not Rust's `str::trim`, whose whitespace set differs on U+0085 and U+FEFF).
-pub(crate) fn js_trim(text: &str) -> &str {
+pub fn js_trim(text: &str) -> &str {
     text.trim_matches(is_js_whitespace)
 }
