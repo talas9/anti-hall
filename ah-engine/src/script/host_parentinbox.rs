@@ -54,13 +54,13 @@ thread_local! {
 }
 
 /// A new script call starts: no snapshot and no marker index is held.
-pub(super) fn reset_call() {
+pub(crate) fn reset_call() {
     SNAP.with(|s| *s.borrow_mut() = None);
     end_call();
 }
 
 /// A script call ended: the marker index and the app states it read are released, not held by an idle worker thread.
-pub(super) fn end_call() {
+pub(crate) fn end_call() {
     MARKERS.with(|m| *m.borrow_mut() = None);
     APP_STATES.with(|s| *s.borrow_mut() = None);
 }
@@ -541,7 +541,7 @@ fn fold_of(inv: &Inv, id: &str, present: &[String], app_builder: Option<&str>, r
     Ok(json!({"to": w.fold_target(id, &set, &aliases, app_builder)?}))
 }
 
-pub(super) fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
+pub(crate) fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set("piAppDb", Function::new(c.clone(), || -> rquickjs::Result<bool> { with_settings(|st| app_db_present(&st.home, &st.env)) })?)?;
     h.set(
         "piSnap",

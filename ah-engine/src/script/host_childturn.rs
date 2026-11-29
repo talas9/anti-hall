@@ -70,7 +70,7 @@ thread_local! {
 }
 
 /// A new script call starts: no plan is held.
-pub(super) fn reset_call() {
+pub(crate) fn reset_call() {
     PLANNED.with(|p| p.borrow_mut().clear());
 }
 
@@ -538,7 +538,7 @@ fn find_plan(inv: &Inv, id: &str, root: &str) -> R<Value> {
     })
 }
 
-pub(super) fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
+pub(crate) fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set(
         "ctPrepare",
         Function::new(c.clone(), |cwd: String, id: String, session: String| -> rquickjs::Result<String> {

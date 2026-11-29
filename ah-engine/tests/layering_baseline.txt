@@ -11,24 +11,7 @@ edge ops -> daemon web/describe.rs docs
 edge ops -> daemon web/mod.rs cli
 edge scan -> host hookio.rs checks
 edge scan -> ops binguard.rs ops::env_snapshot
-edge script -> agents script/host.rs agents::Env
-edge script -> agents script/host.rs agents::guard_rows
-edge script -> agents script/host.rs agents::owner_named x2
 edge script -> host script/golden.rs script::host_b3::local_time x2
-edge script -> host script/host.rs checks::compact_decl
-edge script -> host script/host.rs script::host_b3::install
-edge script -> host script/host.rs script::host_childturn::install
-edge script -> host script/host.rs script::host_childturn::reset_call
-edge script -> host script/host.rs script::host_d::install
-edge script -> host script/host.rs script::host_d::rec_json x2
-edge script -> host script/host.rs script::host_mesh::drop_store_cache
-edge script -> host script/host.rs script::host_mesh::install
-edge script -> host script/host.rs script::host_mesh::reset_call
-edge script -> host script/host.rs script::host_parentinbox::end_call
-edge script -> host script/host.rs script::host_parentinbox::install
-edge script -> host script/host.rs script::host_parentinbox::reset_call
-edge script -> host script/host.rs script::host_port::install
-edge script -> host script/host.rs script::host_seat::install
 edge script -> host script/host_transcript.rs checks::emit_dedupe::scan_tail
 edge script -> host script/host_ts.rs checks::idle_agent_sweep::codex
 edge script -> host script/host_ts.rs checks::idle_agent_sweep::scan x4

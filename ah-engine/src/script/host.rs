@@ -42,7 +42,7 @@
 //! | `repoContext(dir)` | JSON `{unsure, toplevel, root}` of the checkout around `dir`: see [`repo_context`] |
 //! | `cfgLive(key)` | the effective value of a defaults key through the owner's editable layers (`settings.json`, `config.toml`, shipped): see [`cfg_live`] |
 //! | `sha1(text)` | lowercase hex SHA-1 of the UTF-8 text |
-//! | `ownerNamed(text)` | whether a `blockedOn` reason names the owner or a human (a word of `dispatch_tier.owner_values`): the one matcher the tracker uses too, see [`crate::agents::owner_named`] |
+//! | `ownerNamed(text)` | whether a `blockedOn` reason names the owner or a human (a word of `dispatch_tier.owner_values`): the one matcher the tracker uses too (the agents tracker's matcher, reached through [`install_up`]) |
 //! | `tailLines(path, windowBytes, lineMax)` | the last lines of a file with their byte offsets, bounded: see [`tail_lines`] |
 //! | `tailEntries(path, windowBytes, lineMax, keep, maxLines)` | the newest lines parsed by the engine, cut down to the paths `keep` names: see [`tail_entries`] |
 //! | `rangeEntries(path, from, windowBytes, lineMax, keep, maxLines)` | an incremental forward read from a saved offset, bounded per call and per line: see [`range_entries`] |
@@ -60,7 +60,6 @@
 // - an unreadable optional file is the same as an absent one (fail-open, as Node's try/catch)
 // A failure that must be seen goes through `crate::discard` instead.
 
-use crate::checks::compact_decl::{contains_ci, read_tail, turn_texts};
 use crate::checks::git::util::Settings;
 use crate::checks::guardkit::{paths, settings};
 use crate::defaults;
@@ -117,20 +116,100 @@ pub(super) fn unless_cut<T>(r: T) -> rquickjs::Result<T> {
     Ok(r)
 }
 
+// ---- upward slots (#848): what the host functions call in higher layers, filled by `init()` ----------------------------
+
+/// One host-function installer: sets its functions on the `ahHost` object (the `host_*` modules above this one).
+pub type Installer = for<'a> fn(&Ctx<'a>, &Object<'a>) -> rquickjs::Result<()>;
+
+/// The per-call hooks of one host module: `reset` runs when a call starts, `end` when it ends (a cache it holds is released).
+#[derive(Clone, Copy)]
+pub struct CallHooks {
+    /// Runs before the call's script (clears the module's per-call state).
+    pub reset: Option<fn()>,
+    /// Runs after the call's script (releases what the module held open).
+    pub end: Option<fn()>,
+}
+
+/// What the host functions need from higher layers that is not an installer.
+#[derive(Clone, Copy)]
+pub struct HostUp {
+    /// One launched agent as JSON (`host_d::rec_json`).
+    pub rec_json: fn(&str, &crate::checks::agent_scan::Rec) -> serde_json::Value,
+    /// The tracker's liveness rows as JSON text for `(settings, session, transcript, cwd)`.
+    pub tracked_agents: fn(&Settings, &str, &str, &str) -> String,
+    /// Whether a `blockedOn` reason names the owner or a human.
+    pub owner_named: fn(&str) -> bool,
+    /// The last `max` bytes of a transcript as lines (`compact_decl::read_tail`).
+    pub read_tail: fn(&str, u64) -> Option<Vec<String>>,
+    /// ASCII-case-insensitive substring test (`compact_decl::contains_ci`).
+    pub contains_ci: fn(&[u8], &[u8]) -> bool,
+    /// The assistant text of the current turn (`compact_decl::turn_texts`).
+    pub turn_texts: fn(&[String]) -> Option<Vec<String>>,
+}
+
+static INSTALLERS: std::sync::RwLock<Vec<Installer>> = std::sync::RwLock::new(Vec::new());
+static CALL_HOOKS: std::sync::RwLock<Vec<CallHooks>> = std::sync::RwLock::new(Vec::new());
+static HOST_UP: std::sync::OnceLock<HostUp> = std::sync::OnceLock::new();
+
+/// Register a host-function installer (the `HOST_INSTALLERS` slot; called by `init()`, which runs once). An installer that
+/// runs after the in-layer ones, in registration order.
+pub fn register_host(installer: Installer) {
+    INSTALLERS.write().unwrap_or_else(|e| e.into_inner()).push(installer);
+    crate::registry::filled("HOST_INSTALLERS");
+}
+
+/// Register the per-call hooks of one host module (the `HOST_CALL_HOOKS` slot; called by `init()`).
+pub fn register_call_hooks(h: CallHooks) {
+    CALL_HOOKS.write().unwrap_or_else(|e| e.into_inner()).push(h);
+    crate::registry::filled("HOST_CALL_HOOKS");
+}
+
+/// Fill the `HOST_UP` slot (called by `init()`; the first call wins).
+pub fn install_up(u: HostUp) {
+    crate::discard::harmless(HOST_UP.set(u).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("HOST_UP");
+}
+
+fn up() -> Option<HostUp> {
+    #[cfg(test)]
+    crate::init();
+    let u = HOST_UP.get().copied();
+    if u.is_none() {
+        crate::registry::missing_slot("HOST_UP");
+    }
+    u
+}
+
+fn rec_json(id: &str, r: &crate::checks::agent_scan::Rec) -> serde_json::Value {
+    up().map_or(serde_json::Value::Null, |u| (u.rec_json)(id, r))
+}
+
+fn owner_named(t: &str) -> bool {
+    up().is_some_and(|u| (u.owner_named)(t))
+}
+
+/// Run the chosen hook of every registered module, in registration order.
+fn call_hooks(pick: impl Fn(&CallHooks) -> Option<fn()>) {
+    #[cfg(test)]
+    crate::init();
+    for h in CALL_HOOKS.read().unwrap_or_else(|e| e.into_inner()).iter() {
+        if let Some(f) = pick(h) {
+            f();
+        }
+    }
+}
+
 /// Run `f` with `st` as the request state the host functions read.
 pub fn with_call<R>(st: Settings, f: impl FnOnce() -> R) -> R {
     CALL.with(|c| *c.borrow_mut() = Some(st));
     EXECS.with(|c| *c.borrow_mut() = 0);
     super::host_proc::reset_call();
-    super::host_mesh::reset_call();
-    super::host_childturn::reset_call();
-    super::host_parentinbox::reset_call();
     super::host_spawn::reset_call();
+    call_hooks(|h| h.reset);
     let r = f();
     // per-call read caches (open store handles, rosters, the marker index, app states) are released when the call ends, so an idle
     // worker thread holds no file handle or index; the next call's reset clears them too, which also covers a call that unwound
-    super::host_mesh::drop_store_cache();
-    super::host_parentinbox::end_call();
+    call_hooks(|h| h.end);
     // a lock a script still holds when its call ends (an exception, an interrupt) is released here, never left to go stale
     for (_, held, _guard) in HELD.with(|h| std::mem::take(&mut *h.borrow_mut())).into_iter().rev() {
         held.release();
@@ -177,11 +256,12 @@ fn u16_at(s: &str, byte: usize) -> i64 {
 /// (ASCII case ignored) or a `\u` escape, so no decoded string can hold it; `{"unsure":true}` when a line could not be read
 /// exactly as JavaScript would; else `{"parts":[...]}`, the assistant text blocks of the current turn in order.
 pub fn turn_text(path: &str, max: u64, hint: &str) -> String {
-    let Some(lines) = read_tail(path, max) else { return "null".into() };
-    if !hint.is_empty() && !lines.iter().any(|l| contains_ci(l.as_bytes(), hint.as_bytes()) || l.contains("\\u")) {
+    let Some(up) = up() else { return "null".into() };
+    let Some(lines) = (up.read_tail)(path, max) else { return "null".into() };
+    if !hint.is_empty() && !lines.iter().any(|l| (up.contains_ci)(l.as_bytes(), hint.as_bytes()) || l.contains("\\u")) {
         return r#"{"hint":false}"#.into();
     }
-    match turn_texts(&lines) {
+    match (up.turn_texts)(&lines) {
         Some(parts) => serde_json::json!({ "parts": parts }).to_string(),
         None => r#"{"unsure":true}"#.into(),
     }
@@ -712,7 +792,7 @@ pub fn agents(path: &str) -> String {
         Err(_) => r#"{"unsure":true}"#.into(),
         Ok(agent_scan::Proof { rows: None, .. }) => "null".into(),
         Ok(agent_scan::Proof { rows: Some(rows), complete, .. }) => {
-            let rows: Vec<serde_json::Value> = rows.iter().map(|r| super::host_d::rec_json(&r.id, &r.rec)).collect();
+            let rows: Vec<serde_json::Value> = rows.iter().map(|r| rec_json(&r.id, &r.rec)).collect();
             serde_json::json!({"rows": rows, "truncated": !complete}).to_string()
         }
     }
@@ -721,15 +801,8 @@ pub fn agents(path: &str) -> String {
 /// The tracker's current liveness facts, reconciled without persisting state.
 pub fn tracked_agents(session: &str, transcript: &str, cwd: &str) -> rquickjs::Result<String> {
     let settings = with_settings(Clone::clone)?;
-    let env = crate::agents::Env {
-        home: std::path::PathBuf::from(&settings.home),
-        now_ms: now_ms() as u64,
-        plugin_root: defaults::root(),
-        use_cli: false,
-        settings,
-        act: false,
-    };
-    Ok(serde_json::to_string(&crate::agents::guard_rows(&env, session, transcript, cwd)).unwrap_or_default())
+    let Some(up) = up() else { return Ok("[]".into()) };
+    Ok((up.tracked_agents)(&settings, session, transcript, cwd))
 }
 
 /// `agentsWindow(path)`: the agents a transcript shows as running in its default window only, the way the Node `runningAgents` reads
@@ -742,7 +815,7 @@ pub fn agents_window(path: &str) -> String {
         Err(_) => r#"{"unsure":true}"#.into(),
         Ok(None) => "null".into(),
         Ok(Some(scan)) => {
-            let rows: Vec<serde_json::Value> = scan.rows().iter().map(|r| super::host_d::rec_json(&r.id, &r.rec)).collect();
+            let rows: Vec<serde_json::Value> = scan.rows().iter().map(|r| rec_json(&r.id, &r.rec)).collect();
             serde_json::json!({"rows": rows}).to_string()
         }
     }
@@ -1512,7 +1585,7 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
     h.set("cfgLive", Function::new(c.clone(), |k: String| -> rquickjs::Result<String> { cfg_live(&k) })?)?;
     h.set("now", Function::new(c.clone(), now_ms)?)?; // documented (`ah.clock.now()`) but not installed by the host API commit
     h.set("sha1", Function::new(c.clone(), |t: String| crate::checks::replykit::io::sha1_hex(&t))?)?;
-    h.set("ownerNamed", Function::new(c.clone(), |t: String| crate::agents::owner_named(&t))?)?;
+    h.set("ownerNamed", Function::new(c.clone(), |t: String| owner_named(&t))?)?;
     h.set("tailLines", Function::new(c.clone(), |p: String, w: f64, l: f64| unless_cut(tail_lines(&p, w, l)))?)?;
     h.set("tailEntries", Function::new(c.clone(), |p: String, w: f64, l: f64, k: String, m: f64| tail_entries(&p, w, l, &k, m))?)?;
     h.set("rangeEntries", Function::new(c.clone(), |p: String, from: f64, w: f64, l: f64, k: String, m: f64| range_entries(&p, from, w, l, &k, m))?)?;
@@ -1595,18 +1668,14 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
     )?;
     h.set("turnText", Function::new(c.clone(), |p: String, max: f64, hint: String| turn_text(&p, max.max(0.0) as u64, &hint))?)?;
     super::host_io::install(c, &h)?;
-    super::host_b3::install(c, &h)?;
     super::host_shell::install(c, &h)?;
-    super::host_d::install(c, &h)?;
-    super::host_mesh::install(c, &h)?;
-    super::host_childturn::install(c, &h)?;
-    super::host_parentinbox::install(c, &h)?;
-    super::host_seat::install(c, &h)?;
-    super::host_port::install(c, &h)?;
     super::host_proc::install(c, &h)?;
     super::host_spawn::install(c, &h)?;
     super::host_ts::install(c, &h)?;
     super::host_transcript::install(c, &h)?;
+    for install in INSTALLERS.read().unwrap_or_else(|e| e.into_inner()).iter() {
+        install(c, &h)?;
+    }
     c.globals().set("ahHost", h)?;
     Ok(())
 }
