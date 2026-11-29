@@ -9,7 +9,7 @@ order = ["shellwords", "core", "store", "scan", "ipc", "jev", "mesh", "tasks", "
 shellwords = ["dispatch/shellwords"]
 core = ["clientcfg", "hex", "rotate", "isotime", "dispatch_rows", "defaults", "registry", "repo", "testkit", "discard", "bootstrap", "paths", "atomic", "error", "limits", "health", "reqenv", "proc", "procid", "procwatch", "deadline", "loadscale", "tier", "mem", "memstat", "metrics", "compat", "buildid", "daemonenv", "tmpsweep", "qos", "wire", "frame", "threads", "watch", "gate", "crash", "burst", "burstsym", "web/io", "dbglog", "clidata", "envsnap", "jsws", "verparse", "capcore"]
 store = ["sql", "sqlalloc", "db", "storage", "store", "maintain", "backup", "impact", "telemetry", "actlog", "spool", "funnel", "budget", "learn", "obs"]
-scan = ["transcript", "load", "checks/guardkit", "checks/jsport", "checks/git", "checks/replykit", "checks/taskkit", "checks/devswarm_role", "checks/session", "checks/spawnctx", "cfgstore", "hookcfg", "layers", "rules", "config", "install", "roles", "failopen", "hookio", "binguard", "setup/jsfmt"]
+scan = ["transcript", "load", "checks/guardkit", "checks/jsport", "checks/git", "checks/replykit", "checks/taskkit", "checks/devswarm_role", "checks/session", "checks/spawnctx", "cfgstore", "hookcfg", "layers", "rules", "config", "install", "roles", "failopen", "hookio", "binguard", "setup/jsfmt", "checks/verdict", "checks/runner", "checks/compact_decl/turn"]
 ipc = ["client"]
 jev = ["jev", "judge", "delivery", "scriptrun"]
 mesh = ["mesh", "meshup", "seatverdict", "meshw", "wakew", "migrate", "dssup", "dsact", "dswire", "devswarm_rt", "hcguard", "ghrt"]
@@ -23,9 +23,9 @@ daemon = ["dispatch", "overload", "daemon", "cli", "schedule", "debug", "gitcach
 # item path (crate-relative, `::`-separated) -> layer it is counted in
 [moves]
 core = ["dispatch::capacity_held", "dispatch::capacity_hold", "dispatch::capacity_pass"]
-scan = ["checks::Check", "checks::Exact", "checks::RouteMeta", "checks::Verdict", "checks::compact_decl::turn_texts", "checks::get", "checks::lit_re", "checks::run_env_guarded", "client::Outcome", "dispatch::combine", "dispatch::table"]
-store = ["daemon::block_text_of"]
+scan = []
+store = []
 
 # Upward registry slots (`OnceLock<fn ...>` / `OnceLock<Box<dyn Fn ...>>` statics) that init() fills. A new slot must be listed here.
 [registry]
-slots = ["METRICS_IN_DAEMON", "METRICS_EMIT", "THREADS_PROBES", "MEMSTAT_REFRESH", "SETTINGS_BOOL", "SETTINGS_NUMBER", "SETTINGS_ENUM", "HEALTH_BINGUARD", "HEALTH_STOP_CONTEXT", "DEFAULTS_HOOKS_VALIDATOR", "DEFAULTS_DAEMON_DOWN", "TELEMETRY_DRAIN_STATS", "TELEMETRY_AGENT_COST", "TELEMETRY_CTL_JSON", "SPOOL_EXCHANGE", "SPOOL_START", "FUNNEL_TAIL", "RULES_COMPOSE", "DIAG_TRANSCRIPT_PATH", "AGENT_INGEST", "JEV_SWEEP_HOST", "SCRIPT_RUNNER", "MESH_WAKE", "MESH_UPGRADE", "HOST_INSTALLERS", "HOST_CALL_HOOKS", "HOST_UP", "TASKSTATE_GUARD_OPEN", "SCRIPT_JEV_REVIEW", "CLIENT_KICKSTART", "MIGRATION_COMMANDS", "DESCRIBE_DOCS"]
+slots = ["METRICS_IN_DAEMON", "METRICS_EMIT", "THREADS_PROBES", "MEMSTAT_REFRESH", "SETTINGS_BOOL", "SETTINGS_NUMBER", "SETTINGS_ENUM", "HEALTH_BINGUARD", "HEALTH_STOP_CONTEXT", "DEFAULTS_HOOKS_VALIDATOR", "DEFAULTS_DAEMON_DOWN", "TELEMETRY_DRAIN_STATS", "TELEMETRY_AGENT_COST", "TELEMETRY_CTL_JSON", "SPOOL_EXCHANGE", "SPOOL_START", "FUNNEL_TAIL", "RULES_COMPOSE", "DIAG_TRANSCRIPT_PATH", "AGENT_INGEST", "JEV_SWEEP_HOST", "SCRIPT_RUNNER", "MESH_WAKE", "MESH_UPGRADE", "HOST_INSTALLERS", "HOST_CALL_HOOKS", "HOST_UP", "TASKSTATE_GUARD_OPEN", "SCRIPT_JEV_REVIEW", "CLIENT_KICKSTART", "MIGRATION_COMMANDS", "DESCRIBE_DOCS", "CHECKS_HOST"]

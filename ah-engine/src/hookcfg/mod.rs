@@ -15,12 +15,13 @@
 // - text that does not parse or decode is the absent value (Node Number()/JSON.parse catch parity)
 // A failure that must be seen goes through `crate::discard` instead.
 
+pub mod combine;
 pub mod session;
+pub mod table;
 pub mod when;
 
 use crate::cfgstore::ConfigError;
 use crate::defaults;
-use crate::dispatch::table;
 use serde_json::{Map, Value as Json, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

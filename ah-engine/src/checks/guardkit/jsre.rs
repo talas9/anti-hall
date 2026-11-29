@@ -15,7 +15,7 @@
 // - text that does not parse or decode is the absent value (Node Number()/JSON.parse catch parity)
 // A failure that must be seen goes through `crate::discard` instead.
 
-use crate::checks::lit_re;
+use crate::checks::runner::lit_re;
 use crate::defaults;
 use regex::Regex;
 

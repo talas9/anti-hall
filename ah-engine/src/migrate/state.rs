@@ -270,7 +270,7 @@ fn rewrite_replies(ctx: &Ctx, p: &Path, current: &mut String, folded: Vec<(Strin
 fn migrate_reply_state(ctx: &Ctx, dry_run: bool) -> Report {
     let mut rep = Report::default();
     let dir = gate_dir(ctx);
-    let re = crate::checks::lit_re(defaults::text("migrate.replies_re"));
+    let re = crate::checks::runner::lit_re(defaults::text("migrate.replies_re"));
     for name in list_dir(ctx, &dir) {
         if !re.is_match(&name) {
             continue;
@@ -371,7 +371,7 @@ pub(super) fn reply_state(ctx: &Ctx, rows: &mut Vec<Row>) {
 fn migrate_gate_intents(ctx: &Ctx, dry_run: bool) -> Report {
     let mut rep = Report::default();
     let dir = gate_dir(ctx);
-    let excluded = crate::checks::lit_re(defaults::text("migrate.gate_state_excluded_re"));
+    let excluded = crate::checks::runner::lit_re(defaults::text("migrate.gate_state_excluded_re"));
     let (k_intents, k_acks) = (defaults::text("migrate.gate_intents_key"), defaults::text("migrate.gate_acks_key"));
     for name in list_dir(ctx, &dir) {
         if !(name.ends_with(json_ext()) && !excluded.is_match(&name)) {

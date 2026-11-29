@@ -175,7 +175,7 @@ impl RuleSet {
                 a => return Err(RulesError::Action { index: i, action: a.to_string() }),
             };
             if let Some(c) = &r.check
-                && crate::checks::get(c).is_none()
+                && crate::checks::runner::get(c).is_none()
             {
                 return Err(RulesError::Check { index: i, name: c.clone() });
             }

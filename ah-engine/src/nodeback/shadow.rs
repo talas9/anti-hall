@@ -6,10 +6,10 @@
 //! inherited pipes), which runs the event's Node hooks one after the other in a scratch home and writes the engine rows and the node
 //! rows to the ledger. Nothing in here can change the verdict already printed.
 use super::ledger::{self, Row, ident};
-use crate::client::Outcome;
+use crate::hookcfg::combine::Outcome;
 use crate::defaults;
-use crate::dispatch::combine::HookResult;
-use crate::dispatch::table::Entry;
+use crate::hookcfg::combine::HookResult;
+use crate::hookcfg::table::Entry;
 use crate::obs::counters::{self, Outcome as Acct};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -51,7 +51,7 @@ pub fn verdict(code: Option<i32>, out: &str, err: &str) -> &'static str {
     match code {
         None => "error",
         Some(2) => "block",
-        Some(0) if crate::dispatch::combine::json_blocks(out) => "block",
+        Some(0) if crate::hookcfg::combine::json_blocks(out) => "block",
         Some(0) if !out.trim().is_empty() || !err.trim().is_empty() => "advise",
         Some(0) => "allow",
         Some(_) => "error",
@@ -199,7 +199,7 @@ pub fn finish(armed: Option<Armed>, raw: &str, o: &Outcome) {
     let jobs = super::state_sub("nodeback.shadow_jobs_dir");
     crate::discard::harmless(crate::limits::ensure_private_dir(&jobs)); // keep: the write below fails and the call is simply not followed
     let job = jobs.join(format!("{}.json", a.inv));
-    let root = crate::dispatch::table::plugin_root(&a.host).or_else(|| defaults::root().map(|p| p.to_string_lossy().into_owned())).unwrap_or_default();
+    let root = crate::hookcfg::table::plugin_root(&a.host).or_else(|| defaults::root().map(|p| p.to_string_lossy().into_owned())).unwrap_or_default();
     let cwd = serde_json::from_str::<Value>(raw).ok().and_then(|p| p.get("cwd").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
     let body = json!({
         "inv": a.inv, "host": a.host, "event": a.event, "tool": a.tool, "root": root, "cwd": cwd,

@@ -324,12 +324,12 @@ fn collect_tool_uses<'a>(node: &'a Value, out: &mut Vec<&'a Value>) {
 
 fn block_re() -> std::sync::Arc<Regex> {
     static R: crate::defaults::Cache<Regex> = crate::defaults::Cache::new();
-    R.get_or_init(|| crate::checks::lit_re(defaults::text("agent_scan.re_notification_block")))
+    R.get_or_init(|| crate::checks::runner::lit_re(defaults::text("agent_scan.re_notification_block")))
 }
 
 fn wrapped_re() -> std::sync::Arc<Regex> {
     static R: crate::defaults::Cache<Regex> = crate::defaults::Cache::new();
-    R.get_or_init(|| crate::checks::lit_re(r"<system-reminder>[\s\x{feff}]*<task-notification>"))
+    R.get_or_init(|| crate::checks::runner::lit_re(r"<system-reminder>[\s\x{feff}]*<task-notification>"))
 }
 
 /// `devswarm-idle.js` `notificationTexts`: the text leaves of an entry that hold a notification, across the three
@@ -371,16 +371,16 @@ fn final_re() -> std::sync::Arc<Regex> {
     static R: crate::defaults::Cache<Regex> = crate::defaults::Cache::new();
     R.get_or_init(|| {
         let alt = defaults::words("transcript.final_statuses").iter().map(|w| regex::escape(w)).collect::<Vec<_>>().join("|");
-        crate::checks::lit_re(&format!(r"(?i)<status>[\s\x{{feff}}]*(?:{alt})[\s\x{{feff}}]*</status>"))
+        crate::checks::runner::lit_re(&format!(r"(?i)<status>[\s\x{{feff}}]*(?:{alt})[\s\x{{feff}}]*</status>"))
     })
 }
 
 fn tag_re(tag: &str, trimmed_no_space: bool) -> Regex {
     // `agent-scan.js` reads `<tag>([^<]*)</tag>`; `devswarm-idle.js` reads `<tag>\s*([^<\s]+)\s*</tag>`.
     if trimmed_no_space {
-        crate::checks::lit_re(&format!(r"<{tag}>[\s\x{{feff}}]*([^<\s\x{{feff}}]+)[\s\x{{feff}}]*</{tag}>"))
+        crate::checks::runner::lit_re(&format!(r"<{tag}>[\s\x{{feff}}]*([^<\s\x{{feff}}]+)[\s\x{{feff}}]*</{tag}>"))
     } else {
-        crate::checks::lit_re(&format!(r"<{tag}>([^<]*)</{tag}>"))
+        crate::checks::runner::lit_re(&format!(r"<{tag}>([^<]*)</{tag}>"))
     }
 }
 

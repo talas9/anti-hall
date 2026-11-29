@@ -17,7 +17,7 @@
 
 use crate::checks::git::util::Settings;
 use crate::checks::guardkit::text::{js_string_of, js_trim};
-use crate::checks::lit_re;
+use crate::checks::runner::lit_re;
 use crate::defaults::{self, V};
 use serde_json::Value;
 use std::cell::Cell;

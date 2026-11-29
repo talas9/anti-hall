@@ -23,7 +23,8 @@
 // - an unreadable optional file is the same as an absent one (fail-open, as Node's try/catch)
 // A failure that must be seen goes through `crate::discard` instead.
 
-pub mod combine;
+// physically in the scan layer (#848 12-11b); the old paths stay
+pub use crate::hookcfg::{combine, table};
 pub mod ctxkeep;
 pub mod digest;
 pub mod inject;
@@ -36,7 +37,6 @@ pub mod shellwords;
 pub mod shrink;
 pub mod spill;
 pub mod stopchan;
-pub mod table;
 
 pub use crate::client::stoploop;
 use crate::client::{Outcome, guarded, log_unanswered};

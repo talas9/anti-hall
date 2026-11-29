@@ -1,7 +1,7 @@
 //! `describe`: the generated inventory. Each part reads a registry the engine already has (the command registry, the settings
 //! registry, the shipped defaults, the check registry, the dispatch table, the Jev integrations); none is written by hand.
 use crate::defaults::{self, V};
-use crate::dispatch::table;
+use crate::hookcfg::table;
 use crate::{cfgstore, checks};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};

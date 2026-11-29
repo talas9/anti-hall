@@ -188,7 +188,7 @@ pub fn sync_notice(just_noted: bool) {
 }
 
 /// Add the one-line degraded notice (once per session) to an answer the engine gave while it is failing open; no file, no change.
-pub fn with_notice(raw: &str, host: &str, event: &str, mut o: crate::client::Outcome) -> crate::client::Outcome {
+pub fn with_notice(raw: &str, host: &str, event: &str, mut o: crate::hookcfg::combine::Outcome) -> crate::hookcfg::combine::Outcome {
     if o.code != 0 {
         return o;
     }
@@ -233,7 +233,7 @@ mod tests {
         let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let raw = format!(r#"{{"session_id":"s-notice-{}-{unique}","hook_event_name":"UserPromptSubmit"}}"#, std::process::id());
         let raw = raw.as_str();
-        let plain = || crate::client::Outcome { out: String::new(), code: 0, err: String::new() };
+        let plain = || crate::hookcfg::combine::Outcome { out: String::new(), code: 0, err: String::new() };
         crate::discard::harmless(std::fs::create_dir_all(crate::paths::dir())); // keep: the scratch state dir of this test run
         crate::discard::harmless(std::fs::remove_file(notice_path())); // keep: a leftover of an earlier run
         assert_eq!(with_notice(raw, "claude", "UserPromptSubmit", plain()).out, "", "no notice file, no change");

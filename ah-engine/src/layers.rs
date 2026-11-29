@@ -152,7 +152,7 @@ fn check_rule(path: &Path, origin: Origin, idx: usize, v: &toml::Value) -> Resul
         return Err(r("msg.layer_why_action", &[("action", &a)]));
     }
     if let Some(c) = obj.get("check").and_then(Json::as_str)
-        && crate::checks::get(c).is_none()
+        && crate::checks::runner::get(c).is_none()
     {
         return Err(r("msg.layer_why_field", &[("id", &id), ("field", &"check")]));
     }

@@ -214,7 +214,7 @@ pub fn advisory(rt: &Rt, state_dir: &Path, session: &str, now: i64) -> Option<St
         defaults::text("devswarm_wire.check_event"),
         &env,
     ) {
-        Some(Some(crate::checks::Verdict::Exact(x))) => serde_json::from_str::<Value>(&x.out).ok()?,
+        Some(Some(crate::checks::verdict::Verdict::Exact(x))) => serde_json::from_str::<Value>(&x.out).ok()?,
         _ => return None,
     };
     // the marker is rewritten when the script moves the generation, and also when a held change was told or newly held with no
@@ -373,7 +373,7 @@ pub fn take_dirty(rt: &Rt, q: &JevQueue) -> Vec<String> {
 /// say is a comparison of the session's last seen generation with the state's.
 pub struct RtAdvisory;
 
-impl crate::checks::Check for RtAdvisory {
+impl crate::checks::verdict::Check for RtAdvisory {
     fn name(&self) -> &'static str {
         "devswarm-rt-advisory"
     }
@@ -382,8 +382,8 @@ impl crate::checks::Check for RtAdvisory {
         defaults::text("devswarm_wire.check_summary")
     }
 
-    fn run(&self, _s: &crate::rules::Subject<'_>, _opts: &Value) -> Option<crate::checks::Verdict> {
-        Some(crate::checks::Verdict::Allow)
+    fn run(&self, _s: &crate::rules::Subject<'_>, _opts: &Value) -> Option<crate::checks::verdict::Verdict> {
+        Some(crate::checks::verdict::Verdict::Allow)
     }
 
     fn scripted(&self) -> bool {
@@ -394,8 +394,8 @@ impl crate::checks::Check for RtAdvisory {
         true
     }
 
-    fn run_payload(&self, s: &crate::rules::Subject<'_>, payload: &Value, _opts: &Value) -> Option<crate::checks::Verdict> {
-        use crate::checks::Verdict;
+    fn run_payload(&self, s: &crate::rules::Subject<'_>, payload: &Value, _opts: &Value) -> Option<crate::checks::verdict::Verdict> {
+        use crate::checks::verdict::Verdict;
         let main_thread = payload.get("agent_id").and_then(Value::as_str).is_none_or(str::is_empty);
         let session = payload.get("session_id").and_then(Value::as_str).unwrap_or_default();
         let wire = super::global().filter(|_| s.event == defaults::text("devswarm_wire.check_event") && main_thread);

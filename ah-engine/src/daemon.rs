@@ -943,24 +943,7 @@ struct DaemonObserver<'a> {
     who: telemetry::Who,
 }
 
-/// The text of one blocking result, for the block log: what the host gives the model (a JSON block's reason, else the stderr of
-/// an exit 2). A block whose JSON carries no reason falls back to its stderr, so a Stop guard's exit-0 JSON block is never logged
-/// empty. An exit 2 that carries a JSON reason AND a different stderr message keeps both channels, joined with
-/// `telemetry.block_channel_joiner` (the JSON reason first); when one contains the other only the longer is kept.
-pub(crate) fn block_text_of(r: &crate::dispatch::combine::HookResult) -> String {
-    let text = crate::dispatch::combine::block_reason(r);
-    let err = r.err.trim_end();
-    if text.trim().is_empty() {
-        return err.to_string();
-    }
-    if r.code != Some(2) || err.trim().is_empty() || text.contains(err) {
-        return text;
-    }
-    if err.contains(text.as_str()) {
-        return err.to_string();
-    }
-    format!("{text}{}{err}", defaults::text("telemetry.block_channel_joiner"))
-}
+pub(crate) use crate::hookcfg::combine::block_text_of;
 
 /// What a check that just finished read and noted (task #66 step 0): its transcript bytes and latency by transcript size class,
 /// and the counted events it noted (a kept-walk hit or the reason it missed).

@@ -945,16 +945,7 @@ pub fn spawn_daemon_from_reason(exe: std::io::Result<PathBuf>, plugin_root: Opti
     }
 }
 
-/// What `hook` prints and exits with.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Outcome {
-    /// What to print on stdout.
-    pub out: String,
-    /// The process exit code.
-    pub code: i32,
-    /// Text for stderr (a built-in check that blocks the way the Node guards do: exit 2 + reason on stderr).
-    pub err: String,
-}
+pub use crate::hookcfg::combine::Outcome;
 
 /// Ask the engine. `None` = no daemon verdict within the deadline.
 fn engine_attempt(raw: &str, cfg: &ClientConfig) -> Option<String> {

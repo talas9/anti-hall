@@ -375,13 +375,13 @@ fn subcommands(txt: &str) -> Vec<String> {
 /// file, purpose = the summary of the check that answers it). Read from the dispatch table and the check registry, never from
 /// the hook scripts, so a briefing still has its purposes when no script is shipped next to the plugin.
 fn registry_purposes() -> Vec<(String, String, String)> {
-    use crate::dispatch::table;
+    use crate::hookcfg::table;
     let mut out: Vec<(String, String, String)> = Vec::new();
     for host in table::hosts() {
         for event in table::events(host) {
             for e in table::entries(host, event) {
                 let Some(file) = first_js_file(&e.command) else { continue };
-                let Some(check) = e.check.as_deref().and_then(crate::checks::get) else { continue };
+                let Some(check) = e.check.as_deref().and_then(crate::checks::runner::get) else { continue };
                 let args = e.command.split_once(file.as_str()).map(|(_, a)| a.trim().to_string()).unwrap_or_default();
                 if !out.iter().any(|(f, a, _)| *f == file && *a == args) {
                     out.push((file, args, check.summary().to_string()));

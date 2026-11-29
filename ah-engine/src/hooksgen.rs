@@ -21,7 +21,7 @@
 // A failure that must be seen goes through `crate::discard` instead.
 
 use crate::defaults;
-use crate::dispatch::table::{self, Entry};
+use crate::hookcfg::table::{self, Entry};
 use std::fmt::Write;
 use std::path::Path;
 
