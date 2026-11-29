@@ -21,7 +21,7 @@ const ALLOW: &[(&str, &str)] = &[
     ),
     (
         "src/agents/repo.rs",
-        "`scratch`: reads the variables `tmp_env` names (the temp-directory variables, e.g. the scratch root) to tell a scratch path from work; the NAMES come from the plugin's config, and the value only classifies a path (#848 step 23 moved the file into ah-agents, where this scan now finds it)",
+        "pre-existing D76 gap: daemon-tick scratch() reads the daemon TMPDIR; follow-up",
     ),
     ("src/memdiag.rs", "the daemon's own environment, once at start: whether the allocator already got its tuning from the variables a starter set"),
     (
