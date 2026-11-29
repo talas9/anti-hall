@@ -287,6 +287,29 @@ fn agent_models_match_the_agent_frontmatter() {
 }
 
 #[test]
+fn agents_never_pin_a_model_version() {
+    let aliases = ["opus", "sonnet", "haiku", "inherit"];
+    let guards = std::fs::read_to_string(plugin().join("engine/defaults/small_guards.toml")).unwrap();
+    let table: toml::Table = toml::from_str(&guards).unwrap();
+    for (k, v) in table["model_routing"]["agent_models"]["value"].as_table().unwrap() {
+        assert!(aliases.contains(&v.as_str().unwrap()), "agent_models {k}: {v:?} is not an alias");
+    }
+    let mut seen = 0;
+    for e in std::fs::read_dir(plugin().join("agents")).unwrap().flatten() {
+        let text = std::fs::read_to_string(e.path()).unwrap();
+        let front = text.split("---").nth(1).unwrap_or("");
+        let model = front.lines().find_map(|l| l.strip_prefix("model:")).map(|v| v.trim().to_string()).unwrap_or_else(|| panic!("{}: no model:", e.path().display()));
+        assert!(aliases.contains(&model.as_str()), "{}: model {model} is not an alias", e.path().display());
+        seen += 1;
+    }
+    assert!(seen >= 6, "agents found: {seen}");
+    for e in std::fs::read_dir(plugin().join("codex/agents")).unwrap().flatten() {
+        let t: toml::Table = toml::from_str(&std::fs::read_to_string(e.path()).unwrap()).unwrap();
+        assert!(!t.contains_key("model"), "{}: a Codex agent must not pin a model (inherit the user's default)", e.path().display());
+    }
+}
+
+#[test]
 fn routing_texts_name_the_ah_agents() {
     let tp = transcript("ah3", &[USER, WORK]);
     let g = spawn("ah3", &tp, "Run tests and fetch the build logs", None, json!({}));
