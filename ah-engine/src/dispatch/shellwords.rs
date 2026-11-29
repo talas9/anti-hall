@@ -1861,7 +1861,7 @@ mod tests {
 
     #[test]
     fn a_relative_script_is_read_from_cwd_or_a_cd_target_and_tilde_is_home() {
-        let dir = std::env::temp_dir().join(format!("ah-920-dirs-{}", std::process::id()));
+        let dir = crate::testtmp::path(format!("ah-920-dirs-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("sub/p.sh"), "git push\n").unwrap();
         std::fs::write(dir.join("big.sh"), format!("{}git push\n", "#\n".repeat(40))).unwrap();
@@ -1882,7 +1882,7 @@ mod tests {
 
     #[test]
     fn a_script_is_read_up_to_the_cap_and_a_binary_on_path_is_no_alias() {
-        let dir = std::env::temp_dir().join(format!("ah-920-sw-{}", std::process::id()));
+        let dir = crate::testtmp::path(format!("ah-920-sw-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (small, big, bin, tool) = (dir.join("small.sh"), dir.join("big.sh"), dir.join("bin.sh"), dir.join("zztool920"));
         std::fs::write(&small, "git push\n").unwrap();
@@ -2008,7 +2008,7 @@ mod tests {
 
     #[test]
     fn issue_928_a_script_is_identified_by_its_repo_relative_path_and_bytes() {
-        let root = std::env::temp_dir().join(format!("ah-928id-{}", std::process::id()));
+        let root = crate::testtmp::path(format!("ah-928id-{}", std::process::id()));
         crate::discard::harmless(std::fs::remove_dir_all(&root)); // keep: this test's own scratch dir, named by pid
         let (repo, out) = (root.join("repo"), root.join("out"));
         std::fs::create_dir_all(repo.join("ah-engine")).unwrap();
@@ -2086,7 +2086,7 @@ mod tests {
 
     #[test]
     fn issue_928_a_tool_in_a_project_local_dir_inside_the_repo_is_known() {
-        let root = std::env::temp_dir().join(format!("ah-928-{}", std::process::id()));
+        let root = crate::testtmp::path(format!("ah-928-{}", std::process::id()));
         crate::discard::harmless(std::fs::remove_dir_all(&root)); // keep: this test's own scratch dir, named by pid
         let (repo, other) = (root.join("repo"), root.join("other"));
         let bin = repo.join(".venv/bin");

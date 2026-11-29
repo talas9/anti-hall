@@ -106,7 +106,7 @@ fn kill_leftover(pid: i32) {
 
 #[test]
 fn a_panicking_harness_test_leaves_no_daemon_and_no_scratch_dir() {
-    let root = common::TempDir::at(std::env::temp_dir().join(format!("ah-leakguard-panic-{}", std::process::id())));
+    let root = common::TempDir::at(crate::common::testtmp::path(format!("ah-leakguard-panic-{}", std::process::id())));
     let mut c = child(root.path(), "panic", "180");
     let status = c.wait().unwrap();
     let pid = daemon_pid(root.path()).expect("the scenario never recorded its daemon");
@@ -119,7 +119,7 @@ fn a_panicking_harness_test_leaves_no_daemon_and_no_scratch_dir() {
 
 #[test]
 fn a_killed_test_process_leaves_no_daemon_beyond_the_scratch_idle_cap() {
-    let root = common::TempDir::at(std::env::temp_dir().join(format!("ah-leakguard-kill-{}", std::process::id())));
+    let root = common::TempDir::at(crate::common::testtmp::path(format!("ah-leakguard-kill-{}", std::process::id())));
     let mut c = child(root.path(), "hang", "3");
     let started = wait_for(|| daemon_pid(root.path()).is_some(), common::READY_CEILING);
     // SIGKILL: no Drop, no reap, exactly what a nextest timeout does to a test process
@@ -145,7 +145,7 @@ fn shipped_scratch_cap() -> u64 {
 /// resolves its own temp directory differently) with the SHIPPED cap (no override) is still capped.
 #[test]
 fn the_shipped_cap_holds_under_a_cleared_env() {
-    let root = common::TempDir::at(std::env::temp_dir().join(format!("ah-leakguard-env-{}", std::process::id())));
+    let root = common::TempDir::at(crate::common::testtmp::path(format!("ah-leakguard-env-{}", std::process::id())));
     assert_eq!(daemon_idle_exit(root.path(), None), Some(shipped_scratch_cap()), "a daemon under the temp dir with a cleared env escaped the shipped cap");
 }
 

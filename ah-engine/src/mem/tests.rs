@@ -333,7 +333,7 @@ const MB: u64 = 1024 * 1024;
 /// The two 2 h windows of the live daemon (see the fixture's note): an idle floor near 135 MB with bursts of the QuickJS interpreters (back to
 /// 1.3 MB when idle), judged as a leak by the raw median slope (7.3 and 13.8 MB/h against the 6 MB/h limit) and flat on the floor.
 fn live_windows() -> Vec<Vec<leak::Sample>> {
-    let doc: serde_json::Value = serde_json::from_str(include_str!("leak_windows.json")).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/mem/leak_windows.json")).unwrap()).unwrap();
     doc["windows"]
         .as_object()
         .unwrap()

@@ -118,6 +118,7 @@ files = [
     "overload.toml",
     "prefilter.toml",
     "stopmemo.toml",
+    "recorders.toml",
     "mem.toml",
     "wire.toml",
     "devswarm_parent.toml",

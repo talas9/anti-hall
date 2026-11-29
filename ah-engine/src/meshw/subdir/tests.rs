@@ -27,7 +27,7 @@ fn git_cmd(dir: &std::path::Path, scratch: &std::path::Path) -> std::process::Co
 
 fn fx(tag: &str) -> Fx {
     defaults::init().unwrap();
-    let home = std::env::temp_dir().join(format!("ah-subdir767-{tag}-{}", std::process::id()));
+    let home = crate::testtmp::path(format!("ah-subdir767-{tag}-{}", std::process::id()));
     crate::discard::harmless(std::fs::remove_dir_all(&home)); // keep: a stale directory of an earlier run of this test
     let repo = home.join("repo");
     std::fs::create_dir_all(repo.join("pkg/app")).unwrap();

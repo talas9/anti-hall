@@ -552,9 +552,17 @@ value = { sleep = "sleep", loop = "loop", tool = "tool" }
 doc = "What the order says about a Bash wait. Placeholders: {secs} the wait (cache_wait.msg_secs, or cache_wait.msg_unbounded), {limit} the limit, {cmd} the command as written."
 value = "this call waits {secs}, past the {limit}s cache limit: {cmd}."
 
+[cache_wait.msg_instead_bash]
+doc = "The step that clears the Bash wait order, as the generated rules reference lists it (the order itself shows cache_wait.msg_instead). Placeholders: {max} the part length (cache_wait.split_s)."
+value = "split the wait into parts of {max}s or less and re-issue until done."
+
 [cache_wait.msg_what_tool]
 doc = "What the order says about a tool deadline. Placeholders: {tool}, {secs} the deadline (cache_wait.msg_secs), {limit} the limit."
 value = "{tool} waits {secs} in one call, past the {limit}s cache limit."
+
+[cache_wait.msg_instead_tool]
+doc = "The step that clears the tool deadline order, as the generated rules reference lists it (the order itself shows cache_wait.msg_instead). Placeholders: {max} the part length (cache_wait.split_s)."
+value = "lower the deadline to {max}s or less and re-issue until done."
 
 [cache_wait.msg_secs]
 doc = "How a known wait reads in the order. Placeholder: {n} seconds."

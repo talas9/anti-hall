@@ -48,7 +48,7 @@ fn run(configured: Option<&str>, rest: &[&str], repo: &Repo, extra_env: &[(&str,
     for (k, v) in extra_env {
         env.insert((*k).into(), (*v).into());
     }
-    let home = std::env::temp_dir().join(format!("ah-spawn-fallback-{}-{}", std::process::id(), repo.calls.borrow().len()));
+    let home = crate::testtmp::path(format!("ah-spawn-fallback-{}-{}", std::process::id(), repo.calls.borrow().len()));
     std::fs::create_dir_all(&home).unwrap();
     let inv = Inv { home: home.clone(), write_home: home, env, cwd: "/".into(), now: 1, stdin: None, store_override: None };
     let ans = create_with(&inv, rest, "feat-x", repo).expect("the verb answers");

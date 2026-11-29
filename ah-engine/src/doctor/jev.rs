@@ -215,7 +215,7 @@ mod tests {
 
     #[test]
     fn a_key_file_that_is_not_read_warns_with_the_fix() {
-        let home = std::env::temp_dir().join(format!("ah-doctor-jev-keyfile-{}", std::process::id()));
+        let home = crate::testtmp::path(format!("ah-doctor-jev-keyfile-{}", std::process::id()));
         std::fs::create_dir_all(home.join(".config/typesafe")).unwrap();
         std::fs::write(home.join(".config/typesafe/key"), "file-key\n").unwrap();
         let s = JevSettings::resolve(&home, Sources::with_files(Default::default(), Env::from_pairs([("ANTIHALL_JEV", "1"), ("CLAUDE_PLUGIN_OPTION_JEV_TRANSPORT", "typesafe")])));

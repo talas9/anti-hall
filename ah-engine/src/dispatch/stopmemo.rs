@@ -19,7 +19,7 @@ static MEMO: Mutex<Option<HashMap<String, Remembered>>> = Mutex::new(None);
 
 /// Whether the memo applies to this dispatch.
 pub fn applies(meta: &Meta, p: &Value) -> bool {
-    defaults::num("stopmemo.enabled") == 1 && defaults::list("stopmemo.events").contains(&meta.event.as_str()) && session(p).is_some()
+    defaults::num("stopmemo.enabled") == 1 && !meta.env.is_incomplete() && defaults::list("stopmemo.events").contains(&meta.event.as_str()) && session(p).is_some()
 }
 
 fn session(p: &Value) -> Option<&str> {
@@ -79,10 +79,11 @@ pub(crate) fn key(meta: &Meta, p: &Value) -> u64 {
             Err(_) => u64::MAX.hash(&mut h),
         }
     }
-    let home = std::env::var(defaults::text("stopmemo.home_env")).unwrap_or_default();
+    // D76: the home of the REQUEST's environment, never the daemon's own
+    let home = meta.env.get(defaults::text("stopmemo.home_env")).unwrap_or_default();
     let sid = session(p).unwrap_or_default();
     for tpl in defaults::list("stopmemo.stamp_paths") {
-        let path = tpl.replace("{home}", &home).replace("{session_id}", sid);
+        let path = tpl.replace("{home}", home).replace("{session_id}", sid);
         stamp_path(&mut h, std::path::Path::new(&path));
     }
     h.finish()

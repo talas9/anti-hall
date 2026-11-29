@@ -480,7 +480,8 @@ fn the_unedited_directive_has_the_stock_wording_when_off_and_the_terse_wording_w
 fn followup(tag: &str, edits: &[(&str, &str, &str, &str)], sw: &str) -> String {
     let p = Plug::new(tag, edits);
     let home = p.home("h0");
-    let env = env_of(TT_SW, sw, &[("ANTIHALL_TASK_TRACKER_CHANGE_ONLY", "0")]);
+    // the open-tasks line is off by default (#958, `context.taskTrackerLines`): these tests read its wording, so the switch is on
+    let env = env_of(TT_SW, sw, &[("ANTIHALL_TASK_TRACKER_CHANGE_ONLY", "0"), ("ANTIHALL_TASK_TRACKER_LINES", "1")]);
     let first = p.hook_in("h0", "UserPromptSubmit", "claude", &prompt_of(SID, &home, "first request"), &env);
     assert!(first.contains("task tracker:"), "the first prompt carries the directive: {first}");
     let mut t = String::new();
