@@ -351,22 +351,6 @@ mod tests {
     }
 
     #[test]
-    fn the_model_is_read_from_the_newest_assistant_entry_of_the_transcript_tail() {
-        crate::init(); // the transcript reader is a registry slot
-        let dir = crate::testtmp::path(format!("ah-funnel-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let tp = dir.join("t.jsonl");
-        std::fs::write(
-            &tp,
-            "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-haiku-4\"}}\n{\"type\":\"user\",\"message\":{}}\n{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-4-8\"}}\n",
-        )
-        .unwrap();
-        let p = json!({"transcript_path": tp.to_string_lossy()});
-        assert_eq!(ctx("s-fm-tail", &p, "ph1").model, "opus");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
     fn projects_past_the_slots_share_the_other_label_and_known_ones_keep_theirs() {
         let slots = defaults::num("delivery.project_slots") as usize;
         let mut c = Cache::default();

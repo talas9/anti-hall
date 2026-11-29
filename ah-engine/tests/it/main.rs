@@ -46,6 +46,7 @@ mod defect_report_ux;
 mod defaults_keys;
 mod dep_budget;
 mod fingerprint;
+mod funnel_model;
 mod devswarm_rt;
 mod devswarm_wire;
 mod dispatch_config;

@@ -7,6 +7,8 @@
 #![recursion_limit = "256"]
 #![allow(rustdoc::broken_intra_doc_links, rustdoc::private_intra_doc_links, rustdoc::invalid_html_tags, rustdoc::redundant_explicit_links)]
 pub mod agents;
+pub mod dsact;
+pub mod ghrt;
 /// Process watch: orphan sweep, resource and disk warnings.
 pub mod script;
 

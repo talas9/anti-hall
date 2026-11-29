@@ -40,3 +40,12 @@ mod tests_golden_e;
 #[cfg(test)]
 #[path = "golden_f/tests.rs"]
 mod tests_golden_f;
+#[cfg(test)]
+#[path = "golden_d6/tests.rs"]
+mod tests_golden_d6;
+#[cfg(test)]
+#[path = "omc_coexist/tests.rs"]
+mod tests_omc_coexist;
+#[cfg(test)]
+#[path = "host_tests_f/tests.rs"]
+mod tests_host_f;

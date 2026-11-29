@@ -1301,17 +1301,8 @@ pub fn expand_now(s: &str, now_ms: f64) -> String {
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod golden;
 #[cfg(test)]
-#[path = "golden_d6/tests.rs"]
-mod tests_golden_d6;
-#[cfg(test)]
 #[path = "home_unset_tests/tests.rs"]
 mod tests_home_unset;
-#[cfg(test)]
-#[path = "omc_coexist/tests.rs"]
-mod tests_omc_coexist;
-#[cfg(test)]
-#[path = "host_tests_f/tests.rs"]
-mod tests_host_f;
 #[cfg(test)]
 #[path = "host_tests_ts/tests.rs"]
 mod tests_host_ts;

@@ -10,8 +10,6 @@ pub mod parse;
 pub mod poll;
 pub mod ready;
 pub mod repos;
-#[cfg(test)]
-mod tests;
 
 use crate::{clidata::Parsed, defaults};
 use cfg::Cfg;
@@ -87,7 +85,8 @@ pub fn run_poll(p: &Parsed) -> i32 {
     code
 }
 
-fn poll_once(cfg: &Cfg, runner: &dyn api::Runner, now: u64) -> (Value, i32) {
+/// One poll of the repos against `runner` at `now`: the answer and the exit code (public for the host layer's tests).
+pub fn poll_once(cfg: &Cfg, runner: &dyn api::Runner, now: u64) -> (Value, i32) {
     if !has_recent_sessions(cfg, now) {
         return (json!({"skipped": true, "reason": defaults::text("msg.schedule_no_work")}), 0);
     }

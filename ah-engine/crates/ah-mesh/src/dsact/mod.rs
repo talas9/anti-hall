@@ -30,5 +30,3 @@ pub mod settings;
 pub mod shadow;
 pub mod tele;
 
-#[cfg(test)]
-mod tests;
