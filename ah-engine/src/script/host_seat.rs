@@ -92,7 +92,7 @@ fn exec_bit(rel: &str) -> bool {
 }
 
 /// Install the functions on `h`.
-pub(super) fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
+pub(crate) fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set(
         "meshSeat",
         Function::new(c.clone(), |cwd: String, session: String, now: f64| -> rquickjs::Result<String> {

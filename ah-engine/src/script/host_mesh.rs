@@ -47,7 +47,7 @@ thread_local! {
 }
 
 /// Forget the stores and rosters this call holds: the call is about to change one (`register-primary`), so a later read must see it.
-pub(super) fn drop_store_cache() {
+pub(crate) fn drop_store_cache() {
     STORES.with(|s| s.borrow_mut().clear());
     ROSTERS.with(|r| r.borrow_mut().clear());
 }
@@ -59,7 +59,7 @@ struct AppRead {
 }
 
 /// A new script call starts: no cache write is owed yet.
-pub(super) fn reset_call() {
+pub(crate) fn reset_call() {
     OWED.with(|o| o.borrow_mut().clear());
     APP.with(|a| *a.borrow_mut() = None);
     IDENT.with(|i| i.borrow_mut().clear());
@@ -520,7 +520,7 @@ fn app_builders(st: &Settings) -> Option<String> {
     Some(Value::Array(rows).to_string())
 }
 
-pub(super) fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
+pub(crate) fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set("meshAppBuilders", Function::new(c.clone(), || -> rquickjs::Result<Option<String>> { with_settings(app_builders) })?)?;
     h.set("meshIdent", Function::new(c.clone(), |cwd: String| answer(ident_of(&cwd)))?)?;
     h.set("meshRepoKey", Function::new(c.clone(), |wt: String| answer(repo_key_of(&wt).map(|k| json!({"key": k})).map_err(|_| No)))?)?;

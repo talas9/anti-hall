@@ -160,8 +160,39 @@ pub fn init() {
             write_changed: operator::install_codex::write_changed,
             upgrade_commands: |home, cwd, env, dry| ops::slcfg::upgrade_commands(home, cwd, env, dry).into_iter().map(|u| (u.status, u.msg)).collect(),
         });
+        script::host::install_up(script::host::HostUp {
+            rec_json: script::host_d::rec_json,
+            tracked_agents: tracked_agents_json,
+            owner_named: agents::owner_named,
+            read_tail: checks::compact_decl::read_tail,
+            contains_ci: checks::compact_decl::contains_ci,
+            turn_texts: checks::compact_decl::turn_texts,
+        });
+        script::host::register_host(script::host_b3::install);
+        script::host::register_host(script::host_d::install);
+        script::host::register_host(script::host_mesh::install);
+        script::host::register_host(script::host_childturn::install);
+        script::host::register_host(script::host_parentinbox::install);
+        script::host::register_host(script::host_seat::install);
+        script::host::register_host(script::host_port::install);
+        script::host::register_call_hooks(script::host::CallHooks { reset: Some(script::host_mesh::reset_call), end: Some(script::host_mesh::drop_store_cache) });
+        script::host::register_call_hooks(script::host::CallHooks { reset: Some(script::host_childturn::reset_call), end: None });
+        script::host::register_call_hooks(script::host::CallHooks { reset: Some(script::host_parentinbox::reset_call), end: Some(script::host_parentinbox::end_call) });
         procwatch::shared::install_settings(checks::guardkit::settings::get_bool, checks::guardkit::settings::get_number, checks::guardkit::settings::get_enum);
     });
+}
+
+/// The tracker's liveness rows for the script host (the `HOST_UP` slot): the request's settings become the tracker's environment.
+fn tracked_agents_json(settings: &checks::git::util::Settings, session: &str, transcript: &str, cwd: &str) -> String {
+    let env = agents::Env {
+        home: std::path::PathBuf::from(&settings.home),
+        now_ms: script::host::now_ms() as u64,
+        plugin_root: defaults::root(),
+        use_cli: false,
+        settings: settings.clone(),
+        act: false,
+    };
+    serde_json::to_string(&agents::guard_rows(&env, session, transcript, cwd)).unwrap_or_default()
 }
 
 /// The spool's exchange with the daemon (the `SPOOL_EXCHANGE` slot): the client's answer narrowed to what the spool tells apart.
