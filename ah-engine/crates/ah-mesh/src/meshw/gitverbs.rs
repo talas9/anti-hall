@@ -225,7 +225,7 @@ pub fn ready_check_with(inv: &Inv, a: &Args, runner: &dyn Runner) -> R<Answer> {
     }
     let mut outside: Vec<String> = Vec::new();
     if diff_known && !allow.is_empty() {
-        // the scope check reads the child's OWN commits (a merge of the base brings in files that are not its work)
+        // the scope check reads the child's OWN edits (a merge of the base brings in files that are not its work)
         let own = own_commit_files(runner, cwd, base, sha);
         outside = own.as_ref().unwrap_or(&list).iter().filter(|p| !allow.iter().any(|toks| glob_matches(toks, p))).cloned().collect();
         if !outside.is_empty() {
@@ -258,7 +258,7 @@ pub fn ready_check_with(inv: &Inv, a: &Args, runner: &dyn Runner) -> R<Answer> {
     Ok(answer(0, o.done()))
 }
 
-/// The files touched by the non-merge commits on the first-parent line of `base..sha`; `None` when git cannot say.
+/// The files touched by the commits on the first-parent line (a merge only by what it changed itself) of `base..sha`; `None` when git cannot say.
 fn own_commit_files(runner: &dyn Runner, cwd: &str, base: &str, sha: &str) -> Option<Vec<String>> {
     let range = format!("{base}..{sha}");
     let mut args: Vec<&str> = vec![defaults::text("devswarm_cli.ready_log")];
@@ -377,7 +377,7 @@ mod tests {
         let diff = format!("{}{}", raw("admin-next/app/x.tsx"), raw("firebase/functions/x.py"));
         let (out, calls) = check_log(&diff, Some("admin-next/app/x.tsx\n"), &["ready-check", "abc", "--allow", "admin-next/"]);
         assert!(out.contains("\"outside_allowed\":[]"), "{out}");
-        assert!(calls.iter().any(|c| c.iter().any(|a| a == "--no-merges") && c.iter().any(|a| a == "--first-parent")), "{calls:?}");
+        assert!(calls.iter().any(|c| c.iter().any(|a| a == "--diff-merges=dense-combined") && c.iter().any(|a| a == "--first-parent")), "{calls:?}");
         // a child commit that touches firebase/ is flagged
         let (out, _) = check_log(&diff, Some("admin-next/app/x.tsx\n\nfirebase/functions/x.py\n"), &["ready-check", "abc", "--allow", "admin-next/"]);
         assert!(out.contains("\"outside_allowed\":[\"firebase/functions/x.py\"]"), "{out}");

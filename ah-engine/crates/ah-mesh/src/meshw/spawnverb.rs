@@ -913,7 +913,7 @@ fn write_plan(inv: &Inv, runner: &dyn Runner, rest: &[&str], wt: Option<&str>, m
         (false, Some(key), Some(wt)) => {
             let head = git_in(runner, wt, &tl("devswarm_cli.sp_git_head"), tnum("devswarm_cli.sp_base_timeout_ms"));
             let base = head.ok().then(|| js_trim(&head.stdout).to_string()).filter(|x| !x.is_empty());
-            let scope = re_scope(&brief);
+            let scope = re_scope(&brief, wt);
             let p =
                 planverbs::new_plan(&key, mesh_id.unwrap_or_default(), Some(wt), &steps, &scope, base.as_deref(), t("devswarm_cli.sp_plan_source"), now as f64);
             let scope_globs = p.get("scope_globs").cloned().unwrap_or(OVal::Arr(Vec::new()));
@@ -934,6 +934,9 @@ fn write_plan(inv: &Inv, runner: &dyn Runner, rest: &[&str], wt: Option<&str>, m
                     }
                     let mut o = Obj::default();
                     o.put("written", OVal::Bool(true)).put("key", s(&key)).put("steps", n(steps.len() as f64)).put("scope", scope_globs);
+                    if scope.is_empty() {
+                        o.put("scope_note", s(t("devswarm_cli.sp_scope_unparsed")));
+                    }
                     Some(o.done())
                 }
                 Ok(_) => Some(failed(t("devswarm_cli.sp_plan_busy").to_string())),
@@ -953,15 +956,38 @@ fn write_plan(inv: &Inv, runner: &dyn Runner, rest: &[&str], wt: Option<&str>, m
     }
 }
 
-/// `parseScope(text)`: the globs of the first `scope:` line.
-fn re_scope(brief: &str) -> Vec<String> {
-    jsre::compile_multiline(t("devswarm_cli.sp_scope_re"), true).captures(brief).map(|c| prose_scope_globs(planverbs::split_globs(cap(&c, 1)))).unwrap_or_default()
+/// `parseScope(text)`: the globs of the first `scope:` line, as path globs (see [`prose_scope_globs`]); `wt` is the worktree.
+fn re_scope(brief: &str, wt: &str) -> Vec<String> {
+    jsre::compile_multiline(t("devswarm_cli.sp_scope_re"), true)
+        .captures(brief)
+        .map(|c| prose_scope_globs(planverbs::split_globs(cap(&c, 1)), wt))
+        .unwrap_or_default()
 }
 
-/// A `scope:` line is prose ("admin-next/ (Next.js 16) only."): keep only the path-like words (one with a path or glob character).
-fn prose_scope_globs(words: Vec<String>) -> Vec<String> {
-    let marks = t("devswarm_cli.sp_scope_pathlike_chars");
-    words.into_iter().filter(|w| w.chars().any(|c| marks.contains(c))).collect()
+/// A `scope:` line is prose ("admin-next/ (Next.js 16) only."): strip the punctuation round each word, keep the path-like ones (a
+/// path or glob character) and the ones naming an existing top-level entry of the worktree, and make a directory a `<dir>/**` glob.
+fn prose_scope_globs(words: Vec<String>, wt: &str) -> Vec<String> {
+    let (marks, lead, trail) = (t("devswarm_cli.sp_scope_pathlike_chars"), t("devswarm_cli.sp_scope_strip_lead"), t("devswarm_cli.sp_scope_strip_trail"));
+    let mut out: Vec<String> = Vec::new();
+    for w in words {
+        let w = w.trim_start_matches(|c| lead.contains(c)).trim_end_matches(|c| trail.contains(c));
+        if w.is_empty() {
+            continue;
+        }
+        let glob = if w.chars().any(|c| marks.contains(c)) {
+            if w.ends_with('/') { format!("{w}**") } else { w.to_string() }
+        } else {
+            match std::fs::metadata(std::path::Path::new(wt).join(w)) {
+                Ok(m) if m.is_dir() => format!("{w}/**"),
+                Ok(_) => w.to_string(),
+                Err(_) => continue,
+            }
+        };
+        if !out.contains(&glob) {
+            out.push(glob);
+        }
+    }
+    out
 }
 
 /// The launch-evidence poll (`checkSpawnLaunch`): `{launched, evidence, waitedMs, windowMs[, launchWindowClamped, launchWindowRequestedMs]}`.
