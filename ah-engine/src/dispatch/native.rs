@@ -156,6 +156,7 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
     {
         crate::gate::global().turn(sid);
     }
+    crate::script::set_call_env(&meta.env);
     crate::script::set_call(p); // a closed guard that cannot answer tells a read-only call from a risky one
     let guard_event = crate::defaults::list("dispatch.guard_events").contains(&meta.event.as_str());
     let mut out = Vec::new();
@@ -234,6 +235,9 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
             let a = if check == crate::defaults::text("upfront.check") {
                 // It has a real table row (and honors --only); emit after all blocking guards are known.
                 Answer::Decided(HookResult::quiet(&e.id), Vec::new())
+            } else if super::recorders::defer(e, check, meta, p) {
+                // #857 R7: a recorder never answers; its run is made after the reply, behind the session barrier
+                Answer::Decided(HookResult::quiet(&e.id), Vec::new())
             } else {
                 prefiltered(e, check, meta, p)
             };
@@ -294,7 +298,7 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
 /// call runs the check, gives its answer and compares it with the allow the prefilter would have given.
 fn prefiltered(e: &Entry, check: &str, meta: &Meta, p: &Value) -> Answer {
     use super::prefilter::{self, Pre};
-    match prefilter::decide(check, &meta.event, p) {
+    match prefilter::decide(check, &meta.event, p, &meta.env) {
         Pre::Run => {
             if prefilter::applies(check, &meta.event) {
                 prefilter::count(check, "prefilter.outcome_run");

@@ -6,6 +6,15 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## 0.306.0
+
+Ships engine 0.3.35. Highlights:
+
+- Fix (a real 0.3.34 bug): the Stop memo and the prefilter now read the request's HOME instead of the daemon's.
+- Faster hooks: PostToolUse recorders run after the reply (ack p99 138 to 65 ms).
+- The process_env_reads gate is hardened.
+- About 15 pre-existing red tests fixed (embedding, temp leaks, docs/metrics coverage, roles tiers, skill budget split, reword_nudges, read_only_verbs).
+
 ## 0.305.0
 
 Ships engine 0.3.34. Highlights:

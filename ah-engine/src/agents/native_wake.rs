@@ -117,7 +117,7 @@ mod argv_tests {
     /// failed delivery), and the skip is counted; a child workspace label is not skipped by this rule.
     #[test]
     fn a_primary_seat_is_not_woken_natively_and_the_skip_is_counted() {
-        let home = std::env::temp_dir().join("ah-native-wake-primary-900");
+        let home = crate::testtmp::path(format!("ah-native-wake-primary-900-{}", std::process::id()));
         let env = std::collections::HashMap::new();
         crate::metrics::reset_this_thread(); // this thread's own bumps: the process-wide table is shared by parallel tests
         // a Primary seat gets no nativeWake answer

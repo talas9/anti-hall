@@ -485,6 +485,7 @@ fn only_pre_tool_use_guards_fail_closed_and_a_stop_or_session_start_check_never_
 fn a_starved_closed_guard_lets_the_call_through_but_a_failed_one_still_blocks() {
     assert_eq!(super::failure_mode("git"), defaults::text("script.failure_mode_closed"));
     assert!(crate::dispatch::capacity_open(), "the shipped capacity path is open");
+    super::set_call_env(&RequestEnv::capture());
     for event in defaults::list("dispatch.guard_events") {
         let read = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "git status --porcelain"}});
         let push = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "git push --force origin main"}});
@@ -7198,6 +7199,7 @@ fn shared_includes_are_compiled_once_and_a_steady_load_never_reloads() {
 #[test]
 fn a_closed_guard_that_cannot_answer_holds_only_risky_calls() {
     let bash = |c: &str| json!({"tool_name": "Bash", "tool_input": {"command": c}});
+    super::set_call_env(&RequestEnv::capture());
     let blocked = |name: &str, p: &Value| {
         super::set_call(p);
         let a = matches!(super::unanswered(name, "PreToolUse"), Verdict::Block(_));

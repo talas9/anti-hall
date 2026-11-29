@@ -450,3 +450,64 @@ fn the_time_bounds_nest() {
         "script hard limit < shed waits < client deadline x load < stuck (ms); no hook bound: past the deadline a call waits only while the daemon shows progress, so a stuck worker's client has already failed open: {chain:?}"
     );
 }
+
+/// #857 R7 measurement (run on demand): the PostToolUse reply latency a hook sees with the real checks on a real git checkout, with
+/// the listed recorders run before the reply (`recorders.enabled = 0`) and after it (`= 1`). Each request is a new session, so the
+/// barrier does not hold one back: this is the acknowledgement, not the next call of the same session.
+/// `cargo nextest run --cargo-profile test-fast --run-ignored only -E 'test(recorder_ack_latency)' --no-capture`
+#[test]
+#[ignore = "measurement"]
+fn recorder_ack_latency() {
+    let dir = crate::testtmp::path(format!("ah-r7-{}", std::process::id()));
+    let (home, repo) = (dir.join("home"), dir.join("repo"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    for args in [&["init", "-q"][..], &["commit", "-q", "--allow-empty", "-m", "x"][..]] {
+        let ok = std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&repo).status().unwrap().success();
+        assert!(ok);
+    }
+    let sock = dir.join("d.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut cfg = Config::from_env();
+    cfg.workers = 4;
+    cfg.queue = 64;
+    let rs = RuleSet::parse(r#"{"version":1,"rules":[]}"#).unwrap();
+    let sh = Arc::new(Shared::new(cfg, "0.1.0", rs, "/nonexistent/rules.json".into()));
+    for i in 0..4 {
+        let s = sh.clone();
+        std::thread::spawn(move || worker(s, i));
+    }
+    let s = sh.clone();
+    std::thread::spawn(move || accept_loop(&s, &listener));
+    std::thread::sleep(Duration::from_secs(3)); // the workers prewarm their script pools
+    let request = |n: usize| {
+        let meta = serde_json::json!({
+            "host": "claude", "event": "PostToolUse", "root": null,
+            "env": { "HOME": home.to_string_lossy() },
+            "only": ["merge-side-pick:post", "git-guard:audit", "devswarm-parent-reply-tracker", "dispatch-tier", "agent-reminders"],
+        });
+        let payload = serde_json::json!({
+            "session_id": format!("s-r7-{n}"), "cwd": repo.to_string_lossy(), "hook_event_name": "PostToolUse", "tool_name": "Bash",
+            "tool_input": { "command": "git checkout --theirs . && git add . && cargo test" }, "tool_response": { "stdout": "ok" },
+        });
+        format!("D 0.0.0\n{meta}\n{payload}").into_bytes()
+    };
+    let run = |on: u64, rounds: usize, base: usize| {
+        defaults::set_overlay(&[("recorders.enabled", serde_json::json!(on))]);
+        let mut h = hdrhistogram::Histogram::<u64>::new(3).unwrap();
+        for n in 0..rounds {
+            let t = Instant::now();
+            assert_eq!(exchange(&sock, &request(base + n)), Some(true));
+            h.record(t.elapsed().as_micros() as u64).unwrap();
+        }
+        defaults::set_overlay(&[]);
+        h
+    };
+    run(0, 20, 0); // warm-up
+    for (name, on, base) in [("recorders before the reply (enabled=0)", 0, 1000), ("recorders after the reply  (enabled=1)", 1, 2000), ("recorders before the reply (enabled=0)", 0, 3000), ("recorders after the reply  (enabled=1)", 1, 4000)] {
+        let h = run(on, 400, base);
+        eprintln!("R7 {name}: n={} p50={} us p95={} us p99={} us max={} us", h.len(), h.value_at_quantile(0.5), h.value_at_quantile(0.95), h.value_at_quantile(0.99), h.max());
+    }
+    crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup; an absent directory is the goal state
+}

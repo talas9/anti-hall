@@ -128,6 +128,22 @@ const ALLOW: &[(&str, &str)] = &[
         "test builds only (a file of its own so the scan's `#[cfg(test)]` cut does not apply): `AH_T_CHILD` and `AH_T_LOSTUPDATE`, the variables with which a test re-runs its own test binary as a child process; no request is ever answered from them",
     ),
     (
+        "src/deadline.rs",
+        "`client_load_factor`, the hook client's own load factor: the variable the ah-hook launcher set for this very call (`daemon.load_scale_env`); called from `client.rs` and the dispatcher, never from a request the daemon answers",
+    ),
+    (
+        "src/checks/idle_agent_sweep/tests.rs",
+        "test builds only (a file of its own so the scan's `#[cfg(test)]` cut does not apply): `AH_TEST_TRANSCRIPT`, an optional transcript a developer points the scan-parity test at; no request is ever answered from it",
+    ),
+    (
+        "src/dispatch/prefilter/tests.rs",
+        "test builds only (a file of its own so the scan's `#[cfg(test)]` cut does not apply): `AH_PREFILTER_CORPUS` and `AH_PREFILTER_SAMPLE`, the inputs of an ignored measurement test; no request is ever answered from them",
+    ),
+    (
+        "src/daemon_overload/tests.rs",
+        "test builds only (a file of its own so the scan's `#[cfg(test)]` cut does not apply): `AH_OVERLOAD_T16_SECS`, the run length of the sustained-load test; no request is ever answered from it",
+    ),
+    (
         "src/dswire/cli.rs",
         "the `ah-engine devswarm` command-line process (and its one-shot state read): its own environment IS the caller's (the daemon is not involved, D76)",
     ),
@@ -144,6 +160,28 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Whether a line names a process-environment reader: a call (`env::var(`), the bare path handed on without a paren
+/// (`.and_then(std::env::var_os)`, `.map(env::var)`) and a grouped import (`use std::env::{var, ..}`).
+fn reads_env(l: &str) -> bool {
+    ["env::var_os", "env::vars_os", "env::vars", "env::var"].iter().any(|n| {
+        l.match_indices(n).any(|(i, _)| {
+            let rest = &l[i + n.len()..];
+            // `env::var` is a prefix of `env::var_os` / `env::vars`: whole identifiers only (not `env::variant_x`)
+            !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        })
+    }) || (l.contains("env::{") && l.split("env::{").nth(1).is_some_and(|r| r.split('}').next().is_some_and(|g| g.split(',').any(|w| matches!(w.trim(), "var" | "var_os" | "vars" | "vars_os")))))
+}
+
+#[test]
+fn the_scan_reads_the_bare_path_forms() {
+    for l in ["x.and_then(std::env::var_os)", "std::env::var(\"A\")", "let v = env::vars();", ".map(env::var)", "use std::env::{args, var_os};"] {
+        assert!(reads_env(l), "{l}");
+    }
+    for l in ["env::VarError", "env::var_name_x", "let envs = 1;"] {
+        assert!(!reads_env(l), "{l}");
+    }
+}
+
 #[test]
 fn only_justified_files_read_the_process_environment() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -156,7 +194,7 @@ fn only_justified_files_read_the_process_environment() {
         let reads = code
             .lines()
             .filter(|l| !l.trim_start().starts_with("//"))
-            .any(|l| l.contains("env::var(") || l.contains("env::var_os(") || l.contains("env::vars(") || l.contains("env::vars_os("));
+            .any(reads_env);
         let rel = f.strip_prefix(root).unwrap().to_string_lossy().to_string();
         if reads && !ALLOW.iter().any(|(s, _)| rel.ends_with(s)) {
             bad.push(rel);

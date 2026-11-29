@@ -3,11 +3,14 @@
 //! or the TTL clears it. Real git repositories under a scratch home.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unreachable)]
 
+#[path = "common/testtmp.rs"]
+mod testtmp;
+
 use ah_engine::reqenv::RequestEnv;
 use serde_json::json;
 
 fn home(tag: &str) -> String {
-    let d = std::env::temp_dir().join(format!("ah-msp-{tag}-{}", std::process::id()));
+    let d = testtmp::path(format!("ah-msp-{tag}-{}", std::process::id()));
     std::fs::remove_dir_all(&d).ok();
     std::fs::create_dir_all(d.join(".anti-hall")).unwrap();
     std::fs::canonicalize(&d).unwrap().to_string_lossy().into_owned()
