@@ -39,6 +39,7 @@ mod defaults_failover;
 mod defect_report_ux;
 mod defaults_keys;
 mod dep_budget;
+mod fingerprint;
 mod devswarm_rt;
 mod devswarm_wire;
 mod dispatch_config;
