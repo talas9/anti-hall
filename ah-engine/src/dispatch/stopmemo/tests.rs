@@ -3,12 +3,17 @@ use super::*;
 use serde_json::json;
 
 fn meta() -> Meta {
+    meta_in(None)
+}
+
+/// A request whose environment names `home` (D76: the stamps start from the request's home, not the test process's).
+fn meta_in(home: Option<&std::path::Path>) -> Meta {
     Meta {
         host: "claude".into(),
         event: "Stop".into(),
         tool: None,
         root: None,
-        env: Default::default(),
+        env: home.map(|h| crate::reqenv::RequestEnv::from_pairs([("HOME", h.to_string_lossy().into_owned())])).unwrap_or_default(),
         only: None,
         plan: vec![],
         cfg: String::new(),
@@ -54,11 +59,7 @@ fn a_change_to_blocking_check_state_misses() {
     let (_t, p) = setup("blockstate");
     let home = crate::testtmp::path(format!("ah-stopmemo-blockhome-{}", std::process::id()));
     crate::discard::harmless(std::fs::remove_dir_all(&home)); // keep: this test's own scratch dir, named by pid
-    let old = std::env::var_os("HOME");
-    // SAFETY: test-only env mutation. Only the stamp below reads HOME, on this thread, inside this window; no lock serialises other
-    // tests' reads of HOME (the same open gap as the crate's other test-only env mutations).
-    unsafe { std::env::set_var("HOME", &home) };
-    let m = meta();
+    let m = meta_in(Some(&home));
     let mut seen = vec![key(&m, &p)];
     for rel in [
         ".anti-hall/agent-tracker/runtime-escalations.json",
@@ -73,12 +74,6 @@ fn a_change_to_blocking_check_state_misses() {
         assert_ne!(seen.last(), Some(&k), "{rel} appearing changes the key");
         seen.push(k);
     }
-    match old {
-        // SAFETY: restores the value set above, under the same single-reader condition.
-        Some(o) => unsafe { std::env::set_var("HOME", o) },
-        // SAFETY: as above.
-        None => unsafe { std::env::remove_var("HOME") },
-    }
 }
 
 #[test]
@@ -87,21 +82,10 @@ fn a_task_change_misses() {
     let home = crate::testtmp::path(format!("ah-stopmemo-home-{}", std::process::id()));
     let dir = home.join(".claude/tasks/s-857-task");
     std::fs::create_dir_all(&dir).unwrap();
-    // the stamp reads the variable named by `stopmemo.home_env`; HOME is process-wide, so it is set and restored around the two keys
-    let old = std::env::var_os("HOME");
-    // SAFETY: test-only env mutation. Only the stamp below reads HOME, on this thread, inside this window; no lock serialises other
-    // tests' reads of HOME (the same open gap as the crate's other test-only env mutations).
-    unsafe { std::env::set_var("HOME", &home) };
-    let m = meta();
+    let m = meta_in(Some(&home));
     let before = key(&m, &p);
     std::fs::write(dir.join("1.json"), r#"{"id":"1","status":"pending"}"#).unwrap();
     let after = key(&m, &p);
-    match old {
-        // SAFETY: restores the value set above, under the same single-reader condition.
-        Some(o) => unsafe { std::env::set_var("HOME", o) },
-        // SAFETY: as above.
-        None => unsafe { std::env::remove_var("HOME") },
-    }
     assert_ne!(before, after, "a task file appearing changes the key");
 }
 

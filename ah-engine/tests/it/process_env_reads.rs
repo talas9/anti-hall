@@ -128,6 +128,26 @@ const ALLOW: &[(&str, &str)] = &[
         "test builds only (a file of its own so the scan's `#[cfg(test)]` cut does not apply): `AH_T_CHILD` and `AH_T_LOSTUPDATE`, the variables with which a test re-runs its own test binary as a child process; no request is ever answered from them",
     ),
     (
+        "src/dispatch/mod.rs",
+        "the capacity-hold answer (`capacity_held`, `capacity_decide` and the shell-word reader's home and PATH lookups), reached only from the hook client process (`client.rs`, the dispatcher's own path) when no daemon check could decide a guard call; it reads that client's own environment, which IS the host's, and the daemon is not involved",
+    ),
+    (
+        "src/deadline.rs",
+        "`client_load_factor`, the hook client's own load factor: the variable the ah-hook launcher set for this very call (`daemon.load_scale_env`); called from `client.rs` and the dispatcher, never from a request the daemon answers",
+    ),
+    (
+        "src/checks/idle_agent_sweep/tests.rs",
+        "test builds only (a file of its own so the scan's `#[cfg(test)]` cut does not apply): `AH_TEST_TRANSCRIPT`, an optional transcript a developer points the scan-parity test at; no request is ever answered from it",
+    ),
+    (
+        "src/dispatch/prefilter/tests.rs",
+        "test builds only (a file of its own so the scan's `#[cfg(test)]` cut does not apply): `AH_PREFILTER_CORPUS` and `AH_PREFILTER_SAMPLE`, the inputs of an ignored measurement test; no request is ever answered from them",
+    ),
+    (
+        "src/daemon_overload/tests.rs",
+        "test builds only (a file of its own so the scan's `#[cfg(test)]` cut does not apply): `AH_OVERLOAD_T16_SECS`, the run length of the sustained-load test; no request is ever answered from it",
+    ),
+    (
         "src/dswire/cli.rs",
         "the `ah-engine devswarm` command-line process (and its one-shot state read): its own environment IS the caller's (the daemon is not involved, D76)",
     ),
