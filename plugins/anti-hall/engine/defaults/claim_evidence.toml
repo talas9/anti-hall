@@ -408,6 +408,31 @@ value = [
 doc = "Inside a strict runner line (claim_evidence.helper_runner_res), the part that spells the passed count (Rust syntax, case-insensitive); the first claim_evidence.figure_re number of its first match is the count. Needed because a nextest line starts with the elapsed time and the tests-run total."
 value = '\d[\d,]*[ \t]+passed|#[ \t]+pass[ \t]+\d[\d,]*'
 
+[claim_evidence.helper_evidence]
+doc = "Let a helper agent's test run back a figure. Switch guards.claimEvidenceHelperEvidence (default on): a strict runner line (claim_evidence.helper_runner_res) counts only when it appears in a Bash tool result inside the helper's own transcript (claim_evidence.helper_transcript_tpl); the prose the helper returns is never evidence, and a transcript that cannot be found or read leaves the claim held. Off: a helper agent never backs a figure."
+value = { section = "guards", key = "claimEvidenceHelperEvidence", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_HELPER_EVIDENCE", option = "", default = true }
+
+[claim_evidence.helper_transcript_tpl]
+doc = "Where a helper agent's own transcript lies. Placeholders: {dir} (the main transcript's directory), {session} (its file name without .jsonl), {agent} (the agent id)."
+value = "{dir}/{session}/subagents/agent-{agent}.jsonl"
+
+[claim_evidence.helper_agent_marker_re]
+doc = "Regex (Rust syntax, case-insensitive) that ends right before the agent id in an Agent call's result (the host writes 'agentId: <id>')."
+value = 'agentId:[ \t]*'
+
+[claim_evidence.helper_agent_id_re]
+doc = "Regex (Rust syntax, case-insensitive) of the agent id that follows the marker (claim_evidence.helper_agent_marker_re)."
+value = '^[a-z0-9]{8,40}'
+
+[claim_evidence.helper_evidence_tools]
+doc = "Tool names whose results in a helper agent's own transcript count as evidence (the shell tool)."
+value = ["Bash"]
+
+[claim_evidence.helper_scan_calls]
+doc = "How many of the last tool calls of a helper agent's own transcript are searched for a runner line."
+value = 200
+
+
 [claim_evidence.output_pass_res]
 doc = "Where a figure in tool output is a PASS count (Rust syntax, case-insensitive; whitespace on one line only): a whole number next to a pass word in either order ('57 passed', '57 passing', 'passed: 57', '# pass 57'). A pass claim is backed by these (claim_evidence.log_read_counts); each match is read for its number with claim_evidence.figure_re."
 value = [

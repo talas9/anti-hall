@@ -301,10 +301,27 @@ function ceTurnCalls(tp, n) {
   return uses.slice(Math.max(0, uses.length - n)).map(function (u) { return [u.cmd, typeof outs[u.id] === 'string' ? outs[u.id] : '', u.name, errs[u.id] === true]; });
 }
 
+// The Bash output of a helper agent's OWN transcript (<dir>/<session>/subagents/agent-<id>.jsonl, claim_evidence.helper_transcript_tpl), joined;
+// the agent id is read from the Agent call's result (claim_evidence.helper_agent_marker_re, helper_agent_id_re). null when the id, the
+// transcript or its tool results cannot be read: the helper's own prose is never evidence, so the claim stays held.
+function ceHelperBashOut(tp, agentResult) {
+  var mk = ah.re.find(ah.cfg('claim_evidence.helper_agent_marker_re'), 'i', agentResult);
+  if (!mk) return null;
+  var rest = agentResult.slice(mk[1]), idm = ah.re.find(ah.cfg('claim_evidence.helper_agent_id_re'), 'i', rest);
+  if (!idm) return null;
+  var id = rest.slice(idm[0], idm[1]), sl = tp.lastIndexOf('/'), dir = sl >= 0 ? tp.slice(0, sl) : '.', file = sl >= 0 ? tp.slice(sl + 1) : tp;
+  var path = String(ah.cfg('claim_evidence.helper_transcript_tpl')).replace('{dir}', dir).replace('{session}', file.replace(/\.jsonl$/, '')).replace('{agent}', id);
+  var sub = ceTurnCalls(path, ah.cfgNum('claim_evidence.helper_scan_calls'));
+  if (sub === null) return null;
+  var tools = ah.cfg('claim_evidence.helper_evidence_tools'), outs = [];
+  for (var i = 0; i < sub.length; i++) if (sub[i][3] !== true && tools.indexOf(sub[i][2]) >= 0 && sub[i][1] !== '') outs.push(sub[i][1]);
+  return outs.length ? outs.join('\n') : null;
+}
+
 // GH #376 (claim_evidence.log_read_counts): true when a read of a log or output file ran this turn (claim_evidence.log_read_res) and every
 // figure of the claim is a whole number the output of such reads spells next to a pass / fail / test / check word
 // (claim_evidence.output_pass_res, output_fail_res, output_bare_res: a line number, a version, a hash digit or a size is no count; 1 is not found inside 142; the figure in
-// the prompt, in a command or in an earlier turn does not count). A helper agent's result (claim_evidence.helper_result_tools) backs a figure only through a strict runner line (helper_runner_res). The read verbs are matched case-sensitively (git's HEAD is not head). A claim with no figure is never backed by a read alone.
+// the prompt, in a command or in an earlier turn does not count). A helper agent's figure is backed only by a strict runner line (helper_runner_res) in a Bash result of the helper's own transcript (helper_evidence switch). The read verbs are matched case-sensitively (git's HEAD is not head). A claim with no figure is never backed by a read alone.
 function ceLogReadBacks(claim, tp, tools) {
   if (!ah.settings.bool('claim_evidence.log_read_counts')) return false;
   var re = ah.cfg('claim_evidence.figure_re'), figs = ah.re.findAll(re, 'i', claim.quote);
@@ -317,9 +334,11 @@ function ceLogReadBacks(claim, tp, tools) {
   var helpers = ah.cfg('claim_evidence.helper_result_tools'), runRes = ah.cfg('claim_evidence.helper_runner_res');
   for (var i = 0; i < calls.length; i++) {
     if (helpers.indexOf(calls[i][2]) >= 0) {
-      // a helper agent's own result: only a strict runner line spelling the figure backs it, and only when the result shows no failure; prose never does
-      if (calls[i][3] === true) continue;
-      var hout = calls[i][1], hf = ceNums(failRes, re, hout), hFail = false, hk;
+      // a helper agent's evidence is its OWN Bash output (the subagent transcript), never the prose it hands back; unreadable = no evidence
+      if (calls[i][3] === true || !ah.settings.bool('claim_evidence.helper_evidence')) continue;
+      var hout = ceHelperBashOut(tp, calls[i][1]);
+      if (hout === null) continue;
+      var hf = ceNums(failRes, re, hout), hFail = false, hk;
       for (hk in hf.map) if (Number(hk) > 0) hFail = true;
       if (hFail) continue;
       var hspans = ceSpans(runRes, hout);

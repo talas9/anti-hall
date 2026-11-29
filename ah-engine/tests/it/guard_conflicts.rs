@@ -56,6 +56,12 @@ fn a_read_only_lookup_gets_no_deploy_floor_but_a_deploy_still_does() {
     assert!(!ro.contains("deploy"), "a read-only GET gets no deploy floor: {ro}");
     let dep = agent_spawn("haiku", "deploy backend X to production with the secret");
     assert!(dep.contains("deploy"), "a real deploy keeps its floor: {dep}");
+    let rb = agent_spawn("haiku", "find the stale backend and roll back production");
+    assert!(rb.contains("deploy"), "a find-and-roll-back brief keeps the floor: {rb}");
+    let cr = agent_spawn("haiku", "prod credentials audit");
+    assert!(cr.contains("deploy"), "a credentials audit reads secrets and keeps the floor: {cr}");
+    let ro2 = agent_spawn("haiku", "curl GET App Hosting builds list, read-only");
+    assert!(ro2.contains("Explore") && !ro2.contains("deploy"), "a read-only list gets only the Explore hint: {ro2}");
     let once = agent_spawn("sonnet", "research and investigate the parser, read-only");
     assert_eq!(once.matches("Explore").count().min(1), 1, "the Explore hint appears: {once}");
 }
@@ -73,7 +79,16 @@ fn stop(guard: &str, home: &std::path::Path, tp: &std::path::Path, reply: &str) 
 }
 
 fn helper_transcript(d: &std::path::Path, result: &str, reply: &str) -> std::path::PathBuf {
-    let tp = d.join(format!("t{}.jsonl", result.len()));
+    helper_transcript_with(d, result, Some(result), reply)
+}
+
+/// A main transcript whose Agent call returned `prose` (with the host's agentId line); `sub` is the Bash output written to the helper's own transcript (None: no such file).
+fn helper_transcript_with(d: &std::path::Path, prose: &str, sub: Option<&str>, reply: &str) -> std::path::PathBuf {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let (name, agent) = (format!("t{n}"), format!("a{n:016x}"));
+    let tp = d.join(format!("{name}.jsonl"));
+    let result = format!("{prose}\nagentId: {agent} (use SendMessage to resume)");
     let rows = [
         json!({"type":"user","message":{"role":"user","content":"run the tests"}}),
         json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"u1","name":"Agent","input":{"prompt":"run the tests"}}]}}),
@@ -81,7 +96,35 @@ fn helper_transcript(d: &std::path::Path, result: &str, reply: &str) -> std::pat
         json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}]}}),
     ];
     std::fs::write(&tp, rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    if let Some(out) = sub {
+        let dir = d.join(&name).join("subagents");
+        std::fs::create_dir_all(&dir).unwrap();
+        let srows = [
+            json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"cargo test"}}]}}),
+            json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":out}]}}),
+        ];
+        std::fs::write(dir.join(format!("agent-{agent}.jsonl")), srows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    }
     tp
+}
+
+#[test]
+fn helper_evidence_needs_the_runner_line_in_the_helpers_own_bash_result() {
+    let d = scratch("helper-own");
+    let line = "=== 3098 passed in 41.2s ===";
+    let own = helper_transcript_with(&d, "done", Some(line), "3098 passed");
+    assert!(!stop("claim-evidence-guard", &d, &own, "3098 passed"), "a runner line in the helper's Bash result backs the claim");
+    let prose_only = helper_transcript_with(&d, "=== 3099 passed in 41.2s ===", Some("compiling..."), "3099 passed");
+    assert!(stop("claim-evidence-guard", &d, &prose_only, "3099 passed"), "the same line only in the helper's final prose stays held");
+    let missing = helper_transcript_with(&d, "=== 3100 passed in 41.2s ===", None, "3100 passed");
+    assert!(stop("claim-evidence-guard", &d, &missing, "3100 passed"), "a missing helper transcript stays held");
+    std::fs::remove_dir_all(&d).unwrap(); // keep: scratch test directory only
+    let d = scratch("helper-off");
+    let own2 = helper_transcript_with(&d, "done", Some("=== 3101 passed in 41.2s ==="), "3101 passed");
+    let off = RequestEnv::from_pairs([("HOME", d.to_str().unwrap()), ("ANTIHALL_CLAIM_EVIDENCE_HELPER_EVIDENCE", "0")]);
+    let got = script::run_forced("claim-evidence-guard", &json!({"session_id":"gc","last_assistant_message":"3101 passed","transcript_path":own2}), &json!({}), "Stop", &off).expect("shipped script").expect("script verdict");
+    assert!(matches!(&got, Verdict::Block(_)) || matches!(&got, Verdict::Exact(e) if e.out.contains("block")), "the switch off: a helper never backs a figure");
+    std::fs::remove_dir_all(d).unwrap(); // keep: scratch test directory only
 }
 
 #[test]
@@ -141,5 +184,22 @@ fn a_nextest_summary_backs_its_passed_figure_and_a_failure_never_does() {
     assert!(stop("claim-evidence-guard", &d, &failed, "118 passed"), "a nextest line with a failure stays held");
     let total = helper_transcript(&d, "     Summary [  12.345s] 120 tests run: 118 passed, 2 skipped", "120 passed");
     assert!(stop("claim-evidence-guard", &d, &total, "120 passed"), "the tests-run total is not the passed count");
+    std::fs::remove_dir_all(d).unwrap(); // keep: scratch test directory only
+}
+
+#[test]
+fn a_shell_in_place_edit_is_a_fix_too() {
+    let reply = "Root cause: `read_window` reads the whole file when the size is under the window, so a 16 MB transcript is held twice.";
+    let d = scratch("sweep-sed");
+    std::fs::create_dir_all(d.join(".anti-hall")).unwrap();
+    let tp = d.join("t.jsonl");
+    let rows = [
+        json!({"type":"user","message":{"role":"user","content":"why does it crash?"}}),
+        json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sed -i 's/a/b/' src/a.rs"}}]}}),
+        json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}),
+        json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}]}}),
+    ];
+    std::fs::write(&tp, rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    assert!(sweep_reminds(&d, &tp, reply), "a sed -i fix with no search gets the reminder");
     std::fs::remove_dir_all(d).unwrap(); // keep: scratch test directory only
 }

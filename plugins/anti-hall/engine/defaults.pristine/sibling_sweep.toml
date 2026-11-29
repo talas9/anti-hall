@@ -271,6 +271,10 @@ value = "Bash"
 doc = "Regex source of a shell command that searches the codebase: rg, grep and relatives as a command word, git grep, git log -S/-G/--grep."
 value = '(?:^|[\s;&|(`])(?:rg|grep|egrep|fgrep|ugrep|ag|ack)(?:\s|$)|\bgit\s+(?:-C\s+\S+\s+)?(?:grep|log\s+(?:-[SG]|--grep))'
 
+[sibling_sweep.bash_edit_re]
+doc = "Regex source (case-insensitive) of a shell command that edits a file in place, which counts as a fix like an edit-tool call: sed -i / --in-place, perl -i / -pi, git apply, patch, tee into a file, and a > or >> redirect into a source or config file. A redirect to /dev/null or a stream (2>&1) is no edit."
+value = '(?:^|[\s;&|(`])sed\s+(?:-\w*\s+)*(?:-\w*i\w*|--in-place)\b|(?:^|[\s;&|(`])perl\s+(?:-\w+\s+)*-\w*i\w*|\bgit\s+(?:-C\s+\S+\s+)?apply\b|(?:^|[\s;&|(`])patch\s+-|\|\s*tee\s+(?:-a\s+)?[^\s|;&]*\.\w+|[^&>0-9]>>?\s*[^\s&|;>]+\.(?:rs|js|ts|tsx|jsx|py|go|java|kt|swift|c|h|cpp|toml|json|yaml|yml|sh|md|css|html)\b'
+
 [sibling_sweep.agent_tools]
 doc = "Tool names that start a subagent; one whose subagent type is a search agent counts as a search."
 value = ["Agent", "Task"]

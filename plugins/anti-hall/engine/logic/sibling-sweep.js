@@ -143,7 +143,6 @@ function swFindCauseIn(prepared) {
   }
   return null;
 }
-function swHasFix(t) { return swHasFixIn(swPrepare(t)); }
 function swHasFixIn(p) { return swTest(swSpec('sibling_sweep.fix_context_re', 'i'), p); }
 function swStatesSweep(t) { return swStatesSweepIn(swPrepare(t)); }
 function swStatesSweepIn(p) { return swSpecs('sibling_sweep.sweep_statement_re').some(function (s) { return swTest(s, p); }); }
@@ -158,6 +157,7 @@ function swToolKind(block) {
   if (swCfg('sibling_sweep.search_tools').indexOf(name) >= 0 || swTest(swSpec('sibling_sweep.search_tool_re', ''), name)) return 'search';
   if (swCfg('sibling_sweep.edit_tools').indexOf(name) >= 0) return 'edit';
   if (name === swCfg('sibling_sweep.bash_tool') && swTest(swSpec('sibling_sweep.bash_search_re', ''), field(swCfg('sibling_sweep.f_command')))) return 'search';
+  if (name === swCfg('sibling_sweep.bash_tool') && swTest(swSpec('sibling_sweep.bash_edit_re', 'i'), field(swCfg('sibling_sweep.f_command')))) return 'edit';
   if (swCfg('sibling_sweep.agent_tools').indexOf(name) >= 0 && swCfg('sibling_sweep.search_agent_types').indexOf(field(swCfg('sibling_sweep.f_subagent_type'))) >= 0) return 'search';
   return 'other';
 }
