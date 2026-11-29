@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The engine hardening bar (issue #58): runs every bar of tests/hardening_bar.rs one at a time, in release mode, and
+# The engine hardening bar (issue #58): runs every bar of tests/it/hardening_bar.rs one at a time, in release mode, and
 # assembles one report. Opt-in (nightly workflow / release train), never the pull-request gate.
 #
 # Usage: scripts/soak.sh [report.md]        default report: target/hardening/report.md
@@ -23,14 +23,14 @@ bars=(crash_loop breaker panic_injection corrupt_socket kill_mid_call load_ memo
 [ -n "${BARS:-}" ] && read -r -a bars <<<"$BARS"
 
 fail=0
-$CARGO test --release --test hardening_bar --no-run >&2 || exit 1
+$CARGO test --release --test it --no-run >&2 || exit 1
 for b in "${bars[@]}"; do
   echo "== bar: $b" >&2
   # --exact is not usable with a prefix: list the matching ignored tests and run each by its full name
-  names=$($CARGO test --release --test hardening_bar -- --ignored --list 2>/dev/null | sed -n 's/^\(.*\): test$/\1/p' | grep "^$b")
+  names=$($CARGO test --release --test it -- hardening_bar:: --ignored --list 2>/dev/null | sed -n 's/^\(.*\): test$/\1/p' | grep "^hardening_bar::$b")
   [ -z "$names" ] && { echo "no bar named $b" >&2; fail=1; continue; }
   for t in $names; do
-    $CARGO test --release --test hardening_bar -- --ignored --exact "$t" --test-threads=1 --nocapture >&2 || fail=1
+    $CARGO test --release --test it -- --ignored --exact "$t" --test-threads=1 --nocapture >&2 || fail=1
   done
 done
 

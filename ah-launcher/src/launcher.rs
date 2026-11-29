@@ -9,12 +9,13 @@ use crate::blog::Log;
 use crate::cfg::Settings;
 use crate::gate::{self, Right, Sock};
 use crate::limits::{self, Ctr};
-use crate::loadscale;
+use ah_loadscale::loadscale;
 use crate::proc::{self, Feed, Opts, Retry, Run};
 use crate::util::{
     env_nonempty, fill, is_exec, json_str_field, json_true_field, now_ms, positive, say, uid,
 };
-use crate::{builtin, cli, nodeback, selftest, shellwords};
+use crate::{builtin, cli, nodeback, selftest};
+use ah_shellwords::dispatch::shellwords;
 use std::ffi::CString;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;

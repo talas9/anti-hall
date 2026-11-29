@@ -91,6 +91,7 @@ impl Env {
 
     /// Everything the engine logged in its state dir.
     fn log(&self) -> String {
+        ah_engine::init();
         ah_engine::defaults::init().unwrap();
         std::fs::read_to_string(self.state().join(ah_engine::health::log_name())).unwrap_or_default()
     }

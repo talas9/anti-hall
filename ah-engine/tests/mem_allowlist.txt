@@ -4,6 +4,7 @@
 # onto the memory registry (mem::BoundedCache / mem::Budget) so `status --memory` shows it. Verified against the code on 2026-10-10.
 
 # ---- bounded by a cap read from config, own eviction (registry follow-ups) -------------------------------------------------
+discard.rs | CAPTURED | one thread's logged discards, kept only in a test process (capture is off in production) and gone with the process | #848 the capture list of a test run
 daemon.rs | Shared.queue | accept queue cap (daemon.queue): a full queue answers busy | the connection queue; bounded by the cap, not a cache
 daemon.rs | Shared.busy_peer | exactly one slot per worker thread, built once at start-up and never grown | #969 per-worker peer pid of the request in flight (load QoS)
 db.rs | Mem.kv | registered as mem.db_kv_* and also constrained by tier.budget_kb in Tiered | active key-value items; SQLite remains the source of truth
@@ -59,6 +60,8 @@ load.rs | REQUEST | one (event, session) pair, replaced per request | per-reques
 load.rs | NOTES | at most load.notes_cap counted events per check, handed to the metrics and cleared when the check finishes and at the start of the next request | per-check counted events (a kept-walk hit or the reason it missed)
 memdiag.rs | REPORTS | one report per worker, cleared at each snapshot | per-snapshot
 script/host.rs | CACHE | one cfgLive cache entry for the current defaults generation and one or two config file stamps | replaced when generation or config metadata changes
+script/host.rs | INSTALLERS | one entry per host-function module, filled once by init() | fixed at start-up
+script/host.rs | CALL_HOOKS | one entry per host module with per-call hooks, filled once by init() | fixed at start-up
 script/host.rs | HELD | held handles of the script call in progress, capped by the host's script.lock_max_held, taken at the end of the call | per-call
 script/host_b3.rs | HEREDOC | one scratch parse state, replaced per call | per-call
 script/host_mesh.rs | OWED | cache writes owed by the call in progress, cleared at the start of each call | per-call
@@ -101,7 +104,8 @@ threads.rs | TALLY | diagnostics.tally_hard_keys: a new key past it is dropped a
 nodeback/shadow.rs | CAPTURE | the checks of the call being shadowed, taken at its end | per-request
 devswarm_rt/linefile.rs | LAST | a single entry: the rows text (one short row per workspace, so bounded by the workspace count) and the time of the last write | what the last write of the line copy contained, so an unchanged reconcile does not rewrite the file
 obs/counters.rs | LOGGED | emptied at diagnostics.abandoned_log_keys_max entries; one entry per abandoned site and reason | when an abandoned site last logged and how many were counted since, to throttle the event log
-script/mod.rs | SESSIONS | at most script.notice_max entries (one per serving thread); cleared when full | the session of the request each serving thread is answering, so a guard that is not guarding is told once per session
+procwatch/shared.rs | SESSIONS | at most script.notice_max entries (one per serving thread); cleared when full | the session of the request each serving thread is answering, so a guard that is not guarding is told once per session
+procwatch/shared.rs | SETTINGS_ENUM | one fn pointer, set once by init() | the registry slot for the enum switch resolver (the type text ends in `String>`, which the scan reads as a collection)
 script/mod.rs | SEEN | at most script.notice_max (session, check) pairs; cleared when full: at worst one notice repeats | the pairs already told that a guard is not guarding
 
 # Current daemon diagnostics, request scratch and dashboard holders.
@@ -112,7 +116,7 @@ budget.rs | SHED_BY_SESSION | at most diagnostics.shed_sessions_max sessions (th
 daemon.rs | Shared.hook_version | one string, replaced by the latest bounded request environment | last client version
 daemon.rs | Shared.hook_engine_min | one string, replaced by the latest bounded request environment | last client's minimum engine version
 daemon.rs | Shared.plugin_version | one cached manifest version string | replaced on manifest refresh
-dispatch/table.rs | CACHE | one commands map per host at the process's loaded plugin root | fallback command tables
+hookcfg/table.rs | CACHE | one commands map per host at the process's loaded plugin root | fallback command tables
 jev/assist.rs | ASKING_CHECK | one current check name per worker | replaced before each check
 script/host_mesh.rs | IDENT | cleared at each script call | request-local mesh identities
 script/host_parentinbox.rs | CACHE | devswarm_parent.drift_cache_keys_max; clears at cap | transcript session listings
@@ -133,3 +137,13 @@ client.rs | CALL_EVENT | thread-local; holds one hook-event name (a short string
 burst.rs | DUMPED | pushes only while len < diagnostics.burst_dump_max_per_hour, and entries older than diagnostics.burst_rate_window_ms are popped first (both TOML) | timestamps of the burst dumps written in the rate window, for the hourly limit
 burst.rs | RECENT | trimmed to diagnostics.burst_recent_max after every push (clamped to at least 1; TOML) | the last requests (event and checks) a burst dump names as context
 burst.rs | NOTE | thread-local; cleared by begin() and drained by request_end() of every request, and filled only while the profile is on, one entry per check the request ran (the dispatch table is fixed by the plugin's rules) | the (check, peak bytes) pairs of the request in progress on this thread
+
+# ---- #848 crate split: registry slots and moved holders (verified against the code on 2026-11-29) -----------------------------
+defaults/load.rs | DEFAULTS_HOOKS_VALIDATOR | one fn pointer (OnceLock<fn>), set once by init(); bounded at 1 | the registry slot for the hooks-table validator the defaults loader calls (the type text ends in `String>`, which the scan reads as a collection)
+funnel.rs | FUNNEL_TAIL | one fn pointer (OnceLock<fn>), set once by init(); bounded at 1 | the registry slot for the funnel tail renderer of a higher layer
+migration.rs | MIGRATION_COMMANDS | one fn pointer (OnceLock<fn>), set once by init(); bounded at 1 | the registry slot for the migration command list of a higher layer
+obs/diagverbs.rs | DIAG_TRANSCRIPT_PATH | one fn pointer (OnceLock<fn>), set once by init(); bounded at 1 | the registry slot for the diag transcript path resolver of a higher layer
+rules.rs | RULES_COMPOSE | one fn pointer (OnceLock<fn>), set once by init(); bounded at 1 | the registry slot for the rules composer of a higher layer
+registry.rs | FILLED | one entry per registry slot name (a count fixed by the code), pushed once per slot by init() | the names of the slots init() has filled, read by init_is_complete
+seatverdict.rs | CACHE | devswarm_parent.drift_cache_keys_max; clears at cap | transcript session listings (moved with the seat-verdict code from script/host_parentinbox.rs)
+seatverdict.rs | CWDS | devswarm_parent.drift_cache_keys_max * drift_cache_cwd_factor; clears at cap | cwd cache of the moved seat-verdict code

@@ -27,6 +27,7 @@ struct Laid {
 }
 
 fn plugin() -> String {
+    ah_engine::init();
     let _ = ah_engine::defaults::text("script.ext"); // the root is known once the defaults are loaded
     std::fs::canonicalize(ah_engine::defaults::root().expect("plugin root")).unwrap().to_string_lossy().into_owned()
 }

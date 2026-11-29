@@ -7,6 +7,7 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 
 fn accessors(c: &mut Criterion) {
+    ah_engine::init();
     defaults::init().unwrap();
     let mut g = c.benchmark_group("defaults");
     g.bench_function("num_env_key", |b| b.iter(|| defaults::num(black_box("daemon.queue"))));

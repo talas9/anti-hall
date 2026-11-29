@@ -20,7 +20,15 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 fn tests() -> Vec<(PathBuf, Vec<String>)> {
     let mut files = Vec::new();
-    rs_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests"), &mut files);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    rs_files(&root.join("tests"), &mut files);
+    // and every member crate's own tests (#848)
+    for c in std::fs::read_dir(root.join("crates")).into_iter().flatten().flatten() {
+        if c.path().join("tests").is_dir() {
+            rs_files(&c.path().join("tests"), &mut files);
+        }
+    }
+    assert!(files.len() >= 150, "found only {} test files: is tests/ where this walk looks?", files.len());
     files.sort();
     files
         .into_iter()

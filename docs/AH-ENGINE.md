@@ -1426,7 +1426,7 @@ Files:
 | `verify_first.toml` | the verify-first protocol texts (copied byte for byte from `verify-first-core`), the switches and message of the verify-first and fable-availability checks |
 | `mcp_reaper.toml` | the session-end MCP sweep: its patterns, init names, age floor, cap, grace period, commands and audit log texts |
 | `guards_v1.toml` | the v1.0 guard defers answered in plugin JavaScript (lane L07): the bounded host-spawn limits and interpreter probes of `api-guard`, the hook process stand-ins (`hook_proc.*`), the host key order of the output-verify scan, the Codex `apply_patch` parser and the guards' texts |
-| `hardening.toml` | the hardening bar's own limits and wording (`tests/hardening_bar.rs`): what the engine must survive and the budgets it is held to |
+| `hardening.toml` | the hardening bar's own limits and wording (`tests/it/hardening_bar.rs`): what the engine must survive and the budgets it is held to |
 | `guards_l12.toml` | the v1.0 main-thread half of `edit-guard` and the pending-marker half of `orch-on-spawn` (lane L12): the delegation, edit-allowlist, handover and unparseable-patch texts, the handover path parts, the DevSwarm descriptor and worktree locations, the inline-work counter's names, and the claim lease, suffixes and token of the spawn-time delivery |
 | `units.toml` | the background-service units (`ah-engine units`, lane L08b): the unit names, launchd and systemd file shapes, the service-manager command lines, the ledger and lock files, the report words and the switch `maintenance.unitsHeal` |
 | `agent_tracker.toml` | the agent tracker: every threshold, window, weight, route, cooldown, pattern, word, path and text, the Claude Code CLI source and the `agent-reminders` check |

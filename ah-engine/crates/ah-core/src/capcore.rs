@@ -1,0 +1,638 @@
+//! The failure-mode lookup of a no-answer path and the capacity path's two switches (the core of `dispatch`, whose capacity hold
+//! rules, hold answer and pass logging stay there): lower layers ask whether a load shed lets a guard event through without
+//! depending on the daemon layer.
+use crate::dispatch::shellwords;
+use crate::{defaults, health};
+use serde_json::Value;
+
+/// What `hook` prints and exits with.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Outcome {
+    /// What to print on stdout.
+    pub out: String,
+    /// The process exit code.
+    pub code: i32,
+    /// Text for stderr (a built-in check that blocks the way the Node guards do: exit 2 + reason on stderr).
+    pub err: String,
+}
+
+/// What the capacity path reports to the layers above (counters and telemetry live in the store layer).
+pub enum Note<'a> {
+    /// `obs::counters::advisory(kind, metric)`.
+    Advisory(&'a str, &'a str),
+    /// `obs::counters::handback_why(Abandoned, site, why)`.
+    Abandoned(&'a str, &'a str),
+    /// A telemetry `dispatcher-capacity` allow for the event.
+    NoNodeAllow(&'a str),
+}
+
+/// Upward slot: record a [`Note`] (counter / telemetry event); filled by `init()`. Empty: the note is dropped.
+static CAPACITY_NOTE: std::sync::OnceLock<fn(Note<'_>)> = std::sync::OnceLock::new();
+
+/// Fill the capacity note sink (called by `init()`; the first call wins).
+pub fn install_note(f: fn(Note<'_>)) {
+    crate::discard::harmless(CAPACITY_NOTE.set(f).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("CAPACITY_NOTE");
+}
+
+fn note(n: Note<'_>) {
+    match CAPACITY_NOTE.get() {
+        Some(f) => f(n),
+        None => {
+            crate::registry::missing_slot("CAPACITY_NOTE");
+        }
+    }
+}
+
+/// Whether the configured failure mode of `path` (`budget`, `infra`, `panic`, `capacity`) is `open` (`dispatch.failure_mode`).
+pub fn path_open(path: &str) -> bool {
+    defaults::raw("dispatch.failure_mode").get(path).and_then(|v| v.as_str()).unwrap_or("closed") == "open"
+}
+
+/// Whether a no-answer caused by load lets a guard event through (`dispatch.failure_mode`, path `capacity`): the daemon shed the
+/// request (BUSY), or a script's wall-clock backstop fired while its thread waited for a core. No check failed, so this path decides
+/// instead of each check's failure policy.
+pub fn capacity_open() -> bool {
+    path_open("capacity")
+}
+
+/// The defaults key of the {why} told for a no-answer of the capacity path.
+pub fn capacity_why_key() -> &'static str {
+    "msg.engine_unreachable_why_busy"
+}
+
+/// What [`capacity_decide`] found: the hold rule (if any), and whether the answer came only through the shell-word normalisation
+/// (#907: the raw text alone would have passed it) or whether a gh text value kept a rule from matching (counted by the caller).
+pub struct Decision {
+    /// The hold rule that matched, if any.
+    pub rule: Option<String>,
+    /// Whether the answer passed only through shell-word normalisation.
+    pub normalised: bool,
+    /// Whether a gh text value kept a rule from matching.
+    pub text_exempt: bool,
+    /// #920: the class the hold falls in beyond its rule (counted): `inline_code`, `script_read`, `script_unread`, `gh_unknown`,
+    /// `unknown_command`.
+    pub via: Option<&'static str>,
+    /// #928: the exemptions that kept a false hold away (counted): `trusted_script` (a script whose path and content hash are on the
+    /// trusted list), `local_tool` (a tool in a project-local tool directory), `wrapper_opt` (a wrapper option's value skipped).
+    pub exempt: Vec<&'static str>,
+}
+
+/// #907: the word lists of the shell-word normaliser, from `dispatch.capacity_hold` (`normalise` 0 or an absent `text`/`git` table
+/// switches that step off, the raw text alone is matched then).
+pub fn capacity_norm_cfg(cfg: &defaults::V) -> Option<shellwords::Cfg> {
+    if cfg.get("normalise").and_then(|v| v.as_integer()) == Some(0) {
+        return None;
+    }
+    let strs = |v: Option<&'static defaults::V>| -> Vec<String> {
+        v.and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).map(str::to_string).collect()).unwrap_or_default()
+    };
+    let one = |v: Option<&'static defaults::V>| -> String { v.and_then(|v| v.as_str()).unwrap_or_default().to_string() };
+    let count = |k: &str| cfg.get(k).and_then(|v| v.as_integer()).and_then(|v| usize::try_from(v).ok()).unwrap_or_default();
+    let (text, git) = (cfg.get("text"), cfg.get("git"));
+    Some(shellwords::Cfg {
+        text_verb: text.and_then(|t| t.get("verb")).and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+        text_subs: strs(text.and_then(|t| t.get("subs"))),
+        text_opts: strs(text.and_then(|t| t.get("opts"))),
+        git_rule: git.and_then(|g| g.get("rule")).and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+        git_known: strs(git.and_then(|g| g.get("known"))),
+        git_opts_with_arg: strs(git.and_then(|g| g.get("opts_with_arg"))),
+        git_wrappers: strs(git.and_then(|g| g.get("wrappers"))),
+        passes: count("passes"),
+        brace_cap: count("brace_cap"),
+        body_depth: count("body_depth"),
+        gh_rule: one(cfg.get("gh").and_then(|g| g.get("rule"))),
+        gh_known: strs(cfg.get("gh").and_then(|g| g.get("known"))),
+        gh_opts_with_arg: strs(cfg.get("gh").and_then(|g| g.get("opts_with_arg"))),
+        unknown_known: if one(cfg.get("unknown").and_then(|u| u.get("rule"))).is_empty() {
+            Vec::new()
+        } else {
+            strs(cfg.get("unknown").and_then(|u| u.get("known")))
+        },
+        script_interps: strs(cfg.get("script").and_then(|s| s.get("interpreters"))),
+        script_inline_flags: strs(cfg.get("script").and_then(|s| s.get("inline_flags"))),
+        cmd_wrappers: strs(cfg.get("script").and_then(|s| s.get("wrappers"))),
+        cmd_markers: strs(cfg.get("script").and_then(|s| s.get("markers"))),
+        cd_cmds: strs(cfg.get("script").and_then(|s| s.get("cd_commands"))),
+        local_dirs: strs(cfg.get("unknown").and_then(|u| u.get("local_dirs"))),
+        repo_marker: one(cfg.get("unknown").and_then(|u| u.get("repo_marker"))),
+        wrapper_opts: cfg
+            .get("script")
+            .and_then(|s| s.get("wrapper_opts"))
+            .and_then(|t| t.as_table())
+            .map(|t| t.iter().map(|(k, v)| (k.to_string(), strs(Some(v)))).collect())
+            .unwrap_or_default(),
+        wrapper_split_opts: cfg
+            .get("script")
+            .and_then(|s| s.get("wrapper_split_opts"))
+            .and_then(|t| t.as_table())
+            .map(|t| t.iter().map(|(k, v)| (k.to_string(), strs(Some(v)))).collect())
+            .unwrap_or_default(),
+        ro_seps: strs(cfg.get("parsed").and_then(|p| p.get("seps"))),
+        ro_skip: strs(cfg.get("parsed").and_then(|p| p.get("skip"))),
+        ro_vars: strs(cfg.get("parsed").and_then(|p| p.get("vars"))),
+        ro_placeholder: one(cfg.get("parsed").and_then(|p| p.get("placeholder"))),
+        ro_home: one(cfg.get("parsed").and_then(|p| p.get("home_env"))),
+        ro_programs: strs(cfg.get("parsed").and_then(|p| p.get("programs"))),
+        ro_verbs: strs(cfg.get("parsed").and_then(|p| p.get("verbs"))),
+        ro_shells: strs(cfg.get("parsed").and_then(|p| p.get("shells"))),
+        ro_assign_deny: strs(cfg.get("parsed").and_then(|p| p.get("assign_deny"))),
+        ro_assigners: strs(cfg.get("parsed").and_then(|p| p.get("assigners"))),
+        ro_text_opts: strs(cfg.get("parsed").and_then(|p| p.get("text_opts"))),
+        ro_bin_dirs: strs(cfg.get("parsed").and_then(|p| p.get("bin_dirs"))),
+        ro_inert: strs(cfg.get("parsed").and_then(|p| p.get("inert"))),
+    })
+}
+
+/// The risk class a guard call falls in when no check could decide it for lack of capacity (`dispatch.capacity_hold`): `Some(rule)`
+/// when its shell command matches a hold rule (an irreversible or shared-remote action: a push, a merge, a recursive delete, a deploy,
+/// a publish), which is held with a reason and a retry hint; `None` for anything else (read-only or a reversible local change), which
+/// passes with the capacity notice. The classes are config, never code; a rule that does not compile is skipped and logged.
+pub fn capacity_hold(payload: &Value, env: &crate::reqenv::RequestEnv) -> Option<String> {
+    capacity_decide_in(payload, env).rule
+}
+
+/// [`capacity_decide_in`] with the environment of this process, for tests only: the engine answers a request with the request's own
+/// environment (D76), never the process's.
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn capacity_decide(payload: &Value) -> Decision {
+    capacity_decide_in(payload, &crate::reqenv::RequestEnv::capture())
+}
+
+/// The environment variable `name` of `env` as an OS string: the home and PATH lookups of the hold reader read the request's.
+fn env_os<'a>(env: &'a crate::reqenv::RequestEnv, name: &str) -> Option<&'a std::ffi::OsStr> {
+    Some(name).filter(|n| !n.is_empty()).and_then(|n| env.get(n)).map(std::ffi::OsStr::new)
+}
+
+/// [`capacity_hold`] with how it was decided. The rules match the raw command and the command read the way the shell reads it
+/// (#907: in-word quotes and backslashes gone, only an unquoted separator splits, the free text of a gh pr/issue/release command
+/// blanked); a git subcommand that is no known one (an alias, an external command) is held under its own rule.
+pub fn capacity_decide_in(payload: &Value, env: &crate::reqenv::RequestEnv) -> Decision {
+    let none = Decision { rule: None, normalised: false, text_exempt: false, via: None, exempt: Vec::new() };
+    let cfg = defaults::raw("dispatch.capacity_hold");
+    let Some(tool) = payload.get("tool_name").and_then(Value::as_str) else { return none };
+    let tools = cfg.get("tools").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|t| t.as_str()).collect::<Vec<_>>()).unwrap_or_default();
+    if !tools.contains(&tool) {
+        return none;
+    }
+    let field = cfg.get("field").and_then(|v| v.as_str()).unwrap_or_default();
+    let Some(command) = payload.get("tool_input").and_then(|i| i.get(field)).and_then(Value::as_str) else { return none };
+    let Some(rules) = cfg.get("rules").and_then(|v| v.as_table()) else { return none };
+    // an environment that cannot be trusted (no HOME, dropped over the cap) cannot say what the reader's home and PATH lookups
+    // would find, so the call is held as one that can not be read, never passed unchecked
+    if env.is_incomplete() {
+        let rule = cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default();
+        if !rule.is_empty() {
+            return Decision { rule: Some(rule.to_string()), normalised: true, text_exempt: false, via: None, exempt: Vec::new() };
+        }
+    }
+    let ncfg = capacity_norm_cfg(cfg);
+    let mut exempt: Vec<&'static str> = Vec::new();
+    let mut norm = ncfg.as_ref().and_then(|c| shellwords::normalise(command, c));
+    if norm.as_ref().is_some_and(|n| n.opt_skips > 0) {
+        exempt.push("wrapper_opt");
+    }
+    if capacity_read_only(cfg, norm.as_ref().map_or(command, |n| n.text.as_str())) {
+        return Decision { exempt, ..none };
+    }
+    // the parsed read exemption: a list of plain reads and engine-local verbs, read word by word (a `cd` in front, an allowed
+    // variable in an argument, `E=<the engine binary>; "$E" <local verb>`), each pipeline matched by the same read pattern
+    if ncfg.as_ref().is_some_and(|c| capacity_parsed_read(cfg, command, c, env)) {
+        exempt.push("parsed_read");
+        return Decision { exempt, ..none };
+    }
+    // #971: a list the exemption could not pass as a whole has its engine-local calls masked out (`parsed.mask`), so the rest of
+    // it is decided as it would be without them: an engine-local call is no reason to hold what passes on its own
+    let masked = ncfg.as_ref().and_then(|c| capacity_mask(cfg, command, c, env));
+    let command = masked.as_deref().unwrap_or(command);
+    if masked.is_some() {
+        exempt.push("parsed_mask");
+        norm = ncfg.as_ref().and_then(|c| shellwords::normalise(command, c));
+        if capacity_read_only(cfg, norm.as_ref().map_or(command, |n| n.text.as_str())) || ncfg.as_ref().is_some_and(|c| capacity_parsed_read(cfg, command, c, env)) {
+            return Decision { exempt, ..none };
+        }
+    }
+    // #918 review: a command the reading can not balance (a quote or a substitution left open) is matched quote-blind otherwise,
+    // so any such tail would switch the reading off: it is held under `unreadable` (empty = off)
+    if ncfg.is_some() && norm.is_none() {
+        let rule = cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default();
+        if !rule.is_empty() {
+            return Decision { rule: Some(rule.to_string()), normalised: true, text_exempt: false, via: None, exempt };
+        }
+    }
+    // a blanked gh text value leaves only the normalised text to match: the raw text still holds the words that were data
+    let mut texts: Vec<&str> = match &norm {
+        Some(n) if n.stripped => vec![n.text.as_str()],
+        Some(n) => vec![command, n.text.as_str()],
+        None => vec![command],
+    };
+    texts.extend(norm.iter().flat_map(|n| n.extra.iter().map(String::as_str)));
+    let mut raw_only_hit = false;
+    for (name, pat) in rules {
+        let Some(pat) = pat.as_str() else { continue };
+        match regex::RegexBuilder::new(pat).case_insensitive(true).build() {
+            Ok(re) => {
+                let hit = texts.iter().position(|t| re.is_match(t));
+                if let Some(at) = hit {
+                    let inline = cfg.get("inline_rules").and_then(|v| v.as_array()).is_some_and(|a| a.iter().any(|r| r.as_str() == Some(*name)));
+                    return Decision {
+                        rule: Some(name.to_string()),
+                        normalised: at > 0 && !re.is_match(command),
+                        text_exempt: false,
+                        via: inline.then_some("inline_code"),
+                        exempt,
+                    };
+                }
+                raw_only_hit |= norm.as_ref().is_some_and(|n| n.stripped) && re.is_match(command);
+            }
+            Err(e) => crate::discard::note("capacity_hold_rule", &format!("{name}: {e}")),
+        }
+    }
+    if let (Some(n), Some(ncfg)) = (&norm, &ncfg) {
+        // #969: an engine call the parsed exemption did not pass (a verb off the local list, or a list it can not read); only a
+        // command word counts, never an argument that names the engine
+        let unlisted = cfg.get("parsed").and_then(|p| p.get("unlisted_rule")).and_then(|v| v.as_str()).unwrap_or_default();
+        let home = env_os(env, &ncfg.ro_home);
+        if !unlisted.is_empty() && n.cmds.iter().any(|c| shellwords::is_engine_program(c, ncfg, home)) {
+            return Decision { rule: Some(unlisted.to_string()), normalised: false, text_exempt: false, via: Some("engine_unlisted"), exempt };
+        }
+        if n.git_unknown.is_some() {
+            let rule = cfg.get("git").and_then(|g| g.get("rule")).and_then(|v| v.as_str()).unwrap_or_default();
+            if !rule.is_empty() {
+                return Decision { rule: Some(rule.to_string()), normalised: true, text_exempt: false, via: None, exempt };
+            }
+        }
+        // #920: a gh subcommand no list knows is a gh alias (or an extension); held as an unknown git subcommand is
+        if n.gh_unknown.is_some() && !ncfg.gh_rule.is_empty() {
+            return Decision { rule: Some(ncfg.gh_rule.clone()), normalised: true, text_exempt: false, via: Some("gh_unknown"), exempt };
+        }
+        // #920: a command name no list knows that is no binary on PATH: a shell alias or function defined earlier in the session.
+        // #928: a tool only in a project-local tool directory (.venv/bin, node_modules/.bin, target/debug) inside the repo is known, and
+        // (#929 review) its file is read as a script run by path is, so a planted tool that pushes is held for what it does
+        let unknown = cfg.get("unknown");
+        let rule = unknown.and_then(|u| u.get("rule")).and_then(|v| v.as_str()).unwrap_or_default();
+        let lookup = unknown.and_then(|u| u.get("path_lookup")).and_then(|v| v.as_integer()) != Some(0);
+        let path = env_os(env, unknown.and_then(|u| u.get("path_env")).and_then(|v| v.as_str()).unwrap_or_default());
+        let dirs = shellwords::dirs(
+            payload.get(cfg.get("script").and_then(|s| s.get("cwd_field")).and_then(|v| v.as_str()).unwrap_or_default()).and_then(Value::as_str),
+            &n.cds,
+            None,
+        );
+        let mut local: Vec<String> = Vec::new();
+        let mut unresolved = false;
+        for c in &n.unknown_cmds {
+            if lookup && shellwords::on_path(c, path) {
+                continue;
+            }
+            match shellwords::local_tool(c, &dirs, &ncfg.local_dirs, &ncfg.repo_marker).filter(|_| lookup) {
+                Some(p) => local.push(p.to_string_lossy().into_owned()),
+                None => unresolved = true,
+            }
+        }
+        if !local.is_empty() {
+            exempt.push("local_tool");
+        }
+        if let Some(mut d) = capacity_script(cfg, payload, n, ncfg, rules, &local, &mut exempt, env) {
+            exempt.append(&mut d.exempt);
+            d.exempt = exempt;
+            return d;
+        }
+        // #969: with `unknown.risky_only` 1 an unknown name is held only when the command also names something risky (`script.risky`)
+        let risky_only = unknown.and_then(|u| u.get("risky_only")).and_then(|v| v.as_integer()) == Some(1);
+        let risky = || {
+            let pat = cfg.get("script").and_then(|s| s.get("risky")).and_then(|v| v.as_str()).unwrap_or_default();
+            !pat.is_empty() && regex::RegexBuilder::new(pat).case_insensitive(true).build().is_ok_and(|re| re.is_match(&n.text))
+        };
+        if !rule.is_empty() && unresolved && (!risky_only || risky()) {
+            return Decision { rule: Some(rule.to_string()), normalised: true, text_exempt: false, via: Some("unknown_command"), exempt };
+        }
+    }
+    Decision { rule: None, normalised: false, text_exempt: raw_only_hit, via: None, exempt }
+}
+
+/// #920: the scripts a command runs by path (`./x.sh`, `bash x.sh`, `node x.js`; at most `script.max_refs` read in all), read when at
+/// most `script.max_bytes` and matched by the same `rules` the command is (read the way the shell does, comments gone), and the
+/// scripts each one runs in turn (`script.depth` levels); a relative path is read from the payload's cwd and each directory the
+/// command `cd`s to, a leading `~` from `script.home_env`; the rules in `script.body_skip` are not matched in a script. Held under `script.rule_prefix` + the rule. A text script over
+/// `max_bytes` but within `script.scan_bytes` is matched as written by the `script.scan_rules`. A script that is still bigger, binary or
+/// unreadable is held under `script.rule_unread` only when the command is otherwise risky-looking (it matches `script.risky`); a
+/// path that is no file, or reading off (`max_bytes` 0), holds nothing.
+#[allow(clippy::too_many_arguments)] // the request's environment joins the call, the config and the parsed command
+pub fn capacity_script(
+    cfg: &defaults::V,
+    payload: &Value,
+    n: &shellwords::Normalised,
+    ncfg: &shellwords::Cfg,
+    rules: &[(&str, defaults::V)],
+    local: &[String],
+    exempt: &mut Vec<&'static str>,
+    env: &crate::reqenv::RequestEnv,
+) -> Option<Decision> {
+    let sc = cfg.get("script")?;
+    let int = |k: &str| sc.get(k).and_then(|v| v.as_integer()).and_then(|v| usize::try_from(v).ok()).unwrap_or_default();
+    let text = |k: &str| sc.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+    let skip: Vec<&str> = sc.get("body_skip").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+    let raw_rules: Vec<&str> = sc.get("raw_rules").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+    let scan_rules: Vec<&str> = sc.get("scan_rules").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
+    let home = env_os(env, text("home_env"));
+    let dirs = shellwords::dirs(payload.get(text("cwd_field")).and_then(Value::as_str), &n.cds, home);
+    let ro_home = env_os(env, &ncfg.ro_home);
+    let compile = |pat: &str| regex::RegexBuilder::new(pat).case_insensitive(true).build().ok();
+    let trusted: Vec<(&str, &str)> = sc
+        .get("trusted")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|e| Some((e.get("path")?.as_str()?, e.get("sha256")?.as_str()?))).collect())
+        .unwrap_or_default();
+    let held = |name: &str| {
+        Some(Decision {
+            rule: Some(format!("{}{name}", text("rule_prefix"))),
+            normalised: true,
+            text_exempt: false,
+            via: Some("script_read"),
+            exempt: Vec::new(),
+        })
+    };
+    let (mut unread, mut seen, mut queue) =
+        (false, Vec::new(), n.scripts.iter().chain(local).map(|p| (p.clone(), 0)).collect::<std::collections::VecDeque<_>>());
+    while let Some((path, depth)) = queue.pop_front() {
+        if seen.contains(&path) {
+            continue;
+        }
+        if seen.len() >= int("max_refs") {
+            break;
+        }
+        seen.push(path.clone());
+        // #969: the engine's own binary is no script (far over the read cap: it would be held as unread)
+        if shellwords::is_engine_program(&path, ncfg, home) {
+            if !exempt.contains(&"engine_program") {
+                exempt.push("engine_program");
+            }
+            continue;
+        }
+        // #928: a script on the trusted list (its repo-relative path matches an entry's glob AND its content hash is the entry's) is
+        // not matched; any edit changes the hash and the script is checked like any other
+        if !trusted.is_empty() {
+            let id = shellwords::script_identity(&path, &dirs, home, int("trusted_max_bytes"), &ncfg.repo_marker);
+            if let Some((rel, bytes)) = id {
+                let sha = crate::hex::sha256_hex(&bytes);
+                if trusted.iter().any(|(g, h)| shellwords::glob_match(g, &rel) && h.eq_ignore_ascii_case(&sha)) {
+                    if !exempt.contains(&"trusted_script") {
+                        exempt.push("trusted_script");
+                    }
+                    continue;
+                }
+            }
+        }
+        match shellwords::read_script(&path, &dirs, home, int("max_bytes"), int("scan_bytes")) {
+            shellwords::Script::Text(body) => {
+                let norm = shellwords::normalise(&body, ncfg);
+                let texts: Vec<&str> = match &norm {
+                    Some(nb) => std::iter::once(nb.text.as_str()).chain(nb.extra.iter().map(String::as_str)).collect(),
+                    None => vec![body.as_str()],
+                };
+                // a rule for what no reading can tell (`$cmd`) holds nearly every real script: `script.body_skip`
+                for (name, pat) in rules.iter().filter(|(name, _)| !skip.contains(name)) {
+                    if pat.as_str().and_then(compile).is_some_and(|re| texts.iter().any(|t| re.is_match(t))) {
+                        return held(name);
+                    }
+                }
+                // #928: a rule that reads quotes (an argv list: `['git', op]` against `['git', 'status']`) is matched on the script as written
+                // too, since the shell reading drops the quotes that tell a name from a variable
+                for (name, pat) in rules.iter().filter(|(name, _)| raw_rules.contains(name)) {
+                    if pat.as_str().and_then(compile).is_some_and(|re| re.is_match(&body)) {
+                        return held(name);
+                    }
+                }
+                // #969 review: an engine call in the script is held as one at the top level is (engine-unlisted): unless the whole body
+                // is a list the parsed read exemption passes (`ah-engine status` and plain reads); only a command word counts
+                let unlisted = cfg.get("parsed").and_then(|p| p.get("unlisted_rule")).and_then(|v| v.as_str()).unwrap_or_default();
+                if !unlisted.is_empty()
+                    && !skip.contains(&unlisted)
+                    && norm.as_ref().is_some_and(|nb| nb.cmds.iter().any(|c| shellwords::is_engine_program(c, ncfg, ro_home)))
+                    && !capacity_parsed_read(cfg, &body, ncfg, env)
+                {
+                    return held(unlisted);
+                }
+                // the scripts this one runs (`source ./lib.sh`, `sh other.sh`), read from the same directories the shell reads them from
+                if depth < int("depth") {
+                    queue.extend(norm.iter().flat_map(|nb| nb.scripts.iter().map(|p| (p.clone(), depth + 1))));
+                }
+            }
+            shellwords::Script::Large(body) => {
+                for (name, pat) in rules.iter().filter(|(name, _)| scan_rules.contains(name)) {
+                    if pat.as_str().and_then(compile).is_some_and(|re| re.is_match(&body)) {
+                        return held(name);
+                    }
+                }
+            }
+            shellwords::Script::Unread => unread = true,
+            shellwords::Script::Skip => {}
+        }
+    }
+    let risky = compile(text("risky")).filter(|_| !text("risky").is_empty());
+    let rule = text("rule_unread");
+    (unread && !rule.is_empty() && risky.is_some_and(|re| re.is_match(&n.text))).then(|| Decision {
+        rule: Some(rule.to_string()),
+        normalised: true,
+        text_exempt: false,
+        via: Some("script_unread"),
+        exempt: Vec::new(),
+    })
+}
+
+/// #928: `capacity-hashes [<path>...]`: the current sha256 of each file on the trusted-scripts list (`dispatch.capacity_hold` `script.trusted`),
+/// found from the repo root of the current directory (the nearest parent holding `unknown.repo_marker`), with its state against the list,
+/// and the hash of every path given with the entry to paste. Read-only: the list is only ever refreshed by an owner's edit.
+pub fn cmd_capacity_hashes(p: &crate::clidata::Parsed) -> i32 {
+    let cfg = defaults::raw("dispatch.capacity_hold");
+    let marker = cfg.get("unknown").and_then(|u| u.get("repo_marker")).and_then(|v| v.as_str()).unwrap_or_default();
+    let max = cfg.get("script").and_then(|s| s.get("trusted_max_bytes")).and_then(|v| v.as_integer()).and_then(|v| usize::try_from(v).ok()).unwrap_or_default();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let root = cwd.ancestors().find(|a| !marker.is_empty() && a.join(marker).exists()).map(std::path::Path::to_path_buf);
+    let mut rows: Vec<(&'static str, String, String)> = Vec::new();
+    let (w_match, w_changed, w_missing, w_current) = (
+        defaults::text("dispatch.msg_capacity_hash_match"),
+        defaults::text("dispatch.msg_capacity_hash_changed"),
+        defaults::text("dispatch.msg_capacity_hash_missing"),
+        defaults::text("dispatch.msg_capacity_hash_current"),
+    );
+    let sha = |bytes: &[u8]| crate::hex::sha256_hex(bytes);
+    for e in cfg.get("script").and_then(|s| s.get("trusted")).and_then(|v| v.as_array()).into_iter().flatten() {
+        let (Some(path), Some(want)) = (e.get("path").and_then(|v| v.as_str()), e.get("sha256").and_then(|v| v.as_str())) else { continue };
+        let found =
+            root.as_ref().and_then(|r| shellwords::script_identity(&r.join(path).to_string_lossy(), &[], None, max, marker)).filter(|(rel, _)| rel == path);
+        match found {
+            Some((_, bytes)) => {
+                let now = sha(&bytes);
+                let state = if now.eq_ignore_ascii_case(want) { w_match } else { w_changed };
+                rows.push((state, path.to_string(), now));
+            }
+            None => rows.push((w_missing, path.to_string(), String::new())),
+        }
+    }
+    for a in p.rest.iter().filter(|a| !a.starts_with("--")) {
+        match shellwords::script_identity(a, std::slice::from_ref(&cwd), None, max, marker) {
+            Some((rel, bytes)) => rows.push((w_current, rel, sha(&bytes))),
+            None => rows.push((w_missing, a.clone(), String::new())),
+        }
+    }
+    let mut out = Vec::new();
+    for (state, path, hash) in &rows {
+        let word = *state;
+        if p.json {
+            out.push(serde_json::json!({"state": word, "path": path, "sha256": hash}).to_string());
+        } else {
+            out.push(defaults::render("dispatch.msg_capacity_hash_line", &[("state", &word), ("path", path), ("sha256", hash)]));
+        }
+    }
+    println!("{}", out.join("\n"));
+    0
+}
+
+/// #901: whether `command` is a plain read that passes `dispatch.capacity_hold` whatever words it names: the whole command matches
+/// `read_only` (a read-only reader first, nothing chained, substituted or redirected) and does not match `read_only_unless` (a reader
+/// flag that runs a command). Fails closed: an empty or uncompilable `read_only`, or an uncompilable `read_only_unless`, exempts
+/// nothing, so the rules decide. The ah-hook launcher applies the same keys.
+pub fn capacity_read_only(cfg: &defaults::V, command: &str) -> bool {
+    let compile = |key: &str| -> Option<Result<regex::Regex, ()>> {
+        let pat = cfg.get(key).and_then(|v| v.as_str()).filter(|p| !p.is_empty())?;
+        Some(regex::RegexBuilder::new(pat).case_insensitive(true).build().map_err(|e| crate::discard::note("capacity_hold_rule", &format!("{key}: {e}"))))
+    };
+    let Some(Ok(read_only)) = compile("read_only") else { return false };
+    if !read_only.is_match(command) {
+        return false;
+    }
+    match compile("read_only_unless") {
+        None => true,
+        Some(Ok(unless)) => !unless.is_match(command),
+        Some(Err(())) => false,
+    }
+}
+
+/// The parsed read exemption (`dispatch.capacity_hold` `parsed`): `command` read as a list of pipelines ([`shellwords::read_only_parts`])
+/// each of which is a plain read the whole of which matches the read pattern, or an engine-local verb whose pipe tail does or is a
+/// `parsed.tail_ok` filter (`| jq ..`) and each of whose redirections matches `parsed.redirs` and not `parsed.redirs_unless` (#971).
+/// Fails closed: a list that can not be read, or no pipeline at all, exempts nothing.
+pub fn capacity_parsed_read(cfg: &defaults::V, command: &str, ncfg: &shellwords::Cfg, env: &crate::reqenv::RequestEnv) -> bool {
+    let home = env_os(env, &ncfg.ro_home);
+    let Some(parts) = shellwords::read_only_parts(command, ncfg, home) else { return false };
+    if parts.is_empty() || !parts.iter().all(|p| capacity_part_ok(cfg, p)) {
+        return false;
+    }
+    // #971 review: an engine call that writes a file passes only beside parts that can not run or load what it wrote: another
+    // engine-local call that writes nothing, or a read matching `parsed.after_write` (no git: a repo's config can run a pager)
+    let writers = parts.iter().filter(|p| capacity_writes(cfg, p)).count();
+    writers == 0
+        || writers == 1
+            && parts.iter().filter(|p| !capacity_writes(cfg, p)).all(|p| match p {
+                shellwords::Part::Read(t) => capacity_parsed_regex(cfg, "after_write", t),
+                shellwords::Part::Local(..) => true,
+            })
+}
+
+/// #971 review: whether `text` matches the `parsed.<key>` regular expression, read the way the ah-hook launcher reads it (ASCII,
+/// case-insensitive, on bytes). An empty or uncompilable one matches nothing.
+pub fn capacity_parsed_regex(cfg: &defaults::V, key: &str, text: &str) -> bool {
+    let pat = cfg.get("parsed").and_then(|p| p.get(key)).and_then(|v| v.as_str()).unwrap_or_default();
+    !pat.is_empty() && regex::bytes::RegexBuilder::new(pat).unicode(false).case_insensitive(true).build().is_ok_and(|re| re.is_match(text.as_bytes()))
+}
+
+/// #971 review: whether a redirection of an engine-local verb writes a file: it does not match `parsed.redirs_inert` (fd
+/// duplication, /dev/null, an input from /dev/null). Fails closed: an empty or uncompilable `redirs_inert` makes every one a write.
+pub fn capacity_redir_writes(cfg: &defaults::V, redir: &str) -> bool {
+    !capacity_parsed_regex(cfg, "redirs_inert", redir)
+}
+
+/// Whether one part of the parsed read exemption passes: a read the whole of which matches the read pattern, or an engine-local
+/// verb whose pipe tail does or is a `parsed.tail_ok` filter and whose redirections are harmless ([`capacity_redir_ok`]).
+pub fn capacity_part_ok(cfg: &defaults::V, part: &shellwords::Part) -> bool {
+    match part {
+        shellwords::Part::Read(t) => capacity_read_only(cfg, t),
+        shellwords::Part::Local(tail, redirs) => {
+            (tail.is_empty() || capacity_read_only(cfg, tail) || capacity_tail_ok(cfg, tail)) && redirs.iter().all(|r| capacity_redir_ok(cfg, r))
+        }
+    }
+}
+
+/// #971: `command` with each engine-local call that passes ([`shellwords::local_spans`], [`capacity_part_ok`]) replaced by
+/// `parsed.mask` (a no-op command), `None` when there is none (or `mask` is empty: off). A call that writes a file
+/// ([`capacity_writes`]) is never masked: what it writes may run. The ah-hook launcher applies the same keys.
+pub fn capacity_mask(cfg: &defaults::V, command: &str, ncfg: &shellwords::Cfg, env: &crate::reqenv::RequestEnv) -> Option<String> {
+    let mask = cfg.get("parsed").and_then(|p| p.get("mask")).and_then(|v| v.as_str()).filter(|m| !m.is_empty())?;
+    let home = env_os(env, &ncfg.ro_home);
+    let spans: Vec<_> = shellwords::local_spans(command, ncfg, home)?
+        .into_iter()
+        .filter(|(_, p)| capacity_part_ok(cfg, p) && !capacity_writes(cfg, p))
+        .collect();
+    if spans.is_empty() {
+        return None;
+    }
+    let mut out = command.to_string();
+    for (range, _) in spans.iter().rev() {
+        out.replace_range(range.clone(), mask);
+    }
+    Some(out)
+}
+
+/// #971: whether a redirection of an engine-local verb (operator and target joined: `2>&1`, `>/dev/null`, `>>/tmp/x`) is harmless:
+/// it matches `parsed.redirs` and not `parsed.redirs_unless`. Fails closed: an empty or uncompilable `redirs`, or an uncompilable
+/// `redirs_unless`, passes none.
+pub fn capacity_redir_ok(cfg: &defaults::V, redir: &str) -> bool {
+    // #971 review: ASCII on bytes, as the ah-hook launcher reads it, so both sides pass the same redirections
+    let pat = |k: &str| cfg.get("parsed").and_then(|p| p.get(k)).and_then(|v| v.as_str()).unwrap_or_default();
+    let re = |p: &str| regex::bytes::RegexBuilder::new(p).unicode(false).case_insensitive(true).build();
+    let (ok, unless) = (pat("redirs"), pat("redirs_unless"));
+    !ok.is_empty()
+        && re(ok).is_ok_and(|r| r.is_match(redir.as_bytes()))
+        && (unless.is_empty() || re(unless).is_ok_and(|r| !r.is_match(redir.as_bytes())))
+}
+
+/// #971 review: whether an engine-local call writes a file ([`capacity_redir_writes`]): it is never masked, since what it wrote
+/// may be run or loaded by the rest of the list (`> /tmp/x/r.sh; cd /tmp/x; sh < r.sh`), however that is spelled.
+pub fn capacity_writes(cfg: &defaults::V, part: &shellwords::Part) -> bool {
+    matches!(part, shellwords::Part::Local(_, redirs) if redirs.iter().any(|r| capacity_redir_writes(cfg, r)))
+}
+
+/// Whether the pipe tail of an engine-local verb is one of the filters `parsed.tail_ok` names (`jq`, `python3 -m json.tool`), the
+/// whole of it; empty or uncompilable = none (only `read_only` passes a tail then). Code a tail would run (`python3 -c`) is no filter.
+pub fn capacity_tail_ok(cfg: &defaults::V, tail: &str) -> bool {
+    let pat = cfg.get("parsed").and_then(|p| p.get("tail_ok")).and_then(|v| v.as_str()).unwrap_or_default();
+    !pat.is_empty() && regex::RegexBuilder::new(pat).case_insensitive(true).build().is_ok_and(|re| re.is_match(tail))
+}
+
+/// The answer for a guard call no check could decide for lack of capacity: held (exit 2, `dispatch.msg_capacity_hold`, a reason and a
+/// retry hint) when [`capacity_hold`] puts it in a hold class, else `None` (it passes).
+pub fn capacity_held(event: &str, payload: &Value) -> Option<Outcome> {
+    // the hook client's own call: its process environment IS the host's
+    let d = capacity_decide_in(payload, &crate::reqenv::RequestEnv::capture());
+    for e in &d.exempt {
+        note(Note::Advisory("capacity_hold", e));
+    }
+    if d.text_exempt {
+        note(Note::Advisory("capacity_hold", "text_exempt"));
+    }
+    let rule = d.rule?;
+    if d.normalised {
+        note(Note::Advisory("capacity_hold", "normalised"));
+    }
+    if let Some(via) = d.via {
+        note(Note::Advisory("capacity_hold", via));
+    }
+    let tool = payload.get("tool_name").and_then(Value::as_str).unwrap_or_default();
+    note(Note::Abandoned("dispatch:capacity_hold", &format!("{event}: {rule}")));
+    crate::discard::harmless(crate::limits::ensure_private_dir(&crate::paths::dir())); // keep: a failure surfaces at the next create in that directory
+    health::log_event("dispatch_capacity_hold", event, &rule);
+    let key = if d.via == Some("engine_unlisted") { "dispatch.msg_capacity_hold_engine" } else { "dispatch.msg_capacity_hold" };
+    let msg = defaults::render(key, &[("tool", &tool), ("rule", &rule)]);
+    Some(Outcome { out: String::new(), code: 2, err: format!("{msg}\n") })
+}
+
+
+/// A guard event let through on the capacity path: counted (`dispatch:capacity`, a telemetry `dispatcher-capacity` allow) and
+/// logged (`dispatch_no_node_open`), as any path the engine could not decide; the caller tells the session once.
+pub fn capacity_pass(event: &str, why: &str) {
+    note(Note::Abandoned("dispatch:capacity", &format!("{event}: {why}")));
+    note(Note::NoNodeAllow(event));
+    crate::discard::harmless(crate::limits::ensure_private_dir(&crate::paths::dir())); // keep: a failure surfaces at the next create in that directory
+    health::log_event("dispatch_no_node_open", event, &defaults::render("dispatch.msg_no_node_event", &[("path", &"capacity"), ("why", &why)]));
+}

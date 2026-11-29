@@ -484,7 +484,7 @@ fn only_pre_tool_use_guards_fail_closed_and_a_stop_or_session_start_check_never_
 #[test]
 fn a_starved_closed_guard_lets_the_call_through_but_a_failed_one_still_blocks() {
     assert_eq!(super::failure_mode("git"), defaults::text("script.failure_mode_closed"));
-    assert!(crate::dispatch::capacity_open(), "the shipped capacity path is open");
+    assert!(crate::capcore::capacity_open(), "the shipped capacity path is open");
     super::set_call_env(&RequestEnv::capture());
     for event in defaults::list("dispatch.guard_events") {
         let read = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "git status --porcelain"}});
@@ -1950,7 +1950,7 @@ mod sibling {
 
     #[test]
     fn the_matcher_keeps_its_precision_and_recall_over_the_message_corpus() {
-        let text = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/sibling-sweep-corpus.ndjson"))
+        let text = std::fs::read_to_string(crate::repo::root().join("tests/golden/sibling-sweep-corpus.ndjson"))
             .expect("the corpus file is readable");
         let d = h("sw-corpus");
         let (mut n, mut wrong) = (0, Vec::new());
@@ -2111,7 +2111,7 @@ mod output_verify_jev {
     fn a_test_runner_output_is_asked_with_the_regex_verdict_as_baseline_and_the_advisory_is_unchanged() {
         let h = home("ov-jev-on");
         let (jev, fake) = install_scripted(std::path::Path::new(&h), &ON, vec![ok(200, r#"{"answers":{"decision":{"noul":0.9}}}"#)]);
-        let v = super::super::run_forced("output-verify-guard", &payload("Tests: 3 passed, 2 failed"), &Value::Null, "PostToolUse", &env_with(&h, &ON));
+        let v = crate::script::run_forced("output-verify-guard", &payload("Tests: 3 passed, 2 failed"), &Value::Null, "PostToolUse", &env_with(&h, &ON));
         assert!(matches!(v, Some(Some(Verdict::Exact(_)))), "the advisory is still emitted: {v:?}");
         assert!(jev.drain(std::time::Duration::from_secs(5)));
         let seen = fake.seen.lock().unwrap();
@@ -2130,7 +2130,7 @@ mod output_verify_jev {
         let h = home("ov-jev-off");
         let off = [("ANTIHALL_JEV", "0")];
         let (jev, fake) = install_scripted(std::path::Path::new(&h), &off, vec![]);
-        let v = super::super::run_forced("output-verify-guard", &payload("Tests: 5 passed"), &Value::Null, "PostToolUse", &env_with(&h, &off));
+        let v = crate::script::run_forced("output-verify-guard", &payload("Tests: 5 passed"), &Value::Null, "PostToolUse", &env_with(&h, &off));
         assert_eq!(v, Some(Some(Verdict::Allow)));
         assert!(jev.drain(std::time::Duration::from_secs(5)));
         assert!(fake.seen.lock().unwrap().is_empty());
@@ -2167,7 +2167,7 @@ mod speculation_stop_gate {
         pairs.extend(ON.iter().chain(extra.iter()).map(|(k, v)| (k.to_string(), v.to_string())));
         let (jev, fake) = install_scripted(std::path::Path::new(&h), &ON, script);
         let payload = json!({"transcript_path": t, "session_id": tag, "last_assistant_message": text});
-        let v = super::super::run_forced("speculation-guard", &payload, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
+        let v = crate::script::run_forced("speculation-guard", &payload, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
         (v, jev, fake, h)
     }
 
@@ -3514,7 +3514,7 @@ mod claim_evidence_guard {
         for (k, v) in payload_extra.as_object().cloned().unwrap_or_default() {
             payload[k] = v;
         }
-        (super::super::run_forced("claim-evidence-guard", &payload, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs)), h)
+        (crate::script::run_forced("claim-evidence-guard", &payload, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs)), h)
     }
 
     fn blocked(v: &Option<Option<Verdict>>) -> Option<String> {
@@ -3633,7 +3633,7 @@ mod claim_evidence_guard {
         // the same reply again is not held twice
         let t = format!("{h}/t.jsonl");
         let p = json!({"transcript_path": t, "session_id": "ce-claim-none", "cwd": h, "last_assistant_message": reply});
-        let again = super::super::run_forced("claim-evidence-guard", &p, &Value::Null, "Stop", &env(&h));
+        let again = crate::script::run_forced("claim-evidence-guard", &p, &Value::Null, "Stop", &env(&h));
         assert_eq!(again, ALLOW, "{again:?}");
     }
 
@@ -4114,7 +4114,7 @@ mod claim_evidence_guard {
     /// expected verdict. A suppressor covers a claim only when it is local to it (claim_evidence.suppress reach).
     #[test]
     fn every_row_of_the_claim_corpus_gets_its_expected_verdict() {
-        let corpus = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claim_evidence_corpus.ndjson"))
+        let corpus = std::fs::read_to_string(crate::repo::root().join("tests/fixtures/claim_evidence_corpus.ndjson"))
             .expect("the corpus file is readable");
         let mut wrong: Vec<String> = Vec::new();
         let mut n = 0;
@@ -4322,7 +4322,7 @@ mod afk_mode {
         }
         let mut pairs = vec![("HOME".to_string(), h.to_string())];
         pairs.extend(envs.iter().map(|(k, v)| (k.to_string(), v.to_string())));
-        super::super::run_forced("afk-mode", &payload, &Value::Null, ev, &RequestEnv::from_pairs(pairs))
+        crate::script::run_forced("afk-mode", &payload, &Value::Null, ev, &RequestEnv::from_pairs(pairs))
     }
 
     fn out(v: &Option<Option<Verdict>>) -> String {
@@ -4590,9 +4590,9 @@ mod afk_mode {
         run(&h, "UserPromptSubmit", json!({"prompt": "no stopping"}), &[]);
         let t0 = 1_900_000_000_000.0_f64;
         let stop_at = |ms: f64| {
-            super::super::host::set_clock(Some(ms));
+            crate::script::host::set_clock(Some(ms));
             let o = out(&run(&h, "Stop", json!({}), &[]));
-            super::super::host::set_clock(None);
+            crate::script::host::set_clock(None);
             o
         };
         for i in 0..3 {
@@ -4622,9 +4622,9 @@ mod afk_mode {
         let stop = || out(&run(&h, "Stop", json!({}), &[]));
         // holds spaced past afk.nostop_burst_window_ms never escalate (#844): only the per-prompt cap ends them
         let spaced = |i: u32| {
-            super::super::host::set_clock(Some(1_900_000_000_000.0 + f64::from(i) * 601_000.0));
+            crate::script::host::set_clock(Some(1_900_000_000_000.0 + f64::from(i) * 601_000.0));
             let o = stop();
-            super::super::host::set_clock(None);
+            crate::script::host::set_clock(None);
             o
         };
         let cap = 30;
@@ -4657,7 +4657,7 @@ mod afk_mode {
         std::fs::write(format!("{h}/.anti-hall/settings.json"), json!({"autoHandover": {"pct": 85}}).to_string()).unwrap();
         let ups = || {
             let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": h, "transcript_path": tr, "prompt": "go on"});
-            out(&super::super::run_forced("auto-handover", &p, &Value::Null, "UserPromptSubmit", &RequestEnv::from_pairs([("HOME", h.as_str()), ("ANTIHALL_CONTEXT_WINDOW_TOKENS", "200000")])))
+            out(&crate::script::run_forced("auto-handover", &p, &Value::Null, "UserPromptSubmit", &RequestEnv::from_pairs([("HOME", h.as_str()), ("ANTIHALL_CONTEXT_WINDOW_TOKENS", "200000")])))
         };
         let o = ups();
         assert!(!o.contains("stopping point") && !o.contains("/compact") && !o.contains("/clear"), "{o}");
@@ -5211,7 +5211,7 @@ mod afk_mode {
 }
 
 fn plugin_root() -> Value {
-    json!({"plugin_root": concat!(env!("CARGO_MANIFEST_DIR"), "/../plugins/anti-hall")})
+    json!({"plugin_root": crate::repo::plugin().to_string_lossy()})
 }
 
 fn run_event(name: &str, event: &str, pairs: &[(&str, &str)], h: &str) -> Option<Option<Verdict>> {
@@ -5663,7 +5663,7 @@ mod idle_rule_counters {
             pairs.push(("ANTIHALL_IDLE_RULE".into(), "1".into()));
         }
         let p = json!({"transcript_path": format!("{h}/t.jsonl"), "session_id": tag, "cwd": h});
-        super::super::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs))
+        crate::script::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs))
     }
 
     #[test]
@@ -5705,7 +5705,7 @@ mod idle_rule_counters {
         let run = |sid: &str| {
             let p = json!({"transcript_path": format!("{h}/t.jsonl"), "session_id": sid, "cwd": h});
             let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_IDLE_RULE".to_string(), "1".to_string())];
-            super::super::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs))
+            crate::script::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs))
         };
         let reason = |v: Option<Option<Verdict>>| match v {
             Some(Some(Verdict::Exact(x))) => x.out,
@@ -5783,7 +5783,7 @@ mod idle_rule_counters {
         let run = || {
             let p = json!({"transcript_path": format!("{h}/t.jsonl"), "session_id": "lapse-a", "cwd": h});
             let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_IDLE_RULE".to_string(), "1".to_string())];
-            match super::super::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs)) {
+            match crate::script::run_forced("task-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs)) {
                 Some(Some(Verdict::Exact(x))) => x.out,
                 other => panic!("{other:?}"),
             }
@@ -5839,7 +5839,7 @@ mod r_style_counters {
         for (k, v) in extra.as_object().cloned().unwrap_or_default() {
             p[k] = v;
         }
-        let v = super::super::run_forced("reply-length-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
+        let v = crate::script::run_forced("reply-length-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
         crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
         v
     }
@@ -6162,7 +6162,7 @@ mod reword_counters {
     fn counted(check: &str, event: &str, payload: Value, pairs: Vec<(String, String)>) -> crate::metrics::Metrics {
         let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
         crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
-        let v = super::super::run_forced(check, &payload, &Value::Null, event, &RequestEnv::from_pairs(pairs));
+        let v = crate::script::run_forced(check, &payload, &Value::Null, event, &RequestEnv::from_pairs(pairs));
         assert!(matches!(v, Some(Some(_))), "{check}: {v:?}");
         let mut m = crate::metrics::Metrics::default();
         crate::metrics::drain_pending(&mut m);
@@ -6260,7 +6260,7 @@ mod pair_rule_counters {
         if p.get("transcript_path").is_none() {
             p["transcript_path"] = json!(format!("{h}/t.jsonl"));
         }
-        super::super::run_forced("task-pair-guard", &p, &Value::Null, event, &RequestEnv::from_pairs(pairs))
+        crate::script::run_forced("task-pair-guard", &p, &Value::Null, event, &RequestEnv::from_pairs(pairs))
     }
 
     fn drain() -> crate::metrics::Metrics {
@@ -6364,7 +6364,7 @@ mod pair_rule_counters {
         let list = tasks_400_401();
         let tag = "pr-id-throw";
         let h = home(tag);
-        let shipped = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../plugins/anti-hall/engine/logic/task-pair-guard.js")).unwrap();
+        let shipped = std::fs::read_to_string(crate::repo::plugin().join("engine/logic/task-pair-guard.js")).unwrap();
         std::fs::write(
             format!("{h}/.anti-hall/logic/task-pair-guard.js"),
             format!("{shipped}\ntk.tasksOf = function () {{ throw new Error('injected'); }};\n"),
@@ -6380,7 +6380,7 @@ mod pair_rule_counters {
         let before = handbacks("stand_in", &site);
         drain();
         let e = RequestEnv::from_pairs([("HOME".to_string(), h.clone()), ("ANTIHALL_PAIR_RULE".to_string(), "1".to_string())]);
-        let v = super::super::run_forced("task-pair-guard", &p, &Value::Null, "PreToolUse", &e);
+        let v = crate::script::run_forced("task-pair-guard", &p, &Value::Null, "PreToolUse", &e);
         assert!(matches!(v, Some(Some(Verdict::Exact(ref x))) if x.code == 2 && x.out.contains("has no name")), "a throw denies: {v:?}");
         assert_eq!(handbacks("stand_in", &site), before + 1, "by_id_failed is counted");
         let m = drain();
@@ -6527,7 +6527,7 @@ mod pair_rule_pairing {
         // this domain names its agents with one character, below pair_rule.name_min_chars: the by-task-id switch (which reads such a name as no
         // name) is pinned off so the multiset pairing itself is what is measured
         pairs.push(("ANTIHALL_PAIR_RULE_BY_TASK_ID".to_string(), "0".to_string()));
-        let v = super::super::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
+        let v = crate::script::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
         // the saved details hold the whole list (the visible line may leave items out and says so)
         let saved = saved_details(&h);
         crate::discard::harmless(std::fs::remove_dir_all(&h));
@@ -6905,7 +6905,7 @@ mod pair_rule_pairing {
         track(&h, &agents);
         let p = json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": h, "transcript_path": format!("{h}/t.jsonl")});
         let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_PAIR_RULE".to_string(), "1".to_string())];
-        let v = super::super::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
+        let v = crate::script::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
         let Some(Some(Verdict::Exact(x))) = v else { panic!("{v:?}") };
         let reason = serde_json::from_str::<Value>(&x.out).unwrap()["reason"].as_str().unwrap().to_string();
         let saved = saved_details(&h);
@@ -6923,7 +6923,7 @@ mod pair_rule_pairing {
         track(&h, agents);
         let p = json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": h, "transcript_path": format!("{h}/t.jsonl")});
         let pairs = vec![("HOME".to_string(), h.clone()), ("ANTIHALL_PAIR_RULE".to_string(), "1".to_string())];
-        let v = super::super::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
+        let v = crate::script::run_forced("task-pair-guard", &p, &Value::Null, "Stop", &RequestEnv::from_pairs(pairs));
         let saved = saved_details(&h);
         crate::discard::harmless(std::fs::remove_dir_all(&h));
         match v {

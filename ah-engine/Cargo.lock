@@ -18,9 +18,132 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "ah-agents"
+version = "0.0.0"
+dependencies = [
+ "ah-core",
+ "ah-ipc",
+ "ah-jev",
+ "ah-loadscale",
+ "ah-mesh",
+ "ah-scan",
+ "ah-script",
+ "ah-shellwords",
+ "ah-store",
+ "ah-tasks",
+ "arc-swap",
+ "hdrhistogram",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "ah-checks"
+version = "0.0.0"
+dependencies = [
+ "ah-agents",
+ "ah-core",
+ "ah-ipc",
+ "ah-jev",
+ "ah-loadscale",
+ "ah-mesh",
+ "ah-scan",
+ "ah-script",
+ "ah-shellwords",
+ "ah-store",
+ "ah-tasks",
+ "arc-swap",
+ "hdrhistogram",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rquickjs",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+ "ureq",
+]
+
+[[package]]
+name = "ah-core"
+version = "0.0.0"
+dependencies = [
+ "ah-loadscale",
+ "ah-shellwords",
+ "arc-swap",
+ "hdrhistogram",
+ "libc",
+ "notify",
+ "regex",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tikv-jemalloc-sys",
+ "tikv-jemallocator",
+ "toml",
+]
+
+[[package]]
+name = "ah-daemon"
+version = "0.0.0"
+dependencies = [
+ "ah-agents",
+ "ah-checks",
+ "ah-core",
+ "ah-ipc",
+ "ah-jev",
+ "ah-loadscale",
+ "ah-mesh",
+ "ah-ops",
+ "ah-scan",
+ "ah-script",
+ "ah-shellwords",
+ "ah-store",
+ "ah-tasks",
+ "arc-swap",
+ "hdrhistogram",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rquickjs",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+ "ureq",
+]
+
+[[package]]
 name = "ah-engine"
 version = "0.3.35"
 dependencies = [
+ "ah-agents",
+ "ah-checks",
+ "ah-core",
+ "ah-daemon",
+ "ah-ipc",
+ "ah-jev",
+ "ah-loadscale",
+ "ah-mesh",
+ "ah-ops",
+ "ah-scan",
+ "ah-script",
+ "ah-shellwords",
+ "ah-store",
+ "ah-tasks",
  "aho-corasick",
  "arc-swap",
  "criterion",
@@ -42,6 +165,217 @@ dependencies = [
  "toml",
  "unicode-normalization",
  "ureq",
+]
+
+[[package]]
+name = "ah-ipc"
+version = "0.0.0"
+dependencies = [
+ "ah-core",
+ "ah-loadscale",
+ "ah-scan",
+ "ah-shellwords",
+ "ah-store",
+ "arc-swap",
+ "hdrhistogram",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "ah-jev"
+version = "0.0.0"
+dependencies = [
+ "ah-core",
+ "ah-loadscale",
+ "ah-scan",
+ "ah-shellwords",
+ "ah-store",
+ "arc-swap",
+ "hdrhistogram",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+ "ureq",
+]
+
+[[package]]
+name = "ah-loadscale"
+version = "0.0.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "ah-mesh"
+version = "0.0.0"
+dependencies = [
+ "ah-core",
+ "ah-ipc",
+ "ah-jev",
+ "ah-loadscale",
+ "ah-scan",
+ "ah-shellwords",
+ "ah-store",
+ "arc-swap",
+ "hdrhistogram",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "ah-ops"
+version = "0.0.0"
+dependencies = [
+ "ah-agents",
+ "ah-checks",
+ "ah-core",
+ "ah-ipc",
+ "ah-jev",
+ "ah-loadscale",
+ "ah-mesh",
+ "ah-scan",
+ "ah-script",
+ "ah-shellwords",
+ "ah-store",
+ "ah-tasks",
+ "arc-swap",
+ "dhat",
+ "hdrhistogram",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rquickjs",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+ "ureq",
+]
+
+[[package]]
+name = "ah-scan"
+version = "0.0.0"
+dependencies = [
+ "ah-core",
+ "ah-loadscale",
+ "ah-shellwords",
+ "ah-store",
+ "arc-swap",
+ "hdrhistogram",
+ "insta",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "ah-script"
+version = "0.0.0"
+dependencies = [
+ "ah-core",
+ "ah-ipc",
+ "ah-jev",
+ "ah-loadscale",
+ "ah-mesh",
+ "ah-scan",
+ "ah-shellwords",
+ "ah-store",
+ "ah-tasks",
+ "arc-swap",
+ "hdrhistogram",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rquickjs",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+ "ureq",
+]
+
+[[package]]
+name = "ah-shellwords"
+version = "0.0.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "ah-store"
+version = "0.0.0"
+dependencies = [
+ "ah-core",
+ "ah-loadscale",
+ "ah-shellwords",
+ "arc-swap",
+ "hdrhistogram",
+ "insta",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "ah-tasks"
+version = "0.0.0"
+dependencies = [
+ "ah-core",
+ "ah-ipc",
+ "ah-jev",
+ "ah-loadscale",
+ "ah-mesh",
+ "ah-scan",
+ "ah-shellwords",
+ "ah-store",
+ "arc-swap",
+ "hdrhistogram",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
 ]
 
 [[package]]

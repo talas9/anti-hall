@@ -38,7 +38,7 @@ mod keyscan;
 /// sibling_sweep (`t.num("sibling_sweep.*")`), and keys built from a prefix (`git.*` short names, `files.*`, `store.*`).
 #[test]
 fn the_compiled_key_list_is_the_scanned_one_and_covers_every_call_shape() {
-    let scanned = keyscan::scan(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+    let scanned = keyscan::scan_roots(&keyscan::source_roots(Path::new(env!("CARGO_MANIFEST_DIR"))));
     let compiled: BTreeSet<&str> = ah_engine::defaults::required().iter().map(|(k, _)| *k).collect();
     assert_eq!(compiled, scanned.keys().map(String::as_str).collect::<BTreeSet<_>>(), "build.rs and the scanner disagree");
     for k in ["env.done_file", "files.log", "store.kv_cap", "dispatch.msg_no_fallback"] {
@@ -50,12 +50,24 @@ fn the_compiled_key_list_is_the_scanned_one_and_covers_every_call_shape() {
     assert_eq!(kind("dispatch.guard_events"), Some(Kind::List));
 }
 
+/// #848: the scan walks every member crate's src/, and skips test-only files (`tests.rs`, `*_tests.rs`) whose literals are not reads.
+#[test]
+fn the_keyscan_walks_crates_and_skips_test_files() {
+    let m = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let roots = keyscan::source_roots(m);
+    assert!(roots.contains(&m.join("src")));
+    assert!(roots.iter().any(|r| r.starts_with(m.join("crates"))), "no crates/*/src root: {roots:?}");
+    let compiled: BTreeSet<&str> = ah_engine::defaults::required().iter().map(|(k, _)| *k).collect();
+    // named only by crates/ah-mesh/src/migrate/shipped_key_tests.rs: a test file must not add to the schema
+    assert!(!compiled.contains("taskstate.snapshot_enabled"));
+}
+
 #[test]
 fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
     let mut files = Vec::new();
-    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    crate::common::srcroots::walk_roots(&mut files, crate::common::srcroots::MIN_RS_FILES, rust_files);
     let shipped: BTreeSet<String> = ah_engine::defaults::all().iter().map(|e| e.key.to_string()).collect();
-    let used: BTreeSet<String> = keyscan::scan(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).into_keys().collect();
+    let used: BTreeSet<String> = keyscan::scan_roots(&keyscan::source_roots(Path::new(env!("CARGO_MANIFEST_DIR")))).into_keys().collect();
     let missing: Vec<&String> = used.iter().filter(|k| k.contains('.') && !shipped.contains(*k)).collect();
     assert!(missing.is_empty(), "keys read by the source but not shipped: {missing:?}");
     // A shipped key counts as read when its full name appears as a string literal in the source, or, for sections whose
@@ -103,8 +115,8 @@ fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
     // a latency gate in a test binary of its own reads the per-check allowances (`script.p95_budget_by_check`)
     let latency = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/script_latency.rs")).unwrap();
     literals.extend(re.captures_iter(&latency).map(|c| c[1].to_string()));
-    // the memory gate (tests/mem_gate.rs) reads its `mem_gate.*` bars and the store's buffer sizes
-    let gate = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/mem_gate.rs")).unwrap();
+    // the memory gate (tests/it/mem_gate.rs) reads its `mem_gate.*` bars and the store's buffer sizes
+    let gate = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/mem_gate.rs")).unwrap();
     literals.extend(re.captures_iter(&gate).map(|c| c[1].to_string()));
     // the invisible-channel ratchet test reads its own lists (`channel_ratchet.*`, tests/it/invisible_channel.rs)
     let channel = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/invisible_channel.rs")).unwrap();
@@ -306,6 +318,7 @@ fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
             || k == "files.wrapper_fail_log" // written by the thin client, from its failure reports
             || k.starts_with("dispatch.hooks_") // the dispatch table, read by host and event (dispatch::table::key)
             || k == "script.p95_budget_by_check" // read by tests/script_latency.rs, the go/no-go gate of the scripted checks
+            || matches!(k, "impact.orphan_candidate" | "impact.orphan_kill" | "impact.resource_warning" | "impact.disk_warning") // impact kinds are looked up as impact.<kind> from the kind names procwatch.toml and resource_watch.toml configure (the one literal reader was the procwatch unit test, now tests/it/procwatch_sweep.rs, #848)
             || k.starts_with("procwatch.mode_") // each orphan class names its mode setting by key (procwatch.classes mode_key)
             || matches!(k, "claim_evidence.neg_res" | "claim_evidence.neg_subject_res" | "claim_evidence.modal_res" | "claim_evidence.future_res" | "claim_evidence.reported_res" | "claim_evidence.hedge_res" | "claim_evidence.criterion_res" | "claim_evidence.purpose_res" | "claim_evidence.instruction_res" | "claim_evidence.plan_after_res" | "claim_evidence.plan_before_res" | "claim_evidence.cond_coord_res" | "claim_evidence.no_idiom_re" | "claim_evidence.opener_idiom_re" | "claim_evidence.opener_filler_re" | "claim_evidence.noun_before_re" | "claim_evidence.compound_after_re") // each suppress row names its pattern list and idiom regex by key (claim_evidence.suppress list, idiom)
             || k.starts_with("claim_evidence.reach_") && k != "claim_evidence.reach_label" // each suppress row names its reach by key (claim_evidence.suppress reach)
@@ -325,7 +338,7 @@ fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
 #[test]
 fn every_metric_and_impact_kind_the_source_records_is_registered() {
     let mut files = Vec::new();
-    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    crate::common::srcroots::walk_roots(&mut files, crate::common::srcroots::MIN_RS_FILES, rust_files);
     let metric_calls = regex::Regex::new(r#"\b(?:inc|add|observe|set)\("([a-z_]+)""#).unwrap();
     let impact_calls = regex::Regex::new(r#"\.impact\("([a-z_]+)""#).unwrap();
     for f in &files {

@@ -23,23 +23,27 @@ mod install;
 mod integrity;
 mod launcher;
 mod limits;
-mod loadscale;
 mod nodeback;
 mod proc;
 mod rec;
 mod selftest;
-mod shellwords;
 mod update;
 mod util;
 
-/// `shellwords.rs` is one file in two crates (the engine's copy discards through `crate::discard::harmless`); the launcher's tests
-/// need the same path, and nothing else of the engine's discard module.
-#[cfg(test)]
-mod discard {
-    pub fn harmless<T, E>(_result: Result<T, E>) {}
-}
-
 use std::io::Write;
+
+/// Unit tests: the load per core reads the thread-local stand-in (`set_test_load`, none by default), as the launcher's own copy
+/// did under `cfg(test)` before the shared crate. Runs before `main` of every test process.
+#[cfg(test)]
+#[used]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(any(target_os = "linux", target_os = "android"), unsafe(link_section = ".init_array"))]
+static TEST_LOAD_BEFORE_MAIN: extern "C" fn() = {
+    extern "C" fn run() {
+        ah_loadscale::loadscale::use_test_load();
+    }
+    run
+};
 
 #[global_allocator]
 static ALLOC: limits::Counting = limits::Counting;
