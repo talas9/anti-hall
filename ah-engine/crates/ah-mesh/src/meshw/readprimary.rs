@@ -2026,6 +2026,16 @@ fn plan(inv: &Inv, a: &Args, promoted: Option<bool>, hops: &Redirect, peek: bool
                 ops.push(op);
             }
             crate::meshw::read::put_broadcasts(&mut out, &u, false);
+            // a reader that walks `messages` must see every row the receipt acks: the listed broadcasts join the direct mail
+            // (each tagged `kind: broadcast`, carrying `replyWith` for an owner row) and count in `count` / `unreadCount`
+            if !u.rows.is_empty() {
+                let mut merged = rows.clone();
+                merged.extend(u.rows.iter().cloned());
+                let listed = u.rows.len() as f64;
+                out.put("messages", OVal::Arr(merged))
+                    .put("count", n(rows.len() as f64 + listed))
+                    .put("unreadCount", n(unread_count + listed));
+            }
         }
     }
     if legacy {

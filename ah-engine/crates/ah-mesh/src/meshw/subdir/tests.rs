@@ -190,6 +190,27 @@ fn ack_primary_finds_the_receipt_a_group_sibling_filed() {
     assert_eq!(ack.code, 0, "ack: {}", ack.stdout);
 }
 
+/// An acking `read-primary` files a `bc` op that acks the listed broadcasts, so they must be in `messages` and counted: a reader that
+/// walks `messages` (the owner's urgent broadcast went unseen and acked) sees every row the ack moves a cursor through.
+#[test]
+fn an_acking_read_lists_the_broadcast_in_messages_and_counts_it() {
+    let f = fx("bcmsgs");
+    let (primary, _) = registry(&f, &["child-1"]);
+    let b = send::run(&primary, &argv(&["send", "--broadcast", "--message", "urgent-for-everyone"])).unwrap();
+    assert_eq!(b.code, 0, "broadcast: {}", b.stdout);
+    let mut c = f.inv.clone();
+    c.env.insert(defaults::text("mesh_write.env_builder_id").to_string(), "child-1".into());
+    let owner = defaults::text("mesh_write.flag_ack_as_owner");
+    let read = crate::meshw::readprimary::run(&c, &argv(&["inbox", "read-primary", "child-1", &format!("--{owner}")])).unwrap().stdout;
+    let v: serde_json::Value = serde_json::from_str(read.lines().next().unwrap()).unwrap_or_else(|e| panic!("json {e}: {read}"));
+    let msgs = v["messages"].as_array().unwrap();
+    let row = msgs.iter().find(|m| m["message"] == "urgent-for-everyone").unwrap_or_else(|| panic!("broadcast not in messages: {read}"));
+    assert_eq!(row["kind"], defaults::text("mesh_write.mtype_broadcast"));
+    assert_eq!(v["count"].as_f64().unwrap() as usize, msgs.len());
+    assert!(v["unreadCount"].as_f64().unwrap() >= 1.0, "unreadCount ignores the broadcast: {read}");
+    assert!(v["broadcasts"].as_array().is_some_and(|a| a.len() == 1), "broadcasts array kept: {read}");
+}
+
 /// P2 of the second review: an alias an older build wrote (the Primary's root label -> a subdirectory child) is ignored on read, so the
 /// Primary's broadcasts keep the Primary as sender; the file is not rewritten or deleted.
 #[test]
