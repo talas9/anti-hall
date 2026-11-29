@@ -32,10 +32,6 @@ value = { section = "guards", key = "claimEvidenceLogRead", type = "boolean", en
 doc = "Claims the claim-evidence guard let pass because a read of a log or output file this turn showed the claimed figure (claim_evidence.log_read_counts; GH #376), by claim kind."
 value = { kind = "counter", unit = "claims", labels = ["claim"] }
 
-[metric.claim_evidence_session_ok]
-doc = "Claims the claim-evidence guard let pass because a matching check earlier in the session (claim_evidence.session_lookback_turns) showed the claimed figure and nothing failed since, by claim kind."
-value = { kind = "counter", unit = "claims", labels = ["claim"] }
-
 [metric.claim_evidence_suppressor_rejected]
 doc = "Suppressor candidates the claim-evidence guard refused because they do not really cover the claim, by reason (filler_opener, source_noun, source_compound, label_not_a_label); each refused candidate is one that used to let a claim through (GH #427)."
 value = { kind = "counter", unit = "candidates", labels = ["reason"] }
@@ -271,21 +267,6 @@ value = '^\s*(?:claims?|phrases?|wording|text|strings?|messages?|verdicts?|label
 doc = "How many characters before and after a quoted span are read for mention_before_re and mention_after_re."
 value = 40
 
-[claim_evidence.skip_quoted]
-doc = "Quoted text is a mention, not a claim: when true, spans in double quotes, single quotes or backticks (and inline code) are blanked before claims are looked for, so a reply that explains 'the phrase \"tests pass\" is a misfire' is not held. Off restores the earlier reading, where quote marks alone cover nothing and only a reporting verb does. The speculation guard already masks quoted text on its own (speculation_guard.straight_re and siblings)."
-value = true
-
-[claim_evidence.session_lookback_turns]
-doc = "How many owner turns back (this one included) a check run may sit and still back a claim restated now: a matching check (the claim row's needs) whose output shows the claim's figure, with no failing or errored run of such a check after it. 0 turns this off, so only checks of the current turn count."
-value = 20
-min = 0
-max = 200
-unit = "turns"
-
-[claim_evidence.single_quote_span_re]
-doc = "A single-quoted span on one line (Rust syntax, up to 200 characters) that skip_quoted blanks: an opening mark after the start, a space or an opener, a closing mark before the end, a space or a stop mark. An apostrophe inside a word (don't, it's) never opens or closes one."
-value = '(?:^|[\s(\[{>])\x27[^\x27\n]{1,200}\x27(?:$|[\s).,;:!?\]}])'
-
 [claim_evidence.quote_mark_re]
 doc = "Quote marks taken out of the reply before claims are looked for (an apostrophe inside a word stays): a claim in quotes ('\"It is merged.\"', 'CI is \"green\"') is judged like any other, so only a reporting verb that opens its clause (reported_res) covers it. Code, fences and blockquotes stay masked. Rust regular expression."
 value = '["“”]|\B[\x27‘’]|[\x27‘’]\B'
@@ -409,6 +390,44 @@ value = ['\b(?:cat|grep|egrep|rg|tail|head|sed\s+-n)\s+[^|;&\n]*\S']
 [claim_evidence.figure_re]
 doc = "A figure inside a claim (Rust syntax): a number, thousands commas allowed. Every figure of the held claim's words must appear as a count in the tool output (claim_evidence.output_pass_res, output_fail_res, output_bare_res) for a log read to back it (claim_evidence.log_read_counts); a claim with no figure is not backed by a read."
 value = '\d[\d,]*'
+
+[claim_evidence.helper_result_tools]
+doc = "Tools whose non-error result text is also searched for test evidence (claim_evidence.log_read_counts): a helper agent that ran the tests reports the runner's own line. A figure is backed only by a strict runner line (claim_evidence.helper_runner_res) with the same number, in a result that shows no failure count; prose such as 'tests pass' is never evidence."
+value = ["Agent", "Task"]
+
+[claim_evidence.helper_runner_res]
+doc = "Strict test-runner summary lines (Rust syntax, case-insensitive, one line) a helper agent's result must contain to back a figure; the count is the figure of the passed part (claim_evidence.helper_count_re). pytest '=== 3098 passed in 41.2s ===', cargo 'test result: ok. 3098 passed', nextest 'Summary [ 12.3s] 3098 tests run: 3098 passed, 2 skipped' (a '... 2 failed' line never matches), node '# pass 3098'. A line carrying a failure never matches (pytest: only passed/skipped/warnings parts; cargo: 'ok.' only)."
+value = [
+  '=+[ \t]+\d[\d,]*[ \t]+passed(?:,[ \t]*\d+[ \t]+(?:warnings?|skipped|deselected|xfailed|xpassed|subtests[ \t]+passed))*[ \t]+in[ \t]+[\d.]+s?[^\n]*',
+  '\btest[ \t]+result:[ \t]+ok\.[ \t]+\d[\d,]*[ \t]+passed\b',
+  'Summary[ \t]+\[[ \t0-9.]*s\][ \t]+[0-9][0-9,]*[ \t]+tests?[ \t]+run:[ \t]+[0-9][0-9,]*[ \t]+passed(?:,[ \t]*[0-9]+[ \t]+skipped)?[ \t]*(?:\n|$)',
+  '(?:^|\n)#[ \t]+pass[ \t]+[0-9][0-9,]*',
+]
+
+[claim_evidence.helper_count_re]
+doc = "Inside a strict runner line (claim_evidence.helper_runner_res), the part that spells the passed count (Rust syntax, case-insensitive); the first claim_evidence.figure_re number of its first match is the count. Needed because a nextest line starts with the elapsed time and the tests-run total."
+value = '\d[\d,]*[ \t]+passed|#[ \t]+pass[ \t]+\d[\d,]*'
+
+[claim_evidence.helper_evidence]
+doc = "Let a helper agent's test run back a figure. Switch guards.claimEvidenceHelperEvidence (default on): a strict runner line (claim_evidence.helper_runner_res) counts only when it appears in a Bash tool result inside the helper's own transcript (claim_evidence.helper_transcript_tpl); the prose the helper returns is never evidence, and a transcript that cannot be found or read leaves the claim held. Off: a helper agent never backs a figure."
+value = { section = "guards", key = "claimEvidenceHelperEvidence", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_HELPER_EVIDENCE", option = "", default = true }
+
+[claim_evidence.helper_transcript_tpl]
+doc = "Where a helper agent's own transcript lies. Placeholders: {dir} (the main transcript's directory), {session} (its file name without .jsonl), {agent} (the agent id)."
+value = "{dir}/{session}/subagents/agent-{agent}.jsonl"
+
+[claim_evidence.helper_agent_id_re]
+doc = "Regex (Rust syntax, case-insensitive) the whole toolUseResult.agentId must match, the id the host wrote on the Agent call's row."
+value = '^[a-z0-9]{8,40}'
+
+[claim_evidence.helper_evidence_tools]
+doc = "Tool names whose results in a helper agent's own transcript count as evidence (the shell tool)."
+value = ["Bash"]
+
+[claim_evidence.helper_scan_calls]
+doc = "How many of the last tool calls of a helper agent's own transcript are searched for a runner line."
+value = 200
+
 
 [claim_evidence.output_pass_res]
 doc = "Where a figure in tool output is a PASS count (Rust syntax, case-insensitive; whitespace on one line only): a whole number next to a pass word in either order ('57 passed', '57 passing', 'passed: 57', '# pass 57'). A pass claim is backed by these (claim_evidence.log_read_counts); each match is read for its number with claim_evidence.figure_re."

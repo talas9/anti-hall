@@ -360,7 +360,9 @@ function twPre(p, tool, inp) {
     if (taken !== null) {
       write();
       // a LIVE holder is renamed (or the whole list rewritten once); a store-only holder keeps the free-number step
-      return twBlock('block_dup', twR('what_dup', { n: String(pr.n), other: tk.oneLine(taken, ah.cfgNum('task_window.title_max')) }), holder !== '' ? twR('instead_dup_holder', { next: twSubject(twNextN(st, live), pr.p, pr.title), holder: holder, skill: twC('reconcile_skill') }) : twR('instead_create', { subject: twSubject(twNextN(st, live), pr.p, pr.title) }));
+      var dupWhat = twR('what_dup', { n: String(pr.n), other: tk.oneLine(taken, ah.cfgNum('task_window.title_max')) });
+      var nextSub = twSubject(twNextN(st, live), pr.p, pr.title);
+      return holder !== '' ? twBlock('block_dup', dupWhat, twR('instead_dup_holder', { holder: holder }), [twR('dup_holder_detail', { next: nextSub })]) : twBlock('block_dup', dupWhat, twR('instead_create', { subject: nextSub }));
     }
     // a resumed session loads its saved window first
     if (st.resumed === true) {

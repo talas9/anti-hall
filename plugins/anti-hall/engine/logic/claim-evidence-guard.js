@@ -240,19 +240,6 @@ function ceUnquote(t) {
   return out + t.slice(at);
 }
 
-// skip_quoted: the reply with each single-quoted span ('...', claim_evidence.single_quote_span_re: the opening mark follows a space or an
-// opener and the closing mark precedes a space or a stop, so an apostrophe inside a word is no quote) blanked, marks included.
-function ceMaskSingleQuoted(t) {
-  var spans = ah.re.findAll(ah.cfg('claim_evidence.single_quote_span_re'), '', t), out = '', at = 0;
-  for (var i = 0; i < spans.length; i++) {
-    var piece = t.slice(spans[i][0], spans[i][1]), a = spans[i][0] + piece.indexOf("'"), b = spans[i][0] + piece.lastIndexOf("'") + 1;
-    if (a < at) continue;
-    out += t.slice(at, a) + t.slice(a, b).replace(/[^\n]/g, ' ');
-    at = b;
-  }
-  return out + t.slice(at);
-}
-
 // The reply with each quoted MENTION of a claim phrase blanked: a double-quoted span (claim_evidence.mention_span_re) that stands next to a
 // noun naming a phrase or a verdict (claim_evidence.mention_before_re / mention_after_re: 'the "check passes" claim', 'the phrase "tests
 // pass"') talks about those words, it does not assert them. A bare quoted claim ('CI is "green"') is no mention and stays judged.
@@ -289,12 +276,12 @@ function ceCountFired(rule) {
   ah.advisory('claim_evidence', 'fired_' + rule);
 }
 
-// The tool calls of the last `n` of the transcript as [command, output text, tool name, errored] (command '' for a call without one, output '' when the
+// The tool calls of the last `n` of the transcript as [command, output text, tool name, errored, host agentId] (command '' for a call without one, output '' when the
 // result is not in the window), in order: the output a call returned is the tool_result block that names its tool_use id.
 function ceTurnCalls(tp, n) {
   var lines = ah.fs.tailLines(tp, ah.cfgNum('claim_ledger.window_bytes'), true, ['tool_use', 'tool_result']);
   if (lines === null) return null;
-  var uses = [], outs = {}, errs = {};
+  var uses = [], outs = {}, errs = {}, aids = {};
   for (var i = 0; i < lines.length; i++) {
     var e;
     try { e = JSON.parse(lines[i]); } catch (x) { continue; }
@@ -308,16 +295,34 @@ function ceTurnCalls(tp, n) {
         var t = typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map(function (x) { return x && typeof x.text === 'string' ? x.text : ''; }).join('\n') : '';
         outs[b.tool_use_id] = t;
         if (b.is_error === true) errs[b.tool_use_id] = true;
+        // the host writes the spawned agent's id into the ROW's toolUseResult; the result text is the helper's own words
+        if (e.toolUseResult && typeof e.toolUseResult.agentId === 'string') aids[b.tool_use_id] = e.toolUseResult.agentId;
       }
     }
   }
-  return uses.slice(Math.max(0, uses.length - n)).map(function (u) { return [u.cmd, typeof outs[u.id] === 'string' ? outs[u.id] : '', u.name, errs[u.id] === true]; });
+  return uses.slice(Math.max(0, uses.length - n)).map(function (u) { return [u.cmd, typeof outs[u.id] === 'string' ? outs[u.id] : '', u.name, errs[u.id] === true, typeof aids[u.id] === 'string' ? aids[u.id] : '']; });
+}
+
+// The Bash output of a helper agent's OWN transcript (<dir>/<session>/subagents/agent-<id>.jsonl, claim_evidence.helper_transcript_tpl), joined;
+// the agent id is the host-written toolUseResult.agentId of the Agent call's row (claim_evidence.helper_agent_id_re, whole string), never the result text
+// (the helper writes that and could name a sibling). null when the id, the transcript or its tool results cannot be read: the claim stays held.
+function ceHelperBashOut(tp, agentId) {
+  if (typeof agentId !== 'string' || agentId === '') return null;
+  var idm = ah.re.find(ah.cfg('claim_evidence.helper_agent_id_re'), 'i', agentId);
+  if (!idm || idm[0] !== 0 || idm[1] !== agentId.length) return null;
+  var id = agentId, sl = tp.lastIndexOf('/'), dir = sl >= 0 ? tp.slice(0, sl) : '.', file = sl >= 0 ? tp.slice(sl + 1) : tp;
+  var path = String(ah.cfg('claim_evidence.helper_transcript_tpl')).replace('{dir}', dir).replace('{session}', file.replace(/\.jsonl$/, '')).replace('{agent}', id);
+  var sub = ceTurnCalls(path, ah.cfgNum('claim_evidence.helper_scan_calls'));
+  if (sub === null) return null;
+  var tools = ah.cfg('claim_evidence.helper_evidence_tools'), outs = [];
+  for (var i = 0; i < sub.length; i++) if (sub[i][3] !== true && tools.indexOf(sub[i][2]) >= 0 && sub[i][1] !== '') outs.push(sub[i][1]);
+  return outs.length ? outs.join('\n') : null;
 }
 
 // GH #376 (claim_evidence.log_read_counts): true when a read of a log or output file ran this turn (claim_evidence.log_read_res) and every
 // figure of the claim is a whole number the output of such reads spells next to a pass / fail / test / check word
 // (claim_evidence.output_pass_res, output_fail_res, output_bare_res: a line number, a version, a hash digit or a size is no count; 1 is not found inside 142; the figure in
-// the prompt, in a command or in an earlier turn does not count). The read verbs are matched case-sensitively (git's HEAD is not head). A claim with no figure is never backed by a read alone.
+// the prompt, in a command or in an earlier turn does not count). A helper agent's figure is backed only by a strict runner line (helper_runner_res) in a Bash result of the helper's own transcript (helper_evidence switch). The read verbs are matched case-sensitively (git's HEAD is not head). A claim with no figure is never backed by a read alone.
 function ceLogReadBacks(claim, tp, tools) {
   if (!ah.settings.bool('claim_evidence.log_read_counts')) return false;
   var re = ah.cfg('claim_evidence.figure_re'), figs = ah.re.findAll(re, 'i', claim.quote);
@@ -327,7 +332,25 @@ function ceLogReadBacks(claim, tp, tools) {
   var passRes = ah.cfg('claim_evidence.output_pass_res'), failRes = ah.cfg('claim_evidence.output_fail_res');
   var bareRes = ah.cfg('claim_evidence.output_bare_res'), listRes = ah.cfg('claim_evidence.output_listing_res');
   var passHave = {};
+  var helpers = ah.cfg('claim_evidence.helper_result_tools'), runRes = ah.cfg('claim_evidence.helper_runner_res');
   for (var i = 0; i < calls.length; i++) {
+    if (helpers.indexOf(calls[i][2]) >= 0) {
+      // a helper agent's evidence is its OWN Bash output (the subagent transcript), never the prose it hands back; unreadable = no evidence
+      if (calls[i][3] === true || !ah.settings.bool('claim_evidence.helper_evidence')) continue;
+      var hout = ceHelperBashOut(tp, calls[i][4]);
+      if (hout === null) continue;
+      var hf = ceNums(failRes, re, hout), hFail = false, hk;
+      for (hk in hf.map) if (Number(hk) > 0) hFail = true;
+      if (hFail) continue;
+      var hspans = ceSpans(runRes, hout);
+      for (var hs = 0; hs < hspans.length; hs++) {
+        var hpiece = hout.slice(hspans[hs][0], hspans[hs][1]), hc = ah.re.findAll(ah.cfg('claim_evidence.helper_count_re'), 'i', hpiece);
+        if (!hc.length) continue;
+        var hcut = hpiece.slice(hc[0][0], hc[0][1]), hn = ah.re.findAll(re, 'i', hcut); // the passed part of the runner line holds the count
+        if (hn.length) passHave[Number(hcut.slice(hn[0][0], hn[0][1]).replace(/,/g, ''))] = true;
+      }
+      continue;
+    }
     if (calls[i][0] === '' || ceAny(reads, calls[i][0], '') === null) continue;
     var out = calls[i][1], p = ceNums(passRes, re, out), f = ceNums(failRes, re, out), bare = ceNums(bareRes, re, out, ceSpans(listRes, out));
     var failSeen = false, k;
@@ -341,75 +364,6 @@ function ceLogReadBacks(claim, tp, tools) {
     if (!isFinite(want)) return false;
     if (passHave[want] !== true) return false;
   }
-  return true;
-}
-
-// claim_evidence.session_lookback_turns: the tool calls of the last `turns` owner turns (this one included) as [command, output text, errored], in
-// order; null when the transcript cannot be read. An owner turn starts at a user line that is no tool result and no injected text.
-function ceSessionCalls(tp, turns) {
-  var lines = ah.fs.tailLines(tp, ah.cfgNum('claim_ledger.window_bytes'), true, ['tool_use', 'tool_result', ah.cfg('claim_evidence.user_line_needle')]);
-  if (lines === null) return null;
-  var injected = ah.cfg('block_cap.injected_re'), calls = [], byId = {}, turn = 0;
-  for (var i = 0; i < lines.length; i++) {
-    var e;
-    try { e = JSON.parse(lines[i]); } catch (x) { continue; }
-    var m = e && e.message, c = m && m.content;
-    if (!m) continue;
-    var isUser = e.type === 'user' || m.role === 'user';
-    if (isUser) {
-      var hasRes = Array.isArray(c) && c.some(function (b) { return b && b.type === 'tool_result'; });
-      if (!hasRes) {
-        var txt = typeof c === 'string' ? c : Array.isArray(c) ? c.map(function (b) { return b && typeof b.text === 'string' ? b.text : ''; }).join('\n') : '';
-        if (txt.trim() && !ah.re.find(injected, 'i', txt)) turn++;
-        continue;
-      }
-    }
-    if (!Array.isArray(c)) continue;
-    for (var j = 0; j < c.length; j++) {
-      var b = c[j];
-      if (!b || typeof b !== 'object') continue;
-      if (b.type === 'tool_use') {
-        var rec = { turn: turn, cmd: b.input && typeof b.input.command === 'string' ? b.input.command : '', out: '', err: false };
-        byId[b.id] = rec;
-        calls.push(rec);
-      } else if (b.type === 'tool_result' && byId[b.tool_use_id]) {
-        byId[b.tool_use_id].out = typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map(function (x) { return x && typeof x.text === 'string' ? x.text : ''; }).join('\n') : '';
-        byId[b.tool_use_id].err = b.is_error === true;
-      }
-    }
-  }
-  return calls.filter(function (r) { return r.turn > turn - turns; }).map(function (r) { return [r.cmd, r.out, r.err]; });
-}
-
-// Same-session evidence: a check of the claim's kind (the claim row's `needs`) that ran EARLIER in the session (within
-// claim_evidence.session_lookback_turns owner turns) backs the restated claim when every figure of the claim is a pass count of its output (a claim
-// with no figure: the run printed no failure) and no later run of such a check failed or errored. 0 turns switches it off.
-function ceSessionBacks(claim, tp) {
-  var turns = ah.cfgNum('claim_evidence.session_lookback_turns'), needs = claim.row.needs;
-  if (!(turns > 0) || !Array.isArray(needs) || !needs.length) return false;
-  var re = ah.cfg('claim_evidence.figure_re'), figs = ah.re.findAll(re, 'i', claim.quote), want = [];
-  for (var q = 0; q < figs.length; q++) {
-    var w = Number(claim.quote.slice(figs[q][0], figs[q][1]).replace(/,/g, ''));
-    if (!isFinite(w)) return false;
-    want.push(w);
-  }
-  var calls = ceSessionCalls(tp, turns);
-  if (calls === null) return false;
-  var passRes = ah.cfg('claim_evidence.output_pass_res'), failRes = ah.cfg('claim_evidence.output_fail_res');
-  var bareRes = ah.cfg('claim_evidence.output_bare_res'), listRes = ah.cfg('claim_evidence.output_listing_res');
-  var have = {}, anyPass = false;
-  for (var i = 0; i < calls.length; i++) {
-    if (calls[i][0] === '' || ceAny(needs, calls[i][0]) === null) continue;
-    var out = calls[i][1], f = ceNums(failRes, re, out), failSeen = calls[i][2] === true, k;
-    for (k in f.map) if (Number(k) > 0) failSeen = true;
-    if (failSeen) { have = {}; anyPass = false; continue; } // a later failing run takes back what an earlier one showed
-    anyPass = true;
-    var p = ceNums(passRes, re, out), bare = ceNums(bareRes, re, out, ceSpans(listRes, out));
-    for (k in p.map) have[k] = true;
-    for (k in bare.map) have[k] = true;
-  }
-  if (!anyPass) return false;
-  for (var n = 0; n < want.length; n++) if (have[want[n]] !== true) return false;
   return true;
 }
 
@@ -546,9 +500,7 @@ function decide(p) {
   if (r1) {
     // rule 1 reads quoted text too (quote marks out, code, fences and blockquotes still masked): a quote is covered only by a
     // reporting verb that opens its clause, never by its quote marks alone
-    var seen = [], scan1 = ah.cfg('claim_evidence.skip_quoted') === true
-      ? ah.text.maskQuoted(ceMaskSingleQuoted(ceMaskMentions(sreply))) // skip_quoted: quoted spans ("...", '...', `...`) are mentions, never claims
-      : ah.text.maskQuoted(ceUnquote(ceMaskMentions(sreply)));
+    var seen = [], scan1 = ah.text.maskQuoted(ceUnquote(ceMaskMentions(sreply)));
     claim = ceFindClaim(scan1, seen);
     // a claim that exists only inside code, a fence or a blockquote is suppressed (the masked scan cannot see it)
     if (claim === null && scan1 !== sreply) {
@@ -586,10 +538,6 @@ function decide(p) {
         } else what = text.render(ah.cfg('claim_evidence.msg_claim_what'), { claim: claim.row.id, quote: text.clean(claim.quote) });
       }
     }
-  }
-  if (what !== null && what !== ah.cfg('claim_evidence.msg_pushed_what') && claim !== null && ceSessionBacks(claim, tpOpen)) {
-    what = null;
-    if (ah.settings.bool('claim_evidence.sw_telemetry')) ah.metric('claim_evidence_session_ok', ['claim', claim.row.id]);
   }
   if (what === null) return 'allow';
   var instead = what === ah.cfg('claim_evidence.msg_pushed_what') ? ah.cfg('claim_evidence.msg_pushed_instead') : ah.cfg('claim_evidence.msg_claim_instead');

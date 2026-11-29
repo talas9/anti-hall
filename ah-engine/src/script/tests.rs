@@ -3577,12 +3577,8 @@ mod claim_evidence_guard {
         {
             assert!(!held(&format!("ce-mention-{i}"), reply), "a mention is no claim: {reply}");
         }
-        // claim_evidence.skip_quoted (default on): quoted spans are mentions, so quoting a claim covers it; the same words unquoted are held
         for (i, reply) in ["CI is \"green\".", "\"All tests pass.\"", "I checked, and \"tests pass\".", "The phrase \"tests pass\" holds now."].iter().enumerate() {
-            assert!(!held(&format!("ce-quoted-claim-{i}"), reply), "a quoted span is no claim: {reply}");
-        }
-        for (i, reply) in ["CI is green.", "All tests pass.", "I checked, and tests pass.", "The tests pass now."].iter().enumerate() {
-            assert!(held(&format!("ce-unquoted-claim-{i}"), reply), "the unquoted claim is still held: {reply}");
+            assert!(held(&format!("ce-quoted-claim-{i}"), reply), "a quoted claim is still held: {reply}");
         }
     }
 
@@ -3744,7 +3740,7 @@ mod claim_evidence_guard {
             assistant("m2", reply, &[]),
         ];
         assert!(blocked(&stop("ce-claim-ls", &bad, reply, &[], json!({})).0).is_some());
-        // a passing runner from an EARLIER turn backs a claim restated now (claim_evidence.session_lookback_turns)
+        // a runner from an EARLIER turn does not back a claim of this one
         let older = [
             json!({"type": "user", "message": {"role": "user", "content": "first"}}),
             assistant("m1", "", &["cargo test"]),
@@ -3755,21 +3751,7 @@ mod claim_evidence_guard {
             result("a"),
             assistant("m4", reply, &[]),
         ];
-        assert_eq!(stop("ce-claim-old", &older, reply, &[], json!({})).0, ALLOW);
-        // ... unless a later run of that kind failed
-        let failed_since = [
-            json!({"type": "user", "message": {"role": "user", "content": "first"}}),
-            assistant("m1", "", &["cargo test"]),
-            result("ok"),
-            assistant("m2", "done", &[]),
-            json!({"type": "user", "message": {"role": "user", "content": "second"}}),
-            assistant("m3", "", &["cargo test"]),
-            json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "um30", "content": "test result: FAILED. 3 failed"}]}}),
-            assistant("m4", "it failed", &[]),
-            json!({"type": "user", "message": {"role": "user", "content": "third"}}),
-            assistant("m5", reply, &[]),
-        ];
-        assert!(blocked(&stop("ce-claim-old-failed", &failed_since, reply, &[], json!({})).0).is_some());
+        assert!(blocked(&stop("ce-claim-old", &older, reply, &[], json!({})).0).is_some());
     }
 
     #[test]
@@ -3783,9 +3765,8 @@ mod claim_evidence_guard {
         assert_eq!(t("Tests pass in my head but I did not run them; unverified.", json!({})), ALLOW);
         // any other label covers only a claim within claim_evidence.reach_label words of it: a second clause between them ends its reach
         assert!(blocked(&t("Tests pass in my head but I did not run the linter.", json!({}))).is_some());
-        // a quoted span is a mention (claim_evidence.skip_quoted); the unquoted claim is held
-        assert_eq!(t("CI is \"green\".", json!({})), ALLOW);
-        assert!(blocked(&t("CI is green.", json!({}))).is_some());
+        // a claim in bare quotes is a claim: quote marks alone cover nothing (claim_evidence.quote_mark_re)
+        assert!(blocked(&t("CI is \"green\".", json!({}))).is_some());
         assert_eq!(t("The rename is in; nothing was run.", json!({})), ALLOW);
         assert_eq!(t("The old line said \"all tests pass\" and was wrong.", json!({})), ALLOW);
         assert_eq!(t("All tests pass.", json!({"agent_id": "a1", "agent_type": "worker"})), ALLOW);
@@ -4001,36 +3982,6 @@ mod claim_evidence_guard {
         {
             assert!(!bare(&format!("ce-req{i}"), r), "must allow: {r}");
         }
-    }
-
-    /// An earlier run of the session that printed the claimed figure backs the restated claim and is counted; a different figure is held.
-    #[test]
-    fn a_figure_printed_by_an_earlier_run_of_the_session_backs_the_restated_claim_and_is_counted() {
-        let _excl = COUNTS.write().unwrap_or_else(|e| e.into_inner());
-        let count = |name: &str, labels: &[(&str, &str)]| {
-            let mut m = crate::metrics::Metrics::default();
-            crate::metrics::drain_pending(&mut m);
-            m.counter(name, labels)
-        };
-        let answer =
-            |out: &str| json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "um10", "content": out}]}});
-        let later = |out: &str, reply: &str| {
-            [
-                json!({"type": "user", "message": {"role": "user", "content": "go"}}),
-                assistant("m1", "", &["cargo nextest run"]),
-                answer(out),
-                assistant("m2", "ran it", &[]),
-                json!({"type": "user", "message": {"role": "user", "content": "again?"}}),
-                assistant("m3", reply, &[]),
-            ]
-        };
-        crate::metrics::drain_pending(&mut crate::metrics::Metrics::default());
-        let reply = "4179 tests passed.";
-        let ok = later("Summary 4179 tests run: 4179 passed, 0 skipped", reply);
-        assert_eq!(stop_unlocked("ce-session-ok", &ok, reply, &[], json!({})).0, ALLOW, "the earlier run printed the figure");
-        assert_eq!(count("claim_evidence_session_ok", &[("claim", "tests pass")]), 1, "the pass is counted");
-        let other = later("Summary 12 tests run: 12 passed, 0 skipped", reply);
-        assert!(blocked(&stop_unlocked("ce-session-other", &other, reply, &[], json!({})).0).is_some(), "a different figure is not backed");
     }
 
     /// GH #376 (FW-2): a read of a log this turn backs a claim whose every figure is in the tool output; a bare claim, a figure the output

@@ -2193,8 +2193,12 @@ doc = "Block: the number is taken by another task; `{n}` the number, `{other}` t
 value = "T-{n} is already \"{other}\"."
 
 [task_window.instead_dup_holder]
-doc = "Do instead when a LIVE task holds the number the call asks for; `{next}` the new task's subject under the next free number, `{holder}` the live task's id, `{skill}` the reconcile skill. Offers both: take the free number, or rename the holder."
-value = "TaskUpdate taskId={holder} to rename the holder, or TaskCreate subject=\"{next}\"."
+doc = "Do instead when a LIVE task holds the number the call asks for; `{holder}` the live task's id. Offers both: rename the holder, or create under the next free number (the exact subject is in the saved details, `dup_holder_detail`). Kept short so the visible line fits."
+value = "TaskUpdate taskId={holder} to rename the holder, or TaskCreate with the next free number."
+
+[task_window.dup_holder_detail]
+doc = "Saved detail of the live-holder duplicate block; `{next}` the new task's subject under the next free number."
+value = "TaskCreate subject=\"{next}\" takes the next free number."
 
 [task_window.what_save_failed]
 doc = "Block: the blocked task could not be saved to the backlog store (write failed or the saved row does not read back); `{n}` its number."
