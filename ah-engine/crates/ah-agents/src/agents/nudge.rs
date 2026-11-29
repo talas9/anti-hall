@@ -115,6 +115,8 @@ pub struct Nudge {
     pub snoozes: u64,
     /// No reminder before this time.
     pub snooze_until: u64,
+    /// A snooze the parent gave this child under another trigger held this nudge's reminder; the first reminder after it runs out is not an ignored one.
+    pub held_by_child_snooze: bool,
     /// Reminders that found no answer and no change.
     pub ignored: u64,
     /// Times the parent said stop and the child was still running after the window.
@@ -1166,12 +1168,16 @@ fn follow_nudges(env: &Env, st: &mut State) {
         }
         // a snooze the parent gave this child on any trigger holds this reminder too (#972)
         let snoozed = n.snooze_until > now || snoozed(env, st, &a, now);
+        if snoozed && n.snooze_until <= now {
+            n.held_by_child_snooze = true;
+        }
         if !snoozed && n.answer_class.is_empty() && now.saturating_sub(n.last_sent) >= lim("cadence_ms") {
             // a reminder after an expired snooze is not an ignored one
-            if n.snooze_until == 0 {
+            if n.snooze_until == 0 && !n.held_by_child_snooze {
                 n.ignored += 1;
                 emit(env, word("ev_ignored"), &n);
             }
+            n.held_by_child_snooze = false;
             n.snooze_until = 0;
             if n.ignored >= lim("ignored_escalate") {
                 escalate_now(env, st, &mut n, defaults::text("agent_nudge.why_ignored"));

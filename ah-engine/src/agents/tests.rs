@@ -5168,6 +5168,38 @@ fn n972_a_snooze_on_another_trigger_holds_the_health_reminder() {
     assert!(st.nudges.get("abc").map_or(0, |x| x.reminders) > before, "the snooze ran out: the reminder fires again: {:?}", st.nudges.get("abc").map(|x| (x.reminders, x.last_sent, x.answer_class.clone(), x.snooze_until)));
 }
 
+/// #972: a parent that answered by snoozing another trigger is not counted as ignoring: the first reminder after that snooze runs out
+/// leaves `ignored` alone; a later unanswered one counts.
+#[test]
+fn n972_a_reminder_after_another_trigger_snooze_is_not_an_ignored_one() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, n, child) = nudge_home("n972-ignored");
+    let mut st = State::default();
+    let (commit, spend) = spend_cycle(&child, 0, n);
+    append(&child, &commit);
+    let tick_at = |st: &mut State, t: u64| {
+        let e = nudge_env(&h, t, &[]);
+        arm_wake(&e, "parent");
+        tick(&e, st);
+    };
+    tick_at(&mut st, n + MIN);
+    append(&child, &spend);
+    tick_at(&mut st, n + 18 * MIN);
+    let before = st.nudges.get("abc").expect("the waste nudge opens").reminders;
+    let ignored0 = st.nudges.get("abc").map_or(0, |x| x.ignored);
+    st.nudge_snooze.insert("abc|stuck".into(), nudge::Snooze { until: n + 60 * MIN, snoozes: 1, min: 45, held: 0 });
+    for m in [35, 50] {
+        tick_at(&mut st, n + m * MIN);
+    }
+    tick_at(&mut st, n + 65 * MIN);
+    let x = st.nudges.get("abc").expect("still open");
+    assert!(x.reminders > before, "the reminder fired after the snooze");
+    assert_eq!(x.ignored, ignored0, "the first reminder after a snooze is not an ignored one");
+    tick_at(&mut st, n + 85 * MIN);
+    let x = st.nudges.get("abc").expect("still open");
+    assert_eq!(x.ignored, ignored0 + 1, "a later unanswered reminder counts");
+}
+
 /// Message answers are counted per step, and a `wrong` report is counted without closing or changing the nudge.
 #[test]
 fn rt_msg_and_wrong_are_counted_per_step() {
