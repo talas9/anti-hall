@@ -183,7 +183,7 @@ value = "Use an Opus, Fable or Codex agent for the review, or call the advisor y
 
 [advisor.msg_review_instead_implementer]
 doc = "What to do instead when a review brief was sent to the implementation agent (worker or mechanic)."
-value = "Spawn anti-hall:AH-reviewer (or an Opus, Fable or Codex agent) for the review; the worker is for implementation."
+value = "Spawn anti-hall:AH-reviewer (or an Opus, Fable or Codex agent) for the review; this implementer agent is for implementation."
 
 [advisor.msg_plan_what]
 doc = "Block text of the plan rule."
