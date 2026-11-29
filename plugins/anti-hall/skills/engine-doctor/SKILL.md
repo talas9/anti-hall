@@ -41,16 +41,16 @@ Health check, repair, migrations and capability scans.
 
 ## Switches
 
-- `guards.updateInSession` = true: Where the update-in-session switch is read from (guards.updateInSession, default on)
-- `versionAlerts.claudeCli` = true: Switch: alert when the Claude Code CLI drifted from the audited version (versionAlerts.claudeCli)
-- `context.defectNudge` = true: Switch: the once-a-day note about the defect channel (context.defectNudge); it has no...
-- `versionAlerts.devswarm` = true: Switch: alert when the DevSwarm CLI drifted from the verified version (versionAlerts.devswarm)
-- `guards.repoSelfDrift` = true: Switch: anti-hall's own repo-drift self-check (guards.repoSelfDrift)
-- `versionAlerts.antiHall` = true: Switch: alert when a newer anti-hall release is available (versionAlerts.antiHall)
-- `guards.stopHookVersionDowngrade` = true: Where the stale-build downgrade switch is read from (guards.stopHookVersionDowngrade, default on)
-- `maintenance.repairOnReload` = true: The switch maintenance.repairOnReload (on by default)
-- `codexNudge.enabled` = true: Where the Codex nudge switch is read from (codexNudge.enabled, default on)
-- `guards.codexQuotaDetect` = true: Where the Codex quota detection switch is read from (guards.codexQuotaDetect, default on)
+- `guards.updateInSession` = true: model-routing-guard blocks a subagent spawn that runs anti-hall's own update (`ah-engine...
+- `versionAlerts.claudeCli` = true: Alert when a newer Claude CLI version is available
+- `context.defectNudge` = true: defect-nudge (SessionStart): the once-a-day note about the defect channel
+- `versionAlerts.devswarm` = true: Alert when a newer DevSwarm/hivecontrol version is available
+- `guards.repoSelfDrift` = true: anti-hall's own repo-drift self-check hook
+- `versionAlerts.antiHall` = true: Alert when a newer anti-hall version is available
+- `guards.stopHookVersionDowngrade` = true: When installed_plugins.json (harness-owned) has re-registered a newer anti-hall version than...
+- `maintenance.repairOnReload` = true: repair-on-reload (SessionStart/UserPromptSubmit): re-apply safe doctor repairs after a plugin update
+- `codexNudge.enabled` = true: Enable the Codex hand-off nudge hook
+- `guards.codexQuotaDetect` = true: Detect a Codex-CLI quota/rate-limit exhaustion message in a codex:codex-rescue Agent result and...
 - `maintenance.unitsHeal` = "on": The switch of the units heal that update's post-pull stage and `doctor --repair` run,...
 - `maintenance.unitsSupervise` = "on": The switch of the supervised engine unit, maintenance.unitsSupervise: on (the default) writes...
 

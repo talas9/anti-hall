@@ -83,8 +83,34 @@ fn sections() -> &'static [Section] {
     })
 }
 
+/// Settings the Node schema does not list but the engine reads (afk.*, handover.*, guards.taskWindow*, ...): an item per plugin
+/// defaults descriptor, described by its `doc`. They are readable and settable by name; `show` keeps listing the schema only.
+fn descriptor_items() -> &'static [Item] {
+    static ALL: OnceLock<Vec<Item>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut seen = std::collections::BTreeSet::new();
+        defaults::all()
+            .iter()
+            .filter_map(|e| {
+                let (section, key) = (e.value.get("section")?.as_str()?, e.value.get("key")?.as_str()?);
+                let entry = store::find(section, key)?;
+                let listed = items().iter().any(|i| i.section == section && i.key == key);
+                (!listed && seen.insert((section, key))).then(|| Item {
+                    section: section.to_string(),
+                    key: key.to_string(),
+                    default: entry.default.clone(),
+                    advanced: false,
+                    locked: entry.locked,
+                    safety_note: store::descriptor_safety_note(section, key).to_string(),
+                    description: e.doc.to_string(),
+                })
+            })
+            .collect()
+    })
+}
+
 fn find_item(section: &str, key: &str) -> Option<&'static Item> {
-    items().iter().find(|i| i.section == section && i.key == key)
+    items().iter().chain(descriptor_items()).find(|i| i.section == section && i.key == key)
 }
 
 // ---- formatting -------------------------------------------------------------------------------------------------------
