@@ -163,6 +163,10 @@ value = "broadcasts"
 doc = "The member of `inbox read`'s result holding the seq of the last broadcast it listed: pass it to `inbox ack <id> --broadcast-to <seq>`."
 value = "broadcastAckTarget"
 
+[mesh_wake.key_broadcasts_in_messages]
+doc = "The member of an acking read-primary result that is true when the listed unread broadcasts are ALSO in `messages` (and counted in `count` / `unreadCount`): a reader that walks both `messages` and `broadcasts` sees each row twice and must answer it once."
+value = "broadcastsAlsoInMessages"
+
 [mesh_wake.key_broadcasts_more]
 doc = "The member of a drain verb's result that says more unread broadcasts wait past the cap."
 value = "broadcastsMore"
