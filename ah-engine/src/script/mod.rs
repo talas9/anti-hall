@@ -60,7 +60,7 @@ pub mod host_ts;
 pub mod hostlib;
 pub mod recache;
 pub mod sysmem;
-pub mod tasks_cache;
+pub use ah_tasks::script::tasks_cache;
 pub mod tool_use_scan;
 
 use crate::checks::git::util::Settings;

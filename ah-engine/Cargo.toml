@@ -6,6 +6,7 @@ default-run = "ah-engine"
 license.workspace = true
 
 [dependencies]
+ah-tasks = { path = "crates/ah-tasks" }
 ah-mesh = { path = "crates/ah-mesh" }
 ah-ipc = { path = "crates/ah-ipc" }
 ah-jev = { path = "crates/ah-jev" }
@@ -48,6 +49,7 @@ ah-store = { path = "crates/ah-store", features = ["test-hooks"] }
 ah-scan = { path = "crates/ah-scan", features = ["test-hooks"] }
 ah-jev = { path = "crates/ah-jev", features = ["test-hooks"] }
 ah-mesh = { path = "crates/ah-mesh", features = ["test-hooks"] }
+ah-tasks = { path = "crates/ah-tasks", features = ["test-hooks"] }
 insta = { workspace = true }
 proptest = { workspace = true }
 criterion = { workspace = true }

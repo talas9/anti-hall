@@ -11,6 +11,8 @@ mod broad_kill;
 #[path = "../common/mod.rs"]
 mod common;
 mod core_upward;
+mod tasks_cache;
+mod agent_scan_host;
 mod daemon_leak_guard;
 mod funnel_delivery;
 mod scan_upward;

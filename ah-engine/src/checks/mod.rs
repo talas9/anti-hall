@@ -10,7 +10,7 @@
 // - an absent field is the empty value
 // A failure that must be seen goes through `crate::discard` instead.
 
-pub mod agent_scan;
+pub use ah_tasks::checks::agent_scan;
 pub mod compact_decl;
 pub use ah_scan::checks::devswarm_role;
 pub mod emit_dedupe;
@@ -24,7 +24,7 @@ pub mod scripted;
 pub use ah_scan::checks::session;
 pub use ah_scan::checks::spawnctx;
 pub use ah_scan::checks::taskkit;
-pub mod taskstate;
+pub use ah_tasks::checks::taskstate;
 
 use crate::reqenv::RequestEnv;
 use crate::rules::Subject;

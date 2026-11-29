@@ -489,27 +489,3 @@ fn zz_store_parity_real() {
         }
     }
 }
-
-#[test]
-#[ignore = "diagnostic: AH_WALK_SRC=<transcript> prints a digest of what the scan answers over several windows"]
-fn zz_scan_digest() {
-    use std::hash::{Hash, Hasher};
-    let Ok(p) = std::env::var("AH_WALK_SRC") else { return };
-    for tail in [1_500_000.0, 12_000_000.0, 64_000_000.0, 700_000_000.0] {
-        let out = crate::script::host_d::agent_scan(&p, tail, false) + &crate::script::host_d::agent_scan(&p, tail, true);
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        out.hash(&mut h);
-        eprintln!("DIGEST {p} tail {tail}: {} bytes {:016x}", out.len(), h.finish());
-    }
-}
-
-#[test]
-fn zz_debug_w2_peer_scan() {
-    let cases = crate::script::golden_debug_cases("stale-agent-stop-note");
-    for (n, path) in cases {
-        let opts = Opts { now_ms: crate::checks::replykit::io::now_ms(), ignore_unanswered_stops: true };
-        let a = scan_transcript(&path, 1 << 20, &opts).map(|o| o.map(|s| format!("{:?}", s.pending)));
-        let b = scan_transcript_uncached(&path, 1 << 20, &opts).map(|o| o.map(|s| format!("{:?}", s.pending)));
-        eprintln!("DEBUG {n}: cached={a:?} uncached={b:?}");
-    }
-}

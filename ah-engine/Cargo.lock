@@ -49,6 +49,7 @@ dependencies = [
  "ah-scan",
  "ah-shellwords",
  "ah-store",
+ "ah-tasks",
  "aho-corasick",
  "arc-swap",
  "criterion",
@@ -199,6 +200,34 @@ dependencies = [
  "dhat",
  "hdrhistogram",
  "insta",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rquickjs",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+ "ureq",
+]
+
+[[package]]
+name = "ah-tasks"
+version = "0.0.0"
+dependencies = [
+ "ah-core",
+ "ah-ipc",
+ "ah-jev",
+ "ah-loadscale",
+ "ah-mesh",
+ "ah-scan",
+ "ah-shellwords",
+ "ah-store",
+ "arc-swap",
+ "dhat",
+ "hdrhistogram",
  "libc",
  "memchr",
  "regex",

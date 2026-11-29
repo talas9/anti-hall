@@ -116,7 +116,7 @@ fn has_task_activity_in_file(path: &str, window: u64) -> Option<R<bool>> {
 }
 
 /// [`has_task_activity_in_file`] reading the whole window: the reference the kept lines are tested against.
-pub(crate) fn has_task_activity_in_file_uncached(path: &str, window: u64) -> Option<R<bool>> {
+pub fn has_task_activity_in_file_uncached(path: &str, window: u64) -> Option<R<bool>> {
     use std::io::{BufRead, Seek, SeekFrom};
     let size = std::fs::metadata(path).ok()?.len();
     let mut f = std::fs::File::open(path).ok()?;
