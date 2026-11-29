@@ -73,7 +73,23 @@ pub fn session_has_open(home: &str, session: Option<&str>, transcript: Option<&s
         return Some(open);
     }
     let path = transcript.filter(|t| !t.is_empty())?;
-    crate::script::host_d::guard_open_tasks(path, defaults::num("taskstate.tail_bytes"))
+    #[cfg(test)]
+    crate::init(); // the task-guard reconstruction is a registry slot
+    let open = TASKSTATE_GUARD_OPEN.get().copied();
+    if open.is_none() {
+        crate::registry::missing_slot("TASKSTATE_GUARD_OPEN");
+    }
+    open?(path, defaults::num("taskstate.tail_bytes"))
+}
+
+/// The task-guard reconstruction of a transcript tail (`script::host_d::guard_open_tasks`), filled by `init()`; an empty slot reads
+/// as "cannot tell" (`None`), which leaves the guard undecided.
+static TASKSTATE_GUARD_OPEN: std::sync::OnceLock<fn(&str, u64) -> Option<bool>> = std::sync::OnceLock::new();
+
+/// Fill the `TASKSTATE_GUARD_OPEN` slot (called by `init()`; the first call wins).
+pub fn install_guard_open(f: fn(&str, u64) -> Option<bool>) {
+    crate::discard::harmless(TASKSTATE_GUARD_OPEN.set(f).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("TASKSTATE_GUARD_OPEN");
 }
 
 #[cfg(test)]

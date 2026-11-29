@@ -160,6 +160,11 @@ pub fn init() {
             write_changed: operator::install_codex::write_changed,
             upgrade_commands: |home, cwd, env, dry| ops::slcfg::upgrade_commands(home, cwd, env, dry).into_iter().map(|u| (u.status, u.msg)).collect(),
         });
+        checks::taskstate::store::install_guard_open(script::host_d::guard_open_tasks);
+        script::host_port::install_jev_review(script::host_port::JevReview {
+            due: setup::jev_setup::review::hook_review_due,
+            shown: setup::jev_setup::review::hook_reminder_shown,
+        });
         procwatch::shared::install_settings(checks::guardkit::settings::get_bool, checks::guardkit::settings::get_number, checks::guardkit::settings::get_enum);
     });
 }

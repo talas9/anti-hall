@@ -14,6 +14,34 @@ use rquickjs::{Ctx, Function, Object};
 use serde_json::{Value, json};
 use std::path::Path;
 
+/// The shadow-review hooks of the setup CLI the SessionStart script calls (`setup::jev_setup::review`), filled by `init()`.
+#[derive(Clone, Copy)]
+pub struct JevReview {
+    /// `hook_review_due`: `(id, whole days in shadow, decisions)` per due integration.
+    pub due: fn(&Path, &crate::jev::Env, f64, f64) -> Result<Vec<(String, f64, f64)>, String>,
+    /// `hook_reminder_shown`: log the reminder row for the ids.
+    pub shown: fn(&Path, &[String]),
+}
+
+static SCRIPT_JEV_REVIEW: std::sync::OnceLock<JevReview> = std::sync::OnceLock::new();
+
+/// Fill the `SCRIPT_JEV_REVIEW` slot (called by `init()`; the first call wins).
+pub fn install_jev_review(r: JevReview) {
+    crate::discard::harmless(SCRIPT_JEV_REVIEW.set(r).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("SCRIPT_JEV_REVIEW");
+}
+
+/// The slot, or `None` (logged once as `registry_missing`): the script then defers, as it does for an unreadable review state.
+fn review_slot() -> Option<&'static JevReview> {
+    #[cfg(test)]
+    crate::init(); // the review hooks are a registry slot
+    let r = SCRIPT_JEV_REVIEW.get();
+    if r.is_none() {
+        crate::registry::missing_slot("SCRIPT_JEV_REVIEW");
+    }
+    r
+}
+
 fn jev_env() -> rquickjs::Result<(String, crate::jev::Env)> {
     with_settings(|st| (st.home.clone(), crate::jev::Env::from_pairs(st.env.clone())))
 }
@@ -23,7 +51,7 @@ fn jev_env() -> rquickjs::Result<(String, crate::jev::Env)> {
 /// the state cannot be worked on (an entry that is not an object), so the script defers and Node does exactly what it did.
 fn jev_review_due(after: f64, min: f64) -> rquickjs::Result<Option<String>> {
     let (home, env) = jev_env()?;
-    match crate::setup::jev_setup::review::hook_review_due(Path::new(&home), &env, after, min) {
+    match match review_slot() { Some(r) => (r.due)(Path::new(&home), &env, after, min), None => return Ok(None) } {
         Ok(due) => Ok(Some(Value::Array(due.into_iter().map(|(id, days, n)| json!([id, days, n])).collect()).to_string())),
         Err(why) => {
             crate::health::log_event("jev_review_state", "SessionStart", &why);
@@ -36,7 +64,9 @@ fn jev_review_due(after: f64, min: f64) -> rquickjs::Result<Option<String>> {
 fn jev_review_shown(ids: &str) -> rquickjs::Result<()> {
     let (home, _) = jev_env()?;
     let ids: Vec<String> = serde_json::from_str(ids).unwrap_or_default();
-    crate::setup::jev_setup::review::hook_reminder_shown(Path::new(&home), &ids);
+    if let Some(r) = review_slot() {
+        (r.shown)(Path::new(&home), &ids);
+    }
     Ok(())
 }
 

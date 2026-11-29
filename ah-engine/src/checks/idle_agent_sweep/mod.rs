@@ -8,8 +8,8 @@
 #[cfg(test)]
 use crate::checks::emit_dedupe::Defer;
 
-pub mod codex;
-pub mod scan;
+pub use crate::transcript::idle_codex as codex;
+pub use crate::transcript::idle_scan as scan;
 
 #[cfg(test)]
 mod tests;

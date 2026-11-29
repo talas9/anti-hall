@@ -11,7 +11,7 @@
 //! listed. The pending-message bookkeeping and the safety-net passes of the Node scan feed other callers and are not
 //! reproduced. A transcript line that holds a relevant marker but that neither JSON parser reads, or a timestamp that is
 //! not the strict ISO form, is [`Defer`]: JavaScript might read it and decide differently.
-use crate::checks::emit_dedupe::Defer;
+use crate::transcript::dedupe_tail::Defer;
 use crate::checks::guardkit::jsre;
 use crate::checks::guardkit::jsval::{DateParse, date_parse, parse_line};
 use crate::checks::guardkit::text::{is_js_space, js_trim};
@@ -784,7 +784,7 @@ pub fn finished_from<'a, F: IntoIterator<Item = &'a LineFacts>>(facts: F) -> Res
 #[cfg(test)]
 /// The scan as it was before the per-line facts were kept between calls (#953), verbatim: the oracle the parity tests compare the
 /// digest-and-apply path against.
-pub(super) fn finished_teammates_reference<S: AsRef<str>>(lines: impl IntoIterator<Item = S>) -> Result<Vec<Finished>, Defer> {
+pub(crate) fn finished_teammates_reference<S: AsRef<str>>(lines: impl IntoIterator<Item = S>) -> Result<Vec<Finished>, Defer> {
     let r = res();
     let mut sc = Scan {
         tool_uses: std::collections::HashMap::new(),

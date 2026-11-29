@@ -10,7 +10,7 @@
 //! | `agentCountProof(path)` | the running agents with what the scan saw, for an unknown count: see [`count_proof`] |
 //! | `jevCachePeek(hash)` | the answer and confidence of the Jev cache entry under `hash`: see [`cache_peek`] |
 
-use crate::checks::emit_dedupe::scan_tail;
+use crate::transcript::dedupe_tail::scan_tail;
 use crate::mem::{BoundedCache, Spec};
 use rquickjs::{Ctx, Function, Object};
 use serde_json::json;
