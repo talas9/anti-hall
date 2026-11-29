@@ -213,7 +213,7 @@ pub struct Reclaim {
 }
 
 /// Whether `name` fits `pattern`, where `*` stands for any run of characters (no other wildcard).
-pub(super) fn wild(pattern: &str, name: &str) -> bool {
+pub fn wild(pattern: &str, name: &str) -> bool {
     let parts: Vec<&str> = pattern.split('*').collect();
     let (first, last) = (parts[0], parts[parts.len() - 1]);
     if parts.len() == 1 {
@@ -234,7 +234,7 @@ pub(super) fn wild(pattern: &str, name: &str) -> bool {
 }
 
 /// The directories a home-relative pattern names: each path segment is a name or a `*` pattern.
-pub(super) fn expand(home: &Path, pattern: &str) -> Vec<PathBuf> {
+pub fn expand(home: &Path, pattern: &str) -> Vec<PathBuf> {
     let mut level = vec![home.to_path_buf()];
     for seg in pattern.split('/').filter(|s| !s.is_empty()) {
         let mut next = Vec::new();

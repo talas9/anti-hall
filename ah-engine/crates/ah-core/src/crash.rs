@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn panic_hook_writes_thread_and_breadcrumb_context() {
         let _lock = env_lock();
-        let d = crate::db::TempDir::new("panic-hook");
+        let d = crate::testkit::TempDir::new("panic-hook");
         // SAFETY: this test sets the engine state dir before spawning any helper thread that reads it.
         unsafe { std::env::set_var(crate::defaults::env_name("dir"), &d.0) };
         install_panic_hook();
@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn cli_panic_is_not_a_daemon_crash_or_restart() {
         let _lock = env_lock();
-        let d = crate::db::TempDir::new("cli-panic");
+        let d = crate::testkit::TempDir::new("cli-panic");
         // SAFETY: this test sets the engine state dir before spawning any helper thread that reads it.
         unsafe { std::env::set_var(crate::defaults::env_name("dir"), &d.0) };
         install_panic_hook();
@@ -255,7 +255,7 @@ mod tests {
     #[test]
     fn stale_run_marker_folds_abort_breadcrumb_into_last_crash() {
         let _lock = env_lock();
-        let d = crate::db::TempDir::new("abort-breadcrumb");
+        let d = crate::testkit::TempDir::new("abort-breadcrumb");
         // SAFETY: this test sets the engine state dir before using health state helpers.
         unsafe { std::env::set_var(crate::defaults::env_name("dir"), &d.0) };
         std::fs::write(d.0.join(crate::defaults::text("files.run_marker")), "0").unwrap();
@@ -272,7 +272,7 @@ mod tests {
     #[test]
     fn unclean_stop_before_the_system_boot_is_a_system_restart_not_a_crash() {
         let _lock = env_lock();
-        let d = crate::db::TempDir::new("system-restart");
+        let d = crate::testkit::TempDir::new("system-restart");
         // SAFETY: this test sets the engine state dir before using health state helpers.
         unsafe { std::env::set_var(crate::defaults::env_name("dir"), &d.0) };
         let marker = d.0.join(crate::defaults::text("files.run_marker"));

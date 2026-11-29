@@ -18,9 +18,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "ah-core"
+version = "0.0.0"
+dependencies = [
+ "ah-loadscale",
+ "ah-shellwords",
+ "arc-swap",
+ "hdrhistogram",
+ "libc",
+ "notify",
+ "regex",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tikv-jemalloc-sys",
+ "tikv-jemallocator",
+ "toml",
+]
+
+[[package]]
 name = "ah-engine"
 version = "0.3.35"
 dependencies = [
+ "ah-core",
  "ah-loadscale",
  "ah-shellwords",
  "aho-corasick",

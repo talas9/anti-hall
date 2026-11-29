@@ -56,7 +56,9 @@ impl Hist {
             }
         }
         let i = bounds.iter().position(|b| v <= *b).unwrap_or(bounds.len());
-        self.buckets[i] += 1;
+        if let Some(b) = self.buckets.get_mut(i) {
+            *b += 1;
+        }
         self.count += 1;
         self.sum += v;
         self.max = self.max.max(v);
@@ -219,20 +221,20 @@ pub fn bump_from_event(name: &str, values: &str, by: u64) -> bool {
     true
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
     static THIS_THREAD: std::sync::Mutex<BTreeMap<String, u64>> = const { std::sync::Mutex::new(BTreeMap::new()) };
 }
 
 /// Test only: what the calling thread bumped for one series (the process-wide pending table is shared by parallel tests).
-#[cfg(test)]
-pub(crate) fn bumped_on_this_thread(name: &str, labels: &[(&str, &str)]) -> u64 {
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn bumped_on_this_thread(name: &str, labels: &[(&str, &str)]) -> u64 {
     THIS_THREAD.with(|t| t.lock().unwrap_or_else(|e| e.into_inner()).get(&series(name, labels)).copied().unwrap_or(0))
 }
 
 /// Test only: forget what the calling thread bumped (a test that checks several rounds one by one).
-#[cfg(test)]
-pub(crate) fn reset_this_thread() {
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn reset_this_thread() {
     THIS_THREAD.with(|t| t.lock().unwrap_or_else(|e| e.into_inner()).clear());
 }
 
@@ -277,7 +279,7 @@ pub fn bump_by(name: &str, labels: &[(&str, &str)], by: u64) {
         add_bounded(&mut g, name, labels, by);
         return;
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     THIS_THREAD.with(|t| *t.lock().unwrap_or_else(|e| e.into_inner()).entry(series(name, labels)).or_insert(0) += by);
     add_bounded(&mut PENDING.lock().unwrap_or_else(|e| e.into_inner()), name, labels, by);
 }
@@ -307,12 +309,12 @@ pub fn bump_by_shared(name: &str, labels: &[(&str, &str)], by: u64) {
     if child_counts().is_some() {
         return bump_by(name, labels, by); // a scheduled child: its table, written to the daemon's file at exit (`emit::queue`'s batch is never flushed there)
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     THIS_THREAD.with(|t| *t.lock().unwrap_or_else(|e| e.into_inner()).entry(series(name, labels)).or_insert(0) += by);
     // the event carries the values in the order the metric registers its labels, whatever order the call site named them in
     let registered = defaults::raw(&format!("metric.{name}")).get("labels").map(defaults::V::strings).unwrap_or_default();
     let ordered: Vec<(&str, &str)> = registered.iter().filter_map(|l| labels.iter().find(|(n, _)| n == l).copied()).collect();
-    let labels = if ordered.len() == registered.len() { &ordered[..] } else { labels };
+    let labels = if ordered.len() == registered.len() { ordered.as_slice() } else { labels };
     match METRICS_EMIT.get() {
         Some(f) => f(name, labels, by),
         None => {
@@ -463,8 +465,8 @@ impl Metrics {
                 .iter()
                 .map(|(k, h)| {
                     let mut v = json!({"buckets": h.buckets, "count": h.count, "sum": h.sum, "max": h.max});
-                    if let Some(p) = h.hdr_pairs().filter(|_| hdr) {
-                        v["hdr"] = p;
+                    if let (Some(p), Some(o)) = (h.hdr_pairs().filter(|_| hdr), v.as_object_mut()) {
+                        o.insert("hdr".to_string(), p);
                     }
                     (k.clone(), v)
                 })
@@ -551,8 +553,8 @@ impl Metrics {
                     "p50_us": h.quantile(&bounds, 0.50), "p95_us": h.quantile(&bounds, 0.95), "p99_us": h.quantile(&bounds, 0.99),
                     "quantile_note": defaults::text(note),
                 });
-                if let Some(n) = h.exact_count() {
-                    row["exact_count"] = json!(n);
+                if let (Some(n), Some(o)) = (h.exact_count(), row.as_object_mut()) {
+                    o.insert("exact_count".to_string(), json!(n));
                 }
                 row
             })
@@ -582,20 +584,6 @@ mod tests {
         assert!(take_child().is_empty(), "a busy table is skipped");
         assert!(t.elapsed() < std::time::Duration::from_secs(5));
         drop(held);
-    }
-
-    #[test]
-    fn a_shared_count_carries_its_labels_in_the_registered_order() {
-        use crate::telemetry::emit;
-        crate::init(); // the sink slots the unit tests do not fill themselves
-        emit::take_queued();
-        // delivery_funnel registers check, model, project, stage; the call site names them in another order
-        bump_shared("delivery_funnel", &[("stage", "sent"), ("project", "p"), ("model", "m"), ("check", "c")]);
-        let evs = emit::take_queued();
-        assert_eq!(evs.len(), 1, "{evs:?}");
-        let mut m = Metrics::default();
-        assert!(add_from_event(&mut m, evs[0].h.as_str(), evs[0].e.as_str(), evs[0].ib));
-        assert_eq!(m.counter("delivery_funnel", &[("check", "c"), ("model", "m"), ("project", "p"), ("stage", "sent")]), 1);
     }
 
     #[test]

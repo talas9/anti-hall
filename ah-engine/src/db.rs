@@ -719,27 +719,8 @@ fn proj_apply(c: &Connection, project: &str, verb: &ProjVerb, now: i64) -> Resul
     }
 }
 
-/// A unique temporary state directory for tests, removed when the returned guard drops.
 #[doc(hidden)]
-pub struct TempDir(pub PathBuf);
-
-impl TempDir {
-    /// A fresh directory under the system temp dir named after `tag`.
-    pub fn new(tag: &str) -> TempDir {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static N: AtomicU64 = AtomicU64::new(0);
-        let p = std::env::temp_dir().join(format!("ah-db-{tag}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
-        crate::discard::harmless(std::fs::remove_dir_all(&p)); // keep: cleanup that raced; an absent file is the goal state
-        crate::discard::harmless(std::fs::create_dir_all(&p)); // keep: the write that follows fails too when the directory is missing
-        TempDir(p)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        crate::discard::harmless(std::fs::remove_dir_all(&self.0)); // keep: cleanup that raced; an absent file is the goal state
-    }
-}
+pub use ah_core::testkit::TempDir;
 
 #[cfg(test)]
 mod tests {

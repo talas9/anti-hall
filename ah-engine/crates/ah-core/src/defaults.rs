@@ -25,7 +25,7 @@
 mod load;
 
 /// The plugin root the snapshot cache at `path` records, if its defaults index still exists.
-pub(crate) fn cache_root(path: &std::path::Path) -> Option<std::path::PathBuf> {
+pub fn cache_root(path: &std::path::Path) -> Option<std::path::PathBuf> {
     load::cache_root(path)
 }
 pub use load::{DefaultsError, Fingerprint, Healed, Layer, Note, Report, fingerprint, heal, heal_file, heal_line, in_checkout, load_from, write_lkg};
@@ -167,9 +167,8 @@ pub enum Kind {
 /// The keys this build reads, with the type each read expects: a plugin whose defaults lack one, or give it another
 /// type, is rejected at load.
 pub fn required() -> &'static [(&'static str, Kind)] {
-    // the schema `init()` installed; until the defaults move to their own crate (#848 step 15) the generated list of this crate is
-    // also the fallback, so a caller that skipped `init()` validates exactly as before
-    SCHEMA.get().copied().unwrap_or(generated::REQUIRED)
+    // the schema `init()` installed (generated from the engine's sources by the facade's build script); empty before `init()`
+    SCHEMA.get().copied().unwrap_or(&[])
 }
 
 static SCHEMA: std::sync::OnceLock<&'static [(&'static str, Kind)]> = std::sync::OnceLock::new();
@@ -179,16 +178,6 @@ static SCHEMA: std::sync::OnceLock<&'static [(&'static str, Kind)]> = std::sync:
 pub fn install_schema(keys: &'static [(&'static str, Kind)]) {
     crate::discard::harmless(SCHEMA.set(keys).map_err(|_| ())); // keep: already installed by an earlier init in this process
     crate::registry::filled("schema");
-}
-
-/// The generated schema of this build (what `init()` installs).
-pub fn generated_schema() -> &'static [(&'static str, Kind)] {
-    generated::REQUIRED
-}
-
-mod generated {
-    //! The keys this build reads (collected from the source by `build.rs`): a plugin whose defaults lack one is rejected at load.
-    include!(concat!(env!("OUT_DIR"), "/required_keys.rs"));
 }
 
 enum Backend {
@@ -683,7 +672,7 @@ pub fn with_prefix(prefix: &str) -> Vec<&'static Entry> {
 }
 
 /// Descriptors for one settings.json switch or enum, without loading unrelated defaults in a hook client.
-pub(crate) fn setting_entries(section: &str, name: &str) -> Vec<&'static Entry> {
+pub fn setting_entries(section: &str, name: &str) -> Vec<&'static Entry> {
     match backend().as_ref() {
         Backend::Full(d) => d.entries.iter().copied().filter(|e| e.value.str_field("section") == section && e.value.str_field("key") == name).collect(),
         Backend::Lazy(l) => l.setting_entries(section, name),

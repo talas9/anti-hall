@@ -5,7 +5,7 @@ use crate::jsws::js_trim;
 use regex::Regex;
 
 /// The compiled version patterns.
-pub(crate) struct VerRx {
+pub struct VerRx {
     pub(crate) semver: Regex,
     pub(crate) vprefix: Regex,
     pub(crate) v_strip: Regex,
@@ -16,12 +16,14 @@ fn rx(key: &str) -> Result<Regex, String> {
 }
 
 impl VerRx {
-    pub(crate) fn new() -> Result<VerRx, String> {
+    /// Public item of the extracted core crate (#848).
+    pub fn new() -> Result<VerRx, String> {
         Ok(VerRx { semver: rx("update.semver_re")?, vprefix: rx("update.version_prefix_re")?, v_strip: rx("update.v_strip_re")? })
     }
 }
 
-pub(crate) fn is_semver(rx: &VerRx, v: &str) -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn is_semver(rx: &VerRx, v: &str) -> bool {
     let t = js_trim(v);
     rx.semver.is_match(&rx.v_strip.replace(t, ""))
 }
@@ -34,7 +36,7 @@ fn parse_version(rx: &VerRx, v: &str) -> Option<Vec<f64>> {
 }
 
 /// -1, 0 or 1; an unparseable version reads as 0.
-pub(crate) fn compare(rx: &VerRx, a: &str, b: &str) -> i32 {
+pub fn compare(rx: &VerRx, a: &str, b: &str) -> i32 {
     let pa = parse_version(rx, a).unwrap_or_else(|| vec![0.0]);
     let pb = parse_version(rx, b).unwrap_or_else(|| vec![0.0]);
     for i in 0..pa.len().max(pb.len()) {
@@ -55,11 +57,11 @@ fn cached_rx() -> Option<std::sync::Arc<VerRx>> {
 }
 
 /// `isSemver(v)` of `update.js`.
-pub(crate) fn semver_ok(v: &str) -> bool {
+pub fn semver_ok(v: &str) -> bool {
     cached_rx().is_some_and(|rx| is_semver(&rx, v))
 }
 
 /// `compareVersions(a, b)` of `update.js`: -1, 0 or 1.
-pub(crate) fn compare_versions(a: &str, b: &str) -> i32 {
+pub fn compare_versions(a: &str, b: &str) -> i32 {
     cached_rx().map_or(0, |rx| compare(&rx, a, b))
 }

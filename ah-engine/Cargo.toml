@@ -6,6 +6,7 @@ default-run = "ah-engine"
 license.workspace = true
 
 [dependencies]
+ah-core = { path = "crates/ah-core" }
 ah-loadscale = { path = "crates/ah-loadscale" }
 ah-shellwords = { path = "crates/ah-shellwords" }
 serde = { workspace = true }
@@ -36,6 +37,7 @@ tikv-jemalloc-sys = { workspace = true }
 diag = ["dep:dhat"]
 
 [dev-dependencies]
+ah-core = { path = "crates/ah-core", features = ["test-hooks"] }
 ah-loadscale = { path = "crates/ah-loadscale", features = ["test-hooks"] }
 insta = { workspace = true }
 proptest = { workspace = true }

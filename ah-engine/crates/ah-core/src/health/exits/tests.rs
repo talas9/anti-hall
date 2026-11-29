@@ -1,8 +1,8 @@
 use super::*;
 use serde_json::json;
 
-fn scratch(tag: &str) -> crate::db::TempDir {
-    crate::db::TempDir::new(tag)
+fn scratch(tag: &str) -> crate::testkit::TempDir {
+    crate::testkit::TempDir::new(tag)
 }
 
 fn read(dir: &std::path::Path) -> Vec<Value> {

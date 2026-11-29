@@ -13,8 +13,6 @@ pub mod orphan;
 pub mod resource;
 pub mod shared;
 pub mod table;
-#[cfg(test)]
-mod tests;
 
 use crate::defaults;
 use crate::reqenv::RequestEnv;

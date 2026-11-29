@@ -19,3 +19,26 @@ pub fn isolate() {
 pub fn isolated() -> bool {
     cfg!(test) || ISOLATED.load(Ordering::Relaxed)
 }
+
+/// A unique temporary state directory for tests, removed when the returned guard drops.
+pub struct TempDir(pub std::path::PathBuf);
+
+impl TempDir {
+    /// A fresh directory under the system temp dir named after `tag`.
+    pub fn new(tag: &str) -> TempDir {
+        use std::sync::atomic::AtomicU64;
+        static N: AtomicU64 = AtomicU64::new(0);
+        // removed by the guard's own `Drop`, so it needs no `testtmp` registration
+        let mut p = std::env::temp_dir();
+        p.push(format!("ah-db-{tag}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        crate::discard::harmless(std::fs::remove_dir_all(&p)); // keep: cleanup that raced; an absent file is the goal state
+        crate::discard::harmless(std::fs::create_dir_all(&p)); // keep: the write that follows fails too when the directory is missing
+        TempDir(p)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        crate::discard::harmless(std::fs::remove_dir_all(&self.0)); // keep: cleanup that raced; an absent file is the goal state
+    }
+}

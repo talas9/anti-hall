@@ -2,14 +2,14 @@
 //! and the advisory, on a fake host (fixtures shaped like both Linux and macOS data); plus a real run on this machine against
 //! dummy processes in a scratch HOME. The live engine's own processes are never in the candidate set of a real run.
 
-use super::disk::{self, Floors, Level};
-use super::host::{self, Host, MemInfo, Pressure, ProcRow, RealHost, Space};
-use super::orphan::{self, Cfg};
-use super::resource::{self, Limits};
-use super::{Sweep, run_with};
-use crate::checks::Verdict;
-use crate::checks::git::util::Settings;
-use crate::reqenv::RequestEnv;
+use ah_engine::procwatch::disk::{self, Floors, Level};
+use ah_engine::procwatch::host::{self, Host, MemInfo, Pressure, ProcRow, RealHost, Space};
+use ah_engine::procwatch::orphan::{self, Cfg};
+use ah_engine::procwatch::resource::{self, Limits};
+use ah_engine::procwatch::{Sweep, run_with};
+use ah_engine::checks::Verdict;
+use ah_engine::checks::git::util::Settings;
+use ah_engine::reqenv::RequestEnv;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -91,15 +91,17 @@ fn marked(owner: u32) -> Vec<(String, String)> {
 }
 
 fn scratch(tag: &str) -> PathBuf {
-    crate::init(); // every sweep test resolves its switches through the `settings` registry slot
-    let d = crate::testtmp::path(format!("ah-procwatch-{tag}-{}", std::process::id()));
+    ah_engine::testkit::isolate(); // a unit test of the old crate was isolated by cfg(test); this process says so at run time
+    ah_engine::init(); // every sweep test resolves its switches through the `settings` registry slot
+    let d = crate::common::testtmp::path(format!("ah-procwatch-{tag}-{}", std::process::id()));
     std::fs::remove_dir_all(&d).ok(); // harmless: the scratch dir of this test process
     std::fs::create_dir_all(&d).expect("scratch dir");
     d
 }
 
 fn settings_for(home: &Path) -> Settings {
-    crate::init(); // the switch accessors resolve through the `settings` registry slot
+    ah_engine::testkit::isolate();
+    ah_engine::init(); // the switch accessors resolve through the `settings` registry slot
     Settings::from_env(&RequestEnv::from_pairs([("HOME", home.to_string_lossy().to_string())]))
 }
 
@@ -298,7 +300,7 @@ fn the_kill_cap_bounds_one_sweep() {
     }
     sweep_once(&mut f, &h);
     let polite = f.signals.iter().filter(|(_, forced)| !forced).count();
-    assert_eq!(polite as u64, crate::defaults::num("procwatch.max_kills_per_run"));
+    assert_eq!(polite as u64, ah_engine::defaults::num("procwatch.max_kills_per_run"));
 }
 
 #[test]
@@ -411,7 +413,7 @@ fn the_pressure_line_names_the_signal_and_carries_the_swap_in_use() {
     let h = scratch("pressure-signal");
     let st = settings_for(&h);
     let gb = 1u64 << 30;
-    crate::metrics::reset_this_thread(); // this thread's own bumps: the process-wide table is shared by parallel tests
+    ah_engine::metrics::reset_this_thread(); // this thread's own bumps: the process-wide table is shared by parallel tests
     // the field report: kernel level 2 (warn) with 55% of RAM free and 9.6 GB of swap in use
     let m = MemInfo { swap_used: 9 * gb + gb / 2, pressure: Pressure::MacLevel(2), ram_total: 64 * gb, ram_free: 35 * gb };
     let out = run_samples(|_| session_tree(1.0, 20), 1, &st, m);
@@ -420,7 +422,7 @@ fn the_pressure_line_names_the_signal_and_carries_the_swap_in_use() {
     assert!(line.contains("kern.memorystatus_vm_pressure_level"), "the signal is named: {line}");
     assert!(line.contains("swap in use 9728 MB"), "the swap in use is printed: {line}");
     assert!(line.contains("free RAM"), "{line}");
-    assert_eq!(crate::metrics::bumped_on_this_thread("resource_watch_pressure_warned", &[("signal", crate::defaults::text("resource_watch.signal_mac"))]), 1);
+    assert_eq!(ah_engine::metrics::bumped_on_this_thread("resource_watch_pressure_warned", &[("signal", ah_engine::defaults::text("resource_watch.signal_mac"))]), 1);
     let l = MemInfo { swap_used: 1 << 30, pressure: Pressure::Psi(55.0), ram_total: 0, ram_free: 0 };
     let out = run_samples(|_| session_tree(1.0, 20), 1, &st, l);
     assert!(resource::line(&out[0].1[0]).contains("some avg10"), "{}", resource::line(&out[0].1[0]));
@@ -519,9 +521,9 @@ fn script_env(home: &Path, claude_pid: Option<&str>) -> RequestEnv {
 fn advise(env: &RequestEnv, event: &str, payload: &Value) -> Verdict {
     let mut p = payload.clone();
     p["hook_event_name"] = json!(event);
-    let v = crate::script::run_forced("procwatch-advisory", &p, &Value::Null, event, env).expect("the shipped script exists").expect("an answer");
+    let v = ah_engine::script::run_forced("procwatch-advisory", &p, &Value::Null, event, env).expect("the shipped script exists").expect("an answer");
     if v == Verdict::Defer {
-        eprintln!("script deferred: {:?}", crate::discard::captured());
+        eprintln!("script deferred: {:?}", ah_engine::discard::captured());
     }
     v
 }
@@ -587,7 +589,7 @@ fn an_orphan_is_counted_once_per_session_and_a_new_one_still_is() {
     assert!(t.contains("1 processes remain from ended sessions"), "one unacknowledged process is counted: {t}");
     // the cooldown passing must not repeat an acknowledged process
     let expire = || {
-        let state = h.join(".anti-hall").join(crate::defaults::text("paths.state_dir")).join(crate::defaults::text("procwatch.state_rel"));
+        let state = h.join(".anti-hall").join(ah_engine::defaults::text("paths.state_dir")).join(ah_engine::defaults::text("procwatch.state_rel"));
         let mut st: Value = serde_json::from_str(&std::fs::read_to_string(&state).expect("state file")).unwrap();
         st["last"].as_object_mut().unwrap().remove("orphans:s1");
         std::fs::write(&state, st.to_string()).unwrap();
@@ -745,7 +747,7 @@ fn orphans_and_stops_are_summarised_once_per_cooldown() {
 fn heartbeat(home: &Path, id: &str, session: &str, status: &str, age_min: f64) {
     let dir = home.join(".anti-hall/agents");
     std::fs::create_dir_all(&dir).expect("agents dir");
-    let ts = (crate::checks::agent_scan::now_ms() - age_min * 60_000.0) as u64;
+    let ts = (ah_engine::checks::agent_scan::now_ms() - age_min * 60_000.0) as u64;
     std::fs::write(
         dir.join(format!("{id}.json")),
         json!({"id": id, "ts": ts, "status": status, "step": format!("working on {id}"), "session": session}).to_string(),
@@ -755,7 +757,7 @@ fn heartbeat(home: &Path, id: &str, session: &str, status: &str, age_min: f64) {
 
 fn stuck(home: &Path, session: &str) -> Verdict {
     let payload = json!({"session_id": session, "hook_event_name": "UserPromptSubmit"});
-    crate::script::run_forced("silent-agent-nudge", &payload, &Value::Null, "UserPromptSubmit", &script_env(home, None))
+    ah_engine::script::run_forced("silent-agent-nudge", &payload, &Value::Null, "UserPromptSubmit", &script_env(home, None))
         .expect("a shipped script")
         .unwrap_or(Verdict::Allow)
 }
@@ -992,7 +994,7 @@ fn the_shipped_dev_example_classes_parse_and_separate_a_test_daemon_from_the_liv
     let h = scratch("example");
     let dir = h.join(".anti-hall/ah-engine");
     std::fs::create_dir_all(&dir).expect("state dir");
-    std::fs::copy(crate::repo::root().join("../plugins/anti-hall/engine/examples/procwatch-dev.toml"), dir.join("procwatch-classes.toml"))
+    std::fs::copy(ah_engine::repo::root().join("../plugins/anti-hall/engine/examples/procwatch-dev.toml"), dir.join("procwatch-classes.toml"))
         .expect("copy example");
     let mut f = Fake {
         rows: vec![
@@ -1020,11 +1022,11 @@ fn the_shipped_dev_example_classes_parse_and_separate_a_test_daemon_from_the_liv
 }
 
 fn details(h: &Path, guard: &str, _session: &str) -> String {
-    let session = crate::defaults::text("guardkit.details_session_default");
+    let session = ah_engine::defaults::text("guardkit.details_session_default");
     let p = h
-        .join(crate::defaults::text("paths.base_dir"))
-        .join(crate::defaults::text("guardkit.details_dir"))
-        .join(format!("{guard}-{session}{}", crate::defaults::text("guardkit.details_ext")));
+        .join(ah_engine::defaults::text("paths.base_dir"))
+        .join(ah_engine::defaults::text("guardkit.details_dir"))
+        .join(format!("{guard}-{session}{}", ah_engine::defaults::text("guardkit.details_ext")));
     std::fs::read_to_string(p).expect("the brief guard saves its complete details")
 }
 

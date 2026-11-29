@@ -52,20 +52,23 @@ pub fn path_open(path: &str) -> bool {
 /// Whether a no-answer caused by load lets a guard event through (`dispatch.failure_mode`, path `capacity`): the daemon shed the
 /// request (BUSY), or a script's wall-clock backstop fired while its thread waited for a core. No check failed, so this path decides
 /// instead of each check's failure policy.
-pub(crate) fn capacity_open() -> bool {
+pub fn capacity_open() -> bool {
     path_open("capacity")
 }
 
 /// The defaults key of the {why} told for a no-answer of the capacity path.
-pub(crate) fn capacity_why_key() -> &'static str {
+pub fn capacity_why_key() -> &'static str {
     "msg.engine_unreachable_why_busy"
 }
 
 /// What [`capacity_decide`] found: the hold rule (if any), and whether the answer came only through the shell-word normalisation
 /// (#907: the raw text alone would have passed it) or whether a gh text value kept a rule from matching (counted by the caller).
-pub(crate) struct Decision {
+pub struct Decision {
+    /// Public item of the extracted core crate (#848).
     pub rule: Option<String>,
+    /// Public item of the extracted core crate (#848).
     pub normalised: bool,
+    /// Public item of the extracted core crate (#848).
     pub text_exempt: bool,
     /// #920: the class the hold falls in beyond its rule (counted): `inline_code`, `script_read`, `script_unread`, `gh_unknown`,
     /// `unknown_command`.
@@ -77,7 +80,7 @@ pub(crate) struct Decision {
 
 /// #907: the word lists of the shell-word normaliser, from `dispatch.capacity_hold` (`normalise` 0 or an absent `text`/`git` table
 /// switches that step off, the raw text alone is matched then).
-pub(crate) fn capacity_norm_cfg(cfg: &defaults::V) -> Option<shellwords::Cfg> {
+pub fn capacity_norm_cfg(cfg: &defaults::V) -> Option<shellwords::Cfg> {
     if cfg.get("normalise").and_then(|v| v.as_integer()) == Some(0) {
         return None;
     }
@@ -145,14 +148,14 @@ pub(crate) fn capacity_norm_cfg(cfg: &defaults::V) -> Option<shellwords::Cfg> {
 /// when its shell command matches a hold rule (an irreversible or shared-remote action: a push, a merge, a recursive delete, a deploy,
 /// a publish), which is held with a reason and a retry hint; `None` for anything else (read-only or a reversible local change), which
 /// passes with the capacity notice. The classes are config, never code; a rule that does not compile is skipped and logged.
-pub(crate) fn capacity_hold(payload: &Value, env: &crate::reqenv::RequestEnv) -> Option<String> {
+pub fn capacity_hold(payload: &Value, env: &crate::reqenv::RequestEnv) -> Option<String> {
     capacity_decide_in(payload, env).rule
 }
 
 /// [`capacity_decide_in`] with the environment of this process, for tests only: the engine answers a request with the request's own
 /// environment (D76), never the process's.
-#[cfg(test)]
-pub(crate) fn capacity_decide(payload: &Value) -> Decision {
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn capacity_decide(payload: &Value) -> Decision {
     capacity_decide_in(payload, &crate::reqenv::RequestEnv::capture())
 }
 
@@ -164,7 +167,7 @@ fn env_os<'a>(env: &'a crate::reqenv::RequestEnv, name: &str) -> Option<&'a std:
 /// [`capacity_hold`] with how it was decided. The rules match the raw command and the command read the way the shell reads it
 /// (#907: in-word quotes and backslashes gone, only an unquoted separator splits, the free text of a gh pr/issue/release command
 /// blanked); a git subcommand that is no known one (an alias, an external command) is held under its own rule.
-pub(crate) fn capacity_decide_in(payload: &Value, env: &crate::reqenv::RequestEnv) -> Decision {
+pub fn capacity_decide_in(payload: &Value, env: &crate::reqenv::RequestEnv) -> Decision {
     let none = Decision { rule: None, normalised: false, text_exempt: false, via: None, exempt: Vec::new() };
     let cfg = defaults::raw("dispatch.capacity_hold");
     let Some(tool) = payload.get("tool_name").and_then(Value::as_str) else { return none };
@@ -315,7 +318,7 @@ pub(crate) fn capacity_decide_in(payload: &Value, env: &crate::reqenv::RequestEn
 /// unreadable is held under `script.rule_unread` only when the command is otherwise risky-looking (it matches `script.risky`); a
 /// path that is no file, or reading off (`max_bytes` 0), holds nothing.
 #[allow(clippy::too_many_arguments)] // the request's environment joins the call, the config and the parsed command
-pub(crate) fn capacity_script(
+pub fn capacity_script(
     cfg: &defaults::V,
     payload: &Value,
     n: &shellwords::Normalised,
@@ -440,12 +443,12 @@ pub(crate) fn capacity_script(
 /// #928: `capacity-hashes [<path>...]`: the current sha256 of each file on the trusted-scripts list (`dispatch.capacity_hold` `script.trusted`),
 /// found from the repo root of the current directory (the nearest parent holding `unknown.repo_marker`), with its state against the list,
 /// and the hash of every path given with the entry to paste. Read-only: the list is only ever refreshed by an owner's edit.
-pub(crate) fn cmd_capacity_hashes(p: &crate::clidata::Parsed) -> i32 {
+pub fn cmd_capacity_hashes(p: &crate::clidata::Parsed) -> i32 {
     let cfg = defaults::raw("dispatch.capacity_hold");
     let marker = cfg.get("unknown").and_then(|u| u.get("repo_marker")).and_then(|v| v.as_str()).unwrap_or_default();
     let max = cfg.get("script").and_then(|s| s.get("trusted_max_bytes")).and_then(|v| v.as_integer()).and_then(|v| usize::try_from(v).ok()).unwrap_or_default();
-    let cwd = vec![std::env::current_dir().unwrap_or_default()];
-    let root = cwd[0].ancestors().find(|a| !marker.is_empty() && a.join(marker).exists()).map(std::path::Path::to_path_buf);
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let root = cwd.ancestors().find(|a| !marker.is_empty() && a.join(marker).exists()).map(std::path::Path::to_path_buf);
     let mut rows: Vec<(&'static str, String, String)> = Vec::new();
     let (w_match, w_changed, w_missing, w_current) = (
         defaults::text("dispatch.msg_capacity_hash_match"),
@@ -468,7 +471,7 @@ pub(crate) fn cmd_capacity_hashes(p: &crate::clidata::Parsed) -> i32 {
         }
     }
     for a in p.rest.iter().filter(|a| !a.starts_with("--")) {
-        match shellwords::script_identity(a, &cwd, None, max, marker) {
+        match shellwords::script_identity(a, std::slice::from_ref(&cwd), None, max, marker) {
             Some((rel, bytes)) => rows.push((w_current, rel, sha(&bytes))),
             None => rows.push((w_missing, a.clone(), String::new())),
         }
@@ -490,7 +493,7 @@ pub(crate) fn cmd_capacity_hashes(p: &crate::clidata::Parsed) -> i32 {
 /// `read_only` (a read-only reader first, nothing chained, substituted or redirected) and does not match `read_only_unless` (a reader
 /// flag that runs a command). Fails closed: an empty or uncompilable `read_only`, or an uncompilable `read_only_unless`, exempts
 /// nothing, so the rules decide. The ah-hook launcher applies the same keys.
-pub(crate) fn capacity_read_only(cfg: &defaults::V, command: &str) -> bool {
+pub fn capacity_read_only(cfg: &defaults::V, command: &str) -> bool {
     let compile = |key: &str| -> Option<Result<regex::Regex, ()>> {
         let pat = cfg.get(key).and_then(|v| v.as_str()).filter(|p| !p.is_empty())?;
         Some(regex::RegexBuilder::new(pat).case_insensitive(true).build().map_err(|e| crate::discard::note("capacity_hold_rule", &format!("{key}: {e}"))))
@@ -510,7 +513,7 @@ pub(crate) fn capacity_read_only(cfg: &defaults::V, command: &str) -> bool {
 /// each of which is a plain read the whole of which matches the read pattern, or an engine-local verb whose pipe tail does or is a
 /// `parsed.tail_ok` filter (`| jq ..`) and each of whose redirections matches `parsed.redirs` and not `parsed.redirs_unless` (#971).
 /// Fails closed: a list that can not be read, or no pipeline at all, exempts nothing.
-pub(crate) fn capacity_parsed_read(cfg: &defaults::V, command: &str, ncfg: &shellwords::Cfg, env: &crate::reqenv::RequestEnv) -> bool {
+pub fn capacity_parsed_read(cfg: &defaults::V, command: &str, ncfg: &shellwords::Cfg, env: &crate::reqenv::RequestEnv) -> bool {
     let home = env_os(env, &ncfg.ro_home);
     let Some(parts) = shellwords::read_only_parts(command, ncfg, home) else { return false };
     if parts.is_empty() || !parts.iter().all(|p| capacity_part_ok(cfg, p)) {
@@ -529,20 +532,20 @@ pub(crate) fn capacity_parsed_read(cfg: &defaults::V, command: &str, ncfg: &shel
 
 /// #971 review: whether `text` matches the `parsed.<key>` regular expression, read the way the ah-hook launcher reads it (ASCII,
 /// case-insensitive, on bytes). An empty or uncompilable one matches nothing.
-pub(crate) fn capacity_parsed_regex(cfg: &defaults::V, key: &str, text: &str) -> bool {
+pub fn capacity_parsed_regex(cfg: &defaults::V, key: &str, text: &str) -> bool {
     let pat = cfg.get("parsed").and_then(|p| p.get(key)).and_then(|v| v.as_str()).unwrap_or_default();
     !pat.is_empty() && regex::bytes::RegexBuilder::new(pat).unicode(false).case_insensitive(true).build().is_ok_and(|re| re.is_match(text.as_bytes()))
 }
 
 /// #971 review: whether a redirection of an engine-local verb writes a file: it does not match `parsed.redirs_inert` (fd
 /// duplication, /dev/null, an input from /dev/null). Fails closed: an empty or uncompilable `redirs_inert` makes every one a write.
-pub(crate) fn capacity_redir_writes(cfg: &defaults::V, redir: &str) -> bool {
+pub fn capacity_redir_writes(cfg: &defaults::V, redir: &str) -> bool {
     !capacity_parsed_regex(cfg, "redirs_inert", redir)
 }
 
 /// Whether one part of the parsed read exemption passes: a read the whole of which matches the read pattern, or an engine-local
 /// verb whose pipe tail does or is a `parsed.tail_ok` filter and whose redirections are harmless ([`capacity_redir_ok`]).
-pub(crate) fn capacity_part_ok(cfg: &defaults::V, part: &shellwords::Part) -> bool {
+pub fn capacity_part_ok(cfg: &defaults::V, part: &shellwords::Part) -> bool {
     match part {
         shellwords::Part::Read(t) => capacity_read_only(cfg, t),
         shellwords::Part::Local(tail, redirs) => {
@@ -554,7 +557,7 @@ pub(crate) fn capacity_part_ok(cfg: &defaults::V, part: &shellwords::Part) -> bo
 /// #971: `command` with each engine-local call that passes ([`shellwords::local_spans`], [`capacity_part_ok`]) replaced by
 /// `parsed.mask` (a no-op command), `None` when there is none (or `mask` is empty: off). A call that writes a file
 /// ([`capacity_writes`]) is never masked: what it writes may run. The ah-hook launcher applies the same keys.
-pub(crate) fn capacity_mask(cfg: &defaults::V, command: &str, ncfg: &shellwords::Cfg, env: &crate::reqenv::RequestEnv) -> Option<String> {
+pub fn capacity_mask(cfg: &defaults::V, command: &str, ncfg: &shellwords::Cfg, env: &crate::reqenv::RequestEnv) -> Option<String> {
     let mask = cfg.get("parsed").and_then(|p| p.get("mask")).and_then(|v| v.as_str()).filter(|m| !m.is_empty())?;
     let home = env_os(env, &ncfg.ro_home);
     let spans: Vec<_> = shellwords::local_spans(command, ncfg, home)?
@@ -574,7 +577,7 @@ pub(crate) fn capacity_mask(cfg: &defaults::V, command: &str, ncfg: &shellwords:
 /// #971: whether a redirection of an engine-local verb (operator and target joined: `2>&1`, `>/dev/null`, `>>/tmp/x`) is harmless:
 /// it matches `parsed.redirs` and not `parsed.redirs_unless`. Fails closed: an empty or uncompilable `redirs`, or an uncompilable
 /// `redirs_unless`, passes none.
-pub(crate) fn capacity_redir_ok(cfg: &defaults::V, redir: &str) -> bool {
+pub fn capacity_redir_ok(cfg: &defaults::V, redir: &str) -> bool {
     // #971 review: ASCII on bytes, as the ah-hook launcher reads it, so both sides pass the same redirections
     let pat = |k: &str| cfg.get("parsed").and_then(|p| p.get(k)).and_then(|v| v.as_str()).unwrap_or_default();
     let re = |p: &str| regex::bytes::RegexBuilder::new(p).unicode(false).case_insensitive(true).build();
@@ -586,20 +589,20 @@ pub(crate) fn capacity_redir_ok(cfg: &defaults::V, redir: &str) -> bool {
 
 /// #971 review: whether an engine-local call writes a file ([`capacity_redir_writes`]): it is never masked, since what it wrote
 /// may be run or loaded by the rest of the list (`> /tmp/x/r.sh; cd /tmp/x; sh < r.sh`), however that is spelled.
-pub(crate) fn capacity_writes(cfg: &defaults::V, part: &shellwords::Part) -> bool {
+pub fn capacity_writes(cfg: &defaults::V, part: &shellwords::Part) -> bool {
     matches!(part, shellwords::Part::Local(_, redirs) if redirs.iter().any(|r| capacity_redir_writes(cfg, r)))
 }
 
 /// Whether the pipe tail of an engine-local verb is one of the filters `parsed.tail_ok` names (`jq`, `python3 -m json.tool`), the
 /// whole of it; empty or uncompilable = none (only `read_only` passes a tail then). Code a tail would run (`python3 -c`) is no filter.
-pub(crate) fn capacity_tail_ok(cfg: &defaults::V, tail: &str) -> bool {
+pub fn capacity_tail_ok(cfg: &defaults::V, tail: &str) -> bool {
     let pat = cfg.get("parsed").and_then(|p| p.get("tail_ok")).and_then(|v| v.as_str()).unwrap_or_default();
     !pat.is_empty() && regex::RegexBuilder::new(pat).case_insensitive(true).build().is_ok_and(|re| re.is_match(tail))
 }
 
 /// The answer for a guard call no check could decide for lack of capacity: held (exit 2, `dispatch.msg_capacity_hold`, a reason and a
 /// retry hint) when [`capacity_hold`] puts it in a hold class, else `None` (it passes).
-pub(crate) fn capacity_held(event: &str, payload: &Value) -> Option<Outcome> {
+pub fn capacity_held(event: &str, payload: &Value) -> Option<Outcome> {
     // the hook client's own call: its process environment IS the host's
     let d = capacity_decide_in(payload, &crate::reqenv::RequestEnv::capture());
     for e in &d.exempt {
@@ -627,7 +630,7 @@ pub(crate) fn capacity_held(event: &str, payload: &Value) -> Option<Outcome> {
 
 /// A guard event let through on the capacity path: counted (`dispatch:capacity`, a telemetry `dispatcher-capacity` allow) and
 /// logged (`dispatch_no_node_open`), as any path the engine could not decide; the caller tells the session once.
-pub(crate) fn capacity_pass(event: &str, why: &str) {
+pub fn capacity_pass(event: &str, why: &str) {
     note(Note::Abandoned("dispatch:capacity", &format!("{event}: {why}")));
     note(Note::NoNodeAllow(event));
     crate::discard::harmless(crate::limits::ensure_private_dir(&crate::paths::dir())); // keep: a failure surfaces at the next create in that directory

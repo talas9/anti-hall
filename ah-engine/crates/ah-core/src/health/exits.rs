@@ -141,8 +141,9 @@ fn add_summary_in(dir: &std::path::Path, summary: &mut Value) {
     summary[field("last")] = Value::Array(last);
 }
 
-#[cfg(test)]
-pub(crate) fn reset_for_test() {
+#[cfg(any(test, feature = "test-hooks"))]
+/// Test hook: forget what was recorded.
+pub fn reset_for_test() {
     RECORDED.store(false, Ordering::SeqCst);
     *NOTED.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }

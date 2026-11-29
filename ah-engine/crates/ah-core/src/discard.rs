@@ -36,16 +36,35 @@ pub fn note(code: &'static str, detail: &str) {
 /// Write one line to the event log: kind `discard.log_kind`, the reason code as the line's code. Unit tests never write to
 /// the real event log (it lives under the user's home): they capture the lines in `tests` instead.
 fn emit(code: &str, detail: &str) {
-    #[cfg(not(test))]
+    #[cfg(any(test, feature = "test-hooks"))]
+    if capturing() {
+        capture(code, detail);
+        return;
+    }
     crate::health::log_event(defaults::text("discard.log_kind"), code, detail);
-    #[cfg(test)]
-    tests::capture(code, detail);
+}
+
+/// Whether this process captures the lines instead of logging them: a unit test of this crate, or a test process of the facade that
+/// isolated itself ([`crate::testkit::isolate`], the `test-hooks` feature).
+#[cfg(any(test, feature = "test-hooks"))]
+fn capturing() -> bool {
+    crate::testkit::isolated()
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    static CAPTURED: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+fn capture(code: &str, detail: &str) {
+    CAPTURED.with(|c| c.borrow_mut().push((code.to_string(), detail.to_string())));
 }
 
 /// The lines this thread's tests have logged so far (test builds only).
-#[cfg(test)]
-pub(crate) fn captured() -> Vec<(String, String)> {
-    tests::captured()
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn captured() -> Vec<(String, String)> {
+    CAPTURED.with(|c| c.borrow().clone())
 }
 
 /// A best-effort operation whose failure is logged under `code` and otherwise ignored.
@@ -97,18 +116,6 @@ impl<T, E: Display> Logged<T, E> for Result<T, E> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    thread_local! {
-        static CAPTURED: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
-    }
-
-    pub(super) fn capture(code: &str, detail: &str) {
-        CAPTURED.with(|c| c.borrow_mut().push((code.to_string(), detail.to_string())));
-    }
-
-    pub(super) fn captured() -> Vec<(String, String)> {
-        CAPTURED.with(|c| c.borrow().clone())
-    }
 
     #[test]
     fn values_pass_through_and_a_failure_is_logged_once_with_its_code_and_text() {

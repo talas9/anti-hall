@@ -12,5 +12,5 @@ fn init_is_complete() {
     let extra: Vec<&str> = ah_engine::registry::filled_slots().into_iter().filter(|s| !ah_engine::registry::SLOTS.contains(s)).collect();
     assert!(extra.is_empty(), "slots filled but not listed in registry::SLOTS: {extra:?}");
     // the installed schema is this build's generated one
-    assert_eq!(ah_engine::defaults::required().len(), ah_engine::defaults::generated_schema().len());
+    assert_eq!(ah_engine::defaults::required().len(), ah_engine::generated_schema().len());
 }

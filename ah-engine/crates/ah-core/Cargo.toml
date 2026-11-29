@@ -1,0 +1,36 @@
+[package]
+name = "ah-core"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Tests only: items the facade's tests reach (the engine enables it through a dev-dependency)
+test-hooks = []
+
+[dependencies]
+ah-shellwords = { path = "../ah-shellwords" }
+ah-loadscale = { path = "../ah-loadscale" }
+arc-swap = { workspace = true }
+hdrhistogram = { workspace = true }
+libc = { workspace = true }
+regex = { workspace = true }
+ring = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+
+[dev-dependencies]
+ah-loadscale = { path = "../ah-loadscale", features = ["test-hooks"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+notify = { workspace = true }
+
+[target.'cfg(any(all(target_os = "macos", target_arch = "aarch64"), all(target_os = "linux", target_env = "gnu")))'.dependencies]
+tikv-jemallocator = { workspace = true }
+tikv-jemalloc-sys = { workspace = true }

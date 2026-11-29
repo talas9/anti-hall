@@ -136,7 +136,8 @@ fn log_lock(log: &std::path::Path) -> Option<std::fs::File> {
     std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(crate::paths::lock_for(log)).ok()
 }
 
-pub(crate) fn flock(f: &std::fs::File, op: libc::c_int) -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn flock(f: &std::fs::File, op: libc::c_int) -> bool {
     use std::os::unix::io::AsRawFd;
     // SAFETY: `f` is an open file owned by the caller, so its descriptor is valid; flock takes only it and a flag.
     unsafe { libc::flock(f.as_raw_fd(), op) == 0 }
@@ -401,7 +402,8 @@ pub fn record_failure(kind: &str, code: &str, reason: &str) -> bool {
     true
 }
 
-pub(crate) fn read_json(key: &str) -> Option<Value> {
+/// Public item of the extracted core crate (#848).
+pub fn read_json(key: &str) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(state_file(key)).ok()?).ok()
 }
 
@@ -492,7 +494,7 @@ pub fn pid_alive(pid: u32) -> bool {
 ///
 /// It runs on the hook path (a client deciding whether to start a daemon), so it never blocks: Linux reads
 /// `health.proc_cmdline` directly, and elsewhere the probe runs bounded by `health.probe_timeout_ms` (review finding 6).
-pub(crate) fn process_command(pid: u32) -> String {
+pub fn process_command(pid: u32) -> String {
     if cfg!(target_os = "linux")
         && let Ok(raw) = std::fs::read(defaults::text("health.proc_cmdline").replace("{pid}", &pid.to_string()))
     {
@@ -600,7 +602,7 @@ pub fn heartbeat_peers(peers: &[(u64, u64)]) {
 /// #969: the progress age of the worker serving the request of client `pid`: its silence when the daemon last wrote
 /// `files.heartbeat_peers`, plus that file's own age. `None` = no worker names this client (not picked up yet, a daemon from before
 /// the file, a torn read): the caller keeps the daemon-wide figure.
-pub(crate) fn peer_progress(pid: u32) -> Option<Duration> {
+pub fn peer_progress(pid: u32) -> Option<Duration> {
     let p = state_file("heartbeat_peers");
     let raw = std::fs::read_to_string(&p).ok()?;
     let age = std::fs::metadata(&p).and_then(|m| m.modified()).ok()?.elapsed().unwrap_or_default();
@@ -613,7 +615,7 @@ pub(crate) fn peer_progress(pid: u32) -> Option<Duration> {
 
 /// One reading of the daemon's heartbeat.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Heartbeat {
+pub struct Heartbeat {
     /// The pid the heartbeat names.
     pub pid: u32,
     /// The identity part of the file: the generation identity (pid, start time, executable, state dir).
@@ -634,7 +636,7 @@ impl Heartbeat {
     /// generation cannot be established here (another instance's file, a heartbeat from before generation identity, a field the
     /// system would not give), and that daemon is never signalled. Identity is pid + start time + canonical state dir; the recorded
     /// executable is skipped (a binary update changes its path under a live daemon).
-    pub(crate) fn generation(&self) -> Option<u64> {
+    pub fn generation(&self) -> Option<u64> {
         let mut f = self.ident.lines().skip(1);
         let start = f.next()?.parse::<u64>().ok()?;
         f.next()?; // the executable: informational only
@@ -642,7 +644,7 @@ impl Heartbeat {
     }
 
     /// True while `pid` is still the generation this heartbeat names: the same OS start time.
-    pub(crate) fn names_running(&self) -> bool {
+    pub fn names_running(&self) -> bool {
         self.generation().is_some_and(|start| crate::procid::start(self.pid) == Some(start))
     }
 }
@@ -658,7 +660,7 @@ fn split_heartbeat(raw: &str) -> (String, Option<u64>, bool) {
 /// The daemon's heartbeat, counted only when it names the pid that holds the singleton lock (the daemon now serving the socket).
 /// `None` = unknown (no heartbeat yet, a daemon still starting whose watchdog has not begun, a build from before the heartbeat,
 /// an unreadable file), which counts as alive.
-pub(crate) fn heartbeat_of_lock_holder() -> Option<Heartbeat> {
+pub fn heartbeat_of_lock_holder() -> Option<Heartbeat> {
     let p = state_file("heartbeat");
     let raw = std::fs::read_to_string(&p).ok()?;
     let (ident, progress_ms, idle) = split_heartbeat(&raw);
@@ -671,7 +673,7 @@ pub(crate) fn heartbeat_of_lock_holder() -> Option<Heartbeat> {
 
 /// The system-wide monotonic clock in milliseconds: comparable across the short-lived client processes (std's `Instant` is not
 /// serialisable) and never stepped by a wall-clock change.
-pub(crate) fn mono_ms() -> u64 {
+pub fn mono_ms() -> u64 {
     // SAFETY: a zeroed timespec is a valid value of the plain C struct.
     let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
     // SAFETY: `ts` is a live, writable timespec; CLOCK_MONOTONIC is always available on the supported systems.
@@ -681,7 +683,7 @@ pub(crate) fn mono_ms() -> u64 {
 
 /// What one stale heartbeat sample means.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Hang {
+pub enum Hang {
     /// First seen stale, or seen stale again within `client.heartbeat_confirm_ms`: the call fails open, nothing is signalled.
     Suspected,
     /// The same generation's heartbeat stayed unchanged for at least `client.heartbeat_confirm_ms` of monotonic time.
@@ -706,7 +708,7 @@ fn suspicion_held(hb: &Heartbeat) -> Option<u64> {
 /// generation, same modification time) at least `client.heartbeat_confirm_ms` ago by the monotonic clock: any beat in between,
 /// a new generation, or a wall-clock jump that only made a moving heartbeat read old, resets it. Otherwise the suspicion is
 /// (re)recorded for the next call.
-pub(crate) fn weigh_stale(hb: &Heartbeat) -> Hang {
+pub fn weigh_stale(hb: &Heartbeat) -> Hang {
     match suspicion_held(hb) {
         Some(held) if held >= defaults::num("client.heartbeat_confirm_ms") => Hang::Confirmed(held),
         Some(_) => Hang::Suspected,
@@ -721,12 +723,12 @@ pub(crate) fn weigh_stale(hb: &Heartbeat) -> Hang {
 
 /// True while the recorded suspicion still holds `hb` unchanged for at least `client.heartbeat_confirm_ms` (re-checked under the
 /// spawn lock and again immediately before a signal).
-pub(crate) fn hang_confirmed(hb: &Heartbeat) -> bool {
+pub fn hang_confirmed(hb: &Heartbeat) -> bool {
     suspicion_held(hb).is_some_and(|held| held >= defaults::num("client.heartbeat_confirm_ms"))
 }
 
 /// Drop the suspicion (the daemon it named was ended).
-pub(crate) fn clear_hang_suspicion() {
+pub fn clear_hang_suspicion() {
     crate::discard::harmless(std::fs::remove_file(state_file("heartbeat_suspect"))); // keep: an absent suspicion is the goal state
 }
 
@@ -788,8 +790,8 @@ pub(crate) fn reap_marker_at(boot_ms: Option<u64>) {
 }
 
 /// Tests that move the state directory (a process-wide env var), or need it to stay put, take turns on this.
-#[cfg(test)]
-pub(crate) static STATE_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+#[cfg(any(test, feature = "test-hooks"))]
+pub static STATE_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 // ---- upward slots (#848): what the binary guard and the Stop channel answer, filled by `init()` -----------------------
 

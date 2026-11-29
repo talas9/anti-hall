@@ -21,7 +21,7 @@ mod describe;
 mod history;
 mod impactcmp;
 mod insights;
-pub mod io;
+pub use ah_core::web::io;
 mod manage;
 pub mod mesh_events;
 pub mod pulse;

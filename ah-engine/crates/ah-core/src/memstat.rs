@@ -486,18 +486,20 @@ pub fn allocator_stats() -> serde_json::Value {
 
 /// What a request in progress has noted for its per-request log line.
 #[derive(Default)]
-pub(crate) struct Note {
-    pub(crate) checks: Vec<String>,
+pub struct Note {
+    /// The checks that ran in the request.
+    pub checks: Vec<String>,
     /// Per check call: its name, the most it grew the heap and the bytes it allocated (`diagnostics.check_mem`).
-    pub(crate) check_mem: Vec<(String, u64, u64)>,
-    pub(crate) transcript: Option<String>,
+    pub check_mem: Vec<(String, u64, u64)>,
+    /// The transcript path the request noted.
+    pub transcript: Option<String>,
 }
 
 thread_local! {
     /// Whether the per-request log is on for the request in progress on this thread.
-    pub(crate) static ON: Cell<bool> = const { Cell::new(false) };
+    pub static ON: Cell<bool> = const { Cell::new(false) };
     /// What the request in progress on this thread has noted so far.
-    pub(crate) static NOTE: RefCell<Note> = RefCell::new(Note::default());
+    pub static NOTE: RefCell<Note> = RefCell::new(Note::default());
 }
 
 /// A check of the request in progress on this thread allocated `alloc` bytes and grew the heap by at most `peak`.

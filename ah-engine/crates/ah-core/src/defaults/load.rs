@@ -530,7 +530,7 @@ fn finish(root: &Path, picks: Vec<Pick>, prev: Option<&Data>) -> Result<Data, De
     }
     let mut index: Vec<(&'static str, &'static Entry)> = entries.iter().map(|e| (e.key, *e)).collect();
     index.sort_by(|a, b| a.0.cmp(b.0));
-    for (k, _) in super::generated::REQUIRED {
+    for (k, _) in super::required() {
         if index.binary_search_by(|(x, _)| (*x).cmp(k)).is_err() {
             return Err(DefaultsError::new(
                 "missing_key",
@@ -555,7 +555,7 @@ pub fn load(root: &Path, prev: Option<&Data>) -> Result<Data, DefaultsError> {
 pub fn load_from(root: &Path, lkg_base: Option<&Path>, prev: Option<&Data>) -> Result<Data, DefaultsError> {
     let print = files_print(root);
     let d = Dirs::new(root, lkg_base);
-    let kinds: HashMap<&str, Kind> = super::generated::REQUIRED.iter().copied().collect();
+    let kinds: HashMap<&str, Kind> = super::required().iter().copied().collect();
     let mut first: Option<DefaultsError> = None;
     for base in [Layer::Edited, Layer::Lkg, Layer::Pristine] {
         if d.dir(base).is_none() {
@@ -1217,39 +1217,6 @@ mod tests {
         let e = load_from(&root, None, None).err().expect("a row that is not a list of entries is rejected");
         assert_eq!(e.code, "dispatch", "{e}");
         crate::discard::harmless(std::fs::remove_dir_all(&root));
-    }
-
-    #[test]
-    fn a_key_read_through_a_helper_cannot_go_missing() {
-        // review P1 #3: `defaults::env_var("done_file")` reads `env.done_file`; the first key scanner did not see it, so a
-        // plugin without it loaded and the dispatcher panicked on first use
-        for (file, name) in [("engine.toml", "env.done_file"), ("engine.toml", "files.log")] {
-            let root = plugin_copy("helperkey");
-            replace_table(&root, file, name, "");
-            let e = load_from(&root, None, None).err().unwrap_or_else(|| panic!("a plugin without {name} must be rejected"));
-            assert_eq!((e.code, e.key.as_str()), ("missing_key", name), "{e}");
-            crate::discard::harmless(std::fs::remove_dir_all(&root));
-        }
-    }
-
-    #[test]
-    fn a_wrong_type_or_out_of_range_value_is_rejected_not_read() {
-        // review P1 #2: these used to load and then panic in the reader (`num` of a string, a clamp the value breaks)
-        let cases = [
-            ("engine.toml", "daemon.queue", "[daemon.queue]\ndoc = \"Queue.\"\nvalue = \"sixteen\"\nenv = \"AH_ENGINE_QUEUE\"\n", "type"),
-            ("engine.toml", "daemon.accept_poll_ms", "[daemon.accept_poll_ms]\ndoc = \"Poll.\"\nvalue = true\n", "type"),
-            ("engine.toml", "daemon.queue", "[daemon.queue]\ndoc = \"Queue.\"\nvalue = 16\nmin = 32\nmax = 8\n", "range"),
-            ("engine.toml", "daemon.queue", "[daemon.queue]\ndoc = \"Queue.\"\nvalue = 4096\nmin = 1\nmax = 1024\n", "range"),
-            ("engine.toml", "daemon.queue", "[daemon.queue]\ndoc = \"Queue.\"\nvalue = 16\nmax = \"big\"\n", "range"),
-            ("dispatch.toml", "dispatch.guard_events", "[dispatch.guard_events]\ndoc = \"Guards.\"\nvalue = \"PreToolUse\"\n", "type"),
-        ];
-        for (file, key, with, code) in cases {
-            let root = plugin_copy("badvalue");
-            replace_table(&root, file, key, with);
-            let e = load_from(&root, None, None).err().unwrap_or_else(|| panic!("{key} = {with:?} must be rejected"));
-            assert_eq!((e.code, e.key.as_str()), (code, key), "{e}");
-            crate::discard::harmless(std::fs::remove_dir_all(&root));
-        }
     }
 
     // ---- failover: last-known-good, then pristine, then 75 ---------------------------------------------------------------

@@ -33,6 +33,21 @@ use std::path::{Path, PathBuf};
 /// (file suffix, substring of the offending line, reason it is structural).
 const ALLOW: &[(&str, &str, &str)] = &[
     (
+        "src/lib.rs",
+        "static ENGINE_INIT_BEFORE_MAIN",
+        "the pre-main hook of the lib unit-test processes (a function pointer in the init section): test plumbing, not a tunable",
+    ),
+    (
+        "src/lib.rs",
+        "static CORE_INIT_BEFORE_MAIN",
+        "the pre-main hook of the core crate unit-test processes (a function pointer in the init section): test plumbing, not a tunable",
+    ),
+    (
+        "src/discard.rs",
+        "static CAPTURED",
+        "the thread-local list of logged discards a test process captures, empty at start: test state, not a tunable",
+    ),
+    (
         "src/meshw/stages.rs",
         "static STAGES",
         "the thread-local record of one mesh send's stage times (GH #845), off (None) until the CLI front arms it: an initial empty state, not a tunable",

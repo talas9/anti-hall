@@ -10,13 +10,16 @@ mod advisor_mode;
 mod broad_kill;
 #[path = "../common/mod.rs"]
 mod common;
+mod core_upward;
 mod daemon_leak_guard;
+mod defaults_schema_keys;
 mod deploy_defaults_gate;
 mod event_budgets;
 mod fw1_command;
 mod invisible_channel;
 mod lane_waste;
 mod layering;
+mod procwatch_sweep;
 mod replies;
 mod registry;
 mod roles;

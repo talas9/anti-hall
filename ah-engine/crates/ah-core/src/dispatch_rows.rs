@@ -4,7 +4,7 @@ use crate::defaults::{self, V};
 use std::collections::HashMap;
 
 /// The table key of one host's event.
-pub(crate) fn key(host: &str, event: &str) -> String {
+pub fn key(host: &str, event: &str) -> String {
     format!("dispatch.hooks_{host}_{event}")
 }
 
@@ -15,7 +15,7 @@ pub fn hosts() -> Vec<&'static str> {
 
 /// The entry tables of a row's value, when it is a list of tables that each name a string `id` (and, when present, a string
 /// `command`: the table holds no Node text, the commands file does).
-pub(crate) fn rows_of(v: &'static V) -> Option<&'static [V]> {
+pub fn rows_of(v: &'static V) -> Option<&'static [V]> {
     let a = v.as_array()?;
     a.iter().all(|e| e.as_table().is_some() && e.get("id").and_then(V::as_str).is_some() && e.get("command").is_none_or(|c| c.as_str().is_some())).then_some(a)
 }

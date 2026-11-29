@@ -7,9 +7,12 @@ use crate::defaults;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
-pub(crate) static ON: AtomicBool = AtomicBool::new(false);
-pub(crate) static LINES: AtomicU64 = AtomicU64::new(0);
-pub(crate) static VIOLATIONS: AtomicU64 = AtomicU64::new(0);
+/// Public item of the extracted core crate (#848).
+pub static ON: AtomicBool = AtomicBool::new(false);
+/// Public item of the extracted core crate (#848).
+pub static LINES: AtomicU64 = AtomicU64::new(0);
+/// Public item of the extracted core crate (#848).
+pub static VIOLATIONS: AtomicU64 = AtomicU64::new(0);
 
 /// Whether debug mode is on in this process now.
 #[inline]
@@ -22,7 +25,8 @@ pub(crate) fn wanted(module: &str) -> bool {
     listed(&defaults::list("diagnostics.debug_modules"), module)
 }
 
-pub(crate) fn listed(list: &[&str], module: &str) -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn listed(list: &[&str], module: &str) -> bool {
     list.is_empty() || list.iter().any(|m| *m == module || (m.ends_with('/') && module.starts_with(m)))
 }
 

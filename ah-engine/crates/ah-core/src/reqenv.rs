@@ -141,18 +141,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_sender_pid_comes_from_the_daemon_never_from_the_client() {
-        let key = defaults::text("request_env.peer_pid_key");
-        // a client that writes the name itself is dropped by the allowlist
-        let sent = RequestEnv::from_pairs([("HOME", "/h"), (key, "4242")]);
-        assert_eq!(sent.get(key), None);
-        assert!(!crate::checks::git::util::Settings::from_env(&sent).env.contains_key(key), "no sender: a one-shot check starts at itself");
-        // the daemon's socket peer reaches the checks under it
-        let st = crate::checks::git::util::Settings::from_env(&sent.with_peer_pid(Some(77)));
-        assert_eq!(st.env.get(key).map(String::as_str), Some("77"));
-    }
-
-    #[test]
     fn only_allowlisted_names_survive() {
         let e = RequestEnv::from_pairs([("HOME", "/h"), ("ANTIHALL_X", "1"), ("CLAUDE_PLUGIN_OPTION_A", "b"), ("SECRET_TOKEN", "no"), ("AWS_KEY", "no")]);
         assert_eq!(e.get("HOME"), Some("/h"));
