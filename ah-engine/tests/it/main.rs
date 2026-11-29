@@ -14,6 +14,7 @@ mod core_upward;
 mod tasks_cache;
 mod agent_scan_host;
 mod jev_sweep_host;
+mod dsb_auto_archive_host;
 mod daemon_leak_guard;
 mod funnel_delivery;
 mod scan_upward;
