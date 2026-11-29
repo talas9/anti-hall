@@ -177,7 +177,7 @@ value = [
   '\b(?:shall|should)\s+i\b[^\n]{0,80}\?',
   '\blet\s+me\s+know\s+(?:if|whether|when|which)\b',
   '\bif\s+you(?:\s+would|\x27d)?\s+(?:like|want)(?:\s+(?:me\s+to|it))?,?\s+i\s+(?:can|could|will)\b',
-  '(?:^|[.!?:;\n]\s*|\b(?:just|please|simply|then|you|can|could|may|to)\s+)(?:say|reply)\s+(?:the\s+word|yes|go)\b',
+  '(?:^|[.!?:;,\n—–-]\s*|\b(?:just|please|simply|then|you|can|could|may|to)\s+)(?:say|reply)\s+(?:the\s+word|yes|go)\b',
 ]
 
 [afk.offer_tail_lines]

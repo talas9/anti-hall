@@ -108,7 +108,7 @@ fn offer_detector_ignores_a_stated_gate_and_keeps_real_offers() {
     for t in ["Start once the gate and the review say GO.", "It ships when the review says go.", "Merges after CI and the reviewer say GO."] {
         assert!(!offers(t), "{t}");
     }
-    for t in ["Reply yes to proceed.", "Just say the word.", "Done. You can say go and I will merge.", "Want me to merge it?"] {
+    for t in ["Reply yes to proceed.", "Just say the word.", "Done. You can say go and I will merge.", "Want me to merge it?", "I can do it, say go.", "Ready - say go.", "Ready — say the word."] {
         assert!(offers(t), "{t}");
     }
 }
