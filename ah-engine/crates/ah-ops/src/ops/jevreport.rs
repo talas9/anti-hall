@@ -16,7 +16,7 @@ use std::time::Instant;
 
 /// A run that could not finish (the rules script is off or failed, a file could not be written): the reason on stderr and the
 /// failure exit; nothing else is written.
-fn fail(why: &str) -> i32 {
+pub fn fail(why: &str) -> i32 {
     err(&(defaults::render("jevrep.msg_fail", &[("why", &why)]) + "\n"));
     defaults::num("jevrep.fail_exit") as i32
 }
@@ -24,13 +24,13 @@ fn fail(why: &str) -> i32 {
 // ---- the credit balance ------------------------------------------------------------------------------------------------
 
 /// A number as `JSON.stringify` writes it.
-fn jnum(f: f64) -> String {
+pub fn jnum(f: f64) -> String {
     crate::checks::jsport::num::to_js_string(f)
 }
 
 /// JavaScript's `StringToNumber`: trimmed, empty is 0, `0x` / `0o` / `0b` integer literals (no sign), `Infinity` with an
 /// optional sign, else a decimal literal; anything else is NaN.
-fn js_string_number(s: &str) -> f64 {
+pub fn js_string_number(s: &str) -> f64 {
     let t = s.trim_matches(crate::jev::is_js_whitespace);
     if t.is_empty() {
         return 0.0;
@@ -58,7 +58,7 @@ fn js_string_number(s: &str) -> f64 {
 }
 
 /// `Number(v)` for every shape a JSON answer can hold.
-fn js_number(v: &Value) -> f64 {
+pub fn js_number(v: &Value) -> f64 {
     match v {
         Value::Null => 0.0,
         Value::Bool(b) => f64::from(u8::from(*b)),
@@ -70,7 +70,7 @@ fn js_number(v: &Value) -> f64 {
 }
 
 /// The result object of one balance request, in Node's key order, without the `cached` mark.
-fn balance_request(settings: &JevSettings, transport: &dyn Transport) -> String {
+pub fn balance_request(settings: &JevSettings, transport: &dyn Transport) -> String {
     let reason = |r: &str, ms: Option<u128>| -> String {
         match ms {
             Some(ms) => format!("{{\"ok\":false,\"reason\":{},\"ms\":{ms}}}", crate::jev::question::json_str(r)),
@@ -135,7 +135,7 @@ fn balance_request(settings: &JevSettings, transport: &dyn Transport) -> String 
 
 /// `getCreditBalanceCached`: the result as JSON text (with the `cached` mark), and the cache file's new text when it changed;
 /// `None` when the rules script could not run.
-fn credit_text(real_home: &Path, now: u64, transport: &dyn Transport) -> Option<(String, Option<String>)> {
+pub fn credit_text(real_home: &Path, now: u64, transport: &dyn Transport) -> Option<(String, Option<String>)> {
     let base = base_of(real_home);
     let cache_path = base.join(defaults::text("jevrep.credits_cache_file"));
     let cache_text = read_one(&cache_path);
@@ -154,14 +154,16 @@ fn credit_text(real_home: &Path, now: u64, transport: &dyn Transport) -> Option<
 
 // ---- the writes -------------------------------------------------------------------------------------------------------
 
-fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
+/// Public item of the extracted core crate (#848).
+pub fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     std::fs::OpenOptions::new().append(true).create(true).open(path)?.write_all(line.as_bytes())
 }
 
-fn rewrite_audit(path: &Path, lines: &[String]) -> std::io::Result<()> {
+/// Public item of the extracted core crate (#848).
+pub fn rewrite_audit(path: &Path, lines: &[String]) -> std::io::Result<()> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -176,7 +178,8 @@ fn rewrite_audit(path: &Path, lines: &[String]) -> std::io::Result<()> {
     remove_if_there(&PathBuf::from(format!("{}.{}", path.display(), defaults::text("jevrep.audit_backup_gen"))))
 }
 
-fn remove_if_there(p: &Path) -> std::io::Result<()> {
+/// Public item of the extracted core crate (#848).
+pub fn remove_if_there(p: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(p) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -184,7 +187,7 @@ fn remove_if_there(p: &Path) -> std::io::Result<()> {
 }
 
 /// Write the credit cache the way Node does: a temporary file beside it, renamed over it; best effort.
-fn write_cache(path: &Path, text: &str) {
+pub fn write_cache(path: &Path, text: &str) {
     let tmp = PathBuf::from(format!("{}.tmp.{}", path.display(), std::process::id()));
     if let Some(dir) = path.parent() {
         crate::discard::harmless(std::fs::create_dir_all(dir)); // keep: the cache is best effort, as Node's
@@ -198,7 +201,8 @@ fn write_cache(path: &Path, text: &str) {
 
 // ---- the command ------------------------------------------------------------------------------------------------------
 
-fn s(v: &Value, key: &str) -> Option<String> {
+/// Public item of the extracted core crate (#848).
+pub fn s(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
@@ -207,7 +211,8 @@ pub fn run_cmd(p: &Parsed) -> i32 {
     run_with(p, &HttpTransport::new())
 }
 
-pub(crate) fn run_with(p: &Parsed, transport: &dyn Transport) -> i32 {
+/// Public item of the extracted core crate (#848).
+pub fn run_with(p: &Parsed, transport: &dyn Transport) -> i32 {
     let env = env_snapshot();
     let real_home = PathBuf::from(home(&env));
     let argv = &p.raw;
@@ -271,7 +276,7 @@ pub(crate) fn run_with(p: &Parsed, transport: &dyn Transport) -> i32 {
 }
 
 /// Run the script over the data and carry out what it asks for.
-fn finish(input: &Value, label_path: Option<PathBuf>, audit_path: Option<PathBuf>, base: &Path, cache: Option<(PathBuf, String)>) -> i32 {
+pub fn finish(input: &Value, label_path: Option<PathBuf>, audit_path: Option<PathBuf>, base: &Path, cache: Option<(PathBuf, String)>) -> i32 {
     let Some(res) = rules("jevReportRun", input) else { return fail(defaults::text("jevrep.why_script")) };
     // a failed write says so the way the Node script does (its message, exit 1) and prints nothing else
     if let (Some(line), Some(p)) = (s(&res, "appendLabel"), label_path.as_ref())

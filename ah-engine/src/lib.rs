@@ -6,34 +6,19 @@
 #![allow(clippy::indexing_slicing)]
 #![recursion_limit = "256"]
 #![allow(rustdoc::broken_intra_doc_links, rustdoc::private_intra_doc_links, rustdoc::invalid_html_tags, rustdoc::redundant_explicit_links)]
-pub mod audit;
 pub mod cli;
-pub mod currency;
 pub mod daemon;
 pub mod debug;
-#[cfg(feature = "diag")]
-pub mod diag;
 pub mod dispatch;
 pub mod docs;
-pub mod doctor;
 pub mod gitcache;
 pub mod handovers;
-pub mod hooksgen;
-pub mod memdiag;
-pub mod migration;
-pub mod nodeback;
-pub mod operator;
 pub mod overload;
-pub mod ops;
 pub mod agents;
 /// Process watch: orphan sweep, resource and disk warnings.
-pub mod refresh;
 pub mod schedule;
 pub mod script;
-pub mod setup;
 pub mod skillgen;
-pub mod web;
-pub mod webcli;
 
 /// The generated schema of this build (what `init()` installs): the settings keys the engine's sources read, collected by `build.rs`.
 pub fn generated_schema() -> &'static [(&'static str, defaults::Kind)] {
@@ -189,4 +174,7 @@ pub use ah_mesh::*;
 pub use ah_script::*;
 pub use ah_agents::*;
 pub use ah_checks::*;
+pub use ah_ops::*;
 pub use ah_checks::checks;
+pub use ah_ops::setup;
+pub use ah_ops::web;

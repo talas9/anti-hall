@@ -6,6 +6,7 @@ default-run = "ah-engine"
 license.workspace = true
 
 [dependencies]
+ah-ops = { path = "crates/ah-ops" }
 ah-checks = { path = "crates/ah-checks" }
 ah-agents = { path = "crates/ah-agents" }
 ah-script = { path = "crates/ah-script" }
@@ -43,7 +44,7 @@ tikv-jemalloc-sys = { workspace = true }
 [features]
 # Developer diagnostics only (never in a release build): `ah-engine diag heap` reports heap peak/current bytes per check,
 # measured with the dhat allocator. Off by default; see docs/DEVELOPMENT.md.
-diag = ["dep:dhat"]
+diag = ["dep:dhat", "ah-ops/diag"]
 
 [dev-dependencies]
 ah-core = { path = "crates/ah-core", features = ["test-hooks"] }
@@ -56,6 +57,7 @@ ah-tasks = { path = "crates/ah-tasks", features = ["test-hooks"] }
 ah-script = { path = "crates/ah-script", features = ["test-hooks"] }
 ah-agents = { path = "crates/ah-agents", features = ["test-hooks"] }
 ah-checks = { path = "crates/ah-checks", features = ["test-hooks"] }
+ah-ops = { path = "crates/ah-ops", features = ["test-hooks"] }
 insta = { workspace = true }
 proptest = { workspace = true }
 criterion = { workspace = true }

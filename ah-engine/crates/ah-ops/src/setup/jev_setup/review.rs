@@ -503,13 +503,13 @@ fn compute_due(home: &Path, s: &JevSettings, after: f64, min: f64) -> Result<Com
 
 /// The reviews due for the SessionStart hook: `(id, whole days in shadow, decisions)`
 /// per due integration, in schema order. `after` and `min` are the already-resolved `jev.reviewAfterDays` / `jev.reviewMinDecisions`.
-pub(crate) fn hook_review_due(home: &Path, env: &crate::jev::settings::Env, after: f64, min: f64) -> Result<Vec<(String, f64, f64)>, String> {
+pub fn hook_review_due(home: &Path, env: &crate::jev::settings::Env, after: f64, min: f64) -> Result<Vec<(String, f64, f64)>, String> {
     let s = JevSettings::resolve(home, Sources::load(home, env.clone()));
     compute_due(home, &s, after, min).map(|c| c.due.into_iter().map(|d| (d.id, d.days, d.decisions)).collect())
 }
 
 /// `recordReminderShown(home, ids)`: one `reminder-shown` row in the review metrics log (best effort).
-pub(crate) fn hook_reminder_shown(home: &Path, ids: &[String]) {
+pub fn hook_reminder_shown(home: &Path, ids: &[String]) {
     if ids.is_empty() {
         return;
     }

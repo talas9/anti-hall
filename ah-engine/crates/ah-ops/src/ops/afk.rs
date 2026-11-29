@@ -10,15 +10,17 @@ use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
 /// The per-user state directory the check writes under (`<home>/<replykit.state_dir>`).
-fn state_dir(home: &str) -> PathBuf {
+pub fn state_dir(home: &str) -> PathBuf {
     Path::new(home).join(defaults::text("replykit.state_dir"))
 }
 
-fn flag_path(home: &str) -> PathBuf {
+/// Public item of the extracted core crate (#848).
+pub fn flag_path(home: &str) -> PathBuf {
     state_dir(home).join(defaults::text("afk.flag_file"))
 }
 
-fn read_json(path: &Path) -> Option<Map<String, Value>> {
+/// Public item of the extracted core crate (#848).
+pub fn read_json(path: &Path) -> Option<Map<String, Value>> {
     let text = std::fs::read_to_string(path).ok()?;
     match serde_json::from_str::<Value>(&text).ok()? {
         Value::Object(m) => Some(m),
@@ -26,7 +28,8 @@ fn read_json(path: &Path) -> Option<Map<String, Value>> {
     }
 }
 
-fn write_flag(home: &str, held: &crate::checks::guardkit::nodelock::Held, flag: &Map<String, Value>) -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn write_flag(home: &str, held: &crate::checks::guardkit::nodelock::Held, flag: &Map<String, Value>) -> bool {
     let path = flag_path(home);
     let infix = defaults::text("afk.fence_infix");
     let res = std::fs::create_dir_all(state_dir(home)).and_then(|()| {
@@ -45,11 +48,13 @@ fn write_flag(home: &str, held: &crate::checks::guardkit::nodelock::Held, flag: 
     }
 }
 
-fn is_on(flag: Option<&Map<String, Value>>) -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn is_on(flag: Option<&Map<String, Value>>) -> bool {
     flag.and_then(|f| f.get("on")).and_then(Value::as_bool) == Some(true)
 }
 
-fn field(flag: &Map<String, Value>, key: &str) -> String {
+/// Public item of the extracted core crate (#848).
+pub fn field(flag: &Map<String, Value>, key: &str) -> String {
     match flag.get(key) {
         Some(Value::String(s)) => s.clone(),
         Some(v) => v.to_string(),
@@ -57,17 +62,19 @@ fn field(flag: &Map<String, Value>, key: &str) -> String {
     }
 }
 
-fn since(flag: &Map<String, Value>) -> String {
+/// Public item of the extracted core crate (#848).
+pub fn since(flag: &Map<String, Value>) -> String {
     let ms = flag.get("since").and_then(Value::as_i64).unwrap_or_default();
     crate::checks::taskkit::time::iso(ms)
 }
 
-fn now_ms() -> i64 {
+/// Public item of the extracted core crate (#848).
+pub fn now_ms() -> i64 {
     crate::checks::taskkit::time::now_ms()
 }
 
 /// Print `text` (and a JSON object with it under `--json`).
-fn say(p: &Parsed, text: &str, extra: Value) {
+pub fn say(p: &Parsed, text: &str, extra: Value) {
     if p.json {
         let mut v = extra;
         if let Value::Object(m) = &mut v {
@@ -83,7 +90,7 @@ fn say(p: &Parsed, text: &str, extra: Value) {
 /// read and written with no hook in between. The lock is retried for `afk.cli_lock_wait_ms` and a live holder is never taken
 /// over; when it stays busy nothing runs (`None`): the command never writes without the lock, so a hook paused inside it cannot
 /// overwrite this command's write with its stale copy.
-fn locked<T>(home: &str, f: impl FnOnce(&crate::checks::guardkit::nodelock::Held) -> T) -> Option<T> {
+pub fn locked<T>(home: &str, f: impl FnOnce(&crate::checks::guardkit::nodelock::Held) -> T) -> Option<T> {
     let path = state_dir(home).join(defaults::text("afk.lock_file"));
     let params = crate::checks::guardkit::nodelock::Params::from_group("afk").map(|mut p| {
         p.wait_ms = defaults::num("afk.cli_lock_wait_ms");
@@ -103,7 +110,7 @@ fn locked<T>(home: &str, f: impl FnOnce(&crate::checks::guardkit::nodelock::Held
 }
 
 /// `locked`, or the busy message and exit 1 when the lock stayed busy.
-fn locked_or_busy(home: &str, f: impl FnOnce(&crate::checks::guardkit::nodelock::Held) -> i32) -> i32 {
+pub fn locked_or_busy(home: &str, f: impl FnOnce(&crate::checks::guardkit::nodelock::Held) -> i32) -> i32 {
     locked(home, f).unwrap_or_else(|| {
         err(&(defaults::text("afk.msg_lock_busy").to_string() + "\n"));
         1
@@ -112,7 +119,7 @@ fn locked_or_busy(home: &str, f: impl FnOnce(&crate::checks::guardkit::nodelock:
 
 /// The owner ran `afk off` / `back`: they are present now, so idle detection does not start a new AFK right after. Presence never
 /// moves backwards (a newer time already recorded stays).
-fn mark_present(home: &str) {
+pub fn mark_present(home: &str) {
     let path = state_dir(home).join(defaults::text("afk.presence_file"));
     crate::discard::harmless(std::fs::create_dir_all(state_dir(home))); // keep: a missing directory surfaces as the write error below
     let now = now_ms();
@@ -125,11 +132,12 @@ fn mark_present(home: &str) {
 }
 
 /// Start AFK (manual); `false` when the flag could not be written.
-fn turn_on(p: &Parsed, home: &str) -> i32 {
+pub fn turn_on(p: &Parsed, home: &str) -> i32 {
     locked_or_busy(home, |held| turn_on_locked(p, home, held))
 }
 
-fn turn_on_locked(p: &Parsed, home: &str, held: &crate::checks::guardkit::nodelock::Held) -> i32 {
+/// Public item of the extracted core crate (#848).
+pub fn turn_on_locked(p: &Parsed, home: &str, held: &crate::checks::guardkit::nodelock::Held) -> i32 {
     let cur = read_json(&flag_path(home));
     if let Some(f) = cur.as_ref().filter(|f| is_on(Some(f))) {
         say(p, &defaults::render("afk.msg_already", &[("how", &field(f, "how")), ("since", &since(f))]), json!({"on": true}));
@@ -156,7 +164,7 @@ fn turn_on_locked(p: &Parsed, home: &str, held: &crate::checks::guardkit::nodelo
 }
 
 /// The progress files the sessions of the current AFK period recorded (their `afk-sess-*` state files), bounded.
-fn session_files(home: &str, epoch: &str) -> Vec<Value> {
+pub fn session_files(home: &str, epoch: &str) -> Vec<Value> {
     let prefix = defaults::text("afk.session_prefix");
     let max_files = defaults::num("afk.digest_max_files") as usize;
     let max_bytes = defaults::num("afk.read_max_bytes");
@@ -181,7 +189,7 @@ fn session_files(home: &str, epoch: &str) -> Vec<Value> {
 }
 
 /// The last `max` bytes of a file as text, `null` when it cannot be read.
-fn tail_text(path: &Path, max: u64) -> Value {
+pub fn tail_text(path: &Path, max: u64) -> Value {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut f) = std::fs::File::open(path) else { return Value::Null };
     let len = f.metadata().map(|m| m.len()).unwrap_or_default();
@@ -196,7 +204,7 @@ fn tail_text(path: &Path, max: u64) -> Value {
 }
 
 /// The digest text, entry count and NEEDS OWNER bullet count of the AFK period `epoch` (the plugin script renders it).
-pub(crate) fn digest(home: &str, epoch: &str) -> (String, u64, u64) {
+pub fn digest(home: &str, epoch: &str) -> (String, u64, u64) {
     let cfg: Map<String, Value> =
         defaults::with_prefix("afk.").into_iter().filter_map(|e| e.key.strip_prefix("afk.").map(|k| (k.to_string(), e.value.to_json()))).collect();
     let input = json!({"cfg": Value::Object(cfg), "files": session_files(home, epoch)});
@@ -211,14 +219,15 @@ pub(crate) fn digest(home: &str, epoch: &str) -> (String, u64, u64) {
 }
 
 /// End AFK; with `print_digest`, print the digest of the period that ended (or of the last one). Owner presence is refreshed.
-fn turn_off(p: &Parsed, home: &str, print_digest: bool) -> i32 {
+pub fn turn_off(p: &Parsed, home: &str, print_digest: bool) -> i32 {
     // presence first, without the lock (it only moves forward): when a paused hook keeps the lock busy, this is the signal its
     // pending idle entry re-checks right before it publishes (GH #426)
     mark_present(home);
     locked_or_busy(home, |held| turn_off_locked(p, home, print_digest, held))
 }
 
-fn turn_off_locked(p: &Parsed, home: &str, print_digest: bool, held: &crate::checks::guardkit::nodelock::Held) -> i32 {
+/// Public item of the extracted core crate (#848).
+pub fn turn_off_locked(p: &Parsed, home: &str, print_digest: bool, held: &crate::checks::guardkit::nodelock::Held) -> i32 {
     let Some(mut f) = read_json(&flag_path(home)) else {
         say(p, defaults::text("afk.msg_not_on"), json!({"on": false}));
         return 0;

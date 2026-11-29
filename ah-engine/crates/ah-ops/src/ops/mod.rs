@@ -16,20 +16,20 @@
 //! Where the Node tool's behaviour cannot be reproduced exactly (a lock held by a live writer, a repository layout the
 //! resolver cannot classify) the command writes nothing, says so on stderr and exits with the deferral code, so the Node
 //! command can be run instead.
-pub(crate) mod afk;
+pub mod afk;
 pub(crate) mod ahconfig;
 pub(crate) mod allow;
-pub(crate) mod codex;
+pub mod codex;
 pub(crate) mod cwbaseline;
 pub(crate) mod defect;
 pub(crate) mod dispatch_report;
 pub(crate) mod finding_dedup;
-pub(crate) mod jevreport;
+pub mod jevreport;
 pub(crate) mod js;
 pub(crate) mod jsio;
 pub(crate) mod phase;
 pub(crate) mod settings;
-pub(crate) mod slcfg;
+pub mod slcfg;
 pub(crate) mod statusline;
 
 pub(crate) use crate::envsnap::{env_snapshot, plugin_root};

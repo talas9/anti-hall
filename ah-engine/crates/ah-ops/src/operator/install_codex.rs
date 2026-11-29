@@ -92,7 +92,7 @@ fn ensure_hooks_feature(toml: &str) -> Result<String, String> {
 }
 
 /// Write `content` to `file` when it differs (a copy of the old file first); `true` when it differs.
-pub(crate) fn write_changed(file: &Path, content: &str, dry_run: bool) -> Result<bool, String> {
+pub fn write_changed(file: &Path, content: &str, dry_run: bool) -> Result<bool, String> {
     let old = match std::fs::read(file) {
         Ok(b) => Some(b),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
