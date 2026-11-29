@@ -217,8 +217,9 @@ fn a_taken_number_is_refused_with_the_next_free_one() {
     let s = Scratch::new("dup");
     s.live(&[("1", "T-3 [P1] Review the plan", "pending", "")]);
     let out = s.create("T-3 [P1] Something else");
-    // a LIVE holder is renamed (its id), not worked around with a new number
-    assert!(blocked(&out) && out.contains("taskId=1 subject="), "{out}");
+    let out = format!("{out}{}", s.details());
+    // a LIVE holder: the next free number AND renaming the holder are both offered
+    assert!(blocked(&out) && out.contains("taskId=1 to rename") && out.contains("T-4 [P1] Something else"), "{out}");
     // a store-only holder (no live task) keeps the free-number step
     let s2 = Scratch::new("dup2");
     s2.live(&[("9", "T-1 [P1] Unrelated", "pending", "")]);
@@ -294,6 +295,14 @@ fn a_renamed_blocked_task_and_a_task_renamed_into_its_old_number_both_survive() 
     let row = rows(&st, 8);
     assert_eq!(row.len(), 1, "saved under the NEW number: {st}");
     assert_eq!((row[0]["title"].as_str(), row[0]["state"].as_str(), row[0]["id"].as_str()), (Some("Rotate VIN fails"), Some("blocked"), Some("86")));
+    // the intermediate sync: #108 renamed to T-10 while #86 is still live as T-10 (both live at once): both survive, Rotate stays blocked
+    s.live(&[("108", "T-10 [P2] Android online mode", "pending", "")]);
+    s.post_update(json!({"taskId": "108", "subject": "T-10 [P2] Android online mode"}));
+    let mid = s.store();
+    let mt = titles(&mid);
+    assert!(mt.iter().any(|t| t == "Rotate VIN fails") && mt.iter().any(|t| t == "Android online mode"), "both survive while both are live: {mid}");
+    let rot_mid = rows(&mid, 8);
+    assert_eq!((rot_mid.len(), rot_mid[0]["title"].as_str(), rot_mid[0]["state"].as_str()), (1, Some("Rotate VIN fails"), Some("blocked")), "{mid}");
     // the same batch: #108 takes T-10 and the ordered delete of #86 lands
     s.live(&[("108", "T-10 [P2] Android online mode", "pending", "")]);
     std::fs::remove_file(s.home().join(".claude/tasks/session-0a1b2c3d/86.json")).unwrap();
@@ -346,13 +355,45 @@ fn a_save_onto_a_done_rows_number_archives_it_and_writes_a_new_row() {
     assert!(!out.contains("Groups re-formation"), "{out}");
 }
 
+/// A backlog row pulled live (its create passes and reserves the row, state window) and then retitled is that same row: matched by its
+/// number, never stranded as a backlog twin that outranks new tasks.
+#[test]
+fn a_backlog_row_pulled_live_and_retitled_is_not_stranded() {
+    let s = Scratch::new("pulled");
+    s.seed_store(SID, &[(10, 1, "Rotate VIN fails", "backlog")]);
+    let out = s.create("T-10 [P1] Rotate VIN fails");
+    assert!(!blocked(&out), "{out}");
+    s.live(&[("108", "T-10 [P1] Rotate VIN fails (field check)", "pending", "")]);
+    s.post_update(json!({"taskId": "108", "subject": "T-10 [P1] Rotate VIN fails (field check)"}));
+    let st = s.store();
+    let r10 = rows(&st, 10);
+    assert_eq!((r10.len(), r10[0]["id"].as_str(), r10[0]["state"].as_str()), (1, Some("108"), Some("window")), "{st}");
+    assert_eq!(st["tasks"].as_array().unwrap().len(), 1, "no stranded backlog twin: {st}");
+}
+
+/// A failed or unverified store save tells the agent: the task stays live, never ordered deleted.
+#[test]
+fn a_failed_store_save_tells_the_agent_and_never_orders_the_delete() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Scratch::new("savefail");
+    s.live(&[("86", "T-10 [P1] Rotate VIN fails", "pending", "")]);
+    let dir = s.store_path(SID).parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let call = json!({"taskId": "86", "status": "pending", "metadata": {"blockedOn": "needs field verification"}});
+    let out = s.run(&s.payload("PreToolUse", "TaskUpdate", call), &[("ANTIHALL_TASK_WINDOW_BLOCKED_KEEP", "0")]);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(blocked(&out) && out.contains("could not be saved") && out.contains("do not delete it") && !out.contains("status=deleted"), "{out}");
+}
+
 /// A dup block on a number a LIVE task holds orders renaming that holder (its id), not a new number.
 #[test]
 fn a_taken_number_orders_renaming_the_live_holder() {
     let s = Scratch::new("holder");
     five_live(&s);
     let out = s.create("T-2 [P0] Something else");
-    assert!(blocked(&out) && out.contains("taskId=2 subject="), "{out}");
+    let out = format!("{out}{}", s.details());
+    assert!(blocked(&out) && out.contains("taskId=2 to rename") && out.contains("TaskCreate subject=\"T-6 [P0] Something else\""), "{out}");
 }
 
 /// A task a LIVE agent works (in progress, its owner names a running agent) is covered, not parked: its blockedOn is never refused or

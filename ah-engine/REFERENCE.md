@@ -5540,13 +5540,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `task_window.instead_create` | `TaskCreate subject="{subject}"` |  |  | Do instead of a malformed create; `{subject}` is the expected subject. |
 | `task_window.instead_drift` | `TaskCreate subject="{subject}" (load the saved window first)` |  |  | Do instead: load the saved window; `{subject}` the first saved window subject. |
 | `task_window.instead_dup` | `use a free T-<n> number, or update the task that already has this one.` |  |  | The step that clears the number-taken block, as the generated rules reference lists it. |
-| `task_window.instead_dup_holder` | `TaskUpdate taskId={holder} subject="T-<n> [P<0-3>] title" (rename the holder)...` |  |  | Do instead when a LIVE task holds the number the call asks for; `{holder}` the live task's id, `{skill}` the reconcile skill. Renaming the holder frees the number. |
+| `task_window.instead_dup_holder` | `TaskCreate subject="{next}" (next free number), or TaskUpdate taskId={holder}...` |  |  | Do instead when a LIVE task holds the number the call asks for; `{next}` the new task's subject under the next free number, `{holder}` the live task's id, `{skill}` the reconcile skill. Offers both: take the free number, or rename the holder. |
 | `task_window.instead_format` | `give the task a subject of the form `T-<n> [P<0-3>] title` (TaskCreate or Tas...` |  |  | The step that clears the malformed-subject block, as the generated rules reference lists it (the block itself shows instead_create or instead_rename with the exact subject). |
 | `task_window.instead_full` | `finish or move a window task first; rewriting the whole list? run {skill} once.` |  |  | Do instead when the window is full; `{skill}` the reconcile skill. |
 | `task_window.instead_import` | `TaskCreate its window tasks yourself, or run {skill} if loaded` |  |  | Do now: import the snapshot by hand; `{skill}` the reconcile skill (an option only: a session started before it was installed does not have it loaded). Kept short: the visible line is cut near 115 units. |
 | `task_window.instead_order` | `TaskCreate subject="{subject}" first.` |  |  | Do instead: pull the backlog task first; `{subject}` its subject. |
 | `task_window.instead_owner` | `TaskUpdate taskId={id} status=in_progress owner="{owner}"` |  |  | Do instead; `{id}` the task id, `{owner}` task_window.owner_hint. |
 | `task_window.instead_rename` | `TaskUpdate taskId={id} subject="{subject}"` |  |  | Do instead of a malformed rename; `{id}` the task id, `{subject}` the expected subject. |
+| `task_window.instead_save_failed` | `keep task {id} live and do not delete it; retry the blocked update later.` |  |  | Do instead when the save failed; `{id}` the task id. The task stays live. |
 | `task_window.lock_group` | `advisor` |  |  | The defaults group whose lock_* keys time the store lock. |
 | `task_window.lock_rel` | `.anti-hall/task-window/{sid}.flock` |  |  | The lock file (relative to the home, under paths.base_dir) that serialises store updates of one session; `{sid}` is the session key. |
 | `task_window.lock_wait_ms` | `400` |  | ms | How long a task call waits for the store lock. A call that cannot take it writes nothing and enforces only the rules that need no store (format, owner). |
@@ -5584,6 +5585,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `task_window.what_import` | `resumed list not imported from {path}.` |  |  | Block: a resumed session has only a markdown task snapshot; `{path}` the handover state file. |
 | `task_window.what_order` | `T-{bn} [P{bp}] in the backlog outranks T-{n} [P{p}].` |  |  | Block: a backlog task outranks the new one; `{n}`/`{p}` the new task, `{bn}`/`{bp}` the backlog one. |
 | `task_window.what_owner` | `task {id} goes in progress with no owner.` |  |  | Block: an in-progress task with no owner; `{id}` the task id. |
+| `task_window.what_save_failed` | `T-{n} could not be saved to the backlog store.` |  |  | Block: the blocked task could not be saved to the backlog store (write failed or the saved row does not read back); `{n}` its number. |
 
 ### task_guards.toml / taskkit
 

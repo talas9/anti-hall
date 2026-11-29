@@ -334,11 +334,12 @@ function twPre(p, tool, inp) {
       var saved = twSaveRow(st, tpr, S.blocked, { blockedOn: reason, owner: String(target.owner || ''), id: id }, now, live);
       // a rename leaves the task's old row behind in the window: archive it (kept), the blocked row is the task now
       st.tasks.forEach(function (it) { if (it !== saved.row && it.id === id && it.state === S.window && it.n !== saved.row.n) { it.state = S.dropped; it.archived = true; } });
-      if (!twWrite(sp, st)) return null; // never ordered deleted unless saved
+      var failed = function () { return twBlock('save_failed', twR('what_save_failed', { n: String(saved.row.n) }), twR('instead_save_failed', { id: id })); };
+      if (!twWrite(sp, st)) { twMetric('save_unverified'); return failed(); } // never ordered deleted unless saved; the agent is told
       // ... and never ordered deleted unless the saved row reads back: same task id, same title, same state
       var back = twReadAbs(sp.root + '/' + sp.rel, sid), ok = false;
       if (back !== null && !back.absent) back.v.tasks.forEach(function (it) { if (it.n === saved.row.n && it.archived !== true && it.id === id && it.title === saved.row.title && it.state === S.blocked) ok = true; });
-      if (!ok) { twMetric('save_unverified'); return null; }
+      if (!ok) { twMetric('save_unverified'); return failed(); }
       tpr = { n: saved.row.n, p: saved.row.p, title: saved.row.title };
       if (shown < keep) { twMetric('blocked_kept'); return null; } // saved, and it stays visible
       return twBlock('block_blocked', twR('what_blocked', { n: String(tpr.n), keep: String(keep) }), twR('instead_blocked', { id: id }));
@@ -354,7 +355,7 @@ function twPre(p, tool, inp) {
     if (taken !== null) {
       write();
       // a LIVE holder is renamed (or the whole list rewritten once); a store-only holder keeps the free-number step
-      return twBlock('block_dup', twR('what_dup', { n: String(pr.n), other: tk.oneLine(taken, ah.cfgNum('task_window.title_max')) }), holder !== '' ? twR('instead_dup_holder', { holder: holder, skill: twC('reconcile_skill') }) : twR('instead_create', { subject: twSubject(twNextN(st, live), pr.p, pr.title) }));
+      return twBlock('block_dup', twR('what_dup', { n: String(pr.n), other: tk.oneLine(taken, ah.cfgNum('task_window.title_max')) }), holder !== '' ? twR('instead_dup_holder', { next: twSubject(twNextN(st, live), pr.p, pr.title), holder: holder, skill: twC('reconcile_skill') }) : twR('instead_create', { subject: twSubject(twNextN(st, live), pr.p, pr.title) }));
     }
     // a resumed session loads its saved window first
     if (st.resumed === true) {
