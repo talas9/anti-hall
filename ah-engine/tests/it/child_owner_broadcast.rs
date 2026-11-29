@@ -1,0 +1,184 @@
+//! An unread owner broadcast (urgent or needing a reply) is pushed into a child's prompt as an order, once per row. Drives the shipped
+//! `devswarm-child-turn` check and `mesh send` in a scratch checkout with a real store: the owner's urgent broadcast renders the order,
+//! the same seq on the next turn renders nothing, and another child's urgent broadcast or a calm owner broadcast renders no order.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+const CHILD_ENV: [(&str, &str); 4] =
+    [("DEVSWARM_REPO_ID", "r1"), ("DEVSWARM_SOURCE_BRANCH", "feat/x"), ("DEVSWARM_BUILDER_ID", "b-1"), ("DEVSWARM_AI_AGENT", "claude")];
+const ORDER: &str = "the owner broadcast to every workspace";
+
+struct Child {
+    dir: PathBuf,
+    repo: PathBuf,
+    /// The child's own linked worktree of `repo` (the Primary is `repo` itself).
+    child: PathBuf,
+}
+
+impl Child {
+    fn new(name: &str) -> Child {
+        let dir = crate::common::testtmp::path(format!("aha-ownerbc-{name}-{}", std::process::id()));
+        ah_engine::discard::harmless(std::fs::remove_dir_all(&dir));
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(dir.join(".anti-hall/ah-engine")).unwrap();
+        assert!(Command::new("git").args(["init", "-q"]).arg(&repo).status().unwrap().success());
+        let git = |args: &[&str]| {
+            let st = Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t.invalid"]).arg("-C").arg(&repo).args(args).status().unwrap();
+            assert!(st.success(), "git {args:?}");
+        };
+        git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+        let child = dir.join("child");
+        git(&["worktree", "add", "-q", child.to_str().unwrap(), "-b", "feat/x"]);
+        Child { dir, repo, child }
+    }
+
+    fn base(&self, c: &mut Command) {
+        c.env_clear()
+            .env("AH_ENGINE_PLUGIN_ROOT", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", &self.dir)
+            .env("AH_ENGINE_DIR", self.dir.join(".anti-hall/ah-engine"));
+    }
+
+    /// `ah-engine mesh send` from `sender` (None: the child itself) in the scratch checkout; the send refreshes the summary.
+    fn send(&self, sender: Option<&str>, args: &[&str]) {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        c.args(["mesh", "send"]).args(args).current_dir(if sender.is_some() { &self.repo } else { &self.child });
+        self.base(&mut c);
+        match sender {
+            Some(s) => c.env("AH_MESH_SENDER", s),
+            None => c.envs(CHILD_ENV.iter().copied()),
+        };
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "send {args:?}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// `ah-engine mesh <args>` run as the child in its own worktree; the JSON it prints.
+    fn mesh(&self, args: &[&str]) -> serde_json::Value {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        c.arg("mesh").args(args).current_dir(&self.child).stdin(Stdio::null());
+        self.base(&mut c);
+        c.envs(CHILD_ENV.iter().copied());
+        let out = c.output().unwrap();
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("mesh {args:?}: {e}: {}", String::from_utf8_lossy(&out.stdout)))
+    }
+
+    /// The child's `read-primary`; the words of the `ackCommand` it returns (the verb after the launcher path).
+    fn read(&self) -> Vec<String> {
+        let read = self.mesh(&["inbox", "read-primary", "b-1"]);
+        let ack = read["ackCommand"].as_str().unwrap_or_else(|| panic!("no ackCommand: {read}")).to_string();
+        let rest = ack.rsplit_once('\'').map_or(ack.as_str(), |(_, r)| r);
+        let words: Vec<String> = rest.split_whitespace().map(str::to_string).collect();
+        assert_eq!(words.first().map(String::as_str), Some("mesh"), "ackCommand shape: {ack}");
+        words[1..].to_vec()
+    }
+
+    /// Run an `ackCommand` the child got from [`read`](Self::read).
+    fn ack(&self, words: &[String]) {
+        let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+        assert_eq!(self.mesh(&refs)["ok"], serde_json::json!(true));
+    }
+
+    fn turn(&self) -> String {
+        self.turn_as("s1")
+    }
+
+    /// A prompt turn of session `sid` (a new session has no dedupe state).
+    fn turn_as(&self, sid: &str) -> String {
+        let p = serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":sid,"cwd":self.child,"transcript_path":self.dir.join("t.jsonl")});
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        c.args(["check", "devswarm-child-turn"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        self.base(&mut c);
+        c.envs(CHILD_ENV.iter().copied());
+        let mut ch = c.spawn().unwrap();
+        ch.stdin.take().unwrap().write_all(p.to_string().as_bytes()).unwrap();
+        String::from_utf8_lossy(&ch.wait_with_output().unwrap().stdout).to_string()
+    }
+
+    /// The transcript now holds what the hook emitted (as the host writes a delivered hook attachment).
+    fn deliver(&self, out: &str) {
+        let v: serde_json::Value = serde_json::from_str(out).unwrap_or_else(|e| panic!("hook output {e}: {out}"));
+        let ctx = v["hookSpecificOutput"]["additionalContext"].as_str().expect("an additionalContext").to_string();
+        let now = Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%S.000Z"]).output().unwrap();
+        let line = serde_json::json!({"type":"attachment","timestamp":String::from_utf8_lossy(&now.stdout).trim(),
+            "attachment":{"type":"hook_additional_context","hookEvent":"UserPromptSubmit","content":[ctx]}});
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(self.dir.join("t.jsonl")).unwrap();
+        writeln!(f, "{line}").unwrap();
+    }
+}
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        ah_engine::discard::harmless(std::fs::remove_dir_all(&self.dir));
+    }
+}
+
+/// The seq the order names (`--reply-to <seq>`).
+fn seq_of(out: &str) -> String {
+    out.split("--reply-to ").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).unwrap().to_string()
+}
+
+#[test]
+fn an_owner_broadcast_row_is_pushed_into_the_childs_turn_once() {
+    let c = Child::new("once");
+    c.turn(); // registers the child in the project's store
+    c.send(Some("admin"), &["--broadcast", "--urgency", "urgent", "--message", "stop and report now"]);
+    let first = c.turn();
+    assert!(first.contains(ORDER) && first.contains("stop and report now"), "the order is not rendered: {first}");
+    assert!(first.contains("--reply-to") && first.contains("inbox read-primary b-1"), "the order lacks the reply and the acking read: {first}");
+    // turn 2, with the transcript holding the order: the unread row is still unread, and nothing is repeated
+    c.deliver(&first);
+    let second = c.turn();
+    assert!(!second.contains(ORDER), "the delivered order is repeated: {second}");
+    let third = c.turn();
+    assert!(!third.contains(ORDER), "and again: {third}");
+    // a new row speaks, the old one stays silent
+    c.send(Some("admin"), &["--broadcast", "--urgency", "urgent", "--message", "second order"]);
+    let fourth = c.turn();
+    assert!(fourth.contains("second order") && !fourth.contains("stop and report now"), "only the new row speaks: {fourth}");
+}
+
+/// A reply never clears a row (the reply names no row): only the child's acking read does, so a newer unread row is never dropped
+/// because the child answered an older one.
+#[test]
+fn only_the_acking_read_clears_a_row_and_a_newer_unread_row_still_shows() {
+    let c = Child::new("acked");
+    c.turn();
+    c.send(Some("admin"), &["--broadcast", "--urgency", "urgent", "--message", "order alpha"]);
+    let seen = c.turn_as("sA");
+    assert!(seen.contains("order alpha"), "{seen}");
+    // the child replies to A, reads (A listed), then B lands before the ack
+    c.send(None, &["--reply-to", &seq_of(&seen), "--message", "alpha done"]);
+    let ack = c.read();
+    c.send(Some("admin"), &["--broadcast", "--urgency", "urgent", "--message", "order beta"]);
+    c.ack(&ack);
+    let next = c.turn_as("sB");
+    assert!(next.contains("order beta") && !next.contains("order alpha"), "B shows and A is cleared: {next}");
+    // the child reads and acks B too: a new session shows neither
+    let ack = c.read();
+    c.ack(&ack);
+    let last = c.turn_as("sC");
+    assert!(!last.contains(ORDER), "an acked row is ordered again: {last}");
+}
+
+#[test]
+fn the_owners_text_is_rendered_literally() {
+    let c = Child::new("literal");
+    c.turn();
+    c.send(Some("admin"), &["--broadcast", "--urgency", "urgent", "--message", "use {holder} then {cli} and {id}"]);
+    let out = c.turn();
+    assert!(out.contains("use {holder} then {cli} and {id}"), "a placeholder in the owner's text was expanded: {out}");
+}
+
+#[test]
+fn another_childs_broadcast_and_a_calm_owner_broadcast_are_no_order() {
+    let c = Child::new("none");
+    c.turn();
+    c.send(None, &["--broadcast", "--urgency", "urgent", "--message", "child urgent fyi"]);
+    c.send(Some("admin"), &["--broadcast", "--message", "owner calm fyi"]);
+    let out = c.turn();
+    assert!(!out.contains(ORDER) && !out.contains("child urgent fyi"), "an order without an urgent owner row: {out}");
+}
