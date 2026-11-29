@@ -614,6 +614,10 @@ value = "- agents: {dir} ({count} agent(s), {state})\n"
 doc = "Result line for uninstall."
 value = "- uninstall: {count} agent file(s) and the agent registrations {state}\n"
 
+[codex_install.err_region_broken]
+doc = "Printed when the managed agent region markers in config.toml do not pair up exactly once; nothing is changed."
+value = "the agent registration markers do not pair up ({begin} begin line(s), {end} end line(s); expected one of each, begin first). Fix or remove them by hand; nothing was changed"
+
 [codex_install.err_agents]
 doc = "Printed when a shipped agent file or the config registrations cannot be handled."
 value = "install-codex: agents: {path}: {error}"

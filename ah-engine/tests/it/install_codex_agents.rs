@@ -71,3 +71,85 @@ fn install_adds_the_agents_keeps_the_rest_and_is_idempotent_then_uninstall_remov
     assert!(after.contains(SAMPLE.trim_end_matches('\n')));
     assert_eq!(names(&codex.join("agents")), vec!["mine.toml".to_string()]);
 }
+
+fn run_raw(home: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(BIN)
+        .args(["install-codex", "--root"])
+        .arg(common::plugin_root())
+        .args(args)
+        .env("HOME", home)
+        .env("AH_ENGINE_DIR", home.join("eng"))
+        .env_remove("AH_ENGINE_NOSPAWN")
+        .current_dir(home)
+        .output()
+        .unwrap()
+}
+
+fn setup(tag: &str, config: &[u8]) -> (common::TempDir, std::path::PathBuf) {
+    let root = std::env::var_os("AH_ENGINE_IT_ROOT").map(std::path::PathBuf::from).unwrap_or_else(|| "/tmp".into());
+    let tmp = common::TempDir::at(root.join(format!("ah-ica-{tag}-{}", std::process::id())));
+    let codex = tmp.path().join(".codex");
+    std::fs::create_dir_all(&codex).unwrap();
+    std::fs::write(codex.join("config.toml"), config).unwrap();
+    (tmp, codex)
+}
+
+/// A config that already enables hooks, so the only change install makes is the agent region.
+fn round_trip(tag: &str, config: &[u8]) {
+    let (tmp, codex) = setup(tag, config);
+    run(tmp.path(), &["--global"]);
+    let installed = std::fs::read(codex.join("config.toml")).unwrap();
+    assert_ne!(installed, config, "{tag}: install changed nothing");
+    run(tmp.path(), &["--global", "--uninstall"]);
+    assert_eq!(std::fs::read(codex.join("config.toml")).unwrap(), config, "{tag}: uninstall did not restore the bytes");
+}
+
+#[test]
+fn uninstall_gives_back_the_original_bytes_without_a_trailing_newline_and_with_crlf() {
+    round_trip("nonl", b"[features]\nhooks = true\n\n[agents.reviewer]\ndescription = \"mine\"\nconfig_file = \"agents/reviewer.toml\"");
+    round_trip("crlf", b"[features]\r\nhooks = true\r\n\r\n[agents.reviewer]\r\ndescription = \"mine\"\r\nconfig_file = \"agents/reviewer.toml\"\r\n");
+    round_trip("blank", b"[features]\nhooks = true\n\n\n");
+    let (tmp, codex) = setup("crlf-region", b"[features]\r\nhooks = true\r\n");
+    run(tmp.path(), &["--global"]);
+    let cfg = std::fs::read_to_string(codex.join("config.toml")).unwrap();
+    assert!(!cfg.replace("\r\n", "").contains('\n'), "the region must use the file's CRLF line ends");
+}
+
+#[test]
+fn a_broken_marker_pair_is_an_error_that_changes_nothing() {
+    let begin = ah_engine::defaults::text("codex_install.agents_begin");
+    let end = ah_engine::defaults::text("codex_install.agents_end");
+    let lone = format!("[features]\nhooks = true\n{begin}\nmy own text between\n");
+    let twice = format!("[features]\nhooks = true\n{begin}\na\n{end}\nmine\n{begin}\nb\n{end}\n");
+    let swapped = format!("[features]\nhooks = true\n{end}\nmine\n{begin}\n");
+    for (tag, cfg) in [("lone", lone), ("twice", twice), ("swapped", swapped)] {
+        for args in [&["--global"][..], &["--global", "--uninstall"][..]] {
+            let (tmp, codex) = setup(tag, cfg.as_bytes());
+            let out = run_raw(tmp.path(), args);
+            assert!(!out.status.success(), "{tag} {args:?} should fail");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("markers do not pair up"), "{tag}: {}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(std::fs::read_to_string(codex.join("config.toml")).unwrap(), cfg, "{tag} {args:?}: config touched");
+            assert!(!codex.join("agents").exists(), "{tag} {args:?}: files were copied");
+        }
+    }
+}
+
+#[test]
+fn an_agent_table_outside_the_region_fails_before_any_file_is_copied() {
+    let cfg = "[features]\nhooks = true\n\n[agents.AH-critic]\ndescription = \"mine\"\nconfig_file = \"x.toml\"\n";
+    let (tmp, codex) = setup("dup", cfg.as_bytes());
+    let out = run_raw(tmp.path(), &["--global"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("[agents.AH-*]"));
+    assert_eq!(std::fs::read_to_string(codex.join("config.toml")).unwrap(), cfg);
+    assert!(!codex.join("agents").exists());
+}
+
+#[test]
+fn uninstall_removes_only_the_shipped_names() {
+    let (tmp, codex) = setup("exact", b"[features]\nhooks = true\n");
+    run(tmp.path(), &["--global"]);
+    std::fs::write(codex.join("agents/ah-mine.toml"), "# anti-hall agent: faked\nname = \"x\"\n").unwrap();
+    run(tmp.path(), &["--global", "--uninstall"]);
+    assert_eq!(names(&codex.join("agents")), vec!["ah-mine.toml".to_string()]);
+}

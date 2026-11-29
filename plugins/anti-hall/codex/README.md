@@ -191,6 +191,6 @@ and registers it as an `[agents.ah-<role>]` block (`description`, `config_file`)
 region (`# >>> anti-hall agents ... >>>` to `# <<< anti-hall agents <<<`); the rest of `config.toml` is left byte for byte.
 Files are copied unchanged and registered under their own `name` (`AH-reviewer`, ...): checked with codex-cli 0.171.0
 (`codex debug prompt-input` with an isolated `CODEX_HOME` lists a capitalised `[agents.AH-critic]` under "Available
-roles"). `ah-engine install-codex --uninstall [--global]` removes that region and the `ah-*.toml` files anti-hall wrote
+roles"). `ah-engine install-codex --uninstall [--global]` removes that region (an unpaired or repeated marker is an error and nothing is changed; the file gets back its own bytes, line endings included) and the shipped agent files (`ah-reviewer.toml` ... `ah-pr-babysitter.toml`) anti-hall wrote
 (only files starting with the `# anti-hall agent:` header), nothing else. Spawn them as `AH-reviewer`, `AH-critic`,
 `AH-auditor`, `AH-worker`, `AH-mechanic`, `AH-pr-babysitter`.
