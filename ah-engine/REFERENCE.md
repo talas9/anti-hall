@@ -2495,6 +2495,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `model_routing.advisory_mode` | `advisory` |  |  | Routing-mode value that downgrades omitted-model strict blocks to advisories. |
+| `model_routing.agent_models` | `6 entries` |  |  | Named agent types (lower case) whose own definition sets the model, mapped to that model. A spawn of one without a model argument runs on this model, not on the session's, so the routing rows treat it as an explicit spawn of that model instead of an inherited one (never a blocked 'no explicit model'). The shipped anti-hall agents. |
 | `model_routing.build_exec_re` | `\b(?:flutter\|dart\|cargo\|npm\|pnpm\|yarn\|gradle\|gradlew\|xcodebuild\|pod\|pip3?\|bre...` |  |  | Regex (case-insensitive) of a brief that builds, compiles or installs: a toolchain command (flutter, dart, cargo, npm, pnpm, yarn, gradle, xcodebuild, pod, pip, brew, make, cmake, swift, go, mvn) followed by build, compile, install, get, pub get, run, test, archive or publish, or a build/compile/install verb aimed at an app, project, binary, package, dependencies or a platform. Such a spawn writes files, so the row-6 Explore hint is withheld (an Explore agent cannot write), like exec_report_re. A negated write is removed first (negated_write_re). |
 | `model_routing.code_fence_re` | ````[\s\S]*?```` |  |  | Regex for fenced code spans stripped before planning and reasoning regexes. |
 | `model_routing.commit_phrase_re` | `\bgit\s+(?:commit\|push\|worktree\s+add\|checkout\s+-b)\b\|\bcommit(?:s\|ting)?\s+...` |  |  | Regex (case-insensitive) of a brief that tells the agent to commit or open a git worktree: a writing brief however many read-only words it quotes, so it suppresses the row-6 Explore advisory and cannot be overridden by an explicit read-only statement. A negated commit is removed first (negated_commit_re). |
@@ -2552,24 +2553,24 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `model_routing.msg_handover_what` | `this spawn looks like it writes a session handover.` |  |  | Handover-delegation advisory headline. |
 | `model_routing.msg_handover_why` | `A subagent never lived this session, so its reconstruction loses decision/tri...` |  |  | Handover-delegation advisory reason. |
 | `model_routing.msg_row1_digest` | `2 entries` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). A table by host: each host names only its own models. |
-| `model_routing.msg_row1_instead` | `respawn with model:'haiku' (or 'sonnet' if it authors code).` |  |  | Row-1 block advice. |
-| `model_routing.msg_row1_jev_instead` | `if it is genuinely mechanical work, prefer model:'haiku'.` |  |  | Row-1 Jev relaxation advisory advice. |
+| `model_routing.msg_row1_instead` | `use anti-hall:AH-mechanic (mechanical) or anti-hall:AH-worker (code); else mo...` |  |  | Row-1 block advice. |
+| `model_routing.msg_row1_jev_instead` | `if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'...` |  |  | Row-1 Jev relaxation advisory advice. |
 | `model_routing.msg_row1_jev_what` | `flagship spawn allowed after a non-mechanical verdict.` |  |  | Row-1 Jev relaxation advisory headline. |
 | `model_routing.msg_row1_research_what` | `flagship spawn allowed for research.` |  |  | Row-1 research-exempt advisory headline. |
-| `model_routing.msg_row1_role_instead` | `if it is genuinely mechanical work, prefer model:'haiku'.` |  |  | Row-1 role-exempt advisory advice. |
+| `model_routing.msg_row1_role_instead` | `if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'...` |  |  | Row-1 role-exempt advisory advice. |
 | `model_routing.msg_row1_role_what` | `flagship spawn allowed for a debate role.` |  |  | Row-1 role-exempt advisory headline. |
 | `model_routing.msg_row1_what` | `routine execution was assigned to a flagship model.` |  |  | Row-1 block headline. |
 | `model_routing.msg_row1_why` | `This hook cannot see the parent model; execution-only work needs an explicit ...` |  |  | Row-1 block reason. |
-| `model_routing.msg_row2_adv_instead` | `set model:'haiku' (or 'sonnet' if it authors code).` |  |  | Row-2 advisory advice. |
+| `model_routing.msg_row2_adv_instead` | `use anti-hall:AH-mechanic (mechanical) or anti-hall:AH-worker (code); else mo...` |  |  | Row-2 advisory advice. |
 | `model_routing.msg_row2_adv_what` | `execution-shaped spawn sets no explicit model.` |  |  | Row-2 advisory headline. |
 | `model_routing.msg_row2_adv_why` | `An omitted model inherits the orchestrator's, so mechanical work may run on a...` |  |  | Row-2 advisory reason. |
-| `model_routing.msg_row2_block_instead` | `set model:'haiku' (or 'sonnet' for code) on the spawn.` |  |  | Row-2 strict block advice. |
+| `model_routing.msg_row2_block_instead` | `use anti-hall:AH-mechanic (mechanical) or anti-hall:AH-worker (code); else mo...` |  |  | Row-2 strict block advice. |
 | `model_routing.msg_row2_block_override` | `set ANTIHALL_MODEL_ROUTING=advisory to downgrade this block to an advisory` |  |  | Row-2 strict block override text. |
 | `model_routing.msg_row2_block_what` | `execution-shaped spawn with no explicit model is blocked (strict default).` |  |  | Row-2 strict block headline. |
 | `model_routing.msg_row2_block_why` | `An omitted model inherits the orchestrator's and cannot be verified here; on ...` |  |  | Row-2 strict block reason. |
-| `model_routing.msg_row2_jev_instead` | `if it is genuinely mechanical work, prefer model:'haiku'.` |  |  | Row-2 Jev relaxation advisory advice. |
+| `model_routing.msg_row2_jev_instead` | `if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'...` |  |  | Row-2 Jev relaxation advisory advice. |
 | `model_routing.msg_row2_jev_what` | `default-model spawn allowed after a non-mechanical verdict.` |  |  | Row-2 Jev relaxation advisory headline. |
-| `model_routing.msg_row3_instead` | `choose a cheaper model unless the role requires a flagship.` |  |  | Row-3 advisory advice. |
+| `model_routing.msg_row3_instead` | `use a cheaper model (anti-hall:AH-mechanic haiku, AH-worker sonnet) unless th...` |  |  | Row-3 advisory advice. |
 | `model_routing.msg_row3_what` | `a custom agent uses a flagship model for execution.` |  |  | Row-3 advisory headline. |
 | `model_routing.msg_row4_instead` | `consider opus or fable for deeper reasoning.` |  |  | Row-4 advisory advice. |
 | `model_routing.msg_row4_what` | `planning work was assigned to haiku.` |  |  | Row-4 advisory headline. |
@@ -6515,6 +6516,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `advisor.flagship_model_re` | `(?i)opus\|fable\|^gpt-[0-9][0-9.]*(?:-codex)?(?:-max)?$` |  |  | Regular expression (Rust syntax, case-insensitive) of a main-session model id that is a flagship (Opus, Fable, a full Codex GPT model; a mini or nano variant is not): the thinking, say-do and second-attempt rules are silent for it. |
 | `advisor.generic_agent_types` | `, general-purpose` |  |  | Agent types (lower case) that carry no model of their own, so a spawn without a model inherits the session tier. Any other agent type is a named agent whose own definition may set the model, so the review rule leaves it alone. |
 | `advisor.guard_name` | `advisor-guard` |  |  | The skip.json key and block label of the advisor rules. |
+| `advisor.implementer_agent_types` | `anti-hall:ah-worker, anti-hall:ah-mechanic` |  |  | Agent types (lower case) that do implementation or mechanical work: a spawn of one is never review-shaped, whatever its description says (a code-fix brief that mentions a review is still a worker spawn). The shipped anti-hall worker and mechanic agents. |
 | `advisor.issue_key_re` | `(?i)(?:#\d{1,7}\b\|\b(?:issue\|gh)[ -]?\d{1,7}\b\|\b(?:fix\|bug\|hotfix\|feat)/[A-Z...` |  |  | Regular expression (Rust syntax) of the issue key of a fix dispatch (an issue number or a branch name) in its description, else its prompt: two fix dispatches with the same key are the same issue. |
 | `advisor.kind_availability` | `advisor_availability` |  |  | Advisory kind (counters) of why the advisor rules stayed silent or how availability was established: the names of advisor.silence_metrics. |
 | `advisor.kind_consult` | `advisor_consult` |  |  | Advisory kind (counter) of the advisor calls seen in the transcript. Adherence monitoring (phase 2): the engine report's `advisory` section shows, per session-independent total, advisor_consult.consult (consults), advisor_retry.armed (failures watched), advisor_retry.consulted (consulted after the failure), advisor_retry.injected (retry blocks fired), advisor_retry.acted_on (blocks followed by a consult), advisor_review.injected and .suppressed (non-flagship review/plan spawns blocked and held back). The same tallies are kept per session in the retry state file. |
@@ -6550,6 +6552,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `advisor.msg_retry_what_lower` | `Re-edit of {file} after a failed run, no advisor call: main {model} is below ...` |  |  | Block text of the retry rule when the main model ranks below the advisor model. Placeholders: {file}, {model}, {advisor}. |
 | `advisor.msg_retry_what_unknown` | `Re-edit of {file} after a failed run, no advisor call: main {model} or adviso...` |  |  | Block text of the retry rule when the main or advisor model could not be ranked, so the guard stays on. Placeholders: {file}, {model}, {advisor}. |
 | `advisor.msg_review_instead` | `Use an Opus, Fable or Codex agent for the review, or call the advisor yoursel...` |  |  | What to do instead for the review rule. |
+| `advisor.msg_review_instead_implementer` | `Spawn anti-hall:AH-reviewer (or an Opus, Fable or Codex agent) for the review...` |  |  | What to do instead when a review brief was sent to the implementation agent (worker or mechanic). |
 | `advisor.msg_review_what` | `A review-shaped agent on {model} is not allowed while the advisor is available.` |  |  | Block text of the review rule. Placeholder: {model}. |
 | `advisor.msg_say_do_instead` | `Call the advisor tool now, or say plainly that you are not consulting it. Blo...` |  |  | What to do instead for the say-do rule. |
 | `advisor.msg_say_do_what` | `This turn says it will ask the advisor, but no advisor call followed.` |  |  | Block text of the say-do rule. |

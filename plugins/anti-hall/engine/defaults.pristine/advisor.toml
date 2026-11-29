@@ -120,6 +120,10 @@ value = ["review", "reviewer", "critique", "critic"]
 doc = "Agent types (lower case) that carry no model of their own, so a spawn without a model inherits the session tier. Any other agent type is a named agent whose own definition may set the model, so the review rule leaves it alone."
 value = ["", "general-purpose"]
 
+[advisor.implementer_agent_types]
+doc = "Agent types (lower case) that do implementation or mechanical work: a spawn of one is never review-shaped, whatever its description says (a code-fix brief that mentions a review is still a worker spawn). The shipped anti-hall worker and mechanic agents."
+value = ["anti-hall:ah-worker", "anti-hall:ah-mechanic"]
+
 [advisor.plan_tools]
 doc = "Tool names that always count as writing a plan."
 value = ["ExitPlanMode"]
@@ -176,6 +180,10 @@ value = "A review-shaped agent on {model} is not allowed while the advisor is av
 [advisor.msg_review_instead]
 doc = "What to do instead for the review rule."
 value = "Use an Opus, Fable or Codex agent for the review, or call the advisor yourself; retry this spawn once if the model is deliberate."
+
+[advisor.msg_review_instead_implementer]
+doc = "What to do instead when a review brief was sent to the implementation agent (worker or mechanic)."
+value = "Spawn anti-hall:AH-reviewer (or an Opus, Fable or Codex agent) for the review; this implementer agent is for implementation."
 
 [advisor.msg_plan_what]
 doc = "Block text of the plan rule."

@@ -29,6 +29,8 @@ Codex model distribution:
 | Implementation from an accepted plan | **workhorse** |
 | Mechanical command runner / cheap lookup | **fast** |
 
+Where the anti-hall Codex agents are installed, pick one by role: `AH-worker` (code edits), `AH-mechanic` (mechanical or docs edits), `AH-reviewer`, `AH-critic` or `AH-auditor` (read-only review seats), `AH-pr-babysitter` (shepherd one PR to merge). If they are not installed, use the categories above.
+
 Codex does not have Claude Workflow JS. For 3+ parallel/nested work units, use a flat Codex orchestration plan: dispatch independent agents where available, write progress to a durable file, then synthesize and verify.
 
 ## Inside DevSwarm: the workspace is the TOP fan-out tier
