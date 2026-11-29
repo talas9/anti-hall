@@ -59,6 +59,8 @@ load.rs | REQUEST | one (event, session) pair, replaced per request | per-reques
 load.rs | NOTES | at most load.notes_cap counted events per check, handed to the metrics and cleared when the check finishes and at the start of the next request | per-check counted events (a kept-walk hit or the reason it missed)
 memdiag.rs | REPORTS | one report per worker, cleared at each snapshot | per-snapshot
 script/host.rs | CACHE | one cfgLive cache entry for the current defaults generation and one or two config file stamps | replaced when generation or config metadata changes
+script/host.rs | INSTALLERS | one entry per host-function module, filled once by init() | fixed at start-up
+script/host.rs | CALL_HOOKS | one entry per host module with per-call hooks, filled once by init() | fixed at start-up
 script/host.rs | HELD | held handles of the script call in progress, capped by the host's script.lock_max_held, taken at the end of the call | per-call
 script/host_b3.rs | HEREDOC | one scratch parse state, replaced per call | per-call
 script/host_mesh.rs | OWED | cache writes owed by the call in progress, cleared at the start of each call | per-call

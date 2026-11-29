@@ -301,6 +301,7 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("src/script/mod.rs", "static POOL", "a thread-local slot for the worker's interpreter, initialised empty: state, not a tunable"),
     ("src/script/mod.rs", "static CALL", "a thread-local slot for the tool call being decided, initialised empty: state, not a tunable"),
     ("src/script/mod.rs", "static POLLS", "a thread-local count of the interpreter's interrupt polls, starting at the type's default: state, not a tunable"),
+    ("src/script/host.rs", "static INSTALLERS", "the host-function installer registry (the HOST_INSTALLERS slot), initialised empty and filled once by init(): state, not a tunable"),
     ("src/script/host.rs", "static CLOCK", "a thread-local clock override slot initialised empty (tests inject time): state, not a tunable"),
     (
         "src/script/host.rs",
