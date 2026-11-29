@@ -1,6 +1,6 @@
 ---
 name: AH-auditor
-description: Read-only acceptance auditor. Use to check finished work against the stated acceptance criteria and the evidence, and for the Auditor seat of a deadly-loop round (regression and coupling lens).
+description: Read-only acceptance auditor. Read-only is enforced by instruction plus disallowed edit tools; Bash stays for git show, diff and log. Use to check finished work against the stated acceptance criteria and the evidence, and for the Auditor seat of a deadly-loop round (regression and coupling lens).
 model: opus
 tools: Read, Grep, Glob, Bash
 disallowedTools: Edit, Write, NotebookEdit

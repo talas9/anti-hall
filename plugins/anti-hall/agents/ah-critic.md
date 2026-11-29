@@ -1,6 +1,6 @@
 ---
 name: AH-critic
-description: Read-only design critic. Use to challenge a plan, design or approach and its assumptions before building or merging, and for the Critic seat of a deadly-loop round.
+description: Read-only design critic. Read-only is enforced by instruction plus disallowed edit tools; Bash stays for git show, diff and log. Use to challenge a plan, design or approach and its assumptions before building or merging, and for the Critic seat of a deadly-loop round.
 model: opus
 tools: Read, Grep, Glob, Bash
 disallowedTools: Edit, Write, NotebookEdit

@@ -49,7 +49,7 @@ Round structure:
 
 1. Snapshot branch/SHA and changed files.
 2. Create or update the loop state record `.anti-hall/history/<date>/<topic>-loop-state.md` with current state.
-3. Run three independent review lenses (shipped Codex agents: `AH-reviewer`, `AH-auditor`, `AH-critic`; fix waves: `AH-worker`):
+3. Run three independent review lenses (Codex agents `AH-reviewer`, `AH-auditor`, `AH-critic`; fix waves: `AH-worker` - once installed by the Codex installer, pending; until then use the frontier seat directly):
    - Reviewer: correctness/architecture, **frontier** category
    - Auditor: regression/coupling, **frontier** category
    - Critic: adversarial failure-mode hunter, **frontier** category
@@ -94,7 +94,7 @@ with the stated reason "same-model agents share systematic blind spots":
 
 | Roster | Status |
 | --- | --- |
-| Claude-side TRIO (Fable-or-Sonnet Reviewer + Opus Auditor + Codex Critic) | intended default |
+| Claude-side TRIO (Fable-or-Opus Reviewer + Opus Auditor + Codex Critic) | intended default |
 | This Codex-native roster (3× **frontier** category) | degraded / last-resort — Codex has no Workflow runtime to fan a round out across model families on its own |
 
 Treat this file's all-**frontier**-category roster as the Codex-only floor, not the goal.

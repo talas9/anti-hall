@@ -168,7 +168,7 @@ concurrently and you get cross-model diversity (different training, different bl
 spots). Good splits:
 - Implementation slices: some files to Claude agents, others to Codex.
 - Review/debate: spread the seats across models (this is exactly the
-  `../MODEL-POLICY.md` trio roster — Sonnet Reviewer + Opus Auditor + Codex Critic).
+  `../MODEL-POLICY.md` trio roster — Opus Reviewer + Opus Auditor + Codex Critic).
 - A second opinion on a hard diagnosis: ask both, compare.
 Balance by load (don't pile everything on one pool) and by fit. If the fact is
 missing/stale, fall back to the live probe in `../MODEL-POLICY.md`; if Codex is
