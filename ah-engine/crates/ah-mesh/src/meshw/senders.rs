@@ -82,7 +82,7 @@ fn is_agent(env: &crate::meshw::ident::Env, asked: &str) -> bool {
 /// `mesh_identity.agent_ancestor_depth` parents up). The environment can be stripped (`env -i`); the parentage cannot. Unit tests of
 /// the crate run under whatever started them, so they never read the real ancestry (they go through [`has_agent_ancestor`]).
 fn agent_ancestor() -> bool {
-    !cfg!(test)
+    !crate::testkit::isolated()
         && has_agent_ancestor(std::process::id(), &crate::procid::parent, &|pid| {
             crate::procid::exe(pid).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         })

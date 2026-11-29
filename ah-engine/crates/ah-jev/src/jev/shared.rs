@@ -262,7 +262,7 @@ fn dir_label(cwd: Option<&str>) -> Option<String> {
 pub fn ask_detached(home: &Path, env: &Env, mut req: super::AskRequest) {
     req.env = Some(env.clone());
     let Some(jev) = lane(home, env) else { return };
-    if RESIDENT.load(Ordering::SeqCst) || cfg!(test) {
+    if RESIDENT.load(Ordering::SeqCst) || crate::testkit::isolated() {
         jev.ask_async(req);
     } else {
         jev.ask_detached_process(req);

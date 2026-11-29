@@ -807,7 +807,7 @@ impl Jev {
                 Err(_) => r,
             };
         }
-        if !super::shared::is_resident() && !cfg!(test) {
+        if !super::shared::is_resident() && !crate::testkit::isolated() {
             let mut again = req.clone();
             again.wait_for_escalation = true;
             self.ask_detached_process(again); // a one-shot hook ends with the check: a detached process does the second opinion

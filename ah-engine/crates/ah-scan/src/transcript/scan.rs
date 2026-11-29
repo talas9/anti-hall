@@ -70,14 +70,13 @@ pub fn permit() -> Permit {
 /// `transcript.max_concurrent_scans`; the unit tests of the lib run in threads of one process, so there the bound is off unless a test
 /// sets it for its own thread.
 fn max_scans() -> usize {
+    // a test process (`isolated`: the crate's own unit tests, or a process that called `testkit::isolate`) reads the thread-local
+    // value; the engine an integration test spawns is built with the same `test-hooks` feature but never isolates, so it keeps the bound
     #[cfg(any(test, feature = "test-hooks"))]
-    {
-        TEST_MAX.with(Cell::get)
+    if crate::testkit::isolated() {
+        return TEST_MAX.with(Cell::get);
     }
-    #[cfg(not(any(test, feature = "test-hooks")))]
-    {
-        defaults::num("transcript.max_concurrent_scans") as usize
-    }
+    defaults::num("transcript.max_concurrent_scans") as usize
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
