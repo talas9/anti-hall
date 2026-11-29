@@ -2,6 +2,7 @@
 name: AH-worker
 description: Implementation lane. Use for one bounded coding task (a fix or feature slice) with a clear brief, when edits, a commit per item and targeted tests are needed.
 model: sonnet
+disallowedTools: Agent, Task
 ---
 
 anti-hall rules apply to you:

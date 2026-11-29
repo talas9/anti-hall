@@ -189,7 +189,7 @@ function contextBrief(a) {
 
 // ---- Formation: build the trio (x multiplier) ------------------------------
 // Role models per MODEL-POLICY.md canon:
-//   Reviewer = Sonnet by default, or Fable when args.fableAvailable === true
+//   Reviewer = Opus by default (flagship-only review rule), or Fable when args.fableAvailable === true
 //   (correctness/architecture, effort xhigh — never max in loops),
 //   Auditor = Opus (regression/coupling, effort high),
 //   Critic = Codex (codex:codex-rescue, adversarial — unless Codex implemented the diff,
@@ -205,12 +205,12 @@ function buildFormation(a) {
   // (2026-07-02, over-restrictive/refusal-prone reports) is reversed now that Fable is
   // available. KNOWN RESIDUAL RISK (accepted by the owner, not mitigated by this code): a
   // soft refusal can still pass StructuredOutput validation as a "successful" verdict rather
-  // than triggering the Sonnet fallback in investigateAgent() below — that fallback only
+  // than triggering the Opus fallback in investigateAgent() below — that fallback only
   // catches a null/falsy agent() result (spawn failure/timeout), not a schema-conformant
   // refusal. Revisit if that resurfaces as a real problem with Fable.
-  const reviewerModel = a.fableAvailable === true ? 'fable' : 'sonnet';
+  const reviewerModel = a.fableAvailable === true ? 'fable' : 'opus';
   const roles = [
-    // Reviewer = Fable when available (see above), else Sonnet.
+    // Reviewer = Fable when available (see above), else Opus (flagship tier only).
     { role: 'reviewer', opts: { model: reviewerModel, effort: 'xhigh' } },
     { role: 'auditor', opts: { model: 'opus', effort: 'high' } },
     {
@@ -300,22 +300,15 @@ async function investigateAgent(seat, a, packText, driftReason, labelSuffix) {
   });
   if (r) return { report: r, resolvedOpts: seat.opts };
   if (seat.role !== 'reviewer' || !seat.opts) return { report: r, resolvedOpts: seat.opts };
-  if (seat.opts.model === 'fable') {
-    log('round ' + a.round + ': Fable Reviewer unavailable for "' + label +
-      '" — falling back to Sonnet Reviewer (MODEL-POLICY matrix).');
-    const sonnetOpts = { model: 'sonnet', effort: 'xhigh' };
-    const sonnet = await agent(brief, {
-      ...sonnetOpts, label: label + '(sonnet-fallback)', schema: VERDICT_SCHEMA,
-    });
-    if (sonnet) return { report: sonnet, resolvedOpts: sonnetOpts };
-  } else if (seat.opts.model !== 'sonnet') {
+  if (seat.opts.model !== 'fable') {
+    // Opus (the flagship default) already failed: no weaker fallback exists.
     return { report: r, resolvedOpts: seat.opts };
   }
-  log('round ' + a.round + ': Reviewer unavailable for "' + label +
+  log('round ' + a.round + ': Fable Reviewer unavailable for "' + label +
     '" — falling back to Opus Reviewer (MODEL-POLICY matrix).');
   // Fresh options object — no spread from seat.opts, so Opus gets its OWN
   // effort tier (high, matching the Auditor seat) instead of silently
-  // inheriting the Sonnet Reviewer's effort:'xhigh'.
+  // inheriting the Fable Reviewer's effort:'xhigh'.
   const opusOpts = { model: 'opus', effort: 'high' };
   const opusReport = await agent(brief, {
     ...opusOpts, label: label + '(opus-fallback)', schema: VERDICT_SCHEMA,
