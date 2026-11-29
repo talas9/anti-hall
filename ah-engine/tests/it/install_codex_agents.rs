@@ -22,7 +22,6 @@ fn run(home: &Path, args: &[&str]) -> String {
         .output()
         .unwrap();
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    eprintln!("INSTALL-OUT {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -124,10 +123,13 @@ fn a_broken_marker_pair_is_an_error_that_changes_nothing() {
     for (tag, cfg) in [("lone", lone), ("twice", twice), ("swapped", swapped)] {
         for args in [&["--global"][..], &["--global", "--uninstall"][..]] {
             let (tmp, codex) = setup(tag, cfg.as_bytes());
+            let hooks = b"{\"hooks\":{\"Stop\":[]}}\n";
+            std::fs::write(codex.join("hooks.json"), hooks).unwrap();
             let out = run_raw(tmp.path(), args);
             assert!(!out.status.success(), "{tag} {args:?} should fail");
             assert!(String::from_utf8_lossy(&out.stderr).contains("markers do not pair up"), "{tag}: {}", String::from_utf8_lossy(&out.stderr));
             assert_eq!(std::fs::read_to_string(codex.join("config.toml")).unwrap(), cfg, "{tag} {args:?}: config touched");
+            assert_eq!(std::fs::read(codex.join("hooks.json")).unwrap(), hooks, "{tag} {args:?}: hooks.json touched");
             assert!(!codex.join("agents").exists(), "{tag} {args:?}: files were copied");
         }
     }
@@ -137,10 +139,13 @@ fn a_broken_marker_pair_is_an_error_that_changes_nothing() {
 fn an_agent_table_outside_the_region_fails_before_any_file_is_copied() {
     let cfg = "[features]\nhooks = true\n\n[agents.AH-critic]\ndescription = \"mine\"\nconfig_file = \"x.toml\"\n";
     let (tmp, codex) = setup("dup", cfg.as_bytes());
+    let hooks = b"{\"hooks\":{\"Stop\":[]}}\n";
+    std::fs::write(codex.join("hooks.json"), hooks).unwrap();
     let out = run_raw(tmp.path(), &["--global"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("[agents.AH-*]"));
     assert_eq!(std::fs::read_to_string(codex.join("config.toml")).unwrap(), cfg);
+    assert_eq!(std::fs::read(codex.join("hooks.json")).unwrap(), hooks, "hooks.json touched");
     assert!(!codex.join("agents").exists());
 }
 

@@ -201,7 +201,6 @@ fn go(p: &Parsed) -> Result<(), String> {
         return Err(defaults::render("codex_install.err_hooks", &[("path", &hooks_path.display()), ("error", &t("update_msg.remote_json_bad"))]));
     }
     let merged = merge_hooks(&rx("codex_install.hook_group_re")?, &existing, &ours);
-    let hooks_changed = write_changed(&hooks_path, &format!("{}\n", pretty(&merged)), dry_run)?;
 
     let old_toml = match std::fs::read(&config_path) {
         Ok(b) => String::from_utf8_lossy(&b).into_owned(),
@@ -210,6 +209,8 @@ fn go(p: &Parsed) -> Result<(), String> {
     };
     let with_hooks = ensure_hooks_feature(&old_toml)?;
     let (agent_count, agent_files_changed, with_agents) = install_agents(&root, &target, &config_path, &with_hooks, dry_run)?;
+    // Everything that can fail on its content (hooks JSON, config markers, duplicate tables) has been checked by now: write last.
+    let hooks_changed = write_changed(&hooks_path, &format!("{}\n", pretty(&merged)), dry_run)?;
     let config_changed = write_changed(&config_path, &with_agents, dry_run)?;
 
     let scope = t(if global { "codex_install.scope_global" } else { "codex_install.scope_project" });
