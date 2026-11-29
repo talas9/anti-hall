@@ -34,6 +34,22 @@ pub(crate) mod testtmp;
 #[cfg(test)]
 pub fn init() {}
 
+/// Fills the registry slots of the lower layers that this crate's code provides (#848): the lower crates' own first, then this one's.
+/// Idempotent. The facade's `init()` calls the top crate's; a crate's unit tests call their own before `main`.
+pub fn install_layer() {
+    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| {
+        ah_store::install_layer();
+        health::install_binguard(health::BinGuardHooks {
+            cooldown_binary_replaced: binguard::cooldown_binary_replaced,
+            last_rollback: binguard::last_rollback,
+            on_crashloop_trip: binguard::on_crashloop_trip,
+        });
+        defaults::install_hooks_validator(hookcfg::check_shipped);
+        procwatch::shared::install_settings(checks::guardkit::settings::get_bool, checks::guardkit::settings::get_number, checks::guardkit::settings::get_enum);
+    });
+}
+
 // Unit-test start-up: isolate from the real home and fill the upward slots with neutral stand-ins before `main` of every test process.
 #[cfg(test)]
-ah_core::test_init_before_main!();
+ah_core::test_init_before_main!(crate::install_layer);

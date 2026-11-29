@@ -68,12 +68,14 @@ pub fn init_neutral() {
 #[cfg(any(test, feature = "test-hooks"))]
 #[macro_export]
 macro_rules! test_init_before_main {
-    () => {
+    ($layer:path) => {
         #[used]
         #[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
         #[cfg_attr(any(target_os = "linux", target_os = "android"), unsafe(link_section = ".init_array"))]
         static CRATE_TEST_INIT_BEFORE_MAIN: extern "C" fn() = {
             extern "C" fn run() {
+                $crate::testkit::isolate();
+                $layer();
                 $crate::testkit::init_neutral();
             }
             run

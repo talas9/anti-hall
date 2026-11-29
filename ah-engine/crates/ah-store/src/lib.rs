@@ -34,6 +34,20 @@ pub(crate) mod testtmp;
 #[cfg(test)]
 pub(crate) fn init() {}
 
+/// Fills the registry slots of the lower layers that this crate's code provides (#848): the lower crates' own first, then this one's.
+/// Idempotent. The facade's `init()` calls the top crate's; a crate's unit tests call their own before `main`.
+pub fn install_layer() {
+    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| {
+        metrics::install_sink(telemetry::emit::in_daemon, |name, labels, by| telemetry::emit::queue(telemetry::emit::counter(name, labels, by)));
+        capcore::install_note(|n| match n {
+            capcore::Note::Advisory(k, m) => obs::counters::advisory(k, m),
+            capcore::Note::Abandoned(site, why) => obs::counters::handback_why(obs::counters::Handback::Abandoned, site, why),
+            capcore::Note::NoNodeAllow(ev) => telemetry::emit::event(telemetry::emit::no_node_path("capacity", ev, telemetry::event::Outcome::Allow)),
+        });
+    });
+}
+
 // Unit-test start-up: isolate from the real home and fill the upward slots with neutral stand-ins before `main` of every test process.
 #[cfg(test)]
-ah_core::test_init_before_main!();
+ah_core::test_init_before_main!(crate::install_layer);

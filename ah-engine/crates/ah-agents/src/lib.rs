@@ -27,6 +27,18 @@ pub(crate) mod testtmp;
 #[cfg(test)]
 pub fn init() {}
 
+/// Fills the registry slots of the lower layers that this crate's code provides (#848): the lower crates' own first, then this one's.
+/// Idempotent. The facade's `init()` calls the top crate's; a crate's unit tests call their own before `main`.
+pub fn install_layer() {
+    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| {
+        ah_script::install_layer();
+        obs::diagverbs::install_transcript_path(agents::transcript_path);
+        telemetry::install_upward(jev::shared::drain_stats, agents::cost_report);
+        meshup::install_wake(meshup::MeshWake { run_merged: agents::wake::run_merged, wake: agents::native_wake::wake });
+    });
+}
+
 // Unit-test start-up: isolate from the real home and fill the upward slots with neutral stand-ins before `main` of every test process.
 #[cfg(test)]
-ah_core::test_init_before_main!();
+ah_core::test_init_before_main!(crate::install_layer);

@@ -42,6 +42,27 @@ pub(crate) mod testtmp;
 #[cfg(test)]
 pub fn init() {}
 
+/// Fills the registry slots of the lower layers that this crate's code provides (#848): the lower crates' own first, then this one's.
+/// Idempotent. The facade's `init()` calls the top crate's; a crate's unit tests call their own before `main`.
+pub fn install_layer() {
+    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| {
+        ah_checks::install_layer();
+        meshup::install_upgrade(meshup::MeshUpgrade {
+            compat_cached: refresh::devswarm_compat::cached,
+            conserving_active: ops::codex::conserving_active,
+            upgrade_hooks: hooksgen::upgrade_hooks,
+            write_changed: operator::install_codex::write_changed,
+            upgrade_commands: |home, cwd, env, dry| ops::slcfg::upgrade_commands(home, cwd, env, dry).into_iter().map(|u| (u.status, u.msg)).collect(),
+        });
+        script::host_port::install_jev_review(script::host_port::JevReview {
+            due: setup::jev_setup::review::hook_review_due,
+            shown: setup::jev_setup::review::hook_reminder_shown,
+        });
+        client::install_kickstart(setup::supervise::kickstart);
+    });
+}
+
 // Unit-test start-up: isolate from the real home and fill the upward slots with neutral stand-ins before `main` of every test process.
 #[cfg(test)]
-ah_core::test_init_before_main!();
+ah_core::test_init_before_main!(crate::install_layer);

@@ -30,6 +30,32 @@ pub mod wakew;
 #[path = "../../../tests/common/testtmp.rs"]
 pub(crate) mod testtmp;
 
+/// Fills the registry slots of the lower layers that this crate's code provides (#848): the lower crates' own first, then this one's.
+/// Idempotent. The facade's `init()` calls the top crate's; a crate's unit tests call their own before `main`.
+pub fn install_layer() {
+    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| {
+        ah_ipc::install_layer();
+        ah_jev::install_layer();
+        jev::sweep::install_host(dswire::jevhost::host());
+        threads::install_probes(work_probes);
+    });
+}
+
+/// The work counters of the mesh subsystems, for `threads::work` (the `THREADS_PROBES` slot).
+fn work_probes(put: &mut dyn FnMut(&str, u64)) {
+    use std::sync::atomic::Ordering::Relaxed;
+    for (k, n) in dswire::watching::work::snapshot() {
+        put(&format!("dswire_{k}"), n);
+    }
+    put("dswire_reconciles", dswire::global().map_or(0, |w| w.reconciles()));
+    put("probe_files_read", devswarm_rt::sources::PROBE_FILES_READ.load(Relaxed));
+    put("probe_cache_hits", devswarm_rt::sources::PROBE_CACHE_HITS.load(Relaxed));
+    put("probe_bytes_read", devswarm_rt::sources::PROBE_BYTES_READ.load(Relaxed));
+    put("git_runs", dswire::facts::GIT_RUNS.load(Relaxed));
+    put("git_cache_hits", dswire::facts::GIT_CACHE_HITS.load(Relaxed));
+}
+
 // Unit-test start-up: isolate from the real home and fill the upward slots with neutral stand-ins before `main` of every test process.
 #[cfg(test)]
-ah_core::test_init_before_main!();
+ah_core::test_init_before_main!(crate::install_layer);
