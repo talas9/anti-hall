@@ -338,6 +338,10 @@ fn cmd_status(p: &Parsed) -> i32 {
 fn report(p: &Parsed, verb: &str) -> i32 {
     match client::ctl_json(verb) {
         Some(v) => emit(p, human(&v), v),
+        // no usable reply is not the same as no daemon: a daemon that answers a ping is running, its reply was unreadable
+        None if client::ping(&crate::paths::socket()).is_some() => {
+            emit(p, defaults::text("msg.cli_reply_failed").to_string(), json!({"running": true, "reply": false, "note": defaults::text("msg.cli_reply_failed")}))
+        }
         None => emit(p, defaults::text("msg.cli_not_running").to_string(), json!({"running": false, "note": defaults::text("msg.cli_not_running")})),
     }
     0

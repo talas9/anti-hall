@@ -139,6 +139,11 @@ impl Doc {
         lines.join("\n")
     }
 
+    /// The message of every failing finding.
+    fn failures(&self) -> Vec<&str> {
+        self.sections.iter().flat_map(|(_, items)| items.iter()).filter(|(l, _)| *l == Level::Bad).map(|(_, m)| m.as_str()).collect()
+    }
+
     /// The one-line verdict.
     fn verdict(&self) -> String {
         if self.fail == 0 {
@@ -607,6 +612,12 @@ pub fn run_doctor(p: &Parsed) -> i32 {
         if !f.quiet {
             println!("{}", defaults::render("doctor_msg.title", &[("version", &version)]));
             println!("{}\n", doc.body());
+        }
+        if f.quiet {
+            // the verdict alone would say "N failure(s)" and not which: name each failing check
+            for m in doc.failures() {
+                println!("  {} {m}", defaults::text("doctor_msg.row_bad"));
+            }
         }
         println!("{verdict}");
     }

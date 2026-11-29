@@ -204,6 +204,24 @@ pub struct Shared {
 }
 
 /// The value of `name=<value>` in a space-separated argument string (empty when absent).
+/// Keep a rollup reply under `budget` bytes: drop the oldest buckets until it fits (newest are the useful ones) and say so.
+fn fit_rollups(v: &mut serde_json::Value, budget: usize) {
+    let total = v["rollups"].as_array().map_or(0, Vec::len);
+    let mut size = v.to_string().len();
+    let mut dropped = 0;
+    while size > budget && dropped < total {
+        let Some(arr) = v["rollups"].as_array_mut() else { break };
+        let drop_n = (arr.len() / 4).max(1).min(arr.len());
+        arr.drain(..drop_n);
+        dropped += drop_n;
+        size = v.to_string().len();
+    }
+    if dropped > 0 {
+        v["truncated"] = serde_json::json!(true);
+        v["buckets_dropped"] = serde_json::json!(dropped);
+    }
+}
+
 fn kv(args: &str, name: &str) -> String {
     args.split_whitespace().find_map(|w| w.strip_prefix(name).and_then(|r| r.strip_prefix('='))).unwrap_or("").to_string()
 }
@@ -361,7 +379,9 @@ impl Shared {
         if !rollup.is_empty() {
             let since_s: u64 = kv(args, "since").parse().unwrap_or(0);
             let since = if since_s == 0 { 0 } else { health::now_ms().saturating_sub(since_s.saturating_mul(1000)) };
-            return self.telemetry.rollups_json(&rollup, since);
+            let mut v = self.telemetry.rollups_json(&rollup, since);
+            fit_rollups(&mut v, defaults::num("telemetry.rollup_reply_max_bytes") as usize);
+            return v;
         }
         let check = kv(args, "check");
         let mut gauges =
@@ -3100,6 +3120,20 @@ mod overload_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rollup_reply_is_cut_to_the_newest_buckets_that_fit() {
+        let rows: Vec<_> = (0..40).map(|i| serde_json::json!({"bucket_ms": i, "pad": "x".repeat(1000)})).collect();
+        let mut v = serde_json::json!({"running": true, "rollups": rows});
+        fit_rollups(&mut v, 10_000);
+        let kept = v["rollups"].as_array().unwrap();
+        assert!(v.to_string().len() <= 10_000 && !kept.is_empty());
+        assert_eq!(kept.last().unwrap()["bucket_ms"], 39, "the newest bucket stays");
+        assert_eq!((v["truncated"].clone(), v["buckets_dropped"].as_u64()), (serde_json::json!(true), Some(40 - kept.len() as u64)));
+        let mut small = serde_json::json!({"rollups": [{"a": 1}]});
+        fit_rollups(&mut small, 10_000);
+        assert!(small.get("truncated").is_none());
+    }
 
     fn hook(code: i32, out: &str, err: &str) -> crate::dispatch::combine::HookResult {
         crate::dispatch::combine::HookResult { id: "g".into(), code: Some(code), out: out.into(), err: err.into() }
