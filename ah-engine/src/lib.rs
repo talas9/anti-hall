@@ -329,3 +329,17 @@ mod tests {
 #[cfg(test)]
 #[path = "../tests/common/testtmp.rs"]
 pub(crate) mod testtmp;
+
+/// Runs [`init`] before `main` of every lib unit-test process (nextest runs each test in its own process, so a per-test call would be
+/// missed by whichever test reaches a registry slot first, and an empty slot could let a test pass for the wrong reason). The same
+/// std-only pre-main pattern as `tests/common/mod.rs`; `init()` is idempotent. Test builds only.
+#[cfg(test)]
+#[used]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(any(target_os = "linux", target_os = "android"), unsafe(link_section = ".init_array"))]
+static ENGINE_INIT_BEFORE_MAIN: extern "C" fn() = {
+    extern "C" fn run() {
+        init();
+    }
+    run
+};
