@@ -282,8 +282,15 @@ function twPre(p, tool, inp) {
       var tpr = twParse(target.content), tt = twTitleOf(target.content);
       if (tpr === null) tpr = { n: twNextN(st, live), p: tt.p === null ? ah.cfgNum('task_guard.priority_default_rank') : tt.p, title: tt.title };
       var reason = bo !== '' ? bo : inp.addBlockedBy.join(' ');
-      // a task a running agent works (in progress with an owner) is covered, not parked: setting its blockedOn is never refused or ordered deleted
-      var running = function (st2, ow) { return ah.cfg('taskstate.in_progress_statuses').indexOf(st2) >= 0 && String(ow || '').trim() !== ''; };
+      // a task a LIVE agent works (in progress, its owner names a running or unknown-liveness agent, never the coordinator) is covered, not
+      // parked: setting its blockedOn is never refused or ordered deleted. A dead, mistyped or coordinator owner earns no exemption.
+      var agentRows = null;
+      try {
+        var tpath = p && typeof p.transcript_path === 'string' ? p.transcript_path : '', scan = null;
+        if (tpath !== '') scan = ah.transcript.agents(tpath);
+        agentRows = tk.coverRows(scan, ah.transcript.trackedAgents(p));
+      } catch (e) { agentRows = null; }
+      var running = function (st2, ow) { return ah.cfg('taskstate.in_progress_statuses').indexOf(st2) >= 0 && String(ow || '').trim() !== '' && agentRows !== null && tk.attendedOwner(String(ow).trim(), agentRows); };
       var tOwner = typeof inp.owner === 'string' && inp.owner.trim() !== '' ? inp.owner : target.owner;
       if (running(status !== '' ? status : tk.statusLc(target), tOwner)) { twMetric('blocked_running'); return null; }
       var keep = ah.settings.num('task_window.blocked_keep_setting');
