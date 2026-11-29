@@ -120,7 +120,7 @@ fn record(env: &Env, sid: &str, v: &Value, now: u64) {
 /// half on this one. `alias`: invoked as `devswarm wake-watch`, which says on stderr that the verb is deprecated and keeps that verb's
 /// own refusal lines for a hand start (no `--auto`). Returns the exit code: the DevSwarm half's when the agent half never armed,
 /// else 0 (a half that is switched off or not applicable is not a failure).
-pub(crate) fn run_merged(p: &Parsed, alias: bool) -> i32 {
+pub fn run_merged(p: &Parsed, alias: bool) -> i32 {
     let flag = defaults::text("agent_tracker.wake_flag_auto");
     let auto = p.rest.iter().any(|a| a == flag);
     if alias {

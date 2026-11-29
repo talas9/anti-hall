@@ -141,7 +141,7 @@ fn render_all(stdin: &[u8]) {
 /// The statusline text for a session payload (what [`run`] prints), rendered in this process. Always `Ok` since the renderer
 /// answers every input itself; the `Result` stays for the doctor's render check, which calls this with its own home, so it
 /// spawns nothing and writes nothing.
-pub(crate) fn render_text(stdin: &[u8], env: &std::collections::BTreeMap<String, String>, home: &str, root: &str, cwd: &str) -> Result<String, Defer> {
+pub fn render_text(stdin: &[u8], env: &std::collections::BTreeMap<String, String>, home: &str, root: &str, cwd: &str) -> Result<String, Defer> {
     Ok(render(stdin, env, home, root, cwd))
 }
 

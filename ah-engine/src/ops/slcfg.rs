@@ -509,7 +509,7 @@ fn engine_path(home: &str) -> Option<String> {
 }
 
 /// What one settings file's upgrade did.
-pub(crate) struct Upgrade {
+pub struct Upgrade {
     /// `fixed`, `skipped` or `failed` (a migration report's words).
     pub status: &'static str,
     /// The report text.
@@ -590,7 +590,7 @@ fn upgrade_file(path: &str, home: &str, env: &BTreeMap<String, String>, cwd: &st
 }
 
 /// The settings files an install may have written: the user's, and the project's own two.
-pub(crate) fn upgrade_commands(home: &str, cwd: &str, env: &BTreeMap<String, String>, dry_run: bool) -> Vec<Upgrade> {
+pub fn upgrade_commands(home: &str, cwd: &str, env: &BTreeMap<String, String>, dry_run: bool) -> Vec<Upgrade> {
     let claude = t("slcfg.claude_dir");
     let mut files = vec![join(home, &format!("{claude}/{}", t("slcfg.settings_file")))];
     if !cwd.is_empty() {

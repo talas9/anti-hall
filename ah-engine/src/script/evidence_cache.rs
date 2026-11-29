@@ -262,7 +262,7 @@ pub fn usage() -> (usize, u64) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::host_ts::{evidence, evidence_uncached};
+    use crate::script::host_ts::{evidence, evidence_uncached};
     use super::usage;
     use crate::defaults;
     use serde_json::json;
@@ -302,7 +302,7 @@ mod tests {
         let a = evidence(p, w as f64);
         let b = evidence_uncached(p, w);
         assert_eq!(a, b, "{ctx}: window {w}");
-        assert_eq!(a, super::super::host_ts::reference::evidence_v0(p, w as f64), "{ctx}: window {w} (the reader before the kept lines)");
+        assert_eq!(a, crate::script::host_ts::reference::evidence_v0(p, w as f64), "{ctx}: window {w} (the reader before the kept lines)");
     }
 
     #[test]

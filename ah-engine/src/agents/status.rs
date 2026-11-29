@@ -41,7 +41,7 @@ fn totals_json(t: &Totals) -> Value {
 }
 
 /// The status document.
-pub(crate) fn document(env: &Env, st: &State, l: &super::sources::Listing) -> Value {
+pub fn document(env: &Env, st: &State, l: &super::sources::Listing) -> Value {
     // live agents always show; a finished one only while it is recent
     let states = defaults::raw("agent_tracker.states");
     let over = |a: &super::Agent| [states.str_field("done"), states.str_field("dead")].contains(&state_of(a));
