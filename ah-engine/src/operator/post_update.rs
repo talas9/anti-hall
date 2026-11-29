@@ -13,7 +13,7 @@
 //! Nothing is stopped or removed unless the live daemon verified first (a failed verification never makes things worse), and
 //! `--dry-run` reports what would be done and does nothing. Exit 0 when verified, 1 when not. Every list, grace time, pattern and
 //! text is in `engine/defaults/post_update.toml`.
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::procwatch::table::{Row, Table};
 use crate::{client, paths, procid};

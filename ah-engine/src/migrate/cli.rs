@@ -3,7 +3,7 @@
 //! read (the daemon never answers a request from its environment, D76).
 use super::{Ctx, Row, plugin_version, report, run};
 use crate::checks::jsport::json;
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use std::collections::BTreeMap;
 

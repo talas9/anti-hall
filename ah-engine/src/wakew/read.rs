@@ -337,8 +337,8 @@ pub fn claim_update_announcement(home: &Path, id: &str, version: &str) -> bool {
     };
     let key = "updateAnnouncedVersion";
     match &prev {
-        Some(pv) if crate::operator::update::semver_ok(pv) && crate::operator::update::semver_ok(version) => {
-            if crate::operator::update::compare_versions(version, pv) <= 0 {
+        Some(pv) if crate::verparse::semver_ok(pv) && crate::verparse::semver_ok(version) => {
+            if crate::verparse::compare_versions(version, pv) <= 0 {
                 return false;
             }
         }

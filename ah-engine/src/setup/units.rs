@@ -17,7 +17,7 @@
 //! a lock so two runs never act at once. Service-manager commands go through [`Sys`]: the real one refuses them under a test marker
 //! or a temporary home (files are still written there), and the tests drive both platforms through a recording one.
 //! Every name, template, command line and word is in the plugin's `engine/defaults/units.toml`.
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults::{self, V};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};

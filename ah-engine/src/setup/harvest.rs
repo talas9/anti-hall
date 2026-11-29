@@ -5,7 +5,7 @@ use super::jsfmt::{len16, obj, pad_end, parse_int, pretty, slice16, tail16};
 use super::{SetupError, cwd, list_dir, out, read_capped, text_of, warn, what};
 use crate::checks::guardkit::paths::{join, resolve};
 use crate::checks::jsport::json::J;
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::jev::is_js_whitespace;
 use std::path::Path;

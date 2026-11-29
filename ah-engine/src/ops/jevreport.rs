@@ -2,7 +2,7 @@
 //! credit balance request, the audit / label / latch writes and the output. The reads and the weekly scorecard stay in
 //! [`crate::jev::report`] (the script host needs the scorecard from below). Every threshold, list and word is
 //! `engine/defaults/jev_report.toml`; the rules are the plugin script `engine/logic/rules/jev-report.js`.
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::jev::credentials::resolve_key;
 use crate::jev::report::{base_of, cfg, js_join_text, now_ms, read_data, rules, settings_for, texts, read_one, weekly_settings};

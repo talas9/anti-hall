@@ -14,7 +14,7 @@
 //! tells the tracker the session can be woken (the `monitor_unarmed` signal reads it). Everything it says, waits and names is config.
 use super::sinks::WakeFeed;
 use super::{Env, lim, pth};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use serde_json::Value;
 use std::io::Write;

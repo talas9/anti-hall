@@ -21,6 +21,31 @@ pub(crate) fn rows_of(v: &'static V) -> Option<&'static [V]> {
 }
 
 
+/// Every event the table lists for `host`, in file order.
+pub(crate) fn table_events(host: &str) -> Vec<&'static str> {
+    let prefix = key(host, "");
+    defaults::with_prefix(&prefix).iter().filter_map(|e| e.key.strip_prefix(prefix.as_str())).collect()
+}
+
+/// The events `host` gets a thin trigger for: every event the table has entries for, then the rest of
+/// `dispatch.thin_events`, in listed order, without repeats.
+pub fn thin_events(host: &str) -> Vec<&'static str> {
+    let mut out = table_events(host);
+    for e in defaults::raw("dispatch.thin_events").get(host).map(|v| v.strings()).unwrap_or_default() {
+        if !out.contains(&e) {
+            out.push(e);
+        }
+    }
+    out
+}
+
+/// The timeout of `event`'s thin entry: the longest timeout any of its table entries has, else `dispatch.thin_timeout_s`.
+/// A missing or malformed row has no entries.
+pub fn thin_event_timeout(host: &str, event: &str) -> u64 {
+    let rows = defaults::get(&key(host, event)).and_then(|e| rows_of(&e.value)).unwrap_or(&[]);
+    rows.iter().map(|e| e.get("timeout").and_then(V::as_integer).unwrap_or(0).max(0) as u64).max().filter(|t| *t > 0).unwrap_or_else(|| defaults::num("dispatch.thin_timeout_s"))
+}
+
 /// What the wrapper's fallback list says about one event.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Listed {

@@ -5,7 +5,7 @@
 //! `create` and `merge` are compat verbs (`meshw`): `create` is the spawn create path ([`crate::meshw::spawnverb`]). A verb listed in
 //! `devswarm_wire.not_ported_verbs` (none today) fails loudly with `devswarm_wire.not_ported_exit` (never 75, nothing done).
 use super::live::RtLive;
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::devswarm_rt::reconcile::{Cause, Rt};
 use crate::dsact::exec::Act;
@@ -47,7 +47,7 @@ fn out(p: &Parsed, v: Value) {
     if p.json {
         println!("{v}");
     } else {
-        println!("{}", crate::cli::human(&v));
+        println!("{}", crate::clidata::human(&v));
     }
 }
 

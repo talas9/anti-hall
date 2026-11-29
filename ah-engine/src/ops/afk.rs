@@ -4,7 +4,7 @@
 //! daemon's metrics (`afk_entered`, `digest_entries`) are left in the flag file for the next hook to add. Every name and text:
 //! `afk.toml`.
 use super::{env_snapshot, err, home, out};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};

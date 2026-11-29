@@ -4,17 +4,7 @@
 // - an absent field is the empty value
 // A failure that must be seen goes through `crate::discard` instead.
 
-/// True for what JavaScript treats as white space (`\s`, `String.prototype.trim`): the ECMAScript WhiteSpace and
-/// LineTerminator sets. Rust's `char::is_whitespace` differs (it includes U+0085 and lacks U+FEFF), so it is not used.
-///
-/// Mirrors the ECMAScript `\s` class; the same set is shipped as `guardkit.js_space` for regexes.
-pub fn is_js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
-    )
-}
+pub use crate::jsws::{is_js_space, js_trim};
 
 /// `Buffer.toString('utf8')` of an owned buffer: the same text as `String::from_utf8_lossy(&b).into_owned()`, but a buffer that
 /// is already valid UTF-8 (the usual case) is adopted, not copied. A 16 MB transcript read used to peak at twice its size.
@@ -23,11 +13,6 @@ pub fn lossy_owned(b: Vec<u8>) -> String {
         Ok(s) => s,
         Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
     }
-}
-
-/// `String.prototype.trim`.
-pub fn js_trim(s: &str) -> &str {
-    s.trim_matches(is_js_space)
 }
 
 /// `s.replace(/\s+/g, ' ')`: every run of white space becomes one space.

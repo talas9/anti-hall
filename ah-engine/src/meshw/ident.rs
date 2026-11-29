@@ -107,7 +107,7 @@ pub fn read_bounded(path: &Path) -> R<Option<Vec<u8>>> {
 /// Count and log a mesh file that was skipped or read past a limit (`mesh_descriptor_read_skipped`), with the site and the reason.
 fn note_read_limit(path: &Path, site: &str, reason: &str) {
     crate::metrics::bump("mesh_descriptor_read_skipped", &[("site", site), ("reason", reason)]);
-    crate::debug::violated(
+    crate::dbglog::violated(
         "meshw",
         &defaults::render("mesh_write.msg_descriptor_read_skipped", &[("site", &site), ("reason", &reason), ("path", &path.display())]),
     );

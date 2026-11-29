@@ -5,7 +5,7 @@
 //! with [`register`], the wake watchers among them), the pid still has the start stamp and executable the record names (the pid may
 //! have been reused), and it is not a Claude or Codex session. Only SIGTERM is sent, never SIGKILL, and nothing is found by name.
 //! `stop` and `restart` need `--confirmed`. Every run, a refused one too, leaves a line in the action log and an `act` telemetry event.
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::obs::actproc::{finish, records, running, write_record};
 pub use crate::obs::actproc::{Done, register, register_pid};
 use crate::{defaults, procid};

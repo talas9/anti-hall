@@ -59,7 +59,7 @@ struct Msg {
 /// the projection carries on from the default and the failure is logged with the site (`mesh_summary_read_failed`).
 fn soft<T: Default>(what: &str, e: impl std::fmt::Display) -> T {
     crate::metrics::bump("mesh_summary_read_failed", &[("site", what)]);
-    crate::debug::violated("meshw", &defaults::render("mesh_write.msg_summary_read_failed", &[("site", &what), ("error", &e)]));
+    crate::dbglog::violated("meshw", &defaults::render("mesh_write.msg_summary_read_failed", &[("site", &what), ("error", &e)]));
     T::default()
 }
 
@@ -665,7 +665,7 @@ fn csv_setting(inv: &Inv, k: &CsvKeys) -> R<String> {
     let unreadable = crate::checks::guardkit::settings::unreadable_settings_file(&home);
     if unreadable {
         crate::metrics::bump("mesh_summary_settings_unreadable", &[("key", k.key)]);
-        crate::debug::violated("meshw", &defaults::render("mesh_write.msg_summary_settings_unreadable", &[("key", &k.key)]));
+        crate::dbglog::violated("meshw", &defaults::render("mesh_write.msg_summary_settings_unreadable", &[("key", &k.key)]));
     }
     let st = Settings { home: home.clone(), env: inv.env.clone() };
     let section = defaults::text("mesh_write.settings_devswarm_section");

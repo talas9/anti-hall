@@ -3,7 +3,7 @@
 //! The engine does no network access and carries no update logic: the thin client (`bin/ah-hook`, crate `ah-launcher`) downloads,
 //! verifies, swaps and restarts, and works when this binary is broken. This command exists so the scheduler job and a user can say
 //! `ah-engine engine-update --channel dev`. The client's file name, the verb and the texts are in `engine/defaults`.
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::paths;
 use std::process::Command;
@@ -16,9 +16,9 @@ pub fn run(p: &Parsed) -> i32 {
         super::warn(&defaults::render("engine_update.msg_no_client", &[("path", &shown)]));
         return 1;
     }
-    let env = crate::ops::env_snapshot();
+    let env = crate::envsnap::env_snapshot();
     let mut cmd = Command::new(&client);
-    if let Some(root) = crate::ops::plugin_root(&env) {
+    if let Some(root) = crate::envsnap::plugin_root(&env) {
         cmd.arg("--plugin-root").arg(root);
     }
     match cmd.arg(defaults::text("launcher.cli_update_verb")).args(&p.raw).status() {

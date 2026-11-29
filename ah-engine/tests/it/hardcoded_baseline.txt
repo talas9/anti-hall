@@ -27,8 +27,8 @@
 [number] src/checks/jsport/date.rs: let year = if (0..=9999).contains(&y) { format!("{y:04}") } else { format!("{}{:06}", if y < 0 { '-' } else { '+' }, y.abs()) };
 [number] src/checks/jsport/num.rs: Ok(v) if v <= (1u64 << 53) => JsNum::Val(v as f64),
 [number] src/checks/replykit/json.rs: !k.is_empty() && k.bytes().all(|c| c.is_ascii_digit()) && (k == "0" || !k.starts_with('0')) && k.parse::<u64>().is_ok_and(|n| n < 4_294_967_295)
-[number] src/dispatch/inject.rs: if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || sec > 59 {
-[number] src/dispatch/inject.rs: if oh > 23 || om > 59 {
+[number] src/isotime.rs: if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || sec > 59 {
+[number] src/isotime.rs: if oh > 23 || om > 59 {
 [number] src/isotime.rs: let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
 [number] src/jev/assist.rs: let m = if mp < 10 { mp + 3 } else { mp - 9 };
 [number] src/jev/assist.rs: let y = yoe + era * 400 + i64::from(m <= 2);

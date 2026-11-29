@@ -431,7 +431,7 @@ fn roll_of_json(v: &OVal) -> Option<Roll> {
 /// A skipped input, counted and logged with the reason.
 fn skipped(why: &str) {
     crate::metrics::bump("mesh_report_skipped", &[("why", why)]);
-    crate::debug::violated("meshw", &defaults::render("devswarm_cli.sr_msg_skipped", &[("why", &why)]));
+    crate::dbglog::violated("meshw", &defaults::render("devswarm_cli.sr_msg_skipped", &[("why", &why)]));
 }
 
 /// `median(xs)`: the lower middle of the sorted values.

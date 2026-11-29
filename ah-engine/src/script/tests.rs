@@ -484,7 +484,7 @@ fn only_pre_tool_use_guards_fail_closed_and_a_stop_or_session_start_check_never_
 #[test]
 fn a_starved_closed_guard_lets_the_call_through_but_a_failed_one_still_blocks() {
     assert_eq!(super::failure_mode("git"), defaults::text("script.failure_mode_closed"));
-    assert!(crate::dispatch::capacity_open(), "the shipped capacity path is open");
+    assert!(crate::capcore::capacity_open(), "the shipped capacity path is open");
     for event in defaults::list("dispatch.guard_events") {
         let read = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "git status --porcelain"}});
         let push = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "git push --force origin main"}});

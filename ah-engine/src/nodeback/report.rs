@@ -4,7 +4,7 @@
 //! Severity runs `allow` < `advise` < `block` (`nodeback.verdict_words`). A side that gave no verdict (`error`, `timeout`) is counted
 //! as an error of that side and the pair is neither an agreement nor a disagreement.
 use super::ledger::{self, Row};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

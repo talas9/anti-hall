@@ -32,8 +32,8 @@ pub use manage::{Written, history, reset, set, undo};
 pub use query::{Page, query};
 
 use crate::checks::jsport::json::J;
-use crate::cli::Parsed;
-use crate::cli::human;
+use crate::clidata::Parsed;
+use crate::clidata::human;
 use crate::defaults;
 use serde_json::{Map, Value};
 

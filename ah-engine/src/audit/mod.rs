@@ -9,7 +9,7 @@ mod scan;
 #[cfg(test)]
 mod tests;
 
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use rules::Cfg;
 pub use rules::Finding;

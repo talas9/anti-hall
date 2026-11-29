@@ -84,7 +84,7 @@ pub fn pad_end(s: &str, width: usize) -> String {
 
 /// `parseInt(s, 10)`: leading white space, an optional sign, then digits; `None` for NaN.
 pub fn parse_int(s: &str) -> Option<f64> {
-    let t = crate::jev::js_trim(s);
+    let t = crate::jsws::js_trim(s);
     let (neg, digits) = match t.strip_prefix('-') {
         Some(r) => (true, r),
         None => (false, t.strip_prefix('+').unwrap_or(t)),

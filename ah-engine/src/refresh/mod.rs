@@ -22,7 +22,7 @@
 // A failure that must be seen goes through `crate::discard` instead.
 
 use crate::checks::guardkit::nodelock::{self, Params};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use regex::Regex;
 use serde_json::{Map, Value, json};

@@ -143,7 +143,7 @@ impl Armed {
 
 fn proc_of(inv: &Inv, cwd: &str) -> Proc {
     let env: std::collections::BTreeMap<String, String> = inv.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    Proc { home: inv.home.clone(), cwd: cwd.to_string(), env: inv.env.clone(), st: inv.settings(), root: crate::ops::plugin_root(&env).unwrap_or_default() }
+    Proc { home: inv.home.clone(), cwd: cwd.to_string(), env: inv.env.clone(), st: inv.settings(), root: crate::envsnap::plugin_root(&env).unwrap_or_default() }
 }
 
 /// The skip decisions after a lock check that read "not armed" (`cmdInboxTick`): a `--child` whose own workspace is archived; a

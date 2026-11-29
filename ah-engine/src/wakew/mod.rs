@@ -629,7 +629,7 @@ pub fn run(rest: &[String]) -> i32 {
     }
     let st = Settings { home, ..st };
     let Ok(cwd) = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()) else { return fatal("wake_watch.diag_no_cwd") };
-    let root = crate::ops::plugin_root(&env.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+    let root = crate::envsnap::plugin_root(&env.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
     let p = Proc { home: PathBuf::from(&st.home), cwd, env, st, root };
     let auto = rest.iter().any(|a| a == text("wake_watch.flag_auto"));
     match start(&p, auto) {

@@ -4,7 +4,7 @@
 //! launcher it hands over to) run the original Node hooks directly instead of the engine, and write their verdicts to the shadow
 //! ledger with source `node`. The shipped default `nodeback.fallback` can also say `node`; the marker is the runtime switch and
 //! never flips by itself.
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use serde_json::json;
 

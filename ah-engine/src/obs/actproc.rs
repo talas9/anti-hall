@@ -2,7 +2,7 @@
 //! [`register_pid`]) and the audit every action leaves ([`finish`]: an action-log line and an `act` telemetry event). The `proc`
 //! verb that acts on those records stays in `web::actions`; this part has no dependency above the store layer, so the agents
 //! (which register their watchers and audit `agents send`) reach it without a back-edge.
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::telemetry::{emit, event::Outcome};
 use crate::{actlog, defaults, health, paths, procid};
 use serde_json::{Value, json};

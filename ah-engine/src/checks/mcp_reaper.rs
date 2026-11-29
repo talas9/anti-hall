@@ -6,7 +6,7 @@
 //! processes are orphaned MCP servers and which still qualify after the grace period, and the host primitives (`ah.proc.*`) list,
 //! wait and signal. The command prints the script's answer as one JSON line, writes one log line per action through the script,
 //! and leaves one telemetry `cmd` event with the number of processes it signalled.
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use serde_json::{Value, json};
 

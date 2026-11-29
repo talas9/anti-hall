@@ -42,7 +42,7 @@ fn since_ts(raw: Option<&str>, now: f64) -> Option<f64> {
     match crate::checks::guardkit::jsval::date_parse(text) {
         crate::checks::guardkit::jsval::DateParse::Ms(ms) if ms.is_finite() => Some(ms),
         // a date alone is UTC midnight, as `Date.parse` reads the date-only ISO form
-        _ => crate::dispatch::inject::iso_ms(&format!("{text}T00:00:00Z")).filter(|_| text.len() == 10),
+        _ => crate::isotime::iso_ms(&format!("{text}T00:00:00Z")).filter(|_| text.len() == 10),
     }
 }
 

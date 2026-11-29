@@ -1449,19 +1449,19 @@ fn run_bytes(raw: Vec<u8>, unaskable: bool, fail_closed_unavailable: bool) -> Ou
         // follows the capacity failure mode, as a daemon that did not answer in time does, never each check's failure policy
         if busy
             && let Some(ev) = event_name.as_deref().filter(|ev| guarded(ev))
-            && crate::dispatch::capacity_open()
+            && crate::capcore::capacity_open()
         {
             if let Some(held) = serde_json::from_str::<serde_json::Value>(raw).ok().and_then(|p| crate::dispatch::capacity_held(ev, &p)) {
                 return held;
             }
-            let why_key = crate::dispatch::capacity_why_key();
+            let why_key = crate::capcore::capacity_why_key();
             crate::dispatch::capacity_pass(ev, defaults::text(why_key));
             return Outcome { out: env_advisory_output(raw, "").unwrap_or_default(), code: 0, err: unreachable_notice_why(raw, Some(ev), why_key) };
         }
         // a daemon that was there but late (load) passes a guard call like a BUSY one: a call in a hold class is held, never let through
         if take_slow()
             && let Some(ev) = event_name.as_deref().filter(|ev| guarded(ev))
-            && crate::dispatch::capacity_open()
+            && crate::capcore::capacity_open()
             && let Some(held) = serde_json::from_str::<serde_json::Value>(raw).ok().and_then(|p| crate::dispatch::capacity_held(ev, &p))
         {
             return held;
@@ -1588,10 +1588,7 @@ pub fn closed(event: &str, payload: Option<&serde_json::Value>, why: &str) -> Ou
     Outcome { out: String::new(), code: 2, err: format!("{}\n", defaults::render(key, &[("event", &event), ("why", &why)])) }
 }
 
-/// Whether `dispatch.failure_mode` lets a guard event through on `path` (a path not listed is closed).
-pub fn path_open(path: &str) -> bool {
-    defaults::raw("dispatch.failure_mode").get(path).and_then(|v| v.as_str()).unwrap_or("closed") == "open"
-}
+pub use crate::capcore::path_open;
 
 /// The answer of a path the engine cannot decide (`path`: `budget`, `infra` or `panic`). An event that cannot block skips its
 /// hooks (logged, counted, one stderr line); a guard event follows `dispatch.failure_mode` for the path: `closed` blocks

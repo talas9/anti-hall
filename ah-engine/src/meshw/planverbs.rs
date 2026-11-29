@@ -277,7 +277,7 @@ fn record(inv: &Inv, typ: &str, fields: Vec<(String, OVal)>) {
 
 /// What Node's `run()` answers when the verb throws: `{ ok: false, error }`, exit 2. The throw is logged where Node logs it.
 fn threw(thrown: &plan::Throw) -> Answer {
-    crate::debug::violated("meshw", &defaults::render("devswarm_cli.msg_plan_threw", &[("error", &thrown.0)]));
+    crate::dbglog::violated("meshw", &defaults::render("devswarm_cli.msg_plan_threw", &[("error", &thrown.0)]));
     fail(&[("error", s(&thrown.0))])
 }
 

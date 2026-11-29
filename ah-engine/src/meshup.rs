@@ -1,7 +1,7 @@
 //! Calls the mesh layer makes into higher layers (#848): the wake of an agent after a message, and the auto-upgrade steps of
 //! the migration and the arm check. `init()` fills the two slots; an empty slot is a no-op answer (no wake, nothing upgraded,
 //! no limit hold), logged once per process as `registry_missing`.
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;

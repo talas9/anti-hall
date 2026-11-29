@@ -5,20 +5,8 @@
 //! `defaults/commands.toml`; the handlers are here. A test keeps the two in step, so a command cannot exist without
 //! documentation or be documented without existing.
 use crate::{client, daemon, defaults, docs, health};
+pub use crate::clidata::{Parsed, human};
 use serde_json::{Value, json};
-
-/// A parsed command line: the command, whether `--json` was given, and the remaining arguments.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Parsed {
-    /// The command word (empty when none was given).
-    pub command: String,
-    /// `--json` was present anywhere.
-    pub json: bool,
-    /// Everything after the command except `--json`.
-    pub rest: Vec<String>,
-    /// Everything after the command exactly as typed, `--json` included and in place (the operator commands read their own flag grammar).
-    pub raw: Vec<String>,
-}
 
 /// A command's shipped metadata.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,46 +139,6 @@ fn emit(p: &Parsed, text: String, value: Value) {
 fn flag(p: &Parsed, name: &str) -> String {
     let f = format!("--{name}");
     p.rest.iter().position(|a| *a == f).and_then(|i| p.rest.get(i + 1)).cloned().unwrap_or_default()
-}
-
-/// Render JSON as indented `key: value` lines for people.
-pub fn human(v: &Value) -> String {
-    fn walk(v: &Value, indent: usize, out: &mut String) {
-        let pad = "  ".repeat(indent);
-        match v {
-            Value::Object(m) => {
-                for (k, x) in m {
-                    if x.is_object() || x.as_array().is_some_and(|a| a.iter().any(|y| y.is_object())) {
-                        out.push_str(&format!("{pad}{k}:\n"));
-                        walk(x, indent + 1, out);
-                    } else {
-                        out.push_str(&format!("{pad}{k}: {}\n", scalar(x)));
-                    }
-                }
-            }
-            Value::Array(a) => {
-                for x in a {
-                    if x.is_object() {
-                        out.push_str(&format!("{pad}-\n"));
-                        walk(x, indent + 1, out);
-                    } else {
-                        out.push_str(&format!("{pad}- {}\n", scalar(x)));
-                    }
-                }
-            }
-            other => out.push_str(&format!("{pad}{}\n", scalar(other))),
-        }
-    }
-    fn scalar(v: &Value) -> String {
-        match v {
-            Value::String(s) => s.clone(),
-            Value::Array(a) => a.iter().map(scalar).collect::<Vec<_>>().join(", "),
-            other => other.to_string(),
-        }
-    }
-    let mut out = String::new();
-    walk(v, 0, &mut out);
-    out.trim_end().to_string()
 }
 
 /// Whether `args` ask for the usage: one of `cli.help_flags` before a bare `--` (what follows `--` belongs to the command).

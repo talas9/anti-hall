@@ -53,7 +53,7 @@ pub(crate) fn day_of(ms: u64) -> i64 {
 }
 
 /// `shadow-run <job file>` (internal): the detached half of the shadow, started by the engine, not by people.
-pub fn cmd_shadow_run(p: &crate::cli::Parsed) -> i32 {
+pub fn cmd_shadow_run(p: &crate::clidata::Parsed) -> i32 {
     match p.raw.first() {
         Some(job) => shadow::run(std::path::Path::new(job)),
         None => {
