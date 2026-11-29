@@ -1950,6 +1950,14 @@ doc = "The child's self-continue reminder, byte for byte."
 value = '''
 💡 anti-hall · devswarm-autonomy: if you are running a multi-round autonomous task (deadly-loop, iterative fix waves, a long staged build), do NOT end your turn to wait between rounds — keep issuing tool calls and proceed to the next round within the SAME turn. End your turn (Stop) ONLY at: (a) a genuine BLOCK needing a parent decision, (b) your final completion / merge-gate report, or (c) an unrecoverable error. Ending your turn just to 'check in' between rounds costs a full wake-cycle of latency and is the main cause of slow workspace work.'''
 
+[devswarm_prompt.child_owner_row]
+doc = "The order for one unread owner broadcast (urgent or needing a reply) in a child workspace's prompt, shown once per row. Placeholders: {body} (the owner's text), {cli} (the engine CLI path), {seq} (the store seq to reply to)."
+value = "⚠️ Do now: the owner broadcast to every workspace: {body}. Act on it, and answer in the chat with `{cli} mesh send --to admin --reply-to {seq} --message-file <path>` (to the owner's mailbox, never to the Primary)."
+
+[devswarm_prompt.child_owner_key]
+doc = "The emit-dedupe key prefix of a child's owner broadcast order; the row's seq is appended, so each row is shown once."
+value = "child-owner-bc:"
+
 [devswarm_prompt.child_reminder]
 doc = "The child's per-turn report reminder; {cli} is the DevSwarm CLI path and the id token is replaced by the builder id when that is a safe id."
 value = '''

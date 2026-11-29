@@ -635,3 +635,28 @@ fn room_ops_honour_the_declared_sender_and_refuse_an_agent() {
     // the same agent, undeclared, still acts as itself
     assert_eq!(room(&f.inv, &["room", "join", "lab"]).code, 0);
 }
+
+/// An owner broadcast that is urgent or needs a reply reaches a CHILD's summary entry (its prompt hook pushes it as an order); a calm
+/// owner broadcast and a child's own urgent broadcast do not, and the Primary's entry carries none (its owner chat rides pendingQuestions).
+#[test]
+fn urgent_owner_broadcasts_reach_the_childs_summary_entry() {
+    use crate::checks::guardkit::ojson::OVal;
+    let f = fx("owner-bc-child");
+    let (primary, key) = registry(&f, &["child-1"]);
+    let mut owner = primary.clone();
+    owner.env.insert(defaults::text("mesh_identity.sender_env").to_string(), "admin".into());
+    assert_eq!(send::run(&owner, &argv(&["send", "--broadcast", "--urgency", "urgent", "--message", "owner urgent stop"])).unwrap().code, 0);
+    assert_eq!(send::run(&owner, &argv(&["send", "--broadcast", "--message", "owner calm fyi"])).unwrap().code, 0);
+    assert_eq!(send::run(&f.inv, &argv(&["send", "--broadcast", "--urgency", "urgent", "--message", "child urgent"])).unwrap().code, 0);
+    let st = crate::meshw::common::open_store(&f.inv, &key).unwrap();
+    let (sum, _) = crate::meshw::summary::derive_value(&st, &f.inv, &key).unwrap();
+    let field = defaults::text("mesh_write.owner_bc_field");
+    let child = sum.get("workspaces").and_then(|w| w.get("child-1")).expect("child entry");
+    let Some(OVal::Arr(rows)) = child.get(field) else { panic!("no {field}: {}", child.stringify()) };
+    let text = OVal::Arr(rows.clone()).stringify();
+    assert_eq!(rows.len(), 1, "{text}");
+    assert!(text.contains("owner urgent stop") && !text.contains("owner calm fyi") && !text.contains("child urgent"), "{text}");
+    assert!(rows[0].get("seq").is_some(), "the row names its seq to reply to: {text}");
+    let own = sum.get("workspaces").and_then(|w| w.get(&f.primary)).expect("primary entry");
+    assert!(own.get(field).is_none(), "the Primary's owner chat rides pendingQuestions");
+}

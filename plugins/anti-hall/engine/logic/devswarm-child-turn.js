@@ -332,7 +332,7 @@ function decide(p, opts) {
       if (banner.content !== null && (!dedupeOn || dedupe.shouldEmit(banner.opts))) bannerText = banner.content;
     }
     // the mailbox summary the registration just refreshed: mail addressed to this child by mesh, and a parent's request to archive
-    var archiveRequested = false, meshDirect = null, ownUnread = false;
+    var archiveRequested = false, meshDirect = null, ownUnread = false, ownerOrders = [];
     if (wkey !== null && ctSafeId(builder)) {
       var spath = home + '/' + ah.cfg('paths.base_dir') + '/' + ah.cfg('devswarm_prompt.summary_dir') + '/' + wkey + '.json';
       var ssize = ah.fs.size(spath);
@@ -351,6 +351,17 @@ function decide(p, opts) {
             if (rd.unsure || rd.declared) ctUnsure('own-reader'); // the reader-identity correction is not made: the mesh-direct line is left out
             else meshDirect = ctMeshDirect(rawDirect, builder, entry, cli);
           }
+          // an unread owner broadcast that is urgent or needs a reply is pushed here as an order, once per row (the Primary's owner chat is
+          // pushed the same way); the child otherwise gets only a wake line with no body
+          var ob = entry[ah.cfg('mesh_write.owner_bc_field')];
+          if (Array.isArray(ob)) {
+            ob.forEach(function (q) {
+              if (!q || typeof q !== 'object' || typeof q.body !== 'string' || typeof q.seq !== 'number') return;
+              var row = text.render(ah.cfg('devswarm_prompt.child_owner_row'), { body: q.body, cli: cli, seq: q.seq });
+              var oo = { sessionId: sid, key: ah.cfg('devswarm_prompt.child_owner_key') + q.seq, content: row, transcriptPath: tp, keepaliveTurns: 0 };
+              if (!dedupeOn || dedupe.shouldEmit(oo)) ownerOrders.push(row);
+            });
+          }
           if (entry.archive_requested) archiveRequested = true;
           ownUnread = rawDirect > 0;
         }
@@ -362,6 +373,7 @@ function decide(p, opts) {
     if (bannerText !== null) segments.push(bannerText);
     var staticEmit = !dedupeOn || dedupe.evaluate(staticOpts, 'suppressed');
     if (staticEmit) segments = segments.concat(block);
+    ownerOrders.forEach(function (r) { segments.push(r); });
     if (meshDirect !== null) segments.push(meshDirect);
     if (unackedRid !== null) segments.push(text.render(ah.cfg('devswarm_prompt.read_unacked'), { cli: cli, id: builder, rid: unackedRid }));
     if (plan !== null && (!dedupeOn || dedupe.shouldEmit(planOpts))) segments.push(plan);
