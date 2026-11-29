@@ -3,17 +3,19 @@
 //! scratch home and state directory.
 //!
 //! The shipped budgets (3000 and 9000 characters) are far above what a quiet session sends, so each test runs against a copy of the
-//! plugin's `engine/defaults` whose `ctx_keep.toml` budget is small and whose `dispatch.context_pin_priority` is set per test (90 keeps verify-first
-//! pinned and the task-tracker reminder droppable; 1000 pins nothing); the rest of the plugin is linked, not copied. That is exactly how a shipped TOML is tuned.
+//! plugin's `engine/defaults` whose `ctx_keep.toml` budget is small and whose `dispatch.context_pin_priority` is set per test (85 pins the task-tracker
+//! reminder and leaves the session-switch notice droppable; 1000 pins nothing); the rest of the plugin is linked, not copied. That is exactly how a shipped TOML is tuned.
 //!
 //! * Switch on, contexts over the budget: the lowest-priority context is dropped, the highest stays, no pointer line is in the
 //!   answer and no file is written to the context-spill directory.
 //! * Switch on, contexts within the budget: the answer is the switch-off answer.
 //! * Switch off: the answer carries the context the switch on drops.
 //!
-//! The prompt digest (`context.promptDigest`, on by default) is off in every run here (`ANTIHALL_PROMPT_DIGEST=0`): with the switch off
-//! it digests the reminders whenever the rotating verify-first sentence makes the digest shorter than the full text, which would make
-//! the switch-off answer (and so the within-budget identity) depend on that sentence. This file tests the budget, not the digest.
+//! The two per-turn reminders used are the task-tracker one (priority 85) and the session-switch notice (60): `ANTIHALL_AGENT_SPAWN_AVAILABLE=off`
+//! makes the notice fire on both hosts. (Verify-first is no longer injected per turn, so it is not part of these fixtures.)
+//!
+//! The prompt digest (`context.promptDigest`, on by default) is off in every run here (`ANTIHALL_PROMPT_DIGEST=0`): this file tests
+//! the budget, not the digest.
 //!
 //! The counters are unit-tested in `src/dispatch/ctxkeep.rs` (`metrics::bumped_on_this_thread`); this dispatcher runs in a child
 //! process, so the end-to-end test reads what it queued for the daemon, the `counter` events in the telemetry inbox
@@ -106,6 +108,7 @@ impl Rig {
             .env("CLAUDE_CODE_ENTRYPOINT", "cli")
             .env("ANTIHALL_INGEST_DRY_RUN", "1")
             .env("ANTIHALL_PROMPT_DIGEST", "0")
+            .env("ANTIHALL_AGENT_SPAWN_AVAILABLE", "off")
             .current_dir(&self.dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -145,20 +148,20 @@ fn context(out: &str) -> String {
 const TIGHT: &str = "{ SessionStart = 1, UserPromptSubmit = 1 }";
 const WIDE: &str = "{ SessionStart = 100000, UserPromptSubmit = 100000 }";
 
-/// One UserPromptSubmit through the real checks: over the budget the lower-priority task-tracker reminder (85) goes and the
-/// verify-first reminder (95) stays; nothing is filed and no pointer is left. The switch off delivers both.
+/// One UserPromptSubmit through the real checks: over the budget the lower-priority session-switch notice (60) goes and the
+/// pinned task-tracker reminder (85) stays; nothing is filed and no pointer is left. The switch off delivers both.
 fn prompt_over_budget(host: &str) {
     let (off_rig, r) = (Rig::new(&format!("prompt-off-{host}")), Rig::new(&format!("prompt-{host}")));
-    let plugin = r.plugin(TIGHT, 90);
-    let (_, off, _) = off_rig.run(host, "UserPromptSubmit", &off_rig.plugin(TIGHT, 90), false);
+    let plugin = r.plugin(TIGHT, 85);
+    let (_, off, _) = off_rig.run(host, "UserPromptSubmit", &off_rig.plugin(TIGHT, 85), false);
     assert!(
-        context(&off).contains("task tracker") && context(&off).contains("VERIFY-FIRST"),
+        context(&off).contains("task tracker") && context(&off).contains("session switches"),
         "{host}: both reminders are delivered with the switch off: {off}"
     );
     let (code, out, err) = r.run(host, "UserPromptSubmit", &plugin, true);
     assert_eq!((code, err.as_str()), (0, ""), "{host}: {out}");
     let ctx = context(&out);
-    assert!(ctx.contains("VERIFY-FIRST") && !ctx.contains("task tracker"), "{host}: the lower priority goes, the higher stays: {ctx}");
+    assert!(ctx.contains("task tracker") && !ctx.contains("session switches"), "{host}: the lower priority goes, the higher stays: {ctx}");
     assert!(!ctx.contains("full text:") && !ctx.contains(ah_engine::defaults::text("dispatch.spill_dir")), "{host}: no pointer line: {ctx}");
     assert_eq!(r.spill_files(), 0, "{host}: no context file is written");
 }
@@ -194,8 +197,7 @@ fn ctx_keep_within_budget_the_answer_is_the_switch_off_answer() {
         let (c0, out_off, e0) = off.run(host, event, &off.plugin(WIDE, 90), false);
         let (c1, out_on, e1) = on.run(host, event, &on.plugin(WIDE, 90), true);
         assert_eq!((c0, c1, e0.as_str(), e1.as_str()), (0, 0, "", ""), "{host} {event}");
-        // the verify-first reminder rotates its sentence from call to call: compare everything else, paragraph by paragraph
-        let rest = |o: &str| context(o).split("\n\n").filter(|p| !p.starts_with("VERIFY-FIRST")).map(str::to_string).collect::<Vec<_>>();
+        let rest = |o: &str| context(o).split("\n\n").map(str::to_string).collect::<Vec<_>>();
         assert_eq!(rest(&out_on), rest(&out_off), "{host} {event}: within the budget the switch changes nothing");
         assert!(!context(&out_on).is_empty(), "{host} {event}: there is a context to compare");
         assert_eq!(on.spill_files(), 0);
@@ -207,15 +209,15 @@ fn ctx_keep_within_budget_the_answer_is_the_switch_off_answer() {
 #[test]
 fn ctx_keep_counters_reach_the_daemon_through_the_inbox() {
     let r = Rig::new("counters");
-    let plugin = r.plugin(TIGHT, 90);
+    let plugin = r.plugin(TIGHT, 85);
     let (code, out, err) = r.run("claude", "UserPromptSubmit", &plugin, true);
     assert_eq!((code, err.as_str()), (0, ""), "{out}");
-    assert!(!context(&out).contains("task tracker"), "the tracker reminder was dropped: {out}");
+    assert!(!context(&out).contains("session switches"), "the switch notice was dropped: {out}");
     let c = r.counters();
-    assert!(c.iter().any(|x| x == "ctx_keep_dropped/UserPromptSubmit/task-tracker=1"), "{c:?}");
+    assert!(c.iter().any(|x| x == "ctx_keep_dropped/UserPromptSubmit/switch-notice=1"), "{c:?}");
     assert!(c.iter().any(|x| x.starts_with("ctx_keep_dropped_chars/UserPromptSubmit=")), "{c:?}");
-    assert!(c.iter().any(|x| x == "ctx_keep_pinned_over/UserPromptSubmit=1"), "the pinned verify-first reminder alone is over a 1 character budget: {c:?}");
+    assert!(c.iter().any(|x| x == "ctx_keep_pinned_over/UserPromptSubmit=1"), "the pinned task-tracker reminder alone is over a 1 character budget: {c:?}");
     let off = Rig::new("counters-off");
-    off.run("claude", "UserPromptSubmit", &off.plugin(TIGHT, 90), false);
+    off.run("claude", "UserPromptSubmit", &off.plugin(TIGHT, 85), false);
     assert!(off.counters().is_empty(), "the switch off counts nothing: {:?}", off.counters());
 }
