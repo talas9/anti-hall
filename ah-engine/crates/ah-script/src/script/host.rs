@@ -80,7 +80,7 @@ pub fn set_deadline(d: Option<std::sync::Arc<super::Deadline>>) {
 
 /// Time a host function spent BLOCKED (a child process, a lock wait, a network consult) is not script time: the call's wall-clock
 /// backstop is moved out by that long, so a slow `git` never turns into an interrupted script (the CPU limit does not count it).
-pub(super) fn credit_blocking(since: std::time::Instant) {
+pub fn credit_blocking(since: std::time::Instant) {
     let ns = since.elapsed().as_nanos() as u64;
     DEADLINE.with(|c| {
         if let Some(d) = c.borrow().as_ref() {
@@ -109,7 +109,7 @@ pub(super) fn lift_deadline() {
 
 /// `r`, or an exception when the request's client stopped waiting while it ran ([`crate::deadline::cut_due`]): a native scan cut
 /// short must not read as an answer, so the script call fails as a cut and its check takes its failure policy.
-pub(super) fn unless_cut<T>(r: T) -> rquickjs::Result<T> {
+pub fn unless_cut<T>(r: T) -> rquickjs::Result<T> {
     if crate::deadline::cut_due() {
         return Err(rquickjs::Error::new_from_js_message("scan", "cut", defaults::text("script.msg_scan_cut").to_string()));
     }
@@ -218,11 +218,13 @@ pub fn with_call<R>(st: Settings, f: impl FnOnce() -> R) -> R {
     r
 }
 
-pub(super) fn with_settings<R>(f: impl FnOnce(&Settings) -> R) -> rquickjs::Result<R> {
+/// Public item of the extracted core crate (#848).
+pub fn with_settings<R>(f: impl FnOnce(&Settings) -> R) -> rquickjs::Result<R> {
     CALL.with(|c| c.borrow().as_ref().map(f)).ok_or_else(|| err("settings", defaults::text("script.msg_no_request")))
 }
 
-pub(super) fn err(what: &'static str, msg: impl Into<String>) -> Error {
+/// Public item of the extracted core crate (#848).
+pub fn err(what: &'static str, msg: impl Into<String>) -> Error {
     Error::new_from_js_message("value", what, msg.into())
 }
 
@@ -674,20 +676,20 @@ fn open_flock_file(path: &Path) -> std::io::Result<std::fs::File> {
 }
 
 /// Test seam: the production open of a flock file (see [`open_flock_file`]).
-#[cfg(test)]
-pub(crate) fn open_flock_file_for_test(path: &Path) -> std::io::Result<std::fs::File> {
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn open_flock_file_for_test(path: &Path) -> std::io::Result<std::fs::File> {
     open_flock_file(path)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
     /// Test seam: the errno the next `try_flock` calls of this thread fail with (the kernel's own answers cannot be forced).
     static FLOCK_ERRNO: std::sync::atomic::AtomicI32 = const { std::sync::atomic::AtomicI32::new(0) };
 }
 
 /// Test seam: make the `flock` calls of this thread fail with `errno` (`None`: the real call again).
-#[cfg(test)]
-pub(crate) fn set_flock_errno(errno: Option<i32>) {
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn set_flock_errno(errno: Option<i32>) {
     FLOCK_ERRNO.with(|f| f.store(errno.unwrap_or(0), std::sync::atomic::Ordering::Relaxed));
 }
 
@@ -1019,12 +1021,13 @@ pub fn tail_entries(path: &str, window: f64, line_max: f64, keep: &str, max_line
 
 /// The paths of a `tailEntries` projection, as a tree.
 #[derive(Default)]
-pub(super) struct KeepNode {
+pub struct KeepNode {
     kids: std::collections::BTreeMap<String, KeepNode>,
 }
 
 impl KeepNode {
-    pub(super) fn parse(keep: &str) -> Option<KeepNode> {
+    /// Parse a keep list (test seam, #848).
+    pub fn parse(keep: &str) -> Option<KeepNode> {
         let paths: Vec<Vec<String>> = serde_json::from_str(keep).ok()?;
         let mut root = KeepNode::default();
         for p in paths {
@@ -1036,8 +1039,9 @@ impl KeepNode {
         Some(root)
     }
 
-    #[cfg(test)]
-    pub(super) fn project_object(&self, m: &serde_json::Map<String, serde_json::Value>) -> serde_json::Value {
+    #[cfg(any(test, feature = "test-hooks"))]
+    /// Public item of the extracted core crate (#848).
+    pub fn project_object(&self, m: &serde_json::Map<String, serde_json::Value>) -> serde_json::Value {
         let mut out = serde_json::Map::new();
         for (k, kid) in &self.kids {
             if let Some(v) = m.get(k) {
@@ -1047,7 +1051,7 @@ impl KeepNode {
         serde_json::Value::Object(out)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     fn project(&self, v: &serde_json::Value) -> serde_json::Value {
         match v {
             serde_json::Value::Object(m) => self.project_object(m),
@@ -1078,7 +1082,7 @@ impl KeepNode {
     /// The line's object cut down to this tree, read straight from the text: the parts the tree does not name are skipped with
     /// `IgnoredAny` (never built, never copied), so a multi-megabyte tool result costs the line text and nothing beside it.
     /// `Ok(None)` when the JSON is not an object; `Err` when the parser refuses the text (as a full parse would).
-    pub(super) fn project_str(&self, text: &str) -> Result<Option<serde_json::Value>, serde_json::Error> {
+    pub fn project_str(&self, text: &str) -> Result<Option<serde_json::Value>, serde_json::Error> {
         use serde::de::DeserializeSeed;
         // only an object is cut down; any other JSON reads as nothing, and is rare enough to take the plain parse
         if !text.trim_start_matches([' ', '\t', '\n', '\r']).starts_with('{') {
@@ -1735,20 +1739,20 @@ fn session_counts(rows: &[crate::storage::BlockRow], marks: &[(String, u64)], se
     serde_json::json!({"current": current, "top": top, "last": last}).to_string()
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 mod session_blocks_tests {
     use super::*;
     use crate::checks::guardkit::state::MemoryState;
 
-    fn row(session: &str, rule: &str) -> crate::storage::BlockRow {
+    pub fn row(session: &str, rule: &str) -> crate::storage::BlockRow {
         crate::storage::BlockRow { session: session.into(), rule: rule.into(), ..Default::default() }
     }
 
-    fn last(rows: &[crate::storage::BlockRow], marks: &[(String, u64)], me: &str) -> u64 {
+    pub fn last(rows: &[crate::storage::BlockRow], marks: &[(String, u64)], me: &str) -> u64 {
         serde_json::from_str::<serde_json::Value>(&session_counts(rows, marks, me)).unwrap()["last"].as_u64().unwrap()
     }
 
-    fn marks(v: &[(&str, u64)]) -> Vec<(String, u64)> {
+    pub fn marks(v: &[(&str, u64)]) -> Vec<(String, u64)> {
         v.iter().map(|(s, t)| (s.to_string(), *t)).collect()
     }
 

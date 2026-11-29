@@ -2,7 +2,8 @@
 //! local calendar fields of an instant. They live here so `script/*` files outside the host layer reach them without a back-edge;
 //! `host_b3` re-exports both under their old paths.
 
-pub(super) fn read_tail(path: &str, window: u64) -> Option<String> {
+/// Public item of the extracted core crate (#848).
+pub fn read_tail(path: &str, window: u64) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
     let _turn = crate::transcript::scan::permit();
     let mut f = std::fs::File::open(path).ok()?;

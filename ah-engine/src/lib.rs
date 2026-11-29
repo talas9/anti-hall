@@ -187,3 +187,4 @@ pub use ah_scan::*;
 pub use ah_ipc::*;
 pub use ah_jev::*;
 pub use ah_mesh::*;
+pub use ah_script::*;
