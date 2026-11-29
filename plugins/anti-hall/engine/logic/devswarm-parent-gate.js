@@ -1026,7 +1026,7 @@ function pgFlaggedSegment(home, key, now, sid, fx) {
     return null;
   }
   var keep = known.concat(sigs.filter(function (x) { return known.indexOf(x) < 0; }));
-  fx.extra.push({ rel: seenRel, body: JSON.stringify({ sigs: keep.slice(-ah.cfgNum('devswarm_role.pg_flagged_seen_max')), at: now }) });
+  fx.extra.push({ rel: seenRel, body: JSON.stringify({ sigs: keep.slice(-Math.max(ah.cfgNum('devswarm_role.pg_flagged_seen_max'), sigs.length)), at: now }) });
   var max = ah.cfgNum('devswarm_parent.flag_list_max');
   var list = ws.slice(0, max).map(function (w) { return text.render(ah.cfg('devswarm_parent.flag_item'), { title: typeof w.label === 'string' && w.label ? w.label : w.id, reasons: w.reasons.join(ah.cfg('devswarm_parent.flag_reason_sep')) }); });
   var more = ws.length > max ? text.render(ah.cfg('devswarm_parent.flag_more'), { n: String(ws.length - max) }) : '';

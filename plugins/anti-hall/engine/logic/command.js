@@ -2154,7 +2154,12 @@ function isBoundedScriptRun(command) {
   const sp = splitSegmentsDetailed(command);
   if (sp.segments.length !== 2 || sp.delims[0] !== '|' || sp.delims[1] !== 'end') return false;
   const head = sp.segments[0].replace(T.controlPrefix, '').replace(T.timeoutPrefix, '');
-  return cmdRe(srcRe).test(head) && cmdRe(sinkRe).test(sp.segments[1]);
+  if (!cmdRe(srcRe).test(head) || !cmdRe(sinkRe).test(sp.segments[1])) return false;
+  // a test runner or build tool stays heavy however its output is cut: its CPU load is the point of the delegation
+  const denyRe = ah.cfg('command.bounded_script_deny_re');
+  if (denyRe && cmdRe(denyRe).test(head)) return false;
+  const verbs = ah.cfg('command.heavy_verbs') || [];
+  return !head.split(/\s+/).some(function (w) { return verbs.indexOf(w.replace(/^.*\//, '')) >= 0; });
 }
 
 // Per-segment checks that need tokenized/positional logic (not a plain regex
@@ -4744,7 +4749,7 @@ function mainFlow(payload) {
   const heavyNow = isHeavyCommand(command);
   wrapScript.count(S);
   if (!heavyNow) return 'allow';
-  if (guarded(() => isBoundedScriptRun(command))) return 'allow';
+  if (guarded(() => settingsGet('guards', 'allowReadOnlyVerify') !== false && isBoundedScriptRun(command))) return 'allow';
   if (guarded(() => settingsGet('guards', 'allowReadOnlyVerify') !== false && isBoundedVerificationCommand(command, { payload: payload }))) return 'allow';
   if (guarded(() => {
     if (settingsGet('guards', 'projectCommandAllow') !== false) {

@@ -299,7 +299,7 @@ doc = "File-name prefix of the per-session record of the flagged set the parent 
 value = "gate-seen-"
 
 [devswarm_role.pg_flagged_seen_max]
-doc = "How many flagged-child signatures the per-session gate-seen record keeps (oldest dropped first): a child seen again with the same reasons is a notice, not a block."
+doc = "How many flagged-child signatures the per-session gate-seen record keeps (oldest dropped first, never fewer than the set flagged right now): a child seen again with the same reasons is a notice, not a block."
 value = 8
 min = 1
 max = 256

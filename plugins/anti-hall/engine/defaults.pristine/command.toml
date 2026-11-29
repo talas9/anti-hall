@@ -148,6 +148,10 @@ value = '''(?i)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s$`<>|;&()]*\s+)*(?:python[0-9.]
 doc = "Regex source (case-insensitive) of the only stage that may follow a bounded script run: `tail` or `head` with an optional line count. Empty turns the exception off."
 value = '^\s*(?:tail|head)(?:\s+(?:-n\s*)?-?\d+)?\s*$'
 
+[command.bounded_script_deny_re]
+doc = "Regex source (case-insensitive) tested over the first stage of a bounded script run: a test-runner or build-tool word (as a whole word, `_`, `-`, `.` or `/` separated) keeps the line heavy, since a full suite stays delegated even when its output is cut by tail or head. Any word of command.heavy_verbs in the stage does the same. Empty keeps only the heavy_verbs test."
+value = '(?i)(?:^|[\s/_.=-])(?:test|tests|pytest|unittest|nosetests|tox|jest|vitest|mocha|spec|specs|build|bdist|sdist|compile|migrate|lint|check-all)(?:$|[\s/_.=-])'
+
 [command.script_check_interpreter]
 doc = "Interpreters whose flagged script runs are heavy."
 value = '^(?:python[0-9.]*|node|ruby|perl|php)$'
