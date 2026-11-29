@@ -12,6 +12,7 @@ Ships engine 0.3.37. Highlights:
 
 - New uninstall skill: removes anti-hall cleanly from a machine.
 - Engine "too busy" holds fixed: the load scaling now reaches the client's late-reply timer (it was read on the wrong thread); risky commands wait up to `client.risky_wait_ms` for a real verdict instead of being held on a shared slow flag.
+- `ah-engine metrics` no longer says "no daemon" for large rollups (the reply is capped and marked truncated); `doctor --quiet` names failing checks and waits briefly for a restarting engine.
 - Guard fixes: the cache-time-limit guard reads the session's real cache TTL; "similar bugs" fires only after a real edit (including `sed -i` and `git apply`); a helper agent's test run counts as evidence only from its own runner output, not its prose; read-only research briefs get one consistent route, while rollback, credentials and deploy keep the stronger model.
 
 ## 0.307.1
