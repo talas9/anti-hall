@@ -404,7 +404,7 @@ mod tests {
     fn restore_writes_back_only_a_tombstone_with_the_same_hash_and_holds_it() {
         let home = scratch("restore");
         let hash = "abc123";
-        let db = super::super::plan::db_path(&home, hash);
+        let db = crate::dssup::retention::plan::db_path(&home, hash);
         std::fs::create_dir_all(db.parent().unwrap()).unwrap();
         let c = rusqlite::Connection::open(&db).unwrap();
         c.execute_batch(
@@ -413,10 +413,10 @@ mod tests {
         )
         .unwrap();
         drop(c);
-        let adir = super::super::apply::archive_root(&home).join(hash);
+        let adir = crate::dssup::retention::apply::archive_root(&home).join(hash);
         std::fs::create_dir_all(&adir).unwrap();
         let lines = "{\"id\":1,\"hash\":\"h1\",\"body\":\"one\"}\n{\"id\":2,\"hash\":\"h2\",\"body\":\"two\"}\n{\"id\":3,\"hash\":\"WRONG\",\"body\":\"three\"}\n{\"id\":4,\"hash\":\"h4\",\"body\":\"four\"}\ntorn{\n";
-        std::fs::write(adir.join("2026-09.ndjson.gz"), super::super::gz::compress(lines.as_bytes()).unwrap()).unwrap();
+        std::fs::write(adir.join("2026-09.ndjson.gz"), crate::dssup::retention::gz::compress(lines.as_bytes()).unwrap()).unwrap();
         let inv =
             Inv { home: home.clone(), write_home: home.clone(), env: Default::default(), cwd: "/".into(), now: 1_000_000, stdin: None, store_override: None };
         let st = inv.settings();

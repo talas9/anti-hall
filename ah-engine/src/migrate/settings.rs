@@ -16,25 +16,44 @@ use std::sync::OnceLock;
 
 /// One entry of the settings schema.
 #[derive(Debug, Clone)]
-pub(crate) struct Entry {
+pub struct Entry {
+    /// Settings section the key lives in.
     pub section: String,
+    /// Setting key.
     pub key: String,
+    /// Value type name (`bool`, `number`, `enum`, ...).
     pub ty: String,
+    /// Default value.
     pub default: Option<J>,
+    /// Inclusive lower bound for numbers.
     pub min: Option<f64>,
+    /// Inclusive upper bound for numbers.
     pub max: Option<f64>,
+    /// Exclusive lower bound for numbers.
     pub exclusive_min: Option<f64>,
+    /// Reject (rather than clamp) a value below `min`.
     pub reject_below_min: bool,
+    /// Number must be an integer.
     pub integer: bool,
+    /// Allowed values of an enum setting.
     pub values: Vec<String>,
+    /// Environment variable that overrides the setting.
     pub env: Option<String>,
+    /// Alternate environment variable names.
     pub env_aliases: Vec<String>,
+    /// Plugin option that feeds the setting.
     pub plugin_option: Option<String>,
+    /// Shown in the headline settings list.
     pub headline: bool,
+    /// Honored only in the home-level file.
     pub home_only: bool,
+    /// Not changeable from the CLI without consent.
     pub locked: bool,
+    /// Direction in which a change is safety-relevant.
     pub safety_direction: Option<String>,
+    /// Legacy file the setting was read from.
     pub legacy_file: Option<String>,
+    /// Legacy key the setting was read from.
     pub legacy_key: Option<String>,
 }
 
@@ -73,7 +92,7 @@ fn entry_of(v: &serde_json::Value) -> Entry {
 }
 
 /// Every schema entry, in schema order.
-pub(crate) fn entries() -> &'static [Entry] {
+pub fn entries() -> &'static [Entry] {
     static ALL: OnceLock<Vec<Entry>> = OnceLock::new();
     ALL.get_or_init(|| {
         defaults::list("migrate.settings_schema").iter().filter_map(|t| serde_json::from_str::<serde_json::Value>(t).ok()).map(|v| entry_of(&v)).collect()
@@ -81,7 +100,7 @@ pub(crate) fn entries() -> &'static [Entry] {
 }
 
 /// `findSetting(section, key)`.
-pub(crate) fn find(section: &str, key: &str) -> Option<&'static Entry> {
+pub fn find(section: &str, key: &str) -> Option<&'static Entry> {
     entries().iter().find(|e| e.section == section && e.key == key)
 }
 
@@ -92,7 +111,7 @@ pub(crate) fn settings_path(ctx: &Ctx) -> PathBuf {
 }
 
 /// `load()`: the settings object, `{}` when the file is missing, unreadable or not an object.
-pub(crate) fn load(ctx: &Ctx) -> J {
+pub fn load(ctx: &Ctx) -> J {
     match read_json_note(ctx, &settings_path(ctx)) {
         Some(j @ J::Obj(_)) => j,
         _ => J::Obj(Vec::new()),
@@ -291,7 +310,7 @@ pub(crate) fn migration_stamped(ctx: &Ctx) -> bool {
 
 /// `get(section, key, dflt)`: the effective value, walking the precedence chain: environment, `settings.json`, the tiers below
 /// the file (plugin option and legacy file, in the order the migration stamp decides), then `dflt`, then the schema default.
-pub(crate) fn get(ctx: &Ctx, entry: &Entry, dflt: Option<&J>) -> Option<J> {
+pub fn get(ctx: &Ctx, entry: &Entry, dflt: Option<&J>) -> Option<J> {
     if let Some(v) = read_env_override(ctx, entry) {
         return Some(v);
     }
@@ -346,7 +365,7 @@ fn validate(entry: &Entry, value: &J) -> Option<J> {
 }
 
 /// `JSON.stringify(v, null, 2)`.
-pub(crate) fn pretty(v: &J) -> String {
+pub fn pretty(v: &J) -> String {
     fn go(v: &J, depth: usize, out: &mut String) {
         let pad = "  ".repeat(depth + 1);
         let end = "  ".repeat(depth);
@@ -382,8 +401,10 @@ pub(crate) fn pretty(v: &J) -> String {
 }
 
 /// The outcome of a `set`.
-pub(crate) struct Set {
+pub struct Set {
+    /// Whether the set was applied.
     pub ok: bool,
+    /// Whether the set was skipped as a no-op.
     pub skipped: bool,
 }
 
@@ -420,7 +441,7 @@ pub(crate) fn is_risky(entry: &Entry, value: &J, current: Option<&J>) -> bool {
 
 /// `set(section, key, value, {home, guard, confirmed})`: validate, then read-modify-write the whole file under the settings
 /// lock, every other key untouched, atomically.
-pub(crate) fn set(ctx: &Ctx, section: &str, key: &str, value: &J, guard: Option<&dyn Fn(&J) -> bool>, confirmed: bool) -> Set {
+pub fn set(ctx: &Ctx, section: &str, key: &str, value: &J, guard: Option<&dyn Fn(&J) -> bool>, confirmed: bool) -> Set {
     let fail = Set { ok: false, skipped: false };
     let Some(entry) = find(section, key) else { return fail };
     let Some(v) = validate(entry, value) else { return fail };
@@ -483,7 +504,7 @@ fn fail_set() -> Set {
 // ---- the operator command (`ah-engine settings`) ----------------------------------------------------------------------------
 
 /// `source(section, key)`: the tier the effective value comes from (`env`, `file`, `plugin-option`, `legacy`, `default`).
-pub(crate) fn source(ctx: &Ctx, entry: &Entry) -> &'static str {
+pub fn source(ctx: &Ctx, entry: &Entry) -> &'static str {
     if read_env_override(ctx, entry).is_some() {
         return "env";
     }
@@ -505,7 +526,7 @@ pub(crate) fn source(ctx: &Ctx, entry: &Entry) -> &'static str {
 }
 
 /// `validate(entry, value)` with the reason spelled as the CLI prints it.
-pub(crate) fn validate_msg(entry: &Entry, value: &J) -> Result<J, String> {
+pub fn validate_msg(entry: &Entry, value: &J) -> Result<J, String> {
     let got = || json::quote(&j_string(value));
     match entry.ty.as_str() {
         "object" => Err(defaults::text("ops.set_err_object").to_string()),
@@ -587,7 +608,7 @@ fn truthy_string(v: &J) -> String {
 }
 
 /// What a `set` or `reset` of the operator command came to.
-pub(crate) enum Outcome {
+pub enum Outcome {
     /// Written (or nothing to write).
     Done,
     /// A safety key needs `--confirmed`; the warning to show.
@@ -618,13 +639,13 @@ fn with_lock(ctx: &Ctx, f: impl FnOnce() -> Outcome) -> Outcome {
 }
 
 /// The override `settings.json` holds for one key (flat or dotted-nested form), `None` when it holds none.
-pub(crate) fn file_value(ctx: &Ctx, section: &str, key: &str) -> Option<J> {
+pub fn file_value(ctx: &Ctx, section: &str, key: &str) -> Option<J> {
     lookup(load(ctx).get(section), key).cloned()
 }
 
 /// Write (`Some`) or drop (`None`) the `settings.json` override of one key as it is, under the settings lock; the caller has
 /// validated the value. Every other key stays as it is. The web API's audited writes and their undo go through this.
-pub(crate) fn write_raw(ctx: &Ctx, section: &str, key: &str, value: Option<J>) -> Outcome {
+pub fn write_raw(ctx: &Ctx, section: &str, key: &str, value: Option<J>) -> Outcome {
     with_lock(ctx, || {
         backup_corrupt(ctx);
         let store = load(ctx);
@@ -667,7 +688,7 @@ fn js_message(e: &std::io::Error, syscall: &str, path: &Path) -> String {
 }
 
 /// `settings.set(section, key, rawValue, {confirmed})` as the command runs it.
-pub(crate) fn set_cli(ctx: &Ctx, entry: &Entry, note: &str, raw: &str, confirmed: bool) -> Outcome {
+pub fn set_cli(ctx: &Ctx, entry: &Entry, note: &str, raw: &str, confirmed: bool) -> Outcome {
     let v = match validate_msg(entry, &J::Str(raw.to_string())) {
         Ok(v) => v,
         Err(m) => return Outcome::Fail(m),
@@ -693,7 +714,7 @@ pub(crate) fn set_cli(ctx: &Ctx, entry: &Entry, note: &str, raw: &str, confirmed
 }
 
 /// `settings.reset(section, key, {confirmed})`: drop the `settings.json` override of one key.
-pub(crate) fn reset_cli(ctx: &Ctx, entry: &Entry, note: &str, confirmed: bool) -> Outcome {
+pub fn reset_cli(ctx: &Ctx, entry: &Entry, note: &str, confirmed: bool) -> Outcome {
     with_lock(ctx, || {
         backup_corrupt(ctx);
         let store = load(ctx);
@@ -810,7 +831,7 @@ fn migrate_from_legacy(ctx: &Ctx) -> (bool, u64, u64) {
 }
 
 /// `migrate-settings-from-legacy`: stamped per plugin version in the shared marker file.
-pub(crate) fn settings_migration(ctx: &Ctx, rows: &mut Vec<Row>) {
+pub fn settings_migration(ctx: &Ctx, rows: &mut Vec<Row>) {
     let id = super::step("settings");
     let key = defaults::text("migrate.settings_marker_key");
     let version = ctx.version.as_deref();
@@ -840,7 +861,7 @@ pub(crate) fn settings_migration(ctx: &Ctx, rows: &mut Vec<Row>) {
 
 /// `repair-jev-triage-cache`: drop the poisoned no-label entries (a bare `{_seq}` that was cached as a verdict before 0.200.0)
 /// from the disposable triage cache; labelled entries and real no-label verdicts are kept.
-pub(crate) fn jev_triage_cache(ctx: &Ctx, rows: &mut Vec<Row>) {
+pub fn jev_triage_cache(ctx: &Ctx, rows: &mut Vec<Row>) {
     let id = super::step("triage");
     let row = |status: &str, msg: String| Row { id: id.into(), action: id.into(), status: status.into(), msg };
     let file = ctx.base().join(defaults::text("migrate.jev_triage_cache"));
@@ -930,7 +951,7 @@ fn legacy_key_opt_in_pass(ctx: &Ctx) -> (&'static str, String, bool) {
 /// `runLegacyKeyOptInMigration`: the one-time opt-in of `jev.allowLegacyKeyRead` for an install that has Jev on and a key
 /// file (presence only; the key is never read). Stamped under a fixed version so a later reset is not undone. The settings
 /// are read without the environment, as the Node migration reads them.
-pub(crate) fn legacy_key_opt_in(ctx: &Ctx) -> Row {
+pub fn legacy_key_opt_in(ctx: &Ctx) -> Row {
     let id = defaults::text("update_post.key_opt_in_id");
     let row = |status: &str, msg: String| Row { id: id.into(), action: id.into(), status: status.into(), msg };
     let marker = defaults::text("update_post.key_opt_in_marker");

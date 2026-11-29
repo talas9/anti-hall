@@ -106,7 +106,7 @@ pub(crate) fn apply_units_native(inv: &Inv, units: &[crate::dssup::recon::Unit])
 
 /// [`apply_units_native`] for the callers that still answer a failure through the hand-off type (`archiveverb`, another lane's
 /// file): the reason travels as the error. Remove once that file reports the reason itself.
-pub(crate) fn apply_units(inv: &Inv, units: &[crate::dssup::recon::Unit]) -> R<()> {
+pub fn apply_units(inv: &Inv, units: &[crate::dssup::recon::Unit]) -> R<()> {
     apply_units_native(inv, units).map_err(ident::Defer)
 }
 

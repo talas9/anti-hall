@@ -23,7 +23,7 @@ fn field<'a>(v: &'a Value, k: &str) -> &'a str {
 }
 
 /// A pattern of the shipped settings; one that does not compile (a broken override) matches nothing, and says so.
-pub(crate) fn pattern(key: &'static str) -> Option<regex::Regex> {
+pub fn pattern(key: &'static str) -> Option<regex::Regex> {
     match regex::Regex::new(defaults::text(key)) {
         Ok(re) => Some(re),
         Err(e) => {
@@ -34,7 +34,7 @@ pub(crate) fn pattern(key: &'static str) -> Option<regex::Regex> {
 }
 
 /// `String(v)` of a parsed value: an array joins its elements with commas (null as nothing), an object reads as the shipped object text.
-pub(crate) fn js_text(v: &OVal) -> String {
+pub fn js_text(v: &OVal) -> String {
     match v {
         OVal::Null => String::new(),
         OVal::Str(t) => t.clone(),
@@ -47,13 +47,15 @@ pub(crate) fn js_text(v: &OVal) -> String {
 
 /// A session of the worktree: its id and the last time its transcript was written.
 #[derive(Clone)]
-pub(crate) struct Session {
-    pub(crate) id: String,
-    pub(crate) last_ms: f64,
+pub struct Session {
+    /// Session id.
+    pub id: String,
+    /// Last activity, epoch milliseconds.
+    pub last_ms: f64,
 }
 
 /// `projectDirFor(worktree, home)`.
-pub(crate) fn project_dir(home: &Path, worktree: &str) -> std::path::PathBuf {
+pub fn project_dir(home: &Path, worktree: &str) -> std::path::PathBuf {
     let from = defaults::text("devswarm_sup.lv_encode_chars");
     let enc: String =
         worktree.chars().map(|c| if from.contains(c) { defaults::text("devswarm_sup.lv_encode_to").to_string() } else { c.to_string() }).collect();
@@ -61,7 +63,7 @@ pub(crate) fn project_dir(home: &Path, worktree: &str) -> std::path::PathBuf {
 }
 
 /// The `cwd` a transcript starts with: the first `"cwd"` of its head, read as a JSON string (`transcriptInfo`).
-pub(crate) fn head_cwd(file: &Path) -> R<Option<String>> {
+pub fn head_cwd(file: &Path) -> R<Option<String>> {
     use std::io::Read;
     let Ok(mut f) = std::fs::File::open(file) else { return Ok(None) };
     let mut buf = vec![0u8; defaults::num("devswarm_parent.drift_head_bytes") as usize];
@@ -89,7 +91,7 @@ pub(crate) fn head_cwd(file: &Path) -> R<Option<String>> {
 }
 
 /// `sessionsForWorktree(worktree, { home })`, newest activity first.
-pub(crate) fn sessions_for(home: &Path, worktree: &str) -> R<Vec<Session>> {
+pub fn sessions_for(home: &Path, worktree: &str) -> R<Vec<Session>> {
     // the listing (a directory read, a stat of every transcript and the head of the newest ones) is reused for
     // `devswarm_parent.drift_cache_ms`: a notice about a newer session is no worse for being a few seconds old, and the walk ran on every
     // prompt of a parent session
@@ -167,7 +169,7 @@ fn sessions_uncached(home: &Path, worktree: &str) -> R<Vec<Session>> {
 
 /// The text with every lone surrogate `\uXXXX` escape replaced by U+FFFD, `None` when it held none. JavaScript's `JSON.parse` takes such
 /// an escape, a Rust string cannot hold it.
-pub(crate) fn without_lone_surrogates(text: &str) -> Option<String> {
+pub fn without_lone_surrogates(text: &str) -> Option<String> {
     let b = text.as_bytes();
     let hex4 =
         |i: usize| b.get(i..i + 4).filter(|h| h.iter().all(u8::is_ascii_hexdigit)).and_then(|h| u32::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
@@ -308,7 +310,7 @@ fn na() -> Value {
 }
 
 /// The text of a JSON number or string field as JavaScript spells it; `None` for absent, null, `false`, `0` and `""`.
-pub(crate) fn js_text_opt(v: Option<&OVal>) -> Option<String> {
+pub fn js_text_opt(v: Option<&OVal>) -> Option<String> {
     match v {
         None | Some(OVal::Null) | Some(OVal::Bool(false)) => None,
         Some(OVal::Str(s)) if s.is_empty() => None,

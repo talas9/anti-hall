@@ -495,7 +495,7 @@ mod tests {
 
     #[test]
     fn dssup_recon_duty_record_carries_node_fields_and_dedupes_repeated_failures() {
-        use super::super::{Hooks, duty};
+        use crate::dssup::recon::sweep::{Hooks, duty};
         let f = fix("duty-record");
         // a project with one registered workspace, and a hivecontrol that fails every listing
         let ws = devswarm_root(&f.home).join("workspaces");

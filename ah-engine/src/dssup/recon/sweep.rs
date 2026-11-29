@@ -184,7 +184,7 @@ pub fn distinct_repo_keys(descs: &[Descriptor]) -> R<Vec<Project>> {
 
 /// A registry row of the project being reconciled.
 #[derive(Debug, Clone)]
-pub(crate) struct Target {
+pub struct Target {
     pub(crate) id: String,
     pub(crate) worktree: String,
     pub(crate) session: Option<String>,
@@ -210,7 +210,7 @@ fn same_path(a: &str, b: &str) -> bool {
 
 /// `isArchivedWorkspace(home, id, worktreePath, {sessionId})`: anti-hall's own archived marker, matched to this worktree and not
 /// superseded by a live descriptor of another session.
-pub(crate) fn marker_archived(home: &Path, t: &Target) -> R<bool> {
+pub fn marker_archived(home: &Path, t: &Target) -> R<bool> {
     if !is_safe_id(&t.id) {
         return Ok(false);
     }

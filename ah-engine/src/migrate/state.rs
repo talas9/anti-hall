@@ -110,12 +110,16 @@ pub(super) fn legacy_state(ctx: &Ctx, rows: &mut Vec<Row>) {
 
 /// What the migrations of one directory of state files counted.
 #[derive(Default)]
-pub(crate) struct Report {
+pub struct Report {
+    /// Files scanned.
     pub scanned: u64,
+    /// Files migrated.
     pub migrated: u64,
     /// `alreadyAppendOnly` (reply state) or `alreadyCurrent` (gate intents); always 0 for the auto-archive record.
     pub already: u64,
+    /// Files still pending.
     pub pending: u64,
+    /// Entries that failed to migrate.
     pub errors: u64,
     /// Durable auto-archive entries whose `doneHead` is not in its canonical form (see [`norm_head`]).
     pub normalized: u64,
@@ -124,7 +128,7 @@ pub(crate) struct Report {
 /// One state-file forward migration applied (not a preview), as `migrate-state.js` runs it for the post-pull stages of
 /// `update`: `reply_state` (`migrateReplyState`), `gate_intents` (`migrateGateIntents`) or `auto_archived`
 /// (`migrateAutoArchivedState`). `None` for any other name.
-pub(crate) fn apply(ctx: &Ctx, which: &str) -> Option<Report> {
+pub fn apply(ctx: &Ctx, which: &str) -> Option<Report> {
     match which {
         "reply_state" => Some(migrate_reply_state(ctx, false)),
         "gate_intents" => Some(migrate_gate_intents(ctx, false)),

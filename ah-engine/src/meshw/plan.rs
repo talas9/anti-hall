@@ -501,7 +501,7 @@ fn step_number(step: &OVal) -> String {
 }
 
 /// `finishLabel(plan, now)`.
-pub(crate) fn finish_label(plan: &OVal, now: f64) -> R<OVal> {
+pub fn finish_label(plan: &OVal, now: f64) -> R<OVal> {
     // Node's callers (the roster, the parent-inbox hook) catch the throw of a plan with a `null` step and show no label
     Ok(label_checked(plan, now).unwrap_or(OVal::Null))
 }

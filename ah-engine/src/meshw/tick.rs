@@ -119,7 +119,7 @@ pub(crate) fn probe_reader(inv: &Inv, repo_key: &str) -> Probe {
 
 /// Open the read-only store of the project the way `openStore` settles it; `Ok(None)` is a store Node would first create. A store the
 /// engine cannot use is a [`Defer`] for the verbs that need a reader (the count reports it as unavailable instead).
-pub(crate) fn open_reader(inv: &Inv, repo_key: &str) -> R<Option<MeshReader>> {
+pub fn open_reader(inv: &Inv, repo_key: &str) -> R<Option<MeshReader>> {
     match probe_reader(inv, repo_key) {
         Probe::Missing => Ok(None),
         Probe::Open(r) => Ok(Some(r)),
@@ -343,13 +343,13 @@ pub(crate) fn read_bases(inv: &Inv, reader: &MeshReader, id: &str, cursor_file: 
 }
 
 /// The recipient's identity family over a project's registry rows (`recipientFamilyIds`).
-pub(crate) fn family_of(id: &str, rows: &[ident::Row]) -> std::collections::HashSet<String> {
+pub fn family_of(id: &str, rows: &[ident::Row]) -> std::collections::HashSet<String> {
     let pairs: Vec<(String, Option<String>)> = rows.iter().map(|r| (r.id.clone(), r.session_id.clone())).collect();
     union::family_ids(id, &pairs)
 }
 
 /// Count the unread rows a family's own sends took out of a count (`mesh_own_sends_excluded`).
-pub(crate) fn note_own_excluded(u: &union::Unread) {
+pub fn note_own_excluded(u: &union::Unread) {
     if u.own_excluded > 0 {
         crate::metrics::bump("mesh_own_sends_excluded", &[]);
     }
