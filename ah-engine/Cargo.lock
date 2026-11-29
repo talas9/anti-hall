@@ -21,6 +21,8 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 name = "ah-engine"
 version = "0.3.35"
 dependencies = [
+ "ah-loadscale",
+ "ah-shellwords",
  "aho-corasick",
  "arc-swap",
  "criterion",
@@ -42,6 +44,20 @@ dependencies = [
  "toml",
  "unicode-normalization",
  "ureq",
+]
+
+[[package]]
+name = "ah-loadscale"
+version = "0.0.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "ah-shellwords"
+version = "0.0.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

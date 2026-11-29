@@ -10,27 +10,27 @@
 /// The 1-minute load average per core (1.0 = every core busy), `None` when the system does not report it. Tests read a
 /// thread-local value instead (none set = no load), so a loaded test machine changes no deadline.
 pub fn per_core() -> Option<f64> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     {
         TEST_LOAD.with(std::cell::Cell::get)
     }
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-hooks")))]
     {
         let mut load = [0f64; 1];
         // SAFETY: getloadavg fills at most the number of doubles asked for (1), and the array holds that many.
         let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) };
         let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get) as f64;
-        (got >= 1).then(|| load[0] / cores)
+        load.first().filter(|_| got >= 1).map(|l| l / cores)
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
     static TEST_LOAD: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
 }
 
 /// Tests only: the load per core [`per_core`] reports on this thread (`None` = no load).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 pub fn set_test_load(v: Option<f64>) {
     TEST_LOAD.with(|c| c.set(v));
 }

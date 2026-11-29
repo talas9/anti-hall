@@ -72,7 +72,6 @@ pub mod layers;
 pub mod learn;
 pub mod limits;
 pub mod load;
-pub mod loadscale;
 pub mod maintain;
 pub mod mem;
 pub mod memdiag;
@@ -343,3 +342,5 @@ static ENGINE_INIT_BEFORE_MAIN: extern "C" fn() = {
     }
     run
 };
+
+pub use ah_loadscale::*;

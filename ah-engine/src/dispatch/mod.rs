@@ -35,7 +35,7 @@ pub mod notice;
 pub mod plan;
 pub mod prefilter;
 pub mod recorders;
-pub mod shellwords;
+pub use ah_shellwords::dispatch::shellwords;
 pub mod shrink;
 pub mod spill;
 pub mod stopmemo;
@@ -1455,14 +1455,6 @@ mod tests {
         ));
         assert!(capacity_norm_cfg(&off).is_none());
         assert!(capacity_norm_cfg(shipped).is_some());
-    }
-
-    /// The two copies of the shell-word module (the engine's and the launcher's) are one file up to the test module (the engine's
-    /// tests take scratch dirs from `testtmp`, which the launcher does not have).
-    #[test]
-    fn the_launcher_carries_the_same_shellwords_module() {
-        let code = |s: &'static str| s.split("\n#[cfg(test)]\n").next().unwrap_or(s);
-        assert_eq!(code(include_str!("shellwords.rs")), code(include_str!("../../../ah-launcher/src/shellwords.rs")));
     }
 
     /// #901: a hold rule that does not compile is skipped, which fails open silently. Every shipped rule and both read-exemption keys

@@ -522,12 +522,6 @@ mod tests {
         assert_eq!(load_factor("PreToolUse"), 1000, "the factor ends with the request");
     }
 
-    /// The two copies of the load-scale module (the engine's and the launcher's) are one file.
-    #[test]
-    fn the_launcher_carries_the_same_loadscale_module() {
-        assert_eq!(include_str!("loadscale.rs"), include_str!("../../ah-launcher/src/loadscale.rs"));
-    }
-
     /// live20.1: `deadline_soft` named the next check to start (ship-it-guard, 0.7 ms mean) for time earlier checks spent. The line now
     /// names the check that was running when the wait ended, with how long it ran and how old the request was.
     #[test]
