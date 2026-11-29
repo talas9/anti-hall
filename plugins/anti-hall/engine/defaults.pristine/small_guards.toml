@@ -660,6 +660,10 @@ value = "inherit"
 doc = "Rank table for the deploy/migration/secret model floor."
 value = { haiku = 1, sonnet = 2, opus = 3, fable = 3 }
 
+[model_routing.agent_models]
+doc = "Named agent types (lower case) whose own definition sets the model, mapped to that model. A spawn of one without a model argument runs on this model, not on the session's, so the routing rows treat it as an explicit spawn of that model instead of an inherited one (never a blocked 'no explicit model'). The shipped anti-hall agents."
+value = { "anti-hall:ah-reviewer" = "opus", "anti-hall:ah-critic" = "opus", "anti-hall:ah-auditor" = "opus", "anti-hall:ah-worker" = "sonnet", "anti-hall:ah-mechanic" = "haiku" }
+
 [model_routing.mechanical]
 doc = "Mechanical execution-only signal phrases, matched as token phrases after compatibility folding."
 value = ["fetch", "download", "curl", "grep", "glob", "search files", "run command", "run script", "install", "build", "run tests", "git push", "deploy", "dump", "export", "tail", "read logs", "list", "check status"]
@@ -926,7 +930,7 @@ value = "routine execution was assigned to a flagship model."
 
 [model_routing.msg_row1_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). A table by host: each host names only its own models."
-value = { claude = "Route routine work to haiku (sonnet if it writes code); keep opus for design.", codex = "Route routine work to a cheaper model tier; keep the flagship tier for design." }
+value = { claude = "Route to anti-hall:AH-worker (code), AH-mechanic (docs), AH-reviewer/critic/auditor; Explore reads.", codex = "Route routine work to a cheaper model tier; where installed use AH-worker, AH-mechanic, AH-reviewer; keep the flagship tier for design." }
 
 [model_routing.msg_row1_why]
 doc = "Row-1 block reason."
@@ -934,7 +938,7 @@ value = "This hook cannot see the parent model; execution-only work needs an exp
 
 [model_routing.msg_row1_instead]
 doc = "Row-1 block advice."
-value = "respawn with model:'haiku' (or 'sonnet' if it authors code)."
+value = "respawn as the AH-mechanic agent (haiku), or AH-worker (sonnet) if it authors code (Claude: subagent_type anti-hall:AH-mechanic / anti-hall:AH-worker, when installed); else model:'haiku' or 'sonnet'."
 
 [model_routing.msg_row1_role_what]
 doc = "Row-1 role-exempt advisory headline."
@@ -942,7 +946,7 @@ value = "flagship spawn allowed for a debate role."
 
 [model_routing.msg_row1_role_instead]
 doc = "Row-1 role-exempt advisory advice."
-value = "if it is genuinely mechanical work, prefer model:'haiku'."
+value = "if it is genuinely mechanical work, prefer the AH-mechanic agent (Claude: anti-hall:AH-mechanic) or model:'haiku'."
 
 [model_routing.msg_row1_research_what]
 doc = "Row-1 research-exempt advisory headline."
@@ -958,7 +962,7 @@ value = "An omitted model inherits the orchestrator's and cannot be verified her
 
 [model_routing.msg_row2_block_instead]
 doc = "Row-2 strict block advice."
-value = "set model:'haiku' (or 'sonnet' for code) on the spawn."
+value = "spawn the AH-mechanic agent (or AH-worker for code; Claude: anti-hall:AH-mechanic / anti-hall:AH-worker, when installed), or set model:'haiku' ('sonnet' for code)."
 
 [model_routing.msg_row2_block_override]
 doc = "Row-2 strict block override text."
@@ -970,7 +974,7 @@ value = "execution-shaped spawn sets no explicit model."
 
 [model_routing.msg_row2_adv_instead]
 doc = "Row-2 advisory advice."
-value = "set model:'haiku' (or 'sonnet' if it authors code)."
+value = "spawn the AH-mechanic agent (or AH-worker if it authors code; Claude: anti-hall:AH-mechanic / anti-hall:AH-worker, when installed), or set model:'haiku' ('sonnet' for code)."
 
 [model_routing.msg_row2_adv_why]
 doc = "Row-2 advisory reason."
@@ -982,7 +986,7 @@ value = "flagship spawn allowed after a non-mechanical verdict."
 
 [model_routing.msg_row1_jev_instead]
 doc = "Row-1 Jev relaxation advisory advice."
-value = "if it is genuinely mechanical work, prefer model:'haiku'."
+value = "if it is genuinely mechanical work, prefer the AH-mechanic agent (Claude: anti-hall:AH-mechanic) or model:'haiku'."
 
 [model_routing.msg_row2_jev_what]
 doc = "Row-2 Jev relaxation advisory headline."
@@ -990,7 +994,7 @@ value = "default-model spawn allowed after a non-mechanical verdict."
 
 [model_routing.msg_row2_jev_instead]
 doc = "Row-2 Jev relaxation advisory advice."
-value = "if it is genuinely mechanical work, prefer model:'haiku'."
+value = "if it is genuinely mechanical work, prefer the AH-mechanic agent (Claude: anti-hall:AH-mechanic) or model:'haiku'."
 
 [model_routing.jev_id]
 doc = "Jev integration id used by the Node model-routing guard."
@@ -1050,7 +1054,7 @@ value = "a custom agent uses a flagship model for execution."
 
 [model_routing.msg_row3_instead]
 doc = "Row-3 advisory advice."
-value = "choose a cheaper model unless the role requires a flagship."
+value = "choose a cheaper model (AH-mechanic is haiku, AH-worker sonnet; Claude: anti-hall:AH-*) unless the role requires a flagship."
 
 [model_routing.msg_row4_what]
 doc = "Row-4 advisory headline."
