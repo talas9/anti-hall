@@ -1524,7 +1524,7 @@ pub fn hook_main(args: &[String]) -> i32 {
         let fail_closed_unavailable = unaskable && read.is_ok() && event_from_lossy(&raw).is_none_or(|event| guarded(&event));
         let started = std::time::Instant::now();
         let o = run_bytes(raw, unaskable, fail_closed_unavailable);
-        crate::debug_log!(
+        ah_core::debug_log!(
             "client/hook",
             defaults::render("msg.dbg_hook", &[("code", &o.code), ("out", &o.out.len()), ("err", &o.err.len()), ("us", &started.elapsed().as_micros())])
         );

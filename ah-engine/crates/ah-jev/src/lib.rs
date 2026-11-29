@@ -1,0 +1,26 @@
+//! ah-jev: layer `jev` of ah-engine (#848). Lower crates are glob re-exported so `crate::<mod>` paths resolve.
+#![deny(missing_docs)]
+#![cfg_attr(not(test), deny(clippy::panic, clippy::unreachable))]
+#![cfg_attr(test, allow(clippy::panic, clippy::unreachable))]
+#![allow(clippy::indexing_slicing)]
+#![recursion_limit = "256"]
+#![allow(rustdoc::broken_intra_doc_links, rustdoc::private_intra_doc_links, rustdoc::invalid_html_tags, rustdoc::redundant_explicit_links)]
+pub use ah_shellwords::*;
+pub use ah_loadscale::*;
+pub use ah_core::*;
+pub use ah_store::*;
+pub use ah_scan::*;
+pub mod delivery;
+pub mod jev;
+pub mod judge;
+pub mod scriptrun;
+
+/// Unit tests only: scratch dirs swept at process exit (one shared file with the facade and the test crates).
+#[cfg(test)]
+#[path = "../../../tests/common/testtmp.rs"]
+pub(crate) mod testtmp;
+
+/// Unit-test start-up of this crate: the upward slots a higher crate fills in production stay at their neutral defaults here
+/// (the facade's tests link every crate and exercise the real ones). Idempotent.
+#[cfg(test)]
+pub fn init() {}

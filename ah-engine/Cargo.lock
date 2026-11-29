@@ -43,6 +43,7 @@ version = "0.3.35"
 dependencies = [
  "ah-core",
  "ah-ipc",
+ "ah-jev",
  "ah-loadscale",
  "ah-scan",
  "ah-shellwords",
@@ -72,6 +73,31 @@ dependencies = [
 
 [[package]]
 name = "ah-ipc"
+version = "0.0.0"
+dependencies = [
+ "ah-core",
+ "ah-loadscale",
+ "ah-scan",
+ "ah-shellwords",
+ "ah-store",
+ "arc-swap",
+ "dhat",
+ "hdrhistogram",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rquickjs",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+ "ureq",
+]
+
+[[package]]
+name = "ah-jev"
 version = "0.0.0"
 dependencies = [
  "ah-core",

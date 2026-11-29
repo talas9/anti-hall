@@ -426,45 +426,27 @@ fn the_same_error_again_and_again_on_a_step_is_a_loop_fact_and_a_loop_candidate(
     assert_eq!((no.phase.as_str(), no.reason.as_deref()), ("rule", Some("no-candidate")));
 }
 
-fn rt_snap(finished: bool, paused: bool, ci: Option<crate::devswarm_rt::state::Ci>) -> crate::devswarm_rt::Snapshot {
-    use crate::devswarm_rt::state::{Activity, Field, Lifecycle, Paused, PrState, PrView, Src, Workspace};
-    fn f<T>(v: T) -> Field<T> {
-        Field { value: v, source: Src::AppDb, observed_ms: NOW, sig: String::new() }
-    }
-    let w = Workspace {
-        id: "kid".into(),
-        label: None,
-        worktree: Some("/nonexistent/wt/kid".into()),
-        branch: None,
-        repo: None,
-        lifecycle: f(if finished { Lifecycle::Archived } else { Lifecycle::Active }),
-        paused: f(if paused { Paused::Yes("panel".into()) } else { Paused::No }),
-        activity: f(Activity::Working),
-        unread: f(None),
-        plan_step: f(None),
-        last_activity_ms: f(None),
-        pr: f(ci.map(|c| PrView { number: Some(12), state: PrState::Open, checks: c })),
-    };
-    crate::devswarm_rt::Snapshot { generation: 1, at_ms: NOW, seeded: true, app_readable: true, workspaces: [("kid".to_string(), w)].into_iter().collect() }
+/// The realtime facts a snapshot would map to (the snapshot-to-`Rt` mapping lives in the dswire layer).
+fn rt_snap(finished: bool, paused: bool, ci: Option<(bool, &str)>) -> Rt {
+    Rt { finished, paused, ci: ci.map(|(r, w)| (r, w.to_string())), pr: ci.map(|_| 12) }
 }
 
 #[test]
 fn the_realtime_state_answers_archived_paused_and_ci_without_the_sweep_deriving_them_again() {
-    use crate::devswarm_rt::state::Ci;
-    let run = |tag: &str, snap: crate::devswarm_rt::Snapshot| {
+    let run = |tag: &str, snap: Rt| {
         let h = home(tag);
         fixture(&h, plan(40), &six_tools(NOW - 45 * MIN));
         mesh_store(&h, &[("kid", NOW - 90 * MIN, "parent", false)]);
-        let r = sweep_rt(&h, &env("on", "off", "off"), NOW, None, Some(&|id, wt| crate::dswire::jevhost::rt_of(&snap, id, wt, NOW)));
+        let r = sweep_rt(&h, &env("on", "off", "off"), NOW, None, Some(&|_id, _wt| Some(snap.clone())));
         (r["decided"][0]["rule"].clone(), r["decided"][0]["label"].clone())
     };
     assert_eq!(run("rt-archived", rt_snap(true, false, None)).0, "child_archived");
     assert_eq!(run("rt-paused", rt_snap(false, true, None)), (json!("workspace_paused"), json!("waiting")));
-    assert_eq!(run("rt-ci", rt_snap(false, false, Some(Ci::Running))).0, "ci_running");
+    assert_eq!(run("rt-ci", rt_snap(false, false, Some((true, "running")))).0, "ci_running");
     // a finished CI run is a fact too, and decides nothing: the model is the one asked
     let _g = MODEL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     model_says(r#"{"answer":true,"confidence":0.9,"evidence_ref":"tool_calls.1"}"#, Arc::new(Mutex::new(Vec::new())));
-    let (rule, label) = run("rt-ci-pass", rt_snap(false, false, Some(Ci::Passing)));
+    let (rule, label) = run("rt-ci-pass", rt_snap(false, false, Some((false, "passing"))));
     *TEST_MODEL.lock().unwrap() = None;
     assert_eq!((rule, label), (Value::Null, json!("stuck")));
 }

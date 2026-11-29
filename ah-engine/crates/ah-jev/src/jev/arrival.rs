@@ -807,7 +807,6 @@ mod tests {
         assert!(!p.queue.exists() && !p.lock.exists() && work_files(&p, &[]).is_empty(), "queue, lock and private copies are gone");
         // the reader (meshw/summary.rs): the cache is keyed by its hash, and a question carries kind question-needs-answer
         let q = "can you review the diff?";
-        assert_eq!(hash_message(q), crate::meshw::summary::jev_hash(q), "the writer and the reader hash alike");
         let file = std::fs::read_to_string(&p.cache).unwrap();
         let v: serde_json::Value = serde_json::from_str(&file).unwrap();
         assert_eq!(v[hash_message(q)]["kind"], defaults::text("mesh_write.jev_question_kind"));

@@ -291,8 +291,8 @@ pub fn consult_relax(home: &Path, env: &Env, mut req: super::AskRequest) -> Opti
 }
 
 /// Put a prepared lane in place of the shared one for `home` (tests only: a lane over a scripted transport).
-#[cfg(test)]
-pub(crate) fn install(home: &Path, jev: Arc<Jev>) {
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn install(home: &Path, jev: Arc<Jev>) {
     let mut g = LANES.lock().unwrap_or_else(|e| e.into_inner());
     prune_dropped(&mut g);
     g.retain(|slot| slot.home != home);
