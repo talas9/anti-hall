@@ -50,6 +50,18 @@ fn the_compiled_key_list_is_the_scanned_one_and_covers_every_call_shape() {
     assert_eq!(kind("dispatch.guard_events"), Some(Kind::List));
 }
 
+/// #848: the scan walks every member crate's src/, and skips test-only files (`tests.rs`, `*_tests.rs`) whose literals are not reads.
+#[test]
+fn the_keyscan_walks_crates_and_skips_test_files() {
+    let m = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let roots = keyscan::source_roots(m);
+    assert!(roots.contains(&m.join("src")));
+    assert!(roots.iter().any(|r| r.starts_with(m.join("crates"))), "no crates/*/src root: {roots:?}");
+    let compiled: BTreeSet<&str> = ah_engine::defaults::required().iter().map(|(k, _)| *k).collect();
+    // named only by crates/ah-mesh/src/migrate/shipped_key_tests.rs: a test file must not add to the schema
+    assert!(!compiled.contains("taskstate.snapshot_enabled"));
+}
+
 #[test]
 fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
     let mut files = Vec::new();

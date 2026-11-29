@@ -79,7 +79,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
         let p = e.path();
         if p.is_dir() {
             rust_files(&p, out);
-        } else if p.extension().is_some_and(|x| x == "rs") && p.file_name().is_some_and(|n| n != "tests.rs") {
+        } else if p.extension().is_some_and(|x| x == "rs") && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n != "tests.rs" && !n.ends_with("_tests.rs")) {
             out.push(p);
         }
     }
