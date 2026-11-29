@@ -44,6 +44,7 @@ dependencies = [
  "ah-core",
  "ah-loadscale",
  "ah-shellwords",
+ "ah-store",
  "aho-corasick",
  "arc-swap",
  "criterion",
@@ -79,6 +80,30 @@ name = "ah-shellwords"
 version = "0.0.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "ah-store"
+version = "0.0.0"
+dependencies = [
+ "ah-core",
+ "ah-loadscale",
+ "ah-shellwords",
+ "arc-swap",
+ "dhat",
+ "hdrhistogram",
+ "insta",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rquickjs",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+ "ureq",
 ]
 
 [[package]]

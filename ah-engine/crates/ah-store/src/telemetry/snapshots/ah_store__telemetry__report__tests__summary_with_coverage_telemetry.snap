@@ -1,5 +1,5 @@
 ---
-source: src/telemetry/report.rs
+source: crates/ah-store/src/telemetry/report.rs
 expression: "serde_json::to_string_pretty(&v).unwrap()"
 ---
 {

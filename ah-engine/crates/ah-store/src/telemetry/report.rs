@@ -247,7 +247,7 @@ fn stop_channel_section(events: &[Event]) -> Value {
 /// The agent tracker's daily totals: signals raised by name, reminders by channel and result, recoveries (with the mean
 /// seconds they took), false positives, and the tokens flagged agents burned (the growth of an agent's cumulative input and
 /// output tokens between two series samples taken while a signal was up on it).
-pub(crate) fn agent_section(events: Vec<super::event::Event>) -> Value {
+pub fn agent_section(events: Vec<super::event::Event>) -> Value {
     let (mut signals, mut sent, mut suppressed): (BTreeMap<String, u64>, BTreeMap<String, u64>, BTreeMap<String, u64>) = Default::default();
     let (mut recovered, mut fps, mut lat_sum, mut samples, mut burned) = (0u64, 0u64, 0u64, 0u64, 0u64);
     let mut last: BTreeMap<String, u64> = BTreeMap::new();

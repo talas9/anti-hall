@@ -19,7 +19,8 @@ fn record_path(name: &str) -> PathBuf {
     procs_dir().join(format!("{}.json", actlog::token(name)))
 }
 
-pub(crate) fn write_record(name: &str, kind: &str, pid: u32, argv: &[String]) {
+/// Public item of the extracted core crate (#848).
+pub fn write_record(name: &str, kind: &str, pid: u32, argv: &[String]) {
     let rec = json!({"name": name, "kind": kind, "pid": pid, "start": procid::start(pid), "exe": procid::exe(pid).map(|p| p.display().to_string()), "argv": argv, "ts": health::now_ms()});
     crate::discard::logged("act_proc_record", std::fs::create_dir_all(procs_dir()));
     crate::discard::logged("act_proc_record", crate::atomic::write(record_path(name), rec.to_string()));
@@ -43,7 +44,8 @@ pub fn register_pid(name: &str, kind: &str, pid: u32, argv: &[String]) {
     write_record(name, kind, pid, argv);
 }
 
-pub(crate) fn records() -> Vec<Value> {
+/// Public item of the extracted core crate (#848).
+pub fn records() -> Vec<Value> {
     let mut v: Vec<Value> = std::fs::read_dir(procs_dir())
         .into_iter()
         .flatten()
@@ -55,7 +57,7 @@ pub(crate) fn records() -> Vec<Value> {
 }
 
 /// The recorded process is alive and is the same generation (start stamp and executable unchanged).
-pub(crate) fn running(rec: &Value) -> bool {
+pub fn running(rec: &Value) -> bool {
     let Some(pid) = rec["pid"].as_u64().map(|p| p as u32) else { return false };
     let same_start = rec["start"].as_u64().is_some() && procid::start(pid) == rec["start"].as_u64();
     let same_exe = rec["exe"].as_str().is_some_and(|e| procid::exe(pid).is_some_and(|p| p.display().to_string() == e));

@@ -652,9 +652,77 @@ impl Default for Telemetry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::checks::Verdict;
-    use crate::rules::Action;
     use std::io::Write;
+
+    /// Stand-in for the checks' verdict (that type lives in a higher crate; the facade's tests cover the real one).
+    enum Verdict {
+        Allow,
+        Block(String),
+        Advisory(String),
+        Exact(Exact),
+    }
+    struct Exact {
+        code: i32,
+        out: String,
+        err: String,
+    }
+    impl Observed for Verdict {
+        fn decision(&self) -> &'static str {
+            match self {
+                Verdict::Allow => "allow",
+                Verdict::Block(_) => "block",
+                Verdict::Advisory(_) => "advisory",
+                Verdict::Exact(x) if x.code == 2 => "block",
+                Verdict::Exact(x) if x.code != 0 => "error",
+                Verdict::Exact(x) if !x.out.is_empty() => "advisory",
+                Verdict::Exact(_) => "allow",
+            }
+        }
+        fn seen(&self) -> Seen {
+            let decision = self.decision();
+            let (outcome, injected, block_text) = match self {
+                Verdict::Allow => (Outcome::Allow, 0, None),
+                Verdict::Block(t) => (Outcome::Block, 0, Some(t.clone())),
+                Verdict::Advisory(j) => (Outcome::Advise, j.len() as u64, None),
+                Verdict::Exact(x) if x.code == 2 => (Outcome::Block, 0, Some(x.err.clone())),
+                Verdict::Exact(x) if x.code != 0 => (Outcome::Error, 0, None),
+                Verdict::Exact(x) if !x.out.is_empty() => {
+                    let v: Value = serde_json::from_str(x.out.trim()).unwrap_or(Value::Null);
+                    match (v["decision"].as_str(), v["reason"].as_str()) {
+                        (Some("block"), Some(r)) => (Outcome::Block, 0, Some(r.to_string())),
+                        _ => (Outcome::Advise, x.out.len() as u64, None),
+                    }
+                }
+                Verdict::Exact(_) => (Outcome::Allow, 0, None),
+            };
+            let impact = match self {
+                Verdict::Block(_) => Impact::Kind("block"),
+                Verdict::Advisory(_) => Impact::Kind("advisory"),
+                Verdict::Exact(_) if decision == "block" || decision == "advisory" => Impact::Kind(decision),
+                _ => Impact::None,
+            };
+            Seen { decision, outcome, injected, block_text, impact }
+        }
+    }
+
+    /// Stand-in for the rules' action.
+    enum Action {
+        Deny,
+        Warn,
+        Context,
+    }
+    impl RuleAction for Action {
+        fn is_deny(&self) -> bool {
+            matches!(self, Action::Deny)
+        }
+        fn labels(&self) -> (&'static str, &'static str) {
+            match self {
+                Action::Deny => ("deny", "block"),
+                Action::Warn => ("warn", "warning"),
+                Action::Context => ("context", "context"),
+            }
+        }
+    }
 
     #[test]
     fn calls_are_counted_by_the_session_digest_state_and_a_retry_after_a_block_is_scored() {
@@ -709,7 +777,7 @@ mod tests {
 
     #[test]
     fn an_exact_answer_with_a_non_zero_non_block_exit_is_an_error_not_an_allow() {
-        let x = |code, out: &str| Verdict::Exact(crate::checks::Exact { code, out: out.into(), err: String::new() });
+        let x = |code, out: &str| Verdict::Exact(Exact { code, out: out.into(), err: String::new() });
         assert_eq!(decision_name(&x(1, "")), "error");
         assert_eq!(decision_name(&x(1, "text")), "error");
         assert_eq!(decision_name(&x(2, "")), "block");
@@ -1032,7 +1100,7 @@ mod tests {
         // scripted Stop guard blocks with exit 0, a JSON reason on stdout and an empty stderr, and that used to log no row at all
         let kept = std::sync::Arc::new(Mutex::new(Vec::new()));
         let t = Telemetry::with_store(Box::new(Blocks(MemStore::new(8, 8, "other"), kept.clone())));
-        let exact = |code: i32, out: &str, err: &str| Verdict::Exact(crate::checks::Exact { code, out: out.into(), err: err.into() });
+        let exact = |code: i32, out: &str, err: &str| Verdict::Exact(Exact { code, out: out.into(), err: err.into() });
         let block = exact(0, "{\"decision\":\"block\",\"reason\":\"first\\nsecond\"}\n", "");
         t.observe_check_who("Stop", "claim-guard", "claim-guard", &block, 1, "p", &Who::default());
         // an exit-0 answer that is only an advisory logs no block

@@ -6,6 +6,7 @@ default-run = "ah-engine"
 license.workspace = true
 
 [dependencies]
+ah-store = { path = "crates/ah-store" }
 ah-core = { path = "crates/ah-core" }
 ah-loadscale = { path = "crates/ah-loadscale" }
 ah-shellwords = { path = "crates/ah-shellwords" }
@@ -39,6 +40,7 @@ diag = ["dep:dhat"]
 [dev-dependencies]
 ah-core = { path = "crates/ah-core", features = ["test-hooks"] }
 ah-loadscale = { path = "crates/ah-loadscale", features = ["test-hooks"] }
+ah-store = { path = "crates/ah-store", features = ["test-hooks"] }
 insta = { workspace = true }
 proptest = { workspace = true }
 criterion = { workspace = true }
