@@ -946,7 +946,7 @@ value = "flagship spawn allowed for a debate role."
 
 [model_routing.msg_row1_role_instead]
 doc = "Row-1 role-exempt advisory advice."
-value = "if it is genuinely mechanical work, prefer the AH-mechanic agent (Claude: anti-hall:AH-mechanic) or model:'haiku'."
+value = "if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'haiku'."
 
 [model_routing.msg_row1_research_what]
 doc = "Row-1 research-exempt advisory headline."
@@ -986,7 +986,7 @@ value = "flagship spawn allowed after a non-mechanical verdict."
 
 [model_routing.msg_row1_jev_instead]
 doc = "Row-1 Jev relaxation advisory advice."
-value = "if it is genuinely mechanical work, prefer the AH-mechanic agent (Claude: anti-hall:AH-mechanic) or model:'haiku'."
+value = "if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'haiku'."
 
 [model_routing.msg_row2_jev_what]
 doc = "Row-2 Jev relaxation advisory headline."
@@ -994,7 +994,7 @@ value = "default-model spawn allowed after a non-mechanical verdict."
 
 [model_routing.msg_row2_jev_instead]
 doc = "Row-2 Jev relaxation advisory advice."
-value = "if it is genuinely mechanical work, prefer the AH-mechanic agent (Claude: anti-hall:AH-mechanic) or model:'haiku'."
+value = "if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'haiku'."
 
 [model_routing.jev_id]
 doc = "Jev integration id used by the Node model-routing guard."
@@ -1054,7 +1054,7 @@ value = "a custom agent uses a flagship model for execution."
 
 [model_routing.msg_row3_instead]
 doc = "Row-3 advisory advice."
-value = "choose a cheaper model (AH-mechanic is haiku, AH-worker sonnet; Claude: anti-hall:AH-*) unless the role requires a flagship."
+value = "use a cheaper model (anti-hall:AH-mechanic haiku, AH-worker sonnet) unless the role needs a flagship."
 
 [model_routing.msg_row4_what]
 doc = "Row-4 advisory headline."
