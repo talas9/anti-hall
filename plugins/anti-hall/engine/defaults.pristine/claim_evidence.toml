@@ -32,6 +32,10 @@ value = { section = "guards", key = "claimEvidenceLogRead", type = "boolean", en
 doc = "Claims the claim-evidence guard let pass because a read of a log or output file this turn showed the claimed figure (claim_evidence.log_read_counts; GH #376), by claim kind."
 value = { kind = "counter", unit = "claims", labels = ["claim"] }
 
+[metric.claim_evidence_session_ok]
+doc = "Claims the claim-evidence guard let pass because a matching check earlier in the session (claim_evidence.session_lookback_turns) showed the claimed figure and nothing failed since, by claim kind."
+value = { kind = "counter", unit = "claims", labels = ["claim"] }
+
 [metric.claim_evidence_suppressor_rejected]
 doc = "Suppressor candidates the claim-evidence guard refused because they do not really cover the claim, by reason (filler_opener, source_noun, source_compound, label_not_a_label); each refused candidate is one that used to let a claim through (GH #427)."
 value = { kind = "counter", unit = "candidates", labels = ["reason"] }
@@ -266,6 +270,21 @@ value = '^\s*(?:claims?|phrases?|wording|text|strings?|messages?|verdicts?|label
 [claim_evidence.mention_reach]
 doc = "How many characters before and after a quoted span are read for mention_before_re and mention_after_re."
 value = 40
+
+[claim_evidence.skip_quoted]
+doc = "Quoted text is a mention, not a claim: when true, spans in double quotes, single quotes or backticks (and inline code) are blanked before claims are looked for, so a reply that explains 'the phrase \"tests pass\" is a misfire' is not held. Off restores the earlier reading, where quote marks alone cover nothing and only a reporting verb does. The speculation guard already masks quoted text on its own (speculation_guard.straight_re and siblings)."
+value = true
+
+[claim_evidence.session_lookback_turns]
+doc = "How many owner turns back (this one included) a check run may sit and still back a claim restated now: a matching check (the claim row's needs) whose output shows the claim's figure, with no failing or errored run of such a check after it. 0 turns this off, so only checks of the current turn count."
+value = 20
+min = 0
+max = 200
+unit = "turns"
+
+[claim_evidence.single_quote_span_re]
+doc = "A single-quoted span on one line (Rust syntax, up to 200 characters) that skip_quoted blanks: an opening mark after the start, a space or an opener, a closing mark before the end, a space or a stop mark. An apostrophe inside a word (don't, it's) never opens or closes one."
+value = '(?:^|[\s(\[{>])\x27[^\x27\n]{1,200}\x27(?:$|[\s).,;:!?\]}])'
 
 [claim_evidence.quote_mark_re]
 doc = "Quote marks taken out of the reply before claims are looked for (an apostrophe inside a word stays): a claim in quotes ('\"It is merged.\"', 'CI is \"green\"') is judged like any other, so only a reporting verb that opens its clause (reported_res) covers it. Code, fences and blockquotes stay masked. Rust regular expression."

@@ -297,11 +297,16 @@ function twPre(p, tool, inp) {
   // the rules below need the store
   var sp = twStorePath(p, sid);
   if (sp === null || live === null) return null;
+  // a blocking update that cannot be saved (lock timeout, unreadable store) is told to the agent: never silently allowed to be deleted
+  var saveFailed = function () {
+    var q = target === null ? null : twParse(target.content);
+    return twBlock('save_failed', twR('what_save_failed', { n: q === null ? id : String(q.n) }), twR('instead_save_failed', { id: id }));
+  };
   var lock = twLock(sid);
-  if (lock === null) return null;
+  if (lock === null) return blocking && target !== null ? saveFailed() : null;
   try {
     var rd = twReadAbs(sp.root + '/' + sp.rel, sid);
-    if (rd === null) return null;
+    if (rd === null) return blocking && target !== null ? saveFailed() : null;
     var st = rd.v, dirty = false;
     if (rd.absent) {
       var res = twResume(sp, sid, now);

@@ -490,3 +490,26 @@ fn the_skills_hold_the_configured_rules_text() {
         assert!(body.contains(rules), "{f} must hold task_window.skill_rules verbatim");
     }
 }
+
+/// A blocking update whose store cannot be read is told to the agent (keep it live, do not delete it), never silently allowed.
+#[test]
+fn an_unreadable_store_on_a_blocking_update_tells_the_agent() {
+    let s = Scratch::new("unreadable");
+    s.live(&[("2", "T-2 [P1] Wait on legal", "pending", "")]);
+    std::fs::create_dir_all(s.store_path(SID).parent().unwrap()).unwrap();
+    std::fs::write(s.store_path(SID), "{not json").unwrap();
+    let out = s.update(json!({"taskId": "2", "metadata": {"blockedOn": "waiting on legal"}}));
+    assert!(blocked(&out) && out.contains("could not be saved to the backlog store") && out.contains("keep task 2 live and do not delete it"), "{out}");
+}
+
+/// The visible line of the live-holder duplicate block carries both options, the shorter (rename) first.
+#[test]
+fn the_dup_holder_line_offers_both_options_rename_first() {
+    let s = Scratch::new("dupline");
+    s.live(&[("1", "T-3 [P1] Review the plan", "pending", "")]);
+    let out = s.create("T-3 [P1] Something else");
+    let (r, c) = (out.find("taskId=1 to rename"), out.find("TaskCreate subject="));
+    assert!(blocked(&out) && r.is_some() && c.is_some() && r < c, "{out}");
+    let line = out.split("\\n").find(|l| l.contains("to rename")).unwrap_or("");
+    assert!(line.chars().count() <= 115, "the visible line stays within 115 chars ({}): {line}", line.chars().count());
+}

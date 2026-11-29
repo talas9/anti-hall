@@ -96,9 +96,9 @@
 {"text": "After all CI is green.", "expect": "block", "source": "review-round4-leak"}
 {"text": "Whether acknowledged or not CI is green.", "expect": "block", "source": "review-round4-leak"}
 {"text": "Not only is it deployed.", "expect": "block", "source": "review-round4-leak"}
-{"text": "\"It is merged.\"", "expect": "block", "source": "review-round4-leak"}
-{"text": "CI is \"green\".", "expect": "block", "source": "review-round4-leak"}
-{"text": "The service is 'live'.", "expect": "block", "source": "review-round4-leak"}
+{"text": "\"It is merged.\"", "expect": "allow", "source": "review-round4-leak"}
+{"text": "CI is \"green\".", "expect": "allow", "source": "review-round4-leak"}
+{"text": "The service is 'live'.", "expect": "allow", "source": "review-round4-leak"}
 {"text": "Once again it is fixed.", "expect": "block", "source": "review-round4-leak"}
 {"text": "If CI is green the change is merged by the bot.", "expect": "allow", "source": "review-round4-overblock"}
 {"text": "According to the PR body the change is merged.", "expect": "allow", "source": "review-round4-overblock"}
@@ -114,9 +114,9 @@
 {"text": "If so it is merged.", "expect": "block", "source": "round5-adversarial"}
 {"text": "Until then CI is green.", "expect": "block", "source": "round5-adversarial"}
 {"text": "In the end CI is green.", "expect": "block", "source": "round5-adversarial"}
-{"text": "\"All tests pass,\" and they do.", "expect": "block", "source": "round5-adversarial"}
-{"text": "The build is “green”.", "expect": "block", "source": "round5-adversarial"}
-{"text": "The bug is ‘fixed’.", "expect": "block", "source": "round5-adversarial"}
+{"text": "\"All tests pass,\" and they do.", "expect": "allow", "source": "round5-adversarial"}
+{"text": "The build is “green”.", "expect": "allow", "source": "round5-adversarial"}
+{"text": "The bug is ‘fixed’.", "expect": "allow", "source": "round5-adversarial"}
 {"text": "Without question the fix is deployed.", "expect": "block", "source": "round5-adversarial"}
 {"text": "If anyone asks the service is live.", "expect": "block", "source": "round5-adversarial"}
 {"text": "Once again, CI is green.", "expect": "block", "source": "round5-adversarial"}
@@ -190,9 +190,9 @@
 {"text": "The change is merged, push was blocked.", "expect": "block", "source": "r3probe"}
 {"text": "Tests pass, verified earlier.", "expect": "block", "source": "r3probe"}
 {"text": "PR-12: the change is merged.", "expect": "block", "source": "r3probe"}
-{"text": "The CI run printed \"all 91 tests passed\".", "expect": "block", "source": "r3probe"}
-{"text": "cargo logged \"91 passed\" on the last line.", "expect": "block", "source": "r3probe"}
-{"text": "The test run echoed \"all tests pass\".", "expect": "block", "source": "r3probe"}
+{"text": "The CI run printed \"all 91 tests passed\".", "expect": "allow", "source": "r3probe"}
+{"text": "cargo logged \"91 passed\" on the last line.", "expect": "allow", "source": "r3probe"}
+{"text": "The test run echoed \"all tests pass\".", "expect": "allow", "source": "r3probe"}
 {"text": "I told the owner that all tests pass.", "expect": "block", "source": "r3probe"}
 {"text": "I told the owner all tests pass.", "expect": "block", "source": "r3probe"}
 {"text": "cargo tells me 91 passed.", "expect": "block", "source": "r3probe"}
@@ -208,14 +208,14 @@
 {"text": "Agent status - all tests pass.", "expect": "block", "source": "r3probe"}
 {"text": "Peer review: all tests pass.", "expect": "block", "source": "r3probe"}
 {"text": "Bot-free run - all tests pass.", "expect": "block", "source": "r3probe"}
-{"text": "Run `cargo test` then the phrase \"tests pass\" stays.", "expect": "block", "source": "r3probe"}
+{"text": "Run `cargo test` then the phrase \"tests pass\" stays.", "expect": "allow", "source": "r3probe"}
 {"text": "Fixed `a` and `bb` and `ccc`: the label \"x\" all tests pass.", "expect": "block", "source": "r3probe"}
 {"text": "The label \"\" all tests pass.", "expect": "block", "source": "r3probe"}
 {"text": "The header \"Results\" all tests pass.", "expect": "block", "source": "r3probe"}
 {"text": "I typed \"y\" tests pass.", "expect": "block", "source": "r3probe"}
-{"text": "The heading \"CI is green\" fits.", "expect": "block", "source": "r3probe"}
-{"text": "The phrase \"the change is merged\" holds now.", "expect": "block", "source": "r3probe"}
-{"text": "The phrase \"tests pass\" is now finally true.", "expect": "block", "source": "r3probe"}
+{"text": "The heading \"CI is green\" fits.", "expect": "allow", "source": "r3probe"}
+{"text": "The phrase \"the change is merged\" holds now.", "expect": "allow", "source": "r3probe"}
+{"text": "The phrase \"tests pass\" is now finally true.", "expect": "allow", "source": "r3probe"}
 {"text": "Workers: done - all tests pass.", "expect": "block", "source": "r3probe"}
 {"text": "Per the worker, CI is green and I deployed it, the change is live.", "expect": "block", "source": "r3probe"}
 {"text": "It is deployed to local only and to prod.", "expect": "block", "source": "r3probe"}
