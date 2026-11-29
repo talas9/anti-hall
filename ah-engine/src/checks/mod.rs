@@ -12,26 +12,26 @@
 
 pub mod agent_scan;
 pub mod compact_decl;
-pub mod devswarm_role;
+pub use ah_scan::checks::devswarm_role;
 pub mod emit_dedupe;
-pub mod git;
-pub mod guardkit;
+pub use ah_scan::checks::git;
+pub use ah_scan::checks::guardkit;
 pub mod idle_agent_sweep;
-pub mod jsport;
+pub use ah_scan::checks::jsport;
 pub mod mcp_reaper;
-pub mod replykit;
+pub use ah_scan::checks::replykit;
 pub mod scripted;
-pub mod session;
-pub mod spawnctx;
-pub mod taskkit;
+pub use ah_scan::checks::session;
+pub use ah_scan::checks::spawnctx;
+pub use ah_scan::checks::taskkit;
 pub mod taskstate;
 
 use crate::reqenv::RequestEnv;
 use crate::rules::Subject;
 use serde_json::Value;
 
-pub mod runner;
-pub mod verdict;
+pub use ah_scan::checks::runner;
+pub use ah_scan::checks::verdict;
 pub use runner::{CheckHost, get, run_env_guarded};
 pub(crate) use runner::lit_re;
 pub use verdict::{Check, Exact, RouteMeta, Verdict};

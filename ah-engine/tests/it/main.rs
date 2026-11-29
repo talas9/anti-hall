@@ -13,6 +13,7 @@ mod common;
 mod core_upward;
 mod daemon_leak_guard;
 mod funnel_delivery;
+mod scan_upward;
 mod defaults_schema_keys;
 mod deploy_defaults_gate;
 mod event_budgets;

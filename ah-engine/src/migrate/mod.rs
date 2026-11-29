@@ -21,6 +21,8 @@ pub mod poststages;
 pub mod promote;
 pub mod readercur;
 pub mod settings;
+#[cfg(test)]
+mod shipped_key_tests;
 pub mod splitmerge;
 pub mod state;
 pub mod sweeps;

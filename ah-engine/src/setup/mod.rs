@@ -18,7 +18,7 @@ pub mod briefing;
 pub mod capability;
 pub mod harvest;
 pub mod jev_setup;
-pub mod jsfmt;
+pub use ah_scan::setup::jsfmt;
 pub mod supervise;
 pub mod units;
 
