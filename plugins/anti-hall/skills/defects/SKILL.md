@@ -19,16 +19,14 @@ layer).
 
 ## The five core verbs
 
-All invocations are `"$HOME/.anti-hall/ah-engine/bin/ah-engine" defect <verb> ...` run from an
-anti-hall checkout, or `"$HOME/.anti-hall/ah-engine/bin/ah-engine" defect <verb> ...` when resolving
-the plugin root generically (mirrors the `doctor`/`debt` skills' invocation style).
+All invocations are `"$HOME/.anti-hall/ah-engine/bin/ah-engine" defect <verb> ...`, from any directory.
 
 1. **report** — file a new defect (or add an occurrence to an existing one via dedup).
    ```
    "$HOME/.anti-hall/ah-engine/bin/ah-engine" defect report \
      --class hook-crash --sev p1 \
      --sym "command-guard throws on empty argv" \
-     --repro "run command-guard.js with stdin ''" \
+     --repro "run the guard with an empty command string" \
      --claimed "should exit 0" --observed "TypeError: Cannot read...stack"
    ```
 2. **list** — see defects (unfiltered = everything, every status). `--mine` filters to
@@ -113,12 +111,13 @@ Report bodies (symptom/repro text) can legitimately contain backticks, `$(...)`,
 newlines, or quotes describing exactly what broke. Passing them through a shell string
 risks command injection or corruption. Two safe paths:
 
-- **Programmatic (preferred for anything non-trivial):** call `defect.js` via
+- **Programmatic (preferred for anything non-trivial):** call the engine binary via
   `execFileSync` with an **argument ARRAY**, never a concatenated shell string:
   ```js
   const { execFileSync } = require('child_process');
-  execFileSync('node', [
-    'ah-engine defect', 'report',
+  const path = require('path'), os = require('os');
+  execFileSync(path.join(os.homedir(), '.anti-hall/ah-engine/bin/ah-engine'), [
+    'defect', 'report',
     '--class', 'hook-crash', '--sev', 'p1',
     '--sym', symptomText,       // raw string, no shell escaping needed — argv, not a shell line
     '--repro', reproText,
