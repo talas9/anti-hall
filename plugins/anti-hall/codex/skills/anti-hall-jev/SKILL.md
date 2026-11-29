@@ -221,7 +221,7 @@ again (state: `~/.anti-hall/cache/jev-breaker.json`).
   `~/.anti-hall/state/jev-weekly-notice.json`) and, ONLY in the interactive
   Primary session (never a DevSwarm child workspace), injects one line when an
   integration has earned KEEP/REMOVE but its `jev.json` mode hasn't caught up:
-  `Jev scorecard: <id> ready to switch ON/OFF — run /anti-hall:jev`. Never
+  `Jev scorecard: <id> ready to switch ON/OFF — run /anti-hall:jev` (Claude; on Codex: `$anti-hall-jev`). Never
   changes any mode itself. Opt out with `jev.json` `"weeklyNotice": false`
   (default `true`); silent whenever Jev is not `enabled` at all.
 - **Two different "latency" numbers** — never conflate them. The table's

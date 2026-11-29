@@ -72,7 +72,7 @@ When this skill coordinates with anti-hall deadly-loop or ship-it, the
 Claude-side tier token `sonnet` resolves to **the latest Sonnet** at runtime.
 Claude-side role assignments:
 
-- Reviewer (deadly-loop/ship-it): `model:"fable"` (Fable) when available, else `model:"sonnet"` = Sonnet, effort `xhigh`
+- Reviewer (deadly-loop/ship-it): `model:"fable"` (Fable) when available, else `model:"opus"` = Opus (flagship-only review rule), effort `xhigh`
 - Planning secondary / medium scope: `model:"sonnet"` = Sonnet, effort `xhigh`
 - Implementation failover (when Codex unavailable): `model:"sonnet"` = Sonnet, effort `high`
 - Main coordinator, planning top-level, deep debug: `model:"opus"` = Opus

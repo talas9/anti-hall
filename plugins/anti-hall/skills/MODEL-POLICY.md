@@ -29,7 +29,7 @@ This governs the MAIN agent's everyday model choices (distinct from the TRIO deb
 
 **Five governance rules (always apply):**
 
-1. **Cross-model, no self-review.** The code implementer and its correctness reviewer MUST always be different models. Codex-impl → reviewed by Sonnet or Opus. Sonnet-impl → reviewed by Codex or Opus. An agent may never review its own implementation.
+1. **Cross-model, no self-review.** The code implementer and its correctness reviewer MUST always be different models. Codex-impl → reviewed by Opus (flagship-only). Sonnet-impl → reviewed by Codex or Opus. An agent may never review its own implementation.
 2. **Codex is the primary implementer** (conserves the Claude usage bucket). Fail over to Sonnet at effort `high` when Codex is unavailable or rate-limited — never retry-loop. Back off: wait for the reset/`retry-after` time Codex reports, or a backoff window if none is given.
 3. **NEVER run Sonnet at effort `max` inside loops.** Sonnet TTFT at `max` is ~163 s and is cost-prohibitive at loop scale. The ceiling inside any loop is `xhigh`.
 4. **The `sonnet` tier token resolves to the latest Sonnet** at runtime. Everywhere this policy says `sonnet`, it means the current Sonnet.
@@ -42,8 +42,8 @@ This file defines the three-agent ("TRIO") debate roster used by the
 any debate round so the model selection and spawn mechanics are correct and
 consistent.
 
-The roster is deliberately **cross-model**: a Sonnet Reviewer, a Claude Opus
-Auditor, and an OpenAI Codex Critic. Three independent vantage points (Sonnet
+The roster is deliberately **cross-model**: a flagship (Opus, or Fable when available) Reviewer, a Claude Opus
+Auditor, and an OpenAI Codex Critic. Three independent vantage points (flagship
 correctness, divergent-Opus regression/coupling, non-Claude adversarial) catch
 non-overlapping bugs that a single pair would miss. The floor for fallback seats
 is Opus — never a weaker/cheaper model.
@@ -54,14 +54,14 @@ is Opus — never a weaker/cheaper model.
 
 | Role | Model | Effort | Persona |
 |---|---|---|---|
-| **Reviewer** | Sonnet (`model: "sonnet"`) | `xhigh` (→ `high`; never `max` in loops) | correctness / architecture auditor |
+| **Reviewer** | Opus (`model: "opus"`; Fable first when available) | `xhigh` (→ `high`; never `max` in loops) | correctness / architecture auditor |
 | **Auditor** | Opus (`model: "opus"`) | `high` | divergent: regression & coupling hunter |
 | **Critic** | Codex pinned to the **frontier** category, resolved from the live catalog (`codex:codex-rescue`; model resolved+pinned via the brief prefix, not the spawn's `model:` option) — unless Codex implemented the diff, then Opus/Sonnet | `xhigh` reasoning (→ `high`) | adversarial failure-mode hunter |
 
 *Fable routing is RE-ENABLED (2026-07-12, owner call): the earlier policy-disable
 (2026-07-02, reported over-restrictive/refusal-prone by the community) is reversed now that
 Fable is available. When `fable-availability` reports `args.fableAvailable === true`,
-the Reviewer seat tries Fable FIRST, falling back to Sonnet then Opus per the availability
+the Reviewer seat tries Fable FIRST, falling back to Opus per the availability
 matrix below. KNOWN RESIDUAL RISK (accepted, not mitigated): a soft refusal can still pass
 StructuredOutput validation as a "successful" verdict rather than triggering fallback — the
 fallback chain only catches a null/falsy `agent()` result (spawn failure/timeout), not a
@@ -71,11 +71,12 @@ All three are dispatched **in the SAME message** so they run truly in parallel.
 
 ### Reviewer — correctness / architecture auditor
 
-- **Model:** Sonnet by default — pass `model: "sonnet"` to the Agent tool (the
-  `sonnet` tier token resolves to the latest Sonnet at runtime; always
-  resolve "latest", never hardcode a version). Fable routing is RE-ENABLED (see
+- **Model:** Opus by default (flagship-only review rule: reviews never run on
+  Sonnet/Haiku) — pass `model: "opus"` to the Agent tool (the `opus` tier token
+  resolves to the latest Opus at runtime; always resolve "latest", never
+  hardcode a version). Fable routing is RE-ENABLED (see
   above) — when `fableAvailable` is true, route this seat to Fable first (`model:
-  "fable"`, effort `xhigh`), falling back to Sonnet then Opus if Fable returns
+  "fable"`, effort `xhigh`), falling back to Opus if Fable returns
   null/falsy.
 - **Fable availability (acted on):** the `fable-availability` SessionStart hook
   checks `~/.claude.json`'s `modelAccessCache`/`additionalModelOptionsCache` once
@@ -86,7 +87,7 @@ All three are dispatched **in the SAME message** so they run truly in parallel.
   Reviewer seat to Fable when the flag is true — see the re-enabled note above.
 - **Effort:** `xhigh`. `effort` defaults to `high`; `xhigh` is the recommended
   max for agentic/review work. **NEVER use effort `max` for this seat inside
-  loops** — Sonnet TTFT at `max` is ~163 s and is cost-prohibitive at loop
+  loops** — model TTFT at `max` is ~163 s and is cost-prohibitive at loop
   scale. If the resolved model does not support `xhigh`, fall back to `high`
   (never silently degrade below `high` for review).
 - **Persona:** rigorous correctness and architecture auditor. Verifies that
@@ -139,12 +140,12 @@ flagship seat is rate-limited, **wait and retry** rather than degrading depth.
 
 | sonnet5 | codex | Roster |
 |---|---|---|
-| ✓ | ✓ | **Sonnet Reviewer + Opus Auditor + Codex Critic** (the canonical TRIO) |
+| ✓ | ✓ | **Opus Reviewer + Opus Auditor + Codex Critic** (the canonical TRIO) |
 | ✗ | ✓ | Opus Reviewer + Opus Auditor (divergent) + Codex Critic |
-| ✓ | ✗ | Sonnet Reviewer + Opus Auditor + Opus Critic (adversarial persona) |
+| ✓ | ✗ | Opus Reviewer + Opus Auditor + Opus Critic (adversarial persona) |
 | ✗ | ✗ | 3× Opus, three divergent personas (verify / regression-hunt / break) |
 
-When Sonnet is unavailable or rate-limited, the Reviewer seat falls back to
+When the Fable Reviewer is unavailable, the Reviewer seat falls back to
 Opus (never silently downgrade below Opus). When Codex is unavailable, the Critic
 seat becomes a 3rd Opus with the adversarial persona. In the all-Opus floor, the
 three seats keep their three DISTINCT personas (verify / regression-hunt / break)
@@ -270,9 +271,9 @@ the SAME file as `quota: {available:false, until, reason, recordedAt}` (merged, 
 overwriting the PATH-probe fields) via the Codex quota reader. `readQuota()` treats an
 expired `until` as absent (fail-open toward "assume available"). If `quota.available`
 is `false` and `until` is still in the future, do NOT spawn `codex:codex-rescue` again
-before then — route correctness review to Sonnet instead; the next SessionStart also
+before then — route correctness review to Opus instead; the next SessionStart also
 surfaces this automatically ("Codex unavailable until X; route correctness review to
-Sonnet"). `guards.injectionRepeatEvery` (see settings) is unrelated to this — it
+Opus"). `guards.injectionRepeatEvery` (see settings) is unrelated to this — it
 throttles unconditional per-turn reminder text, not the quota gate.
 
 Resolve the Critic path at runtime with this branch logic:
@@ -418,13 +419,13 @@ Every shipped spawn carries an explicit `model` (Reviewer/Auditor) or
 model inheritance (an omitted `model` inherits the orchestrator's model; on a
 flagship orchestrator that produces an all-flagship swarm).
 
-### Reviewer (Sonnet) — via the `Agent` tool
+### Reviewer (Opus) — via the `Agent` tool
 
 ```
 Agent({
-  description: "Round N Reviewer (Sonnet, effort xhigh)",
+  description: "Round N Reviewer (Opus, effort xhigh)",
   subagent_type: "general-purpose",
-  model: "sonnet",          // resolves to the latest Sonnet at runtime
+  model: "opus",            // resolves to the latest Opus at runtime
   run_in_background: true,
   prompt: <REVIEWER_PROMPT with effort xhigh — NEVER max inside loops (TTFT ~163s)>
 })
@@ -504,7 +505,7 @@ fallback, not the preferred TRIO.
 ## "Latest" resolution reminder
 
 "Latest" means the newest available model at runtime, not a hardcoded version:
-- Reviewer: Sonnet (`model: "sonnet"`, resolves to the latest Sonnet at runtime).
+- Reviewer: Opus (`model: "opus"`, resolves to the latest Opus at runtime).
 - Auditor / Opus-fallback seats: newest Claude Opus available at runtime.
 - Codex Critic: **pinned to the resolved frontier-category slug** (re-resolved
   from the live catalog at call time) via the brief prefix — the ONE

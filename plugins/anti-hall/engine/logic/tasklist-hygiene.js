@@ -282,9 +282,20 @@ function twPre(p, tool, inp) {
       var tpr = twParse(target.content), tt = twTitleOf(target.content);
       if (tpr === null) tpr = { n: twNextN(st, live), p: tt.p === null ? ah.cfgNum('task_guard.priority_default_rank') : tt.p, title: tt.title };
       var reason = bo !== '' ? bo : inp.addBlockedBy.join(' ');
+      // a task a LIVE agent works (in progress, its owner names a running or unknown-liveness agent, never the coordinator) is covered, not
+      // parked: setting its blockedOn is never refused or ordered deleted. A dead, mistyped or coordinator owner earns no exemption.
+      var agentRows = null;
+      try {
+        var tpath = p && typeof p.transcript_path === 'string' ? p.transcript_path : '', scan = null;
+        if (tpath !== '') scan = ah.transcript.agents(tpath);
+        agentRows = tk.coverRows(scan, ah.transcript.trackedAgents(p));
+      } catch (e) { agentRows = null; }
+      var running = function (st2, ow) { return ah.cfg('taskstate.in_progress_statuses').indexOf(st2) >= 0 && String(ow || '').trim() !== '' && agentRows !== null && tk.attendedOwner(String(ow).trim(), agentRows); };
+      var tOwner = typeof inp.owner === 'string' && inp.owner.trim() !== '' ? inp.owner : target.owner;
+      if (running(status !== '' ? status : tk.statusLc(target), tOwner)) { twMetric('blocked_running'); return null; }
       var keep = ah.settings.num('task_window.blocked_keep_setting');
       // the blocked tasks already visible in the live list (not this one): the cap keeps the window readable
-      var shown = live.filter(function (t) { var q = twParse(t.content), it = q === null ? null : twFind(st, q.n); return it !== null && it.state === S.blocked && q.n !== tpr.n && !tk.isDone(t); }).length;
+      var shown = live.filter(function (t) { var q = twParse(t.content), it = q === null ? null : twFind(st, q.n); return it !== null && it.state === S.blocked && q.n !== tpr.n && !tk.isDone(t) && !running(tk.statusLc(t), t.owner); }).length;
       twSave(st, tpr, S.blocked, { blockedOn: reason, owner: String(target.owner || '') }, now);
       if (!twWrite(sp, st)) return null; // never ordered deleted unless saved
       if (shown < keep) { twMetric('blocked_kept'); return null; } // saved, and it stays visible

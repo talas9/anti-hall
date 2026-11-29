@@ -7,6 +7,9 @@ description: Reconcile the Codex task list with the anti-hall task store (log fi
 
 Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene): at most `guards.taskWindowSize` (default 5) active tasks, all top priority, plus one backlog line `T-∞ Backlog: …` as the last slot; subjects are `T-<n> [P<0-3>] title` with `n` a stable task number (never renumbered); an in-progress task names its owner; blocked tasks and tasks waiting on the owner are saved in the backlog store, and up to `guards.taskWindowBlockedKeep` (default 2) of them stay visible in the window without taking an active slot, the rest leave it; the full list lives in `.anti-hall/tasks/store/<session>.json`.
 
+
+Changing these limits: `guards.taskWindowSize` and `guards.taskWindowBlockedKeep` are not yet settable from `ah-engine settings` (CLI support pending). Use the environment variables `ANTIHALL_TASK_WINDOW_SIZE` / `ANTIHALL_TASK_WINDOW_BLOCKED_KEEP`, or edit `engine/defaults/task_guards.toml` in the plugin.
+
 Codex has no task tools and no task hook events, so no guard enforces these rules on Codex: keep them yourself in your
 plan (`update_plan`), with the same subjects, and keep the store file in step by hand.
 

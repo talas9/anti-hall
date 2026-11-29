@@ -11,7 +11,7 @@ Iterative TRIO-debate + fix-wave protocol for hardening non-trivial PRs and chan
 
 Spend 1-2 hours of agent compute to ship a clean change rather than 1-2 weeks of post-merge incident response.
 
-This skill uses a shared TRIO debate roster defined in `references/MODEL-POLICY.md` (Reviewer = Sonnet `model:"sonnet"` at effort `xhigh`; Auditor = latest Opus `model:"opus"`, divergent regression/coupling lens, effort `high`; Critic = latest OpenAI Codex at `xhigh` reasoning, with an Opus divergent-persona fallback). Read that file before dispatching any round so the model selection, the availability fallback matrix, the round governance, and the spawn mechanics are correct.
+This skill uses a shared TRIO debate roster defined in `references/MODEL-POLICY.md` (Reviewer = Opus `model:"opus"` (or Fable when available; a review always runs on a flagship model, never Sonnet or Haiku) at effort `xhigh`; Auditor = latest Opus `model:"opus"`, divergent regression/coupling lens, effort `high`; Critic = latest OpenAI Codex at `xhigh` reasoning, with an Opus divergent-persona fallback). Shipped agents for the seats: `anti-hall:AH-reviewer`, `anti-hall:AH-auditor`, `anti-hall:AH-critic` (fix-wave workers: `anti-hall:AH-worker`). Read that file before dispatching any round so the model selection, the availability fallback matrix, the round governance, and the spawn mechanics are correct.
 
 ## Risk-scaled effort (token savings, 0.117.0)
 

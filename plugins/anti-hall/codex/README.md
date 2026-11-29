@@ -180,3 +180,11 @@ no-Rust limitations are documented in [Quiet scheduled ticks](../../../docs/AH-E
 Actionable open tasks, unhandled transcript notifications/attachments, corrupt baselines, unknown sibling freshness,
 and tick output reporting unread mail keep these turns running normally on both hosts.
 Tool-hook advisory state (#709): the shared engine fingerprints advisory text with `tool_advisory.toml`, shipped in both defaults copies. For Codex/OMX, the existing `orch-on-spawn` registration sends orchestration rules once per session, and PreToolUse Bash disk warnings speak on a level change or their configured reminder. Usage-aware dispatch and task-owner pairing retain their Claude/OMC applicability; this change adds no Codex task-owner field or lifecycle registration. `SubagentStart` remains unregistered on Codex, so its per-child protocol dedupe is tested on the Claude path only. The switches and cooldowns are listed in `anti-hall-engine-guards` and the engine reference; blocks are never suppressed.
+
+### Agents
+
+`agents/ah-reviewer.toml`, `ah-critic.toml`, `ah-auditor.toml`, `ah-worker.toml` and
+`ah-mechanic.toml` are Codex custom-agent definitions (the Codex mirror of the Claude
+plugin's `agents/`). They are meant to be installed into `~/.codex/agents/` and registered
+as `[agents.<name>]` blocks in `~/.codex/config.toml` by the installer. Wiring the installer
+to do this is pending (follow-up); until then, copy them by hand.

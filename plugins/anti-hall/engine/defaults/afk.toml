@@ -551,7 +551,7 @@ max = 86400000
 
 [afk.msg_nostop_escalate]
 doc = "The reason of the escalated no-stop hold, sent once after afk.nostop_burst_max holds within afk.nostop_burst_window_ms. Placeholders: {n} holds, {min} the window in minutes, {subject} the next open task, {quiet} afk.nostop_quiet_ms in minutes."
-value = "Do now: no-stop held this session {n} times in {min} min (now: {subject}). Work the next task, or set metadata.blockedOn on each open task naming the agent or person it waits on; no-stop holds pause for {quiet} min."
+value = "Do now: no-stop held this session {n} times in {min} min (now: {subject}). Work the next task, or, for a task a running agent works, set status=in_progress owner=<that agent>; for a task waiting on a person, set metadata.blockedOn naming them; no-stop holds pause for {quiet} min."
 
 [afk.action_nostop_escalated]
 doc = "Label of metric.afk_nostop for the escalated hold (afk.msg_nostop_escalate)."

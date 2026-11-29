@@ -38,8 +38,8 @@ doc = "One-line description of the codex-availability check in the generated ref
 value = "SessionStart: probes PATH for a real codex executable, records it, folds a Codex job-log usage-limit error into the quota record and tells the session."
 
 [codex_handover.avail_tier_claude]
-doc = "Where a Claude session routes review while Codex is unavailable."
-value = "Sonnet"
+doc = "Where a Claude session routes review while Codex is unavailable (a flagship seat: reviews never run on Sonnet or Haiku)."
+value = "an Opus or Fable agent"
 
 [codex_handover.avail_tier_codex]
 doc = "Where a Codex session routes review while Codex is unavailable."
@@ -51,7 +51,7 @@ value = "Codex binary detected on PATH (per a SessionStart PATH probe)."
 
 [codex_handover.avail_why]
 doc = "Reason line of the availability tip."
-value = "Necessary but not sufficient: it does not prove Codex is authenticated or functional, only that a spawn is worth attempting. If a Codex spawn returns null at runtime, take the documented Opus/Sonnet fallback; that null-check is still the real backstop."
+value = "Necessary but not sufficient: it does not prove Codex is authenticated or functional, only that a spawn is worth attempting. If a Codex spawn returns null at runtime, take the documented Opus or Fable fallback; that null-check is still the real backstop."
 
 [codex_handover.availability_file]
 doc = "The shared Codex availability and quota file, relative to the home directory."
@@ -449,7 +449,7 @@ value = "codex-quota"
 
 [codex_handover.quota_instead]
 doc = "Advice line of the quota advisory."
-value = "route correctness review to Sonnet."
+value = "route correctness review to an Opus or Fable agent."
 
 [codex_handover.quota_re]
 doc = "JavaScript source (flag i) of the Codex quota or rate-limit exhaustion message."
