@@ -809,7 +809,13 @@ unit = "ms"
 
 [client.progress_stale_ms]
 doc = "A hook call past client.deadline_ms keeps waiting for a late reply only while the daemon shows progress on its request (#969: the worker serving that request, from files.heartbeat_peers; for a request no worker has picked up, the longest-silent busy worker; the bound is multiplied by the launcher's load factor for an event in daemon.load_scale_events, as the late wait is): the age of that worker's last progress (a check started or finished, the interpreter ran, a bounded host call is running), written into the heartbeat file (files.heartbeat) on every daemon.watchdog_tick_ms tick, plus the heartbeat's own age, stays below this. Older, or no progress figure at all (no heartbeat, a build from before it), or the idle marker on two successive beats (no worker busy: the request was not picked up), means the daemon is not working on the request in a way anyone can see: the call fails open at once, however much of its late-reply bound is left. 0 turns the gate off (the call waits the whole bound)."
-value = 1000
+value = 2000
+min = 0
+unit = "ms"
+
+[client.risky_wait_ms]
+doc = "T-102: how long a RISKY guard call (one in a hold class of dispatch.capacity_hold: a push, a merge, a recursive delete, a deploy) waits for the daemon's real verdict while the slow-streak marker (files.daemon_slow_marker) is up, instead of being held at once without asking. Stretched by the launcher's load factor for an event in daemon.load_scale_events, less client.slow_wait_margin_ms, as the late-reply wait is. It must not exceed client.slow_fallback_max_ms: the wrapper's watchdog waits no longer than that, so a longer value would only be cut by it. No verdict inside it (late again, failed, gone) still holds the call, so a daemon that cannot answer never lets a risky call through unchecked. 0 holds on the marker alone (the pre-T-102 behaviour)."
+value = 3000
 min = 0
 unit = "ms"
 
@@ -826,7 +832,7 @@ unit = "ms"
 
 [client.slow_down_n]
 doc = "Consecutive slow (late) daemon replies within client.slow_window_ms after which the daemon is treated as loaded and marked slow (files.daemon_slow_marker, #901). A single call that gets no reply in the window never marks it down: it fails open and the next client asks the daemon again."
-value = 5
+value = 8
 env = "AH_ENGINE_SLOW_DOWN_N"
 min = 1
 
@@ -868,7 +874,7 @@ unit = "ms"
 
 [client.heartbeat_stale_ms]
 doc = "A hook call past client.deadline_ms keeps waiting for a late reply (client.slow_fallback_max_ms) only while the daemon's heartbeat (files.heartbeat) is younger than this. Older means the daemon may be stopped or wedged, not slow: the call fails open at once and marks it down (client.down_marker_ttl_ms). One stale sample only raises a suspicion (files.heartbeat_suspect); the client ends that daemon only once the same heartbeat stayed unchanged for client.heartbeat_confirm_ms, and only when it is the pid holding the singleton lock, verified as this engine's daemon, of this state dir, and still the process generation the heartbeat recorded (start time and executable from the operating system, re-read immediately before the signal); single-flight and under the crash-loop rule. Then it starts a new one. A heartbeat that names another pid or is missing counts as alive. Keep it well above daemon.watchdog_tick_ms and below client.slow_fallback_max_ms less client.slow_wait_margin_ms, so a stop is detected within the first slow call. R0: for the kill itself it is multiplied by the watchdog load factor (daemon.watchdog_load_scale_max_permille), and the kill leaves a tombstone (files.hung_kill). 0 disables the check."
-value = 1500
+value = 2000
 env = "AH_ENGINE_HEARTBEAT_STALE_MS"
 min = 0
 unit = "ms"
