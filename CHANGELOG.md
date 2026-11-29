@@ -6,6 +6,14 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## 0.307.1
+
+Plugin-only release; the engine stays at 0.3.36. Highlights:
+
+- Sessions are now steered to the AH agents (reviewer, auditor, critic, mechanic, worker), and a new `AH-pr-babysitter` agent watches a pull request through its checks and merge.
+- The task-list store can no longer lose a task when tasks are renumbered.
+- Guard fixes: requirement targets such as "must be 0" are no longer misread, small bounded scripts count as light work, and the parent-decide gate no longer repeats the same block.
+
 ## 0.307.0
 
 Ships engine 0.3.36. Highlights:
