@@ -1,2 +1,0 @@
-# Allowed layering exceptions of the #848 split (see tests/it/layering.rs). One line per <kind> <detail>, `xN` when it occurs
-# N times. Cuts remove lines; nothing may be added. Regenerate with AH_LAYERING_BLESS=1.
