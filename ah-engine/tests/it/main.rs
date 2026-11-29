@@ -1,22 +1,34 @@
 //! The one integration-test binary of ah-engine: every former `tests/<name>.rs` is the module `<name>` here, so the crate
 //! compiles and links once instead of once per file. Run one former file with `cargo test --test it -- <name>::` (or
-//! `cargo nextest run -E 'test(/^<name>::/)'`). Tests that set process-global state stay in their own binaries under
-//! `tests/` (`config_hotswap`, `runtime_config`, `jev_http`: they `set_var` HOME / proxy variables and rely on being alone in
-//! their process); see docs/DEVELOPMENT.md.
+//! `cargo nextest run -E 'binary(it) & test(/^<name>::/)'`). Only a test with its own `#[global_allocator]` and the three
+//! wall-clock benches keep their own binary under `tests/`. Some modules `set_var` process-global variables (HOME, the proxy
+//! variables): nextest runs each test in its own process; under plain `cargo test` run such a module on its own, never the
+//! whole binary at once. See docs/DEVELOPMENT.md.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unreachable)] // a test crate: a panic is the failure report, and E2 exempts tests
 
 mod advisor_mode;
 mod broad_kill;
 #[path = "../common/mod.rs"]
 mod common;
+mod core_upward;
+mod tasks_cache;
+mod agent_scan_host;
+mod jev_sweep_host;
+mod dsb_auto_archive_host;
 mod daemon_leak_guard;
+mod funnel_delivery;
+mod scan_upward;
+mod defaults_schema_keys;
 mod deploy_defaults_gate;
 mod event_budgets;
 mod fw1_command;
 mod invisible_channel;
 mod lane_waste;
+mod procwatch_sweep;
 mod replies;
+mod registry;
 mod roles;
+mod shipped_state_dir;
 mod transcript_support;
 
 mod agent_cli;
@@ -35,6 +47,8 @@ mod defaults_failover;
 mod defect_report_ux;
 mod defaults_keys;
 mod dep_budget;
+mod fingerprint;
+mod funnel_model;
 mod devswarm_rt;
 mod devswarm_wire;
 mod dispatch_config;
@@ -54,6 +68,7 @@ mod exit_flush;
 mod fail_closed_matrix;
 mod flip_parity;
 mod gitcache_parity;
+mod ghrt_advisory;
 mod gitcheck;
 mod handover_codex_e2e;
 mod handover_hygiene;
@@ -123,3 +138,52 @@ mod w6_task_tracker;
 mod wake_cron_child_only;
 
 mod stop_reblock;
+
+// #848 step 0g: the former standalone test binaries, folded so the crate links once per test build
+mod allocator_and_orphans;
+mod check_cpu;
+mod config_hotswap;
+mod debug_mode;
+mod defaults_overlay;
+mod defaults_overlay_cost;
+mod defaults_reload_leak;
+mod defer_ratchet;
+mod dssup_recon;
+mod dssup_recon_s7;
+mod dssup_recon_s8;
+mod dssup_recon_w4b;
+mod error_audit_ratchet;
+mod git_bad_expansion_pattern;
+mod git_program_scan;
+mod guards_dogfood_a;
+mod hardening_bar;
+mod hedge_word_boundary;
+mod jev_http;
+mod layers;
+mod logic_charwise_concat;
+mod mem_gate;
+mod mem_reload;
+mod merge_side_pick_conflict;
+mod mesh_group_union;
+mod mesh_read_primary_hops;
+mod mesh_shipped_commands_never_unable;
+mod monitor_engine_only;
+mod refresh_cli;
+mod regex_latch;
+mod relayed_text_guards;
+mod rule_digest_drift;
+mod runtime_config;
+mod script_cut_knob;
+mod silent_nudge_fires;
+mod silent_nudge_stop_cost;
+mod stop_parity;
+mod supervised_start;
+mod task_guard_many_tasks;
+mod task_guard_owner_unknown;
+mod task_guard_stop_cost;
+mod task_reader_open_set;
+mod task_stop_backfill_fail;
+mod task_stop_cost;
+mod task_stop_memo;
+mod tmp_leak;
+mod wakewatch_native;

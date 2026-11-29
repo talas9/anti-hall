@@ -46,6 +46,7 @@ fn targets() -> Vec<Target> {
 }
 
 fn main() {
+    ah_engine::init();
     let check = env::args().any(|a| a == "--check");
     let repo = arg("--repo").map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
     let (mut stale, mut total) = (0usize, 0usize);

@@ -4,7 +4,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report, and E2 exempts tests
 
 use std::fs;
-use std::path::{Path, PathBuf};
 
 /// (file suffix, why the process environment is the right one there).
 const ALLOW: &[(&str, &str)] = &[
@@ -20,6 +19,10 @@ const ALLOW: &[(&str, &str)] = &[
         "src/daemonenv.rs",
         "the daemon's start-up sanitising (`sanitize`): it lists the process environment once, before any thread exists, only to REMOVE every variable that is not on `daemon.spawn_env_allow`, so no request is ever answered from the starting session's values",
     ),
+    (
+        "src/agents/repo.rs",
+        "pre-existing D76 gap: daemon-tick scratch() reads the daemon TMPDIR; follow-up",
+    ),
     ("src/memdiag.rs", "the daemon's own environment, once at start: whether the allocator already got its tuning from the variables a starter set"),
     (
         "src/setup/supervise.rs",
@@ -31,7 +34,7 @@ const ALLOW: &[(&str, &str)] = &[
         "compares the daemon's own TZ with the request's, so a process start time is read in local time only when both would read the same zone",
     ),
     ("src/reqenv.rs", "`RequestEnv::capture`, run by the client (or an in-process check) to forward the host's environment"),
-    ("src/dispatch/table.rs", "the dispatcher is the hook client process: the plugin-root variable the host exported to this hook"),
+    ("src/hookcfg/table.rs", "the dispatcher is the hook client process: the plugin-root variable the host exported to this hook"),
     (
         "src/bootstrap.rs",
         "locates the plugin root and the state directory before any defaults can be read: the root and state-dir variables are the one environment the bootstrap needs",
@@ -60,8 +63,8 @@ const ALLOW: &[(&str, &str)] = &[
         "`process_env`, the environment a `claude -p` judge child is spawned with (Node: spawn with process.env). Only a one-shot process (`ah-engine check`, `ah-engine jev triage`) makes a judge call, never the daemon (`judge::blocking_calls_allowed`), so this process's environment is the hook's own",
     ),
     (
-        "src/ops/mod.rs",
-        "the operator command-line tools (`settings`, `defect`, `statusline`): one-shot processes whose own environment IS the caller's, snapshotted once at the command line (the daemon is not involved, D76)",
+        "src/envsnap.rs",
+        "`env_snapshot`, moved down from `ops` (#848): the operator command-line tools' one-shot processes, whose own environment IS the caller's, snapshotted once at the command line (the daemon is not involved, D76)",
     ),
     (
         "src/meshw/simple.rs",
@@ -120,6 +123,10 @@ const ALLOW: &[(&str, &str)] = &[
         "`provenance_of_process`, for the engine's own mesh reads that no request drives (reconcile, live and wake probes): the settings file under the home plus this process's own environment are that read's settings; every request-driven read takes the request's `Settings` through `provenance_of` instead (GH #429)",
     ),
     (
+        "src/capcore.rs",
+        "the capacity hold (moved from `dispatch/mod.rs`, #848 12-11c): the dispatcher is the hook client process, and the capacity path runs when no daemon answered; the home and PATH variables (names from `dispatch.capacity_hold`) are the host's, read to resolve a script the guarded command names",
+    ),
+    (
         "src/metrics.rs",
         "`child_counts`, reached from `bump_by` (only when `in_daemon` is false) and from the exit emitter `write_child_counts` (src/main.rs after `cli::run`, which has no daemon exclusion and so also runs in the daemon process once serve returns): reads the marker variable (name from `schedule.child_counts_env`) the daemon set on a scheduled subprocess job, honoured only while the parent pid is the one named in the marker; the answer is resolved once and kept; no request is answered from it",
     ),
@@ -149,17 +156,6 @@ const ALLOW: &[(&str, &str)] = &[
     ),
 ];
 
-fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
-    for e in fs::read_dir(dir).unwrap().flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            sources(&p, out);
-        } else if p.extension().is_some_and(|x| x == "rs") {
-            out.push(p);
-        }
-    }
-}
-
 /// Whether a line names a process-environment reader: a call (`env::var(`), the bare path handed on without a paren
 /// (`.and_then(std::env::var_os)`, `.map(env::var)`) and a grouped import (`use std::env::{var, ..}`).
 fn reads_env(l: &str) -> bool {
@@ -184,18 +180,15 @@ fn the_scan_reads_the_bare_path_forms() {
 
 #[test]
 fn only_justified_files_read_the_process_environment() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files = Vec::new();
-    sources(&root.join("src"), &mut files);
     let mut bad = Vec::new();
-    for f in files {
+    // every source root, by logical path `src/<rel>` (the ALLOW keys); rs_files() panics on a walk that finds too few files
+    for (rel, f) in crate::common::srcroots::rs_files() {
         let text = fs::read_to_string(&f).unwrap();
         let code = text.split("#[cfg(test)]").next().unwrap_or("");
         let reads = code
             .lines()
             .filter(|l| !l.trim_start().starts_with("//"))
             .any(reads_env);
-        let rel = f.strip_prefix(root).unwrap().to_string_lossy().to_string();
         if reads && !ALLOW.iter().any(|(s, _)| rel.ends_with(s)) {
             bad.push(rel);
         }

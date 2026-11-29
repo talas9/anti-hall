@@ -71,7 +71,7 @@ fn every_environment_variable_in_the_sources_is_in_the_reference() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let plugin = manifest.join("../plugins/anti-hall");
     let mut texts = Vec::new();
-    rust_sources(&manifest.join("src"), &mut texts);
+    crate::common::srcroots::walk_roots(&mut texts, 400, rust_sources);
     files_with(&plugin.join("hooks"), &["sh", "js"], &mut texts);
     files_with(&plugin.join("engine"), &["sh", "toml"], &mut texts);
     let generated = ah_engine::docs::markdown();
@@ -92,9 +92,8 @@ fn every_environment_variable_in_the_sources_is_in_the_reference() {
 
 #[test]
 fn every_flag_in_the_sources_is_documented_or_external() {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut texts = Vec::new();
-    rust_sources(&manifest.join("src"), &mut texts);
+    crate::common::srcroots::walk_roots(&mut texts, 400, rust_sources);
     let documented: Vec<String> = ah_engine::docs::documented_flags().into_iter().map(|(f, _)| f).collect();
     let external = ah_engine::defaults::list("docs.external_flags");
     let mut missing: Vec<String> = texts

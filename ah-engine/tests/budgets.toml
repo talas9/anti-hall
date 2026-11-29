@@ -17,7 +17,7 @@ warmup_s = 5
 periodic_runs_per_window = 3
 
 [mem_reload]
-# tests/mem_reload.rs: a live daemon re-reads the plugin's defaults after each edit. Every reload may keep what the edit
+# tests/it/mem_reload.rs: a live daemon re-reads the plugin's defaults after each edit. Every reload may keep what the edit
 # changed (the values are `'static`), not a copy of the whole set. Measured over `reloads` edits after `warmup` more.
 reloads = 50
 warmup = 5

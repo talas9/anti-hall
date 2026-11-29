@@ -74,6 +74,7 @@ fn three_parts(msg: &str) {
 
 #[test]
 fn every_failure_message_of_the_verb_says_what_failed_the_state_and_the_next_step() {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     three_parts(&ah_engine::defaults::render("engine_update.msg_no_client", &[("path", &"/p/bin/ah-hook")]));
     three_parts(&ah_engine::defaults::render("engine_update.msg_spawn_failed", &[("path", &"/p/bin/ah-hook"), ("why", &"No such file")]));

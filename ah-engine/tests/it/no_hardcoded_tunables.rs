@@ -33,6 +33,31 @@ use std::path::{Path, PathBuf};
 /// (file suffix, substring of the offending line, reason it is structural).
 const ALLOW: &[(&str, &str, &str)] = &[
     (
+        "src/lib.rs",
+        "static ENGINE_INIT_BEFORE_MAIN",
+        "the pre-main hook of the lib unit-test processes (a function pointer in the init section): test plumbing, not a tunable",
+    ),
+    (
+        "src/lib.rs",
+        "static CORE_INIT_BEFORE_MAIN",
+        "the pre-main hook of the core crate unit-test processes (a function pointer in the init section): test plumbing, not a tunable",
+    ),
+    (
+        "crates/ah-core/src/testkit.rs",
+        "static CRATE_TEST_INIT_BEFORE_MAIN",
+        "the pre-main hook every member crate's unit-test processes install through `test_init_before_main!` (a function pointer in the init section): test plumbing, not a tunable",
+    ),
+    (
+        "crates/ah-agents/src/agents/repo.rs",
+        "static GIT_OVERRIDE",
+        "the thread-local test override of the git program and its timeout, empty at start: test state, not a tunable",
+    ),
+    (
+        "src/discard.rs",
+        "static CAPTURED",
+        "the thread-local list of logged discards a test process captures, empty at start: test state, not a tunable",
+    ),
+    (
         "src/meshw/stages.rs",
         "static STAGES",
         "the thread-local record of one mesh send's stage times (GH #845), off (None) until the CLI front arms it: an initial empty state, not a tunable",
@@ -43,9 +68,9 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "a thread-local flag that the append just stored an explicit ack, so the native wake after it is skipped (GH #845): an initial false, not a tunable",
     ),
     (
-        "src/loadscale.rs",
+        "crates/ah-loadscale/src/loadscale.rs",
         "static TEST_LOAD",
-        "the test-only stand-in for the load average (cfg(test), none = no load) so a loaded test machine moves no deadline: test state, not a tunable",
+        "the test-only stand-in for the load average (cfg(test) or the test-hooks feature, none = no load) so a loaded test machine moves no deadline: test state, not a tunable",
     ),
     (
         "src/transcript/scan.rs",
@@ -86,6 +111,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "src/funnel.rs",
         "static REQUEST",
         "an empty thread-local slot naming the session and project of the request this thread serves, cleared when the request guard drops: state, not a tunable",
+    ),
+    (
+        "src/registry.rs",
+        "pub const SLOTS",
+        "the names of the engine's compiled registry slots (#848): identifiers of code extension points that init() fills, not a setting, threshold or text",
     ),
     ("src/delivery.rs", "static DECIDED", "an empty thread-local list of the answers one request produced until its end settles them: state, not a tunable"),
     ("src/learn.rs", "static LAST_REPEAT", "a thread-local counter slot that starts at zero and is set per block: an initial value, not a tunable"),
@@ -255,16 +285,16 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ),
     ("src/memstat.rs", "static TL_", "per-thread byte counters initialised to zero (the allocator cannot allocate or read the config): state, not tunables"),
     ("src/main.rs", "static ALLOC", "the global allocator item: a language construct, not a value"),
-    ("src/memdiag.rs", "static ON", "a thread-local flag initialised off: state, not a tunable"),
+    ("src/memstat.rs", "static ON", "a thread-local flag initialised off: state, not a tunable"),
     (
-        "src/memdiag.rs",
+        "src/memstat.rs",
         "static NOTE",
         "a thread-local slot initialised empty (the checks and transcript path of the request in progress): state, not a tunable",
     ),
     ("src/memdiag.rs", "static ARRIVED", "a condition variable the snapshot waits on: a language construct, not a value"),
     ("src/memdiag.rs", "static REPORTED", "a thread-local marker initialised to zero (which snapshot this worker already answered): state, not a tunable"),
     ("src/script/tasks_cache.rs", "let mut b = [0u8; 1]", "a one-byte read buffer for the byte before a window start: structural, not a tunable"),
-    ("src/script/tasks_cache.rs", "static DIGEST_READ", "a test-only thread-local byte counter initialised to zero (the verification reads a measurement test counts): state, not a tunable"),
+    ("src/transcript/jsonl.rs", "static DIGEST_READ", "a test-only thread-local byte counter initialised to zero (the verification reads a measurement test counts): state, not a tunable"),
     ("src/script/evidence_walk.rs", "static MINE", "a thread-local handle initialised to zero (the walk this worker made last): state, not a tunable"),
     ("src/load.rs", "static SCAN_BYTES", "a thread-local counter initialised to zero: state, not a tunable"),
     ("src/load.rs", "static CHECK_SCAN_BYTES", "a thread-local counter initialised to zero: state, not a tunable"),
@@ -296,6 +326,7 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("src/script/mod.rs", "static POOL", "a thread-local slot for the worker's interpreter, initialised empty: state, not a tunable"),
     ("src/script/mod.rs", "static CALL", "a thread-local slot for the tool call being decided, initialised empty: state, not a tunable"),
     ("src/script/mod.rs", "static POLLS", "a thread-local count of the interpreter's interrupt polls, starting at the type's default: state, not a tunable"),
+    ("src/script/host.rs", "static INSTALLERS", "the host-function installer registry (the HOST_INSTALLERS slot), initialised empty and filled once by init(): state, not a tunable"),
     ("src/script/host.rs", "static CLOCK", "a thread-local clock override slot initialised empty (tests inject time): state, not a tunable"),
     (
         "src/script/host.rs",
@@ -392,7 +423,7 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("src/cli.rs", "for name in [\"job\"", "the schedule history command's flag names: part of the command line itself"),
     ("src/rules.rs", "for k in [\"command\"", "tool_input field names a rule can match by default: the host hook payload schema, an adapter concern (D30)"),
     (
-        "src/dispatch/combine.rs",
+        "src/hookcfg/combine.rs",
         "const ",
         "field names of the host's hook output JSON (hookSpecificOutput, additionalContext, ...): the host protocol schema the merge reads, an adapter concern (D30)",
     ),
@@ -469,11 +500,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("src/cli.rs", "schedule list", "control-verb grammar of the daemon socket (like CTL ping): a protocol word, not a message"),
     // ---- JavaScript parity: formats and error names that mirror V8, compared with Node ------------------------------
     ("src/checks/agent_scan/mod.rs", ".take(3)", "the three-letter zone abbreviation of a JavaScript Date string (a format)"),
-    ("src/dispatch/inject.rs", ".take(3)", "milliseconds are three digits of an ISO timestamp (a format)"),
+    ("src/isotime.rs", ".take(3)", "milliseconds are three digits of an ISO timestamp (a format)"),
     ("src/transcript/record.rs", ".take(3)", "milliseconds are three digits of an ISO timestamp (a format)"),
     ("src/transcript/record.rs", "b.len() < 20", "the shortest ISO-8601 timestamp is 20 characters (a format)"),
     ("src/jev/keep.rs", "b.len() < 20", "the shortest ISO-8601 timestamp is 20 characters (a format)"),
-    ("src/checks/taskstate/tail.rs", "b.len() >= 20", "the shortest ISO-8601 timestamp is 20 characters (a format)"),
+    ("src/transcript/jsonl.rs", "b.len() >= 20", "the shortest ISO-8601 timestamp is 20 characters (a format)"),
     (
         "src/migrate/mod.rs",
         "out.len() < 11",
@@ -563,7 +594,7 @@ fn file_name_literal(s: &str) -> bool {
 }
 
 /// Files that are not engine code paths (test helpers).
-const SKIP_FILES: &[&str] = &["tests.rs", "golden.rs"]; // golden.rs: the cfg(test) corpus harness of the scripted checks
+const SKIP_FILES: &[&str] = &["tests.rs", "golden.rs", "shipped_key_tests.rs"]; // golden.rs: the cfg(test) corpus harness of the scripted checks; shipped_key_tests.rs: a cfg(test) test module of ah-mesh
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in fs::read_dir(dir).unwrap().flatten() {
@@ -727,7 +758,7 @@ fn violations(file: &Path, text: &str) -> Vec<String> {
 #[test]
 fn no_hardcoded_tunables() {
     let mut files = Vec::new();
-    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    crate::common::srcroots::walk_roots(&mut files, 450, rust_files);
     files.sort();
     let mut all = Vec::new();
     for f in &files {
@@ -739,7 +770,7 @@ fn no_hardcoded_tunables() {
 #[test]
 fn allowlist_entries_are_justified_and_still_needed() {
     let mut files = Vec::new();
-    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    crate::common::srcroots::walk_roots(&mut files, 450, rust_files);
     for (suffix, sub, reason) in ALLOW {
         assert!(reason.split_whitespace().count() >= 3, "allowlist entry for {suffix} {sub:?} needs a reason");
         let used = files.iter().filter(|f| f.to_string_lossy().ends_with(suffix)).any(|f| fs::read_to_string(f).unwrap().contains(sub));
@@ -755,7 +786,7 @@ fn no_versioned_model_ids_in_source_or_plugin_config() {
     // Price tables key on exact model names without the vendor prefix, so they are not matched at all.
     let mut hits = Vec::new();
     let mut files = Vec::new();
-    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    crate::common::srcroots::walk_roots(&mut files, 450, rust_files);
     for f in &files {
         for (n, line) in code_lines(&fs::read_to_string(f).unwrap()) {
             if re.is_match(&line) {
@@ -872,7 +903,7 @@ fn baseline_path() -> PathBuf {
 #[test]
 fn no_new_hardcoded_literals() {
     let mut files = Vec::new();
-    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    crate::common::srcroots::walk_roots(&mut files, 450, rust_files);
     files.sort();
     let mut now: Vec<String> = Vec::new();
     for f in &files {

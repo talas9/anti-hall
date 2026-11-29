@@ -1,0 +1,15 @@
+[package]
+name = "ah-shellwords"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+# tests/common/testtmp.rs (shared scratch-dir sweep) registers an atexit hook
+libc = { workspace = true }
