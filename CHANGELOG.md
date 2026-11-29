@@ -22,6 +22,7 @@ Ships engine 0.3.37. Highlights:
 - Speculation guard: a clause-ending number counts as an obligation again (decimals and comma clauses excluded).
 - Script soft limits raised for scan-heavy checks.
 - Dependency patch updates: regex and toml.
+- Settings: the `nudges.compliance` tunables table is renamed to `nudges.compliance_cfg` (it collided with the switch of the same name).
 - Guard fixes: the cache-time-limit guard reads the session's real cache TTL; "similar bugs" fires only after a real edit (including `sed -i` and `git apply`); a helper agent's test run counts as evidence only from its own runner output, not its prose; read-only research briefs get one consistent route, while rollback, credentials and deploy keep the stronger model.
 
 ## 0.307.1
