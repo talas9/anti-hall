@@ -154,7 +154,7 @@ pub fn credit_text(real_home: &Path, now: u64, transport: &dyn Transport) -> Opt
 
 // ---- the writes -------------------------------------------------------------------------------------------------------
 
-/// Public item of the extracted core crate (#848).
+/// Appends one line to the audit file at `path`, creating it if needed.
 pub fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -162,7 +162,7 @@ pub fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
     std::fs::OpenOptions::new().append(true).create(true).open(path)?.write_all(line.as_bytes())
 }
 
-/// Public item of the extracted core crate (#848).
+/// Replaces the audit file at `path` with the given lines.
 pub fn rewrite_audit(path: &Path, lines: &[String]) -> std::io::Result<()> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     if let Some(dir) = path.parent() {
@@ -178,7 +178,7 @@ pub fn rewrite_audit(path: &Path, lines: &[String]) -> std::io::Result<()> {
     remove_if_there(&PathBuf::from(format!("{}.{}", path.display(), defaults::text("jevrep.audit_backup_gen"))))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Deletes `p` if it exists; a missing file is not an error.
 pub fn remove_if_there(p: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(p) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
@@ -201,7 +201,7 @@ pub fn write_cache(path: &Path, text: &str) {
 
 // ---- the command ------------------------------------------------------------------------------------------------------
 
-/// Public item of the extracted core crate (#848).
+/// Reads a string value under `key` from a JSON value, if present.
 pub fn s(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(Value::as_str).map(str::to_string)
 }
@@ -211,7 +211,7 @@ pub fn run_cmd(p: &Parsed) -> i32 {
     run_with(p, &HttpTransport::new())
 }
 
-/// Public item of the extracted core crate (#848).
+/// Runs the jev report through the given transport; returns an exit code.
 pub fn run_with(p: &Parsed, transport: &dyn Transport) -> i32 {
     let env = env_snapshot();
     let real_home = PathBuf::from(home(&env));

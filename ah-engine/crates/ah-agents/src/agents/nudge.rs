@@ -486,7 +486,7 @@ fn evidence(a: &Agent, sig: &str, f: &super::Flag, now: u64, why: &str) -> (Stri
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
-/// Public item of the extracted core crate (#848).
+/// Test hook: the evidence for a flagged signal, as text and counts.
 pub fn evidence_for_tests(a: &Agent, sig: &str, f: &super::Flag, now: u64) -> (String, u64, u64, String) {
     evidence(a, sig, f, now, "")
 }

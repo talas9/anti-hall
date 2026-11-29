@@ -743,7 +743,7 @@ fn remember_task(a: &mut Agent, id: &str, subject: &str) {
     }
 }
 
-/// Public item of the extracted core crate (#848).
+/// Sets the agent's current step text.
 pub fn set_step(a: &mut Agent, text: &str) {
     let t = cap(text, lim("text_cap"));
     if !t.is_empty() {

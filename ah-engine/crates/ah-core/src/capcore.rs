@@ -64,11 +64,11 @@ pub fn capacity_why_key() -> &'static str {
 /// What [`capacity_decide`] found: the hold rule (if any), and whether the answer came only through the shell-word normalisation
 /// (#907: the raw text alone would have passed it) or whether a gh text value kept a rule from matching (counted by the caller).
 pub struct Decision {
-    /// Public item of the extracted core crate (#848).
+    /// The hold rule that matched, if any.
     pub rule: Option<String>,
-    /// Public item of the extracted core crate (#848).
+    /// Whether the answer passed only through shell-word normalisation.
     pub normalised: bool,
-    /// Public item of the extracted core crate (#848).
+    /// Whether a gh text value kept a rule from matching.
     pub text_exempt: bool,
     /// #920: the class the hold falls in beyond its rule (counted): `inline_code`, `script_read`, `script_unread`, `gh_unknown`,
     /// `unknown_command`.

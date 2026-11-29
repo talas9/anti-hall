@@ -13,18 +13,18 @@ use super::ctl::{self, Send};
 use super::{Agent, Env, State, kind_name};
 use crate::defaults::{self, V};
 
-/// Public item of the extracted core crate (#848).
+/// The escalation settings, loaded once from the plugin config.
 pub fn cfg() -> &'static V {
     defaults::raw("agent_tracker.escalate")
 }
-/// Public item of the extracted core crate (#848).
+/// Reads a numeric escalation setting by key.
 pub fn num(k: &str) -> u64 {
     cfg().get(k).and_then(V::as_integer).unwrap_or(0).max(0) as u64
 }
 fn list(k: &str) -> Vec<&'static str> {
     cfg().get(k).map(V::strings).unwrap_or_default()
 }
-/// Public item of the extracted core crate (#848).
+/// Reads a text escalation setting by key.
 pub fn word(k: &str) -> &'static str {
     defaults::raw("agent_tracker.escalate_words").str_field(k)
 }

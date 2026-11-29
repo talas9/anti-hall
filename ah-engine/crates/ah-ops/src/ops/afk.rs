@@ -14,12 +14,12 @@ pub fn state_dir(home: &str) -> PathBuf {
     Path::new(home).join(defaults::text("replykit.state_dir"))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Path of the AFK flag file under `home`.
 pub fn flag_path(home: &str) -> PathBuf {
     state_dir(home).join(defaults::text("afk.flag_file"))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Reads the AFK flag file as a JSON object, or None when absent or invalid.
 pub fn read_json(path: &Path) -> Option<Map<String, Value>> {
     let text = std::fs::read_to_string(path).ok()?;
     match serde_json::from_str::<Value>(&text).ok()? {
@@ -28,7 +28,7 @@ pub fn read_json(path: &Path) -> Option<Map<String, Value>> {
     }
 }
 
-/// Public item of the extracted core crate (#848).
+/// Writes the AFK flag object to disk while the caller holds the lock; returns success.
 pub fn write_flag(home: &str, held: &crate::checks::guardkit::nodelock::Held, flag: &Map<String, Value>) -> bool {
     let path = flag_path(home);
     let infix = defaults::text("afk.fence_infix");
@@ -48,12 +48,12 @@ pub fn write_flag(home: &str, held: &crate::checks::guardkit::nodelock::Held, fl
     }
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether the flag marks AFK mode as on.
 pub fn is_on(flag: Option<&Map<String, Value>>) -> bool {
     flag.and_then(|f| f.get("on")).and_then(Value::as_bool) == Some(true)
 }
 
-/// Public item of the extracted core crate (#848).
+/// Reads a string field from the flag, empty when missing.
 pub fn field(flag: &Map<String, Value>, key: &str) -> String {
     match flag.get(key) {
         Some(Value::String(s)) => s.clone(),
@@ -62,13 +62,13 @@ pub fn field(flag: &Map<String, Value>, key: &str) -> String {
     }
 }
 
-/// Public item of the extracted core crate (#848).
+/// The `since` timestamp recorded in the flag, empty when missing.
 pub fn since(flag: &Map<String, Value>) -> String {
     let ms = flag.get("since").and_then(Value::as_i64).unwrap_or_default();
     crate::checks::taskkit::time::iso(ms)
 }
 
-/// Public item of the extracted core crate (#848).
+/// Current time in milliseconds since the Unix epoch.
 pub fn now_ms() -> i64 {
     crate::checks::taskkit::time::now_ms()
 }
@@ -136,7 +136,7 @@ pub fn turn_on(p: &Parsed, home: &str) -> i32 {
     locked_or_busy(home, |held| turn_on_locked(p, home, held))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Turns AFK mode on while the caller holds the flag lock; returns an exit code.
 pub fn turn_on_locked(p: &Parsed, home: &str, held: &crate::checks::guardkit::nodelock::Held) -> i32 {
     let cur = read_json(&flag_path(home));
     if let Some(f) = cur.as_ref().filter(|f| is_on(Some(f))) {
@@ -226,7 +226,7 @@ pub fn turn_off(p: &Parsed, home: &str, print_digest: bool) -> i32 {
     locked_or_busy(home, |held| turn_off_locked(p, home, print_digest, held))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Turns AFK mode off while the caller holds the flag lock, optionally printing the digest; returns an exit code.
 pub fn turn_off_locked(p: &Parsed, home: &str, print_digest: bool, held: &crate::checks::guardkit::nodelock::Held) -> i32 {
     let Some(mut f) = read_json(&flag_path(home)) else {
         say(p, defaults::text("afk.msg_not_on"), json!({"on": false}));

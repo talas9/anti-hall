@@ -75,28 +75,28 @@ pub fn app_states(inv: &Inv) -> R<std::rc::Rc<Option<Vec<crate::meshw::appdb::St
     Ok(read)
 }
 
-/// Public item of the extracted core crate (#848).
+/// The `unsure` answer text.
 pub fn unsure() -> String {
     json!({"unsure": true}).to_string()
 }
 
-/// Public item of the extracted core crate (#848).
+/// Serialises a result as the answer text, `unsure` on error.
 pub fn answer(r: R<Value>) -> String {
     r.map_or_else(|_| unsure(), |v| v.to_string())
 }
 
-/// Public item of the extracted core crate (#848).
+/// Builds the invocation context from the settings and `now`.
 pub fn inv_of(st: &crate::checks::git::util::Settings, now: f64) -> Inv {
     let home = std::path::PathBuf::from(&st.home);
     Inv { home: home.clone(), env: st.env.clone(), cwd: String::new(), now: now as i64, stdin: None, write_home: home, store_override: None }
 }
 
-/// Public item of the extracted core crate (#848).
+/// Configured suffix for JSON files.
 pub fn json_suffix() -> &'static str {
     defaults::text("mesh_write.json_suffix")
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether the app database exists under `home`.
 pub fn app_db_present(home: &str, env: &ident::Env) -> bool {
     ident::app_db_path(Path::new(home), env).is_some_and(|p| std::fs::symlink_metadata(p).is_ok())
 }
@@ -138,7 +138,7 @@ pub fn ensure_snap(home: &str, env: &ident::Env, now: f64) -> R<()> {
     Ok(())
 }
 
-/// Public item of the extracted core crate (#848).
+/// The workspace record for the given id or worktree at `now`.
 pub fn ws_of(id: Option<&str>, wt: Option<&str>, now: f64) -> R<Value> {
     SNAP.with(|s| {
         let held = s.borrow();
@@ -176,17 +176,17 @@ pub fn real_sid(v: Option<&OVal>) -> Option<String> {
     }
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether two paths point to the same location.
 pub fn same_path(a: &str, b: &str) -> bool {
     ident::realpath(a).unwrap_or_else(|| a.to_string()) == ident::realpath(b).unwrap_or_else(|| b.to_string())
 }
 
-/// Public item of the extracted core crate (#848).
+/// Reads the file at `p` as a JSON value.
 pub fn read_val(p: &Path) -> Option<OVal> {
     OVal::parse(&String::from_utf8_lossy(&std::fs::read(p).ok()?))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether the value is a JSON object.
 pub fn obj_like(v: &OVal) -> bool {
     matches!(v, OVal::Obj(_) | OVal::Arr(_))
 }
@@ -322,12 +322,12 @@ pub fn markers_naming(archived_dir: &Path, real: &str, marker_wt: &dyn Fn(&OVal)
     })
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether the archive entry for `id` is ignored.
 pub fn archive_ignored(home: &Path, id: &str) -> bool {
     std::fs::metadata(devswarm_root(home).join(defaults::text("devswarm_parent.archive_ignore_dir")).join(format!("{id}{}", json_suffix()))).is_ok()
 }
 
-/// Public item of the extracted core crate (#848).
+/// The state row for `id` in the inventory.
 pub fn row_state(inv: &Inv, id: &str, wt: Option<&str>, sid: Option<&str>, repo_key: &str) -> R<Value> {
     let held = app_states(inv)?;
     let w = Windows::new(inv, repo_key).with_app_states(&held);
@@ -416,7 +416,7 @@ pub fn app_children(wt: &str) -> R<Value> {
 // activity
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// Public item of the extracted core crate (#848).
+/// The activity row for `id` in the inventory.
 pub fn activity_of(inv: &Inv, id: &str, wt: Option<&str>, sid: Option<&str>, last_out: Option<f64>, repo_key: &str) -> R<Value> {
     let w = Windows::new(inv, repo_key);
     let wt = wt.filter(|s| !s.is_empty());
@@ -459,7 +459,7 @@ pub fn created_ms(wt: &str) -> Value {
     }
 }
 
-/// Public item of the extracted core crate (#848).
+/// The mesh id of the worktree `wt`.
 pub fn mesh_id_of(wt: &str) -> R<Value> {
     let c = ident::resolve_context(wt, true)?;
     Ok(json!({"id": c.worktree_root.as_deref().map(ident::mesh_id_for_real_path)}))
@@ -469,7 +469,7 @@ pub fn mesh_id_of(wt: &str) -> R<Value> {
 // the step plan of a row
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// Public item of the extracted core crate (#848).
+/// The finish record for `id` in the inventory.
 pub fn finish_of(inv: &Inv, id: &str, wt: Option<&str>) -> R<Value> {
     let Some(found) = crate::meshw::plan::find_for(inv, id, wt.filter(|s| !s.is_empty()))? else { return Ok(json!({"label": Value::Null})) };
     let label = crate::meshw::plan::finish_label(&found.plan, inv.now as f64)?;
@@ -548,7 +548,7 @@ pub fn drift_of(home: &Path, worktree: &str, anchor: &str, current: &str, transc
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// Public item of the extracted core crate (#848).
+/// The folded row for `id`, combining the present data.
 pub fn fold_of(inv: &Inv, id: &str, present: &[String], app_builder: Option<&str>, repo_key: &str) -> R<Value> {
     let w = Windows::new(inv, repo_key);
     let set: HashSet<String> = present.iter().cloned().collect();
@@ -556,7 +556,7 @@ pub fn fold_of(inv: &Inv, id: &str, present: &[String], app_builder: Option<&str
     Ok(json!({"to": w.fold_target(id, &set, &aliases, app_builder)?}))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Installs the parent-inbox host functions into the script context.
 pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set("piAppDb", Function::new(c.clone(), || -> rquickjs::Result<bool> { with_settings(|st| app_db_present(&st.home, &st.env)) })?)?;
     h.set(

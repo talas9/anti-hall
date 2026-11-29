@@ -19,7 +19,7 @@ fn record_path(name: &str) -> PathBuf {
     procs_dir().join(format!("{}.json", actlog::token(name)))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Appends one action-process record (name, kind, pid, argv) to the store.
 pub fn write_record(name: &str, kind: &str, pid: u32, argv: &[String]) {
     let rec = json!({"name": name, "kind": kind, "pid": pid, "start": procid::start(pid), "exe": procid::exe(pid).map(|p| p.display().to_string()), "argv": argv, "ts": health::now_ms()});
     crate::discard::logged("act_proc_record", std::fs::create_dir_all(procs_dir()));
@@ -44,7 +44,7 @@ pub fn register_pid(name: &str, kind: &str, pid: u32, argv: &[String]) {
     write_record(name, kind, pid, argv);
 }
 
-/// Public item of the extracted core crate (#848).
+/// Returns the action-process records written so far, as JSON values.
 pub fn records() -> Vec<Value> {
     let mut v: Vec<Value> = std::fs::read_dir(procs_dir())
         .into_iter()

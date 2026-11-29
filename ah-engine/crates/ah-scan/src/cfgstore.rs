@@ -698,7 +698,7 @@ fn read_text(path: &Path) -> Result<Option<String>, ConfigError> {
     }
 }
 
-/// Public item of the extracted core crate (#848).
+/// Converts the TOML value at `key` in `path` to JSON.
 pub fn toml_to_json(path: &Path, key: &str, v: &toml::Value) -> Result<Json, ConfigError> {
     let unsupported = || ConfigError::Unsupported { path: path.to_path_buf(), key: key.to_string() };
     Ok(match v {

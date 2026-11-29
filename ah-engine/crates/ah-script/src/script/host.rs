@@ -218,12 +218,12 @@ pub fn with_call<R>(st: Settings, f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// Public item of the extracted core crate (#848).
+/// Runs `f` with the settings of the current script call.
 pub fn with_settings<R>(f: impl FnOnce(&Settings) -> R) -> rquickjs::Result<R> {
     CALL.with(|c| c.borrow().as_ref().map(f)).ok_or_else(|| err("settings", defaults::text("script.msg_no_request")))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Builds a script error for `what` with message `msg`.
 pub fn err(what: &'static str, msg: impl Into<String>) -> Error {
     Error::new_from_js_message("value", what, msg.into())
 }
@@ -1040,7 +1040,7 @@ impl KeepNode {
     }
 
     #[cfg(any(test, feature = "test-hooks"))]
-    /// Public item of the extracted core crate (#848).
+    /// Projects the kept fields of a map into a JSON object.
     pub fn project_object(&self, m: &serde_json::Map<String, serde_json::Value>) -> serde_json::Value {
         let mut out = serde_json::Map::new();
         for (k, kid) in &self.kids {

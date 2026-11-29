@@ -51,7 +51,7 @@ pub fn set_guard_call(on: bool) {
     GUARD_CALL.set(on);
 }
 
-/// Public item of the extracted core crate (#848).
+/// Returns and clears the flag recording a non-OK daemon reply.
 pub fn take_non_ok_reply() -> bool {
     LAST_NON_OK_REPLY.replace(false)
 }
@@ -72,7 +72,7 @@ pub fn take_slow() -> bool {
     LAST_SLOW.replace(false)
 }
 
-/// Public item of the extracted core crate (#848).
+/// Returns and clears the flag recording that the daemon was unavailable.
 pub fn take_unavailable() -> bool {
     LAST_UNAVAILABLE.replace(false)
 }
@@ -536,7 +536,7 @@ fn fresh_until(p: &Path) -> bool {
     false
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether the daemon has been marked down.
 pub fn daemon_down_marked() -> bool {
     fresh_until(&state_file("daemon_down_marker"))
 }
@@ -548,7 +548,7 @@ pub(crate) fn daemon_slow_marked() -> bool {
     fresh_until(&state_file("daemon_slow_marker"))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether the fail-open path has marked the daemon unavailable.
 pub fn fail_open_unavailable() -> bool {
     daemon_down_marked() || health::breaker_remaining().is_some() || health::crashloop_remaining().is_some()
 }
@@ -561,12 +561,12 @@ pub fn supervisor_unhealthy_remaining() -> Option<Duration> {
     (until > now).then(|| Duration::from_millis(until - now))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether the supervisor has been marked unhealthy.
 pub fn supervisor_unhealthy_marked() -> bool {
     fresh_until(&state_file("supervisor_unhealthy_marker"))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Marks the supervisor as unhealthy for later checks.
 pub fn mark_supervisor_unhealthy() {
     crate::discard::harmless(crate::limits::ensure_private_dir(&paths::dir())); // keep: marker write below reports failure by absence
     let until = health::now_ms().saturating_add(defaults::num("units.unhealthy_ttl_ms"));

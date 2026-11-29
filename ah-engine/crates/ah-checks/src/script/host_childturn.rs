@@ -74,18 +74,18 @@ pub fn reset_call() {
     PLANNED.with(|p| p.borrow_mut().clear());
 }
 
-/// Public item of the extracted core crate (#848).
+/// Serialises a result as the answer text, `unsure` on error.
 pub fn answer(r: R<Value>) -> String {
     r.map_or_else(|d| json!({"unsure": true, "why": d.0}).to_string(), |v| v.to_string())
 }
 
-/// Public item of the extracted core crate (#848).
+/// Builds the invocation context from the settings and working directory.
 pub fn inv_of(st: &Settings, cwd: &str) -> Inv {
     let home = PathBuf::from(&st.home);
     Inv { home: home.clone(), env: st.env.clone(), cwd: cwd.to_string(), now: common::now_ms(), stdin: None, write_home: home, store_override: None }
 }
 
-/// Public item of the extracted core crate (#848).
+/// Configured suffix for JSON files.
 pub fn json_suffix() -> &'static str {
     defaults::text("mesh_write.json_suffix")
 }
@@ -107,7 +107,7 @@ pub fn is_truncated(id: &str) -> bool {
     t.is_some_and(|t| t.is_match(id)) && !f.is_some_and(|f| f.is_match(id))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether `id` is a full UUID.
 pub fn is_full_uuid(id: &str) -> bool {
     pattern("devswarm_prompt.uuid_full_re", true).is_some_and(|f| f.is_match(id))
 }
@@ -207,7 +207,7 @@ pub fn write_marker(dir: &Path) -> std::io::Result<()> {
     crate::atomic::replace(&tmp, marker, style)
 }
 
-/// Public item of the extracted core crate (#848).
+/// Plans the child-turn action for `asked` in `session`.
 pub fn plan(inv: &Inv, asked: &str, session: &str) -> R<Planned> {
     // a cut-short builder id is never trusted as a file name: the session id names the workspace when it is the full UUID the id is a prefix of
     let mut id = asked.to_string();
@@ -430,12 +430,12 @@ pub fn archive_phantom(inv: &Inv, key: &str, cand: &str, active: &Path, bytes: &
     applied.map_err(|d| d.0)
 }
 
-/// Public item of the extracted core crate (#848).
+/// Reads the file at `path` as JSON.
 pub fn json_of(path: &Path) -> Option<OVal> {
     OVal::parse(&String::from_utf8_lossy(&std::fs::read(path).ok()?))
 }
 
-/// Public item of the extracted core crate (#848).
+/// A finite number from an optional JSON value.
 pub fn finite(v: Option<&OVal>) -> Option<f64> {
     match v {
         Some(OVal::Num(n)) if n.is_finite() => Some(*n),
@@ -443,7 +443,7 @@ pub fn finite(v: Option<&OVal>) -> Option<f64> {
     }
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether the process with `pid` is alive.
 pub fn alive(pid: f64) -> bool {
     if !(pid.is_finite() && pid > 0.0 && pid <= f64::from(i32::MAX)) || pid.fract() != 0.0 {
         return false;
@@ -453,7 +453,7 @@ pub fn alive(pid: f64) -> bool {
     rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-/// Public item of the extracted core crate (#848).
+/// The text of an optional JSON value.
 pub fn text_of(v: Option<&OVal>) -> Value {
     match v {
         Some(OVal::Str(t)) => json!(t),
@@ -514,7 +514,7 @@ pub fn ingest_detail(inv: &Inv, key: &str) -> R<Value> {
     Ok(json!({"status": status, "liveLock": live_lock, "beatTs": beat_ts, "fault": fault}))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether the child turn is archived.
 pub fn archived(inv: &Inv, id: &str, top: &str, session: &str) -> R<bool> {
     let t = crate::dssup::recon::sweep::Target { id: id.to_string(), worktree: top.to_string(), session: Some(session.to_string()) };
     if crate::dssup::recon::sweep::marker_archived(&inv.home, &t)? {
@@ -539,7 +539,7 @@ pub fn readers_declared(inv: &Inv, key: &str, id: &str) -> R<bool> {
     Ok(rows.iter().any(|r| r.get("reader").and_then(Value::as_str) != Some(floor)))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Finds the plan for the child under `root`.
 pub fn find_plan(inv: &Inv, id: &str, root: &str) -> R<Value> {
     // the checkout the turn runs in first; then where `plan set <id>` wrote it (the descriptor's worktree, then the id): a child whose
     // session cwd moved to another checkout still has its plan (#844 item 6: "no step plan yet" right after `plan set` returned ok)
@@ -553,7 +553,7 @@ pub fn find_plan(inv: &Inv, id: &str, root: &str) -> R<Value> {
     })
 }
 
-/// Public item of the extracted core crate (#848).
+/// Installs the child-turn host functions into the script context.
 pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set(
         "ctPrepare",

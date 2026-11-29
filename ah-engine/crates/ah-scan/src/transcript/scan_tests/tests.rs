@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // test support: a panic is the failure report
 use super::*;
 
-/// Public item of the extracted core crate (#848).
+/// A short duration used by the scan tests.
 pub const SHORT: Duration = Duration::from_millis(150);
 
 /// The bound is process-wide: the tests that take a turn must not overlap.
@@ -33,7 +33,7 @@ pub fn while_turn_is_held<R>(f: impl FnOnce() -> R) -> R {
     out
 }
 
-/// Public item of the extracted core crate (#848).
+/// Writes `bytes` to a temp file tagged `tag` and returns its path.
 pub fn file(tag: &str, bytes: &[u8]) -> String {
     let p = crate::testtmp::path(format!("ah-scan-{tag}-{}", std::process::id()));
     std::fs::write(&p, bytes).unwrap();
@@ -88,7 +88,7 @@ fn lines_are_the_same_whatever_the_block_edge() {
     TEST_BLOCK.with(|b| b.set(0));
 }
 
-/// Public item of the extracted core crate (#848).
+/// The test file body bytes.
 pub fn body() -> Vec<u8> {
     let mut b = Vec::new();
     for (i, l) in ["alpha", "beta\r", "", "gamma \u{e9}\u{4e2d}", "d".repeat(9000).as_str(), "tail", "x".repeat(70_000).as_str(), "end"].iter().enumerate() {

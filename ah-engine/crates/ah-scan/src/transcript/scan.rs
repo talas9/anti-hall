@@ -297,5 +297,5 @@ fn emit(line: &[u8], last: bool, skip_first: &mut bool, each: &mut impl FnMut(&[
 
 #[cfg(any(test, feature = "test-hooks"))]
 #[path = "scan_tests/tests.rs"]
-/// Public item of the extracted core crate (#848).
+/// Test-only module for the scan.
 pub mod tests;

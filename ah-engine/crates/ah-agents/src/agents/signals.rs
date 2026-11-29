@@ -51,7 +51,7 @@ pub fn state_of(a: &Agent) -> &'static str {
     }
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether the agent is currently running.
 pub fn running(a: &Agent) -> bool {
     state_of(a) == state_name("running")
 }
@@ -859,12 +859,12 @@ fn raise(env: &Env, a: &Agent, st: &State, tasks: &[Task], all: &[Task], now: u6
 
 // ---- telemetry ----------------------------------------------------------------------------------------------
 
-/// Public item of the extracted core crate (#848).
+/// Base fields shared by every signal record for the agent.
 pub fn base(a: &Agent) -> Fields {
     Fields::new().tok("agent", &a.id).tok("akind", &a.kind).tok("state", state_of(a))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Writes one signal record of the given class and name, with its outcome and fields.
 pub fn rec(env: &Env, class: &str, name: &str, outcome: Outcome, fields: Fields) {
     if env.act {
         emit::event(emit::agent_call(AgentRec { class, name, outcome, fields }));
@@ -916,20 +916,20 @@ fn trim_series(env: &Env) {
 // ---- reminders ----------------------------------------------------------------------------------------------
 
 #[derive(Debug, PartialEq)]
-/// Public item of the extracted core crate (#848).
+/// Where a signal is delivered.
 pub enum Target {
-    /// Public item of the extracted core crate (#848).
+    /// Delivers to the session with this id.
     Session(String),
-    /// Public item of the extracted core crate (#848).
+    /// Delivers as a wake to the named target.
     Wake(String),
-    /// Public item of the extracted core crate (#848).
+    /// Delivers through the mesh.
     Mesh {
         /// Workspace name.
         ws: String,
         /// Whether the target is the parent.
         to_parent: bool,
     },
-    /// Public item of the extracted core crate (#848).
+    /// Delivers to the owner of the agent.
     Owner,
 }
 
@@ -1028,7 +1028,7 @@ pub fn heartbeat_owner(st: &State, stem: &str) -> Option<String> {
         .map(|m| if super::is_child(m) { m.parent.clone() } else { m.id.clone() })
 }
 
-/// Public item of the extracted core crate (#848).
+/// Lists the delivery targets for a signal on this agent.
 pub fn targets(env: &Env, st: &State, a: &Agent, sig: &str) -> Vec<Target> {
     let routes = defaults::raw("agent_tracker.routes").get(sig).map(V::strings).unwrap_or_default();
     let table = defaults::raw("agent_tracker.targets");
@@ -1475,19 +1475,19 @@ pub fn evaluate_all(env: &Env, st: &mut State) {
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
-/// Public item of the extracted core crate (#848).
+/// Test hook: the stall signal for the agent at `now`, if one is raised.
 pub fn stalled_for_tests(env: &Env, a: &Agent, now: u64) -> Option<Raised> {
     stalled(env, a, now)
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
-/// Public item of the extracted core crate (#848).
+/// Test hook: the drift signal for the agent given its state and tasks, if one is raised.
 pub fn drift_for_tests(a: &Agent, st: &State, tasks: &[Task]) -> Option<Raised> {
     drift(a, st, tasks)
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
-/// Public item of the extracted core crate (#848).
+/// Test hook: the idle-with-open-task signal at `now`, if one is raised.
 pub fn idle_open_task_for_tests(a: &Agent, st: &State, now: u64) -> Option<Raised> {
     idle_open_task(a, st, &[], now)
 }

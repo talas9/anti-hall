@@ -7,15 +7,15 @@ use std::collections::BTreeMap;
 /// One process of the table.
 #[derive(Debug, Clone)]
 pub struct Proc {
-    /// Public item of the extracted core crate (#848).
+    /// Process id.
     pub pid: u32,
-    /// Public item of the extracted core crate (#848).
+    /// Parent process id.
     pub ppid: u32,
     /// Instantaneous CPU, thousandths of a core.
     pub pcpu_pm: u64,
     /// Accumulated CPU time, ms.
     pub cpu_ms: u64,
-    /// Public item of the extracted core crate (#848).
+    /// Command line of the process.
     pub cmd: String,
 }
 
@@ -117,11 +117,11 @@ pub fn idle_since(base: (u64, u64), now: (u64, u64), now_ms: u64, min_span_ms: u
 /// One process with the lock file open: pid, command, whether it holds the lock (not just waits for it).
 #[derive(Debug, Clone)]
 pub struct Opener {
-    /// Public item of the extracted core crate (#848).
+    /// Process id of a process holding the path open.
     pub pid: u32,
-    /// Public item of the extracted core crate (#848).
+    /// Command of a process holding the path open.
     pub cmd: String,
-    /// Public item of the extracted core crate (#848).
+    /// Whether this process holds the path open.
     pub holds: bool,
 }
 

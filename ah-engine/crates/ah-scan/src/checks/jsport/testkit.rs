@@ -4,14 +4,14 @@ use crate::reqenv::RequestEnv;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// Public item of the extracted core crate (#848).
+/// A temporary sandbox directory for tests.
 pub struct Sandbox {
-    /// Public item of the extracted core crate (#848).
+    /// Root directory of the sandbox.
     pub root: PathBuf,
 }
 
 impl Sandbox {
-    /// Public item of the extracted core crate (#848).
+    /// Creates a sandbox with a directory name built from `tag`.
     pub fn new(tag: &str) -> Sandbox {
         let root = crate::testtmp::path(format!("ah-codex-{tag}-{}", std::process::id()));
         crate::discard::harmless(std::fs::remove_dir_all(&root));
@@ -19,12 +19,12 @@ impl Sandbox {
         Sandbox { root }
     }
 
-    /// Public item of the extracted core crate (#848).
+    /// The sandbox home directory as text.
     pub fn home(&self) -> String {
         self.root.join("home").to_string_lossy().into_owned()
     }
 
-    /// Public item of the extracted core crate (#848).
+    /// A request environment rooted in the sandbox, with extra variables.
     pub fn env(&self, extra: &[(&str, &str)]) -> RequestEnv {
         let mut pairs: Vec<(String, String)> = vec![("HOME".into(), self.home()), ("TMPDIR".into(), self.root.join("tmp").to_string_lossy().into_owned())];
         if let Some(tz) = crate::checks::jsport::date::process_zone() {
@@ -34,7 +34,7 @@ impl Sandbox {
         RequestEnv::from_pairs(pairs)
     }
 
-    /// Public item of the extracted core crate (#848).
+    /// Writes `text` to the relative path `rel` in the sandbox; returns the path.
     pub fn write(&self, rel: &str, text: &str) -> PathBuf {
         let p = self.root.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -42,14 +42,14 @@ impl Sandbox {
         p
     }
 
-    /// Public item of the extracted core crate (#848).
+    /// Backdates the file at `rel` by `secs` seconds.
     pub fn age(&self, rel: &str, secs: u64) {
         let f = std::fs::OpenOptions::new().write(true).open(self.root.join(rel)).unwrap();
         f.set_modified(SystemTime::now() - Duration::from_secs(secs)).unwrap();
     }
 }
 
-/// Public item of the extracted core crate (#848).
+/// Runs git with `args` in `dir` for test setup.
 pub fn git(dir: &Path, args: &[&str]) {
     let st = std::process::Command::new("git")
         .args(args)

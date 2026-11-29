@@ -69,17 +69,17 @@ pub fn reset_call() {
 /// Why an answer cannot be given exactly.
 pub struct No;
 
-/// Public item of the extracted core crate (#848).
+/// The `unsure` answer text.
 pub fn unsure() -> String {
     json!({"unsure": true}).to_string()
 }
 
-/// Public item of the extracted core crate (#848).
+/// Serialises a result as the answer text, `unsure` on error.
 pub fn answer(r: Result<Value, No>) -> String {
     r.map_or_else(|_| unsure(), |v| v.to_string())
 }
 
-/// Public item of the extracted core crate (#848).
+/// The DevSwarm directory under `home`.
 pub fn devswarm_dir(home: &str) -> String {
     format!("{home}/{}", defaults::text("devswarm_role.pg_devswarm_dir"))
 }
@@ -91,18 +91,18 @@ pub fn names(dir: &str) -> Option<Vec<String>> {
     Some(v)
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether `id` is safe to use as a file name.
 pub fn safe_id(id: &str) -> bool {
     let extra = defaults::text("devswarm_role.id_extra_chars");
     !id.is_empty() && id != "." && id != ".." && !id.contains("..") && id.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether the path exists.
 pub fn exists(p: &str) -> bool {
     std::fs::metadata(p).is_ok()
 }
 
-/// Public item of the extracted core crate (#848).
+/// Reads the file at `p` as JSON; None when missing.
 pub fn read_json(p: &str) -> Result<Option<OVal>, No> {
     let Some(bytes) = ident::read_bounded(Path::new(p)).map_err(|_| No)? else { return Ok(None) };
     let Ok(text) = String::from_utf8(bytes) else { return Err(No) };
@@ -113,12 +113,12 @@ pub fn read_json(p: &str) -> Result<Option<OVal>, No> {
     }
 }
 
-/// Public item of the extracted core crate (#848).
+/// The identity context for `cwd`, looking at ancestors when `ancestor` is set.
 pub fn context_of(cwd: &str, ancestor: bool) -> Result<ident::Ctx, ident::Defer> {
     IDENT.with(|i| i.borrow_mut().entry((cwd.to_string(), ancestor)).or_insert_with(|| ident::resolve_context(cwd, ancestor)).clone())
 }
 
-/// Public item of the extracted core crate (#848).
+/// The repository key for `cwd`, when it has one.
 pub fn repo_key_of(cwd: &str) -> Result<Option<String>, ident::Defer> {
     if cwd.is_empty() {
         return Ok(None);
@@ -126,7 +126,7 @@ pub fn repo_key_of(cwd: &str) -> Result<Option<String>, ident::Defer> {
     Ok(context_of(cwd, false)?.repo_key)
 }
 
-/// Public item of the extracted core crate (#848).
+/// The identity of the working directory `cwd`.
 pub fn ident_of(cwd: &str) -> Result<Value, No> {
     let top = context_of(cwd, true).map_err(|_| No)?.worktree_root;
     let own = match &top {
@@ -332,7 +332,7 @@ pub fn floor_positions(store: &crate::mesh::MeshReader, home: &str, partition: &
     Ok((own_store.unwrap_or(store_floor), own_nd.unwrap_or(nd_floor)))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Count of messages for `id` under `key`.
 pub fn message_count(st: &Settings, key: &str, id: &str) -> Result<Value, No> {
     Ok(match open_store(st, key)? {
         None => json!({"state": "none"}),
@@ -359,7 +359,7 @@ pub fn switch_on(st: &Settings, key: &str) -> bool {
     crate::checks::guardkit::settings::get_bool(st, defaults::raw(key))
 }
 
-/// Public item of the extracted core crate (#848).
+/// The union of inbox and cursor messages for `id` at `now`.
 pub fn union_of(st: &Settings, key: &str, id: &str, inbox: Option<&str>, cursor: Option<&str>, own: bool, now: f64) -> Result<Value, No> {
     let Some(store) = open_store(st, key)? else { return Ok(json!({"state": "none"})) };
     let reader = if own { own_reader(st)? } else { None };
@@ -466,7 +466,7 @@ pub fn shared_unread(
     Ok(c.unread)
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether the app record for `id` is archived.
 pub fn app_archived(st: &Settings, id: &str, worktree: &str, cache: bool) -> Result<Value, No> {
     let now = crate::meshw::common::now_ms();
     APP.with(|a| {
@@ -491,7 +491,7 @@ pub fn app_archived(st: &Settings, id: &str, worktree: &str, cache: bool) -> Res
     })
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether the child `id` is busy in `session` at `now`.
 pub fn child_busy(st: &Settings, id: &str, worktree: &str, session: &str, now: f64, fresh: f64) -> Result<Value, No> {
     let file = match crate::meshw::rostertail::transcript_file(Path::new(&st.home), id, worktree, session) {
         Ok(Some(f)) => f,
@@ -533,7 +533,7 @@ pub fn app_builders(st: &Settings) -> Option<String> {
     Some(Value::Array(rows).to_string())
 }
 
-/// Public item of the extracted core crate (#848).
+/// Installs the mesh host functions into the script context.
 pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set("meshAppBuilders", Function::new(c.clone(), || -> rquickjs::Result<Option<String>> { with_settings(app_builders) })?)?;
     h.set("meshIdent", Function::new(c.clone(), |cwd: String| answer(ident_of(&cwd)))?)?;

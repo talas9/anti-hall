@@ -42,7 +42,7 @@ pub trait Sink {
     }
 }
 
-/// Public item of the extracted core crate (#848).
+/// Appends a row as a JSON line to the file at `path`.
 pub fn append(path: &PathBuf, row: &Value) -> Result<(), String> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
@@ -65,7 +65,7 @@ pub fn key_of(id: &str) -> String {
 pub struct SessionQueue;
 
 impl SessionQueue {
-    /// Public item of the extracted core crate (#848).
+    /// Queue file for the session target.
     pub fn file(env: &Env, target: &str) -> PathBuf {
         env.dir().join(pth("reminders")).join(format!("{}{}", key_of(target), pth("queue_ext")))
     }
@@ -104,7 +104,7 @@ impl Sink for SessionQueue {
 pub struct WakeFeed;
 
 impl WakeFeed {
-    /// Public item of the extracted core crate (#848).
+    /// Feed file for the wake target.
     pub fn file(env: &Env, target: &str) -> PathBuf {
         env.dir().join(pth("wake")).join(format!("{}{}", key_of(target), pth("queue_ext")))
     }
