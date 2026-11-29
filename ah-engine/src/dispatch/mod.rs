@@ -391,6 +391,18 @@ pub fn sweep_stale_spool() {
     }
 }
 
+/// `flags[i]`, false past the end: the per-entry shadow and sibling lists are built from the entry list, so an index is always in range.
+fn slot_flag(flags: &[bool], i: usize) -> bool {
+    flags.get(i).copied().unwrap_or(false)
+}
+
+/// Store `v` in slot `i` of a per-entry result list (built from the entry list, so the slot exists).
+fn put<T>(slots: &mut [Option<T>], i: usize, v: T) {
+    if let Some(s) = slots.get_mut(i) {
+        *s = Some(v);
+    }
+}
+
 /// The answer for a guard event whose Node hooks cannot run: block (exit 2), never a silent allow. See [`closed`] for the
 /// Stop events, which must not block forever.
 pub fn fail_closed(event: &str, why: &str) -> Outcome {
@@ -425,8 +437,8 @@ fn finish_then_fail(
     }
     let (slots, running): (Vec<usize>, Vec<node::Running>) = started.into_iter().unzip();
     for (i, f) in slots.iter().zip(node::finish(running)) {
-        if f.fate == node::Fate::Ran && !shadow[*i] {
-            done[*i] = Some(f.result);
+        if f.fate == node::Fate::Ran && !slot_flag(&shadow, *i) {
+            put(&mut done, *i, f.result);
         }
     }
     genuine_block(done).unwrap_or_else(|| closed(event, payload, why))
@@ -738,7 +750,7 @@ fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele
     }
     // a guard entry's shadowed check runs beside the Node hook of the same id that decides: it is only measured
     let sibling: Vec<bool> =
-        entries.iter().enumerate().map(|(i, e)| shadow[i] && entries.iter().enumerate().any(|(j, r)| j != i && !shadow[j] && r.id == e.id)).collect();
+        entries.iter().enumerate().map(|(i, e)| slot_flag(&shadow, i) && entries.iter().enumerate().any(|(j, r)| j != i && !slot_flag(&shadow, j) && r.id == e.id)).collect();
     // the Node hooks start first, so they run while the built-in checks are answered; once the event's budget has passed no
     // further entry starts (a guard event then fails closed after the ones already running have finished)
     let mut started: Vec<(usize, node::Running)> = Vec::new();
@@ -836,15 +848,15 @@ fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele
     let mut shadow_results: Vec<Option<combine::HookResult>> = vec![None; entries.len()];
     for (i, e) in entries.iter().enumerate().filter(|(_, e)| e.check.is_some()) {
         match answers.iter().find(|(id, _)| *id == e.id) {
-            Some((_, Answer::Decided(r, _))) if shadow[i] => shadow_results[i] = Some(r.clone()),
-            Some((_, Answer::Decided(r, _))) => results[i] = Some(r.clone()),
-            _ if sibling[i] => {} // the Node hook of the same id decides; the shadowed check just goes unmeasured
+            Some((_, Answer::Decided(r, _))) if slot_flag(&shadow, i) => put(&mut shadow_results, i, r.clone()),
+            Some((_, Answer::Decided(r, _))) => put(&mut results, i, r.clone()),
+            _ if slot_flag(&sibling, i) => {} // the Node hook of the same id decides; the shadowed check just goes unmeasured
             // a skipped guard the daemon gave no answer for passes, as its script would have (the skip file is the user's command)
-            _ if !shadow[i] && e.check.as_deref().is_some_and(|c| skipped_check(&req_env, c)) => results[i] = Some(combine::HookResult::quiet(&e.id)),
+            _ if !slot_flag(&shadow, i) && e.check.as_deref().is_some_and(|c| skipped_check(&req_env, c)) => put(&mut results, i, combine::HookResult::quiet(&e.id)),
             // a non-safety guard entry that gave no answer (a late or missing daemon reply, a spent budget) is let through, counted per
             // check and told once per session (guards.failOpenNonSafety); a safety guard (script.failure_mode_by_check) keeps failing closed
             _ if guard && fails_open(e) && (budget.exceeded() || (!table::runnable(&e.command) && !defers_to_blocking(&answers, e, &blocking_checks))) => {
-                results[i] = Some(fail_open_result(e, &args.event, &p));
+                put(&mut results, i, fail_open_result(e, &args.event, &p));
             }
             _ if budget.exceeded() => {
                 // the event's budget has passed: start nothing further (a guard event fails closed, as for a hook that cannot run)
@@ -860,8 +872,8 @@ fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele
                 let (slots, running): (Vec<usize>, Vec<node::Running>) = started.into_iter().unzip();
                 let mut done = results.clone();
                 for (i, f) in slots.iter().zip(node::finish(running)) {
-                    if f.fate == node::Fate::Ran && !shadow[*i] {
-                        done[*i] = Some(f.result);
+                    if f.fate == node::Fate::Ran && !slot_flag(&shadow, *i) {
+                        put(&mut done, *i, f.result);
                     }
                 }
                 if let Some(o) = genuine_block(done) {
@@ -873,8 +885,8 @@ fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele
             // means the daemon was down or unusable and every entry runs its Node hook): this process runs it
             // below, once the other hooks are running beside it; the Node hook only if it still defers
             Some((_, Answer::Defer)) if parsed.is_some() && e.check.as_deref().is_some_and(|c| blocking_checks.contains(&c)) => blocking.push(i),
-            _ if shadow[i] => {} // measured only: nothing decides in its place
-            _ => results[i] = Some(resolve_unanswered(e, &args.event)),
+            _ if slot_flag(&shadow, i) => {} // measured only: nothing decides in its place
+            _ => put(&mut results, i, resolve_unanswered(e, &args.event)),
         }
     }
     if !blocking.is_empty() {
@@ -882,10 +894,10 @@ fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele
         for i in blocking {
             let e = &entries[i];
             match parsed.as_ref().map(|p| native::run_entry(e, &meta, p)) {
-                Some(Answer::Decided(r, _)) if shadow[i] => shadow_results[i] = Some(r),
-                Some(Answer::Decided(r, _)) => results[i] = Some(r),
-                _ if shadow[i] => {}
-                _ => results[i] = Some(resolve_unanswered(e, &args.event)),
+                Some(Answer::Decided(r, _)) if slot_flag(&shadow, i) => put(&mut shadow_results, i, r),
+                Some(Answer::Decided(r, _)) => put(&mut results, i, r),
+                _ if slot_flag(&shadow, i) => {}
+                _ => put(&mut results, i, resolve_unanswered(e, &args.event)),
             }
         }
     }
@@ -906,8 +918,8 @@ fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele
         {
             let mut done: Vec<Option<combine::HookResult>> = results.clone();
             for (i, f) in slots.iter().zip(&finished) {
-                if f.fate == node::Fate::Ran && !shadow[*i] {
-                    done[*i] = Some(f.result.clone());
+                if f.fate == node::Fate::Ran && !slot_flag(&shadow, *i) {
+                    put(&mut done, *i, f.result.clone());
                 }
             }
             if let Some(o) = genuine_block(done) {
@@ -932,15 +944,15 @@ fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele
         }
     }
     for (i, f) in slots.into_iter().zip(finished) {
-        if shadow[i] {
-            shadow_results[i] = Some(f.result);
+        if slot_flag(&shadow, i) {
+            put(&mut shadow_results, i, f.result);
         } else {
-            results[i] = Some(f.result);
+            put(&mut results, i, f.result);
         }
     }
     // a shadowed check is compared with the Node hook of the same id that decided; nothing shadowed is combined
-    for (i, e) in entries.iter().enumerate().filter(|(i, _)| sibling[*i]) {
-        let node_result = entries.iter().enumerate().find(|(j, r)| *j != i && !shadow[*j] && r.id == e.id).and_then(|(j, _)| results[j].as_ref());
+    for (i, e) in entries.iter().enumerate().filter(|(i, _)| slot_flag(&sibling, *i)) {
+        let node_result = entries.iter().enumerate().find(|(j, r)| *j != i && !slot_flag(&shadow, *j) && r.id == e.id).and_then(|(j, _)| results.get(j).and_then(Option::as_ref));
         if let (Some(a), Some(b)) = (shadow_results[i].as_ref(), node_result) {
             let agree = a.code == b.code && a.out == b.out;
             let (engine, node) = (a.code.map_or(-1, i64::from), b.code.map_or(-1, i64::from));

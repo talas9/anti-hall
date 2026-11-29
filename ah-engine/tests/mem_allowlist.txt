@@ -136,3 +136,13 @@ client.rs | CALL_EVENT | thread-local; holds one hook-event name (a short string
 burst.rs | DUMPED | pushes only while len < diagnostics.burst_dump_max_per_hour, and entries older than diagnostics.burst_rate_window_ms are popped first (both TOML) | timestamps of the burst dumps written in the rate window, for the hourly limit
 burst.rs | RECENT | trimmed to diagnostics.burst_recent_max after every push (clamped to at least 1; TOML) | the last requests (event and checks) a burst dump names as context
 burst.rs | NOTE | thread-local; cleared by begin() and drained by request_end() of every request, and filled only while the profile is on, one entry per check the request ran (the dispatch table is fixed by the plugin's rules) | the (check, peak bytes) pairs of the request in progress on this thread
+
+# ---- #848 crate split: registry slots and moved holders (verified against the code on 2026-11-29) -----------------------------
+defaults/load.rs | DEFAULTS_HOOKS_VALIDATOR | one fn pointer (OnceLock<fn>), set once by init(); bounded at 1 | the registry slot for the hooks-table validator the defaults loader calls (the type text ends in `String>`, which the scan reads as a collection)
+funnel.rs | FUNNEL_TAIL | one fn pointer (OnceLock<fn>), set once by init(); bounded at 1 | the registry slot for the funnel tail renderer of a higher layer
+migration.rs | MIGRATION_COMMANDS | one fn pointer (OnceLock<fn>), set once by init(); bounded at 1 | the registry slot for the migration command list of a higher layer
+obs/diagverbs.rs | DIAG_TRANSCRIPT_PATH | one fn pointer (OnceLock<fn>), set once by init(); bounded at 1 | the registry slot for the diag transcript path resolver of a higher layer
+rules.rs | RULES_COMPOSE | one fn pointer (OnceLock<fn>), set once by init(); bounded at 1 | the registry slot for the rules composer of a higher layer
+registry.rs | FILLED | one entry per registry slot name (a count fixed by the code), pushed once per slot by init() | the names of the slots init() has filled, read by init_is_complete
+seatverdict.rs | CACHE | devswarm_parent.drift_cache_keys_max; clears at cap | transcript session listings (moved with the seat-verdict code from script/host_parentinbox.rs)
+seatverdict.rs | CWDS | devswarm_parent.drift_cache_keys_max * drift_cache_cwd_factor; clears at cap | cwd cache of the moved seat-verdict code
