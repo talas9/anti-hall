@@ -94,6 +94,7 @@ files on disk. Codex has no `/config` panel and no statusline hook; skills are n
 | `doctor` | "is anti-hall working?", guards not firing, repairs |
 | `update` | "update anti-hall" / "is it current?" |
 | `activate` | first-run setup |
+| `uninstall` | "uninstall anti-hall": complete removal (plugin, hooks, engine, jobs, Codex) with a keep-logs choice |
 | `install-statusline` | retired no-op; use uninstall-statusline only for older cleanup |
 | `settings` | showing/changing any setting (incl. auto-handover) |
 | `system-briefing` | this guide; "brief me on anti-hall" |
