@@ -28,7 +28,8 @@ fn non_test_text(path: &Path) -> String {
     let mut out = String::new();
     let mut skip = false;
     for line in text.lines() {
-        if line.contains("#[cfg(test)]") {
+        // `#[cfg(test)]`, or the split's `#[cfg(any(test, feature = "test-hooks"))]` (test-only code shared with sibling crates' tests).
+        if line.contains("#[cfg(test)]") || line.contains("#[cfg(any(test, feature = \"test-hooks\"))]") {
             skip = true;
         }
         if !skip {
