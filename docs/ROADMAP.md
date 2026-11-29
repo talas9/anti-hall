@@ -27,6 +27,14 @@ Updated 2026-11-29. Last releases: plugin **0.305.0** with engine **0.3.34**. Ne
 
 - Crate split of the engine into a Cargo workspace ([#1010](https://github.com/talas9/anti-hall/issues/1010)), about 44% done. Step 12 took the references from 131 down to 9. Steps 13-26 are left.
 
+**Shipped in 0.304.0 / engine 0.3.33** (details in [CHANGELOG](../CHANGELOG.md)), mesh phase 2:
+
+- Admin mailbox: `mesh send --to admin` and `--reply-to`.
+- Mesh rooms: create, join and leave, and `send --room`.
+- A coalesce window for wake bursts, plus a re-wake in the middle of a drain.
+- Cursor-bounded reads with indexes.
+- Broadcast questions.
+
 **Shipped in 0.303.0 / engine 0.3.32** (details in [CHANGELOG](../CHANGELOG.md)):
 
 - Mesh wakes only the addressee: a broadcast or a mention wakes only the workspaces it names, and read and ack use an exact delivered boundary.
