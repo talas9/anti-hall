@@ -32,7 +32,7 @@ fn now_ms() -> u64 {
 
 impl Env {
     fn new(name: &str) -> Env {
-        let dir = std::env::temp_dir().join(format!("aha-pgs-{name}-{}", std::process::id()));
+        let dir = crate::common::testtmp::path(format!("aha-pgs-{name}-{}", std::process::id()));
         ah_engine::discard::harmless(std::fs::remove_dir_all(&dir));
         let (repo, other, scratch) = (dir.join("repo-a"), dir.join("repo-b"), dir.join("scratch"));
         for d in [&repo, &other, &scratch] {

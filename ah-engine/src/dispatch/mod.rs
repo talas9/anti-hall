@@ -1881,7 +1881,7 @@ mod tests {
         // the unchanged file, from the checkout and from a copy at the same relative path in another repo
         let at = d("bash ah-engine/test.sh", repo);
         assert_eq!((at.rule, at.exempt), (None, vec!["trusted_script"]), "the seeded test script is trusted at its current hash");
-        let tmp = std::env::temp_dir().join(format!("ah-928-trust-{}", std::process::id()));
+        let tmp = crate::testtmp::path(format!("ah-928-trust-{}", std::process::id()));
         crate::discard::harmless(std::fs::remove_dir_all(&tmp)); // keep: this test's own scratch dir, named by pid
         std::fs::create_dir_all(tmp.join("ah-engine")).unwrap();
         std::fs::create_dir_all(tmp.join("other")).unwrap();
@@ -1910,7 +1910,7 @@ mod tests {
     /// when the command looks risky, and plain reads and local work pass.
     #[test]
     fn capacity_hold_reads_scripts_inline_code_and_unknown_names_and_counts_the_class() {
-        let dir = std::env::temp_dir().join(format!("ah-920-hold-{}", std::process::id()));
+        let dir = crate::testtmp::path(format!("ah-920-hold-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cap = defaults::raw("dispatch.capacity_hold").get("script").and_then(|s| s.get("max_bytes")).and_then(|v| v.as_integer()).unwrap() as usize;
         std::fs::write(dir.join("push.sh"), "#!/bin/sh\ngit push origin main\n").unwrap();
