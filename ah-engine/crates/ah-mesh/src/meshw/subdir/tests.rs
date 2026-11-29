@@ -209,6 +209,7 @@ fn an_acking_read_lists_the_broadcast_in_messages_and_counts_it() {
     assert_eq!(v["count"].as_f64().unwrap() as usize, msgs.len());
     assert!(v["unreadCount"].as_f64().unwrap() >= 1.0, "unreadCount ignores the broadcast: {read}");
     assert!(v["broadcasts"].as_array().is_some_and(|a| a.len() == 1), "broadcasts array kept: {read}");
+    assert_eq!(v[defaults::text("mesh_wake.key_broadcasts_in_messages")], true, "no marker that both arrays hold the row: {read}");
 }
 
 /// P2 of the second review: an alias an older build wrote (the Primary's root label -> a subdirectory child) is ignored on read, so the
@@ -659,4 +660,29 @@ fn urgent_owner_broadcasts_reach_the_childs_summary_entry() {
     assert!(rows[0].get("seq").is_some(), "the row names its seq to reply to: {text}");
     let own = sum.get("workspaces").and_then(|w| w.get(&f.primary)).expect("primary entry");
     assert!(own.get(field).is_none(), "the Primary's owner chat rides pendingQuestions");
+}
+
+/// A long owner broadcast is cut at `owner_chat_body_max` in the summary, and the cut says where the full text is.
+#[test]
+fn a_cut_owner_broadcast_body_says_it_was_truncated() {
+    use crate::checks::guardkit::ojson::OVal;
+    let f = fx("owner-bc-cut");
+    let (primary, key) = registry(&f, &["child-1"]);
+    let mut owner = primary.clone();
+    owner.env.insert(defaults::text("mesh_identity.sender_env").to_string(), "admin".into());
+    let max = defaults::num("mesh_write.owner_chat_body_max") as usize;
+    let long = "x".repeat(max + 50);
+    assert_eq!(send::run(&owner, &argv(&["send", "--broadcast", "--urgency", "urgent", "--message", &long])).unwrap().code, 0);
+    let st = crate::meshw::common::open_store(&f.inv, &key).unwrap();
+    let (sum, _) = crate::meshw::summary::derive_value(&st, &f.inv, &key).unwrap();
+    let child = sum.get("workspaces").and_then(|w| w.get("child-1")).expect("child entry");
+    let Some(OVal::Arr(rows)) = child.get(defaults::text("mesh_write.owner_bc_field")) else { panic!("no rows") };
+    let body = match rows[0].get("body") {
+        Some(OVal::Str(b)) => b.clone(),
+        other => panic!("no body: {other:?}"),
+    };
+    let marker = defaults::render("mesh_write.owner_bc_truncated", &[("seq", &"")]);
+    let head = marker.split("{seq}").next().unwrap_or("").trim_end_matches(|c: char| c.is_ascii_digit());
+    assert!(body.starts_with(&"x".repeat(max)) && body.len() > max && body[max..].contains("truncated"), "no truncation marker: {}", &body[max..]);
+    let _ = head;
 }

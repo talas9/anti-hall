@@ -817,6 +817,10 @@ value = "owner"
 doc = "The member of a non-Primary workspace's summary entry that lists the unread owner broadcasts needing it (needsReply or urgent): from, seq, ts, urgency, needsReply and the body cut to owner_chat_body_max. The child's prompt hook turns each into an order."
 value = "ownerBroadcasts"
 
+[mesh_write.owner_bc_truncated]
+doc = "Appended to the body of an `ownerBroadcasts` row cut at owner_chat_body_max. Placeholder: {seq} (the row's store seq)."
+value = " …(truncated; the full text is row {seq} in `inbox read-primary`)"
+
 [mesh_write.archive_request_marker]
 doc = "Body marker of an archive-request send."
 value = "[[ANTIHALL_ARCHIVE_REQUEST]]"

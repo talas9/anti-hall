@@ -2034,7 +2034,8 @@ fn plan(inv: &Inv, a: &Args, promoted: Option<bool>, hops: &Redirect, peek: bool
                 let listed = u.rows.len() as f64;
                 out.put("messages", OVal::Arr(merged))
                     .put("count", n(rows.len() as f64 + listed))
-                    .put("unreadCount", n(unread_count + listed));
+                    .put("unreadCount", n(unread_count + listed))
+                    .put(defaults::text("mesh_wake.key_broadcasts_in_messages"), OVal::Bool(true));
             }
         }
     }

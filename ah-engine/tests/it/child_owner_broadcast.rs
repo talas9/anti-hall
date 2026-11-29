@@ -13,6 +13,8 @@ const ORDER: &str = "the owner broadcast to every workspace";
 struct Child {
     dir: PathBuf,
     repo: PathBuf,
+    /// The child's own linked worktree of `repo` (the Primary is `repo` itself).
+    child: PathBuf,
 }
 
 impl Child {
@@ -23,7 +25,14 @@ impl Child {
         std::fs::create_dir_all(&repo).unwrap();
         std::fs::create_dir_all(dir.join(".anti-hall/ah-engine")).unwrap();
         assert!(Command::new("git").args(["init", "-q"]).arg(&repo).status().unwrap().success());
-        Child { dir, repo }
+        let git = |args: &[&str]| {
+            let st = Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t.invalid"]).arg("-C").arg(&repo).args(args).status().unwrap();
+            assert!(st.success(), "git {args:?}");
+        };
+        git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+        let child = dir.join("child");
+        git(&["worktree", "add", "-q", child.to_str().unwrap(), "-b", "feat/x"]);
+        Child { dir, repo, child }
     }
 
     fn base(&self, c: &mut Command) {
@@ -37,7 +46,7 @@ impl Child {
     /// `ah-engine mesh send` from `sender` (None: the child itself) in the scratch checkout; the send refreshes the summary.
     fn send(&self, sender: Option<&str>, args: &[&str]) {
         let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
-        c.args(["mesh", "send"]).args(args).current_dir(&self.repo);
+        c.args(["mesh", "send"]).args(args).current_dir(if sender.is_some() { &self.repo } else { &self.child });
         self.base(&mut c);
         match sender {
             Some(s) => c.env("AH_MESH_SENDER", s),
@@ -48,7 +57,12 @@ impl Child {
     }
 
     fn turn(&self) -> String {
-        let p = serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":self.repo,"transcript_path":self.dir.join("t.jsonl")});
+        self.turn_as("s1")
+    }
+
+    /// A prompt turn of session `sid` (a new session has no dedupe state).
+    fn turn_as(&self, sid: &str) -> String {
+        let p = serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":sid,"cwd":self.child,"transcript_path":self.dir.join("t.jsonl")});
         let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["check", "devswarm-child-turn"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         self.base(&mut c);
@@ -56,6 +70,17 @@ impl Child {
         let mut ch = c.spawn().unwrap();
         ch.stdin.take().unwrap().write_all(p.to_string().as_bytes()).unwrap();
         String::from_utf8_lossy(&ch.wait_with_output().unwrap().stdout).to_string()
+    }
+
+    /// The transcript now holds what the hook emitted (as the host writes a delivered hook attachment).
+    fn deliver(&self, out: &str) {
+        let v: serde_json::Value = serde_json::from_str(out).unwrap_or_else(|e| panic!("hook output {e}: {out}"));
+        let ctx = v["hookSpecificOutput"]["additionalContext"].as_str().expect("an additionalContext").to_string();
+        let now = Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%S.000Z"]).output().unwrap();
+        let line = serde_json::json!({"type":"attachment","timestamp":String::from_utf8_lossy(&now.stdout).trim(),
+            "attachment":{"type":"hook_additional_context","hookEvent":"UserPromptSubmit","content":[ctx]}});
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(self.dir.join("t.jsonl")).unwrap();
+        writeln!(f, "{line}").unwrap();
     }
 }
 
@@ -65,6 +90,11 @@ impl Drop for Child {
     }
 }
 
+/// The seq the order names (`--reply-to <seq>`).
+fn seq_of(out: &str) -> String {
+    out.split("--reply-to ").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).unwrap().to_string()
+}
+
 #[test]
 fn an_owner_broadcast_row_is_pushed_into_the_childs_turn_once() {
     let c = Child::new("once");
@@ -72,13 +102,39 @@ fn an_owner_broadcast_row_is_pushed_into_the_childs_turn_once() {
     c.send(Some("admin"), &["--broadcast", "--urgency", "urgent", "--message", "stop and report now"]);
     let first = c.turn();
     assert!(first.contains(ORDER) && first.contains("stop and report now"), "the order is not rendered: {first}");
-    assert!(first.contains("--reply-to"), "the order does not name the seq to reply to: {first}");
+    assert!(first.contains("--reply-to") && first.contains("inbox read-primary b-1"), "the order lacks the reply and the acking read: {first}");
+    // turn 2, with the transcript holding the order: the unread row is still unread, and nothing is repeated
+    c.deliver(&first);
     let second = c.turn();
-    assert!(!second.contains(ORDER), "the same seq is rendered again: {second}");
+    assert!(!second.contains(ORDER), "the delivered order is repeated: {second}");
+    let third = c.turn();
+    assert!(!third.contains(ORDER), "and again: {third}");
     // a new row speaks, the old one stays silent
     c.send(Some("admin"), &["--broadcast", "--urgency", "urgent", "--message", "second order"]);
-    let third = c.turn();
-    assert!(third.contains("second order") && !third.contains("stop and report now"), "only the new row speaks: {third}");
+    let fourth = c.turn();
+    assert!(fourth.contains("second order") && !fourth.contains("stop and report now"), "only the new row speaks: {fourth}");
+}
+
+#[test]
+fn an_owner_broadcast_the_child_already_answered_is_no_order() {
+    let c = Child::new("answered");
+    c.turn();
+    c.send(Some("admin"), &["--broadcast", "--urgency", "urgent", "--message", "stop and report now"]);
+    let seen = c.turn_as("sA");
+    assert!(seen.contains(ORDER), "{seen}");
+    c.send(None, &["--reply-to", &seq_of(&seen), "--message", "stopped, reporting"]);
+    // a session with no dedupe state: only the reply state can keep the order away
+    let after = c.turn_as("sB");
+    assert!(!after.contains(ORDER), "an answered row is ordered again: {after}");
+}
+
+#[test]
+fn the_owners_text_is_rendered_literally() {
+    let c = Child::new("literal");
+    c.turn();
+    c.send(Some("admin"), &["--broadcast", "--urgency", "urgent", "--message", "use {holder} then {cli} and {id}"]);
+    let out = c.turn();
+    assert!(out.contains("use {holder} then {cli} and {id}"), "a placeholder in the owner's text was expanded: {out}");
 }
 
 #[test]

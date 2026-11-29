@@ -357,8 +357,8 @@ function decide(p, opts) {
           if (Array.isArray(ob)) {
             ob.forEach(function (q) {
               if (!q || typeof q !== 'object' || typeof q.body !== 'string' || typeof q.seq !== 'number') return;
-              var row = text.render(ah.cfg('devswarm_prompt.child_owner_row'), { body: q.body, cli: cli, seq: q.seq });
-              var oo = { sessionId: sid, key: ah.cfg('devswarm_prompt.child_owner_key') + q.seq, content: row, transcriptPath: tp, keepaliveTurns: 0 };
+              var row = text.render(ah.cfg('devswarm_prompt.child_owner_row'), { body: q.body, cli: cli, seq: q.seq, id: builder });
+              var oo = { sessionId: sid, key: ah.cfg('devswarm_prompt.child_owner_key') + q.seq, content: row, transcriptPath: tp, keepaliveTurns: ah.cfgNum('devswarm_prompt.child_owner_keepalive') };
               if (!dedupeOn || dedupe.shouldEmit(oo)) ownerOrders.push(row);
             });
           }
