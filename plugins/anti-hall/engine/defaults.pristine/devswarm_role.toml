@@ -298,6 +298,12 @@ value = "⚠️ {n} workspace(s) flagged in the roster: {list}. Ask each one (me
 doc = "File-name prefix of the per-session record of the flagged set the parent Stop gate already blocked on (devswarm_parent.dir_flags/<prefix><session hash>.json): the same set blocks once per session, then is a notice."
 value = "gate-seen-"
 
+[devswarm_role.pg_flagged_seen_max]
+doc = "How many flagged-child signatures the per-session gate-seen record keeps (oldest dropped first, never fewer than the set flagged right now): a child seen again with the same reasons is a notice, not a block."
+value = 8
+min = 1
+max = 256
+
 [devswarm_role.pg_flagged_notice]
 doc = "The stderr notice of a flagged set the parent Stop gate already blocked on this session. Placeholder: {n}."
 value = "anti-hall: {n} workspace(s) still flagged in the roster (already raised this session; they clear when the child reports or pushes)."

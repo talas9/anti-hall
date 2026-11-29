@@ -140,6 +140,18 @@ value = '^\s*(?:(?:do|then|else|if|while|until|!)\s+)+'
 doc = "A leading `timeout [opts] N` stripped for the light-exception test."
 value = '^\s*timeout\s+(?:-[ks]\s+\S+\s+|-\S+\s+)*\d+[smhd]?\s+'
 
+[command.bounded_script_re]
+doc = "Regex source (case-insensitive) of the first stage of a bounded script run, tested after a leading `timeout N`: an interpreter, one script file and plain arguments (an optional `2>&1`), with no other redirect, substitution or expansion. With bounded_sink_re it makes `python3 x.py | tail -30` light. Empty turns the exception off."
+value = '''(?i)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s$`<>|;&()]*\s+)*(?:python[0-9.]*|node)\s+[^\s$`<>|;&()'"-][^\s$`<>|;&()'"]*\.(?:py|js|mjs|cjs)(?:\s+(?:2>&1|[^\s$`<>|;&()'"]+))*\s*$'''
+
+[command.bounded_sink_re]
+doc = "Regex source (case-insensitive) of the only stage that may follow a bounded script run: `tail` or `head` with an optional line count. Empty turns the exception off."
+value = '^\s*(?:tail|head)(?:\s+(?:-n\s*)?-?\d+)?\s*$'
+
+[command.bounded_script_deny_re]
+doc = "Regex source (case-insensitive) tested over the first stage of a bounded script run: a test-runner or build-tool word (as a whole word, `_`, `-`, `.` or `/` separated) keeps the line heavy, since a full suite stays delegated even when its output is cut by tail or head. Any word of command.heavy_verbs in the stage does the same. Empty keeps only the heavy_verbs test."
+value = '(?i)(?:^|[\s/_.=-])(?:test|tests|pytest|unittest|nosetests|tox|jest|vitest|mocha|spec|specs|build|bdist|sdist|compile|migrate|lint|check-all)(?:$|[\s/_.=-])'
+
 [command.script_check_interpreter]
 doc = "Interpreters whose flagged script runs are heavy."
 value = '^(?:python[0-9.]*|node|ruby|perl|php)$'

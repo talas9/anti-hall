@@ -214,8 +214,14 @@ function mrJevRelaxes(corpus, p) {
 function mrAdvisorReview(p, model, omitted, description, subagentType, flagship) {
   try {
     if (!ah.settings.bool('advisor.sw_review') || p.stop_hook_active === true) return null;
+    // an implementation or mechanical agent (the shipped worker and mechanic) is review-shaped only when its description LEADS with a review word
+    // ("Review PR 12"); a code-fix brief that merely mentions a review ("Fix the review findings") stays a worker spawn
+    var implementer = ah.cfg('advisor.implementer_agent_types').indexOf(jx.asciiLower(subagentType)) >= 0;
     var dTokens = mrTokenize(description + ' ' + subagentType);
-    if (!(mrSig(dTokens, new Set(dTokens), 'advisor.review_signals') > 0)) return null; // the description and agent type only: a brief that merely mentions a review is no review
+    if (implementer) {
+      var lead = mrTokenize(description).slice(0, 1);
+      if (!(mrSig(lead, new Set(lead), 'advisor.review_signals') > 0)) return null;
+    } else if (!(mrSig(dTokens, new Set(dTokens), 'advisor.review_signals') > 0)) return null; // the description and agent type only: a brief that merely mentions a review is no review
     // A named agent without an explicit model runs on the model its own definition sets, not the session's: unknown, so allowed.
     if (omitted && ah.cfg('advisor.generic_agent_types').indexOf(jx.asciiLower(subagentType)) < 0) return null;
     var tier = omitted ? mrInheritedTier(p) : model;
@@ -232,7 +238,8 @@ function mrAdvisorReview(p, model, omitted, description, subagentType, flagship)
     if (!advisorKit.gate('advisor.kind_review', p, key + '|' + (typeof p.agent_id === 'string' ? p.agent_id : '') + '|' + description)) return null;
     var shown = omitted ? text.render(ah.cfg('advisor.unknown_model_label'), { model: tier }) : model;
     return mrBlock(text.message('block', ah.cfg('advisor.guard_name'), {
-      what: text.render(ah.cfg('advisor.msg_review_what'), { model: shown }), why: ah.cfg('advisor.msg_why'), instead: ah.cfg('advisor.msg_review_instead'), override: '',
+      what: text.render(ah.cfg('advisor.msg_review_what'), { model: shown }), why: ah.cfg('advisor.msg_why'),
+      instead: ah.cfg(implementer ? 'advisor.msg_review_instead_implementer' : 'advisor.msg_review_instead'), override: '',
     }));
   } catch (e) { return null; }
 }
@@ -246,6 +253,11 @@ function decide(p) {
   var omitted = !(inp !== null && typeof inp.model === 'string' && inp.model.trim().length > 0);
   var subagentType = inp !== null && typeof inp.subagent_type === 'string' ? inp.subagent_type.trim() : '';
   var input = { model: model, omitted: omitted, subagentType: subagentType };
+  // a named agent whose definition sets the model (agent_models): an omitted model argument means that model, not the inherited tier
+  if (omitted) {
+    var agentModels = ah.cfg('model_routing.agent_models'), typeKey = jx.asciiLower(subagentType);
+    if (Object.prototype.hasOwnProperty.call(agentModels, typeKey)) { model = agentModels[typeKey]; omitted = false; }
+  }
   var tierMain = ah.cfg('model_routing.tier_main'), tierHaiku = ah.cfg('model_routing.tier_haiku'), tierOpus = ah.cfg('model_routing.tier_opus');
   var routingMode = ah.settings.enum('model_routing.mode_setting');
   if (routingMode === ah.cfg('model_routing.off_mode')) {

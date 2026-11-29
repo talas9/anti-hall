@@ -55,6 +55,22 @@ a long operation.
 - **Parallel subagents (one message, many `Agent` calls):** independent investigations
   or transforms across non-overlapping targets.
 
+## Which agent (use the shipped anti-hall agents)
+
+Pick the agent by role; its model comes from its definition, so pass no `model`:
+
+| Work | `subagent_type` | Model |
+|---|---|---|
+| Code edits, a fix or feature slice | `anti-hall:AH-worker` | sonnet |
+| Mechanical or docs edits, commands, bulk changes | `anti-hall:AH-mechanic` | haiku |
+| Code or plan review | `anti-hall:AH-reviewer` | opus |
+| Adversarial critique of a change or plan | `anti-hall:AH-critic` | opus |
+| Divergent regression and coupling audit | `anti-hall:AH-auditor` | opus |
+| Shepherd one PR to merge (checks, update, merge on green + GO) | `anti-hall:AH-pr-babysitter` | sonnet |
+| Read-only search or research | `Explore` | - |
+
+A spawn of `anti-hall:AH-reviewer`, `AH-critic` or `AH-auditor` is a flagship review. A review on a generic agent with a non-flagship model is still blocked.
+
 ## Model floors (cost-aware)
 
 Match the model to the job (resolve to the newest in each tier at runtime — use the tier
@@ -100,7 +116,7 @@ L2  Sub-orchestrators (one per independent stream; optional)
 L3  Workers
       do the actual Bash/edits/tests/research; return tight summaries.
       Shipped agents: `anti-hall:AH-worker` (implementation), `anti-hall:AH-mechanic` (mechanical edits),
-      `anti-hall:AH-reviewer` / `anti-hall:AH-critic` / `anti-hall:AH-auditor` (read-only seats).
+      `anti-hall:AH-reviewer` / `anti-hall:AH-critic` / `anti-hall:AH-auditor` (read-only seats), `anti-hall:AH-pr-babysitter` (one PR to merge).
 ```
 
 > **Inside DevSwarm, there is a HIGHER tier above all three, and it is the default for

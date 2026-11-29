@@ -222,6 +222,109 @@ fn review_named_agent_with_own_model_is_allowed() {
     assert_eq!(run("model-routing", &[], &q), 2, "an explicit non-flagship model is still blocked");
 }
 
+fn typed(p: &mut Value, t: &str) {
+    p["tool_input"]["subagent_type"] = json!(t);
+}
+
+/// T-99: the shipped anti-hall agents carry their own model, so the routing and advisor guards treat them by role.
+#[test]
+fn ah_reviewer_without_a_model_passes_routing_and_advisor_guards() {
+    let tp = transcript("ah1", &[USER, ADVISOR, WORK]);
+    for t in ["anti-hall:AH-reviewer", "anti-hall:AH-critic", "anti-hall:AH-auditor"] {
+        let mut p = spawn("ah1", &tp, "Review the diff", None, json!({}));
+        typed(&mut p, t);
+        assert_eq!(run("model-routing", &[], &p), 0, "{t} without a model is a flagship review (its definition is opus)");
+    }
+    // the same review on a generic agent with a Sonnet model is still blocked
+    let p = spawn("ah1", &tp, "Review the diff again", Some("sonnet"), json!({}));
+    assert_eq!(run("model-routing", &[], &p), 2, "a Sonnet general-purpose review spawn stays blocked");
+}
+
+#[test]
+fn ah_worker_is_never_review_shaped_and_needs_no_model() {
+    let tp = transcript("ah2", &[USER, ADVISOR, WORK]);
+    let mut p = spawn("ah2", &tp, "Fix the review findings in the parser", Some("sonnet"), json!({}));
+    typed(&mut p, "anti-hall:AH-worker");
+    assert_eq!(run("model-routing", &[], &p), 0, "an implementation spawn that mentions a review is not review-shaped");
+    let mut q = spawn("ah2", &tp, "Run tests and fetch the build logs", None, json!({}));
+    typed(&mut q, "anti-hall:AH-mechanic");
+    assert_eq!(run("model-routing", &[], &q), 0, "an AH agent spawn without model is not blocked as 'no explicit model'");
+    let g = spawn("ah2", &tp, "Run tests and fetch the build logs", None, json!({}));
+    assert_eq!(run("model-routing", &[], &g), 2, "the same mechanical brief on a generic agent with no model is still blocked");
+}
+
+#[test]
+fn ah_worker_with_a_review_brief_is_blocked_toward_the_reviewer() {
+    let tp = transcript("ah4", &[USER, ADVISOR, WORK]);
+    let mut p = spawn("ah4", &tp, "Review PR 12", Some("sonnet"), json!({}));
+    typed(&mut p, "anti-hall:AH-worker");
+    let (code, out) = run_out("model-routing", &[], &p);
+    assert_eq!(code, 2, "a review brief on the worker (sonnet) is blocked");
+    let details = std::fs::read_dir(dir().join("home/.anti-hall/block-details")).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect::<String>();
+    assert!(out.contains("anti-hall:AH-reviewer") || details.contains("anti-hall:AH-reviewer"), "advice names the reviewer: {out} / {details}");
+}
+
+#[test]
+fn agent_models_match_the_agent_frontmatter() {
+    let guards = std::fs::read_to_string(plugin().join("engine/defaults/small_guards.toml")).unwrap();
+    let table: toml::Table = toml::from_str(&guards).unwrap();
+    let models = table["model_routing"]["agent_models"]["value"].as_table().expect("agent_models value table");
+    let mut seen = 0;
+    for e in std::fs::read_dir(plugin().join("agents")).unwrap().flatten() {
+        let path = e.path();
+        if path.extension().and_then(|x| x.to_str()) != Some("md") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let front = text.split("---").nth(1).unwrap_or("");
+        let field = |k: &str| front.lines().find_map(|l| l.strip_prefix(k)).map(|v| v.trim().to_string()).unwrap();
+        let (name, model) = (field("name:"), field("model:"));
+        let key = format!("anti-hall:{}", name.to_lowercase());
+        assert_eq!(models.get(&key).and_then(|v| v.as_str()), Some(model.as_str()), "{key}: agent_models must equal the model: in {}", path.display());
+        seen += 1;
+    }
+    assert_eq!(seen, models.len(), "every agent_models entry has an agent file and vice versa");
+}
+
+#[test]
+fn agents_never_pin_a_model_version() {
+    let aliases = ["opus", "sonnet", "haiku", "inherit"];
+    let guards = std::fs::read_to_string(plugin().join("engine/defaults/small_guards.toml")).unwrap();
+    let table: toml::Table = toml::from_str(&guards).unwrap();
+    for (k, v) in table["model_routing"]["agent_models"]["value"].as_table().unwrap() {
+        assert!(aliases.contains(&v.as_str().unwrap()), "agent_models {k}: {v:?} is not an alias");
+    }
+    let mut seen = 0;
+    for e in std::fs::read_dir(plugin().join("agents")).unwrap().flatten() {
+        let text = std::fs::read_to_string(e.path()).unwrap();
+        let front = text.split("---").nth(1).unwrap_or("");
+        let model = front.lines().find_map(|l| l.strip_prefix("model:")).map(|v| v.trim().to_string()).unwrap_or_else(|| panic!("{}: no model:", e.path().display()));
+        assert!(aliases.contains(&model.as_str()), "{}: model {model} is not an alias", e.path().display());
+        seen += 1;
+    }
+    assert!(seen >= 6, "agents found: {seen}");
+    for e in std::fs::read_dir(plugin().join("codex/agents")).unwrap().flatten() {
+        let t: toml::Table = toml::from_str(&std::fs::read_to_string(e.path()).unwrap()).unwrap();
+        assert!(!t.contains_key("model"), "{}: a Codex agent must not pin a model (inherit the user's default)", e.path().display());
+    }
+}
+
+#[test]
+fn routing_texts_name_the_ah_agents() {
+    let tp = transcript("ah3", &[USER, WORK]);
+    let g = spawn("ah3", &tp, "Run tests and fetch the build logs", None, json!({}));
+    let (code, out) = run_out("model-routing", &[], &g);
+    assert_eq!(code, 2);
+    // the block message is spilled to a details file the verdict points at
+    let details = std::fs::read_dir(dir().join("home/.anti-hall/block-details")).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect::<String>();
+    assert!(
+        (out.contains("AH-mechanic") && out.contains("AH-worker")) || (details.contains("anti-hall:AH-mechanic") && details.contains("anti-hall:AH-worker")),
+        "block text names the agents: {out} / {details}"
+    );
+    let digest = std::fs::read_to_string(plugin().join("engine/rule-digest.txt")).unwrap();
+    assert!(digest.contains("anti-hall:AH-worker"), "the session digest names AH-worker");
+}
+
 #[test]
 fn advisor_word_in_a_text_block_is_not_detected() {
     let tp = transcript("txt1", &[USER, TEXT_ONLY]);
