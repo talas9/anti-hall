@@ -1452,6 +1452,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.background_script_interpreters` | `python3, node, sh, bash` |  |  | Interpreters of a background scratch script. |
 | `command.background_script_safe_flags` | `2 entries` |  |  | Per interpreter, the valueless flags that may sit between the interpreter and a background scratch script (`python3 -I probe.py`); none takes a value, loads code or changes which file runs. |
 | `command.binary_magics` | `7 items` |  |  | The first four bytes (hex) of a file that is a compiled binary, not a text script. |
+| `command.bounded_script_deny_re` | `(?i)(?:^\|[\s/_.=-])(?:test\|tests\|pytest\|unittest\|nosetests\|tox\|jest\|vitest\|mo...` |  |  | Regex source (case-insensitive) tested over the first stage of a bounded script run: a test-runner or build-tool word (as a whole word, `_`, `-`, `.` or `/` separated) keeps the line heavy, since a full suite stays delegated even when its output is cut by tail or head. Any word of command.heavy_verbs in the stage does the same. Empty keeps only the heavy_verbs test. |
+| `command.bounded_script_re` | `(?i)^\s*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s$`<>\|;&()]*\s+)*(?:python[0-9.]*\|node)\...` |  |  | Regex source (case-insensitive) of the first stage of a bounded script run, tested after a leading `timeout N`: an interpreter, one script file and plain arguments (an optional `2>&1`), with no other redirect, substitution or expansion. With bounded_sink_re it makes `python3 x.py \| tail -30` light. Empty turns the exception off. |
+| `command.bounded_sink_re` | `^\s*(?:tail\|head)(?:\s+(?:-n\s*)?-?\d+)?\s*$` |  |  | Regex source (case-insensitive) of the only stage that may follow a bounded script run: `tail` or `head` with an optional line count. Empty turns the exception off. |
 | `command.cd_contexts_max` | `8` |  |  | Most working-directory possibilities kept per segment after a cd. |
 | `command.cd_delims` | `&&, ;, \\|\\|, \n` |  |  | The delimiters after which a leading cd carries into the next segment. |
 | `command.check_flag_refused_verbs` | `20 items` |  |  | Verbs that never get the --check/--dry-run/--list inline allowance. |
@@ -4267,7 +4270,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `speculation_guard.msg_what` | `your reply makes an unverified claim ("{marker}").` |  |  | Block headline; {marker} is the hedge found. |
 | `speculation_guard.msg_what_jev` | `your reply asserts a cause or outcome without evidence.` |  |  | Block headline when Jev added the block. |
 | `speculation_guard.msg_why` | `Unverified claims read as facts.` |  |  | Block reason. |
-| `speculation_guard.obligation_re` | `^\s+(measured\|verified\|tested\|checked\|reviewed\|documented\|validated\|approved\|...` |  |  | Regex source (case-insensitive) of what follows a must-be or should-be that names a real obligation, which is a requirement and not a guess. |
+| `speculation_guard.obligation_re` | `^\s+(?:(?:measured\|verified\|tested\|checked\|reviewed\|documented\|validated\|appr...` |  |  | Regex source (case-insensitive) of what follows a must-be or should-be that names a real obligation, which is a requirement and not a guess. |
 | `speculation_guard.obligation_window` | `40` |  |  | How many UTF-16 units after a must-be or should-be are read for the obligation word. |
 | `speculation_guard.outcome_evidence` | `evidence-added` |  |  | Outcome recorded for the previous block when this reply carries an acknowledgment. |
 | `speculation_guard.outcome_override` | `user-override` |  |  | Outcome recorded for the previous block when the user skipped the guard. |
@@ -6153,6 +6156,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_role.pg_flag_archived` | `archived` |  |  | Contributor flag. |
 | `devswarm_role.pg_flag_gone` | `worktree-gone` |  |  | Contributor flag. |
 | `devswarm_role.pg_flagged_notice` | `anti-hall: {n} workspace(s) still flagged in the roster (already raised this ...` |  |  | The stderr notice of a flagged set the parent Stop gate already blocked on this session. Placeholder: {n}. |
+| `devswarm_role.pg_flagged_seen_max` | `8` |  |  | How many flagged-child signatures the per-session gate-seen record keeps (oldest dropped first, never fewer than the set flagged right now): a child seen again with the same reasons is a notice, not a block. |
 | `devswarm_role.pg_flagged_seen_prefix` | `gate-seen-` |  |  | File-name prefix of the per-session record of the flagged set the parent Stop gate already blocked on (devswarm_parent.dir_flags/<prefix><session hash>.json): the same set blocks once per session, then is a notice. |
 | `devswarm_role.pg_flagged_text` | `⚠️ {n} workspace(s) flagged in the roster: {list}. Ask each one (mesh send) w...` |  |  | The parent Stop-gate text for flagged children. Placeholders: {n}, {list} (devswarm_parent.flag_item entries). |
 | `devswarm_role.pg_foreign` | `NOTE — {ids} {verb} registered under a DIFFERENT project (their worktree no l...` |  |  | The foreign-project note: {ids}, {verb}. |
