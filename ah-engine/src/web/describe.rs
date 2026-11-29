@@ -2,7 +2,7 @@
 //! registry, the shipped defaults, the check registry, the dispatch table, the Jev integrations); none is written by hand.
 use crate::defaults::{self, V};
 use crate::dispatch::table;
-use crate::{cfgstore, checks, docs};
+use crate::{cfgstore, checks};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -247,6 +247,26 @@ pub fn coverage() -> Value {
     json!({"features": feats.len(), "covered": covered, "selectors_defined": !selectors.is_empty(), "unmatched": unmatched, "unready": unready, "stale_selectors": stale})
 }
 
+/// Upward slot: the generated reference (`docs --json`; filled by `init()`, the generator lives in the command line).
+static DESCRIBE_DOCS: std::sync::OnceLock<fn() -> Value> = std::sync::OnceLock::new();
+
+/// Fill [`DESCRIBE_DOCS`] (called by `init()`; the first call wins).
+pub fn install_docs(docs: fn() -> Value) {
+    crate::discard::harmless(DESCRIBE_DOCS.set(docs).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("DESCRIBE_DOCS");
+}
+
+/// The generated reference; an empty slot reads as no reference (the parts that come from it are `null`).
+fn docs_json() -> Value {
+    match DESCRIBE_DOCS.get() {
+        Some(f) => f(),
+        None => {
+            crate::registry::missing_slot("DESCRIBE_DOCS");
+            Value::Null
+        }
+    }
+}
+
 /// The self-description: the generated reference (`docs --json`) plus the bindings, reads, switches, jobs and control verbs; all
 /// parts, or the named ones.
 pub fn describe(wanted: &[String], with_coverage: bool) -> Result<Value, String> {
@@ -255,7 +275,7 @@ pub fn describe(wanted: &[String], with_coverage: bool) -> Result<Value, String>
         return Err(defaults::render("webapi.msg_unknown_part", &[("part", bad), ("parts", &known.join(", "))]));
     }
     let want = |p: &str| wanted.is_empty() || wanted.iter().any(|w| w == p);
-    let mut base = docs::json();
+    let mut base = docs_json();
     let sw = switches();
     let mut out = serde_json::Map::new();
     out.insert("generated_ms".into(), json!(crate::health::now_ms()));
