@@ -1921,7 +1921,7 @@ value = "Blocker lapsed (hold ran out), not missing: {ids}{more}."
 
 [idle_rule.instead_lapsed]
 doc = "The step line for what_lapsed; `{upd}` the task update tool, `{first}` the first listed id. Kept under 115 units."
-value = "re-confirm it: {upd} #{first} with metadata.blockedOn=<reason> (a task a running agent works: owner=<agent> status=in_progress instead), or run an agent for it, or finish it."
+value = "re-confirm it: {upd} #{first} with metadata.blockedOn=<reason>, or run an agent for it, or finish it."
 
 [idle_rule.label_lapsed]
 doc = "Tail of a task's line in the saved details when its blockedOn hold ran out: `{reason}` is the reason it still carries, cut to idle_rule.subject_ref_max."
