@@ -188,21 +188,21 @@ struct Pats {
 fn pats() -> std::sync::Arc<Pats> {
     static P: crate::defaults::Cache<Pats> = crate::defaults::Cache::new();
     P.get_or_init(|| Pats {
-        block: crate::checks::lit_re(defaults::text("agent_scan.re_notification_block")),
-        task_id: crate::checks::lit_re(defaults::text("agent_scan.re_task_id")),
-        status: crate::checks::lit_re(defaults::text("agent_scan.re_status")),
+        block: crate::checks::runner::lit_re(defaults::text("agent_scan.re_notification_block")),
+        task_id: crate::checks::runner::lit_re(defaults::text("agent_scan.re_task_id")),
+        status: crate::checks::runner::lit_re(defaults::text("agent_scan.re_status")),
         agent_id: jsre::compile(defaults::text("agent_scan.re_agent_id"), false),
         output_file: jsre::compile(defaults::text("agent_scan.re_output_file"), false),
         resume_message: jsre::compile(defaults::text("agent_scan.re_resume_message"), true),
-        hex_id: crate::checks::lit_re(defaults::text("agent_scan.re_hex_id")),
-        hex_run: crate::checks::lit_re(defaults::text("agent_scan.re_hex_run")),
+        hex_id: crate::checks::runner::lit_re(defaults::text("agent_scan.re_hex_id")),
+        hex_run: crate::checks::runner::lit_re(defaults::text("agent_scan.re_hex_run")),
         running_row: jsre::compile(defaults::text("agent_scan.re_running_row"), true),
         notif_reminder: jsre::compile(defaults::text("agent_scan.re_notification_in_reminder"), false),
         inbox: jsre::compile(defaults::text("agent_scan.re_inbox_send"), false),
-        teammate_block: crate::checks::lit_re(defaults::text("agent_scan.re_teammate_block")),
+        teammate_block: crate::checks::runner::lit_re(defaults::text("agent_scan.re_teammate_block")),
         queued: jsre::compile(defaults::text("agent_scan.re_queued_message"), false),
-        iso_dt: crate::checks::lit_re(defaults::text("agent_scan.re_iso_datetime")),
-        iso_d: crate::checks::lit_re(defaults::text("agent_scan.re_iso_date")),
+        iso_dt: crate::checks::runner::lit_re(defaults::text("agent_scan.re_iso_datetime")),
+        iso_d: crate::checks::runner::lit_re(defaults::text("agent_scan.re_iso_date")),
     })
 }
 

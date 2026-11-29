@@ -395,7 +395,7 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("src/cli.rs", "for name in [\"job\"", "the schedule history command's flag names: part of the command line itself"),
     ("src/rules.rs", "for k in [\"command\"", "tool_input field names a rule can match by default: the host hook payload schema, an adapter concern (D30)"),
     (
-        "src/dispatch/combine.rs",
+        "src/hookcfg/combine.rs",
         "const ",
         "field names of the host's hook output JSON (hookSpecificOutput, additionalContext, ...): the host protocol schema the merge reads, an adapter concern (D30)",
     ),

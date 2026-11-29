@@ -51,7 +51,7 @@ pub fn take_check_cpu() -> u64 {
     CHECK_CPU_US.with(Cell::take)
 }
 
-/// The memory the check that just ran allocated (`None` when it was not measured), noted by [`crate::checks::run_env_guarded`] as the
+/// The memory the check that just ran allocated (`None` when it was not measured), noted by [`crate::checks::runner::run_env_guarded`] as the
 /// check finishes.
 pub fn note_check_mem(d: Option<crate::mem::Delta>) {
     CHECK_MEM.with(|c| c.set(d));

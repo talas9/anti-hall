@@ -1,7 +1,7 @@
 //! The bridge to the decision script (`engine/logic/act/devswarm-act.js`, D88): payload in, decision out. The script returns its
 //! answer as the JSON text of an `exact` verdict. A missing script, an exception or an answer of the wrong shape is an `Err`,
 //! and the caller treats it as "do not act".
-use crate::checks::Verdict;
+use crate::checks::verdict::Verdict;
 use crate::defaults;
 use crate::reqenv::RequestEnv;
 use serde_json::Value;

@@ -151,6 +151,7 @@ pub fn init() {
         obs::diagverbs::install_transcript_path(agents::transcript_path);
         transcript::agent_state::install_ingest(checks::agent_scan::lines::ingest);
         jev::sweep::install_host(dswire::jevhost::host());
+        checks::install_host();
         scriptrun::install(scriptrun::ScriptRunner { run_forced: script::run_forced, call_fn: script::call_fn });
         meshup::install_wake(meshup::MeshWake { run_merged: agents::wake::run_merged, wake: agents::native_wake::wake });
         meshup::install_upgrade(meshup::MeshUpgrade {

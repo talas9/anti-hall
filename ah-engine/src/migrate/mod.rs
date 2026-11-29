@@ -456,7 +456,7 @@ pub(crate) fn devswarm_state_present(ctx: &Ctx) -> bool {
 
 /// The names of the store directories (`store/<hash>`), as `listStoreHashes`.
 pub(crate) fn list_store_hashes(ctx: &Ctx) -> Vec<String> {
-    let res: Vec<regex::Regex> = defaults::list("migrate.store_hash_res").iter().map(|p| crate::checks::lit_re(p)).collect();
+    let res: Vec<regex::Regex> = defaults::list("migrate.store_hash_res").iter().map(|p| crate::checks::runner::lit_re(p)).collect();
     let dir = ctx.devswarm().join(defaults::text("migrate.store_dir"));
     match read_dir_sorted(&dir) {
         Ok(names) => names.into_iter().filter(|n| res.iter().any(|r| r.is_match(n))).collect(),

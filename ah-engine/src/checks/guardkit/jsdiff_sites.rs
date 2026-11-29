@@ -26,7 +26,7 @@ fn the_table_is_what_the_shared_helper_calls_different() {
 #[test]
 fn compact_declaration_turn_scan_defers_on_every_class() {
     for (name, line) in hazards() {
-        assert!(crate::checks::compact_decl::turn_texts(&[line]).is_none(), "{name}");
+        assert!(crate::checks::compact_decl::turn::turn_texts(&[line]).is_none(), "{name}");
     }
 }
 

@@ -2,7 +2,7 @@
 //! GitHub poller, the devswarm decision and wire checks, the Jev report) calls [`call_fn`] / [`run_forced`] here, and `init()`
 //! fills the slot with `script::call_fn` / `script::run_forced`. An empty slot answers `None` ("no script answer"), which every
 //! caller already reads as "nothing known / do not act"; the first empty read per process is logged as `registry_missing`.
-use crate::checks::Verdict;
+use crate::checks::verdict::Verdict;
 use crate::reqenv::RequestEnv;
 use serde_json::Value;
 use std::sync::OnceLock;

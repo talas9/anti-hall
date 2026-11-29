@@ -27,7 +27,6 @@
 // - text that does not parse or decode is the absent value (Node Number()/JSON.parse catch parity)
 // A failure that must be seen goes through `crate::discard` instead.
 
-use crate::client::Outcome;
 use crate::defaults;
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 
@@ -618,6 +617,36 @@ fn merge(active: &[&HookResult], lenient: bool) -> Combined {
         })
         .collect();
     Combined::Answer(Outcome { out: format!("{}\n", Ordered::Obj(top).to_json()), code: 0, err })
+}
+
+/// What `hook` prints and exits with.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Outcome {
+    /// What to print on stdout.
+    pub out: String,
+    /// The process exit code.
+    pub code: i32,
+    /// Text for stderr (a built-in check that blocks the way the Node guards do: exit 2 + reason on stderr).
+    pub err: String,
+}
+
+/// The text of one blocking result, for the block log: what the host gives the model (a JSON block's reason, else the stderr of
+/// an exit 2). A block whose JSON carries no reason falls back to its stderr, so a Stop guard's exit-0 JSON block is never logged
+/// empty. An exit 2 that carries a JSON reason AND a different stderr message keeps both channels, joined with
+/// `telemetry.block_channel_joiner` (the JSON reason first); when one contains the other only the longer is kept.
+pub fn block_text_of(r: &HookResult) -> String {
+    let text = block_reason(r);
+    let err = r.err.trim_end();
+    if text.trim().is_empty() {
+        return err.to_string();
+    }
+    if r.code != Some(2) || err.trim().is_empty() || text.contains(err) {
+        return text;
+    }
+    if err.contains(text.as_str()) {
+        return err.to_string();
+    }
+    format!("{text}{}{err}", defaults::text("telemetry.block_channel_joiner"))
 }
 
 #[cfg(test)]

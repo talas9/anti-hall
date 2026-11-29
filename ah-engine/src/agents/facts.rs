@@ -353,9 +353,9 @@ fn task_results(a: &mut Agent, content: Option<&Value>) {
         None => return,
     };
     let (block, id_re, st_re) = (
-        crate::checks::lit_re(defaults::text("agent_scan.re_notification_block")),
-        crate::checks::lit_re(defaults::text("agent_scan.re_task_id")),
-        crate::checks::lit_re(defaults::text("agent_scan.re_status")),
+        crate::checks::runner::lit_re(defaults::text("agent_scan.re_notification_block")),
+        crate::checks::runner::lit_re(defaults::text("agent_scan.re_task_id")),
+        crate::checks::runner::lit_re(defaults::text("agent_scan.re_status")),
     );
     let ok = defaults::raw("agent_tracker.result_statuses").strings();
     for b in block.captures_iter(&text) {
@@ -378,9 +378,9 @@ fn task_ends(a: &mut Agent, content: Option<&Value>, ts: u64) {
         None => return,
     };
     let (block, id_re, st_re) = (
-        crate::checks::lit_re(defaults::text("agent_scan.re_notification_block")),
-        crate::checks::lit_re(defaults::text("agent_scan.re_task_id")),
-        crate::checks::lit_re(defaults::text("agent_scan.re_status")),
+        crate::checks::runner::lit_re(defaults::text("agent_scan.re_notification_block")),
+        crate::checks::runner::lit_re(defaults::text("agent_scan.re_task_id")),
+        crate::checks::runner::lit_re(defaults::text("agent_scan.re_status")),
     );
     let terminal = defaults::words("transcript.terminal_statuses");
     for b in block.captures_iter(&text) {

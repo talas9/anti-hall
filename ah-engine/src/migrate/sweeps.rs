@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 fn safe_id_re() -> &'static regex::Regex {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
-    RE.get_or_init(|| crate::checks::lit_re(defaults::text("migrate.safe_id_re")))
+    RE.get_or_init(|| crate::checks::runner::lit_re(defaults::text("migrate.safe_id_re")))
 }
 
 fn is_safe_id(id: &str) -> bool {
@@ -27,7 +27,7 @@ fn is_safe_id(id: &str) -> bool {
 /// `sweepStaleLockScratchFiles(home, {dryRun})`: scratch files of the lock protocol older than the stale window, in every lock
 /// directory. `(pending, detail)`.
 fn scan_lock_scratch(ctx: &Ctx, remove: bool) -> (bool, String) {
-    let re = crate::checks::lit_re(defaults::text("migrate.lock_scratch_re"));
+    let re = crate::checks::runner::lit_re(defaults::text("migrate.lock_scratch_re"));
     let base = ctx.base();
     let ds = ctx.devswarm();
     let store = ds.join(defaults::text("migrate.store_dir"));
@@ -429,7 +429,7 @@ fn nd_cursors(ctx: &Ctx, repair: bool) -> Outcome {
         Err(e) if is_enoent(&e) => return Outcome::Items(Vec::new()),
         Err(e) => return Outcome::Items(vec![failed_list(&dir, &e)]),
     };
-    let re = crate::checks::lit_re(cursors_spec("nd_re"));
+    let re = crate::checks::runner::lit_re(cursors_spec("nd_re"));
     let mut out = Vec::new();
     for name in names {
         let Some(m) = re.captures(&name) else { continue };

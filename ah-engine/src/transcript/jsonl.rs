@@ -15,7 +15,7 @@ pub type Res<T> = Result<T, Unsupported>;
 
 fn surrogate() -> std::sync::Arc<regex::Regex> {
     static P: crate::defaults::Cache<regex::Regex> = crate::defaults::Cache::new();
-    P.get_or_init(|| crate::checks::lit_re(defaults::text("agent_scan.re_surrogate_escape")))
+    P.get_or_init(|| crate::checks::runner::lit_re(defaults::text("agent_scan.re_surrogate_escape")))
 }
 
 /// `JSON.parse`, with the two outcomes a caller needs: not JSON (JavaScript throws too), or JSON that only JavaScript
