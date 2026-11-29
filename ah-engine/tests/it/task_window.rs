@@ -264,6 +264,20 @@ fn a_blocked_task_stays_visible_up_to_the_cap_and_is_ordered_out_past_it() {
     assert!(blocked(&out) && out.contains("taskId=3 status=deleted"), "{out}");
 }
 
+/// A task a running agent works (in progress, owned) is covered, not parked: its blockedOn is never refused or ordered deleted, and it
+/// does not count against the cap. A pending, unowned blocked task past the cap is still ordered out (the true positive).
+#[test]
+fn a_running_agents_task_may_always_set_blocked_on() {
+    let s = Scratch::new("running");
+    s.live(&[("1", "T-1 [P1] One", "pending", ""), ("2", "T-2 [P0] Two", "in_progress", "lane-a"), ("3", "T-3 [P2] Three", "pending", "")]);
+    let keep0 = [("ANTIHALL_TASK_WINDOW_BLOCKED_KEEP", "0")];
+    let upd = |id: &str, why: &str| s.run(&s.payload("PreToolUse", "TaskUpdate", json!({"taskId": id, "metadata": {"blockedOn": why}})), &keep0);
+    let out = upd("2", "waiting on lane-a");
+    assert!(!blocked(&out), "an in-progress owned task is never refused: {out}");
+    let out = upd("3", "waiting on legal");
+    assert!(blocked(&out) && out.contains("taskId=3 status=deleted"), "a pending unowned task past the cap is still ordered out: {out}");
+}
+
 #[test]
 fn kept_blocked_tasks_take_no_active_slot_and_show_in_the_backlog_line() {
     let s = Scratch::new("blockedslot");
