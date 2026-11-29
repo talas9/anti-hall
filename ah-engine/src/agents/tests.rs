@@ -5138,6 +5138,36 @@ fn n972_a_health_snooze_holds_the_runtime_nudge_until_it_runs_out() {
     assert_eq!(rt_texts(&h).len(), delivered, "no refire inside the snooze: {:?}", rt_texts(&h));
 }
 
+/// #972: an open health nudge's reminder is held by a snooze the parent gave the same child under ANOTHER trigger, and fires again
+/// once that snooze runs out.
+#[test]
+fn n972_a_snooze_on_another_trigger_holds_the_health_reminder() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, n, child) = nudge_home("n972-two-triggers");
+    let mut st = State::default();
+    let (commit, spend) = spend_cycle(&child, 0, n);
+    append(&child, &commit);
+    let tick_at = |st: &mut State, t: u64| {
+        let e = nudge_env(&h, t, &[]);
+        arm_wake(&e, "parent");
+        tick(&e, st);
+    };
+    tick_at(&mut st, n + MIN);
+    append(&child, &spend);
+    tick_at(&mut st, n + 18 * MIN);
+    let open = st.nudges.get("abc").expect("the waste nudge opens");
+    assert_eq!(open.trigger, "waste");
+    let before = open.reminders;
+    // the parent snoozed a different trigger of the same child
+    st.nudge_snooze.insert("abc|stuck".into(), nudge::Snooze { until: n + 60 * MIN, snoozes: 1, min: 45, held: 0 });
+    for m in [35, 50] {
+        tick_at(&mut st, n + m * MIN);
+    }
+    assert_eq!(st.nudges.get("abc").map_or(0, |x| x.reminders), before, "no reminder inside the snooze");
+    tick_at(&mut st, n + 65 * MIN);
+    assert!(st.nudges.get("abc").map_or(0, |x| x.reminders) > before, "the snooze ran out: the reminder fires again: {:?}", st.nudges.get("abc").map(|x| (x.reminders, x.last_sent, x.answer_class.clone(), x.snooze_until)));
+}
+
 /// Message answers are counted per step, and a `wrong` report is counted without closing or changing the nudge.
 #[test]
 fn rt_msg_and_wrong_are_counted_per_step() {

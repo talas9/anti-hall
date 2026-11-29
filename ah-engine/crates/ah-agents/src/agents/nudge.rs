@@ -1164,7 +1164,8 @@ fn follow_nudges(env: &Env, st: &mut State) {
             st.nudges.insert(id, n);
             continue;
         }
-        let snoozed = n.snooze_until > now;
+        // a snooze the parent gave this child on any trigger holds this reminder too (#972)
+        let snoozed = n.snooze_until > now || snoozed(env, st, &a, now);
         if !snoozed && n.answer_class.is_empty() && now.saturating_sub(n.last_sent) >= lim("cadence_ms") {
             // a reminder after an expired snooze is not an ignored one
             if n.snooze_until == 0 {
