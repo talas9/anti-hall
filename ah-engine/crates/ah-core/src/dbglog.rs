@@ -66,3 +66,25 @@ pub fn violated(module: &str, what: &str) {
     VIOLATIONS.fetch_add(1, Relaxed);
     write(module, &defaults::render("msg.inv_violated", &[("what", &what)]), Value::Null);
 }
+
+/// `debug_log!(module, text)`: a debug line; `text` is a `String` expression (its wording is a shipped message, so it is built
+/// with `defaults::render`) that is only evaluated in debug mode.
+#[macro_export]
+macro_rules! debug_log {
+    ($module:expr, $text:expr) => {
+        if $crate::dbglog::enabled() {
+            $crate::dbglog::log($module, &$text);
+        }
+    };
+}
+
+/// `invariant!(module, cond, text)`: in debug mode, when `cond` is false, count and log a violation. Neither the condition nor
+/// the `String` expression `text` is evaluated when debug mode is off.
+#[macro_export]
+macro_rules! invariant {
+    ($module:expr, $cond:expr, $text:expr) => {
+        if $crate::dbglog::enabled() && !($cond) {
+            $crate::dbglog::violated($module, &$text);
+        }
+    };
+}
