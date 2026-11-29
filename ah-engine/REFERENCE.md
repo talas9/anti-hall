@@ -2219,6 +2219,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_prompt.child_autonomy` | `💡 anti-hall · devswarm-autonomy: if you are running a multi-round autonomous ...` |  |  | The child's self-continue reminder, byte for byte. |
 | `devswarm_prompt.child_block_joiner` | `\n\n` |  |  | Between the segments of the child's answer. |
 | `devswarm_prompt.child_override` | `💡 anti-hall · devswarm-comms: mesh only — native hivecontrol messaging blocke...` |  |  | The child workspace's communication-override reminder of every turn, byte for byte. |
+| `devswarm_prompt.child_owner_keepalive` | `100000` |  |  | Turns after which an unchanged, already delivered owner broadcast order is repeated: the emit-dedupe store re-emits every prompt at 0, so this is large to make the order once per row. |
+| `devswarm_prompt.child_owner_key` | `child-owner-bc:` |  |  | The emit-dedupe key prefix of a child's owner broadcast order; the row's seq is appended, so each row is shown once. |
+| `devswarm_prompt.child_owner_row` | `⚠️ Do now: the owner broadcast to every workspace: {body}. Act on it, answer ...` |  |  | The order for one unread owner broadcast (urgent or needing a reply) in a child workspace's prompt. It is shown once per row (devswarm_prompt.child_owner_keepalive), and not at all once the child's acking read has marked the row read (a reply alone clears nothing: it names no row). Placeholders: {body} (the owner's text), {cli} (the engine CLI path), {seq} (the store seq to reply to), {id} (the child's id). |
 | `devswarm_prompt.child_plan_keepalive` | `10` |  |  | Delivered turns after which an unchanged plan segment is sent again. |
 | `devswarm_prompt.child_plan_key` | `child-turn-plan` |  |  | The emit-dedupe key of the child's plan segment. |
 | `devswarm_prompt.child_receive` | `💡 anti-hall · devswarm-child-reception: to RECEIVE parent messages, run `{cli...` |  |  | The child's reception reminder; {cli} is the DevSwarm CLI path and the id token is replaced by the builder id when that is a safe id. |
@@ -8530,6 +8533,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.op_sibling` | `sibling` |  |  | The `k` of a read-receipt op that moves a sibling partition's cursor (Node's). |
 | `mesh_write.origin_ndjson` | `ndjson` |  |  | The `origin` of a row that came from the NDJSON inbox. |
 | `mesh_write.origin_store` | `store` |  |  | The `origin` of a store row in a union read. |
+| `mesh_write.owner_bc_field` | `ownerBroadcasts` |  |  | The member of a non-Primary workspace's summary entry that lists the unread owner broadcasts needing it (needsReply or urgent): from, seq, ts, urgency, needsReply and the body cut to owner_chat_body_max. The child's prompt hook turns each into an order. |
+| `mesh_write.owner_bc_truncated` | ` …(truncated; the full text is row {seq} in `inbox read-primary`)` |  |  | Appended to the body of an `ownerBroadcasts` row cut at owner_chat_body_max. Placeholder: {seq} (the row's store seq). |
 | `mesh_write.owner_chat_body_max` | `1200` |  |  | Most characters of an owner chat row the summary carries for its order. |
 | `mesh_write.owner_chat_cap` | `5` |  |  | Most owner chat rows (the owner's broadcasts and directs, GH #862) a summary hands a Primary as orders; the newest are kept. |
 | `mesh_write.owner_chat_flag` | `owner` |  |  | The member of a pendingQuestions entry that marks it as an owner chat row (an order, answered by a reply to the owner's mailbox). |
@@ -15852,6 +15857,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_wake.key_broadcast_cursor` | `broadcastCursor` |  |  | The member of an acking verb's result that reports where the broadcast cursor moved (only when it moved). |
 | `mesh_wake.key_broadcasts` | `broadcasts` |  |  | The member of a drain verb's result that lists the unread broadcasts (each with `addressed`). |
 | `mesh_wake.key_broadcasts_error` | `broadcastsError` |  |  | Drain result key (inbox read, read-primary): why the broadcasts could not be read. The direct mail is still read; no broadcast is listed or acked. |
+| `mesh_wake.key_broadcasts_in_messages` | `broadcastsAlsoInMessages` |  |  | The member of an acking read-primary result that is true when the listed unread broadcasts are ALSO in `messages` (and counted in `count` / `unreadCount`): a reader that walks both `messages` and `broadcasts` sees each row twice and must answer it once. |
 | `mesh_wake.key_broadcasts_more` | `broadcastsMore` |  |  | The member of a drain verb's result that says more unread broadcasts wait past the cap. |
 | `mesh_wake.mention_admin` | `admin` |  |  | Mention tokens of an owner/admin relay (`[@admin] …`): from a role in mesh_wake.mention_all_roles they address every recipient of the room, like @all; from anyone else (a child's `RE @admin`) they address no one. |
 | `mesh_wake.mention_all` | `all, everyone` |  |  | Mention tokens that address every reader (honoured only from a role in mesh_wake.mention_all_roles). |
