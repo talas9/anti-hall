@@ -17,6 +17,7 @@ Ships engine 0.3.37. Highlights:
 - Task guard: the re-confirm hint fits inline again and names both ways to satisfy it. Heavy-command golden coverage restored.
 - Settings CLI: `afk.*`, `handover.*` and task-window settings are now settable; safety switches (commit audit and credit checks, transcript protection) need `--confirmed`. The Codex engine-rules skill no longer lists Claude-only rules.
 - Codex: `ah-engine install-codex` installs the AH agents into `~/.codex/agents` and registers them in `config.toml` inside a marked region (idempotent, refuses a broken region, uninstall restores the file byte-for-byte).
+- Task store: a blocking update that can't be saved (lock timeout, unreadable store) now tells the agent instead of passing silently; the duplicate-number hint fits on one line.
 - Guard fixes: the cache-time-limit guard reads the session's real cache TTL; "similar bugs" fires only after a real edit (including `sed -i` and `git apply`); a helper agent's test run counts as evidence only from its own runner output, not its prose; read-only research briefs get one consistent route, while rollback, credentials and deploy keep the stronger model.
 
 ## 0.307.1
