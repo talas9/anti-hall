@@ -17,7 +17,6 @@ ah-shellwords = { path = "../ah-shellwords" }
 ah-loadscale = { path = "../ah-loadscale" }
 ah-core = { path = "../ah-core" }
 arc-swap = { workspace = true }
-dhat = { workspace = true }
 hdrhistogram = { workspace = true }
 libc = { workspace = true }
 memchr = { workspace = true }

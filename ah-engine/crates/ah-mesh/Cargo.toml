@@ -21,7 +21,6 @@ ah-scan = { path = "../ah-scan" }
 ah-ipc = { path = "../ah-ipc" }
 ah-jev = { path = "../ah-jev" }
 arc-swap = { workspace = true }
-dhat = { workspace = true }
 hdrhistogram = { workspace = true }
 libc = { workspace = true }
 memchr = { workspace = true }

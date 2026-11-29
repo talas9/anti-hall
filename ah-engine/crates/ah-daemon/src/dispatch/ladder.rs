@@ -330,7 +330,7 @@ pub enum Fact {
 
 impl Live {
     /// Everything holds (the tests that drive kinds by their hooks' messages alone): every flag up on the agent `w1`, a task open.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn all_hold(kinds: &[Kind]) -> Live {
         Live {
             flags: Some(BTreeMap::from([("w1".to_string(), kinds.iter().flat_map(|k| k.live_flags.iter().cloned()).collect())])),
@@ -787,7 +787,7 @@ pub fn run_with(dir: &Path, event: &str, p: &Value, kinds: &[Kind], results: &[H
 
 /// [`run_with`] with every fact holding and every delivery naming the agent `w1`, in the words each kind matches (the tests that drive
 /// the kinds by their hooks' messages; the attribution from real queue lines is tested through the real hook).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 pub fn run_in(dir: &Path, event: &str, p: &Value, kinds: &[Kind], results: &[HookResult]) -> Option<HookResult> {
     let rows = |_: &str, _: Option<u64>| {
         let text = |k: &Kind| k.matches.first().cloned().unwrap_or_default();

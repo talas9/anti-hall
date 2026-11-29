@@ -18,7 +18,6 @@ ah-loadscale = { path = "../ah-loadscale" }
 ah-core = { path = "../ah-core" }
 ah-store = { path = "../ah-store" }
 arc-swap = { workspace = true }
-dhat = { workspace = true }
 hdrhistogram = { workspace = true }
 libc = { workspace = true }
 memchr = { workspace = true }

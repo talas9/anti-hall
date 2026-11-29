@@ -24,7 +24,6 @@ ah-mesh = { path = "../ah-mesh" }
 ah-tasks = { path = "../ah-tasks" }
 ah-script = { path = "../ah-script" }
 arc-swap = { workspace = true }
-dhat = { workspace = true }
 hdrhistogram = { workspace = true }
 libc = { workspace = true }
 memchr = { workspace = true }

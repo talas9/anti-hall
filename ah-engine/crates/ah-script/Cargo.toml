@@ -23,7 +23,6 @@ ah-jev = { path = "../ah-jev" }
 ah-mesh = { path = "../ah-mesh" }
 ah-tasks = { path = "../ah-tasks" }
 arc-swap = { workspace = true }
-dhat = { workspace = true }
 hdrhistogram = { workspace = true }
 libc = { workspace = true }
 memchr = { workspace = true }

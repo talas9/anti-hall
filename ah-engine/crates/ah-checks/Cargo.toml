@@ -25,7 +25,6 @@ ah-tasks = { path = "../ah-tasks" }
 ah-script = { path = "../ah-script" }
 ah-agents = { path = "../ah-agents" }
 arc-swap = { workspace = true }
-dhat = { workspace = true }
 hdrhistogram = { workspace = true }
 libc = { workspace = true }
 memchr = { workspace = true }

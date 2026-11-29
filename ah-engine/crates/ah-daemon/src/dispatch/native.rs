@@ -96,7 +96,7 @@ pub(crate) fn run_check(name: &str, id: &str, meta: &Meta, p: &Value) -> Answer 
 }
 
 /// The bytes the Node hook `id` would have produced for a check's verdict.
-pub(crate) fn answer_of(id: &str, verdict: Option<Verdict>) -> Answer {
+pub fn answer_of(id: &str, verdict: Option<Verdict>) -> Answer {
     match verdict {
         Some(Verdict::Routed(inner, routes)) => match answer_of(id, Some(*inner)) {
             Answer::Decided(r, _) => Answer::Decided(r, routes),

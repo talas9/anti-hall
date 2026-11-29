@@ -19,6 +19,10 @@ const ALLOW: &[(&str, &str)] = &[
         "src/daemonenv.rs",
         "the daemon's start-up sanitising (`sanitize`): it lists the process environment once, before any thread exists, only to REMOVE every variable that is not on `daemon.spawn_env_allow`, so no request is ever answered from the starting session's values",
     ),
+    (
+        "src/agents/repo.rs",
+        "`scratch`: reads the variables `tmp_env` names (the temp-directory variables, e.g. the scratch root) to tell a scratch path from work; the NAMES come from the plugin's config, and the value only classifies a path (#848 step 23 moved the file into ah-agents, where this scan now finds it)",
+    ),
     ("src/memdiag.rs", "the daemon's own environment, once at start: whether the allocator already got its tuning from the variables a starter set"),
     (
         "src/setup/supervise.rs",

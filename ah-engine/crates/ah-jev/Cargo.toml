@@ -19,7 +19,6 @@ ah-core = { path = "../ah-core" }
 ah-store = { path = "../ah-store" }
 ah-scan = { path = "../ah-scan" }
 arc-swap = { workspace = true }
-dhat = { workspace = true }
 hdrhistogram = { workspace = true }
 libc = { workspace = true }
 memchr = { workspace = true }

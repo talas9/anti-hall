@@ -22,7 +22,6 @@ ah-ipc = { path = "../ah-ipc" }
 ah-jev = { path = "../ah-jev" }
 ah-mesh = { path = "../ah-mesh" }
 arc-swap = { workspace = true }
-dhat = { workspace = true }
 hdrhistogram = { workspace = true }
 libc = { workspace = true }
 memchr = { workspace = true }

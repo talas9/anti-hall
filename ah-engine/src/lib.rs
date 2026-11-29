@@ -6,19 +6,9 @@
 #![allow(clippy::indexing_slicing)]
 #![recursion_limit = "256"]
 #![allow(rustdoc::broken_intra_doc_links, rustdoc::private_intra_doc_links, rustdoc::invalid_html_tags, rustdoc::redundant_explicit_links)]
-pub mod cli;
-pub mod daemon;
-pub mod debug;
-pub mod dispatch;
-pub mod docs;
-pub mod gitcache;
-pub mod handovers;
-pub mod overload;
 pub mod agents;
 /// Process watch: orphan sweep, resource and disk warnings.
-pub mod schedule;
 pub mod script;
-pub mod skillgen;
 
 /// The generated schema of this build (what `init()` installs): the settings keys the engine's sources read, collected by `build.rs`.
 pub fn generated_schema() -> &'static [(&'static str, defaults::Kind)] {
@@ -141,9 +131,6 @@ fn work_probes(put: &mut dyn FnMut(&str, u64)) {
     put("git_cache_hits", dswire::facts::GIT_CACHE_HITS.load(Relaxed) as u64);
 }
 
-/// What this build can do that an updater must know before it hands work to it (`version --json` lists them): a build fact, not a setting.
-/// `install-routine`: `update --from-local <dir>` / `update --rollback` are the ONE install routine.
-pub const FEATURES: &[&str] = &["install-routine"];
 
 #[cfg(test)]
 #[path = "../tests/common/testtmp.rs"]
@@ -176,5 +163,7 @@ pub use ah_agents::*;
 pub use ah_checks::*;
 pub use ah_ops::*;
 pub use ah_checks::checks;
+pub use ah_daemon::dispatch;
 pub use ah_ops::setup;
 pub use ah_ops::web;
+pub use ah_daemon::*;
