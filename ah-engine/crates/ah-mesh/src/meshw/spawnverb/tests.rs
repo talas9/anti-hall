@@ -233,3 +233,19 @@ fn a_submodule_whose_branch_is_checked_out_elsewhere_is_repaired_detached_at_the
     assert_eq!(std::fs::read_to_string(format!("{p}/.env")).unwrap(), "K=1\n", "the pre-copied file is moved back");
     crate::discard::harmless(std::fs::remove_dir_all(&base)); // keep: cleanup
 }
+
+#[test]
+fn a_prose_scope_brief_keeps_only_its_path_globs() {
+    let wt = std::env::temp_dir().join(format!("ah-scope-{}", std::process::id()));
+    std::fs::create_dir_all(wt.join("src")).unwrap();
+    std::fs::write(wt.join("Cargo.toml"), "").unwrap();
+    let w = wt.to_str().unwrap();
+    assert_eq!(re_scope("scope: admin-next/ (Next.js 16) only.", w), vec!["admin-next/**".to_string()]);
+    assert_eq!(re_scope("scope: admin-next/.", w), vec!["admin-next/**".to_string()]);
+    assert_eq!(re_scope("scope: (src/**), `docs/*.md`;", w), vec!["src/**".to_string(), "docs/*.md".to_string()]);
+    assert_eq!(re_scope("scope: (`src/`)", w), vec!["src/**".to_string()]);
+    assert_eq!(re_scope("scope: src only", w), vec!["src/**".to_string()]);
+    assert_eq!(re_scope("scope: Cargo.toml and src", w), vec!["Cargo.toml".to_string(), "src/**".to_string()]);
+    assert!(re_scope("scope: nothing matching here", w).is_empty());
+    crate::discard::harmless(std::fs::remove_dir_all(&wt)); // keep: cleanup
+}

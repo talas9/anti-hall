@@ -490,3 +490,45 @@ fn the_skills_hold_the_configured_rules_text() {
         assert!(body.contains(rules), "{f} must hold task_window.skill_rules verbatim");
     }
 }
+
+/// A blocking update whose store cannot be read is told to the agent (keep it live, do not delete it), never silently allowed.
+#[test]
+fn an_unreadable_store_on_a_blocking_update_tells_the_agent() {
+    let s = Scratch::new("unreadable");
+    s.live(&[("2", "T-2 [P1] Wait on legal", "pending", "")]);
+    std::fs::create_dir_all(s.store_path(SID).parent().unwrap()).unwrap();
+    std::fs::write(s.store_path(SID), "{not json").unwrap();
+    let out = s.update(json!({"taskId": "2", "metadata": {"blockedOn": "waiting on legal"}}));
+    assert!(blocked(&out) && out.contains("could not be saved to the backlog store") && out.contains("keep task 2 live and do not delete it"), "{out}");
+}
+
+/// A blocking update whose store lock cannot be taken in time is told to the agent too, never silently allowed.
+#[test]
+fn a_busy_store_lock_on_a_blocking_update_tells_the_agent() {
+    use std::os::unix::io::AsRawFd;
+    let s = Scratch::new("lockbusy");
+    s.live(&[("2", "T-2 [P1] Wait on legal", "pending", "")]);
+    let lock_dir = s.home().join(".anti-hall/task-window");
+    std::fs::create_dir_all(&lock_dir).unwrap();
+    let held = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(lock_dir.join(format!("{SID}.flock"))).unwrap();
+    assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0, "the test holds the store lock");
+    let out = s.update(json!({"taskId": "2", "metadata": {"blockedOn": "waiting on legal"}}));
+    assert!(blocked(&out) && out.contains("could not be saved to the backlog store") && out.contains("keep task 2 live and do not delete it"), "{out}");
+}
+
+/// The visible line of the live-holder duplicate block offers both options (rename first) and stays within 115 chars even for a long
+/// new subject; the exact subject for the free number is in the saved details.
+#[test]
+fn the_dup_holder_line_offers_both_options_rename_first() {
+    let s = Scratch::new("dupline");
+    s.live(&[("1", "T-3 [P1] Review the plan", "pending", "")]);
+    let long = "T-3 [P1] Something else with a rather long subject that would overflow the visible line of the block message";
+    let out = s.create(long);
+    assert!(blocked(&out), "{out}");
+    let line = out.split("\\n").find(|l| l.contains("to rename")).unwrap_or("");
+    let line = line.split(" (details:").next().unwrap_or(line); // the pointer to the saved details is added after the text
+    let (r, c) = (line.find("taskId=1 to rename"), line.find("TaskCreate"));
+    assert!(r.is_some() && c.is_some() && r < c, "both options, rename first: {line}");
+    assert!(line.chars().count() <= 115, "the visible line stays within 115 chars ({}): {line}", line.chars().count());
+    assert!(s.details().contains("TaskCreate subject=\"T-4 [P1] Something else with a rather long subject"), "details hold the exact subject: {}", s.details());
+}

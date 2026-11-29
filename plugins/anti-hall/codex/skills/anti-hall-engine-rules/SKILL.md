@@ -12,16 +12,6 @@ Every rule the engine enforces, with what, why and what to do instead.
 Generated from the same config the engine reads. Tier: essential rules are also in the session-start digest.
 
 - `waste.msg` (skill): idle waste: ~... tokens saved in ... min by ... rules (level .../...). Instead: end turns that have no new state; delete crons with nothing to watch.
-- `advisor.review` (skill, switch `guards.advisorReview`): A review-shaped agent on ... is not allowed while the advisor is available. Instead: Use an Opus, Fable or Codex agent for the review, or call the advisor yourself; retry this spawn once if the model is deliberate.
-- `advisor.plan` (skill, switch `guards.advisorPlan`): A plan is being written with no advisor call since the task began. Instead: Call the advisor on this plan first, then write it.
-- `advisor.retry` (skill, switch `guards.advisorRetry`): ... is being edited again after a failed test or build, with no advisor call in between. Instead: Consult the advisor on the failure before editing again.
-- `advisor.thinking` (skill, switch `guards.advisorThinking`): A second ... dispatch from a ... main, still with no advisor call since the owner's last message. Instead: Call the advisor tool now, then dispatch. This is blocked once per task; the next dispatch passes.
-- `advisor.say_do` (skill, switch `guards.advisorSayDo`): This turn says it will ask the advisor, but no advisor call followed. Instead: Call the advisor tool now, or say plainly that you are not consulting it. Blocked once per turn.
-- `advisor.second` (skill, switch `guards.advisorRetry`): A second fix dispatch for ... from a non-flagship main, with no advisor call since the first. Instead: Call the advisor on why the first attempt missed, then dispatch. Blocked once per issue.
-- `ask_guard.advise` (skill): do not hold work on a question. Instead: continue with the recommended reversible option.
-- `ask_guard.block` (skill): this question would pause authorized work. Why: Work should not wait on a question. Instead: continue with the recommended reversible option.
-- `ask_guard.child_deny` (skill, switch `guards.denyChildQuestions`): a workspace agent never asks the user. Instead: ask the Primary with `ah-engine mesh send --to-primary --question ...` and keep working on the rest.
-- `ask_guard.primary_deny` (skill, switch `guards.denyPrimaryQuestions`): the Primary never blocks on a question. Instead: ask the owner in plain text in your reply, note NEEDS OWNER: <question> in the progress file, keep working.
 - `silent_nudge.msg` (skill): ... of your own ... have gone silent past the ...m threshold: ....... Why: Advisory only; nothing was auto-killed. Instead: check the silent agents for progress.
 - `silent_nudge.runtime` (skill): ...... still running past the runtime block step, not finished and not stopped. Instead: stop it, or extend it with a stated reason (agents nudge <child> other "<reason>"); this block is shown once per session.
 - `broad_kill.pattern` (skill): `...` is blocked: it kills every process that matches a name or pattern, not one process you started.
@@ -123,21 +113,6 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `scan_throttle.group` (skill): a grouped command contains a heavy project scan. Instead: consider running the scan background-throttled, e.g. `... <that command>`.
 - `scan_throttle.first` (skill): a heavy project scan needs throttling. Why: To keep the machine responsive. Instead: re-run it background-throttled: `...`.
 - `coordinator_work.nudge` (skill): ... shell steps that change files or repo state (git, gh, Bash writes) in the main thread within ... min. Instead: hand the rest to a subagent now.
-- `coordinator_work.block` (essential, switch `safety.commandGuard`): this step was stopped after repeated main-thread shell steps that change files or repo state. Why: Too much hands-on work in the main thread. This is not a question for the user; it clears by itself in about ... min. Instead: hand the remaining work to a helper agent.
-- `model_routing.update` (skill): a subagent spawn that runs the anti-hall update is blocked. Why: update.js runs migrations and the main session must judge the result. Instead: run `ah-engine update ...` directly in the main session.
-- `model_routing.handover` (skill): this spawn looks like it writes a session handover. Why: A subagent never lived this session, so its reconstruction loses decision/trial fidelity. Instead: invoke the handover skill yourself in the session that holds the memory.
-- `model_routing.deploy_omitted` (skill): deploy/migration/secret-shaped spawn sets no explicit model. Instead: set model:'...' or higher, never haiku.
-- `model_routing.deploy_low` (skill): deploy/migration/secret-shaped spawn runs on '...'. Instead: use model:'...' or higher....
-- `model_routing.row1` (essential, switch `guards.modelRouting`): routine execution was assigned to a flagship model. Why: This hook cannot see the parent model; execution-only work needs an explicit cheap model. Instead: use anti-hall:AH-mechanic (mechanical) or anti-hall:AH-worker (code); else model:'haiku' ('sonnet' for code).
-- `model_routing.row1_role` (skill): flagship spawn allowed for a debate role. Instead: if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'haiku'.
-- `model_routing.row1_research` (skill): flagship spawn allowed for research.
-- `model_routing.row2_block` (skill): execution-shaped spawn with no explicit model is blocked (strict default). Why: An omitted model inherits the orchestrator's and cannot be verified here; on a flagship orchestrator that silently makes an all-flagship swarm. Instead: use anti-hall:AH-mechanic (mechanical) or anti-hall:AH-worker (code); else model:'haiku' ('sonnet' for code).
-- `model_routing.row2_adv` (skill): execution-shaped spawn sets no explicit model. Why: An omitted model inherits the orchestrator's, so mechanical work may run on a flagship. Instead: use anti-hall:AH-mechanic (mechanical) or anti-hall:AH-worker (code); else model:'haiku' ('sonnet' for code).
-- `model_routing.row1_jev` (skill): flagship spawn allowed after a non-mechanical verdict. Instead: if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'haiku'.
-- `model_routing.row2_jev` (skill): default-model spawn allowed after a non-mechanical verdict. Instead: if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'haiku'.
-- `model_routing.row3` (skill): a custom agent uses a flagship model for execution. Instead: use a cheaper model (anti-hall:AH-mechanic haiku, AH-worker sonnet) unless the role needs a flagship.
-- `model_routing.row4` (skill): planning work was assigned to haiku. Instead: consider opus or fable for deeper reasoning.
-- `model_routing.row6` (skill): research/read-only-shaped spawn uses subagent_type:'general-purpose'. Why: general-purpose carries the Agent tool and can recurse; chains waste ~7x tokens by depth 5. Instead: use an Explore agent for read-only research.
 - `failure_nudge.msg` (skill): this command failed.... Instead: trace the failure before retrying or patching.
 - `merge_gate.msg` (skill): the merge is paused while recent work remains unverified. Why: Merging now could ship unfinished work. Instead: verify the agreed result before merging.
 - `edit_guard.launcher` (skill): an edit to the managed launcher folder was stopped. Why: anti-hall manages those files itself; overwriting one could run unwanted code under a trusted name. Instead: leave that folder alone.
@@ -151,7 +126,6 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `swarm_guard.shared` (skill): another agent is already writing in this working tree. Why: Two such agents can stage and commit each other's uncommitted changes. Instead: give the new agent its own worktree.
 - `spawn_ceiling.msg` (skill): ... agents are running (limit ...). Why: More agents rarely add results, and each one costs tokens whether or not it finishes. Instead: wait for a running agent to finish.
 - `spawn_ceiling.cap` (skill): ... agents are running (limit ..., your guards.maxConcurrentAgents cap): ....... Instead: wait for one of them to finish or stop one you no longer need, then spawn. The cap is guards.maxConcurrentAgents (0 turns it off); to lift it now, tell the agent "skip spawn-ceiling".
-- `spawn_usage.block` (essential, switch `guards.usageAwareDispatch`): new agents can't start: the ... usage limit is at ...% (stop at ...%, ...). Why: Another spawn could use up the limit and stop all work, including agents already running. Instead: wait for the usage limit to reset.
 - `spawn_usage.soft` (skill): the ... usage limit is at ...% (...). Why: Headroom is getting short; avoid spending tokens that produce no commit, finished step or passing check. Instead: use cheaper models for routine work.
 - `nested_spawn.msg` (essential, switch `guards.allowNestedSpawns`): this agent is a worker and can't start agents of its own. Why: Nested agents hide their cost from the coordinator (one burned about 2.5M tokens in 30 minutes). Instead: report back to the coordinator if more agents are needed.
 - `task_guard.idle` (essential, switch `guards.taskGuard`): ... open tasks have no agent working on them. Why: Work that could run in parallel is sitting idle. Instead: assign the pending tasks to agents.
@@ -169,9 +143,6 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `cache_wait.tool` (skill): ... waits ... in one call, past the ...s cache limit. Instead: lower the deadline to ...s or less and re-issue until done.
 - `edit_guard.foreign` (skill): ... of a new handover outside .anti-hall/handovers/ is not allowed. Why: Handovers live under .anti-hall/handovers/<date>/<session>/, where resume and the handover index find them; another folder is never read on resume. Instead: write it yourself at ....
 - `ctxbudget.refresh` (skill): context is ~...% and the saved handover is behind the work. Instead: update the handover with what changed since it was saved ... min ago; keep working, compaction runs on its own.
-- `pair_rule.pre` (skill, switch `guards.pairRule`): this agent has no name, so its task cannot be paired with it. Why: An unnamed agent cannot be addressed by SendMessage and cannot be shown as the owner of a task. Instead: add name: "<short-name>" to the Agent call (the name you will set as the task owner), then spawn again.
-- `pair_rule.post` (skill, switch `guards.pairRule`): agent "..." is running but no open task names it as owner. Why: A task owned by the agent's name shows who works on it and the agent's live activity in the task panel. Instead: TaskUpdate the task it works on with owner "..." (TaskCreate one first if it has none).
-- `pair_rule.stop` (skill, switch `guards.pairRule`): ... agent/task pairs are off: ....... Why: Each task should be owned by the name of the agent working on it, so the task panel pairs them. Instead: TaskUpdate a task per listed agent to owner=its name (TaskCreate if none).
 - `tasklist_guard.reset` (skill): the task list was lost during session restore. Why: The old tasks are gone, not finished. Instead: restore the open tasks, then stop again.
 - `rules_json.rm_rf_root` (essential): `rm -rf` on / or the home directory. Why: Deleting data cannot be undone and needs the owner's explicit confirmation. Instead: confirm with the owner before deleting data, and delete only the exact paths you created.
 - `write.no_heredoc` (essential): a file written through a Bash heredoc. Why: The git and command guards scan the heredoc body as shell, so file content gets blocked or misread. Instead: write the file with the Write or Edit tool, history-ledger entries included.
@@ -184,6 +155,5 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `roles.note_short` (skill, switch `context.roleNoteShort`): a subagent is told its role and where the engine guide is, in one line, not the verb list.
 - `task_tracker.primary` (skill): workspace-sized work needs a child workspace. Instead: assign the feature, fix or deploy to a child workspace.
 - `uncommitted.msg` (skill): this edit is paused: ... lines are uncommitted (limit ...). Why: Large unsaved changes are harder to review and resume. Instead: Commit the working changes, then continue editing.
-- `fable_availability.msg` (skill): Fable is available this session (per ~/.claude.json). Why: Fable routing is re-enabled per MODEL-POLICY.md (2026-07-12); revisit if Fable's track record regresses. Instead: pass args.fableAvailable=true to the review workflow.
 
 _Generated from the engine registry by `ah-engine docs --format skill`; do not edit by hand._

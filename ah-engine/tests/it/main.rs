@@ -7,6 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unreachable)] // a test crate: a panic is the failure report, and E2 exempts tests
 
 mod advisor_mode;
+mod install_codex_agents;
 mod broad_kill;
 #[path = "../common/mod.rs"]
 mod common;
@@ -115,6 +116,7 @@ mod reword_nudges;
 mod rules_reach_agent;
 mod schedule;
 mod session_e2e;
+mod settings_descriptors;
 mod settings_overflow;
 mod shared_tree_bare_e2e;
 mod sibling_sweep_reload;

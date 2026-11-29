@@ -98,4 +98,8 @@ test('parent gate: flagged children block once per child signature, so A, B, A b
   assert.match(fx.err, /\S/);
   flags('A', 'B'); assert.equal(run(), false, 'a set of seen children is a notice');
   flags('A', 'D'); assert.equal(run(), true, 'a new child blocks');
+  // a full record (N=8, A..H) then {A, I}: I is new and blocks; the trim drops stale ones, never the currently flagged A
+  for (const id of ['E', 'F', 'G', 'H']) { flags(id); run(); }
+  flags('A', 'I'); assert.equal(run(), true, 'a new child I blocks');
+  flags('A'); assert.equal(run(), false, 'A was flagged in the last block, so it is not re-blocked next turn');
 });

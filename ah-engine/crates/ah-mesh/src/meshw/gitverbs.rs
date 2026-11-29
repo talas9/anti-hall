@@ -73,6 +73,10 @@ fn glob_tokens(glob: &str) -> Vec<Tok> {
         }
         i += 1;
     }
+    // a glob that ends in `/` names a directory: everything under it
+    if units.last() == Some(&sep) {
+        out.push(Tok::Any);
+    }
     out
 }
 
@@ -221,7 +225,9 @@ pub fn ready_check_with(inv: &Inv, a: &Args, runner: &dyn Runner) -> R<Answer> {
     }
     let mut outside: Vec<String> = Vec::new();
     if diff_known && !allow.is_empty() {
-        outside = list.iter().filter(|p| !allow.iter().any(|toks| glob_matches(toks, p))).cloned().collect();
+        // the scope check reads the child's OWN edits (a merge of the base brings in files that are not its work)
+        let own = own_commit_files(runner, cwd, base, sha);
+        outside = own.as_ref().unwrap_or(&list).iter().filter(|p| !allow.iter().any(|toks| glob_matches(toks, p))).cloned().collect();
         if !outside.is_empty() {
             reasons.push(defaults::text("devswarm_cli.ready_r_outside"));
         }
@@ -252,6 +258,23 @@ pub fn ready_check_with(inv: &Inv, a: &Args, runner: &dyn Runner) -> R<Answer> {
     Ok(answer(0, o.done()))
 }
 
+/// The files touched by the commits on the first-parent line (a merge only by what it changed itself) of `base..sha`; `None` when git cannot say.
+fn own_commit_files(runner: &dyn Runner, cwd: &str, base: &str, sha: &str) -> Option<Vec<String>> {
+    let range = format!("{base}..{sha}");
+    let mut args: Vec<&str> = vec![defaults::text("devswarm_cli.ready_log")];
+    args.extend(defaults::list("devswarm_cli.ready_log_flags").iter().copied());
+    args.push(&range);
+    let p = git(runner, cwd, &args).filter(|p| p.status == 0)?;
+    let mut out: Vec<String> = Vec::new();
+    for line in p.stdout.split('\n') {
+        let path = js_trim(line);
+        if !path.is_empty() && !out.iter().any(|x| x == path) {
+            out.push(path.to_string());
+        }
+    }
+    Some(out)
+}
+
 /// `text.split(/\s+/)` of a TRIMMED text: the words between runs of JavaScript whitespace (an empty text is one empty word).
 fn split_runs(text: &str) -> Vec<&str> {
     if text.is_empty() {
@@ -270,13 +293,20 @@ mod tests {
     /// Answers `merge-base --is-ancestor` with 0 and `diff --raw` with the given lines; remembers every call.
     struct Fake {
         diff: String,
+        log: Option<String>,
         calls: RefCell<Vec<Vec<String>>>,
     }
 
     impl Runner for Fake {
         fn run(&self, spec: &RunSpec) -> RunResult {
             self.calls.borrow_mut().push(spec.args.clone());
-            let stdout = if spec.args.iter().any(|a| a == "diff") { self.diff.clone() } else { String::new() };
+            let stdout = if spec.args.iter().any(|a| a == "diff") {
+                self.diff.clone()
+            } else if spec.args.iter().any(|a| a == "log") {
+                self.log.clone().unwrap_or_else(|| self.diff.lines().filter_map(|l| l.split('\t').nth(1)).map(|p| format!("{p}\n")).collect())
+            } else {
+                String::new()
+            };
             RunResult { ok: true, status: Some(0), stdout, ..RunResult::default() }
         }
     }
@@ -286,7 +316,11 @@ mod tests {
     }
 
     fn check(diff: &str, argv: &[&str]) -> (String, Vec<Vec<String>>) {
-        let fake = Fake { diff: diff.into(), calls: RefCell::new(Vec::new()) };
+        check_log(diff, None, argv)
+    }
+
+    fn check_log(diff: &str, log: Option<&str>, argv: &[&str]) -> (String, Vec<Vec<String>>) {
+        let fake = Fake { diff: diff.into(), log: log.map(String::from), calls: RefCell::new(Vec::new()) };
         let a = args::parse(&argv.iter().map(|x| (*x).to_string()).collect::<Vec<_>>());
         let ans = ready_check_with(&inv(), &a, &fake).expect("the verb answers");
         (ans.stdout, fake.calls.into_inner())
@@ -326,5 +360,26 @@ mod tests {
         assert!(!outside("src/**x.rs"));
         assert!(outside("src/d?ep"), "a glob is anchored at both ends");
         assert!(!outside("src/d?ep/x.rs"));
+    }
+
+    #[test]
+    fn a_dir_glob_matches_its_children() {
+        let one = raw("admin-next/app/x.tsx");
+        let (out, _) = check(&one, &["ready-check", "abc", "--allow", "admin-next/"]);
+        assert!(out.contains("\"outside_allowed\":[]"), "{out}");
+        let (out, _) = check(&raw("firebase/functions/x.py"), &["ready-check", "abc", "--allow", "admin-next/"]);
+        assert!(out.contains("\"outside_allowed\":[\"firebase/functions/x.py\"]"), "{out}");
+    }
+
+    #[test]
+    fn files_a_merge_brought_in_are_not_the_childs_edits() {
+        // the range diff holds a merged-in file; the child's own commits do not
+        let diff = format!("{}{}", raw("admin-next/app/x.tsx"), raw("firebase/functions/x.py"));
+        let (out, calls) = check_log(&diff, Some("admin-next/app/x.tsx\n"), &["ready-check", "abc", "--allow", "admin-next/"]);
+        assert!(out.contains("\"outside_allowed\":[]"), "{out}");
+        assert!(calls.iter().any(|c| c.iter().any(|a| a == "--diff-merges=dense-combined") && c.iter().any(|a| a == "--first-parent")), "{calls:?}");
+        // a child commit that touches firebase/ is flagged
+        let (out, _) = check_log(&diff, Some("admin-next/app/x.tsx\n\nfirebase/functions/x.py\n"), &["ready-check", "abc", "--allow", "admin-next/"]);
+        assert!(out.contains("\"outside_allowed\":[\"firebase/functions/x.py\"]"), "{out}");
     }
 }

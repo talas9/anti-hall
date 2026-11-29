@@ -64,14 +64,14 @@ codex plugin remove anti-hall@<marketplace>
 codex plugin marketplace remove <marketplace>
 ```
 
-`ah-engine install-codex` wrote only two things: anti-hall's own hook groups in `.codex/hooks.json`
-(project, or `~/.codex/hooks.json` with `--global`) and the `hooks` feature in `config.toml`. Reverse them by
+`ah-engine install-codex` wrote only these: anti-hall's own hook groups in `.codex/hooks.json`
+(project, or `~/.codex/hooks.json` with `--global`), the `hooks` feature in `config.toml`, and the AH agent files plus their `[agents.AH-*]` region. Reverse them by
 hand, backing each file up first (`<file>.bak-<date>`):
 
 0. List every project-level `.codex/hooks.json` Codex knows: the `[hooks.state."<path>:..."]` keys in `~/.codex/config.toml` (`grep -o '^\[hooks.state."[^"]*' ~/.codex/config.toml | sed -E 's/:[^:]*:[0-9]+:[0-9]+$//' | sort -u`, one line per file), not only the current folder.
 1. In each of those `hooks.json` files (and `~/.codex/hooks.json`), delete the groups whose command contains `ah-hook` or `anti-hall`; leave every other group.
 2. Leave `[features] hooks = true` if any other hook remains; remove it only when nothing else uses hooks.
-3. Delete `~/.codex/agents/ah-*.toml` and the matching `[agents.ah-*]` blocks, if you copied them in.
+3. Agents: `ah-engine install-codex --global --uninstall` removes the shipped agent files (`ah-reviewer.toml`, `ah-critic.toml`, ...) it copied into `~/.codex/agents/` (only those starting with `# anti-hall agent:`) and the marked `# >>> anti-hall agents ... >>>` region of `[agents.AH-*]` blocks in `config.toml`, leaving the rest of the file untouched; run it without `--global` in a project that has its own `.codex/`. Do this before removing the engine. By hand: delete those files and that region.
 4. Stale `[hooks.state."<path>/.codex/hooks.json:..."]` blocks in `config.toml` are inert; remove the ones for files you removed.
 
 
