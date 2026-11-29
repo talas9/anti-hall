@@ -54,28 +54,6 @@ pub fn apply_config(setting: bool) -> Option<bool> {
     (was != want).then_some(want)
 }
 
-/// `debug_log!(module, text)`: a debug line; `text` is a `String` expression (its wording is a shipped message, so it is built
-/// with `defaults::render`) that is only evaluated in debug mode.
-#[macro_export]
-macro_rules! debug_log {
-    ($module:expr, $text:expr) => {
-        if $crate::dbglog::enabled() {
-            $crate::dbglog::log($module, &$text);
-        }
-    };
-}
-
-/// `invariant!(module, cond, text)`: in debug mode, when `cond` is false, count and log a violation. Neither the condition nor
-/// the `String` expression `text` is evaluated when debug mode is off.
-#[macro_export]
-macro_rules! invariant {
-    ($module:expr, $cond:expr, $text:expr) => {
-        if $crate::dbglog::enabled() && !($cond) {
-            $crate::dbglog::violated($module, &$text);
-        }
-    };
-}
-
 /// The state for `status`: whether it is on, how it was asked for, lines written and invariants violated.
 pub fn stats() -> Value {
     json!({"enabled": enabled(), "forced": FORCED.load(Relaxed), "lines": LINES.load(Relaxed), "invariant_violations": VIOLATIONS.load(Relaxed),

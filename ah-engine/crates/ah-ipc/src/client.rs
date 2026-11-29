@@ -41,22 +41,23 @@ thread_local! {
 
 /// Name the hook event of the calls this thread makes next (empty = none): the late-reply bound `client.slow_fallback_max_ms`
 /// is per event (`client.slow_fallback_event_ms`), and the launcher's watchdog applies the same one.
-pub(crate) fn set_call_event(event: &str) {
+pub fn set_call_event(event: &str) {
     CALL_EVENT.with(|e| event.clone_into(&mut e.borrow_mut()));
 }
 
 /// Mark the calls this thread makes next as a guard event's (or not): a guard call that finds no daemon waits for one to start
 /// (`client.cold_guard_wait_ms`) instead of answering nothing; prompts and advisories never wait.
-pub(crate) fn set_guard_call(on: bool) {
+pub fn set_guard_call(on: bool) {
     GUARD_CALL.set(on);
 }
 
-pub(crate) fn take_non_ok_reply() -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn take_non_ok_reply() -> bool {
     LAST_NON_OK_REPLY.replace(false)
 }
 
 /// Whether the last non-OK reply was BUSY (load shedding), once. Read it before [`take_non_ok_reply`], which it does not clear.
-pub(crate) fn take_busy_reply() -> bool {
+pub fn take_busy_reply() -> bool {
     LAST_BUSY_REPLY.replace(false)
 }
 
@@ -67,11 +68,12 @@ fn note_non_ok(kind: Kind) {
 }
 
 /// Whether the last call's daemon answered nothing within the wait window although it was there (load, not down), once.
-pub(crate) fn take_slow() -> bool {
+pub fn take_slow() -> bool {
     LAST_SLOW.replace(false)
 }
 
-pub(crate) fn take_unavailable() -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn take_unavailable() -> bool {
     LAST_UNAVAILABLE.replace(false)
 }
 
@@ -512,12 +514,12 @@ pub(crate) fn unreachable_notice_why(raw: &str, event: Option<&str>, why_key: &s
 
 /// The text of the engine-unreachable notice (`msg.engine_unreachable_notice`) for `event`, without any once-per-session stamp:
 /// the dispatcher stamps it per session and event family itself.
-pub(crate) fn unreachable_text(event: Option<&str>) -> String {
+pub fn unreachable_text(event: Option<&str>) -> String {
     unreachable_text_why(event, "msg.engine_unreachable_why_daemon")
 }
 
 /// [`unreachable_text`] with the {why} of the defaults key `why_key`.
-pub(crate) fn unreachable_text_why(event: Option<&str>, why_key: &str) -> String {
+pub fn unreachable_text_why(event: Option<&str>, why_key: &str) -> String {
     defaults::render("msg.engine_unreachable_notice", &[("event", &event.unwrap_or_default()), ("why", &defaults::text(why_key))])
 }
 
@@ -534,7 +536,8 @@ fn fresh_until(p: &Path) -> bool {
     false
 }
 
-pub(crate) fn daemon_down_marked() -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn daemon_down_marked() -> bool {
     fresh_until(&state_file("daemon_down_marker"))
 }
 
@@ -545,23 +548,26 @@ pub(crate) fn daemon_slow_marked() -> bool {
     fresh_until(&state_file("daemon_slow_marker"))
 }
 
-pub(crate) fn fail_open_unavailable() -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn fail_open_unavailable() -> bool {
     daemon_down_marked() || health::breaker_remaining().is_some() || health::crashloop_remaining().is_some()
 }
 
 /// Time left on the "service manager unhealthy" marker (`files.supervisor_unhealthy_marker`): an ask to the service manager was
 /// accepted but no daemon answered, or the command failed. While it holds, clients skip the ask and start the daemon themselves.
-pub(crate) fn supervisor_unhealthy_remaining() -> Option<Duration> {
+pub fn supervisor_unhealthy_remaining() -> Option<Duration> {
     let until: u64 = std::fs::read_to_string(state_file("supervisor_unhealthy_marker")).ok()?.trim().parse().ok()?;
     let now = health::now_ms();
     (until > now).then(|| Duration::from_millis(until - now))
 }
 
-pub(crate) fn supervisor_unhealthy_marked() -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn supervisor_unhealthy_marked() -> bool {
     fresh_until(&state_file("supervisor_unhealthy_marker"))
 }
 
-pub(crate) fn mark_supervisor_unhealthy() {
+/// Public item of the extracted core crate (#848).
+pub fn mark_supervisor_unhealthy() {
     crate::discard::harmless(crate::limits::ensure_private_dir(&paths::dir())); // keep: marker write below reports failure by absence
     let until = health::now_ms().saturating_add(defaults::num("units.unhealthy_ttl_ms"));
     crate::discard::logged("supervisor_unhealthy_marker_write", crate::atomic::write(state_file("supervisor_unhealthy_marker"), until.to_string()));
@@ -734,7 +740,7 @@ impl Drop for SpawnLock {
 /// The daemon is listening: the start the single-flight lock guarded is over, so a death right after it is restarted by the
 /// next client instead of waiting out `client.spawn_lock_ttl_ms`. A daemon that dies before it listens never gets here, so its
 /// lock still throttles restarts (and the crash-loop rule still counts them).
-pub(crate) fn release_spawn_lock() {
+pub fn release_spawn_lock() {
     crate::discard::harmless(std::fs::remove_file(state_file("spawn_lock"))); // keep: absent lock is the desired state
 }
 
@@ -826,7 +832,7 @@ pub fn ctl_json(verb: &str) -> Option<serde_json::Value> {
 ///
 /// Only a start the client makes itself is a `client_spawn_attempt` (what the crash-loop rule's spawn-rate half counts): an ask to the
 /// service manager says nothing about the binary and is logged on its own (`unit_kickstart`). `why` is the spawn attempt's detail.
-pub(crate) fn start_daemon(wait: bool, why: &str) -> Option<Option<std::process::Child>> {
+pub fn start_daemon(wait: bool, why: &str) -> Option<Option<std::process::Child>> {
     start_daemon_with(wait, why, &Starter::real())
 }
 
@@ -960,19 +966,19 @@ fn engine_attempt(raw: &str, cfg: &ClientConfig) -> Option<String> {
 
 /// Send one request (a hook `V` or a dispatch `D` request) to the daemon, starting it when none answers. `None` =
 /// fail open for hook callers; with `answer_now` a cold start does not wait (the dispatcher's own callers).
-pub(crate) fn attempt(payload: &[u8], cfg: &ClientConfig, answer_now: bool) -> Option<String> {
+pub fn attempt(payload: &[u8], cfg: &ClientConfig, answer_now: bool) -> Option<String> {
     attempt_with(payload, cfg, answer_now, false)
 }
 
 /// [`attempt`] for a caller that may still run Node hooks after an OK reply (its answers can contain a deferral): the wait marker
 /// stays in place after the reply, so the wrapper's watchdog keeps its extended window while that work is unresolved. The caller
 /// ends it with [`release_wait_marker`] once its final result is ready.
-pub(crate) fn attempt_holding_wait(payload: &[u8], cfg: &ClientConfig, answer_now: bool) -> Option<String> {
+pub fn attempt_holding_wait(payload: &[u8], cfg: &ClientConfig, answer_now: bool) -> Option<String> {
     attempt_with(payload, cfg, answer_now, true)
 }
 
 /// Remove the wait marker: the call's final result is ready.
-pub(crate) fn release_wait_marker() {
+pub fn release_wait_marker() {
     wait_marker(false);
 }
 

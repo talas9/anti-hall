@@ -6,6 +6,7 @@ default-run = "ah-engine"
 license.workspace = true
 
 [dependencies]
+ah-ipc = { path = "crates/ah-ipc" }
 ah-scan = { path = "crates/ah-scan" }
 ah-store = { path = "crates/ah-store" }
 ah-core = { path = "crates/ah-core" }
