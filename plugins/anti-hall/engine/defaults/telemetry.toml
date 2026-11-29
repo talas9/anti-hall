@@ -151,6 +151,12 @@ value = " [...cut]"
 doc = "Put between the two texts of a block that exited 2 with a JSON reason on stdout and a different message on stderr: both are kept, the JSON reason first. When one contains the other (the usual case) only the longer is kept."
 value = "\n--- stderr ---\n"
 
+[telemetry.rollup_reply_max_bytes]
+doc = "Largest `metrics --rollup` reply the daemon sends: the newest buckets that fit are returned and `truncated` is set, so the reply never outgrows what a client reads (`client.max_reply`). Keep it below that."
+value = 1572864
+min = 4096
+unit = "bytes"
+
 [telemetry.retention_days]
 doc = "How many days of per-day counter rows and events stay in hot.db; older ones are removed by `telemetry rollup` after they are archived in archive.db, where the daily rollups are kept."
 value = 30

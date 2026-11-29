@@ -59,6 +59,7 @@ Settings switches, the generated reference and the Jev classifier.
 - `guards.speculationGuard` = true: Where the on/off switch is read from (guards.speculationGuard, default on)
 - `jev.semanticJudge` = false: Where the opt-in switch is read from (jev.semanticJudge, default off)
 - `guards.claimEvidenceLogRead` = true: Accept supporting log reads as evidence
+- `guards.claimEvidenceHelperEvidence` = true: Let a helper agent's test run back a figure
 - `guards.claimEvidence` = true: Require evidence for factual claims
 - `guards.claimEvidenceMaskTableHeader` = true: Mask genuine table-header labels
 - `guards.claimEvidenceStrict` = true: Keep bare factual claims evidence-gated
