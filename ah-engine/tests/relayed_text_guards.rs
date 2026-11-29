@@ -81,6 +81,38 @@ fn claim_evidence_still_fires_on_real_claims() {
     }
 }
 
+/// A noun ("a full test pass") or a future condition ("the moment its tests pass") is no result claim; the verb claim still fires.
+#[test]
+fn claim_evidence_ignores_the_noun_test_pass_and_future_conditions() {
+    let quiet = [
+        "It runs one full test pass compared against dev.",
+        "Each lane does a test pass before the merge.",
+        "It deploys the moment its tests pass.",
+    ];
+    for (i, t) in quiet.iter().enumerate() {
+        assert!(!blocked("claim-evidence-guard", t, 60 + i), "{t}");
+    }
+    for (i, t) in ["The tests pass.", "A test passed."].iter().enumerate() {
+        assert!(blocked("claim-evidence-guard", t, 70 + i), "{t}");
+    }
+}
+
+/// The offer detector: a stated gate ("once the gate and the review say GO") is no offer; a real offer still is.
+#[test]
+fn offer_detector_ignores_a_stated_gate_and_keeps_real_offers() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/defaults/omc_coexist.toml");
+    let cfg: toml::Value = toml::from_str(&std::fs::read_to_string(root).unwrap()).unwrap();
+    let res: Vec<regex::Regex> = cfg["afk"]["offer_res"]["value"].as_array().unwrap().iter()
+        .map(|v| regex::Regex::new(&format!("(?i){}", v.as_str().unwrap())).unwrap()).collect();
+    let offers = |t: &str| res.iter().any(|r| r.is_match(t));
+    for t in ["Start once the gate and the review say GO.", "It ships when the review says go.", "Merges after CI and the reviewer say GO."] {
+        assert!(!offers(t), "{t}");
+    }
+    for t in ["Reply yes to proceed.", "Just say the word.", "Done. You can say go and I will merge.", "Want me to merge it?"] {
+        assert!(offers(t), "{t}");
+    }
+}
+
 /// #972 wave 2 (item 4): numbers a reply attributes to another agent, with an explicit not-verified marker in the same paragraph or in
 /// the heading that governs it, are reported, not claimed.
 #[test]

@@ -177,7 +177,7 @@ value = [
   '\b(?:shall|should)\s+i\b[^\n]{0,80}\?',
   '\blet\s+me\s+know\s+(?:if|whether|when|which)\b',
   '\bif\s+you(?:\s+would|\x27d)?\s+(?:like|want)(?:\s+(?:me\s+to|it))?,?\s+i\s+(?:can|could|will)\b',
-  '\b(?:say|reply)\s+(?:the\s+word|yes|go)\b',
+  '(?:^|[.!?:;\n]\s*|\b(?:just|please|simply|then|you|can|could|may|to)\s+)(?:say|reply)\s+(?:the\s+word|yes|go)\b',
 ]
 
 [afk.offer_tail_lines]
@@ -186,7 +186,7 @@ value = 3
 
 [afk.msg_offer_stop]
 doc = "Reason of the Stop hold of a turn that ends offering work to the owner while AFK or under a no-stop order."
-value = "Your turn ended offering work to the owner, who is away or told you not to stop. Do instead: do it now and report the result. Only a destructive or irreversible choice the plan does not imply is parked as `- [ ] NEEDS OWNER: <question>` in your progress file; then continue the other parts of the plan."
+value = "Your turn ended offering work to the owner, who is away or told you not to stop. Do instead: do it now and report the result; a step the reply ties to a gate or review it names waits on that, so say what it waits on instead of offering it. Only a destructive or irreversible choice the plan does not imply is parked as `- [ ] NEEDS OWNER: <question>` in your progress file; then continue the other parts of the plan."
 
 [afk.action_offer]
 doc = "afk_question_parked action label: a turn ending on an offer of work was held."

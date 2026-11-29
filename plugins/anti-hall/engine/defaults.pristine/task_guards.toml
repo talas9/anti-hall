@@ -1921,7 +1921,7 @@ value = "Blocker lapsed (hold ran out), not missing: {ids}{more}."
 
 [idle_rule.instead_lapsed]
 doc = "The step line for what_lapsed; `{upd}` the task update tool, `{first}` the first listed id. Kept under 115 units."
-value = "re-confirm it: {upd} #{first} with metadata.blockedOn=<reason>, or run an agent for it, or finish it."
+value = "re-confirm it: {upd} #{first} with metadata.blockedOn=<reason> (a task a running agent works: owner=<agent> status=in_progress instead), or run an agent for it, or finish it."
 
 [idle_rule.label_lapsed]
 doc = "Tail of a task's line in the saved details when its blockedOn hold ran out: `{reason}` is the reason it still carries, cut to idle_rule.subject_ref_max."
@@ -1964,7 +1964,7 @@ value = "Idle tasks:\n{list}"
 
 [idle_rule.details_steps]
 doc = "Saved-details text with the three ways to clear a listed task; `{upd}` the task update tool, `{first}` the first listed id."
-value = "To clear a task, do one of: (1) start an agent whose description contains its id, for example description \"#{first} <what it does>\"; (2) {upd} taskId={first} with metadata.blockedOn=<the reason> (the update tool has no blockedOn parameter of its own: only the metadata key counts), or write a line \"BLOCKED: <reason>\" in its subject or description (a bare BLOCKED with no reason does not clear it); a wait on a clock: write \"waiting until <time>\"; (3) finish it and mark it completed."
+value = "To clear a task, do one of: (1) start an agent whose description contains its id, for example description \"#{first} <what it does>\"; (2) {upd} taskId={first} with owner=<running agent> status=in_progress, or with metadata.blockedOn=<the reason> (the update tool has no blockedOn parameter of its own: only the metadata key counts), or write a line \"BLOCKED: <reason>\" in its subject or description (a bare BLOCKED with no reason does not clear it); a wait on a clock: write \"waiting until <time>\"; (3) finish it and mark it completed."
 
 [metric.idle_rule_fired]
 doc = "R-idle Stop blocks delivered (guards.idleRule on), by kind (idle: the dispatch-demand block; open: the generic block)."
@@ -2047,7 +2047,7 @@ doc = "Switch guards.taskWindowOwner (default on): a task set to in progress mus
 value = { section = "guards", key = "taskWindowOwner", env = "ANTIHALL_TASK_WINDOW_OWNER", aliases = [], default = true }
 
 [task_window.blocked_setting]
-doc = "Switch guards.taskWindowBlocked (default on): a task update that marks a task blocked (metadata.blockedOn with a reason, or addBlockedBy) saves it to the backlog and is refused with the order to delete it from the window."
+doc = "Switch guards.taskWindowBlocked (default on): a task update that marks a pending, unowned task blocked (metadata.blockedOn with a reason, or addBlockedBy) saves it to the backlog and, past guards.taskWindowBlockedKeep, is refused with the order to delete it from the window. A task in progress with an owner (a running agent works it) is never refused: only unowned blocked tasks count against the cap."
 value = { section = "guards", key = "taskWindowBlocked", env = "ANTIHALL_TASK_WINDOW_BLOCKED", aliases = [], default = true }
 
 [task_window.blocked_keep_setting]
