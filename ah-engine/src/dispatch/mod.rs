@@ -33,6 +33,7 @@ pub mod node;
 pub mod notice;
 pub mod plan;
 pub mod prefilter;
+pub mod recorders;
 pub mod shellwords;
 pub mod shrink;
 pub mod spill;
