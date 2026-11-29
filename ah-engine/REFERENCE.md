@@ -14924,6 +14924,17 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `stopmemo.tail_bytes` | `65536` |  |  | How many bytes at the end of the transcript are hashed into the key (its length is always part of it). |
 | `stopmemo.ttl_ms` | `30000` |  |  | How long one remembered answer stays valid, in milliseconds (state no stamp covers, such as time passing, cannot outlive this). |
 
+### recorders.toml / recorders
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `recorders.by_event` | `1 entries` |  |  | A POSITIVE list, per event: the checks that only record state. Listed only after reading the check's script and finding that its path for that event returns allow on every branch (merge-side-pick: record then allow; devswarm-parent-reply-tracker: appends receipts then allow; dispatch-tier: a detached ask then allow). git-audit and codex-quota-detect can block or advise on PostToolUse and are not listed; agent-reminders and devswarm-child-drain deliver messages. |
+| `recorders.enabled` | `1` |  |  | 1 = the checks listed in recorders.by_event answer quiet at once and run after the reply (behind the per-session barrier); 0 = they run before the reply, as every other check. |
+| `recorders.max_pending` | `16` |  |  | How many recorder runs one request may leave behind the reply; a check past it runs before the reply, as usual (counted as recorder_async_dropped, reason inline_full), so the work after a reply stays bounded. |
+| `recorders.outcome_inline_full` | `inline_full` |  |  | Metric recorder_async_dropped reason label: the request already held recorders.max_pending deferred runs, so this check ran before the reply. |
+| `recorders.outcome_said` | `said` |  |  | Metric recorder_async_dropped reason label: a recorder produced output or a non-zero code; it can not reach the already-sent answer, so it was dropped. |
+| `recorders.outcome_undelivered` | `undelivered` |  |  | Metric recorder_async_dropped reason label: the reply was not delivered in time (the client falls back to the Node hooks, which record), so the deferred runs were not made. |
+
 ### mem.toml / mem
 
 | Key | Default | Env override | Unit | What it is |
@@ -16808,6 +16819,10 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `usage_snapshot_stale` | counter | readings | reader | Usage readings ignored because the snapshot was older than ctxbudget.usage_max_stale_ms (GH #981), by reader. |
 | `prefilter` | counter | calls | check, outcome | PreToolUse prefilter outcomes (#969 R1, defaults/prefilter.toml), by check and outcome (skip, run, agree, disagree). |
 | `stopmemo` | counter | calls | event, outcome | Stop memo outcomes (#857 R5/R6, defaults/stopmemo.toml), by event and outcome (hit, miss, stored). |
+| `recorder_async_count` | counter | calls | event, check | Recorder runs made after the reply (#857 R7, defaults/recorders.toml), by event and check. |
+| `recorder_async_dropped` | counter | calls | event, reason | Recorder runs not made after the reply, or whose output was dropped, by event and reason (inline_full, undelivered, said). |
+| `recorder_async_us` | histogram | us | check | Wall time of one recorder run made after the reply, by check: the time the hook no longer waits for. |
+| `recorder_queue_depth` | gauge | runs |  | Recorder runs waiting behind a reply or running, in the whole daemon, when status or metrics is read. |
 | `devswarm_archived_child_kept` | counter | workspaces | reason | Marker-archived children still named by a nudge because the marker is no proof (devswarm.skipArchivedChildren on), by reason (descriptor_newer: both without a session id and the descriptor was written after the marker; session_unknown: the session ids differ or only one side has one). |
 | `devswarm_archived_child_skipped` | counter | workspaces | check, reason | Children left out of a DevSwarm nudge because they are explicitly archived (devswarm.skipArchivedChildren), by check (attention, archive_ready, stale_registry) and reason (app, marker). |
 | `devswarm_inbox_advisory_suppressed` | counter | advisories | kind | Unread-inbox advisories not repeated, by kind (child, own): the unread set was unchanged within the cooldown (#709). |

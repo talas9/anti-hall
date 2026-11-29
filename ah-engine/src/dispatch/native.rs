@@ -234,6 +234,9 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
             let a = if check == crate::defaults::text("upfront.check") {
                 // It has a real table row (and honors --only); emit after all blocking guards are known.
                 Answer::Decided(HookResult::quiet(&e.id), Vec::new())
+            } else if super::recorders::defer(e, check, meta, p) {
+                // #857 R7: a recorder never answers; its run is made after the reply, behind the session barrier
+                Answer::Decided(HookResult::quiet(&e.id), Vec::new())
             } else {
                 prefiltered(e, check, meta, p)
             };
