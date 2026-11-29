@@ -1137,6 +1137,8 @@ fn follow_nudges(env: &Env, st: &mut State) {
             && now.saturating_sub(n.last_sent) >= lim("wake_fallback_ms")
             && live(st, &n.parent)
             && !answered_since_send(env, &mut n)
+            && n.snooze_until <= now
+            && !snoozed(env, st, &a, now) // a snooze holds every send path: its answer proves the nudge was seen
         {
             let r = Reminder {
                 id: format!("{}-{}-q", n.id, n.reminders),
