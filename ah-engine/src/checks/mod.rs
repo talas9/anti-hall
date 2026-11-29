@@ -340,6 +340,7 @@ mod tests {
 
     #[test]
     fn registry_names_are_unique_and_resolvable() {
+        crate::init(); // `get` reads the CHECKS_HOST slot
         let names: Vec<&str> = registry().iter().map(|c| c.name()).collect();
         for n in &names {
             assert_eq!(names.iter().filter(|x| *x == n).count(), 1, "duplicate check {n}");
