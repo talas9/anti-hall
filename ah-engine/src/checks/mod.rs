@@ -50,6 +50,7 @@ pub fn install_host() {
 fn run_env_unmeasured(check: &dyn Check, subject: &Subject<'_>, payload: &Value, opts: &Value, env: &RequestEnv) -> Option<Verdict> {
     crate::script::set_session(payload.get("session_id").and_then(Value::as_str).unwrap_or_default());
     crate::script::set_call(payload);
+    crate::script::set_call_env(env);
     if env.is_incomplete() {
         return Some(crate::script::failed(check.name(), subject.event, crate::defaults::text("script.msg_env_incomplete")));
     }

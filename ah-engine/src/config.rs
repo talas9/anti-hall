@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn a_scratch_state_dir_caps_the_idle_exit_and_the_real_one_does_not() {
-        let scratch = std::env::temp_dir().join("ah-idle-cap-state");
+        let scratch = crate::testtmp::path(format!("ah-idle-cap-state-{}", std::process::id()));
         assert_eq!(idle_exit(1800, 180, &scratch), Some(Duration::from_secs(180)));
         assert_eq!(idle_exit(60, 180, &scratch), Some(Duration::from_secs(60)), "a shorter configured value stays");
         assert_eq!(idle_exit(1800, 0, &scratch), Some(Duration::from_secs(1800)), "0 turns the cap off");

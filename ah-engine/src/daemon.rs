@@ -365,7 +365,8 @@ impl Shared {
         }
         let check = kv(args, "check");
         let mut gauges =
-            vec![("rss_kb", limits::rss_kb() as f64), ("queue_depth", self.depth.load(SeqCst) as f64), ("uptime_s", self.started.elapsed().as_secs() as f64)];
+            vec![("rss_kb", limits::rss_kb() as f64), ("queue_depth", self.depth.load(SeqCst) as f64), ("uptime_s", self.started.elapsed().as_secs() as f64),
+                 ("recorder_queue_depth", crate::dispatch::recorders::depth() as f64)];
         let gs = crate::gate::global().stats();
         gauges.extend([
             ("inject_gate_sessions", gs.sessions as f64),
@@ -1794,6 +1795,7 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
         telemetry::stage_discard();
     }
     crate::delivery::settle(&sh.telemetry, delivered && crate::deadline::in_time());
+    crate::dispatch::recorders::settle(delivered && crate::deadline::in_time()); // #857 R7: the recorders of a delivered reply run after it
     crate::deadline::settle_staged(delivered);
     let res = wire.then(|| if delivered { wait_res(&mut s) } else { ResWait::Missing(defaults::text("wire.why_closed")) });
     if late {
@@ -1903,6 +1905,25 @@ fn next_request(sh: &Shared) -> Option<(crate::overload::Item<UnixStream>, bool)
     }
 }
 
+/// #857 R7: make the recorder runs the reply just delivered left behind, in order, on this worker and outside the request (its deadline
+/// is over, so their state writes land at once). The worker releases the session's barrier only after this.
+fn run_recorders(sh: &Shared) {
+    let ran = crate::dispatch::recorders::run_pending(&|p| {
+        crate::script::set_call(&p.payload);
+        crate::script::set_call_env(&p.meta.env);
+        crate::dispatch::native::run_entry(&p.entry, &p.meta, &p.payload)
+    });
+    if ran.is_empty() {
+        return;
+    }
+    crate::failopen::drain_into(&sh.telemetry);
+    sh.telemetry.with_metrics(|m| {
+        for r in &ran {
+            m.observe("recorder_async_us", &[("check", r.check.as_str())], r.micros);
+        }
+    });
+}
+
 fn worker(sh: Arc<Shared>, idx: usize) {
     note_qos(&sh, crate::qos::apply_self("worker"));
     crate::script::prewarm_patterns();
@@ -1926,7 +1947,10 @@ fn worker(sh: Arc<Shared>, idx: usize) {
         }
         crate::overload::set_request_shed(floor || late);
         sh.busy_since[idx].store(sh.ms() + 1, SeqCst);
+        // #857 R7: recorders may follow the reply only behind a session barrier (the queue is on and the request named its session)
+        crate::dispatch::recorders::begin(crate::overload::enabled() && item.session.is_some());
         let after = serve_conn(item.conn, &sh, wait, item.in_flight);
+        run_recorders(&sh);
         crate::overload::set_request_shed(false);
         if limited {
             sh.limited_running.fetch_sub(1, SeqCst);
@@ -3125,6 +3149,7 @@ mod tests {
         match &prev {
             // SAFETY: as above
             Some(v) => unsafe { std::env::set_var("AH_ENGINE_DIR", v) },
+            // SAFETY: as above
             None => unsafe { std::env::remove_var("AH_ENGINE_DIR") },
         }
         assert!(!loaded, "watchdog exits on a loaded machine (5 per core) latched the crash-loop cooldown");
@@ -3190,7 +3215,7 @@ mod tests {
     /// (The stamp used to be taken after the read, so such an edit was marked seen and never loaded.)
     #[test]
     fn a_rules_edit_during_the_load_is_not_marked_seen() {
-        let d = std::env::temp_dir().join(format!("ah-seen-race-{}", std::process::id()));
+        let d = crate::testtmp::path(format!("ah-seen-race-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let p = d.join("rules.json");
         std::fs::write(&p, r#"{"version":1,"rules":[]}"#).unwrap();
@@ -3215,7 +3240,7 @@ mod tests {
     /// defaults file: 0.13-0.75 s with no connection accepted meanwhile), and the loop starts no second reload while it runs.
     #[test]
     fn a_config_file_change_reloads_off_the_accept_loop() {
-        let d = std::env::temp_dir().join(format!("ah-reload-tick-{}", std::process::id()));
+        let d = crate::testtmp::path(format!("ah-reload-tick-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let paths = crate::cfgstore::Paths { user: d.join("config.toml"), settings: None };
         let mut s = shared();

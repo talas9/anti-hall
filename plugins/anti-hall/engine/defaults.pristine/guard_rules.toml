@@ -149,6 +149,20 @@ value = [
   { id = "task_guard.generic", setting = "", tier = "skill", source = "task_guard.generic_what" },
   { id = "task_guard.idle_rule_idle", setting = "guards.idleRule", tier = "off", source = "idle_rule.what_idle" },
   { id = "task_guard.idle_rule_open", setting = "guards.idleRule", tier = "off", source = "idle_rule.what_open" },
+  { id = "task_guard.idle_rule_lapsed", setting = "guards.idleRule", tier = "off", source = "idle_rule.what_lapsed" },
+  { id = "task_window.format", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_format" },
+  { id = "task_window.dup", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_dup" },
+  { id = "task_window.full", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_full" },
+  { id = "task_window.order", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_order" },
+  { id = "task_window.owner", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_owner" },
+  { id = "task_window.blocked", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_blocked" },
+  { id = "task_window.drift", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_drift" },
+  { id = "task_window.import", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_import" },
+  { id = "task_window.backlog_dup", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_backlog_dup" },
+  { id = "cache_wait.bash", setting = "", tier = "skill", source = "cache_wait.msg_what_bash" },
+  { id = "cache_wait.tool", setting = "", tier = "skill", source = "cache_wait.msg_what_tool" },
+  { id = "edit_guard.foreign", setting = "", tier = "skill", source = "edit_guard.msg_foreign_what" },
+  { id = "ctxbudget.refresh", setting = "", tier = "skill", source = "ctxbudget.refresh_what" },
   { id = "reply_length.block", setting = "guards.styleRule", tier = "off", source = "reply_length.msg_what" },
   { id = "nudge_ladder.first_fire", setting = "nudges.enabled", tier = "off", source = "nudges.msg_first_fire" },
   { id = "nudge_ladder.escalated", setting = "nudges.enabled", tier = "off", source = "nudges.msg_escalated" },
@@ -181,9 +195,14 @@ value = [
 ]
 
 [guard_rules.exempt]
-doc = "Defaults keys that look like a block text (a key named what, or an inline what table) but are not rows of their own: setup, error-context and diagnostic wording, and the ranked variants of the advisor plan and retry texts (rows advisor.plan and advisor.retry), and the block-tier variant of the runtime Stop block (row silent_nudge.runtime)."
+doc = "Defaults keys that look like a block text (a key named what, or an inline what table) but are not rows of their own: setup, error-context and diagnostic wording, and the ranked variants of the advisor plan and retry texts (rows advisor.plan and advisor.retry), the block-tier variant of the runtime Stop block (row silent_nudge.runtime), and the overload.what_* metric label names (a label value, not an instruction to the agent)."
 value = [
   "silent_nudge.msg_rt_block_what",
+  "overload.what_evicted",
+  "overload.what_rejected",
+  "overload.what_limited",
+  "overload.what_shed_mode",
+  "overload.what_timed_out",
   "advisor.msg_plan_what_lower",
   "advisor.msg_plan_what_unknown",
   "advisor.msg_retry_what_lower",

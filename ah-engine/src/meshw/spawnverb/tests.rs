@@ -48,7 +48,7 @@ fn run(configured: Option<&str>, rest: &[&str], repo: &Repo, extra_env: &[(&str,
     for (k, v) in extra_env {
         env.insert((*k).into(), (*v).into());
     }
-    let home = std::env::temp_dir().join(format!("ah-spawn-fallback-{}-{}", std::process::id(), repo.calls.borrow().len()));
+    let home = crate::testtmp::path(format!("ah-spawn-fallback-{}-{}", std::process::id(), repo.calls.borrow().len()));
     std::fs::create_dir_all(&home).unwrap();
     let inv = Inv { home: home.clone(), write_home: home, env, cwd: "/".into(), now: 1, stdin: None, store_override: None };
     let ans = create_with(&inv, rest, "feat-x", repo).expect("the verb answers");
@@ -120,7 +120,7 @@ fn the_setting_turns_the_fallback_off() {
 /// The nothing-created answer: ok:false, created:false, exit 2, an error that opens with the verdict and a retry that is the exact command.
 #[test]
 fn the_nothing_created_answer_says_so_and_gives_the_retry() {
-    let ans = nothing_created(s("spawn"), "feat-x", &["-p", "go", "a b", "-s", "main"], "boom", OVal::Null, OVal::Null, None, None);
+    let ans = nothing_created(s("spawn"), "feat-x", &["-p", "go", "a b", "-s", "main"], "boom", OVal::Null, OVal::Null, (None, None));
     let out = OVal::parse(ans.stdout.trim()).unwrap();
     assert_eq!(ans.code, 2);
     assert_eq!(out.get("ok"), Some(&OVal::Bool(false)));

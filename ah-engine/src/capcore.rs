@@ -145,14 +145,26 @@ pub(crate) fn capacity_norm_cfg(cfg: &defaults::V) -> Option<shellwords::Cfg> {
 /// when its shell command matches a hold rule (an irreversible or shared-remote action: a push, a merge, a recursive delete, a deploy,
 /// a publish), which is held with a reason and a retry hint; `None` for anything else (read-only or a reversible local change), which
 /// passes with the capacity notice. The classes are config, never code; a rule that does not compile is skipped and logged.
-pub(crate) fn capacity_hold(payload: &Value) -> Option<String> {
-    capacity_decide(payload).rule
+pub(crate) fn capacity_hold(payload: &Value, env: &crate::reqenv::RequestEnv) -> Option<String> {
+    capacity_decide_in(payload, env).rule
+}
+
+/// [`capacity_decide_in`] with the environment of this process, for tests only: the engine answers a request with the request's own
+/// environment (D76), never the process's.
+#[cfg(test)]
+pub(crate) fn capacity_decide(payload: &Value) -> Decision {
+    capacity_decide_in(payload, &crate::reqenv::RequestEnv::capture())
+}
+
+/// The environment variable `name` of `env` as an OS string: the home and PATH lookups of the hold reader read the request's.
+fn env_os<'a>(env: &'a crate::reqenv::RequestEnv, name: &str) -> Option<&'a std::ffi::OsStr> {
+    Some(name).filter(|n| !n.is_empty()).and_then(|n| env.get(n)).map(std::ffi::OsStr::new)
 }
 
 /// [`capacity_hold`] with how it was decided. The rules match the raw command and the command read the way the shell reads it
 /// (#907: in-word quotes and backslashes gone, only an unquoted separator splits, the free text of a gh pr/issue/release command
 /// blanked); a git subcommand that is no known one (an alias, an external command) is held under its own rule.
-pub(crate) fn capacity_decide(payload: &Value) -> Decision {
+pub(crate) fn capacity_decide_in(payload: &Value, env: &crate::reqenv::RequestEnv) -> Decision {
     let none = Decision { rule: None, normalised: false, text_exempt: false, via: None, exempt: Vec::new() };
     let cfg = defaults::raw("dispatch.capacity_hold");
     let Some(tool) = payload.get("tool_name").and_then(Value::as_str) else { return none };
@@ -163,6 +175,14 @@ pub(crate) fn capacity_decide(payload: &Value) -> Decision {
     let field = cfg.get("field").and_then(|v| v.as_str()).unwrap_or_default();
     let Some(command) = payload.get("tool_input").and_then(|i| i.get(field)).and_then(Value::as_str) else { return none };
     let Some(rules) = cfg.get("rules").and_then(|v| v.as_table()) else { return none };
+    // an environment that cannot be trusted (no HOME, dropped over the cap) cannot say what the reader's home and PATH lookups
+    // would find, so the call is held as one that can not be read, never passed unchecked
+    if env.is_incomplete() {
+        let rule = cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default();
+        if !rule.is_empty() {
+            return Decision { rule: Some(rule.to_string()), normalised: true, text_exempt: false, via: None, exempt: Vec::new() };
+        }
+    }
     let ncfg = capacity_norm_cfg(cfg);
     let mut exempt: Vec<&'static str> = Vec::new();
     let mut norm = ncfg.as_ref().and_then(|c| shellwords::normalise(command, c));
@@ -174,18 +194,18 @@ pub(crate) fn capacity_decide(payload: &Value) -> Decision {
     }
     // the parsed read exemption: a list of plain reads and engine-local verbs, read word by word (a `cd` in front, an allowed
     // variable in an argument, `E=<the engine binary>; "$E" <local verb>`), each pipeline matched by the same read pattern
-    if ncfg.as_ref().is_some_and(|c| capacity_parsed_read(cfg, command, c)) {
+    if ncfg.as_ref().is_some_and(|c| capacity_parsed_read(cfg, command, c, env)) {
         exempt.push("parsed_read");
         return Decision { exempt, ..none };
     }
     // #971: a list the exemption could not pass as a whole has its engine-local calls masked out (`parsed.mask`), so the rest of
     // it is decided as it would be without them: an engine-local call is no reason to hold what passes on its own
-    let masked = ncfg.as_ref().and_then(|c| capacity_mask(cfg, command, c));
+    let masked = ncfg.as_ref().and_then(|c| capacity_mask(cfg, command, c, env));
     let command = masked.as_deref().unwrap_or(command);
     if masked.is_some() {
         exempt.push("parsed_mask");
         norm = ncfg.as_ref().and_then(|c| shellwords::normalise(command, c));
-        if capacity_read_only(cfg, norm.as_ref().map_or(command, |n| n.text.as_str())) || ncfg.as_ref().is_some_and(|c| capacity_parsed_read(cfg, command, c)) {
+        if capacity_read_only(cfg, norm.as_ref().map_or(command, |n| n.text.as_str())) || ncfg.as_ref().is_some_and(|c| capacity_parsed_read(cfg, command, c, env)) {
             return Decision { exempt, ..none };
         }
     }
@@ -229,8 +249,8 @@ pub(crate) fn capacity_decide(payload: &Value) -> Decision {
         // #969: an engine call the parsed exemption did not pass (a verb off the local list, or a list it can not read); only a
         // command word counts, never an argument that names the engine
         let unlisted = cfg.get("parsed").and_then(|p| p.get("unlisted_rule")).and_then(|v| v.as_str()).unwrap_or_default();
-        let home = Some(ncfg.ro_home.as_str()).filter(|h| !h.is_empty()).and_then(std::env::var_os);
-        if !unlisted.is_empty() && n.cmds.iter().any(|c| shellwords::is_engine_program(c, ncfg, home.as_deref())) {
+        let home = env_os(env, &ncfg.ro_home);
+        if !unlisted.is_empty() && n.cmds.iter().any(|c| shellwords::is_engine_program(c, ncfg, home)) {
             return Decision { rule: Some(unlisted.to_string()), normalised: false, text_exempt: false, via: Some("engine_unlisted"), exempt };
         }
         if n.git_unknown.is_some() {
@@ -249,7 +269,7 @@ pub(crate) fn capacity_decide(payload: &Value) -> Decision {
         let unknown = cfg.get("unknown");
         let rule = unknown.and_then(|u| u.get("rule")).and_then(|v| v.as_str()).unwrap_or_default();
         let lookup = unknown.and_then(|u| u.get("path_lookup")).and_then(|v| v.as_integer()) != Some(0);
-        let path = std::env::var_os(unknown.and_then(|u| u.get("path_env")).and_then(|v| v.as_str()).unwrap_or_default());
+        let path = env_os(env, unknown.and_then(|u| u.get("path_env")).and_then(|v| v.as_str()).unwrap_or_default());
         let dirs = shellwords::dirs(
             payload.get(cfg.get("script").and_then(|s| s.get("cwd_field")).and_then(|v| v.as_str()).unwrap_or_default()).and_then(Value::as_str),
             &n.cds,
@@ -258,7 +278,7 @@ pub(crate) fn capacity_decide(payload: &Value) -> Decision {
         let mut local: Vec<String> = Vec::new();
         let mut unresolved = false;
         for c in &n.unknown_cmds {
-            if lookup && shellwords::on_path(c, path.as_deref()) {
+            if lookup && shellwords::on_path(c, path) {
                 continue;
             }
             match shellwords::local_tool(c, &dirs, &ncfg.local_dirs, &ncfg.repo_marker).filter(|_| lookup) {
@@ -269,7 +289,7 @@ pub(crate) fn capacity_decide(payload: &Value) -> Decision {
         if !local.is_empty() {
             exempt.push("local_tool");
         }
-        if let Some(mut d) = capacity_script(cfg, payload, n, ncfg, rules, &local, &mut exempt) {
+        if let Some(mut d) = capacity_script(cfg, payload, n, ncfg, rules, &local, &mut exempt, env) {
             exempt.append(&mut d.exempt);
             d.exempt = exempt;
             return d;
@@ -294,6 +314,7 @@ pub(crate) fn capacity_decide(payload: &Value) -> Decision {
 /// `max_bytes` but within `script.scan_bytes` is matched as written by the `script.scan_rules`. A script that is still bigger, binary or
 /// unreadable is held under `script.rule_unread` only when the command is otherwise risky-looking (it matches `script.risky`); a
 /// path that is no file, or reading off (`max_bytes` 0), holds nothing.
+#[allow(clippy::too_many_arguments)] // the request's environment joins the call, the config and the parsed command
 pub(crate) fn capacity_script(
     cfg: &defaults::V,
     payload: &Value,
@@ -302,6 +323,7 @@ pub(crate) fn capacity_script(
     rules: &[(&str, defaults::V)],
     local: &[String],
     exempt: &mut Vec<&'static str>,
+    env: &crate::reqenv::RequestEnv,
 ) -> Option<Decision> {
     let sc = cfg.get("script")?;
     let int = |k: &str| sc.get(k).and_then(|v| v.as_integer()).and_then(|v| usize::try_from(v).ok()).unwrap_or_default();
@@ -309,9 +331,9 @@ pub(crate) fn capacity_script(
     let skip: Vec<&str> = sc.get("body_skip").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
     let raw_rules: Vec<&str> = sc.get("raw_rules").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
     let scan_rules: Vec<&str> = sc.get("scan_rules").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
-    let home = Some(text("home_env")).filter(|k| !k.is_empty()).and_then(std::env::var_os);
-    let dirs = shellwords::dirs(payload.get(text("cwd_field")).and_then(Value::as_str), &n.cds, home.as_deref());
-    let ro_home = Some(ncfg.ro_home.as_str()).filter(|h| !h.is_empty()).and_then(std::env::var_os);
+    let home = env_os(env, text("home_env"));
+    let dirs = shellwords::dirs(payload.get(text("cwd_field")).and_then(Value::as_str), &n.cds, home);
+    let ro_home = env_os(env, &ncfg.ro_home);
     let compile = |pat: &str| regex::RegexBuilder::new(pat).case_insensitive(true).build().ok();
     let trusted: Vec<(&str, &str)> = sc
         .get("trusted")
@@ -338,7 +360,7 @@ pub(crate) fn capacity_script(
         }
         seen.push(path.clone());
         // #969: the engine's own binary is no script (far over the read cap: it would be held as unread)
-        if shellwords::is_engine_program(&path, ncfg, home.as_deref()) {
+        if shellwords::is_engine_program(&path, ncfg, home) {
             if !exempt.contains(&"engine_program") {
                 exempt.push("engine_program");
             }
@@ -347,7 +369,7 @@ pub(crate) fn capacity_script(
         // #928: a script on the trusted list (its repo-relative path matches an entry's glob AND its content hash is the entry's) is
         // not matched; any edit changes the hash and the script is checked like any other
         if !trusted.is_empty() {
-            let id = shellwords::script_identity(&path, &dirs, home.as_deref(), int("trusted_max_bytes"), &ncfg.repo_marker);
+            let id = shellwords::script_identity(&path, &dirs, home, int("trusted_max_bytes"), &ncfg.repo_marker);
             if let Some((rel, bytes)) = id {
                 let sha = crate::hex::sha256_hex(&bytes);
                 if trusted.iter().any(|(g, h)| shellwords::glob_match(g, &rel) && h.eq_ignore_ascii_case(&sha)) {
@@ -358,7 +380,7 @@ pub(crate) fn capacity_script(
                 }
             }
         }
-        match shellwords::read_script(&path, &dirs, home.as_deref(), int("max_bytes"), int("scan_bytes")) {
+        match shellwords::read_script(&path, &dirs, home, int("max_bytes"), int("scan_bytes")) {
             shellwords::Script::Text(body) => {
                 let norm = shellwords::normalise(&body, ncfg);
                 let texts: Vec<&str> = match &norm {
@@ -383,8 +405,8 @@ pub(crate) fn capacity_script(
                 let unlisted = cfg.get("parsed").and_then(|p| p.get("unlisted_rule")).and_then(|v| v.as_str()).unwrap_or_default();
                 if !unlisted.is_empty()
                     && !skip.contains(&unlisted)
-                    && norm.as_ref().is_some_and(|nb| nb.cmds.iter().any(|c| shellwords::is_engine_program(c, ncfg, ro_home.as_deref())))
-                    && !capacity_parsed_read(cfg, &body, ncfg)
+                    && norm.as_ref().is_some_and(|nb| nb.cmds.iter().any(|c| shellwords::is_engine_program(c, ncfg, ro_home)))
+                    && !capacity_parsed_read(cfg, &body, ncfg, env)
                 {
                     return held(unlisted);
                 }
@@ -488,9 +510,9 @@ pub(crate) fn capacity_read_only(cfg: &defaults::V, command: &str) -> bool {
 /// each of which is a plain read the whole of which matches the read pattern, or an engine-local verb whose pipe tail does or is a
 /// `parsed.tail_ok` filter (`| jq ..`) and each of whose redirections matches `parsed.redirs` and not `parsed.redirs_unless` (#971).
 /// Fails closed: a list that can not be read, or no pipeline at all, exempts nothing.
-pub(crate) fn capacity_parsed_read(cfg: &defaults::V, command: &str, ncfg: &shellwords::Cfg) -> bool {
-    let home = Some(ncfg.ro_home.as_str()).filter(|h| !h.is_empty()).and_then(std::env::var_os);
-    let Some(parts) = shellwords::read_only_parts(command, ncfg, home.as_deref()) else { return false };
+pub(crate) fn capacity_parsed_read(cfg: &defaults::V, command: &str, ncfg: &shellwords::Cfg, env: &crate::reqenv::RequestEnv) -> bool {
+    let home = env_os(env, &ncfg.ro_home);
+    let Some(parts) = shellwords::read_only_parts(command, ncfg, home) else { return false };
     if parts.is_empty() || !parts.iter().all(|p| capacity_part_ok(cfg, p)) {
         return false;
     }
@@ -532,10 +554,10 @@ pub(crate) fn capacity_part_ok(cfg: &defaults::V, part: &shellwords::Part) -> bo
 /// #971: `command` with each engine-local call that passes ([`shellwords::local_spans`], [`capacity_part_ok`]) replaced by
 /// `parsed.mask` (a no-op command), `None` when there is none (or `mask` is empty: off). A call that writes a file
 /// ([`capacity_writes`]) is never masked: what it writes may run. The ah-hook launcher applies the same keys.
-pub(crate) fn capacity_mask(cfg: &defaults::V, command: &str, ncfg: &shellwords::Cfg) -> Option<String> {
+pub(crate) fn capacity_mask(cfg: &defaults::V, command: &str, ncfg: &shellwords::Cfg, env: &crate::reqenv::RequestEnv) -> Option<String> {
     let mask = cfg.get("parsed").and_then(|p| p.get("mask")).and_then(|v| v.as_str()).filter(|m| !m.is_empty())?;
-    let home = Some(ncfg.ro_home.as_str()).filter(|h| !h.is_empty()).and_then(std::env::var_os);
-    let spans: Vec<_> = shellwords::local_spans(command, ncfg, home.as_deref())?
+    let home = env_os(env, &ncfg.ro_home);
+    let spans: Vec<_> = shellwords::local_spans(command, ncfg, home)?
         .into_iter()
         .filter(|(_, p)| capacity_part_ok(cfg, p) && !capacity_writes(cfg, p))
         .collect();
@@ -578,7 +600,8 @@ pub(crate) fn capacity_tail_ok(cfg: &defaults::V, tail: &str) -> bool {
 /// The answer for a guard call no check could decide for lack of capacity: held (exit 2, `dispatch.msg_capacity_hold`, a reason and a
 /// retry hint) when [`capacity_hold`] puts it in a hold class, else `None` (it passes).
 pub(crate) fn capacity_held(event: &str, payload: &Value) -> Option<Outcome> {
-    let d = capacity_decide(payload);
+    // the hook client's own call: its process environment IS the host's
+    let d = capacity_decide_in(payload, &crate::reqenv::RequestEnv::capture());
     for e in &d.exempt {
         note(Note::Advisory("capacity_hold", e));
     }

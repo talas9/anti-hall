@@ -650,7 +650,7 @@ pub fn unanswered(name: &str, event: &str) -> Verdict {
 /// A call in a hold class of `dispatch.capacity_hold` (a push, merge, delete, deploy) on a guard event is held, never let through
 /// unchecked: [`failed`], the check's own failure policy.
 fn starved_verdict(name: &str, event: &str, payload: &Value, why: &str) -> Verdict {
-    if !crate::capcore::capacity_open() || (defaults::list("dispatch.guard_events").contains(&event) && crate::capcore::capacity_hold(payload).is_some()) {
+    if !crate::capcore::capacity_open() || (defaults::list("dispatch.guard_events").contains(&event) && CALL_ENV.with(|e| crate::capcore::capacity_hold(payload, &e.borrow()).is_some())) {
         return failed(name, event, why);
     }
     crate::discard::note("script_error", &format!("{name}: {why}"));
@@ -662,6 +662,9 @@ thread_local! {
     /// The tool call the request on this thread is deciding (its `tool_name` and `tool_input`), set by [`set_call`]; `None` when the
     /// payload is no tool call. Read by [`read_only_call`] so a closed guard that cannot answer is told what the call was.
     static CALL: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+    /// The environment of the request on this thread ([`set_call_env`]): the hold reader's home and PATH lookups read it, never the
+    /// daemon's own (D76). Unset it is an incomplete environment, so a call is held as one that cannot be read, never passed unchecked.
+    static CALL_ENV: std::cell::RefCell<crate::reqenv::RequestEnv> = std::cell::RefCell::new(crate::reqenv::RequestEnv::incomplete());
 }
 
 /// Names the tool call the request on this thread is deciding (a payload without a `tool_name` clears it), so a guard that cannot
@@ -671,22 +674,27 @@ pub fn set_call(payload: &Value) {
     CALL.with(|c| *c.borrow_mut() = call);
 }
 
+/// Names the environment of the request on this thread, with [`set_call`]: what the hold reader reads its home and PATH from.
+pub fn set_call_env(env: &crate::reqenv::RequestEnv) {
+    CALL_ENV.with(|e| *e.borrow_mut() = env.clone());
+}
+
 /// Whether `name` is risk-weighted (`script.failure_risk_weighted`) and `payload` is a call outside every hold class of
 /// `dispatch.capacity_hold` (a push, a merge, a delete, a deploy ...): a read-only or reversible call. Only a call of a tool the
 /// hold rules read (`dispatch.capacity_hold.tools`) is judged; any other stays with the check's failure mode.
-pub fn read_only_call_of(name: &str, payload: &Value) -> bool {
+pub fn read_only_call_of(name: &str, payload: &Value, env: &crate::reqenv::RequestEnv) -> bool {
     let weighted = defaults::list("script.failure_risk_weighted");
     if !weighted.contains(&name) {
         return false;
     }
     let tools = defaults::raw("dispatch.capacity_hold").get("tools").and_then(|v| v.as_array());
     let judged = payload.get("tool_name").and_then(Value::as_str).is_some_and(|t| tools.into_iter().flatten().any(|x| x.as_str() == Some(t)));
-    judged && crate::capcore::capacity_hold(payload).is_none()
+    judged && crate::capcore::capacity_hold(payload, env).is_none()
 }
 
 /// [`read_only_call_of`] for the call of the request this thread is deciding ([`set_call`]).
 fn read_only_call(name: &str) -> bool {
-    CALL.with(|c| c.borrow().as_ref().is_some_and(|p| read_only_call_of(name, p)))
+    CALL.with(|c| c.borrow().as_ref().is_some_and(|p| CALL_ENV.with(|e| read_only_call_of(name, p, &e.borrow()))))
 }
 
 /// Whether check `name` on `event` fails closed for the call in hand: its failure mode is `closed`, the event is a guard event, and
@@ -1296,7 +1304,7 @@ pub fn expand_now(s: &str, now_ms: f64) -> String {
 }
 
 #[cfg(test)]
-mod golden;
+pub(crate) mod golden;
 #[cfg(test)]
 #[path = "ladder_kinds/tests.rs"]
 mod ladder_kinds;

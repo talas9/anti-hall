@@ -485,6 +485,7 @@ fn only_pre_tool_use_guards_fail_closed_and_a_stop_or_session_start_check_never_
 fn a_starved_closed_guard_lets_the_call_through_but_a_failed_one_still_blocks() {
     assert_eq!(super::failure_mode("git"), defaults::text("script.failure_mode_closed"));
     assert!(crate::capcore::capacity_open(), "the shipped capacity path is open");
+    super::set_call_env(&RequestEnv::capture());
     for event in defaults::list("dispatch.guard_events") {
         let read = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "git status --porcelain"}});
         let push = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "git push --force origin main"}});
@@ -3557,6 +3558,42 @@ mod claim_evidence_guard {
         for (i, reply) in ["The check passes.", "All checks pass and it is merged.", "CI is green."].iter().enumerate() {
             assert!(held(&format!("ce-report-{i}"), reply), "a reported result is still held: {reply}");
         }
+    }
+
+    /// Field reports 2026-11-28: a quoted phrase that is MENTIONED ("the \"check passes\" claim") is no claim; a bare quoted claim still is.
+    #[test]
+    fn a_quoted_mention_of_a_claim_phrase_is_no_claim_but_a_quoted_claim_still_is() {
+        let held = |tag: &str, reply: &str| {
+            let lines = [json!({"type": "user", "message": {"role": "user", "content": "go"}}), assistant("m1", reply, &[])];
+            blocked(&stop(tag, &lines, reply, &[], json!({})).0).is_some()
+        };
+        for (i, reply) in [
+            "The \"check passes\" claim false positive couldn't be reproduced.",
+            "The \"all tests pass\" phrase was the trigger.",
+            "A false positive on \u{201c}tests pass\u{201d} in the quoted text.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert!(!held(&format!("ce-mention-{i}"), reply), "a mention is no claim: {reply}");
+        }
+        for (i, reply) in ["CI is \"green\".", "\"All tests pass.\"", "I checked, and \"tests pass\".", "The phrase \"tests pass\" holds now."].iter().enumerate() {
+            assert!(held(&format!("ce-quoted-claim-{i}"), reply), "a quoted claim is still held: {reply}");
+        }
+    }
+
+    /// Field report 2026-11-28: the engine's own doctor and an update dry run are checks that count as evidence for "checks passed".
+    #[test]
+    fn the_engine_doctor_and_an_update_dry_run_back_a_checks_passed_claim() {
+        let reply = "61 checks passed.";
+        let held = |tag: &str, cmd: &str| {
+            let lines = [json!({"type": "user", "message": {"role": "user", "content": "go"}}), assistant("m1", reply, &[cmd])];
+            blocked(&stop(tag, &lines, reply, &[], json!({})).0).is_some()
+        };
+        assert!(!held("ce-doctor", "~/.anti-hall/ah-engine/bin/ah-engine doctor"));
+        assert!(!held("ce-update-dry", "ah-engine engine-update --channel stable --dry-run"));
+        assert!(held("ce-update-real", "ah-engine engine-update --channel stable"), "only the dry run is a check");
+        assert!(held("ce-unrelated", "ls -la"), "an unrelated command backs nothing");
     }
 
     /// Field report 0.3.32: a result word inside a sentence that already hedges it ("likely") is no flat claim.
@@ -7162,6 +7199,7 @@ fn shared_includes_are_compiled_once_and_a_steady_load_never_reloads() {
 #[test]
 fn a_closed_guard_that_cannot_answer_holds_only_risky_calls() {
     let bash = |c: &str| json!({"tool_name": "Bash", "tool_input": {"command": c}});
+    super::set_call_env(&RequestEnv::capture());
     let blocked = |name: &str, p: &Value| {
         super::set_call(p);
         let a = matches!(super::unanswered(name, "PreToolUse"), Verdict::Block(_));

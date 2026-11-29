@@ -454,7 +454,7 @@ mod tests {
         crate::discard::harmless(std::fs::remove_file(&count));
         // the probe blocks on a gate file, so "the request never waits on the warm worker" is proved by structure (the request has
         // returned while the worker is still held), not by how long a cold start happens to take on a loaded machine
-        let gate = std::env::temp_dir().join(format!("ah-sp-warm-gate-{}", std::process::id()));
+        let gate = crate::testtmp::path(format!("ah-sp-warm-gate-{}", std::process::id()));
         crate::discard::harmless(std::fs::remove_file(&gate));
         let env = fake_python(
             "warm",

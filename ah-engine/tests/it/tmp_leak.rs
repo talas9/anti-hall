@@ -1,6 +1,8 @@
 //! Temp-directory leak regression: a test process that makes scratch directories through `tmpsweep::scratch` leaves none behind,
 //! on a normal run and on a failing one, and the start-up sweep removes only its own old entries.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report
+use crate::common::testtmp;
+
 use ah_engine::tmpsweep;
 use std::process::Command;
 use std::time::{Duration, SystemTime};
@@ -23,7 +25,7 @@ fn entries(dir: &std::path::Path) -> usize {
 }
 
 fn run_child(mode: &str) -> usize {
-    let tmp = std::env::temp_dir().join(format!("ah-tmpleak-parent-{mode}-{}", std::process::id()));
+    let tmp = testtmp::path(format!("ah-tmpleak-parent-{mode}-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
     let before = entries(&tmp);
     let out = Command::new(std::env::current_exe().unwrap())
@@ -51,7 +53,7 @@ fn a_failing_run_leaves_no_temp_entries() {
 
 #[test]
 fn the_sweep_removes_only_old_entries_with_a_listed_prefix() {
-    let root = std::env::temp_dir().join(format!("ah-tmpleak-sweep-{}", std::process::id()));
+    let root = testtmp::path(format!("ah-tmpleak-sweep-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let old = SystemTime::now() - Duration::from_secs(7200);
     let mk = |name: &str, aged: bool| {

@@ -16,7 +16,7 @@ struct Home {
 
 impl Home {
     fn new(name: &str) -> Home {
-        let dir = std::env::temp_dir().join(format!("aha-709-{name}-{}", std::process::id()));
+        let dir = crate::common::testtmp::path(format!("aha-709-{name}-{}", std::process::id()));
         ah_engine::discard::harmless(std::fs::remove_dir_all(&dir));
         std::fs::create_dir_all(dir.join("home/.anti-hall/ah-engine")).unwrap();
         Home { dir }
@@ -106,7 +106,7 @@ struct Primary {
 
 impl Primary {
     fn new(name: &str) -> Primary {
-        let dir = std::env::temp_dir().join(format!("aha-709-own-{name}-{}", std::process::id()));
+        let dir = crate::common::testtmp::path(format!("aha-709-own-{name}-{}", std::process::id()));
         ah_engine::discard::harmless(std::fs::remove_dir_all(&dir));
         let repo = dir.join("repo");
         std::fs::create_dir_all(&repo).unwrap();

@@ -33,9 +33,12 @@ pub mod native;
 pub mod node;
 pub mod notice;
 pub mod plan;
+pub mod prefilter;
+pub mod recorders;
 pub mod shellwords;
 pub mod shrink;
 pub mod spill;
+pub mod stopmemo;
 pub mod stopchan;
 
 pub use crate::client::stoploop;
@@ -673,6 +676,7 @@ fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele
     let parsed = complete.then(|| serde_json::from_str::<Value>(raw).ok()).flatten();
     let p = parsed.clone().unwrap_or(Value::Null);
     crate::script::set_call(&p);
+    crate::script::set_call_env(&crate::reqenv::RequestEnv::capture());
     let mut pre_err = String::new();
     let entries = if guard {
         table::select_guarded(&args.host, &args.event, &p, args.tool.as_deref())
@@ -826,7 +830,7 @@ fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele
     };
     // a closed guard of a risk-weighted kind (`script.failure_risk_weighted`) lets a read-only call through when it gave no answer,
     // whatever `guards.failOpenNonSafety` says: only an irreversible or shared-remote action is held
-    let fails_open = |e: &table::Entry| fails_open(e) || e.check.as_deref().is_some_and(|c| crate::script::read_only_call_of(c, &p));
+    let fails_open = |e: &table::Entry| fails_open(e) || e.check.as_deref().is_some_and(|c| crate::script::read_only_call_of(c, &p, &crate::reqenv::RequestEnv::capture()));
     let mut blocking: Vec<usize> = Vec::new();
     let mut results: Vec<Option<combine::HookResult>> = vec![None; entries.len()];
     let mut shadow_results: Vec<Option<combine::HookResult>> = vec![None; entries.len()];
@@ -1128,7 +1132,25 @@ fn on_panic(event: &str, guard: bool) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capcore::{capacity_decide, capacity_hold, capacity_norm_cfg, capacity_read_only};
+    use crate::capcore::{capacity_decide, capacity_decide_in, capacity_norm_cfg, capacity_read_only};
+
+    /// D76: the hold reader's home lookup reads the request's environment, never the process's; an incomplete one holds.
+    #[test]
+    fn capacity_decide_reads_the_request_home_not_the_process_home() {
+        let tmp = crate::testtmp::path(format!("ah-d76-home-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_dir_all(&tmp)); // keep: this test's own scratch dir, named by pid
+        let (with_script, without) = (tmp.join("a"), tmp.join("b"));
+        std::fs::create_dir_all(&with_script).unwrap();
+        std::fs::create_dir_all(&without).unwrap();
+        std::fs::write(with_script.join("risky.sh"), "git push origin main\n").unwrap();
+        let call = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "bash ~/risky.sh"}});
+        let at = |dir: &std::path::Path| capacity_decide_in(&call, &crate::reqenv::RequestEnv::from_pairs([("HOME", dir.to_string_lossy().to_string())]));
+        let held = at(&with_script);
+        assert!(held.rule.is_some(), "the script under the REQUEST's home is read and held: {:?}", held.exempt);
+        assert!(at(&without).rule != held.rule, "another request home has no such script, so the answer differs");
+        let incomplete = capacity_decide_in(&call, &crate::reqenv::RequestEnv::incomplete());
+        assert!(incomplete.rule.is_some(), "an incomplete request environment is held, never passed");
+    }
 
     /// #882: a guard call no check could decide for lack of capacity is held only when it falls in a hold class
     /// (dispatch.capacity_hold): never-allowed actions in their usual spellings (a force push behind `git -C`/env prefixes/`+ref`,
@@ -1136,7 +1158,7 @@ mod tests {
     /// rows) are held; reads and local changes pass.
     #[test]
     fn capacity_hold_catches_risky_spellings_and_passes_reads() {
-        let class = |c: &str| capacity_hold(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}));
+        let class = |c: &str| capacity_decide(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}})).rule;
         for held in [
             "git push --force origin main",
             "git -C /x push -f",
@@ -1204,7 +1226,7 @@ mod tests {
             assert_eq!(class(pass), None, "passes: {pass}");
         }
         let write = serde_json::json!({"tool_name": "Read", "tool_input": {"file_path": "/x"}});
-        assert_eq!(capacity_hold(&write), None, "a tool outside dispatch.capacity_hold.tools passes");
+        assert_eq!(capacity_decide(&write).rule, None, "a tool outside dispatch.capacity_hold.tools passes");
     }
 
     /// #901/#904: the shared corpus (tests/fixtures/capacity_hold_corpus.txt, also run through the ah-hook launcher): every spelling
@@ -1212,7 +1234,7 @@ mod tests {
     /// plain read that only names the words passes. A held case that passes is a fail-open.
     #[test]
     fn capacity_hold_corpus_holds_every_risky_spelling_and_passes_plain_reads() {
-        let class = |c: &str| capacity_hold(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}));
+        let class = |c: &str| capacity_decide(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}})).rule;
         let (mut held, mut passed, mut wrong) = (0, 0, Vec::<String>::new());
         let fix = crate::repo::root().join("tests/fixtures/capacity_scripts").to_string_lossy().into_owned();
         let fix = fix.as_str();
@@ -1269,8 +1291,8 @@ mod tests {
         // the unchanged file, from the checkout and from a copy at the same relative path in another repo
         let at = d("bash ah-engine/test.sh", repo);
         assert_eq!((at.rule, at.exempt), (None, vec!["trusted_script"]), "the seeded test script is trusted at its current hash");
-        let tmp = std::env::temp_dir().join(format!("ah-928-trust-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp); // keep: this test's own scratch dir, named by pid
+        let tmp = crate::testtmp::path(format!("ah-928-trust-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_dir_all(&tmp)); // keep: this test's own scratch dir, named by pid
         std::fs::create_dir_all(tmp.join("ah-engine")).unwrap();
         std::fs::create_dir_all(tmp.join("other")).unwrap();
         std::fs::write(tmp.join(".git"), "gitdir: x").unwrap();
@@ -1298,7 +1320,7 @@ mod tests {
     /// when the command looks risky, and plain reads and local work pass.
     #[test]
     fn capacity_hold_reads_scripts_inline_code_and_unknown_names_and_counts_the_class() {
-        let dir = std::env::temp_dir().join(format!("ah-920-hold-{}", std::process::id()));
+        let dir = crate::testtmp::path(format!("ah-920-hold-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cap = defaults::raw("dispatch.capacity_hold").get("script").and_then(|s| s.get("max_bytes")).and_then(|v| v.as_integer()).unwrap() as usize;
         std::fs::write(dir.join("push.sh"), "#!/bin/sh\ngit push origin main\n").unwrap();
@@ -1423,10 +1445,12 @@ mod tests {
         assert!(capacity_norm_cfg(shipped).is_some());
     }
 
-    /// The two copies of the shell-word module (the engine's and the launcher's) are one file.
+    /// The two copies of the shell-word module (the engine's and the launcher's) are one file up to the test module (the engine's
+    /// tests take scratch dirs from `testtmp`, which the launcher does not have).
     #[test]
     fn the_launcher_carries_the_same_shellwords_module() {
-        assert_eq!(include_str!("shellwords.rs"), include_str!("../../../ah-launcher/src/shellwords.rs"));
+        let code = |s: &'static str| s.split("\n#[cfg(test)]\n").next().unwrap_or(s);
+        assert_eq!(code(include_str!("shellwords.rs")), code(include_str!("../../../ah-launcher/src/shellwords.rs")));
     }
 
     /// #901: a hold rule that does not compile is skipped, which fails open silently. Every shipped rule and both read-exemption keys

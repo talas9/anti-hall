@@ -106,7 +106,7 @@ mod tests {
     fn file(tag: &str, text: &str) -> String {
         // one file per call: the tests of this module run on threads of one process
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let p = std::env::temp_dir().join(format!("ah-tus-{tag}-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let p = crate::testtmp::path(format!("ah-tus-{tag}-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         std::fs::write(&p, text).unwrap();
         p.to_string_lossy().into_owned()
     }
