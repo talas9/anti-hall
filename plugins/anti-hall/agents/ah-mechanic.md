@@ -1,5 +1,5 @@
 ---
-name: ah-mechanic
+name: AH-mechanic
 description: Mechanical edits only. Use for well-specified, judgement-free changes: docs passes, renames, find-and-replace sweeps, formatting.
 model: haiku
 ---

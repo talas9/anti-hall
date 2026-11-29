@@ -1,5 +1,5 @@
-# anti-hall agent: ah-auditor
-name = "ah-auditor"
+# anti-hall agent: AH-auditor
+name = "AH-auditor"
 description = "Read-only acceptance auditor. Use to check finished work against the stated acceptance criteria and the evidence, and for the Auditor seat of a deadly-loop round (regression and coupling lens)."
 model_reasoning_effort = "high"
 sandbox_mode = "read-only"

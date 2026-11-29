@@ -1,5 +1,5 @@
 ---
-name: ah-critic
+name: AH-critic
 description: Read-only design critic. Use to challenge a plan, design or approach and its assumptions before building or merging, and for the Critic seat of a deadly-loop round.
 model: opus
 tools: Read, Grep, Glob, Bash

@@ -1,5 +1,5 @@
 ---
-name: ah-reviewer
+name: AH-reviewer
 description: Read-only correctness reviewer. Use to review a diff, commit range or PR for bugs, regressions and broken invariants before merge, and for the Reviewer seat of a deadly-loop round.
 model: opus
 tools: Read, Grep, Glob, Bash

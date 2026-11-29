@@ -99,8 +99,8 @@ L2  Sub-orchestrators (one per independent stream; optional)
       own a worktree or a subsystem; spawn L3 workers; report up.
 L3  Workers
       do the actual Bash/edits/tests/research; return tight summaries.
-      Shipped agents: `anti-hall:ah-worker` (implementation), `anti-hall:ah-mechanic` (mechanical edits),
-      `anti-hall:ah-reviewer` / `anti-hall:ah-critic` / `anti-hall:ah-auditor` (read-only seats).
+      Shipped agents: `anti-hall:AH-worker` (implementation), `anti-hall:AH-mechanic` (mechanical edits),
+      `anti-hall:AH-reviewer` / `anti-hall:AH-critic` / `anti-hall:AH-auditor` (read-only seats).
 ```
 
 > **Inside DevSwarm, there is a HIGHER tier above all three, and it is the default for

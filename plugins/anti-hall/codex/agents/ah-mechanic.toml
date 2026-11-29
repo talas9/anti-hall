@@ -1,5 +1,5 @@
-# anti-hall agent: ah-mechanic
-name = "ah-mechanic"
+# anti-hall agent: AH-mechanic
+name = "AH-mechanic"
 description = "Mechanical edits only. Use for well-specified, judgement-free changes: docs passes, renames, find-and-replace sweeps, formatting."
 model_reasoning_effort = "low"
 developer_instructions = """

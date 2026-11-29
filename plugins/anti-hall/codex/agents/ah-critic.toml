@@ -1,5 +1,5 @@
-# anti-hall agent: ah-critic
-name = "ah-critic"
+# anti-hall agent: AH-critic
+name = "AH-critic"
 description = "Read-only design critic. Use to challenge a plan, design or approach and its assumptions before building or merging, and for the Critic seat of a deadly-loop round."
 model_reasoning_effort = "high"
 sandbox_mode = "read-only"
