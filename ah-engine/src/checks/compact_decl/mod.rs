@@ -10,7 +10,7 @@
 
 use std::io::{Read, Seek, SeekFrom};
 
-pub(crate) mod turn;
+pub use ah_scan::checks::compact_decl::turn;
 pub(crate) use turn::{contains_ci, turn_texts};
 
 /// The last `max` bytes of the file as lines, the possibly partial first line dropped when the file is larger. `None`

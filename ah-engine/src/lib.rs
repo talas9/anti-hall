@@ -6,20 +6,13 @@
 #![allow(clippy::indexing_slicing)]
 #![recursion_limit = "256"]
 #![allow(rustdoc::broken_intra_doc_links, rustdoc::private_intra_doc_links, rustdoc::invalid_html_tags, rustdoc::redundant_explicit_links)]
-pub mod actlog;
 pub mod agents;
 pub mod audit;
-pub mod backup;
-pub mod binguard;
-pub mod budget;
-pub mod cfgstore;
 pub mod checks;
 pub mod cli;
 pub mod client;
-pub mod config;
 pub mod currency;
 pub mod daemon;
-pub mod db;
 pub mod debug;
 pub mod delivery;
 pub mod devswarm_rt;
@@ -31,23 +24,13 @@ pub mod doctor;
 pub mod dsact;
 pub mod dssup;
 pub mod dswire;
-pub mod failopen;
-pub mod funnel;
 pub mod ghrt;
 pub mod gitcache;
 pub mod handovers;
 pub mod hcguard;
-pub mod hookcfg;
-pub mod hookio;
 pub mod hooksgen;
-pub mod impact;
-pub mod install;
 pub mod jev;
 pub mod judge;
-pub mod layers;
-pub mod learn;
-pub mod load;
-pub mod maintain;
 pub mod memdiag;
 pub mod mesh;
 pub mod meshup;
@@ -55,27 +38,17 @@ pub mod meshw;
 pub mod migrate;
 pub mod migration;
 pub mod nodeback;
-pub mod obs;
 pub mod operator;
 pub mod overload;
 pub mod ops;
 /// Process watch: orphan sweep, resource and disk warnings.
 pub mod refresh;
-pub mod roles;
-pub mod rules;
 pub mod schedule;
 pub mod script;
 pub mod scriptrun;
 pub mod seatverdict;
 pub mod setup;
 pub mod skillgen;
-pub mod spool;
-pub mod sql;
-pub mod sqlalloc;
-pub mod storage;
-pub mod store;
-pub mod telemetry;
-pub mod transcript;
 pub mod wakew;
 pub mod web;
 pub mod webcli;
@@ -226,3 +199,5 @@ static ENGINE_INIT_BEFORE_MAIN: extern "C" fn() = {
 
 pub use ah_loadscale::*;
 pub use ah_core::*;
+pub use ah_store::*;
+pub use ah_scan::*;
