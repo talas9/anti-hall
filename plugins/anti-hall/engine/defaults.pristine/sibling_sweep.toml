@@ -239,7 +239,7 @@ doc = "The character that opens and closes an inline code span; the first span o
 value = "`"
 
 [sibling_sweep.fix_context_re]
-doc = "Regex source of fix words: the reply is about a bug being fixed (an edit tool call in the turn also makes it a fix context)."
+doc = "Regex source of fix words: fix words in the reply. They no longer make a fix context on their own: a fix is an edit tool call in the turn (edit_tools), so a diagnosis that only says what the fix would be is left alone."
 value = '\b(?:fix(?:ed|es|ing)?|patch(?:ed|es)?|resolv(?:ed|es|ing)|repair(?:ed|s)?|correct(?:ed|s)?|hotfix(?:ed)?|workaround|mitigat\w+|regress\w*|bugfix)\b'
 
 [sibling_sweep.sweep_statement_re]
@@ -271,6 +271,10 @@ value = "Bash"
 doc = "Regex source of a shell command that searches the codebase: rg, grep and relatives as a command word, git grep, git log -S/-G/--grep."
 value = '(?:^|[\s;&|(`])(?:rg|grep|egrep|fgrep|ugrep|ag|ack)(?:\s|$)|\bgit\s+(?:-C\s+\S+\s+)?(?:grep|log\s+(?:-[SG]|--grep))'
 
+[sibling_sweep.bash_edit_re]
+doc = "Regex source (case-insensitive) of a shell command that edits a file in place, which counts as a fix like an edit-tool call: sed -i / --in-place, perl -i / -pi, git apply, patch, tee into a file, and a > or >> redirect into a source or config file. A redirect to /dev/null or a stream (2>&1) is no edit."
+value = '(?:^|[\s;&|(`])sed\s+(?:-\w*\s+)*(?:-\w*i\w*|--in-place)\b|(?:^|[\s;&|(`])perl\s+(?:-\w+\s+)*-\w*i\w*|\bgit\s+(?:-C\s+\S+\s+)?apply\b|(?:^|[\s;&|(`])patch\s+-|\|\s*tee\s+(?:-a\s+)?[^\s|;&]*\.\w+|[^&>0-9]>>?\s*[^\s&|;>]+\.(?:rs|js|ts|tsx|jsx|py|go|java|kt|swift|c|h|cpp|toml|json|yaml|yml|sh|md|css|html)\b'
+
 [sibling_sweep.agent_tools]
 doc = "Tool names that start a subagent; one whose subagent type is a search agent counts as a search."
 value = ["Agent", "Task"]
@@ -280,8 +284,8 @@ doc = "Subagent types that are search agents."
 value = ["Explore", "explore", "oh-my-claudecode:explore"]
 
 [sibling_sweep.edit_tools]
-doc = "Tool names that change a file; one in the turn makes it a fix context."
-value = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
+doc = "Tool names that change a file; one in the turn is what makes it a fix context (Claude and Codex)."
+value = ["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"]
 
 [sibling_sweep.f_tool_name]
 doc = "Content block field holding the tool name."

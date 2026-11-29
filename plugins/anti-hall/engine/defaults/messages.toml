@@ -743,6 +743,10 @@ value = "unsupported window '{window}': telemetry is kept per day, so use a numb
 doc = "Listed in net.not_measured for a part of the NET figure that has no data in the window. Placeholder: {name}."
 value = "{name}: not measured"
 
+[msg.cli_reply_failed]
+doc = "Printed in place of a report when a daemon is running but its reply could not be read (too large, cut off or late); `--json` output carries running=true, reply=false."
+value = "the daemon is running but its reply could not be read: narrow the request (a shorter --since) and retry"
+
 [msg.cli_unknown]
 doc = "Printed to stderr for an unknown command. Placeholder: {command}."
 value = "ah-engine: unknown command '{command}'"

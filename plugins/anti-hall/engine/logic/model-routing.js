@@ -294,9 +294,19 @@ function decide(p) {
   var advisorReview = mrAdvisorReview(p, model, omitted, description, subagentType, flagship);
   if (advisorReview !== null) return mrRouted(advisorReview, p, input, 'planning', tierOpus, 'up');
 
+  // write/exec shape is judged first: a read-only research brief (a GET or a list) is no deploy work, whatever deploy words it carries
+  var writeShaped = mrT('model_routing.write_phrase_re', corpus) || mrT('model_routing.commit_phrase_re', corpus.replace(jx.re('model_routing.negated_commit_re', 'gi'), ' ')) ||
+    mrT('model_routing.strong_write_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' ')) ||
+    mrT('model_routing.delete_re', corpus.replace(jx.re('model_routing.negated_delete_re', 'gi'), ' ')) || // #965: deleting or cleaning up is write work
+    (!mrT('model_routing.readonly_override_re', corpus) && (mrT('model_routing.write_re', corpus) || mrT('model_routing.write_imperative_re', corpus)));
+  // a brief that writes a file or report or runs a script or shell commands needs a type that can: no Explore hint (it has no Write/Edit)
+  var execShaped = ah.settings.bool('model_routing.explore_exec_setting') && (mrT('model_routing.exec_report_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' ')) || mrT('model_routing.build_exec_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' ')) || mrT('model_routing.design_ask_re', corpus));
   var suppressHaiku = false;
   var floorName = ah.settings.enum('model_routing.deploy_floor_setting');
-  if (floorName !== ah.cfg('model_routing.deploy_floor_off') && mrDeployShaped(corpus.replace(jx.re('model_routing.quoted_text_re', 'g'), '$1 '))) {
+  // the research exemption covers only the weak 'prod' words: a strong deploy signal or a secret, credential, rotate or roll-back word keeps the floor
+  var readOnlyResearch = mrT('model_routing.research_re', corpus) && !writeShaped && !execShaped &&
+    !mrT('model_routing.deploy_strong_re', corpus) && !mrT('model_routing.deploy_never_exempt_re', corpus);
+  if (floorName !== ah.cfg('model_routing.deploy_floor_off') && !readOnlyResearch && mrDeployShaped(corpus.replace(jx.re('model_routing.quoted_text_re', 'g'), '$1 '))) {
     var floor = mrRank(floorName) !== null ? floorName : ah.cfg('model_routing.deploy_floor_default');
     // an omitted model inherits the session's: at or above the floor it is no cheap model (only an unknown or lower tier is advised)
     var inherited = omitted ? mrInheritedTier(p) : null;
@@ -353,12 +363,6 @@ function decide(p) {
   }
 
   // Row 6: a research-shaped generic spawn that writes nothing is nudged toward Explore, which cannot recurse.
-  var writeShaped = mrT('model_routing.write_phrase_re', corpus) || mrT('model_routing.commit_phrase_re', corpus.replace(jx.re('model_routing.negated_commit_re', 'gi'), ' ')) ||
-    mrT('model_routing.strong_write_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' ')) ||
-    mrT('model_routing.delete_re', corpus.replace(jx.re('model_routing.negated_delete_re', 'gi'), ' ')) || // #965: deleting or cleaning up is write work
-    (!mrT('model_routing.readonly_override_re', corpus) && (mrT('model_routing.write_re', corpus) || mrT('model_routing.write_imperative_re', corpus)));
-  // a brief that writes a file or report or runs a script or shell commands needs a type that can: no Explore hint (it has no Write/Edit)
-  var execShaped = ah.settings.bool('model_routing.explore_exec_setting') && (mrT('model_routing.exec_report_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' ')) || mrT('model_routing.build_exec_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' ')) || mrT('model_routing.design_ask_re', corpus));
   // #336: a review seat or a brief that runs tests is no read-only research, whatever else it says: no Explore hint
   var skipReason = null;
   if (generic && ah.settings.bool('model_routing.explore_hint_skip_setting')) {

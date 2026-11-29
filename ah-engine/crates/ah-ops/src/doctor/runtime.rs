@@ -272,6 +272,21 @@ pub fn non_live_serve_processes(host: &mut dyn Host) -> Vec<(u32, PathBuf)> {
     out
 }
 
+/// The first ping reply, or, when none came but a daemon holds the lock, the first answer within `budget` asking every `step`.
+fn settle(first: Option<String>, held: bool, budget: std::time::Duration, step: std::time::Duration, mut ask: impl FnMut() -> Option<String>) -> Option<String> {
+    if first.is_some() || !held {
+        return first;
+    }
+    let start = std::time::Instant::now();
+    while start.elapsed() < budget {
+        std::thread::sleep(step);
+        if let Some(r) = ask() {
+            return Some(r);
+        }
+    }
+    None
+}
+
 /// DMN-01..12: the daemon, the pid files, the cooldowns, the recorded failure.
 pub fn daemon_section(doc: &mut Doc) {
     doc.head(defaults::text("doctor_msg.head_engine"));
@@ -287,7 +302,10 @@ pub fn daemon_section(doc: &mut Doc) {
     let sock_kind = std::fs::symlink_metadata(&sock).ok();
     let held = lock_held(&lock);
     let holder = file_pid(&lock);
-    let reply = crate::client::ctl("ping");
+    // a lock holder that does not answer yet may be a daemon mid-restart (a just-swapped install): ask again for a moment before calling it hung
+    let reply = settle(crate::client::ctl("ping"), held, defaults::millis("doctor.settle_ms"), defaults::millis("doctor.settle_step_ms"), || {
+        crate::client::ctl("ping")
+    });
     match (&reply, &sock_kind) {
         (Some(r), _) => {
             doc.ok(defaults::render("doctor_msg.daemon_up", &[("reply", &js_trim(r))]));
@@ -378,6 +396,24 @@ pub fn daemon_section(doc: &mut Doc) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    #[test]
+    fn settle_waits_for_a_restarting_daemon_but_only_when_the_lock_is_held() {
+        let ms = Duration::from_millis;
+        let mut calls = 0;
+        let got = super::settle(None, true, ms(2000), ms(10), || {
+            calls += 1;
+            (calls == 3).then(|| "pong 1 7".to_string())
+        });
+        assert_eq!((got.as_deref(), calls), (Some("pong 1 7"), 3), "a daemon that answers on the third ask is up");
+        let mut asked = false;
+        assert_eq!(super::settle(None, false, ms(2000), ms(10), || { asked = true; None }), None);
+        assert!(!asked, "no lock holder: nothing to wait for");
+        assert_eq!(super::settle(None, true, ms(30), ms(10), || None), None, "a daemon that never answers is still hung");
+        assert_eq!(super::settle(Some("pong".into()), true, ms(30), ms(10), || None).as_deref(), Some("pong"));
+    }
+
     use super::*;
     use crate::procwatch::host::{MemInfo, Pressure, ProcRow, Space};
 

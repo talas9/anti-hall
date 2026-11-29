@@ -589,6 +589,18 @@ value = "SQLite format 3"
 doc = "The directory of the installed engine binary, under the engine state directory."
 value = "bin"
 
+[doctor.settle_ms]
+doc = "How long the daemon check keeps asking a daemon that holds the lock but has not answered yet before it calls it hung: right after a binary swap the old daemon exits and the new one is still binding its socket, and that heals within a moment."
+value = 4000
+min = 0
+unit = "ms"
+
+[doctor.settle_step_ms]
+doc = "Pause between the asks of doctor.settle_ms."
+value = 250
+min = 10
+unit = "ms"
+
 [doctor.bin_name]
 doc = "The file name of the installed engine binary."
 value = "ah-engine"

@@ -23,6 +23,7 @@ mod deploy_defaults_gate;
 mod event_budgets;
 mod fw1_command;
 mod invisible_channel;
+mod guard_conflicts;
 mod lane_waste;
 mod procwatch_sweep;
 mod replies;
