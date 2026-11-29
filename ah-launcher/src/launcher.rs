@@ -541,9 +541,9 @@ impl L {
         self.capacity_decide(false)
     }
 
-    /// T-102: whether [`Self::capacity_held`] would hold this call, without holding it (no counter, no log, no output).
+    /// T-102: whether [`Self::capacity_held`] would hold this call, without holding it (no counter, no output).
     fn capacity_risky(&self) -> bool {
-        self.capacity_decide(true)
+        limits::muted(|| self.capacity_decide(true))
     }
 
     /// The hold decision of [`Self::capacity_held`]; `peek` answers it without the hold's counters, log line and output.
@@ -2100,10 +2100,14 @@ pub fn run() -> i32 {
     // in a hold class of dispatch.capacity_hold is held with its reason and retry hint; anything else passes with the notice
     // T-102: a RISKY call (one that would be held) is not held on the marker alone: it goes on to the engine, whose client asks the
     // daemon and waits client.risky_wait_ms for a real verdict, and holds it only when none comes
+    // client.risky_wait_ms 0 restores the pre-T-102 behaviour exactly: held on the marker alone, never asked
     if env_nonempty(&l.key("launcher.in_process_env")).is_none_or(|v| v != "1")
         && l.fresh_marker("daemon_slow_marker")
-        && !l.capacity_risky()
+        && !(l.s.num("client.risky_wait_ms") > 0 && l.capacity_risky())
     {
+        if l.capacity_held() {
+            return 2;
+        }
         limits::bump(Ctr::SlowMarkerPass);
         l.log_line(&format!("slow_marker_pass event={}", l.event));
         l.unreachable_notice_for("msg.launcher_unreachable_why_slow");

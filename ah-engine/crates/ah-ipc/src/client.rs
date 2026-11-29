@@ -55,10 +55,16 @@ pub fn set_risky_call(on: bool) {
     RISKY_CALL.set(on);
 }
 
+/// `client.risky_wait_ms` 0 is the pre-T-102 behaviour: a call is held on the slow marker alone, never asked.
+fn risky_wait_enabled(wait_ms: u64) -> bool {
+    wait_ms > 0
+}
+
 /// [`set_risky_call`] from the call itself: risky only while the slow marker is up (the only case it matters, and the only one that
 /// pays for reading the command), for a guard event the capacity path would hold ([`crate::capcore::capacity_hold`]).
 pub fn arm_risky_call(event: Option<&str>, raw: &str) {
-    let on = daemon_slow_marked()
+    let on = risky_wait_enabled(defaults::num("client.risky_wait_ms"))
+        && daemon_slow_marked()
         && event.is_some_and(guarded)
         && crate::capcore::capacity_open()
         && serde_json::from_str::<serde_json::Value>(raw).ok().is_some_and(|p| crate::capcore::capacity_hold(&p, &crate::reqenv::RequestEnv::capture()).is_some());
@@ -1023,15 +1029,9 @@ pub fn release_wait_marker() {
 
 fn attempt_with(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_on_ok: bool) -> Option<String> {
     // T-102: a RISKY call is not held on the slow marker alone (the marker is a machine-wide streak any session can trip): it asks
-    // the daemon and waits `client.risky_wait_ms` for a real verdict. No verdict (late again, failed, gone) still ends as load, so the
-    // capacity path holds it: a daemon that cannot answer never lets a risky call through.
-    let bypass = RISKY_CALL.get() && daemon_slow_marked();
-    let r = attempt_core(payload, cfg, answer_now, hold_wait_on_ok, bypass);
-    if bypass && r.is_none() && !LAST_NON_OK_REPLY.get() && !LAST_BUSY_REPLY.get() {
-        note_unavailable();
-        LAST_SLOW.set(true);
-    }
-    r
+    // the daemon and waits `client.risky_wait_ms` for a real verdict. Every other branch keeps its own outcome (the down marker, the
+    // #910 hold cap, the crash-loop backstop, an absent daemon with spawning off); a daemon that is late again ends as load (held).
+    attempt_core(payload, cfg, answer_now, hold_wait_on_ok, RISKY_CALL.get() && daemon_slow_marked())
 }
 
 /// [`wait_window`] for a risky call: the event's `client.risky_wait_ms` (stretched by the load factor, less the same margin).
@@ -2140,6 +2140,51 @@ mod tests {
         assert_eq!(got, None);
         assert!(take_slow(), "no verdict: the capacity path holds it");
         assert!(t.elapsed() >= wait.saturating_sub(defaults::millis("client.slow_wait_margin_ms")), "it waited for the verdict first: {:?}", t.elapsed());
+    }
+
+    /// A risky call whose request meets the down marker keeps the down marker's outcome (passes: no hold, no ask), whatever the slow marker says.
+    #[test]
+    fn a_risky_call_keeps_the_down_marker_outcome() {
+        let _st = KickState::new("risky-down");
+        GATE_OFF_ALL.store(true, std::sync::atomic::Ordering::Relaxed);
+        let cfg = ClientConfig::from_env();
+        mark_daemon_down("test", "test");
+        mark_daemon_slow("test", "test");
+        set_call_event("PreToolUse");
+        set_risky_call(true);
+        let got = attempt(b"V x\n", &cfg, true);
+        set_risky_call(false);
+        assert_eq!(got, None);
+        assert!(!take_slow(), "the down marker passes the call; the risky bypass must not turn it into a hold");
+    }
+
+    /// The #910 cap holds for a risky call too: a daemon that stayed slow past `client.load_hold_max_ms` is down and the call passes.
+    #[test]
+    fn a_risky_call_keeps_the_load_hold_cap() {
+        let _st = KickState::new("risky-cap");
+        GATE_OFF_ALL.store(true, std::sync::atomic::Ordering::Relaxed);
+        let cfg = ClientConfig::from_env();
+        mark_daemon_slow("test", "test");
+        set_call_event("PreToolUse");
+        set_risky_call(true);
+        let max = defaults::num("client.load_hold_max_ms");
+        let now = health::now_ms();
+        std::fs::write(state_file("load_hold_since"), format!("{} {}", now.saturating_sub(max + 1000), now)).unwrap();
+        let wait = Duration::from_millis(defaults::num("client.risky_wait_ms"));
+        let h = slow_daemon(&paths::socket(), wait + Duration::from_millis(500), None);
+        let got = attempt(b"V x\n", &cfg, true);
+        h.join().unwrap();
+        set_risky_call(false);
+        assert_eq!(got, None);
+        assert!(!take_slow(), "past the hold cap the call passes (daemon marked down), it is not held");
+        assert!(daemon_down_marked());
+    }
+
+    /// `client.risky_wait_ms` 0 restores the old behaviour: nothing is armed, the slow marker holds on its own.
+    #[test]
+    fn a_zero_risky_wait_arms_nothing() {
+        assert!(!risky_wait_enabled(0));
+        assert!(risky_wait_enabled(1));
     }
 
     /// The risky wait is within the late-reply bound the wrapper's watchdog waits for.

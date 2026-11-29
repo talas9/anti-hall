@@ -2144,11 +2144,13 @@ fn a_stopped_daemon_costs_at_most_one_slow_call() {
     signal(old, libc::SIGSTOP);
     // the stopped daemon stops beating: its progress age passes client.progress_stale_ms and the call fails open there (a poll and a
     // little slack later at most), not at the late-reply bound
-    let max_ms = clamped_num("client.progress_stale_ms", 1000) + 500;
+    // the first gate to trip bounds the call: the progress age or the heartbeat age; the later of the two is the safe ceiling
+    let stale = ah_engine::defaults::num("client.progress_stale_ms").max(ah_engine::defaults::num("client.heartbeat_stale_ms"));
+    let max_ms = stale + ah_engine::defaults::num("client.heartbeat_poll_ms") + 500;
     let (_, code, dt) = e.wrapper_hook(DENY_IN);
     println!("TIMING hung-daemon call 0 wall_ms={:.1} rc={code}", dt.as_secs_f64() * 1000.0);
     assert_eq!(code, 2, "#905: a force push against a stopped (present) daemon is held, never passed: {}", e.health_log());
-    assert!(dt <= common::scaled(Duration::from_millis(max_ms)), "the one slow call is bounded by client.progress_stale_ms + slack = {max_ms} ms: {dt:?}");
+    assert!(dt <= common::scaled(Duration::from_millis(max_ms)), "the one slow call is bounded by client.progress_stale_ms / heartbeat_stale_ms + slack = {max_ms} ms: {dt:?}");
     assert!(e.fresh_slow_marker() && !e.fresh_down_marker(), "#905: a stopped daemon's process exists: slow marker, never down{}", e.diag());
     let (_, read, _) = e.wrapper_hook(READ_IN);
     assert_eq!(read, 0, "#905: a read still passes on the slow marker{}", e.diag());

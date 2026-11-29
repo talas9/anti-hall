@@ -133,8 +133,24 @@ impl Ctr {
     ];
 }
 
+thread_local! {
+    /// Set while a decision is only peeked at ([`muted`]): its counters are not the call's outcome and must not move.
+    static MUTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub fn bump(c: Ctr) {
+    if MUTED.with(std::cell::Cell::get) {
+        return;
+    }
     COUNTERS[c as usize].fetch_add(1, Relaxed);
+}
+
+/// Run `f` with every counter bump of this thread suppressed (a peek at a decision that the real call will make and count again).
+pub fn muted<T>(f: impl FnOnce() -> T) -> T {
+    let before = MUTED.with(|m| m.replace(true));
+    let out = f();
+    MUTED.with(|m| m.set(before));
+    out
 }
 
 pub fn get(c: Ctr) -> u64 {
@@ -354,6 +370,15 @@ mod tests {
         bump(Ctr::KickSkipped);
         let after = render_counters();
         assert!(after.contains("kick_skipped="), "{before} -> {after}");
+    }
+
+    #[test]
+    fn a_muted_peek_moves_no_counter() {
+        let before = get(Ctr::KickSkipped);
+        muted(|| bump(Ctr::KickSkipped));
+        assert_eq!(get(Ctr::KickSkipped), before);
+        bump(Ctr::KickSkipped);
+        assert_eq!(get(Ctr::KickSkipped), before + 1);
     }
 
     #[test]
