@@ -528,7 +528,7 @@ pub fn usage() -> (usize, u64) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::host_d::{transcript_tasks, transcript_tasks_uncached};
+    use crate::script::host_d::{transcript_tasks, transcript_tasks_uncached};
     use crate::defaults;
     use serde_json::json;
     use std::io::Write;

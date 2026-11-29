@@ -254,7 +254,7 @@ pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::host_ts::evidence;
+    use crate::script::host_ts::evidence;
     use super::*;
     use serde_json::{Value, json};
 
@@ -442,7 +442,7 @@ mod tests {
         let text = with_text("withLast", |t| Ok(t.to_string())).unwrap();
         assert_eq!(
             walk_numbers("withLast", r"\d[\d,]*(?:\.\d+)?", "", ",").unwrap(),
-            super::super::host_ts::re_numbers(r"\d[\d,]*(?:\.\d+)?", "", &text, ",").unwrap()
+            crate::script::host_ts::re_numbers(r"\d[\d,]*(?:\.\d+)?", "", &text, ",").unwrap()
         );
         assert!(walk_has("nope", "x").is_err(), "an unknown text throws");
     }

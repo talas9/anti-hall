@@ -226,7 +226,7 @@ fn the_scan_counts_a_renamed_task_as_it_counts_an_unrenamed_one() {
 /// The tasklist-guard pass keeps a non-string status the way JavaScript keeps it (`status: todo.status || 'pending'`) and Node only
 /// throws where `isOpenTask` lowercases the status of a task still in the final map (#251 follow-up: four more give-up sites).
 mod non_string_status_in_the_scan {
-    use super::super::scanview::scan_tasks;
+    use crate::checks::taskstate::scanview::scan_tasks;
     use serde_json::{Value, json};
 
     fn call(id: &str, name: &str, input: Value) -> Value {
@@ -351,7 +351,7 @@ mod snapshot_facts {
     fn use_result(id: &str, text: &str) -> Value {
         json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": text}]}})
     }
-    fn facts_of(lines: &[Value]) -> super::super::parse::Facts {
+    fn facts_of(lines: &[Value]) -> crate::checks::taskstate::parse::Facts {
         let text = lines_of(lines);
         let refs: Vec<&str> = text.iter().map(String::as_str).collect();
         reconstruct(&refs, Variant::Guard).unwrap()
@@ -395,7 +395,7 @@ mod snapshot_facts {
         let mut lines = Vec::new();
         lines.extend(create(1));
         lines.extend(create(2));
-        let by = |f: &super::super::parse::Facts| f.created_by.iter().map(|(n, u)| format!("{n}={u}")).collect::<Vec<_>>();
+        let by = |f: &crate::checks::taskstate::parse::Facts| f.created_by.iter().map(|(n, u)| format!("{n}={u}")).collect::<Vec<_>>();
         assert_eq!(by(&facts_of(&lines)), ["1=c1", "2=c2"]);
         lines.extend(create_as(1, "again")); // a new list numbered from one: the old ids are gone, the new create is named by its own id
         assert_eq!(by(&facts_of(&lines)), ["1=again1"]);
@@ -405,9 +405,9 @@ mod snapshot_facts {
 /// Only the row types listed in `taskstate.skipped_row_types` (request replays) are dropped; every other row is read (#438): a wrongly
 /// dropped row can lose a real open task and let a Stop through.
 mod blob_rows {
-    use super::super::parse::reconstruct;
-    use super::super::scanview::scan_tasks;
-    use super::super::{Variant, is_conversation_row};
+    use crate::checks::taskstate::parse::reconstruct;
+    use crate::checks::taskstate::scanview::scan_tasks;
+    use crate::checks::taskstate::{Variant, is_conversation_row};
     use crate::defaults;
     use serde_json::{Value, json};
     use std::collections::BTreeSet;
@@ -612,7 +612,7 @@ mod blob_rows {
 }
 
 mod backfill_parity {
-    use super::super::backfill::{Need, Rec, scan_back, scan_back_reference};
+    use crate::checks::taskstate::backfill::{Need, Rec, scan_back, scan_back_reference};
     use crate::checks::taskkit::jsval::R;
     use serde_json::{Value, json};
     use std::collections::HashMap;

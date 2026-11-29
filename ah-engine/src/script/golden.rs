@@ -22,6 +22,7 @@ fn dir() -> PathBuf {
     crate::repo::root().join("tests/golden")
 }
 
+/// The recorded cases of `check`, one JSON value per line of its golden corpus.
 pub fn load(check: &str) -> Vec<Value> {
     let text = std::fs::read_to_string(dir().join(format!("{check}.jsonl"))).unwrap_or_else(|e| panic!("golden {check}: {e}"));
     let all: Vec<Value> =
@@ -148,11 +149,17 @@ fn unsub(s: &str, home: &str, real: &str, times: &[(String, String)]) -> String 
 
 /// A case laid out on disk: `(payload, opts, event, env, home, real home)`.
 pub struct Laid {
+    /// The hook payload.
     pub payload: Value,
+    /// The check options.
     pub opts: Value,
+    /// The hook event name.
     pub event: String,
+    /// The request environment.
     pub env: RequestEnv,
+    /// The fresh home directory the case runs under.
     pub home: String,
+    /// The real home directory the case stands in for.
     pub real: String,
     /// The case sets `normTs`: runs of 12 or more digits (a clock reading) are `{TS}` in its stored and compared answers.
     pub norm: bool,
@@ -178,6 +185,7 @@ impl Drop for Laid {
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// Lay `case` out under a fresh home directory.
 pub fn lay(case: &Value) -> Laid {
     if pinned(case) {
         lay_at(case, case.get("now_ms").and_then(Value::as_f64).unwrap_or(NOW0), true)
@@ -472,6 +480,7 @@ pub fn intended(v: &serde_json::Value) -> serde_json::Value {
     serde_json::from_str(&t).unwrap_or_else(|_| v.clone())
 }
 
+/// Run every case of `check` and assert the script's answer equals the recorded one; the count of cases per outcome.
 pub fn assert_script_matches(check: &str) -> BTreeMap<String, usize> {
     regen_defers_local(check);
     let mut kinds = BTreeMap::new();

@@ -52,7 +52,7 @@ pub mod host_mesh;
 pub mod host_parentinbox;
 pub mod host_port;
 pub mod host_proc;
-pub(crate) mod host_seat;
+pub mod host_seat;
 pub mod host_shell;
 pub mod host_spawn;
 pub mod host_transcript;
@@ -719,7 +719,7 @@ fn failure_verdict(name: &str, event: &str, why: &str, mode: &str) -> Verdict {
 }
 
 /// The session of the request on this thread (moved down to core, #848 step 12-3).
-pub(crate) use crate::procwatch::shared::session;
+pub use crate::procwatch::shared::session;
 pub use crate::procwatch::shared::set_session;
 
 /// The (session, check) pairs already told; bounded by `script.notice_max` (cleared when full: at worst one notice repeats).
@@ -1304,7 +1304,7 @@ pub fn expand_now(s: &str, now_ms: f64) -> String {
 }
 
 #[cfg(test)]
-pub(crate) mod golden;
+pub mod golden;
 #[cfg(test)]
 #[path = "ladder_kinds/tests.rs"]
 mod ladder_kinds;

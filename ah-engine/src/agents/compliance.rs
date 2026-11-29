@@ -43,7 +43,7 @@ fn list_file(home: &Path, sid: &str) -> PathBuf {
 
 /// Hook side: save the named task list id (the list-id variable of the request environment) under the session, so the tick reads the
 /// list Claude Code really writes. Free when the variable is unset; one small read when it is set; a write only when it changed.
-pub(crate) fn note_task_list(req: &crate::reqenv::RequestEnv, p: &Value) {
+pub fn note_task_list(req: &crate::reqenv::RequestEnv, p: &Value) {
     let Some(list) = req.get(defaults::text("taskstate.list_id_env")).filter(|l| valid_list_id(l)) else { return };
     let Some(sid) = p.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty()) else { return };
     let home = crate::checks::git::util::Settings::from_env(req).home;
@@ -136,7 +136,7 @@ pub(super) fn session_tasks(env: &Env, sid: &str) -> Vec<Task> {
 /// alphanumeric nor one of `dispatch_tier.owner_word_joiners`, so "user-facing" stays one word) is one of `dispatch_tier.owner_values`:
 /// "owner", "NEEDS OWNER: x" and "owner: deferred until y" match. The ONE owner matcher: the tracker's hold_owner and the Stop
 /// idle-tasks check (through the script host's `ownerNamed`) both call it (GH #959).
-pub(crate) fn owner_named(reason: &str) -> bool {
+pub fn owner_named(reason: &str) -> bool {
     let owners = defaults::list("dispatch_tier.owner_values");
     let joiners = defaults::text("dispatch_tier.owner_word_joiners");
     reason.to_lowercase().split(|ch: char| !ch.is_alphanumeric() && !joiners.contains(ch)).any(|w| !w.is_empty() && owners.contains(&w))

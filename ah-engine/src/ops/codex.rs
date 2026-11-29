@@ -55,7 +55,7 @@ fn limit_input(env: BTreeMap<String, String>, home: String) -> Value {
 
 /// `isConserving({ home }).active` of `hooks/limit-conserve.js`, for a caller that only needs the verdict (the DevSwarm tick's
 /// `limit-skip`). `false` when the script cannot answer: a detection failure must never force conservation.
-pub(crate) fn conserving_active(home: &str, env: &BTreeMap<String, String>) -> bool {
+pub fn conserving_active(home: &str, env: &BTreeMap<String, String>) -> bool {
     let input = limit_input(env.clone(), home.to_string());
     call("status", &input)
         .and_then(|v| v.get("text").and_then(Value::as_str).map(str::to_string))

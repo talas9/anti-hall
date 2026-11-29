@@ -23,7 +23,7 @@ mod facts;
 mod lead_wait;
 mod live;
 mod lockwatch;
-pub(crate) mod native_wake;
+pub mod native_wake;
 pub mod nudge;
 mod procs;
 mod repo;
@@ -31,8 +31,8 @@ mod signals;
 mod sinks;
 mod sources;
 mod status;
-pub(crate) use compliance::{note_task_list, owner_named};
-pub(crate) mod wake;
+pub use compliance::{note_task_list, owner_named};
+pub mod wake;
 pub use status::cost_report;
 #[cfg(test)]
 mod tests;
@@ -47,7 +47,7 @@ use std::path::PathBuf;
 
 pub use ctl::{Send, document as web_document, heartbeat, send, session_pids, transcript_path};
 pub use nudge::document as nudge_document;
-pub(crate) use status::document as status_document;
+pub use status::document as status_document;
 pub use status::run_cmd;
 
 /// Hand a notice from outside the tracker (the leak sentinel) to the owner notices file and, when a wake-watch covers it, to the

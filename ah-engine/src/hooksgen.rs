@@ -47,7 +47,7 @@ pub(crate) fn template_for(event: &str) -> &'static str {
 }
 
 /// Rewrite only complete retired anti-hall launcher commands, preserving every other hook and its metadata.
-pub(crate) fn upgrade_hooks(value: &mut serde_json::Value, host: &str) -> usize {
+pub fn upgrade_hooks(value: &mut serde_json::Value, host: &str) -> usize {
     let Ok(re) = regex::Regex::new(defaults::text("hooks_form.retired_command_re")) else { return 0 };
     let Some(events) = value.get_mut("hooks").and_then(|v| v.as_object_mut()) else { return 0 };
     let mut changed = 0;
