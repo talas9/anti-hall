@@ -254,6 +254,39 @@ fn ah_worker_is_never_review_shaped_and_needs_no_model() {
 }
 
 #[test]
+fn ah_worker_with_a_review_brief_is_blocked_toward_the_reviewer() {
+    let tp = transcript("ah4", &[USER, ADVISOR, WORK]);
+    let mut p = spawn("ah4", &tp, "Review PR 12", Some("sonnet"), json!({}));
+    typed(&mut p, "anti-hall:AH-worker");
+    let (code, out) = run_out("model-routing", &[], &p);
+    assert_eq!(code, 2, "a review brief on the worker (sonnet) is blocked");
+    let details = std::fs::read_dir(dir().join("home/.anti-hall/block-details")).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect::<String>();
+    assert!(out.contains("anti-hall:AH-reviewer") || details.contains("anti-hall:AH-reviewer"), "advice names the reviewer: {out} / {details}");
+}
+
+#[test]
+fn agent_models_match_the_agent_frontmatter() {
+    let guards = std::fs::read_to_string(plugin().join("engine/defaults/small_guards.toml")).unwrap();
+    let table: toml::Table = toml::from_str(&guards).unwrap();
+    let models = table["model_routing"]["agent_models"]["value"].as_table().expect("agent_models value table");
+    let mut seen = 0;
+    for e in std::fs::read_dir(plugin().join("agents")).unwrap().flatten() {
+        let path = e.path();
+        if path.extension().and_then(|x| x.to_str()) != Some("md") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let front = text.split("---").nth(1).unwrap_or("");
+        let field = |k: &str| front.lines().find_map(|l| l.strip_prefix(k)).map(|v| v.trim().to_string()).unwrap();
+        let (name, model) = (field("name:"), field("model:"));
+        let key = format!("anti-hall:{}", name.to_lowercase());
+        assert_eq!(models.get(&key).and_then(|v| v.as_str()), Some(model.as_str()), "{key}: agent_models must equal the model: in {}", path.display());
+        seen += 1;
+    }
+    assert_eq!(seen, models.len(), "every agent_models entry has an agent file and vice versa");
+}
+
+#[test]
 fn routing_texts_name_the_ah_agents() {
     let tp = transcript("ah3", &[USER, WORK]);
     let g = spawn("ah3", &tp, "Run tests and fetch the build logs", None, json!({}));
