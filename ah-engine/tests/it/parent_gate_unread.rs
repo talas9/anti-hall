@@ -35,7 +35,7 @@ impl Env {
     /// Project A with one registered live child (a worktree, a descriptor, a registry row and the summary built from it). The child's
     /// inbox and cursor file are written by each test.
     fn new(name: &str) -> Env {
-        let dir = std::env::temp_dir().join(format!("aha-pgu-{name}-{}", std::process::id()));
+        let dir = crate::common::testtmp::path(format!("aha-pgu-{name}-{}", std::process::id()));
         ah_engine::discard::harmless(std::fs::remove_dir_all(&dir));
         let repo = dir.join("repo-a");
         std::fs::create_dir_all(&repo).unwrap();

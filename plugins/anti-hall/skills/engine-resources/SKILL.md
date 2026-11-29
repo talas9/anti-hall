@@ -12,6 +12,7 @@ Daemon status, metrics, backups, schedules and limits.
 | Verb | What it does | Roles |
 |---|---|---|
 | `ah-engine backup` | `[--to <dir>]` Make a consistent online snapshot of hot.db and archive.db with SQLite's backup API, scrubbed of... | main, codex |
+| `ah-engine capacity-hashes` | `[<path>...] [--json]` Read-only: print the current sha256 of each file on the capacity-hold trusted-scripts list... | main, codex, workspace, subagent |
 | `ah-engine coordinator-work-baseline` | `<transcript.jsonl> [--from-line <n>] [--cwd <dir>] [--json]` Replay a session transcript's main-thread Bash calls through the coordinator-work classifier and... | main, codex, workspace, subagent |
 | `ah-engine ctl` | `<ping\|reload\|stop\|status\|profile on [sample\|full] [--for <dur>]\|profile off\|profile status>` Send a control verb (with its arguments) to the daemon: ping, reload, stop, status, or profile... | main, codex |
 | `ah-engine diag` | `<cpu\|mem\|threads\|hooks\|mesh\|jev\|fs\|locks\|trace>` Read-only diagnostic reports over state the engine already keeps: cpu, mem, threads, hooks,... | main, codex, workspace, subagent |

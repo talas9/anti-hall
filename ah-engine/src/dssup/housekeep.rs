@@ -192,7 +192,7 @@ mod tests {
     /// beat and a staged temp file stay; a name already retired is not overwritten.
     #[test]
     fn stale_heartbeats_are_moved_out_and_active_or_fresh_ones_stay() {
-        let root = std::env::temp_dir().join(format!("ah-hk-beats-{}", std::process::id()));
+        let root = crate::testtmp::path(format!("ah-hk-beats-{}", std::process::id()));
         crate::discard::harmless(std::fs::remove_dir_all(&root)); // our own scratch directory
         let t = defaults::text;
         let (beats, ws, retired) =

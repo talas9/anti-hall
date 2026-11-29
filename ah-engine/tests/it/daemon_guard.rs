@@ -39,7 +39,7 @@ fn none_left(root: &Path, pid: u32) -> bool {
 
 #[test]
 fn a_dropped_guard_leaves_no_daemon() {
-    let root = common::TempDir::at(std::env::temp_dir().join(format!("ahd-guard-drop-{}", std::process::id())));
+    let root = common::TempDir::at(crate::common::testtmp::path(format!("ahd-guard-drop-{}", std::process::id())));
     let d = common::Daemon::new(start(&root));
     let pid = d.id();
     assert!(common::is_daemon(pid as i32), "the daemon is running while guarded");
@@ -49,7 +49,7 @@ fn a_dropped_guard_leaves_no_daemon() {
 
 #[test]
 fn a_failed_assertion_leaves_no_daemon() {
-    let root = common::TempDir::at(std::env::temp_dir().join(format!("ahd-guard-unwind-{}", std::process::id())));
+    let root = common::TempDir::at(crate::common::testtmp::path(format!("ahd-guard-unwind-{}", std::process::id())));
     let r2 = root.to_path_buf();
     let (tx, rx) = std::sync::mpsc::channel();
     let h = std::thread::spawn(move || {
@@ -64,7 +64,7 @@ fn a_failed_assertion_leaves_no_daemon() {
 
 #[test]
 fn the_panic_hook_kills_a_daemon_whose_guard_never_drops() {
-    let root = common::TempDir::at(std::env::temp_dir().join(format!("ahd-guard-hook-{}", std::process::id())));
+    let root = common::TempDir::at(crate::common::testtmp::path(format!("ahd-guard-hook-{}", std::process::id())));
     let r2 = root.to_path_buf();
     let (tx, rx) = std::sync::mpsc::channel();
     let h = std::thread::spawn(move || {

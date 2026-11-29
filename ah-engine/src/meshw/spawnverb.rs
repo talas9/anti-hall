@@ -1305,7 +1305,7 @@ mod default_source_tests {
         if let Some(s) = src {
             env.insert("ANTIHALL_DEVSWARM_SPAWN_SOURCE".into(), s.into());
         }
-        let home = std::env::temp_dir().join(format!("ah-spawn-src-{}", std::process::id()));
+        let home = crate::testtmp::path(format!("ah-spawn-src-{}", std::process::id()));
         Inv { home: home.clone(), write_home: home, env, cwd: "/".into(), now: 1, stdin: None, store_override: None }
     }
 

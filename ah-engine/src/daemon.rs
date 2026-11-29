@@ -3208,7 +3208,7 @@ mod tests {
     /// (The stamp used to be taken after the read, so such an edit was marked seen and never loaded.)
     #[test]
     fn a_rules_edit_during_the_load_is_not_marked_seen() {
-        let d = std::env::temp_dir().join(format!("ah-seen-race-{}", std::process::id()));
+        let d = crate::testtmp::path(format!("ah-seen-race-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let p = d.join("rules.json");
         std::fs::write(&p, r#"{"version":1,"rules":[]}"#).unwrap();
@@ -3233,7 +3233,7 @@ mod tests {
     /// defaults file: 0.13-0.75 s with no connection accepted meanwhile), and the loop starts no second reload while it runs.
     #[test]
     fn a_config_file_change_reloads_off_the_accept_loop() {
-        let d = std::env::temp_dir().join(format!("ah-reload-tick-{}", std::process::id()));
+        let d = crate::testtmp::path(format!("ah-reload-tick-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let paths = crate::cfgstore::Paths { user: d.join("config.toml"), settings: None };
         let mut s = shared();
