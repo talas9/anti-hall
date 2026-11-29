@@ -333,7 +333,8 @@ function decide(p) {
   var row = function (result) {
     return { cause: swShort(cause.hash), event: 'cause', result: result, scope: scope, skipped_lines: turn.skipped, ts: Date.now() };
   };
-  var fix = swHasFix(latest) || turn.events.some(function (e) { return (e.k === 'text' && e.fix) || (e.k === 'tool' && e.kind === 'edit'); });
+  // a fix is an edit-tool call this turn; fix words alone (a diagnosis that says 'the fix would be X') never make one
+  var fix = turn.events.some(function (e) { return e.k === 'tool' && e.kind === 'edit'; });
   if (!fix) { swLog(row('no_fix_context')); return finish('allow'); }
   // evidence: a search call, or an explicit statement, after the first cause statement of the turn
   var first = turn.events.length;

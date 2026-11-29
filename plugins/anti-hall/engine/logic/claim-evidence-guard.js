@@ -304,7 +304,7 @@ function ceTurnCalls(tp, n) {
 // GH #376 (claim_evidence.log_read_counts): true when a read of a log or output file ran this turn (claim_evidence.log_read_res) and every
 // figure of the claim is a whole number the output of such reads spells next to a pass / fail / test / check word
 // (claim_evidence.output_pass_res, output_fail_res, output_bare_res: a line number, a version, a hash digit or a size is no count; 1 is not found inside 142; the figure in
-// the prompt, in a command or in an earlier turn does not count). The read verbs are matched case-sensitively (git's HEAD is not head). A claim with no figure is never backed by a read alone.
+// the prompt, in a command or in an earlier turn does not count). A helper agent's result (claim_evidence.helper_result_tools) backs a figure only through a strict runner line (helper_runner_res). The read verbs are matched case-sensitively (git's HEAD is not head). A claim with no figure is never backed by a read alone.
 function ceLogReadBacks(claim, tp, tools) {
   if (!ah.settings.bool('claim_evidence.log_read_counts')) return false;
   var re = ah.cfg('claim_evidence.figure_re'), figs = ah.re.findAll(re, 'i', claim.quote);
@@ -314,7 +314,21 @@ function ceLogReadBacks(claim, tp, tools) {
   var passRes = ah.cfg('claim_evidence.output_pass_res'), failRes = ah.cfg('claim_evidence.output_fail_res');
   var bareRes = ah.cfg('claim_evidence.output_bare_res'), listRes = ah.cfg('claim_evidence.output_listing_res');
   var passHave = {};
+  var helpers = ah.cfg('claim_evidence.helper_result_tools'), runRes = ah.cfg('claim_evidence.helper_runner_res');
   for (var i = 0; i < calls.length; i++) {
+    if (helpers.indexOf(calls[i][2]) >= 0) {
+      // a helper agent's own result: only a strict runner line spelling the figure backs it, and only when the result shows no failure; prose never does
+      if (calls[i][3] === true) continue;
+      var hout = calls[i][1], hf = ceNums(failRes, re, hout), hFail = false, hk;
+      for (hk in hf.map) if (Number(hk) > 0) hFail = true;
+      if (hFail) continue;
+      var hspans = ceSpans(runRes, hout);
+      for (var hs = 0; hs < hspans.length; hs++) {
+        var hpiece = hout.slice(hspans[hs][0], hspans[hs][1]), hn = ah.re.findAll(re, 'i', hpiece);
+        if (hn.length) passHave[Number(hpiece.slice(hn[0][0], hn[0][1]).replace(/,/g, ''))] = true; // the first figure of a runner line is its count
+      }
+      continue;
+    }
     if (calls[i][0] === '' || ceAny(reads, calls[i][0], '') === null) continue;
     var out = calls[i][1], p = ceNums(passRes, re, out), f = ceNums(failRes, re, out), bare = ceNums(bareRes, re, out, ceSpans(listRes, out));
     var failSeen = false, k;
