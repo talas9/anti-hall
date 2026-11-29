@@ -45,6 +45,7 @@ dependencies = [
  "ah-ipc",
  "ah-jev",
  "ah-loadscale",
+ "ah-mesh",
  "ah-scan",
  "ah-shellwords",
  "ah-store",
@@ -126,6 +127,33 @@ name = "ah-loadscale"
 version = "0.0.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "ah-mesh"
+version = "0.0.0"
+dependencies = [
+ "ah-core",
+ "ah-ipc",
+ "ah-jev",
+ "ah-loadscale",
+ "ah-scan",
+ "ah-shellwords",
+ "ah-store",
+ "arc-swap",
+ "dhat",
+ "hdrhistogram",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rquickjs",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+ "ureq",
 ]
 
 [[package]]

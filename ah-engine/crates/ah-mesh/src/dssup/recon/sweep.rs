@@ -185,9 +185,12 @@ pub fn distinct_repo_keys(descs: &[Descriptor]) -> R<Vec<Project>> {
 /// A registry row of the project being reconciled.
 #[derive(Debug, Clone)]
 pub struct Target {
-    pub(crate) id: String,
-    pub(crate) worktree: String,
-    pub(crate) session: Option<String>,
+    /// Registry id.
+    pub id: String,
+    /// Worktree path.
+    pub worktree: String,
+    /// Session id, when known.
+    pub session: Option<String>,
 }
 
 fn has_archived_counterpart(home: &Path, id: &str) -> bool {
