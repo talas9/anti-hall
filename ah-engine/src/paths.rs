@@ -80,7 +80,8 @@ pub fn rules_file() -> PathBuf {
 /// and the note for an override that was ignored. `over` is the value of the override variable. Lives here so the wake watcher
 /// (mesh) and the updater (ops) share it without the lower layer reaching up.
 pub fn marketplace_dir(over: Option<&str>, home: &str) -> (String, String) {
-    let mut marketplace = std::path::Path::new(home).join(defaults::text("update.marketplace_rel")).components().collect::<PathBuf>().to_string_lossy().into_owned();
+    let rel = |key: &str| defaults::text(key);
+    let mut marketplace = std::path::Path::new(home).join(rel("update.marketplace_rel")).components().collect::<PathBuf>().to_string_lossy().into_owned();
     let mut override_ignored = String::new();
     if let Some(o) = over {
         if o.starts_with('/') && std::fs::metadata(o).is_ok_and(|m| m.is_dir()) {
