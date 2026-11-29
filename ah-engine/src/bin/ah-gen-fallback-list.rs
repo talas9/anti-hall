@@ -17,6 +17,7 @@ fn arg(name: &str) -> Option<String> {
 }
 
 fn main() {
+    ah_engine::init();
     let repo = PathBuf::from(arg("--repo").unwrap_or_else(|| ".".to_string()));
     for host in table::hosts() {
         let files = defaults::raw("dispatch.generated_files").get(host).and_then(|h| h.as_table()).unwrap_or(&[]);

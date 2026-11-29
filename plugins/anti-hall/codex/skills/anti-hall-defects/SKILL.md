@@ -43,7 +43,7 @@ fresher read than the once-per-24h nudge, run `list` directly (below) rather tha
 "$HOME/.anti-hall/ah-engine/bin/ah-engine" defect report \
   --class hook-crash --sev p1 \
   --sym "command-guard throws on empty argv" \
-  --repro "run command-guard.js with stdin ''" \
+  --repro "run the guard with an empty command string" \
   --claimed "should exit 0" --observed "TypeError: Cannot read...stack"
 
 "$HOME/.anti-hall/ah-engine/bin/ah-engine" defect list --mine --json
@@ -122,7 +122,7 @@ safe paths:
 ## Regression: just re-report the same symptom
 
 No separate "reopen" verb — file a normal `report` with the same class/symptom text.
-`defect.js` derives `regressed` vs `staleBuild` automatically by comparing your report's
+The engine derives `regressed` vs `staleBuild` automatically by comparing your report's
 `v` (defaults to the locally installed plugin version) against the ruling's `--fixed-in`:
 at/past the fix → `regressed`; predates the fix → status stays `fixed`,
 `staleBuild: true`. Both are printed back on a successful `report` — check them.

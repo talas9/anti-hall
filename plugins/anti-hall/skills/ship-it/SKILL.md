@@ -1,6 +1,6 @@
 ---
 name: ship-it
-description: "Ship a change right, scaled S/M/L: plan in plan mode, deadly-loop the plan, build in phases, verify each. Use for \"build X\", \"implement Y\", \"fix Z\"."
+description: "Ship a change right, scaled S/M/L: plan in plan mode, deadly-loop the plan, build in phases, verify each. Use for \"build X\", \"implement Y\" (a change to make; diagnosing a bug first is root-cause)."
 ---
 
 # Ship It — Plan Right, Build in Slices, Prove It Works

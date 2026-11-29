@@ -147,6 +147,7 @@ fn an_oversize_line_is_read_past_not_held_and_the_other_lines_still_count() {
     // scratch HOME: nothing here may touch the real one
     // SAFETY: the one test that reads the environment, and the only thread running when it is set (it is set first).
     unsafe { std::env::set_var("HOME", &dir) };
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     // the `kept = true` scans below are the kept walk, which `agent_scan.use_store = 0` selects (the store, the default, keeps no walk)
     kept(&[]);

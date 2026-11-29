@@ -51,6 +51,7 @@ fn a_wal_that_cannot_be_written_spills_and_blocks_instead_of_dropping_the_batch(
 #[test]
 fn the_ownership_marker_names_the_owner_and_how_long_it_holds() {
     use ah_engine::dssup::ingest::{Owner, write_owner};
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let t = TempDir::new("ingest-owner");
     let home = std::fs::canonicalize(&t.0).unwrap();
@@ -70,6 +71,7 @@ fn the_ownership_marker_names_the_owner_and_how_long_it_holds() {
 
 /// `outer/` and `outer/inner/`, each an independent repository with one commit (the `~/Projects/tesla` / `tesla-docker` shape).
 fn nested(tag: &str) -> (TempDir, PathBuf, PathBuf, PathBuf) {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let t = TempDir::new(tag);
     let root = std::fs::canonicalize(&t.0).unwrap();
@@ -112,6 +114,7 @@ fn an_independent_repository_nested_in_another_is_its_own_project() {
 
 #[test]
 fn a_dropped_path_is_logged_once_with_its_reason() {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let t = TempDir::new("ingest-drops");
     let home = std::fs::canonicalize(&t.0).unwrap();

@@ -1,0 +1,16 @@
+[package]
+name = "ah-loadscale"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Tests only: `set_test_load` (the engine enables it through a dev-dependency)
+test-hooks = []
+
+[dependencies]
+libc = { workspace = true }

@@ -1,5 +1,5 @@
 # Source rules the scripted-check logic (plugins/anti-hall/engine/logic/**/*.js) must keep. Local tooling thresholds: they are
-# not settings of the shipped plugin (tests/logic_charwise_concat.rs and tests/logic_alloc_budget.rs read this file).
+# not settings of the shipped plugin (tests/it/logic_charwise_concat.rs and tests/logic_alloc_budget.rs read this file).
 
 [charwise_concat]
 # Why: QuickJS reallocates the whole string on every `s += x`, so a scanner that appends one character at a time to a growing

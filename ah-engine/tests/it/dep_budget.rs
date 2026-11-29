@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 use std::process::Command;
 
-/// Distinct `name version` entries of the normal graph, the engine's own path crate excluded.
+/// Distinct `name version` entries of the normal graph, every path crate excluded: the engine itself and, from the crate split
+/// on, the workspace members under `crates/` (`cargo tree` prints a path crate as `name version (/path)`).
 fn crates_in_graph() -> BTreeSet<String> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let out = Command::new(cargo)

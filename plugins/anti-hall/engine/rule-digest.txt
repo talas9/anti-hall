@@ -1,7 +1,7 @@
 git.setting_git_guard,git.setting_handover_guard	- Never commit a session handover: unstage it before committing.
 git.setting_git_guard	- Never force push (--force, -f, +ref): push normally or ask the owner.
 git.setting_git_guard	- No AI co-author or credit line in commits or PRs: remove it, then commit.
-edit_guard.setting	- The coordinator and orchestrator never edit files: hand the change to a worker.
+edit_guard.setting	- The coordinator and orchestrator never edit files outside .anti-hall/**: hand the change to a worker.
 api_guard.setting	- Verify API names against the installed runtime before writing calls to them.
 speculation_guard.setting	- No unverified claims: verify with a tool or label the claim unverified.
 coordinator_work.command_guard_setting	- Main thread: delegate heavy commands (builds, tests) from the first call; after 7 shell steps that change files or repo state (git, gh, Bash writes; Edit and Write are edit-guard's), hand the rest to a subagent.

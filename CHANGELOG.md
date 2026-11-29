@@ -6,6 +6,16 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## 0.307.0
+
+Ships engine 0.3.36. Highlights:
+
+- Engine refactor, no behaviour change: the engine is now split into 14 crates (core, store, ipc, scan, checks, tasks, mesh, agents, script, jev, loadscale, shellwords, daemon, ops) so builds and checks are incremental. Verified identical to 0.3.35 by a 26,995-call byte-for-byte diff of hook decisions, equal schemas, and the full test run.
+- New review and worker agents: `AH-Reviewer`, `AH-Auditor`, `AH-Critic`, `AH-Mechanic` and `AH-Worker`, for Claude and the Codex port. The reviewer seat defaults to a flagship model only (Opus), and workers cannot spawn further agents.
+- Skills: corrected stale and broken instructions across the user skills; the Codex skills mark the AH- agents as pending install and state how each read-only seat is kept read-only.
+- Rules: the review is never routed to a small model when Codex is out; the offer detector catches "I can do it, say go." and offers after a dash while still ignoring a stated gate; the claim-evidence check handles "test pass" nouns; the session-start edit rule names the `.anti-hall/**` exceptions.
+- Tasks: a running agent's task may set `blockedOn` without hitting the blocked cap, and the cap exemption now needs a live owner rather than any owner string.
+
 ## 0.306.0
 
 Ships engine 0.3.35. Highlights:

@@ -217,7 +217,7 @@ function criticBrief(phase, adversarialPersona) {
 }
 
 // REVIEWER SEAT with AVAILABILITY FALLBACK (MODEL-POLICY.md "Availability fallback
-// matrix"). Default behavior is unchanged: Sonnet -> Opus. When the SessionStart
+// matrix"). Default is Opus (flagship-only review rule). When the SessionStart
 // fable-availability hook tells the coordinator to pass args.fableAvailable === true,
 // this seat tries Fable first, then falls back through the normal chain.
 async function reviewerAgent(p, opts) {
@@ -237,31 +237,17 @@ async function reviewerAgent(p, opts) {
       label: p.label + ':reviewer', model: 'fable', effort: 'xhigh',
     });
     if (fable) return fable;
-    log('ship-it: Fable Reviewer unavailable for "' + p.label + '" — falling back to Sonnet Reviewer (MODEL-POLICY matrix).');
+    log('ship-it: Fable Reviewer unavailable for "' + p.label + '" — falling back to Opus Reviewer (MODEL-POLICY matrix).');
   }
 
-  // B5 cross-model self-review guard: this phase's build fell back to Sonnet, so a
-  // Sonnet Reviewer would be reviewing Sonnet-implemented code — same-model self-review,
-  // violating the plugin's "cross-model, no self-review" rule. Skip straight to Opus.
+  // Flagship-only review rule: the Reviewer is never Sonnet/Haiku. Default (and the
+  // Fable fallback) is Opus. A Sonnet-built phase is never self-reviewed since Opus != Sonnet.
   if (skipSonnet) {
-    log('ship-it: Reviewer skipping Sonnet for "' + p.label + '" — phase was built by Sonnet (cross-model self-review guard); using Opus Reviewer.');
-    return agent(reviewerBrief(p), {
-      schema: VERDICT_SCHEMA, run_in_background: true,
-      label: p.label + ':reviewer(opus-noselfreview)', model: 'opus',
-    });
+    log('ship-it: Reviewer for "' + p.label + '" — phase was built by Sonnet; using Opus Reviewer (cross-model, flagship-only).');
   }
-
-  const sonnet = await agent(reviewerBrief(p), {
-    schema: VERDICT_SCHEMA, run_in_background: true,
-    label: p.label + ':reviewer' + (tryFable ? '(sonnet-fallback)' : ''),
-    model: 'sonnet', effort: 'xhigh',
-  });
-  if (sonnet) return sonnet;
-
-  log('ship-it: Reviewer unavailable for "' + p.label + '" — falling back to Opus Reviewer (MODEL-POLICY matrix).');
   return agent(reviewerBrief(p), {
     schema: VERDICT_SCHEMA, run_in_background: true,
-    label: p.label + ':reviewer(opus-fallback)', model: 'opus',
+    label: p.label + ':reviewer(opus' + (tryFable ? '-fallback' : '') + ')', model: 'opus', effort: 'xhigh',
   });
 }
 
@@ -405,7 +391,7 @@ async function main() {
       const skipSonnet = implementerModel === 'sonnet';
       const skipCodex = implementerModel === 'codex';
       const audit = await parallel([
-        () => reviewerAgent(p, { skipSonnet }), // Sonnet with documented Opus fallback (see reviewerAgent)
+        () => reviewerAgent(p, { skipSonnet }), // Opus default, Fable first when available (see reviewerAgent)
         () => agent(auditorBrief(p),  { schema: VERDICT_SCHEMA, run_in_background: true, label: p.label + ':auditor', model: 'opus', effort: 'high' }),
         () => criticAgent(p, { skipCodex }), // Codex (or Opus when Codex built the phase / on fallback) — see criticAgent
       ]);

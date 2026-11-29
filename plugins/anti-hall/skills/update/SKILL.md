@@ -45,7 +45,7 @@ takes effect in-session — this skill does not over-promise.
 
 ## What the helper does (`ah-engine update`)
 
-Runs inside the thin client (`ah-engine update`), macOS on Apple silicon (Linux, Apple Intel and Windows: coming soon, not supported), fail-open
+Runs inside the thin client (`ah-engine update`), macOS on Apple silicon (Linux and Apple Intel: coming soon; Windows is not supported), fail-open
 (report-don't-break). It makes **no writes outside the marketplace clone and stdout** —
 the only filesystem mutation is copying the clone's `plugins/anti-hall/` into a **new**
 `cache/.../<newver>/` dir (it never deletes or overwrites another version dir).
@@ -259,7 +259,7 @@ Modes:
 7. Run the capability scan (`"$HOME/.anti-hall/ah-engine/bin/ah-engine" capability-scan`)
    to find what's missing on **this machine** vs what this build **ships**.
    Read-only — it never installs anything. It reports each opt-in capability
-   (companions under `companion/install-*.js`, statusline, pending state
+   (opt-in units (`ah-engine units`), statusline, pending state
    migrations) as `{name, available, active, how}`. Present a concise
    available-vs-active summary to the user:
    - `state-migrations` at `active: false` is already handled by step 6 above

@@ -1,74 +1,72 @@
 [package]
 name = "ah-engine"
-version = "0.3.35"
-edition = "2024"
+version = "0.3.36"
+edition.workspace = true
 default-run = "ah-engine"
-license = "MIT"
+license.workspace = true
 
 [dependencies]
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.151", features = ["float_roundtrip", "unbounded_depth"] }
-toml = { version = "1.1.6", default-features = false, features = ["parse", "serde"] }
-regex = { version = "1.13.1", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }
-unicode-normalization = "0.1.25"
-# SIMD substring search for the transcript scans (already in the tree through regex: no new crate in the dependency budget).
-memchr = "2.8.3"
-libc = "0.2.190"
-# Embedded storage (D19, D73): SQLite compiled in (`bundled`), so there is nothing for the user to install; `backup` is the
-# online backup API used by `ah-engine backup` (D27).
-rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "backup", "cache"] }
-# Jev (D34-D38): a pure-Rust HTTPS client. `ureq` over `rustls` (ring provider, webpki roots) is blocking, which suits the
-# daemon's thread model, has no OpenSSL or async runtime, and exposes the knobs the key rules need (no redirects, no proxy,
-# one global deadline). `ring` is already in the tree through rustls; it is named here only for its SHA-256.
-ureq = { version = "3.5.0", default-features = false, features = ["rustls"] }
-ring = { version = "0.17", default-features = false }
-# The atomically swapped snapshot of the shipped defaults that every settings read loads (src/defaults.rs, #195). Chosen by A/B
-# against the std `RwLock<Option<Arc<_>>>` it replaces: equal uncontended (~30 ns a read), 84 ns against 733 ns a read with 8
-# threads reading at once (every settings read of every daemon thread loads it). Pinned exactly; adds itself and rustversion.
-arc-swap = "=1.9.5"
-# Heap profiler for the opt-in `diag` feature only (a dependency no default or release build compiles).
-dhat = { version = "0.3.3", optional = true }
-# Exact latency percentiles (#969 hardening): each latency histogram in the metrics registry (src/metrics.rs) also keeps an
-# HdrHistogram, so status and metrics report a p50/p95/p99 within telemetry.hdr_sigfig significant digits instead of the upper
-# bound of a coarse bucket. Default features off: no serialization (and so no flate2/base64/nom); snapshots store the recorded
-# (value, count) pairs as JSON.
-hdrhistogram = { version = "7.6.0", default-features = false }
-# Scripted check logic (D88): an embedded QuickJS-NG interpreter runs the plugin's editable check scripts. Default features
-# off: no module loader, no async, pre-generated bindings. The runtime allocates through the Rust allocator
-# (`Runtime::new_with_alloc`, DECISIONS.md 1.111); QuickJS-NG checks `set_memory_limit` against its own count before calling it.
-rquickjs = { version = "0.14.0", default-features = false }
-# File-change events for the realtime watch facility (src/watch): inotify on Linux through this crate; macOS has its own kqueue backend
-# over libc (src/watch/kq.rs), because the crate's FSEvents backend links CoreServices and CoreFoundation (about a millisecond of dyld
-# work on every short-lived invocation) and its kqueue backend does not report writes to the files of a non-recursively watched
-# directory. Default features off. Pinned exactly: 9.x is still a release candidate. Added because the poll backend measured 15
-# permille of a core at 250 ms (4.5 at 800 ms) on a realistic watch set against 0.009 for events (DECISIONS.md, "Realtime watch
-# backend"). Directories on 9p, drvfs, NFS, SMB and FUSE are still polled.
-[target.'cfg(not(target_os = "macos"))'.dependencies]
-notify = { version = "=8.2.2", default-features = false }
+ah-daemon = { path = "crates/ah-daemon" }
+ah-ops = { path = "crates/ah-ops" }
+ah-checks = { path = "crates/ah-checks" }
+ah-agents = { path = "crates/ah-agents" }
+ah-script = { path = "crates/ah-script" }
+ah-tasks = { path = "crates/ah-tasks" }
+ah-mesh = { path = "crates/ah-mesh" }
+ah-ipc = { path = "crates/ah-ipc" }
+ah-jev = { path = "crates/ah-jev" }
+ah-scan = { path = "crates/ah-scan" }
+ah-store = { path = "crates/ah-store" }
+ah-core = { path = "crates/ah-core" }
+ah-loadscale = { path = "crates/ah-loadscale" }
+ah-shellwords = { path = "crates/ah-shellwords" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+regex = { workspace = true }
+unicode-normalization = { workspace = true }
+memchr = { workspace = true }
+libc = { workspace = true }
+rusqlite = { workspace = true }
+ureq = { workspace = true }
+ring = { workspace = true }
+arc-swap = { workspace = true }
+dhat = { workspace = true, optional = true }
+hdrhistogram = { workspace = true }
+rquickjs = { workspace = true }
 
-# Allocator that returns freed pages (the system allocators keep them, so RSS stayed at the largest transient). Only on the targets
-# the crate supports (see src/main.rs).
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+notify = { workspace = true }
+
 [target.'cfg(any(all(target_os = "macos", target_arch = "aarch64"), all(target_os = "linux", target_env = "gnu")))'.dependencies]
-tikv-jemallocator = "0.7"
-# Its C API, for the allocator statistics of the memory diagnostics (src/memdiag.rs); already in the tree through the crate above.
-tikv-jemalloc-sys = { version = "0.7", features = ["stats"] }
+tikv-jemallocator = { workspace = true }
+tikv-jemalloc-sys = { workspace = true }
 
 [features]
 # Developer diagnostics only (never in a release build): `ah-engine diag heap` reports heap peak/current bytes per check,
 # measured with the dhat allocator. Off by default; see docs/DEVELOPMENT.md.
-diag = ["dep:dhat"]
+diag = ["dep:dhat", "ah-ops/diag"]
 
 [dev-dependencies]
-# Snapshot tests for long reply text (src/checks/idle_agent_sweep): one reviewable .snap file instead of two partial asserts.
-# Node stays the byte-parity oracle; a snapshot only pins the Rust wording. Review changes with `cargo insta review`
-# (cargo install --locked cargo-insta) or accept with INSTA_UPDATE=always.
-insta = "1.49.0"
-# Correctness tooling (tests/prop_*.rs, benches/): never linked into the release binary.
-proptest = { version = "1", default-features = false, features = ["std"] }
-criterion = { version = "0.8", default-features = false }
-# The D88 binary scan (tests/it/no_compiled_config.rs): one Aho-Corasick pass over the release binary for every sentinel text.
-# Already in the tree through regex; a dev-dependency is outside the normal graph that deps-budget.toml counts.
-aho-corasick = "1.1.5"
+ah-core = { path = "crates/ah-core", features = ["test-hooks"] }
+ah-loadscale = { path = "crates/ah-loadscale", features = ["test-hooks"] }
+ah-store = { path = "crates/ah-store", features = ["test-hooks"] }
+ah-scan = { path = "crates/ah-scan", features = ["test-hooks"] }
+ah-jev = { path = "crates/ah-jev", features = ["test-hooks"] }
+ah-mesh = { path = "crates/ah-mesh", features = ["test-hooks"] }
+ah-tasks = { path = "crates/ah-tasks", features = ["test-hooks"] }
+ah-script = { path = "crates/ah-script", features = ["test-hooks"] }
+ah-agents = { path = "crates/ah-agents", features = ["test-hooks"] }
+ah-checks = { path = "crates/ah-checks", features = ["test-hooks"] }
+ah-ops = { path = "crates/ah-ops", features = ["test-hooks"] }
+ah-daemon = { path = "crates/ah-daemon", features = ["test-hooks"] }
+insta = { workspace = true }
+proptest = { workspace = true }
+criterion = { workspace = true }
+aho-corasick = { workspace = true }
+
+[lints]
+workspace = true
 
 [[bench]]
 name = "parsers"
@@ -160,6 +158,73 @@ debug = "line-tables-only"
 [profile.release.package.rquickjs-sys]
 opt-level = 3
 
+# This directory is its own Cargo workspace (never a submodule, D69), so it can move to its own repo unchanged. The root package is the
+# facade and the binaries; `crates/*` holds the layer crates of the split (#848), extracted one per step bottom-up (none yet).
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+
+# Every dependency is declared once here; the root package and every member name it with `workspace = true`.
+[workspace.dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.151", features = ["float_roundtrip", "unbounded_depth"] }
+toml = { version = "1.1.6", default-features = false, features = ["parse", "serde"] }
+regex = { version = "1.13.1", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case"] }
+unicode-normalization = "0.1.25"
+# SIMD substring search for the transcript scans (already in the tree through regex: no new crate in the dependency budget).
+memchr = "2.8.3"
+libc = "0.2.190"
+# Embedded storage (D19, D73): SQLite compiled in (`bundled`), so there is nothing for the user to install; `backup` is the
+# online backup API used by `ah-engine backup` (D27).
+rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "backup", "cache"] }
+# Jev (D34-D38): a pure-Rust HTTPS client. `ureq` over `rustls` (ring provider, webpki roots) is blocking, which suits the
+# daemon's thread model, has no OpenSSL or async runtime, and exposes the knobs the key rules need (no redirects, no proxy,
+# one global deadline). `ring` is already in the tree through rustls; it is named here only for its SHA-256.
+ureq = { version = "3.5.0", default-features = false, features = ["rustls"] }
+ring = { version = "0.17", default-features = false }
+# The atomically swapped snapshot of the shipped defaults that every settings read loads (src/defaults.rs, #195). Chosen by A/B
+# against the std `RwLock<Option<Arc<_>>>` it replaces: equal uncontended (~30 ns a read), 84 ns against 733 ns a read with 8
+# threads reading at once (every settings read of every daemon thread loads it). Pinned exactly; adds itself and rustversion.
+arc-swap = "=1.9.5"
+# Heap profiler for the opt-in `diag` feature only (a dependency no default or release build compiles).
+dhat = { version = "0.3.3" }
+# Exact latency percentiles (#969 hardening): each latency histogram in the metrics registry (src/metrics.rs) also keeps an
+# HdrHistogram, so status and metrics report a p50/p95/p99 within telemetry.hdr_sigfig significant digits instead of the upper
+# bound of a coarse bucket. Default features off: no serialization (and so no flate2/base64/nom); snapshots store the recorded
+# (value, count) pairs as JSON.
+hdrhistogram = { version = "7.6.0", default-features = false }
+# Scripted check logic (D88): an embedded QuickJS-NG interpreter runs the plugin's editable check scripts. Default features
+# off: no module loader, no async, pre-generated bindings. The runtime allocates through the Rust allocator
+# (`Runtime::new_with_alloc`, DECISIONS.md 1.111); QuickJS-NG checks `set_memory_limit` against its own count before calling it.
+rquickjs = { version = "0.14.0", default-features = false }
+# File-change events for the realtime watch facility (src/watch): inotify on Linux through this crate; macOS has its own kqueue backend
+# over libc (src/watch/kq.rs), because the crate's FSEvents backend links CoreServices and CoreFoundation (about a millisecond of dyld
+# work on every short-lived invocation) and its kqueue backend does not report writes to the files of a non-recursively watched
+# directory. Default features off. Pinned exactly: 9.x is still a release candidate. Added because the poll backend measured 15
+# permille of a core at 250 ms (4.5 at 800 ms) on a realistic watch set against 0.009 for events (DECISIONS.md, "Realtime watch
+# backend"). Directories on 9p, drvfs, NFS, SMB and FUSE are still polled. Used on non-macOS targets only (the root manifest's target table).
+notify = { version = "=8.2.2", default-features = false }
+# Allocator that returns freed pages (the system allocators keep them, so RSS stayed at the largest transient). Only on the targets
+# the crate supports (see src/main.rs; the root manifest's target table).
+tikv-jemallocator = "0.7"
+# Its C API, for the allocator statistics of the memory diagnostics (src/memdiag.rs); already in the tree through the crate above.
+tikv-jemalloc-sys = { version = "0.7", features = ["stats"] }
+
+# Snapshot tests for long reply text (src/checks/idle_agent_sweep): one reviewable .snap file instead of two partial asserts.
+# Node stays the byte-parity oracle; a snapshot only pins the Rust wording. Review changes with `cargo insta review`
+# (cargo install --locked cargo-insta) or accept with INSTA_UPDATE=always.
+insta = "1.49.0"
+# Correctness tooling (tests/prop_*.rs, benches/): never linked into the release binary.
+proptest = { version = "1", default-features = false, features = ["std"] }
+criterion = { version = "0.8", default-features = false }
+# The D88 binary scan (tests/it/no_compiled_config.rs): one Aho-Corasick pass over the release binary for every sentinel text.
+# Already in the tree through regex; a dev-dependency is outside the normal graph that deps-budget.toml counts.
+aho-corasick = "1.1.5"
+
 # Lint gate (clippy `-D warnings`, wired into test.sh). Rule ids are those of the Rust standards audit (rust-standards.md).
 #   E2   no unwrap/expect in non-test paths: a violated invariant is a Result or a stated `expect` with a one-line allow.
 #   E3   never silently discard a fallible result: use `crate::discard` (harmless / logged) instead of `let _ =`.
@@ -167,11 +232,11 @@ opt-level = 3
 #   U1   every `unsafe` block carries a `// SAFETY:` comment, and an unsafe fn body still needs explicit unsafe blocks.
 #   LI1  dbg!/todo!/unimplemented! never ship.
 # Tests are exempt from E2 through clippy.toml (`allow-*-in-tests`). A targeted `#[allow(clippy::x)]` needs a one-line reason.
-[lints.rust]
+[workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny" # U1
 missing_docs = "deny"           # every public item is documented (was a crate attribute)
 
-[lints.clippy]
+[workspace.lints.clippy]
 unwrap_used = "deny"                 # E2
 expect_used = "deny"                 # E2
 let_underscore_must_use = "deny"     # E3
@@ -182,5 +247,3 @@ dbg_macro = "deny"                   # LI1
 todo = "deny"                        # LI1
 unimplemented = "deny"               # LI1
 
-# Self-contained: this directory is its own Cargo workspace (never a submodule, D69), so it can move to its own repo unchanged.
-[workspace]

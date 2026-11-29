@@ -6,12 +6,25 @@ version = 4
 name = "ah-hook"
 version = "0.3.1"
 dependencies = [
+ "ah-loadscale",
+ "ah-shellwords",
  "libc",
  "regex",
  "serde_json",
  "sha2",
  "toml",
 ]
+
+[[package]]
+name = "ah-loadscale"
+version = "0.0.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "ah-shellwords"
+version = "0.0.0"
 
 [[package]]
 name = "aho-corasick"

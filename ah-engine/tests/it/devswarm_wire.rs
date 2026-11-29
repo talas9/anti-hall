@@ -104,6 +104,7 @@ fn write(p: &Path, v: &Value) {
 
 /// One active workspace `ws-1` (done, merged, clean, idle two hours) beside a primary, in a scratch home.
 fn world(tag: &str) -> World {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let t = TempDir::new(tag);
     let dir = std::fs::canonicalize(&t.0).unwrap();
@@ -203,6 +204,7 @@ fn archives(stub: &Stub) -> Vec<Vec<String>> {
 
 #[test]
 fn devswarm_absent_starts_nothing() {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let t = TempDir::new("absent");
     let (home, state) = (t.0.join("home"), t.0.join("state"));
@@ -758,6 +760,7 @@ fn state_edges_queue_a_per_child_jev_sweep() {
 
 #[test]
 fn a_restricted_jev_sweep_parses_only_the_plan_files_that_can_match() {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let t = TempDir::new("sweep-only");
     let home = t.0.join("home");
@@ -786,6 +789,7 @@ fn a_restricted_jev_sweep_parses_only_the_plan_files_that_can_match() {
 
 #[test]
 fn a_restricted_jev_sweep_still_matches_a_plan_whose_worktree_is_written_escaped() {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let t = TempDir::new("sweep-escaped");
     let home = t.0.join("home");
@@ -1107,6 +1111,7 @@ fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
 
 #[test]
 fn the_role_matrix_lets_only_the_main_session_act() {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     assert_eq!(cli::role(&env_of(&[])), "main");
     assert_eq!(cli::role(&env_of(&[("ANTIHALL_CALLER", "interactive")])), "main");
@@ -1129,6 +1134,7 @@ fn the_role_matrix_lets_only_the_main_session_act() {
 
 #[test]
 fn a_subagent_calling_an_owner_action_is_refused_before_anything_is_read() {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let p = |rest: &[&str]| Parsed {
         command: "devswarm".into(),
@@ -1227,6 +1233,7 @@ fn touch(path: PathBuf, body: &str) {
 
 #[test]
 fn git_status_is_not_rerun_until_the_index_or_head_changes() {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let (t, wt) = repo_with_git_dir("gitcache-status");
     let count = GitCount::default();
@@ -1262,6 +1269,7 @@ fn git_status_is_not_rerun_until_the_index_or_head_changes() {
 
 #[test]
 fn head_and_merge_proof_are_remembered_until_a_ref_moves() {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let (t, wt) = repo_with_git_dir("gitcache-refs");
     let count = GitCount::default();
@@ -1633,6 +1641,7 @@ fn mode_off_starts_nothing_and_turning_it_off_stops_the_thread_and_the_jev_sweep
 
 #[test]
 fn the_jev_queue_lives_in_memory_and_is_saved_only_when_flushed() {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let t = TempDir::new("jevq");
     let dir = t.0.clone();
@@ -1913,6 +1922,7 @@ fn the_thread_stays_inside_its_budget_at_scale() {
 #[test]
 fn the_read_cache_parses_a_settled_file_once_and_never_trusts_a_fresh_or_changed_one() {
     use ah_engine::devswarm_rt::sources::ReadCache;
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let t = TempDir::new("rcache");
     std::fs::create_dir_all(&t.0).unwrap();

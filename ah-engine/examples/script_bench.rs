@@ -24,6 +24,7 @@ fn subject(p: &Value) -> Subject<'_> {
 }
 
 fn main() {
+    ah_engine::init();
     ah_engine::defaults::init().expect("defaults");
     let n: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(2000);
     let home = std::env::temp_dir().join(format!("ah-script-bench-{}", std::process::id()));

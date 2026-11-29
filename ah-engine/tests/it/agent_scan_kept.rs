@@ -207,6 +207,7 @@ fn scans(s: &Slide, ignore: bool) -> (Option<Scan>, Option<Scan>, u64) {
 /// Scan until the kept walk is in place: the first scans of a process can race the lazy load of the defaults (each load bumps the
 /// generation a kept walk is valid for), so a walk built in that window is rebuilt once.
 fn settle(s: &Slide, ignore: bool) {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     for _ in 0..20 {
         let g = ah_engine::defaults::generation();
@@ -274,6 +275,7 @@ fn store_mode() -> std::sync::MutexGuard<'static, ()> {
 }
 
 fn set_use_store(on: u64, extra: &[(&str, Value)]) {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let mut values: Vec<(&str, Value)> = vec![("agent_scan.use_store", json!(on))];
     values.extend(extra.iter().cloned());

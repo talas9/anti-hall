@@ -615,7 +615,7 @@ fn shipped_defaults_are_inside_their_own_bounds() {
 // ---- the real command runner against a shell stub `gh` -----------------------------------------------------------
 
 fn runner_in(dir: &Path) -> GhRunner {
-    let stub = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stub-gh");
+    let stub = crate::repo::root().join("tests/fixtures/stub-gh");
     let argv = json!(["sh", stub.to_string_lossy(), dir.to_string_lossy(), "api", "-i"]);
     GhRunner::new(&Cfg::shipped().with_field("github_rt.gh", "argv", argv))
 }
@@ -661,7 +661,7 @@ fn a_whole_tick_through_the_shell_stub_ends_in_an_edge() {
     let runs = format!("repos/acme/widgets/actions/runs?head_sha={}&per_page=30", sha.trim());
     put(&checks, "\"c1\"", r#"{"check_runs":[{"name":"b","status":"in_progress","conclusion":null}]}"#);
     put(&runs, "\"w\"", r#"{"workflow_runs":[]}"#);
-    let stub = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stub-gh");
+    let stub = crate::repo::root().join("tests/fixtures/stub-gh");
     let cfg = Cfg::shipped().in_dir(&fx.dir.join("state")).with_field(
         "github_rt.gh",
         "argv",
@@ -704,88 +704,6 @@ fn an_owner_notification_runs_only_for_a_listed_kind_with_shell_metacharacters_r
     s.set("pulls", 200, "\"p2\"", json!([{"number": 7, "state": "closed", "merged_at": "x", "base": {"ref": "main"}}]));
     poll::tick(&cfg, &s, T0 + 80_000, false);
     assert_eq!(std::fs::read_to_string(&out).unwrap().lines().count(), 1, "pr_merged is not in notify_kinds");
-}
-
-// ---- the advisory (plugin script gh-rt-advisory.js) ---------------------------------------------------------------
-
-fn edge(seq: u64, kind: &str, root: &str, advisory: bool, ts: u64, text: &str) -> Value {
-    json!({"seq": seq, "ts": ts, "kind": kind, "root": root, "text": text, "advisory": advisory})
-}
-
-fn write_edges(home: &Path, edges: &[Value]) {
-    let d = home.join(".anti-hall/ah-engine/ghrt");
-    std::fs::create_dir_all(&d).unwrap();
-    std::fs::write(d.join("edges.json"), json!({"edges": edges}).to_string()).unwrap();
-}
-
-fn advise(home: &Path, sid: &str, cwd: &str) -> crate::checks::Verdict {
-    let env = crate::reqenv::RequestEnv::from_pairs(vec![("HOME".to_string(), home.to_string_lossy().into_owned())]);
-    let payload = json!({"hook_event_name": "UserPromptSubmit", "session_id": sid, "cwd": cwd, "prompt": "hi"});
-    crate::script::run_forced("gh-rt-advisory", &payload, &Value::Null, "UserPromptSubmit", &env).expect("the shipped script").expect("a verdict")
-}
-
-fn text_of(v: &crate::checks::Verdict) -> String {
-    match v {
-        crate::checks::Verdict::Advisory(t) => {
-            serde_json::from_str::<Value>(t).unwrap()["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_string()
-        }
-        other => format!("{other:?}"),
-    }
-}
-
-#[test]
-fn an_edge_is_told_to_each_session_once_and_only_for_its_repo() {
-    use crate::checks::Verdict::Allow;
-    let fx = Fx::new("advice");
-    let far = 9_999_999_999_999;
-    write_edges(&fx.dir, &[edge(1, "ci_red", "/work/r1", true, far, "CI failed on acme/widgets@main (abc1234): test")]);
-    let first = advise(&fx.dir, "s1", "/work/r1/src");
-    let t = text_of(&first);
-    assert!(t.starts_with("GitHub:\nCI failed on acme/widgets@main"), "{t}");
-    assert_eq!(advise(&fx.dir, "s1", "/work/r1/src"), Allow, "the same session is not told twice");
-    assert!(text_of(&advise(&fx.dir, "s2", "/work/r1")).contains("CI failed"), "another session in the same repo is told");
-    assert_eq!(advise(&fx.dir, "s3", "/work/other"), Allow, "a session in another repo is not");
-    assert_eq!(advise(&fx.dir, "s4", "/work/r10"), Allow, "a sibling directory with the same prefix is not the repo");
-    assert!(text_of(&advise(&fx.dir, "s3", "/work/r1")).contains("CI failed"), "its cursor did not move while it was elsewhere");
-    write_edges(
-        &fx.dir,
-        &[edge(1, "ci_red", "/work/r1", true, far, "old"), edge(2, "ci_green", "/work/r1", true, far, "CI passed on acme/widgets@main (abc1234)")],
-    );
-    let t = text_of(&advise(&fx.dir, "s1", "/work/r1"));
-    assert!(t.contains("CI passed") && !t.contains("old"), "only what is new: {t}");
-}
-
-#[test]
-fn old_and_unlisted_edges_are_not_told_and_the_count_per_prompt_is_capped() {
-    use crate::checks::Verdict::Allow;
-    let fx = Fx::new("advice2");
-    let far = 9_999_999_999_999;
-    write_edges(&fx.dir, &[edge(1, "ci_red", "/r", true, 1, "too old"), edge(2, "approved", "/r", false, far, "not an advisory kind")]);
-    assert_eq!(advise(&fx.dir, "s1", "/r"), Allow);
-    let many: Vec<Value> = (3..=8).map(|i| edge(i, "ci_red", "/r", true, far, &format!("edge {i}"))).collect();
-    write_edges(&fx.dir, &many);
-    let t = text_of(&advise(&fx.dir, "s1", "/r"));
-    assert_eq!(
-        t.lines().skip(1).collect::<Vec<_>>(),
-        ["edge 6", "edge 7", "edge 8"],
-        "the newest {} only: {t}",
-        fx.cfg.int("github_rt.advisory_max_per_prompt")
-    );
-    assert_eq!(advise(&fx.dir, "s1", "/r"), Allow);
-}
-
-#[test]
-fn a_missing_corrupt_or_unwritable_state_says_nothing() {
-    use crate::checks::Verdict::Allow;
-    let fx = Fx::new("advice3");
-    assert_eq!(advise(&fx.dir, "s1", "/r"), Allow, "no edge file");
-    let d = fx.dir.join(".anti-hall/ah-engine/ghrt");
-    std::fs::create_dir_all(&d).unwrap();
-    std::fs::write(d.join("edges.json"), "{not json").unwrap();
-    assert_eq!(advise(&fx.dir, "s1", "/r"), Allow, "corrupt");
-    write_edges(&fx.dir, &[edge(1, "ci_red", "/r", true, 9_999_999_999_999, "x")]);
-    std::fs::write(d.join("cursor"), "a file where the cursor directory should be").unwrap();
-    assert_eq!(advise(&fx.dir, "s1", "/r"), Allow, "a cursor that cannot be written means no advisory, never a repeat at every prompt");
 }
 
 // ---- merge readiness (feature 4) -----------------------------------------------------------------------------------------

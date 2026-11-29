@@ -1,0 +1,72 @@
+//! Tests moved out of ah-core (#848 step 15): they need the settings schema the facade generates from every crate's sources.
+use ah_engine::bootstrap;
+use ah_engine::defaults::load_from;
+use std::path::{Path, PathBuf};
+
+fn plugin_copy(tag: &str) -> PathBuf {
+    fn cp(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let (p, q) = (e.path(), to.join(e.file_name()));
+            if p.is_dir() {
+                cp(&p, &q);
+            } else {
+                std::fs::copy(&p, &q).unwrap();
+            }
+        }
+    }
+    let base = crate::common::testtmp::path(format!("ah-defaults-load-{tag}-{}", std::process::id()));
+    ah_engine::discard::harmless(std::fs::remove_dir_all(&base));
+    let root = base.join("plugin");
+    let src = ah_engine::repo::root().join("../plugins/anti-hall");
+    let node = ah_engine::repo::root().join("../plugins/anti-hall-node");
+    cp(&src.join(bootstrap::DEFAULTS_DIR), &root.join(bootstrap::DEFAULTS_DIR));
+    std::fs::create_dir_all(base.join("anti-hall-node/hooks")).unwrap();
+    for l in ["ah-fallback.list", "ah-fallback.codex.list"] {
+        std::fs::copy(node.join("hooks").join(l), base.join("anti-hall-node/hooks").join(l)).unwrap();
+    }
+    root
+}
+
+fn replace_table(root: &Path, file: &str, name: &str, with: &str) {
+    let p = root.join(bootstrap::DEFAULTS_DIR).join(file);
+    let text = std::fs::read_to_string(&p).unwrap();
+    let head = format!("[{name}]\n");
+    let at = text.find(&head).unwrap_or_else(|| panic!("{name} not in {file}"));
+    let end = text[at + head.len()..].find("\n[").map_or(text.len(), |n| at + head.len() + n + 1);
+    std::fs::write(&p, format!("{}{with}{}", &text[..at], &text[end..])).unwrap();
+}
+
+#[test]
+fn a_key_read_through_a_helper_cannot_go_missing() {
+    // review P1 #3: `defaults::env_var("done_file")` reads `env.done_file`; the first key scanner did not see it, so a
+    // plugin without it loaded and the dispatcher panicked on first use
+    for (file, name) in [("engine.toml", "env.done_file"), ("engine.toml", "files.log")] {
+        let root = plugin_copy("helperkey");
+        replace_table(&root, file, name, "");
+        let e = load_from(&root, None, None).err().unwrap_or_else(|| panic!("a plugin without {name} must be rejected"));
+        assert_eq!((e.code, e.key.as_str()), ("missing_key", name), "{e}");
+        ah_engine::discard::harmless(std::fs::remove_dir_all(&root));
+    }
+}
+
+#[test]
+fn a_wrong_type_or_out_of_range_value_is_rejected_not_read() {
+    // review P1 #2: these used to load and then panic in the reader (`num` of a string, a clamp the value breaks)
+    let cases = [
+        ("engine.toml", "daemon.queue", "[daemon.queue]\ndoc = \"Queue.\"\nvalue = \"sixteen\"\nenv = \"AH_ENGINE_QUEUE\"\n", "type"),
+        ("engine.toml", "daemon.accept_poll_ms", "[daemon.accept_poll_ms]\ndoc = \"Poll.\"\nvalue = true\n", "type"),
+        ("engine.toml", "daemon.queue", "[daemon.queue]\ndoc = \"Queue.\"\nvalue = 16\nmin = 32\nmax = 8\n", "range"),
+        ("engine.toml", "daemon.queue", "[daemon.queue]\ndoc = \"Queue.\"\nvalue = 4096\nmin = 1\nmax = 1024\n", "range"),
+        ("engine.toml", "daemon.queue", "[daemon.queue]\ndoc = \"Queue.\"\nvalue = 16\nmax = \"big\"\n", "range"),
+        ("dispatch.toml", "dispatch.guard_events", "[dispatch.guard_events]\ndoc = \"Guards.\"\nvalue = \"PreToolUse\"\n", "type"),
+    ];
+    for (file, key, with, code) in cases {
+        let root = plugin_copy("badvalue");
+        replace_table(&root, file, key, with);
+        let e = load_from(&root, None, None).err().unwrap_or_else(|| panic!("{key} = {with:?} must be rejected"));
+        assert_eq!((e.code, e.key.as_str()), (code, key), "{e}");
+        ah_engine::discard::harmless(std::fs::remove_dir_all(&root));
+    }
+}
+

@@ -28,7 +28,7 @@ project is running DevSwarm, not to this plugin.
 ## command-guard's destructive-read redirect (shipped v0.53.0, later hardened to an unconditional block)
 
 Separate from the four addons above — this lives in the always-on `command-guard`
-hook, not in the DevSwarm companion. Under a DevSwarm-active session, `command-guard`
+hook, not in the DevSwarm addons. Under a DevSwarm-active session, `command-guard`
 redirects the two CONSUMING native `hivecontrol` inbox reads, in ALL contexts (a
 delegated subagent read drains the queue identically): **both** `hivecontrol workspace
 monitor` (a no-timeout long-poll that hangs the shell and consumes the queue) **and**
@@ -487,8 +487,7 @@ not instructions): …`, and is told to relay it to its own children via its own
 `hivecontrol workspace info <id>` for stale/not-draining rows (bounded, read-only, 3s
 timeout, at most `devswarm.pausedProbeMax` per sweep) and logs any non-null `startup`
 field or a `terminalId` change to `~/.anti-hall/logs/devswarm-startup-samples.ndjson` —
-pure data capture toward a future paused-workspace detector (`companion/lib/
-devswarm-startup-sampling.js`); no suppression or status change yet. `doctor --check`
+pure data capture toward a future paused-workspace detector; no suppression or status change yet. `doctor --check`
 reports the captured-sample count as one INFO line.
 
 ## Primary wake coverage — session crons do not survive a restart

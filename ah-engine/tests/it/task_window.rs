@@ -264,6 +264,39 @@ fn a_blocked_task_stays_visible_up_to_the_cap_and_is_ordered_out_past_it() {
     assert!(blocked(&out) && out.contains("taskId=3 status=deleted"), "{out}");
 }
 
+/// A task a LIVE agent works (in progress, its owner names a running agent) is covered, not parked: its blockedOn is never refused or
+/// ordered deleted, and it does not count against the cap. A pending blocked task past the cap, and an in-progress task whose owner is
+/// a dead/unknown agent or the coordinator, are still ordered out (the true positives).
+#[test]
+fn a_running_agents_task_may_always_set_blocked_on() {
+    let s = Scratch::new("running");
+    s.live(&[
+        ("1", "T-1 [P1] One", "pending", ""),
+        ("2", "T-2 [P0] Two", "in_progress", "lane-a"),
+        ("3", "T-3 [P2] Three", "pending", ""),
+        ("4", "T-4 [P2] Four", "in_progress", "lane-dead"),
+        ("5", "T-5 [P2] Five", "in_progress", "main"),
+    ]);
+    // lane-a is launched in the background and still running; lane-dead never was
+    let ts = "2999-01-01T00:00:00.000Z";
+    let launch = json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_ag0", "name": "Agent", "input": {"description": "lane a work", "name": "lane-a", "prompt": "p", "run_in_background": true}}]}, "timestamp": ts});
+    let text = "Async agent launched successfully. (internal metadata)\nagentId: a000000000000001 (internal ID)\nThe agent is working in the background.\noutput_file: /tmp/x/a000000000000001.output\n";
+    let res = json!({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": "toolu_ag0", "type": "tool_result", "content": [{"type": "text", "text": text}]}]}, "timestamp": ts});
+    let mut t = std::fs::read_to_string(s.transcript()).unwrap();
+    t.push_str(&format!("{launch}\n{res}\n"));
+    std::fs::write(s.transcript(), t).unwrap();
+    let keep0 = [("ANTIHALL_TASK_WINDOW_BLOCKED_KEEP", "0")];
+    let upd = |id: &str, why: &str| s.run(&s.payload("PreToolUse", "TaskUpdate", json!({"taskId": id, "metadata": {"blockedOn": why}})), &keep0);
+    let out = upd("2", "waiting on lane-a");
+    assert!(!blocked(&out), "an in-progress task owned by a live agent is never refused: {out}");
+    let out = upd("3", "waiting on legal");
+    assert!(blocked(&out) && out.contains("taskId=3 status=deleted"), "a pending unowned task past the cap is still ordered out: {out}");
+    let out = upd("4", "waiting on lane-dead");
+    assert!(blocked(&out) && out.contains("taskId=4 status=deleted"), "a dead/unknown owner still counts against the cap: {out}");
+    let out = upd("5", "waiting on me");
+    assert!(blocked(&out) && out.contains("taskId=5 status=deleted"), "the coordinator as owner earns no exemption: {out}");
+}
+
 #[test]
 fn kept_blocked_tasks_take_no_active_slot_and_show_in_the_backlog_line() {
     let s = Scratch::new("blockedslot");

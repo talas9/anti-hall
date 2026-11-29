@@ -22,7 +22,7 @@ plugin. It is **never** auto-invoked — always user-triggered. Re-running is sa
 
 1. **Statusline retired** — do not write Claude `statusLine`. If an older anti-hall statusline exists, tell the user `uninstall-statusline` remains available for cleanup.
 
-2. **Model-routing state** — strict mode is now the **default** (v0.35.0+). No action
+2. **Model-routing state** — strict mode is the **default** (setting `guards.modelRouting`). No action
    needed. Reports: `ANTIHALL_MODEL_ROUTING` is unset (strict) or set to `advisory`
    (opt-out). Strict blocks omitted-model mechanical spawns unconditionally.
    To opt out: set `ANTIHALL_MODEL_ROUTING=advisory` in the project's
@@ -36,13 +36,13 @@ plugin. It is **never** auto-invoked — always user-triggered. Re-running is sa
 
 ## Steps
 
-1. **Check sentinel.** If `~/.anti-hall/activated.json` exists and is valid JSON,
+1. **Check the engine, then the sentinel.** If `~/.anti-hall/ah-engine/bin/ah-hook` is missing, do step 0 of "What it does" first (a sentinel does not mean the engine is installed). If `~/.anti-hall/activated.json` exists and is valid JSON,
    report the previous activation date + installed version and exit 0 (idempotent).
 
 2. **Do not install statusline.** If an old anti-hall `statusLine` is causing trouble, use `uninstall-statusline`; otherwise leave user settings untouched.
 
 3. **Report model-routing.** No action required. Print:
-   > "Model-routing: STRICT (default, v0.35.0+). Omitted-model mechanical spawns are
+   > "Model-routing: STRICT (default). Omitted-model mechanical spawns are
    > blocked. Set ANTIHALL_MODEL_ROUTING=advisory in your project's .claude/settings.json
    > env block to opt out."
    
@@ -55,11 +55,13 @@ plugin. It is **never** auto-invoked — always user-triggered. Re-running is sa
    const os = require('os');
    const fs = require('fs');
    const path = require('path');
+   const pluginJson = path.join(process.env.CLAUDE_PLUGIN_ROOT, '.claude-plugin', 'plugin.json');
+   const version = JSON.parse(fs.readFileSync(pluginJson, 'utf8')).version;
    const dir = path.join(os.homedir(), '.anti-hall');
    fs.mkdirSync(dir, { recursive: true });
    fs.writeFileSync(
      path.join(dir, 'activated.json'),
-     JSON.stringify({ activatedAt: new Date().toISOString(), version: '0.35.0' }, null, 2) + '\n'
+     JSON.stringify({ activatedAt: new Date().toISOString(), version }, null, 2) + '\n'
    );
    console.log('Sentinel written.');
    ```

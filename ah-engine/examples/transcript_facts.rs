@@ -4,6 +4,7 @@
 use ah_engine::transcript::{Index, Limits};
 
 fn main() {
+    ah_engine::init(); // the defaults' hook validator is a fail-closed registry slot: without init() the shipped defaults are unavailable
     let Some(path) = std::env::args().nth(1) else {
         eprintln!("usage: transcript_facts <transcript.jsonl>");
         std::process::exit(64);

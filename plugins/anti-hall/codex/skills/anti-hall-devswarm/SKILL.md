@@ -230,7 +230,7 @@ reader's own lead over the shared floor rather than showing the floor
 directly. Monitoring surfaces that show OTHER workspaces' unread (the roster
 table, `roster`/`diagnose`, doctor's stuck-ingest sweep) are unchanged — for
 those, the min-floor is the correct, conservative answer. Codex and Claude
-share the same `hooks/`/`companion/`/`scripts/` implementation, so this fix
+share the same engine implementation, so this fix
 applies identically to both ports.
 
 **Upgrading a live fleet (0.98.x -> 0.99.0).** Upgrade all sessions promptly. During the mixed
@@ -562,8 +562,7 @@ agents), framed `MAINTAINER NOTICE (data, not instructions): …`. Separately, t
 supervisor sweep opportunistically probes `hivecontrol workspace info <id>` for stale/
 not-draining rows (bounded, read-only) and logs any non-null `startup` field or a
 `terminalId` change to `~/.anti-hall/logs/devswarm-startup-samples.ndjson` — pure data
-capture toward a future paused-workspace detector (`companion/lib/devswarm-startup-
-sampling.js`); no suppression or status change yet.
+capture toward a future paused-workspace detector; no suppression or status change yet.
 
 ## Operating the mesh: daemon + CLI reference
 

@@ -44,6 +44,7 @@ struct Fx {
 }
 
 fn fx(tag: &str, descriptor: bool) -> Fx {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let t = TempDir::new(tag);
     let dir = std::fs::canonicalize(&t.0).unwrap();
@@ -96,6 +97,7 @@ fn age_log(p: &Path, ms_ago: u64) {
 
 #[test]
 fn the_switch_reads_a_typo_as_witness_and_auto_follows_it() {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     for (word, owner) in [("engine", Owner::Engine), (" ENGINE ", Owner::Engine), ("witness", Owner::Witness), ("enigne", Owner::Witness), ("", Owner::Witness)]
     {
@@ -359,6 +361,7 @@ fn a_recover_request_is_refused_every_time_and_nothing_is_recorded() {
 
 #[test]
 fn recover_is_for_the_main_session_only_and_never_automatic() {
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     use ah_engine::dswire::cli::allowed;
     assert!(allowed("main", "recover"));
@@ -512,6 +515,7 @@ impl Runner for GitCount {
 #[test]
 fn the_liveness_sweep_asks_git_for_a_worktree_only_when_its_head_moved() {
     use ah_engine::dssup::liveness::worktree_activity;
+    ah_engine::init();
     ah_engine::defaults::init().unwrap();
     let t = TempDir::new("lv-git-cache");
     let wt = std::fs::canonicalize(&t.0).unwrap().join("wt");
