@@ -14,7 +14,18 @@ Releases are listed in the order they ship: **R1 → v0.301 → v0.302 → v1.0 
 
 ## Status
 
-Updated 2026-11-28. Last releases: plugin **0.303.0** with engine **0.3.32** (both on `main`). Next: plugin **0.304.0** with engine **0.3.33**. Version authority is `plugins/anti-hall/.claude-plugin/plugin.json`.
+Updated 2026-11-29. Last releases: plugin **0.305.0** with engine **0.3.34**. Next: plugin **0.306.0**. Version authority is `plugins/anti-hall/.claude-plugin/plugin.json`.
+
+**Shipped in 0.305.0 / engine 0.3.34** (details in [CHANGELOG](../CHANGELOG.md)):
+
+- No free snoozes for runaway agents: a long-running agent that keeps going without a new commit gets escalating nudges instead of a free pause.
+- Owner chat messages are delivered to agents as orders. A message that forges the owner identity is refused, and the room verbs work from chat.
+- Faster checks: a per-check prefilter and a Stop memo ([#1011](https://github.com/talas9/anti-hall/issues/1011)).
+- The misfire batch: the recurring guard and nudge misfires reported from the field are fixed.
+
+**In progress:**
+
+- Crate split of the engine into a Cargo workspace ([#1010](https://github.com/talas9/anti-hall/issues/1010)), about 44% done. Step 12 took the references from 131 down to 9. Steps 13-26 are left.
 
 **Shipped in 0.303.0 / engine 0.3.32** (details in [CHANGELOG](../CHANGELOG.md)):
 
@@ -25,13 +36,6 @@ Updated 2026-11-28. Last releases: plugin **0.303.0** with engine **0.3.32** (bo
 - Fewer false "too busy" holds: under load the capacity fallback passes read-only and local commands ([#969](https://github.com/talas9/anti-hall/issues/969), [#971](https://github.com/talas9/anti-hall/issues/971)).
 - Workspace child duties and Stop-gate loops ([#983](https://github.com/talas9/anti-hall/issues/983)), the task list window ([#982](https://github.com/talas9/anti-hall/issues/982)), recurring-misfire tracking ([#972](https://github.com/talas9/anti-hall/issues/972)), OMC coexistence ([#981](https://github.com/talas9/anti-hall/issues/981)).
 - Memory: kept transcript walks no longer clone ([#173](https://github.com/talas9/anti-hall/issues/173)), SQLite allocates through jemalloc ([#637](https://github.com/talas9/anti-hall/issues/637)), and the leak sentinel no longer reads interpreter bursts as a leak ([#854](https://github.com/talas9/anti-hall/issues/854)). An invalid settings regex no longer aborts the daemon ([#957](https://github.com/talas9/anti-hall/issues/957)).
-
-**In flight: 0.304.0 / engine 0.3.33:**
-
-- Mesh phase 2: rooms, the owner's admin mailbox, a coalesce window for wake bursts, faster mid-read wakes, and the parent-gate phantom-unread fix.
-- Field fixes from 0.3.32 ([#1003](https://github.com/talas9/anti-hall/issues/1003)): defect CLI, the stalled-workspace false positive, the task window, guard texts.
-- Crate split of the engine into a Cargo workspace ([#1010](https://github.com/talas9/anti-hall/issues/1010)).
-- Faster checks: a per-check prefilter and a Stop memo ([#1011](https://github.com/talas9/anti-hall/issues/1011)), together with late replies under load ([#22](https://github.com/talas9/anti-hall/issues/22), [#628](https://github.com/talas9/anti-hall/issues/628)).
 
 **Next, in order:**
 
@@ -54,7 +58,7 @@ Updated 2026-11-28. Last releases: plugin **0.303.0** with engine **0.3.32** (bo
 
 ### Current order
 
-1. Ship 0.304.0 / engine 0.3.33 (`dev` to `main`), then check the field data for the in-progress issues.
+1. Finish the crate split ([#1010](https://github.com/talas9/anti-hall/issues/1010)), then check the field data for the in-progress issues.
 2. The "Next" list above.
 3. The issue groups below, highest priority first.
 
