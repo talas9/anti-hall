@@ -5355,7 +5355,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `idle_rule.id_sep` | `, ` |  |  | Separator between the task ids of the visible block line. |
 | `idle_rule.ids_max` | `6` |  |  | Most task ids the visible block line names; the rest are counted ({more}) and listed in the saved details. |
 | `idle_rule.instead` | `run an agent with #{first} in its description, or {upd} metadata.blockedOn=<r...` |  |  | The step that clears the block, in the instead line (kept under 115 units so it stays visible); `{upd}` the task update tool, `{first}` the first listed id. |
-| `idle_rule.instead_lapsed` | `re-confirm it: {upd} #{first} with metadata.blockedOn=<reason>, or run an age...` |  |  | The step line for what_lapsed; `{upd}` the task update tool, `{first}` the first listed id. Kept under 115 units. |
+| `idle_rule.instead_lapsed` | `re-confirm: {upd} #{first} metadata.blockedOn=<reason> (or owner=<agent> stat...` |  |  | The step line for what_lapsed; `{upd}` the task update tool, `{first}` the first listed id. Kept under 115 units. |
 | `idle_rule.kind_idle` | `idle` |  |  | Counter label: the sharp idle-neglect block (dispatchable tasks no agent covers). |
 | `idle_rule.kind_open` | `open` |  |  | Counter label: the generic open-tasks block. |
 | `idle_rule.label_lapsed` | ` (blockedOn lapsed: {reason})` |  |  | Tail of a task's line in the saved details when its blockedOn hold ran out: `{reason}` is the reason it still carries, cut to idle_rule.subject_ref_max. |
