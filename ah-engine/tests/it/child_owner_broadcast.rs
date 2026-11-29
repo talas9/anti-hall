@@ -56,6 +56,32 @@ impl Child {
         assert!(out.status.success(), "send {args:?}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     }
 
+    /// `ah-engine mesh <args>` run as the child in its own worktree; the JSON it prints.
+    fn mesh(&self, args: &[&str]) -> serde_json::Value {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        c.arg("mesh").args(args).current_dir(&self.child).stdin(Stdio::null());
+        self.base(&mut c);
+        c.envs(CHILD_ENV.iter().copied());
+        let out = c.output().unwrap();
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("mesh {args:?}: {e}: {}", String::from_utf8_lossy(&out.stdout)))
+    }
+
+    /// The child's `read-primary`; the words of the `ackCommand` it returns (the verb after the launcher path).
+    fn read(&self) -> Vec<String> {
+        let read = self.mesh(&["inbox", "read-primary", "b-1"]);
+        let ack = read["ackCommand"].as_str().unwrap_or_else(|| panic!("no ackCommand: {read}")).to_string();
+        let rest = ack.rsplit_once('\'').map_or(ack.as_str(), |(_, r)| r);
+        let words: Vec<String> = rest.split_whitespace().map(str::to_string).collect();
+        assert_eq!(words.first().map(String::as_str), Some("mesh"), "ackCommand shape: {ack}");
+        words[1..].to_vec()
+    }
+
+    /// Run an `ackCommand` the child got from [`read`](Self::read).
+    fn ack(&self, words: &[String]) {
+        let refs: Vec<&str> = words.iter().map(String::as_str).collect();
+        assert_eq!(self.mesh(&refs)["ok"], serde_json::json!(true));
+    }
+
     fn turn(&self) -> String {
         self.turn_as("s1")
     }
@@ -115,17 +141,27 @@ fn an_owner_broadcast_row_is_pushed_into_the_childs_turn_once() {
     assert!(fourth.contains("second order") && !fourth.contains("stop and report now"), "only the new row speaks: {fourth}");
 }
 
+/// A reply never clears a row (the reply names no row): only the child's acking read does, so a newer unread row is never dropped
+/// because the child answered an older one.
 #[test]
-fn an_owner_broadcast_the_child_already_answered_is_no_order() {
-    let c = Child::new("answered");
+fn only_the_acking_read_clears_a_row_and_a_newer_unread_row_still_shows() {
+    let c = Child::new("acked");
     c.turn();
-    c.send(Some("admin"), &["--broadcast", "--urgency", "urgent", "--message", "stop and report now"]);
+    c.send(Some("admin"), &["--broadcast", "--urgency", "urgent", "--message", "order alpha"]);
     let seen = c.turn_as("sA");
-    assert!(seen.contains(ORDER), "{seen}");
-    c.send(None, &["--reply-to", &seq_of(&seen), "--message", "stopped, reporting"]);
-    // a session with no dedupe state: only the reply state can keep the order away
-    let after = c.turn_as("sB");
-    assert!(!after.contains(ORDER), "an answered row is ordered again: {after}");
+    assert!(seen.contains("order alpha"), "{seen}");
+    // the child replies to A, reads (A listed), then B lands before the ack
+    c.send(None, &["--reply-to", &seq_of(&seen), "--message", "alpha done"]);
+    let ack = c.read();
+    c.send(Some("admin"), &["--broadcast", "--urgency", "urgent", "--message", "order beta"]);
+    c.ack(&ack);
+    let next = c.turn_as("sB");
+    assert!(next.contains("order beta") && !next.contains("order alpha"), "B shows and A is cleared: {next}");
+    // the child reads and acks B too: a new session shows neither
+    let ack = c.read();
+    c.ack(&ack);
+    let last = c.turn_as("sC");
+    assert!(!last.contains(ORDER), "an acked row is ordered again: {last}");
 }
 
 #[test]

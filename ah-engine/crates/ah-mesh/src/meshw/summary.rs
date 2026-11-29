@@ -1010,30 +1010,12 @@ pub fn compute(st: &MeshStore, inv: &Inv, _touched: Option<&str>) -> R<OVal> {
             let urgent = defaults::list("devswarm_parent.high_urgencies");
             let max_age = defaults::num("mesh_write.owner_chat_max_age_ms") as f64;
             let body_max = defaults::num("mesh_write.owner_chat_body_max") as usize;
-            // the newest reply this workspace sent to each owner mailbox: a broadcast older than it is answered (the Primary's reply
-            // state works the same way), so the order is not repeated to a child that already answered
-            let scan = defaults::num("mesh_write.owner_chat_scan_rows");
-            let mut last_reply: Vec<(String, f64)> = Vec::new();
+            // a reply never clears a row (it names none, and a newer unread row must not drop with an older one answered): a row
+            // leaves this list only when the child's acking read moves its broadcast cursor past it, and the prompt hook shows each
+            // row once per session
             for (_, r) in unread_bc.iter().filter(|(_, r)| from_others(r)) {
                 let needs = r.needs_reply || r.urgency.as_deref().is_some_and(|u| urgent.contains(&u));
                 if !(is_owner_kind(r.sender_kind.as_deref()) && needs && (!r.ts.is_finite() || now - r.ts <= max_age)) {
-                    continue;
-                }
-                let owner = r.sender.clone().unwrap_or_default();
-                if !last_reply.iter().any(|(o, _)| *o == owner) {
-                    let newest = st
-                        .reader()
-                        .last_messages(&owner, scan)
-                        .unwrap_or_else(|e| soft("owner-bc-replies", e))
-                        .iter()
-                        .map(msg_of)
-                        .filter(|m| m.sender.as_ref().is_some_and(|x| *x == d.id || family.contains(x)) && m.ts.is_finite())
-                        .map(|m| m.ts)
-                        .fold(f64::NEG_INFINITY, f64::max);
-                    last_reply.push((owner.clone(), newest));
-                }
-                let answered = last_reply.iter().find(|(o, _)| *o == owner).is_some_and(|(_, t)| r.ts.is_finite() && *t >= r.ts);
-                if answered {
                     continue;
                 }
                 let mut body: String = r.body.chars().take(body_max).collect();

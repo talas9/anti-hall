@@ -681,8 +681,5 @@ fn a_cut_owner_broadcast_body_says_it_was_truncated() {
         Some(OVal::Str(b)) => b.clone(),
         other => panic!("no body: {other:?}"),
     };
-    let marker = defaults::render("mesh_write.owner_bc_truncated", &[("seq", &"")]);
-    let head = marker.split("{seq}").next().unwrap_or("").trim_end_matches(|c: char| c.is_ascii_digit());
     assert!(body.starts_with(&"x".repeat(max)) && body.len() > max && body[max..].contains("truncated"), "no truncation marker: {}", &body[max..]);
-    let _ = head;
 }
