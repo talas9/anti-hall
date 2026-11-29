@@ -80,15 +80,15 @@ Details and every setting: [PRIVACY.md](https://github.com/talas9/anti-hall/blob
 
 ## Agents
 
-Subagents shipped with the plugin (Codex equivalents are `ah-<name>`, see the Codex README):
+Subagents shipped with the plugin (Codex uses the same `ah-<name>` names, see the Codex README):
 
 | Agent | Model | Use for |
 |---|---|---|
-| `anti-hall:reviewer` | opus | read-only correctness review of a diff or PR |
-| `anti-hall:critic` | opus | read-only challenge of a design and its assumptions |
-| `anti-hall:auditor` | opus | read-only audit against acceptance criteria and evidence |
-| `anti-hall:worker` | sonnet | one bounded implementation task, commit per item |
-| `anti-hall:mechanic` | haiku | mechanical, well-specified edits only |
+| `anti-hall:ah-reviewer` | opus | read-only correctness review of a diff or PR |
+| `anti-hall:ah-critic` | opus | read-only challenge of a design and its assumptions |
+| `anti-hall:ah-auditor` | opus | read-only audit against acceptance criteria and evidence |
+| `anti-hall:ah-worker` | sonnet | one bounded implementation task, commit per item |
+| `anti-hall:ah-mechanic` | haiku | mechanical, well-specified edits only |
 
 ## Documentation
 
