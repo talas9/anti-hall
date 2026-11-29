@@ -105,7 +105,7 @@ du -sh ~/.anti-hall ./.anti-hall 2>/dev/null
 | (b) Keep everything | Only unhook (steps 2-3); leave every data directory in place |
 | (c) Delete everything | Remove `~/.anti-hall` and each project `.anti-hall/` |
 
-**Stop the engine again right before ANY copy or delete.** The uninstalling session's own still-loaded hooks can restart the daemon on demand. Re-check `pgrep -f "ah-engine serve"`; if it prints a PID, run `~/.anti-hall/ah-engine/bin/ah-engine stop`, then `kill <pid>` if it is still alive, and re-check until nothing is listed. Do not copy or delete while the daemon runs.
+**Stop the engine again right before ANY copy or delete, in the SAME shell command as that copy or delete.** The uninstalling session's own still-loaded hooks can restart the daemon on demand, so a separate tool call's hook can restart it between a check and the copy. One command leaves no gap for a hook to run in. Shape: `~/.anti-hall/ah-engine/bin/ah-engine stop; while pgrep -f "ah-engine serve" >/dev/null; do pkill -f "ah-engine serve"; sleep 1; done; <copy or delete commands>`. Do not copy or delete while the daemon runs.
 
 Before any delete, check for unpushed work in each clone under `~/.anti-hall/work`: `git -C <clone> log --branches --not --remotes --oneline` (works with no upstream; any output, or a branch with no remote, counts as unpushed) and `git -C <clone> status --short`; warn the user about every clone with unpushed commits or changes.
 
