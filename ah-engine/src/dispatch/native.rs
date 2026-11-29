@@ -294,7 +294,7 @@ fn evaluate_checks(meta: &Meta, p: &Value, over_cpu: &dyn Fn(u64) -> bool, obser
 /// call runs the check, gives its answer and compares it with the allow the prefilter would have given.
 fn prefiltered(e: &Entry, check: &str, meta: &Meta, p: &Value) -> Answer {
     use super::prefilter::{self, Pre};
-    match prefilter::decide(check, &meta.event, p) {
+    match prefilter::decide(check, &meta.event, p, &meta.env) {
         Pre::Run => {
             if prefilter::applies(check, &meta.event) {
                 prefilter::count(check, "prefilter.outcome_run");

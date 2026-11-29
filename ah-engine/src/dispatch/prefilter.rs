@@ -101,12 +101,18 @@ fn part_text_any(p: &super::shellwords::Part) -> Option<String> {
 
 /// Whether `command` is, for `check`, a list of plain reads of listed commands ([`decide`] without the switch, the latch or the
 /// sample): the pure classification the parity tests hold against the full check.
-pub fn read_only_for(check: &str, command: &str) -> bool {
-    why_not(check, command).is_none()
+pub fn read_only_for(check: &str, command: &str, env: &crate::reqenv::RequestEnv) -> bool {
+    why_not(check, command, env).is_none()
 }
 
 /// Why [`read_only_for`] runs the check on `command` (the first gate it failed), `None` when it passes.
-pub fn why_not(check: &str, command: &str) -> Option<&'static str> {
+///
+/// D76: the home the reader resolves `$HOME` against is the REQUEST's (`env`), never the daemon's; an incomplete request environment
+/// is `"incomplete_env"` (the check runs).
+pub fn why_not(check: &str, command: &str, env: &crate::reqenv::RequestEnv) -> Option<&'static str> {
+    if env.is_incomplete() {
+        return Some("incomplete_env");
+    }
     let safe = defaults::raw("prefilter.safe_cmds_by_check").get(check).map(defaults::V::strings).unwrap_or_default();
     if safe.is_empty() || command.trim().is_empty() {
         return Some("unlisted_check");
@@ -133,7 +139,7 @@ pub fn why_not(check: &str, command: &str) -> Option<&'static str> {
         }
     }
     let Some(ncfg) = super::capacity_norm_cfg(defaults::raw("dispatch.capacity_hold")) else { return Some("no_reader") };
-    let home = Some(ncfg.ro_home.as_str()).filter(|h| !h.is_empty()).and_then(std::env::var_os);
+    let home = Some(ncfg.ro_home.as_str()).filter(|h| !h.is_empty()).and_then(|n| env.get(n)).map(std::ffi::OsStr::new);
     let Some(parts) = super::shellwords::read_only_parts(command, &ncfg, home.as_deref()).filter(|p| !p.is_empty()) else { return Some("unparsed") };
     let Some(n) = super::shellwords::normalise(command, &ncfg) else { return Some("unparsed") };
     if n.cmds.is_empty() || !n.unknown_cmds.is_empty() || !n.shell_code.is_empty() || n.git_unknown.is_some() || n.gh_unknown.is_some() || n.stripped {
@@ -186,7 +192,7 @@ pub fn why_not(check: &str, command: &str) -> Option<&'static str> {
 }
 
 /// What to do with `check` on this call (`event`, the hook payload `p`).
-pub fn decide(check: &str, event: &str, p: &Value) -> Pre {
+pub fn decide(check: &str, event: &str, p: &Value, env: &crate::reqenv::RequestEnv) -> Pre {
     if defaults::num("prefilter.enabled") != 1 || !defaults::list("prefilter.events").contains(&event) {
         return Pre::Run;
     }
@@ -196,7 +202,7 @@ pub fn decide(check: &str, event: &str, p: &Value) -> Pre {
     }
     let field = defaults::text("prefilter.field");
     let Some(command) = p.get("tool_input").and_then(|i| i.get(field)).and_then(Value::as_str) else { return Pre::Run };
-    if latched() || !read_only_for(check, command) {
+    if latched() || !read_only_for(check, command, env) {
         return Pre::Run;
     }
     let permille = defaults::num("prefilter.shadow_permille");

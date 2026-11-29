@@ -6,6 +6,11 @@ use super::*;
 use crate::checks::Verdict;
 use serde_json::json;
 
+/// A complete request environment (D76: the reader resolves `$HOME` from the request, not from the test process).
+fn env() -> crate::reqenv::RequestEnv {
+    crate::reqenv::RequestEnv::from_pairs([("HOME", "/scratch-home")])
+}
+
 /// Whether the git check, run on `command` from `cwd`, said nothing (a quiet allow).
 fn git_quiet(command: &str, cwd: &str) -> bool {
     let p = json!({"session_id": "s-prefilter", "cwd": cwd, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}});
@@ -34,7 +39,7 @@ fn plain_reads_of_listed_commands_skip_the_git_check() {
         "echo commit",
         "N=5; ls | head -$N",
     ] {
-        assert!(read_only_for("git", c), "{c}: a plain read of listed commands");
+        assert!(read_only_for("git", c, &env()), "{c}: a plain read of listed commands");
         assert!(git_quiet(c, "/"), "{c}: the git check says nothing here either");
     }
 }
@@ -122,11 +127,11 @@ fn every_shape_the_git_guard_reads_runs_the_check() {
         "",
         "   ",
     ] {
-        assert!(!read_only_for("git", c), "{c:?} must run the git check");
+        assert!(!read_only_for("git", c, &env()), "{c:?} must run the git check");
     }
     // a check with no positive list is never skipped
-    assert!(!read_only_for("command", "ls"));
-    assert!(!read_only_for("no-such-check", "ls"));
+    assert!(!read_only_for("command", "ls", &env()));
+    assert!(!read_only_for("no-such-check", "ls", &env()));
 }
 
 #[test]
@@ -140,7 +145,7 @@ fn the_git_golden_corpus_agrees_with_the_prefilter() {
         }
         let Some(cmd) = p.get("tool_input").and_then(|i| i.get("command")).and_then(Value::as_str) else { continue };
         total += 1;
-        if read_only_for("git", cmd) {
+        if read_only_for("git", cmd, &env()) {
             passed += 1;
             let v = case.get("expect").and_then(|e| e.get("v")).and_then(Value::as_str);
             assert_eq!(v, Some("allow"), "case {:?}: the prefilter passes {cmd:?} but the git guard answered {v:?}", case.get("n"));
@@ -169,7 +174,7 @@ fn every_bash_case_of_the_other_goldens_agrees_with_the_git_check() {
             }
             let Some(cmd) = p.get("tool_input").and_then(|i| i.get("command")).and_then(Value::as_str) else { continue };
             total += 1;
-            if !read_only_for("git", cmd) {
+            if !read_only_for("git", cmd, &env()) {
                 continue;
             }
             passed += 1;
@@ -193,7 +198,7 @@ fn the_capacity_corpus_holds_stay_with_the_check_and_its_passes_agree() {
         }
         let cmd = cmd.replace("\\n", "\n");
         total += 1;
-        if !read_only_for("git", &cmd) {
+        if !read_only_for("git", &cmd, &env()) {
             continue;
         }
         assert_ne!(kind, "H", "{cmd:?} is a must-hold shape: the prefilter must never pass it");
@@ -209,19 +214,19 @@ fn a_shadow_disagreement_latches_the_prefilter_off_until_the_marker_goes() {
     let p = json!({"tool_name": "Bash", "tool_input": {"command": "ls -la"}});
     crate::discard::harmless(std::fs::remove_file(latch_path())); // keep: an absent latch is the goal state
     reset_latch_for_test();
-    assert_ne!(decide("git", "PreToolUse", &p), Pre::Run, "armed: a plain read is prefiltered");
-    assert_eq!(decide("git", "PostToolUse", &p), Pre::Run, "only the listed events");
-    assert_eq!(decide("command", "PreToolUse", &p), Pre::Run, "only the listed checks");
+    assert_ne!(decide("git", "PreToolUse", &p, &env()), Pre::Run, "armed: a plain read is prefiltered");
+    assert_eq!(decide("git", "PostToolUse", &p, &env()), Pre::Run, "only the listed events");
+    assert_eq!(decide("command", "PreToolUse", &p, &env()), Pre::Run, "only the listed checks");
     shadow_result("git", false, "ls -la");
-    assert_ne!(decide("git", "PreToolUse", &p), Pre::Run, "an agreeing shadow run keeps it armed");
+    assert_ne!(decide("git", "PreToolUse", &p, &env()), Pre::Run, "an agreeing shadow run keeps it armed");
     shadow_result("git", true, "ls -la");
-    assert_eq!(decide("git", "PreToolUse", &p), Pre::Run, "a disagreement latches it off at once");
+    assert_eq!(decide("git", "PreToolUse", &p, &env()), Pre::Run, "a disagreement latches it off at once");
     assert!(latch_path().exists(), "the latch is persisted");
     reset_latch_for_test();
-    assert_eq!(decide("git", "PreToolUse", &p), Pre::Run, "a restart reads the latch back");
+    assert_eq!(decide("git", "PreToolUse", &p, &env()), Pre::Run, "a restart reads the latch back");
     std::fs::remove_file(latch_path()).unwrap();
     reset_latch_for_test();
-    assert_ne!(decide("git", "PreToolUse", &p), Pre::Run, "deleting the marker re-arms it");
+    assert_ne!(decide("git", "PreToolUse", &p, &env()), Pre::Run, "deleting the marker re-arms it");
 }
 
 #[test]
@@ -229,7 +234,7 @@ fn the_shadow_sample_runs_the_full_check_at_its_rate() {
     crate::discard::harmless(std::fs::remove_file(latch_path())); // keep: an absent latch is the goal state
     reset_latch_for_test();
     let p = json!({"tool_name": "Bash", "tool_input": {"command": "ls"}});
-    let shadows = (0..1000).filter(|_| decide("git", "PreToolUse", &p) == Pre::Shadow).count() as u64;
+    let shadows = (0..1000).filter(|_| decide("git", "PreToolUse", &p, &env()) == Pre::Shadow).count() as u64;
     assert_eq!(shadows, defaults::num("prefilter.shadow_permille"));
 }
 
@@ -293,7 +298,7 @@ fn measure_prefilter_over_a_recorded_corpus() {
     let mut leads_off: std::collections::BTreeMap<String, usize> = Default::default();
     for c in &sample {
         let t0 = crate::limits::thread_cpu_us();
-        let why = why_not("git", c);
+        let why = why_not("git", c, &env());
         let pass = why.is_none();
         *reasons.entry(why.unwrap_or("pass")).or_insert(0usize) += 1;
         if let Some(w) = why.filter(|w| *w == "lead" || *w == "cmd") {
@@ -339,3 +344,11 @@ fn measure_prefilter_over_a_recorded_corpus() {
     assert!(disagree.is_empty(), "the prefilter passed calls the git check spoke on: {disagree:?}");
 }
 
+
+#[test]
+fn an_incomplete_request_environment_runs_the_check() {
+    assert!(read_only_for("git", "ls -la", &env()));
+    assert_eq!(why_not("git", "ls -la", &crate::reqenv::RequestEnv::incomplete()), Some("incomplete_env"));
+    let p = json!({"tool_name": "Bash", "tool_input": {"command": "ls -la"}});
+    assert_eq!(decide("git", "PreToolUse", &p, &crate::reqenv::RequestEnv::incomplete()), Pre::Run);
+}
