@@ -4,8 +4,9 @@
 //! - the state directory is the scratch `target/test-state` of the checkout (what `cfg(test)` gives), never the real HOME;
 //! - telemetry events wait in the thread's batch (`telemetry::emit::take_queued`) instead of being written to the inbox.
 //!
-//! Nothing in a production process calls [`isolate`] (no cargo feature turns it on, so the shipped binary and the binary the
-//! integration tests run are the same build): [`isolated`] is one relaxed atomic load that reads `false`.
+//! Nothing in a production process calls [`isolate`]: the integration tests build the engine with the `test-hooks` features on and
+//! the release build never does, so the shipped binary is a different build from the one the tests run. In a production process
+//! [`isolated`] is one relaxed atomic load that reads `false`.
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static ISOLATED: AtomicBool = AtomicBool::new(false);

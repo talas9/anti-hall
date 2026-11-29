@@ -32,6 +32,19 @@ mod util;
 
 use std::io::Write;
 
+/// Unit tests: the load per core reads the thread-local stand-in (`set_test_load`, none by default), as the launcher's own copy
+/// did under `cfg(test)` before the shared crate. Runs before `main` of every test process.
+#[cfg(test)]
+#[used]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(any(target_os = "linux", target_os = "android"), unsafe(link_section = ".init_array"))]
+static TEST_LOAD_BEFORE_MAIN: extern "C" fn() = {
+    extern "C" fn run() {
+        ah_loadscale::loadscale::use_test_load();
+    }
+    run
+};
+
 #[global_allocator]
 static ALLOC: limits::Counting = limits::Counting;
 
