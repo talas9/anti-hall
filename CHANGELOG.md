@@ -6,6 +6,14 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## 0.307.2
+
+Ships engine 0.3.37. Highlights:
+
+- New uninstall skill: removes anti-hall cleanly from a machine.
+- "Engine too busy" holds fixed: the load scaling reached the client's late-reply timer, so risky commands were held while the engine was busy. They now wait for a real verdict.
+- Guard fixes: the cache check uses the real cache TTL; a fix counts as an edit; helper-agent test evidence is taken only from the subagent's own runner output; read-only briefs keep one consistent route; the deploy floor is kept for rollback and credentials.
+
 ## 0.307.1
 
 Plugin-only release; the engine stays at 0.3.36. Highlights:
