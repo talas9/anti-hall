@@ -83,7 +83,7 @@ fn heredoc_at(cmd: &str, i: usize) -> Option<Vec<i64>> {
 /// (a `\r` before a newline goes with the separator, a lone one stays). With `needles`, only the lines that contain at least one of
 /// them (a plain substring, as `indexOf`) come back, in order: a script that skips every other line anyway no longer pulls them
 /// into the interpreter. `None` where `readTail` answers `null`.
-pub(super) fn tail_lines_matching(path: &str, window: u64, crlf: bool, needles: &[String]) -> Option<Vec<String>> {
+pub fn tail_lines_matching(path: &str, window: u64, crlf: bool, needles: &[String]) -> Option<Vec<String>> {
     use crate::transcript::scan::{Flow, Window};
     // with needles the lines come from the shared incremental view (#953): only the bytes appended since the last call are read
     if !needles.is_empty() && needles.iter().all(|n| !n.is_empty()) {
@@ -118,7 +118,7 @@ pub(super) fn tail_lines_matching(path: &str, window: u64, crlf: bool, needles: 
 /// `tailLinesNewest(path, window, crlf, needles, max)`: the same lines as `tailLines`, newest first, at most `max` of them (`0` = no
 /// cap): a script that only wants the newest line of some kind no longer pulls every matching line of the window into the interpreter.
 /// The window is read backward in blocks and the read stops at the `max`th match. `None` where `readTail` answers `null`.
-pub(super) fn tail_lines_newest(path: &str, window: u64, crlf: bool, needles: &[String], max: usize) -> Option<Vec<String>> {
+pub fn tail_lines_newest(path: &str, window: u64, crlf: bool, needles: &[String], max: usize) -> Option<Vec<String>> {
     use crate::transcript::scan::{Flow, Window};
     if crate::metrics::recent_on() {
         crate::metrics::bump("tail_newest_reads", &[("mode", crate::defaults::text(if max > 0 { "recent_tel.tail_capped" } else { "recent_tel.tail_full" }))]);
@@ -337,7 +337,7 @@ fn decision_json(d: &crate::jev::Decision) -> String {
 }
 
 pub use super::hostlib::local_time;
-pub(super) use super::hostlib::read_tail;
+pub use super::hostlib::read_tail;
 
 /// Add the batch-3 functions to `ahHost`.
 pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {

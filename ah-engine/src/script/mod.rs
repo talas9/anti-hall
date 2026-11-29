@@ -1,12 +1,5 @@
 //! The host layer's part of `script` (#848 split; the rest is in ah-script).
-pub mod host_b3;
-pub mod host_childturn;
-pub mod host_d;
-pub mod host_mesh;
-pub mod host_parentinbox;
-pub mod host_port;
-pub mod host_seat;
-pub use ah_script::script::*;
+pub use ah_checks::script::*;
 #[cfg(test)]
 #[allow(unused_imports)]
 use {

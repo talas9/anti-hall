@@ -48,6 +48,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "ah-checks"
+version = "0.0.0"
+dependencies = [
+ "ah-agents",
+ "ah-core",
+ "ah-ipc",
+ "ah-jev",
+ "ah-loadscale",
+ "ah-mesh",
+ "ah-scan",
+ "ah-script",
+ "ah-shellwords",
+ "ah-store",
+ "ah-tasks",
+ "arc-swap",
+ "dhat",
+ "hdrhistogram",
+ "libc",
+ "memchr",
+ "regex",
+ "ring",
+ "rquickjs",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+ "unicode-normalization",
+ "ureq",
+]
+
+[[package]]
 name = "ah-core"
 version = "0.0.0"
 dependencies = [
@@ -72,6 +103,7 @@ name = "ah-engine"
 version = "0.3.35"
 dependencies = [
  "ah-agents",
+ "ah-checks",
  "ah-core",
  "ah-ipc",
  "ah-jev",

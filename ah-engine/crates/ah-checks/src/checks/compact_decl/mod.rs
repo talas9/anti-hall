@@ -11,13 +11,13 @@
 use std::io::{Read, Seek, SeekFrom};
 
 pub use ah_scan::checks::compact_decl::turn;
-pub(crate) use turn::{contains_ci, turn_texts};
+pub use turn::{contains_ci, turn_texts};
 
 /// The last `max` bytes of the file as lines, the possibly partial first line dropped when the file is larger. `None`
 /// when the file is missing, empty or unreadable.
 ///
 /// Mirrors `lib/transcript-tail.js` `readTail`.
-pub(crate) fn read_tail(path: &str, max: u64) -> Option<Vec<String>> {
+pub fn read_tail(path: &str, max: u64) -> Option<Vec<String>> {
     let _turn = crate::transcript::scan::permit();
     let mut f = std::fs::File::open(path).ok()?;
     let size = f.metadata().ok()?.len();

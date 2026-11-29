@@ -27,9 +27,9 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 /// A registration read and planned, waiting for [`perform`] to carry it out.
-struct Plan {
+pub struct Plan {
     /// The id the caller asked with (the builder id of the environment).
-    asked: String,
+    pub asked: String,
     /// The id the descriptor is registered under (a cut-short builder id recovered from the session id).
     id: String,
     /// The checkout the descriptor names.
@@ -46,7 +46,7 @@ struct Plan {
 }
 
 /// The project's store as the plan found it.
-enum Store {
+pub enum Store {
     /// A store Node opened before.
     Open(MeshStore),
     /// A project that has none yet: the registration creates it (the `BACKEND` marker, then the file with Node's tables).
@@ -54,7 +54,7 @@ enum Store {
 }
 
 /// What reading the registration produced.
-enum Planned {
+pub enum Planned {
     /// Register this.
     Go(Box<Plan>),
     /// Node registers nothing this turn (no checkout, a cut-short id nothing recovers): the turn goes on.
@@ -70,25 +70,28 @@ thread_local! {
 }
 
 /// A new script call starts: no plan is held.
-pub(crate) fn reset_call() {
+pub fn reset_call() {
     PLANNED.with(|p| p.borrow_mut().clear());
 }
 
-fn answer(r: R<Value>) -> String {
+/// Public item of the extracted core crate (#848).
+pub fn answer(r: R<Value>) -> String {
     r.map_or_else(|d| json!({"unsure": true, "why": d.0}).to_string(), |v| v.to_string())
 }
 
-fn inv_of(st: &Settings, cwd: &str) -> Inv {
+/// Public item of the extracted core crate (#848).
+pub fn inv_of(st: &Settings, cwd: &str) -> Inv {
     let home = PathBuf::from(&st.home);
     Inv { home: home.clone(), env: st.env.clone(), cwd: cwd.to_string(), now: common::now_ms(), stdin: None, write_home: home, store_override: None }
 }
 
-fn json_suffix() -> &'static str {
+/// Public item of the extracted core crate (#848).
+pub fn json_suffix() -> &'static str {
     defaults::text("mesh_write.json_suffix")
 }
 
 /// A pattern of the shipped settings; one that does not compile (a broken override) matches nothing, and says so.
-fn pattern(key: &'static str, nocase: bool) -> Option<regex::Regex> {
+pub fn pattern(key: &'static str, nocase: bool) -> Option<regex::Regex> {
     match regex::RegexBuilder::new(defaults::text(key)).case_insensitive(nocase).build() {
         Ok(re) => Some(re),
         Err(e) => {
@@ -99,12 +102,13 @@ fn pattern(key: &'static str, nocase: bool) -> Option<regex::Regex> {
 }
 
 /// A cut-short UUID: the shape a builder id has when whatever set the environment sliced it.
-fn is_truncated(id: &str) -> bool {
+pub fn is_truncated(id: &str) -> bool {
     let (t, f) = (pattern("devswarm_prompt.uuid_truncated_re", true), pattern("devswarm_prompt.uuid_full_re", true));
     t.is_some_and(|t| t.is_match(id)) && !f.is_some_and(|f| f.is_match(id))
 }
 
-fn is_full_uuid(id: &str) -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn is_full_uuid(id: &str) -> bool {
     pattern("devswarm_prompt.uuid_full_re", true).is_some_and(|f| f.is_match(id))
 }
 
@@ -112,7 +116,7 @@ pub(super) use crate::seatverdict::without_lone_surrogates;
 
 /// The descriptor the hook merges over (`registerChildDescriptor`: `JSON.parse(readFileSync)` in a try, `{}` for anything that does not
 /// read or is not an object): the object's own fields, and the object a `__proto__` field names. An array merges as its indices.
-fn read_base(target: &Path) -> Result<(OVal, Option<OVal>), String> {
+pub fn read_base(target: &Path) -> Result<(OVal, Option<OVal>), String> {
     let empty = || (OVal::Obj(Vec::new()), None);
     let bytes = match ident::read_bounded(target) {
         Ok(Some(b)) => b,
@@ -136,13 +140,13 @@ fn read_base(target: &Path) -> Result<(OVal, Option<OVal>), String> {
 }
 
 /// `obj[key]` as the merged object reads it: its own field, else the prototype's.
-fn effective<'a>(desc: &'a OVal, proto: Option<&'a OVal>, key: &str) -> Option<&'a OVal> {
+pub fn effective<'a>(desc: &'a OVal, proto: Option<&'a OVal>, key: &str) -> Option<&'a OVal> {
     desc.get(key).or_else(|| proto.and_then(|p| p.get(key)))
 }
 
 /// What a database column takes of a descriptor field: text as it is, a number as its text (the column's affinity), nothing for
 /// null or absent; `Err` for a value the driver cannot bind (a boolean, an array, an object).
-fn column_text(v: Option<&OVal>) -> Result<Option<String>, ()> {
+pub fn column_text(v: Option<&OVal>) -> Result<Option<String>, ()> {
     match v {
         None | Some(OVal::Null) => Ok(None),
         Some(OVal::Str(t)) => Ok(Some(t.clone())),
@@ -152,16 +156,19 @@ fn column_text(v: Option<&OVal>) -> Result<Option<String>, ()> {
 }
 
 /// Which of a project's stores the registration meets: the one `resolveStoreBackend` settles on.
-enum Backend {
+pub enum Backend {
     /// A sqlite store, or none yet (the registration creates it).
-    Sqlite { fresh: bool },
+    Sqlite {
+        /// True when no store exists yet and the registration creates it.
+        fresh: bool,
+    },
     /// A journal-backed store: a backend only a Node older than 22.5 writes, which the engine neither reads nor writes.
     Journal,
 }
 
 /// `resolveStoreBackend(dir)`: a forced backend, else the `BACKEND` marker, else what the directory holds (the database wins over the
 /// journal) and the marker written for it.
-fn settle_backend(inv: &Inv, key: &str) -> Backend {
+pub fn settle_backend(inv: &Inv, key: &str) -> Backend {
     let forced = inv.env.get(defaults::text("mesh_write.env_store_backend")).map(|v| v.trim().to_lowercase()).unwrap_or_default();
     if forced == defaults::text("mesh_write.backend_journal") {
         return Backend::Journal;
@@ -189,7 +196,7 @@ fn settle_backend(inv: &Inv, key: &str) -> Backend {
 }
 
 /// `writeBackendMarker(dir, 'sqlite')`: a temporary file, then a rename.
-fn write_marker(dir: &Path) -> std::io::Result<()> {
+pub fn write_marker(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let marker = dir.join(defaults::text("mesh.backend_marker"));
     let tmp =
@@ -199,7 +206,8 @@ fn write_marker(dir: &Path) -> std::io::Result<()> {
     crate::atomic::replace(&tmp, marker, style)
 }
 
-fn plan(inv: &Inv, asked: &str, session: &str) -> R<Planned> {
+/// Public item of the extracted core crate (#848).
+pub fn plan(inv: &Inv, asked: &str, session: &str) -> R<Planned> {
     // a cut-short builder id is never trusted as a file name: the session id names the workspace when it is the full UUID the id is a prefix of
     let mut id = asked.to_string();
     if is_truncated(asked) {
@@ -264,13 +272,13 @@ fn plan(inv: &Inv, asked: &str, session: &str) -> R<Planned> {
 
 /// `registerStoreDescriptor`'s same-worktree test for the registry's id-collision guard (`sameRegistryWorktree`): the paths are equal,
 /// resolve to the same directory, or one is the key-bearing root the other resolves to.
-fn same_registry_worktree(existing: &str, incoming: &str) -> bool {
+pub fn same_registry_worktree(existing: &str, incoming: &str) -> bool {
     ident::same_registry_worktree(existing, incoming)
 }
 
 /// Perform a planned registration (`registerChildDescriptor`, `registerStoreDescriptor`, then the retirement of the checkout's phantoms).
 /// Every step is best effort, as in Node: the turn goes on whatever fails.
-fn perform(inv: &Inv, p: Plan) {
+pub fn perform(inv: &Inv, p: Plan) {
     // the lock only orders this write against the archive and retire paths: a lock that stays busy does not stop the descriptor, it
     // ends the store leg (retried next turn)
     let lock = idlock::acquire(&inv.home, &p.id);
@@ -334,7 +342,7 @@ fn perform(inv: &Inv, p: Plan) {
 
 /// `retireWorktreeDuplicates`: another registry row of this physical worktree (a spawn's seed row, a legacy registration) is folded
 /// into this id, its unread mail forwarded first. Best effort, as Node's catch.
-fn retire_duplicates(inv: &Inv, id: &str, top: &str) {
+pub fn retire_duplicates(inv: &Inv, id: &str, top: &str) {
     let st = inv.settings();
     // the plugin root named Node's functions for the old witness; the native gate does not read it
     let ctx = crate::dssup::tick::Ctx { home: &inv.home, root: &inv.home, st: &st, now: inv.now, engine_pokes: false };
@@ -348,7 +356,7 @@ fn retire_duplicates(inv: &Inv, id: &str, top: &str) {
 /// `retirePhantomWorktreeDuplicates`: a descriptor of this checkout whose id is a cut-short UUID (the shape of the truncation
 /// incident, the one proof a descriptor is a phantom) is archived once its unread mail has been forwarded to this id. Its row was
 /// folded by [`retire_duplicates`]; mail still waiting there leaves the phantom in place for the next turn.
-fn retire_phantoms(inv: &Inv, key: &str, keep: &str, top: &str) {
+pub fn retire_phantoms(inv: &Inv, key: &str, keep: &str, top: &str) {
     let root = idlock::devswarm_root(&inv.home);
     let ws_dir = root.join(defaults::text("mesh_write.dir_workspaces"));
     let Ok(rd) = std::fs::read_dir(&ws_dir) else { return };
@@ -376,7 +384,7 @@ fn retire_phantoms(inv: &Inv, key: &str, keep: &str, top: &str) {
 
 /// `cmdArchive(candId, { appArchive: false })` for a phantom, once nothing is left to forward: the descriptor is linked into
 /// `archived/`, the registry row tombstoned, the summary refreshed, and the active name unlinked last.
-fn archive_phantom(inv: &Inv, key: &str, cand: &str, active: &Path, bytes: &[u8], desc: &OVal) -> Result<(), String> {
+pub fn archive_phantom(inv: &Inv, key: &str, cand: &str, active: &Path, bytes: &[u8], desc: &OVal) -> Result<(), String> {
     use crate::dssup::recon::{Op, Pre, Unit, view};
     use std::os::unix::fs::MetadataExt;
     let root = idlock::devswarm_root(&inv.home);
@@ -421,18 +429,21 @@ fn archive_phantom(inv: &Inv, key: &str, cand: &str, active: &Path, bytes: &[u8]
     applied.map_err(|d| d.0)
 }
 
-fn json_of(path: &Path) -> Option<OVal> {
+/// Public item of the extracted core crate (#848).
+pub fn json_of(path: &Path) -> Option<OVal> {
     OVal::parse(&String::from_utf8_lossy(&std::fs::read(path).ok()?))
 }
 
-fn finite(v: Option<&OVal>) -> Option<f64> {
+/// Public item of the extracted core crate (#848).
+pub fn finite(v: Option<&OVal>) -> Option<f64> {
     match v {
         Some(OVal::Num(n)) if n.is_finite() => Some(*n),
         _ => None,
     }
 }
 
-fn alive(pid: f64) -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn alive(pid: f64) -> bool {
     if !(pid.is_finite() && pid > 0.0 && pid <= f64::from(i32::MAX)) || pid.fract() != 0.0 {
         return false;
     }
@@ -441,7 +452,8 @@ fn alive(pid: f64) -> bool {
     rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-fn text_of(v: Option<&OVal>) -> Value {
+/// Public item of the extracted core crate (#848).
+pub fn text_of(v: Option<&OVal>) -> Value {
     match v {
         Some(OVal::Str(t)) => json!(t),
         _ => Value::Null,
@@ -450,7 +462,7 @@ fn text_of(v: Option<&OVal>) -> Value {
 
 /// `daemonHealth(home, repoKey)` (companion/lib/ingest-health.js) with the monitor fault `doctor-repair.js` `monitorFaultFor` reads
 /// from the same heartbeat: the status, whether the project lock is held by a live process, the heartbeat's time and the fault.
-fn ingest_detail(inv: &Inv, key: &str) -> R<Value> {
+pub fn ingest_detail(inv: &Inv, key: &str) -> R<Value> {
     let root = idlock::devswarm_root(&inv.home);
     let json_suffix = json_suffix();
     let beat =
@@ -501,7 +513,8 @@ fn ingest_detail(inv: &Inv, key: &str) -> R<Value> {
     Ok(json!({"status": status, "liveLock": live_lock, "beatTs": beat_ts, "fault": fault}))
 }
 
-fn archived(inv: &Inv, id: &str, top: &str, session: &str) -> R<bool> {
+/// Public item of the extracted core crate (#848).
+pub fn archived(inv: &Inv, id: &str, top: &str, session: &str) -> R<bool> {
     let t = crate::dssup::recon::sweep::Target { id: id.to_string(), worktree: top.to_string(), session: Some(session.to_string()) };
     if crate::dssup::recon::sweep::marker_archived(&inv.home, &t)? {
         return Ok(true);
@@ -511,7 +524,7 @@ fn archived(inv: &Inv, id: &str, top: &str, session: &str) -> R<bool> {
 }
 
 /// Whether a reader of this partition other than the floor has a cursor row: only then does the unread count depend on which reader asks.
-fn readers_declared(inv: &Inv, key: &str, id: &str) -> R<bool> {
+pub fn readers_declared(inv: &Inv, key: &str, id: &str) -> R<bool> {
     let Some(reader) = crate::meshw::tick::open_reader(inv, key)? else { return Ok(false) };
     let rows = match reader.reader_cursors(id) {
         Ok(rows) => rows,
@@ -525,7 +538,8 @@ fn readers_declared(inv: &Inv, key: &str, id: &str) -> R<bool> {
     Ok(rows.iter().any(|r| r.get("reader").and_then(Value::as_str) != Some(floor)))
 }
 
-fn find_plan(inv: &Inv, id: &str, root: &str) -> R<Value> {
+/// Public item of the extracted core crate (#848).
+pub fn find_plan(inv: &Inv, id: &str, root: &str) -> R<Value> {
     // the checkout the turn runs in first; then where `plan set <id>` wrote it (the descriptor's worktree, then the id): a child whose
     // session cwd moved to another checkout still has its plan (#844 item 6: "no step plan yet" right after `plan set` returned ok)
     let found = match crate::meshw::plan::find_for(inv, id, Some(root).filter(|r| !r.is_empty()))? {
@@ -538,7 +552,8 @@ fn find_plan(inv: &Inv, id: &str, root: &str) -> R<Value> {
     })
 }
 
-pub(crate) fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
+/// Public item of the extracted core crate (#848).
+pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set(
         "ctPrepare",
         Function::new(c.clone(), |cwd: String, id: String, session: String| -> rquickjs::Result<String> {

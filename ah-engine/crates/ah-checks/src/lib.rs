@@ -1,0 +1,30 @@
+//! ah-checks: layer `host` of ah-engine (#848). Lower crates are glob re-exported so `crate::<mod>` paths resolve.
+#![deny(missing_docs)]
+#![cfg_attr(not(test), deny(clippy::panic, clippy::unreachable))]
+#![cfg_attr(test, allow(clippy::panic, clippy::unreachable))]
+#![allow(clippy::indexing_slicing)]
+#![recursion_limit = "256"]
+#![allow(rustdoc::broken_intra_doc_links, rustdoc::private_intra_doc_links, rustdoc::invalid_html_tags, rustdoc::redundant_explicit_links)]
+pub use ah_shellwords::*;
+pub use ah_loadscale::*;
+pub use ah_core::*;
+pub use ah_store::*;
+pub use ah_scan::*;
+pub use ah_ipc::*;
+pub use ah_jev::*;
+pub use ah_mesh::*;
+pub use ah_tasks::*;
+pub use ah_script::*;
+pub use ah_agents::*;
+pub mod checks;
+pub mod script;
+
+/// Unit tests only: scratch dirs swept at process exit (one shared file with the facade and the test crates).
+#[cfg(any(test, feature = "test-hooks"))]
+#[path = "../../../tests/common/testtmp.rs"]
+pub(crate) mod testtmp;
+
+/// Unit-test start-up of this crate: the upward slots a higher crate fills in production stay at their neutral defaults here
+/// (the facade's tests link every crate and exercise the real ones). Idempotent.
+#[cfg(test)]
+pub fn init() {}

@@ -47,19 +47,19 @@ thread_local! {
 }
 
 /// Forget the stores and rosters this call holds: the call is about to change one (`register-primary`), so a later read must see it.
-pub(crate) fn drop_store_cache() {
+pub fn drop_store_cache() {
     STORES.with(|s| s.borrow_mut().clear());
     ROSTERS.with(|r| r.borrow_mut().clear());
 }
 
 /// One read of the app database's builder states, for the `cache` flag it was made with.
-struct AppRead {
+pub struct AppRead {
     cache: bool,
     found: Option<(Vec<crate::meshw::appdb::State>, Option<usize>)>,
 }
 
 /// A new script call starts: no cache write is owed yet.
-pub(crate) fn reset_call() {
+pub fn reset_call() {
     OWED.with(|o| o.borrow_mut().clear());
     APP.with(|a| *a.borrow_mut() = None);
     IDENT.with(|i| i.borrow_mut().clear());
@@ -67,37 +67,43 @@ pub(crate) fn reset_call() {
 }
 
 /// Why an answer cannot be given exactly.
-struct No;
+pub struct No;
 
-fn unsure() -> String {
+/// Public item of the extracted core crate (#848).
+pub fn unsure() -> String {
     json!({"unsure": true}).to_string()
 }
 
-fn answer(r: Result<Value, No>) -> String {
+/// Public item of the extracted core crate (#848).
+pub fn answer(r: Result<Value, No>) -> String {
     r.map_or_else(|_| unsure(), |v| v.to_string())
 }
 
-fn devswarm_dir(home: &str) -> String {
+/// Public item of the extracted core crate (#848).
+pub fn devswarm_dir(home: &str) -> String {
     format!("{home}/{}", defaults::text("devswarm_role.pg_devswarm_dir"))
 }
 
 /// Sorted file names of a directory, `None` when it cannot be listed.
-fn names(dir: &str) -> Option<Vec<String>> {
+pub fn names(dir: &str) -> Option<Vec<String>> {
     let mut v: Vec<String> = std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
     v.sort();
     Some(v)
 }
 
-fn safe_id(id: &str) -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn safe_id(id: &str) -> bool {
     let extra = defaults::text("devswarm_role.id_extra_chars");
     !id.is_empty() && id != "." && id != ".." && !id.contains("..") && id.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
 }
 
-fn exists(p: &str) -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn exists(p: &str) -> bool {
     std::fs::metadata(p).is_ok()
 }
 
-fn read_json(p: &str) -> Result<Option<OVal>, No> {
+/// Public item of the extracted core crate (#848).
+pub fn read_json(p: &str) -> Result<Option<OVal>, No> {
     let Some(bytes) = ident::read_bounded(Path::new(p)).map_err(|_| No)? else { return Ok(None) };
     let Ok(text) = String::from_utf8(bytes) else { return Err(No) };
     match OVal::parse(&text) {
@@ -107,18 +113,21 @@ fn read_json(p: &str) -> Result<Option<OVal>, No> {
     }
 }
 
-fn context_of(cwd: &str, ancestor: bool) -> Result<ident::Ctx, ident::Defer> {
+/// Public item of the extracted core crate (#848).
+pub fn context_of(cwd: &str, ancestor: bool) -> Result<ident::Ctx, ident::Defer> {
     IDENT.with(|i| i.borrow_mut().entry((cwd.to_string(), ancestor)).or_insert_with(|| ident::resolve_context(cwd, ancestor)).clone())
 }
 
-fn repo_key_of(cwd: &str) -> Result<Option<String>, ident::Defer> {
+/// Public item of the extracted core crate (#848).
+pub fn repo_key_of(cwd: &str) -> Result<Option<String>, ident::Defer> {
     if cwd.is_empty() {
         return Ok(None);
     }
     Ok(context_of(cwd, false)?.repo_key)
 }
 
-fn ident_of(cwd: &str) -> Result<Value, No> {
+/// Public item of the extracted core crate (#848).
+pub fn ident_of(cwd: &str) -> Result<Value, No> {
     let top = context_of(cwd, true).map_err(|_| No)?.worktree_root;
     let own = match &top {
         Some(top) => Some(ident::primary_workspace_id(top).map_err(|_| No)?),
@@ -130,7 +139,7 @@ fn ident_of(cwd: &str) -> Result<Value, No> {
 
 /// The store a partition's reads go through (`openStoreForUnread` with a repo key): `Ok(None)` is Node's null (no database
 /// file and nothing that makes it another backend).
-fn open_store(st: &Settings, key: &str) -> Result<Option<std::rc::Rc<crate::mesh::MeshReader>>, No> {
+pub fn open_store(st: &Settings, key: &str) -> Result<Option<std::rc::Rc<crate::mesh::MeshReader>>, No> {
     if st.env.contains_key(defaults::text("mesh_write.env_store_backend")) {
         return Err(No);
     }
@@ -159,7 +168,7 @@ fn open_store(st: &Settings, key: &str) -> Result<Option<std::rc::Rc<crate::mesh
 }
 
 /// The roster rows of `store` (opened from `key`), read once per call.
-fn roster_rows(st: &Settings, key: &str, store: &crate::mesh::MeshReader) -> Result<std::rc::Rc<Vec<ident::Row>>, No> {
+pub fn roster_rows(st: &Settings, key: &str, store: &crate::mesh::MeshReader) -> Result<std::rc::Rc<Vec<ident::Row>>, No> {
     let db = crate::meshw::union::store_dir(Path::new(&st.home), key).join(defaults::text("mesh_write.store_file"));
     if let Some(held) = ROSTERS.with(|r| r.borrow().get(&db).cloned()) {
         return Ok(held);
@@ -172,19 +181,19 @@ fn roster_rows(st: &Settings, key: &str, store: &crate::mesh::MeshReader) -> Res
 /// The reader key of the hook that sent this request (`readerKey(deriveReaderNonce({ home }))`): its nearest harness ancestor,
 /// walked from the request's sender (the daemon's socket peer) or, in a one-shot `check`, from this process, as the Node hook
 /// walks from itself. A daemon request whose sender the socket did not name has no answer.
-fn own_reader(st: &Settings) -> Result<Option<String>, No> {
+pub fn own_reader(st: &Settings) -> Result<Option<String>, No> {
     Ok(crate::meshw::cursors::reader_key(own_nonce(st)?.as_deref()))
 }
 
 /// [`own_reader`] for the gate-script tests: `None` when there is no reader key or it cannot be read.
-#[cfg(test)]
-pub(super) fn own_reader_key(st: &Settings) -> Option<String> {
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn own_reader_key(st: &Settings) -> Option<String> {
     own_reader(st).ok().flatten()
 }
 
 /// The reader nonce of the hook that sent this request (`deriveReaderNonce({ home })`), walked as [`own_reader`] walks; `None` for
 /// a headless caller (no harness ancestor).
-fn own_nonce(st: &Settings) -> Result<Option<String>, No> {
+pub fn own_nonce(st: &Settings) -> Result<Option<String>, No> {
     let start = match st.env.get(defaults::text("request_env.peer_pid_key")) {
         None => i64::from(std::process::id()),
         Some(v) => match v.parse::<i64>() {
@@ -198,7 +207,7 @@ fn own_nonce(st: &Settings) -> Result<Option<String>, No> {
 /// A workspace's own unread mail as a child hook counts it (`openStoreForUnread`, then `countFor` with this hook's own reader, or
 /// `readUnread` when there is no store): `{state: "nd", unread, known}` (no project key or no store: the inbox and its cursor file
 /// alone) or `{state: "ok", unread, known, age}`. `known`: the inbox and its cursor file both read (`readUnread`'s `known`).
-fn count_for(st: &Settings, key: Option<&str>, id: &str, inbox: Option<&str>, cursor: Option<&str>, now: f64) -> Result<Value, No> {
+pub fn count_for(st: &Settings, key: Option<&str>, id: &str, inbox: Option<&str>, cursor: Option<&str>, now: f64) -> Result<Value, No> {
     let lines = match inbox {
         Some(p) => crate::meshw::union::non_empty_lines(p).map_err(|_| No)?,
         None => None,
@@ -253,7 +262,7 @@ fn count_for(st: &Settings, key: Option<&str>, id: &str, inbox: Option<&str>, cu
 
 /// `positions(store, { reader, partition, cursorPath, home })` as `(store base, nd base)`: the floor view, overlaid by `reader`'s
 /// own rows where it holds any (`reader` None: the floor view alone).
-fn floor_positions(store: &crate::mesh::MeshReader, home: &str, partition: &str, cursor_path: Option<&str>, reader: Option<&str>) -> Result<(f64, f64), No> {
+pub fn floor_positions(store: &crate::mesh::MeshReader, home: &str, partition: &str, cursor_path: Option<&str>, reader: Option<&str>) -> Result<(f64, f64), No> {
     let rows = store.reader_cursors(partition).map_err(|_| No)?;
     let floor = defaults::text("mesh_write.floor_reader");
     let own_of = |ns: &str| reader.and_then(|r| rows.iter().find(|x| x["ns"] == ns && x["reader"] == r)).and_then(|x| x["value"].as_f64());
@@ -323,7 +332,8 @@ fn floor_positions(store: &crate::mesh::MeshReader, home: &str, partition: &str,
     Ok((own_store.unwrap_or(store_floor), own_nd.unwrap_or(nd_floor)))
 }
 
-fn message_count(st: &Settings, key: &str, id: &str) -> Result<Value, No> {
+/// Public item of the extracted core crate (#848).
+pub fn message_count(st: &Settings, key: &str, id: &str) -> Result<Value, No> {
     Ok(match open_store(st, key)? {
         None => json!({"state": "none"}),
         Some(s) => json!({"state": "ok", "count": s.message_count(id).map_err(|_| No)?}),
@@ -332,7 +342,7 @@ fn message_count(st: &Settings, key: &str, id: &str) -> Result<Value, No> {
 
 /// GH #429: whether a store read base is past the partition's message count (an impossible position: the count read from it is
 /// unknown, never a confirmed zero). Counted in `mesh_unread_position_unknown`; `devswarm.unreadPositionGuard` off restores the old read.
-fn base_past_total(st: &Settings, store: &crate::mesh::MeshReader, id: &str, base: f64, site: &str) -> Result<bool, No> {
+pub fn base_past_total(st: &Settings, store: &crate::mesh::MeshReader, id: &str, base: f64, site: &str) -> Result<bool, No> {
     if !switch_on(st, "devswarm_role.pg_sw_pos_guard") {
         return Ok(false);
     }
@@ -345,11 +355,12 @@ fn base_past_total(st: &Settings, store: &crate::mesh::MeshReader, id: &str, bas
 }
 
 /// A boolean settings switch (its entry's default when unset).
-fn switch_on(st: &Settings, key: &str) -> bool {
+pub fn switch_on(st: &Settings, key: &str) -> bool {
     crate::checks::guardkit::settings::get_bool(st, defaults::raw(key))
 }
 
-fn union_of(st: &Settings, key: &str, id: &str, inbox: Option<&str>, cursor: Option<&str>, own: bool, now: f64) -> Result<Value, No> {
+/// Public item of the extracted core crate (#848).
+pub fn union_of(st: &Settings, key: &str, id: &str, inbox: Option<&str>, cursor: Option<&str>, own: bool, now: f64) -> Result<Value, No> {
     let Some(store) = open_store(st, key)? else { return Ok(json!({"state": "none"})) };
     let reader = if own { own_reader(st)? } else { None };
     let (sb, nb) = floor_positions(&store, &st.home, id, cursor, reader.as_deref())?;
@@ -390,7 +401,7 @@ fn union_of(st: &Settings, key: &str, id: &str, inbox: Option<&str>, cursor: Opt
 /// reader key (checked before the store is opened, as Node does), `{reader: true, state: "none"}` when the project has no
 /// store, else `{reader: true, state: "ok", own}` with `own` the value of this reader's own `store` row (`null`: no row, or
 /// not a finite number). With `count` and a row, also `unread` (`countFor` with this reader) and `total` (`messageCount`).
-fn own_view(st: &Settings, key: &str, id: &str, inbox: Option<&str>, cursor: Option<&str>, count: bool, now: f64) -> Result<Value, No> {
+pub fn own_view(st: &Settings, key: &str, id: &str, inbox: Option<&str>, cursor: Option<&str>, count: bool, now: f64) -> Result<Value, No> {
     let Some(reader) = own_reader(st)? else { return Ok(json!({"reader": false})) };
     let Some(store) = open_store(st, key)? else { return Ok(json!({"reader": true, "state": "none"})) };
     let rows = store.reader_cursors(id).map_err(|_| No)?;
@@ -424,7 +435,7 @@ fn own_view(st: &Settings, key: &str, id: &str, inbox: Option<&str>, cursor: Opt
 /// The unread count of partition `id` for `reader` exactly as `mesh inbox peek-primary` counts it (`union::unread_for` with the
 /// partition's identity family from the store roster). `Err` when it cannot be read, or when the store base it read from is past the
 /// partition's message count: the count is then unknown, and the gate keeps the count it already had.
-fn shared_unread(
+pub fn shared_unread(
     st: &Settings,
     store: &crate::mesh::MeshReader,
     id: &str,
@@ -455,7 +466,8 @@ fn shared_unread(
     Ok(c.unread)
 }
 
-fn app_archived(st: &Settings, id: &str, worktree: &str, cache: bool) -> Result<Value, No> {
+/// Public item of the extracted core crate (#848).
+pub fn app_archived(st: &Settings, id: &str, worktree: &str, cache: bool) -> Result<Value, No> {
     let now = crate::meshw::common::now_ms();
     APP.with(|a| {
         let mut a = a.borrow_mut();
@@ -479,7 +491,8 @@ fn app_archived(st: &Settings, id: &str, worktree: &str, cache: bool) -> Result<
     })
 }
 
-fn child_busy(st: &Settings, id: &str, worktree: &str, session: &str, now: f64, fresh: f64) -> Result<Value, No> {
+/// Public item of the extracted core crate (#848).
+pub fn child_busy(st: &Settings, id: &str, worktree: &str, session: &str, now: f64, fresh: f64) -> Result<Value, No> {
     let file = match crate::meshw::rostertail::transcript_file(Path::new(&st.home), id, worktree, session) {
         Ok(Some(f)) => f,
         Ok(None) => return Ok(json!({"none": true})),
@@ -491,7 +504,7 @@ fn child_busy(st: &Settings, id: &str, worktree: &str, session: &str, now: f64, 
 
 /// Whether the setting described by `entry` has a value anywhere Node looks: its environment variable, the settings file and its
 /// plugin option.
-fn touched(st: &Settings, entry: &defaults::Entry) -> bool {
+pub fn touched(st: &Settings, entry: &defaults::Entry) -> bool {
     let e = &entry.value;
     let env_name = e.str_field("env");
     if !env_name.is_empty() && st.env.contains_key(env_name) {
@@ -513,14 +526,15 @@ fn touched(st: &Settings, entry: &defaults::Entry) -> bool {
 
 /// `meshAppBuilders()`: the app database's workspaces as JSON `[{id, archived, branch, label}]` (read straight from the database,
 /// never from the cross-process cache, which holds neither branch nor title); `null` when there is no readable database.
-fn app_builders(st: &Settings) -> Option<String> {
+pub fn app_builders(st: &Settings) -> Option<String> {
     let file = crate::meshw::ident::app_db_path(Path::new(&st.home), &st.env)?;
     let states = crate::meshw::appdb::read_states(&file).ok().flatten()?;
     let rows: Vec<Value> = states.iter().map(|s| json!({"id": s.id, "archived": s.archived, "branch": s.branch, "label": s.label})).collect();
     Some(Value::Array(rows).to_string())
 }
 
-pub(crate) fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
+/// Public item of the extracted core crate (#848).
+pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set("meshAppBuilders", Function::new(c.clone(), || -> rquickjs::Result<Option<String>> { with_settings(app_builders) })?)?;
     h.set("meshIdent", Function::new(c.clone(), |cwd: String| answer(ident_of(&cwd)))?)?;
     h.set("meshRepoKey", Function::new(c.clone(), |wt: String| answer(repo_key_of(&wt).map(|k| json!({"key": k})).map_err(|_| No)))?)?;

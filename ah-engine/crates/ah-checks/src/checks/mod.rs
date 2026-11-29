@@ -33,7 +33,7 @@ use serde_json::Value;
 pub use ah_scan::checks::runner;
 pub use ah_scan::checks::verdict;
 pub use runner::{CheckHost, get, run_env_guarded};
-pub(crate) use runner::lit_re;
+pub use runner::lit_re;
 pub use verdict::{Check, Exact, RouteMeta, Verdict};
 
 /// How many registry checks still decide in compiled Rust (`compiled_logic_checks_remaining`, the v1.0 gate of D88: it

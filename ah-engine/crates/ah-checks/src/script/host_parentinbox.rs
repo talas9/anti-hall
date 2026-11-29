@@ -39,7 +39,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 /// One archived marker of the group index: the id its file name gives, its parsed value and the real path of the worktree it names.
-type MarkerRow = (String, OVal, String);
+pub type MarkerRow = (String, OVal, String);
 
 thread_local! {
     /// The app database snapshot of this call: not read yet (`None`), read (`Some`) and the snapshot or none.
@@ -54,19 +54,19 @@ thread_local! {
 }
 
 /// A new script call starts: no snapshot and no marker index is held.
-pub(crate) fn reset_call() {
+pub fn reset_call() {
     SNAP.with(|s| *s.borrow_mut() = None);
     end_call();
 }
 
 /// A script call ended: the marker index and the app states it read are released, not held by an idle worker thread.
-pub(crate) fn end_call() {
+pub fn end_call() {
     MARKERS.with(|m| *m.borrow_mut() = None);
     APP_STATES.with(|s| *s.borrow_mut() = None);
 }
 
 /// The app database's builder states of this call, read on first use (a read that fails is not kept: the next row asks again).
-fn app_states(inv: &Inv) -> R<std::rc::Rc<Option<Vec<crate::meshw::appdb::State>>>> {
+pub fn app_states(inv: &Inv) -> R<std::rc::Rc<Option<Vec<crate::meshw::appdb::State>>>> {
     if let Some(held) = APP_STATES.with(|s| s.borrow().clone()) {
         return Ok(held);
     }
@@ -75,24 +75,29 @@ fn app_states(inv: &Inv) -> R<std::rc::Rc<Option<Vec<crate::meshw::appdb::State>
     Ok(read)
 }
 
-fn unsure() -> String {
+/// Public item of the extracted core crate (#848).
+pub fn unsure() -> String {
     json!({"unsure": true}).to_string()
 }
 
-fn answer(r: R<Value>) -> String {
+/// Public item of the extracted core crate (#848).
+pub fn answer(r: R<Value>) -> String {
     r.map_or_else(|_| unsure(), |v| v.to_string())
 }
 
-fn inv_of(st: &crate::checks::git::util::Settings, now: f64) -> Inv {
+/// Public item of the extracted core crate (#848).
+pub fn inv_of(st: &crate::checks::git::util::Settings, now: f64) -> Inv {
     let home = std::path::PathBuf::from(&st.home);
     Inv { home: home.clone(), env: st.env.clone(), cwd: String::new(), now: now as i64, stdin: None, write_home: home, store_override: None }
 }
 
-fn json_suffix() -> &'static str {
+/// Public item of the extracted core crate (#848).
+pub fn json_suffix() -> &'static str {
     defaults::text("mesh_write.json_suffix")
 }
 
-fn app_db_present(home: &str, env: &ident::Env) -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn app_db_present(home: &str, env: &ident::Env) -> bool {
     ident::app_db_path(Path::new(home), env).is_some_and(|p| std::fs::symlink_metadata(p).is_ok())
 }
 
@@ -101,7 +106,7 @@ fn app_db_present(home: &str, env: &ident::Env) -> bool {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /// `{file, readable, focused}`; the snapshot stays for the rest of the call.
-fn load_snap(home: &str, env: &ident::Env, window_ms: f64, now: f64) -> R<Value> {
+pub fn load_snap(home: &str, env: &ident::Env, window_ms: f64, now: f64) -> R<Value> {
     let file = ident::app_db_path(Path::new(home), env);
     let exists = file.as_deref().is_some_and(|f| std::fs::metadata(f).is_ok_and(|m| m.is_file()));
     let snap = match (&file, exists) {
@@ -126,14 +131,15 @@ fn load_snap(home: &str, env: &ident::Env, window_ms: f64, now: f64) -> R<Value>
 }
 
 /// The snapshot of this call, read now when no `piSnap` has read it yet.
-fn ensure_snap(home: &str, env: &ident::Env, now: f64) -> R<()> {
+pub fn ensure_snap(home: &str, env: &ident::Env, now: f64) -> R<()> {
     if SNAP.with(|s| s.borrow().is_none()) {
         load_snap(home, env, 0.0, now)?;
     }
     Ok(())
 }
 
-fn ws_of(id: Option<&str>, wt: Option<&str>, now: f64) -> R<Value> {
+/// Public item of the extracted core crate (#848).
+pub fn ws_of(id: Option<&str>, wt: Option<&str>, now: f64) -> R<Value> {
     SNAP.with(|s| {
         let held = s.borrow();
         let Some(Some(snap)) = held.as_ref() else { return Ok(Value::Null) };
@@ -163,27 +169,30 @@ use crate::seatverdict::head_cwd;
 pub(super) use crate::seatverdict::{project_dir, sessions_for};
 
 /// `realSid(v)`: the session id as text; `None` for absent, null or empty.
-fn real_sid(v: Option<&OVal>) -> Option<String> {
+pub fn real_sid(v: Option<&OVal>) -> Option<String> {
     match v {
         None | Some(OVal::Null) => None,
         Some(x) => Some(js_text(x)).filter(|t| !t.is_empty()),
     }
 }
 
-fn same_path(a: &str, b: &str) -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn same_path(a: &str, b: &str) -> bool {
     ident::realpath(a).unwrap_or_else(|| a.to_string()) == ident::realpath(b).unwrap_or_else(|| b.to_string())
 }
 
-fn read_val(p: &Path) -> Option<OVal> {
+/// Public item of the extracted core crate (#848).
+pub fn read_val(p: &Path) -> Option<OVal> {
     OVal::parse(&String::from_utf8_lossy(&std::fs::read(p).ok()?))
 }
 
-fn obj_like(v: &OVal) -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn obj_like(v: &OVal) -> bool {
     matches!(v, OVal::Obj(_) | OVal::Arr(_))
 }
 
 /// `isArchivedWorkspace(home, id, worktreePath, { sessionId })` (no log function: a superseded marker is simply not archived).
-fn marker_archived(home: &Path, id: &str, wt: Option<&str>, sid: Option<&str>) -> R<bool> {
+pub fn marker_archived(home: &Path, id: &str, wt: Option<&str>, sid: Option<&str>) -> R<bool> {
     if !is_safe_id(id) {
         return Ok(false);
     }
@@ -213,7 +222,7 @@ fn marker_archived(home: &Path, id: &str, wt: Option<&str>, sid: Option<&str>) -
 }
 
 /// `resolveArchiveGate(...)` for a row whose own marker did not archive it: `archived && !migrateAsLive`.
-fn gate_superseded(w: &Windows, home: &Path, id: &str, desc_wt: Option<&str>, desc_sid: Option<&str>, now: f64) -> R<bool> {
+pub fn gate_superseded(w: &Windows, home: &Path, id: &str, desc_wt: Option<&str>, desc_sid: Option<&str>, now: f64) -> R<bool> {
     if !is_safe_id(id) {
         return Ok(false);
     }
@@ -287,7 +296,7 @@ fn gate_superseded(w: &Windows, home: &Path, id: &str, desc_wt: Option<&str>, de
 
 /// The archived markers (file-name order) whose worktree is `real`. The directory is listed, and every marker read and its worktree
 /// resolved, once per script call (`MARKERS`): a roster of n rows with m markers read n x m files before.
-fn markers_naming(archived_dir: &Path, real: &str, marker_wt: &dyn Fn(&OVal) -> Option<String>) -> Vec<(String, OVal)> {
+pub fn markers_naming(archived_dir: &Path, real: &str, marker_wt: &dyn Fn(&OVal) -> Option<String>) -> Vec<(String, OVal)> {
     MARKERS.with(|cell| {
         let mut slot = cell.borrow_mut();
         if slot.as_ref().is_none_or(|(dir, _)| dir != archived_dir) {
@@ -313,11 +322,13 @@ fn markers_naming(archived_dir: &Path, real: &str, marker_wt: &dyn Fn(&OVal) -> 
     })
 }
 
-fn archive_ignored(home: &Path, id: &str) -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn archive_ignored(home: &Path, id: &str) -> bool {
     std::fs::metadata(devswarm_root(home).join(defaults::text("devswarm_parent.archive_ignore_dir")).join(format!("{id}{}", json_suffix()))).is_ok()
 }
 
-fn row_state(inv: &Inv, id: &str, wt: Option<&str>, sid: Option<&str>, repo_key: &str) -> R<Value> {
+/// Public item of the extracted core crate (#848).
+pub fn row_state(inv: &Inv, id: &str, wt: Option<&str>, sid: Option<&str>, repo_key: &str) -> R<Value> {
     let held = app_states(inv)?;
     let w = Windows::new(inv, repo_key).with_app_states(&held);
     let wt = wt.filter(|s| !s.is_empty());
@@ -335,7 +346,7 @@ fn row_state(inv: &Inv, id: &str, wt: Option<&str>, sid: Option<&str>, repo_key:
 /// descriptor and the marker; no worktree path is inspected anywhere. A marker alone is no proof (a re-created child with the same id has
 /// one too), so a marker closes the row only when the descriptor is absent, names the same session, or (both without a session id) has
 /// not been written since the marker.
-fn archived_closed(inv: &Inv, id: &str, marker: bool, app: bool) -> R<(bool, &'static str)> {
+pub fn archived_closed(inv: &Inv, id: &str, marker: bool, app: bool) -> R<(bool, &'static str)> {
     if !crate::checks::guardkit::settings::get_bool(&inv.settings(), defaults::raw("devswarm_parent.sw_skip_archived")) {
         return Ok((false, ""));
     }
@@ -376,7 +387,7 @@ fn archived_closed(inv: &Inv, id: &str, marker: bool, app: bool) -> R<(bool, &'s
 
 /// `appHasLiveChild` up to the per-row eligibility: the open, unarchived, non-primary workspaces of the project the working directory
 /// belongs to, other than the workspace on that directory.
-fn app_children(wt: &str) -> R<Value> {
+pub fn app_children(wt: &str) -> R<Value> {
     SNAP.with(|s| {
         let held = s.borrow();
         let Some(Some(snap)) = held.as_ref() else { return Ok(json!({"repo": false, "children": []})) };
@@ -405,7 +416,8 @@ fn app_children(wt: &str) -> R<Value> {
 // activity
 // ---------------------------------------------------------------------------------------------------------------------
 
-fn activity_of(inv: &Inv, id: &str, wt: Option<&str>, sid: Option<&str>, last_out: Option<f64>, repo_key: &str) -> R<Value> {
+/// Public item of the extracted core crate (#848).
+pub fn activity_of(inv: &Inv, id: &str, wt: Option<&str>, sid: Option<&str>, last_out: Option<f64>, repo_key: &str) -> R<Value> {
     let w = Windows::new(inv, repo_key);
     let wt = wt.filter(|s| !s.is_empty());
     let sid = sid.filter(|s| !s.is_empty());
@@ -426,7 +438,7 @@ fn activity_of(inv: &Inv, id: &str, wt: Option<&str>, sid: Option<&str>, last_ou
 
 /// The last delivery progress of a worktree: the time of its newest commit. The script reads a workspace's progress as the later of
 /// that and when it first saw the workspace working, because a fresh worktree holds the commit it was cut from, which can be days old.
-fn progress_of(wt: &str) -> R<Value> {
+pub fn progress_of(wt: &str) -> R<Value> {
     if wt.is_empty() || !Path::new(wt).is_dir() {
         return Ok(json!({"commitMs": Value::Null, "createdMs": Value::Null}));
     }
@@ -436,7 +448,7 @@ fn progress_of(wt: &str) -> R<Value> {
 /// When the worktree's checkout was created: the time of the oldest entry of its HEAD reflog (`<gitdir>/<devswarm_parent.reflog_head_rel>`,
 /// the line `<old> <new> <name> <<email>> <unix seconds> <zone>\t<message>`), `null` when the reflog is missing, expired or unreadable.
 /// A commit older than this was inherited from the commit the workspace was cut from, not delivered by the workspace.
-fn created_ms(wt: &str) -> Value {
+pub fn created_ms(wt: &str) -> Value {
     let Some(dir) = crate::dswire::facts::git_dir(wt) else { return Value::Null };
     let Ok(text) = std::fs::read_to_string(dir.join(defaults::text("devswarm_parent.reflog_head_rel"))) else { return Value::Null };
     let Some(first) = text.lines().next() else { return Value::Null };
@@ -447,7 +459,8 @@ fn created_ms(wt: &str) -> Value {
     }
 }
 
-fn mesh_id_of(wt: &str) -> R<Value> {
+/// Public item of the extracted core crate (#848).
+pub fn mesh_id_of(wt: &str) -> R<Value> {
     let c = ident::resolve_context(wt, true)?;
     Ok(json!({"id": c.worktree_root.as_deref().map(ident::mesh_id_for_real_path)}))
 }
@@ -456,7 +469,8 @@ fn mesh_id_of(wt: &str) -> R<Value> {
 // the step plan of a row
 // ---------------------------------------------------------------------------------------------------------------------
 
-fn finish_of(inv: &Inv, id: &str, wt: Option<&str>) -> R<Value> {
+/// Public item of the extracted core crate (#848).
+pub fn finish_of(inv: &Inv, id: &str, wt: Option<&str>) -> R<Value> {
     let Some(found) = crate::meshw::plan::find_for(inv, id, wt.filter(|s| !s.is_empty()))? else { return Ok(json!({"label": Value::Null})) };
     let label = crate::meshw::plan::finish_label(&found.plan, inv.now as f64)?;
     let OVal::Str(label) = label else { return Ok(json!({"label": Value::Null})) };
@@ -473,7 +487,7 @@ fn finish_of(inv: &Inv, id: &str, wt: Option<&str>) -> R<Value> {
 
 /// The refresh the hook makes when the ingest daemon is not healthy: `deriveSummary` over a store that holds something. The text is
 /// what Node writes; the script writes it once nothing else is left to settle.
-fn derive_text(inv: &Inv, key: &str) -> R<Value> {
+pub fn derive_text(inv: &Inv, key: &str) -> R<Value> {
     let dir = crate::meshw::union::store_dir(&inv.home, key);
     let db = dir.join(defaults::text("mesh_write.store_file"));
     if !db.exists() {
@@ -500,7 +514,7 @@ fn derive_text(inv: &Inv, key: &str) -> R<Value> {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /// `anchorSessionDrift({ anchorSessionId, worktree, home, currentSessionId, currentTranscriptPath })`.
-fn drift_of(home: &Path, worktree: &str, anchor: &str, current: &str, transcript: Option<&str>) -> R<Value> {
+pub fn drift_of(home: &Path, worktree: &str, anchor: &str, current: &str, transcript: Option<&str>) -> R<Value> {
     if anchor.is_empty() || anchor.starts_with(defaults::text("mesh_write.synthetic_session_prefix")) {
         return Ok(Value::Null);
     }
@@ -534,14 +548,16 @@ fn drift_of(home: &Path, worktree: &str, anchor: &str, current: &str, transcript
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-fn fold_of(inv: &Inv, id: &str, present: &[String], app_builder: Option<&str>, repo_key: &str) -> R<Value> {
+/// Public item of the extracted core crate (#848).
+pub fn fold_of(inv: &Inv, id: &str, present: &[String], app_builder: Option<&str>, repo_key: &str) -> R<Value> {
     let w = Windows::new(inv, repo_key);
     let set: HashSet<String> = present.iter().cloned().collect();
     let aliases = crate::meshw::common::read_aliases(&inv.home, &inv.env);
     Ok(json!({"to": w.fold_target(id, &set, &aliases, app_builder)?}))
 }
 
-pub(crate) fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
+/// Public item of the extracted core crate (#848).
+pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set("piAppDb", Function::new(c.clone(), || -> rquickjs::Result<bool> { with_settings(|st| app_db_present(&st.home, &st.env)) })?)?;
     h.set(
         "piSnap",

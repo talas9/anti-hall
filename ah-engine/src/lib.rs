@@ -7,7 +7,6 @@
 #![recursion_limit = "256"]
 #![allow(rustdoc::broken_intra_doc_links, rustdoc::private_intra_doc_links, rustdoc::invalid_html_tags, rustdoc::redundant_explicit_links)]
 pub mod audit;
-pub mod checks;
 pub mod cli;
 pub mod currency;
 pub mod daemon;
@@ -189,3 +188,5 @@ pub use ah_jev::*;
 pub use ah_mesh::*;
 pub use ah_script::*;
 pub use ah_agents::*;
+pub use ah_checks::*;
+pub use ah_checks::checks;
