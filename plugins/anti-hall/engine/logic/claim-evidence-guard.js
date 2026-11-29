@@ -276,12 +276,12 @@ function ceCountFired(rule) {
   ah.advisory('claim_evidence', 'fired_' + rule);
 }
 
-// The tool calls of the last `n` of the transcript as [command, output text, tool name, errored, host agentId] (command '' for a call without one, output '' when the
+// The tool calls of the last `n` of the transcript as [command, output text, tool name, errored] (command '' for a call without one, output '' when the
 // result is not in the window), in order: the output a call returned is the tool_result block that names its tool_use id.
 function ceTurnCalls(tp, n) {
   var lines = ah.fs.tailLines(tp, ah.cfgNum('claim_ledger.window_bytes'), true, ['tool_use', 'tool_result']);
   if (lines === null) return null;
-  var uses = [], outs = {}, errs = {}, aids = {};
+  var uses = [], outs = {}, errs = {};
   for (var i = 0; i < lines.length; i++) {
     var e;
     try { e = JSON.parse(lines[i]); } catch (x) { continue; }
@@ -295,34 +295,16 @@ function ceTurnCalls(tp, n) {
         var t = typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map(function (x) { return x && typeof x.text === 'string' ? x.text : ''; }).join('\n') : '';
         outs[b.tool_use_id] = t;
         if (b.is_error === true) errs[b.tool_use_id] = true;
-        // the host writes the spawned agent's id into the ROW's toolUseResult; the result text is the helper's own words
-        if (e.toolUseResult && typeof e.toolUseResult.agentId === 'string') aids[b.tool_use_id] = e.toolUseResult.agentId;
       }
     }
   }
-  return uses.slice(Math.max(0, uses.length - n)).map(function (u) { return [u.cmd, typeof outs[u.id] === 'string' ? outs[u.id] : '', u.name, errs[u.id] === true, typeof aids[u.id] === 'string' ? aids[u.id] : '']; });
-}
-
-// The Bash output of a helper agent's OWN transcript (<dir>/<session>/subagents/agent-<id>.jsonl, claim_evidence.helper_transcript_tpl), joined;
-// the agent id is the host-written toolUseResult.agentId of the Agent call's row (claim_evidence.helper_agent_id_re, whole string), never the result text
-// (the helper writes that and could name a sibling). null when the id, the transcript or its tool results cannot be read: the claim stays held.
-function ceHelperBashOut(tp, agentId) {
-  if (typeof agentId !== 'string' || agentId === '') return null;
-  var idm = ah.re.find(ah.cfg('claim_evidence.helper_agent_id_re'), 'i', agentId);
-  if (!idm || idm[0] !== 0 || idm[1] !== agentId.length) return null;
-  var id = agentId, sl = tp.lastIndexOf('/'), dir = sl >= 0 ? tp.slice(0, sl) : '.', file = sl >= 0 ? tp.slice(sl + 1) : tp;
-  var path = String(ah.cfg('claim_evidence.helper_transcript_tpl')).replace('{dir}', dir).replace('{session}', file.replace(/\.jsonl$/, '')).replace('{agent}', id);
-  var sub = ceTurnCalls(path, ah.cfgNum('claim_evidence.helper_scan_calls'));
-  if (sub === null) return null;
-  var tools = ah.cfg('claim_evidence.helper_evidence_tools'), outs = [];
-  for (var i = 0; i < sub.length; i++) if (sub[i][3] !== true && tools.indexOf(sub[i][2]) >= 0 && sub[i][1] !== '') outs.push(sub[i][1]);
-  return outs.length ? outs.join('\n') : null;
+  return uses.slice(Math.max(0, uses.length - n)).map(function (u) { return [u.cmd, typeof outs[u.id] === 'string' ? outs[u.id] : '', u.name, errs[u.id] === true]; });
 }
 
 // GH #376 (claim_evidence.log_read_counts): true when a read of a log or output file ran this turn (claim_evidence.log_read_res) and every
 // figure of the claim is a whole number the output of such reads spells next to a pass / fail / test / check word
 // (claim_evidence.output_pass_res, output_fail_res, output_bare_res: a line number, a version, a hash digit or a size is no count; 1 is not found inside 142; the figure in
-// the prompt, in a command or in an earlier turn does not count). A helper agent's figure is backed only by a strict runner line (helper_runner_res) in a Bash result of the helper's own transcript (helper_evidence switch). The read verbs are matched case-sensitively (git's HEAD is not head). A claim with no figure is never backed by a read alone.
+// the prompt, in a command or in an earlier turn does not count). The read verbs are matched case-sensitively (git's HEAD is not head). A claim with no figure is never backed by a read alone.
 function ceLogReadBacks(claim, tp, tools) {
   if (!ah.settings.bool('claim_evidence.log_read_counts')) return false;
   var re = ah.cfg('claim_evidence.figure_re'), figs = ah.re.findAll(re, 'i', claim.quote);
@@ -332,25 +314,7 @@ function ceLogReadBacks(claim, tp, tools) {
   var passRes = ah.cfg('claim_evidence.output_pass_res'), failRes = ah.cfg('claim_evidence.output_fail_res');
   var bareRes = ah.cfg('claim_evidence.output_bare_res'), listRes = ah.cfg('claim_evidence.output_listing_res');
   var passHave = {};
-  var helpers = ah.cfg('claim_evidence.helper_result_tools'), runRes = ah.cfg('claim_evidence.helper_runner_res');
   for (var i = 0; i < calls.length; i++) {
-    if (helpers.indexOf(calls[i][2]) >= 0) {
-      // a helper agent's evidence is its OWN Bash output (the subagent transcript), never the prose it hands back; unreadable = no evidence
-      if (calls[i][3] === true || !ah.settings.bool('claim_evidence.helper_evidence')) continue;
-      var hout = ceHelperBashOut(tp, calls[i][4]);
-      if (hout === null) continue;
-      var hf = ceNums(failRes, re, hout), hFail = false, hk;
-      for (hk in hf.map) if (Number(hk) > 0) hFail = true;
-      if (hFail) continue;
-      var hspans = ceSpans(runRes, hout);
-      for (var hs = 0; hs < hspans.length; hs++) {
-        var hpiece = hout.slice(hspans[hs][0], hspans[hs][1]), hc = ah.re.findAll(ah.cfg('claim_evidence.helper_count_re'), 'i', hpiece);
-        if (!hc.length) continue;
-        var hcut = hpiece.slice(hc[0][0], hc[0][1]), hn = ah.re.findAll(re, 'i', hcut); // the passed part of the runner line holds the count
-        if (hn.length) passHave[Number(hcut.slice(hn[0][0], hn[0][1]).replace(/,/g, ''))] = true;
-      }
-      continue;
-    }
     if (calls[i][0] === '' || ceAny(reads, calls[i][0], '') === null) continue;
     var out = calls[i][1], p = ceNums(passRes, re, out), f = ceNums(failRes, re, out), bare = ceNums(bareRes, re, out, ceSpans(listRes, out));
     var failSeen = false, k;
