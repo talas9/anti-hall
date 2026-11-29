@@ -205,7 +205,7 @@ def main():
         if a.apply: (csrc / "lib.rs").write_text("\n".join(lib) + "\n")
         # 4. Cargo.toml
         deps = tomllib.loads((root / "Cargo.toml").read_text()).get("dependencies", {})
-        man = [f'[package]\nname = "{C}"\nversion.workspace = true\nedition.workspace = true\nlicense.workspace = true\n',
+        man = [f'[package]\nname = "{C}"\nversion = "0.0.0"\npublish = false\nedition.workspace = true\nlicense.workspace = true\n',
                "[lints]\nworkspace = true\n", "[dependencies]"]
         man += [f'{x} = {{ path = "../{x}" }}' for x in lowers]
         man += [f"{d} = {{ workspace = true }}" for d in sorted(deps) if not d.startswith("ah-")]
@@ -215,7 +215,8 @@ def main():
         for m in tops:
             if owner.get(m) == L or m not in owner:  # whole top module moved
                 root_lib = re.sub(rf"^(\s*(#\[[^\]]*\]\s*)*)pub mod {re.escape(m)};\n", "", root_lib, flags=re.M)
-        root_lib = root_lib.rstrip("\n") + f"\npub use {ident(C)}::*;\n"
+        # a crate that holds only stub parents (shellwords: `dispatch`) is reached through the parent's `pub use`, not a glob
+        if any(owner.get(m) == L for m in tops): root_lib = root_lib.rstrip("\n") + f"\npub use {ident(C)}::*;\n"
         cargo = (root / "Cargo.toml").read_text()
         cargo = cargo.replace("[dependencies]\n", f'[dependencies]\n{C} = {{ path = "crates/{C}" }}\n', 1)
         if a.apply: (root / "Cargo.toml").write_text(cargo)
