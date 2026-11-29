@@ -15,13 +15,13 @@ use std::path::{Path, PathBuf};
 /// One live session of the host's registry.
 #[derive(Debug, Clone)]
 pub struct Session {
-    /// Public item of the extracted core crate (#848).
+    /// Process id of the live session.
     pub pid: u32,
-    /// Public item of the extracted core crate (#848).
+    /// Id of the live session.
     pub id: String,
-    /// Public item of the extracted core crate (#848).
+    /// Working directory of the live session.
     pub cwd: String,
-    /// Public item of the extracted core crate (#848).
+    /// Status of the live session.
     pub status: String,
 }
 

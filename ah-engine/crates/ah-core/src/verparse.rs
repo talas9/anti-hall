@@ -16,13 +16,13 @@ fn rx(key: &str) -> Result<Regex, String> {
 }
 
 impl VerRx {
-    /// Public item of the extracted core crate (#848).
+    /// Builds the version regexes from the configured update patterns.
     pub fn new() -> Result<VerRx, String> {
         Ok(VerRx { semver: rx("update.semver_re")?, vprefix: rx("update.version_prefix_re")?, v_strip: rx("update.v_strip_re")? })
     }
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether `v`, after trimming and stripping the version prefix, is a semver string.
 pub fn is_semver(rx: &VerRx, v: &str) -> bool {
     let t = js_trim(v);
     rx.semver.is_match(&rx.v_strip.replace(t, ""))

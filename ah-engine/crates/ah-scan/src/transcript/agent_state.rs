@@ -35,15 +35,15 @@ pub enum Got<T> {
 /// Which of the tool lists the scan reads a call's name is on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Class {
-    /// Public item of the extracted core crate (#848).
+    /// The call's name is on the launch list.
     pub launch: bool,
-    /// Public item of the extracted core crate (#848).
+    /// The call's name is on the resume list.
     pub resume: bool,
-    /// Public item of the extracted core crate (#848).
+    /// The call's name is on the send list.
     pub send: bool,
-    /// Public item of the extracted core crate (#848).
+    /// The call's name is on the delivery list.
     pub delivery: bool,
-    /// Public item of the extracted core crate (#848).
+    /// The call's name is on the stop list.
     pub stop: bool,
 }
 
@@ -60,9 +60,9 @@ pub struct CallRef {
 /// A call the store has read and not forgotten.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallEntry {
-    /// Public item of the extracted core crate (#848).
+    /// Offset of the line that made the call.
     pub off: u64,
-    /// Public item of the extracted core crate (#848).
+    /// Which of the scan's tool lists the call's name is on.
     pub class: Class,
     /// A hash of the full tool name (a call registered again under another name is told by it).
     pub name_hash: u64,
@@ -118,12 +118,12 @@ impl From<CallsSer> for Calls {
 }
 
 impl Calls {
-    /// Public item of the extracted core crate (#848).
+    /// The entry for call key `k`, if known.
     pub fn get(&self, k: u128) -> Option<&CallEntry> {
         self.open.get(&k).or_else(|| self.answered.get(&k))
     }
 
-    /// Public item of the extracted core crate (#848).
+    /// Stores an open (unanswered) call under `k`.
     pub fn put_open(&mut self, k: u128, e: CallEntry) {
         self.bytes += e.bytes();
         self.open_order.push_back((e.off, k));
@@ -132,7 +132,7 @@ impl Calls {
         }
     }
 
-    /// Public item of the extracted core crate (#848).
+    /// Stores an answered call under `k`.
     pub fn put_answered(&mut self, k: u128, e: CallEntry) {
         self.bytes += e.bytes();
         self.answered_order.push_back((e.off, k));
@@ -141,14 +141,14 @@ impl Calls {
         }
     }
 
-    /// Public item of the extracted core crate (#848).
+    /// Removes and returns the open call under `k`.
     pub fn take_open(&mut self, k: u128) -> Option<CallEntry> {
         let e = self.open.remove(&k)?;
         self.bytes = self.bytes.saturating_sub(e.bytes());
         Some(e)
     }
 
-    /// Public item of the extracted core crate (#848).
+    /// Removes and returns the answered call under `k`.
     pub fn take_answered(&mut self, k: u128) -> Option<CallEntry> {
         let e = self.answered.remove(&k)?;
         self.bytes = self.bytes.saturating_sub(e.bytes());
@@ -196,14 +196,14 @@ impl Calls {
 /// The `task_status` attachment of a line (step a0).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Att {
-    /// Public item of the extracted core crate (#848).
+    /// Id of the task the attachment refers to.
     pub task_id: String,
-    /// Public item of the extracted core crate (#848).
+    /// Kind of the attachment.
     pub kind: AttKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-/// Public item of the extracted core crate (#848).
+/// The kind of a task-status attachment.
 pub enum AttKind {
     /// A running task: adopted when not launched already.
     Running {
@@ -227,7 +227,7 @@ pub enum AttKind {
 /// A teammate report the line may carry (adopted only when the teammate was spawned before it).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Idle {
-    /// Public item of the extracted core crate (#848).
+    /// Id of the teammate that reported.
     pub id: String,
     /// `Ok(None)`: not a genuine report of that teammate.
     pub ts: Got<Option<Ts>>,
@@ -239,11 +239,11 @@ pub struct Idle {
 /// A teammate spawn result (taken when the result answers a launch call or an unseen call).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Spawn {
-    /// Public item of the extracted core crate (#848).
+    /// Name of the spawned teammate.
     pub name: String,
-    /// Public item of the extracted core crate (#848).
+    /// Agent id returned by the spawn.
     pub agent_id: String,
-    /// Public item of the extracted core crate (#848).
+    /// Tool-use id of the spawn call, when known.
     pub tuid: Option<String>,
 }
 
@@ -254,16 +254,16 @@ pub struct TextF {
     pub len: u64,
     /// It reads as a launch result: the agent id the text names and the output file.
     pub launch: Option<(Option<String>, String)>,
-    /// Public item of the extracted core crate (#848).
+    /// The resume the text carries, when read.
     pub resume: Got<Option<(String, bool)>>,
-    /// Public item of the extracted core crate (#848).
+    /// Whether the text says the message was queued.
     pub queued: Got<bool>,
-    /// Public item of the extracted core crate (#848).
+    /// The inbox the text names, when read.
     pub inbox: Got<Option<String>>,
 }
 
 impl TextF {
-    /// Public item of the extracted core crate (#848).
+    /// Whether the text carries nothing the store needs.
     pub fn trivial(&self) -> bool {
         self.launch.is_none() && self.resume == Got::Ok(None) && self.queued == Got::Ok(false) && self.inbox == Got::Ok(None)
     }
@@ -274,22 +274,22 @@ impl TextF {
 pub struct Block {
     /// Position of the block in the line's block list (to read its texts again).
     pub idx: u32,
-    /// Public item of the extracted core crate (#848).
+    /// Tool-use id of the block, when known.
     pub tuid: Option<String>,
-    /// Public item of the extracted core crate (#848).
+    /// Whether the block is an error result.
     pub is_error: bool,
-    /// Public item of the extracted core crate (#848).
+    /// Whether the block reports the agent or output as gone.
     pub gone: bool,
-    /// Public item of the extracted core crate (#848).
+    /// The call this block answers, when known.
     pub call: Option<CallRef>,
-    /// Public item of the extracted core crate (#848).
+    /// The text parts of the block.
     pub texts: Vec<TextF>,
 }
 
 /// One step a line contributes, in the order the walk takes them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Part {
-    /// Public item of the extracted core crate (#848).
+    /// A task-status attachment part.
     Att(Box<Att>),
     /// An earlier call (its offset) this line registers again under another name after an answer of it was dropped.
     Conflict(u64),
@@ -297,11 +297,11 @@ pub enum Part {
     Stop(Box<(String, Option<String>)>),
     /// An id a terminal notification names.
     Notif(Box<str>),
-    /// Public item of the extracted core crate (#848).
+    /// An idle-report part.
     Idle(Box<Idle>),
-    /// Public item of the extracted core crate (#848).
+    /// A spawn-result part.
     Spawn(Box<(Spawn, Option<CallRef>)>),
-    /// Public item of the extracted core crate (#848).
+    /// A content-block part.
     Block(Box<Block>),
 }
 
@@ -312,26 +312,26 @@ pub struct ALine {
     pub off: u64,
     /// Reaching the line raises Unsupported whatever came before.
     pub err: bool,
-    /// Public item of the extracted core crate (#848).
+    /// Timestamp of the line.
     pub ts: Ts,
     /// `toolUseResult.agentId`, when it is an agent id.
     pub sid: Option<String>,
-    /// Public item of the extracted core crate (#848).
+    /// The steps the line contributes, in order.
     pub parts: Vec<Part>,
 }
 
 impl ALine {
-    /// Public item of the extracted core crate (#848).
+    /// An empty digest for the line at `off`.
     pub fn new(off: u64) -> ALine {
         ALine { off, err: false, ts: Ts(f64::NAN), sid: None, parts: Vec::new() }
     }
 
-    /// Public item of the extracted core crate (#848).
+    /// Whether the line contributes no steps.
     pub fn is_empty(&self) -> bool {
         !self.err && self.parts.is_empty()
     }
 
-    /// Public item of the extracted core crate (#848).
+    /// The content blocks of the line.
     pub fn blocks(&self) -> impl Iterator<Item = &Block> {
         self.parts.iter().filter_map(|p| if let Part::Block(b) = p { Some(&**b) } else { None })
     }
@@ -394,7 +394,7 @@ pub struct Span {
     pub id: u64,
 }
 
-/// Public item of the extracted core crate (#848).
+/// FNV-1a hash of an id string.
 pub fn id_hash(id: &str) -> u64 {
     id.as_bytes().iter().fold(0xcbf2_9ce4_8422_2325u64, |h, x| (h ^ u64::from(*x)).wrapping_mul(0x0000_0100_0000_01b3))
 }
@@ -425,17 +425,17 @@ impl Miss {
 /// The agent digests of one transcript, kept by its store session.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AgentState {
-    /// Public item of the extracted core crate (#848).
+    /// The digests of the recent lines.
     pub lines: VecDeque<ALine>,
-    /// Public item of the extracted core crate (#848).
+    /// The spans of the digested lines.
     pub spans: VecDeque<Span>,
-    /// Public item of the extracted core crate (#848).
+    /// The calls the store has read and not forgotten.
     pub calls: Calls,
     /// Digest of the unterminated last line (replaced at every refresh), with its spans.
     #[serde(skip)]
     pub pending: Option<ALine>,
     #[serde(skip)]
-    /// Public item of the extracted core crate (#848).
+    /// Spans of the unterminated last line.
     pub pending_spans: Vec<Span>,
     /// The unterminated last line is over the line cap (the walk degrades on it).
     #[serde(skip)]

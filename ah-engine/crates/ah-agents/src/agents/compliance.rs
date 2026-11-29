@@ -14,15 +14,15 @@ use std::path::{Path, PathBuf};
 /// One task of the session's task list.
 #[derive(Debug, Clone, Default)]
 pub struct Task {
-    /// Public item of the extracted core crate (#848).
+    /// Id of the task.
     pub id: String,
-    /// Public item of the extracted core crate (#848).
+    /// Subject line of the task.
     pub subject: String,
-    /// Public item of the extracted core crate (#848).
+    /// Status of the task.
     pub status: String,
-    /// Public item of the extracted core crate (#848).
+    /// Name of the agent that owns the task.
     pub owner: String,
-    /// Public item of the extracted core crate (#848).
+    /// Ids of the tasks this task is blocked by.
     pub blocked: Vec<String>,
     /// `metadata.blockedOn` carries a stated reason: the task waits on something outside the session, so it is never negligence.
     pub held: bool,
@@ -220,7 +220,7 @@ fn subjects(ts: &[&Task]) -> String {
     ts.iter().take(num(c, "tasks_shown") as usize).map(|t| t.subject.as_str()).collect::<Vec<_>>().join(c.str_field("joiner"))
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether the agent is watched for compliance.
 pub fn watched(env: &Env, a: &Agent) -> bool {
     env.switch("agent_tracker.compliance_sw")
         && !a.gone

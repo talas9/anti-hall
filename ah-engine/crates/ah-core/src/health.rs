@@ -136,7 +136,7 @@ fn log_lock(log: &std::path::Path) -> Option<std::fs::File> {
     std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(crate::paths::lock_for(log)).ok()
 }
 
-/// Public item of the extracted core crate (#848).
+/// Takes or releases an advisory flock lock on an open file; returns whether the call succeeded.
 pub fn flock(f: &std::fs::File, op: libc::c_int) -> bool {
     use std::os::unix::io::AsRawFd;
     // SAFETY: `f` is an open file owned by the caller, so its descriptor is valid; flock takes only it and a flag.
@@ -402,7 +402,7 @@ pub fn record_failure(kind: &str, code: &str, reason: &str) -> bool {
     true
 }
 
-/// Public item of the extracted core crate (#848).
+/// Reads the JSON health value stored under `key`, or None when it is missing or unreadable.
 pub fn read_json(key: &str) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(state_file(key)).ok()?).ok()
 }

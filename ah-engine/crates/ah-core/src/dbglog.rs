@@ -7,11 +7,11 @@ use crate::defaults;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
-/// Public item of the extracted core crate (#848).
+/// Whether debug logging is switched on in this process.
 pub static ON: AtomicBool = AtomicBool::new(false);
-/// Public item of the extracted core crate (#848).
+/// Number of debug lines written by this process.
 pub static LINES: AtomicU64 = AtomicU64::new(0);
-/// Public item of the extracted core crate (#848).
+/// Number of debug-log violations recorded by this process.
 pub static VIOLATIONS: AtomicU64 = AtomicU64::new(0);
 
 /// Whether debug mode is on in this process now.
@@ -25,7 +25,7 @@ pub(crate) fn wanted(module: &str) -> bool {
     listed(&defaults::list("diagnostics.debug_modules"), module)
 }
 
-/// Public item of the extracted core crate (#848).
+/// Whether `module` is listed: an empty list matches all, a name matches itself, an entry ending in / matches its prefix.
 pub fn listed(list: &[&str], module: &str) -> bool {
     list.is_empty() || list.iter().any(|m| *m == module || (m.ends_with('/') && module.starts_with(m)))
 }

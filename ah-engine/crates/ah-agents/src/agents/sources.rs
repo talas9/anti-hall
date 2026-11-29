@@ -22,32 +22,32 @@ pub struct Listing {
     pub cli_used: bool,
 }
 
-/// Public item of the extracted core crate (#848).
+/// A source entry found on disk.
 pub struct Found {
-    /// Public item of the extracted core crate (#848).
+    /// Id of the entry.
     pub id: String,
-    /// Public item of the extracted core crate (#848).
+    /// Kind of the entry.
     pub kind: &'static str,
-    /// Public item of the extracted core crate (#848).
+    /// Id of the parent entry.
     pub parent: String,
-    /// Public item of the extracted core crate (#848).
+    /// Name of the entry.
     pub name: String,
-    /// Public item of the extracted core crate (#848).
+    /// Path of the entry on disk.
     pub path: String,
-    /// Public item of the extracted core crate (#848).
+    /// Last-modified time of the entry.
     pub mtime: u64,
-    /// Public item of the extracted core crate (#848).
+    /// Team the entry belongs to.
     pub team: String,
-    /// Public item of the extracted core crate (#848).
+    /// Whether the entry is finished.
     pub finished: bool,
 }
 
-/// Public item of the extracted core crate (#848).
+/// Lists the entries in directory `p`.
 pub fn read_dir(p: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(p).map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).collect()).unwrap_or_default()
 }
 
-/// Public item of the extracted core crate (#848).
+/// Reads the file at `p` as JSON, or None.
 pub fn json_of(p: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()
 }

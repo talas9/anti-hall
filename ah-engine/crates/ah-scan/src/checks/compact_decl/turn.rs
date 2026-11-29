@@ -19,7 +19,7 @@ pub struct Pats {
     compact_cmd: Regex,
 }
 
-/// Public item of the extracted core crate (#848).
+/// The compiled compaction-turn patterns, shared across calls.
 pub fn pats() -> std::sync::Arc<Pats> {
     static P: crate::defaults::Cache<Pats> = crate::defaults::Cache::new();
     P.get_or_init(|| Pats {

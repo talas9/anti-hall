@@ -100,7 +100,7 @@ pub struct Pool {
     epoch: Instant,
     /// When a script was last called on this interpreter, for `script.idle_free_ms`.
     pub last_call: Instant,
-    /// Public item of the extracted core crate (#848).
+    /// The script runtime.
     pub rt: Runtime,
 }
 

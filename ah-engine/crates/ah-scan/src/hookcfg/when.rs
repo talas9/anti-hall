@@ -42,7 +42,7 @@ pub enum Val {
 }
 
 impl Val {
-    /// Public item of the extracted core crate (#848).
+    /// Reads a JSON value as a `when` value, or None when it has no such form.
     pub fn from_json(v: &Json) -> Option<Val> {
         match v {
             Json::Bool(b) => Some(Val::Bool(*b)),

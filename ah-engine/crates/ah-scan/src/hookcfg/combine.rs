@@ -321,14 +321,14 @@ pub(crate) fn channel_keys(event: &str, r: &HookResult) -> Vec<&'static str> {
 
 const TOP_DECISION: &str = "decision";
 const TOP_REASON: &str = "reason";
-/// Public item of the extracted core crate (#848).
+/// Key of the top-level system message.
 pub const TOP_MSG: &str = "systemMessage";
-/// Public item of the extracted core crate (#848).
+/// Key of the hook-specific output object.
 pub const HSO_KEY: &str = "hookSpecificOutput";
 const HSO_REASON: &str = "permissionDecisionReason";
-/// Public item of the extracted core crate (#848).
+/// Key of the additional context inside the hook-specific output.
 pub const HSO_CTX: &str = "additionalContext";
-/// Public item of the extracted core crate (#848).
+/// Key of the hook event name inside the hook-specific output.
 pub const HSO_EVENT: &str = "hookEventName";
 
 /// True when a top-level `decision` value blocks: the block's reason is then the top-level `reason`; any other JSON block is

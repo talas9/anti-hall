@@ -65,7 +65,7 @@ pub fn notify_coordinator(signal: &str, text: &str) {
     }
 }
 
-/// Public item of the extracted core crate (#848).
+/// Reads a limit setting by key.
 pub fn lim(k: &str) -> u64 {
     defaults::raw("agent_tracker.limits").get(k).and_then(V::as_integer).unwrap_or(0).max(0) as u64
 }
@@ -83,39 +83,39 @@ pub fn started_ms(a: &Agent) -> u64 {
         (b, f) => b.min(f),
     }
 }
-/// Public item of the extracted core crate (#848).
+/// Reads a weight setting by key.
 pub fn weight(k: &str) -> u64 {
     defaults::raw("agent_tracker.weights").get(k).and_then(V::as_integer).unwrap_or(0).max(0) as u64
 }
-/// Public item of the extracted core crate (#848).
+/// Reads a path setting by key.
 pub fn pth(k: &str) -> &'static str {
     defaults::raw("agent_tracker.paths").str_field(k)
 }
-/// Public item of the extracted core crate (#848).
+/// Reads a text label by key.
 pub fn tr(k: &str) -> &'static str {
     defaults::raw("agent_tracker.transcript").str_field(k)
 }
-/// Public item of the extracted core crate (#848).
+/// Tool names allowed for a role.
 pub fn tools(role: &str) -> Vec<&'static str> {
     defaults::raw("agent_tracker.tools").get(role).map(V::strings).unwrap_or_default()
 }
-/// Public item of the extracted core crate (#848).
+/// Reads a format text setting by key.
 pub fn fmtc(k: &str) -> &'static str {
     defaults::raw("agent_tracker.fmt").str_field(k)
 }
-/// Public item of the extracted core crate (#848).
+/// Reads a format number setting by key.
 pub fn fmtn(k: &str) -> u64 {
     defaults::raw("agent_tracker.fmt").get(k).and_then(V::as_integer).unwrap_or(1).max(1) as u64
 }
-/// Public item of the extracted core crate (#848).
+/// Display name for an agent kind key.
 pub fn kind_name(k: &str) -> &'static str {
     defaults::raw("agent_tracker.kinds").str_field(k)
 }
-/// Public item of the extracted core crate (#848).
+/// Display name for an agent state key.
 pub fn state_name(k: &str) -> &'static str {
     defaults::raw("agent_tracker.states").str_field(k)
 }
-/// Public item of the extracted core crate (#848).
+/// Channel name for a key.
 pub fn chan(k: &str) -> &'static str {
     defaults::raw("agent_tracker.channels").str_field(k)
 }
@@ -168,11 +168,11 @@ impl Env {
     pub fn dir(&self) -> PathBuf {
         self.home.join(pth("base")).join(pth("dir"))
     }
-    /// Public item of the extracted core crate (#848).
+    /// Base directory of the environment.
     pub fn base(&self) -> PathBuf {
         self.home.join(pth("base"))
     }
-    /// Public item of the extracted core crate (#848).
+    /// Reads a boolean switch setting by key.
     pub fn switch(&self, key: &str) -> bool {
         crate::checks::guardkit::settings::get_bool(&self.settings, defaults::raw(key))
     }
@@ -726,7 +726,7 @@ pub struct State {
 }
 
 impl State {
-    /// Public item of the extracted core crate (#848).
+    /// Returns the totals for today, creating them when missing.
     pub fn day(&mut self, env: &Env) -> &mut Totals {
         let key = (env.now_ms / fmtn("day_ms")).to_string();
         self.days.entry(key).or_default()
@@ -737,7 +737,7 @@ impl State {
     }
 }
 
-/// Public item of the extracted core crate (#848).
+/// Loads the saved agent state from disk.
 pub fn load_state(env: &Env) -> State {
     let p = env.dir().join(pth("state"));
     match std::fs::metadata(&p) {
@@ -885,7 +885,7 @@ pub fn guard_rows(env: &Env, session: &str, transcript: &str, cwd: &str) -> Vec<
     out
 }
 
-/// Public item of the extracted core crate (#848).
+/// Saves the agent state to disk.
 pub fn save_state(env: &Env, st: &State) {
     let dir = env.dir();
     crate::discard::harmless(std::fs::create_dir_all(&dir)); // keep: a failed write below reports it
