@@ -5968,7 +5968,7 @@ fn n959_tasks_named_together_each_show_their_own_unanswered_count() {
     assert!(shown.contains(&format!("Task 1 ({} reminders unanswered)", c("1#"))) && shown.contains("Task 2 (1 reminders unanswered)"), "{shown}");
 }
 
-/// #959 P1.2: a reminder names at most nudges.compliance.tasks_shown tasks, and only those are counted (the rest are not advanced
+/// #959 P1.2: a reminder names at most nudges.compliance_cfg.tasks_shown tasks, and only those are counted (the rest are not advanced
 /// for a reminder they never saw); the least reminded go first, so the next reminder names the others.
 #[test]
 fn n959_only_the_tasks_a_reminder_names_are_counted_and_the_rest_rotate_in() {
@@ -5976,7 +5976,7 @@ fn n959_only_the_tasks_a_reminder_names_are_counted_and_the_rest_rotate_in() {
     let n = now0();
     let h = home("n959-cap");
     let max = hold_max();
-    let shown = defaults::raw("nudges.compliance").get("tasks_shown").and_then(V::as_integer).unwrap() as usize;
+    let shown = defaults::raw("nudges.compliance_cfg").get("tasks_shown").and_then(V::as_integer).unwrap() as usize;
     let total = shown + 2;
     for i in 1..=total {
         task_file(&h, SID, json!({"id": i.to_string(), "subject": format!("Task {i}"), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": format!("waiting on CI run {i}")}}));
@@ -6350,7 +6350,7 @@ fn n959_equal_counts_rotate_by_the_oldest_last_reminder_not_by_id() {
     let n = now0();
     let h = home("n959-rotate");
     let max = hold_max();
-    let shown = defaults::raw("nudges.compliance").get("tasks_shown").and_then(V::as_integer).unwrap() as usize;
+    let shown = defaults::raw("nudges.compliance_cfg").get("tasks_shown").and_then(V::as_integer).unwrap() as usize;
     for i in 1..=shown + 1 {
         task_file(&h, SID, json!({"id": i.to_string(), "subject": format!("Task {i}"), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": format!("waiting on CI run {i}")}}));
     }
