@@ -8,6 +8,7 @@
 
 mod advisor_mode;
 mod broad_kill;
+mod child_owner_broadcast;
 #[path = "../common/mod.rs"]
 mod common;
 mod core_upward;
