@@ -83,7 +83,7 @@ pub(crate) fn key(meta: &Meta, p: &Value) -> u64 {
     let home = meta.env.get(defaults::text("stopmemo.home_env")).unwrap_or_default();
     let sid = session(p).unwrap_or_default();
     for tpl in defaults::list("stopmemo.stamp_paths") {
-        let path = tpl.replace("{home}", &home).replace("{session_id}", sid);
+        let path = tpl.replace("{home}", home).replace("{session_id}", sid);
         stamp_path(&mut h, std::path::Path::new(&path));
     }
     h.finish()

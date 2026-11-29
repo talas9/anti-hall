@@ -140,7 +140,7 @@ pub fn why_not(check: &str, command: &str, env: &crate::reqenv::RequestEnv) -> O
     }
     let Some(ncfg) = super::capacity_norm_cfg(defaults::raw("dispatch.capacity_hold")) else { return Some("no_reader") };
     let home = Some(ncfg.ro_home.as_str()).filter(|h| !h.is_empty()).and_then(|n| env.get(n)).map(std::ffi::OsStr::new);
-    let Some(parts) = super::shellwords::read_only_parts(command, &ncfg, home.as_deref()).filter(|p| !p.is_empty()) else { return Some("unparsed") };
+    let Some(parts) = super::shellwords::read_only_parts(command, &ncfg, home).filter(|p| !p.is_empty()) else { return Some("unparsed") };
     let Some(n) = super::shellwords::normalise(command, &ncfg) else { return Some("unparsed") };
     if n.cmds.is_empty() || !n.unknown_cmds.is_empty() || !n.shell_code.is_empty() || n.git_unknown.is_some() || n.gh_unknown.is_some() || n.stripped {
         return Some("unknown");
@@ -152,7 +152,7 @@ pub fn why_not(check: &str, command: &str, env: &crate::reqenv::RequestEnv) -> O
     let in_bin_dir = |c: &str| ncfg.ro_bin_dirs.iter().any(|d| c.strip_prefix(d.as_str()).is_some_and(|b| !b.contains('/')));
     // the engine's own program (any verb, as a command word): no reader, but nothing a check with `prefilter.engine_ok_by_check` reads
     let engine_ok = defaults::raw("prefilter.engine_ok_by_check").get(check).and_then(defaults::V::as_integer) == Some(1);
-    let engine = |c: &str| engine_ok && super::shellwords::is_engine_program(c, &ncfg, home.as_deref());
+    let engine = |c: &str| engine_ok && super::shellwords::is_engine_program(c, &ncfg, home);
     let listed = |c: &str| listed(c) || engine(c);
     // a redirection the reader kept in a part's words (`> file`, `< file`): it may write, so the check runs
     let redirs = defaults::text("prefilter.redirect_chars");
