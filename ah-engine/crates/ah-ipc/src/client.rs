@@ -34,6 +34,9 @@ thread_local! {
     static GUARD_CALL: Cell<bool> = const { Cell::new(false) };
     /// The hook event of the call this thread makes next (empty = unknown): its late-reply bound is the event's own.
     static CALL_EVENT: std::cell::RefCell<String> = std::cell::RefCell::default();
+    /// Set by the caller for a call that would be HELD if no verdict arrives (a hold class of dispatch.capacity_hold): such a call is not
+    /// held on the slow marker alone, it waits `client.risky_wait_ms` for a real verdict first.
+    static RISKY_CALL: Cell<bool> = const { Cell::new(false) };
     /// Unit tests only: the progress gate is off (a test's fake daemon writes no heartbeat).
     #[cfg(test)]
     static GATE_OFF: Cell<bool> = const { Cell::new(false) };
@@ -43,6 +46,23 @@ thread_local! {
 /// is per event (`client.slow_fallback_event_ms`), and the launcher's watchdog applies the same one.
 pub fn set_call_event(event: &str) {
     CALL_EVENT.with(|e| event.clone_into(&mut e.borrow_mut()));
+}
+
+/// Mark the calls this thread makes next as risky (or not): a call the capacity path would hold if no verdict arrives. While the
+/// slow-streak marker is up it still asks the daemon and waits up to `client.risky_wait_ms` for a real verdict; it is held only
+/// when none arrives.
+pub fn set_risky_call(on: bool) {
+    RISKY_CALL.set(on);
+}
+
+/// [`set_risky_call`] from the call itself: risky only while the slow marker is up (the only case it matters, and the only one that
+/// pays for reading the command), for a guard event the capacity path would hold ([`crate::capcore::capacity_hold`]).
+pub fn arm_risky_call(event: Option<&str>, raw: &str) {
+    let on = daemon_slow_marked()
+        && event.is_some_and(guarded)
+        && crate::capcore::capacity_open()
+        && serde_json::from_str::<serde_json::Value>(raw).ok().is_some_and(|p| crate::capcore::capacity_hold(&p, &crate::reqenv::RequestEnv::capture()).is_some());
+    set_risky_call(on);
 }
 
 /// Mark the calls this thread makes next as a guard event's (or not): a guard call that finds no daemon waits for one to start
@@ -158,6 +178,23 @@ impl Stall {
     }
 }
 
+/// The progress bound of this call: `client.progress_stale_ms` stretched by the load factor the launcher fitted for the call's event
+/// (#969). Reads the event of THIS thread, so the exchange thread must carry it ([`exchange_for`]).
+fn progress_limit() -> Duration {
+    let factor = CALL_EVENT.with(|e| crate::deadline::client_load_factor(&e.borrow()));
+    let limit = crate::loadscale::scale(defaults::num("client.progress_stale_ms"), factor);
+    #[cfg(test)]
+    LAST_PROGRESS_LIMIT_MS.store(limit, std::sync::atomic::Ordering::Relaxed);
+    Duration::from_millis(limit)
+}
+
+/// Unit tests only: the progress gate is off on every thread (the exchange runs on a thread of its own, which [`GATE_OFF`] never reaches).
+#[cfg(test)]
+static GATE_OFF_ALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+static LAST_PROGRESS_LIMIT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Past the deadline: `Some` when the daemon shows no progress on its work, so the call stops waiting at once instead of waiting out
 /// the late-reply bound. Progress is the age its longest-silent busy worker recorded in the heartbeat file (`progress_ms`) plus the
 /// heartbeat's own age; it must stay under `client.progress_stale_ms`. A heartbeat that is itself older than that is a stopped
@@ -165,12 +202,10 @@ impl Stall {
 /// figure, is no progress. 0 turns the gate off.
 fn stalled(idle_seen: &mut Option<u128>) -> Option<Stall> {
     #[cfg(test)]
-    if GATE_OFF.get() {
+    if GATE_OFF.get() || GATE_OFF_ALL.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
     }
-    // #969: a loaded machine stretches the progress bound by the factor the launcher fitted, as it does the late wait
-    let factor = CALL_EVENT.with(|e| crate::deadline::client_load_factor(&e.borrow()));
-    let limit = Duration::from_millis(crate::loadscale::scale(defaults::num("client.progress_stale_ms"), factor));
+    let limit = progress_limit();
     if limit.is_zero() {
         return None;
     }
@@ -480,7 +515,11 @@ fn exchange_for(sock: &Path, payload: &[u8], deadline: Duration, window: Duratio
     let window = window.max(deadline);
     let (tx, rx) = mpsc::channel();
     let (sock, payload) = (sock.to_path_buf(), payload.to_vec());
+    // the exchange runs on its own thread, whose thread-local call event starts empty: without this copy stalled() read the unscaled
+    // progress bound (factor 1000) on every call, whatever the load (T-102)
+    let event = CALL_EVENT.with(|e| e.borrow().clone());
     std::thread::spawn(move || {
+        set_call_event(&event);
         crate::discard::harmless(tx.send(if ack {
             exchange_ack(&sock, &payload, deadline, window)
         } else {
@@ -983,6 +1022,26 @@ pub fn release_wait_marker() {
 }
 
 fn attempt_with(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_on_ok: bool) -> Option<String> {
+    // T-102: a RISKY call is not held on the slow marker alone (the marker is a machine-wide streak any session can trip): it asks
+    // the daemon and waits `client.risky_wait_ms` for a real verdict. No verdict (late again, failed, gone) still ends as load, so the
+    // capacity path holds it: a daemon that cannot answer never lets a risky call through.
+    let bypass = RISKY_CALL.get() && daemon_slow_marked();
+    let r = attempt_core(payload, cfg, answer_now, hold_wait_on_ok, bypass);
+    if bypass && r.is_none() && !LAST_NON_OK_REPLY.get() && !LAST_BUSY_REPLY.get() {
+        note_unavailable();
+        LAST_SLOW.set(true);
+    }
+    r
+}
+
+/// [`wait_window`] for a risky call: the event's `client.risky_wait_ms` (stretched by the load factor, less the same margin).
+fn risky_window(deadline: Duration) -> Duration {
+    let ms = CALL_EVENT.with(|e| crate::loadscale::scale(defaults::num("client.risky_wait_ms"), crate::deadline::client_load_factor(&e.borrow())));
+    let ends = Duration::from_millis(ms).saturating_sub(defaults::millis("client.slow_wait_margin_ms"));
+    deadline.max(ends)
+}
+
+fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_on_ok: bool, bypass: bool) -> Option<String> {
     LAST_NON_OK_REPLY.set(false);
     LAST_BUSY_REPLY.set(false);
     LAST_SLOW.set(false);
@@ -1018,7 +1077,7 @@ fn attempt_with(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
         crate::obs::counters::handback_why(crate::obs::counters::Handback::Abandoned, "client:breaker_load", defaults::text("msg.client_skip_breaker_load"));
         return None;
     }
-    if daemon_slow_marked() {
+    if !bypass && daemon_slow_marked() {
         // #901: a loaded daemon, skipped for a while: this call is load, as a late reply is (LAST_SLOW), so a guard call in a hold
         // class (dispatch.capacity_hold) is held and anything else passes; never the down marker's unconditional pass
         note_unavailable();
@@ -1031,7 +1090,7 @@ fn attempt_with(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
     wait_marker(true);
     // the ack protocol only with a daemon that announced it (an older one would wait for an end-of-stream that never comes)
     let ack = defaults::num("wire.ack") == 1 && crate::wire::caps_path().exists();
-    match exchange_for(&sock, payload, cfg.deadline, wait_window(cfg.deadline), ack) {
+    match exchange_for(&sock, payload, cfg.deadline, if bypass { risky_window(cfg.deadline) } else { wait_window(cfg.deadline) }, ack) {
         Exch::Reply(Kind::Ok, body) => {
             if !hold_wait_on_ok {
                 wait_marker(false);
@@ -1431,6 +1490,7 @@ fn run_bytes(raw: Vec<u8>, unaskable: bool, fail_closed_unavailable: bool) -> Ou
     // Fail fast: an engine that cannot answer is no verdict, so hook callers fail open instead of waiting.
     let event_name = event_from_lossy(&raw);
     set_call_event(event_name.as_deref().unwrap_or_default());
+    arm_risky_call(event_name.as_deref(), std::str::from_utf8(&raw).unwrap_or_default());
     let text = std::str::from_utf8(&raw).ok();
     if !unaskable && let Some(raw) = text {
         if let Some(body) = engine_attempt(raw, &cfg)
@@ -1936,7 +1996,7 @@ mod tests {
     #[test]
     fn an_accepted_ask_with_no_answer_falls_back_to_a_spawn_that_gives_an_engine_within_the_window() {
         let st = KickState::new("fallback");
-        let sock = st.dir.join("d.sock");
+        let sock = paths::socket();
         let sock2 = sock.clone();
         let spawned = std::cell::Cell::new(0);
         let ask = |_wait: bool| true; // the service manager accepts and never starts anything
@@ -2005,5 +2065,86 @@ mod tests {
         clear_supervisor_unhealthy();
         assert!(!supervisor_unhealthy_marked());
         drop(st);
+    }
+
+    // ---- T-102: late replies scale with load; a risky call waits for a real verdict ----
+
+    /// A daemon that takes the request and holds it silent for `hold`, then answers `body` (never, when `body` is none).
+    fn slow_daemon(sock: &Path, hold: Duration, body: Option<&'static str>) -> std::thread::JoinHandle<()> {
+        let l = std::os::unix::net::UnixListener::bind(sock).unwrap();
+        std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let mut req = Vec::new();
+            c.read_to_end(&mut req).unwrap();
+            std::thread::sleep(hold);
+            if let Some(b) = body {
+                crate::discard::harmless(std::io::Write::write_all(&mut c, &frame::encode(Kind::Ok, b))); // keep: the client may have given up
+            }
+        })
+    }
+
+    /// (a) The progress bound the exchange thread reads carries the launcher's load factor. The exchange runs on its own thread, whose
+    /// call event started empty, so `stalled()` always scaled by 1000 (the live "limit 1000 ms" at 2.2 load per core).
+    #[test]
+    fn the_progress_bound_of_an_exchange_scales_with_the_launchers_load_factor() {
+        let _st = KickState::new("scale");
+        // SAFETY: a test-only env mutation, read back by client_load_factor on this and the exchange thread; one test per process (nextest).
+        unsafe { std::env::set_var(defaults::text("daemon.load_scale_env"), "2000") };
+        set_call_event("PreToolUse");
+        let sock = paths::socket();
+        let h = slow_daemon(&sock, Duration::from_millis(600), None);
+        let r = exchange_for(&sock, b"CTL ping\n", Duration::from_millis(100), Duration::from_millis(500), false);
+        h.join().unwrap();
+        let base = defaults::num("client.progress_stale_ms");
+        let seen = LAST_PROGRESS_LIMIT_MS.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(seen, crate::loadscale::scale(base, 2000), "the exchange thread must scale the bound by the launcher's factor ({r:?})");
+        assert!(seen > base);
+    }
+
+    /// (c) A risky call under the slow marker waits for the daemon's real verdict; a plain call is still skipped by the marker.
+    #[test]
+    fn a_risky_call_under_the_slow_marker_gets_the_real_verdict_of_a_slow_daemon() {
+        let _st = KickState::new("risky-ok");
+        GATE_OFF_ALL.store(true, std::sync::atomic::Ordering::Relaxed); // the fake daemon writes no heartbeat
+        let cfg = ClientConfig::from_env();
+        mark_daemon_slow("test", "test");
+        set_call_event("PreToolUse");
+        set_risky_call(false);
+        assert_eq!(attempt(b"V x\n", &cfg, true), None, "a call that is not risky is skipped while the marker is up");
+        assert!(take_slow());
+        mark_daemon_slow("test", "test");
+        set_risky_call(true);
+        let h = slow_daemon(&paths::socket(), cfg.deadline + Duration::from_millis(400), Some("verdict"));
+        let got = attempt(b"V x\n", &cfg, true);
+        h.join().unwrap();
+        set_risky_call(false);
+        assert_eq!(got.as_deref(), Some("verdict"), "a slow daemon that answers gives a verdict, not a hold");
+        assert!(!take_slow());
+    }
+
+    /// (c) A risky call under the marker whose daemon gives no verdict inside `client.risky_wait_ms` still ends as load (held).
+    #[test]
+    fn a_risky_call_under_the_slow_marker_with_no_verdict_is_still_load() {
+        let _st = KickState::new("risky-none");
+        GATE_OFF_ALL.store(true, std::sync::atomic::Ordering::Relaxed);
+        let cfg = ClientConfig::from_env();
+        mark_daemon_slow("test", "test");
+        set_call_event("PreToolUse");
+        set_risky_call(true);
+        let wait = Duration::from_millis(defaults::num("client.risky_wait_ms"));
+        let h = slow_daemon(&paths::socket(), wait + Duration::from_millis(500), None);
+        let t = Instant::now();
+        let got = attempt(b"V x\n", &cfg, true);
+        h.join().unwrap();
+        set_risky_call(false);
+        assert_eq!(got, None);
+        assert!(take_slow(), "no verdict: the capacity path holds it");
+        assert!(t.elapsed() >= wait.saturating_sub(defaults::millis("client.slow_wait_margin_ms")), "it waited for the verdict first: {:?}", t.elapsed());
+    }
+
+    /// The risky wait is within the late-reply bound the wrapper's watchdog waits for.
+    #[test]
+    fn the_risky_wait_fits_the_late_reply_bound() {
+        assert!(defaults::num("client.risky_wait_ms") <= defaults::num("client.slow_fallback_max_ms"));
     }
 }

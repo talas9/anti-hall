@@ -538,6 +538,16 @@ impl L {
     /// reason and retry hint (`dispatch.msg_capacity_hold`), as the engine's client holds it (`dispatch::capacity_held`), never let
     /// through unchecked. Anything else, an unreadable payload or config, or `dispatch.failure_mode` `capacity` not open passes.
     fn capacity_held(&self) -> bool {
+        self.capacity_decide(false)
+    }
+
+    /// T-102: whether [`Self::capacity_held`] would hold this call, without holding it (no counter, no log, no output).
+    fn capacity_risky(&self) -> bool {
+        self.capacity_decide(true)
+    }
+
+    /// The hold decision of [`Self::capacity_held`]; `peek` answers it without the hold's counters, log line and output.
+    fn capacity_decide(&self, peek: bool) -> bool {
         let open = self
             .s
             .shipped("dispatch.failure_mode")
@@ -782,6 +792,9 @@ impl L {
         let Some(rule) = rule else {
             return false;
         };
+        if peek {
+            return true;
+        }
         if via_norm {
             limits::bump(Ctr::CapacityHoldNormalised);
         }
@@ -2085,12 +2098,12 @@ pub fn run() -> i32 {
     }
     // #901: the slow-streak marker (a loaded daemon, not a down one): the engine is skipped as for the down marker, but a guard call
     // in a hold class of dispatch.capacity_hold is held with its reason and retry hint; anything else passes with the notice
+    // T-102: a RISKY call (one that would be held) is not held on the marker alone: it goes on to the engine, whose client asks the
+    // daemon and waits client.risky_wait_ms for a real verdict, and holds it only when none comes
     if env_nonempty(&l.key("launcher.in_process_env")).is_none_or(|v| v != "1")
         && l.fresh_marker("daemon_slow_marker")
+        && !l.capacity_risky()
     {
-        if l.capacity_held() {
-            return 2;
-        }
         limits::bump(Ctr::SlowMarkerPass);
         l.log_line(&format!("slow_marker_pass event={}", l.event));
         l.unreachable_notice_for("msg.launcher_unreachable_why_slow");
