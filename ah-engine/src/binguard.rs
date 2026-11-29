@@ -87,13 +87,13 @@ pub fn on_crashloop_trip() -> bool {
 /// Start the thin client's integrity check (`<state>/bin/ah-hook integrity check`) detached, with the state dir this engine uses.
 /// Best effort.
 fn start_integrity_check() {
-    let env = crate::ops::env_snapshot();
+    let env = crate::envsnap::env_snapshot();
     let client = paths::dir().join(defaults::text("rollback.bin_dir")).join(defaults::text("rollback.client"));
     if !client.is_file() {
         return;
     }
     let mut cmd = std::process::Command::new(&client);
-    if let Some(root) = crate::ops::plugin_root(&env) {
+    if let Some(root) = crate::envsnap::plugin_root(&env) {
         cmd.arg("--plugin-root").arg(root);
     }
     let spawned = cmd

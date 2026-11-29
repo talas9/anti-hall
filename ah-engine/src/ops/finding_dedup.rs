@@ -4,7 +4,7 @@
 //! ones; this command asks Jev about each pair (four at a time) through the engine's own Jev lane and prints the answer.
 //! Fail-open: Jev off, a failed pair or malformed input drops edges, never the run.
 use super::{env_snapshot, err, home, opcli_call, opcli_cfg, out, read_lossy};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::jev::credentials::resolve_key;
 use crate::jev::settings::{Env, Mode};

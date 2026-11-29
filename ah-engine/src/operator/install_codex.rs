@@ -10,7 +10,7 @@ use super::{out, t, warn};
 use crate::checks::guardkit::text::js_trim;
 use crate::checks::jsport::date::{now_ms, to_iso};
 use crate::checks::jsport::json::{self, J};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::jev::settings::Env;
 use crate::setup::jsfmt::pretty;

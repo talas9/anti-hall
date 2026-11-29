@@ -147,7 +147,7 @@ fn is_guard(event: &str) -> bool {
 
 /// Every event either host has a trigger for.
 fn known_events() -> BTreeSet<&'static str> {
-    table::hosts().into_iter().flat_map(crate::hooksgen::events).collect()
+    table::hosts().into_iter().flat_map(crate::dispatch_rows::thin_events).collect()
 }
 
 /// Every table entry named `id`: its event and whether it has a built-in check.

@@ -8,7 +8,7 @@
 //! left untouched: nothing is written and the exit code is 0.
 use super::{env_snapshot, err, home, jsio};
 use crate::checks::jsport::json::{self, J};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::setup::jsfmt::parse_int;
 use std::path::Path;

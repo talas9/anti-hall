@@ -18,7 +18,7 @@ use crate::checks::guardkit::paths::{basename, join, resolve_abs};
 use crate::checks::guardkit::text::{js_number_of_str, js_trim, js_trim_end};
 use crate::checks::jsport::json::{self, J, stringify};
 use crate::checks::jsport::text::slice16_lossy;
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::jev::settings::{Env, bool_token};
 use crate::proc;
@@ -30,14 +30,12 @@ use std::time::{Duration, Instant};
 
 /// The compiled patterns of a run.
 struct Rx {
-    semver: Regex,
+    ver: crate::verparse::VerRx,
     heading: Regex,
-    vprefix: Regex,
     confirm: Regex,
     failed: Regex,
     available: Regex,
     offline: Regex,
-    v_strip: Regex,
 }
 
 fn rx(key: &str) -> Result<Regex, String> {
@@ -48,14 +46,12 @@ impl Rx {
     fn new() -> Result<Rx, String> {
         let offline = format!("(?i){}", defaults::list("update.offline_patterns").join("|"));
         Ok(Rx {
-            semver: rx("update.semver_re")?,
+            ver: crate::verparse::VerRx::new()?,
             heading: rx("update.heading_re")?,
-            vprefix: rx("update.version_prefix_re")?,
             confirm: rx("update.confirm_re")?,
             failed: rx("update.failed_re")?,
             available: rx("update.available_re")?,
             offline: Regex::new(&offline).map_err(|e| format!("update.offline_patterns: {e}"))?,
-            v_strip: rx("update.v_strip_re")?,
         })
     }
 }
@@ -125,35 +121,16 @@ fn str_of(v: Option<&J>) -> Option<&str> {
 // ---- versions ---------------------------------------------------------------------------------------------------------------
 
 fn is_semver(rx: &Rx, v: &str) -> bool {
-    let t = js_trim(v);
-    rx.semver.is_match(&rx.v_strip.replace(t, ""))
+    crate::verparse::is_semver(&rx.ver, v)
 }
 
 fn semver_opt(rx: &Rx, v: Option<&str>) -> bool {
     v.is_some_and(|v| is_semver(rx, v))
 }
 
-fn parse_version(rx: &Rx, v: &str) -> Option<Vec<f64>> {
-    let t = rx.v_strip.replace(js_trim(v), "").into_owned();
-    let m = rx.vprefix.captures(&t)?;
-    let parts: Vec<f64> = m.get(1).map_or("", |x| x.as_str()).split('.').map(|n| n.parse::<f64>().unwrap_or(f64::NAN)).collect();
-    parts.iter().all(|n| n.is_finite()).then_some(parts)
-}
-
 /// -1, 0 or 1; an unparseable version reads as 0.
 fn compare(rx: &Rx, a: &str, b: &str) -> i32 {
-    let pa = parse_version(rx, a).unwrap_or_else(|| vec![0.0]);
-    let pb = parse_version(rx, b).unwrap_or_else(|| vec![0.0]);
-    for i in 0..pa.len().max(pb.len()) {
-        let (x, y) = (pa.get(i).copied().unwrap_or(0.0), pb.get(i).copied().unwrap_or(0.0));
-        if x < y {
-            return -1;
-        }
-        if x > y {
-            return 1;
-        }
-    }
-    0
+    crate::verparse::compare(&rx.ver, a, b)
 }
 
 /// The version the registry records for the ENABLED anti-hall install (the pin only when none is enabled; #216).
@@ -211,21 +188,6 @@ fn resolve_installed(rx: &Rx, paths: &Paths, chan: Option<&Chan>) -> Option<Stri
     cache.or(json).or_else(|| version_from_marketplace(rx, &paths.plugin_json))
 }
 
-/// The compiled patterns for the active defaults (`None` when they do not compile).
-fn cached_rx() -> Option<std::sync::Arc<Rx>> {
-    static RX: defaults::Cache<Option<std::sync::Arc<Rx>>> = defaults::Cache::new();
-    (*RX.get_or_init(|| Rx::new().ok().map(std::sync::Arc::new))).clone()
-}
-
-/// `isSemver(v)` of `update.js`.
-pub(crate) fn semver_ok(v: &str) -> bool {
-    cached_rx().is_some_and(|rx| is_semver(&rx, v))
-}
-
-/// `compareVersions(a, b)` of `update.js`: -1, 0 or 1.
-pub(crate) fn compare_versions(a: &str, b: &str) -> i32 {
-    cached_rx().map_or(0, |rx| compare(&rx, a, b))
-}
 
 /// The registry and the cache both read, and disagree.
 fn installed_version_lag(rx: &Rx, paths: &Paths, chan: &Chan) -> Option<(String, String)> {

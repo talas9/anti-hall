@@ -12,7 +12,7 @@
 //! copy and the same validation again -> cleanup (stray processes by verified pid, old binary and deploy copies beyond the kept count)
 //! -> record what was installed (`routine.state_file`) -> one summary. Nothing is hardcoded here: every name, limit and text is in
 //! `engine/defaults/routine.toml`.
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::operator::{post_update, sweep};
 use crate::{client, defaults, health, paths};
 use serde_json::{Value, json};

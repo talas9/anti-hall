@@ -10,7 +10,7 @@ use super::{env_snapshot, err, home, out, plugin_root};
 use crate::checks::git::util::posix_basename;
 use crate::checks::jsport::ident;
 use crate::checks::jsport::json::{self, J};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::reqenv::RequestEnv;
 use crate::setup::jsfmt::{parse_int, pretty};

@@ -21,7 +21,7 @@ use super::escalate;
 use super::signals::{base, rec, state_of};
 use super::sinks::{self, OwnerNotices, Reminder, SessionQueue, Sink, WakeFeed, age, wake_armed};
 use super::{Agent, Env, State, kind_name, state_name};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults::{self, V};
 use crate::telemetry::event::{Fields, Outcome};
 use serde::{Deserialize, Serialize};

@@ -21,7 +21,7 @@ pub fn run(inv: &Inv, _a: &Args) -> R<Answer> {
     let env: HashMap<String, String> = inv.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     let st = Settings { home: inv.home.to_string_lossy().into_owned(), env: env.clone() };
     let envmap: std::collections::BTreeMap<String, String> = env.into_iter().collect();
-    let Some(root) = crate::ops::plugin_root(&envmap) else {
+    let Some(root) = crate::envsnap::plugin_root(&envmap) else {
         return Ok(failure(defaults::text("mesh_write.reason_no_plugin_root"), defaults::text("mesh_write.msg_reconcile_no_plugin_root")));
     };
     let ctx = Ctx { home: &inv.home, root: std::path::Path::new(&root), st: &st, now: inv.now, engine_pokes: false };

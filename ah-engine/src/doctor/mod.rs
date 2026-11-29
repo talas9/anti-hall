@@ -38,7 +38,7 @@ mod system;
 
 use crate::checks::jsport::json::{self, J};
 use crate::checks::jsport::text::slice16_lossy;
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::migrate;
 use std::path::{Path, PathBuf};

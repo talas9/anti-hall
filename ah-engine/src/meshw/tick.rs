@@ -707,7 +707,7 @@ fn add_wake(inv: &Inv, id: &str, desc: &OVal, c: &mut Counted) {
     }
     match crate::meshw::read::broadcast_wake(&o.reader, inv, &crate::meshw::read::reader_key(&o.reader, inv, id)) {
         Ok((p, q)) => (c.bc_wake, c.bc_wake_seq) = (p, q),
-        Err(Defer(why)) => crate::debug::violated("meshw", &defaults::render("mesh_wake.msg_tick_broadcast_unread", &[("id", &id), ("why", &why)])),
+        Err(Defer(why)) => crate::dbglog::violated("meshw", &defaults::render("mesh_wake.msg_tick_broadcast_unread", &[("id", &id), ("why", &why)])),
     }
 }
 

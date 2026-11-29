@@ -5,7 +5,7 @@
 //! window of `coordinator-work-guard.js`, for the numbers. A command whose class only the hook process could tell (a relative path,
 //! an unreadable file) is counted as not work and said once on stderr: a baseline is an analysis, not a guard.
 use super::{err, opcli_call, opcli_cfg, out};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use serde_json::{Value, json};
 use std::io::BufRead;

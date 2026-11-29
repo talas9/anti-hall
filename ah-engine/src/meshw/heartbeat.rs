@@ -157,7 +157,7 @@ fn refresh_anchor_session(inv: &Inv) {
 /// A read or step that failed and reads as Node's fail-open reads it: counted and logged with its site and reason.
 fn degraded(site: &str, reason: &str) {
     crate::metrics::bump("mesh_heartbeat_degraded", &[("site", site), ("reason", reason)]);
-    crate::debug::violated("meshw", &defaults::render("mesh_write.msg_hb_degraded", &[("site", &site), ("reason", &reason)]));
+    crate::dbglog::violated("meshw", &defaults::render("mesh_write.msg_hb_degraded", &[("site", &site), ("reason", &reason)]));
 }
 
 /// [`degraded`] for a result: its value, or the default after logging.
@@ -211,7 +211,7 @@ pub(crate) fn open_reader(inv: &Inv, desc: &OVal) -> R<Option<MeshReader>> {
                 "mesh_store_backend_skipped",
                 &[("site", defaults::text("mesh_write.hb_site_store")), ("backend", defaults::text("mesh_write.backend_journal"))],
             );
-            crate::debug::violated(
+            crate::dbglog::violated(
                 "meshw",
                 &defaults::render(
                     "mesh_write.msg_store_backend_skipped",

@@ -25,22 +25,7 @@ use crate::dispatch::table::{self, Entry};
 use std::fmt::Write;
 use std::path::Path;
 
-/// The events `host` gets a thin trigger for: every event the table has entries for, then the rest of
-/// `dispatch.thin_events`, in listed order, without repeats.
-pub fn events(host: &str) -> Vec<&'static str> {
-    let mut out = table::events(host);
-    for e in defaults::raw("dispatch.thin_events").get(host).map(|v| v.strings()).unwrap_or_default() {
-        if !out.contains(&e) {
-            out.push(e);
-        }
-    }
-    out
-}
-
-/// The timeout of `event`'s thin entry: the longest timeout any of its table entries has, else `dispatch.thin_timeout_s`.
-pub fn event_timeout(host: &str, event: &str) -> u64 {
-    table::entries(host, event).iter().map(|e| e.timeout_s).max().filter(|t| *t > 0).unwrap_or_else(|| defaults::num("dispatch.thin_timeout_s"))
-}
+pub use crate::dispatch_rows::{thin_event_timeout as event_timeout, thin_events as events};
 
 /// The thin command of `event` on `host`: the direct form `hooks_form.template` (run the installed thin client, else the
 /// installer) with the event, the host's extra arguments and the host's plugin-root variable as the prefix.

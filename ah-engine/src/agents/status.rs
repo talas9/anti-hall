@@ -2,7 +2,7 @@
 use super::signals::state_of;
 use super::sinks::age;
 use super::{Env, State, Totals, fmtc, fmtn, load_state, save_state, tick};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use serde_json::{Value, json};
 

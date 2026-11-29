@@ -39,7 +39,7 @@ pub mod stopchan;
 pub mod table;
 
 pub use crate::client::stoploop;
-use crate::client::{Outcome, guarded, log_unanswered, path_open};
+use crate::client::{Outcome, guarded, log_unanswered};
 pub use crate::client::{closed, no_node_answer};
 use crate::discard::Logged;
 use crate::error::DispatchError;
@@ -401,12 +401,7 @@ pub fn infra_answer(event: &str, why: &str) -> Outcome {
     no_node_answer(event, None, "infra", why).unwrap_or_else(|| Outcome { out: String::new(), code: 0, err: String::new() })
 }
 
-/// Whether a no-answer caused by load lets a guard event through (`dispatch.failure_mode`, path `capacity`): the daemon shed the
-/// request (BUSY), or a script's wall-clock backstop fired while its thread waited for a core. No check failed, so this path decides
-/// instead of each check's failure policy.
-pub(crate) fn capacity_open() -> bool {
-    path_open("capacity")
-}
+pub(crate) use crate::capcore::capacity_open;
 
 /// What [`capacity_decide`] found: the hold rule (if any), and whether the answer came only through the shell-word normalisation
 /// (#907: the raw text alone would have passed it) or whether a gh text value kept a rule from matching (counted by the caller).
@@ -765,7 +760,7 @@ fn capacity_script(
 /// #928: `capacity-hashes [<path>...]`: the current sha256 of each file on the trusted-scripts list (`dispatch.capacity_hold` `script.trusted`),
 /// found from the repo root of the current directory (the nearest parent holding `unknown.repo_marker`), with its state against the list,
 /// and the hash of every path given with the entry to paste. Read-only: the list is only ever refreshed by an owner's edit.
-pub(crate) fn cmd_capacity_hashes(p: &crate::cli::Parsed) -> i32 {
+pub(crate) fn cmd_capacity_hashes(p: &crate::clidata::Parsed) -> i32 {
     let cfg = defaults::raw("dispatch.capacity_hold");
     let marker = cfg.get("unknown").and_then(|u| u.get("repo_marker")).and_then(|v| v.as_str()).unwrap_or_default();
     let max = cfg.get("script").and_then(|s| s.get("trusted_max_bytes")).and_then(|v| v.as_integer()).and_then(|v| usize::try_from(v).ok()).unwrap_or_default();
@@ -948,10 +943,7 @@ pub(crate) fn capacity_held(event: &str, payload: &Value) -> Option<Outcome> {
     Some(Outcome { out: String::new(), code: 2, err: format!("{msg}\n") })
 }
 
-/// The defaults key of the {why} told for a no-answer of the capacity path.
-pub(crate) fn capacity_why_key() -> &'static str {
-    "msg.engine_unreachable_why_busy"
-}
+pub(crate) use crate::capcore::capacity_why_key;
 
 /// A guard event let through on the capacity path: counted (`dispatch:capacity`, a telemetry `dispatcher-capacity` allow) and
 /// logged (`dispatch_no_node_open`), as any path the engine could not decide; the caller tells the session once.

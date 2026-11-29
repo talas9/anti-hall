@@ -13,7 +13,7 @@ pub mod repos;
 #[cfg(test)]
 mod tests;
 
-use crate::{cli::Parsed, defaults};
+use crate::{clidata::Parsed, defaults};
 use cfg::Cfg;
 use serde_json::{Value, json};
 
@@ -111,7 +111,7 @@ pub fn run_cmd(p: &Parsed) -> i32 {
             if p.json {
                 println!("{v}");
             } else {
-                println!("{}", crate::cli::human(&v));
+                println!("{}", crate::clidata::human(&v));
             }
             0
         }
@@ -132,7 +132,7 @@ pub fn run_cmd(p: &Parsed) -> i32 {
             if p.json {
                 println!("{v}");
             } else {
-                println!("{}", crate::cli::human(&v));
+                println!("{}", crate::clidata::human(&v));
             }
             0
         }

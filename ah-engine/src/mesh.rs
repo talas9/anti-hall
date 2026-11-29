@@ -15,7 +15,7 @@
 //! Not here, on purpose: the derived summary (`computeSummary`), `countFor` (it needs the NDJSON inbox files, the
 //! descriptors and a process table) and every write. Those are stages S1 to S4 of the D45 plan; this module provides the
 //! store-side reads they all sit on.
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::{defaults, sql};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, Row, params};
@@ -781,14 +781,14 @@ pub fn run_cmd(p: &Parsed) -> i32 {
         "roster" => {
             let v = Value::Array(reader.roster()?);
             crate::telemetry::emit::add_items(v.as_array().map_or(0, |a| a.len() as u64));
-            crate::discard::harmless(if p.json { writeln!(out, "{v}") } else { writeln!(out, "{}", crate::cli::human(&json!({"roster": v}))) }); // keep: a closed stdout leaves nobody to tell
+            crate::discard::harmless(if p.json { writeln!(out, "{v}") } else { writeln!(out, "{}", crate::clidata::human(&json!({"roster": v}))) }); // keep: a closed stdout leaves nobody to tell
             Ok(())
         }
         "unread" => {
             let rows: Res<Vec<Value>> = reader.workspace_ids().iter().map(|id| reader.unread(id).map(|u| u.to_json())).collect();
             let v = Value::Array(rows?);
             crate::telemetry::emit::add_items(v.as_array().map_or(0, |a| a.len() as u64));
-            crate::discard::harmless(if p.json { writeln!(out, "{v}") } else { writeln!(out, "{}", crate::cli::human(&json!({"unread": v}))) }); // keep: a closed stdout leaves nobody to tell
+            crate::discard::harmless(if p.json { writeln!(out, "{v}") } else { writeln!(out, "{}", crate::clidata::human(&json!({"unread": v}))) }); // keep: a closed stdout leaves nobody to tell
             Ok(())
         }
         "read" => {

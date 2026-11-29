@@ -311,7 +311,7 @@ pub fn fit_passed(v: Option<u64>, host: &str, event: &str) -> Option<u64> {
     let f = v.filter(|f| *f > 1000)?;
     let num = crate::defaults::num;
     let cap = num("client.wrapper_default_timeout_s").saturating_mul(1000);
-    let outer = if host.is_empty() { cap } else { crate::hooksgen::event_timeout(host, event).saturating_mul(1000).min(cap) };
+    let outer = if host.is_empty() { cap } else { crate::dispatch_rows::thin_event_timeout(host, event).saturating_mul(1000).min(cap) };
     let plan = num("client.cold_guard_wait_ms")
         .saturating_add(num("client.wrapper_kill_grace_ms").saturating_mul(2))
         .saturating_add(num("launcher.wall_hard_margin_ms"));
@@ -624,7 +624,7 @@ mod tests {
         assert_eq!(ceiling_ms("Stop"), long, "the configured Stop ceiling holds");
         // true negative: a factor the launcher fitted for PreToolUse is kept as it is (the fit is idempotent)
         let cap = num("client.wrapper_default_timeout_s") * 1000;
-        let avail = (crate::hooksgen::event_timeout("claude", "PreToolUse") * 1000).min(cap)
+        let avail = (crate::dispatch_rows::thin_event_timeout("claude", "PreToolUse") * 1000).min(cap)
             - num("client.cold_guard_wait_ms")
             - 2 * num("client.wrapper_kill_grace_ms")
             - num("launcher.wall_hard_margin_ms");

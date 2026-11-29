@@ -17,7 +17,7 @@ use super::credentials::resolve_key;
 use super::error::JevError;
 use super::question::Question;
 use super::settings::{Env, Vendor, known_integrations};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -97,7 +97,7 @@ fn ask(p: &Parsed) -> Result<i32, JevError> {
         if p.json {
             println!("{v}");
         } else {
-            println!("{}", crate::cli::human(&v));
+            println!("{}", crate::clidata::human(&v));
         }
     }
     Ok(0)
@@ -139,7 +139,7 @@ fn status(p: &Parsed) -> Result<i32, JevError> {
     if p.json {
         println!("{v}");
     } else {
-        println!("{}", crate::cli::human(&v));
+        println!("{}", crate::clidata::human(&v));
     }
     Ok(0)
 }

@@ -15,7 +15,7 @@ use super::jsio::{self, join};
 use super::{env_snapshot, home, plugin_root};
 use crate::checks::guardkit::text::js_trim;
 use crate::checks::jsport::json::{self, J};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::migrate::{j_string, j_truthy};
 use crate::setup::jsfmt::pretty;

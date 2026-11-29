@@ -5,7 +5,7 @@
 //! are the tracker's own sinks: there is no second way to reach an agent, and nothing here kills one. `heartbeat` only reads.
 use super::sinks::{Reminder, SessionQueue, Sink, WakeFeed, key_of, wake_armed};
 use super::{Env, State, load_state, pth};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use serde_json::{Value, json};
 use std::time::UNIX_EPOCH;

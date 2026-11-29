@@ -5,8 +5,8 @@ use super::read;
 use super::who::Proc;
 use crate::checks::jsport::json::J;
 use crate::defaults;
-use crate::operator::update::compare_versions;
-use crate::operator::update::semver_ok;
+use crate::verparse::compare_versions;
+use crate::verparse::semver_ok;
 use std::path::{Path, PathBuf};
 
 /// A newer build.

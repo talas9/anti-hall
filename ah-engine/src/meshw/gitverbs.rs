@@ -154,7 +154,7 @@ pub fn ready_check_with(inv: &Inv, a: &Args, runner: &dyn Runner) -> R<Answer> {
         // best effort, as Node: the result is not read, the checks below work off whatever refs exist
         let fetched = git(runner, cwd, &[defaults::text("devswarm_cli.ready_fetch"), defaults::text("devswarm_cli.ready_quiet")]);
         if fetched.is_none_or(|p| p.status != 0) {
-            crate::debug::violated("meshw", defaults::text("devswarm_cli.msg_ready_fetch_failed"));
+            crate::dbglog::violated("meshw", defaults::text("devswarm_cli.msg_ready_fetch_failed"));
         }
     }
     // ff: exit 0 = true, 1 = false, anything else (or no clean run) = unknown

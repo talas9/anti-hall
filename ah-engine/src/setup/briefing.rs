@@ -11,7 +11,7 @@ use super::{SetupError, cwd, list_dir, out, out_raw, read_prefix, read_text_or_w
 use crate::checks::guardkit::paths::{join, resolve};
 use crate::checks::jsport::json::{self, J};
 use crate::checks::jsport::text::cmp16;
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::jev::is_js_whitespace;
 use crate::jev::settings::Env;

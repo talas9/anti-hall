@@ -14,7 +14,7 @@ use super::{env_snapshot, home, out, plugin_root};
 use crate::checks::guardkit::jsre;
 use crate::checks::jsport::ident;
 use crate::checks::jsport::json::{self, J};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::ops::js::Defer;
 use crate::reqenv::RequestEnv;

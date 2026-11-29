@@ -5,7 +5,7 @@
 //! the script its working directory and arguments (with the larger time limit of the `Cli` event) and relays its exit code
 //! and output. The scheduled job `handovers` runs the same command as a subprocess.
 use crate::checks::Verdict;
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::reqenv::RequestEnv;
 use serde_json::json;

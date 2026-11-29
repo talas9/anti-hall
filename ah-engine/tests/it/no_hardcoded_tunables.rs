@@ -472,7 +472,7 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("src/cli.rs", "schedule list", "control-verb grammar of the daemon socket (like CTL ping): a protocol word, not a message"),
     // ---- JavaScript parity: formats and error names that mirror V8, compared with Node ------------------------------
     ("src/checks/agent_scan/mod.rs", ".take(3)", "the three-letter zone abbreviation of a JavaScript Date string (a format)"),
-    ("src/dispatch/inject.rs", ".take(3)", "milliseconds are three digits of an ISO timestamp (a format)"),
+    ("src/isotime.rs", ".take(3)", "milliseconds are three digits of an ISO timestamp (a format)"),
     ("src/transcript/record.rs", ".take(3)", "milliseconds are three digits of an ISO timestamp (a format)"),
     ("src/transcript/record.rs", "b.len() < 20", "the shortest ISO-8601 timestamp is 20 characters (a format)"),
     ("src/jev/keep.rs", "b.len() < 20", "the shortest ISO-8601 timestamp is 20 characters (a format)"),

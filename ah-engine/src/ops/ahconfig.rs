@@ -5,7 +5,7 @@
 //! key at a time, atomically.
 use super::{env_snapshot, err, home, opcli_call, opcli_cfg, out, plugin_root};
 use crate::checks::jsport::json::{self, J, stringify};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::migrate::settings as store;
 use crate::migrate::{Ctx, plugin_version};

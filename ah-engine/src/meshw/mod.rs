@@ -391,7 +391,7 @@ fn inbox_unknown(a: &args::Args) -> Answer {
 /// The answer is that pass's report (`ok`, `action`, `version`, `error`, `repairs`), exit 0 unless a repair failed.
 fn run_migrate(inv: &Inv) -> Answer {
     let env: std::collections::BTreeMap<String, String> = inv.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    let root = crate::ops::plugin_root(&env);
+    let root = crate::envsnap::plugin_root(&env);
     let mut ctx = crate::migrate::Ctx::new(inv.home.to_string_lossy().into_owned(), inv.cwd.clone(), env, false, None, root.clone());
     ctx.version = root.as_deref().and_then(|r| crate::migrate::plugin_version(&ctx, r));
     let rows = crate::migrate::run(&ctx);

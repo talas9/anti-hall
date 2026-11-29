@@ -573,7 +573,7 @@ fn step_stall_ms(inv: &Inv) -> f64 {
     let home = inv.home.to_string_lossy().to_string();
     if crate::checks::guardkit::settings::unreadable_settings_file(&home) {
         crate::metrics::bump("mesh_settings_unreadable", &[("setting", defaults::text("mesh_write.step_stall_key"))]);
-        crate::debug::violated("meshw", &defaults::render("mesh_write.msg_settings_unreadable", &[("setting", &defaults::text("mesh_write.step_stall_key"))]));
+        crate::dbglog::violated("meshw", &defaults::render("mesh_write.msg_settings_unreadable", &[("setting", &defaults::text("mesh_write.step_stall_key"))]));
     }
     let default = entry.get("default").and_then(defaults::V::as_integer).unwrap_or(0) as f64;
     let floor = entry.get("floor_min").and_then(defaults::V::as_integer).unwrap_or(1) as f64;
@@ -591,7 +591,7 @@ fn field_or_empty_array(plan: &OVal, key: &str) -> OVal {
 
 /// The heartbeat's `plan` field for a plan Node's code throws on: the TypeError's text, nothing written.
 fn refused(key: &str, thrown: &Throw) -> Computed {
-    crate::debug::violated("meshw", &defaults::render("mesh_write.msg_plan_refused", &[("key", &key), ("error", &thrown.0)]));
+    crate::dbglog::violated("meshw", &defaults::render("mesh_write.msg_plan_refused", &[("key", &key), ("error", &thrown.0)]));
     let out = Obj(vec![
         ("ok".into(), OVal::Bool(false)),
         ("reason".into(), s(defaults::text("mesh_write.plan_reason_corrupt"))),

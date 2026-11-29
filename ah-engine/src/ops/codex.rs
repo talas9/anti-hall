@@ -5,7 +5,7 @@
 use super::{env_snapshot, err, home, out, plugin_root};
 use crate::checks::jsport::date::{now_ms, to_iso};
 use crate::checks::jsport::json::J;
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::migrate::settings as store;
 use crate::migrate::{Ctx, plugin_version};

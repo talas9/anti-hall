@@ -7,9 +7,9 @@ order = ["shellwords", "core", "store", "scan", "ipc", "jev", "mesh", "tasks", "
 
 [layers]
 shellwords = ["dispatch/shellwords"]
-core = ["clientcfg", "hex", "rotate", "isotime", "dispatch_rows", "defaults", "registry", "repo", "testkit", "discard", "bootstrap", "paths", "atomic", "error", "limits", "health", "reqenv", "proc", "procid", "procwatch", "deadline", "loadscale", "tier", "mem", "memstat", "metrics", "compat", "buildid", "daemonenv", "tmpsweep", "qos", "wire", "frame", "threads", "watch", "gate", "crash", "burst", "burstsym", "web/io"]
+core = ["clientcfg", "hex", "rotate", "isotime", "dispatch_rows", "defaults", "registry", "repo", "testkit", "discard", "bootstrap", "paths", "atomic", "error", "limits", "health", "reqenv", "proc", "procid", "procwatch", "deadline", "loadscale", "tier", "mem", "memstat", "metrics", "compat", "buildid", "daemonenv", "tmpsweep", "qos", "wire", "frame", "threads", "watch", "gate", "crash", "burst", "burstsym", "web/io", "dbglog", "clidata", "envsnap", "jsws", "verparse", "capcore"]
 store = ["sql", "sqlalloc", "db", "storage", "store", "maintain", "backup", "impact", "telemetry", "actlog", "spool", "funnel", "budget", "learn", "obs"]
-scan = ["transcript", "load", "checks/guardkit", "checks/jsport", "checks/git", "checks/replykit", "checks/taskkit", "checks/devswarm_role", "checks/session", "checks/spawnctx", "cfgstore", "hookcfg", "layers", "rules", "config", "install", "roles", "failopen", "hookio", "binguard"]
+scan = ["transcript", "load", "checks/guardkit", "checks/jsport", "checks/git", "checks/replykit", "checks/taskkit", "checks/devswarm_role", "checks/session", "checks/spawnctx", "cfgstore", "hookcfg", "layers", "rules", "config", "install", "roles", "failopen", "hookio", "binguard", "setup/jsfmt"]
 ipc = ["client"]
 jev = ["jev", "judge", "delivery", "scriptrun"]
 mesh = ["mesh", "meshup", "seatverdict", "meshw", "wakew", "migrate", "dssup", "dsact", "dswire", "devswarm_rt", "hcguard", "ghrt"]
@@ -22,7 +22,7 @@ daemon = ["dispatch", "overload", "daemon", "cli", "schedule", "debug", "gitcach
 
 # item path (crate-relative, `::`-separated) -> layer it is counted in
 [moves]
-core = ["cli::Parsed", "cli::human", "debug::enabled", "debug::log", "debug::violated", "dispatch::capacity_held", "dispatch::capacity_hold", "dispatch::capacity_open", "dispatch::capacity_pass", "dispatch::capacity_why_key", "dispatch::inject::iso_ms", "hooksgen::event_timeout", "hooksgen::events", "ops::env_snapshot", "operator::update::compare_versions", "operator::update::semver_ok", "ops::plugin_root", "setup::jsfmt", "threads::report", "web::io"]
+core = ["dispatch::capacity_held", "dispatch::capacity_hold", "dispatch::capacity_pass"]
 scan = ["checks::Check", "checks::Exact", "checks::RouteMeta", "checks::Verdict", "checks::compact_decl::turn_texts", "checks::get", "checks::lit_re", "checks::run_env_guarded", "client::Outcome", "dispatch::combine", "dispatch::table"]
 store = ["daemon::block_text_of"]
 

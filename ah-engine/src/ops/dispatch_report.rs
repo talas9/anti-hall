@@ -3,7 +3,7 @@
 //! `dispatch-tier.js` and `coordinator-work.js`). The command reads the metrics files and the live session files and asks the rules
 //! script for the summaries and the text.
 use super::{env_snapshot, home, opcli_call, opcli_cfg, out, read_lossy};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use serde_json::json;
 use std::path::PathBuf;

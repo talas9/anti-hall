@@ -8,7 +8,7 @@
 use super::{allow, env_snapshot, err, home, out, plugin_root};
 use crate::checks::git::util::Settings;
 use crate::checks::jsport::json::{self, J};
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::jev::settings::{Env, JevSettings, Sources};
 use crate::migrate::settings::{self as store, Entry, Outcome};

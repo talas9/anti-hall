@@ -22,7 +22,7 @@ pub mod jsfmt;
 pub mod supervise;
 pub mod units;
 
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::defaults;
 use crate::jev::settings::Env;
 use std::fmt;

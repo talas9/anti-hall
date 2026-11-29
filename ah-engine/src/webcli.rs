@@ -3,7 +3,7 @@
 //! The server is the separate binary `ah-web`, installed next to this one. Nothing runs until this command starts it; it
 //! exits by itself when idle (`web.idle_exit_s`). The engine only starts it, finds it again through its state file and
 //! prints the address: every number and text comes from `web.toml` in the plugin.
-use crate::cli::Parsed;
+use crate::clidata::Parsed;
 use crate::{defaults, paths};
 use serde_json::{Value, json};
 use std::io::Write;
