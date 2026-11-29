@@ -11,7 +11,7 @@ the update.
 Ships engine 0.3.37. Highlights:
 
 - New uninstall skill: removes anti-hall cleanly from a machine.
-- "Engine too busy" holds fixed: the load scaling reached the client's late-reply timer, so risky commands were held while the engine was busy. They now wait for a real verdict.
+- Engine "too busy" holds fixed: the load scaling now reaches the client's late-reply timer (it was read on the wrong thread); risky commands wait up to `client.risky_wait_ms` for a real verdict instead of being held on a shared slow flag.
 - Guard fixes: the cache check uses the real cache TTL; a fix counts as an edit; helper-agent test evidence is taken only from the subagent's own runner output; read-only briefs keep one consistent route; the deploy floor is kept for rollback and credentials.
 
 ## 0.307.1
