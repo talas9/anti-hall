@@ -7,7 +7,7 @@ use serde_json::json;
 #[test]
 fn the_model_is_read_from_the_newest_assistant_entry_of_the_transcript_tail() {
     ah_engine::init(); // the transcript reader is a registry slot
-    let dir = std::env::temp_dir().join(format!("ah-funnel-{}", std::process::id()));
+    let dir = crate::common::testtmp::path(format!("ah-funnel-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let tp = dir.join("t.jsonl");
     std::fs::write(

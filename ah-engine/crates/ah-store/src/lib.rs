@@ -29,11 +29,6 @@ pub mod telemetry;
 #[path = "../../../tests/common/testtmp.rs"]
 pub(crate) mod testtmp;
 
-/// Unit-test start-up of this crate: the upward slots a higher crate fills in production stay at their neutral defaults here
-/// (the facade's tests link every crate and exercise the real ones). Idempotent.
-#[cfg(test)]
-pub(crate) fn init() {}
-
 /// Fills the registry slots of the lower layers that this crate's code provides (#848): the lower crates' own first, then this one's.
 /// Idempotent. The facade's `init()` calls the top crate's; a crate's unit tests call their own before `main`.
 pub fn install_layer() {

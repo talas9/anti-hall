@@ -7,15 +7,21 @@
 //! [1, max] and rounded down to a step (so two processes that sample a moment apart agree). The fail-fast wait
 //! (`client.deadline_ms`) is never scaled. All numbers come from the caller's config; nothing here is a tunable.
 
-/// The 1-minute load average per core (1.0 = every core busy), `None` when the system does not report it. Tests read a
-/// thread-local value instead (none set = no load), so a loaded test machine changes no deadline.
+/// The 1-minute load average per core (1.0 = every core busy), `None` when the system does not report it. A unit test of this crate
+/// reads a thread-local value instead (none set = no load), so a loaded test machine changes no deadline; a unit test of another
+/// crate gets the same through [`use_test_load`] (which its start-up calls), while a binary built with the `test-hooks` feature that
+/// never calls it (the engine an integration test spawns) measures the real load.
 pub fn per_core() -> Option<f64> {
-    #[cfg(any(test, feature = "test-hooks"))]
+    #[cfg(test)]
     {
         TEST_LOAD.with(std::cell::Cell::get)
     }
-    #[cfg(not(any(test, feature = "test-hooks")))]
+    #[cfg(not(test))]
     {
+        #[cfg(feature = "test-hooks")]
+        if STANDIN.load(std::sync::atomic::Ordering::Relaxed) {
+            return TEST_LOAD.with(std::cell::Cell::get);
+        }
         let mut load = [0f64; 1];
         // SAFETY: getloadavg fills at most the number of doubles asked for (1), and the array holds that many.
         let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) };
@@ -27,6 +33,16 @@ pub fn per_core() -> Option<f64> {
 #[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
     static TEST_LOAD: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(feature = "test-hooks")]
+static STANDIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Tests only: make [`per_core`] of this process read the thread-local stand-in ([`set_test_load`]) instead of the system load.
+/// Called by the unit-test start-up of every crate (`ah_core::testkit::isolate`); a no-op unless the `test-hooks` feature is on.
+pub fn use_test_load() {
+    #[cfg(feature = "test-hooks")]
+    STANDIN.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Tests only: the load per core [`per_core`] reports on this thread (`None` = no load).

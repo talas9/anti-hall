@@ -13,6 +13,7 @@ static ISOLATED: AtomicBool = AtomicBool::new(false);
 /// Isolate this test process from the real home: see the module docs. Idempotent; never undone.
 pub fn isolate() {
     ISOLATED.store(true, Ordering::Relaxed);
+    ah_loadscale::loadscale::use_test_load(); // the load average stand-in: a loaded test machine moves no deadline
 }
 
 /// Has this process been isolated by [`isolate`] (or is this a unit-test build of this crate)?

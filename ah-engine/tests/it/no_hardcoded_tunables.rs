@@ -43,6 +43,16 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "the pre-main hook of the core crate unit-test processes (a function pointer in the init section): test plumbing, not a tunable",
     ),
     (
+        "crates/ah-core/src/testkit.rs",
+        "static CRATE_TEST_INIT_BEFORE_MAIN",
+        "the pre-main hook every member crate's unit-test processes install through `test_init_before_main!` (a function pointer in the init section): test plumbing, not a tunable",
+    ),
+    (
+        "crates/ah-agents/src/agents/repo.rs",
+        "static GIT_OVERRIDE",
+        "the thread-local test override of the git program and its timeout, empty at start: test state, not a tunable",
+    ),
+    (
         "src/discard.rs",
         "static CAPTURED",
         "the thread-local list of logged discards a test process captures, empty at start: test state, not a tunable",
@@ -584,7 +594,7 @@ fn file_name_literal(s: &str) -> bool {
 }
 
 /// Files that are not engine code paths (test helpers).
-const SKIP_FILES: &[&str] = &["tests.rs", "golden.rs"]; // golden.rs: the cfg(test) corpus harness of the scripted checks
+const SKIP_FILES: &[&str] = &["tests.rs", "golden.rs", "shipped_key_tests.rs"]; // golden.rs: the cfg(test) corpus harness of the scripted checks; shipped_key_tests.rs: a cfg(test) test module of ah-mesh
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in fs::read_dir(dir).unwrap().flatten() {
