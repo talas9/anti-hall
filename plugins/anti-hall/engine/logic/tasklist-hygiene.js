@@ -98,7 +98,7 @@ function twLock(sid) {
 }
 
 function twFind(st, n) {
-  for (var i = 0; i < st.tasks.length; i++) if (st.tasks[i].n === n) return st.tasks[i];
+  for (var i = 0; i < st.tasks.length; i++) if (st.tasks[i].n === n && st.tasks[i].archived !== true) return st.tasks[i];
   return null;
 }
 
@@ -125,7 +125,7 @@ function twBacklogLine(st) {
 
 function twNextN(st, live) {
   var max = 0;
-  st.tasks.forEach(function (it) { if (it.n > max) max = it.n; });
+  st.tasks.forEach(function (it) { if (it.archived !== true && it.n > max) max = it.n; });
   (live || []).forEach(function (t) { var pr = twParse(t.content); if (pr && pr.n > max) max = pr.n; });
   return max + 1;
 }
@@ -138,6 +138,19 @@ function twSync(st, live, now) {
     var pr = twParse(t.content);
     if (pr === null) return;
     var it = twFind(st, pr.n), done = tk.isDone(t), id = String(t.id);
+    // the number belongs to ANOTHER waiting task (backlog or blocked): never retitle or re-id it. The incoming task keeps its own row
+    // under a free number (found again by its id, so the sync is stable), and both survive.
+    if (it !== null && it.id !== id && twWaiting(it) && twNorm(it.title) !== twNorm(pr.title)) {
+      var own = null;
+      st.tasks.forEach(function (r) { if (r !== it && r.archived !== true && r.id === id) own = r; });
+      if (own === null) {
+        own = { n: twNextN(st, live), p: pr.p, title: pr.title, state: done ? S.done : S.window, id: id, owner: t.owner || '', blockedOn: '', at: now };
+        st.tasks.push(own);
+        twMetric('renumbered');
+        changed = true;
+      }
+      it = own;
+    }
     if (it === null) {
       st.tasks.push({ n: pr.n, p: pr.p, title: pr.title, state: done ? S.done : S.window, id: id, owner: t.owner || '', blockedOn: '', at: now });
       return (changed = true);
@@ -167,22 +180,42 @@ function twWindowCount(st, open, now) {
   }).length;
 }
 
-// Save task `pr` in the store as `state` (idempotent: an item of that number keeps its place and only changes state). True when changed.
-function twSave(st, pr, state, extra, now) {
-  var it = twFind(st, pr.n);
+// A finished (done or dropped) row whose number is reused by a different task is archived: kept, never deleted, out of ranking, lookup
+// and numbering. True when archived.
+function twRetire(st, n, title) {
+  var S = twStates(), it = twFind(st, n);
+  if (it === null || [S.done, S.dropped].indexOf(it.state) < 0 || twNorm(it.title) === twNorm(title)) return false;
+  it.archived = true;
+  twMetric('archived');
+  return true;
+}
+
+// Save task `pr` in the store as `state`. A row of that number holding the SAME task (same title, or the same id) keeps its place and
+// changes state; a finished row of another task is archived; a waiting or live row of ANOTHER task is never overwritten (the task gets
+// the next free number). Returns {row, changed}; row.n is the number the task is saved under.
+function twSaveRow(st, pr, state, extra, now, live) {
+  var changed = twRetire(st, pr.n, pr.title), it = twFind(st, pr.n), xid = extra && extra.id ? String(extra.id) : '';
+  if (it !== null && twNorm(it.title) !== twNorm(pr.title) && !(xid !== '' && it.id === xid)) {
+    var same = null;
+    st.tasks.forEach(function (r) { if (r !== it && r.archived !== true && twWaiting(r) && twNorm(r.title) === twNorm(pr.title)) same = r; });
+    if (same !== null) it = same;
+    else { it = null; pr = { n: twNextN(st, live), p: pr.p, title: pr.title }; twMetric('renumbered'); }
+  }
   if (it === null) {
     it = { n: pr.n, p: pr.p, title: pr.title, state: state, id: '', owner: '', blockedOn: '', at: now };
     Object.keys(extra || {}).forEach(function (k) { it[k] = extra[k]; });
     st.tasks.push(it);
     twMetric('saved_backlog');
-    return true;
+    return { row: it, changed: true };
   }
-  var changed = it.state !== state;
-  it.state = state;
+  if (it.state !== state) { it.state = state; changed = true; }
+  if (it.title !== pr.title || it.p !== pr.p) { it.title = pr.title; it.p = pr.p; changed = true; }
   Object.keys(extra || {}).forEach(function (k) { if (it[k] !== extra[k]) { it[k] = extra[k]; changed = true; } });
   if (changed) twMetric('saved_backlog');
-  return changed;
+  return { row: it, changed: changed };
 }
+
+function twSave(st, pr, state, extra, now, live) { return twSaveRow(st, pr, state, extra, now, live).changed; }
 
 // The resume check of a session with no store yet: the predecessor's store (adopted), or the predecessor's markdown snapshot (to be
 // imported by tasks-reconcile). {adopt: store} | {importPath} | null.
@@ -279,7 +312,9 @@ function twPre(p, tool, inp) {
     ah.commit();
     if (blocking) {
       if (target === null) return null;
-      var tpr = twParse(target.content), tt = twTitleOf(target.content);
+      // a call that renames the task saves it under its NEW subject (the number it is about to hold), else under its current one
+      var newSub = typeof inp.subject === 'string' ? twParse(inp.subject) : null;
+      var tpr = newSub !== null ? newSub : twParse(target.content), tt = twTitleOf(typeof inp.subject === 'string' && inp.subject !== '' ? inp.subject : target.content);
       if (tpr === null) tpr = { n: twNextN(st, live), p: tt.p === null ? ah.cfgNum('task_guard.priority_default_rank') : tt.p, title: tt.title };
       var reason = bo !== '' ? bo : inp.addBlockedBy.join(' ');
       // a task a LIVE agent works (in progress, its owner names a running or unknown-liveness agent, never the coordinator) is covered, not
@@ -296,27 +331,37 @@ function twPre(p, tool, inp) {
       var keep = ah.settings.num('task_window.blocked_keep_setting');
       // the blocked tasks already visible in the live list (not this one): the cap keeps the window readable
       var shown = live.filter(function (t) { var q = twParse(t.content), it = q === null ? null : twFind(st, q.n); return it !== null && it.state === S.blocked && q.n !== tpr.n && !tk.isDone(t) && !running(tk.statusLc(t), t.owner); }).length;
-      twSave(st, tpr, S.blocked, { blockedOn: reason, owner: String(target.owner || '') }, now);
+      var saved = twSaveRow(st, tpr, S.blocked, { blockedOn: reason, owner: String(target.owner || ''), id: id }, now, live);
+      // a rename leaves the task's old row behind in the window: archive it (kept), the blocked row is the task now
+      st.tasks.forEach(function (it) { if (it !== saved.row && it.id === id && it.state === S.window && it.n !== saved.row.n) { it.state = S.dropped; it.archived = true; } });
       if (!twWrite(sp, st)) return null; // never ordered deleted unless saved
+      // ... and never ordered deleted unless the saved row reads back: same task id, same title, same state
+      var back = twReadAbs(sp.root + '/' + sp.rel, sid), ok = false;
+      if (back !== null && !back.absent) back.v.tasks.forEach(function (it) { if (it.n === saved.row.n && it.archived !== true && it.id === id && it.title === saved.row.title && it.state === S.blocked) ok = true; });
+      if (!ok) { twMetric('save_unverified'); return null; }
+      tpr = { n: saved.row.n, p: saved.row.p, title: saved.row.title };
       if (shown < keep) { twMetric('blocked_kept'); return null; } // saved, and it stays visible
       return twBlock('block_blocked', twR('what_blocked', { n: String(tpr.n), keep: String(keep) }), twR('instead_blocked', { id: id }));
     }
     var pr = twParse(subject), open = live.filter(tk.isOpen), liveN = twLiveNs(open), mine = twFind(st, pr.n);
     var write = function () { if (dirty) twWrite(sp, st); };
+    // a finished row of another task holding this number is archived (kept): the new task is saved as itself, never as the old one
+    if (mine !== null && twRetire(st, pr.n, pr.title)) { mine = null; dirty = true; }
     // a number taken by another task
-    var taken = null;
-    live.forEach(function (t) { var q = twParse(t.content); if (q && q.n === pr.n && twNorm(q.title) !== twNorm(pr.title) && !tk.isDone(t)) taken = q.title; });
+    var taken = null, holder = '';
+    live.forEach(function (t) { var q = twParse(t.content); if (q && q.n === pr.n && twNorm(q.title) !== twNorm(pr.title) && !tk.isDone(t)) { taken = q.title; holder = String(t.id); } });
     if (taken === null && mine !== null && twNorm(mine.title) !== twNorm(pr.title) && [S.done, S.dropped].indexOf(mine.state) < 0) taken = mine.title;
     if (taken !== null) {
       write();
-      return twBlock('block_dup', twR('what_dup', { n: String(pr.n), other: tk.oneLine(taken, ah.cfgNum('task_window.title_max')) }), twR('instead_create', { subject: twSubject(twNextN(st, live), pr.p, pr.title) }));
+      // a LIVE holder is renamed (or the whole list rewritten once); a store-only holder keeps the free-number step
+      return twBlock('block_dup', twR('what_dup', { n: String(pr.n), other: tk.oneLine(taken, ah.cfgNum('task_window.title_max')) }), holder !== '' ? twR('instead_dup_holder', { holder: holder, skill: twC('reconcile_skill') }) : twR('instead_create', { subject: twSubject(twNextN(st, live), pr.p, pr.title) }));
     }
     // a resumed session loads its saved window first
     if (st.resumed === true) {
       var missing = st.tasks.filter(function (it) { return it.state === S.window && liveN[it.n] !== true; });
       if (missing.length === 0) { st.resumed = false; dirty = true; }
       else if (!missing.some(function (it) { return it.n === pr.n; })) {
-        if (mine === null) dirty = twSave(st, pr, S.backlog, null, now) || dirty;
+        if (mine === null) dirty = twSave(st, pr, S.backlog, null, now, live) || dirty;
         write();
         var subs = missing.map(function (it) { return twSubject(it.n, it.p, it.title); });
         return twBlock('block_drift', twR('what_drift', { missing: String(missing.length) }), twR('instead_drift', { subject: subs[0] }), [twR('drift_detail', { list: subs.join(twC('drift_sep')) }), twBacklogLine(st)]);
@@ -325,14 +370,14 @@ function twPre(p, tool, inp) {
     var size = ah.settings.num('task_window.size_setting'), count = twWindowCount(st, open, now);
     if (liveN[pr.n] === true) { write(); return null; } // already live: the harness answers a duplicate itself
     if (count >= size) {
-      if (mine === null || mine.state !== S.blocked) dirty = twSave(st, pr, S.backlog, null, now) || dirty;
+      if (mine === null || mine.state !== S.blocked) dirty = twSave(st, pr, S.backlog, null, now, live) || dirty;
       write();
       return twBlock('block_full', twR('what_full', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_full', { skill: twC('reconcile_skill') }), [twBacklogLine(st)]);
     }
     if (ah.settings.bool('task_window.priority_setting')) {
       var top = twTop(st, pr.n);
       if (top !== null && top.p < pr.p) {
-        if (mine === null) dirty = twSave(st, pr, S.backlog, null, now) || dirty;
+        if (mine === null) dirty = twSave(st, pr, S.backlog, null, now, live) || dirty;
         write();
         return twBlock('block_order', twR('what_order', { n: String(pr.n), p: String(pr.p), bn: String(top.n), bp: String(top.p) }), twR('instead_order', { subject: twSubject(top.n, top.p, top.title) }));
       }
