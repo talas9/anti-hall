@@ -63,17 +63,7 @@ pub(crate) mod testtmp;
 /// are exercised by the facade's tests, which link every crate). Idempotent.
 #[cfg(test)]
 pub(crate) fn init() {
-    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    ONCE.get_or_init(|| {
-        defaults::install_hooks_validator(|_| Ok(()));
-        defaults::install_daemon_down(|| false);
-        procwatch::shared::install_settings(
-            |_, e| e.get("default").and_then(defaults::V::as_bool).unwrap_or(false),
-            |_, e| e.get("default").and_then(defaults::V::as_integer).unwrap_or(0) as f64,
-            |_, e| e.str_field("default").to_string(),
-        );
-        metrics::install_sink(|| false, |_, _, _| {});
-    });
+    testkit::init_neutral();
 }
 
 /// Runs [`init`] before `main` of every unit-test process of this crate (same pre-main pattern as the facade).

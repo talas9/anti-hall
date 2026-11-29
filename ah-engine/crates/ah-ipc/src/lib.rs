@@ -16,3 +16,7 @@ pub mod client;
 #[cfg(test)]
 #[path = "../../../tests/common/testtmp.rs"]
 pub(crate) mod testtmp;
+
+// Unit-test start-up: isolate from the real home and fill the upward slots with neutral stand-ins before `main` of every test process.
+#[cfg(test)]
+ah_core::test_init_before_main!();

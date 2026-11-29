@@ -42,3 +42,41 @@ impl Drop for TempDir {
         crate::discard::harmless(std::fs::remove_dir_all(&self.0)); // keep: cleanup that raced; an absent file is the goal state
     }
 }
+
+/// Unit-test start-up shared by every crate of the engine: isolate the process from the real home and give the upward slots a
+/// higher crate fills in production neutral stand-ins (the real ones are exercised by the facade's tests, which link every crate).
+/// Idempotent. Only for test builds: reached through the crate's own `cfg(test)` and through the `test-hooks` feature.
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn init_neutral() {
+    isolate();
+    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| {
+        crate::defaults::install_hooks_validator(|_| Ok(()));
+        crate::defaults::install_daemon_down(|| false);
+        crate::procwatch::shared::install_settings(
+            |_, e| e.get("default").and_then(crate::defaults::V::as_bool).unwrap_or(false),
+            |_, e| e.get("default").and_then(crate::defaults::V::as_integer).unwrap_or(0) as f64,
+            |_, e| e.str_field("default").to_string(),
+        );
+        crate::metrics::install_sink(|| false, |_, _, _| {});
+    });
+}
+
+/// Declares the pre-`main` hook of a crate's unit-test binary: runs [`init_neutral`] before `main` of every test process (nextest
+/// runs each test in its own process, so a per-test call would be missed by whichever test reaches a slot first). The same
+/// std-only pre-main pattern as the facade's `tests/common/mod.rs`. Use at a crate's root, under `#[cfg(test)]`.
+#[cfg(any(test, feature = "test-hooks"))]
+#[macro_export]
+macro_rules! test_init_before_main {
+    () => {
+        #[used]
+        #[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+        #[cfg_attr(any(target_os = "linux", target_os = "android"), unsafe(link_section = ".init_array"))]
+        static CRATE_TEST_INIT_BEFORE_MAIN: extern "C" fn() = {
+            extern "C" fn run() {
+                $crate::testkit::init_neutral();
+            }
+            run
+        };
+    };
+}

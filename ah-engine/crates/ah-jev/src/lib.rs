@@ -24,3 +24,7 @@ pub(crate) mod testtmp;
 /// (the facade's tests link every crate and exercise the real ones). Idempotent.
 #[cfg(test)]
 pub fn init() {}
+
+// Unit-test start-up: isolate from the real home and fill the upward slots with neutral stand-ins before `main` of every test process.
+#[cfg(test)]
+ah_core::test_init_before_main!();
