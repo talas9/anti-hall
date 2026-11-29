@@ -2176,6 +2176,10 @@ value = "<agent name, or main>"
 doc = "Block: the subject is not in the window form; `{subject}` is the subject given (cut)."
 value = "task subject \"{subject}\" is not `T-<n> [P<0-3>] title`."
 
+[task_window.instead_format]
+doc = "The step that clears the malformed-subject block, as the generated rules reference lists it (the block itself shows instead_create or instead_rename with the exact subject)."
+value = "give the task a subject of the form `T-<n> [P<0-3>] title` (TaskCreate or TaskUpdate subject)."
+
 [task_window.instead_create]
 doc = "Do instead of a malformed create; `{subject}` is the expected subject."
 value = "TaskCreate subject=\"{subject}\""
@@ -2187,6 +2191,10 @@ value = "TaskUpdate taskId={id} subject=\"{subject}\""
 [task_window.what_dup]
 doc = "Block: the number is taken by another task; `{n}` the number, `{other}` the title that has it."
 value = "T-{n} is already \"{other}\"."
+
+[task_window.instead_dup]
+doc = "The step that clears the number-taken block, as the generated rules reference lists it."
+value = "use a free T-<n> number, or update the task that already has this one."
 
 [task_window.what_full]
 doc = "Block: the window is full; `{n}` the task, `{open}` the live window count, `{max}` the window size. The task is already saved in the backlog store."
