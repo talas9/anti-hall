@@ -49,7 +49,7 @@ Round structure:
 
 1. Snapshot branch/SHA and changed files.
 2. Create or update the loop state record `.anti-hall/history/<date>/<topic>-loop-state.md` with current state.
-3. Run three independent review lenses (Codex agents `AH-reviewer`, `AH-auditor`, `AH-critic`; fix waves: `AH-worker` - once installed by the Codex installer, pending; until then use the frontier seat directly):
+3. Run three independent review lenses (Codex agents `AH-reviewer`, `AH-auditor`, `AH-critic`; fix waves: `AH-worker` - installed by `ah-engine install-codex`; where they are not installed, use the frontier seat directly):
    - Reviewer: correctness/architecture, **frontier** category
    - Auditor: regression/coupling, **frontier** category
    - Critic: adversarial failure-mode hunter, **frontier** category

@@ -578,6 +578,46 @@ value = [
   "- note: Codex/OMX status_line uses built-in IDs only; anti-hall does not inject an unsupported AH version footer item.\n",
 ]
 
+[codex_install.agents_src_rel]
+doc = "The shipped Codex agent files, relative to the plugin directory."
+value = "codex/agents"
+
+[codex_install.agents_dir]
+doc = "Where Codex reads custom agent files, inside the Codex configuration directory."
+value = "agents"
+
+[codex_install.agent_file_re]
+doc = "A shipped agent file name; its `name` is the Codex agent key."
+value = '^(ah-[a-z0-9-]+)\.toml$'
+
+[codex_install.agent_header_re]
+doc = "The first line of a file anti-hall owns; uninstall removes only files that start with it."
+value = '^# anti-hall agent:'
+
+[codex_install.agents_begin]
+doc = "The line opening the managed agent registrations in config.toml."
+value = "# >>> anti-hall agents (managed by `ah-engine install-codex`; edits here are overwritten) >>>"
+
+[codex_install.agents_end]
+doc = "The line closing the managed agent registrations in config.toml."
+value = "# <<< anti-hall agents <<<"
+
+[codex_install.agent_block_fmt]
+doc = "One agent registration in config.toml; description and config_file are already quoted."
+value = "[agents.{key}]\ndescription = {description}\nconfig_file = {config_file}\n"
+
+[codex_install.line_agents]
+doc = "Result line for the agent files and registrations."
+value = "- agents: {dir} ({count} agent(s), {state})\n"
+
+[codex_install.line_uninstall]
+doc = "Result line for uninstall."
+value = "- uninstall: {count} agent file(s) and the agent registrations {state}\n"
+
+[codex_install.err_agents]
+doc = "Printed when a shipped agent file or the config registrations cannot be handled."
+value = "install-codex: agents: {path}: {error}"
+
 [codex_install.err_no_root]
 doc = "Printed when the plugin directory cannot be found."
 value = "install-codex: cannot find the plugin directory (pass --root <dir> or set the plugin-root variable)"

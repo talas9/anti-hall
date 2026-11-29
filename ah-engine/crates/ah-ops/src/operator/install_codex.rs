@@ -130,7 +130,7 @@ fn state(changed: bool) -> &'static str {
     if changed { t("codex_install.changed") } else { t("codex_install.unchanged") }
 }
 
-/// `install-codex [--global] [--dry-run] [--root <plugin dir>]`.
+/// `install-codex [--global] [--dry-run] [--uninstall] [--root <plugin dir>]`.
 pub fn run(p: &Parsed) -> i32 {
     match go(p) {
         Ok(()) => 0,
@@ -154,6 +154,9 @@ fn go(p: &Parsed) -> Result<(), String> {
         std::env::current_dir().map_err(|e| e.to_string())?.join(t("codex_install.dir"))
     };
     let (hooks_path, config_path) = (target.join(t("codex_install.hooks_file")), target.join(t("codex_install.config_file")));
+    if rest.iter().any(|a| a == "--uninstall") {
+        return uninstall(&target, &config_path, dry_run);
+    }
 
     let thin = root.join(t("codex_install.thin_hooks_rel"));
     let src = crate::hooksgen::hooks_json(t("hooks_form.host_codex"));
@@ -205,16 +208,172 @@ fn go(p: &Parsed) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(write_err(&config_path, &e)),
     };
-    let config_changed = write_changed(&config_path, &ensure_hooks_feature(&old_toml)?, dry_run)?;
+    let with_hooks = ensure_hooks_feature(&old_toml)?;
+    let (agent_count, agent_files_changed, with_agents) = install_agents(&root, &target, &config_path, &with_hooks, dry_run)?;
+    let config_changed = write_changed(&config_path, &with_agents, dry_run)?;
 
     let scope = t(if global { "codex_install.scope_global" } else { "codex_install.scope_project" });
     let status = t(if dry_run { "codex_install.status_dry" } else { "codex_install.status_done" });
     let mut text = defaults::render("codex_install.heading", &[("scope", &scope), ("status", &status)]);
     text.push_str(&defaults::render("codex_install.line_hooks", &[("path", &hooks_path.display()), ("state", &state(hooks_changed))]));
     text.push_str(&defaults::render("codex_install.line_config", &[("path", &config_path.display()), ("state", &state(config_changed))]));
+    if agent_count > 0 {
+        let dir = target.join(t("codex_install.agents_dir"));
+        text.push_str(&defaults::render("codex_install.line_agents", &[("dir", &dir.display()), ("count", &agent_count), ("state", &state(agent_files_changed))]));
+    }
     for n in defaults::list("codex_install.notes") {
         text.push_str(n);
     }
+    out(&text)?;
+    Ok(())
+}
+
+/// One shipped agent, ready to install: the key Codex registers it under (its own `name`, e.g. `AH-critic`: Codex 0.171
+/// lists a capitalised role as is), the file text (copied unchanged) and its description.
+struct Agent {
+    key: String,
+    file_name: String,
+    text: String,
+    description: String,
+}
+
+/// The shipped `ah-*.toml` agent files under `<root>/codex/agents`, sorted by name; none when the directory is missing.
+fn load_agents(root: &Path) -> Result<Vec<Agent>, String> {
+    let dir = root.join(t("codex_install.agents_src_rel"));
+    let file_re = rx("codex_install.agent_file_re")?;
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(agents_err(&dir, &e)),
+    };
+    let mut names: Vec<String> = entries.filter_map(|e| e.ok()).filter_map(|e| e.file_name().into_string().ok()).filter(|n| file_re.is_match(n)).collect();
+    names.sort();
+    let mut agents = Vec::new();
+    for file_name in names {
+        let path = dir.join(&file_name);
+        let src = std::fs::read_to_string(&path).map_err(|e| agents_err(&path, &e))?;
+        let doc: toml::Table = toml::from_str(&src).map_err(|e| agents_err(&path, &e))?;
+        let field = |k: &str| doc.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let key = field("name");
+        if key.is_empty() {
+            return Err(agents_err(&path, &"no name"));
+        }
+        agents.push(Agent { key, file_name, text: src, description: field("description") });
+    }
+    Ok(agents)
+}
+
+fn agents_err(path: &Path, e: &dyn std::fmt::Display) -> String {
+    defaults::render("codex_install.err_agents", &[("path", &path.display()), ("error", &e)])
+}
+
+/// A TOML bare key when `key` is one, else a quoted key.
+fn key_form(key: &str) -> String {
+    if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { key.to_string() } else { quoted(key) }
+}
+
+/// A TOML basic string (the JSON string escapes are valid TOML ones).
+fn quoted(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_default()
+}
+
+/// The managed registration region: begin line, one block per agent, end line.
+fn region(agents: &[Agent]) -> String {
+    let mut out = format!("{}\n", t("codex_install.agents_begin"));
+    for a in agents {
+        let config_file = format!("{}/{}", t("codex_install.agents_dir"), a.file_name);
+        out.push_str(&defaults::render(
+            "codex_install.agent_block_fmt",
+            &[("key", &key_form(&a.key)), ("description", &quoted(&a.description)), ("config_file", &quoted(&config_file))],
+        ));
+    }
+    out.push_str(t("codex_install.agents_end"));
+    out.push('\n');
+    out
+}
+
+/// The config text with the managed region replaced by `new` (or removed when `None`); the rest stays byte for byte.
+/// A region that is not there yet is appended after one blank line; removing it also drops that blank line.
+fn set_region(toml: &str, new: Option<&str>) -> String {
+    let (begin, end) = (t("codex_install.agents_begin"), t("codex_install.agents_end"));
+    let mut start = None;
+    let mut stop = None;
+    let mut pos = 0;
+    for line in toml.split_inclusive('\n') {
+        let bare = line.trim_end_matches(['\n', '\r']);
+        if start.is_none() && bare == begin {
+            start = Some(pos);
+        } else if start.is_some() && bare == end {
+            stop = Some(pos + line.len());
+            break;
+        }
+        pos += line.len();
+    }
+    match (start, stop, new) {
+        (Some(s), Some(e), Some(new)) => format!("{}{}{}", &toml[..s], new, &toml[e..]),
+        (Some(s), Some(e), None) => {
+            let head = &toml[..s];
+            let head = head.strip_suffix("\n\n").map(|h| &head[..h.len() + 1]).unwrap_or(head);
+            format!("{}{}", head, &toml[e..])
+        }
+        (_, _, None) => toml.to_string(),
+        (_, _, Some(new)) if toml.is_empty() => new.to_string(),
+        (_, _, Some(new)) => {
+            let nl = if toml.ends_with('\n') { "" } else { "\n" };
+            format!("{toml}{nl}\n{new}")
+        }
+    }
+}
+
+/// `true` when `text` is TOML a registration may be added to (it parses, or was already unparsable and is left to its owner).
+fn registers_cleanly(before: &str, after: &str) -> bool {
+    toml::from_str::<toml::Table>(before).is_err() || toml::from_str::<toml::Table>(after).is_ok()
+}
+
+/// Copy the agent files and register them; `true` when any file or the config changed.
+fn install_agents(root: &Path, target: &Path, config_path: &Path, toml: &str, dry_run: bool) -> Result<(usize, bool, String), String> {
+    let agents = load_agents(root)?;
+    if agents.is_empty() {
+        return Ok((0, false, toml.to_string()));
+    }
+    let dir = target.join(t("codex_install.agents_dir"));
+    let mut changed = false;
+    for a in &agents {
+        changed |= write_changed(&dir.join(&a.file_name), &a.text, dry_run)?;
+    }
+    let next = set_region(toml, Some(&region(&agents)));
+    if !registers_cleanly(toml, &next) {
+        return Err(agents_err(config_path, &"an [agents.ah-*] table already exists outside the managed region"));
+    }
+    Ok((agents.len(), changed, next))
+}
+
+/// `install-codex --uninstall`: remove only the managed region and the agent files anti-hall wrote.
+fn uninstall(target: &Path, config_path: &Path, dry_run: bool) -> Result<(), String> {
+    let (file_re, header_re) = (rx("codex_install.agent_file_re")?, rx("codex_install.agent_header_re")?);
+    let dir = target.join(t("codex_install.agents_dir"));
+    let mut removed = 0;
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for e in entries.filter_map(|e| e.ok()) {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let ours = file_re.is_match(&name) && std::fs::read_to_string(e.path()).map(|s| header_re.is_match(&s)).unwrap_or(false);
+            if ours {
+                if !dry_run {
+                    std::fs::remove_file(e.path()).map_err(|er| agents_err(&e.path(), &er))?;
+                }
+                removed += 1;
+            }
+        }
+    }
+    let old = match std::fs::read(config_path) {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(write_err(config_path, &e)),
+    };
+    let changed = write_changed(config_path, &set_region(&old, None), dry_run)?;
+    let status = t(if dry_run { "codex_install.status_dry" } else { "codex_install.status_done" });
+    let mut text = defaults::render("codex_install.heading", &[("scope", &target.display()), ("status", &status)]);
+    text.push_str(&defaults::render("codex_install.line_uninstall", &[("count", &removed), ("state", &state(changed))]));
     out(&text)?;
     Ok(())
 }
