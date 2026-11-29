@@ -396,13 +396,17 @@ doc = "Tools whose non-error result text is also searched for test evidence (cla
 value = ["Agent", "Task"]
 
 [claim_evidence.helper_runner_res]
-doc = "Strict test-runner summary lines (Rust syntax, case-insensitive, one line) a helper agent's result must contain to back a figure; the first number of the match is the count. pytest '=== 3098 passed in 41.2s ===', cargo 'test result: ok. 3098 passed', nextest '3098 tests run: 3098 passed', node '# pass 3098'. A line carrying a failure never matches (pytest: only passed/skipped/warnings parts; cargo: 'ok.' only)."
+doc = "Strict test-runner summary lines (Rust syntax, case-insensitive, one line) a helper agent's result must contain to back a figure; the count is the figure of the passed part (claim_evidence.helper_count_re). pytest '=== 3098 passed in 41.2s ===', cargo 'test result: ok. 3098 passed', nextest 'Summary [ 12.3s] 3098 tests run: 3098 passed, 2 skipped' (a '... 2 failed' line never matches), node '# pass 3098'. A line carrying a failure never matches (pytest: only passed/skipped/warnings parts; cargo: 'ok.' only)."
 value = [
   '=+[ \t]+\d[\d,]*[ \t]+passed(?:,[ \t]*\d+[ \t]+(?:warnings?|skipped|deselected|xfailed|xpassed|subtests[ \t]+passed))*[ \t]+in[ \t]+[\d.]+s?[^\n]*',
   '\btest[ \t]+result:[ \t]+ok\.[ \t]+\d[\d,]*[ \t]+passed\b',
-  '\b\d[\d,]*[ \t]+tests[ \t]+run:[ \t]+\d[\d,]*[ \t]+passed\b',
-  '(?m)^#[ \t]+pass[ \t]+\d[\d,]*\b',
+  'Summary[ \t]+\[[ \t0-9.]*s\][ \t]+[0-9][0-9,]*[ \t]+tests?[ \t]+run:[ \t]+[0-9][0-9,]*[ \t]+passed(?:,[ \t]*[0-9]+[ \t]+skipped)?[ \t]*(?:\n|$)',
+  '(?:^|\n)#[ \t]+pass[ \t]+[0-9][0-9,]*',
 ]
+
+[claim_evidence.helper_count_re]
+doc = "Inside a strict runner line (claim_evidence.helper_runner_res), the part that spells the passed count (Rust syntax, case-insensitive); the first claim_evidence.figure_re number of its first match is the count. Needed because a nextest line starts with the elapsed time and the tests-run total."
+value = '\d[\d,]*[ \t]+passed|#[ \t]+pass[ \t]+\d[\d,]*'
 
 [claim_evidence.output_pass_res]
 doc = "Where a figure in tool output is a PASS count (Rust syntax, case-insensitive; whitespace on one line only): a whole number next to a pass word in either order ('57 passed', '57 passing', 'passed: 57', '# pass 57'). A pass claim is backed by these (claim_evidence.log_read_counts); each match is read for its number with claim_evidence.figure_re."

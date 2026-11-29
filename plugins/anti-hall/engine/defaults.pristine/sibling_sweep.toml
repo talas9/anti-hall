@@ -239,7 +239,7 @@ doc = "The character that opens and closes an inline code span; the first span o
 value = "`"
 
 [sibling_sweep.fix_context_re]
-doc = "Regex source of fix words: the reply is about a bug being fixed (an edit tool call in the turn also makes it a fix context)."
+doc = "Regex source of fix words: fix words in the reply. They no longer make a fix context on their own: a fix is an edit tool call in the turn (edit_tools), so a diagnosis that only says what the fix would be is left alone."
 value = '\b(?:fix(?:ed|es|ing)?|patch(?:ed|es)?|resolv(?:ed|es|ing)|repair(?:ed|s)?|correct(?:ed|s)?|hotfix(?:ed)?|workaround|mitigat\w+|regress\w*|bugfix)\b'
 
 [sibling_sweep.sweep_statement_re]
@@ -280,8 +280,8 @@ doc = "Subagent types that are search agents."
 value = ["Explore", "explore", "oh-my-claudecode:explore"]
 
 [sibling_sweep.edit_tools]
-doc = "Tool names that change a file; one in the turn makes it a fix context."
-value = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
+doc = "Tool names that change a file; one in the turn is what makes it a fix context (Claude and Codex)."
+value = ["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"]
 
 [sibling_sweep.f_tool_name]
 doc = "Content block field holding the tool name."

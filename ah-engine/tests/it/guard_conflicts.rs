@@ -1,5 +1,4 @@
 //! Guard conflicts fixed together: the real cache window, a fix is an edit, helper test evidence, one route per task.
-//! Written without a cargo run on a loaded machine: not yet executed.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use ah_engine::{checks::Verdict, reqenv::RequestEnv, script};
 use serde_json::{Value, json};
@@ -9,6 +8,7 @@ use crate::lane_waste::run;
 
 fn scratch(name: &str) -> std::path::PathBuf {
     let d = testtmp::path(format!("ah-gc-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(d.join(".anti-hall")).unwrap();
     std::fs::create_dir_all(&d).unwrap();
     d
 }
@@ -46,7 +46,8 @@ fn the_cache_wait_limit_follows_the_sessions_real_cache_window() {
 
 fn agent_spawn(model: &str, prompt: &str) -> String {
     let p = json!({"session_id":"s1","cwd":"/tmp","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"model":model,"subagent_type":"general-purpose","description":"task","prompt":prompt}});
-    run(&["check", "model-routing-guard"], &[], &p.to_string()).1
+    let r = run(&["check", "model-routing"], &[], &p.to_string());
+    r.1
 }
 
 #[test]
@@ -72,7 +73,7 @@ fn stop(guard: &str, home: &std::path::Path, tp: &std::path::Path, reply: &str) 
 }
 
 fn helper_transcript(d: &std::path::Path, result: &str, reply: &str) -> std::path::PathBuf {
-    let tp = d.join("t.jsonl");
+    let tp = d.join(format!("t{}.jsonl", result.len()));
     let rows = [
         json!({"type":"user","message":{"role":"user","content":"run the tests"}}),
         json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"u1","name":"Agent","input":{"prompt":"run the tests"}}]}}),
@@ -91,7 +92,54 @@ fn a_helper_result_backs_a_figure_only_through_a_strict_runner_line() {
     assert!(!stop("claim-evidence-guard", &d, &ok, reply), "a pytest runner line with the same number backs the claim");
     let prose = helper_transcript(&d, "tests pass", reply);
     assert!(stop("claim-evidence-guard", &d, &prose, reply), "prose is never evidence");
-    let failed = helper_transcript(&d, "=== 3098 passed, 2 failed in 41.2s ===", reply);
-    assert!(stop("claim-evidence-guard", &d, &failed, reply), "a result with a failure stays held");
+    let failed = helper_transcript(&d, "=== 3097 passed, 2 failed in 41.2s ===", "3097 passed");
+    assert!(stop("claim-evidence-guard", &d, &failed, "3097 passed"), "a result with a failure stays held");
+    std::fs::remove_dir_all(d).unwrap(); // keep: scratch test directory only
+}
+
+fn sweep_reminds(d: &std::path::Path, tp: &std::path::Path, reply: &str) -> bool {
+    let env = RequestEnv::from_pairs([("HOME", d.to_str().unwrap())]);
+    let got = script::run_forced("sibling-sweep", &json!({"session_id":"gc","hook_event_name":"Stop","last_assistant_message":reply,"transcript_path":tp}), &json!({}), "Stop", &env)
+        .expect("shipped script")
+        .expect("script verdict");
+    !matches!(got, Verdict::Allow)
+}
+
+fn turn_transcript(d: &std::path::Path, edit: bool, reply: &str) -> std::path::PathBuf {
+    let tp = d.join("t.jsonl");
+    let mut rows = vec![json!({"type":"user","message":{"role":"user","content":"why does it crash?"}})];
+    if edit {
+        rows.push(json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"/x/a.rs"}}]}}));
+        rows.push(json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}));
+    }
+    rows.push(json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}]}}));
+    std::fs::write(&tp, rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+    tp
+}
+
+#[test]
+fn a_fix_is_an_edit_so_a_diagnosis_that_names_the_fix_is_left_alone() {
+    let reply = "Root cause: `read_window` reads the whole file when the size is under the window, so a 16 MB transcript is held twice. The fix would be streaming the lines.";
+    let d = scratch("sweep-diag");
+    std::fs::create_dir_all(d.join(".anti-hall")).unwrap();
+    let tp = turn_transcript(&d, false, reply);
+    assert!(!sweep_reminds(&d, &tp, reply), "no edit this turn: a diagnosis naming the fix is no fix");
+    std::fs::remove_dir_all(&d).unwrap(); // keep: scratch test directory only
+    let d = scratch("sweep-edit");
+    std::fs::create_dir_all(d.join(".anti-hall")).unwrap();
+    let tp = turn_transcript(&d, true, reply);
+    assert!(sweep_reminds(&d, &tp, reply), "an Edit with no search for the same cause still gets the reminder");
+    std::fs::remove_dir_all(d).unwrap(); // keep: scratch test directory only
+}
+
+#[test]
+fn a_nextest_summary_backs_its_passed_figure_and_a_failure_never_does() {
+    let d = scratch("nextest");
+    let ok = helper_transcript(&d, "     Summary [  12.345s] 120 tests run: 120 passed, 2 skipped", "120 passed");
+    assert!(!stop("claim-evidence-guard", &d, &ok, "120 passed"), "the passed figure of a nextest line backs the claim");
+    let failed = helper_transcript(&d, "     Summary [  12.345s] 120 tests run: 118 passed, 2 failed", "118 passed");
+    assert!(stop("claim-evidence-guard", &d, &failed, "118 passed"), "a nextest line with a failure stays held");
+    let total = helper_transcript(&d, "     Summary [  12.345s] 120 tests run: 118 passed, 2 skipped", "120 passed");
+    assert!(stop("claim-evidence-guard", &d, &total, "120 passed"), "the tests-run total is not the passed count");
     std::fs::remove_dir_all(d).unwrap(); // keep: scratch test directory only
 }

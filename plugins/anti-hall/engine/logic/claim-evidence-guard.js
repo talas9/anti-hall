@@ -324,8 +324,10 @@ function ceLogReadBacks(claim, tp, tools) {
       if (hFail) continue;
       var hspans = ceSpans(runRes, hout);
       for (var hs = 0; hs < hspans.length; hs++) {
-        var hpiece = hout.slice(hspans[hs][0], hspans[hs][1]), hn = ah.re.findAll(re, 'i', hpiece);
-        if (hn.length) passHave[Number(hpiece.slice(hn[0][0], hn[0][1]).replace(/,/g, ''))] = true; // the first figure of a runner line is its count
+        var hpiece = hout.slice(hspans[hs][0], hspans[hs][1]), hc = ah.re.findAll(ah.cfg('claim_evidence.helper_count_re'), 'i', hpiece);
+        if (!hc.length) continue;
+        var hcut = hpiece.slice(hc[0][0], hc[0][1]), hn = ah.re.findAll(re, 'i', hcut); // the passed part of the runner line holds the count
+        if (hn.length) passHave[Number(hcut.slice(hn[0][0], hn[0][1]).replace(/,/g, ''))] = true;
       }
       continue;
     }
