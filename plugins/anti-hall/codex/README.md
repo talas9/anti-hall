@@ -183,7 +183,7 @@ Tool-hook advisory state (#709): the shared engine fingerprints advisory text wi
 
 ### Agents
 
-`agents/ah-reviewer.toml`, `ah-critic.toml`, `ah-auditor.toml`, `ah-worker.toml` and
+`agents/ah-reviewer.toml`, `ah-critic.toml`, `ah-auditor.toml`, `ah-worker.toml`, `ah-pr-babysitter.toml` and
 `ah-mechanic.toml` are Codex custom-agent definitions (the Codex mirror of the Claude
 plugin's `agents/`). They are meant to be installed into `~/.codex/agents/` and registered
 as `[agents.<name>]` blocks in `~/.codex/config.toml` by the installer. Wiring the installer

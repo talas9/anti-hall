@@ -89,6 +89,7 @@ Subagents shipped with the plugin (Codex uses the same `AH-<name>` names, see th
 | `anti-hall:AH-auditor` | opus | read-only audit against acceptance criteria and evidence |
 | `anti-hall:AH-worker` | sonnet | one bounded implementation task, commit per item |
 | `anti-hall:AH-mechanic` | haiku | mechanical, well-specified edits only |
+| `anti-hall:AH-pr-babysitter` | sonnet | shepherd one PR to merge: checks, branch update, merge on green plus a GO review |
 
 ## Documentation
 
