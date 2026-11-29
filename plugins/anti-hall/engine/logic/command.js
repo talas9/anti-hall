@@ -2145,6 +2145,18 @@ function isHeavyGhSegment(segment, command, strict) {
   return false;
 }
 
+// `<script run> | tail -N` (or `| head -N`), nothing else on the line: the script's whole output is a bounded sink, so it cannot flood the
+// main thread. The shapes are command.toml's bounded_script_re (the first stage, after a leading `timeout N`) and bounded_sink_re (the
+// last stage); an empty pattern turns the exception off. Any other stage, delimiter or substitution keeps the line heavy.
+function isBoundedScriptRun(command) {
+  const srcRe = ah.cfg('command.bounded_script_re'), sinkRe = ah.cfg('command.bounded_sink_re');
+  if (!srcRe || !sinkRe) return false;
+  const sp = splitSegmentsDetailed(command);
+  if (sp.segments.length !== 2 || sp.delims[0] !== '|' || sp.delims[1] !== 'end') return false;
+  const head = sp.segments[0].replace(T.controlPrefix, '').replace(T.timeoutPrefix, '');
+  return cmdRe(srcRe).test(head) && cmdRe(sinkRe).test(sp.segments[1]);
+}
+
 // Per-segment checks that need tokenized/positional logic (not a plain regex
 // substring match) — evaluated alongside lightList() in isHeavySegment.
 const LIGHT_EXCEPTION_FNS = [isSafeGitFetch, isSafeGitPull, isSafeSqliteReadonly, isReadOnlyCloudInspect];
@@ -4732,6 +4744,7 @@ function mainFlow(payload) {
   const heavyNow = isHeavyCommand(command);
   wrapScript.count(S);
   if (!heavyNow) return 'allow';
+  if (guarded(() => isBoundedScriptRun(command))) return 'allow';
   if (guarded(() => settingsGet('guards', 'allowReadOnlyVerify') !== false && isBoundedVerificationCommand(command, { payload: payload }))) return 'allow';
   if (guarded(() => {
     if (settingsGet('guards', 'projectCommandAllow') !== false) {

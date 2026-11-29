@@ -1014,17 +1014,19 @@ function pgFlaggedSegment(home, key, now, sid, fx) {
   if (!jx.isObj(rec) || !piFinite(rec.at) || rec.at > now || now - rec.at > ah.cfgNum('devswarm_parent.flag_record_fresh_ms')) return null;
   var ws = Array.isArray(rec.ws) ? rec.ws.filter(function (w) { return jx.isObj(w) && typeof w.id === 'string' && Array.isArray(w.reasons) && w.reasons.length; }) : [];
   if (!ws.length) return null;
-  // one block per flagged set and session: asking a child does not clear its flag until it reports or pushes, so the same set seen
-  // again is a stderr notice, never a block loop (the minutes in a reason do not make a new set)
-  var sig = ah.sha1(JSON.stringify(ws.map(function (w) { return [w.id, w.reasons.map(function (x) { return String(x).replace(/[0-9]+/g, '#'); })]; })));
+  // one block per flagged child signature and session: asking a child does not clear its flag until it reports or pushes, so a child
+  // seen again with the same reasons is a stderr notice, never a block loop (the minutes in a reason do not make a new signature).
+  // The signatures are remembered per child (a bounded list), so the sets A, B, C, A do not re-block on A.
+  var sigs = ws.map(function (w) { return ah.sha1(JSON.stringify([w.id, w.reasons.map(function (x) { return String(x).replace(/[0-9]+/g, '#'); })])); });
   var seenRel = ah.cfg('devswarm_role.pg_devswarm_dir') + '/' + ah.cfg('devswarm_parent.dir_flags') + '/' + ah.cfg('devswarm_role.pg_flagged_seen_prefix') + ah.sha1(String(sid)).slice(0, ah.cfgNum('devswarm_role.pg_stray_seen_hash_len')) + '.json';
-  var seen = pgJson(home + '/' + seenRel);
-  if (jx.isObj(seen) && seen.sig === sig) {
+  var seen = pgJson(home + '/' + seenRel), known = jx.isObj(seen) && Array.isArray(seen.sigs) ? seen.sigs.filter(function (x) { return typeof x === 'string'; }) : [];
+  if (sigs.every(function (x) { return known.indexOf(x) >= 0; })) {
     fx.err += text.render(ah.cfg('devswarm_role.pg_flagged_notice'), { n: String(ws.length) }) + '\n';
     ah.metric('devswarm_roster_flags', ['action', 'gate_notice']);
     return null;
   }
-  fx.extra.push({ rel: seenRel, body: JSON.stringify({ sig: sig, at: now }) });
+  var keep = known.concat(sigs.filter(function (x) { return known.indexOf(x) < 0; }));
+  fx.extra.push({ rel: seenRel, body: JSON.stringify({ sigs: keep.slice(-ah.cfgNum('devswarm_role.pg_flagged_seen_max')), at: now }) });
   var max = ah.cfgNum('devswarm_parent.flag_list_max');
   var list = ws.slice(0, max).map(function (w) { return text.render(ah.cfg('devswarm_parent.flag_item'), { title: typeof w.label === 'string' && w.label ? w.label : w.id, reasons: w.reasons.join(ah.cfg('devswarm_parent.flag_reason_sep')) }); });
   var more = ws.length > max ? text.render(ah.cfg('devswarm_parent.flag_more'), { n: String(ws.length - max) }) : '';
