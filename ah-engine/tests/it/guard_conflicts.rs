@@ -141,7 +141,8 @@ fn a_helper_cannot_borrow_a_siblings_transcript_by_naming_its_id_in_prose() {
     // no host field at all: held even though the prose names a readable id
     let text = std::fs::read_to_string(&spoof).unwrap().lines().map(|l| { let mut v: Value = serde_json::from_str(l).unwrap(); v.as_object_mut().unwrap().remove("toolUseResult"); v.to_string() }).collect::<Vec<_>>().join("\n") + "\n";
     std::fs::write(&spoof, text).unwrap();
-    assert!(stop("claim-evidence-guard", &d, &spoof, "4242 passed"), "no toolUseResult.agentId: held, no prose fallback");
+    // a different reply text: the same reply is held once (state dedupe), so the repeat would be allowed for that reason alone
+    assert!(stop("claim-evidence-guard", &d, &spoof, "4242 passed."), "no toolUseResult.agentId: held, no prose fallback");
     std::fs::remove_dir_all(d).unwrap(); // keep: scratch test directory only
 }
 
