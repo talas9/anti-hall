@@ -8,7 +8,7 @@
 
 [transcript_protect.sw]
 doc = "Transcript protection. Switch guards.transcriptProtect (default ON: it only stops agent writes to session transcripts; nothing legitimate writes them from a tool call). On: command-guard and edit-guard block a write to a path of transcript_protect.globs (or the payload's own transcript_path), for every agent. Off: every answer is unchanged and nothing is counted."
-value = { section = "guards", key = "transcriptProtect", type = "boolean", env = "ANTIHALL_TRANSCRIPT_PROTECT", option = "", default = true }
+value = { section = "guards", key = "transcriptProtect", type = "boolean", env = "ANTIHALL_TRANSCRIPT_PROTECT", option = "", default = true, locked = true, safety = "off", safety_note = "agent writes to session transcripts will no longer be stopped" }
 
 [transcript_protect.globs]
 doc = "Protected paths (`~` is the home directory; `*` is one path part, `**` any depth). Session transcripts and the tool results saved beside them. The payload's own transcript_path is always protected too. A memory note (`.md`) is not matched."

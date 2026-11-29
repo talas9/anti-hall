@@ -449,11 +449,11 @@ value = { section = "safety", key = "gitGuard", env = "ANTIHALL_GIT_GUARD", opti
 
 [git.setting_commit_expansion]
 doc = "Switch for the unresolved-shell-expansion check on inline commit messages (GH #457): off lets a message built from $VAR, $(...) or backticks through (the credit check cannot read it)."
-value = { section = "guards", key = "gitCommitExpansionCheck", env = "ANTIHALL_GIT_COMMIT_EXPANSION_CHECK", option = "", type = "boolean", default = true }
+value = { section = "guards", key = "gitCommitExpansionCheck", env = "ANTIHALL_GIT_COMMIT_EXPANSION_CHECK", option = "", type = "boolean", default = true, locked = true, safety = "off", safety_note = "a commit message built from shell expansions will no longer be checked for an AI credit" }
 
 [git.setting_commit_audit]
 doc = "Switch for the authoritative post-call commit check (PR #469): off lets a commit with an AI credit stand until the push check."
-value = { section = "guards", key = "gitCommitAudit", env = "ANTIHALL_GIT_COMMIT_AUDIT", option = "", type = "boolean", default = true }
+value = { section = "guards", key = "gitCommitAudit", env = "ANTIHALL_GIT_COMMIT_AUDIT", option = "", type = "boolean", default = true, locked = true, safety = "off", safety_note = "a commit carrying an AI credit will stand until the push check" }
 
 [git.setting_push_credit]
 doc = "Switch for the pre-push credit backstop (GH #457): off lets a push through although an unpushed commit carries an AI credit."

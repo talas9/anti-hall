@@ -120,6 +120,7 @@ fn descriptor_entries() -> &'static [Entry] {
                 "num" => "number",
                 "enum" => "enum",
                 "str" => "string",
+                _ if v.get("values").is_some_and(|x| !x.strings().is_empty()) => "enum",
                 _ if d.is_some_and(|d| d.as_bool().is_some()) => "boolean",
                 _ if d.is_some_and(|d| d.as_integer().is_some()) => "number",
                 _ if d.is_some_and(|d| d.as_str().is_some()) => "string",
@@ -141,21 +142,29 @@ fn descriptor_entries() -> &'static [Entry] {
                 max: num("max"),
                 exclusive_min: None,
                 reject_below_min: false,
-                integer: false,
+                integer: ty == "number" && d.is_some_and(|d| d.as_integer().is_some()),
                 values: v.get("values").map(|x| x.strings().into_iter().map(str::to_string).collect()).unwrap_or_default(),
                 env: name("env"),
                 env_aliases: v.get("aliases").map(|x| x.strings().into_iter().map(str::to_string).collect()).unwrap_or_default(),
                 plugin_option: None,
                 headline: false,
                 home_only: false,
-                locked: false,
-                safety_direction: None,
+                locked: v.get("locked").and_then(|x| x.as_bool()).unwrap_or(false),
+                safety_direction: name("safety"),
                 legacy_file: None,
                 legacy_key: None,
             });
         }
         out
     })
+}
+
+/// The note a risky change to a descriptor setting shows (`safety_note` in its descriptor), empty when it has none.
+pub fn descriptor_safety_note(section: &str, key: &str) -> &'static str {
+    defaults::all()
+        .iter()
+        .find(|e| e.value.str_field("section") == section && e.value.str_field("key") == key && e.value.get("safety_note").is_some())
+        .map_or("", |e| e.value.str_field("safety_note"))
 }
 
 /// `findSetting(section, key)`: the Node schema entry, else the entry built from the setting's plugin defaults descriptor.

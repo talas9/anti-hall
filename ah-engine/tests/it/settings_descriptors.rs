@@ -46,3 +46,22 @@ fn afk_handover_and_task_window_keys_round_trip_through_the_cli() {
     let (code, out) = engine(&home, &["settings", "set", "afk.idleMinutes", "abc"]);
     assert!(code != 0 && !out.contains("nknown setting"), "{out}");
 }
+
+#[test]
+fn safety_descriptors_need_confirmation_and_fractions_are_refused() {
+    let d = crate::common::TempDir::at(crate::common::testtmp::path(format!("ah-settings-lock-{}", std::process::id())));
+    let home = d.join("home");
+    std::fs::create_dir_all(home.join(".anti-hall")).unwrap();
+    for key in ["guards.gitCommitAudit", "guards.gitCommitExpansionCheck", "guards.transcriptProtect"] {
+        let (code, out) = engine(&home, &["settings", "set", key, "false"]);
+        assert!(code != 0 || out.to_lowercase().contains("confirm"), "{key} must be refused without --confirmed: {out}");
+        let (_, got) = engine(&home, &["settings", "get", key]);
+        assert!(got.contains("= true "), "{key} unchanged after the refusal: {got}");
+        let (code, out) = engine(&home, &["settings", "set", key, "false", "--confirmed"]);
+        assert_eq!(code, 0, "{key} with --confirmed: {out}");
+        let (_, got) = engine(&home, &["settings", "get", key]);
+        assert!(got.contains("= false "), "{key} after --confirmed: {got}");
+    }
+    let (code, out) = engine(&home, &["settings", "set", "afk.idleMinutes", "20.5"]);
+    assert!(code != 0, "a fractional minute count is refused: {out}");
+}

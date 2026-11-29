@@ -100,8 +100,8 @@ fn descriptor_items() -> &'static [Item] {
                     key: key.to_string(),
                     default: entry.default.clone(),
                     advanced: false,
-                    locked: false,
-                    safety_note: String::new(),
+                    locked: entry.locked,
+                    safety_note: store::descriptor_safety_note(section, key).to_string(),
                     description: e.doc.to_string(),
                 })
             })
