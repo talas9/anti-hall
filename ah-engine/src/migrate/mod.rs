@@ -128,7 +128,7 @@ impl Ctx {
 
     /// Record a failed file call, unless the file is simply not there (a missing file is a normal state, and a file that
     /// vanishes between a listing and a read is a race the sweeps expect).
-    pub(crate) fn io_note(&self, what: &str, path: &Path, e: &io::Error) {
+    pub fn io_note(&self, what: &str, path: &Path, e: &io::Error) {
         if !is_enoent(e) {
             self.note(defaults::render("migrate_msg.note_io", &[("what", &what), ("path", &path.display()), ("error", &node_err(e, what, path))]));
         }
@@ -145,7 +145,7 @@ impl Ctx {
     }
 
     /// `<home>/<base_dir>/<devswarm_dir>`.
-    pub(crate) fn devswarm(&self) -> PathBuf {
+    pub fn devswarm(&self) -> PathBuf {
         self.base().join(defaults::text("migrate.devswarm_dir"))
     }
 }
@@ -164,7 +164,7 @@ pub(crate) fn json_ext() -> &'static str {
 
 /// `fs.readFileSync(p, 'utf8')`: invalid UTF-8 becomes U+FFFD. Bounded: a file larger than `migrate.max_file_bytes` is not read
 /// (the error says so), because no state file of this kind is that large and reading one whole would cost its size in memory.
-pub(crate) fn read_text(p: &Path) -> io::Result<String> {
+pub fn read_text(p: &Path) -> io::Result<String> {
     read_capped(p, defaults::num("migrate.max_file_bytes"))
 }
 
@@ -194,7 +194,7 @@ pub(crate) fn read_text_note(ctx: &Ctx, p: &Path) -> Option<String> {
 
 /// A JSON state file: `None` when it is missing, or unreadable or unparseable (the latter two are noted, and the caller
 /// leaves the file exactly as it is).
-pub(crate) fn read_json_note(ctx: &Ctx, p: &Path) -> Option<J> {
+pub fn read_json_note(ctx: &Ctx, p: &Path) -> Option<J> {
     let text = read_text_note(ctx, p)?;
     let parsed = parse_json(&text);
     if parsed.is_none() {
@@ -245,12 +245,12 @@ fn lines_capped(p: &Path, cap: u64, mut f: impl FnMut(&str)) -> io::Result<u64> 
 }
 
 /// `JSON.parse` of a file's text; `None` when it throws (or holds JSON this port does not reproduce).
-pub(crate) fn parse_json(text: &str) -> Option<J> {
+pub fn parse_json(text: &str) -> Option<J> {
     json::parse(text, defaults::num("migrate.json_depth") as usize).ok()
 }
 
 /// `String(v)` of a parsed value.
-pub(crate) fn j_string(v: &J) -> String {
+pub fn j_string(v: &J) -> String {
     match v {
         J::Null => "null".into(),
         J::Bool(b) => b.to_string(),
@@ -262,7 +262,7 @@ pub(crate) fn j_string(v: &J) -> String {
 }
 
 /// `Number(v)` of a parsed value.
-pub(crate) fn j_number(v: &J) -> f64 {
+pub fn j_number(v: &J) -> f64 {
     match v {
         J::Null => 0.0,
         J::Bool(b) => f64::from(u8::from(*b)),
@@ -274,7 +274,7 @@ pub(crate) fn j_number(v: &J) -> f64 {
 }
 
 /// `Number(s)` of a string: trimmed, empty is 0, anything that is not a number is NaN.
-pub(crate) fn str_number(s: &str) -> f64 {
+pub fn str_number(s: &str) -> f64 {
     let t = crate::checks::guardkit::text::js_trim(s);
     match num::parse_js_number(t) {
         num::JsNum::Val(v) => v,
@@ -283,7 +283,7 @@ pub(crate) fn str_number(s: &str) -> f64 {
 }
 
 /// Truthiness of a parsed value.
-pub(crate) fn j_truthy(v: Option<&J>) -> bool {
+pub fn j_truthy(v: Option<&J>) -> bool {
     match v {
         None | Some(J::Null) => false,
         Some(J::Bool(b)) => *b,
@@ -324,7 +324,7 @@ pub(crate) fn has_own(v: &J, key: &str) -> bool {
 }
 
 /// The text of the Node error for a failed file call (`ENOENT: no such file or directory, scandir '/x'`).
-pub(crate) fn node_err(e: &io::Error, syscall: &str, path: &Path) -> String {
+pub fn node_err(e: &io::Error, syscall: &str, path: &Path) -> String {
     let errno = e.raw_os_error().map(i64::from);
     let hit = defaults::raw("migrate.errnos").as_array().unwrap_or_default().iter().find(|t| t.get("errno").and_then(defaults::V::as_integer) == errno);
     let table = hit.unwrap_or_else(|| defaults::raw("migrate.errno_fallback"));
@@ -341,7 +341,7 @@ pub(crate) fn is_enoent(e: &io::Error) -> bool {
 
 /// `fs.readdirSync(dir)`: the names, sorted bytewise as libuv does. Bounded by `migrate.max_dir_entries`: a larger directory is an
 /// error (so the step reports it) rather than a list that costs its size in memory; the retention sweeps stream instead.
-pub(crate) fn read_dir_sorted(dir: &Path) -> io::Result<Vec<String>> {
+pub fn read_dir_sorted(dir: &Path) -> io::Result<Vec<String>> {
     let cap = defaults::num("migrate.max_dir_entries") as usize;
     let mut names: Vec<String> = Vec::new();
     for e in std::fs::read_dir(dir)? {
@@ -403,7 +403,7 @@ pub(crate) fn is_applied(state: &J, key: &str, version: Option<&str>) -> bool {
 }
 
 /// `markApplied`: re-read the file, set this key's stamp, write it back (other keys kept).
-pub(crate) fn mark_applied(ctx: &Ctx, key: &str, version: Option<&str>) -> bool {
+pub fn mark_applied(ctx: &Ctx, key: &str, version: Option<&str>) -> bool {
     let Some(version) = version.filter(|v| !v.is_empty()) else { return false };
     let mut state = read_markers(ctx);
     let mut entry = match state.get(key) {
@@ -455,7 +455,7 @@ pub(crate) fn devswarm_state_present(ctx: &Ctx) -> bool {
 }
 
 /// The names of the store directories (`store/<hash>`), as `listStoreHashes`.
-pub(crate) fn list_store_hashes(ctx: &Ctx) -> Vec<String> {
+pub fn list_store_hashes(ctx: &Ctx) -> Vec<String> {
     let res: Vec<regex::Regex> = defaults::list("migrate.store_hash_res").iter().map(|p| crate::checks::runner::lit_re(p)).collect();
     let dir = ctx.devswarm().join(defaults::text("migrate.store_dir"));
     match read_dir_sorted(&dir) {
@@ -586,7 +586,7 @@ pub fn run(ctx: &Ctx) -> Vec<Row> {
 
 /// Upgrade retired hook launchers on both hosts, including user and project Codex registrations. No version stamp: a copied
 /// old registration must be repaired even after an earlier pass. Unreadable or invalid files are left alone.
-pub(crate) fn hooks_upgrade(ctx: &Ctx, rows: &mut Vec<Row>) {
+pub fn hooks_upgrade(ctx: &Ctx, rows: &mut Vec<Row>) {
     let id = defaults::text("hooks_form.repair_id");
     let mut seen = std::collections::BTreeSet::new();
     for target in defaults::raw("hooks_form.repair_targets").as_array().unwrap_or_default() {

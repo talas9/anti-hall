@@ -24,8 +24,10 @@ use std::path::Path;
 
 /// What a stage counted (Node's result object), plus the pending rows that keep its one-time marker from being stamped.
 #[derive(Default)]
-pub(crate) struct Tally {
+pub struct Tally {
+    /// Counts by name.
     pub n: BTreeMap<&'static str, f64>,
+    /// Rows still pending.
     pub pending_rows: f64,
     /// `ok` of a result that carries one (`promoteUnclaimedRegistrySessions`).
     pub ok: Option<bool>,
@@ -51,12 +53,12 @@ impl Tally {
 }
 
 /// The stages this module answers, by their `native` word in the stage table.
-pub(crate) fn is_store_stage(which: &str) -> bool {
+pub fn is_store_stage(which: &str) -> bool {
     defaults::list("update_post.store_stages").contains(&which)
 }
 
 /// Run one: `None` when Node must answer. `dry` is the ingest dry-run switch (a preview: nothing is written).
-pub(crate) fn run(ctx: &Ctx, which: &str, dry: bool) -> Option<Tally> {
+pub fn run(ctx: &Ctx, which: &str, dry: bool) -> Option<Tally> {
     let home = Path::new(&ctx.home);
     let t = match which {
         "promote_unclaimed" => super::promote::promote_unclaimed(ctx),

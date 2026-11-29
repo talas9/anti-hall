@@ -169,7 +169,7 @@ mod tests {
         reset();
         let d = crate::db::TempDir::new("sup-gate");
         let home = d.0.join("home");
-        let ws = super::super::root(&home).join("workspaces");
+        let ws = crate::dssup::root(&home).join("workspaces");
         std::fs::create_dir_all(&ws).unwrap();
         std::fs::write(ws.join("a.json"), "{}").unwrap();
         let st = settings();
@@ -195,7 +195,7 @@ mod tests {
         reset();
         let d = crate::db::TempDir::new("sup-gate-shm");
         let home = d.0.join("home");
-        let store = super::super::root(&home).join("store").join("k1");
+        let store = crate::dssup::root(&home).join("store").join("k1");
         std::fs::create_dir_all(&store).unwrap();
         std::fs::write(store.join("devswarm.db"), "x").unwrap();
         let st = settings();

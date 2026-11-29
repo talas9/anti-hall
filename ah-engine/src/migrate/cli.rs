@@ -20,7 +20,7 @@ fn has(p: &Parsed, name: &str) -> bool {
 }
 
 /// The context of a run: flags first, then this process's environment and working directory.
-pub(crate) fn context(p: &Parsed) -> Result<(Ctx, String), String> {
+pub fn context(p: &Parsed) -> Result<(Ctx, String), String> {
     let env: BTreeMap<String, String> = std::env::vars().collect();
     let home = flag(p, "home")
         .or_else(|| env.get(defaults::env_name("home")).cloned())

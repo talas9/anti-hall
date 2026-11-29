@@ -452,7 +452,7 @@ mod tests {
         );
         write(&journal.join(defaults::text("update_post.journal_messages")), messages);
         write(&journal.join(defaults::text("update_post.journal_registry")), registry);
-        let ctx = super::super::Ctx::new(home.to_string_lossy().into_owned(), String::new(), std::collections::BTreeMap::new(), false, None, None);
+        let ctx = crate::migrate::Ctx::new(home.to_string_lossy().into_owned(), String::new(), std::collections::BTreeMap::new(), false, None, None);
         let t = merge_all(&ctx, 1, &[hash.to_string()]);
         let n = |k: &str| t.n.get(k).copied().unwrap_or(0.0);
         assert_eq!((n("stores"), n("splitStores"), n("messagesMerged"), n("registryMerged"), n("errors")), (1.0, 1.0, 2.0, 2.0, 0.0), "{:?}", t.n);

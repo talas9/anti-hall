@@ -146,7 +146,7 @@ fn text_of(v: ValueRef<'_>) -> Option<String> {
 
 /// `normPath(p)`: a relative path resolves against the working directory (`path.resolve`); a working directory that cannot be read
 /// leaves the path as it was (Node's `catch (_) { return p; }`).
-pub(crate) fn norm_path(p: &str) -> R<Option<String>> {
+pub fn norm_path(p: &str) -> R<Option<String>> {
     if p.is_empty() {
         return Ok(None);
     }

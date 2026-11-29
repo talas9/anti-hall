@@ -544,7 +544,7 @@ mod tests {
             Fix::msg(&st, "w1", "h1", 1);
         }
         f.descriptor("w1", &repo, "s1", wrong);
-        let run = super::super::heal::run(&f.ctx(), &crate::dsact::runner::System::configured(), wrong, &Hooks::none()).unwrap();
+        let run = crate::dssup::recon::heal::run(&f.ctx(), &crate::dsact::runner::System::configured(), wrong, &Hooks::none()).unwrap();
         assert!(run.deferred.is_empty(), "{:?}", run.deferred);
         assert_eq!((run.result["rehomed"].as_u64(), run.result["checked"].as_u64()), (Some(1), Some(1)), "{}", run.result);
         assert_eq!(f.hashes(&right, "w1"), ["h1"]);
@@ -552,7 +552,7 @@ mod tests {
         assert_eq!(moved.worktree_path.as_deref(), Some(repo.as_str()), "the destination row carries the descriptor's current path");
         assert_eq!(f.descriptor_owner("w1"), right);
         // idempotent: a second heal finds the row where it belongs
-        let again = super::super::heal::run(&f.ctx(), &crate::dsact::runner::System::configured(), &right, &Hooks::none()).unwrap();
+        let again = crate::dssup::recon::heal::run(&f.ctx(), &crate::dsact::runner::System::configured(), &right, &Hooks::none()).unwrap();
         assert_eq!(again.result["rehomed"].as_u64(), Some(0));
     }
 

@@ -172,7 +172,7 @@ fn archived_gate(ctx: &Ctx, inv: &Inv, id: &str, desc: &OVal, index: &HashMap<St
         return !live;
     }
     // the id's own marker: the descriptor must also have been (re)written after the marker was
-    let mtime = |p: &Path| std::fs::metadata(p).ok().map(|m| super::super::liveness::mtime_ms(&m)).filter(|t| t.is_finite());
+    let mtime = |p: &Path| std::fs::metadata(p).ok().map(|m| crate::dssup::liveness::mtime_ms(&m)).filter(|t| t.is_finite());
     let newer = match (mtime(&marker_path), mtime(&home.join(view::descriptor_rel(id)))) {
         (Some(m), Some(d)) => d > m,
         _ => false,

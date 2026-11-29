@@ -165,7 +165,7 @@ pub(crate) fn text_or_null(d: &OVal, key: &str) -> R<Option<String>> {
 }
 
 /// `inboxDefaultPath(home, id)`.
-pub(crate) fn inbox_default(home: &Path, id: &str) -> String {
+pub fn inbox_default(home: &Path, id: &str) -> String {
     devswarm_root(home)
         .join(defaults::text("mesh_write.dir_inbox"))
         .join(format!("{id}{}", defaults::text("mesh_write.ndjson_suffix")))
@@ -174,7 +174,7 @@ pub(crate) fn inbox_default(home: &Path, id: &str) -> String {
 }
 
 /// `cursorDefaultPath(home, id)`.
-pub(crate) fn cursor_default(home: &Path, id: &str) -> String {
+pub fn cursor_default(home: &Path, id: &str) -> String {
     devswarm_root(home)
         .join(defaults::text("mesh_write.dir_cursors"))
         .join(format!("{id}{}", defaults::text("mesh_write.cursor_file_suffix")))
@@ -846,7 +846,8 @@ impl Plan {
     }
 }
 
-pub(crate) fn write_descriptor(inv: &Inv, id: &str, d: &OVal) -> std::io::Result<()> {
+/// Writes the agent descriptor file for `id`.
+pub fn write_descriptor(inv: &Inv, id: &str, d: &OVal) -> std::io::Result<()> {
     let dir = devswarm_root(&inv.write_home).join(defaults::text("mesh_write.dir_workspaces"));
     let file = dir.join(format!("{id}{}", defaults::text("mesh_write.json_suffix")));
     let mut tmp = file.as_os_str().to_os_string();
@@ -858,7 +859,7 @@ pub(crate) fn write_descriptor(inv: &Inv, id: &str, d: &OVal) -> std::io::Result
 }
 
 /// `precreateCursorAndInbox(desc)`: the cursor at `0` (exclusive: never clobbered), the inbox by an empty append.
-pub(crate) fn precreate(d: &OVal) {
+pub fn precreate(d: &OVal) {
     if let Some(c) = field_str(d, defaults::text("mesh_write.field_cursor_path")) {
         let p = Path::new(&c);
         if let Some(dir) = p.parent() {

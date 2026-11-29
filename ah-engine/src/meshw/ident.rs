@@ -1113,7 +1113,7 @@ pub fn reader_nonce_from(home: &Path, start: i64) -> Option<String> {
 
 /// Test helpers for the bounded-read tests: a FIFO in a scratch directory and a run that fails when it blocks.
 #[cfg(test)]
-pub(crate) mod fifo_kit {
+pub mod fifo_kit {
     use std::path::{Path, PathBuf};
 
     /// Runs `f` on a thread and returns its answer; fails when it takes longer than the bound (a read blocked on a FIFO).

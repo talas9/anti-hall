@@ -173,7 +173,7 @@ pub fn message_gaps(home: &Path, file: &str, snap: &Snap, now: i64) -> R<Option<
             _ => None,
         };
         set(&mut r, "repoKey", opt_s(key.as_deref()));
-        let db = key.as_ref().map(|k| super::super::retention::plan::db_path(home, k));
+        let db = key.as_ref().map(|k| crate::dssup::retention::plan::db_path(home, k));
         let Some(db) = db.filter(|d| d.exists()) else {
             set(&mut r, "reason", s(defaults::text("devswarm_sup.as_reason_no_store")));
             repos.push(OVal::Obj(r));
