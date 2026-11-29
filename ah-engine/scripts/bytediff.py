@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -235,7 +236,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--old", required=True)
     ap.add_argument("--new", required=True)
-    ap.add_argument("--work", default=os.path.expanduser("~/.anti-hall/work/bytediff"))
+    ap.add_argument("--work", default=os.path.join(tempfile.gettempdir(), "bytediff"))
     ap.add_argument("--every", type=int, default=1)
     ap.add_argument("-j", type=int, default=4)
     ap.add_argument("--keep", action="store_true")
