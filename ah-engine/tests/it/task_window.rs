@@ -217,6 +217,14 @@ fn a_taken_number_is_refused_with_the_next_free_one() {
     let s = Scratch::new("dup");
     s.live(&[("1", "T-3 [P1] Review the plan", "pending", "")]);
     let out = s.create("T-3 [P1] Something else");
+    let out = format!("{out}{}", s.details());
+    // a LIVE holder: the next free number AND renaming the holder are both offered
+    assert!(blocked(&out) && out.contains("taskId=1 to rename") && out.contains("T-4 [P1] Something else"), "{out}");
+    // a store-only holder (no live task) keeps the free-number step
+    let s2 = Scratch::new("dup2");
+    s2.live(&[("9", "T-1 [P1] Unrelated", "pending", "")]);
+    s2.seed_store(SID, &[(3, 1, "Review the plan", "backlog")]);
+    let out = s2.create("T-3 [P1] Something else");
     assert!(blocked(&out) && out.contains("T-4 [P1] Something else"), "{out}");
 }
 
@@ -262,6 +270,130 @@ fn a_blocked_task_stays_visible_up_to_the_cap_and_is_ordered_out_past_it() {
     // cap 0 restores the old answer for every blocked task
     let out = s.run(&s.payload("PreToolUse", "TaskUpdate", json!({"taskId": "3", "metadata": {"blockedOn": "waiting on legal"}})), &[("ANTIHALL_TASK_WINDOW_BLOCKED_KEEP", "0")]);
     assert!(blocked(&out) && out.contains("taskId=3 status=deleted"), "{out}");
+}
+
+/// The live non-archived rows of a number in the store.
+fn rows(store: &Value, n: u64) -> Vec<Value> {
+    store["tasks"].as_array().unwrap().iter().filter(|t| t["n"] == n && t["archived"] != true).cloned().collect()
+}
+
+fn titles(store: &Value) -> Vec<String> {
+    store["tasks"].as_array().unwrap().iter().map(|t| t["title"].as_str().unwrap_or("").to_string()).collect()
+}
+
+/// T-100 (P0 task loss): a blocked task renamed in the same call is saved under its NEW number, and another task renamed to its old number
+/// in the same batch never overwrites it. Both tasks survive in the store with the right titles; the delete order comes only with the saved row.
+#[test]
+fn a_renamed_blocked_task_and_a_task_renamed_into_its_old_number_both_survive() {
+    let s = Scratch::new("lossless");
+    s.live(&[("86", "T-10 [P1] Rotate VIN fails", "pending", "rotate-rereview"), ("108", "T-9 [P2] Android online mode", "pending", "")]);
+    let keep0 = [("ANTIHALL_TASK_WINDOW_BLOCKED_KEEP", "0")];
+    let call = json!({"taskId": "86", "subject": "T-8 [P1] Rotate VIN fails", "status": "pending", "metadata": {"blockedOn": "needs field verification"}});
+    let out = s.run(&s.payload("PreToolUse", "TaskUpdate", call), &keep0);
+    assert!(blocked(&out) && out.contains("taskId=86 status=deleted") && out.contains("T-8"), "{out}");
+    let st = s.store();
+    let row = rows(&st, 8);
+    assert_eq!(row.len(), 1, "saved under the NEW number: {st}");
+    assert_eq!((row[0]["title"].as_str(), row[0]["state"].as_str(), row[0]["id"].as_str()), (Some("Rotate VIN fails"), Some("blocked"), Some("86")));
+    // the intermediate sync: #108 renamed to T-10 while #86 is still live as T-10 (both live at once): both survive, Rotate stays blocked
+    s.live(&[("108", "T-10 [P2] Android online mode", "pending", "")]);
+    s.post_update(json!({"taskId": "108", "subject": "T-10 [P2] Android online mode"}));
+    let mid = s.store();
+    let mt = titles(&mid);
+    assert!(mt.iter().any(|t| t == "Rotate VIN fails") && mt.iter().any(|t| t == "Android online mode"), "both survive while both are live: {mid}");
+    let rot_mid = rows(&mid, 8);
+    assert_eq!((rot_mid.len(), rot_mid[0]["title"].as_str(), rot_mid[0]["state"].as_str()), (1, Some("Rotate VIN fails"), Some("blocked")), "{mid}");
+    // the same batch: #108 takes T-10 and the ordered delete of #86 lands
+    s.live(&[("108", "T-10 [P2] Android online mode", "pending", "")]);
+    std::fs::remove_file(s.home().join(".claude/tasks/session-0a1b2c3d/86.json")).unwrap();
+    s.post_update(json!({"taskId": "108", "subject": "T-10 [P2] Android online mode"}));
+    s.post_update(json!({"taskId": "86", "status": "deleted"}));
+    let st = s.store();
+    let all = titles(&st);
+    assert!(all.iter().any(|t| t == "Rotate VIN fails") && all.iter().any(|t| t == "Android online mode"), "both survive: {st}");
+    let rot = rows(&st, 8);
+    assert_eq!(rot.len(), 1);
+    assert_eq!((rot[0]["title"].as_str(), rot[0]["state"].as_str()), (Some("Rotate VIN fails"), Some("blocked")));
+    let and = rows(&st, 10);
+    assert_eq!((and.len(), and[0]["title"].as_str(), and[0]["id"].as_str()), (1, Some("Android online mode"), Some("108")));
+}
+
+/// A waiting row is never retitled or re-id'd by a live task that takes its number: both are kept, the live one under a free number.
+#[test]
+fn a_live_task_taking_a_waiting_rows_number_never_overwrites_it() {
+    let s = Scratch::new("collide");
+    s.seed_store(SID, &[(10, 1, "Rotate VIN fails", "blocked")]);
+    s.live(&[("108", "T-10 [P2] Android online mode", "pending", "")]);
+    s.post_update(json!({"taskId": "108", "subject": "T-10 [P2] Android online mode"}));
+    let st = s.store();
+    let waiting = rows(&st, 10);
+    assert_eq!((waiting.len(), waiting[0]["title"].as_str(), waiting[0]["state"].as_str()), (1, Some("Rotate VIN fails"), Some("blocked")), "{st}");
+    let android: Vec<Value> = st["tasks"].as_array().unwrap().iter().filter(|t| t["title"] == "Android online mode").cloned().collect();
+    assert_eq!((android.len(), android[0]["id"].as_str()), (1, Some("108")), "{st}");
+    // a second sync is stable (no duplicate rows)
+    s.post_update(json!({"taskId": "108", "subject": "T-10 [P2] Android online mode"}));
+    assert_eq!(s.store()["tasks"].as_array().unwrap().len(), 2);
+}
+
+/// A save onto a number whose row is finished (done) writes a NEW row with the incoming task and archives the old one: the claim "saved to
+/// the backlog" is true, and the old finished task never outranks the new ones.
+#[test]
+fn a_save_onto_a_done_rows_number_archives_it_and_writes_a_new_row() {
+    let s = Scratch::new("donerow");
+    five_live(&s);
+    s.seed_store(SID, &[(20, 0, "Groups re-formation", "done")]);
+    let out = s.create("T-20 [P2] Tier system");
+    assert!(blocked(&out) && out.contains("window full (5/5)") && out.contains("rewriting the whole list"), "{out}");
+    let st = s.store();
+    let live_rows = rows(&st, 20);
+    assert_eq!((live_rows.len(), live_rows[0]["title"].as_str(), live_rows[0]["state"].as_str()), (1, Some("Tier system"), Some("backlog")), "{st}");
+    let old: Vec<Value> = st["tasks"].as_array().unwrap().iter().filter(|t| t["title"] == "Groups re-formation").cloned().collect();
+    assert_eq!((old.len(), old[0]["state"].as_str(), old[0]["archived"].as_bool()), (1, Some("done"), Some(true)), "kept, archived: {st}");
+    // the freed slot names the NEW task, never the archived P0 one
+    s.live(&[("1", "T-1 [P0] Ship the release", "in_progress", "main"), ("2", "T-2 [P0] Fix the deploy", "pending", ""), ("3", "T-3 [P1] Review the plan", "pending", ""), ("4", "T-4 [P1] Docs sweep", "pending", ""), ("5", "T-5 [P2] CPU profile", "completed", "")]);
+    let out = s.post_update(json!({"taskId": "5", "status": "deleted"}));
+    assert!(!out.contains("Groups re-formation"), "{out}");
+}
+
+/// A backlog row pulled live (its create passes and reserves the row, state window) and then retitled is that same row: matched by its
+/// number, never stranded as a backlog twin that outranks new tasks.
+#[test]
+fn a_backlog_row_pulled_live_and_retitled_is_not_stranded() {
+    let s = Scratch::new("pulled");
+    s.seed_store(SID, &[(10, 1, "Rotate VIN fails", "backlog")]);
+    let out = s.create("T-10 [P1] Rotate VIN fails");
+    assert!(!blocked(&out), "{out}");
+    s.live(&[("108", "T-10 [P1] Rotate VIN fails (field check)", "pending", "")]);
+    s.post_update(json!({"taskId": "108", "subject": "T-10 [P1] Rotate VIN fails (field check)"}));
+    let st = s.store();
+    let r10 = rows(&st, 10);
+    assert_eq!((r10.len(), r10[0]["id"].as_str(), r10[0]["state"].as_str()), (1, Some("108"), Some("window")), "{st}");
+    assert_eq!(st["tasks"].as_array().unwrap().len(), 1, "no stranded backlog twin: {st}");
+}
+
+/// A failed or unverified store save tells the agent: the task stays live, never ordered deleted.
+#[test]
+fn a_failed_store_save_tells_the_agent_and_never_orders_the_delete() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Scratch::new("savefail");
+    s.live(&[("86", "T-10 [P1] Rotate VIN fails", "pending", "")]);
+    let dir = s.store_path(SID).parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let call = json!({"taskId": "86", "status": "pending", "metadata": {"blockedOn": "needs field verification"}});
+    let out = s.run(&s.payload("PreToolUse", "TaskUpdate", call), &[("ANTIHALL_TASK_WINDOW_BLOCKED_KEEP", "0")]);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(blocked(&out) && out.contains("could not be saved") && out.contains("do not delete it") && !out.contains("status=deleted"), "{out}");
+}
+
+/// A dup block on a number a LIVE task holds orders renaming that holder (its id), not a new number.
+#[test]
+fn a_taken_number_orders_renaming_the_live_holder() {
+    let s = Scratch::new("holder");
+    five_live(&s);
+    let out = s.create("T-2 [P0] Something else");
+    let out = format!("{out}{}", s.details());
+    assert!(blocked(&out) && out.contains("taskId=2 to rename") && out.contains("TaskCreate subject=\"T-6 [P0] Something else\""), "{out}");
 }
 
 /// A task a LIVE agent works (in progress, its owner names a running agent) is covered, not parked: its blockedOn is never refused or
