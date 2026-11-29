@@ -5,13 +5,10 @@ use super::{Pre, RegRow};
 use crate::checks::guardkit::ojson::OVal;
 use crate::defaults;
 use crate::meshw::ident::R;
-use crate::meshw::store::{RegistryRow, hex};
+use crate::meshw::store::RegistryRow;
 use std::path::{Path, PathBuf};
 
-/// The SHA-256 of `bytes`, lower-case hex.
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    hex(ring::digest::digest(&ring::digest::SHA256, bytes).as_ref())
-}
+pub use crate::hex::sha256_hex;
 
 /// The DevSwarm state directory relative to the home (`.anti-hall/devswarm`).
 pub fn root_rel() -> String {

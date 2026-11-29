@@ -619,16 +619,8 @@ fn merge(active: &[&HookResult], lenient: bool) -> Combined {
     Combined::Answer(Outcome { out: format!("{}\n", Ordered::Obj(top).to_json()), code: 0, err })
 }
 
-/// What `hook` prints and exits with.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Outcome {
-    /// What to print on stdout.
-    pub out: String,
-    /// The process exit code.
-    pub code: i32,
-    /// Text for stderr (a built-in check that blocks the way the Node guards do: exit 2 + reason on stderr).
-    pub err: String,
-}
+// physically in the core layer (#848 12-11c); the old path stays
+pub use crate::capcore::Outcome;
 
 /// The text of one blocking result, for the block log: what the host gives the model (a JSON block's reason, else the stderr of
 /// an exit 2). A block whose JSON carries no reason falls back to its stderr, so a Stop guard's exit-0 JSON block is never logged

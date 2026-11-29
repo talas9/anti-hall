@@ -1442,18 +1442,18 @@ fn run_bytes(raw: Vec<u8>, unaskable: bool, fail_closed_unavailable: bool) -> Ou
             && let Some(ev) = event_name.as_deref().filter(|ev| guarded(ev))
             && crate::capcore::capacity_open()
         {
-            if let Some(held) = serde_json::from_str::<serde_json::Value>(raw).ok().and_then(|p| crate::dispatch::capacity_held(ev, &p)) {
+            if let Some(held) = serde_json::from_str::<serde_json::Value>(raw).ok().and_then(|p| crate::capcore::capacity_held(ev, &p)) {
                 return held;
             }
             let why_key = crate::capcore::capacity_why_key();
-            crate::dispatch::capacity_pass(ev, defaults::text(why_key));
+            crate::capcore::capacity_pass(ev, defaults::text(why_key));
             return Outcome { out: env_advisory_output(raw, "").unwrap_or_default(), code: 0, err: unreachable_notice_why(raw, Some(ev), why_key) };
         }
         // a daemon that was there but late (load) passes a guard call like a BUSY one: a call in a hold class is held, never let through
         if take_slow()
             && let Some(ev) = event_name.as_deref().filter(|ev| guarded(ev))
             && crate::capcore::capacity_open()
-            && let Some(held) = serde_json::from_str::<serde_json::Value>(raw).ok().and_then(|p| crate::dispatch::capacity_held(ev, &p))
+            && let Some(held) = serde_json::from_str::<serde_json::Value>(raw).ok().and_then(|p| crate::capcore::capacity_held(ev, &p))
         {
             return held;
         }

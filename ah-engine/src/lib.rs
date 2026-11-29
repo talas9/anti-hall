@@ -139,6 +139,11 @@ pub fn init() {
     ONCE.get_or_init(|| {
         defaults::install_schema(defaults::generated_schema());
         metrics::install_sink(telemetry::emit::in_daemon, |name, labels, by| telemetry::emit::queue(telemetry::emit::counter(name, labels, by)));
+        capcore::install_note(|n| match n {
+            capcore::Note::Advisory(k, m) => obs::counters::advisory(k, m),
+            capcore::Note::Abandoned(site, why) => obs::counters::handback_why(obs::counters::Handback::Abandoned, site, why),
+            capcore::Note::NoNodeAllow(ev) => telemetry::emit::event(telemetry::emit::no_node_path("capacity", ev, telemetry::event::Outcome::Allow)),
+        });
         threads::install_probes(work_probes);
         memstat::install_refresh(script::recache::refresh_estimate);
         health::install_binguard(health::BinGuardHooks {

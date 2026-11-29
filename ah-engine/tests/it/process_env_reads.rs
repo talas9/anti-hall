@@ -119,6 +119,10 @@ const ALLOW: &[(&str, &str)] = &[
         "`provenance_of_process`, for the engine's own mesh reads that no request drives (reconcile, live and wake probes): the settings file under the home plus this process's own environment are that read's settings; every request-driven read takes the request's `Settings` through `provenance_of` instead (GH #429)",
     ),
     (
+        "src/capcore.rs",
+        "the capacity hold (moved from `dispatch/mod.rs`, #848 12-11c): the dispatcher is the hook client process, and the capacity path runs when no daemon answered; the home and PATH variables (names from `dispatch.capacity_hold`) are the host's, read to resolve a script the guarded command names",
+    ),
+    (
         "src/metrics.rs",
         "`child_counts`, reached from `bump_by` (only when `in_daemon` is false) and from the exit emitter `write_child_counts` (src/main.rs after `cli::run`, which has no daemon exclusion and so also runs in the daemon process once serve returns): reads the marker variable (name from `schedule.child_counts_env`) the daemon set on a scheduled subprocess job, honoured only while the parent pid is the one named in the marker; the answer is resolved once and kept; no request is answered from it",
     ),

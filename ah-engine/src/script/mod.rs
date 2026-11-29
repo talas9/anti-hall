@@ -650,7 +650,7 @@ pub fn unanswered(name: &str, event: &str) -> Verdict {
 /// A call in a hold class of `dispatch.capacity_hold` (a push, merge, delete, deploy) on a guard event is held, never let through
 /// unchecked: [`failed`], the check's own failure policy.
 fn starved_verdict(name: &str, event: &str, payload: &Value, why: &str) -> Verdict {
-    if !crate::capcore::capacity_open() || (defaults::list("dispatch.guard_events").contains(&event) && crate::dispatch::capacity_hold(payload).is_some()) {
+    if !crate::capcore::capacity_open() || (defaults::list("dispatch.guard_events").contains(&event) && crate::capcore::capacity_hold(payload).is_some()) {
         return failed(name, event, why);
     }
     crate::discard::note("script_error", &format!("{name}: {why}"));
@@ -681,7 +681,7 @@ pub fn read_only_call_of(name: &str, payload: &Value) -> bool {
     }
     let tools = defaults::raw("dispatch.capacity_hold").get("tools").and_then(|v| v.as_array());
     let judged = payload.get("tool_name").and_then(Value::as_str).is_some_and(|t| tools.into_iter().flatten().any(|x| x.as_str() == Some(t)));
-    judged && crate::dispatch::capacity_hold(payload).is_none()
+    judged && crate::capcore::capacity_hold(payload).is_none()
 }
 
 /// [`read_only_call_of`] for the call of the request this thread is deciding ([`set_call`]).
