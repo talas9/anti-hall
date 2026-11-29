@@ -162,10 +162,12 @@ fn verb_status(name: &str, status: &str) -> (Option<&'static str>, Vec<String>) 
 }
 
 /// Upward slot: the command registry as (name, status word) rows (filled by `init()`; the registry lives in the command line).
-static MIGRATION_COMMANDS: std::sync::OnceLock<fn() -> Vec<(String, String)>> = std::sync::OnceLock::new();
+/// The command registry slot: `(name, status word)` rows.
+type CommandsFn = fn() -> Vec<(String, String)>;
+static MIGRATION_COMMANDS: std::sync::OnceLock<CommandsFn> = std::sync::OnceLock::new();
 
 /// Fill [`MIGRATION_COMMANDS`] (called by `init()`; the first call wins).
-pub fn install_commands(commands: fn() -> Vec<(String, String)>) {
+pub fn install_commands(commands: CommandsFn) {
     crate::discard::harmless(MIGRATION_COMMANDS.set(commands).map_err(|_| ())); // keep: already installed by an earlier init in this process
     crate::registry::filled("MIGRATION_COMMANDS");
 }

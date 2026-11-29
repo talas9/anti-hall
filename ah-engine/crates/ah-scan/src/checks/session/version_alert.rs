@@ -51,6 +51,7 @@ pub fn version_from_registry(data: &J, key: &str) -> Option<String> {
 
 /// The version the host's plugin registry (`installed_plugins.json`) names, found the way `update.js` finds it.
 /// `Err(())` when the registry text may parse differently here and in JavaScript.
+#[allow(clippy::result_unit_err)] // `Err(())` is the one failure, "parses differently"; the caller only branches on it
 pub fn harness_version(env: &RequestEnv, home: &str, root: &str) -> Result<Option<String>, ()> {
     let mut marketplace = join(home, defaults::text("session.marketplace_dir"));
     if let Some(o) = env.get(defaults::text("session.marketplace_env")).filter(|o| !o.is_empty())

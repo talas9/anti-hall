@@ -14,11 +14,14 @@ use rquickjs::{Ctx, Function, Object};
 use serde_json::{Value, json};
 use std::path::Path;
 
+/// The shadow-review due signature: `(home, env, days, decisions)` to `(id, days, decisions)` rows.
+pub type ReviewDueFn = fn(&Path, &crate::jev::Env, f64, f64) -> Result<Vec<(String, f64, f64)>, String>;
+
 /// The shadow-review hooks of the setup CLI the SessionStart script calls (`setup::jev_setup::review`), filled by `init()`.
 #[derive(Clone, Copy)]
 pub struct JevReview {
     /// `hook_review_due`: `(id, whole days in shadow, decisions)` per due integration.
-    pub due: fn(&Path, &crate::jev::Env, f64, f64) -> Result<Vec<(String, f64, f64)>, String>,
+    pub due: ReviewDueFn,
     /// `hook_reminder_shown`: log the reminder row for the ids.
     pub shown: fn(&Path, &[String]),
 }

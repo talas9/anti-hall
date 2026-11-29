@@ -146,6 +146,7 @@ pub fn effective<'a>(desc: &'a OVal, proto: Option<&'a OVal>, key: &str) -> Opti
 
 /// What a database column takes of a descriptor field: text as it is, a number as its text (the column's affinity), nothing for
 /// null or absent; `Err` for a value the driver cannot bind (a boolean, an array, an object).
+#[allow(clippy::result_unit_err)] // `Err(())` is the one failure, "the driver cannot bind it"
 pub fn column_text(v: Option<&OVal>) -> Result<Option<String>, ()> {
     match v {
         None | Some(OVal::Null) => Ok(None),

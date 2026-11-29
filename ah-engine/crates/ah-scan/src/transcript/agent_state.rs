@@ -471,10 +471,12 @@ pub fn config_stamp() -> u64 {
 
 
 /// Upward slot: the digest of one line folded into a state (filled by `init()` with the agent scan's `lines::ingest`).
-static AGENT_INGEST: std::sync::OnceLock<fn(&mut AgentState, &[u8], u64, bool, usize)> = std::sync::OnceLock::new();
+/// The signature of the ingest slot: state, line bytes, offset, last, line index.
+type IngestFn = fn(&mut AgentState, &[u8], u64, bool, usize);
+static AGENT_INGEST: std::sync::OnceLock<IngestFn> = std::sync::OnceLock::new();
 
 /// Fill [`AGENT_INGEST`] (called by `init()`; the first call wins).
-pub fn install_ingest(f: fn(&mut AgentState, &[u8], u64, bool, usize)) {
+pub fn install_ingest(f: IngestFn) {
     crate::discard::harmless(AGENT_INGEST.set(f).map_err(|_| ())); // keep: already installed by an earlier init in this process
     crate::registry::filled("AGENT_INGEST");
 }

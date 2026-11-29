@@ -246,15 +246,22 @@ fn ci(wt: &str, now: i64) -> Option<(bool, Vec<String>)> {
     Some((runs.iter().any(is_running), lines))
 }
 
+/// The mesh facts a host reads: the messages sent by an id and the last one to it.
+pub type HostMeshFacts = (Vec<Value>, Vec<Value>);
+/// The `rt` lookup `sweep_rt` takes: `(session, role)` to the runtime it runs on.
+pub type RtLookup<'a> = &'a dyn Fn(&str, &str) -> Option<Rt>;
+/// The supervision-log event slot: `(home, env, now, type, fields)`.
+pub type LogEventFn = fn(&Path, &std::collections::HashMap<String, String>, i64, &str, &[(String, crate::checks::guardkit::ojson::OVal)]);
+
 /// What the sweep needs from the layers above it (the mesh store and the plan/supervision files of the mesh writers), filled
 /// once by `init()` through [`install_host`] (registry slot `JEV_SWEEP_HOST`). An empty slot means no mesh coverage and no effect
 /// written, and logs one `registry_missing` line.
 #[derive(Clone, Copy)]
 pub struct Host {
     /// `(sent by id, last message to id)` of the mesh store file at the path, `None` when it cannot be read.
-    pub mesh_facts: fn(&Path, &str, u64) -> Option<(Vec<Value>, Vec<Value>)>,
+    pub mesh_facts: fn(&Path, &str, u64) -> Option<HostMeshFacts>,
     /// One supervision-log event line for the plan owner (skipped by the callee while the log wants rotating): `(home, env, now, type, fields)`.
-    pub log_event: fn(&Path, &std::collections::HashMap<String, String>, i64, &str, &[(String, crate::checks::guardkit::ojson::OVal)]),
+    pub log_event: LogEventFn,
     /// Write `inferred_step` into the plan `key` under the plan lock: `(home, env, now, key, step)`; true when it was written.
     pub set_inferred_step: fn(&Path, &std::collections::HashMap<String, String>, i64, &str, i64) -> bool,
 }
@@ -556,7 +563,7 @@ pub fn sweep_only(home: &Path, env: &Env, now: i64, only: Option<&[String]>) -> 
 
 /// [`sweep_only`] with the DevSwarm realtime lookup `(id, worktree) -> Rt`, when the caller has one (it reads its snapshot): what it already knows about a workspace (archived,
 /// paused, the linked PR's CI) is used instead of being derived again.
-pub fn sweep_rt(home: &Path, env: &Env, now: i64, only: Option<&[String]>, rt: Option<&dyn Fn(&str, &str) -> Option<Rt>>) -> Value {
+pub fn sweep_rt(home: &Path, env: &Env, now: i64, only: Option<&[String]>, rt: Option<RtLookup<'_>>) -> Value {
     let ids: Vec<&str> = defaults::list("sweep.integrations");
     let live: Vec<&str> = ids.iter().copied().filter(|id| super::shared::mode_of(home, env, id) != Mode::Off).collect();
     if live.is_empty() {

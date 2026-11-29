@@ -437,7 +437,7 @@ fn finish_then_fail(
     }
     let (slots, running): (Vec<usize>, Vec<node::Running>) = started.into_iter().unzip();
     for (i, f) in slots.iter().zip(node::finish(running)) {
-        if f.fate == node::Fate::Ran && !slot_flag(&shadow, *i) {
+        if f.fate == node::Fate::Ran && !slot_flag(shadow, *i) {
             put(&mut done, *i, f.result);
         }
     }

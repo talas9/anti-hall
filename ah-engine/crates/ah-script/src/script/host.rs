@@ -1739,7 +1739,7 @@ fn session_counts(rows: &[crate::storage::BlockRow], marks: &[(String, u64)], se
     serde_json::json!({"current": current, "top": top, "last": last}).to_string()
 }
 
-#[cfg(any(test, feature = "test-hooks"))]
+#[cfg(test)]
 mod session_blocks_tests {
     use super::*;
     use crate::checks::guardkit::state::MemoryState;

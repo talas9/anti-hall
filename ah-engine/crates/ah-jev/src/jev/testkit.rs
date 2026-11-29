@@ -1,4 +1,5 @@
 //! Test doubles shared by the Jev unit tests: a scripted transport.
+#![allow(clippy::unwrap_used, clippy::expect_used)] // test support: a panic is the failure report
 use super::transport::{NetError, RawResponse, Request, Transport};
 use std::path::Path;
 use std::sync::{Arc, Mutex};

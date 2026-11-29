@@ -139,6 +139,25 @@ pub fn replace(tmp: impl AsRef<Path>, path: impl AsRef<Path>, style: Style) -> s
     renamed
 }
 
+/// Append one JSON line; a failure loses the line, never the action's result.
+pub fn append_line(path: &Path, rec: &serde_json::Value) {
+    if let Some(d) = path.parent() {
+        crate::discard::harmless(std::fs::create_dir_all(d)); // keep: the open below reports the failure
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        crate::discard::harmless(writeln!(f, "{rec}")); // keep: a lost log line never changes an action
+    }
+}
+
+/// Write `text` to `path` through a temp file and a rename (best effort).
+pub fn write_atomic(path: &Path, text: &str) {
+    if let Some(d) = path.parent() {
+        crate::discard::harmless(std::fs::create_dir_all(d)); // keep: the write below reports the failure
+    }
+    crate::discard::harmless(write(path, text)); // keep: best effort, and the atomic writer removes its own staged temp on failure
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,22 +290,4 @@ mod tests {
         assert_eq!(entries(&d), vec!["state.json"]);
         crate::discard::harmless(std::fs::remove_dir_all(&d)); // keep: cleanup that raced; an absent file is the goal state
     }
-}
-
-/// Append one JSON line; a failure loses the line, never the action's result.
-pub fn append_line(path: &Path, rec: &serde_json::Value) {
-    if let Some(d) = path.parent() {
-        crate::discard::harmless(std::fs::create_dir_all(d)); // keep: the open below reports the failure
-    }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        crate::discard::harmless(writeln!(f, "{rec}")); // keep: a lost log line never changes an action
-    }
-}
-
-/// Write `text` to `path` through a temp file and a rename (best effort).
-pub fn write_atomic(path: &Path, text: &str) {
-    if let Some(d) = path.parent() {
-        crate::discard::harmless(std::fs::create_dir_all(d)); // keep: the write below reports the failure
-    }
-    crate::discard::harmless(write(path, text)); // keep: best effort, and the atomic writer removes its own staged temp on failure
 }

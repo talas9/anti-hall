@@ -306,12 +306,14 @@ pub enum Answer {
 }
 
 /// Upward slot: one exchange with the daemon over its socket (filled by `init()`).
-static SPOOL_EXCHANGE: std::sync::OnceLock<fn(&Path, &[u8], Duration) -> Answer> = std::sync::OnceLock::new();
+/// The signature of the exchange slot: socket, payload, deadline.
+type ExchangeFn = fn(&Path, &[u8], Duration) -> Answer;
+static SPOOL_EXCHANGE: std::sync::OnceLock<ExchangeFn> = std::sync::OnceLock::new();
 /// Upward slot: start the daemon for a client that found none, `true` when it was started (filled by `init()`).
 static SPOOL_START: std::sync::OnceLock<fn(&str) -> bool> = std::sync::OnceLock::new();
 
 /// Fill [`SPOOL_EXCHANGE`] and [`SPOOL_START`] (called by `init()`; the first call wins).
-pub fn install_client(exchange: fn(&Path, &[u8], Duration) -> Answer, start: fn(&str) -> bool) {
+pub fn install_client(exchange: ExchangeFn, start: fn(&str) -> bool) {
     crate::discard::harmless(SPOOL_EXCHANGE.set(exchange).map_err(|_| ())); // keep: already installed by an earlier init in this process
     crate::registry::filled("SPOOL_EXCHANGE");
     crate::discard::harmless(SPOOL_START.set(start).map_err(|_| ())); // keep: already installed by an earlier init in this process

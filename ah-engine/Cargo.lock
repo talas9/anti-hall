@@ -37,13 +37,11 @@ dependencies = [
  "memchr",
  "regex",
  "ring",
- "rquickjs",
  "rusqlite",
  "serde",
  "serde_json",
  "toml",
  "unicode-normalization",
- "ureq",
 ]
 
 [[package]]
@@ -184,13 +182,11 @@ dependencies = [
  "memchr",
  "regex",
  "ring",
- "rquickjs",
  "rusqlite",
  "serde",
  "serde_json",
  "toml",
  "unicode-normalization",
- "ureq",
 ]
 
 [[package]]
@@ -208,7 +204,6 @@ dependencies = [
  "memchr",
  "regex",
  "ring",
- "rquickjs",
  "rusqlite",
  "serde",
  "serde_json",
@@ -241,13 +236,11 @@ dependencies = [
  "memchr",
  "regex",
  "ring",
- "rquickjs",
  "rusqlite",
  "serde",
  "serde_json",
  "toml",
  "unicode-normalization",
- "ureq",
 ]
 
 [[package]]
@@ -297,13 +290,11 @@ dependencies = [
  "memchr",
  "regex",
  "ring",
- "rquickjs",
  "rusqlite",
  "serde",
  "serde_json",
  "toml",
  "unicode-normalization",
- "ureq",
 ]
 
 [[package]]
@@ -355,13 +346,11 @@ dependencies = [
  "memchr",
  "regex",
  "ring",
- "rquickjs",
  "rusqlite",
  "serde",
  "serde_json",
  "toml",
  "unicode-normalization",
- "ureq",
 ]
 
 [[package]]
@@ -382,13 +371,11 @@ dependencies = [
  "memchr",
  "regex",
  "ring",
- "rquickjs",
  "rusqlite",
  "serde",
  "serde_json",
  "toml",
  "unicode-normalization",
- "ureq",
 ]
 
 [[package]]

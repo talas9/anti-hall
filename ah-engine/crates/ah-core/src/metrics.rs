@@ -247,10 +247,12 @@ pub fn bump(name: &str, labels: &[(&str, &str)]) {
 /// Upward slot: whether this process is the daemon (the telemetry sink is installed); filled by `init()`. Empty: not the daemon.
 static METRICS_IN_DAEMON: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
 /// Upward slot: queue a `counter` telemetry event for the daemon's inbox; filled by `init()`. Empty: the count is dropped.
-static METRICS_EMIT: std::sync::OnceLock<fn(&str, &[(&str, &str)], u64)> = std::sync::OnceLock::new();
+/// The signature of the emit slot: counter name, labels, increment.
+type EmitFn = fn(&str, &[(&str, &str)], u64);
+static METRICS_EMIT: std::sync::OnceLock<EmitFn> = std::sync::OnceLock::new();
 
 /// Fill the telemetry sink slots (called by `init()`; the first call wins).
-pub fn install_sink(in_daemon: fn() -> bool, emit: fn(&str, &[(&str, &str)], u64)) {
+pub fn install_sink(in_daemon: fn() -> bool, emit: EmitFn) {
     crate::discard::harmless(METRICS_IN_DAEMON.set(in_daemon).map_err(|_| ())); // keep: already installed by an earlier init in this process
     crate::discard::harmless(METRICS_EMIT.set(emit).map_err(|_| ())); // keep: already installed by an earlier init in this process
     crate::registry::filled("METRICS_IN_DAEMON");

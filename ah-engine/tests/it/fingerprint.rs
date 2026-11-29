@@ -14,7 +14,7 @@ fn fingerprint(root: &Path) -> String {
 fn touching_a_workspace_member_changes_the_fingerprint() {
     // A miniature engine tree: the real script, so the check is on its input list, not on a copy of it.
     let tmp = std::env::temp_dir().join(format!("ah-fp-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp); // a leftover of a crashed run of this test; the path is private to it
+    ah_engine::discard::harmless(std::fs::remove_dir_all(&tmp)); // a leftover of a crashed run of this test; the path is private to it
     let root = tmp.join("ah-engine");
     std::fs::create_dir_all(root.join("scripts")).unwrap();
     std::fs::create_dir_all(root.join("src")).unwrap();

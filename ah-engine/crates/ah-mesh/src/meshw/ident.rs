@@ -1114,6 +1114,7 @@ pub fn reader_nonce_from(home: &Path, start: i64) -> Option<String> {
 /// Test helpers for the bounded-read tests: a FIFO in a scratch directory and a run that fails when it blocks.
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod fifo_kit {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test support: a panic is the failure report
     use std::path::{Path, PathBuf};
 
     /// Runs `f` on a thread and returns its answer; fails when it takes longer than the bound (a read blocked on a FIFO).

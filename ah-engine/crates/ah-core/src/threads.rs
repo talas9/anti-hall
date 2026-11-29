@@ -174,10 +174,12 @@ pub use os::parse_stat;
 
 /// Upward slot: the work counters of the subsystems above this layer (`dswire_*`, the probe and git counters), as name/value pairs;
 /// filled by `init()`. Empty: those counters are absent.
-static THREADS_PROBES: std::sync::OnceLock<fn(&mut dyn FnMut(&str, u64))> = std::sync::OnceLock::new();
+/// The signature of the probes slot: it calls the given sink once per name/value pair.
+pub type ProbesFn = fn(&mut dyn FnMut(&str, u64));
+static THREADS_PROBES: std::sync::OnceLock<ProbesFn> = std::sync::OnceLock::new();
 
 /// Fill [`THREADS_PROBES`] (called by `init()`; the first call wins).
-pub fn install_probes(f: fn(&mut dyn FnMut(&str, u64))) {
+pub fn install_probes(f: ProbesFn) {
     crate::discard::harmless(THREADS_PROBES.set(f).map_err(|_| ())); // keep: already installed by an earlier init in this process
     crate::registry::filled("THREADS_PROBES");
 }

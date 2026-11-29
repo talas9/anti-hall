@@ -16,7 +16,7 @@ fn plugin_copy(tag: &str) -> PathBuf {
         }
     }
     let base = crate::common::testtmp::path(format!("ah-defaults-load-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
+    ah_engine::discard::harmless(std::fs::remove_dir_all(&base));
     let root = base.join("plugin");
     let src = ah_engine::repo::root().join("../plugins/anti-hall");
     let node = ah_engine::repo::root().join("../plugins/anti-hall-node");
@@ -46,7 +46,7 @@ fn a_key_read_through_a_helper_cannot_go_missing() {
         replace_table(&root, file, name, "");
         let e = load_from(&root, None, None).err().unwrap_or_else(|| panic!("a plugin without {name} must be rejected"));
         assert_eq!((e.code, e.key.as_str()), ("missing_key", name), "{e}");
-        let _ = std::fs::remove_dir_all(&root);
+        ah_engine::discard::harmless(std::fs::remove_dir_all(&root));
     }
 }
 
@@ -66,7 +66,7 @@ fn a_wrong_type_or_out_of_range_value_is_rejected_not_read() {
         replace_table(&root, file, key, with);
         let e = load_from(&root, None, None).err().unwrap_or_else(|| panic!("{key} = {with:?} must be rejected"));
         assert_eq!((e.code, e.key.as_str()), (code, key), "{e}");
-        let _ = std::fs::remove_dir_all(&root);
+        ah_engine::discard::harmless(std::fs::remove_dir_all(&root));
     }
 }
 

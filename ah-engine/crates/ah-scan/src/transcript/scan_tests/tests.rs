@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)] // test support: a panic is the failure report
 use super::*;
 
 /// Public item of the extracted core crate (#848).

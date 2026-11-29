@@ -1,4 +1,5 @@
 //! Test support shared by the handover and Codex checks: a throw-away sandbox with its own home directory.
+#![allow(clippy::unwrap_used, clippy::expect_used)] // test support: a panic is the failure report
 use crate::reqenv::RequestEnv;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};

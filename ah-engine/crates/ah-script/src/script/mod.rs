@@ -41,7 +41,6 @@
 // - an unreadable optional file or directory is the same as an absent one
 // A failure that must be seen goes through `crate::discard` instead.
 
-pub use ah_tasks::script::*;
 pub mod evidence_cache;
 pub mod evidence_walk;
 pub mod host;

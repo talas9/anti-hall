@@ -177,10 +177,12 @@ pub trait Answer {
 }
 
 /// Upward slot: the newest lines of a transcript, cut down to the keep list (filled by `init()`).
-static FUNNEL_TAIL: std::sync::OnceLock<fn(&str, f64, f64, &str, f64) -> Option<String>> = std::sync::OnceLock::new();
+/// The signature of the tail slot (the script host's log tail).
+type TailFn = fn(&str, f64, f64, &str, f64) -> Option<String>;
+static FUNNEL_TAIL: std::sync::OnceLock<TailFn> = std::sync::OnceLock::new();
 
 /// Fill [`FUNNEL_TAIL`] (called by `init()`; the first call wins).
-pub fn install_tail(f: fn(&str, f64, f64, &str, f64) -> Option<String>) {
+pub fn install_tail(f: TailFn) {
     crate::discard::harmless(FUNNEL_TAIL.set(f).map_err(|_| ())); // keep: already installed by an earlier init in this process
     crate::registry::filled("FUNNEL_TAIL");
 }

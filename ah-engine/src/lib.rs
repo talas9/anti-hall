@@ -121,14 +121,14 @@ fn spool_exchange(sock: &std::path::Path, payload: &[u8], deadline: std::time::D
 fn work_probes(put: &mut dyn FnMut(&str, u64)) {
     use std::sync::atomic::Ordering::Relaxed;
     for (k, n) in dswire::watching::work::snapshot() {
-        put(&format!("dswire_{k}"), n as u64);
+        put(&format!("dswire_{k}"), n);
     }
     put("dswire_reconciles", dswire::global().map_or(0, |w| w.reconciles()) as u64);
-    put("probe_files_read", devswarm_rt::sources::PROBE_FILES_READ.load(Relaxed) as u64);
-    put("probe_cache_hits", devswarm_rt::sources::PROBE_CACHE_HITS.load(Relaxed) as u64);
-    put("probe_bytes_read", devswarm_rt::sources::PROBE_BYTES_READ.load(Relaxed) as u64);
-    put("git_runs", dswire::facts::GIT_RUNS.load(Relaxed) as u64);
-    put("git_cache_hits", dswire::facts::GIT_CACHE_HITS.load(Relaxed) as u64);
+    put("probe_files_read", devswarm_rt::sources::PROBE_FILES_READ.load(Relaxed));
+    put("probe_cache_hits", devswarm_rt::sources::PROBE_CACHE_HITS.load(Relaxed));
+    put("probe_bytes_read", devswarm_rt::sources::PROBE_BYTES_READ.load(Relaxed));
+    put("git_runs", dswire::facts::GIT_RUNS.load(Relaxed));
+    put("git_cache_hits", dswire::facts::GIT_CACHE_HITS.load(Relaxed));
 }
 
 
@@ -158,9 +158,6 @@ pub use ah_scan::*;
 pub use ah_ipc::*;
 pub use ah_jev::*;
 pub use ah_mesh::*;
-pub use ah_script::*;
-pub use ah_agents::*;
-pub use ah_checks::*;
 pub use ah_ops::*;
 pub use ah_checks::checks;
 pub use ah_daemon::dispatch;

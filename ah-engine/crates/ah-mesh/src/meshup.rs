@@ -7,13 +7,18 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::OnceLock;
 
+/// The native-wake signature: `(home, recipient, session, env, text)` to what was woken.
+pub type NativeWakeFn = fn(&Path, &str, &str, &HashMap<String, String>, Option<&str>) -> Option<Value>;
+/// The status-line upgrade signature: `(home, cwd, env, dry)` to `(status, report text)` rows.
+pub type UpgradeCommandsFn = fn(&str, &str, &BTreeMap<String, String>, bool) -> Vec<(&'static str, String)>;
+
 /// What a mesh send / verb needs to wake an agent.
 #[derive(Clone, Copy)]
 pub struct MeshWake {
     /// The merged wake verb (`agents::wake::run_merged`); the exit code.
     pub run_merged: fn(&Parsed, bool) -> i32,
     /// The native wake of a recipient (`agents::native_wake::wake`); `None` when nothing was woken.
-    pub wake: fn(&Path, &str, &str, &HashMap<String, String>, Option<&str>) -> Option<Value>,
+    pub wake: NativeWakeFn,
 }
 
 /// What the migration and the arm check need from the upgrade code.
@@ -28,7 +33,7 @@ pub struct MeshUpgrade {
     /// `operator::install_codex::write_changed`: write a file only when its content changed (or report that it would).
     pub write_changed: fn(&Path, &str, bool) -> Result<bool, String>,
     /// `ops::slcfg::upgrade_commands`: the status-line command upgrades as `(status, report text)` rows.
-    pub upgrade_commands: fn(&str, &str, &BTreeMap<String, String>, bool) -> Vec<(&'static str, String)>,
+    pub upgrade_commands: UpgradeCommandsFn,
 }
 
 static MESH_WAKE: OnceLock<MeshWake> = OnceLock::new();

@@ -14,6 +14,7 @@
 //! (its UTC / local calendar day) or `{LSTART:..}` (the local time as `ps -o lstart=` prints it). An answer is stored with the same
 //! tokens, so the corpus does not depend on the day it is replayed. A case that places events at the real moment (`{NOW-5000}`,
 //! `{ISO}`, `{DATE}`, no colon) or sets `normTs` runs at the real clock instead.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test support: a panic is the failure report
 use super::*;
 use serde_json::json;
 use std::collections::BTreeMap;
