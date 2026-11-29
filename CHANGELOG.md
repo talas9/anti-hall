@@ -15,6 +15,7 @@ Ships engine 0.3.37. Highlights:
 - `ah-engine metrics` no longer says "no daemon" for large rollups (the reply is capped and marked truncated); `doctor --quiet` names failing checks and waits briefly for a restarting engine.
 - DevSwarm parent gate: scope briefs parse to real path globs (punctuation and backticks stripped, `dir/` means everything under it, an unparsed scope says so), and files that only arrived through a merge of the base no longer count as the child's edits; it also keeps currently flagged items when trimming its memory (no re-block).
 - Task guard: the re-confirm hint fits inline again and names both ways to satisfy it. Heavy-command golden coverage restored.
+- Settings CLI: `afk.*`, `handover.*` and task-window settings are now settable; safety switches (commit audit and credit checks, transcript protection) need `--confirmed`. The Codex engine-rules skill no longer lists Claude-only rules.
 - Guard fixes: the cache-time-limit guard reads the session's real cache TTL; "similar bugs" fires only after a real edit (including `sed -i` and `git apply`); a helper agent's test run counts as evidence only from its own runner output, not its prose; read-only research briefs get one consistent route, while rollback, credentials and deploy keep the stronger model.
 
 ## 0.307.1
