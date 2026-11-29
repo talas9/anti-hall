@@ -59,8 +59,8 @@ const ALLOW: &[(&str, &str)] = &[
         "`process_env`, the environment a `claude -p` judge child is spawned with (Node: spawn with process.env). Only a one-shot process (`ah-engine check`, `ah-engine jev triage`) makes a judge call, never the daemon (`judge::blocking_calls_allowed`), so this process's environment is the hook's own",
     ),
     (
-        "src/ops/mod.rs",
-        "the operator command-line tools (`settings`, `defect`, `statusline`): one-shot processes whose own environment IS the caller's, snapshotted once at the command line (the daemon is not involved, D76)",
+        "src/envsnap.rs",
+        "`env_snapshot`, moved down from `ops` (#848): the operator command-line tools' one-shot processes, whose own environment IS the caller's, snapshotted once at the command line (the daemon is not involved, D76)",
     ),
     (
         "src/meshw/simple.rs",
