@@ -416,12 +416,8 @@ value = { section = "guards", key = "claimEvidenceHelperEvidence", type = "boole
 doc = "Where a helper agent's own transcript lies. Placeholders: {dir} (the main transcript's directory), {session} (its file name without .jsonl), {agent} (the agent id)."
 value = "{dir}/{session}/subagents/agent-{agent}.jsonl"
 
-[claim_evidence.helper_agent_marker_re]
-doc = "Regex (Rust syntax, case-insensitive) that ends right before the agent id in an Agent call's result (the host writes 'agentId: <id>')."
-value = 'agentId:[ \t]*'
-
 [claim_evidence.helper_agent_id_re]
-doc = "Regex (Rust syntax, case-insensitive) of the agent id that follows the marker (claim_evidence.helper_agent_marker_re)."
+doc = "Regex (Rust syntax, case-insensitive) the whole toolUseResult.agentId must match, the id the host wrote on the Agent call's row."
 value = '^[a-z0-9]{8,40}'
 
 [claim_evidence.helper_evidence_tools]

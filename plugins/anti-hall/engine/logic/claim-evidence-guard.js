@@ -276,12 +276,12 @@ function ceCountFired(rule) {
   ah.advisory('claim_evidence', 'fired_' + rule);
 }
 
-// The tool calls of the last `n` of the transcript as [command, output text, tool name, errored] (command '' for a call without one, output '' when the
+// The tool calls of the last `n` of the transcript as [command, output text, tool name, errored, host agentId] (command '' for a call without one, output '' when the
 // result is not in the window), in order: the output a call returned is the tool_result block that names its tool_use id.
 function ceTurnCalls(tp, n) {
   var lines = ah.fs.tailLines(tp, ah.cfgNum('claim_ledger.window_bytes'), true, ['tool_use', 'tool_result']);
   if (lines === null) return null;
-  var uses = [], outs = {}, errs = {};
+  var uses = [], outs = {}, errs = {}, aids = {};
   for (var i = 0; i < lines.length; i++) {
     var e;
     try { e = JSON.parse(lines[i]); } catch (x) { continue; }
@@ -295,21 +295,22 @@ function ceTurnCalls(tp, n) {
         var t = typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map(function (x) { return x && typeof x.text === 'string' ? x.text : ''; }).join('\n') : '';
         outs[b.tool_use_id] = t;
         if (b.is_error === true) errs[b.tool_use_id] = true;
+        // the host writes the spawned agent's id into the ROW's toolUseResult; the result text is the helper's own words
+        if (e.toolUseResult && typeof e.toolUseResult.agentId === 'string') aids[b.tool_use_id] = e.toolUseResult.agentId;
       }
     }
   }
-  return uses.slice(Math.max(0, uses.length - n)).map(function (u) { return [u.cmd, typeof outs[u.id] === 'string' ? outs[u.id] : '', u.name, errs[u.id] === true]; });
+  return uses.slice(Math.max(0, uses.length - n)).map(function (u) { return [u.cmd, typeof outs[u.id] === 'string' ? outs[u.id] : '', u.name, errs[u.id] === true, typeof aids[u.id] === 'string' ? aids[u.id] : '']; });
 }
 
 // The Bash output of a helper agent's OWN transcript (<dir>/<session>/subagents/agent-<id>.jsonl, claim_evidence.helper_transcript_tpl), joined;
-// the agent id is read from the Agent call's result (claim_evidence.helper_agent_marker_re, helper_agent_id_re). null when the id, the
-// transcript or its tool results cannot be read: the helper's own prose is never evidence, so the claim stays held.
-function ceHelperBashOut(tp, agentResult) {
-  var mk = ah.re.find(ah.cfg('claim_evidence.helper_agent_marker_re'), 'i', agentResult);
-  if (!mk) return null;
-  var rest = agentResult.slice(mk[1]), idm = ah.re.find(ah.cfg('claim_evidence.helper_agent_id_re'), 'i', rest);
-  if (!idm) return null;
-  var id = rest.slice(idm[0], idm[1]), sl = tp.lastIndexOf('/'), dir = sl >= 0 ? tp.slice(0, sl) : '.', file = sl >= 0 ? tp.slice(sl + 1) : tp;
+// the agent id is the host-written toolUseResult.agentId of the Agent call's row (claim_evidence.helper_agent_id_re, whole string), never the result text
+// (the helper writes that and could name a sibling). null when the id, the transcript or its tool results cannot be read: the claim stays held.
+function ceHelperBashOut(tp, agentId) {
+  if (typeof agentId !== 'string' || agentId === '') return null;
+  var idm = ah.re.find(ah.cfg('claim_evidence.helper_agent_id_re'), 'i', agentId);
+  if (!idm || idm[0] !== 0 || idm[1] !== agentId.length) return null;
+  var id = agentId, sl = tp.lastIndexOf('/'), dir = sl >= 0 ? tp.slice(0, sl) : '.', file = sl >= 0 ? tp.slice(sl + 1) : tp;
   var path = String(ah.cfg('claim_evidence.helper_transcript_tpl')).replace('{dir}', dir).replace('{session}', file.replace(/\.jsonl$/, '')).replace('{agent}', id);
   var sub = ceTurnCalls(path, ah.cfgNum('claim_evidence.helper_scan_calls'));
   if (sub === null) return null;
@@ -336,7 +337,7 @@ function ceLogReadBacks(claim, tp, tools) {
     if (helpers.indexOf(calls[i][2]) >= 0) {
       // a helper agent's evidence is its OWN Bash output (the subagent transcript), never the prose it hands back; unreadable = no evidence
       if (calls[i][3] === true || !ah.settings.bool('claim_evidence.helper_evidence')) continue;
-      var hout = ceHelperBashOut(tp, calls[i][1]);
+      var hout = ceHelperBashOut(tp, calls[i][4]);
       if (hout === null) continue;
       var hf = ceNums(failRes, re, hout), hFail = false, hk;
       for (hk in hf.map) if (Number(hk) > 0) hFail = true;

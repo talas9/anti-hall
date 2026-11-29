@@ -92,7 +92,7 @@ fn helper_transcript_with(d: &std::path::Path, prose: &str, sub: Option<&str>, r
     let rows = [
         json!({"type":"user","message":{"role":"user","content":"run the tests"}}),
         json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"u1","name":"Agent","input":{"prompt":"run the tests"}}]}}),
-        json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"u1","content":result}]}}),
+        json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"u1","content":result}]},"toolUseResult":{"status":"completed","agentId":agent}}),
         json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}]}}),
     ];
     std::fs::write(&tp, rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();
@@ -124,6 +124,24 @@ fn helper_evidence_needs_the_runner_line_in_the_helpers_own_bash_result() {
     let off = RequestEnv::from_pairs([("HOME", d.to_str().unwrap()), ("ANTIHALL_CLAIM_EVIDENCE_HELPER_EVIDENCE", "0")]);
     let got = script::run_forced("claim-evidence-guard", &json!({"session_id":"gc","last_assistant_message":"3101 passed","transcript_path":own2}), &json!({}), "Stop", &off).expect("shipped script").expect("script verdict");
     assert!(matches!(&got, Verdict::Block(_)) || matches!(&got, Verdict::Exact(e) if e.out.contains("block")), "the switch off: a helper never backs a figure");
+    std::fs::remove_dir_all(d).unwrap(); // keep: scratch test directory only
+}
+
+#[test]
+fn a_helper_cannot_borrow_a_siblings_transcript_by_naming_its_id_in_prose() {
+    let d = scratch("helper-spoof");
+    // the sibling's transcript holds a passing runner line; the spoofer's own has none and its prose names the sibling
+    let sib = helper_transcript_with(&d, "done", Some("=== 4242 passed in 1.0s ==="), "x");
+    let sib_id = std::fs::read_dir(d.join(sib.file_stem().unwrap()).join("subagents")).unwrap().next().unwrap().unwrap().file_name().to_string_lossy().trim_start_matches("agent-").trim_end_matches(".jsonl").to_string();
+    let spoof = helper_transcript_with(&d, &format!("agentId: {sib_id}"), Some("compiling..."), "4242 passed");
+    // put the sibling's transcript where the spoofer's session would find it
+    let sdir = d.join(spoof.file_stem().unwrap()).join("subagents");
+    std::fs::copy(d.join(sib.file_stem().unwrap()).join("subagents").join(format!("agent-{sib_id}.jsonl")), sdir.join(format!("agent-{sib_id}.jsonl"))).unwrap();
+    assert!(stop("claim-evidence-guard", &d, &spoof, "4242 passed"), "an agentId named in the helper's prose is not the host's: held");
+    // no host field at all: held even though the prose names a readable id
+    let text = std::fs::read_to_string(&spoof).unwrap().lines().map(|l| { let mut v: Value = serde_json::from_str(l).unwrap(); v.as_object_mut().unwrap().remove("toolUseResult"); v.to_string() }).collect::<Vec<_>>().join("\n") + "\n";
+    std::fs::write(&spoof, text).unwrap();
+    assert!(stop("claim-evidence-guard", &d, &spoof, "4242 passed"), "no toolUseResult.agentId: held, no prose fallback");
     std::fs::remove_dir_all(d).unwrap(); // keep: scratch test directory only
 }
 
