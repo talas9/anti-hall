@@ -27,12 +27,13 @@ pub mod mesh_events;
 pub mod pulse;
 mod query;
 
-pub use describe::{coverage, describe};
+pub use describe::{coverage, describe, install_docs};
 pub use manage::{Written, history, reset, set, undo};
 pub use query::{Page, query};
 
 use crate::checks::jsport::json::J;
-use crate::cli::{Parsed, human};
+use crate::cli::Parsed;
+use crate::cli::human;
 use crate::defaults;
 use serde_json::{Map, Value};
 

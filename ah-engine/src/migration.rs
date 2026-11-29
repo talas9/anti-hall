@@ -161,12 +161,27 @@ fn verb_status(name: &str, status: &str) -> (Option<&'static str>, Vec<String>) 
     if left.is_empty() { (Some(native()), left) } else { (Some(partial()), left) }
 }
 
+/// Upward slot: the command registry as (name, status word) rows (filled by `init()`; the registry lives in the command line).
+static MIGRATION_COMMANDS: std::sync::OnceLock<fn() -> Vec<(String, String)>> = std::sync::OnceLock::new();
+
+/// Fill [`MIGRATION_COMMANDS`] (called by `init()`; the first call wins).
+pub fn install_commands(commands: fn() -> Vec<(String, String)>) {
+    crate::discard::harmless(MIGRATION_COMMANDS.set(commands).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("MIGRATION_COMMANDS");
+}
+
 fn verbs() -> Vec<Entry> {
-    crate::cli::commands()
-        .into_iter()
-        .map(|c| {
-            let (status, why) = verb_status(&c.name, &c.status);
-            Entry { kind: word("opcli.migration_kind_verb"), name: c.name, status, why }
+    let rows = match MIGRATION_COMMANDS.get() {
+        Some(f) => f(),
+        None => {
+            crate::registry::missing_slot("MIGRATION_COMMANDS"); // an empty slot reports no verbs
+            Vec::new()
+        }
+    };
+    rows.into_iter()
+        .map(|(name, command_status)| {
+            let (status, why) = verb_status(&name, &command_status);
+            Entry { kind: word("opcli.migration_kind_verb"), name, status, why }
         })
         .collect()
 }

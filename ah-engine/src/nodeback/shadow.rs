@@ -8,7 +8,8 @@
 use super::ledger::{self, Row, ident};
 use crate::client::Outcome;
 use crate::defaults;
-use crate::dispatch::{Args, combine::HookResult, table::Entry};
+use crate::dispatch::combine::HookResult;
+use crate::dispatch::table::Entry;
 use crate::obs::counters::{self, Outcome as Acct};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -98,12 +99,12 @@ fn ended() -> bool {
 
 /// Decide, before the dispatch, whether this call may be followed. `None` = no (the shadow is off, over, or the event is not one it
 /// follows); the answer to a `Some` is final only in [`finish`], which knows the engine's verdict and the load.
-pub fn begin(args: &Args) -> Option<Armed> {
+pub fn begin(host: &str, event: &str, tool: Option<&str>) -> Option<Armed> {
     let mode = defaults::text("nodeback.shadow_mode");
     if mode != "sampled" && mode != "all" {
         return None;
     }
-    if !defaults::list("nodeback.shadow_events").contains(&args.event.as_str()) || ended() {
+    if !defaults::list("nodeback.shadow_events").contains(&event) || ended() {
         return None;
     }
     let sampled = mode == "all" || roll() < defaults::num("nodeback.shadow_sample_pct");
@@ -113,9 +114,9 @@ pub fn begin(args: &Args) -> Option<Armed> {
     CAPTURE.with(|c| *c.borrow_mut() = Some(Vec::new()));
     Some(Armed {
         inv: new_inv(),
-        host: ident(&args.host),
-        event: ident(&args.event),
-        tool: args.tool.as_deref().map(ident).unwrap_or_default(),
+        host: ident(host),
+        event: ident(event),
+        tool: tool.map(ident).unwrap_or_default(),
         sampled,
         started: Instant::now(),
     })

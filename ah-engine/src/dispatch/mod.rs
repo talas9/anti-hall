@@ -36,10 +36,11 @@ pub mod shellwords;
 pub mod shrink;
 pub mod spill;
 pub mod stopchan;
-pub mod stoploop;
 pub mod table;
 
-use crate::client::Outcome;
+pub use crate::client::stoploop;
+use crate::client::{Outcome, guarded, log_unanswered, path_open};
+pub use crate::client::{closed, no_node_answer};
 use crate::discard::Logged;
 use crate::error::DispatchError;
 use crate::{defaults, health};
@@ -122,11 +123,6 @@ fn ask_daemon_for(meta: &Meta, raw: &str, guard: bool) -> Option<Vec<(String, An
     let answers = ask_daemon(meta, raw, true);
     crate::client::set_guard_call(false);
     answers
-}
-
-/// True for an event whose hooks can block: a deferral there fails closed.
-fn guarded(event: &str) -> bool {
-    defaults::list("dispatch.guard_events").contains(&event)
 }
 
 struct PayloadInput {
@@ -392,31 +388,10 @@ pub fn sweep_stale_spool() {
     }
 }
 
-fn log_unanswered(event: &str, why: &str) {
-    // the state dir may not exist yet (no daemon ever ran here); the deferral must still be on record
-    crate::discard::harmless(crate::limits::ensure_private_dir(&crate::paths::dir())); // keep: a failure surfaces at the next create in that directory
-    health::log_event("dispatch_defer", event, &defaults::render("dispatch.msg_defer", &[("why", &why)]));
-}
-
 /// The answer for a guard event whose Node hooks cannot run: block (exit 2), never a silent allow. See [`closed`] for the
 /// Stop events, which must not block forever.
 pub fn fail_closed(event: &str, why: &str) -> Outcome {
     closed(event, None, why)
-}
-
-/// [`fail_closed`] with the payload at hand. On Stop and SubagentStop the block is bounded ([`stoploop`]): `stop_hook_active`
-/// true, or too many consecutive blocks in the session, fails OPEN with a log and a note, because a block there that can
-/// never clear keeps the agent from finishing.
-pub fn closed(event: &str, payload: Option<&Value>, why: &str) -> Outcome {
-    log_unanswered(event, why);
-    if stoploop::is_stop_event(event)
-        && let stoploop::Verdict::Open(note) = stoploop::judge(event, payload, why)
-    {
-        health::log_event("dispatch_stop_open", event, &note);
-        return Outcome { out: String::new(), code: 0, err: format!("{note}\n") };
-    }
-    let key = if stoploop::is_stop_event(event) { "dispatch.msg_fail_closed_stop" } else { "dispatch.msg_fail_closed" };
-    Outcome { out: String::new(), code: 2, err: format!("{}\n", defaults::render(key, &[("event", &event), ("why", &why)])) }
 }
 
 /// The answer when an infrastructure fault keeps the dispatcher from deciding (a hook the OS would not start, stdin that
@@ -424,11 +399,6 @@ pub fn closed(event: &str, payload: Option<&Value>, why: &str) -> Outcome {
 /// failure mode answers ([`no_node_answer`]), logged with its reason. There is no Node to hand the event to.
 pub fn infra_answer(event: &str, why: &str) -> Outcome {
     no_node_answer(event, None, "infra", why).unwrap_or_else(|| Outcome { out: String::new(), code: 0, err: String::new() })
-}
-
-/// Whether `dispatch.failure_mode` lets a guard event through on `path` (a path not listed is closed).
-fn path_open(path: &str) -> bool {
-    defaults::raw("dispatch.failure_mode").get(path).and_then(|v| v.as_str()).unwrap_or("closed") == "open"
 }
 
 /// Whether a no-answer caused by load lets a guard event through (`dispatch.failure_mode`, path `capacity`): the daemon shed the
@@ -990,31 +960,6 @@ pub(crate) fn capacity_pass(event: &str, why: &str) {
     crate::telemetry::emit::event(crate::telemetry::emit::no_node_path("capacity", event, crate::telemetry::event::Outcome::Allow));
     crate::discard::harmless(crate::limits::ensure_private_dir(&crate::paths::dir())); // keep: a failure surfaces at the next create in that directory
     health::log_event("dispatch_no_node_open", event, &defaults::render("dispatch.msg_no_node_event", &[("path", &"capacity"), ("why", &why)]));
-}
-
-/// The answer of a path the engine cannot decide (`path`: `budget`, `infra` or `panic`). An event that cannot block skips its
-/// hooks (logged, counted, one stderr line); a guard event follows `dispatch.failure_mode` for the path: `closed` blocks
-/// ([`closed`], bounded on Stop), `open` lets the call through with a loud stderr line. Every answer is logged and counted
-/// in telemetry as the `dispatcher-<path>` hook. Always `Some` (the launcher client still calls it as an `Option`).
-pub fn no_node_answer(event: &str, payload: Option<&Value>, path: &str, why: &str) -> Option<Outcome> {
-    crate::obs::counters::handback_why(crate::obs::counters::Handback::Abandoned, &format!("dispatch:{path}"), &format!("{event}: {why}"));
-    use crate::telemetry::event::Outcome as T;
-    let guard = guarded(event);
-    let closed_mode = guard && !path_open(path);
-    let (kind, outcome, msg) = if !guard {
-        ("dispatch_no_node_skipped", T::Skip, "dispatch.msg_no_node_skipped")
-    } else if closed_mode {
-        ("dispatch_no_node_closed", T::Block, "")
-    } else {
-        ("dispatch_no_node_open", T::Allow, "dispatch.msg_no_node_open")
-    };
-    crate::telemetry::emit::event(crate::telemetry::emit::no_node_path(path, event, outcome));
-    crate::discard::harmless(crate::limits::ensure_private_dir(&crate::paths::dir())); // keep: a failure surfaces at the next create in that directory
-    health::log_event(kind, event, &defaults::render("dispatch.msg_no_node_event", &[("path", &path), ("why", &why)]));
-    if closed_mode {
-        return Some(closed(event, payload, why));
-    }
-    Some(Outcome { out: String::new(), code: 0, err: format!("{}\n", defaults::render(msg, &[("event", &event), ("why", &why)])) })
 }
 
 /// The answer when the event's budget passes before every entry could start. While nothing has happened yet (no hook started and no
@@ -1703,7 +1648,7 @@ pub fn hook_main(args: &[String]) -> i32 {
         }
         // Non-guard events cannot block; keep matching Node's replacement-character decode there.
         let raw = String::from_utf8_lossy(raw_bytes).to_string();
-        let followed = crate::nodeback::shadow::begin(&a);
+        let followed = crate::nodeback::shadow::begin(&a.host, &a.event, a.tool.as_deref());
         let o = crate::failopen::with_notice(&raw, &a.host, &a.event, run_inner(&raw, &a, payload.file.as_ref(), !over_cap && utf8.is_ok()));
         crate::telemetry::emit::flush(); // the health notice's Stop-channel count (GH #540) is queued after the dispatch's own flush
         crate::discard::harmless(std::io::stderr().write_all(o.err.as_bytes())); // keep: a closed pipe leaves nobody to tell

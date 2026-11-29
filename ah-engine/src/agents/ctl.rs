@@ -153,7 +153,7 @@ pub fn run_send(p: &Parsed) -> i32 {
     } else {
         ("progress-request", send(&id, Send::Progress))
     };
-    crate::web::actions::finish(p, "agent", action, &id, false, done.map_err(|e| (false, e)))
+    crate::obs::actproc::finish(p, "agent", action, &id, false, done.map_err(|e| (false, e)))
 }
 
 /// The transcript file the tracker follows for agent `id` (from the last tick's state), when it has one.

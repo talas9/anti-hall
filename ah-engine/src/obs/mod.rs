@@ -4,6 +4,7 @@
 //! * [`trace`]: a small always-on ring of the latest records, dumped on request and when a hard limit trips.
 //! * [`counters`]: per-site hand-back counters and uniform duty / stage accounting, kept by every process.
 //! * [`diagverbs`]: the `diag <topic>` reports that read state the engine already has.
+pub mod actproc;
 pub mod counters;
 pub mod diagverbs;
 pub mod profile;

@@ -183,6 +183,9 @@ pub fn init() {
             due: setup::jev_setup::review::hook_review_due,
             shown: setup::jev_setup::review::hook_reminder_shown,
         });
+        client::install_kickstart(setup::supervise::kickstart);
+        migration::install_commands(|| cli::commands().into_iter().map(|c| (c.name, c.status)).collect());
+        web::install_docs(docs::json);
         procwatch::shared::install_settings(checks::guardkit::settings::get_bool, checks::guardkit::settings::get_number, checks::guardkit::settings::get_enum);
     });
 }
