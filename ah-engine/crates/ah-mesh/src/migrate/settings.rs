@@ -99,9 +99,68 @@ pub fn entries() -> &'static [Entry] {
     })
 }
 
-/// `findSetting(section, key)`.
+/// The settings the engine reads from `settings.json` (`<section>.<key>`) that the Node schema does not list (afk.*, handover.*,
+/// guards.taskWindow*, ...), as store entries built from their plugin defaults descriptors (`section`, `key`, `default`, `kind`,
+/// `env`, `aliases`, `min`, `max`, `values`). The descriptor is what the engine itself resolves a value from, so the CLI reads and
+/// writes exactly what the engine reads. A descriptor without `kind` is typed by its default.
+fn descriptor_entries() -> &'static [Entry] {
+    static ALL: OnceLock<Vec<Entry>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut out = Vec::new();
+        for e in defaults::all().iter() {
+            let v = &e.value;
+            let (section, key) = (v.str_field("section"), v.str_field("key"));
+            if section.is_empty() || key.is_empty() || v.get("default").is_none() || !seen.insert((section, key)) {
+                continue;
+            }
+            let d = v.get("default");
+            let ty = match v.str_field("kind") {
+                "bool" | "boolean" => "boolean",
+                "num" => "number",
+                "enum" => "enum",
+                "str" => "string",
+                _ if d.is_some_and(|d| d.as_bool().is_some()) => "boolean",
+                _ if d.is_some_and(|d| d.as_integer().is_some()) => "number",
+                _ if d.is_some_and(|d| d.as_str().is_some()) => "string",
+                _ => continue,
+            };
+            let default = d.and_then(|d| match ty {
+                "boolean" => d.as_bool().map(J::Bool),
+                "number" => d.as_integer().map(|n| J::Num(n as f64)),
+                _ => d.as_str().map(|s| J::Str(s.to_string())),
+            });
+            let num = |k: &str| v.get(k).and_then(|x| x.as_integer()).map(|n| n as f64);
+            let name = |k: &str| Some(v.str_field(k)).filter(|s| !s.is_empty()).map(str::to_string);
+            out.push(Entry {
+                section: section.to_string(),
+                key: key.to_string(),
+                ty: ty.to_string(),
+                default,
+                min: num("min"),
+                max: num("max"),
+                exclusive_min: None,
+                reject_below_min: false,
+                integer: false,
+                values: v.get("values").map(|x| x.strings().into_iter().map(str::to_string).collect()).unwrap_or_default(),
+                env: name("env"),
+                env_aliases: v.get("aliases").map(|x| x.strings().into_iter().map(str::to_string).collect()).unwrap_or_default(),
+                plugin_option: None,
+                headline: false,
+                home_only: false,
+                locked: false,
+                safety_direction: None,
+                legacy_file: None,
+                legacy_key: None,
+            });
+        }
+        out
+    })
+}
+
+/// `findSetting(section, key)`: the Node schema entry, else the entry built from the setting's plugin defaults descriptor.
 pub fn find(section: &str, key: &str) -> Option<&'static Entry> {
-    entries().iter().find(|e| e.section == section && e.key == key)
+    entries().iter().find(|e| e.section == section && e.key == key).or_else(|| descriptor_entries().iter().find(|e| e.section == section && e.key == key))
 }
 
 // ---- reading ----------------------------------------------------------------------------------------------------------
