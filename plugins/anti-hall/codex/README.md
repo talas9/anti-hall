@@ -186,6 +186,11 @@ Tool-hook advisory state (#709): the shared engine fingerprints advisory text wi
 
 `agents/ah-reviewer.toml`, `ah-critic.toml`, `ah-auditor.toml`, `ah-worker.toml`, `ah-pr-babysitter.toml` and
 `ah-mechanic.toml` are Codex custom-agent definitions (the Codex mirror of the Claude
-plugin's `agents/`). They are meant to be installed into `~/.codex/agents/` and registered
-as `[agents.<name>]` blocks in `~/.codex/config.toml` by the installer. Wiring the installer
-to do this is pending (follow-up); until then, copy them by hand.
+plugin's `agents/`). `ah-engine install-codex` installs them: it copies each into `<.codex>/agents/` (`~/.codex/agents/` with `--global`)
+and registers it as an `[agents.ah-<role>]` block (`description`, `config_file`) in `config.toml`, inside one marked
+region (`# >>> anti-hall agents ... >>>` to `# <<< anti-hall agents <<<`); the rest of `config.toml` is left byte for byte.
+Files are copied unchanged and registered under their own `name` (`AH-reviewer`, ...): checked with codex-cli 0.171.0
+(`codex debug prompt-input` with an isolated `CODEX_HOME` lists a capitalised `[agents.AH-critic]` under "Available
+roles"). `ah-engine install-codex --uninstall [--global]` removes that region (an unpaired or repeated marker is an error and nothing is changed; the file gets back its own bytes, line endings included) and the shipped agent files (`ah-reviewer.toml` ... `ah-pr-babysitter.toml`) anti-hall wrote
+(only files starting with the `# anti-hall agent:` header), nothing else. Spawn them as `AH-reviewer`, `AH-critic`,
+`AH-auditor`, `AH-worker`, `AH-mechanic`, `AH-pr-babysitter`.
