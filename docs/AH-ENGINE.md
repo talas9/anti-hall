@@ -614,6 +614,8 @@ Gauges are live readings and are not kept. `ah-engine metrics --rollup minute --
 `mesh_pull_ts_fallback` counts pulled DevSwarm batches holding a message whose time is a form `Date.parse` accepts but the engine does not reproduce: the store row then carries the import time (the message and its hash are intact) and the batch closes in the same tick.
 
 
+Recorder runs made after the reply (defaults file `recorders.toml`): `recorder_async_count` counts each such run, by event and check; `recorder_async_dropped` counts runs not made or whose output was dropped, by event and reason (`inline_full`, `undelivered`, `said`); `recorder_async_us` is the wall time of one such run by check (the time the hook no longer waits for); the gauge `recorder_queue_depth` is the runs waiting or running in the whole daemon when status or metrics is read.
+
 Ack protocol and phase telemetry (GitHub #199, #201; defaults file `wire.toml`). A hook client that finds the daemon's announcement
 (`wire.caps_file`) opts a request in by adding its body length to the head line's version suffix (`V <ver>-w1.<n>`; a daemon that predates
 the protocol ignores everything after the first `-`, and a client that finds no announcement uses the original exchange, so both directions

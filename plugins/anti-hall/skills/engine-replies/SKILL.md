@@ -13,8 +13,8 @@ The final-reply length guard (R-style) and its limits.
 
 ## Switches
 
-- `guards.styleRule` = false: Switch guards.styleRule (default off, plan v2 D14)
-- `guards.replyMaxChars` = 1200: Setting guards.replyMaxChars: the most visible characters of a final reply before it is held...
-- `guards.replyMaxLines` = 18: Setting guards.replyMaxLines: the most non-blank visible lines of a final reply before it is...
+- `guards.styleRule` = false: R-style (reply-length-guard, Stop, Claude and Codex): hold a final reply over replyMaxChars /...
+- `guards.replyMaxChars` = 1200: reply-length-guard: most visible characters of a final reply before it is held
+- `guards.replyMaxLines` = 18: reply-length-guard: most non-blank visible lines of a final reply before it is held
 
 _Generated from the engine registry by `ah-engine docs --format skill`; do not edit by hand._

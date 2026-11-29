@@ -143,7 +143,6 @@ function swFindCauseIn(prepared) {
   }
   return null;
 }
-function swHasFix(t) { return swHasFixIn(swPrepare(t)); }
 function swHasFixIn(p) { return swTest(swSpec('sibling_sweep.fix_context_re', 'i'), p); }
 function swStatesSweep(t) { return swStatesSweepIn(swPrepare(t)); }
 function swStatesSweepIn(p) { return swSpecs('sibling_sweep.sweep_statement_re').some(function (s) { return swTest(s, p); }); }
@@ -158,6 +157,7 @@ function swToolKind(block) {
   if (swCfg('sibling_sweep.search_tools').indexOf(name) >= 0 || swTest(swSpec('sibling_sweep.search_tool_re', ''), name)) return 'search';
   if (swCfg('sibling_sweep.edit_tools').indexOf(name) >= 0) return 'edit';
   if (name === swCfg('sibling_sweep.bash_tool') && swTest(swSpec('sibling_sweep.bash_search_re', ''), field(swCfg('sibling_sweep.f_command')))) return 'search';
+  if (name === swCfg('sibling_sweep.bash_tool') && swTest(swSpec('sibling_sweep.bash_edit_re', 'i'), field(swCfg('sibling_sweep.f_command')))) return 'edit';
   if (swCfg('sibling_sweep.agent_tools').indexOf(name) >= 0 && swCfg('sibling_sweep.search_agent_types').indexOf(field(swCfg('sibling_sweep.f_subagent_type'))) >= 0) return 'search';
   return 'other';
 }
@@ -333,7 +333,8 @@ function decide(p) {
   var row = function (result) {
     return { cause: swShort(cause.hash), event: 'cause', result: result, scope: scope, skipped_lines: turn.skipped, ts: Date.now() };
   };
-  var fix = swHasFix(latest) || turn.events.some(function (e) { return (e.k === 'text' && e.fix) || (e.k === 'tool' && e.kind === 'edit'); });
+  // a fix is an edit-tool call this turn; fix words alone (a diagnosis that says 'the fix would be X') never make one
+  var fix = turn.events.some(function (e) { return e.k === 'tool' && e.kind === 'edit'; });
   if (!fix) { swLog(row('no_fix_context')); return finish('allow'); }
   // evidence: a search call, or an explicit statement, after the first cause statement of the turn
   var first = turn.events.length;

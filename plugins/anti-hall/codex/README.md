@@ -126,6 +126,7 @@ The Codex port exposes first-pass equivalents for the anti-hall skill surface:
 - `anti-hall-system-briefing` — live enumeration of every installed hook, skill and substrate
 - `anti-hall-settings` — show/change any anti-hall setting; numbered-choice menu fallback (Codex has no `AskUserQuestion`) and no `/config` panel equivalent (Claude Code's `/config` carries only the headline switches, the safety guards and the keys) — `ah-engine settings` is the only front door, grouped by category (`show`, then `show --section <category>`)
 - `deadly-loop-multi` (the double/triple/quadruple deadly loop) is intentionally **Claude-only, not ported** — it multiplies the Claude Sonnet/Opus/Codex trio, and there is no `anti-hall-deadly-loop-multi` Codex skill; use `anti-hall-deadly-loop` instead.
+- `anti-hall-uninstall` — complete removal (plugin, hooks, engine, background jobs, Codex hooks) with a keep-logs/keep-all/delete-all choice
 - `anti-hall-tasks-reconcile` — reconcile the plan with the task store: log finished tasks, merge duplicates, re-rank, keep the window (default 5) plus the backlog line
 - `anti-hall-handover` — comprehensive session handoff (index + per-session HANDOVER.md + detail files) so a fresh session can resume without re-deriving or guessing anything
 - `anti-hall-engine`, `anti-hall-engine-agents`, `anti-hall-engine-devswarm`, `anti-hall-engine-devswarm-supervisor`, `anti-hall-engine-doctor`, `anti-hall-engine-github`, `anti-hall-engine-guards`, `anti-hall-engine-handovers`, `anti-hall-engine-mesh`, `anti-hall-engine-processes`, `anti-hall-engine-replies`, `anti-hall-engine-resources`, `anti-hall-engine-rules`, `anti-hall-engine-settings`, `anti-hall-engine-tasks` — the generated engine skill family: `anti-hall-engine` is the tiny entry point, one sub-skill per feature area; which engine verbs a session may run depends on its role (main, workspace child, subagent, Codex)
@@ -185,6 +186,11 @@ Tool-hook advisory state (#709): the shared engine fingerprints advisory text wi
 
 `agents/ah-reviewer.toml`, `ah-critic.toml`, `ah-auditor.toml`, `ah-worker.toml`, `ah-pr-babysitter.toml` and
 `ah-mechanic.toml` are Codex custom-agent definitions (the Codex mirror of the Claude
-plugin's `agents/`). They are meant to be installed into `~/.codex/agents/` and registered
-as `[agents.<name>]` blocks in `~/.codex/config.toml` by the installer. Wiring the installer
-to do this is pending (follow-up); until then, copy them by hand.
+plugin's `agents/`). `ah-engine install-codex` installs them: it copies each into `<.codex>/agents/` (`~/.codex/agents/` with `--global`)
+and registers it as an `[agents.ah-<role>]` block (`description`, `config_file`) in `config.toml`, inside one marked
+region (`# >>> anti-hall agents ... >>>` to `# <<< anti-hall agents <<<`); the rest of `config.toml` is left byte for byte.
+Files are copied unchanged and registered under their own `name` (`AH-reviewer`, ...): checked with codex-cli 0.171.0
+(`codex debug prompt-input` with an isolated `CODEX_HOME` lists a capitalised `[agents.AH-critic]` under "Available
+roles"). `ah-engine install-codex --uninstall [--global]` removes that region (an unpaired or repeated marker is an error and nothing is changed; the file gets back its own bytes, line endings included) and the shipped agent files (`ah-reviewer.toml` ... `ah-pr-babysitter.toml`) anti-hall wrote
+(only files starting with the `# anti-hall agent:` header), nothing else. Spawn them as `AH-reviewer`, `AH-critic`,
+`AH-auditor`, `AH-worker`, `AH-mechanic`, `AH-pr-babysitter`.

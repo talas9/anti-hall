@@ -8,7 +8,7 @@ description: Reconcile the session task list with its task store (log finished t
 Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene): at most `guards.taskWindowSize` (default 5) active tasks, all top priority, plus one backlog line `T-∞ Backlog: …` as the last slot; subjects are `T-<n> [P<0-3>] title` with `n` a stable task number (never renumbered); an in-progress task names its owner; blocked tasks and tasks waiting on the owner are saved in the backlog store, and up to `guards.taskWindowBlockedKeep` (default 2) of them stay visible in the window without taking an active slot, the rest leave it; the full list lives in `.anti-hall/tasks/store/<session>.json`.
 
 
-Changing these limits: `guards.taskWindowSize` and `guards.taskWindowBlockedKeep` are not yet settable from `ah-engine settings` (CLI support pending). Use the environment variables `ANTIHALL_TASK_WINDOW_SIZE` / `ANTIHALL_TASK_WINDOW_BLOCKED_KEEP`, or edit `engine/defaults/task_guards.toml` in the plugin.
+Changing these limits: `ah-engine settings set guards.taskWindowSize <n>` and `ah-engine settings set guards.taskWindowBlockedKeep <n>` (read back with `settings get <key>`, undo with `settings reset <key>`); the environment variables `ANTIHALL_TASK_WINDOW_SIZE` / `ANTIHALL_TASK_WINDOW_BLOCKED_KEEP` override the stored value.
 
 ## The store
 

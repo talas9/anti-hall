@@ -391,6 +391,44 @@ value = ['\b(?:cat|grep|egrep|rg|tail|head|sed\s+-n)\s+[^|;&\n]*\S']
 doc = "A figure inside a claim (Rust syntax): a number, thousands commas allowed. Every figure of the held claim's words must appear as a count in the tool output (claim_evidence.output_pass_res, output_fail_res, output_bare_res) for a log read to back it (claim_evidence.log_read_counts); a claim with no figure is not backed by a read."
 value = '\d[\d,]*'
 
+[claim_evidence.helper_result_tools]
+doc = "Tools whose non-error result text is also searched for test evidence (claim_evidence.log_read_counts): a helper agent that ran the tests reports the runner's own line. A figure is backed only by a strict runner line (claim_evidence.helper_runner_res) with the same number, in a result that shows no failure count; prose such as 'tests pass' is never evidence."
+value = ["Agent", "Task"]
+
+[claim_evidence.helper_runner_res]
+doc = "Strict test-runner summary lines (Rust syntax, case-insensitive, one line) a helper agent's result must contain to back a figure; the count is the figure of the passed part (claim_evidence.helper_count_re). pytest '=== 3098 passed in 41.2s ===', cargo 'test result: ok. 3098 passed', nextest 'Summary [ 12.3s] 3098 tests run: 3098 passed, 2 skipped' (a '... 2 failed' line never matches), node '# pass 3098'. A line carrying a failure never matches (pytest: only passed/skipped/warnings parts; cargo: 'ok.' only)."
+value = [
+  '=+[ \t]+\d[\d,]*[ \t]+passed(?:,[ \t]*\d+[ \t]+(?:warnings?|skipped|deselected|xfailed|xpassed|subtests[ \t]+passed))*[ \t]+in[ \t]+[\d.]+s?[^\n]*',
+  '\btest[ \t]+result:[ \t]+ok\.[ \t]+\d[\d,]*[ \t]+passed\b',
+  'Summary[ \t]+\[[ \t0-9.]*s\][ \t]+[0-9][0-9,]*[ \t]+tests?[ \t]+run:[ \t]+[0-9][0-9,]*[ \t]+passed(?:,[ \t]*[0-9]+[ \t]+skipped)?[ \t]*(?:\n|$)',
+  '(?:^|\n)#[ \t]+pass[ \t]+[0-9][0-9,]*',
+]
+
+[claim_evidence.helper_count_re]
+doc = "Inside a strict runner line (claim_evidence.helper_runner_res), the part that spells the passed count (Rust syntax, case-insensitive); the first claim_evidence.figure_re number of its first match is the count. Needed because a nextest line starts with the elapsed time and the tests-run total."
+value = '\d[\d,]*[ \t]+passed|#[ \t]+pass[ \t]+\d[\d,]*'
+
+[claim_evidence.helper_evidence]
+doc = "Let a helper agent's test run back a figure. Switch guards.claimEvidenceHelperEvidence (default on): a strict runner line (claim_evidence.helper_runner_res) counts only when it appears in a Bash tool result inside the helper's own transcript (claim_evidence.helper_transcript_tpl); the prose the helper returns is never evidence, and a transcript that cannot be found or read leaves the claim held. Off: a helper agent never backs a figure."
+value = { section = "guards", key = "claimEvidenceHelperEvidence", type = "boolean", env = "ANTIHALL_CLAIM_EVIDENCE_HELPER_EVIDENCE", option = "", default = true }
+
+[claim_evidence.helper_transcript_tpl]
+doc = "Where a helper agent's own transcript lies. Placeholders: {dir} (the main transcript's directory), {session} (its file name without .jsonl), {agent} (the agent id)."
+value = "{dir}/{session}/subagents/agent-{agent}.jsonl"
+
+[claim_evidence.helper_agent_id_re]
+doc = "Regex (Rust syntax, case-insensitive) the whole toolUseResult.agentId must match, the id the host wrote on the Agent call's row."
+value = '^[a-z0-9]{8,40}'
+
+[claim_evidence.helper_evidence_tools]
+doc = "Tool names whose results in a helper agent's own transcript count as evidence (the shell tool)."
+value = ["Bash"]
+
+[claim_evidence.helper_scan_calls]
+doc = "How many of the last tool calls of a helper agent's own transcript are searched for a runner line."
+value = 200
+
+
 [claim_evidence.output_pass_res]
 doc = "Where a figure in tool output is a PASS count (Rust syntax, case-insensitive; whitespace on one line only): a whole number next to a pass word in either order ('57 passed', '57 passing', 'passed: 57', '# pass 57'). A pass claim is backed by these (claim_evidence.log_read_counts); each match is read for its number with claim_evidence.figure_re."
 value = [

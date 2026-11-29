@@ -46,9 +46,9 @@ next prompt. A manual AFK lasts until `back`.
 - A final reply over `afk.max_reply_chars` / `afk.max_reply_lines` is nudged once, then held at most `afk.max_blocks` times
   (never in a loop). All other guards are unchanged.
 
-## Settings (reference; not yet settable from the CLI)
+## Settings
 
-The `afk.*` keys below are declared in `engine/defaults/afk.toml`, but `ah-engine settings get/set` does not route them yet (CLI support is pending; the command rejects them as unknown). Today: switch AFK itself with `ah-engine afk on|off` / `ah-engine back`, the master switch also reads the `ANTIHALL_AFK` environment variable, and any other value is changed by editing the plugin file `engine/defaults/afk.toml` (the engine re-reads it on change).
+Read and change the `afk.*` keys below with `ah-engine settings get afk.idleMinutes` and `ah-engine settings set afk.idleMinutes 30` (`settings reset <key>` undoes it). Switch AFK itself with `ah-engine afk on|off` / `ah-engine back`; the master switch also reads the `ANTIHALL_AFK` environment variable, which overrides the stored value.
 
 | Key | Default | Effect |
 |---|---|---|

@@ -832,6 +832,14 @@ value = "--raw"
 doc = "The git diff option that reports a rename as a delete and an add."
 value = "--no-renames"
 
+[devswarm_cli.ready_log]
+doc = "The git subcommand that lists the files of the child's own commits."
+value = "log"
+
+[devswarm_cli.ready_log_flags]
+doc = "The git log options for the child's own files: first-parent line, a merge shows only what it changed itself (conflict fixes, edits), not what it brought in from the base, file names only, empty commit line."
+value = ["--first-parent", "--diff-merges=dense-combined", "--name-only", "--pretty=format:"]
+
 [devswarm_cli.ready_merge_base]
 doc = "The git subcommand that answers ancestry questions."
 value = "merge-base"
@@ -4160,6 +4168,22 @@ value = "a numbered step list (\"1. …\" \"2. …\") in -p lets the roster show
 [devswarm_cli.sp_scope_re]
 doc = "The `scope:` line of a brief (multi-line, case-insensitive; group 1: the globs)."
 value = "^\\s*scope\\s*:\\s*(.+)$"
+
+[devswarm_cli.sp_scope_pathlike_chars]
+doc = "A word of a `scope:` line is kept as a glob only if it has one of these characters (path separator or glob character); prose words are dropped."
+value = "/*?"
+
+[devswarm_cli.sp_scope_strip_lead]
+doc = "Characters stripped from the start of each word of a `scope:` line."
+value = "()[]{}`\"'"
+
+[devswarm_cli.sp_scope_strip_trail]
+doc = "Characters stripped from the end of each word of a `scope:` line."
+value = "()[]{}`.,;:\"'"
+
+[devswarm_cli.sp_scope_unparsed]
+doc = "The note of a spawn whose `scope:` line gave no usable glob (or has none)."
+value = "scope unparsed: no off-scope check"
 
 [devswarm_cli.sp_launch_hint]
 doc = "The launch hint when no session was seen yet. {target} {waited} {mesh} {note}."

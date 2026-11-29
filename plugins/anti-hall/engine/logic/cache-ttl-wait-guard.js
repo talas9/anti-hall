@@ -16,10 +16,10 @@ function cwDeadlineS(input, field) {
 function cwMin(a, b) { return a === null ? b : (b === null ? a : Math.min(a, b)); }
 
 // The longest wait of a Bash command as { secs (Infinity = unbounded), cmd, kind }, or null when it holds none over the limit.
-function cwBash(input) {
+function cwBash(input, limit) {
   var cmd = typeof input.command === 'string' ? input.command : '';
   if (cmd === '' || input[ah.cfg('cache_wait.bg_field')] === true) return null; // a background command returns at once: no wait in this call
-  var limit = ah.cfgNum('cache_wait.limit_s'), toolBound = cwDeadlineS(input, ah.cfg('cache_wait.bash_timeout_field'));
+  var toolBound = cwDeadlineS(input, ah.cfg('cache_wait.bash_timeout_field'));
   var sleepers = ah.cfg('queued_wait.sleep_commands'), watches = ah.cfg('queued_wait.watch_res'), kinds = ah.cfg('cache_wait.metric_kinds');
   var cmds = laneWaste.commands(cmd, 0), worst = null;
   for (var c = 0; c < cmds.length; c++) {
@@ -132,11 +132,33 @@ function cwWatcher(input) {
   return false;
 }
 
+// The session's real cache window as { limit, split } seconds: the 1-hour pair when the newest assistant row that wrote cache wrote only
+// 1-hour entries, else the 5-minute pair (also when the transcript is absent, unreadable or has no such row).
+function cwWindow(p) {
+  var five = { limit: ah.cfgNum('cache_wait.limit_s'), split: ah.cfgNum('cache_wait.split_s') };
+  var tp = p && typeof p.transcript_path === 'string' ? p.transcript_path : '';
+  if (!tp || !ah.path.isAbsolute(tp)) return five;
+  var r = ah.transcript.tailEntries(tp, ah.cfgNum('cache_wait.ttl_window_bytes'), ah.cfgNum('cache_wait.ttl_line_max_bytes'),
+    ah.cfg('cache_wait.ttl_keep'), ah.cfgNum('cache_wait.ttl_max_lines'));
+  if (r === null || !r.lines) return five;
+  for (var i = r.lines.length - 1; i >= 0; i--) {
+    var e = r.lines[i][1];
+    if (typeof e === 'string') { try { e = JSON.parse(e); } catch (x) { continue; } }
+    var u = e && e.type === 'assistant' && e.message && e.message.usage;
+    var cc = u && u.cache_creation;
+    if (!cc || typeof cc !== 'object') continue;
+    var h = cc.ephemeral_1h_input_tokens, m = cc.ephemeral_5m_input_tokens;
+    if (!(h > 0) && !(m > 0)) continue; // a row that wrote no cache says nothing about the window
+    return h > 0 && !(m > 0) ? { limit: ah.cfgNum('cache_wait.limit_1h_s'), split: ah.cfgNum('cache_wait.split_1h_s') } : five;
+  }
+  return five;
+}
+
 function decide(p) {
   if (!ah.settings.bool('cache_wait.sw') || ah.settings.skipped(ah.cfg('cache_wait.guard_name'))) return 'allow';
   var input = p && p.tool_input;
   if (!input || typeof input !== 'object') return 'allow';
-  var tool = typeof p.tool_name === 'string' ? p.tool_name : '', limit = ah.cfgNum('cache_wait.limit_s'), tools = ah.cfg('cache_wait.tool_timeouts');
+  var tool = typeof p.tool_name === 'string' ? p.tool_name : '', win = cwWindow(p), limit = win.limit, tools = ah.cfg('cache_wait.tool_timeouts');
   var what = null, kind = '';
   if (Object.prototype.hasOwnProperty.call(tools, tool)) {
     if (input[ah.cfg('cache_wait.persistent_field')] === true) return 'allow';
@@ -149,13 +171,13 @@ function decide(p) {
     kind = ah.cfg('cache_wait.metric_kinds').tool;
     what = text.render(ah.cfg('cache_wait.msg_what_tool'), { tool: tool, secs: text.render(ah.cfg('cache_wait.msg_secs'), { n: Math.round(secs) }), limit: limit });
   } else {
-    var hit = cwBash(input);
+    var hit = cwBash(input, limit);
     if (hit === null) return 'allow';
     kind = hit.kind;
     var shownSecs = hit.secs === Infinity ? ah.cfg('cache_wait.msg_unbounded') : text.render(ah.cfg('cache_wait.msg_secs'), { n: Math.round(hit.secs) });
     what = text.render(ah.cfg('cache_wait.msg_what_bash'), { secs: shownSecs, limit: limit, cmd: hit.cmd });
   }
   ah.metric('cache_wait_orders_total', ['tool', tool, 'kind', kind]);
-  var note = text.message('order', ah.cfg('cache_wait.guard_name'), { what: what, instead: text.render(ah.cfg('cache_wait.msg_instead'), { max: ah.cfgNum('cache_wait.split_s') }) });
+  var note = text.message('order', ah.cfg('cache_wait.guard_name'), { what: what, instead: text.render(ah.cfg('cache_wait.msg_instead'), { max: win.split }) });
   return { advisory: text.advisoryJson(typeof p.hook_event_name === 'string' ? p.hook_event_name : ah.cfg('cache_wait.event'), note) };
 }

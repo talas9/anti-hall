@@ -102,6 +102,7 @@ fn a_fresh_slow_marker_holds_a_force_push_and_passes_a_read() {
         .as_millis()
         + 60_000;
     let env = Env::new("e-slow-marker");
+    env.set("client.risky_wait_ms", "0"); // 0 = held on the marker alone, the engine never asked
     let p = engine(&env, "echo should-not-run");
     std::fs::create_dir_all(&env.state).unwrap();
     std::fs::write(env.state.join("daemon.slow.until"), until.to_string()).unwrap();
@@ -136,6 +137,43 @@ fn a_fresh_slow_marker_holds_a_force_push_and_passes_a_read() {
     );
 }
 
+/// T-102: with `client.risky_wait_ms` above 0 a force push in the slow window is not held on the marker alone: the engine is asked
+/// (its client waits for a real verdict) and its answer stands; a read still passes without asking the engine. The peek that decides
+/// this counts nothing.
+#[test]
+fn a_slow_marker_asks_the_engine_about_a_risky_call_and_passes_a_read_without_it() {
+    const PUSH: &[u8] = b"{\"session_id\":\"s-1\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cd /x && git push --force origin main\"}}";
+    const READ: &[u8] = b"{\"session_id\":\"s-2\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git status\"}}";
+    let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 60_000;
+    let env = Env::new("e-slow-ask");
+    quick_cold(&env);
+    let p = engine(&env, "echo verdict");
+    std::fs::create_dir_all(&env.state).unwrap();
+    let _daemon = UnixListener::bind(env.state.join("e.sock")).unwrap(); // a daemon is there: the engine is the one that answers
+    std::fs::write(env.state.join("daemon.slow.until"), until.to_string()).unwrap();
+    let o = env.run("PreToolUse", PUSH, Some(&p), &[]);
+    assert_eq!(o.code, 0, "the engine's verdict stands: {}", o.err);
+    assert!(String::from_utf8_lossy(&o.out).contains("verdict"), "the engine was asked: {}", o.err);
+    assert!(!env.log().contains("capacity_hold"), "the peek counted or logged a hold: {}", env.log());
+    let o = env.run("PreToolUse", READ, Some(&p), &[]);
+    assert_eq!((o.code, o.out.len()), (0, 0), "a read passes without the engine: {}", o.err);
+}
+
+/// T-102: a risky call in the slow window whose engine gives no verdict in time is still held.
+#[test]
+fn a_slow_marker_with_a_silent_engine_still_holds_a_risky_call() {
+    const PUSH: &[u8] = b"{\"session_id\":\"s-1\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cd /x && git push --force origin main\"}}";
+    let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 60_000;
+    let env = Env::new("e-slow-silent");
+    quick_cold(&env);
+    let _daemon = UnixListener::bind(env.state.join("e.sock")).unwrap();
+    std::fs::write(env.state.join("daemon.slow.until"), until.to_string()).unwrap();
+    let e = engine(&env, "exec sleep 60");
+    let o = env.run("PreToolUse", PUSH, Some(&e), &[("AH_HOOK_TIMEOUT_MS", "800")]);
+    assert_eq!(o.code, 2, "no verdict: held: {}", o.err);
+    assert!(o.err.contains("too risky"), "{}", o.err);
+}
+
 /// #901/#904: the launcher's own matcher (ASCII on bytes) runs the shared corpus the engine runs
 /// (ah-engine/tests/fixtures/capacity_hold_corpus.txt): in the slow window every risky spelling is held (exit 2), every plain read
 /// passes (exit 0). A held case that passes is a fail-open.
@@ -147,6 +185,7 @@ fn the_capacity_hold_corpus_is_held_and_passed_by_the_launcher_too() {
         .as_millis()
         + 600_000;
     let env = Env::new("e-slow-corpus");
+    env.set("client.risky_wait_ms", "0");
     let p = engine(&env, "echo should-not-run");
     std::fs::create_dir_all(&env.state).unwrap();
     std::fs::write(env.state.join("daemon.slow.until"), until.to_string()).unwrap();

@@ -1,5 +1,5 @@
 //! Task-list compliance (GH #958): where a session's task list lives, what covers a task that waits, and the three negligence signals
-//! (`stale_list`, `untracked_request`, `inprogress_waiting`). Every threshold, text and path is plugin config (`nudges.compliance`,
+//! (`stale_list`, `untracked_request`, `inprogress_waiting`). Every threshold, text and path is plugin config (`nudges.compliance_cfg`,
 //! `taskstate.*`, `msg.agent_*`); the counts come from the tracker's own event stream (`Agent::calls_since_task`, `calls_since_ask`).
 //!
 //! Claude Code keeps a session's tasks in `<store_base>/session-<first 8 of the id>/`, or in a NAMED list (`<store_base>/<list id>/`)
@@ -83,7 +83,7 @@ fn store_dir(env: &Env, sid: &str) -> Option<PathBuf> {
             return Some(dir);
         }
     }
-    let sid8: String = sid.chars().take(num(defaults::raw("nudges.compliance"), "sid_chars") as usize).collect();
+    let sid8: String = sid.chars().take(num(defaults::raw("nudges.compliance_cfg"), "sid_chars") as usize).collect();
     for name in defaults::list("taskstate.store_dir_names") {
         let dir = base.join(defaults::fill(name, &[("sid", &sid), ("sid8", &sid8)]));
         if !dir.is_dir() {
@@ -193,7 +193,7 @@ fn held_now(t: &Task, st: &State, a: &Agent) -> bool {
 /// An in-progress task nobody works on: its owner is not a running agent (no owner at all: no lane of the session runs either).
 fn orphaned(t: &Task, st: &State, a: &Agent) -> bool {
     !held_now(t, st, a)
-        && t.status == defaults::raw("nudges.compliance").str_field("in_progress")
+        && t.status == defaults::raw("nudges.compliance_cfg").str_field("in_progress")
         && !owner_live(st, a, &t.owner)
         && (!t.owner.is_empty() || !running_children(st, a))
 }
@@ -216,7 +216,7 @@ pub fn dispatchable<'a>(tasks: &'a [Task], st: &State, a: &Agent, now: u64) -> V
 }
 
 fn subjects(ts: &[&Task]) -> String {
-    let c = defaults::raw("nudges.compliance");
+    let c = defaults::raw("nudges.compliance_cfg");
     ts.iter().take(num(c, "tasks_shown") as usize).map(|t| t.subject.as_str()).collect::<Vec<_>>().join(c.str_field("joiner"))
 }
 
@@ -224,7 +224,7 @@ fn subjects(ts: &[&Task]) -> String {
 pub fn watched(env: &Env, a: &Agent) -> bool {
     env.switch("agent_tracker.compliance_sw")
         && !a.gone
-        && defaults::raw("nudges.compliance").get("kinds").map(V::strings).unwrap_or_default().contains(&a.kind.as_str())
+        && defaults::raw("nudges.compliance_cfg").get("kinds").map(V::strings).unwrap_or_default().contains(&a.kind.as_str())
 }
 
 fn open_tasks(tasks: &[Task]) -> Vec<&Task> {
@@ -245,11 +245,11 @@ pub fn update_waiting(env: &Env, a: &mut Agent, st: &State, tasks: &[Task], now:
     }
 }
 
-/// Whether the tracker keeps the hold clocks of `a`: a live session of a kind `nudges.compliance.kinds` names, whatever the switches of
+/// Whether the tracker keeps the hold clocks of `a`: a live session of a kind `nudges.compliance_cfg.kinds` names, whatever the switches of
 /// the signals that read the clocks say (GH #959: with them off the clocks were cleared, and switching one back on granted a fresh
 /// hold). The signals that speak about a hold stay gated by [`watched`].
 pub fn clocked(a: &Agent) -> bool {
-    !a.gone && defaults::raw("nudges.compliance").get("kinds").map(V::strings).unwrap_or_default().contains(&a.kind.as_str())
+    !a.gone && defaults::raw("nudges.compliance_cfg").get("kinds").map(V::strings).unwrap_or_default().contains(&a.kind.as_str())
 }
 
 /// Record, before the signals are read, since when each open held task has carried its current `blockedOn` reason (the clock of
@@ -408,7 +408,7 @@ fn owner_notice(env: &Env, a: &mut Agent, tasks: &[Task], now: u64) {
         .filter(|(_, last, _)| *last == 0 || now.saturating_sub(*last) >= every)
         .collect();
     due.sort_by(|x, y| x.1.cmp(&y.1).then_with(|| y.2.cmp(&x.2)).then_with(|| x.0.id.cmp(&y.0.id)));
-    let c = defaults::raw("nudges.compliance");
+    let c = defaults::raw("nudges.compliance_cfg");
     due.truncate(num(c, "tasks_shown") as usize);
     if due.is_empty() {
         return;
@@ -482,7 +482,7 @@ fn expired_holds<'a>(a: &Agent, tasks: &'a [Task], now: u64) -> Vec<(&'a Task, u
 }
 
 /// The expired holds one hold_expired reminder may name, in rank order: the least reminded first, then the one reminded longest ago
-/// (never reminded first), then the oldest hold; at most `nudges.compliance.tasks_shown`. A long list rotates through the cap and no
+/// (never reminded first), then the oldest hold; at most `nudges.compliance_cfg.tasks_shown`. A long list rotates through the cap and no
 /// task starves the others (GH #959).
 fn named_holds<'a>(a: &Agent, tasks: &'a [Task], now: u64) -> Vec<&'a Task> {
     let mut due: Vec<&Task> = expired_holds(a, tasks, now).into_iter().map(|(t, _)| t).collect();
@@ -491,7 +491,7 @@ fn named_holds<'a>(a: &Agent, tasks: &'a [Task], now: u64) -> Vec<&'a Task> {
         (get(&a.hold_n), get(&a.hold_last), get(&a.held_since))
     };
     due.sort_by(|x, y| rank(x).cmp(&rank(y)).then_with(|| x.id.cmp(&y.id)));
-    due.truncate(num(defaults::raw("nudges.compliance"), "tasks_shown") as usize);
+    due.truncate(num(defaults::raw("nudges.compliance_cfg"), "tasks_shown") as usize);
     due
 }
 
@@ -504,7 +504,7 @@ pub fn hold_expired(env: &Env, a: &Agent, tasks: &[Task], now: u64) -> Option<Ra
     }
     let named = named_holds(a, tasks, now);
     let longest = named.iter().filter_map(|t| a.held_since.get(&t.held_key)).map(|s| now.saturating_sub(*s)).max()?;
-    let c = defaults::raw("nudges.compliance");
+    let c = defaults::raw("nudges.compliance_cfg");
     Some((longest / fmtn("ms_per_s"), named.iter().map(|t| t.subject.as_str()).collect::<Vec<_>>().join(c.str_field("joiner"))))
 }
 
@@ -514,7 +514,7 @@ pub fn hold_expired(env: &Env, a: &Agent, tasks: &[Task], now: u64) -> Option<Ra
 /// returned holds may be counted or confirmed ([`hold_sent`]).
 pub fn hold_render(a: &Agent, now: u64) -> (String, Vec<HoldDue>) {
     let hold = defaults::raw("nudges.hold");
-    let c = defaults::raw("nudges.compliance");
+    let c = defaults::raw("nudges.compliance_cfg");
     let count = |d: &HoldDue| a.hold_n.get(&d.key).copied().unwrap_or(0);
     let names: Vec<String> = a.hold_due.iter().map(|d| shown_name(&d.id, &d.subject)).collect();
     let (text, listed) = fit(&names, |shown| {
@@ -536,7 +536,7 @@ pub fn hold_render(a: &Agent, now: u64) -> (String, Vec<HoldDue>) {
 /// `stale_list`: a task is open and the session made `stale_calls` work calls with no TaskCreate/TaskUpdate. Text: the open subjects.
 pub fn stale_list(env: &Env, a: &Agent, tasks: &[Task]) -> Option<Raised> {
     let open = open_tasks(tasks);
-    if !watched(env, a) || open.is_empty() || a.calls_since_task < num(defaults::raw("nudges.compliance"), "stale_calls") {
+    if !watched(env, a) || open.is_empty() || a.calls_since_task < num(defaults::raw("nudges.compliance_cfg"), "stale_calls") {
         return None;
     }
     Some((a.calls_since_task, subjects(&open)))
@@ -544,7 +544,7 @@ pub fn stale_list(env: &Env, a: &Agent, tasks: &[Task]) -> Option<Raised> {
 
 /// `untracked_request`: the owner's last prompt was followed by `untracked_calls` tool calls and no TaskCreate/TaskUpdate.
 pub fn untracked_request(env: &Env, a: &Agent) -> Option<Raised> {
-    (watched(env, a) && a.ask_open && a.calls_since_ask >= num(defaults::raw("nudges.compliance"), "untracked_calls"))
+    (watched(env, a) && a.ask_open && a.calls_since_ask >= num(defaults::raw("nudges.compliance_cfg"), "untracked_calls"))
         .then(|| (a.calls_since_ask, String::new()))
 }
 
@@ -554,7 +554,7 @@ pub fn inprogress_waiting(env: &Env, a: &Agent, tasks: &[Task], now: u64) -> Opt
     if !watched(env, a) || covered(a, now) {
         return None;
     }
-    let min = num(defaults::raw("nudges.compliance"), "inprogress_ms");
+    let min = num(defaults::raw("nudges.compliance_cfg"), "inprogress_ms");
     let due: Vec<(&Task, u64)> = tasks.iter().filter_map(|t| a.ip_since.get(&t.id).map(|s| (t, now.saturating_sub(*s)))).filter(|(_, w)| *w >= min).collect();
     let longest = due.iter().map(|(_, w)| *w).max()?;
     Some((longest / fmtn("ms_per_s"), subjects(&due.iter().map(|(t, _)| *t).collect::<Vec<_>>())))

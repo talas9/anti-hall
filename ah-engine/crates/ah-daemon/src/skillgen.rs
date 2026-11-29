@@ -404,7 +404,7 @@ pub fn rule_problems() -> Vec<String> {
     let mut sources = std::collections::BTreeSet::new();
     let digests: Vec<(&str, String)> = digest_hosts().into_iter().map(|h| (h, digest_file_for(h))).collect();
     let filler = defaults::text("guard_rules.placeholder");
-    let skill = rules_section();
+    let skill: String = hosts().into_iter().map(rules_section).collect();
     let allow: std::collections::BTreeSet<&str> = defaults::list("guard_rules.no_step_allow").into_iter().collect();
     for r in rules() {
         if r.id.is_empty() || !ids.insert(r.id) {
@@ -457,10 +457,10 @@ pub fn rule_problems() -> Vec<String> {
     p
 }
 
-/// The rules section of the rules skill: every non-off rule with its full what, why and instead.
-pub fn rules_section() -> String {
+/// The rules section of the rules skill of `host`: every non-off rule that runs on that host, with its full what, why and instead.
+pub fn rules_section(host: &str) -> String {
     let mut o = String::new();
-    for r in rules().into_iter().filter(|r| r.tier != "off") {
+    for r in rules().into_iter().filter(|r| r.tier != "off" && r.applies(host)) {
         let (what, why, instead) = rule_parts(r.source);
         let setting = if r.setting.is_empty() { String::new() } else { defaults::render("guard_rules.skill_setting", &[("setting", &r.setting)]) };
         let why = if why.is_empty() { String::new() } else { defaults::render("guard_rules.skill_why", &[("why", &why)]) };
@@ -481,9 +481,18 @@ fn rules_skill(host: &str, a: &str) -> Skill {
     let mut o = frontmatter(&name, &defaults::render("guard_rules.skill_use_when", &[("use_when", &g.str_field("use_when"))]));
     crate::discard::harmless(writeln!(o, "# {}\n\n{}\n", g.str_field("title"), g.str_field("brief"))); // keep: formatting into a String cannot fail
     crate::discard::harmless(writeln!(o, "## {}\n\n{}\n", defaults::text("guard_rules.skill_head"), defaults::text("guard_rules.skill_intro"))); // keep: formatting into a String cannot fail
-    o.push_str(&rules_section());
+    o.push_str(&rules_section(host));
     crate::discard::harmless(writeln!(o, "\n_{}_", label("generated"))); // keep: formatting into a String cannot fail
     Skill { name, path: skill_path(host, sub), text: o, main: false }
+}
+
+/// The user-facing description of a setting from `settings_cli.items` (the text `settings show` prints), when it has one; the
+/// defaults entry's own doc describes where the code reads the switch, not what it does.
+fn settings_cli_description(section: &str, key: &str) -> Option<String> {
+    defaults::list("settings_cli.items").into_iter().find_map(|t| {
+        let v: serde_json::Value = serde_json::from_str(t).ok()?;
+        (v.get("section")?.as_str()? == section && v.get("key")?.as_str()? == key).then(|| v.get("description")?.as_str().map(str::to_string))?
+    })
 }
 
 fn sub_skill(host: &str, a: &str) -> Skill {
@@ -527,7 +536,8 @@ fn sub_skill(host: &str, a: &str) -> Skill {
         for e in ss {
             let (sec, key) = (e.value.str_field("section"), e.value.str_field("key"));
             let d = e.value.get("default").map(|v| v.to_json().to_string()).unwrap_or_default();
-            crate::discard::harmless(writeln!(o, "- `{sec}.{key}` = {d}: {}", short(e.doc))); // keep: formatting into a String cannot fail
+            let doc = settings_cli_description(&sec, &key).unwrap_or_else(|| e.doc.to_string());
+            crate::discard::harmless(writeln!(o, "- `{sec}.{key}` = {d}: {}", short(&doc))); // keep: formatting into a String cannot fail
         }
         o.push('\n');
     }
