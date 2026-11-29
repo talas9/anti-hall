@@ -31,6 +31,7 @@ Codex (skip if `~/.codex` is absent):
 ```bash
 codex plugin list
 grep -n -i -E 'anti-hall|ah-hook' ~/.codex/hooks.json ./.codex/hooks.json 2>/dev/null
+grep -o '^\[hooks.state."[^"]*' ~/.codex/config.toml   # every project-level .codex/hooks.json Codex tracks
 ls ~/.codex/agents | grep -E '^ah-'                  # ah-reviewer, ah-critic, ah-auditor, ah-worker, ah-mechanic
 grep -n -E '^\[agents\.ah-' ~/.codex/config.toml
 ```
@@ -38,23 +39,11 @@ grep -n -E '^\[agents\.ah-' ~/.codex/config.toml
 Report what exists before changing anything. Leftover `hooks`, `enabledPlugins` or `statusLine`
 entries that point at anti-hall or `ah-hook` count as installed even when the plugin is gone.
 
-## 2. Stop the engine (main session)
+## 2. Remove the plugin and hooks FIRST
 
-Order matters: the service unit restarts a stopped daemon, so remove the unit first.
-
-```bash
-~/.anti-hall/ah-engine/bin/ah-engine units uninstall   # unloads the engine unit (launchd or systemd user)
-~/.anti-hall/ah-engine/bin/ah-engine stop              # stops the daemon
-~/.anti-hall/ah-engine/bin/ah-engine uninstall-statusline [--user|--project] [--purge-base]
-```
-
-`units uninstall` moves the unit file into the engine state directory instead of deleting it.
-After step 4 removes `~/.anti-hall`, delete any leftover `~/Library/LaunchAgents/com.anti-hall.*.plist`
-or systemd `anti-hall*` unit files that `units status` listed. `uninstall-statusline` restores the saved
-`statusLine` (else the settings backup, else removes the key); `--project` targets
-`./.claude/settings.local.json`; `--purge-base` also removes the shared base configuration.
-
-## 3. Remove the plugin
+Order matters: the hook client restarts the daemon on demand (`ah-ipc` client), so a stopped engine
+comes back on the next hook call while any anti-hall hook is still registered. Unregister every hook
+(Claude plugin, settings entries, Codex hooks) before stopping anything.
 
 Claude:
 
@@ -79,10 +68,28 @@ codex plugin marketplace remove <marketplace>
 (project, or `~/.codex/hooks.json` with `--global`) and the `hooks` feature in `config.toml`. Reverse them by
 hand, backing each file up first (`<file>.bak-<date>`):
 
-1. In each `hooks.json`, delete the groups whose command contains `ah-hook` or `anti-hall`; leave every other group.
+0. List every project-level `.codex/hooks.json` Codex knows: the `[hooks.state."<path>:..."]` keys in `~/.codex/config.toml` (`grep -o '^\[hooks.state."[^"]*' ~/.codex/config.toml`), not only the current folder.
+1. In each of those `hooks.json` files (and `~/.codex/hooks.json`), delete the groups whose command contains `ah-hook` or `anti-hall`; leave every other group.
 2. Leave `[features] hooks = true` if any other hook remains; remove it only when nothing else uses hooks.
 3. Delete `~/.codex/agents/ah-*.toml` and the matching `[agents.ah-*]` blocks, if you copied them in.
 4. Stale `[hooks.state."<path>/.codex/hooks.json:..."]` blocks in `config.toml` are inert; remove the ones for files you removed.
+
+
+## 3. Stop the engine (main session)
+
+Run after step 2. The service unit restarts a stopped daemon, so remove the unit first, then stop.
+
+```bash
+~/.anti-hall/ah-engine/bin/ah-engine units uninstall   # unloads the engine unit (launchd or systemd user)
+~/.anti-hall/ah-engine/bin/ah-engine stop              # stops the daemon
+~/.anti-hall/ah-engine/bin/ah-engine uninstall-statusline [--user|--project] [--purge-base]
+```
+
+`units uninstall` moves the unit file into the engine state directory instead of deleting it.
+After step 4 removes `~/.anti-hall`, delete any leftover `~/Library/LaunchAgents/com.anti-hall.*.plist`
+or systemd `anti-hall*` unit files that `units status` listed. `uninstall-statusline` restores the saved
+`statusLine` (else the settings backup, else removes the key); `--project` targets
+`./.claude/settings.local.json`; `--purge-base` also removes the shared base configuration.
 
 ## 4. User data: ASK first (never skip)
 
@@ -94,14 +101,19 @@ du -sh ~/.anti-hall ./.anti-hall 2>/dev/null
 
 | Option | Action |
 |---|---|
-| (a) Keep logs, handovers, ledgers | Move the keep-list into `~/anti-hall-backup-<date>/`, then remove the rest |
+| (a) Keep logs, handovers, ledgers | Copy the keep-list into `~/anti-hall-backup-<date>/`, verify the copy, then remove the rest |
 | (b) Keep everything | Only unhook (steps 2-3); leave every data directory in place |
 | (c) Delete everything | Remove `~/.anti-hall` and each project `.anti-hall/` |
 
-Keep-list for (a), copied with `cp -R` (verify the copy before removing anything):
+Before any delete, check for unpushed work: `git -C <clone> log @{u}..HEAD` in each clone under `~/.anti-hall/work` (and `git status --short`); warn the user about every clone that has commits or changes.
+
+Keep-list for (a), copied with `cp -R` (verify the copy, e.g. `diff -r`, before removing anything):
 
 - `~/.anti-hall/logs/`, `~/.anti-hall/history/`, `~/.anti-hall/progress/`, `~/.anti-hall/auto-handover/`, `~/.anti-hall/defects/`
 - `~/.anti-hall/ah-engine/*.log` and `~/.anti-hall/ah-engine/*.ndjson` (engine logs and action ledgers)
+- `~/.anti-hall/ah-engine/archive.db` and `~/.anti-hall/ah-engine/hot.db` (engine data)
+- `~/.anti-hall/wip-snapshots/` and `~/.anti-hall/uncommitted/` (saved uncommitted work)
+- any `~/.anti-hall/work/<clone>` the unpushed check flagged
 - per project: `.anti-hall/handovers/`, `.anti-hall/history/`, `.anti-hall/progress/`, `.anti-hall/plans/`
 
 Deleting is irreversible and the engine data directory can be large. Do not delete without an explicit
@@ -112,11 +124,10 @@ Project `.anti-hall/` directories are found by looking in the repos the user nam
 
 ```bash
 claude plugin list | grep -i anti-hall               # expect no output
-pgrep -fl ah-engine                                  # expect no output
+pgrep -fl ah-engine                                  # expect no output; run only after Claude Code/Codex restarted (a live session's hook client restarts the daemon)
 ls ~/Library/LaunchAgents ~/.config/systemd/user 2>/dev/null | grep -i anti-hall   # expect no output
 grep -n -i -E 'anti-hall|ah-hook' ~/.claude/settings.json ./.claude/settings*.json ~/.codex/hooks.json ./.codex/hooks.json 2>/dev/null   # expect none
-claude -p "say ok" --output-format json | grep -c -i 'anti-hall'   # a fresh session shows no anti-hall hook output
 ```
 
-Report which checks passed. A running session keeps its already-loaded hooks until it restarts: tell the
+Restart Claude Code and Codex (new session) before the `pgrep` check. Report which checks passed. A running session keeps its already-loaded hooks until it restarts: tell the
 user to restart Claude Code and Codex.
