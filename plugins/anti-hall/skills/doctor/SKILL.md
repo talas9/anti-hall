@@ -24,7 +24,7 @@ changes nothing.
   command-guard blocks heavy commands in the coordinator but ALLOWS them in a subagent
   (payload `agent_id`); edit-guard blocks a coordinator Edit but ALLOWS the same Edit in
   a subagent (payload `agent_id`/`agent_type`), sharing that coordinator-vs-subagent
-  discriminator with command-guard via `coordinator-detect.js`; swarm-guard allows a
+  discriminator with command-guard via the engine's shared coordinator detection; swarm-guard allows a
   normal spawn under healthy memory; model-routing-guard blocks a mechanical task pinned
   to a flagship model (synthetic payload: fetch/download description + `model:"opus"` +
   `subagent_type:"general-purpose"` → exit 2) and allows a benign spawn with no model and
@@ -64,7 +64,7 @@ changes nothing.
 Wired into the existing "DevSwarm liveness supervisor" section (same gate:
 `isDevswarmActive(env)` or a published workspace descriptor), implemented in
 `doctor-runtime`. All four are **report-only** — none of them
-restart, reinstall, or kill anything (that stays doctor-repair.js's job, still
+restart, reinstall, or kill anything (that stays the repair pass's job (`--repair`), still
 gated the same way):
 
 1. **DB/store health** — ENUMERATES every PER-PROJECT store (`store/<hash>/devswarm.db`,
@@ -93,8 +93,7 @@ gated the same way):
    it makes still FAILS (a permanent config fault, e.g. ENOENT/EACCES/ENOTDIR
    — commonly a bare binary name plus the scheduler's minimal `PATH`). The
    heartbeat now carries the monitor OUTCOME (`consecutiveMonitorFailures` /
-   `lastMonitorOkMs` / `lastMonitorErrorCode` — see `devswarm-ingest.js`'s
-   `writeIngestHeartbeat`), and repair mode reports this as its own **FAILURE**
+   `lastMonitorOkMs` / `lastMonitorErrorCode` — written by the engine's ingest duty), and repair mode reports this as its own **FAILURE**
    (not "installed and healthy") once 3+ consecutive failures are recorded, or
    no monitor poll has succeeded for longer than `devswarm.monitorNoOkFailMin`
    (default 10 min) — since the last success, or since the daemon started
@@ -115,8 +114,7 @@ gated the same way):
    without making `hivecontrol` respond any faster. A heartbeat missing these
    fields (an older daemon build that has not been relaunched yet) is
    UNKNOWN, never a fault. The SAME verdict (same thresholds, same
-   missing-fields=UNKNOWN rule — one shared predicate, `hooks/lib/
-   doctor-repair.js`'s exported `monitorFaultFor()`) also drives the
+   missing-fields=UNKNOWN rule — one shared predicate in the engine) also drives the
    **in-session hot-path banner**: `ingest-health`'s
    `daemonHealth()` returns `status:'failed'` (distinct from `'healthy'` and
    `'stale'`) for either kind of monitor fault, and `buildMonitorFaultBanner()`
@@ -240,9 +238,7 @@ model-routing-guard's strict-mode block) and relay the report:
 "$HOME/.anti-hall/ah-engine/bin/ah-engine" doctor --check   # read-only (CI)
 ```
 
-The engine runs the doctor (`ah-engine doctor`); Node's `ah-engine doctor` answers only when the engine is absent. The engine
-doctor names what it does not check yet (the DevSwarm runtime checks of an active session, `--prune-cache`,
-`--reclaim-ingest-lock`, `--logs`): run `~/.anti-hall/ah-engine/bin/ah-engine doctor` with that flag for those. The explicit
+The engine runs the doctor (`ah-engine doctor`) and names any check it does not cover yet. The explicit
 `--repair-ingest-orphans`, `--repair-test-stores` and `--repair-resurrected` flags preview by default and act with `--apply`.
 
 Add `--quiet` for just the one-line verdict. Exit code is non-zero if any critical check

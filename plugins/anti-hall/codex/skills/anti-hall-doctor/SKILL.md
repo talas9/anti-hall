@@ -24,8 +24,8 @@ ANTI_HALL_ROOT="$(cd "$(dirname "$SKILL_FILE")/../../.." && pwd)"
 test -d "$ANTI_HALL_ROOT/.codex-plugin" || { echo "anti-hall plugin root not found relative to $SKILL_FILE — aborting" >&2; exit 1; }
 ```
 
-Run the existing doctor first. `doctor.js` is the SHARED script (Codex wires the same
-hooks via `install-codex.js`), so its read-only default and opt-in repair mode apply
+Run the existing doctor first. `ah-engine doctor` is the SHARED engine verb (Codex wires the same
+hooks via `ah-engine install-codex`), so its read-only default and opt-in repair mode apply
 identically here:
 
 ```bash
@@ -63,8 +63,8 @@ case). The **DevSwarm gate is effectively always closed for gpt-5.x Codex/OMX se
 spawns), so on Codex the daemon fixes report the manual command rather than acting —
 matching the liveness supervisor's Claude-only status. Windows is not supported.
 
-`doctor.js` also carries the same DevSwarm **RUNTIME health checks** as the Claude side
-(`doctor-runtime`, same shared script): store/journal health across
+`ah-engine doctor` also carries the same DevSwarm **RUNTIME health checks** as the Claude side
+(same shared engine verb): store/journal health across
 every PER-PROJECT store `store/<hash>/` (sqlite `quick_check` via an isolated
 `--no-warnings` read-only probe, journal torn-line scan, store↔summary parity),
 data staleness (gated on the daemon RUNNING + unread backlog —

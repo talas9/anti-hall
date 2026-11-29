@@ -1,6 +1,6 @@
 ---
 name: root-cause
-description: "Evidence-first debugging: no proven cause, no fix. Use for any bug, failure, crash, flaky test, or \"why is X failing\"."
+description: "Evidence-first debugging: no proven cause, no fix. Use to diagnose any bug, failure, crash, flaky test, or \"why is X failing\" before fixing."
 ---
 
 # Root Cause

@@ -45,7 +45,9 @@ next prompt. A manual AFK lasts until `back`.
 - Codex: the reply-length hold is not applied (the Stop check reads Claude transcripts only); the question hold, rule,
   reminders, digest and prompt commands are. All other guards are unchanged.
 
-## Settings (`ah-engine settings set <key> <value>`)
+## Settings (reference; not yet settable from the CLI)
+
+The `afk.*` keys below are declared in `engine/defaults/afk.toml`, but `ah-engine settings get/set` does not route them yet (CLI support is pending; the command rejects them as unknown). Today: switch AFK itself with `ah-engine afk on|off` / `ah-engine back`, the master switch also reads the `ANTIHALL_AFK` environment variable, and any other value is changed by editing the plugin file `engine/defaults/afk.toml` (the engine re-reads it on change).
 
 | Key | Default | Effect |
 |---|---|---|
