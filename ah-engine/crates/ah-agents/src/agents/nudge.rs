@@ -234,19 +234,19 @@ fn kind_word(a: &Agent) -> &'static str {
 }
 
 /// Whether the nudge loop owns this signal for this agent (the plain reminder routes then stay quiet about it).
-pub(crate) fn owns(env: &Env, a: &Agent, sig: &str) -> bool {
+pub fn owns(env: &Env, a: &Agent, sig: &str) -> bool {
     // the loop opens nudges only for a RUNNING child (`open_new`): for any other state it owns nothing, so the plain reminder route
     // speaks (idle_open_task is raised only while the agent is NOT running; owning it here left every such flag undelivered)
     env.switch("agent_nudge.setting") && trigger_of(sig).is_some() && !escalate::primary(a) && a.kind != kind_name("heartbeat") && super::signals::running(a)
 }
 
 /// The live session a delivery about `a` falls back to when its own routes reach nobody (see `signals::remind`).
-pub(super) fn fallback_session(env: &Env, st: &State, a: &Agent) -> Option<String> {
+pub fn fallback_session(env: &Env, st: &State, a: &Agent) -> Option<String> {
     target(env, st, a).1
 }
 
 /// Whether a snooze the parent asked for still runs for this child (any trigger): its answer proves the nudge was seen.
-pub(super) fn snoozed(env: &Env, st: &State, a: &Agent, now: u64) -> bool {
+pub fn snoozed(env: &Env, st: &State, a: &Agent, now: u64) -> bool {
     env.switch("agent_nudge.snooze_setting") && st.nudge_snooze.iter().any(|(k, s)| s.until > now && k.split_once('|').is_some_and(|(c, _)| c == a.id))
 }
 
@@ -485,8 +485,9 @@ fn evidence(a: &Agent, sig: &str, f: &super::Flag, now: u64, why: &str) -> (Stri
     (parts.join(ef.str_field("join")), idle_min, spent, step)
 }
 
-#[cfg(test)]
-pub(super) fn evidence_for_tests(a: &Agent, sig: &str, f: &super::Flag, now: u64) -> (String, u64, u64, String) {
+#[cfg(any(test, feature = "test-hooks"))]
+/// Public item of the extracted core crate (#848).
+pub fn evidence_for_tests(a: &Agent, sig: &str, f: &super::Flag, now: u64) -> (String, u64, u64, String) {
     evidence(a, sig, f, now, "")
 }
 
@@ -979,7 +980,7 @@ fn open_new(env: &Env, st: &mut State, budget: &mut u64) {
 
 /// Record an agentHealth `done` verdict: the child is held un-nudged for limits.health_done_hold_ms.
 /// Kept apart from the busy holds so agents.nudgeScope off ignores it entirely and new activity from the child releases it.
-pub(super) fn hold_done(st: &mut State, a: &Agent, now: u64) {
+pub fn hold_done(st: &mut State, a: &Agent, now: u64) {
     st.nudge_done_hold.insert(a.id.clone(), DoneHold { until: now + lim("health_done_hold_ms"), activity_ms: a.last_output_ms });
 }
 
@@ -1021,8 +1022,8 @@ fn answered_since_send(env: &Env, n: &mut Nudge) -> bool {
 }
 
 /// Close a child's open nudge as finished (the tracker's own "the child is not running" outcome); for the tests.
-#[cfg(test)]
-pub(super) fn close_finished(env: &Env, st: &mut State, child: &str) {
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn close_finished(env: &Env, st: &mut State, child: &str) {
     close(env, st, child, out("finished"));
 }
 
@@ -1639,7 +1640,7 @@ fn take_turns(env: &Env, st: &mut State) {
 }
 
 /// Stamp `delivered_at` / `delivered_to` of the nudge a delivered row names.
-pub(crate) fn delivered(st: &mut State, v: &Value, ts: u64) -> bool {
+pub fn delivered(st: &mut State, v: &Value, ts: u64) -> bool {
     if v["signal"].as_str() != Some(word("signal")) {
         return false;
     }
@@ -1655,7 +1656,7 @@ pub(crate) fn delivered(st: &mut State, v: &Value, ts: u64) -> bool {
 
 /// The tracker signal a nudge delivery row stands for: the row carries the nudge's own signal word, the flag it answers is the child's
 /// trigger signal of that nudge. `None` for any other row (the row's own signal names its flag).
-pub(crate) fn flag_signal(st: &State, v: &Value) -> Option<String> {
+pub fn flag_signal(st: &State, v: &Value) -> Option<String> {
     if v["signal"].as_str() != Some(word("signal")) {
         return None;
     }
@@ -1663,7 +1664,7 @@ pub(crate) fn flag_signal(st: &State, v: &Value) -> Option<String> {
 }
 
 /// One nudge pass, after the signals of this tick.
-pub(crate) fn tick(env: &Env, st: &mut State) {
+pub fn tick(env: &Env, st: &mut State) {
     if !env.act || !env.switch("agent_nudge.setting") {
         return;
     }
@@ -1704,7 +1705,7 @@ pub(crate) fn tick(env: &Env, st: &mut State) {
 
 /// A snooze of `asked` minutes inside the configured range: the minutes given, and the message key that says it was changed (none
 /// when the value was in range).
-pub(super) fn clamp_snooze(asked: u64) -> (u64, Option<&'static str>) {
+pub fn clamp_snooze(asked: u64) -> (u64, Option<&'static str>) {
     let (lo, hi) = (lim("snooze_min_min"), lim("snooze_max_min"));
     let given = asked.clamp(lo, hi);
     let key = if asked > hi {

@@ -22,22 +22,33 @@ pub struct Listing {
     pub cli_used: bool,
 }
 
-pub(super) struct Found {
-    pub(super) id: String,
-    pub(super) kind: &'static str,
-    pub(super) parent: String,
-    pub(super) name: String,
-    pub(super) path: String,
-    pub(super) mtime: u64,
-    pub(super) team: String,
-    pub(super) finished: bool,
+/// Public item of the extracted core crate (#848).
+pub struct Found {
+    /// Public item of the extracted core crate (#848).
+    pub id: String,
+    /// Public item of the extracted core crate (#848).
+    pub kind: &'static str,
+    /// Public item of the extracted core crate (#848).
+    pub parent: String,
+    /// Public item of the extracted core crate (#848).
+    pub name: String,
+    /// Public item of the extracted core crate (#848).
+    pub path: String,
+    /// Public item of the extracted core crate (#848).
+    pub mtime: u64,
+    /// Public item of the extracted core crate (#848).
+    pub team: String,
+    /// Public item of the extracted core crate (#848).
+    pub finished: bool,
 }
 
-pub(super) fn read_dir(p: &Path) -> Vec<PathBuf> {
+/// Public item of the extracted core crate (#848).
+pub fn read_dir(p: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(p).map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).collect()).unwrap_or_default()
 }
 
-pub(super) fn json_of(p: &Path) -> Option<Value> {
+/// Public item of the extracted core crate (#848).
+pub fn json_of(p: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()
 }
 
@@ -448,7 +459,7 @@ fn sticky_stops(st: &mut State) {
 
 /// Whether the launching session of subagent `a` has issued a stop of it that no answer closed yet (the tracker's own pass ignores such a
 /// stop, since an unanswered call may never run). A nudge about the child waits a short while for the answer (GH #923).
-pub(super) fn stop_unanswered(a: &Agent) -> bool {
+pub fn stop_unanswered(a: &Agent) -> bool {
     if !super::is_child(a) {
         return false;
     }
@@ -571,7 +582,7 @@ fn off_roster(env: &Env, st: &mut State) {
 }
 
 /// Whether a session agent (main or workspace) has a live process: the registry gave it a pid that is alive.
-pub(super) fn proc_live(a: &Agent) -> bool {
+pub fn proc_live(a: &Agent) -> bool {
     a.pid != 0 && !a.gone && crate::health::pid_alive(a.pid)
 }
 
@@ -579,7 +590,7 @@ pub(super) fn proc_live(a: &Agent) -> bool {
 /// subagent or teammate has no process of its own: it is dead when its transcript or working directory is gone, or when it has been
 /// silent past `dead_idle_ms` while its launching session has no live process either (nobody is left to deliver to or to stop it). A
 /// session is dead on the same terms with its own process in place of the parent's, once the host calls it gone. Codex rows and heartbeats keep their own rules.
-pub(super) fn mark_dead(env: &Env, st: &mut State) {
+pub fn mark_dead(env: &Env, st: &mut State) {
     let limit = lim("dead_idle_ms");
     let live: std::collections::BTreeSet<String> = st.agents.values().filter(|a| proc_live(a)).map(|a| a.id.clone()).collect();
     let missing = |p: &str| !p.is_empty() && !Path::new(p).exists();
@@ -608,7 +619,7 @@ pub(super) fn mark_dead(env: &Env, st: &mut State) {
 }
 
 /// Reconcile retained child rows with host completion evidence without saving history.
-pub(super) fn reconcile_children(env: &Env, st: &mut State) {
+pub fn reconcile_children(env: &Env, st: &mut State) {
     stopped_subagents(env, st);
     stopped_teammates(st);
     off_roster(env, st);
@@ -616,7 +627,7 @@ pub(super) fn reconcile_children(env: &Env, st: &mut State) {
 }
 
 /// Discover and ingest every source; drop agents that disappeared.
-pub(crate) fn refresh(env: &Env, st: &mut State) -> Listing {
+pub fn refresh(env: &Env, st: &mut State) -> Listing {
     let now = env.now_ms;
     let due = listing_due(env, st);
     let sessions = live::registry(env);
@@ -691,7 +702,7 @@ pub(crate) fn refresh(env: &Env, st: &mut State) -> Listing {
 }
 
 /// The seconds a duration reads as in the status table's age column.
-pub(crate) fn unit_ms() -> Vec<u64> {
+pub fn unit_ms() -> Vec<u64> {
     defaults::raw("agent_tracker.fmt")
         .get("unit_ms")
         .and_then(V::as_array)

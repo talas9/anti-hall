@@ -6,13 +6,16 @@ use std::collections::BTreeMap;
 
 /// One process of the table.
 #[derive(Debug, Clone)]
-pub(crate) struct Proc {
+pub struct Proc {
+    /// Public item of the extracted core crate (#848).
     pub pid: u32,
+    /// Public item of the extracted core crate (#848).
     pub ppid: u32,
     /// Instantaneous CPU, thousandths of a core.
     pub pcpu_pm: u64,
     /// Accumulated CPU time, ms.
     pub cpu_ms: u64,
+    /// Public item of the extracted core crate (#848).
     pub cmd: String,
 }
 
@@ -42,7 +45,7 @@ fn token(s: &str) -> Option<(&str, &str)> {
 }
 
 /// `[dd-][hh:]mm:ss[.cc]` as ms.
-pub(crate) fn parse_time(s: &str) -> Option<u64> {
+pub fn parse_time(s: &str) -> Option<u64> {
     let (days, rest) = match s.split_once('-') {
         Some((d, r)) => (d.parse::<u64>().ok()?, r),
         None => (0, s),
@@ -55,7 +58,7 @@ pub(crate) fn parse_time(s: &str) -> Option<u64> {
 }
 
 /// The whole process table (empty when `ps` cannot run).
-pub(crate) fn snapshot() -> Vec<Proc> {
+pub fn snapshot() -> Vec<Proc> {
     let Some(out) = run(&argv("ps"), None) else { return Vec::new() };
     out.lines()
         .filter_map(|l| {
@@ -75,7 +78,7 @@ pub(crate) fn snapshot() -> Vec<Proc> {
 }
 
 /// `root` and everything below it.
-pub(crate) fn tree(procs: &[Proc], root: u32) -> Vec<&Proc> {
+pub fn tree(procs: &[Proc], root: u32) -> Vec<&Proc> {
     let mut kids: BTreeMap<u32, Vec<&Proc>> = BTreeMap::new();
     for p in procs {
         kids.entry(p.ppid).or_default().push(p);
@@ -97,13 +100,13 @@ pub(crate) fn tree(procs: &[Proc], root: u32) -> Vec<&Proc> {
 }
 
 /// CPU of a tree: (accumulated ms, instantaneous thousandths of a core).
-pub(crate) fn cpu_of(t: &[&Proc]) -> (u64, u64) {
+pub fn cpu_of(t: &[&Proc]) -> (u64, u64) {
     (t.iter().fold(0u64, |s, p| s.saturating_add(p.cpu_ms)), t.iter().fold(0u64, |s, p| s.saturating_add(p.pcpu_pm)))
 }
 
 /// Whether a tree was idle since the baseline reading: `None` while the span is too short to trust. The accumulated-time rate is
 /// used while the tree did not shrink (a child that exited takes its time with it), the instantaneous reading otherwise.
-pub(crate) fn idle_since(base: (u64, u64), now: (u64, u64), now_ms: u64, min_span_ms: u64, idle_pm: u64) -> Option<bool> {
+pub fn idle_since(base: (u64, u64), now: (u64, u64), now_ms: u64, min_span_ms: u64, idle_pm: u64) -> Option<bool> {
     let span = now_ms.saturating_sub(base.1);
     if span < min_span_ms.max(1) {
         return None;
@@ -113,14 +116,17 @@ pub(crate) fn idle_since(base: (u64, u64), now: (u64, u64), now_ms: u64, min_spa
 
 /// One process with the lock file open: pid, command, whether it holds the lock (not just waits for it).
 #[derive(Debug, Clone)]
-pub(crate) struct Opener {
+pub struct Opener {
+    /// Public item of the extracted core crate (#848).
     pub pid: u32,
+    /// Public item of the extracted core crate (#848).
     pub cmd: String,
+    /// Public item of the extracted core crate (#848).
     pub holds: bool,
 }
 
 /// Every process with `path` open, from the lsof field output.
-pub(crate) fn openers(path: &str) -> Vec<Opener> {
+pub fn openers(path: &str) -> Vec<Opener> {
     let Some(out) = run(&argv("lsof"), Some(path)) else { return Vec::new() };
     let held = defaults::raw("lock_watch.words").str_field("held");
     let (mut pid, mut cmd) = (0u32, String::new());

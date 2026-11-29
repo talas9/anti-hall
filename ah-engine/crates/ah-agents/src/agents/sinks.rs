@@ -42,7 +42,8 @@ pub trait Sink {
     }
 }
 
-pub(super) fn append(path: &PathBuf, row: &Value) -> Result<(), String> {
+/// Public item of the extracted core crate (#848).
+pub fn append(path: &PathBuf, row: &Value) -> Result<(), String> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
@@ -55,7 +56,7 @@ fn row(r: &Reminder) -> Value {
 }
 
 /// The queue-file key of an agent or session id: the characters the scripted check also keeps, cut to the same length.
-pub(crate) fn key_of(id: &str) -> String {
+pub fn key_of(id: &str) -> String {
     let max = crate::defaults::num("agent_reminders.key_max") as usize;
     id.chars().take(max).map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '_' }).collect()
 }
@@ -64,7 +65,8 @@ pub(crate) fn key_of(id: &str) -> String {
 pub struct SessionQueue;
 
 impl SessionQueue {
-    pub(crate) fn file(env: &Env, target: &str) -> PathBuf {
+    /// Public item of the extracted core crate (#848).
+    pub fn file(env: &Env, target: &str) -> PathBuf {
         env.dir().join(pth("reminders")).join(format!("{}{}", key_of(target), pth("queue_ext")))
     }
 }
@@ -102,17 +104,18 @@ impl Sink for SessionQueue {
 pub struct WakeFeed;
 
 impl WakeFeed {
-    pub(crate) fn file(env: &Env, target: &str) -> PathBuf {
+    /// Public item of the extracted core crate (#848).
+    pub fn file(env: &Env, target: &str) -> PathBuf {
         env.dir().join(pth("wake")).join(format!("{}{}", key_of(target), pth("queue_ext")))
     }
     /// The stamp a live watcher renews: its age says whether the session can be woken.
-    pub(crate) fn stamp(env: &Env, target: &str) -> PathBuf {
+    pub fn stamp(env: &Env, target: &str) -> PathBuf {
         env.dir().join(pth("wake")).join(format!("{}{}", key_of(target), pth("armed_ext")))
     }
 }
 
 /// Whether a live `agents wake-watch` covers the session: its stamp was renewed within `stale_lock_ms`.
-pub(crate) fn wake_armed(env: &Env, session: &str) -> bool {
+pub fn wake_armed(env: &Env, session: &str) -> bool {
     crate::checks::agent_scan::mtime_ms(&WakeFeed::stamp(env, session)).is_some_and(|m| env.now_ms.saturating_sub(m as u64) <= lim("stale_lock_ms"))
 }
 
@@ -156,7 +159,7 @@ impl Sink for OwnerNotices {
 }
 
 /// Remove queue files that were fully taken a while ago.
-pub(crate) fn compact(env: &Env) {
+pub fn compact(env: &Env) {
     for d in ["reminders", "wake"] {
         compact_dir(env, &env.dir().join(pth(d)));
     }
@@ -182,7 +185,7 @@ fn compact_dir(env: &Env, dir: &PathBuf) {
 }
 
 /// A token count for a message: the largest step that fits, with the configured suffix (995687 -> `995k`, 1500000 -> `1.5M`).
-pub(crate) fn count(n: u64) -> String {
+pub fn count(n: u64) -> String {
     let fmt = crate::defaults::raw("agent_tracker.fmt");
     let steps = fmt
         .get("count_steps")
@@ -200,7 +203,7 @@ pub(crate) fn count(n: u64) -> String {
 }
 
 /// Age text: the largest unit that fits, with the configured suffixes.
-pub(crate) fn age(ms: u64) -> String {
+pub fn age(ms: u64) -> String {
     let units = super::sources::unit_ms();
     let names = crate::defaults::raw("agent_tracker.fmt").get("ago_units").map(crate::defaults::V::strings).unwrap_or_default();
     let i = units.iter().rposition(|u| ms >= *u).unwrap_or(0);

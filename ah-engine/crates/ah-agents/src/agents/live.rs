@@ -14,10 +14,14 @@ use std::path::{Path, PathBuf};
 
 /// One live session of the host's registry.
 #[derive(Debug, Clone)]
-pub(super) struct Session {
+pub struct Session {
+    /// Public item of the extracted core crate (#848).
     pub pid: u32,
+    /// Public item of the extracted core crate (#848).
     pub id: String,
+    /// Public item of the extracted core crate (#848).
     pub cwd: String,
+    /// Public item of the extracted core crate (#848).
     pub status: String,
 }
 
@@ -28,7 +32,7 @@ fn reused(pid: u32, started_ms: u64) -> bool {
 }
 
 /// The live sessions of the registry; `None` when the host keeps none (an older version), so absence there decides nothing.
-pub(super) fn registry(env: &Env) -> Option<Vec<Session>> {
+pub fn registry(env: &Env) -> Option<Vec<Session>> {
     let dir = env.home.join(pth("sessions"));
     if !dir.is_dir() {
         return None;
@@ -60,7 +64,7 @@ fn transcript_of(env: &Env, id: &str) -> Option<PathBuf> {
 }
 
 /// Live sessions that `found` (the recently written transcripts) does not already carry.
-pub(super) fn quiet_sessions(env: &Env, sessions: &[Session], found: &[super::sources::Found]) -> Vec<super::sources::Found> {
+pub fn quiet_sessions(env: &Env, sessions: &[Session], found: &[super::sources::Found]) -> Vec<super::sources::Found> {
     sessions
         .iter()
         .filter(|s| !found.iter().any(|f| f.id == s.id))
@@ -82,7 +86,7 @@ pub(super) fn quiet_sessions(env: &Env, sessions: &[Session], found: &[super::so
 
 /// Join the registry to the tracked agents: a live process un-gones its session and, when the host's own listing did not say, gives its
 /// busy or waiting word. With no listing this tick (`cli_used` false) a session absent from a registry that exists is gone.
-pub(super) fn apply(st: &mut State, sessions: Option<&[Session]>, cli_used: bool) {
+pub fn apply(st: &mut State, sessions: Option<&[Session]>, cli_used: bool) {
     let Some(sessions) = sessions else { return };
     for a in st.agents.values_mut() {
         if a.kind != kind_name("main") && a.kind != kind_name("workspace") {
@@ -120,7 +124,7 @@ fn newest_dirs(p: &Path, n: usize) -> Vec<PathBuf> {
 }
 
 /// Codex sessions: the rollout files of the newest day directories written to inside the active window, newest first.
-pub(super) fn codex_found(env: &Env) -> Vec<super::sources::Found> {
+pub fn codex_found(env: &Env) -> Vec<super::sources::Found> {
     let root = env.home.join(pth("codex"));
     let cutoff = env.now_ms.saturating_sub(lim("active_window_ms"));
     let prefix = pth("rollout_prefix");
@@ -252,7 +256,7 @@ fn codex_turns(a: &mut Agent) {
 /// A Codex session's state from its rollout file: running while it is being written, waiting after, done when its one-shot run
 /// ended or it has been quiet too long. Its transcript format is not the Claude one, so no tokens or tool calls are read: only the
 /// state, the working directory and the age. The file is read again only when its mtime or size changed.
-pub(super) fn codex_state(env: &Env, a: &mut Agent, mtime: u64) {
+pub fn codex_state(env: &Env, a: &mut Agent, mtime: u64) {
     let cx = defaults::raw("agent_tracker.codex");
     a.source = defaults::raw("agent_tracker.sources").str_field("codex").into();
     a.last_output_ms = mtime;

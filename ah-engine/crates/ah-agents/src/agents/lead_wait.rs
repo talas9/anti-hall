@@ -12,7 +12,7 @@ fn num(t: &V, k: &str) -> u64 {
 }
 
 /// Evidence: the finished teammates; text: their names, joined.
-pub(super) fn raised(env: &Env, a: &Agent, st: &State, tasks: &[Task], now: u64) -> Option<Raised> {
+pub fn raised(env: &Env, a: &Agent, st: &State, tasks: &[Task], now: u64) -> Option<Raised> {
     let c = defaults::raw("nudges.lead_wait");
     if !compliance::watched(env, a) || a.running || a.last_output_ms == 0 || compliance::covered(a, now) {
         return None;
@@ -42,7 +42,7 @@ pub(super) fn raised(env: &Env, a: &Agent, st: &State, tasks: &[Task], now: u64)
 }
 
 /// The reminder text: advice first, the order once `order_after` reminders went out and were ignored.
-pub(super) fn text(a: &Agent, evidence: u64, agents: &str, idle_ms: u64) -> String {
+pub fn text(a: &Agent, evidence: u64, agents: &str, idle_ms: u64) -> String {
     let c = defaults::raw("nudges.lead_wait");
     let sent = a.sent_log.iter().filter(|(s, _)| s == "lead_waiting_on_done").count() as u64;
     let key = if sent >= num(c, "order_after") { "msg.agent_lead_waiting_order" } else { "msg.agent_lead_waiting" };

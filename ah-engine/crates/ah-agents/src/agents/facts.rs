@@ -27,7 +27,7 @@ fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
 }
 
 /// The words of a path or command: lower case, split on the configured characters, short and stop words dropped.
-pub(crate) fn words(s: &str) -> Vec<String> {
+pub fn words(s: &str) -> Vec<String> {
     let split: Vec<char> = defaults::raw("agent_tracker.words").str_field("split").chars().collect();
     let stop = defaults::raw("agent_tracker.words").get("stop").map(V::strings).unwrap_or_default();
     let min = lim("drift_min_word_len") as usize;
@@ -52,7 +52,7 @@ fn push_ring<T>(v: &mut Vec<T>, x: T, max: u64) {
 }
 
 /// Read what is new in `a`'s transcript.
-pub(crate) fn ingest(a: &mut Agent, now: u64) {
+pub fn ingest(a: &mut Agent, now: u64) {
     a.transcript_complete = false;
     if a.path.is_empty() {
         return;
@@ -232,7 +232,7 @@ fn line(a: &mut Agent, v: &Value, now: u64) {
 }
 
 /// Keep a reply's text: the whole (cut) as the last reply, its first line as a progress line when it differs from the newest.
-pub(crate) fn note_said(a: &mut Agent, t: &str, ts: u64) {
+pub fn note_said(a: &mut Agent, t: &str, ts: u64) {
     let n = |tab: &str, k: &str| crate::defaults::raw(tab).get(k).and_then(crate::defaults::V::as_integer).unwrap_or(0).max(0) as u64;
     a.last_reply = t.chars().take(n("nudges.parallel_limits", "reply_chars") as usize).collect();
     let line: String = t.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(n("nudges.stall_limits", "line_chars") as usize).collect();
@@ -247,7 +247,7 @@ pub(crate) fn note_said(a: &mut Agent, t: &str, ts: u64) {
 /// Keep one assistant block of a watched agent (a parent with an open nudge) for the nudge's turn matching: a reply's text, or a tool
 /// call as `<tool>\t<value>\t...` with the configured input fields (`agent_nudge.match`). A Bash command is kept only when it holds
 /// one of the verbs that stop or message an agent.
-pub(crate) fn turn(a: &mut Agent, b: &Value, ts: u64) {
+pub fn turn(a: &mut Agent, b: &Value, ts: u64) {
     let m = defaults::raw("agent_nudge.match");
     let kind = |k: &str| defaults::text(k);
     let max = lim_n("turns_max");
@@ -288,7 +288,7 @@ pub(crate) fn turn(a: &mut Agent, b: &Value, ts: u64) {
 
 /// Keep the turns of `a` after `since` from the part of its transcript already consumed (the `replay_bytes` before `a.offset`), so a
 /// parent that starts being watched late loses nothing it said after the delivery. Lines past `a.offset` are left to `ingest`.
-pub(crate) fn replay_turns(a: &mut Agent, since: u64) {
+pub fn replay_turns(a: &mut Agent, since: u64) {
     let (end, max) = (a.offset, lim_n("replay_bytes"));
     if a.path.is_empty() || end == 0 {
         return;
@@ -320,7 +320,7 @@ pub(crate) fn replay_turns(a: &mut Agent, since: u64) {
 }
 
 /// A cap of the nudge loop (`agent_nudge.limits`).
-pub(crate) fn lim_n(k: &str) -> u64 {
+pub fn lim_n(k: &str) -> u64 {
     defaults::raw("agent_nudge.limits").get(k).and_then(V::as_integer).unwrap_or(0).max(0) as u64
 }
 
@@ -743,7 +743,8 @@ fn remember_task(a: &mut Agent, id: &str, subject: &str) {
     }
 }
 
-pub(crate) fn set_step(a: &mut Agent, text: &str) {
+/// Public item of the extracted core crate (#848).
+pub fn set_step(a: &mut Agent, text: &str) {
     let t = cap(text, lim("text_cap"));
     if !t.is_empty() {
         a.open = true;
@@ -916,14 +917,14 @@ fn tool_result(a: &mut Agent, b: &Value, ts: u64) {
 
 /// One event of the current burn episode (a soft outcome or a build launch, PR #472): a hard outcome since the episode began (progress
 /// moved) starts a new one at `ts`. burn.soft_hold caps the events and the length of an episode.
-pub(crate) fn episode_event(a: &mut Agent, ts: u64) {
+pub fn episode_event(a: &mut Agent, ts: u64) {
     episode_sync(a, ts);
     a.soft_episode.2 += 1;
 }
 
 /// Start a new burn episode at `ts` when a hard outcome came since the current one began (or none began yet): the episode clock starts
 /// at the last hard outcome (PR #472), and an agent with none yet starts its first episode when it is first seen.
-pub(crate) fn episode_sync(a: &mut Agent, ts: u64) {
+pub fn episode_sync(a: &mut Agent, ts: u64) {
     if a.soft_episode.0 != a.progress || a.soft_episode.1 == 0 {
         a.soft_episode = (a.progress, ts, 0);
     }
@@ -1065,6 +1066,6 @@ fn count_outcome(kind: &str) {
 }
 
 /// The path of a subagent's metadata file next to its transcript.
-pub(crate) fn meta_path(transcript: &str) -> String {
+pub fn meta_path(transcript: &str) -> String {
     transcript.trim_end_matches(pth("transcript_ext")).to_string() + pth("meta_ext")
 }

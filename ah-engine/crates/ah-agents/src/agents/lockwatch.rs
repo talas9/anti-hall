@@ -69,7 +69,7 @@ fn coordinator(st: &State) -> Option<String> {
 
 /// The session that started the lock holder: the nearest ancestor of `top` (at most `wake_scope.walk_max` parents up) that is the
 /// process of a followed session. `None`: no followed session started it, so nobody is told to stop it.
-pub(super) fn lock_owner(st: &State, top: u32, ppid: &dyn Fn(u32) -> u32) -> Option<String> {
+pub fn lock_owner(st: &State, top: u32, ppid: &dyn Fn(u32) -> u32) -> Option<String> {
     let max = defaults::raw("agent_tracker.wake_scope").get("walk_max").and_then(|v| v.as_integer()).unwrap_or(0).max(0);
     let mut cur = top;
     for _ in 0..=max {
@@ -85,7 +85,7 @@ pub(super) fn lock_owner(st: &State, top: u32, ppid: &dyn Fn(u32) -> u32) -> Opt
 }
 
 /// One watchdog pass (throttled by `interval_ms`).
-pub(crate) fn tick(env: &Env, st: &mut State) {
+pub fn tick(env: &Env, st: &mut State) {
     if !env.act {
         return;
     }

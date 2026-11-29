@@ -20,11 +20,11 @@ fn list(k: &str) -> Vec<&'static str> {
     cfg().get(k).map(V::strings).unwrap_or_default()
 }
 
-#[cfg(test)]
-pub(crate) use tests::GIT_OVERRIDE;
+#[cfg(any(test, feature = "test-hooks"))]
+pub use tests::GIT_OVERRIDE;
 
 fn git_and_timeout() -> (String, u64) {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     if let Some(o) = GIT_OVERRIDE.with(|g| g.borrow().clone()) {
         return o;
     }
@@ -52,7 +52,7 @@ fn git(dir: &Path, args: &[&str], ok_exits: &[i32], until: Instant) -> Option<(i
 }
 
 /// The repository `dir` is in (its canonical top-level directory) and its state hash, or None (no repo, git missing, failed, timeout).
-pub(crate) fn state(dir: &str) -> Option<(String, String)> {
+pub fn state(dir: &str) -> Option<(String, String)> {
     if dir.is_empty() {
         return None;
     }
@@ -86,7 +86,7 @@ pub(crate) fn state(dir: &str) -> Option<(String, String)> {
 }
 
 /// Which of `paths` (absolute, inside `top`) git ignores. git failing counts none as ignored (the state check still applies).
-pub(crate) fn ignored(top: &str, paths: &[String]) -> Vec<String> {
+pub fn ignored(top: &str, paths: &[String]) -> Vec<String> {
     if paths.is_empty() {
         return Vec::new();
     }
@@ -108,7 +108,7 @@ pub(crate) fn ignored(top: &str, paths: &[String]) -> Vec<String> {
 /// tmp_env variable names) and in no work tree (no worktree_marker in an ancestor), wherever the call ran: a scratch file, never work
 /// in itself. A directory the call cd-ed into does not exempt it. The marker keeps a project that lives under a temp directory working
 /// when git itself is unavailable.
-pub(crate) fn scratch(path: &str) -> bool {
+pub fn scratch(path: &str) -> bool {
     let p = Path::new(path);
     let canon = |s: &str| std::fs::canonicalize(s).unwrap_or_else(|_| PathBuf::from(s));
     let env: Vec<String> = list("tmp_env").iter().filter_map(|k| std::env::var(k).ok()).filter(|v| !v.is_empty()).collect();
@@ -117,10 +117,10 @@ pub(crate) fn scratch(path: &str) -> bool {
     under && (marker.is_empty() || !p.ancestors().skip(1).any(|d| d.join(marker).exists()))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 mod tests {
     thread_local! {
         /// Test override of the git program and the timeout (ms), per test thread: a missing program or one that hangs (spec (f)).
-        pub(crate) static GIT_OVERRIDE: std::cell::RefCell<Option<(String, u64)>> = const { std::cell::RefCell::new(None) };
+        pub static GIT_OVERRIDE: std::cell::RefCell<Option<(String, u64)>> = const { std::cell::RefCell::new(None) };
     }
 }

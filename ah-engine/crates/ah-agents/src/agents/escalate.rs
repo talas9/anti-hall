@@ -13,23 +13,26 @@ use super::ctl::{self, Send};
 use super::{Agent, Env, State, kind_name};
 use crate::defaults::{self, V};
 
-pub(super) fn cfg() -> &'static V {
+/// Public item of the extracted core crate (#848).
+pub fn cfg() -> &'static V {
     defaults::raw("agent_tracker.escalate")
 }
-pub(super) fn num(k: &str) -> u64 {
+/// Public item of the extracted core crate (#848).
+pub fn num(k: &str) -> u64 {
     cfg().get(k).and_then(V::as_integer).unwrap_or(0).max(0) as u64
 }
 fn list(k: &str) -> Vec<&'static str> {
     cfg().get(k).map(V::strings).unwrap_or_default()
 }
-pub(super) fn word(k: &str) -> &'static str {
+/// Public item of the extracted core crate (#848).
+pub fn word(k: &str) -> &'static str {
     defaults::raw("agent_tracker.escalate_words").str_field(k)
 }
 
 /// A Primary: exempt from the duration limits and never nudged about (the main session, or a DevSwarm Primary's session). A session
 /// registered as a DevSwarm workspace is a Primary when its descriptor id says so or when its checkout is the project's Primary
 /// checkout (the app may register that checkout under a non-primary id, and its session then has kind `workspace`, not `main`).
-pub(super) fn primary(a: &Agent) -> bool {
+pub fn primary(a: &Agent) -> bool {
     list("exempt_kinds").contains(&a.kind.as_str())
         || a.ws.as_ref().is_some_and(|w| w.primary || w.id.starts_with(defaults::text("agent_tracker.primary_prefix")))
 }
@@ -42,7 +45,7 @@ fn holders(path: &str) -> Vec<(u32, String)> {
 
 /// The one-shot Codex process that holds the rollout open: only a command that names a one-shot run (`term_cmds`) qualifies.
 /// `None` unless exactly one such pid matches (and it is no host session and not this process).
-pub(super) fn codex_pid(a: &Agent) -> Option<u32> {
+pub fn codex_pid(a: &Agent) -> Option<u32> {
     let cmds = list("term_cmds");
     let pids: std::collections::BTreeSet<u32> = holders(&a.path).into_iter().filter(|(_, c)| cmds.iter().any(|w| c.contains(w))).map(|(p, _)| p).collect();
     let host = ctl::session_pids();
@@ -50,7 +53,7 @@ pub(super) fn codex_pid(a: &Agent) -> Option<u32> {
 }
 
 /// The session that launched a Codex run: walk up from a process holding its rollout to a process the host registry lists.
-pub(super) fn codex_parent(env: &Env, a: &Agent) -> Option<String> {
+pub fn codex_parent(env: &Env, a: &Agent) -> Option<String> {
     let sessions = super::live::registry(env)?;
     let depth = defaults::num("agent_tracker.wake_walk_depth");
     for (pid, _) in holders(&a.path) {
@@ -75,7 +78,7 @@ fn stop_codex(a: &Agent) -> Option<u32> {
 
 /// The action for a child whose escalated nudge stayed open past `act_after_ms`: the sentence that says what was done, and the
 /// telemetry word. `parent` is the live session the nudge went to (empty when none).
-pub(super) fn act(st: &State, a: &Agent, parent: &str) -> (String, &'static str) {
+pub fn act(st: &State, a: &Agent, parent: &str) -> (String, &'static str) {
     let none = || (defaults::text("msg.agent_act_none").to_string(), word("act_none"));
     if primary(a) {
         return none();

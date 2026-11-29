@@ -324,7 +324,7 @@ fn head_of(cwd: &str) -> Option<String> {
 /// A commit made by someone else in the agent's own worktree (the coordinator committing for a tripped agent) is the agent's outcome:
 /// credit the commit weight, restart the sensor window, and the burn counter and breaker marker clear on this tick (the progress units
 /// are in the next sample). Seen as a HEAD change while the agent's own commit and push counts did not move. Called before sampling.
-pub(crate) fn note_head(env: &Env, a: &mut Agent) {
+pub fn note_head(env: &Env, a: &mut Agent) {
     if a.cwd.is_empty() || !env.switch("agent_waste.setting") {
         return;
     }
@@ -343,7 +343,7 @@ pub(crate) fn note_head(env: &Env, a: &mut Agent) {
 }
 
 /// Evaluate one agent: refresh its mark, ask the judge when due, decide the action. `budget` is the judge calls left this tick.
-pub(crate) fn update(env: &Env, a: &mut Agent, budget: &mut u64) {
+pub fn update(env: &Env, a: &mut Agent, budget: &mut u64) {
     let idle = |a: &mut Agent| {
         a.waste.action.clear();
         a.waste.level = 0;
@@ -409,28 +409,28 @@ pub(crate) fn update(env: &Env, a: &mut Agent, budget: &mut u64) {
 }
 
 /// The tracker signal: raised while the mark carries an action. Evidence = the score, text = `source|verdict|reason`.
-pub(crate) fn raised(a: &Agent) -> Option<super::signals::Raised> {
+pub fn raised(a: &Agent) -> Option<super::signals::Raised> {
     let m = &a.waste;
     (!m.action.is_empty()).then(|| (m.score as u64, format!("{}|{}|{}", m.source, if m.verdict.is_empty() { word("no_goal") } else { &m.verdict }, m.reason)))
 }
 
 /// Whether the mark is at the hard action: the burn breaker blocks the agent exactly as for its own hard flag.
-pub(crate) fn is_hard(a: &Agent) -> bool {
+pub fn is_hard(a: &Agent) -> bool {
     !a.waste.action.is_empty() && a.waste.action == word("hard")
 }
 
 /// The tokens the sensor counted in the agent's current window (what the score is made of), for the breaker's message.
-pub(crate) fn window_tokens(a: &Agent, now: u64) -> u64 {
+pub fn window_tokens(a: &Agent, now: u64) -> u64 {
     input_of(a, now).map_or(0, |i| i.tokens)
 }
 
 /// The hard score threshold, for the breaker's message.
-pub(crate) fn hard_line() -> u64 {
+pub fn hard_line() -> u64 {
     formula::Params::load().hard as u64
 }
 
 /// The advisory text for a raised signal.
-pub(crate) fn text(who: &str, a: &Agent, evidence: u64, stored: &str) -> String {
+pub fn text(who: &str, a: &Agent, evidence: u64, stored: &str) -> String {
     let mut parts = stored.splitn(3, '|');
     let (source, verdict, reason) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     defaults::render(
@@ -448,7 +448,7 @@ pub(crate) fn text(who: &str, a: &Agent, evidence: u64, stored: &str) -> String 
 }
 
 /// The status cell of an agent: `score/verdict`, or the absent word.
-pub(crate) fn cell(a: &Agent) -> String {
+pub fn cell(a: &Agent) -> String {
     if a.waste.score <= 0.0 {
         return super::fmtc("none").to_string();
     }
@@ -457,7 +457,7 @@ pub(crate) fn cell(a: &Agent) -> String {
 }
 
 /// Judge calls one tick may make.
-pub(crate) fn judge_budget() -> u64 {
+pub fn judge_budget() -> u64 {
     lim("max_judge_per_tick")
 }
 

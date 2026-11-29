@@ -36,7 +36,7 @@ fn session(env: &Env) -> Option<String> {
 
 /// A Monitor's shell carries no session variable: walk up from `start` (at most `wake_walk_depth` parents) to the process the host
 /// registered for a session and take its session id.
-pub(crate) fn session_from_tree(env: &Env, start: u32) -> Option<String> {
+pub fn session_from_tree(env: &Env, start: u32) -> Option<String> {
     let sessions = super::live::registry(env)?;
     let mut pid = start;
     for _ in 0..=defaults::num("agent_tracker.wake_walk_depth") {
@@ -142,7 +142,7 @@ pub fn run_merged(p: &Parsed, alias: bool) -> i32 {
 /// Run the agent half so that its panic is seen on the monitor stream the moment it happens, not only in the crash file the panic hook
 /// writes: one stdout line naming the failed half (the DevSwarm half keeps the process alive), counted in `merged_watch_failed`. A
 /// panicked half counts as one that never armed.
-pub(crate) fn guarded(half: impl FnOnce() -> Option<i32> + std::panic::UnwindSafe, out: &mut dyn FnMut(&str)) -> Option<i32> {
+pub fn guarded(half: impl FnOnce() -> Option<i32> + std::panic::UnwindSafe, out: &mut dyn FnMut(&str)) -> Option<i32> {
     std::panic::catch_unwind(half).unwrap_or_else(|_| {
         let name = defaults::text("agent_tracker.watch_half_agent");
         out(&defaults::render("msg.agent_wake_half_failed", &[("half", &name)]));
@@ -156,7 +156,7 @@ fn diag(line: &str) {
 }
 
 /// Run the agent half until the process that started it is gone. Returns `Some(0)`, or `None` when it never armed.
-pub(crate) fn run(auto: bool) -> Option<i32> {
+pub fn run(auto: bool) -> Option<i32> {
     let env = Env::current()?;
     let refuse = |why: &str| {
         if !auto {
@@ -185,7 +185,7 @@ pub(crate) fn run(auto: bool) -> Option<i32> {
 
 /// The loop of the watcher: renew the stamp, print each new row of the session's feed once, stop when `stop` says so. Rows from before
 /// the watcher armed are not replayed (the reminder queue still delivers them at the next turn).
-pub(crate) fn pump(env: &Env, sid: &str, poll: Duration, out: &mut dyn FnMut(&str), stop: &dyn Fn() -> bool) {
+pub fn pump(env: &Env, sid: &str, poll: Duration, out: &mut dyn FnMut(&str), stop: &dyn Fn() -> bool) {
     let (feed, armed) = (WakeFeed::file(env, sid), WakeFeed::stamp(env, sid));
     let mut offset = std::fs::metadata(&feed).map(|m| m.len()).unwrap_or(0);
     let every = setting_num("agent_tracker.wake_stamp_ms");

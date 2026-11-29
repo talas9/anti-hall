@@ -13,19 +13,24 @@ use std::path::{Path, PathBuf};
 
 /// One task of the session's task list.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Task {
-    pub(super) id: String,
-    pub(super) subject: String,
-    pub(super) status: String,
-    pub(super) owner: String,
-    pub(super) blocked: Vec<String>,
+pub struct Task {
+    /// Public item of the extracted core crate (#848).
+    pub id: String,
+    /// Public item of the extracted core crate (#848).
+    pub subject: String,
+    /// Public item of the extracted core crate (#848).
+    pub status: String,
+    /// Public item of the extracted core crate (#848).
+    pub owner: String,
+    /// Public item of the extracted core crate (#848).
+    pub blocked: Vec<String>,
     /// `metadata.blockedOn` carries a stated reason: the task waits on something outside the session, so it is never negligence.
-    pub(super) held: bool,
+    pub held: bool,
     /// Identity of the hold for its clock: the task id and a hash of the `blockedOn` text (empty when not held). A changed reason is a
     /// confirmed blocker and restarts the clock; an unchanged one does not.
-    pub(super) held_key: String,
+    pub held_key: String,
     /// The `blockedOn` reason names the owner or a human (a word of `dispatch_tier.owner_values`): only they can clear it.
-    pub(super) owner_held: bool,
+    pub owner_held: bool,
 }
 
 fn num(t: &V, k: &str) -> u64 {
@@ -100,7 +105,7 @@ fn store_dir(env: &Env, sid: &str) -> Option<PathBuf> {
 
 /// The session's task list (`nudges.idle_wake` field names, `taskstate.store_*` bounds); unreadable files are skipped (no task list is
 /// no nudge).
-pub(super) fn session_tasks(env: &Env, sid: &str) -> Vec<Task> {
+pub fn session_tasks(env: &Env, sid: &str) -> Vec<Task> {
     let c = defaults::raw("nudges.idle_wake");
     let Some(dir) = store_dir(env, sid) else { return Vec::new() };
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
@@ -143,13 +148,13 @@ pub fn owner_named(reason: &str) -> bool {
 }
 
 /// Whether any signal that reads the task list is switched on.
-pub(super) fn readers_on(env: &Env) -> bool {
+pub fn readers_on(env: &Env) -> bool {
     env.switch("agent_tracker.idle_wake_sw") || env.switch("agent_tracker.parallel_sw") || env.switch("agent_tracker.compliance_sw")
 }
 
 /// The session's whole task list for the hold clocks, read whatever the reader switches say (GH #959: switching a reader back on
 /// must never find the clocks gone and grant a fresh hold).
-pub(super) fn load_all(env: &Env, a: &Agent) -> Vec<Task> {
+pub fn load_all(env: &Env, a: &Agent) -> Vec<Task> {
     if !clocked(a) {
         return Vec::new();
     }
@@ -158,7 +163,7 @@ pub(super) fn load_all(env: &Env, a: &Agent) -> Vec<Task> {
 
 /// A background job the session started and has not seen end (within `bg_bash_ms`), or an armed Monitor, cron or wakeup: something is
 /// running or will wake the session, so waiting is not negligence.
-pub(super) fn covered(a: &Agent, now: u64) -> bool {
+pub fn covered(a: &Agent, now: u64) -> bool {
     a.bg_ids.values().any(|t| age_within(now, *t, lim("bg_bash_ms"))) || a.armed_until > now
 }
 
@@ -172,7 +177,7 @@ fn running_children(st: &State, a: &Agent) -> bool {
 
 /// A child of the session named `owner` has finished (state done): a task it owns has nobody on it, and a `blockedOn` reason that
 /// waits on it is stale (the 2026-11-23 incident: every open task carried a reason naming lanes that had finished, so nothing spoke for 8 h).
-pub(super) fn owner_done(st: &State, a: &Agent, owner: &str) -> bool {
+pub fn owner_done(st: &State, a: &Agent, owner: &str) -> bool {
     !owner.is_empty()
         && st
             .agents
@@ -195,7 +200,7 @@ fn orphaned(t: &Task, st: &State, a: &Agent) -> bool {
 
 /// Open tasks whose blockers are all closed (or gone) that nobody works on: pending with no owner, or in progress and orphaned, with no
 /// background job or Monitor covering the session.
-pub(super) fn dispatchable<'a>(tasks: &'a [Task], st: &State, a: &Agent, now: u64) -> Vec<&'a Task> {
+pub fn dispatchable<'a>(tasks: &'a [Task], st: &State, a: &Agent, now: u64) -> Vec<&'a Task> {
     let c = defaults::raw("nudges.idle_wake");
     let (open, closed) = (c.get("open_statuses").map(V::strings).unwrap_or_default(), c.get("closed_statuses").map(V::strings).unwrap_or_default());
     let shut = |id: &String| tasks.iter().find(|t| t.id == *id).is_none_or(|t| closed.contains(&t.status.as_str()));
@@ -215,7 +220,8 @@ fn subjects(ts: &[&Task]) -> String {
     ts.iter().take(num(c, "tasks_shown") as usize).map(|t| t.subject.as_str()).collect::<Vec<_>>().join(c.str_field("joiner"))
 }
 
-pub(super) fn watched(env: &Env, a: &Agent) -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn watched(env: &Env, a: &Agent) -> bool {
     env.switch("agent_tracker.compliance_sw")
         && !a.gone
         && defaults::raw("nudges.compliance").get("kinds").map(V::strings).unwrap_or_default().contains(&a.kind.as_str())
@@ -227,7 +233,7 @@ fn open_tasks(tasks: &[Task]) -> Vec<&Task> {
 }
 
 /// Record, before the signals are read, since when each in-progress task has had nobody on it; any cover clears the clocks.
-pub(super) fn update_waiting(env: &Env, a: &mut Agent, st: &State, tasks: &[Task], now: u64) {
+pub fn update_waiting(env: &Env, a: &mut Agent, st: &State, tasks: &[Task], now: u64) {
     if !watched(env, a) || covered(a, now) {
         a.ip_since.clear();
         return;
@@ -242,7 +248,7 @@ pub(super) fn update_waiting(env: &Env, a: &mut Agent, st: &State, tasks: &[Task
 /// Whether the tracker keeps the hold clocks of `a`: a live session of a kind `nudges.compliance.kinds` names, whatever the switches of
 /// the signals that read the clocks say (GH #959: with them off the clocks were cleared, and switching one back on granted a fresh
 /// hold). The signals that speak about a hold stay gated by [`watched`].
-pub(super) fn clocked(a: &Agent) -> bool {
+pub fn clocked(a: &Agent) -> bool {
     !a.gone && defaults::raw("nudges.compliance").get("kinds").map(V::strings).unwrap_or_default().contains(&a.kind.as_str())
 }
 
@@ -250,7 +256,7 @@ pub(super) fn clocked(a: &Agent) -> bool {
 /// `nudges.hold.hold_max_ms`) and since when it has carried any reason at all (the total the owner notice keys on). Unlike the
 /// in-progress clocks, a cover does not stop them: a hold is bounded whatever else runs. `tasks` is the session's whole list, read
 /// whether or not a signal that reads it is on.
-pub(super) fn update_held(env: &Env, a: &mut Agent, tasks: &[Task], now: u64) {
+pub fn update_held(env: &Env, a: &mut Agent, tasks: &[Task], now: u64) {
     if !clocked(a) {
         a.held_since.clear();
         a.hold_due.clear();
@@ -309,7 +315,7 @@ pub(super) fn update_held(env: &Env, a: &mut Agent, tasks: &[Task], now: u64) {
 
 /// A hold_expired reminder reached the session itself: each hold [`hold_render`] listed in it (never another task's, never one the cap
 /// left out, GH #959) has one more reminder on its count and its last-reminded time, and a listed owner-held task counts as confirmed.
-pub(super) fn hold_sent(a: &mut Agent, named: &[HoldDue], now: u64) {
+pub fn hold_sent(a: &mut Agent, named: &[HoldDue], now: u64) {
     for d in named {
         *a.hold_n.entry(d.key.clone()).or_insert(0) += 1;
         a.hold_last.insert(d.key.clone(), now);
@@ -342,7 +348,7 @@ fn render1(key: &str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
 /// tried whole, then shortened to the room left (at least `nudges.hold.subject_min` visible characters after trimming, plus
 /// `nudges.hold.subject_cut`); one that fits in neither form is skipped and the next is tried. Returns the text (whitespace collapsed, so the cap leaves it unchanged) and the
 /// indices listed, in order: only those may be counted, confirmed or noticed.
-pub(super) fn fit(names: &[String], render: impl Fn(&[(usize, String)]) -> String) -> (String, Vec<usize>) {
+pub fn fit(names: &[String], render: impl Fn(&[(usize, String)]) -> String) -> (String, Vec<usize>) {
     let max = defaults::raw("agent_tracker.spam").get("max_text").and_then(V::as_integer).unwrap_or(0).max(0) as usize;
     let hold = defaults::raw("nudges.hold");
     let (min, cut) = (num(hold, "subject_min") as usize, hold.str_field("subject_cut"));
@@ -445,7 +451,7 @@ fn owner_notice(env: &Env, a: &mut Agent, tasks: &[Task], now: u64) {
 /// list; every one must be held (`held_now`) with its clock inside `nudges.hold.hold_max_ms` ([`update_held`] starts the clock at the
 /// first sighting, before the signals are read; a missing clock is no hold). Past the bound hold_expired speaks instead. A subagent or
 /// teammate is never exempt: an idle child is in state done, and a finished owner's reason holds nothing (`owner_done`, 2026-11-23).
-pub(super) fn idle_work_held(a: &Agent, st: &State, tasks: &[Task], now: u64) -> bool {
+pub fn idle_work_held(a: &Agent, st: &State, tasks: &[Task], now: u64) -> bool {
     if super::is_child(a) {
         return false;
     }
@@ -492,7 +498,7 @@ fn named_holds<'a>(a: &Agent, tasks: &'a [Task], now: u64) -> Vec<&'a Task> {
 /// `hold_expired`: a task has carried a `blockedOn` reason for `hold_max_ms`. Evidence: the longest hold in seconds among the named
 /// tasks; text: their subjects. The exemption is time-bounded: this speaks after it, every cooldown, until the blocker is confirmed,
 /// cleared or the task closed.
-pub(super) fn hold_expired(env: &Env, a: &Agent, tasks: &[Task], now: u64) -> Option<Raised> {
+pub fn hold_expired(env: &Env, a: &Agent, tasks: &[Task], now: u64) -> Option<Raised> {
     if !watched(env, a) {
         return None;
     }
@@ -506,7 +512,7 @@ pub(super) fn hold_expired(env: &Env, a: &Agent, tasks: &[Task], now: u64) -> Op
 /// if needed, until the text cap ([`fit`]). Advice first; once a listed task has had `order_after` reminders, the order, each listed
 /// task carrying its OWN count (`msg.agent_hold_task_count`). `{held}`/`{n}` are the longest hold among the listed tasks. Only the
 /// returned holds may be counted or confirmed ([`hold_sent`]).
-pub(super) fn hold_render(a: &Agent, now: u64) -> (String, Vec<HoldDue>) {
+pub fn hold_render(a: &Agent, now: u64) -> (String, Vec<HoldDue>) {
     let hold = defaults::raw("nudges.hold");
     let c = defaults::raw("nudges.compliance");
     let count = |d: &HoldDue| a.hold_n.get(&d.key).copied().unwrap_or(0);
@@ -528,7 +534,7 @@ pub(super) fn hold_render(a: &Agent, now: u64) -> (String, Vec<HoldDue>) {
 }
 
 /// `stale_list`: a task is open and the session made `stale_calls` work calls with no TaskCreate/TaskUpdate. Text: the open subjects.
-pub(super) fn stale_list(env: &Env, a: &Agent, tasks: &[Task]) -> Option<Raised> {
+pub fn stale_list(env: &Env, a: &Agent, tasks: &[Task]) -> Option<Raised> {
     let open = open_tasks(tasks);
     if !watched(env, a) || open.is_empty() || a.calls_since_task < num(defaults::raw("nudges.compliance"), "stale_calls") {
         return None;
@@ -537,14 +543,14 @@ pub(super) fn stale_list(env: &Env, a: &Agent, tasks: &[Task]) -> Option<Raised>
 }
 
 /// `untracked_request`: the owner's last prompt was followed by `untracked_calls` tool calls and no TaskCreate/TaskUpdate.
-pub(super) fn untracked_request(env: &Env, a: &Agent) -> Option<Raised> {
+pub fn untracked_request(env: &Env, a: &Agent) -> Option<Raised> {
     (watched(env, a) && a.ask_open && a.calls_since_ask >= num(defaults::raw("nudges.compliance"), "untracked_calls"))
         .then(|| (a.calls_since_ask, String::new()))
 }
 
 /// `inprogress_waiting`: a task has been in progress for `inprogress_ms` with no live agent and no background job or Monitor.
 /// Evidence: the longest wait in seconds. Text: the waiting subjects.
-pub(super) fn inprogress_waiting(env: &Env, a: &Agent, tasks: &[Task], now: u64) -> Option<Raised> {
+pub fn inprogress_waiting(env: &Env, a: &Agent, tasks: &[Task], now: u64) -> Option<Raised> {
     if !watched(env, a) || covered(a, now) {
         return None;
     }
@@ -555,14 +561,14 @@ pub(super) fn inprogress_waiting(env: &Env, a: &Agent, tasks: &[Task], now: u64)
 }
 
 /// Count one compliance event (`compliance{signal,outcome}`); other signals are not counted.
-pub(super) fn count(sig: &str, outcome: &str) {
+pub fn count(sig: &str, outcome: &str) {
     if defaults::list("agent_tracker.compliance_signals").contains(&sig) {
         crate::metrics::bump("compliance", &[("signal", sig), ("outcome", outcome)]);
     }
 }
 
 /// A held reminder, counted for any signal: `suppressed:<reason>` (#972).
-pub(super) fn suppressed_any(sig: &str, reason: &str) {
+pub fn suppressed_any(sig: &str, reason: &str) {
     suppressed_outcome(sig, reason);
 }
 
@@ -573,42 +579,42 @@ fn suppressed_outcome(sig: &str, reason: &str) {
 }
 
 /// A held reminder: `suppressed:<reason>`.
-pub(super) fn suppressed(sig: &str, reason: &str) {
+pub fn suppressed(sig: &str, reason: &str) {
     let o = defaults::raw("nudges.compliance_outcomes");
     count(sig, &format!("{}{}{reason}", o.str_field("suppressed"), o.str_field("reason_sep")));
 }
 
 /// A reminded flag cleared: `acted_on` when the session made a task-list call since it was raised, else `false`.
-pub(super) fn cleared(sig: &str, acted: bool) {
+pub fn cleared(sig: &str, acted: bool) {
     let o = defaults::raw("nudges.compliance_outcomes");
     count(sig, o.str_field(if acted { "acted_on" } else { "not_acted" }));
 }
 
 /// A reminder was queued: `fired`.
-pub(super) fn fired(sig: &str) {
+pub fn fired(sig: &str) {
     count(sig, defaults::raw("nudges.compliance_outcomes").str_field("fired"));
 }
 
 /// A reminder reached its channel: `delivered_wake` (a wake row) or `delivered_hook` (the session's hook delivered it); `key` names the
 /// outcome in `nudges.compliance_outcomes`.
-pub(super) fn delivered(sig: &str, key: &str) {
+pub fn delivered(sig: &str, key: &str) {
     count(sig, defaults::raw("nudges.compliance_outcomes").str_field(key));
 }
 
 /// Count one event for ANY signal (not only the compliance ones): `undeliverable` and `cleared:<why>` are owed for every flag.
-pub(super) fn count_any(sig: &str, outcome: &str) {
+pub fn count_any(sig: &str, outcome: &str) {
     crate::metrics::bump("compliance", &[("signal", sig), ("outcome", outcome)]);
 }
 
 /// A raised flag that reached nobody (no route, every write failed, or it stayed undelivered past `limits.undelivered_ms`).
-pub(super) fn undeliverable(sig: &str, why: &str) {
+pub fn undeliverable(sig: &str, why: &str) {
     let o = defaults::raw("nudges.compliance_outcomes");
     count_any(sig, o.str_field("undeliverable"));
     crate::health::log_event("agents", "undeliverable", &format!("{sig}: {why}"));
 }
 
 /// A flag cleared, and why (`cleared:<why>`).
-pub(super) fn cleared_why(sig: &str, why: &str) {
+pub fn cleared_why(sig: &str, why: &str) {
     let o = defaults::raw("nudges.compliance_outcomes");
     count_any(sig, &format!("{}{}{why}", o.str_field("cleared"), o.str_field("reason_sep")));
 }

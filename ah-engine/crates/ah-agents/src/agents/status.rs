@@ -84,7 +84,7 @@ fn cell(v: &Value, k: &str) -> String {
 }
 
 /// The document as a table plus the summary lines.
-pub(crate) fn render(doc: &Value) -> String {
+pub fn render(doc: &Value) -> String {
     let agents = doc["agents"].as_array().map_or(&[][..], Vec::as_slice);
     if agents.is_empty() {
         return defaults::render("msg.agent_status_empty", &[]);
@@ -185,7 +185,7 @@ pub fn run_cmd(p: &Parsed) -> i32 {
 /// The per-agent cost report (GH #270): what each tracked agent spent against what it produced. Outcomes are the countable work
 /// units the tracker keeps (`agent_tracker.cost_outcome_units`): commits, pushes, finished steps, passing test runs and files
 /// edited. Only agents that spent tokens are listed, most tokens first, at most `agent_tracker.cost_limit`.
-pub(crate) fn cost_json(st: &State) -> Value {
+pub fn cost_json(st: &State) -> Value {
     let per = |tokens: u64, outcomes: u64| tokens.checked_div(outcomes);
     let mut rows: Vec<(u64, Value)> = st
         .agents

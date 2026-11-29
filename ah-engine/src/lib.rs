@@ -6,7 +6,6 @@
 #![allow(clippy::indexing_slicing)]
 #![recursion_limit = "256"]
 #![allow(rustdoc::broken_intra_doc_links, rustdoc::private_intra_doc_links, rustdoc::invalid_html_tags, rustdoc::redundant_explicit_links)]
-pub mod agents;
 pub mod audit;
 pub mod checks;
 pub mod cli;
@@ -27,6 +26,7 @@ pub mod nodeback;
 pub mod operator;
 pub mod overload;
 pub mod ops;
+pub mod agents;
 /// Process watch: orphan sweep, resource and disk warnings.
 pub mod refresh;
 pub mod schedule;
@@ -188,3 +188,4 @@ pub use ah_ipc::*;
 pub use ah_jev::*;
 pub use ah_mesh::*;
 pub use ah_script::*;
+pub use ah_agents::*;

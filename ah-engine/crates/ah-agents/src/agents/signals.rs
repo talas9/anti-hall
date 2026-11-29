@@ -16,10 +16,10 @@ use crate::telemetry::event::{Fields, Outcome};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A raised signal: the number it tripped on and the words it carries.
-pub(crate) type Raised = (u64, String);
+pub type Raised = (u64, String);
 
 /// The state of an agent as the tracker reads it.
-pub(crate) fn state_of(a: &Agent) -> &'static str {
+pub fn state_of(a: &Agent) -> &'static str {
     let host = |k: &str| {
         ["agent_tracker.claude_cli", "agent_tracker.registry"]
             .iter()
@@ -51,7 +51,8 @@ pub(crate) fn state_of(a: &Agent) -> &'static str {
     }
 }
 
-pub(super) fn running(a: &Agent) -> bool {
+/// Public item of the extracted core crate (#848).
+pub fn running(a: &Agent) -> bool {
     state_of(a) == state_name("running")
 }
 
@@ -123,7 +124,7 @@ fn looping(a: &Agent) -> Option<Raised> {
 
 /// Whether the owner has talked to this session lately (a main or workspace session whose owner's last message is within
 /// `limits.owner_active_ms`): such a session is not wasting tokens, the owner is steering it (agents.nudgeOwnerActive).
-pub(crate) fn owner_active(env: &Env, a: &Agent, now: u64) -> bool {
+pub fn owner_active(env: &Env, a: &Agent, now: u64) -> bool {
     a.owner_ms > 0 && now.saturating_sub(a.owner_ms) < lim("owner_active_ms") && !super::is_child(a) && env.switch("agent_tracker.owner_active_setting")
 }
 
@@ -148,12 +149,12 @@ fn spent(base: &Sample, cur: &Sample) -> u64 {
 
 /// Everything the agent has spent, counted the way the burn and waste figures count (cache reads at their configured share), so the
 /// total a nudge shows never reads smaller than the part of it spent with no outcome.
-pub(crate) fn total_spent(a: &Agent) -> u64 {
+pub fn total_spent(a: &Agent) -> u64 {
     a.tin + a.tout + a.tcw + a.tcr * lim("cache_read_pct") / fmtn("pct")
 }
 
 /// Whether the agent's latest calls wait on CI (a `ci_wait` command among the last `ci_wait_calls`).
-pub(crate) fn waiting_on_ci(a: &Agent) -> bool {
+pub fn waiting_on_ci(a: &Agent) -> bool {
     let Some(re) = defaults::raw("agent_tracker.patterns")
         .get("ci_wait")
         .and_then(V::as_str)
@@ -166,7 +167,7 @@ pub(crate) fn waiting_on_ci(a: &Agent) -> bool {
 
 /// Whether `ts` is an age of at most `span` ms at `now`. A stamp later than `now` has no age: it is NOT within any span (a skewed or
 /// rewound clock must never make evidence look current for ever).
-pub(crate) fn age_within(now: u64, ts: u64, span: u64) -> bool {
+pub fn age_within(now: u64, ts: u64, span: u64) -> bool {
     now.checked_sub(ts).is_some_and(|d| d <= span)
 }
 
@@ -189,7 +190,7 @@ fn future_stamp(a: &Agent, now: u64) -> bool {
 /// ring of recent calls is bounded: when it holds the whole window before the wait's first call it proves the start, and when it is
 /// full and does not, the start was cut off, so the wait counts as past the longest (it errs toward flagging). A window or a longest
 /// wait of 0 turns the exemption off.
-pub(crate) fn ci_wait_current(a: &Agent, now: u64) -> bool {
+pub fn ci_wait_current(a: &Agent, now: u64) -> bool {
     let c = defaults::raw("nudges.stall_limits");
     let (fresh, max) = (num(c, "ci_wait_fresh_ms"), num(c, "ci_wait_max_ms"));
     if fresh == 0 || max == 0 {
@@ -226,7 +227,7 @@ pub(crate) fn ci_wait_current(a: &Agent, now: u64) -> bool {
 
 /// Tokens spent since the agent's last outcome (a commit, finished step, passing test or new file), looking back at most one
 /// waste window. An outcome moves the start forward, so the count (and the breaker) resets when the agent produces one.
-pub(crate) fn tokens_since_outcome(a: &Agent, now: u64) -> u64 {
+pub fn tokens_since_outcome(a: &Agent, now: u64) -> u64 {
     let from = now.saturating_sub(lim("waste_window_ms"));
     let Some(cur) = a.samples.last() else { return 0 };
     let start = a.samples.iter().rev().take_while(|s| s.t >= from && s.progress == cur.progress).last();
@@ -296,7 +297,7 @@ fn mark_breaker(env: &Env, a: &Agent, burn: Option<&Raised>) {
 /// burn.soft_hold.hold_ms). Either holds only inside a live burn episode (PR #472): the episode starts at the last hard outcome and is
 /// spent once it has had more than cap events (soft outcomes and build launches) or lasted episode_ms; then the pause fires whatever
 /// follows, until a hard outcome starts a new episode, so a polling loop or an endless chain of builds of any pace is paused.
-pub(crate) fn hold_reason(a: &Agent, now: u64) -> Option<&'static str> {
+pub fn hold_reason(a: &Agent, now: u64) -> Option<&'static str> {
     let doubt = defaults::raw("burn.doubt");
     let sh = defaults::raw("burn.soft_hold");
     let n = |k: &str| sh.get(k).and_then(V::as_integer).unwrap_or(0).max(0) as u64;
@@ -313,7 +314,7 @@ pub(crate) fn hold_reason(a: &Agent, now: u64) -> Option<&'static str> {
 }
 
 /// A background build counts while its task has no end notice; both bounded by burn.doubt.max_ms.
-pub(crate) fn building(a: &Agent, now: u64) -> bool {
+pub fn building(a: &Agent, now: u64) -> bool {
     let doubt = defaults::raw("burn.doubt");
     let classes = doubt.get("classes").map(V::strings).unwrap_or_default();
     let from = now.saturating_sub(doubt.get("max_ms").and_then(V::as_integer).unwrap_or(0).max(0) as u64);
@@ -419,7 +420,7 @@ fn no_work(a: &Agent) -> Option<Raised> {
 }
 
 /// The no-work evidence state, including unknown for any incomplete scan.
-pub(crate) fn no_work_state(a: &Agent) -> &'static str {
+pub fn no_work_state(a: &Agent) -> &'static str {
     let key = if a.codex_rescue {
         "excluded"
     } else if a.partial || !a.transcript_complete {
@@ -544,7 +545,7 @@ fn metric(step: &str) {
 
 /// Whether the CPU of a process tree moved by at least `step` ms since its baseline (`None`: nothing to compare yet, so no). A
 /// step of 0 turns the term off.
-pub(crate) fn cpu_moved(base: Option<u64>, cur: u64, step: u64) -> bool {
+pub fn cpu_moved(base: Option<u64>, cur: u64, step: u64) -> bool {
     step > 0 && base.is_some_and(|b| b.abs_diff(cur) >= step)
 }
 
@@ -560,7 +561,7 @@ fn exempt(reason: &str) {
 /// `shared`: the tree is a parent's, read for an agent with no pid of its own, and another running agent below the same parent reads it
 /// too. Its CPU cannot be told apart, and one agent's work must not restart the quiet window of two, so nobody is credited with it: the
 /// table is not read, the baseline is dropped (a later lone reading seeds a fresh one) and the tick is counted `cpu_shared`.
-pub(crate) fn cpu_probe(env: &Env, a: &mut Agent, root: u32, shared: bool, table: &mut Option<Vec<super::procs::Proc>>, now: u64) {
+pub fn cpu_probe(env: &Env, a: &mut Agent, root: u32, shared: bool, table: &mut Option<Vec<super::procs::Proc>>, now: u64) {
     if root == 0 || !(super::is_child(a) || a.kind == kind_name("workspace")) {
         return;
     }
@@ -600,7 +601,7 @@ pub(crate) fn cpu_probe(env: &Env, a: &mut Agent, root: u32, shared: bool, table
 /// the agent has no pid of its own and another running child or workspace stands below the same parent, so the parent's tree holds the
 /// work of more than one of them (an agent with a pid of its own sits inside it too). Computed once per tick, before any agent is
 /// evaluated, so the answer does not depend on the order the agents are taken in.
-pub(crate) fn probe_roots(st: &State) -> BTreeMap<String, (u32, bool)> {
+pub fn probe_roots(st: &State) -> BTreeMap<String, (u32, bool)> {
     let parent_pid = |a: &Agent| st.agents.get(&a.parent).map_or(0, |p| p.pid);
     let live = |a: &Agent| (super::is_child(a) || a.kind == kind_name("workspace")) && running(a);
     let mut below: BTreeMap<u32, u64> = BTreeMap::new();
@@ -858,11 +859,13 @@ fn raise(env: &Env, a: &Agent, st: &State, tasks: &[Task], all: &[Task], now: u6
 
 // ---- telemetry ----------------------------------------------------------------------------------------------
 
-pub(crate) fn base(a: &Agent) -> Fields {
+/// Public item of the extracted core crate (#848).
+pub fn base(a: &Agent) -> Fields {
     Fields::new().tok("agent", &a.id).tok("akind", &a.kind).tok("state", state_of(a))
 }
 
-pub(crate) fn rec(env: &Env, class: &str, name: &str, outcome: Outcome, fields: Fields) {
+/// Public item of the extracted core crate (#848).
+pub fn rec(env: &Env, class: &str, name: &str, outcome: Outcome, fields: Fields) {
     if env.act {
         emit::event(emit::agent_call(AgentRec { class, name, outcome, fields }));
     }
@@ -913,10 +916,20 @@ fn trim_series(env: &Env) {
 // ---- reminders ----------------------------------------------------------------------------------------------
 
 #[derive(Debug, PartialEq)]
-pub(super) enum Target {
+/// Public item of the extracted core crate (#848).
+pub enum Target {
+    /// Public item of the extracted core crate (#848).
     Session(String),
+    /// Public item of the extracted core crate (#848).
     Wake(String),
-    Mesh { ws: String, to_parent: bool },
+    /// Public item of the extracted core crate (#848).
+    Mesh {
+        /// Workspace name.
+        ws: String,
+        /// Whether the target is the parent.
+        to_parent: bool,
+    },
+    /// Public item of the extracted core crate (#848).
     Owner,
 }
 
@@ -1008,14 +1021,15 @@ fn capped(t: &str) -> String {
 /// `agent_tracker.targets`; only a new kind of sink needs code.
 /// The session a heartbeat belongs to: its file is named by the writer's session key (`agents heartbeat`); a followed subagent reports
 /// to its parent. `None` for a writer the tracker does not follow (a stale or foreign file): nobody is told.
-pub(super) fn heartbeat_owner(st: &State, stem: &str) -> Option<String> {
+pub fn heartbeat_owner(st: &State, stem: &str) -> Option<String> {
     st.agents
         .values()
         .find(|m| m.kind != kind_name("heartbeat") && super::sinks::key_of(&m.id) == stem)
         .map(|m| if super::is_child(m) { m.parent.clone() } else { m.id.clone() })
 }
 
-pub(super) fn targets(env: &Env, st: &State, a: &Agent, sig: &str) -> Vec<Target> {
+/// Public item of the extracted core crate (#848).
+pub fn targets(env: &Env, st: &State, a: &Agent, sig: &str) -> Vec<Target> {
     let routes = defaults::raw("agent_tracker.routes").get(sig).map(V::strings).unwrap_or_default();
     let table = defaults::raw("agent_tracker.targets");
     let mut out = Vec::new();
@@ -1066,7 +1080,7 @@ pub(super) fn targets(env: &Env, st: &State, a: &Agent, sig: &str) -> Vec<Target
 
 /// Whether a delivery to `t` reached the flagged session itself: its own queue or wake feed, or its own workspace's mesh row. The
 /// fallback to a parent or Primary and the owner notices told someone else (GH #959).
-pub(super) fn own_target(a: &Agent, t: &Target) -> bool {
+pub fn own_target(a: &Agent, t: &Target) -> bool {
     match t {
         Target::Session(k) | Target::Wake(k) => *k == a.id,
         Target::Mesh { ws, to_parent } => !*to_parent && a.ws.as_ref().is_some_and(|w| w.id == *ws),
@@ -1419,7 +1433,7 @@ fn take_deliveries(env: &Env, st: &mut State) {
 }
 
 /// One evaluation pass over every agent.
-pub(crate) fn evaluate_all(env: &Env, st: &mut State) {
+pub fn evaluate_all(env: &Env, st: &mut State) {
     let now = env.now_ms;
     take_deliveries(env, st);
     let mut queued = 0;
@@ -1460,17 +1474,20 @@ pub(crate) fn evaluate_all(env: &Env, st: &mut State) {
     }
 }
 
-#[cfg(test)]
-pub(super) fn stalled_for_tests(env: &Env, a: &Agent, now: u64) -> Option<Raised> {
+#[cfg(any(test, feature = "test-hooks"))]
+/// Public item of the extracted core crate (#848).
+pub fn stalled_for_tests(env: &Env, a: &Agent, now: u64) -> Option<Raised> {
     stalled(env, a, now)
 }
 
-#[cfg(test)]
-pub(super) fn drift_for_tests(a: &Agent, st: &State, tasks: &[Task]) -> Option<Raised> {
+#[cfg(any(test, feature = "test-hooks"))]
+/// Public item of the extracted core crate (#848).
+pub fn drift_for_tests(a: &Agent, st: &State, tasks: &[Task]) -> Option<Raised> {
     drift(a, st, tasks)
 }
 
-#[cfg(test)]
-pub(super) fn idle_open_task_for_tests(a: &Agent, st: &State, now: u64) -> Option<Raised> {
+#[cfg(any(test, feature = "test-hooks"))]
+/// Public item of the extracted core crate (#848).
+pub fn idle_open_task_for_tests(a: &Agent, st: &State, now: u64) -> Option<Raised> {
     idle_open_task(a, st, &[], now)
 }
