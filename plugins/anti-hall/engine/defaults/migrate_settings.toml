@@ -52,6 +52,7 @@ value = [
   "{\"section\":\"guards\",\"key\":\"queuedWaitGuard\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_QUEUED_WAIT_GUARD\"}",
   "{\"section\":\"guards\",\"key\":\"advisorReview\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_ADVISOR_REVIEW\"}",
   "{\"section\":\"guards\",\"key\":\"advisorPlan\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_ADVISOR_PLAN\"}",
+  "{\"section\":\"guards\",\"key\":\"planScenarios\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_PLAN_SCENARIOS\"}",
   "{\"section\":\"guards\",\"key\":\"advisorRetry\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_ADVISOR_RETRY\"}",
   "{\"section\":\"guards\",\"key\":\"advisorThinking\",\"type\":\"boolean\",\"default\":true,\"env\":\"ANTIHALL_ADVISOR_THINKING\"}",
   "{\"section\":\"guards\",\"key\":\"advisorRank\",\"type\":\"boolean\",\"default\":false,\"env\":\"ANTIHALL_ADVISOR_RANK\"}",
