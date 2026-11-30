@@ -802,15 +802,38 @@ fn daemon_lock_held(sock: &Path) -> bool {
 /// can win the lock with a daemon already up. Under the lock it asks whether a daemon holds the singleton lock; one that does is
 /// not started a second time (the second `serve` would only be refused by that lock, a process started for nothing).
 fn spawn_lock_if_absent(sock: &Path) -> Option<SpawnLock> {
-    let lock = spawn_lock()?;
+    spawn_lock_try(sock).ok()
+}
+
+/// Why [`spawn_lock_try`] got no spawn lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoSpawnLock {
+    /// Another call holds it (`AlreadyExists`) or a daemon holds the singleton lock: a daemon is starting, serving or draining.
+    Taken,
+    /// The lock file could not be created for any other reason (an unwritable or missing state directory, no descriptors, a full
+    /// disk): no call can start a daemon here, so nothing is coming to wait for.
+    Unusable(std::io::ErrorKind),
+}
+
+/// [`spawn_lock_if_absent`] that says why it got none, decided on the create's own error kind (#885).
+fn spawn_lock_try(sock: &Path) -> Result<SpawnLock, NoSpawnLock> {
+    let lock = match spawn_lock_io() {
+        Ok(lock) => lock,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(NoSpawnLock::Taken),
+        Err(e) => return Err(NoSpawnLock::Unusable(e.kind())),
+    };
     if daemon_lock_held(sock) {
         release_spawn_lock();
-        return None;
+        return Err(NoSpawnLock::Taken);
     }
-    Some(lock)
+    Ok(lock)
 }
 
 fn spawn_lock() -> Option<SpawnLock> {
+    spawn_lock_io().ok()
+}
+
+fn spawn_lock_io() -> std::io::Result<SpawnLock> {
     crate::discard::harmless(crate::limits::ensure_private_dir(&paths::dir())); // keep: create_new below is the real gate
     let p = state_file("spawn_lock");
     if std::fs::metadata(&p)
@@ -821,9 +844,9 @@ fn spawn_lock() -> Option<SpawnLock> {
     {
         crate::discard::harmless(std::fs::remove_file(&p)); // keep: stale lock from a dead client
     }
-    let f = std::fs::OpenOptions::new().write(true).create_new(true).open(&p).ok()?;
+    let f = std::fs::OpenOptions::new().write(true).create_new(true).open(&p)?;
     let _ = f.as_raw_fd();
-    Some(SpawnLock { path: p })
+    Ok(SpawnLock { path: p })
 }
 
 fn ctl_body(sock: &Path, req: &str) -> Option<String> {
@@ -1166,7 +1189,12 @@ fn attempt_core(payload: &[u8], cfg: &ClientConfig, answer_now: bool, hold_wait_
             // a guard call waits only for a daemon that is really starting; with spawning disabled (no daemon will come) it keeps
             // the unavailable contract: fail open, run no hooks
             if !GUARD_CALL.get() || defaults::env_var("nospawn").is_some() {
-                return absent_unguarded(&sock, payload, cfg, answer_now);
+                let r = absent_unguarded(&sock, payload, cfg, answer_now);
+                // no daemon will come for a guard call: the engine cannot answer, so a hold-class call is held, the rest pass (#885)
+                if r.is_none() && GUARD_CALL.get() {
+                    LAST_SLOW.set(true);
+                }
+                return r;
             }
             absent_guarded(&sock, payload, cfg, hold_wait_on_ok, &Starter::real())
         }
@@ -1187,11 +1215,14 @@ fn absent_guarded(sock: &Path, payload: &[u8], cfg: &ClientConfig, hold_wait_on_
     let start = Instant::now();
     // the spawn lock is held until this call's wait ends, so the calls arriving meanwhile wait instead of spawning again
     let mut asked = false;
-    let (spawn_guard, mut child) = match spawn_lock_if_absent(sock) {
-        Some(lock) => {
+    let (spawn_guard, mut child) = match spawn_lock_try(sock) {
+        Ok(lock) => {
             let Some(child) = start_daemon_with(true, "absent", starter) else {
                 wait_marker(false);
                 note_unavailable();
+                // a daemon that cannot start gives no verdict: this guard call in a hold class is held (#885); later calls see the
+                // down marker, which passes them, so a broken install never blocks every push
+                LAST_SLOW.set(true);
                 mark_daemon_down("spawn", "spawn");
                 return None;
             };
@@ -1200,14 +1231,18 @@ fn absent_guarded(sock: &Path, payload: &[u8], cfg: &ClientConfig, hold_wait_on_
             asked = child.is_none();
             (Some(lock), child)
         }
-        // no spawn lock and no daemon holding the singleton lock: no call is starting one (the state directory cannot even hold the
-        // lock file), so nothing is coming to wait for; the unavailable contract answers, as for a failed spawn (#885)
-        None if !state_file("spawn_lock").exists() && !daemon_lock_held(sock) => {
+        // the lock file cannot be created (an unwritable state directory, no descriptors, a full disk): no call can start a daemon
+        // here, so nothing is coming to wait for. The engine cannot answer, which is not a verdict: a guard call in a hold class
+        // (dispatch.capacity_hold) is held, anything else passes, on the plain hook verb and the dispatcher alike (#885)
+        Err(NoSpawnLock::Unusable(kind)) => {
             wait_marker(false);
             note_unavailable();
+            LAST_SLOW.set(true);
+            health::log_event("client_down", "daemon", &format!("spawn_lock:{kind:?}"));
             return None;
         }
-        None => (None, None),
+        // another call is starting a daemon, or one holds the singleton lock: wait for it below
+        Err(NoSpawnLock::Taken) => (None, None),
     };
     let window = wait_window(cfg.deadline);
     let cold_wait = defaults::millis("client.cold_guard_wait_ms").min(window);

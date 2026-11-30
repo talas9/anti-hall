@@ -320,6 +320,24 @@ fn wait_for_daemon_native_block(e: &Env, args: &[&str], payload: &str, extra: &[
     panic!("control: the warm daemon did not answer the guard natively");
 }
 
+/// #885: on the dispatcher path, an engine that cannot answer (an unwritable state directory: not even the spawn lock can be created,
+/// so no daemon can start) is no verdict. A force push (a hold class of dispatch.capacity_hold) is held with the capacity notice,
+/// exit 2, never let through with exit 0; a read-only call passes.
+#[test]
+fn the_dispatcher_holds_a_force_push_when_no_daemon_can_start_and_passes_a_read_only_call() {
+    let e = Env::new("nodir");
+    let map = e.map(&[]);
+    let args = ["hook", "--event", "PreToolUse", "--fallback-map", map.to_str().unwrap()];
+    let extra = [("AH_ENGINE_DIR", "/nonexistent/ah-e2e/x")];
+    let hold = ah_engine::defaults::text("dispatch.msg_capacity_hold");
+    let hold_lead = hold.split('{').next().unwrap_or("").trim().to_string();
+    assert!(!hold_lead.is_empty());
+    let (code, out, err) = e.run_with(&args, false, &bash("git push --force origin main", &e.dir), true, &extra);
+    assert!(code == 2 && out.is_empty() && err.contains(&hold_lead), "a force push is held: {code} {out:?} {err:?}");
+    let (code, out, err) = e.run_with(&args, false, &bash("git status", &e.dir), true, &extra);
+    assert_eq!(code, 0, "a read-only call passes: {out:?} {err:?}");
+}
+
 #[test]
 fn the_built_in_check_blocks_in_process_and_through_the_daemon() {
     let e = Env::new("block");

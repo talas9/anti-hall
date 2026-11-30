@@ -226,22 +226,31 @@ fn rules_reload_on_file_change_and_bad_edit_keeps_old_rules() {
 #[test]
 fn fail_open_everywhere() {
     let e = Env::new("failopen");
-    // Garbage in, no daemon spawn possible, and an unwritable dir all fail open without Node hand-over.
+    // Garbage in, no daemon spawn possible, and an unwritable dir all fail open without Node hand-over: no verdict is no deny.
     for input in ["", "not json", "{}", "\u{0}\u{1}", r#"{"hook_event_name":"PreToolUse"}"#] {
         let (out, code) = e.hook("0.1.0", input);
         assert!(out.is_empty() && code == 0, "{input:?}: {code}");
     }
-    let mut c = e.cmd("0.1.0");
-    c.env("AH_ENGINE_NOSPAWN", "1").env("AH_ENGINE_DIR", "/nonexistent/x");
-    let mut ch = c.arg("hook").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    ch.stdin.take().unwrap().write_all(DENY_IN.as_bytes()).unwrap();
-    let o = ch.wait_with_output().unwrap();
-    assert!(o.status.code() == Some(0) && o.stdout.is_empty(), "{o:?}");
-    // unwritable engine dir WITH spawning enabled: the daemon cannot start, the client must still fail open
-    let mut c = e.cmd("0.1.0");
-    c.env("AH_ENGINE_DIR", "/proc/none/x").env("TMPDIR", "/nonexistent");
-    let mut ch = c.arg("hook").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    ch.stdin.take().unwrap().write_all(DENY_IN.as_bytes()).unwrap();
-    let o = ch.wait_with_output().unwrap();
-    assert!(o.status.code() == Some(0) && o.stdout.is_empty(), "{o:?}");
+    // #885: an engine that cannot answer is not a verdict. A call in a hold class of dispatch.capacity_hold (a force push) is HELD
+    // with the capacity notice (exit 2, nothing ran), never let through silently; a read-only call still fails open (exit 0).
+    let hold = ah_engine::defaults::text("dispatch.msg_capacity_hold");
+    let hold_lead = hold.split('{').next().unwrap_or("").trim().to_string();
+    assert!(!hold_lead.is_empty());
+    let read_only = r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}"#;
+    let run = |envs: &[(&str, &str)], input: &str| {
+        let mut c = e.cmd("0.1.0");
+        c.envs(envs.iter().copied());
+        let mut ch = c.arg("hook").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        ch.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        ch.wait_with_output().unwrap()
+    };
+    // no daemon spawn possible (spawning off, a missing engine dir), and an unwritable engine dir WITH spawning enabled (the daemon
+    // cannot start, not even the spawn lock can be created)
+    for envs in [&[("AH_ENGINE_NOSPAWN", "1"), ("AH_ENGINE_DIR", "/nonexistent/x")][..], &[("AH_ENGINE_DIR", "/proc/none/x"), ("TMPDIR", "/nonexistent")][..]] {
+        let o = run(envs, DENY_IN);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.code() == Some(2) && o.stdout.is_empty() && err.contains(&hold_lead), "{envs:?}: a force push is held: {o:?}");
+        let o = run(envs, read_only);
+        assert!(o.status.code() == Some(0) && o.stdout.is_empty(), "{envs:?}: a read-only call fails open: {o:?}");
+    }
 }
