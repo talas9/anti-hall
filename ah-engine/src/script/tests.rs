@@ -5037,7 +5037,8 @@ mod afk_mode {
         let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
         let h = home("afk-q-stop");
         drained();
-        let q = json!({"last_assistant_message": "Shall I proceed?"});
+        // a plain question; "Shall I ...?" is an offer of work (afk.offer_res) and is counted as action=offer, not nudged
+        let q = json!({"last_assistant_message": "Which of the two options is correct?"});
         assert!(out(&run(&h, "Stop", q.clone(), &[])).is_empty(), "not AFK");
         run(&h, "UserPromptSubmit", json!({"prompt": "afk"}), &[]);
         assert!(out(&run(&h, "Stop", json!({"last_assistant_message": "Done."}), &[])).is_empty());
