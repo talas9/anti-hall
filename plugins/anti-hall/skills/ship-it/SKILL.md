@@ -154,6 +154,12 @@ This single file is the durable memory — **not** an artifact graph, not a file
   NOT "tasks done">
 ### Phase 2: ...
 
+## Scenarios and error handling
+<one entry per scenario class: concurrency and ordering, boundaries, bad input, failure
+ mid-way, interaction with other rules and agents — expected outcome AND error handling
+ (how detected, what the code does, what the user or agent sees, how state recovers);
+ scenarios deliberately not covered, with the reason>
+
 ## Goal coverage
 <map every clause of Step 1's intent/success-criterion to the specific phase(s) whose
  `acceptance:` criterion actually proves it — or mark the clause explicitly "descoped,"
@@ -167,6 +173,8 @@ This single file is the durable memory — **not** an artifact graph, not a file
 ## Owner actions (manual, out of scope for the agent)
 <secrets, deploys, IAM, migrations the owner must run>
 ```
+
+**Scenarios + error handling (rule `plan.scenarios`).** Before finalizing a plan, simulate the scenarios that could break it: concurrency and ordering (two events crossing), boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy data), failure mid-way (crash, timeout, half-written state), and interaction with other rules and agents. For each scenario state the expected outcome AND its error handling: how the error is detected, what the code does (retry, fail closed, fail open, roll back), what the user or agent sees, and how state recovers. Scale the depth with the blast radius. State explicitly which scenarios you chose not to cover and why. The plan's `## Scenarios and error handling` section carries this; the engine advises once when an `ExitPlanMode` plan has no such section.
 
 **No placeholders.** "TBD", "handle edge cases", "similar to Phase N", "etc." are plan
 **failures**. The test: *an executor with zero prior context could run this plan verbatim

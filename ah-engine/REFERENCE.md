@@ -3476,7 +3476,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `guard_rules.problem_stale_allow` | `{id}: has an instead text now, remove it from guard_rules.no_step_allow` |  |  | Registry problem: an id in guard_rules.no_step_allow now has an instead text. Placeholder: {id}. |
 | `guard_rules.problem_tier` | `{id}: tier {tier} is not one of {tiers}` |  |  | Registry problem: a tier that is not in guard_rules.tiers. Placeholders: {id}, {tier}, {tiers}. |
 | `guard_rules.problem_unregistered` | `{key}: a block text with no rule row (add it to guard_rules.rules with a tier...` |  |  | Registry problem: a block text has no rule row. Placeholder: {key}. |
-| `guard_rules.rules` | `191 items` |  |  | Every rule the engine enforces, one row each: id, setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
+| `guard_rules.rules` | `192 items` |  |  | Every rule the engine enforces, one row each: id, setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
 | `guard_rules.sessions_keep` | `50` |  |  | How many sessions the session list keeps (the newest by start time). |
 | `guard_rules.sessions_key` | `sessions` |  |  | State key of the session list (a JSON array of [session, start_ms]). |
 | `guard_rules.sessions_ns` | `guard-rules` |  |  | State namespace of the session list the banner and the summary keep: each session's first-seen start time, so the previous session is known even when it recorded no block. |
@@ -6031,7 +6031,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `advisory.cap_hard_by_kind` | `5 entries` |  |  | Per-kind override of advisory.cap_hard_default. |
+| `advisory.cap_hard_by_kind` | `6 entries` |  |  | Per-kind override of advisory.cap_hard_default. |
 | `advisory.cap_hard_default` | `30` |  |  | The per-session hard cap of an advisory kind: past it the advisory is suppressed (counted as suppressed). |
 | `advisory.cap_soft_by_kind` | `2 entries` |  |  | Per-kind override of advisory.cap_soft_default. |
 | `advisory.cap_soft_default` | `8` |  |  | The per-session soft cap of an advisory kind: past it the advisory still fires and the kind is counted as over its soft cap. |
@@ -6551,6 +6551,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `advisor.kind_retry` | `advisor_retry` |  |  | Advisory kind (counters and cap) of the retry rule. |
 | `advisor.kind_review` | `advisor_review` |  |  | Advisory kind (counters and cap) of the review rule. |
 | `advisor.kind_say_do` | `advisor_say_do` |  |  | Advisory kind (counters) of the say-do rule: miss (an announced advisor call that did not follow), blocked. |
+| `advisor.kind_scenarios` | `plan_scenarios` |  |  | Advisory kind (counters and cap) of the plan-scenarios advisory. |
 | `advisor.kind_second` | `advisor_second_attempt` |  |  | Advisory kind (counters) of the second-attempt rule: gated (a second fix dispatch for one issue blocked). |
 | `advisor.kind_thinking` | `advisor_thinking` |  |  | Advisory kind (counters) of the thinking rule: dispatch, dispatch_<type>, consulted_before, nudge, blocked, block_capped, false_nag, and the derived consult_rate. |
 | `advisor.known_model_re` | `(?i)sonnet\|haiku\|opus\|fable\|^gpt-\|^o\d` |  |  | Regular expression (Rust syntax) of a model id the rules recognise. The newest assistant entry whose model matches it (or the flagship pattern) is the main model; an unknown model (`<synthetic>`, empty) is skipped, and with no known model the rules stay silent. |
@@ -6582,6 +6583,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `advisor.msg_review_what` | `A review-shaped agent on {model} is not allowed while the advisor is available.` |  |  | Block text of the review rule. Placeholder: {model}. |
 | `advisor.msg_say_do_instead` | `Call the advisor tool now, or say plainly that you are not consulting it. Blo...` |  |  | What to do instead for the say-do rule. |
 | `advisor.msg_say_do_what` | `This turn says it will ask the advisor, but no advisor call followed.` |  |  | Block text of the say-do rule. |
+| `advisor.msg_scen_instead` | `Do now: before finalizing, simulate the scenarios that could break the plan: ...` |  |  | What to do instead for the plan-scenarios rule (the advisory's order, the owner-approved wording). |
+| `advisor.msg_scen_what` | `A plan is being finalized with no scenarios and error-handling section.` |  |  | Rule text (engine-rules skill) and advisory fact of the plan-scenarios advisory. |
+| `advisor.msg_scen_why` | `Plans that skip failure paths ship them broken; the cost of a missed scenario...` |  |  | Why line of the plan-scenarios rule. |
 | `advisor.msg_second_instead` | `Call the advisor on why the first attempt missed, then dispatch. Blocked once...` |  |  | What to do instead for the second-attempt rule. |
 | `advisor.msg_second_what` | `A second fix dispatch for {key} from a non-flagship main, with no advisor cal...` |  |  | Block text of the second-attempt rule. Placeholder: {key}. |
 | `advisor.msg_thinking_instead` | `Call the advisor tool now, then dispatch. This is blocked once per task; the ...` |  |  | What to do instead for the thinking rule. |
@@ -6600,6 +6604,11 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `advisor.result_types` | `advisor_tool_result` |  |  | Transcript content-block types that are an advisor result (the server tool's answer carries a tool_use_id, not a name); one counts as an advisor call. |
 | `advisor.review_signals` | `review, reviewer, critique, critic` |  |  | Token phrases that make an agent spawn review-shaped (matched against its description and agent type like model_routing.complex). Reviews and plans only: audits and scans may run on a cheaper model. |
 | `advisor.say_do_re` | `(?i)\b(?:i\W?ll\|i will\|let me\|i\W?m going to\|going to\|will now\|next,? i)\s+(?...` |  |  | Regular expression (Rust syntax) of assistant text that announces an advisor call. |
+| `advisor.scen_errors_re` | `^\s*(?:(?:#{1,6}\s+\|\*\*)[^\n]*\b(?:error[ -]handling\|error paths?\|failure ha...` |  |  | Regular expression (JavaScript syntax, flags im) of a line that names the error-handling part: a heading or bold label with error handling, or a bullet label for it. |
+| `advisor.scen_guard_name` | `plan-scenarios` |  |  | The skip.json key and label of the plan-scenarios advisory. |
+| `advisor.scen_min_chars` | `400` |  |  | A plan shorter than this many characters is too small to need a scenarios section: the advisory stays silent. |
+| `advisor.scen_scenarios_re` | `^\s*(?:(?:#{1,6}\s+\|\*\*)[^\n]*\b(?:scenarios?\|edge[ -]cases?\|failure modes?)...` |  |  | Regular expression (JavaScript syntax, flags im) of a line that names the scenarios section: a heading or bold label with scenarios, edge cases or failure modes, or an edge_cases field of a plan phase. |
+| `advisor.scen_text_keys` | `2 entries` |  |  | Per tool name, the tool_input field that holds the plan text the scenarios advisory reads. |
 | `advisor.session_safe_max` | `128` |  |  | Longest session-id part kept in a state file name. |
 | `advisor.settings_files` | `2 entries, 2 entries, 2 entries, 2 entries, 2 entries` |  |  | Claude Code settings files that may set an advisor model (root: home = the user's home, cwd = the session's working directory, abs = the path as given). Read only when the head of the transcript was never read (so a missing advisor_tool attachment proves nothing); a set advisor.settings_key then counts as the advisor being available. |
 | `advisor.settings_key` | `advisorModel` |  |  | Top-level key of a Claude Code settings file that names the advisor model; a non-empty string means an advisor is configured. |
@@ -6614,6 +6623,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `advisor.sw_retry` | `6 entries` |  |  | Blocks a re-edit after a failed run with no advisor call once. Default on, advisor sessions only. |
 | `advisor.sw_review` | `6 entries` |  |  | Blocks a non-flagship review agent once. Default on, advisor sessions only. |
 | `advisor.sw_say_do` | `6 entries` |  |  | Blocks a Stop once per turn that promises an advisor call. Default on, advisor sessions only. |
+| `advisor.sw_scenarios` | `6 entries` |  |  | Advises once per plan (PreToolUse ExitPlanMode, Write of a plan file) when the plan text has no scenarios and error-handling section. Default on; an advisory, never a block. |
 | `advisor.sw_thinking` | `6 entries` |  |  | Nudges, then blocks once, thinking dispatch by a non-flagship main. Default on, advisor sessions only. |
 | `advisor.tasks_max` | `32` |  |  | Most tasks (owner messages) and issue keys one agent's state keeps (the oldest go first). |
 | `advisor.test_cmd_re` | `\b(?:cargo\s+(?:\+\S+\s+)?(?:test\|nextest\|build\|check\|clippy)\|npm\s+(?:run\s+...` |  |  | Regular expression (Rust syntax) of a Bash command whose failure arms the retry rule: a test, build or lint run. |
@@ -6990,7 +7000,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `migrate.settings_schema` | `481 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
+| `migrate.settings_schema` | `482 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
 
 ### doctor.toml / doctor
 
@@ -9484,7 +9494,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `495 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `496 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
 | `settings_cli.sections` | `23 items` |  |  | The settings sections in display order: key, label, description. |
 
@@ -10195,6 +10205,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_install.config_file` | `config.toml` |  |  | The Codex configuration file inside it. |
 | `codex_install.dir` | `.codex` |  |  | The Codex configuration directory name (under the home directory for --global, else under the working directory). |
 | `codex_install.err_agents` | `install-codex: agents: {path}: {error}` |  |  | Printed when a shipped agent file or the config registrations cannot be handled. |
+| `codex_install.err_agents_foreign` | `an [agents.AH-*] table already exists outside the managed region` |  |  | Printed when an [agents.AH-*] table already exists in config.toml outside the managed region; nothing is changed. |
 | `codex_install.err_home` | `install-codex: cannot find the home directory` |  |  | Printed when --global is asked for and no home directory can be found. |
 | `codex_install.err_hooks` | `install-codex: cannot read the hook registration {path}: {error}` |  |  | Printed when the generated registration cannot be read or has no `hooks`. |
 | `codex_install.err_no_root` | `install-codex: cannot find the plugin directory (pass --root <dir> or set the...` |  |  | Printed when the plugin directory cannot be found. |

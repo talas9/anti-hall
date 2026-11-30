@@ -463,3 +463,46 @@ value = 5
 unit = "s"
 min = 0
 max = 3600
+
+# Scenario advisory (T-114): a plan with no scenarios and error-handling section gets ONE advisory per plan (never a block).
+# Logic: logic/advisor-guard.js (scenarios()). Independent of the advisor tool: it runs in every Claude session.
+
+[advisor.sw_scenarios]
+doc = "Advises once per plan (PreToolUse ExitPlanMode, Write of a plan file) when the plan text has no scenarios and error-handling section. Default on; an advisory, never a block."
+value = { section = "guards", key = "planScenarios", type = "boolean", env = "ANTIHALL_PLAN_SCENARIOS", option = "", default = true }
+
+[advisor.scen_guard_name]
+doc = "The skip.json key and label of the plan-scenarios advisory."
+value = "plan-scenarios"
+
+[advisor.kind_scenarios]
+doc = "Advisory kind (counters and cap) of the plan-scenarios advisory."
+value = "plan_scenarios"
+
+[advisor.scen_text_keys]
+doc = "Per tool name, the tool_input field that holds the plan text the scenarios advisory reads."
+value = { ExitPlanMode = "plan", Write = "content" }
+
+[advisor.scen_min_chars]
+doc = "A plan shorter than this many characters is too small to need a scenarios section: the advisory stays silent."
+value = 400
+
+[advisor.scen_scenarios_re]
+doc = "Regular expression (JavaScript syntax, flags im) of a line that names the scenarios section: a heading or bold label with scenarios, edge cases or failure modes, or an edge_cases field of a plan phase."
+value = '^\s*(?:(?:#{1,6}\s+|\*\*)[^\n]*\b(?:scenarios?|edge[ -]cases?|failure modes?)\b|(?:[-*]\s+)?\**edge_cases\**\s*:)'
+
+[advisor.scen_errors_re]
+doc = "Regular expression (JavaScript syntax, flags im) of a line that names the error-handling part: a heading or bold label with error handling, or a bullet label for it."
+value = '^\s*(?:(?:#{1,6}\s+|\*\*)[^\n]*\b(?:error[ -]handling|error paths?|failure handling)\b|[-*]\s+\**(?:error[ -]handling|on error|recovery)\**\s*:)'
+
+[advisor.msg_scen_what]
+doc = "Rule text (engine-rules skill) and advisory fact of the plan-scenarios advisory."
+value = "A plan is being finalized with no scenarios and error-handling section."
+
+[advisor.msg_scen_why]
+doc = "Why line of the plan-scenarios rule."
+value = "Plans that skip failure paths ship them broken; the cost of a missed scenario grows with the blast radius."
+
+[advisor.msg_scen_instead]
+doc = "What to do instead for the plan-scenarios rule (the advisory's order, the owner-approved wording)."
+value = "Do now: before finalizing, simulate the scenarios that could break the plan: concurrency and ordering (two events crossing), boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy data), failure mid-way (crash, timeout, half-written state), and interaction with other rules and agents. For each state the expected outcome AND its error handling: how the error is detected, what the code does (retry, fail closed, fail open, roll back), what the user or agent sees, and how state recovers. Scale the depth with the blast radius. State which scenarios you chose not to cover and why."
