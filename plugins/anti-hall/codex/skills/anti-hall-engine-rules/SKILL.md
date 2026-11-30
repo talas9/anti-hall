@@ -154,6 +154,6 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `task_tracker.short` (skill, switch `context.taskTracker`): capture every request as a priority-sorted task; keep statuses current; delegate heavy work; drop nothing.
 - `roles.note_short` (skill, switch `context.roleNoteShort`): a subagent is told its role and where the engine guide is, in one line, not the verb list.
 - `task_tracker.primary` (skill): workspace-sized work needs a child workspace. Instead: assign the feature, fix or deploy to a child workspace.
-- `uncommitted.msg` (skill): this edit is paused: ... lines are uncommitted (limit ...). Why: Large unsaved changes are harder to review and resume. Instead: Commit the working changes, then continue editing.
+- `uncommitted.msg` (skill): this edit is paused: ... lines are uncommitted (limit ...). Why: Large unsaved changes are harder to review and resume. Instead: Commit YOUR changes (git add <the files you edited>, then git commit), then continue editing.
 
 _Generated from the engine registry by `ah-engine docs --format skill`; do not edit by hand._

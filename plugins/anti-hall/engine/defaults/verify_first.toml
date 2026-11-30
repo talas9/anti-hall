@@ -31,7 +31,7 @@ value = "WORKER: do the task yourself; do not re-delegate unless told to. Your a
 
 [verify_first.mn_line]
 doc = "The model-routing and no-re-delegation line the compact SessionStart text gains when the orchestration hook is switched off (Claude)."
-value = "M/N. Workers do not re-delegate; read-only research -> Explore; 3+ parallel/nested spawns -> a Workflow. Set the model per seat (build: sonnet/haiku, correctness review: Codex, design: opus); never all-Opus. Inside a Workflow script no guard polices models: you set them."
+value = "M/N. Workers do not re-delegate; read-only research -> Explore; 3+ parallel/nested spawns -> a Workflow. Set the model per seat (build: sonnet/haiku, review: a flagship model (Opus/Fable/Codex), design: opus); never all-Opus. Inside a Workflow script no guard polices models: you set them."
 
 [verify_first.mn_line_codex]
 doc = "The same line for a Codex session."

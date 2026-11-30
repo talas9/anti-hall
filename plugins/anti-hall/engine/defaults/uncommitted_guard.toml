@@ -16,7 +16,7 @@ doc = "One-line description of the uncommitted-guard check in the generated refe
 value = "Warn on large uncommitted subagent edits. PreToolUse on Edit, Write, MultiEdit, NotebookEdit and apply_patch, subagents only: warns past git.soft_uncommitted_lines and blocks past git.max_uncommitted_lines uncommitted lines in the subagent's worktree (commit first)."
 
 [git.max_uncommitted_lines]
-doc = "Hard line: uncommitted lines (insertions plus deletions against HEAD, plus the lines of untracked files) in a subagent's worktree at which its edits are blocked until it commits. 0 = no hard line."
+doc = "Hard line: uncommitted lines (insertions plus deletions against HEAD, plus the lines of untracked files) in the files THIS subagent edited (other agents' changes in the same tree are not counted) at which its edits are blocked until it commits. 0 = no hard line."
 value = 300
 
 [git.soft_uncommitted_lines]
@@ -26,6 +26,22 @@ value = 200
 [uncommitted.agent_field]
 doc = "Hook payload field that names a subagent; a call without it is the main session and is never judged."
 value = "agent_id"
+
+[uncommitted.agent_type_field]
+doc = "Hook payload field that names a subagent's type."
+value = "agent_type"
+
+[uncommitted.warn_only_agent_types]
+doc = "Subagent types (lower case) that are only warned, never blocked, however many lines they hold: their brief may forbid committing."
+value = ["anti-hall:ah-mechanic", "ah-mechanic"]
+
+[uncommitted.path_keys]
+doc = "Keys of an edit call's tool_input that name the file it edits, first string wins; the files an agent edited are the ones its count is taken over."
+value = ["file_path", "notebook_path", "path"]
+
+[uncommitted.max_paths]
+doc = "Most edited files remembered per agent and directory (the newest are kept)."
+value = 200
 
 [uncommitted.cache_ttl_ms]
 doc = "How long a count under the soft line is trusted per directory. A count at or over a line is always re-read before it blocks, so a commit lifts the block at once."
@@ -52,12 +68,12 @@ doc = "Bound of one git call."
 value = 4000
 
 [uncommitted.argv_diff]
-doc = "Git arguments ({dir} is the directory) that print the summary of the tracked changes against HEAD."
-value = ["-C", "{dir}", "diff", "HEAD", "--shortstat"]
+doc = "Git arguments ({dir} is the directory, {paths} expands to the files this agent edited) that print the summary of the tracked changes against HEAD for those files only."
+value = ["-C", "{dir}", "diff", "HEAD", "--shortstat", "--", "{paths}"]
 
 [uncommitted.argv_untracked]
-doc = "Git arguments ({dir} is the directory) that list the untracked files that are not ignored, one per line."
-value = ["-C", "{dir}", "-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard"]
+doc = "Git arguments ({dir} is the directory, {paths} expands to the files this agent edited) that list the untracked files among them that are not ignored, one per line."
+value = ["-C", "{dir}", "-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard", "--", "{paths}"]
 
 [uncommitted.insertions_re]
 doc = "The insertions count in the summary line. Regular expression (JavaScript and Rust syntax); group 1 is the number."
@@ -89,7 +105,7 @@ value = "Large unsaved changes are harder to review and resume."
 
 [uncommitted.msg_instead]
 doc = "What to do instead."
-value = "Commit the working changes, then continue editing."
+value = "Commit YOUR changes (git add <the files you edited>, then git commit), then continue editing."
 
 [uncommitted.msg_override]
 doc = "How the user can lift the block (shown on the last line)."
@@ -97,4 +113,24 @@ value = "tell the agent \"skip uncommitted-guard\""
 
 [uncommitted.msg_soft]
 doc = "Soft warning added to the agent's context. Placeholders: {lines} uncommitted lines now, {soft} the soft line, {max} the hard line."
-value = "{lines} lines are uncommitted (warning at {soft}; edits pause at {max}). Commit the working changes."
+value = "{lines} lines are uncommitted (warning at {soft}; edits pause at {max}). Commit YOUR changes (git add <the files you edited>)."
+
+[uncommitted.state_prefix]
+doc = "Start of every state file name, so the retention sweep can tell them from other files."
+value = "ug-"
+
+[uncommitted.state_ttl_ms]
+doc = "A state file nobody wrote for this long (the agent ended) is removed the next time one is written. 7 days."
+value = 604800000
+
+[uncommitted.state_sweep_max]
+doc = "Most state files removed by one sweep."
+value = 50
+
+[uncommitted.bash_tool]
+doc = "The tool name of a shell call: it only records the files the command writes by name (never warned or blocked, so a commit stays possible)."
+value = "Bash"
+
+[uncommitted.argv_toplevel]
+doc = "Git arguments ({dir} is the directory) that print the repository top level; edited files outside it are not counted."
+value = ["-C", "{dir}", "rev-parse", "--show-toplevel"]

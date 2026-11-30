@@ -68,7 +68,7 @@ value = ["grep", "sed", "awk"]
 
 [command.read_only_subcommands]
 doc = "Exact gh/git argv prefixes exempt from heavy-command delegation, including broad remote_block groups. Each shell segment and substitution is still checked; clone, builds, suites and wide scans keep their existing rules."
-value = { gh = ["release view", "release list", "run list", "run view", "pr checks"], git = ["fetch", "ls-remote"] }
+value = { gh = ["release view", "release list", "run list", "run view", "pr checks"], git = ["ls-remote"] }
 
 [command.read_only_global_value_flags]
 doc = "gh global options taking a value before a read-only subcommand; git uses its existing global-option parser."
@@ -202,8 +202,8 @@ doc = "git global options that take a value."
 value = ["-c", "-C", "--namespace", "--super-prefix", "--exec-path", "--config-env", "--git-dir", "--work-tree"]
 
 [command.git_fetch_dangerous_flags]
-doc = "git fetch options that rewrite or delete local refs."
-value = ["--prune", "-p", "--prune-tags", "--force", "-f"]
+doc = "git fetch options that rewrite local refs (--prune and -p only delete remote-tracking refs, so a routine fetch --prune is not held)."
+value = ["--prune-tags", "--force", "-f"]
 
 [command.git_heavy_subs]
 doc = "git subcommands that are always heavy."
@@ -400,7 +400,7 @@ doc = "The kind of a state-changing remote command."
 value = "a command that changes a shared remote"
 
 [command.msg_heavy_pull]
-doc = "The kind of a git pull or fetch that is held in the main thread (it reads from a shared remote and changes only local state, but can stall on network or credentials). `git pull --ff-only` is not held."
+doc = "The kind of a git pull or fetch that is held in the main thread (it reads from a shared remote and changes only local state, but can stall on network or credentials). `git pull --ff-only` and a plain `git fetch` (no --prune/--force, no + or : refspec; command.js isSafeGitFetch) are not held, so a held fetch is one that rewrites or deletes local refs."
 value = "a git pull or fetch from a shared remote"
 
 [command.msg_heavy_plain]

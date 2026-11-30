@@ -216,7 +216,7 @@ const ORCH_COMPACT_BODY = [
   'B. Keep a priority-sorted task list; dispatch unblocked tasks to background agents in parallel (cap ~min(16, cores-2)); never end a turn idle with dispatchable tasks.',
   'L. A subagent\'s "done/passing" is a claim: re-run the check or use a separate verifier.',
   'G. Synthesize; never paste raw subagent output. Give workers an output budget.',
-  'M/N. Workers do not re-delegate; read-only research -> Explore; 3+ parallel/nested spawns -> a Workflow. Set the model per seat (build: sonnet/haiku, correctness review: Codex, design: opus); never all-Opus. Inside a Workflow script no guard polices models: you set them.',
+  'M/N. Workers do not re-delegate; read-only research -> Explore; 3+ parallel/nested spawns -> a Workflow. Set the model per seat (build: sonnet/haiku, review: a flagship model (Opus/Fable/Codex), design: opus); never all-Opus. Inside a Workflow script no guard polices models: you set them.',
   'K. Report concisely in scannable markdown (tables, bold verdicts, `code`).',
 ];
 // The M/N line alone: appended to the compact core when the orchestration switch is off, so model routing

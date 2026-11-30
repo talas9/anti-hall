@@ -150,12 +150,12 @@ doc = "Text that starts right after a source word and makes it the start of a co
 value = '^[-_/]\w'
 
 [claim_evidence.clause_join_re]
-doc = "A phrase that, when it ends right before a clause break, keeps the clause going (strict mode): 'According to the PR body, the change is merged' stays one clause so the source still governs it. Rust regular expression, case-insensitive, matched against the sentence up to the break; it must end with $."
-value = '\baccording\s+to\s+(?:[\w#\x27-]+\s+){0,3}[\w#\x27-]+$'
+doc = "A phrase that, when it ends right before a clause break, keeps the clause going (strict mode): 'According to the PR body, the change is merged' stays one clause so the source still governs it; so does a reporting verb that ends right before the break ('Verifier reported: 410 tests pass', 'the bot said, CI is green') - the same verbs as reported_res. Rust regular expression, case-insensitive, matched against the sentence up to the break; it must end with $."
+value = '\baccording\s+to\s+(?:[\w#\x27-]+\s+){0,3}[\w#\x27-]+$|\b(?:says?|said|reports?|reported|claims?|claimed|states?|stated|shows?|showed|wrote|writes|mentions?|mentioned|asserts?|asserted)(?:\s+that)?$'
 
 [claim_evidence.clause_join_break_re]
-doc = "Which clause break may keep a clause going after a source phrase (strict mode): only a comma ('According to the docs, CI is green' stays one clause); a semicolon, dash or other break ends it ('I updated the config according to the docs; CI is green' leaves the second claim bare). Rust regular expression, case-insensitive, matched against the break text itself."
-value = '^,$'
+doc = "Which clause break may keep a clause going after a source phrase (strict mode): only a comma or a colon ('According to the docs, CI is green', 'Verifier reported: 410 tests pass' stay one clause); a semicolon, dash or other break ends it ('I updated the config according to the docs; CI is green' leaves the second claim bare). Rust regular expression, case-insensitive, matched against the break text itself."
+value = '^[,:]$'
 
 [claim_evidence.ack_before_not_re]
 doc = "Text that ends right before an honest-label word and negates it (strict mode): 'not unverified', 'never unverified'. Rust regular expression, case-insensitive, matched against the sentence up to the label; it must end with $."
@@ -252,12 +252,12 @@ doc = "An honest label that closes the claim's sentence as its own clause ('Test
 value = '[;:(—–]\s*(?:unverified|untested|unchecked|not\s+(?:yet\s+)?(?:verified|checked|tested|run))\W*$'
 
 [claim_evidence.mention_span_re]
-doc = "A double-quoted span (straight or curly marks, one line, up to 200 characters) that may be a MENTION of a claim phrase rather than a claim (Rust syntax). It is blanked before claims are looked for only when a noun from mention_before_re or mention_after_re stands next to it."
-value = '"[^"\n]{1,200}"|“[^”\n]{1,200}”'
+doc = "A quoted span (double or single quotes, straight or curly marks, one line, up to 200 characters; a single quote counts only at a word edge, so an apostrophe inside a word opens none) that may be a MENTION of a claim phrase rather than a claim (Rust syntax). It is blanked before claims are looked for only when a noun from mention_before_re or mention_after_re stands next to it."
+value = '"[^"\n]{1,200}"|“[^”\n]{1,200}”|\B\x27[^\x27\n]{1,200}\x27\B|‘[^’\n]{1,200}’'
 
 [claim_evidence.mention_before_re]
-doc = "The text just before a quoted span that marks it as a mention (Rust syntax, case-insensitive, ending with $): only a phrase that names a detection ('a false positive on', 'a false hit for'). A bare 'the phrase' or 'the words' does NOT: a sentence like 'the phrase X holds now' still asserts X (the regression corpus keeps that held)."
-value = '\bfalse[ -](?:positives?|hits?|alarms?)\s+(?:on|for|about)\s*$'
+doc = "The text just before a quoted span that marks it as a mention (Rust syntax, case-insensitive, ending with $): only a phrase that names a detection ('a false positive on', 'a false hit for', 'a misfire on', 'the guard fired on', 'held on', 'flagged', 'matched'). A bare 'the phrase' or 'the words' does NOT: a sentence like 'the phrase X holds now' still asserts X (the regression corpus keeps that held)."
+value = '\b(?:false[ -](?:positives?|hits?|alarms?)|misfires?|(?:fired|held|flagged|blocked|tripped|triggered|matched))\s+(?:on|for|about)\s*$|\b(?:flagged|matched)\s*$'
 
 [claim_evidence.mention_after_re]
 doc = "The text just after a quoted span that marks it as a mention (Rust syntax, case-insensitive, starting with ^): a noun that names what the quoted words are ('\"check passes\" claim', '\"tests pass\" phrase')."
