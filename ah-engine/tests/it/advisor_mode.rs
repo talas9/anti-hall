@@ -1739,3 +1739,53 @@ fn a_read_only_command_from_the_verifier_is_allowed_and_every_role_agent_is_barr
         assert_eq!(run("swarm-guard", &[], &s), 2, "an Agent spawn from {a} is blocked (nested spawn)");
     }
 }
+
+// T-114: the plan-scenarios advisory. One advisory per plan, never a block, independent of the advisor tool.
+
+const PLAN_BODY: &str = "# Feature plan\n\n## Intent\nAdd the widget cache so reads stop hitting the store on every request, keeping the old path as a fallback.\n\n## Phases\n### Phase 1: cache layer\n- files: src/cache.rs, src/store.rs\n- steps: add a read-through cache in front of the store, keyed by id, with a size bound and an eviction pass.\n- acceptance: the cache test passes and the store sees one read for two requests.\n\n## Owner actions\nNone; no deploy step is needed for this change.\n";
+
+#[test]
+fn plan_scenarios_advises_once_on_a_plan_without_the_section() {
+    let tp = transcript("scen1", &[USER, WORK]);
+    let exit = tool("scen1", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": PLAN_BODY}));
+    let (code, out) = run_out("advisor-guard", &[], &exit);
+    assert_eq!(code, 0, "an advisory, never a block");
+    assert!(out.contains("Do now:") && out.contains("error handling"), "advisory text: {out}");
+    let (code, out) = run_out("advisor-guard", &[], &exit);
+    assert_eq!((code, out.as_str()), (0, ""), "the same plan is advised once");
+    let file = tool("scen1", &tp, "PreToolUse", "Write", json!({"file_path": "/r/PLAN.md", "content": format!("{PLAN_BODY}\n(revised)")}));
+    assert!(run_out("advisor-guard", &[], &file).1.contains("Do now:"), "a changed plan file is a new plan");
+    let other = tool("scen1", &tp, "PreToolUse", "Write", json!({"file_path": "/r/src/a.rs", "content": PLAN_BODY}));
+    assert_eq!(run_out("advisor-guard", &[], &other).1, "", "an ordinary file is not a plan");
+}
+
+#[test]
+fn plan_scenarios_silent_with_the_section_a_short_plan_or_off() {
+    let tp = transcript("scen2", &[USER, WORK]);
+    let with = format!("{PLAN_BODY}\n## Scenarios and error handling\n- two writers cross: the second waits; on timeout it fails closed and the caller sees a retry message.\n");
+    assert_eq!(run_out("advisor-guard", &[], &tool("scen2", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": with}))).1, "", "section present");
+    let phase = format!("{PLAN_BODY}\n- edge_cases: empty store, max size.\n- error handling: a failed read falls back to the store; state recovers on the next read.\n");
+    assert_eq!(run_out("advisor-guard", &[], &tool("scen2", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": phase}))).1, "", "phase fields count");
+    assert_eq!(run_out("advisor-guard", &[], &tool("scen2", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": "Fix the typo."}))).1, "", "a tiny plan");
+    let exit = tool("scen2", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": format!("{PLAN_BODY} off")}));
+    assert_eq!(run_out("advisor-guard", &[("ANTIHALL_PLAN_SCENARIOS", "0")], &exit).1, "", "switch off");
+}
+
+#[test]
+fn plan_scenarios_never_masks_the_advisor_plan_block() {
+    let tp = transcript("scen3", &[ADVISOR, USER, WORK]);
+    let exit = tool("scen3", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": PLAN_BODY}));
+    assert_eq!(run_out("advisor-guard", &[], &exit).0, 2, "the advisor rule blocks first");
+    let (code, out) = run_out("advisor-guard", &[], &exit);
+    assert_eq!(code, 0, "then the advisory, never a block");
+    assert!(out.contains("Do now:"), "the advisory follows once the block is spent: {out}");
+}
+
+#[test]
+fn plan_scenarios_rule_is_in_both_ports_generated_skills() {
+    for rel in ["skills/engine-rules/SKILL.md", "codex/skills/anti-hall-engine-rules/SKILL.md"] {
+        let t = std::fs::read_to_string(plugin().join(rel)).unwrap();
+        let line = t.lines().find(|l| l.contains("`plan.scenarios`")).unwrap_or_else(|| panic!("{rel} lacks the plan.scenarios rule"));
+        assert!(line.contains("concurrency and ordering") && line.contains("how the error is detected"), "{rel}: {line}");
+    }
+}

@@ -2451,7 +2451,7 @@ fn the_shared_regex_cache_is_bounded_by_bytes_and_shared_across_threads() {
 #[test]
 fn the_prompt_checks_answer_a_raw_slash_command_prompt_like_a_plain_one() {
     let opts = json!({"payload_sha1": "015d8cb1790e94c77d711b8f8dcbc993aa175346"});
-    for check in ["verify-first", "task-tracker", "limit-conserve-inject", "auto-handover", "agent-reminders", "gh-rt-advisory"] {
+    for check in ["task-tracker", "limit-conserve-inject", "auto-handover", "agent-reminders", "gh-rt-advisory"] {
         let answer = |prompt: &str, tag: &str| {
             let h = home(&format!("raw-{check}-{tag}"));
             let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": "/tmp", "prompt": prompt});

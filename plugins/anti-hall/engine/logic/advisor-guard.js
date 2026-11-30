@@ -134,8 +134,23 @@ function agStop(p) {
 }
 
 function decide(p) {
-  if (!jx.isObj(p) || ah.settings.skipped(ah.cfg('advisor.guard_name')) || advisorKit.stopping(p)) return 'allow';
-  return advisorKit.locked(p, function () { return agDecide(p); }, 'allow');
+  if (!jx.isObj(p) || advisorKit.stopping(p)) return 'allow';
+  var v = ah.settings.skipped(ah.cfg('advisor.guard_name')) ? 'allow' : advisorKit.locked(p, function () { return agDecide(p); }, 'allow');
+  return v === 'allow' ? agScenarios(p) : v; // a block of the advisor rules wins; the scenarios advisory never blocks
+}
+
+// T-114: ONE advisory per plan (the advisory layer's hash gate on the plan text) when a plan finalized by ExitPlanMode, or written to a
+// plan file, has no scenarios and error-handling section. Every pattern, number and text: advisor.scen_*; independent of the advisor tool.
+function agScenarios(p) {
+  if (p.hook_event_name !== 'PreToolUse' || !ah.settings.bool('advisor.sw_scenarios') || ah.settings.skipped(ah.cfg('advisor.scen_guard_name'))) return 'allow';
+  var tool = typeof p.tool_name === 'string' ? p.tool_name : '', field = ah.cfg('advisor.scen_text_keys')[tool];
+  if (typeof field !== 'string' || !jx.isObj(p.tool_input)) return 'allow';
+  if (tool !== 'ExitPlanMode' && !ah.re.test(ah.cfg('advisor.plan_file_re'), 'r', agFile(p))) return 'allow'; // a Write of a file that is not a plan
+  var plan = agStr(p.tool_input, field);
+  if (plan.length < ah.cfgNum('advisor.scen_min_chars')) return 'allow';
+  if (ah.re.test(ah.cfg('advisor.scen_scenarios_re'), 'im', plan) && ah.re.test(ah.cfg('advisor.scen_errors_re'), 'im', plan)) return 'allow';
+  if (!advisorKit.gate('advisor.kind_scenarios', p, ah.sha1(plan))) return 'allow';
+  return advisorKit.advise('PreToolUse', ah.cfg('advisor.msg_scen_what') + ' ' + ah.cfg('advisor.msg_scen_instead'));
 }
 
 function agDecide(p) {

@@ -12,6 +12,7 @@ task_guard.setting	- Never stop with open tasks idle: assign each to an agent or
 tasklist_guard.setting	- Track work in the task list and a fresh progress file: changes with no tasks or a missing/stale progress file block the stop.
 --
 	- waste.msg: idle waste: ~... tokens saved in ... min by ... rules (level .../...).
+advisor.sw_scenarios	- plan.scenarios: A plan is being finalized with no scenarios and error-handling section.
 	- silent_nudge.msg: ... of your own ... have gone silent past the ...m threshold: .......
 	- silent_nudge.runtime: ...... still running past the runtime block step, not finished and not stopped.
 	- broad_kill.pattern: `...` is blocked: it kills every process that matches a name or pattern, not one process you started.
@@ -106,7 +107,6 @@ resource_watch.sw_enabled	- resource_watch.msg: Resource use is high: ....
 	- ship_it.adv: ... is missing from the plan phase file list.
 	- scan_throttle.group: a grouped command contains a heavy project scan.
 	- scan_throttle.first: a heavy project scan needs throttling.
-	- coordinator_work.nudge: ... shell steps that change files or repo state (git, gh, Bash writes) in the main thread within ... min.
 	- failure_nudge.msg: this command failed....
 	- merge_gate.msg: the merge is paused while recent work remains unverified.
 	- edit_guard.launcher: an edit to the managed launcher folder was stopped.

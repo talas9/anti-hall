@@ -108,6 +108,10 @@ Don't send a planning problem to Haiku, or a log-tail to Fable/Opus.
 > cheap `model` with `effort: "low"`; reserve `high` and above for the work that needs deep
 > reasoning.
 
+## Planning: scenarios and error handling
+
+Before finalizing a plan, simulate the scenarios that could break it: concurrency and ordering (two events crossing), boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy data), failure mid-way (crash, timeout, half-written state), and interaction with other rules and agents. For each scenario state the expected outcome AND its error handling: how the error is detected, what the code does (retry, fail closed, fail open, roll back), what the user or agent sees, and how state recovers. Scale the depth with the blast radius. State explicitly which scenarios you chose not to cover and why. A plan handed to agents carries this section, and the plan reviewer (`anti-hall:AH-critic`) flags a missing one.
+
 ## Swarm topology for larger work
 
 For a big, multi-stream effort, use a tiered hierarchy so no single context holds

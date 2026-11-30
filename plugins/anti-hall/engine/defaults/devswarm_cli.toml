@@ -4173,6 +4173,14 @@ value = "^\\s*scope\\s*:\\s*(.+)$"
 doc = "A word of a `scope:` line is kept as a glob only if it has one of these characters (path separator or glob character); prose words are dropped."
 value = "/*?"
 
+[devswarm_cli.sp_scope_file_re]
+doc = "A word of a `scope:` line that matches this (a file name with an extension, e.g. a planned new root file NEWDOC.md) is kept as a literal path even without a path or glob character, unless it opened with one of devswarm_cli.sp_scope_prose_lead (a parenthetical like `(Next.js 16)` is prose)."
+value = "^[A-Za-z0-9_-][A-Za-z0-9_.-]+\\.[A-Za-z0-9]{1,6}$"
+
+[devswarm_cli.sp_scope_prose_lead]
+doc = "Opening characters that mark a word of a `scope:` line as a parenthetical aside: such a word never counts as a file name by its extension (devswarm_cli.sp_scope_file_re)."
+value = "([{"
+
 [devswarm_cli.sp_scope_strip_lead]
 doc = "Characters stripped from the start of each word of a `scope:` line."
 value = "()[]{}`\"'"
