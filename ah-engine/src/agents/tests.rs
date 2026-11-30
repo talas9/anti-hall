@@ -7458,3 +7458,37 @@ fn n862_past_the_hard_token_budget_the_nudge_blocks_the_stop() {
     let rows = rt_escalation_rows(&e);
     assert!(rows.iter().any(|r| r["child"] == "abc" && r["block"] == true && r["hard"] == true), "hard budget: block row: {rows:?}");
 }
+
+// ---- slice B4: a lock-queued wait is not a stall and not waste ----------------------------------------------------------------
+
+fn waiting_call(label: &str, class: &str, n: u64, age: u64) -> Agent {
+    let mut a = Agent { id: "w4".into(), kind: "subagent".into(), running: true, last_output_ms: n - age, ..Agent::default() };
+    a.pending.insert("c1".into(), Pending { name: "Bash".into(), ts: n - age, label: label.into(), class: class.into(), ..Pending::default() });
+    a
+}
+
+/// The lane rules order "foreground under the lock", so an agent parked 25 minutes in `lockf ... cargo-q.sh` (near-zero CPU) is neither
+/// a `stalled_call` nor scored as waiting waste; the same age on an ordinary call still is a stall, and a build class is exempt too.
+#[test]
+fn a_lock_queued_call_is_not_a_stalled_call_and_adds_no_wait_to_the_waste_score() {
+    let n = now0();
+    let h = home("b4-lock");
+    let e = env(&h, n);
+    let age = 25 * MIN;
+    let mut plain = waiting_call("Bash sleep 1500", "", n, age);
+    assert!(waste::stall_check_for_tests(&e, &mut plain).0.contains("Bash sleep"), "control: an ordinary 25 min call is a stalled_call");
+    for (label, class) in [("Bash lockf /tmp/cargo-heavy.lock cargo-q.sh nextest run", ""), ("Bash cargo-q.sh test", ""), ("Bash cargo build", "build")] {
+        let mut a = waiting_call(label, class, n, age);
+        let (why, level) = waste::stall_check_for_tests(&e, &mut a);
+        assert!(why.is_empty() && level == 0, "{label}: {why}");
+        a.samples = vec![
+            Sample { t: n - lim("waste_window_ms"), ..Sample::default() },
+            Sample { t: n, tin: 2_000_000, ..Sample::default() },
+        ];
+        let w = waste::input_of(&a, n).map(|i| i.wait).unwrap_or(0.0);
+        assert_eq!(w, 0.0, "{label}: the queued wait adds nothing to the wait share");
+    }
+    let mut p2 = waiting_call("Bash sleep 1500", "", n, age);
+    p2.samples = vec![Sample { t: n - lim("waste_window_ms"), ..Sample::default() }, Sample { t: n, tin: 2_000_000, ..Sample::default() }];
+    assert!(waste::input_of(&p2, n).map(|i| i.wait).unwrap_or(0.0) > 0.5, "control: an ordinary long call still counts as waiting");
+}
