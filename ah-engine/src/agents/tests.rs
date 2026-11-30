@@ -7546,3 +7546,27 @@ fn a_waiting_on_hand_off_is_a_claim_only_while_no_background_job_runs() {
     a.bg_ids.insert("bpipe".into(), n - 20 * MIN);
     assert!(signals::false_claim_for_tests(&e, &a, n).is_none(), "its background job still runs: the hand-off is true");
 }
+
+// ---- slice B10: the hard burn advisory and line are role-aware ----------------------------------------------------------------
+
+/// A read-only role has nothing to commit: its hard advisory says "report findings, stop" (never "commit what works"), and the relief the
+/// waste score gives it widens the hard line, so a reviewer past the implementer's line is not yet paused.
+#[test]
+fn the_hard_burn_advice_and_line_are_role_aware() {
+    let n = now0();
+    let h = home("b10-burn");
+    let e = env(&h, n);
+    let hi = defaults::num("burn.hard_tokens_no_outcome");
+    let spent = |name: &str| {
+        let mut a = Agent { id: format!("b10-{name}"), name: name.into(), kind: "subagent".into(), running: true, ..Agent::default() };
+        a.samples = vec![Sample { t: n - 10 * MIN, ..Sample::default() }, Sample { t: n, tin: hi + 1, ..Sample::default() }];
+        a
+    };
+    let (implementer, reviewer) = (spent("fix the bug"), spent("security reviewer"));
+    assert!(signals::burn_hard_for_tests(&e, &implementer, n).is_some(), "an implementer is over the hard line");
+    assert!(signals::burn_hard_for_tests(&e, &reviewer, n).is_none(), "a reviewer gets the read-only relief");
+    let f = Flag { since: n, evidence: hi + 1, ..Flag::default() };
+    let (code, read) = (signals::text_for_tests(&implementer, "burn_hard", &f, n), signals::text_for_tests(&reviewer, "burn_hard", &f, n));
+    assert!(code.contains("commit what works"), "{code}");
+    assert!(read.contains("report findings") && !read.contains("commit"), "{read}");
+}

@@ -145,6 +145,14 @@ value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {
 doc = "Hard advisory, delivered to the agent and to the coordinator's wake feed. Placeholders: {agent}, {kind}, {tokens}, {window}."
 value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. Its tool calls are paused except commit, push, status, restore/rollback/cleanup and its report: commit what works, report, stop."
 
+[burn.msg_hard_readonly]
+doc = "Hard advisory for a read-only role (an agent whose name matches agent_waste.relief.names: reviewer, explorer, auditor ...), which has nothing to commit: delivered to the agent and to the coordinator's wake feed instead of burn.msg_hard. Placeholders: {agent}, {kind}, {tokens}, {window}."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. Its tool calls are paused except status and its report: report findings so far, stop."
+
+[burn.msg_hard_withheld_readonly]
+doc = "Hard advisory of a read-only role while the pause is withheld because a build is still in flight (burn.doubt): the read-only twin of burn.msg_hard_withheld. Placeholders: {agent}, {kind}, {tokens}, {window}."
+value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no finished step or new report. A build is still in flight or it just produced output, so its tool calls are not paused yet; report findings soon."
+
 [burn.msg_hard_withheld]
 doc = "Hard advisory while the pause is withheld because a build is still in flight (burn.doubt): delivered to the agent and to the coordinator's wake feed instead of burn.msg_hard. Placeholders: {agent}, {kind}, {tokens}, {window}."
 value = "agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window} with no commit, finished step, passing check or new file. A build is still in flight or it just produced output, so its tool calls are not paused yet; commit what works soon."
