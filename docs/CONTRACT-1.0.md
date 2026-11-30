@@ -161,7 +161,6 @@ output). "Setting" is the key that turns the hook off (section 1). "Skip" is the
 
 | Hook | Event (matcher) | May | Setting | Skip | Codex |
 |---|---|---|---|---|---|
-| `verify-first` | UserPromptSubmit | context | `context.verifyFirstTurn` | — | yes |
 | `task-tracker` | UserPromptSubmit | context | `context.taskTracker` | `task-tracker` | yes |
 | `idle-agent-sweep` | UserPromptSubmit | context | `guards.idleAgentSweep` | `idle-agent-sweep` | yes |
 | `limit-conserve-inject` | UserPromptSubmit | context | `limitConserve.mode` | `limit-conserve` | yes |
