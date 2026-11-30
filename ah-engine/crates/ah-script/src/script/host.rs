@@ -207,8 +207,17 @@ pub fn with_call<R>(st: Settings, f: impl FnOnce() -> R) -> R {
     super::host_spawn::reset_call();
     call_hooks(|h| h.reset);
     settings::file_cache_begin();
-    let r = f();
-    settings::file_cache_end();
+    // cleared on every exit, a panic included: a stale cache must never reach the next call on this thread
+    struct EndCache;
+    impl Drop for EndCache {
+        fn drop(&mut self) {
+            settings::file_cache_end();
+        }
+    }
+    let r = {
+        let _end = EndCache;
+        f()
+    };
     // per-call read caches (open store handles, rosters, the marker index, app states) are released when the call ends, so an idle
     // worker thread holds no file handle or index; the next call's reset clears them too, which also covers a call that unwound
     call_hooks(|h| h.end);

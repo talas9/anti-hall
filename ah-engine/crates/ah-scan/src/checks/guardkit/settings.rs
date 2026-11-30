@@ -616,4 +616,28 @@ mod tests {
         assert_eq!(o["a"]["x"], Value::Null);
         std::fs::remove_dir_all(&home).unwrap();
     }
+
+    #[test]
+    fn the_settings_file_cache_is_per_call_so_an_edit_between_calls_is_seen() {
+        let home = crate::testtmp::path(format!("ah-fcache-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".anti-hall")).unwrap();
+        let rel = defaults::text("guardkit.settings_file");
+        let file = format!("{}/{rel}", home.display());
+        let st = Settings { home: home.to_str().unwrap().to_string(), env: Default::default() };
+        std::fs::write(&file, r#"{"v":1}"#).unwrap();
+        file_cache_begin();
+        assert_eq!(read_object(&st, rel).unwrap()["v"], 1);
+        std::fs::write(&file, r#"{"v":2}"#).unwrap();
+        assert_eq!(read_object(&st, rel).unwrap()["v"], 1, "inside one call the file is read once");
+        file_cache_clear();
+        assert_eq!(read_object(&st, rel).unwrap()["v"], 2, "a write by the call clears what it read");
+        std::fs::write(&file, r#"{"v":3}"#).unwrap();
+        file_cache_end();
+        file_cache_begin();
+        assert_eq!(read_object(&st, rel).unwrap()["v"], 3, "the next call sees the edit made between calls");
+        file_cache_end();
+        std::fs::write(&file, r#"{"v":4}"#).unwrap();
+        assert_eq!(read_object(&st, rel).unwrap()["v"], 4, "outside a call nothing is cached");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 }
