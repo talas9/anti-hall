@@ -1200,6 +1200,13 @@ fn absent_guarded(sock: &Path, payload: &[u8], cfg: &ClientConfig, hold_wait_on_
             asked = child.is_none();
             (Some(lock), child)
         }
+        // no spawn lock and no daemon holding the singleton lock: no call is starting one (the state directory cannot even hold the
+        // lock file), so nothing is coming to wait for; the unavailable contract answers, as for a failed spawn (#885)
+        None if !state_file("spawn_lock").exists() && !daemon_lock_held(sock) => {
+            wait_marker(false);
+            note_unavailable();
+            return None;
+        }
         None => (None, None),
     };
     let window = wait_window(cfg.deadline);
