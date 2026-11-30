@@ -399,6 +399,31 @@ fn a_taken_number_orders_renaming_the_live_holder() {
 /// A task a LIVE agent works (in progress, its owner names a running agent) is covered, not parked: its blockedOn is never refused or
 /// ordered deleted, and it does not count against the cap. A pending blocked task past the cap, and an in-progress task whose owner is
 /// a dead/unknown agent or the coordinator, are still ordered out (the true positives).
+/// Slice B3: the pair rule orders one task per live agent, so with six live agents (more than the window size) the window must not
+/// count the agents' own tasks, or the pairing TaskCreate deadlocks. A task no live agent owns still counts, and the switch off restores
+/// the old count.
+#[test]
+fn tasks_owned_by_live_agents_take_no_window_slot() {
+    let s = Scratch::new("agents6");
+    let names = ["lane-a", "lane-b", "lane-c", "lane-d", "lane-e", "lane-f"];
+    let tasks: Vec<(String, String, String, String)> = names.iter().enumerate().map(|(i, n)| ((i + 1).to_string(), format!("T-{} [P1] Work {n}", i + 1), "in_progress".to_string(), n.to_string())).collect();
+    let refs: Vec<(&str, &str, &str, &str)> = tasks.iter().map(|(a, b, c, d)| (a.as_str(), b.as_str(), c.as_str(), d.as_str())).collect();
+    s.live(&refs);
+    let ts = "2999-01-01T00:00:00.000Z";
+    let mut t = std::fs::read_to_string(s.transcript()).unwrap();
+    for (i, n) in names.iter().enumerate() {
+        let launch = json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": format!("toolu_ag{i}"), "name": "Agent", "input": {"description": format!("{n} work"), "name": n, "prompt": "p", "run_in_background": true}}]}, "timestamp": ts});
+        let text = format!("Async agent launched successfully. (internal metadata)\nagentId: a00000000000000{i} (internal ID)\nThe agent is working in the background.\noutput_file: /tmp/x/a00000000000000{i}.output\n");
+        let res = json!({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": format!("toolu_ag{i}"), "type": "tool_result", "content": [{"type": "text", "text": text}]}]}, "timestamp": ts});
+        t.push_str(&format!("{launch}\n{res}\n"));
+    }
+    std::fs::write(s.transcript(), t).unwrap();
+    let out = s.create("T-7 [P1] Pairing task");
+    assert!(!blocked(&out), "six live agents own six tasks: the seventh create is not refused: {out}");
+    let off = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject": "T-8 [P1] Another", "description": "d"})), &[("ANTIHALL_TASK_WINDOW_AGENT_OWNED_FREE", "0")]);
+    assert!(blocked(&off) && off.contains("window full"), "switch off: the old count: {off}");
+}
+
 #[test]
 fn a_running_agents_task_may_always_set_blocked_on() {
     let s = Scratch::new("running");
