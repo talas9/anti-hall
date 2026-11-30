@@ -433,8 +433,8 @@ doc = "A TaskStop result that says the task no longer exists. The agent is gone,
 value = 'no (such )?task found'
 
 [idle_sweep.stale_minutes]
-doc = "A finished agent idle longer than this many minutes is stale (long gone), not idle: it is dropped from the idle-agents advisory and from the idle orders. An hour: a teammate that idle was stopped or removed long ago, and naming it sends a stop that answers No task found."
-value = 60
+doc = "A finished agent idle longer than this many minutes is stale (long gone), not idle: it is dropped from the idle-agents advisory and from the idle orders. Four hours: the tracker filter already drops gone teammates, so a teammate that idle was stopped or removed long ago, and naming it sends a stop that answers No task found."
+value = 240
 
 [idle_sweep.re_hex_id]
 doc = "A background agent id (JavaScript regex)."
