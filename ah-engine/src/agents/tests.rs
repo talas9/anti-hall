@@ -7511,3 +7511,24 @@ fn a_claim_of_running_background_work_is_true_while_a_background_job_has_not_end
     a.bg_ids.insert("bwxyz".into(), n - lim("bg_bash_ms") - MIN);
     assert!(signals::false_claim_for_tests(&e, &a, n).is_some(), "a job past bg_bash_ms no longer counts");
 }
+
+// ---- slice B7: a snooze offered during a build is not refused for want of an outcome ------------------------------------------
+
+/// #862 refuses a snooze with no outcome and no commit since the nudge, but the runtime order offers "extend: snooze" exactly while a
+/// long build or test is running: with a build call in flight (no result yet) the snooze stands; the same answer without one is refused.
+#[test]
+fn n862_a_snooze_stands_while_the_agent_is_inside_a_build_but_not_otherwise() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, n, child, mut st) = rt_open_nudge("b7-build");
+    let e = rt_tick(&h, &child, &mut st, n + 47 * MIN, 3);
+    answer_snooze_reason(&e, 30, "still working on it");
+    rt_tick(&h, &child, &mut st, n + 48 * MIN, 4);
+    assert_eq!(st.nudges.get("abc").expect("still open").snoozes, 0, "control: no outcome and no build: refused");
+    append(&child, &[tool(n + 48 * MIN + 1000, "bk", 10, "gb", "Bash", json!({"command": "cargo build --release"}))]);
+    let e = rt_tick(&h, &child, &mut st, n + 50 * MIN, 5);
+    answer_snooze_reason(&e, 30, "release build running, no outcome until it ends");
+    rt_tick(&h, &child, &mut st, n + 51 * MIN, 6);
+    let nd = st.nudges.get("abc").expect("still open");
+    assert_eq!(nd.snoozes, 1, "a build in flight is work: the snooze stands");
+    assert!(nd.snooze_until > n + 51 * MIN);
+}
