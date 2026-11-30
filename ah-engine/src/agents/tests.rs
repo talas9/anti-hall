@@ -5138,6 +5138,68 @@ fn n972_a_health_snooze_holds_the_runtime_nudge_until_it_runs_out() {
     assert_eq!(rt_texts(&h).len(), delivered, "no refire inside the snooze: {:?}", rt_texts(&h));
 }
 
+/// #972: an open health nudge's reminder is held by a snooze the parent gave the same child under ANOTHER trigger, and fires again
+/// once that snooze runs out.
+#[test]
+fn n972_a_snooze_on_another_trigger_holds_the_health_reminder() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, n, child) = nudge_home("n972-two-triggers");
+    let mut st = State::default();
+    let (commit, spend) = spend_cycle(&child, 0, n);
+    append(&child, &commit);
+    let tick_at = |st: &mut State, t: u64| {
+        let e = nudge_env(&h, t, &[]);
+        arm_wake(&e, "parent");
+        tick(&e, st);
+    };
+    tick_at(&mut st, n + MIN);
+    append(&child, &spend);
+    tick_at(&mut st, n + 18 * MIN);
+    let open = st.nudges.get("abc").expect("the waste nudge opens");
+    assert_eq!(open.trigger, "waste");
+    let before = open.reminders;
+    // the parent snoozed a different trigger of the same child
+    st.nudge_snooze.insert("abc|stuck".into(), nudge::Snooze { until: n + 60 * MIN, snoozes: 1, min: 45, held: 0 });
+    for m in [35, 50] {
+        tick_at(&mut st, n + m * MIN);
+    }
+    assert_eq!(st.nudges.get("abc").map_or(0, |x| x.reminders), before, "no reminder inside the snooze");
+    tick_at(&mut st, n + 65 * MIN);
+    assert!(st.nudges.get("abc").map_or(0, |x| x.reminders) > before, "the snooze ran out: the reminder fires again: {:?}", st.nudges.get("abc").map(|x| (x.reminders, x.last_sent, x.answer_class.clone(), x.snooze_until)));
+}
+
+/// #972: a parent that answered by snoozing another trigger is not counted as ignoring: the first reminder after that snooze runs out
+/// leaves `ignored` alone; a later unanswered one counts.
+#[test]
+fn n972_a_reminder_after_another_trigger_snooze_is_not_an_ignored_one() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, n, child) = nudge_home("n972-ignored");
+    let mut st = State::default();
+    let (commit, spend) = spend_cycle(&child, 0, n);
+    append(&child, &commit);
+    let tick_at = |st: &mut State, t: u64| {
+        let e = nudge_env(&h, t, &[]);
+        arm_wake(&e, "parent");
+        tick(&e, st);
+    };
+    tick_at(&mut st, n + MIN);
+    append(&child, &spend);
+    tick_at(&mut st, n + 18 * MIN);
+    let before = st.nudges.get("abc").expect("the waste nudge opens").reminders;
+    let ignored0 = st.nudges.get("abc").map_or(0, |x| x.ignored);
+    st.nudge_snooze.insert("abc|stuck".into(), nudge::Snooze { until: n + 60 * MIN, snoozes: 1, min: 45, held: 0 });
+    for m in [35, 50] {
+        tick_at(&mut st, n + m * MIN);
+    }
+    tick_at(&mut st, n + 65 * MIN);
+    let x = st.nudges.get("abc").expect("still open");
+    assert!(x.reminders > before, "the reminder fired after the snooze");
+    assert_eq!(x.ignored, ignored0, "the first reminder after a snooze is not an ignored one");
+    tick_at(&mut st, n + 85 * MIN);
+    let x = st.nudges.get("abc").expect("still open");
+    assert_eq!(x.ignored, ignored0 + 1, "a later unanswered reminder counts");
+}
+
 /// Message answers are counted per step, and a `wrong` report is counted without closing or changing the nudge.
 #[test]
 fn rt_msg_and_wrong_are_counted_per_step() {
@@ -5968,7 +6030,7 @@ fn n959_tasks_named_together_each_show_their_own_unanswered_count() {
     assert!(shown.contains(&format!("Task 1 ({} reminders unanswered)", c("1#"))) && shown.contains("Task 2 (1 reminders unanswered)"), "{shown}");
 }
 
-/// #959 P1.2: a reminder names at most nudges.compliance.tasks_shown tasks, and only those are counted (the rest are not advanced
+/// #959 P1.2: a reminder names at most nudges.compliance_cfg.tasks_shown tasks, and only those are counted (the rest are not advanced
 /// for a reminder they never saw); the least reminded go first, so the next reminder names the others.
 #[test]
 fn n959_only_the_tasks_a_reminder_names_are_counted_and_the_rest_rotate_in() {
@@ -5976,7 +6038,7 @@ fn n959_only_the_tasks_a_reminder_names_are_counted_and_the_rest_rotate_in() {
     let n = now0();
     let h = home("n959-cap");
     let max = hold_max();
-    let shown = defaults::raw("nudges.compliance").get("tasks_shown").and_then(V::as_integer).unwrap() as usize;
+    let shown = defaults::raw("nudges.compliance_cfg").get("tasks_shown").and_then(V::as_integer).unwrap() as usize;
     let total = shown + 2;
     for i in 1..=total {
         task_file(&h, SID, json!({"id": i.to_string(), "subject": format!("Task {i}"), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": format!("waiting on CI run {i}")}}));
@@ -6350,7 +6412,7 @@ fn n959_equal_counts_rotate_by_the_oldest_last_reminder_not_by_id() {
     let n = now0();
     let h = home("n959-rotate");
     let max = hold_max();
-    let shown = defaults::raw("nudges.compliance").get("tasks_shown").and_then(V::as_integer).unwrap() as usize;
+    let shown = defaults::raw("nudges.compliance_cfg").get("tasks_shown").and_then(V::as_integer).unwrap() as usize;
     for i in 1..=shown + 1 {
         task_file(&h, SID, json!({"id": i.to_string(), "subject": format!("Task {i}"), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": format!("waiting on CI run {i}")}}));
     }
