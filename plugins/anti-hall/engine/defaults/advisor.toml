@@ -121,8 +121,8 @@ doc = "Agent types (lower case) that carry no model of their own, so a spawn wit
 value = ["", "general-purpose"]
 
 [advisor.implementer_agent_types]
-doc = "Agent types (lower case) that do implementation or mechanical work: a spawn of one is never review-shaped, whatever its description says (a code-fix brief that mentions a review is still a worker spawn). The shipped anti-hall worker and mechanic agents."
-value = ["anti-hall:ah-worker", "anti-hall:ah-mechanic"]
+doc = "Agent types (lower case) that do implementation or mechanical work: a spawn of one is never review-shaped, whatever its description says (a code-fix brief that mentions a review is still a worker spawn). The shipped anti-hall worker, mechanic, deployer and shipper agents."
+value = ["anti-hall:ah-worker", "anti-hall:ah-mechanic", "anti-hall:ah-deployer", "anti-hall:ah-shipper"]
 
 [advisor.plan_tools]
 doc = "Tool names that always count as writing a plan."
@@ -179,10 +179,10 @@ value = "A review-shaped agent on {model} is not allowed while the advisor is av
 
 [advisor.msg_review_instead]
 doc = "What to do instead for the review rule."
-value = "Use an Opus, Fable or Codex agent for the review, or call the advisor yourself; retry this spawn once if the model is deliberate."
+value = "Spawn anti-hall:AH-reviewer (not a general-purpose agent) or another Opus, Fable or Codex agent for the review, or call the advisor yourself; retry this spawn once if the model is deliberate."
 
 [advisor.msg_review_instead_implementer]
-doc = "What to do instead when a review brief was sent to the implementation agent (worker or mechanic)."
+doc = "What to do instead when a review brief was sent to the implementation agent (worker, mechanic, deployer or shipper)."
 value = "Spawn anti-hall:AH-reviewer (or an Opus, Fable or Codex agent) for the review; this implementer agent is for implementation."
 
 [advisor.msg_plan_what]

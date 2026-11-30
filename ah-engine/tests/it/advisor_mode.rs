@@ -302,7 +302,7 @@ fn agents_never_pin_a_model_version() {
         assert!(aliases.contains(&model.as_str()), "{}: model {model} is not an alias", e.path().display());
         seen += 1;
     }
-    assert!(seen >= 6, "agents found: {seen}");
+    assert!(seen >= 10, "agents found: {seen}");
     for e in std::fs::read_dir(plugin().join("codex/agents")).unwrap().flatten() {
         let t: toml::Table = toml::from_str(&std::fs::read_to_string(e.path()).unwrap()).unwrap();
         assert!(!t.contains_key("model"), "{}: a Codex agent must not pin a model (inherit the user's default)", e.path().display());
