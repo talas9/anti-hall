@@ -22,7 +22,6 @@ What the automatic guards check and how to read a block.
 - `verify-first-subagent`: Deliver the verify-first protocol to subagents
 - `verify-first-full`: Deliver session verify-first rules
 - `inbox-read-guard`: Require bounded DevSwarm inbox reads
-- `verify-first`: Deliver deduplicated verify-first reminders
 - `api-guard`: Check APIs against verified declarations
 - `cache-ttl-wait-guard`: Order long single waits to be split
 - `switch-notice`: Report guard switch changes

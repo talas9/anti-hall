@@ -77,6 +77,21 @@ mod handover_redirect {
         assert_eq!(run("edit-guard", "PreToolUse", write(&h, &format!("{h}/.omc/handoffs/HANDOVER.md")), &[]).0, 2);
     }
 
+    /// The OMX rows are left alone only while OMX is installed (its seeded header is in the Codex config), else redirected.
+    #[test]
+    fn omx_handoffs_are_left_alone_only_while_omx_is_on() {
+        let h = home("ho-omx");
+        let file = format!("{h}/.omx/handoffs/stage-plan.md");
+        assert_eq!(run("edit-guard", "PreToolUse", write(&h, &file), &[]).0, 2, "no Codex config: OMX off, redirected");
+        std::fs::create_dir_all(format!("{h}/.codex")).unwrap();
+        std::fs::write(format!("{h}/.codex/config.toml"), "model = \"x\"\n").unwrap();
+        assert_eq!(run("edit-guard", "PreToolUse", write(&h, &file), &[]).0, 2, "config without the OMX header: off");
+        std::fs::write(format!("{h}/.codex/config.toml"), "# oh-my-codex top-level settings (must be before any [table])\nmodel = \"x\"\n").unwrap();
+        let (code, out) = run("edit-guard", "PreToolUse", write(&h, &file), &[]);
+        assert_eq!(code, 0, "OMX on: its own hand-off folder is left alone: {out}");
+        assert_eq!(run("edit-guard", "PreToolUse", write(&h, &format!("{h}/.omx/handoffs/HANDOVER.md")), &[]).0, 2, "an ownerless HANDOVER*.md is still redirected");
+    }
+
     /// The Bash route: a heredoc into `.omc/handoffs/` is no notes write any more.
     #[test]
     fn a_bash_write_of_a_new_foreign_handover_is_not_a_notes_write() {

@@ -137,10 +137,6 @@ unit = "ms"
 
 # ---- verify-first ---------------------------------------------------------------------
 
-[verify_first.summary]
-doc = "One-line description of the verify-first check in the generated reference."
-value = "Deliver deduplicated verify-first reminders. UserPromptSubmit: the short rotating verify-first reminder, deduplicated per session; DevSwarm Primary sessions stay on Node."
-
 [verify_first.event]
 doc = "The hook event name in the check's output."
 value = "UserPromptSubmit"

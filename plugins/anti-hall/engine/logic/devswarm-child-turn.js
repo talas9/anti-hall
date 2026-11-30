@@ -299,8 +299,7 @@ function decide(p, opts) {
     // the blocks of the turn
     var idTok = ah.cfg('devswarm_prompt.id_token');
     function sub(t) { return ctSafeId(builder) ? t.split(idTok).join(builder) : t; }
-    var block = [ah.cfg('devswarm_prompt.child_override'), ah.cfg('devswarm_prompt.child_autonomy'),
-      sub(text.render(ah.cfg('devswarm_prompt.child_reminder'), { cli: cli })), sub(text.render(ah.cfg('devswarm_prompt.child_receive'), { cli: cli }))];
+    var block = [sub(text.render(ah.cfg('devswarm_prompt.child_override'), { cli: cli })), ah.cfg('devswarm_prompt.child_autonomy')];
     var every = ah.settings.num('verify_first.num_repeat_every');
     var staticOpts = { sessionId: sid, key: ah.cfg('devswarm_prompt.child_static_key'), content: block.join(ah.cfg('devswarm_prompt.child_block_joiner')), transcriptPath: tp, stateOnly: ah.settings.bool('devswarm_prompt.child_static_state_only'), keepaliveTurns: isFinite(every) && every > 0 ? every : 0 };
     // Mirror the dispatcher's configured comms cuts when proving delivery of the static state.

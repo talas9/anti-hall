@@ -112,7 +112,6 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `ship_it.adv` (skill): ... is missing from the plan phase file list. Why: It may be a legitimate shared-file touch (`files:` is free text, so false positives are expected) or scope drift. Instead: check the phase scope in PLAN.md.
 - `scan_throttle.group` (skill): a grouped command contains a heavy project scan. Instead: consider running the scan background-throttled, e.g. `... <that command>`.
 - `scan_throttle.first` (skill): a heavy project scan needs throttling. Why: To keep the machine responsive. Instead: re-run it background-throttled: `...`.
-- `coordinator_work.nudge` (skill): ... shell steps that change files or repo state (git, gh, Bash writes) in the main thread within ... min. Instead: hand the rest to a subagent now.
 - `failure_nudge.msg` (skill): this command failed.... Instead: trace the failure before retrying or patching.
 - `merge_gate.msg` (skill): the merge is paused while recent work remains unverified. Why: Merging now could ship unfinished work. Instead: verify the agreed result before merging.
 - `edit_guard.launcher` (skill): an edit to the managed launcher folder was stopped. Why: anti-hall manages those files itself; overwriting one could run unwanted code under a trusted name. Instead: leave that folder alone.
