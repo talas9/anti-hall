@@ -1733,6 +1733,28 @@ fn a_read_only_command_from_the_verifier_is_allowed_and_every_role_agent_is_barr
     p["agent_type"] = json!("anti-hall:AH-verifier");
     assert_eq!(run("git", &[], &p), 0, "a read-only git log from the verifier is allowed");
     assert_eq!(run("edit-guard", &[], &p), 0, "the edit fence ignores a Bash call");
+    assert_eq!(run("command", &[], &p), 0, "the Bash write fence passes a read-only command");
+    for cmd in ["grep -rn foo src | head", "git diff HEAD~1 -- src/a.rs", "cat src/a.rs", "git show HEAD --stat 2>&1"] {
+        let mut ro = tool("ro-bash", &tp, "PreToolUse", "Bash", json!({"command": cmd}));
+        ro["agent_id"] = json!("a1");
+        ro["agent_type"] = json!("anti-hall:AH-verifier");
+        assert_eq!(run("command", &[], &ro), 0, "read-only `{cmd}` from the verifier passes");
+    }
+    for cmd in ["sed -i 's/a/b/' src/a.rs", "echo x > src/ro-target.rs", "printf y | tee src/b.rs", "cp src/a.rs src/c.rs"] {
+        for agent in ["anti-hall:AH-verifier", "anti-hall:AH-investigator"] {
+            let mut w = tool("ro-bash", &tp, "PreToolUse", "Bash", json!({"command": cmd, "cwd": "/tmp/ro-proj"}));
+            w["cwd"] = json!("/tmp/ro-proj");
+            w["agent_id"] = json!("a1");
+            w["agent_type"] = json!(agent);
+            let (code, out) = run_out("command", &[], &w);
+            assert_eq!(code, 2, "a Bash write `{cmd}` from {agent} is blocked: {out}");
+            assert!(out.contains("read-only"), "the block says why: {out}");
+        }
+    }
+    let mut w = tool("ro-bash", &tp, "PreToolUse", "Bash", json!({"command": "echo x > src/ro-target.rs"}));
+    w["agent_id"] = json!("a1");
+    w["agent_type"] = json!("anti-hall:AH-worker");
+    assert_ne!(run("command", &[], &w), 2, "the worker is not fenced by the read-only fence");
     for a in ["anti-hall:AH-investigator", "anti-hall:AH-verifier", "anti-hall:AH-reviewer", "anti-hall:AH-critic", "anti-hall:AH-auditor", "anti-hall:AH-worker"] {
         let mut s = spawn("ro-spawn", &tp, "Fix the parser bug", Some("sonnet"), json!({"agent_id": "a1", "agent_type": a}));
         s["tool_input"]["subagent_type"] = json!("general-purpose");
@@ -1782,10 +1804,25 @@ fn plan_scenarios_never_masks_the_advisor_plan_block() {
 }
 
 #[test]
-fn plan_scenarios_rule_is_in_both_ports_generated_skills() {
-    for rel in ["skills/engine-rules/SKILL.md", "codex/skills/anti-hall-engine-rules/SKILL.md"] {
-        let t = std::fs::read_to_string(plugin().join(rel)).unwrap();
-        let line = t.lines().find(|l| l.contains("`plan.scenarios`")).unwrap_or_else(|| panic!("{rel} lacks the plan.scenarios rule"));
-        assert!(line.contains("concurrency and ordering") && line.contains("how the error is detected"), "{rel}: {line}");
-    }
+fn plan_scenarios_accepts_risk_headings_and_ignores_negated_lines() {
+    let tp = transcript("scen2", &[USER, WORK]);
+    let ok = format!("{PLAN_BODY}\n## Risks and mitigations\n- stale cache: bounded TTL.\n## Failure modes and recovery\n- store down: fall back to the old path.\n");
+    let exit = tool("scen2", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": ok}));
+    assert_eq!(run_out("advisor-guard", &[], &exit).1, "", "risk and recovery headings satisfy both parts");
+    let tp = transcript("scen3", &[USER, WORK]);
+    let neg = format!("{PLAN_BODY}\n## No scenarios or error handling here\nNone.\n");
+    let exit = tool("scen3", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": neg}));
+    assert!(run_out("advisor-guard", &[], &exit).1.contains("Do now:"), "a negated heading is no section");
+}
+
+#[test]
+fn plan_scenarios_rule_is_in_the_claude_skill_only() {
+    // the advisory fires on ExitPlanMode and a Write of a plan file (dispatch.toml: advisor-guard matches Write|Edit|MultiEdit|ExitPlanMode on
+    // Claude; the Codex entries carry no advisor-guard on apply_patch, and advisor.scen_text_keys names no apply_patch field)
+    let rel = "skills/engine-rules/SKILL.md";
+    let t = std::fs::read_to_string(plugin().join(rel)).unwrap();
+    let line = t.lines().find(|l| l.contains("`plan.scenarios`")).unwrap_or_else(|| panic!("{rel} lacks the plan.scenarios rule"));
+    assert!(line.contains("concurrency and ordering") && line.contains("how the error is detected"), "{rel}: {line}");
+    let codex = std::fs::read_to_string(plugin().join("codex/skills/anti-hall-engine-rules/SKILL.md")).unwrap();
+    assert!(!codex.contains("`plan.scenarios`"), "Codex never runs the plan-scenarios advisory, so its skill must not list it");
 }

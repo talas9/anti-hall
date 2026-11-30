@@ -664,6 +664,10 @@ value = { haiku = 1, sonnet = 2, opus = 3, fable = 3 }
 doc = "Named agent types (lower case) whose own definition sets the model, mapped to that model. A spawn of one without a model argument runs on this model, not on the session's, so the routing rows treat it as an explicit spawn of that model instead of an inherited one (never a blocked 'no explicit model'). The shipped anti-hall agents."
 value = { "anti-hall:ah-reviewer" = "opus", "anti-hall:ah-critic" = "opus", "anti-hall:ah-auditor" = "opus", "anti-hall:ah-worker" = "sonnet", "anti-hall:ah-mechanic" = "haiku", "anti-hall:ah-pr-babysitter" = "sonnet", "anti-hall:ah-investigator" = "opus", "anti-hall:ah-deployer" = "opus", "anti-hall:ah-verifier" = "haiku", "anti-hall:ah-shipper" = "haiku" }
 
+[model_routing.deploy_floor_exempt_types]
+doc = "Role agent types (lower case, as in model_routing.agent_models) that skip the deploy floor on their own model even when it ranks below it: a read-only post-deploy checker (verifier on haiku). Any other own-model role agent is held to the floor like a generic spawn."
+value = ["anti-hall:ah-verifier"]
+
 [model_routing.mechanical]
 doc = "Mechanical execution-only signal phrases, matched as token phrases after compatibility folding."
 value = ["fetch", "download", "curl", "grep", "glob", "search files", "run command", "run script", "install", "build", "run tests", "git push", "deploy", "dump", "export", "tail", "read logs", "list", "check status"]

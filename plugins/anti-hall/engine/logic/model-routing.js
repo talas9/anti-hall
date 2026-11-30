@@ -333,10 +333,14 @@ function decide(p) {
   var execShaped = ah.settings.bool('model_routing.explore_exec_setting') && (mrT('model_routing.exec_report_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' ')) || mrT('model_routing.build_exec_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' ')) || mrT('model_routing.design_ask_re', corpus));
   var suppressHaiku = ownModel;
   var floorName = ah.settings.enum('model_routing.deploy_floor_setting');
+  // a role agent on its own model skips the floor only when that model ranks at or above it, or its type is listed as exempt (a read-only post-deploy checker)
+  var floorForOwn = mrRank(floorName) !== null ? floorName : ah.cfg('model_routing.deploy_floor_default');
+  var ownFloorExempt = ownModel && (ah.cfg('model_routing.deploy_floor_exempt_types').map(jx.asciiLower).indexOf(typeKey) !== -1 ||
+    (mrRank(model) !== null && mrRank(floorForOwn) !== null && mrRank(model) >= mrRank(floorForOwn)));
   // the research exemption covers only the weak 'prod' words: a strong deploy signal or a secret, credential, rotate or roll-back word keeps the floor
   var readOnlyResearch = mrT('model_routing.research_re', corpus) && !writeShaped && !execShaped &&
     !mrT('model_routing.deploy_strong_re', corpus) && !mrT('model_routing.deploy_never_exempt_re', corpus);
-  if (floorName !== ah.cfg('model_routing.deploy_floor_off') && !ownModel && !readOnlyResearch && mrDeployShaped(corpus.replace(jx.re('model_routing.quoted_text_re', 'g'), '$1 '))) {
+  if (floorName !== ah.cfg('model_routing.deploy_floor_off') && !ownFloorExempt && !readOnlyResearch && mrDeployShaped(corpus.replace(jx.re('model_routing.quoted_text_re', 'g'), '$1 '))) {
     var floor = mrRank(floorName) !== null ? floorName : ah.cfg('model_routing.deploy_floor_default');
     // an omitted model inherits the session's: at or above the floor it is no cheap model (only an unknown or lower tier is advised)
     var inherited = omitted ? mrInheritedTier(p) : null;

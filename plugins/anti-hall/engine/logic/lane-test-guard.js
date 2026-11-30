@@ -77,7 +77,10 @@ function ltBlock(words, label, whatKey, whyKey, insteadKey, overrideKey) {
 function ltExempt(p) {
   var t = p && typeof p.agent_type === 'string' ? p.agent_type : '';
   if (t === '') return false;
-  var bare = jx.asciiLower(t.slice(t.lastIndexOf(':') + 1)), list = ah.cfg('lane_test.exempt_agent_types');
+  // another plugin's agent that merely shares a bare name is not exempt: the prefix (before the last ':') must be a listed plugin, or absent
+  var colon = t.lastIndexOf(':');
+  if (colon >= 0 && ah.cfg('lane_test.exempt_plugin_prefixes').map(jx.asciiLower).indexOf(jx.asciiLower(t.slice(0, colon))) < 0) return false;
+  var bare = jx.asciiLower(t.slice(colon + 1)), list = ah.cfg('lane_test.exempt_agent_types');
   for (var i = 0; i < list.length; i++) if (jx.asciiLower(list[i]) === bare) return true;
   return false;
 }

@@ -130,7 +130,7 @@ fn the_verifier_may_run_a_suite_and_the_worker_may_not() {
     for ok in ["anti-hall:AH-verifier", "AH-verifier", "anti-hall:ah-verifier"] {
         assert_eq!(call(ok), 0, "{ok} must be allowed");
     }
-    for held in ["anti-hall:AH-worker", "AH-worker", "general-purpose", "anti-hall:AH-verifier-x"] {
+    for held in ["anti-hall:AH-worker", "AH-worker", "general-purpose", "anti-hall:AH-verifier-x", "other:AH-verifier"] {
         assert_eq!(call(held), 2, "{held} must still be held");
     }
 }
