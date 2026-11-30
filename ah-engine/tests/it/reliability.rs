@@ -1612,16 +1612,22 @@ fn twenty_parallel_cold_clients_yield_exactly_one_daemon() {
     let hs: Vec<_> = (0..20)
         .map(|_| {
             let mut c = e.cmd();
-            c.arg("hook").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+            c.arg("hook").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
             let mut ch = c.spawn().unwrap();
             ch.stdin.take().unwrap().write_all(DENY_IN.as_bytes()).unwrap();
             ch
         })
         .collect();
-    for mut h in hs {
-        // a cold start with no fallback now fails open; one peer performs the single-flight restart.
-        let code = h.wait().unwrap().code();
-        assert_eq!(code, Some(0));
+    let hold = ah_engine::defaults::text("dispatch.msg_capacity_hold");
+    let hold_lead = hold.split('{').next().unwrap_or("").trim().to_string();
+    for h in hs {
+        // #885: each cold guard call waits for the one daemon a peer starts (single flight) and gets its deny; a call the daemon
+        // could not answer within the cold wait (a loaded machine) is held as load. A cold force push is never let through.
+        let o = h.wait_with_output().unwrap();
+        let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        let denied = o.status.code() == Some(0) && out.contains("engine-blocked");
+        let held = o.status.code() == Some(2) && !hold_lead.is_empty() && err.contains(&hold_lead);
+        assert!(denied || held, "a cold force push must be denied or held: code {:?}, stdout {out:?}, stderr {err:?}", o.status.code());
     }
     assert!(wait_for(|| e.pid().is_some()));
     std::thread::sleep(Duration::from_millis(400)); // losers of the lock race exit
