@@ -1955,6 +1955,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `transcript.snapshot_ext` | `.json` |  |  | File extension of a session store snapshot. |
 | `transcript.snapshot_max_bytes` | `4194304` |  | bytes | Largest snapshot written or loaded; a session over it is not saved and costs one cold build after a restart. |
 | `transcript.snapshot_max_files` | `200` |  |  | Most snapshot files kept in the snapshot directory; the sweep removes the oldest beyond it. |
+| `transcript.snapshot_sync` | `0` |  |  | 1: a transcript snapshot is fsynced before its atomic rename (survives a power cut, costs several milliseconds per eviction on macOS); 0: it is not (a reader never sees a half-written file, and a torn snapshot is rejected and the index is rebuilt from the transcript). |
 | `transcript.snapshot_ttl_ms` | `604800000` |  | ms | Age after which a restart snapshot is removed by the sweep that writes the snapshots; a transcript untouched that long costs one cold build if it comes back. |
 | `transcript.snapshot_version` | `1` |  |  | Version of the snapshot format; a snapshot of another version is ignored. |
 | `transcript.stamp_prefix` | `transcript.` |  |  | Prefix of the settings whose values stamp a restart snapshot: a snapshot is used only when none of them changed since it was written. |
@@ -2417,6 +2418,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `guardkit.state_cap` | `4096` |  |  | How many per-session state entries the in-memory guard state keeps before it evicts the least recently written one. |
 | `guardkit.state_dir_name` | `.anti-hall` |  |  | Name of the directory under the home directory that holds the per-session state files the Node guards share with the engine. |
 | `guardkit.state_ext` | `.json` |  |  | Extension of a per-session state file. |
+| `guardkit.state_sync` | `0` |  |  | 1: a guard's per-session state record is fsynced before its atomic rename (survives a power cut, costs several milliseconds per write on macOS); 0: it is not (a reader never sees a half-written file; the record is advisory, and an unreadable one reads as no record). |
 | `guardkit.true_tokens` | `1, on, true, yes` |  |  | Environment or settings strings that mean on (compared after trimming and lower-casing). |
 
 ### small_guards.toml / merge_gate
