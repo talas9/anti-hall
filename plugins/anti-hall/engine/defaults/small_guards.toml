@@ -1952,7 +1952,7 @@ value = '''
 
 [devswarm_prompt.child_owner_row]
 doc = "The order for one unread owner broadcast (urgent or needing a reply) in a child workspace's prompt. It is shown once per row (devswarm_prompt.child_owner_keepalive), and not at all once the child's acking read has marked the row read (a reply alone clears nothing: it names no row). Placeholders: {body} (the owner's text), {cli} (the engine CLI path), {seq} (the store seq to reply to), {id} (the child's id)."
-value = "⚠️ Do now: the owner broadcast to every workspace: {body}. Act on it, answer once in the chat with `{cli} mesh send --to admin --reply-to {seq} --message-file <path>` (to the owner's mailbox, never to the Primary), then run `{cli} mesh inbox read-primary {id}` and the `ackCommand` it returns so this row is marked read."
+value = "⚠️ Do now: the owner broadcast to every workspace: {body}. Act on it, answer once in the chat with `{cli} send --reply-to {seq} --message \"<your answer>\"` (to the owner's mailbox, never to the Primary), then run `{cli} inbox read-primary {id}` and the `ackCommand` it returns so this row is marked read."
 
 [devswarm_prompt.child_owner_keepalive]
 doc = "Turns after which an unchanged, already delivered owner broadcast order is repeated: the emit-dedupe store re-emits every prompt at 0, so this is large to make the order once per row."
