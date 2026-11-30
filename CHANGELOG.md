@@ -6,6 +6,13 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## 0.307.3
+
+Ships engine 0.3.38. Highlights:
+
+- A health snooze now holds every nudge send path: the wake-fallback requeue and the health reminder honour the child-wide snooze, and a snoozed parent is no longer counted as ignoring.
+- Dependencies: `notify` 9.0.0; a per-crate BSL-1.0 exception for `xxhash-rust`; the deps budget recounted (macOS 65, Linux 73, max 74) and now also enforced on the Linux graph.
+
 ## 0.307.2
 
 Ships engine 0.3.37. Highlights:
