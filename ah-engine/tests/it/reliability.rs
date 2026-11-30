@@ -676,11 +676,17 @@ fn a_force_push_in_the_slow_streak_window_is_held_and_a_down_marker_still_passes
 #[test]
 fn engine_down_fails_open_quickly_with_or_without_fallback() {
     let e = Env::new("down", &[("AH_ENGINE_NOSPAWN", "1")]);
-    let (out, _, code, dt) = e.hook(DENY_IN, true);
+    // #885: a call in a hold class (a force push) is not let through: no verdict is not an allow, so it is held quickly (exit 2,
+    // nothing ran). That first call finds no daemon can start and marks it down; from then on the down marker passes every call,
+    // so a broken install never blocks every push (C9)
+    let (out, err, code, dt) = e.hook(DENY_IN, false);
+    assert_eq!((out.as_str(), code), ("", 2), "a force push is held when no daemon can answer: {err:?}");
+    assert!(dt < common::scaled(Duration::from_secs(1)), "held at once, not after a wait: {dt:?}");
+    let (out, _, code, dt) = e.hook(READ_IN, true);
     assert_eq!((out.as_str(), code), ("", 0));
     assert!(dt < common::scaled(Duration::from_secs(1)), "took {dt:?}");
     // P0 fail-open: no engine must not block a Claude Code hook, even for a guard event.
-    let (out, _, code, _) = e.hook(DENY_IN, false);
+    let (out, _, code, _) = e.hook(READ_IN, false);
     assert_eq!((out.as_str(), code), ("", 0), "a guard event fails open when the daemon is unavailable");
     let quiet = r#"{"session_id":"s1","cwd":"/tmp","hook_event_name":"Notification","message":"hi"}"#;
     assert_eq!(e.hook(quiet, false).2, 0, "a non-guard event with no engine and no fallback stays the neutral no-op");
@@ -697,14 +703,15 @@ fn engine_down_fails_open_quickly_with_or_without_fallback() {
 /// as the launcher's), never a silent pass.
 #[test]
 fn engine_down_passes_through_and_tells_the_session_once() {
+    // a read-only guard call: a hold-class call (a force push) is held instead of passed (#885, engine_down_fails_open_quickly_...)
     let e = Env::new("down-notice", &[("AH_ENGINE_NOSPAWN", "1")]);
-    let (out, err, code, _) = e.hook(DENY_IN, false);
+    let (out, err, code, _) = e.hook(READ_IN, false);
     assert_eq!((out.as_str(), code), ("", 0));
     assert!(err.contains("did not answer this PreToolUse call") && err.contains("went through unchecked"), "the session hears it: {err:?}");
-    let (_, again, code, _) = e.hook(DENY_IN, false);
+    let (_, again, code, _) = e.hook(READ_IN, false);
     assert_eq!(code, 0);
     assert!(again.is_empty(), "the same session is told once: {again:?}");
-    let other = DENY_IN.replace("\"s1\"", "\"s2\"");
+    let other = READ_IN.replace("\"s1\"", "\"s2\"");
     let (_, other_err, _, _) = e.hook(&other, false);
     assert!(other_err.contains("went through unchecked"), "a new session hears it again: {other_err:?}");
 }
@@ -1357,10 +1364,10 @@ fn wrapper_returns_the_guards_block_when_the_daemon_is_slow() {
         e.health_log()
     );
     assert!(dt < common::scaled(Duration::from_millis(max_ms)), "slow-daemon call took {dt:?}, bound is client.slow_fallback_max_ms = {max_ms} ms");
-    // a daemon that is merely absent keeps the fail-fast budget
+    // a daemon that is merely absent keeps the fail-fast budget: the force push is held at once (#885: no verdict is not an allow)
     let down = Env::new("slowblock-down", &[("AH_ENGINE_NOSPAWN", "1")]);
     let (_, code, dt) = down.wrapper_hook(DENY_IN);
-    assert_eq!(code, 0);
+    assert_eq!(code, 2);
     assert!(dt < common::scaled(Duration::from_secs(1)), "an absent daemon still fails fast: {dt:?}");
 }
 
@@ -1598,7 +1605,8 @@ fn environment_failure_gets_a_plain_hint_not_an_issue_request() {
     let mut c = f.cmd();
     c.env("AH_ENGINE_NOSPAWN", "1").env("AH_ENGINE_NODE", "/bin/sh").args(["hook", "--fallback"]).arg(f.dir.join("fb.sh"));
     let mut ch = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    ch.stdin.take().unwrap().write_all(DENY_IN.as_bytes()).unwrap();
+    // a call that passes (a hold-class call is held with no daemon, #885), so the advisory is appended to its answer
+    ch.stdin.take().unwrap().write_all(READ_IN.as_bytes()).unwrap();
     let got = ch.wait_with_output().unwrap();
     let out = format!("{}{}", String::from_utf8_lossy(&got.stdout), String::from_utf8_lossy(&got.stderr));
     assert!(out.contains("the disk is full") && !out.contains("issues/new"), "{out}");
