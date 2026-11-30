@@ -194,6 +194,7 @@ static CLIENT: AtomicBool = AtomicBool::new(false);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static CACHE_WRITES: AtomicBool = AtomicBool::new(false);
 static AFTER_TO_DAEMON: AtomicBool = AtomicBool::new(false);
+static AFTER_IN_BACKGROUND: AtomicBool = AtomicBool::new(false);
 
 /// Make [`init`] read the daemon's snapshot cache (the thin hook client) instead of parsing the plugin's files. Call before
 /// the first read.
@@ -241,10 +242,28 @@ pub fn leave_after_load_to_daemon() {
     AFTER_TO_DAEMON.store(true, Ordering::SeqCst);
 }
 
+/// Let a long-lived process (the daemon) do the work after its first load ([`load::after`]) on a thread of its own when
+/// `defaults_load.after_load_background` is 1, so the load returns before it: on a fresh state directory that work writes and
+/// syncs every defaults file of the last-known-good copy (about 0.6 s alone, several seconds with many daemons starting at once),
+/// and a daemon that is still doing it has not reached its accept loop, so every guard call that waits for it runs out of its cold
+/// wait (`client.cold_guard_wait_ms`) and is held as load (#885). Call before the first read.
+pub fn after_load_in_background() {
+    AFTER_IN_BACKGROUND.store(true, Ordering::SeqCst);
+}
+
 /// What follows a load that may write (the daemon, a client that parsed the files): log its fallbacks, keep the
 /// last-known-good copy. In-process tests and one-off commands write nothing.
 fn after_load(report: &load::Report, root: &Path) {
     if CACHE_WRITES.load(Ordering::SeqCst) && !(AFTER_TO_DAEMON.load(Ordering::SeqCst) && env_var("nospawn").is_none()) {
+        if AFTER_IN_BACKGROUND.load(Ordering::SeqCst) && num("defaults_load.after_load_background") == 1 {
+            let (report, root) = (report.clone(), root.to_path_buf());
+            // keep: a thread that cannot start leaves the copy to the next load (a stale or missing copy is never used)
+            crate::discard::logged(
+                "defaults_after_load_thread",
+                std::thread::Builder::new().name("ah-defaults-after".into()).spawn(move || load::after(&report, &root)),
+            );
+            return;
+        }
         load::after(report, root);
     }
 }

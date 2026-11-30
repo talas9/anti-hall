@@ -183,6 +183,9 @@ pub fn run(args: &[String]) -> i32 {
     if hook || statusline || wake_watch || p.command == "serve" {
         defaults::write_cache_on_load();
     }
+    if p.command == "serve" {
+        defaults::after_load_in_background();
+    }
     if hook {
         defaults::leave_after_load_to_daemon();
     }
