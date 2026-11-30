@@ -1742,9 +1742,9 @@ fn with_the_ladder_off_the_two_reminders_then_stop_output_is_the_base_output() {
     for x in [&w, &base] {
         tracker_state(x, Some(true));
     }
+    // nudges.enabled ships on (an unset env runs the ladder), so the base is the same Stop with the switch off and no stall fired at all
     two_stall_fires(&w, &empty, &off);
-    two_stall_fires(&base, &empty, &[]);
-    assert_eq!(enforce_stop_env(&w, &empty, &off), enforce_stop_env(&base, &empty, &[]), "switch off equals the base output");
+    assert_eq!(enforce_stop_env(&w, &empty, &off), enforce_stop_env(&base, &empty, &off), "switch off equals the base output");
     assert!(!w.path("state/nudge-ladder").exists());
 }
 
