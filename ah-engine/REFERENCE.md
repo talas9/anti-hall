@@ -6430,7 +6430,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `lane_test.msg_policy_what` | `tests are off by owner policy ({label}): {cmd}` |  |  | Heading of the block under testPolicy none. Placeholders: {cmd} the command as it was written, {label} the kind of test run. |
 | `lane_test.msg_policy_why` | `The owner chose to verify at deploy, not run tests here.` |  |  | Why every test run is blocked under testPolicy none. |
 | `lane_test.msg_what` | `a helper cannot run this full suite ({label}): {cmd}` |  |  | Heading of the block. Placeholders: {cmd} the command as it was written, {label} the kind of test run. |
-| `lane_test.msg_why` | `Full suites queue behind a shared build lock and waste budget.` |  |  | Why suite runs are blocked for subagents. |
+| `lane_test.msg_why` | `Full suites can queue behind a shared build lock and waste budget.` |  |  | Why suite runs are blocked for subagents. |
 | `lane_test.nextest_other_words` | `list, archive, show-config, self, help` |  |  | Words after nextest that do not run tests (nextest list, nextest archive): the command is not a suite run. |
 | `lane_test.nextest_run_words` | `run, r` |  |  | Words after nextest that run tests and are not a filter (nextest run); the filter comes after them. |
 | `lane_test.policy_none` | `none` |  |  | The testPolicy value under which every test-runner command is blocked. |
