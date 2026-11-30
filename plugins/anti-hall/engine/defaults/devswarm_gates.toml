@@ -440,7 +440,7 @@ doc = "The field of a session_crons entry that holds its schedule; an entry with
 value = "schedule"
 
 [devswarm_gates.cg_cron_missing_payload]
-doc = "The mailbox-cron-missing text when the Stop payload's cron list is present and holds no mailbox tick job: {m} (age in whole minutes of the last tick marker or heartbeat); the wake re-verify line follows. No CronList step: the list is already known."
+doc = "The mailbox-cron-missing text when the Stop payload's cron list is present and holds no mailbox tick job: {m} (age in whole minutes of the last tick marker or heartbeat); the wake re-verify line follows. No CronList step: the list is already known. Said once per episode (the cron list shows no tick job), not at every Stop; creating the job ends the episode."
 value = "Mailbox cron missing: this session has no `inbox tick` cron (none of its scheduled jobs runs it; last sign of life {m}m ago) — `CronCreate` it with the tick prompt (see SessionStart directive); no `CronList` needed."
 
 [devswarm_gates.cg_cron_present_metric]
