@@ -353,7 +353,7 @@ fn install_agents(root: &Path, target: &Path, config_path: &Path, toml: &str, dr
     }
     let next = set_region(toml, Some(&region(&agents))).map_err(|e| agents_err(config_path, &e))?;
     if !registers_cleanly(toml, &next) {
-        return Err(agents_err(config_path, &"an [agents.AH-*] table already exists outside the managed region"));
+        return Err(agents_err(config_path, &defaults::text("codex_install.err_agents_foreign")));
     }
     let dir = target.join(t("codex_install.agents_dir"));
     let mut changed = false;
