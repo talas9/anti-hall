@@ -934,7 +934,23 @@ value = "routine execution was assigned to a flagship model."
 
 [model_routing.msg_row1_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). A table by host: each host names only its own models."
-value = { claude = "Route to anti-hall:AH-worker (code), AH-mechanic (docs), AH-reviewer/critic/auditor (reviews), AH-investigator (root cause), AH-verifier (run a check), AH-shipper (push, open PR), AH-deployer (named deploy only); Explore reads.", codex = "Route routine work to a cheaper model tier; where installed use AH-worker, AH-mechanic, AH-reviewer and the four role agents AH-investigator (root cause), AH-verifier (run a check), AH-shipper (push, open PR), AH-deployer (named deploy only); the engine role-steer rows are Claude-only, on Codex pick the agent yourself; keep the flagship tier for design." }
+value = { claude = "Route to anti-hall:AH-worker (code), AH-mechanic (docs), AH-reviewer/critic/auditor, AH-investigator (cause), AH-verifier (checks), AH-shipper (push, PR), AH-deployer (deploys); Explore reads.", codex = "Route routine work to a cheaper model tier; where installed use AH-worker, AH-mechanic, AH-reviewer; keep the flagship tier for design." }
+
+[model_routing.msg_codex_roles_what]
+doc = "Codex-only role-agent note (shown to a Codex session, which has no model-routing check): the codex/agents mirrors exist and the engine role-steer rows are Claude-only."
+value = "pick the role agent yourself: the engine steers spawns on Claude only."
+
+[model_routing.msg_codex_roles_why]
+doc = "Why the Codex role-agent note exists."
+value = "The model-routing check and its role-steer rows run only on Claude."
+
+[model_routing.msg_codex_roles_instead]
+doc = "What a Codex session does instead of waiting for a steer."
+value = "spawn AH-investigator (root cause), AH-verifier (run a check), AH-shipper (push, open PR) or AH-deployer (named deploy only) from the codex/agents folder; AH-worker, AH-mechanic, AH-reviewer, AH-critic and AH-auditor are there too."
+
+[model_routing.msg_codex_roles_digest]
+doc = "The one-line Codex digest of the role agents (#462): names the agents and says the steer rows are Claude-only. A table by host so the Claude digest stays unchanged."
+value = { codex = "Role agents in codex/agents: AH-investigator (root cause), AH-verifier (run a check), AH-shipper (push, open PR), AH-deployer (named deploy only), plus AH-worker, AH-mechanic, AH-reviewer, AH-critic, AH-auditor; the engine steer rows are Claude-only, so pick the agent yourself." }
 
 [model_routing.msg_row1_why]
 doc = "Row-1 block reason."
@@ -1092,7 +1108,7 @@ value = 400
 doc = "Role steering (#1035 follow-up): the first row, in this order, whose phrase list occurs as consecutive words in the brief and whose veto list does not, names the one role agent the brief belongs to. Order is the tie-break: a root-cause ask beats a deploy, a deploy beats a check, a check beats a push, so one brief names exactly one agent ('investigate then fix' is the investigator's job first). A veto word (an implementation verb) keeps a code-change brief on the worker; a negated instruction and a review brief (explore_hint_skip_re.reviewer or advisor.review_signals) are never steered. Each row: agent, model (the agent's own alias, for the telemetry row), phrases, veto. Tuning is editing this list."
 value = [
   { agent = "anti-hall:AH-investigator", model = "opus", phrases = ["root cause", "root causes", "diagnose", "find the cause", "find the root", "why is failing", "why does fail", "why did fail", "trace the cause"], veto = ["fix", "implement", "refactor", "edit", "add", "change", "update", "remove", "rename", "make"] },
-  { agent = "anti-hall:AH-deployer", model = "opus", phrases = ["deploy to", "deploy the", "deploy it", "firebase deploy", "wrangler deploy", "wrangler publish", "npm publish", "cargo publish", "release to", "publish the", "cut a release", "cut the release", "publish a release", "tag a release", "tag the release", "bump version", "bump the version", "roll out", "rollout", "roll back", "rollback", "ship to prod", "ship to production"], veto = ["fix", "implement", "refactor", "make", "change", "update", "remove", "rename"] },
+  { agent = "anti-hall:AH-deployer", model = "opus", phrases = ["deploy to", "deploy the", "deploy it", "firebase deploy", "wrangler deploy", "wrangler publish", "npm publish", "cargo publish", "release to", "release the build", "release the app", "release it to", "publish the", "cut a release", "cut the release", "publish a release", "bump version", "bump the version", "roll out", "rollout", "roll back", "rollback", "ship to prod", "ship to production"], veto = ["fix", "implement", "refactor", "make", "change", "update", "remove", "rename"] },
   { agent = "anti-hall:AH-verifier", model = "haiku", phrases = ["run the suite", "run the test suite", "run the tests", "run tests", "report the counts", "report counts", "check the counts", "gh pr checks", "verify the build"], veto = ["fix", "implement", "refactor", "write", "add", "edit", "make", "change", "update", "remove", "rename", "bump"] },
   { agent = "anti-hall:AH-shipper", model = "haiku", phrases = ["open a pr", "open pr", "open a pull request", "create a pr", "create a pull request", "push the branch", "push branch", "git push", "update the pr"], veto = ["fix", "implement", "refactor", "write", "add", "edit", "make", "change", "remove", "rename", "bump"] },
 ]

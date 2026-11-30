@@ -4,6 +4,7 @@ git.setting_git_guard	- No AI co-author or credit line in commits or PRs: remove
 edit_guard.setting	- The coordinator and orchestrator never edit files outside .anti-hall/**: hand the change to a worker.
 api_guard.setting	- Verify API names against the installed runtime before writing calls to them.
 speculation_guard.setting	- No unverified claims: verify with a tool or label the claim unverified.
+	- Role agents in codex/agents: AH-investigator (root cause), AH-verifier (run a check), AH-shipper (push, open PR), AH-deployer (named deploy only), plus AH-worker, AH-mechanic, AH-reviewer, AH-critic, AH-auditor; the engine steer rows are Claude-only, so pick the agent yourself.
 !nested_spawn.setting	- Workers never spawn agents: do the task yourself and report back.
 task_guard.setting	- Never stop with open tasks idle: assign each to an agent or report why.
 	- Never delete data without the owner's explicit OK; delete only paths you created.

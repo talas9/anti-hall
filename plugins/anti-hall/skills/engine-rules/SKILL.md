@@ -136,6 +136,7 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `model_routing.row1_jev` (skill): flagship spawn allowed after a non-mechanical verdict. Instead: if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'haiku'.
 - `model_routing.row2_jev` (skill): default-model spawn allowed after a non-mechanical verdict. Instead: if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'haiku'.
 - `model_routing.row3` (skill): a custom agent uses a flagship model for execution. Instead: use a cheaper model (anti-hall:AH-mechanic haiku, AH-worker sonnet) unless the role needs a flagship.
+- `model_routing.steer` (skill): this brief fits the dedicated role agent ..., not .... Why: The shipped role agents carry the right tools and model for this kind of work; a generic or worker spawn does not. Instead: spawn ...: its tools are fenced to the job and it sets its own model.
 - `model_routing.row4` (skill): planning work was assigned to haiku. Instead: consider opus or fable for deeper reasoning.
 - `model_routing.row6` (skill): research/read-only-shaped spawn uses subagent_type:'general-purpose'. Why: general-purpose carries the Agent tool and can recurse; chains waste ~7x tokens by depth 5. Instead: use an Explore agent for read-only research.
 - `failure_nudge.msg` (skill): this command failed.... Instead: trace the failure before retrying or patching.

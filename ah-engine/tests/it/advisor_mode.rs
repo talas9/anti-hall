@@ -1644,7 +1644,8 @@ fn each_role_brief_is_steered_to_exactly_one_agent() {
 
 #[test]
 fn overlapping_briefs_resolve_to_one_agent_by_row_order() {
-    assert_eq!(steer_target("Diagnose why the parser test fails, then fix it", None).as_deref(), Some("AH-investigator"), "investigate then fix: the investigator first");
+    assert_eq!(steer_target("Diagnose why the parser test fails", None).as_deref(), Some("AH-investigator"), "a diagnosis: the investigator");
+    assert_eq!(steer_target("Diagnose why the parser test fails, then fix it", None), None, "root cause and fix: the implementation verb keeps it on the worker");
     assert_eq!(steer_target("Deploy to staging and run the test suite after", None).as_deref(), Some("AH-deployer"), "deploy and verify: the deployer");
     assert_eq!(steer_target("Run the tests, then push the branch", None).as_deref(), Some("AH-verifier"), "check before push: the verifier");
 }
@@ -1669,6 +1670,9 @@ fn a_review_negated_or_editing_brief_is_not_steered() {
     assert_eq!(steer_target("Search the repo and tag the release notes", None), None, "tagging a release is no deploy");
     assert_eq!(steer_target("Search and tag the release", None), None, "the bare noun release does not steer to the deployer");
     assert_eq!(steer_target("Release the build to staging", None).as_deref(), Some("AH-deployer"), "an action phrase still steers");
+    assert_eq!(steer_target("Bump version, add CHANGELOG entry, tag", None).as_deref(), Some("AH-deployer"), "a release brief with a changelog entry is the deployer's");
+    assert_eq!(steer_target("Release the lock held by the stale job", None), None, "bare release is no trigger");
+    assert_eq!(steer_target("Run a check; test before release", None), None, "bare release is no trigger");
 }
 
 /// A steer is advice: the spawn runs on the model it asked for, so the route row's selected_model is the requested one.

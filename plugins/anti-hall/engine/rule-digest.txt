@@ -5,7 +5,7 @@ edit_guard.setting	- The coordinator and orchestrator never edit files outside .
 api_guard.setting	- Verify API names against the installed runtime before writing calls to them.
 speculation_guard.setting	- No unverified claims: verify with a tool or label the claim unverified.
 coordinator_work.command_guard_setting	- Main thread: delegate heavy commands (builds, tests) from the first call; after 7 shell steps that change files or repo state (git, gh, Bash writes; Edit and Write are edit-guard's), hand the rest to a subagent.
-model_routing.mode_setting	- Route to anti-hall:AH-worker (code), AH-mechanic (docs), AH-reviewer/critic/auditor (reviews), AH-investigator (root cause), AH-verifier (run a check), AH-shipper (push, open PR), AH-deployer (named deploy only); Explore reads.
+model_routing.mode_setting	- Route to anti-hall:AH-worker (code), AH-mechanic (docs), AH-reviewer/critic/auditor, AH-investigator (cause), AH-verifier (checks), AH-shipper (push, PR), AH-deployer (deploys); Explore reads.
 spawn_usage.setting	- At the usage-limit cap start no agents: finish running work or wait for reset.
 !nested_spawn.setting	- Workers never spawn agents: do the task yourself and report back.
 task_guard.setting	- Never stop with open tasks idle: assign each to an agent or report why.
@@ -130,6 +130,7 @@ resource_watch.sw_enabled	- resource_watch.msg: Resource use is high: ....
 	- model_routing.row1_jev: flagship spawn allowed after a non-mechanical verdict.
 	- model_routing.row2_jev: default-model spawn allowed after a non-mechanical verdict.
 	- model_routing.row3: a custom agent uses a flagship model for execution.
+	- model_routing.steer: this brief fits the dedicated role agent ..., not ....
 	- model_routing.row4: planning work was assigned to haiku.
 	- model_routing.row6: research/read-only-shaped spawn uses subagent_type:'general-purpose'.
 	- failure_nudge.msg: this command failed....
