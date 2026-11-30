@@ -86,9 +86,13 @@ impl Scratch {
     }
 
     fn run(&self, payload: &Value, env: &[(&str, &str)]) -> String {
+        self.run_check("tasklist-hygiene", payload, env)
+    }
+
+    fn run_check(&self, check: &str, payload: &Value, env: &[(&str, &str)]) -> String {
         let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
         let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
-        c.args(["check", "tasklist-hygiene"])
+        c.args(["check", check])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", self.home())
@@ -223,6 +227,34 @@ fn an_idle_teammate_covers_its_task_only_up_to_the_idle_cover_bound() {
         let out = s.create("T-6 [P1] More");
         assert_eq!(!blocked(&out), covered, "idle {age_min} min: covered={covered}: {out}");
     }
+}
+
+/// Review P1: the idle-cover bound belongs to task coverage only. A teammate idle 50 min (past the 45 min cover bound) is still an idle
+/// tracker row, so the idle-agent sweep still names it; it never drops out as `not_idle`.
+#[test]
+fn a_teammate_idle_past_the_cover_bound_is_still_named_by_the_idle_sweep() {
+    let s = Scratch::new("sweepidle");
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 - 50 * 60_000;
+    let iso = |ms: u64| {
+        let (days, rem) = ((ms / 86_400_000) as i64, ms % 86_400_000);
+        let z = days + 719_468;
+        let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let (doy, y) = (doe - (365 * yoe + yoe / 4 - yoe / 100), yoe + era * 400);
+        let mp = (5 * doy + 2) / 153;
+        let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+        format!("{:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", y + i64::from(m <= 2), rem / 3_600_000, rem / 60_000 % 60, rem / 1000 % 60)
+    };
+    let body = json!({"type": "idle_notification", "from": "mate-a", "timestamp": iso(ms)});
+    let lines = [
+        json!({"type": "assistant", "timestamp": iso(ms - 60_000), "message": {"content": [{"type": "tool_use", "id": "tu1", "name": "Agent", "input": {}}]}}),
+        json!({"type": "user", "timestamp": iso(ms - 50_000), "toolUseResult": {"status": "teammate_spawned", "name": "mate-a", "agent_id": "amate-a-4e73c1cee12244e6", "teammate_id": "mate-a@t"}, "message": {"content": [{"type": "tool_result", "tool_use_id": "tu1", "content": "s"}]}}),
+        json!({"type": "user", "timestamp": iso(ms), "message": {"role": "user", "content": format!("<teammate-message teammate_id=\"mate-a\">\n{body}\n</teammate-message>")}}),
+    ];
+    std::fs::write(s.transcript(), lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+    s.track_idle_teammate("mate-a", 50);
+    let out = s.run_check("idle-agent-sweep", &json!({"hook_event_name": "UserPromptSubmit", "session_id": SID, "cwd": s.proj(), "transcript_path": s.transcript(), "prompt": "go"}), &[]);
+    assert!(out.contains("mate-a"), "the sweep names the long-idle teammate: {out}");
 }
 
 fn blocked(out: &str) -> bool {

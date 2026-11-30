@@ -307,6 +307,13 @@ var ah = {
       if (matches === undefined) matches = ix.byName.get(id);
       return matches !== undefined && matches.some(function (r) { return r.known === true && r.idle === true; });
     },
+    // true when `id` is an idle teammate (trackedIdle) still inside agent_tracker.limits.idle_cover_ms of its last output: the only
+    // condition task coverage reads (a teammate idle longer is still idle for the sweep, but no longer covers a task).
+    trackedCovers: function (id, rows) {
+      var ix = ah.transcript.trackedIndex(rows), matches = ix.byId.get(id);
+      if (matches === undefined) matches = ix.byName.get(id);
+      return matches !== undefined && matches.some(function (r) { return r.known === true && r.covers === true; });
+    },
     // true when a tracker row of the agent `id` (an id, else a name) has a last line the tracker's false_claim signal reads as a claim of
     // running or background work (nudges.idle_wake_claims): the one condition the tracker owns for a waiting teammate.
     trackedClaim: function (id, rows) {

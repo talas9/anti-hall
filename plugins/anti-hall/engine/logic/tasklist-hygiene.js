@@ -194,8 +194,10 @@ function twWindowCount(st, open, now, rows) {
     // only a LIVE owner frees a slot (unknown liveness frees none), and at most `cap` tasks per distinct owner agent
     var live = tk.matchingOwners(o, rows).filter(function (r) { return r.live === true; });
     if (live.length === 0) return;
-    var key = String(live[0].id);
-    if ((freed[key] || 0) >= cap) return;
+    // several live agents may share one launch name: the task is charged to the first matching agent still under its own cap
+    var free = live.filter(function (r) { return (freed[String(r.id)] || 0) < cap; });
+    if (free.length === 0) return;
+    var key = String(free[0].id);
     freed[key] = (freed[key] || 0) + 1;
     agentOwned++;
   });
