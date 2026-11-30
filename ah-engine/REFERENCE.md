@@ -1370,6 +1370,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `git.re_file_write_redirect` | `(?:^\|[\s;&\|(])>{1,2}\s*[^\s&;\|<>()0-9][^\s&;\|<>()]*` |  |  | JavaScript regex source: a > or >> redirect whose target is a file name (not a descriptor), the other half of the file-write shape. |
 | `git.re_file_write_tee` | `\btee\b\s+(?:-a\s+)?[^\s&;\|<>()-][^\s&;\|<>()]*` |  |  | JavaScript regex source: a tee into a file, which counts as a redirect for the file-write shape. |
 | `git.script_assign_re` | `^[A-Za-z_][A-Za-z0-9_]*\+?=` |  |  | A variable assignment word (name=value, d=${d%/}). Where a program is expected (a command run by its path) it is no script path; after bash, sh or source it is a script name like any other. |
+| `git.script_binary_run_re` | `[\x20-\x7e\t]{12,}` |  |  | A program run by a path that holds a NUL byte (compiled) is no shell script, but its printable runs are still checked for an AI credit trailer: this pattern (global) picks the runs out of the file, one per line. |
 | `git.script_ext_re` | `\.(?:sh\|bash\|zsh\|ksh\|py\|rb\|pl\|js\|mjs\|cjs\|ts)$` |  |  | File name endings that mark a script: a program run by a path that cannot be resolved (a variable in it) is named in the unchecked advisory only when its name ends so. |
 | `git.script_inert_line_re` | `^[ \t]*(?:#\|(?:(?:e\|f)?grep\|rg)\b[^\|<>;&`$]*$)` |  |  | A line of a script that cannot put text into a commit message: a pure comment line, or a plain grep, egrep, fgrep or rg of a pattern. A grep line with a pipe, a here-string or other input or output redirection, a process or command substitution, a variable expansion or a ; / & continuation is live (it can feed a command). The script credit scan ignores inert lines, and a script that never commits, merges, tags, pushes or publishes with gh (push_same_call_subs, push, and a gh command of gh_subs and gh_actions, whose body is checked like the direct command) is not scanned for credit text at all. |
 | `git.script_redirect_bare_re` | `^[0-9]*(?:>>?\|<\|&>>?)$` |  |  | A redirection operator written apart from its target (2>, >>, <): the word after it is the target, not the script. |
@@ -6938,6 +6939,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `migrate.replies_re` | `-replies\.json$` |  |  | The name pattern of a reply-state file. |
 | `migrate.reply_passes` | `3` |  |  | How many times a reply-state rewrite re-reads its source before it gives up (a reply keeps arriving) and leaves the file as it is. |
 | `migrate.retention_sweeps` | `7 entries, 7 entries, 7 entries, 7 entries, 7 entries` |  |  | The age-based retention sweeps: id, directory (relative to the base, or to the DevSwarm directory when devswarm is true), file suffix, the environment variable of the window (used alone, as a positive integer, when key is empty), the settings key it is read through (section devswarm), and the default window in days. |
+| `migrate.retired_settings` | `context.verifyFirstTurn` |  |  | Settings keys ("section.key") the plugin no longer reads: the forward-migration drops a stored override of one of them from settings.json and leaves every other key as it is. |
 | `migrate.safe_id_re` | `^[A-Za-z0-9._-]+$` |  |  | The pattern of an identifier that is safe to use in a file name. |
 | `migrate.settings_file` | `settings.json` |  |  | The unified settings file under the anti-hall directory. |
 | `migrate.settings_lock_stale_ms` | `30000` |  | ms | A settings lock older than this is taken over by the next writer. |
@@ -7019,7 +7021,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `migrate.settings_schema` | `482 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
+| `migrate.settings_schema` | `481 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
 
 ### doctor.toml / doctor
 
@@ -9513,7 +9515,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `496 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `495 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
 | `settings_cli.sections` | `23 items` |  |  | The settings sections in display order: key, label, description. |
 
@@ -14874,7 +14876,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `diagnostics.profile_on_mode` | `full` |  |  | Mode `ctl profile on` switches to when none is named: sample or full. |
 | `diagnostics.profile_sample_every` | `10` |  |  | In `sample` mode one check call in this many is recorded. |
 | `diagnostics.shed_checks` | `1` |  |  | 1 (shipped) = past the HARD CPU limit (diagnostics.budget_cpu_hard_pct) the PURE-ADVICE checks of events that cannot block are not run (their answers are dropped, counted as answers_dropped reason `shed`). Checks listed in diagnostics.shed_never always run, and so do all checks of guard events. 0 = nothing is shed. |
-| `diagnostics.shed_never` | `36 entries` |  |  | Checks that are never shed past the HARD CPU limit, with the reason for each: bookkeeping, recorders and deliveries that later guards or the user's agents depend on (shedding them loses state or messages). Any check of a non-guard event not listed here is pure advice and is shed. #312: the essential reminders (task tracker, task list, workspace inbox and child gate) are listed, and so are the checks whose non-guard half carries an enforcement rule (afk-mode, advisor-guard); `status` delivery.essential_shed counts how many answers of the checks listed here were shed anyway (it must stay 0). |
+| `diagnostics.shed_never` | `35 entries` |  |  | Checks that are never shed past the HARD CPU limit, with the reason for each: bookkeeping, recorders and deliveries that later guards or the user's agents depend on (shedding them loses state or messages). Any check of a non-guard event not listed here is pure advice and is shed. #312: the essential reminders (task tracker, task list, workspace inbox and child gate) are listed, and so are the checks whose non-guard half carries an enforcement rule (afk-mode, advisor-guard); `status` delivery.essential_shed counts how many answers of the checks listed here were shed anyway (it must stay 0). |
 | `diagnostics.shed_session_unknown` | `-` |  |  | Session key of a shed answer whose request named no session, in status budget.shed_by_session. |
 | `diagnostics.shed_sessions_max` | `64` |  |  | Sessions kept in the per-session shed report (status budget.shed_by_session: session -> check -> answers shed); the first-named session is evicted when full. |
 | `diagnostics.shed_tier_by_check` | `8 entries` |  |  | Shed tier per check (#464). Past the HARD CPU limit only a check of tier diagnostics.shed_tier_optional is shed; every other tier (`reminder`, the default) keeps running, so the rule reminders the agent needs are never dropped. The reminders shed most in the 2026-10-30 audit cost almost nothing (switch-notice about 1 us, procwatch-advisory 0.4 ms, limit-conserve-inject 0.6 ms, gh-rt-advisory 1 ms, idle-agent-sweep 7.9 ms mean): shedding them saved no CPU. The optional tier is status and version notices whose loss costs the agent no rule. diagnostics.shed_never still wins. |

@@ -93,6 +93,10 @@ value = "jevIntegrations"
 doc = "The prefix of the old dotted key of a per-integration value inside the jev section."
 value = "integrations."
 
+[migrate.retired_settings]
+doc = "Settings keys (\"section.key\") the plugin no longer reads: the forward-migration drops a stored override of one of them from settings.json and leaves every other key as it is."
+value = ["context.verifyFirstTurn"]
+
 [migrate.settings_marker_key]
 doc = "The marker key of the settings forward-migration."
 value = "migrateSettingsFromLegacy"

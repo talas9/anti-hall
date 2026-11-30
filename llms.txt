@@ -2,7 +2,7 @@
 
 > A Claude Code marketplace plugin plus a Codex-native port that makes coding agents verify
 > before they claim. It injects a verify-first protocol at session start (re-injected after
-> compaction and into every subagent), a short per-turn nudge, and mechanical guards that
+> compaction and into every subagent) and mechanical guards that
 > cannot be argued with: no AI commit self-credit, no silent force-push, coordinator
 > command/edit delegation, anti-fork-bomb, anti-speculation (lexical, claim-ledger, opt-in
 > LLM judge), task-list discipline, and a TTL'd user-override escape hatch
@@ -97,7 +97,6 @@ and getting a yes); re-arming a guard never does. /config, env and a `settings.j
 | SessionStart | jev-review-reminder | Jev enabled only: durable "time to review the Jev shadow numbers" nudge once a shadow integration has run `jev.reviewAfterDays` with `jev.reviewMinDecisions` decisions logged; also the bold "Recommended: enable Jev" notice while Jev is OFF (`jev.recommendNotice`, once, then at most every 30 days). | ✓ | jev.reviewReminder |
 | SessionStart | defect-nudge | Once-a-day count of open defect reports (counts only, never reporter text). | ✓ | context.defectNudge |
 | SessionStart + UserPromptSubmit | repair-on-reload | When any repair migration isn't stamped for the running version, spawns one detached `ah-engine doctor --repair --migrations-only --quiet` (data migrations only; never writes user config — the legacy migration copies into the project's `.anti-hall/history/legacy/` and never deletes or moves a repo file — the GSD `.planning/` fold is explicit-only, copy-only `migrate-state.js --planning` (Node backup, `plugins/anti-hall-node`); lock-guarded; at most once an hour; newest 5 logs kept). | ✓ | maintenance.repairOnReload (`ANTIHALL_REPAIR_ON_RELOAD=off`) |
-| UserPromptSubmit | verify-first | Short rotating one-line verify-first nudge. | ✓ | context.verifyFirstTurn |
 | UserPromptSubmit | task-tracker | Task-list discipline directive plus a freshness note when tasks are open/stale. | ✓ | context.taskTracker |
 | UserPromptSubmit | idle-agent-sweep | Advisory (never blocks), once per user prompt: lists agents that finished but were never stopped (Claude named teammates whose last report has idleReason available/failed, with no later SendMessage or TaskStop; Codex multi_agent_v1 agents completed/errored in wait_agent and never closed), oldest first, up to 10 names, with the exact `TaskStop` / `close_agent` call. Fires at ≥ 3 idle or any idle ≥ 15 min. | ✓ | guards.idleAgentSweep, guards.idleAgentSweepCount (3), guards.idleAgentSweepMin (15) |
 | UserPromptSubmit | limit-conserve-inject | Token-conservation nudge at the usage threshold (auto mode reads the OMC usage cache). | ✓ | `ANTIHALL_LIMIT_CONSERVE`, `ANTIHALL_LIMIT_THRESHOLD` |
@@ -268,7 +267,7 @@ Codex: no `/config`, use the skill.
 | guards.editGuardAllow / allowSubagentMailbox (advanced, safety: --confirmed) | "" / false | `ANTIHALL_EDIT_GUARD_ALLOW`, `ANTIHALL_ALLOW_SUBAGENT_MAILBOX` |
 | engine.bootstrap | false | `AH_ENGINE_BOOTSTRAP` (1 opts in to the automatic `ah-engine` binary download on SessionStart, 0 forces it off; overrides the setting; the explicit install is `sh hooks/install.sh --download`) |
 | engine.autoUpdate | off | `AH_ENGINE_AUTO_UPDATE` (off, stable or dev: `ah-engine engine-update --auto` from the engine scheduler, at most daily; URLs and timeouts in `engine/ah-update.toml`) |
-| context.verifyFirstSession / verifyFirstOrchestration / verifyFirstTurn / verifyFirstSubagent / taskTracker / handoverResume / defectNudge | true | — |
+| context.verifyFirstSession / verifyFirstOrchestration / verifyFirstSubagent / taskTracker / handoverResume / defectNudge | true | — |
 | maintenance.repairOnReload / progressPrune / precompactSnapshot / taskLifecycleLog / sessionEndReaper | true | `ANTIHALL_REPAIR_ON_RELOAD`, `ANTIHALL_SESSION_END_REAPER` (deprecated alias `ANTI_HALL_SESSION_END_REAPER`) |
 | versionAlerts.antiHall / claudeCli / devswarm | true | `ANTIHALL_VERSION_ALERT`, `ANTIHALL_CLAUDE_CLI_VERSION_ALERT`, `ANTIHALL_DEVSWARM_VERSION_ALERT` |
 | updates.quiet | false | `ANTIHALL_UPDATE_QUIET` |

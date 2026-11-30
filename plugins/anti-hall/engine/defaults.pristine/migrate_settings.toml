@@ -199,7 +199,6 @@ value = [
   "{\"section\":\"context\",\"key\":\"protocolLevel\",\"type\":\"enum\",\"default\":\"compact\",\"values\":[\"compact\",\"full\"],\"env\":\"ANTIHALL_PROTOCOL_LEVEL\"}",
   "{\"section\":\"context\",\"key\":\"codexOrchFullOn\",\"type\":\"enum\",\"default\":\"session\",\"values\":[\"session\",\"spawn\"],\"env\":\"ANTIHALL_CODEX_ORCH_FULL_ON\"}",
   "{\"section\":\"context\",\"key\":\"orchFullOn\",\"type\":\"enum\",\"default\":\"auto\",\"values\":[\"auto\",\"spawn\",\"session\",\"off\"],\"env\":\"ANTIHALL_ORCH_FULL_ON\"}",
-  "{\"section\":\"context\",\"key\":\"verifyFirstTurn\",\"type\":\"boolean\",\"default\":true,\"pluginOption\":\"context_verify_first_turn\"}",
   "{\"section\":\"context\",\"key\":\"verifyFirstSubagent\",\"type\":\"boolean\",\"default\":true,\"pluginOption\":\"context_verify_first_subagent\"}",
   "{\"section\":\"context\",\"key\":\"taskTracker\",\"type\":\"boolean\",\"default\":true,\"pluginOption\":\"context_task_tracker\"}",
   "{\"section\":\"context\",\"key\":\"handoverResume\",\"type\":\"boolean\",\"default\":true,\"pluginOption\":\"context_handover_resume\"}",

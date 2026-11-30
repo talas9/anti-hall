@@ -841,6 +841,38 @@ fn an_inert_credit_mention_in_a_script_is_allowed_and_a_credited_message_literal
     assert!(code == 2 && err.contains("literal.sh") && err.contains("line 3"), "credited literal: code={code} stdout={out} stderr={err}");
 }
 
+/// An inline -m message in a script run by path is judged like a direct commit's: a credit trailer in a second -m (spaced, glued
+/// quote, or --message=) blocks; prose that only says "co-author" is allowed. A compiled program (NUL byte) run by path is no
+/// script, but its printable runs are still scanned for the trailer.
+#[test]
+fn an_inline_credit_message_in_a_script_run_by_path_is_blocked_and_prose_is_allowed() {
+    let e = Env::new("inlinecredit");
+    let (work, _) = pushed_repo(&e);
+    let w = work.to_str().unwrap();
+    let body = |commit: String| format!("#!/bin/sh\n{commit}\n");
+    std::fs::write(work.join("spaced.sh"), body(format!("git commit -q --allow-empty -m x -m '{CO}'"))).unwrap();
+    std::fs::write(work.join("glued.sh"), body(format!("git commit -q --allow-empty -m\"x\" -m\"{CO}\""))).unwrap();
+    std::fs::write(work.join("long.sh"), body(format!("git commit -q --allow-empty --message=x --message=\"{CO}\""))).unwrap();
+    std::fs::write(work.join("prose.sh"), body("git commit -q --allow-empty -m 'feat: add co-author support' -m 'notes on the co-author field'".into())).unwrap();
+    let mut nul = vec![0u8, 1, 2, 0];
+    nul.extend_from_slice(format!("git commit -m x -m \"{CO}\"").as_bytes());
+    nul.extend_from_slice(&[0, 0xff, 0]);
+    std::fs::write(work.join("prog.bin"), nul).unwrap();
+    let mut clean = vec![0u8, 1, 2, 0];
+    clean.extend_from_slice(b"usage: prog --help for the co-author flag");
+    clean.extend_from_slice(&[0, 0xff, 0]);
+    std::fs::write(work.join("clean.bin"), clean).unwrap();
+    let _ = e.hook("echo warm");
+    for cmd in ["bash spaced.sh", "bash glued.sh", "bash long.sh", "./prog.bin"] {
+        let (out, err, code) = e.hook_in(cmd, w);
+        let file = cmd.rsplit(' ').next().unwrap().trim_start_matches("./");
+        assert!(code == 2 && err.contains(file), "{cmd}: blocked: code={code} stdout={out} stderr={err}");
+    }
+    for cmd in ["bash prose.sh", "./clean.bin"] {
+        assert_eq!(e.hook_in(cmd, w), (String::new(), String::new(), 0), "{cmd}: allowed");
+    }
+}
+
 /// PR #469 round 10 (P2-1): a script run by path that publishes a body with a gh command (no git command) is scanned like the
 /// direct command: a credited --body/--notes/--body-file is denied, a clean one runs.
 #[test]
