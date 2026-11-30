@@ -161,6 +161,7 @@ function idOrder(p, tp, agents, codex, now) {
     waiting.forEach(function (a) {
       var heldTask = idTaskOf(owners, a.id);
       if (ah.transcript.trackedLiveness(a.id, rows) === true) { idleOrder.skip(waitKind, 'running'); wk.push(a.id); return; }
+      if (!ah.transcript.trackedIdle(a.id, rows)) { idleOrder.skip(waitKind, 'not_idle'); return; } // removed, stopped, dead or unknown to the tracker: nothing to order
       if (heldTask !== null && !read.store) { idleOrder.skip(waitKind, 'unknown_state'); return; }
       if (heldTask !== null) { oc.push({ id: a.id, label: a.id, task: heldTask.subject, idleMs: now - a.idleSinceMs }); return; } // GH #764
       wc.push({ id: a.id, label: idOneLine(a.label, ah.cfgNum('idle_sweep.label_max')), idleMs: now - a.idleSinceMs });
@@ -202,6 +203,17 @@ function idAdvisory(p, now) {
   // An agent idle past the stale bound is long gone (its stop may have failed as "No task found"), not idle: it drops out.
   var staleMs = ah.cfgNum('idle_sweep.stale_minutes') * ah.cfgNum('idle_sweep.ms_per_minute');
   agents = agents.filter(function (a) { return now - a.idleSinceMs < staleMs; });
+  // Only a teammate the tracker shows alive between turns is named or ordered: one it has no row for (gone, removed), or knows as stopped
+  // (TaskStop, an approved shutdown leaves the team roster) or dead, is not idle (an unreadable tracker names nobody).
+  if (!codex && agents.length > 0) {
+    var tracked = null;
+    try { tracked = ah.transcript.trackedAgents(p); } catch (e) { tracked = null; }
+    agents = agents.filter(function (a) {
+      var alive = tracked !== null && ah.transcript.trackedIdle(a.id, tracked);
+      if (!alive) idleOrder.skip(ah.cfg('idle_order.kind_teammate'), 'not_idle');
+      return alive;
+    });
+  }
   agents.sort(function (a, b) { return a.idleSinceMs - b.idleSinceMs; });
   var order = idOrder(p, tp, agents, codex, now);
   if (order !== null) {

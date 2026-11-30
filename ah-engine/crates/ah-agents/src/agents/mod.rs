@@ -871,16 +871,15 @@ pub fn guard_rows(env: &Env, session: &str, transcript: &str, cwd: &str) -> Vec<
     sources::mark_dead(env, &mut st);
     let mut out = Vec::new();
     for a in st.agents.values() {
-        let mut state = signals::state_of(a);
-        // a teammate between turns reads "done" for the tracker's own signals; for a guard it is alive (not gone, stopped or dead), so a
-        // task it owns stays attended. A one-shot subagent that ended its turn is finished and stays "done".
-        if state == state_name("done") && a.kind == kind_name("teammate") && !a.gone && !a.finished && !a.dead {
-            state = state_name("idle");
-        }
+        let state = signals::state_of(a);
+        // a teammate between turns reads "done" (state is unchanged: the spawn ceiling, the silent-agent nudge and the pair rule keep their
+        // answers) but is alive while it is neither gone, stopped (finished) nor dead: `idle` lets task coverage count it, so a task it owns
+        // stays attended. A one-shot subagent that ended its turn is finished, never idle.
+        let idle = state == state_name("done") && a.kind == kind_name("teammate") && !a.gone && !a.finished && !a.dead;
         let known = readable.contains(&a.id) && a.last_output_ms > 0 && env.now_ms.saturating_sub(a.last_output_ms) <= lim("active_window_ms");
         let (tool_use_id, agent_type) = launch_of(a);
         out.push(serde_json::json!({"id": a.id, "name": a.name, "parent": a.parent, "kind": a.kind,
-            "state": state, "known": known, "lastSeenMs": a.last_output_ms, "toolUseId": tool_use_id, "agentType": agent_type}));
+            "state": state, "idle": idle, "known": known, "lastSeenMs": a.last_output_ms, "toolUseId": tool_use_id, "agentType": agent_type}));
         for (id, started) in &a.bg_ids {
             out.push(serde_json::json!({"id": id, "name": id, "parent": a.id,
                 "kind": defaults::text("agent_tracker.guard_job_kind"), "state": if a.dead || a.gone || a.finished { state } else { state_name("running") },

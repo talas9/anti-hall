@@ -149,12 +149,14 @@ var tk = {
   // tracker's liveness, then every tracker row (`tracked`, ah.transcript.trackedAgents) by id and name. `scan` null or unsure: none.
   coverRows: function (scan, tracked) {
     var t = Array.isArray(tracked) ? tracked : [];
+    // an idle teammate (alive between turns, tracker state "done") is attended: the work it owns has somebody on it
+    var liveOf = function (id) { var l = ah.transcript.trackedLiveness(id, t); return l !== true && ah.transcript.trackedIdle(id, t) ? true : l; };
     var rows = (scan === null || scan === undefined || scan.unsure ? [] : scan.rows || []).map(function (r) {
-      r.live = ah.transcript.trackedLiveness(r.id, t);
+      r.live = liveOf(r.id);
       r.scanned = true; // the transcript itself shows it running (its liveness may still be unknown to the tracker)
       return r;
     });
-    t.forEach(function (r) { rows.push({ id: r.id, description: r.name, kind: r.kind, live: ah.transcript.trackedLiveness(r.id, t) }); });
+    t.forEach(function (r) { rows.push({ id: r.id, description: r.name, kind: r.kind, live: liveOf(r.id) }); });
     return rows;
   },
   // The task waits on a native blocker (blockedBy) that is itself still open in `tasks`: it cannot be worked yet, so nobody is idle on it.
