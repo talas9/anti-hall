@@ -11,6 +11,7 @@ The anti-hall engine (`ah-engine`) runs the guards and the state behind anti-hal
 
 - Agents (`/anti-hall:engine-agents`): Subagent, delegation and routing guards.
 - Questions, advisor and AFK (`/anti-hall:engine-ask-afk`): Questions to the owner, the advisor requirement and AFK mode.
+- Claims and notices (`/anti-hall:engine-claims`): API, claim, Stop and plan checks, notices.
 - DevSwarm (`/anti-hall:engine-devswarm`): The DevSwarm role, gate and wake guards.
 - DevSwarm supervisor (`/anti-hall:engine-devswarm-supervisor`): The DevSwarm supervisor sweep: auto-archive, pokes, app sync, retention, reconcile and housekeeping.
 - Doctor and repair (`/anti-hall:engine-doctor`): Health check, repair, migrations and capability scans.
