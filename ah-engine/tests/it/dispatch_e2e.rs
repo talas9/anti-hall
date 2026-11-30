@@ -1023,8 +1023,11 @@ fn two_clients_with_different_environments_get_answers_for_their_own() {
     let p = bash(&["git push", "--force origin main"].join(" "), &e.dir);
     let off = [("ANTIHALL_GIT_GUARD", "0")];
     let stable_text = [("ANTIHALL_REPEAT_HINT", "0")];
-    // the first call starts the daemon (with the switch off in ITS environment) and is answered through Node: allowed
-    assert_eq!(e.run_with(&args, false, &p, true, &off).0, 0);
+    // the first call starts the daemon (with the switch off in ITS environment). It is a read-only call: a busy engine (daemon still
+    // starting, machine loaded) holds a risky one such as the push below, and this call is only here to give the daemon its environment
+    let warm = bash("echo warm", &e.dir);
+    let first = e.run_with(&args, false, &warm, true, &off);
+    assert_eq!(first.0, 0, "the first call, switch off in its environment: {first:?}");
     // wait until the daemon answers (bounded polling; not an assertion about speed)
     let mut up = false;
     for _ in 0..200 {

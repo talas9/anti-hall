@@ -3,17 +3,9 @@ use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ah-engine");
 
-/// The built thin client (`ah-launcher`): AH_HOOK_BIN, else its release or debug build in this checkout.
+/// The built thin client: `common::launcher_bin` (AH_HOOK_BIN, else its release or debug build, built on demand when there is none).
 fn launcher_bin() -> std::path::PathBuf {
-    if let Some(p) = std::env::var_os("AH_HOOK_BIN").map(std::path::PathBuf::from).filter(|p| p.is_file()) {
-        return p;
-    }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("ah-launcher/target");
-    ["release", "debug"]
-        .iter()
-        .map(|b| root.join(b).join("ah-hook"))
-        .find(|p| p.is_file())
-        .expect("no ah-hook binary: build ah-launcher (cargo build in ah-launcher/) or set AH_HOOK_BIN")
+    crate::common::launcher_bin()
 }
 
 fn scratch_root(name: &str) -> std::path::PathBuf {
