@@ -3230,6 +3230,20 @@ fn uncommitted_guard_blocks_a_subagent_edit_past_the_line_and_a_commit_lifts_it(
     assert!(!blocked(bash("s4", "echo hi > viabash.txt")), "Bash only records");
     assert!(blocked(edit_file(Some("s4"), None, "a.txt")), "the Bash-written file counts for s4");
     assert!(!blocked(bash("s4", "git commit -am x")), "a commit by Bash is never blocked");
+    // the cwd is a SUBDIRECTORY of the repository: the pathspecs are relative to the top, so git must run from the top
+    std::fs::create_dir_all(format!("{repo}/sub")).unwrap();
+    std::fs::write(format!("{repo}/sub/s.txt"), "line\n".repeat(400)).unwrap();
+    let sub = format!("{repo}/sub");
+    let in_sub = |file: &str| {
+        let p = json!({"tool_name": "Edit", "cwd": sub, "agent_id": "s5", "tool_input": {"file_path": file}});
+        run_forced("uncommitted-guard", &p, &e)
+    };
+    assert!(!blocked(in_sub("s.txt")), "the first edit of sub/s.txt is judged on the files edited before it");
+    assert!(blocked(in_sub("s.txt")), "400 untracked lines under a subdirectory cwd count");
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "sub"]);
+    std::fs::write(format!("{repo}/sub/s.txt"), "edit\n".repeat(400)).unwrap();
+    assert!(blocked(in_sub("s.txt")), "400 edited tracked lines under a subdirectory cwd count");
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
 }
 

@@ -18,10 +18,14 @@ function ugNum(re, text) {
   return m === null ? 0 : parseInt(m[1], 10);
 }
 
-// The uncommitted lines of `paths` (the files THIS agent edited) in the checkout around `dir`, or null when git cannot say (not a repository,
+// The uncommitted lines of `paths` (the files THIS agent edited) in the checkout around `dir` (counted from its top level), or null when git cannot say (not a repository,
 // no commit yet). Other agents' lines in the same shared tree are never counted.
 function ugCount(dir, paths) {
   if (paths.length === 0) return 0;
+  // the paths are relative to the repository top level (ugInside), so git runs from the top: from a subdirectory the pathspecs would miss
+  var top = ugTop(dir);
+  if (top === '') return null;
+  dir = top;
   var stat = ugGit(dir, ah.cfg('uncommitted.argv_diff'), paths);
   if (stat === null) return null;
   var lines = ugNum(ah.cfg('uncommitted.insertions_re'), stat) + ugNum(ah.cfg('uncommitted.deletions_re'), stat);
