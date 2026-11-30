@@ -1822,7 +1822,7 @@ fn plan_scenarios_rule_is_in_the_claude_skill_only() {
     let rel = "skills/engine-rules/SKILL.md";
     let t = std::fs::read_to_string(plugin().join(rel)).unwrap();
     let line = t.lines().find(|l| l.contains("`plan.scenarios`")).unwrap_or_else(|| panic!("{rel} lacks the plan.scenarios rule"));
-    assert!(line.contains("concurrency and ordering") && line.contains("how the error is detected"), "{rel}: {line}");
+    assert!(line.contains("concurrency and ordering") && line.contains("its error handling"), "{rel}: {line}");
     let codex = std::fs::read_to_string(plugin().join("codex/skills/anti-hall-engine-rules/SKILL.md")).unwrap();
     assert!(!codex.contains("`plan.scenarios`"), "Codex never runs the plan-scenarios advisory, so its skill must not list it");
 }

@@ -179,7 +179,7 @@ value = "A review-shaped agent on {model} is not allowed while the advisor is av
 
 [advisor.msg_review_instead]
 doc = "What to do instead for the review rule."
-value = "Spawn anti-hall:AH-reviewer (not a general-purpose agent) or another Opus, Fable or Codex agent for the review, or call the advisor yourself; retry this spawn once if the model is deliberate."
+value = "Spawn anti-hall:AH-reviewer (not a general-purpose agent) or another Opus, Fable or Codex agent, or call the advisor yourself; retry once if the model is deliberate."
 
 [advisor.msg_review_instead_implementer]
 doc = "What to do instead when a review brief was sent to the implementation agent (worker, mechanic, deployer or shipper)."
@@ -505,8 +505,8 @@ value = "A plan is being finalized with no scenarios and error-handling section.
 
 [advisor.msg_scen_why]
 doc = "Why line of the plan-scenarios rule."
-value = "Plans that skip failure paths ship them broken; the cost of a missed scenario grows with the blast radius."
+value = "Plans that skip failure paths ship broken."
 
 [advisor.msg_scen_instead]
 doc = "What to do instead for the plan-scenarios rule (the advisory's order, the owner-approved wording)."
-value = "Do now: before finalizing, simulate the scenarios that could break the plan: concurrency and ordering (two events crossing), boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy data), failure mid-way (crash, timeout, half-written state), and interaction with other rules and agents. For each state the expected outcome AND its error handling: how the error is detected, what the code does (retry, fail closed, fail open, roll back), what the user or agent sees, and how state recovers. Scale the depth with the blast radius. State which scenarios you chose not to cover and why."
+value = "Do now: before finalizing, simulate what could break the plan: concurrency and ordering, boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy), failure mid-way (crash, timeout, half-written state), interaction with other rules and agents. For each, give the expected outcome AND its error handling: detection, what the code does (retry, fail closed or open, roll back), what the user or agent sees, how state recovers. Scale depth with blast radius. Name what you skipped and why."

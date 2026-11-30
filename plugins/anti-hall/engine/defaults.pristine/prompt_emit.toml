@@ -539,7 +539,7 @@ value = "idle waste: ~{tokens} tokens saved in {m} min by {cat} rules (level {le
 
 [waste.msg_instead]
 doc = "The order that follows the waste advisory."
-value = "end turns that have no new state; delete a cron only when nothing at all is running (no agent, no background job): a fallback wake cron stays while agents run."
+value = "end turns that have no new state; delete a cron only when nothing is running (no agent, no background job): a fallback wake cron stays while agents run."
 
 [emit_dedupe.record_needles]
 doc = "The strings a transcript line must hold to be read when the engine decides whether the prompt now submitted is a scheduled turn (every user and assistant record, so a prompt's record can be told from what follows it)."

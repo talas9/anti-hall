@@ -380,7 +380,7 @@ value = "L-risk file {file} edited with no PLAN.md."
 
 [ship_it.msg_block_why]
 doc = "Block reason."
-value = "This path is a hard-risk trigger (migration / auth / CI-workflow / security); per the ship-it skill, L-tier changes go through plan mode and a PLAN.md before code."
+value = "This path is a hard-risk trigger (migration / auth / CI-workflow / security); L-tier changes need plan mode and a PLAN.md before code."
 
 [ship_it.msg_block_instead]
 doc = "Block advice."
@@ -396,7 +396,7 @@ value = "{file} is missing from the plan phase file list."
 
 [ship_it.msg_adv_why]
 doc = "Advisory reason."
-value = "It may be a legitimate shared-file touch (`files:` is free text, so false positives are expected) or scope drift."
+value = "It may be a legitimate shared-file touch (`files:` is free text, so false positives happen) or scope drift."
 
 [ship_it.msg_adv_instead]
 doc = "Advisory advice."
@@ -902,7 +902,7 @@ value = "this spawn looks like it writes a session handover."
 
 [model_routing.msg_handover_why]
 doc = "Handover-delegation advisory reason."
-value = "A subagent never lived this session, so its reconstruction loses decision/trial fidelity."
+value = "A subagent never lived this session, so its reconstruction loses fidelity."
 
 [model_routing.msg_handover_instead]
 doc = "Handover-delegation advisory advice."
@@ -982,7 +982,7 @@ value = "execution-shaped spawn with no explicit model is blocked (strict defaul
 
 [model_routing.msg_row2_block_why]
 doc = "Row-2 strict block reason."
-value = "An omitted model inherits the orchestrator's and cannot be verified here; on a flagship orchestrator that silently makes an all-flagship swarm."
+value = "An omitted model inherits the orchestrator's and cannot be verified; on a flagship orchestrator that silently makes an all-flagship swarm."
 
 [model_routing.msg_row2_block_instead]
 doc = "Row-2 strict block advice."
@@ -1098,7 +1098,7 @@ value = "use an Explore agent for read-only research."
 
 [model_routing.msg_row6_why]
 doc = "Row-6 advisory reason."
-value = "general-purpose carries the Agent tool and can recurse; chains waste ~7x tokens by depth 5."
+value = "general-purpose carries the Agent tool and can recurse; chains waste tokens."
 
 [model_routing.steer_from_types]
 doc = "Agent types (lower case) whose spawn may be steered to a role agent: the generic agent (no type) and the shipped worker. A spawn that already names a role agent is never steered."
@@ -1131,7 +1131,7 @@ value = "spawn {agent}: its tools are fenced to the job and it sets its own mode
 
 [model_routing.msg_steer_why]
 doc = "Role-steer advisory reason."
-value = "The shipped role agents carry the right tools and model for this kind of work; a generic or worker spawn does not."
+value = "The shipped role agents carry the right tools and model for this work; a generic spawn does not."
 
 [model_routing.steer_generic_label]
 doc = "How the steer headline names a spawn with no agent type."
@@ -1650,7 +1650,7 @@ value = "Main thread: delegate heavy commands; after {cfg:coordinator_work.block
 
 [coordinator_work.block_why]
 doc = "Why a work call past the block threshold is blocked. {clear_min} is the minutes until the oldest counted calls age out and this call is allowed."
-value = "Too much hands-on work in the main thread. This is not a question for the user; it clears by itself in about {clear_min} min."
+value = "Too much hands-on work in the main thread. Not a question for the user; it clears itself in about {clear_min} min."
 
 [coordinator_work.block_instead]
 doc = "What to do instead of a blocked work call. {clear_min} is the minutes until the window clears."
@@ -1930,7 +1930,7 @@ value = "{agent} is a read-only role: the {tool} call was stopped."
 
 [edit_guard.msg_read_only_why]
 doc = "Read-only agent fence block reason."
-value = "investigators, verifiers, reviewers, critics and auditors report findings; changing files is the worker's job."
+value = "Read-only roles report findings; changing files is the worker's job."
 
 [edit_guard.msg_read_only_instead]
 doc = "Read-only agent fence block advice."

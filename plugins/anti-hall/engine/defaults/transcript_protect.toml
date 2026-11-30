@@ -158,7 +158,7 @@ value = "that write to a session transcript was stopped: transcripts are append-
 
 [transcript_protect.msg_why]
 doc = "Why a write to a session transcript is stopped."
-value = "The transcript is the harness's record of the session; a write by an agent corrupts it."
+value = "The transcript is the harness's record; an agent write corrupts it."
 
 [transcript_protect.msg_instead]
 doc = "What to do instead of writing to a session transcript."

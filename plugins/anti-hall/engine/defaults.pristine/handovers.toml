@@ -387,7 +387,7 @@ value = "{count} handover problem(s) and {days} day brief(s) out of date in {pro
 
 [handovers.msg_advisory_why]
 doc = "Why it matters."
-value = "Searches for earlier work and decisions read these briefs, and a malformed or unindexed handover is invisible to them."
+value = "Searches for earlier work read these briefs; a malformed or unindexed handover is invisible to them."
 
 [handovers.msg_advisory_instead]
 doc = "What to do. Placeholder: {cmd}."
