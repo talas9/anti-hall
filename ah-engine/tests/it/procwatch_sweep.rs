@@ -893,7 +893,7 @@ fn spawn_orphan_dummy(dir: &Path) -> Dummy {
     }
     let out = std::process::Command::new("sh")
         .arg("-c")
-        .arg(format!("{} --exact procwatch::tests::dummy_sleeper ah-dummy-run --ignored >/dev/null 2>&1 & echo $!", exe.display()))
+        .arg(format!("{} --exact procwatch_sweep::dummy_sleeper ah-dummy-run --ignored >/dev/null 2>&1 & echo $!", exe.display()))
         .env("CLAUDECODE", "1")
         .env("CLAUDE_PID", "4000000")
         .env("CLAUDE_CODE_SESSION_ID", "dummy-session")
