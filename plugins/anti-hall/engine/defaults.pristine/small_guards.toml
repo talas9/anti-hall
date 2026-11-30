@@ -1089,13 +1089,17 @@ doc = "How many characters of the prompt, after the description, the steer rows 
 value = 400
 
 [model_routing.steer_rows]
-doc = "Role steering (#1035 follow-up): the first row, in this order, whose phrase list occurs as consecutive words in the brief and whose veto list does not, names the one role agent the brief belongs to. Order is the tie-break: a root-cause ask beats a deploy, a deploy beats a check, a check beats a push, so one brief names exactly one agent ('investigate then fix' is the investigator's job first). A veto word (an implementation verb) keeps a code-change brief on the worker. Each row: agent, model (the agent's own alias, for the telemetry row), phrases, veto. Tuning is editing this list."
+doc = "Role steering (#1035 follow-up): the first row, in this order, whose phrase list occurs as consecutive words in the brief and whose veto list does not, names the one role agent the brief belongs to. Order is the tie-break: a root-cause ask beats a deploy, a deploy beats a check, a check beats a push, so one brief names exactly one agent ('investigate then fix' is the investigator's job first). A veto word (an implementation verb) keeps a code-change brief on the worker; a negated instruction and a review brief (explore_hint_skip_re.reviewer or advisor.review_signals) are never steered. Each row: agent, model (the agent's own alias, for the telemetry row), phrases, veto. Tuning is editing this list."
 value = [
-  { agent = "anti-hall:AH-investigator", model = "opus", phrases = ["root cause", "root causes", "diagnose", "find the cause", "find the root", "why is failing", "why does fail", "why did fail", "investigate why", "investigate the failure", "investigate the crash", "investigate the bug", "trace the cause"], veto = [] },
-  { agent = "anti-hall:AH-deployer", model = "opus", phrases = ["deploy", "deploys", "release", "publish", "roll out", "rollout", "roll back", "rollback", "ship to production"], veto = ["fix", "implement", "refactor", "write", "add", "edit", "notes", "docs", "document"] },
-  { agent = "anti-hall:AH-verifier", model = "haiku", phrases = ["run the suite", "run the test suite", "run the tests", "run tests", "report the counts", "report counts", "check the counts", "gh pr checks", "verify the build"], veto = ["fix", "implement", "refactor", "write", "add", "edit"] },
-  { agent = "anti-hall:AH-shipper", model = "haiku", phrases = ["open a pr", "open pr", "open a pull request", "create a pr", "create a pull request", "push the branch", "push branch", "git push", "update the pr"], veto = ["fix", "implement", "refactor", "write", "add", "edit"] },
+  { agent = "anti-hall:AH-investigator", model = "opus", phrases = ["root cause", "root causes", "diagnose", "find the cause", "find the root", "why is failing", "why does fail", "why did fail", "trace the cause"], veto = [] },
+  { agent = "anti-hall:AH-deployer", model = "opus", phrases = ["deploy to", "deploy the", "deploy it", "firebase deploy", "wrangler deploy", "wrangler publish", "npm publish", "cargo publish", "release the", "publish the", "cut a release", "roll out", "rollout", "roll back", "rollback", "ship to prod", "ship to production"], veto = ["fix", "implement", "refactor", "write", "add", "edit", "make", "change", "update", "remove", "rename", "bump", "notes", "docs", "document"] },
+  { agent = "anti-hall:AH-verifier", model = "haiku", phrases = ["run the suite", "run the test suite", "run the tests", "run tests", "report the counts", "report counts", "check the counts", "gh pr checks", "verify the build"], veto = ["fix", "implement", "refactor", "write", "add", "edit", "make", "change", "update", "remove", "rename", "bump"] },
+  { agent = "anti-hall:AH-shipper", model = "haiku", phrases = ["open a pr", "open pr", "open a pull request", "create a pr", "create a pull request", "push the branch", "push branch", "git push", "update the pr"], veto = ["fix", "implement", "refactor", "write", "add", "edit", "make", "change", "remove", "rename", "bump"] },
 ]
+
+[model_routing.steer_negated_re]
+doc = "Regex (case-insensitive, global) of a negated instruction ('do not deploy', 'never release', 'don't push'): removed from the brief before the steer rows read it, so a forbidden action never steers to the role that performs it."
+value = '''\b(?:do\s+not|don'?t|never|without|not)\s+(?:\w+\s+){0,2}?\w+'''
 
 [model_routing.msg_steer_what]
 doc = "Role-steer advisory headline. Placeholders: {agent}, {from}."
@@ -1895,6 +1899,22 @@ value = "leave that folder alone."
 [edit_guard.msg_launcher_allowed]
 doc = "What stays allowed next to the launcher directory."
 value = "the rest of .anti-hall/** (handovers, progress, history, state)."
+
+[edit_guard.read_only_agent_types]
+doc = "Agent types (the part after any plugin prefix, case-insensitive) fenced read-only: an Edit, Write, MultiEdit or NotebookEdit call carrying one of these as the payload's agent_type is blocked. These role agents investigate, verify, review, critique or audit and never change files; their tool lists already omit the edit tools, this is the engine-side second line."
+value = ["AH-investigator", "AH-verifier", "AH-reviewer", "AH-critic", "AH-auditor"]
+
+[edit_guard.msg_read_only_what]
+doc = "Read-only agent fence block headline; {agent} is the agent type, {tool} the tool name."
+value = "{agent} is a read-only role: the {tool} call was stopped."
+
+[edit_guard.msg_read_only_why]
+doc = "Read-only agent fence block reason."
+value = "investigators, verifiers, reviewers, critics and auditors report findings; changing files is the worker's job."
+
+[edit_guard.msg_read_only_instead]
+doc = "Read-only agent fence block advice."
+value = "report the finding to the lead and let anti-hall:AH-worker make the change."
 
 # ---- coordinator detection --------------------------------------------------
 

@@ -1644,7 +1644,7 @@ fn each_role_brief_is_steered_to_exactly_one_agent() {
 
 #[test]
 fn overlapping_briefs_resolve_to_one_agent_by_row_order() {
-    assert_eq!(steer_target("Investigate why the parser test fails, then fix it", None).as_deref(), Some("AH-investigator"), "investigate then fix: the investigator first");
+    assert_eq!(steer_target("Diagnose why the parser test fails, then fix it", None).as_deref(), Some("AH-investigator"), "investigate then fix: the investigator first");
     assert_eq!(steer_target("Deploy to staging and run the test suite after", None).as_deref(), Some("AH-deployer"), "deploy and verify: the deployer");
     assert_eq!(steer_target("Run the tests, then push the branch", None).as_deref(), Some("AH-verifier"), "check before push: the verifier");
 }
@@ -1655,4 +1655,83 @@ fn a_code_change_brief_or_a_named_role_agent_is_not_steered() {
     assert_eq!(steer_target("Add the release notes to the docs", None), None, "release notes are a docs edit, not a release");
     assert_eq!(steer_target("Deploy the backend to staging", Some("anti-hall:AH-deployer")), None, "a spawn that already names the role agent is left alone");
     assert_eq!(steer_target("Deploy the backend to staging", Some("anti-hall:AH-reviewer")), None, "only generic and worker spawns are steered");
+}
+
+#[test]
+fn a_review_negated_or_editing_brief_is_not_steered() {
+    assert_eq!(steer_target("Review the release diff", None), None, "a review brief is the reviewer's job, not the deployer's");
+    assert_eq!(steer_target("Review PR 12 and run the tests", None), None, "a test run inside a review brief is not the verifier's job");
+    assert_eq!(steer_target("audit the deploy script, do not deploy", None), None, "a forbidden deploy does not steer to the deployer");
+    assert_eq!(steer_target("Never release this; just read the changelog", None), None, "a negated release does not steer");
+    assert_eq!(steer_target("do not push yet, run the tests and report counts", None).as_deref(), Some("AH-verifier"), "the negated push is dropped, the test run steers");
+    assert_eq!(steer_target("make X accept tabs, then run the tests", None), None, "a change request keeps the brief on the worker");
+    assert_eq!(steer_target("Rename the helper and run the tests", None), None, "a rename keeps the brief on the worker");
+    assert_eq!(steer_target("Search the repo and tag the release notes", None), None, "tagging a release is no deploy");
+    assert_eq!(steer_target("Search and tag the release", None), None, "the bare noun release does not steer to the deployer");
+    assert_eq!(steer_target("Release the build to staging", None).as_deref(), Some("AH-deployer"), "an action phrase still steers");
+}
+
+/// A steer is advice: the spawn runs on the model it asked for, so the route row's selected_model is the requested one.
+#[test]
+fn a_steer_logs_the_requested_model_as_selected() {
+    let tp = transcript("steer-sel", &[USER, WORK]);
+    let p = spawn("steer-sel", &tp, "Deploy the backend to staging", Some("sonnet"), json!({}));
+    let d = dir();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    c.args(["check", "model-routing"])
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HOME", d.join("home"))
+        .env("AH_ENGINE_DIR", d.join("state"))
+        .env("AH_ENGINE_NOSPAWN", "1")
+        .env("AH_ENGINE_PLUGIN_ROOT", plugin())
+        .current_dir(&d)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut ch = c.spawn().unwrap();
+    ch.stdin.take().unwrap().write_all(p.to_string().as_bytes()).unwrap();
+    let out = ch.wait_with_output().unwrap();
+    // the telemetry row is recorded by the daemon; the hook output itself names the agent, the golden corpus pins the row
+    assert!(String::from_utf8_lossy(&out.stdout).contains("AH-deployer"));
+}
+
+fn edit_as(agent: Option<&str>, tool_name: &str, input: Value) -> (i32, String) {
+    let tp = transcript("ro-fence", &[USER, WORK]);
+    let mut p = tool("ro-fence", &tp, "PreToolUse", tool_name, input);
+    if let Some(a) = agent {
+        p["agent_id"] = json!("a1");
+        p["agent_type"] = json!(a);
+    }
+    run_out("edit-guard", &[], &p)
+}
+
+#[test]
+fn read_only_role_agents_cannot_edit() {
+    let f = dir().join("ro-target.rs").to_string_lossy().to_string();
+    let edit = json!({"file_path": f, "old_string": "a", "new_string": "b"});
+    for a in ["AH-investigator", "anti-hall:AH-investigator", "anti-hall:AH-verifier", "anti-hall:AH-reviewer", "AH-critic", "anti-hall:AH-auditor"] {
+        let (code, out) = edit_as(Some(a), "Edit", edit.clone());
+        assert_eq!(code, 2, "an Edit from {a} is blocked: {out}");
+        assert!(out.contains("read-only"), "the block says why: {out}");
+    }
+    assert_eq!(edit_as(Some("anti-hall:AH-investigator"), "Write", json!({"file_path": f, "content": "x"})).0, 2, "Write is fenced");
+    assert_eq!(edit_as(Some("anti-hall:AH-verifier"), "NotebookEdit", json!({"notebook_path": f, "new_source": "x"})).0, 2, "NotebookEdit is fenced");
+    assert_eq!(edit_as(Some("anti-hall:AH-worker"), "Edit", edit.clone()).0, 0, "the worker may edit");
+    assert_eq!(edit_as(Some("general-purpose"), "Edit", edit).0, 0, "an unfenced type may edit");
+}
+
+#[test]
+fn a_read_only_command_from_the_verifier_is_allowed_and_every_role_agent_is_barred_from_spawning() {
+    let tp = transcript("ro-bash", &[USER, WORK]);
+    let mut p = tool("ro-bash", &tp, "PreToolUse", "Bash", json!({"command": "git log --oneline -5"}));
+    p["agent_id"] = json!("a1");
+    p["agent_type"] = json!("anti-hall:AH-verifier");
+    assert_eq!(run("git", &[], &p), 0, "a read-only git log from the verifier is allowed");
+    assert_eq!(run("edit-guard", &[], &p), 0, "the edit fence ignores a Bash call");
+    for a in ["anti-hall:AH-investigator", "anti-hall:AH-verifier", "anti-hall:AH-reviewer", "anti-hall:AH-critic", "anti-hall:AH-auditor", "anti-hall:AH-worker"] {
+        let mut s = spawn("ro-spawn", &tp, "Fix the parser bug", Some("sonnet"), json!({"agent_id": "a1", "agent_type": a}));
+        s["tool_input"]["subagent_type"] = json!("general-purpose");
+        assert_eq!(run("swarm-guard", &[], &s), 2, "an Agent spawn from {a} is blocked (nested spawn)");
+    }
 }

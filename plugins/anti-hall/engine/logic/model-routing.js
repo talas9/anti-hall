@@ -101,7 +101,13 @@ function mrSteer(description, prompt, subagentType) {
   var from = ah.cfg('model_routing.steer_from_types');
   if (from.indexOf(jx.asciiLower(subagentType)) < 0) return null;
   var rows = ah.cfg('model_routing.steer_rows');
-  var tokens = mrTokenize(description + '\n' + jx.sliceUnits(prompt, ah.cfgNum('model_routing.steer_prompt_chars')));
+  var brief = description + '\n' + jx.sliceUnits(prompt, ah.cfgNum('model_routing.steer_prompt_chars'));
+  // a review seat is never steered (it is the reviewer's job, whatever work words the subject carries)
+  if (ah.re.test(ah.cfg('model_routing.explore_hint_skip_re').reviewer, 'r', brief)) return null;
+  var reviewTokens = mrTokenize(brief);
+  if (mrSig(reviewTokens, new Set(reviewTokens), 'advisor.review_signals') > 0) return null;
+  // a negated instruction ('do not deploy') names work the brief forbids: it must not steer to the role that does it
+  var tokens = mrTokenize(brief.replace(jx.re('model_routing.steer_negated_re', 'gi'), ' '));
   var set = new Set(tokens);
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i], hit = false, vetoed = false, j;
@@ -164,6 +170,10 @@ function mrParentModel(p) {
   return fam !== null ? fam : ah.cfg('telemetry.inherit_prefix') + 'unknown';
 }
 
+// A role steer is an advisory: the spawn runs on the model it asked for (an inherited one resolves to the parent's), the suggested
+// agent's model alias rides recommended_tier.
+function mrRequestedModel(requested, parent) { return requested.indexOf(ah.cfg('telemetry.inherit_prefix')) === 0 ? parent : requested; }
+
 function mrSelected(requested, parent, recommended, outcome) {
   var prefix = ah.cfg('telemetry.inherit_prefix');
   if ((outcome === 'down' || outcome === 'up') && mrRank(recommended) !== null) return recommended;
@@ -183,7 +193,7 @@ function mrRouted(v, p, input, cls, recommended, outcome) {
       verdict: v,
       meta: [{
         requested_model: requested, parent_model: parent, task_class: cls, recommended_tier: recommended,
-        selected_model: mrSelected(requested, parent, recommended, outcome), outcome: outcome, spawn_key: mrRouteKey(p, input.subagentType),
+        selected_model: cls === 'steer' ? mrRequestedModel(requested, parent) : mrSelected(requested, parent, recommended, outcome), outcome: outcome, spawn_key: mrRouteKey(p, input.subagentType),
         delegate: outcome === 'down' && blocked, blocked: blocked,
       }],
     },
