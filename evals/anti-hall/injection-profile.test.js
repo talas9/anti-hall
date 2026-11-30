@@ -10,6 +10,13 @@ const P = require('./injection-profile.js');
 
 const PLUGIN = path.join(__dirname, '..', '..', 'plugins', 'anti-hall');
 
+// The profiler runs each hook script as a node command from hooks.registry.json on synthetic payloads. Since 2026-10-23 the registry
+// lists the thin client (`ah-hook <Event>`; the engine runs the scripts) and the payload fixtures went with the Node test suite
+// (d0aecf83f), so every scenario is skipped and the scenario-dependent checks cannot hold. Skip them with the reason, not fail.
+const SKIP_RUN = fs.existsSync(path.join(__dirname, '..', '..', 'tests', 'fixtures', 'cost-trim', 'payloads'))
+  ? false
+  : 'hook scenarios cannot run: the payload fixtures and node hook commands were retired (engine runs hooks); the profiler needs an engine-backed runner';
+
 test('REP_ROOT is exactly 64 chars and expandRoot uses it', () => {
   assert.equal(P.REP_ROOT.length, 64);
   assert.equal(P.charsOf('<ROOT>/x'), 64 + 2);
@@ -54,7 +61,7 @@ test('frontmatterScalars: counting rule unquotes description + when_to_use', () 
   assert.equal(f.when_to_use, "it's");
 });
 
-test('profile of this checkout: sizes sane, self-checks pass, identity gate, deterministic', () => {
+test('profile of this checkout: sizes sane, self-checks pass, identity gate, deterministic', { skip: SKIP_RUN }, () => {
   const rep = P.profile(PLUGIN, PLUGIN, { determinism: true });
   for (const side of ['before', 'after']) {
     const bad = rep.selfChecks[side].filter((c) => !c.ok);
@@ -69,7 +76,7 @@ test('profile of this checkout: sizes sane, self-checks pass, identity gate, det
   assert.equal(rep.gate.pass, false);
 });
 
-test('gate passes a genuine reduction and fails a channel increase', () => {
+test('gate passes a genuine reduction and fails a channel increase', { skip: SKIP_RUN }, () => {
   const base = P.profileCheckout(PLUGIN, {});
   const clone = JSON.parse(JSON.stringify(base));
   for (const sc of Object.values(clone.scenarios)) {
