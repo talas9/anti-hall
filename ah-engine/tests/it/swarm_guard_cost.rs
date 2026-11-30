@@ -81,6 +81,9 @@ fn run(home: &Path, args: &[&str], stdin: &str, extra: &[(&str, &str)]) -> (i32,
         .current_dir(home)
         .env("AH_ENGINE_DIR", home.join("engine-state"))
         .env("AH_ENGINE_PLUGIN_ROOT", Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
+        // env_clear drops the test-build limits `.cargo/config.toml` sets (script CPU time, `ah.exec` scale): forward them so a debug
+        // binary gets the same sizing every other cargo-run test gets; `extra` still overrides
+        .envs(["AH_ENGINE_SCRIPT_TIME_MS", "AH_ENGINE_SCRIPT_EXEC_SCALE"].iter().filter_map(|k| std::env::var(k).ok().map(|v| (*k, v))))
         .envs(extra.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

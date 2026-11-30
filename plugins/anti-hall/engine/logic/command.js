@@ -4749,7 +4749,7 @@ function mainFlow(payload) {
   const heavyNow = isHeavyCommand(command);
   wrapScript.count(S);
   if (!heavyNow) return 'allow';
-  if (guarded(() => settingsGet('guards', 'allowReadOnlyVerify') !== false && isBoundedScriptRun(command))) return 'allow';
+  if (guarded(() => settingsGet('guards', 'allowReadOnlyVerify') !== false && settingsGet('guards', 'allowReadOnlyVerifyScripts') !== false && isBoundedScriptRun(command))) return 'allow';
   if (guarded(() => settingsGet('guards', 'allowReadOnlyVerify') !== false && isBoundedVerificationCommand(command, { payload: payload }))) return 'allow';
   if (guarded(() => {
     if (settingsGet('guards', 'projectCommandAllow') !== false) {
