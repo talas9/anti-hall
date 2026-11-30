@@ -512,7 +512,7 @@ value = { section = "guards", key = "outputVerifyGuard", env = "ANTIHALL_OUTPUT_
 
 [output_verify.once_setting]
 doc = "Where the once-per-turn switch is read from (guards.outputVerifyOncePerTurn, default on)."
-value = { section = "guards", key = "outputVerifyOncePerTurn", env = "ANTIHALL_OUTPUT_VERIFY_ONCE_PER_TURN", aliases = [], option = "", default = false }
+value = { section = "guards", key = "outputVerifyOncePerTurn", env = "ANTIHALL_OUTPUT_VERIFY_ONCE_PER_TURN", aliases = [], option = "", default = true }
 
 [output_verify.jev_id]
 doc = "The Jev integration id of the shadow question asked for each test-runner output."
