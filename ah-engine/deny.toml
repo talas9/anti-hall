@@ -24,6 +24,11 @@ confidence-threshold = 0.9
 name = "notify"
 allow = ["CC0-1.0"]
 
+# xxhash-rust is Boost Software License 1.0, permissive, OSI-approved; via notify 9. Allowed for that crate only.
+[[licenses.exceptions]]
+name = "xxhash-rust"
+allow = ["BSL-1.0"]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
