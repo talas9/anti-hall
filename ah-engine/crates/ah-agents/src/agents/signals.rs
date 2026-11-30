@@ -737,6 +737,13 @@ fn idle_no_agents(env: &Env, a: &Agent, st: &State, tasks: &[Task], now: u64) ->
     Some((open.len() as u64, joined(&open, num(c, "tasks_shown"), c.str_field("joiner"))))
 }
 
+/// Whether a child's last line is a claim of running or background work (`nudges.idle_wake_claims`): the wording half of `false_claim`,
+/// read by the idle-agent sweep so it skips a waiting teammate only when this signal owns the condition.
+pub fn claims_wake(line: &str) -> bool {
+    let low = line.to_lowercase();
+    defaults::list("nudges.idle_wake_claims").iter().any(|p| low.contains(&p.to_lowercase()))
+}
+
 /// GH #515: an idle child whose last line claims running or background work, with no call in flight, no build or background shell
 /// and no output for `claim_ms`. Evidence: the idle seconds; text: the line.
 fn false_claim(env: &Env, a: &Agent, now: u64) -> Option<Raised> {
@@ -745,8 +752,7 @@ fn false_claim(env: &Env, a: &Agent, now: u64) -> Option<Raised> {
         return None;
     }
     let line = a.said.last()?;
-    let low = line.to_lowercase();
-    if !defaults::list("nudges.idle_wake_claims").iter().any(|p| low.contains(&p.to_lowercase())) {
+    if !claims_wake(line) {
         return None;
     }
     if env.act {
