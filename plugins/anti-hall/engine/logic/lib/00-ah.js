@@ -307,6 +307,13 @@ var ah = {
       if (matches === undefined) matches = ix.byName.get(id);
       return matches !== undefined && matches.some(function (r) { return r.known === true && r.idle === true; });
     },
+    // true when a tracker row of the agent `id` (an id, else a name) has a last line the tracker's false_claim signal reads as a claim of
+    // running or background work (nudges.idle_wake_claims): the one condition the tracker owns for a waiting teammate.
+    trackedClaim: function (id, rows) {
+      var ix = ah.transcript.trackedIndex(rows), matches = ix.byId.get(id);
+      if (matches === undefined) matches = ix.byName.get(id);
+      return matches !== undefined && matches.some(function (r) { return r.claim === true; });
+    },
     // Like `agents`, but only the default window (the Node `runningAgents`): no widening, and an empty window is an empty list.
     agentsWindow: function (p) { return JSON.parse(ahHost.agentsWindow(p)); },
     // The last lines of a file with their byte offsets: {lines: [[offset, text|null]]} (text null: over lineMax, or not UTF-8), or null.
