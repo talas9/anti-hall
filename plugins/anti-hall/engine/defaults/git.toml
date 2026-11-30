@@ -1081,6 +1081,10 @@ value = ["o", "O"]
 doc = "A variable assignment word (name=value, d=${d%/}). Where a program is expected (a command run by its path) it is no script path; after bash, sh or source it is a script name like any other."
 value = "^[A-Za-z_][A-Za-z0-9_]*\\+?="
 
+[git.script_binary_run_re]
+doc = "A program run by a path that holds a NUL byte (compiled) is no shell script, but its printable runs are still checked for an AI credit trailer: this pattern (global) picks the runs out of the file, one per line."
+value = "[\\x20-\\x7e\\t]{12,}"
+
 [git.script_ext_re]
 doc = "File name endings that mark a script: a program run by a path that cannot be resolved (a variable in it) is named in the unchecked advisory only when its name ends so."
 value = "\\.(?:sh|bash|zsh|ksh|py|rb|pl|js|mjs|cjs|ts)$"
