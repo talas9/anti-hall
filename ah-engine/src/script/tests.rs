@@ -1018,6 +1018,28 @@ mod swarm {
         assert!(advisory(call(&h, &writer, T0 + 1, Some(8.0 * GB), 16.0 * GB)).is_none(), "silent under a no-worktrees rule");
     }
 
+    // A4: the anti-hall read-only role agents (lower-case, plugin prefix kept: the form the guard compares) are no writers
+    #[test]
+    fn the_anti_hall_read_only_roles_are_no_shared_tree_writers() {
+        let h = swarm_home("sw-roles");
+        std::fs::write(format!("{h}/.anti-hall/settings.json"), r#"{"guards":{"maxConcurrentAgents":0}}"#).unwrap();
+        let busy = transcript(&h, json!({"subagent_type": "general-purpose", "prompt": "fix it"}));
+        let mut n = 0u64;
+        let mut quiet = |agent: &str| {
+            n += 1;
+            let p = json!({"tool_name": "Agent", "tool_input": {"subagent_type": agent}, "transcript_path": busy, "cwd": h});
+            advisory(call(&h, &p, T0 + n, Some(8.0 * GB), 16.0 * GB)).is_none()
+        };
+        for role in ["anti-hall:AH-reviewer", "anti-hall:AH-critic", "anti-hall:AH-auditor", "anti-hall:AH-investigator", "anti-hall:AH-verifier"] {
+            assert!(quiet(role), "{role} is read-only: no worktree advice next to a running writer");
+        }
+        assert!(!quiet("anti-hall:AH-worker"), "a worker still gets the advice");
+        // and a running read-only role is no writer for the next spawn
+        let reader = transcript(&h, json!({"subagent_type": "anti-hall:AH-investigator", "prompt": "find the cause"}));
+        let p = json!({"tool_name": "Agent", "tool_input": {"subagent_type": "anti-hall:AH-worker"}, "transcript_path": reader, "cwd": h});
+        assert!(advisory(call(&h, &p, T0 + 50, Some(8.0 * GB), 16.0 * GB)).is_none(), "a running investigator is no writer");
+    }
+
     #[test]
     fn the_advisory_is_silent_whenever_node_is_silent() {
         let h = swarm_home("sw-quiet");
