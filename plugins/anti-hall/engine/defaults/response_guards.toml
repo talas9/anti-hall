@@ -68,7 +68,7 @@ doc = "Where the on/off switch is read from (guards.speculationGuard, default on
 value = { section = "guards", key = "speculationGuard", env = "", aliases = [], option = "guards_speculation_guard", default = true }
 
 [speculation_guard.inference_setting]
-doc = "Scan causal claims for evidence. The switch of the causal-claim scan (guards.inferenceCheck, default off); the scan reads tool evidence (the inference logic file) and, with the switch on, blocks once per reply a confident causal claim that no tool result supports."
+doc = "Scan causal claims for evidence. The switch of the causal-claim scan (guards.inferenceCheck, default off: it flagged 3.8% of 3,276 real final replies, mostly design rationale 'X because Y', so field precision is far below 0.9 although the 84-case synthetic corpus is 100% precise; turn it on only after the rationale false positives are fixed); the scan reads tool evidence (the inference logic file) and, with the switch on, blocks once per reply a confident causal claim that no tool result supports."
 value = { section = "guards", key = "inferenceCheck", env = "ANTIHALL_INFERENCE_CHECK", aliases = [], option = "", default = false }
 
 [speculation_guard.state_prefix]
@@ -154,7 +154,6 @@ value = ["must be", "should be"]
 [speculation_guard.ack_ci]
 doc = "Regex sources (case-insensitive) of the acknowledgments that make hedging honest: any one in the reply lifts the block. The last two rows cover a hedge word that only describes someone else's content (GH #933): a hypothesis the reply rules out ('rules out X as the likely cause') and what another agent will report ('will report ... the likely code'). Each needs the whole shape in one line, so a bare 'the likely cause is X' is still a guess."
 value = [
-  '\bverified\b',
   '''i don'?t know\b''',
   '''haven'?t checked\b''',
   '\bnot verified\b',
@@ -163,8 +162,6 @@ value = [
   '''i'?ll check\b''',
   '\bi will check\b',
   '\bneed to confirm\b',
-  '\bto confirm\b',
-  '\brunning\b',
   '\bper the data\b',
   '\bthe data shows\b',
   '\b(?:rules?|ruled|ruling)\s+out\b[^\n]{0,160}?\bas\s+(?:the|a|an)\s+(?:(?:most|more)\s+)?likely\b',
@@ -172,9 +169,9 @@ value = [
 ]
 
 [speculation_guard.ack_local_ci]
-doc = "Regex sources (case-insensitive) matched against the text AFTER a hedge word (GH #486): a label attached to the hedged phrase. After the hedge word come at most 3 plain words (the hedged phrase), then a comma, dash or opening bracket (spaces and tabs only, never a line break), then the label, and the label must END the clause (full stop, closing bracket, ! or ?, or the end of the text). 'probably DNS (unverified)', 'probably DNS - not yet proven.', 'likely the cache, my inference.' A label later in the sentence, after other words ('probably DNS, but the ticket is unconfirmed'), before the hedge, or in another sentence covers nothing. Unlike ack_ci, which covers the whole reply."
+doc = "Regex sources (case-insensitive) matched against the text AFTER a hedge word (GH #486): a label attached to the hedged phrase. After the hedge word come at most 3 plain words (the hedged phrase), then a comma, dash or opening bracket (spaces and tabs only, never a line break), then the label, and the label must END the clause (full stop, closing bracket, ! or ?, or the end of the text). 'probably DNS (unverified)', 'probably DNS - not yet proven.', 'likely the cache, my inference.' A label later in the sentence, after other words ('probably DNS, but the ticket is unconfirmed'), before the hedge, or in another sentence covers nothing. Also 'probably DNS (verified)', 'likely the cache, to confirm', 'probably DNS, running it now' (GH rules-r1: a bare 'verified', 'running' or 'to confirm' elsewhere in the reply no longer lifts a hedge). Unlike ack_ci, which covers the whole reply."
 value = [
-  '^(?:[ \t]+[\w\x27/]+){0,3}[ \t]*[,(\[—–-][ \t]*[*_]*(?:(?:and|but|though)[ \t]+)?(?:(?:that|this|it)[ \t]+(?:is|remains|stays)[ \t]+)?(?:not[ \t]+(?:yet[ \t]+)?(?:proven|confirmed)|unproven|unconfirmed|(?:my|an)[ \t]+inference)[*_]*[ \t]*(?:[.)\]!?]|$)',
+  '^(?:[ \t]+[\w\x27/]+){0,3}[ \t]*[,(\[—–-][ \t]*[*_]*(?:(?:and|but|though)[ \t]+)?(?:(?:that|this|it)[ \t]+(?:is|remains|stays)[ \t]+)?(?:not[ \t]+(?:yet[ \t]+)?(?:proven|confirmed)|unproven|unconfirmed|(?:my|an)[ \t]+inference|verified|to[ \t]+confirm|running(?:[ \t]+[\w\x27]+){0,3})[*_]*[ \t]*(?:[.)\]!?]|$)',
 ]
 
 [speculation_guard.ack_scope_re]
@@ -515,7 +512,7 @@ value = { section = "guards", key = "outputVerifyGuard", env = "ANTIHALL_OUTPUT_
 
 [output_verify.once_setting]
 doc = "Where the once-per-turn switch is read from (guards.outputVerifyOncePerTurn, default on)."
-value = { section = "guards", key = "outputVerifyOncePerTurn", env = "ANTIHALL_OUTPUT_VERIFY_ONCE_PER_TURN", aliases = [], option = "", default = true }
+value = { section = "guards", key = "outputVerifyOncePerTurn", env = "ANTIHALL_OUTPUT_VERIFY_ONCE_PER_TURN", aliases = [], option = "", default = false }
 
 [output_verify.jev_id]
 doc = "The Jev integration id of the shadow question asked for each test-runner output."

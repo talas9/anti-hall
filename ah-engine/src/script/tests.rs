@@ -847,6 +847,34 @@ fn a_command_over_the_classify_cap_is_blocked_within_the_runtime_budget() {
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
 }
 
+/// A plain `git fetch` only reads from the remote and is allowed in the main thread (command.read_only_subcommands no longer lists it, so
+/// isSafeGitFetch judges every fetch); one that rewrites or deletes local refs (`--prune`, `--force`, a `+` or `:` refspec) is still held.
+#[test]
+fn a_plain_git_fetch_is_allowed_and_a_ref_rewriting_fetch_is_held() {
+    let h = home("cmd-fetch");
+    let e = RequestEnv::from_pairs([
+        ("HOME", h.as_str()),
+        ("CLAUDE_CODE_ENTRYPOINT", "cli"),
+        ("DEVSWARM_REPO_ID", "r1"),
+        ("DEVSWARM_SOURCE_BRANCH", "feat"),
+        ("ANTIHALL_INGEST_DRY_RUN", "1"),
+    ]);
+    let proj = format!("{h}/proj");
+    std::fs::create_dir_all(format!("{proj}/.git/refs/heads")).unwrap();
+    std::fs::write(format!("{proj}/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    let held = |c: &str| {
+        let p = json!({"tool_name": "Bash", "session_id": "s", "cwd": proj, "tool_input": {"command": c}});
+        matches!(run_forced("command", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    for ok in ["git fetch origin", "git fetch -q origin", "git -C /tmp/x fetch origin"] {
+        assert!(!held(ok), "{ok} is read-only toward the tree");
+    }
+    for bad in ["git fetch --prune origin", "git fetch -p", "git fetch origin +main:main", "git fetch --force origin"] {
+        assert!(held(bad), "{bad} rewrites local refs");
+    }
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
 /// The git guard asks for the same segments again and again (aliases, backstops, runners, shell definitions); the tokenizer and the
 /// segment splitter are kept per call, so a repeated question is not a second scan. `interpreter_polls` counts the interpreter's
 /// work on a fixed scale (a clock would make the test depend on the load of the machine).
@@ -3161,19 +3189,27 @@ fn uncommitted_guard_blocks_a_subagent_edit_past_the_line_and_a_commit_lifts_it(
     std::fs::write(format!("{repo}/a.txt"), "x\n").unwrap();
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "init"]);
-    let edit = |agent: Option<&str>| {
-        let mut p = json!({"tool_name": "Edit", "cwd": repo, "tool_input": {"file_path": "a.txt"}});
+    let edit_file = |agent: Option<&str>, kind: Option<&str>, file: &str| {
+        let mut p = json!({"tool_name": "Edit", "cwd": repo, "tool_input": {"file_path": file}});
         if let Some(a) = agent {
             p["agent_id"] = json!(a);
         }
+        if let Some(k) = kind {
+            p["agent_type"] = json!(k);
+        }
         run_forced("uncommitted-guard", &p, &e)
     };
+    let edit = |agent: Option<&str>| edit_file(agent, None, "a.txt");
     let blocked = |v: Option<Option<Verdict>>| matches!(v, Some(Some(Verdict::Exact(x))) if x.code == 2);
     assert!(!blocked(edit(Some("s1"))), "a clean worktree");
     std::fs::write(format!("{repo}/big.txt"), "line\n".repeat(400)).unwrap();
-    assert!(!blocked(edit(Some("s1"))), "a count under the soft line is trusted for the cache TTL");
+    assert!(!blocked(edit(Some("s1"))), "another agent's 400 untracked lines are not s1's: only files s1 edited count");
     std::fs::remove_dir_all(format!("{h}/.anti-hall/uncommitted")).unwrap();
-    assert!(blocked(edit(Some("s1"))), "400 untracked lines");
+    assert!(!blocked(edit(Some("s1"))), "still not s1's after the cache is gone");
+    assert!(!blocked(edit_file(Some("s1"), None, "big.txt")), "the first edit of big.txt is judged on the files edited before it");
+    assert!(blocked(edit(Some("s1"))), "s1 has now edited big.txt: its 400 untracked lines count");
+    assert!(!blocked(edit_file(Some("s2"), None, "a.txt")), "a second agent in the same tree is not blamed for s1's file");
+    assert!(!blocked(edit_file(Some("s1"), Some("anti-hall:ah-mechanic"), "a.txt")), "a mechanic is warned, never blocked");
     assert!(!blocked(edit(None)), "the main session is never judged");
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "work"]);

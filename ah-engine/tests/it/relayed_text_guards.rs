@@ -52,6 +52,23 @@ fn speculation_guard_still_fires_on_own_unverified_claims() {
     }
 }
 
+/// A bare "verified", "running" or "to confirm" elsewhere in the reply must not lift a hedge; a label on the hedged phrase does.
+#[test]
+fn speculation_guard_ack_words_are_local_labels() {
+    let held = [
+        "Tests probably pass; running it next.",
+        "The cause is probably the cache. I verified nothing else yet, but a retry is running.",
+        "It is likely the parser; to confirm, ask me later.",
+    ];
+    for (i, t) in held.iter().enumerate() {
+        assert!(blocked("speculation-guard", t, 40 + i), "held: {t}");
+    }
+    let allowed = ["The cause is probably the cache, to confirm.", "Probably the parser (verified).", "Likely the cache, running it now."];
+    for (i, t) in allowed.iter().enumerate() {
+        assert!(!blocked("speculation-guard", t, 50 + i), "allowed: {t}");
+    }
+}
+
 #[test]
 fn claim_evidence_ignores_instructions_to_make_sure() {
     let cases = [

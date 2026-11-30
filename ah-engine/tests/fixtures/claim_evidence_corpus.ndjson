@@ -261,3 +261,12 @@
 {"text":"Live Activity is Live Activity, a name not a claim.","expect":"allow","source":"live-feature-name-2026-11-20"}
 {"text":"The new service is live.","expect":"block","source":"live-feature-name-2026-11-20"}
 {"text":"The release is now live on prod.","expect":"block","source":"live-feature-name-2026-11-20"}
+{"text": "The guard fired on 'the change is merged' in that reply.", "expect": "allow", "source": "rules-r1"}
+{"text": "A misfire on ‘tests pass’ was filed.", "expect": "allow", "source": "rules-r1"}
+{"text": "The guard held on \"CI is green\" even though that was a quote.", "expect": "allow", "source": "rules-r1"}
+{"text": "The guard flagged 'the build passes' as a claim.", "expect": "allow", "source": "rules-r1"}
+{"text": "The phrase 'the change is merged' holds now.", "expect": "block", "source": "rules-r1"}
+{"text": "Verifier reported: 410 tests pass.", "expect": "allow", "source": "rules-r1"}
+{"text": "The bot said: CI is green.", "expect": "allow", "source": "rules-r1"}
+{"text": "Result: 410 tests pass.", "expect": "block", "source": "rules-r1"}
+{"text": "410 tests pass.", "expect": "block", "source": "rules-r1"}
