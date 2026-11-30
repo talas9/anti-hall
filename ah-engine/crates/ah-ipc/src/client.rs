@@ -1493,7 +1493,13 @@ fn run_bytes(raw: Vec<u8>, unaskable: bool, fail_closed_unavailable: bool) -> Ou
     arm_risky_call(event_name.as_deref(), std::str::from_utf8(&raw).unwrap_or_default());
     let text = std::str::from_utf8(&raw).ok();
     if !unaskable && let Some(raw) = text {
-        if let Some(body) = engine_attempt(raw, &cfg)
+        // a guard event's call waits for a daemon that is still starting (client.cold_guard_wait_ms) instead of being answered with
+        // nothing, as the dispatcher's own ask does (ask_daemon_for): unmarked, a cold start passed every guard call, a force push too,
+        // with one notice per session and silently after it (#885)
+        set_guard_call(event_name.as_deref().is_some_and(guarded));
+        let body = engine_attempt(raw, &cfg);
+        set_guard_call(false);
+        if let Some(body) = body
             && let Some(o) = reply_outcome(body)
         {
             return o;
