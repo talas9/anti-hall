@@ -565,13 +565,14 @@ mod tests {
                 "engine-role-guard",
                 "broad-kill-guard",
                 "burn-breaker",
+                "uncommitted-guard",
                 "queued-wait-guard",
                 "lane-test-guard",
                 "wide-search-guard",
                 "cache-ttl-wait-guard",
                 "switch-notice"
             ],
-            "the Bash entries a built-in check answers, in hooks.json order"
+            "the Bash entries a built-in check answers, in dispatch.toml row order (uncommitted-guard only records the write on a Bash call)"
         );
         let (id, a) = got.iter().find(|(id, _)| id == "git-guard").unwrap();
         assert_eq!(id, "git-guard");
