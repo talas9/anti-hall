@@ -5348,13 +5348,14 @@ fn a_digest_line_whose_rule_switch_is_off_is_left_out_and_all_on_keeps_every_lin
     let mut checked = 0;
     for r in rows.iter().filter(|r| r["tier"] == "essential") {
         let src = r["source"].as_str().unwrap();
-        let line = digest_of(src, "claude");
         let hosts = r.get("hosts").and_then(|v| v.as_array()).map(|a| a.iter().any(|h| h == "claude")).unwrap_or(true);
-        if hosts {
-            assert!(all.contains(&line), "all on: {} missing", r["id"]);
+        if !hosts {
+            continue; // a Codex-only row has no Claude digest line (its own test is below)
         }
+        let line = digest_of(src, "claude");
+        assert!(all.contains(&line), "all on: {} missing", r["id"]);
         let setting = r["setting"].as_str().unwrap_or_default();
-        if setting.is_empty() || !hosts {
+        if setting.is_empty() {
             continue;
         }
         for one in setting.split(defaults::text("guard_rules.setting_sep")) {
