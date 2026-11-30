@@ -375,6 +375,12 @@ doc = "Most snapshot files kept in the snapshot directory; the sweep removes the
 value = 200
 min = 1
 
+[transcript.snapshot_sync]
+doc = "1: a transcript snapshot is fsynced before its atomic rename (survives a power cut, costs several milliseconds per eviction on macOS); 0: it is not (a reader never sees a half-written file, and a torn snapshot is rejected and the index is rebuilt from the transcript)."
+value = 0
+min = 0
+max = 1
+
 [transcript.snapshot_version]
 doc = "Version of the snapshot format; a snapshot of another version is ignored."
 value = 1

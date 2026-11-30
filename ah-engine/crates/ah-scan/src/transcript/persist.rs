@@ -114,7 +114,9 @@ pub(super) fn write(dir: &Path, path: &Path, s: &Session, max: usize) -> Wrote {
     if std::fs::create_dir_all(dir).is_err() {
         return Wrote::Failed;
     }
-    match crate::atomic::write(file_for(dir, path), bytes) {
+    // the snapshot is a cache the transcript rebuilds (a torn one is rejected by `read`): fsync only when the setting asks (an eviction on the hook path paid a full fsync, ~5 ms on macOS)
+    let style = crate::atomic::Style { skip_sync: defaults::num("transcript.snapshot_sync") == 0, ..crate::atomic::Style::default() };
+    match crate::atomic::write_styled(file_for(dir, path), bytes, style) {
         Ok(()) => Wrote::Yes,
         Err(_) => Wrote::Failed,
     }
