@@ -22,9 +22,13 @@
 # plus one and the headroom is the Linux-only set, so every host stays inside [base - 1, base + headroom].
 # 2026-10-15 (#195, config overlay): arc-swap =1.9.1 adds 2 measured crates (arc-swap, its rustversion proc-macro): macOS arm64
 # 60 -> 62, so base_crates 61 -> 63 and max_crates 67 -> 69. Reason: the A/B in Cargo.toml (a contended read 84 ns against 733 ns).
-base_crates = 63
+# 2026-11-30 (notify 9.0.0, #1066): per-host counts measured by `cargo tree` (engine and path crates excluded): macOS 65, Linux
+# x86_64 73. The Linux-only set is 8 crates: notify, notify-types, inotify, inotify-sys, mio, walkdir, same-file, xxhash-rust (new
+# with notify 9). Per the formula above, base_crates = macOS + 1 = 66 and approved_headroom = 8, so max_crates = 74. dev had
+# drifted to 72 on Linux (budget 69) unnoticed because the test only counted the host graph; it now also counts the Linux graph.
+base_crates = 66
 # Crates approved but not yet in the tree; the headroom covers their own entries only.
 approved = []
-approved_headroom = 6
+approved_headroom = 8
 # The limit the test enforces: base_crates + approved_headroom.
-max_crates = 69
+max_crates = 74
