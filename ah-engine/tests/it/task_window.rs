@@ -86,9 +86,13 @@ impl Scratch {
     }
 
     fn run(&self, payload: &Value, env: &[(&str, &str)]) -> String {
+        self.run_check("tasklist-hygiene", payload, env)
+    }
+
+    fn run_check(&self, check: &str, payload: &Value, env: &[(&str, &str)]) -> String {
         let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
         let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
-        c.args(["check", "tasklist-hygiene"])
+        c.args(["check", check])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", self.home())
@@ -129,6 +133,128 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         ah_engine::discard::harmless(std::fs::remove_dir_all(&self.dir));
     }
+}
+
+impl Scratch {
+    /// The transcript lines of background agents named `names` (agent `i` has the id `a00000000000000{i}`), launched by this session.
+    fn launch(&self, names: &[&str]) {
+        let ts = "2999-01-01T00:00:00.000Z";
+        let mut t = std::fs::read_to_string(self.transcript()).unwrap();
+        for (i, n) in names.iter().enumerate() {
+            let launch = json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": format!("toolu_ag{i}"), "name": "Agent", "input": {"description": format!("{n} work"), "name": n, "prompt": "p", "run_in_background": true}}]}, "timestamp": ts});
+            let text = format!("Async agent launched successfully. (internal metadata)\nagentId: a00000000000000{i} (internal ID)\nThe agent is working in the background.\noutput_file: /tmp/x/a00000000000000{i}.output\n");
+            let res = json!({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": format!("toolu_ag{i}"), "type": "tool_result", "content": [{"type": "text", "text": text}]}]}, "timestamp": ts});
+            t.push_str(&format!("{launch}\n{res}\n"));
+        }
+        std::fs::write(self.transcript(), t).unwrap();
+    }
+
+    /// The tracker's proof that the agents of `launch` are live: a fresh subagent transcript and a tracker row each. Without it their
+    /// liveness is unknown and they free no window slot.
+    fn track(&self, names: &[&str]) {
+        let home = self.home();
+        let mut st = ah_engine::agents::State::default();
+        for (i, n) in names.iter().enumerate() {
+            let id = format!("a00000000000000{i}");
+            let rel = format!(".claude/projects/p/{SID}/subagents/agent-{id}.jsonl");
+            std::fs::create_dir_all(home.join(&rel).parent().unwrap()).unwrap();
+            std::fs::write(home.join(&rel), format!("{}\n", json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "working"}]}}))).unwrap();
+            let a = ah_engine::agents::Agent {
+                id: id.clone(),
+                kind: "subagent".into(),
+                parent: SID.into(),
+                name: format!("{n} work"),
+                cwd: home.to_string_lossy().into_owned(),
+                path: home.join(&rel).to_string_lossy().into_owned(),
+                ..Default::default()
+            };
+            st.agents.insert(id, a);
+        }
+        std::fs::create_dir_all(home.join(".anti-hall/agent-tracker")).unwrap();
+        std::fs::write(home.join(".anti-hall/agent-tracker/state.json"), serde_json::to_string(&st).unwrap()).unwrap();
+    }
+}
+
+impl Scratch {
+    /// A teammate `name` that ended its turn `age_min` minutes ago (idle between turns): a tracker row and a transcript whose last line is
+    /// an end_turn assistant message stamped then.
+    fn track_idle_teammate(&self, name: &str, age_min: u64) {
+        let home = self.home();
+        let at_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 - age_min * 60_000;
+        let (days, rem) = ((at_ms / 86_400_000) as i64, at_ms % 86_400_000);
+        let z = days + 719_468;
+        let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let (doy, y) = (doe - (365 * yoe + yoe / 4 - yoe / 100), yoe + era * 400);
+        let mp = (5 * doy + 2) / 153;
+        let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+        let ts = format!("{:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", y + i64::from(m <= 2), rem / 3_600_000, rem / 60_000 % 60, rem / 1000 % 60);
+        let id = format!("mate-{name}");
+        let rel = format!(".claude/projects/p/{SID}/subagents/agent-{id}.jsonl");
+        std::fs::create_dir_all(home.join(&rel).parent().unwrap()).unwrap();
+        let line = json!({"type": "assistant", "timestamp": ts, "message": {"stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]}});
+        std::fs::write(home.join(&rel), format!("{line}\n")).unwrap();
+        let a = ah_engine::agents::Agent {
+            id: id.clone(),
+            kind: "teammate".into(),
+            parent: SID.into(),
+            name: name.into(),
+            cwd: home.to_string_lossy().into_owned(),
+            path: home.join(&rel).to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        let mut st = ah_engine::agents::State::default();
+        st.agents.insert(id, a);
+        std::fs::create_dir_all(home.join(".anti-hall/agent-tracker")).unwrap();
+        std::fs::write(home.join(".anti-hall/agent-tracker/state.json"), serde_json::to_string(&st).unwrap()).unwrap();
+    }
+}
+
+/// Slice B1 review: an idle teammate covers the task it owns only `agent_tracker.limits.idle_cover_ms` (45 min) after its last output.
+/// Four plain tasks plus one it owns: covered, the owned one is free (4 of 5, a create passes); past the bound, it counts (5 of 5, blocked).
+#[test]
+fn an_idle_teammate_covers_its_task_only_up_to_the_idle_cover_bound() {
+    for (age_min, covered) in [(30_u64, true), (50, false)] {
+        let s = Scratch::new(&format!("idlecover{age_min}"));
+        s.live(&[
+            ("1", "T-1 [P1] Owned", "in_progress", "mate-a"),
+            ("2", "T-2 [P1] Plain", "pending", ""),
+            ("3", "T-3 [P1] Plain two", "pending", ""),
+            ("4", "T-4 [P1] Plain three", "pending", ""),
+            ("5", "T-5 [P1] Plain four", "pending", ""),
+        ]);
+        s.track_idle_teammate("mate-a", age_min);
+        let out = s.create("T-6 [P1] More");
+        assert_eq!(!blocked(&out), covered, "idle {age_min} min: covered={covered}: {out}");
+    }
+}
+
+/// Review P1: the idle-cover bound belongs to task coverage only. A teammate idle 50 min (past the 45 min cover bound) is still an idle
+/// tracker row, so the idle-agent sweep still names it; it never drops out as `not_idle`.
+#[test]
+fn a_teammate_idle_past_the_cover_bound_is_still_named_by_the_idle_sweep() {
+    let s = Scratch::new("sweepidle");
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 - 50 * 60_000;
+    let iso = |ms: u64| {
+        let (days, rem) = ((ms / 86_400_000) as i64, ms % 86_400_000);
+        let z = days + 719_468;
+        let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let (doy, y) = (doe - (365 * yoe + yoe / 4 - yoe / 100), yoe + era * 400);
+        let mp = (5 * doy + 2) / 153;
+        let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+        format!("{:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", y + i64::from(m <= 2), rem / 3_600_000, rem / 60_000 % 60, rem / 1000 % 60)
+    };
+    let body = json!({"type": "idle_notification", "from": "mate-a", "timestamp": iso(ms)});
+    let lines = [
+        json!({"type": "assistant", "timestamp": iso(ms - 60_000), "message": {"content": [{"type": "tool_use", "id": "tu1", "name": "Agent", "input": {}}]}}),
+        json!({"type": "user", "timestamp": iso(ms - 50_000), "toolUseResult": {"status": "teammate_spawned", "name": "mate-a", "agent_id": "amate-a-4e73c1cee12244e6", "teammate_id": "mate-a@t"}, "message": {"content": [{"type": "tool_result", "tool_use_id": "tu1", "content": "s"}]}}),
+        json!({"type": "user", "timestamp": iso(ms), "message": {"role": "user", "content": format!("<teammate-message teammate_id=\"mate-a\">\n{body}\n</teammate-message>")}}),
+    ];
+    std::fs::write(s.transcript(), lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+    s.track_idle_teammate("mate-a", 50);
+    let out = s.run_check("idle-agent-sweep", &json!({"hook_event_name": "UserPromptSubmit", "session_id": SID, "cwd": s.proj(), "transcript_path": s.transcript(), "prompt": "go"}), &[]);
+    assert!(out.contains("mate-a"), "the sweep names the long-idle teammate: {out}");
 }
 
 fn blocked(out: &str) -> bool {
@@ -399,6 +525,48 @@ fn a_taken_number_orders_renaming_the_live_holder() {
 /// A task a LIVE agent works (in progress, its owner names a running agent) is covered, not parked: its blockedOn is never refused or
 /// ordered deleted, and it does not count against the cap. A pending blocked task past the cap, and an in-progress task whose owner is
 /// a dead/unknown agent or the coordinator, are still ordered out (the true positives).
+/// Slice B3: the pair rule orders one task per live agent, so with six live agents (more than the window size) the window must not
+/// count the agents' own tasks, or the pairing TaskCreate deadlocks. A task no live agent owns still counts, and the switch off restores
+/// the old count.
+#[test]
+fn tasks_owned_by_live_agents_take_no_window_slot() {
+    let s = Scratch::new("agents6");
+    let names = ["lane-a", "lane-b", "lane-c", "lane-d", "lane-e", "lane-f"];
+    let tasks: Vec<(String, String, String, String)> = names.iter().enumerate().map(|(i, n)| ((i + 1).to_string(), format!("T-{} [P1] Work {n}", i + 1), "in_progress".to_string(), n.to_string())).collect();
+    let refs: Vec<(&str, &str, &str, &str)> = tasks.iter().map(|(a, b, c, d)| (a.as_str(), b.as_str(), c.as_str(), d.as_str())).collect();
+    s.live(&refs);
+    s.launch(&names);
+    s.track(&names);
+    let out = s.create("T-7 [P1] Pairing task");
+    assert!(!blocked(&out), "six live agents own six tasks: the seventh create is not refused: {out}");
+    let off = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject": "T-8 [P1] Another", "description": "d"})), &[("ANTIHALL_TASK_WINDOW_AGENT_OWNED_FREE", "0")]);
+    assert!(blocked(&off) && off.contains("window full"), "switch off: the old count: {off}");
+}
+
+/// Slice B3 review: one live owner frees at most `task_window.agent_owned_free_per_owner` (1) task, and an owner whose liveness is only
+/// the transcript's (no tracker row) frees none. Four tasks of one live agent plus two plain ones count 1 + 2 + ... = 5 of 5: full.
+#[test]
+fn one_owner_frees_one_task_and_unknown_liveness_frees_none() {
+    let s = Scratch::new("perowner");
+    s.live(&[
+        ("1", "T-1 [P1] A one", "in_progress", "lane-a"),
+        ("2", "T-2 [P1] A two", "in_progress", "lane-a"),
+        ("3", "T-3 [P1] A three", "in_progress", "lane-a"),
+        ("4", "T-4 [P1] A four", "in_progress", "lane-a"),
+        ("5", "T-5 [P1] Plain", "pending", ""),
+        ("6", "T-6 [P1] Plain two", "pending", ""),
+    ]);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    let out = s.create("T-7 [P1] More");
+    assert!(blocked(&out) && out.contains("window full (5/5)"), "four tasks of one live owner free exactly one: {out}");
+    let s2 = Scratch::new("unknownlive");
+    s2.live(&[("1", "T-1 [P1] A one", "in_progress", "lane-a"), ("2", "T-2 [P1] B", "pending", ""), ("3", "T-3 [P1] C", "pending", ""), ("4", "T-4 [P1] D", "pending", ""), ("5", "T-5 [P1] E", "pending", "")]);
+    s2.launch(&["lane-a"]);
+    let out2 = s2.create("T-6 [P1] More");
+    assert!(blocked(&out2), "a transcript-only (unknown liveness) owner frees nothing: {out2}");
+}
+
 #[test]
 fn a_running_agents_task_may_always_set_blocked_on() {
     let s = Scratch::new("running");

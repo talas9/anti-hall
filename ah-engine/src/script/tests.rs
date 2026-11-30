@@ -4646,6 +4646,111 @@ mod afk_mode {
         crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
     }
 
+    /// The same fixture as `live_teammate`, but the tracker row is a teammate that ended its turn (idle between turns: not gone, not
+    /// stopped, no call open), its transcript fresh.
+    fn idle_teammate(h: &str, name: &str, finished: bool) {
+        live_teammate(h, name);
+        let id = "a000000000000001";
+        let rel = format!("{h}/.claude/projects/p/s1/subagents/agent-{id}.jsonl");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        std::fs::write(&rel, format!("{}\n", json!({"type": "assistant", "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "waiting for the lead"}]}}))).unwrap();
+        let mut st: crate::agents::State = serde_json::from_str(&std::fs::read_to_string(format!("{h}/.anti-hall/agent-tracker/state.json")).unwrap()).unwrap();
+        let a = st.agents.get_mut(id).unwrap();
+        a.kind = "teammate".into();
+        a.name = name.into();
+        a.finished = finished;
+        a.last_output_ms = now;
+        std::fs::write(format!("{h}/.anti-hall/agent-tracker/state.json"), serde_json::to_string(&st).unwrap()).unwrap();
+    }
+
+    /// Slice B1: a task owned by a teammate that is idle between turns is attended (it is alive, only waiting for its next message), so
+    /// no-stop does not name it; once the teammate is stopped (finished) the task is idle work again.
+    #[test]
+    fn no_stop_does_not_name_a_task_owned_by_an_idle_live_teammate() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        for (finished, held) in [(false, false), (true, true)] {
+            let h = home(if finished { "afk-nostop-idle-stopped" } else { "afk-nostop-idle-live" });
+            drained();
+            idle_teammate(&h, "integ-0331", finished);
+            task_rec(&h, "1", json!({"subject": "[P0] release all", "status": "in_progress", "owner": "integ-0331"}));
+            run(&h, "UserPromptSubmit", json!({"prompt": "no stopping"}), &[]);
+            let o = out(&run(&h, "Stop", json!({}), &[]));
+            assert_eq!(o.contains("release all"), held, "finished={finished}: {o}");
+            crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+        }
+    }
+
+    /// Slice B6: the idle-agent sweep names (and orders stopped) only a teammate the tracker shows alive between turns. One the tracker
+    /// followed but knows as stopped, and one it has no row for while it follows others (removed), are not named; a teammate idle in the
+    /// tracker is. (A tracker with no rows proves nothing: the transcript's finding stands, as every older case shows.)
+    #[test]
+    fn the_idle_sweep_does_not_name_a_removed_or_stopped_teammate() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        // (tracker row name, row finished) -> whether "integ-0331" is named
+        for (tag, row, finished, named) in [("norows", "", false, true), ("alive", "integ-0331", false, true), ("stopped", "integ-0331", true, false), ("removed", "someone-else", false, false)] {
+            let h = home(&format!("sweep-b6-{tag}"));
+            if !row.is_empty() {
+                idle_teammate(&h, row, finished);
+            }
+            let t = |ts: &str| ts.to_string();
+            let spawn = json!({"type": "assistant", "timestamp": t("2026-09-21T13:00:00.000Z"), "message": {"content": [{"type": "tool_use", "id": "toolu_sp1", "name": "Agent", "input": {"description": "d", "name": "integ-0331"}}]}});
+            let res = json!({"type": "user", "timestamp": t("2026-09-21T13:00:01.000Z"), "toolUseResult": {"agent_id": "ainteg-0331-4e73c1cee12244e6", "name": "integ-0331", "status": "teammate_spawned", "teammate_id": "integ-0331@team"}, "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_sp1", "content": "Spawned"}]}});
+            let idle = json!({"type": "user", "timestamp": t("2026-09-21T13:53:20.500Z"), "message": {"content": "Another Claude session sent a message:\n<teammate-message teammate_id=\"integ-0331\" color=\"blue\">\n{\"from\":\"integ-0331\",\"idleReason\":\"available\",\"timestamp\":\"2026-09-21T13:53:20.000Z\",\"type\":\"idle_notification\"}\n</teammate-message>"}});
+            std::fs::write(format!("{h}/t.jsonl"), format!("{spawn}\n{res}\n{idle}\n")).unwrap();
+            let p = json!({"cwd": h, "hook_event_name": "UserPromptSubmit", "prompt": "continue", "session_id": "s1", "transcript_path": format!("{h}/t.jsonl")});
+            let pairs = ["HOME", "ANTIHALL_TEST_ISOLATION", "ANTIHALL_TEST_NOW_MS", "ANTIHALL_INGEST_DRY_RUN", "ANTIHALL_IDLE_ORDER"]
+                .iter()
+                .zip([h.as_str(), "1", "1790000000000", "1", "0"])
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<Vec<_>>();
+            let o = format!("{:?}", crate::script::run_forced("idle-agent-sweep", &p, &Value::Null, "UserPromptSubmit", &RequestEnv::from_pairs(pairs)));
+            assert_eq!(o.contains("integ-0331"), named, "{tag}: {o}");
+            crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+        }
+    }
+
+    /// Slice B8: a teammate that handed a wait to its lead and went idle is one condition, one signal. With the tracker following agents
+    /// that signal is false_claim (the sweep's waiting order stands down); with no tracker rows the sweep's order speaks as before.
+    #[test]
+    fn a_handed_off_wait_is_one_signal_not_two() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        for (tag, row, order) in [("norows", false, true), ("tracked", true, false)] {
+            let h = home(&format!("sweep-b8-{tag}"));
+            if row {
+                idle_teammate(&h, "integ-0331", false);
+            }
+            task_rec(&h, "9", json!({"subject": "[P2] unrelated", "status": "pending", "owner": "someone"}));
+            let spawn = json!({"type": "assistant", "timestamp": "2026-09-21T13:00:00.000Z", "message": {"content": [{"type": "tool_use", "id": "toolu_sp1", "name": "Agent", "input": {"description": "d", "name": "integ-0331"}}]}});
+            let res = json!({"type": "user", "timestamp": "2026-09-21T13:00:01.000Z", "toolUseResult": {"agent_id": "ainteg-0331-4e73c1cee12244e6", "name": "integ-0331", "status": "teammate_spawned", "teammate_id": "integ-0331@team"}, "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_sp1", "content": "Spawned"}]}});
+            let idle = json!({"type": "user", "timestamp": "2026-09-21T13:33:20.500Z", "message": {"content": "Another Claude session sent a message:\n<teammate-message teammate_id=\"integ-0331\" color=\"blue\">\n{\"from\":\"integ-0331\",\"timestamp\":\"2026-09-21T13:33:20.000Z\",\"type\":\"idle_notification\"}\n</teammate-message>"}});
+            std::fs::write(format!("{h}/t.jsonl"), format!("{spawn}\n{res}\n{idle}\n")).unwrap();
+            let p = json!({"cwd": h, "hook_event_name": "UserPromptSubmit", "prompt": "continue", "session_id": "s1", "transcript_path": format!("{h}/t.jsonl")});
+            let pairs = ["HOME", "ANTIHALL_TEST_ISOLATION", "ANTIHALL_TEST_NOW_MS", "ANTIHALL_INGEST_DRY_RUN"]
+                .iter()
+                .zip([h.as_str(), "1", "1790000000000", "1"])
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<Vec<_>>();
+            let o = format!("{:?}", crate::script::run_forced("idle-agent-sweep", &p, &Value::Null, "UserPromptSubmit", &RequestEnv::from_pairs(pairs)));
+            assert_eq!(o.contains("saying they wait on background work"), order, "{tag}: {o}");
+            crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+        }
+    }
+
+    /// Slice B2: a task blocked by a native blockedBy that is still open is not idle work either (task-guard and the idle gate read it
+    /// the same way); the open blocker itself is named.
+    #[test]
+    fn no_stop_does_not_name_a_task_with_an_open_native_blocker() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        let h = home("afk-nostop-blockedby");
+        drained();
+        task_rec(&h, "1", json!({"subject": "[P1] blocked child", "status": "pending", "blockedBy": ["2"]}));
+        task_rec(&h, "2", json!({"subject": "[P1] free blocker", "status": "pending"}));
+        run(&h, "UserPromptSubmit", json!({"prompt": "no stopping"}), &[]);
+        let o = out(&run(&h, "Stop", json!({}), &[]));
+        assert!(o.contains("free blocker") && !o.contains("blocked child"), "{o}");
+        crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    }
+
     /// #844 item 1, the shape of the reported loop: the owner is an in-process teammate (a `teammate_spawned` launch, the team-mode
     /// shape) that the transcript shows running and the tracker has no row for. Its task is covered; a free task still is not.
     #[test]

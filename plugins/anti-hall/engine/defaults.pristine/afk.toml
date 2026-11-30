@@ -313,12 +313,12 @@ doc = "Context injected on the owner's prompt that ends an idle-entered AFK."
 value = "AFK (idle) ended: the owner is back. Type `progress` to see the digest."
 
 [afk.rule_text]
-doc = "The AFK rule, injected once per session per AFK period. Placeholders: {progress} (the session's progress file)."
-value = "AFK MODE: the owner is away. Until told otherwise: (1) no narration between tool calls and no status prose; (2) NEVER ask the owner a question (the question tool is denied): decide from the plan and context; if unsure, ask the advisor; only if still unclear AND not implied by the plan AND the choice is destructive/irreversible or would wreck the work if made the other way: park that ONE item, append `- [ ] NEEDS OWNER: <question, options, your default>` to {progress}, and CONTINUE the other parts of the plan (very rare); never do anything destructive or irreversible without the owner; (3) end each turn with at most ONE short line; (4) after each milestone append ONE checklist bullet to {progress}: `- [x] <what is done, evidence>` or `- [ ] <what is open/blocked>` (it is the owner's digest). Guards are unchanged."
+doc = "The AFK rule, injected once per session per AFK period. Placeholders: {progress} (the session's progress file), {max_lines}, {max_chars} (afk.max_reply_lines, afk.max_reply_chars: the limit the end-of-turn reply is held to)."
+value = "AFK MODE: the owner is away. Until told otherwise: (1) no narration between tool calls and no status prose; (2) NEVER ask the owner a question (the question tool is denied): decide from the plan and context; if unsure, ask the advisor; only if still unclear AND not implied by the plan AND the choice is destructive/irreversible or would wreck the work if made the other way: park that ONE item, append `- [ ] NEEDS OWNER: <question, options, your default>` to {progress}, and CONTINUE the other parts of the plan (very rare); never do anything destructive or irreversible without the owner; (3) end each turn with a short reply within {max_lines} lines / {max_chars} chars (details go in the progress file; a report the owner asked for is exempt); (4) after each milestone append ONE checklist bullet to {progress}: `- [x] <what is done, evidence>` or `- [ ] <what is open/blocked>` (it is the owner's digest). Guards are unchanged."
 
 [afk.reminder_text]
-doc = "The short reminder injected during long AFK turns."
-value = "AFK: no narration, no status prose, never ask (plan -> advisor -> park as a NEEDS OWNER bullet and continue), one line at end of turn, one checklist bullet per milestone in the progress file."
+doc = "The short reminder injected during long AFK turns. Placeholders: {max_lines}, {max_chars} (afk.max_reply_lines, afk.max_reply_chars)."
+value = "AFK: no narration, no status prose, never ask (plan -> advisor -> park as a NEEDS OWNER bullet and continue), a short end-of-turn reply (within {max_lines} lines / {max_chars} chars), one checklist bullet per milestone in the progress file."
 
 [afk.reminder_interval_s]
 doc = "Seconds between two AFK reminders in one session (PostToolUse)."
@@ -352,11 +352,11 @@ max = 10
 
 [afk.msg_nudge]
 doc = "Context injected on the session's next prompt or tool call after its first overlong AFK reply. Placeholders: {chars}, {lines}, {max_chars}, {max_lines}."
-value = "AFK: your last reply was {chars} chars / {lines} lines (limit {max_chars} / {max_lines}). Keep replies to one line; put details in the progress file."
+value = "AFK: your last reply was {chars} chars / {lines} lines (limit {max_chars} / {max_lines}). Keep replies within {max_lines} lines / {max_chars} chars; put details in the progress file."
 
 [afk.msg_block]
 doc = "Reason of a Stop hold of an overlong AFK reply (one line). Placeholders: {chars}, {lines}, {max_chars}, {max_lines}."
-value = "AFK: reply over limit ({chars} chars / {lines} lines, limit {max_chars} / {max_lines}). End the turn now with ONE short line; no recap."
+value = "AFK: reply over limit ({chars} chars / {lines} lines, limit {max_chars} / {max_lines}). End the turn now with a reply within {max_lines} lines / {max_chars} chars; no recap."
 
 [afk.question_tools]
 doc = "Harness tools that ask the owner a blocking question: denied every time while AFK (afk.noQuestions). The dispatch entry afk-mode:pre must match them."
@@ -437,6 +437,10 @@ value = "nudge"
 [afk.action_block]
 doc = "afk_overlong_turns action label: an overlong reply held at Stop."
 value = "block"
+
+[afk.action_asked]
+doc = "afk_overlong_turns action label: an overlong reply let through because the owner's last message asked for detail, a plan, a design, a spec or a report (reply_length.detail_res, the same exemption the reply-length rule has)."
+value = "asked"
 
 [afk.action_capped]
 doc = "afk_overlong_turns action label: an overlong reply let through because afk.max_blocks was reached."

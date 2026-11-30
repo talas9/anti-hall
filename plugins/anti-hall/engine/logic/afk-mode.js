@@ -469,6 +469,9 @@ function afkStop(p, f, now) {
   var lines = reply.split('\n').filter(function (l) { return l.trim() !== ''; }).length;
   var maxC = ah.cfgNum('afk.max_reply_chars'), maxL = ah.cfgNum('afk.max_reply_lines');
   if (reply.length <= maxC && lines <= maxL) return 'allow';
+  // the owner asked for detail, a plan, a design, a spec or a report: the reply is meant to be long (the reply-length rule's exemption)
+  var owner = tp ? rp.owner(tp) : null;
+  if (owner !== null && rp.asked(owner.text)) { afkMetric('afk_overlong_turns', { action: ah.cfg('afk.action_asked') }); return 'allow'; }
   var se = afkSession(p, f, now);
   if (se === null) return 'allow';
   var vars = { chars: reply.length, lines: lines, max_chars: maxC, max_lines: maxL };
@@ -503,10 +506,10 @@ function afkInject(p, f, now, event) {
   var se = afkSession(p, f, now);
   if (se === null) return 'allow';
   var parts = [];
-  if (se.fresh) parts.push(afkR(ah.cfg('afk.rule_text'), { progress: se.s.progress || ah.cfg('tasklist_guard.progress_dir').join('/') }));
+  if (se.fresh) parts.push(afkR(ah.cfg('afk.rule_text'), { progress: se.s.progress || ah.cfg('tasklist_guard.progress_dir').join('/'), max_lines: ah.cfgNum('afk.max_reply_lines'), max_chars: ah.cfgNum('afk.max_reply_chars') }));
   if (typeof se.s.nudge === 'string' && se.s.nudge) { parts.push(se.s.nudge); se.s.nudge = null; }
   if (!se.fresh && event === 'PostToolUse' && se.s.reminders < ah.cfgNum('afk.reminder_max') && now - (se.s.reminded || 0) >= ah.cfgNum('afk.reminder_interval_s') * 1000) {
-    parts.push(ah.cfg('afk.reminder_text'));
+    parts.push(afkR(ah.cfg('afk.reminder_text'), { max_lines: ah.cfgNum('afk.max_reply_lines'), max_chars: ah.cfgNum('afk.max_reply_chars') }));
     se.s.reminders += 1; se.s.reminded = now;
   }
   if (parts.length === 0) return 'allow';

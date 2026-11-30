@@ -161,6 +161,11 @@ function idOrder(p, tp, agents, codex, now) {
     waiting.forEach(function (a) {
       var heldTask = idTaskOf(owners, a.id);
       if (ah.transcript.trackedLiveness(a.id, rows) === true) { idleOrder.skip(waitKind, 'running'); wk.push(a.id); return; }
+      // one signal per condition: a teammate the tracker follows that said it waits on background work is the tracker's false_claim (it
+      // reads the hand-off line, and stands down while the teammate's background job still runs); the sweep's waiting order speaks for a
+      // teammate whose line the tracker's claim does not match, or when the tracker is not following agents (or its idle-wake signal is off)
+      if (rows.length > 0 && ah.settings.bool('agent_tracker.idle_wake_sw') && ah.transcript.trackedClaim(a.id, rows)) { idleOrder.skip(waitKind, 'tracker_owns'); return; }
+      if (rows.length > 0 && !ah.transcript.trackedIdle(a.id, rows)) { idleOrder.skip(waitKind, 'not_idle'); return; } // removed, stopped, dead or unknown to the tracker: nothing to order
       if (heldTask !== null && !read.store) { idleOrder.skip(waitKind, 'unknown_state'); return; }
       if (heldTask !== null) { oc.push({ id: a.id, label: a.id, task: heldTask.subject, idleMs: now - a.idleSinceMs }); return; } // GH #764
       wc.push({ id: a.id, label: idOneLine(a.label, ah.cfgNum('idle_sweep.label_max')), idleMs: now - a.idleSinceMs });
@@ -202,6 +207,19 @@ function idAdvisory(p, now) {
   // An agent idle past the stale bound is long gone (its stop may have failed as "No task found"), not idle: it drops out.
   var staleMs = ah.cfgNum('idle_sweep.stale_minutes') * ah.cfgNum('idle_sweep.ms_per_minute');
   agents = agents.filter(function (a) { return now - a.idleSinceMs < staleMs; });
+  // Only a teammate the tracker shows alive between turns is named or ordered: with the tracker following agents, one it has no row for
+  // (gone, removed) or knows as stopped (TaskStop; an approved shutdown leaves the team roster) or dead is not idle. A tracker with no
+  // rows (not running, or unreadable) proves nothing either way: the transcript's finding stands.
+  if (!codex && agents.length > 0) {
+    var tracked = [];
+    try { tracked = ah.transcript.trackedAgents(p); } catch (e) { tracked = []; }
+    if (!Array.isArray(tracked)) tracked = [];
+    agents = agents.filter(function (a) {
+      var alive = tracked.length === 0 || ah.transcript.trackedIdle(a.id, tracked);
+      if (!alive) idleOrder.skip(ah.cfg('idle_order.kind_teammate'), 'not_idle');
+      return alive;
+    });
+  }
   agents.sort(function (a, b) { return a.idleSinceMs - b.idleSinceMs; });
   var order = idOrder(p, tp, agents, codex, now);
   if (order !== null) {
