@@ -181,15 +181,24 @@ function twAgentRows(p) {
 }
 
 // The live open tasks (the backlog line is not one) plus the creates still holding a reserved slot. A task a LIVE agent owns is that
-// agent's own work, not the lead's list pressure, so it holds no slot (task_window.agent_owned_free): the pair rule asks for one task per
+// agent's own work, not the lead's list pressure, so it holds no slot (task_window.agent_owned_free), up to
+// task_window.agent_owned_free_per_owner per distinct live agent: the pair rule asks for one task per
 // live agent, so with more live agents than the window size every slot would otherwise be taken and the pairing create refused.
 function twWindowCount(st, open, now, rows) {
   var S = twStates(), ttl = ah.cfgNum('task_window.reserve_ttl_ms'), liveN = twLiveNs(open);
   var blockedLive = open.filter(function (t) { var pr = twParse(t.content), it = pr === null ? null : twFind(st, pr.n); return it !== null && it.state === S.blocked; }).length;
-  var agentOwned = !ah.settings.bool('task_window.agent_owned_free_setting') || rows === null || rows === undefined ? 0 : open.filter(function (t) {
+  var cap = ah.cfgNum('task_window.agent_owned_free_per_owner'), freed = {}, agentOwned = 0;
+  if (ah.settings.bool('task_window.agent_owned_free_setting') && rows !== null && rows !== undefined) open.forEach(function (t) {
     var pr = twParse(t.content), it = pr === null ? null : twFind(st, pr.n), o = String(t.owner || '').trim();
-    return o !== '' && !(it !== null && it.state === S.blocked) && tk.attendedOwner(o, rows);
-  }).length;
+    if (o === '' || (it !== null && it.state === S.blocked)) return;
+    // only a LIVE owner frees a slot (unknown liveness frees none), and at most `cap` tasks per distinct owner agent
+    var live = tk.matchingOwners(o, rows).filter(function (r) { return r.live === true; });
+    if (live.length === 0) return;
+    var key = String(live[0].id);
+    if ((freed[key] || 0) >= cap) return;
+    freed[key] = (freed[key] || 0) + 1;
+    agentOwned++;
+  });
   return open.length - blockedLive - agentOwned + st.tasks.filter(function (it) {
     return it.state === S.window && !it.id && typeof it.reservedAt === 'number' && now - it.reservedAt < ttl && liveN[it.n] !== true;
   }).length;

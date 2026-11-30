@@ -2046,6 +2046,12 @@ value = { section = "guards", key = "taskWindowPriority", env = "ANTIHALL_TASK_W
 doc = "Switch guards.taskWindowAgentOwnedFree (default on): an open task owned by a LIVE agent (a running or idle teammate, subagent or workspace; never the coordinator) holds no window slot, because it is that agent's own work, not the lead's list. The pair rule needs one task per live agent, so with more live agents than guards.taskWindowSize the window would otherwise refuse the very TaskCreate the pair rule orders. Off: every open task counts, as before."
 value = { section = "guards", key = "taskWindowAgentOwnedFree", env = "ANTIHALL_TASK_WINDOW_AGENT_OWNED_FREE", aliases = [], default = true }
 
+[task_window.agent_owned_free_per_owner]
+doc = "Most open tasks one distinct live owner frees from the window under agent_owned_free (default 1): the pair rule needs ONE task per live agent, so an agent parked with many tasks does not move them all out of the lead's window. Tasks past the cap count as usual. An owner whose liveness is unknown frees none."
+value = 1
+min = 0
+unit = "tasks"
+
 [task_window.owner_setting]
 doc = "Switch guards.taskWindowOwner (default on): a task set to in progress must name its owner (the agent working it, or main)."
 value = { section = "guards", key = "taskWindowOwner", env = "ANTIHALL_TASK_WINDOW_OWNER", aliases = [], default = true }
