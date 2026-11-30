@@ -1,6 +1,6 @@
 [package]
 name = "ah-engine"
-version = "0.3.37"
+version = "0.3.38"
 edition.workspace = true
 default-run = "ah-engine"
 license.workspace = true
@@ -204,10 +204,10 @@ rquickjs = { version = "0.14.0", default-features = false }
 # File-change events for the realtime watch facility (src/watch): inotify on Linux through this crate; macOS has its own kqueue backend
 # over libc (src/watch/kq.rs), because the crate's FSEvents backend links CoreServices and CoreFoundation (about a millisecond of dyld
 # work on every short-lived invocation) and its kqueue backend does not report writes to the files of a non-recursively watched
-# directory. Default features off. Pinned exactly: 9.x is still a release candidate. Added because the poll backend measured 15
+# directory. Default features off. Pinned exactly (9.0.0 is final): the engine's inotify behaviour and its dependency budget are measured against this release, so a bump is a reviewed change. Added because the poll backend measured 15
 # permille of a core at 250 ms (4.5 at 800 ms) on a realistic watch set against 0.009 for events (DECISIONS.md, "Realtime watch
 # backend"). Directories on 9p, drvfs, NFS, SMB and FUSE are still polled. Used on non-macOS targets only (the root manifest's target table).
-notify = { version = "=8.2.2", default-features = false }
+notify = { version = "=9.0.0", default-features = false }
 # Allocator that returns freed pages (the system allocators keep them, so RSS stayed at the largest transient). Only on the targets
 # the crate supports (see src/main.rs; the root manifest's target table).
 tikv-jemallocator = "0.7"
