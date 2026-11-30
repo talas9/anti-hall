@@ -10195,6 +10195,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_install.config_file` | `config.toml` |  |  | The Codex configuration file inside it. |
 | `codex_install.dir` | `.codex` |  |  | The Codex configuration directory name (under the home directory for --global, else under the working directory). |
 | `codex_install.err_agents` | `install-codex: agents: {path}: {error}` |  |  | Printed when a shipped agent file or the config registrations cannot be handled. |
+| `codex_install.err_agents_foreign` | `an [agents.AH-*] table already exists outside the managed region` |  |  | Printed when an [agents.AH-*] table already exists in config.toml outside the managed region; nothing is changed. |
 | `codex_install.err_home` | `install-codex: cannot find the home directory` |  |  | Printed when --global is asked for and no home directory can be found. |
 | `codex_install.err_hooks` | `install-codex: cannot read the hook registration {path}: {error}` |  |  | Printed when the generated registration cannot be read or has no `hooks`. |
 | `codex_install.err_no_root` | `install-codex: cannot find the plugin directory (pass --root <dir> or set the...` |  |  | Printed when the plugin directory cannot be found. |
