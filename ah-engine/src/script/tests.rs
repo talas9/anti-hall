@@ -4718,6 +4718,9 @@ mod afk_mode {
             let h = home(&format!("sweep-b8-{tag}"));
             if row {
                 idle_teammate(&h, "integ-0331", false);
+                // the tracker owns the signal only when its row's last line is a claim (agent row `claim`, read from the agent's own transcript)
+                let line = json!({"type": "assistant", "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "Sent the lead: waiting on the release pipeline; wake me when done."}]}});
+                std::fs::write(format!("{h}/.claude/projects/p/s1/subagents/agent-a000000000000001.jsonl"), format!("{line}\n")).unwrap();
             }
             task_rec(&h, "9", json!({"subject": "[P2] unrelated", "status": "pending", "owner": "someone"}));
             let spawn = json!({"type": "assistant", "timestamp": "2026-09-21T13:00:00.000Z", "message": {"content": [{"type": "tool_use", "id": "toolu_sp1", "name": "Agent", "input": {"description": "d", "name": "integ-0331"}}]}});
