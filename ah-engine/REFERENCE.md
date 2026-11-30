@@ -3691,26 +3691,17 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `verify_first.dedupe_key` | `verify-first` |  |  | The emit-dedupe key of the reminder. |
-| `verify_first.dedupe_normalized` | `VERIFY-FIRST` |  |  | What every rotating line is normalized to before hashing, so a different line is still the same block. |
-| `verify_first.dedupe_normalized_primary` | `VERIFY-FIRST+PRIMARY` |  |  | What the block is normalized to before hashing when the Primary sentence is appended. |
 | `verify_first.env_devswarm_disable` | `DISABLE_ANTIHALL_DEVSWARM` |  |  | Setting this variable to 1 turns the DevSwarm integration off. |
 | `verify_first.env_devswarm_repo` | `DEVSWARM_REPO_ID` |  |  | The variable DevSwarm sets for a session it runs; a non-blank value makes the session a DevSwarm session in auto mode. |
 | `verify_first.env_devswarm_source_branch` | `DEVSWARM_SOURCE_BRANCH` |  |  | The variable DevSwarm sets for a child workspace; a non-blank value means this session is a child, never a Primary. |
-| `verify_first.event` | `UserPromptSubmit` |  |  | The hook event name in the check's output. |
 | `verify_first.no_ws_docs` | `CLAUDE.md, AGENTS.md` |  |  | The repo documents searched for the no-workspaces rule, at each directory level, in this order. |
 | `verify_first.no_ws_levels` | `8` |  |  | How many directory levels the search climbs from the working directory (it stops earlier at the repository root). |
 | `verify_first.no_ws_pattern` | `no\s+workspaces?\s+for\s+real\s+work` |  |  | JavaScript regex source (flags: i) matched against a repo's CLAUDE.md / AGENTS.md: a match means the repo forbids workspaces for real work, so the Primary dispatch-tier text is withheld. |
-| `verify_first.nudges` | `20 items` |  |  | The rotating reminder lines, in the order the Node hook lists them (the index is the payload digest modulo their number). |
 | `verify_first.num_repeat_every` | `6 entries` |  |  | Turns between reminder repeats. Where the repeat interval is read from (guards.injectionRepeatEvery, delivered turns, default 10); 0 repeats the reminder every turn. |
-| `verify_first.prefix` | `VERIFY-FIRST: ` |  |  | Text in front of the rotating line. |
-| `verify_first.primary_joiner` | ` ` |  |  | Text between the rotating line and the Primary sentence. |
-| `verify_first.primary_nudge` | `DEVSWARM PRIMARY: the workspace is your TOP fan-out tier. A workspace-scale M...` |  |  | The sentence appended to the rotating line in a DevSwarm Primary session that may dispatch workspaces (byte-identical to the Node hook's DEVSWARM_PRIMARY_NUDGE). |
 | `verify_first.sw_dispatch_tier_text` | `4 entries` |  |  | Where the switch of the DevSwarm Primary dispatch-tier text is read from (devswarm.dispatchTierText, default on). |
 | `verify_first.sw_no_ws_detect` | `4 entries` |  |  | Where the switch of the CLAUDE.md / AGENTS.md no-workspaces detection is read from (jev.dispatchTierDetectNoWorkspaces, default on). |
 | `verify_first.sw_no_ws_repos` | `4 entries` |  |  | Where the list of repos that forbid workspaces is read from (jev.dispatchTierNoWorkspaceRepos, comma separated: absolute path prefixes, directory names, or * for all). |
 | `verify_first.sw_supervisor_mode` | `6 entries` |  |  | Where the DevSwarm supervisor mode is read from (devswarm.supervisorMode: auto, on or off, default auto): the first condition of the Primary gate. |
-| `verify_first.sw_turn` | `4 entries` |  |  | Where the on/off switch is read from (context.verifyFirstTurn, default on). |
 
 ### prompt_emit.toml / waste
 
@@ -3940,7 +3931,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `inject_gate.cut_task` | `task` |  |  | Telemetry label of cut 2. |
 | `inject_gate.digest_events` | `UserPromptSubmit` |  |  | The events whose advisories are digested. |
 | `inject_gate.digest_file` | `digest-{ts}-{pid}.txt` |  |  | File name of one digest's full text, in the dispatch.spill_dir folder. Placeholders: {ts} (milliseconds), {pid}. |
-| `inject_gate.digest_hooks` | `8 items` |  |  | Dispatch entry ids whose context may be digested, most important first (the order is the line order). Entries not listed (handover, DevSwarm, repair) keep their text whole. |
+| `inject_gate.digest_hooks` | `7 items` |  |  | Dispatch entry ids whose context may be digested, most important first (the order is the line order). Entries not listed (handover, DevSwarm, repair) keep their text whole. |
 | `inject_gate.digest_line_chars` | `150` |  | chars | The most characters of one signal's headline in the digest. |
 | `inject_gate.digest_line_sep` | ` \| ` |  |  | What joins the headlines that share the last digest line. |
 | `inject_gate.digest_pointer` | ` (full text: {path})` |  |  | What ends the digest when any text was shortened. {path} is the private file with the full text of every digested advisory. |

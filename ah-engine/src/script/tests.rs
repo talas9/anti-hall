@@ -5059,7 +5059,8 @@ mod afk_mode {
         let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
         let h = home("afk-q-stop");
         drained();
-        let q = json!({"last_assistant_message": "Shall I proceed?"});
+        // a plain question; "Shall I ...?" is an offer of work (afk.offer_res) and is counted as action=offer, not nudged
+        let q = json!({"last_assistant_message": "Which of the two options is correct?"});
         assert!(out(&run(&h, "Stop", q.clone(), &[])).is_empty(), "not AFK");
         run(&h, "UserPromptSubmit", json!({"prompt": "afk"}), &[]);
         assert!(out(&run(&h, "Stop", json!({"last_assistant_message": "Done."}), &[])).is_empty());
@@ -5890,14 +5891,23 @@ mod idle_rule_counters {
                 }
             }
         };
+        // Task #1 is "listed" when `#1` appears as its own id (`#1` followed by a digit is another task). The visible block line is cut
+        // near 115 units (idle_rule.what_lapsed), so with an idle task also listed the lapsed ids reach only the saved details file:
+        // the check reads the visible text and that file, which every block rewrites.
+        let lists_one = |out: &str| {
+            let dir = format!("{h}/.anti-hall/block-details");
+            let saved: String = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|f| std::fs::read_to_string(f.path()).ok()).collect();
+            let all = format!("{out}\n{saved}");
+            all.match_indices("#1").any(|(i, _)| !all[i + 2..].starts_with(|ch: char| ch.is_ascii_digit()))
+        };
         let first = run();
-        assert!(first.contains("#9") && !first.contains("#1 "), "inside the owner hold: {first}");
+        assert!(first.contains("#9") && !lists_one(&first), "inside the owner hold: {first}");
         age();
         let second = run();
-        assert!(second.contains("#9") && !second.contains("#1 "), "the owner hold lapsed, the blocked_on hold starts fresh: {second}");
+        assert!(second.contains("#9") && !lists_one(&second), "the owner hold lapsed, the blocked_on hold starts fresh: {second}");
         age();
         let third = run();
-        assert!(third.contains("#1 "), "past both spans the task is listed: {third}");
+        assert!(lists_one(&third), "past both spans the task is listed: {third}");
     }
 }
 

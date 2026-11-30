@@ -335,7 +335,7 @@ function decide(p) {
   var floorName = ah.settings.enum('model_routing.deploy_floor_setting');
   // a role agent on its own model skips the floor only when that model ranks at or above it, or its type is listed as exempt (a read-only post-deploy checker)
   var floorForOwn = mrRank(floorName) !== null ? floorName : ah.cfg('model_routing.deploy_floor_default');
-  var ownFloorExempt = ownModel && (ah.cfg('model_routing.deploy_floor_exempt_types').indexOf(typeKey) !== -1 ||
+  var ownFloorExempt = ownModel && (ah.cfg('model_routing.deploy_floor_exempt_types').map(jx.asciiLower).indexOf(typeKey) !== -1 ||
     (mrRank(model) !== null && mrRank(floorForOwn) !== null && mrRank(model) >= mrRank(floorForOwn)));
   // the research exemption covers only the weak 'prod' words: a strong deploy signal or a secret, credential, rotate or roll-back word keeps the floor
   var readOnlyResearch = mrT('model_routing.research_re', corpus) && !writeShaped && !execShaped &&

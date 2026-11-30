@@ -93,21 +93,21 @@ var roles = {
   // quotes removed (so `--text "a rule"` gives the word `a rule`, never a bare `rule`), a backslash escapes the next character, and
   // the call ends at the first unquoted ; & | newline ) or backtick.
   argWords: function (rest) {
-    var words = [], cur = '', has = false, i = 0, n = rest.length;
+    var words = [], cur = [], has = false, i = 0, n = rest.length;
     while (i < n) {
       var c = rest.charAt(i);
-      if (c === '\\' && i + 1 < n) { cur += rest.charAt(i + 1); has = true; i += 2; continue; }
+      if (c === '\\' && i + 1 < n) { cur.push(rest.charAt(i + 1)); has = true; i += 2; continue; }
       if (c === "'" || c === '"') {
         var j = i + 1;
         while (j < n && rest.charAt(j) !== c) { if (c === '"' && rest.charAt(j) === '\\' && j + 1 < n) j++; j++; }
         var body = rest.slice(i + 1, j);
-        cur += c === '"' ? body.replace(/\\(.)/g, '$1') : body; has = true; i = j + 1; continue;
+        cur.push(c === '"' ? body.replace(/\\(.)/g, '$1') : body); has = true; i = j + 1; continue;
       }
       if (/[;&|\n)`]/.test(c)) break;
-      if (/\s/.test(c)) { if (has) words.push(cur); cur = ''; has = false; i++; continue; }
-      cur += c; has = true; i++;
+      if (/\s/.test(c)) { if (has) words.push(cur.join('')); cur = []; has = false; i++; continue; }
+      cur.push(c); has = true; i++;
     }
-    if (has) words.push(cur);
+    if (has) words.push(cur.join(''));
     return words.filter(function (w) { return w !== ''; });
   },
   // Every engine invocation in a Bash command as { verb, args }, leading flags such as --json skipped. An engine name inside
