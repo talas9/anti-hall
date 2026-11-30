@@ -257,6 +257,7 @@ pub fn after_load_in_background() {
 struct AfterJob {
     report: load::Report,
     root: PathBuf,
+    generation: u64,
 }
 
 /// Serializes the after-work of every load without making a reload wait for the first load's background work: while that work
@@ -277,8 +278,12 @@ impl<J> Handoff<J> {
 }
 
 static AFTER_QUEUE: std::sync::Mutex<Handoff<AfterJob>> = std::sync::Mutex::new(Handoff::new());
-/// Signalled when a background run of [`AFTER_QUEUE`] ends (see [`wait_idle`]).
-static AFTER_IDLE: std::sync::Condvar = std::sync::Condvar::new();
+/// The layer code a rejection is logged under when the live snapshot answered it (beside `edited`, `lkg`, `pristine`).
+const LIVE_LAYER: &str = "live";
+/// The generation of the latest load whose after-work (the last-known-good write) was handed off, and of the latest one whose
+/// write succeeded. Equal: the copy on disk holds the live snapshot's files; behind: see [`lkg_behind`].
+static LKG_OWED: AtomicU64 = AtomicU64::new(0);
+static LKG_KEPT: AtomicU64 = AtomicU64::new(0);
 
 fn lock_handoff<J>(q: &std::sync::Mutex<Handoff<J>>) -> std::sync::MutexGuard<'_, Handoff<J>> {
     q.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -303,23 +308,9 @@ fn begin_background<J>(q: &std::sync::Mutex<Handoff<J>>, job: J) {
     g.jobs.push_back(job);
 }
 
-/// The background run: every queued job in order, outside the lock; the run ends (`busy` cleared, `idle` signalled) only under
-/// the lock with the queue empty, so a job queued meanwhile is never left behind. A job that panics ends the run too (the rest of
-/// the queue is dropped, as the thread is gone), so a reload waiting in [`wait_idle`] is never left waiting.
-fn drain<J>(q: &std::sync::Mutex<Handoff<J>>, idle: &std::sync::Condvar, run: impl Fn(&J)) {
-    struct End<'a, J>(&'a std::sync::Mutex<Handoff<J>>, &'a std::sync::Condvar);
-    impl<J> Drop for End<'_, J> {
-        fn drop(&mut self) {
-            // only on a panic: a normal end clears `busy` under the same lock that saw the queue empty
-            if std::thread::panicking() {
-                let mut g = lock_handoff(self.0);
-                g.busy = false;
-                g.jobs.clear();
-                self.1.notify_all();
-            }
-        }
-    }
-    let _end = End(q, idle);
+/// The background run: every queued job in order, outside the lock; the run ends (`busy` cleared) only under the lock with the
+/// queue empty, so a job queued meanwhile is never left behind.
+fn drain<J>(q: &std::sync::Mutex<Handoff<J>>, run: impl Fn(&J)) {
     loop {
         let job = {
             let mut g = lock_handoff(q);
@@ -327,7 +318,6 @@ fn drain<J>(q: &std::sync::Mutex<Handoff<J>>, idle: &std::sync::Condvar, run: im
                 Some(j) => j,
                 None => {
                     g.busy = false;
-                    idle.notify_all();
                     return;
                 }
             }
@@ -336,25 +326,29 @@ fn drain<J>(q: &std::sync::Mutex<Handoff<J>>, idle: &std::sync::Condvar, run: im
     }
 }
 
-/// Block until no background run is in flight, so every queued job (the last-known-good copy of each accepted load) is on disk.
-/// True when it had to wait.
-fn wait_idle<J>(q: &std::sync::Mutex<Handoff<J>>, idle: &std::sync::Condvar) -> bool {
-    let mut g = lock_handoff(q);
-    let waited = g.busy;
-    while g.busy {
-        g = idle.wait(g).unwrap_or_else(std::sync::PoisonError::into_inner);
-    }
-    waited
+/// Whether a load answered a rejected file, setting or whole set from a copy behind the edited files (the last-known-good or
+/// pristine copy). A setting the edited files merely lack (`missing_key` answered by the pristine copy) is not a rejection; a whole
+/// set rejected for a required setting (`missing_key` answered by the last-known-good copy) is.
+fn fell_back(report: &load::Report) -> bool {
+    report.notes.iter().any(|n| n.layer != load::Layer::Edited && !(n.code == "missing_key" && n.layer == load::Layer::Pristine))
 }
 
-/// Whether a load answered a rejected file or setting from a copy behind the edited files (the last-known-good or pristine copy).
-/// A setting the edited files merely lack (`missing_key`) is not a rejection: it is the same on every layer.
-fn fell_back(report: &load::Report) -> bool {
-    report.notes.iter().any(|n| n.layer != load::Layer::Edited && n.code != "missing_key")
+/// Whether the last-known-good copy on disk is behind the live snapshot: the after-work of a load that is already live has not
+/// written it yet (queued behind the first load's background run) or failed to (a full disk). A fallback to that copy would then
+/// revert an accepted edit.
+fn lkg_behind() -> bool {
+    LKG_KEPT.load(Ordering::SeqCst) < LKG_OWED.load(Ordering::SeqCst)
 }
 
 fn run_after(job: &AfterJob) {
-    load::after(&job.report, &job.root);
+    after_and_keep(&job.report, &job.root, job.generation);
+}
+
+/// One load's after-work; a written last-known-good copy marks that load's generation kept.
+fn after_and_keep(report: &load::Report, root: &Path, generation: u64) {
+    if load::after(report, root) {
+        LKG_KEPT.fetch_max(generation, Ordering::SeqCst);
+    }
 }
 
 /// Whether this load's after-work goes to a thread of its own: only the first load of a process that asked for it
@@ -368,18 +362,20 @@ fn after_in_background(switch: u64) -> bool {
 /// last-known-good copy. In-process tests and one-off commands write nothing.
 fn after_load(report: &load::Report, root: &Path) {
     if CACHE_WRITES.load(Ordering::SeqCst) && !(AFTER_TO_DAEMON.load(Ordering::SeqCst) && env_var("nospawn").is_none()) {
-        let job = || AfterJob { report: report.clone(), root: root.to_path_buf() };
+        let generation = generation();
+        LKG_OWED.fetch_max(generation, Ordering::SeqCst);
+        let job = || AfterJob { report: report.clone(), root: root.to_path_buf(), generation };
         if after_in_background(num("defaults_load.after_load_background")) {
             begin_background(&AFTER_QUEUE, job());
-            let spawned = std::thread::Builder::new().name("ah-defaults-after".into()).spawn(|| drain(&AFTER_QUEUE, &AFTER_IDLE, run_after));
+            let spawned = std::thread::Builder::new().name("ah-defaults-after".into()).spawn(|| drain(&AFTER_QUEUE, run_after));
             if crate::discard::logged_ok("defaults_after_load_thread", spawned).is_none() {
                 // no thread: do the work here, so the run ends and no later reload is queued for a run that never comes
-                drain(&AFTER_QUEUE, &AFTER_IDLE, run_after);
+                drain(&AFTER_QUEUE, run_after);
             }
             return;
         }
         // the report is cloned only when the job is queued; an inline run borrows the caller's
-        hand_off(&AFTER_QUEUE, job, || load::after(report, root));
+        hand_off(&AFTER_QUEUE, job, || after_and_keep(report, root, generation));
     }
 }
 
@@ -477,12 +473,18 @@ pub fn reload(root: Option<&Path>) -> Result<Reloaded, DefaultsError> {
         detail: "nothing to reload".into(),
     })?;
     let mut data = load::load(&root, prev_data)?;
-    // A rejected edit falls back to the last-known-good copy, which the after-work of every accepted load writes. While the first
-    // load's background run is in flight that work is queued, so the copy on disk can predate an edit that is already live: the
-    // fallback would silently revert it. Only then (a fallback during that window), wait for the queued writes and load again;
-    // every other reload stays queued, never waiting (#885).
-    if fell_back(&data.report) && wait_idle(&AFTER_QUEUE, &AFTER_IDLE) {
-        data = load::load(&root, prev_data)?;
+    // A rejected edit falls back to the last-known-good copy, which the after-work of every accepted load writes. When that write is
+    // still queued (behind the first load's background run) or failed (a full disk), the copy on disk predates an edit that is
+    // already live, and the fallback would silently revert it: keep the live snapshot instead (it is the newest validated set) and
+    // log each rejection as answered by it. Never waits (#885). Its report is not kept as last-known-good: its clean files are not
+    // live.
+    if fell_back(&data.report)
+        && lkg_behind()
+        && let Some(p) = prev_data
+        && p.root() == data.root()
+    {
+        load::log_fallbacks(&data.report, Some(LIVE_LAYER));
+        return Ok(Reloaded::Unchanged);
     }
     if let Some(p) = prev_data
         && p.root() == data.root()
@@ -854,12 +856,11 @@ mod tests {
         let done: Arc<Mutex<Vec<u32>>> = Arc::default();
         let (release, gate) = mpsc::channel::<()>();
         let (started_tx, started) = mpsc::channel::<()>();
-        static IDLE: std::sync::Condvar = std::sync::Condvar::new();
         begin_background(&Q, 1);
         let worker = {
             let done = Arc::clone(&done);
             std::thread::spawn(move || {
-                drain(&Q, &IDLE, |j| {
+                drain(&Q, |j| {
                     if *j == 1 {
                         started_tx.send(()).unwrap();
                         gate.recv().unwrap(); // the first load's work is still running until released
@@ -884,63 +885,93 @@ mod tests {
         assert_eq!(*done.lock().unwrap(), vec![1, 2, 3]);
     }
 
-    /// #885 G5: a reload that fell back waits for the background run (the last-known-good write of an accepted edit) before it
-    /// reads that copy again: the waiter returns only once the blocked job is released and the run has ended; with no run in flight
-    /// it does not wait; a job that panics still ends the run, so no waiter hangs.
-    #[test]
-    fn a_fallback_reload_waits_for_the_queued_last_known_good_write_and_a_panicking_job_never_strands_it() {
-        use std::sync::{Arc, Mutex, mpsc};
-        static Q: Mutex<Handoff<u32>> = Mutex::new(Handoff::new());
-        static IDLE: std::sync::Condvar = std::sync::Condvar::new();
-        assert!(!wait_idle(&Q, &IDLE), "no run in flight: no wait");
-        let done: Arc<Mutex<Vec<u32>>> = Arc::default();
-        let (release, gate) = mpsc::channel::<()>();
-        let (started_tx, started) = mpsc::channel::<()>();
-        begin_background(&Q, 1);
-        let worker = {
-            let done = Arc::clone(&done);
-            std::thread::spawn(move || {
-                drain(&Q, &IDLE, |j| {
-                    if *j == 1 {
-                        started_tx.send(()).unwrap();
-                        gate.recv().unwrap();
-                    }
-                    done.lock().unwrap().push(*j);
-                })
-            })
-        };
-        started.recv().unwrap();
-        assert!(hand_off(&Q, || 2, || unreachable!("queued, not inline")), "the accepted edit's write is queued");
-        let (waited_tx, waited) = mpsc::channel::<(bool, Vec<u32>)>();
-        let d = Arc::clone(&done);
-        let waiter = std::thread::spawn(move || {
-            let w = wait_idle(&Q, &IDLE);
-            waited_tx.send((w, d.lock().unwrap().clone())).unwrap();
-        });
-        assert!(waited.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "the waiter does not return while job 1 is blocked");
-        release.send(()).unwrap();
-        let (w, seen) = waited.recv().unwrap();
-        assert!(w, "it had to wait");
-        assert_eq!(seen, vec![1, 2], "it returned only after every queued write, its own edit's included");
-        worker.join().unwrap();
-        waiter.join().unwrap();
-
-        begin_background(&Q, 9);
-        let panicked = std::thread::spawn(|| drain(&Q, &IDLE, |_| panic!("a failed write"))).join();
-        assert!(panicked.is_err());
-        assert!(!lock_handoff(&Q).busy, "a panicking job still ends the run");
-        assert!(!wait_idle(&Q, &IDLE), "so a later fallback reload never hangs");
-    }
-
-    /// A rejection answered by a later layer counts as a fallback; a setting the edited files merely lack does not.
+    /// A rejection answered by a later layer counts as a fallback, a whole set rejected for a required setting too; a setting the
+    /// edited files merely lack (answered by the pristine copy) does not.
     #[test]
     fn only_a_rejection_answered_behind_the_edited_files_counts_as_a_fallback() {
         let note = |code: &'static str, layer| load::Note { code, file: "engine.toml".into(), key: String::new(), layer, detail: String::new() };
         let rep = |notes| load::Report { notes, ..load::Report::default() };
         assert!(fell_back(&rep(vec![note("parse", load::Layer::Lkg)])));
         assert!(fell_back(&rep(vec![note("doc", load::Layer::Pristine)])));
-        assert!(!fell_back(&rep(vec![note("missing_key", load::Layer::Pristine)])), "a missing setting never waits");
+        assert!(fell_back(&rep(vec![note("missing_key", load::Layer::Lkg)])), "the whole set rejected for a required setting");
+        assert!(!fell_back(&rep(vec![note("missing_key", load::Layer::Pristine)])), "a merely missing setting is no rejection");
+        assert!(!fell_back(&rep(vec![note("parse", load::Layer::Edited)])));
         assert!(!fell_back(&rep(vec![])));
+    }
+
+    /// A plugin copy (with its pristine copy) read by this process as a daemon would: its own state directory, loads that write the
+    /// cache and the last-known-good copy, and a first load whose last-known-good copy is on disk.
+    #[allow(clippy::undocumented_unsafe_blocks)] // test-only env mutation: nextest runs each test in a process of its own
+    fn daemon_like(tag: &str) -> PathBuf {
+        let root = load::plugin_with_pristine(tag);
+        let state = root.parent().unwrap().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var("AH_ENGINE_DIR", &state) };
+        write_cache_on_load();
+        assert_eq!(reload(Some(&root)).unwrap(), Reloaded::Applied);
+        assert!(!lkg_behind(), "the first load's last-known-good copy is on disk");
+        root
+    }
+
+    fn live_answered() -> bool {
+        crate::health::events().iter().any(|e| e.kind == "defaults_fallback" && e.detail.contains(&format!("the {LIVE_LAYER} copy")))
+    }
+
+    /// #885 G5: an accepted edit is live but its last-known-good write is still queued (the first load's background run is in
+    /// flight); a broken edit then must not revert it to the older copy on disk. Once the write lands, the normal fallback answers
+    /// the same value.
+    #[test]
+    fn a_broken_edit_while_the_accepted_edits_write_is_queued_keeps_the_accepted_value() {
+        let root = daemon_like("g5-queued");
+        let edited = root.join(crate::bootstrap::DEFAULTS_DIR);
+        lock_handoff(&AFTER_QUEUE).busy = true; // a background run in flight that has not reached this load's write
+        load::set_int(&root, "engine.toml", "daemon.queue", 47);
+        assert_eq!(reload(None).unwrap(), Reloaded::Applied);
+        assert_eq!(num("daemon.queue"), 47);
+        assert!(lkg_behind(), "the accepted edit's write is queued");
+        load::corrupt(&edited, "engine.toml");
+        assert_eq!(reload(None).unwrap(), Reloaded::Unchanged, "the live snapshot answers, not the older copy on disk");
+        assert_eq!(num("daemon.queue"), 47, "the accepted edit stays live");
+        assert!(live_answered(), "the rejection is logged as answered by the live snapshot");
+        drain(&AFTER_QUEUE, run_after); // the queued write lands
+        assert!(!lkg_behind());
+        assert_eq!(reload(None).unwrap(), Reloaded::Unchanged);
+        assert_eq!(num("daemon.queue"), 47, "now the last-known-good copy on disk holds it");
+        crate::discard::harmless(std::fs::remove_dir_all(root.parent().unwrap()));
+    }
+
+    /// #885 G5: the same when the accepted edit's last-known-good write FAILED (here: an unwritable copy, as on a full disk): the
+    /// older copy stays on disk, and a broken edit still keeps the accepted value.
+    #[test]
+    fn a_broken_edit_after_the_accepted_edits_write_failed_keeps_the_accepted_value() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = daemon_like("g5-failed");
+        let lkg = crate::bootstrap::lkg_dir().unwrap();
+        let dirs: Vec<PathBuf> = std::fs::read_dir(&lkg).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        assert!(!dirs.is_empty(), "the first load wrote a last-known-good copy");
+        struct Restore(Vec<PathBuf>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                for d in &self.0 {
+                    crate::discard::harmless(std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o755)));
+                }
+            }
+        }
+        for d in &dirs {
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o555)).unwrap();
+        }
+        let restore = Restore(dirs);
+        load::set_int(&root, "engine.toml", "daemon.queue", 47);
+        assert_eq!(reload(None).unwrap(), Reloaded::Applied);
+        assert!(crate::health::events().iter().any(|e| e.kind == "defaults_lkg_failed"), "the write failed");
+        assert!(lkg_behind(), "a failed write leaves the copy on disk behind the live snapshot");
+        load::corrupt(&root.join(crate::bootstrap::DEFAULTS_DIR), "engine.toml");
+        assert_eq!(reload(None).unwrap(), Reloaded::Unchanged);
+        assert_eq!(num("daemon.queue"), 47, "the accepted edit stays live");
+        assert!(live_answered());
+        drop(restore);
+        crate::discard::harmless(std::fs::remove_dir_all(root.parent().unwrap()));
     }
 
     #[test]

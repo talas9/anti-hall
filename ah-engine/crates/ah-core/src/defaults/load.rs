@@ -841,28 +841,38 @@ pub fn heal_line(h: &Healed) -> (&'static str, &'static str, String) {
 
 /// What follows a successful load once its snapshot is active: each fallback goes to the event log (which marks the
 /// engine degraded, `health.degraded_kinds`), missing settings are healed (or, in a version-controlled checkout, reported
-/// with the command that adds them), and the last-known-good copy is kept.
-pub fn after(report: &Report, root: &Path) {
+/// with the command that adds them), and the last-known-good copy is kept. True when that copy holds this load's clean files
+/// (written, or nothing to write); false when it could not be written (or there is no state directory to write it in).
+pub fn after(report: &Report, root: &Path) -> bool {
     for h in heal(root, report, false) {
         let (kind, code, detail) = heal_line(&h);
         crate::health::log_event(kind, code, &detail);
     }
+    log_fallbacks(report, None);
+    let Some(base) = bootstrap::lkg_dir() else { return false };
+    match write_lkg(report, &base) {
+        Ok(()) => true,
+        Err(e) => {
+            crate::health::log_event("defaults_lkg_failed", "io", &super::render("defaults_load.msg_lkg_failed", &[("err", &e)]));
+            false
+        }
+    }
+}
+
+/// Log each fallback of `report` (`defaults_fallback`), naming the layer that answered it, or `answered_by` instead when the
+/// caller answered every rejection from elsewhere (the live snapshot).
+pub fn log_fallbacks(report: &Report, answered_by: Option<&str>) {
     for n in &report.notes {
         let detail = super::render(
             "defaults_load.msg_fallback",
             &[
                 ("file", &n.file),
                 ("key", &n.key),
-                ("layer", &n.layer.code()),
+                ("layer", &answered_by.unwrap_or(n.layer.code())),
                 ("why", &if n.detail.is_empty() { n.code.to_string() } else { n.detail.clone() }),
             ],
         );
         crate::health::log_event("defaults_fallback", n.code, &detail);
-    }
-    if let Some(base) = bootstrap::lkg_dir()
-        && let Err(e) = write_lkg(report, &base)
-    {
-        crate::health::log_event("defaults_lkg_failed", "io", &super::render("defaults_load.msg_lkg_failed", &[("err", &e)]));
     }
 }
 
@@ -1149,6 +1159,10 @@ pub fn report_unavailable(e: &DefaultsError) {
     }
 }
 
+/// The plugin-copy helpers of this module's tests, for the reload tests of `defaults` (#885).
+#[cfg(test)]
+pub(super) use tests::{corrupt, plugin_with_pristine, set_int};
+
 #[cfg(test)]
 mod tests {
     /// An empty validator slot rejects the candidate set (fail closed), and a filled one decides.
@@ -1222,7 +1236,7 @@ mod tests {
     // ---- failover: last-known-good, then pristine, then 75 ---------------------------------------------------------------
 
     /// [`plugin_copy`] with the pristine copy too.
-    fn plugin_with_pristine(tag: &str) -> PathBuf {
+    pub(crate) fn plugin_with_pristine(tag: &str) -> PathBuf {
         let root = plugin_copy(tag);
         let src = crate::repo::root().join("../plugins/anti-hall").join(bootstrap::PRISTINE_DIR);
         let to = root.join(bootstrap::PRISTINE_DIR);
@@ -1237,7 +1251,7 @@ mod tests {
         d.find(key).and_then(|e| e.value.as_integer()).unwrap_or_else(|| panic!("{key} is not an integer"))
     }
 
-    fn set_int(root: &Path, file: &str, key: &str, n: i64) {
+    pub(crate) fn set_int(root: &Path, file: &str, key: &str, n: i64) {
         let p = root.join(bootstrap::DEFAULTS_DIR).join(file);
         let text = std::fs::read_to_string(&p).unwrap();
         let head = format!("[{key}]\n");
@@ -1247,7 +1261,7 @@ mod tests {
         std::fs::write(&p, format!("{}value = {n}{}", &text[..v], &text[end..])).unwrap();
     }
 
-    fn corrupt(dir: &Path, file: &str) {
+    pub(crate) fn corrupt(dir: &Path, file: &str) {
         let p = dir.join(file);
         let text = std::fs::read_to_string(&p).unwrap();
         std::fs::write(&p, text.replacen("\n[", "\n[[[", 1)).unwrap();
