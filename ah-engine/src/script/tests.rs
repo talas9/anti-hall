@@ -4621,6 +4621,33 @@ mod afk_mode {
         }
     }
 
+    /// Slice B8: a teammate that handed a wait to its lead and went idle is one condition, one signal. With the tracker following agents
+    /// that signal is false_claim (the sweep's waiting order stands down); with no tracker rows the sweep's order speaks as before.
+    #[test]
+    fn a_handed_off_wait_is_one_signal_not_two() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        for (tag, row, order) in [("norows", false, true), ("tracked", true, false)] {
+            let h = home(&format!("sweep-b8-{tag}"));
+            if row {
+                idle_teammate(&h, "integ-0331", false);
+            }
+            task_rec(&h, "9", json!({"subject": "[P2] unrelated", "status": "pending", "owner": "someone"}));
+            let spawn = json!({"type": "assistant", "timestamp": "2026-09-21T13:00:00.000Z", "message": {"content": [{"type": "tool_use", "id": "toolu_sp1", "name": "Agent", "input": {"description": "d", "name": "integ-0331"}}]}});
+            let res = json!({"type": "user", "timestamp": "2026-09-21T13:00:01.000Z", "toolUseResult": {"agent_id": "ainteg-0331-4e73c1cee12244e6", "name": "integ-0331", "status": "teammate_spawned", "teammate_id": "integ-0331@team"}, "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_sp1", "content": "Spawned"}]}});
+            let idle = json!({"type": "user", "timestamp": "2026-09-21T13:33:20.500Z", "message": {"content": "Another Claude session sent a message:\n<teammate-message teammate_id=\"integ-0331\" color=\"blue\">\n{\"from\":\"integ-0331\",\"timestamp\":\"2026-09-21T13:33:20.000Z\",\"type\":\"idle_notification\"}\n</teammate-message>"}});
+            std::fs::write(format!("{h}/t.jsonl"), format!("{spawn}\n{res}\n{idle}\n")).unwrap();
+            let p = json!({"cwd": h, "hook_event_name": "UserPromptSubmit", "prompt": "continue", "session_id": "s1", "transcript_path": format!("{h}/t.jsonl")});
+            let pairs = ["HOME", "ANTIHALL_TEST_ISOLATION", "ANTIHALL_TEST_NOW_MS", "ANTIHALL_INGEST_DRY_RUN"]
+                .iter()
+                .zip([h.as_str(), "1", "1790000000000", "1"])
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<Vec<_>>();
+            let o = format!("{:?}", crate::script::run_forced("idle-agent-sweep", &p, &Value::Null, "UserPromptSubmit", &RequestEnv::from_pairs(pairs)));
+            assert_eq!(o.contains("saying they wait on background work"), order, "{tag}: {o}");
+            crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+        }
+    }
+
     /// Slice B2: a task blocked by a native blockedBy that is still open is not idle work either (task-guard and the idle gate read it
     /// the same way); the open blocker itself is named.
     #[test]

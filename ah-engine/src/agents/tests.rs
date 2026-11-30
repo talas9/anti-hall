@@ -7532,3 +7532,17 @@ fn n862_a_snooze_stands_while_the_agent_is_inside_a_build_but_not_otherwise() {
     assert_eq!(nd.snoozes, 1, "a build in flight is work: the snooze stands");
     assert!(nd.snooze_until > n + 51 * MIN);
 }
+
+// ---- slice B8: the hand-off of a wait to the lead is one signal (false_claim), and it stands down while the job runs ------------
+
+#[test]
+fn a_waiting_on_hand_off_is_a_claim_only_while_no_background_job_runs() {
+    let n = now0();
+    let h = home("b8-claim");
+    let e = env(&h, n);
+    let mut a = Agent { id: "w8".into(), kind: "teammate".into(), running: false, last_output_ms: n - 10 * MIN, ..Agent::default() };
+    a.said = vec!["Sent the lead: waiting on the release pipeline; wake me when done.".into()];
+    assert!(signals::false_claim_for_tests(&e, &a, n).is_some(), "the hand-off line is a claim of work: with nothing running it is false");
+    a.bg_ids.insert("bpipe".into(), n - 20 * MIN);
+    assert!(signals::false_claim_for_tests(&e, &a, n).is_none(), "its background job still runs: the hand-off is true");
+}

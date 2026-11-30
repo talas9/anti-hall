@@ -161,6 +161,10 @@ function idOrder(p, tp, agents, codex, now) {
     waiting.forEach(function (a) {
       var heldTask = idTaskOf(owners, a.id);
       if (ah.transcript.trackedLiveness(a.id, rows) === true) { idleOrder.skip(waitKind, 'running'); wk.push(a.id); return; }
+      // one signal per condition: a teammate the tracker follows that said it waits on background work is the tracker's false_claim (it
+      // reads the hand-off line, and stands down while the teammate's background job still runs); the sweep's waiting order speaks only
+      // when the tracker is not following agents (or its idle-wake signal is off)
+      if (rows.length > 0 && ah.settings.bool('agent_tracker.idle_wake_sw')) { idleOrder.skip(waitKind, 'tracker_owns'); return; }
       if (rows.length > 0 && !ah.transcript.trackedIdle(a.id, rows)) { idleOrder.skip(waitKind, 'not_idle'); return; } // removed, stopped, dead or unknown to the tracker: nothing to order
       if (heldTask !== null && !read.store) { idleOrder.skip(waitKind, 'unknown_state'); return; }
       if (heldTask !== null) { oc.push({ id: a.id, label: a.id, task: heldTask.subject, idleMs: now - a.idleSinceMs }); return; } // GH #764
