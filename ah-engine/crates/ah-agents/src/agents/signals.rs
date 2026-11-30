@@ -747,7 +747,9 @@ fn false_claim(env: &Env, a: &Agent, now: u64) -> Option<Raised> {
         metric("claim_checked");
     }
     let idle = now.saturating_sub(a.last_output_ms);
-    let shell = a.bg_bash.iter().any(|t| *t >= a.last_output_ms && now.saturating_sub(*t) <= lim("bg_bash_ms"));
+    // a background job the child started and has not seen end (within bg_bash_ms): the work the claim names (the test the lead's own wait
+    // check uses, compliance::covered). The launch always precedes the claim, so a start stamp is never compared with the last output.
+    let shell = a.bg_ids.values().any(|t| age_within(now, *t, lim("bg_bash_ms")));
     if idle < num(defaults::raw("nudges.idle_wake"), "claim_ms") || idle > lim("active_window_ms") || !a.pending.is_empty() || building(a, now) || shell {
         return None;
     }
@@ -1478,6 +1480,12 @@ pub fn evaluate_all(env: &Env, st: &mut State) {
 /// Test hook: the stall signal for the agent at `now`, if one is raised.
 pub fn stalled_for_tests(env: &Env, a: &Agent, now: u64) -> Option<Raised> {
     stalled(env, a, now)
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+/// Test hook: the false-claim signal at `now`, if one is raised.
+pub fn false_claim_for_tests(env: &Env, a: &Agent, now: u64) -> Option<Raised> {
+    false_claim(env, a, now)
 }
 
 #[cfg(any(test, feature = "test-hooks"))]

@@ -7492,3 +7492,22 @@ fn a_lock_queued_call_is_not_a_stalled_call_and_adds_no_wait_to_the_waste_score(
     p2.samples = vec![Sample { t: n - lim("waste_window_ms"), ..Sample::default() }, Sample { t: n, tin: 2_000_000, ..Sample::default() }];
     assert!(waste::input_of(&p2, n).map(|i| i.wait).unwrap_or(0.0) > 0.5, "control: an ordinary long call still counts as waiting");
 }
+
+// ---- slice B5: a claim of background work is true while a background job has not ended ----------------------------------------
+
+/// The launch of a background job always precedes the claim about it, so a running background cargo is not "nothing is running"; the
+/// same claim with no job (or one past bg_bash_ms) still is a false claim.
+#[test]
+fn a_claim_of_running_background_work_is_true_while_a_background_job_has_not_ended() {
+    let n = now0();
+    let h = home("b5-claim");
+    let e = env(&h, n);
+    let mut a = Agent { id: "w5".into(), kind: "subagent".into(), running: false, last_output_ms: n - 10 * MIN, ..Agent::default() };
+    a.said = vec!["The cargo build is still running in the background, I will report.".into()];
+    assert!(signals::false_claim_for_tests(&e, &a, n).is_some(), "control: no job running, the claim is false");
+    a.bg_bash = vec![n - 20 * MIN];
+    a.bg_ids.insert("bwxyz".into(), n - 20 * MIN);
+    assert!(signals::false_claim_for_tests(&e, &a, n).is_none(), "a background job launched before the claim and not ended is the work claimed");
+    a.bg_ids.insert("bwxyz".into(), n - lim("bg_bash_ms") - MIN);
+    assert!(signals::false_claim_for_tests(&e, &a, n).is_some(), "a job past bg_bash_ms no longer counts");
+}
