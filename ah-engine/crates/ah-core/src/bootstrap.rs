@@ -201,7 +201,8 @@ mod tests {
         let root = crate::defaults::root().expect("a loaded root");
         assert_eq!(root.canonicalize().unwrap(), plugin, "a test loaded the plugin at {}", root.display());
         let state = state_dir().expect("a state dir");
-        let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| crate::repo::root().join("target"));
+        // `state_dir` puts the scratch dir under the checkout's `target/` whatever CARGO_TARGET_DIR is (a lane builds outside the checkout)
+        let target = crate::repo::root().join("target");
         assert!(state.starts_with(&target), "state dir {} is outside {}", state.display(), target.display());
     }
 }

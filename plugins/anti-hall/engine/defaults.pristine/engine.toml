@@ -973,8 +973,8 @@ value = 1
 unit = "ms"
 
 [client.max_reply]
-doc = "Largest reply the client reads."
-value = 2097152
+doc = "Largest reply the client reads. Above the effective config report (`config --json`, every setting: 2.1 MB at 15k settings) with room to grow; a reply past it reads as a truncated frame and the client falls back as if no daemon answered."
+value = 8388608
 unit = "bytes"
 
 [client.max_stdin]
