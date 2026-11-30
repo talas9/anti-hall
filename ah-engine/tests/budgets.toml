@@ -9,6 +9,8 @@ cpu_pct = 2.0
 rss_mb = 100.0
 # A build without optimisations runs the same work slower; the CPU budget is set for the release binary the gate builds.
 debug_factor = 10.0
+# The whole-process memory limit of a debug build: its own image and unoptimised allocations count (101 MB measured against 100).
+debug_rss_factor = 2.0
 # Seconds measured after the warm-up.
 window_s = 30
 warmup_s = 5

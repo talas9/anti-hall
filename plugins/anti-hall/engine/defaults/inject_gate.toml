@@ -188,7 +188,7 @@ value = ["UserPromptSubmit"]
 
 [inject_gate.digest_hooks]
 doc = "Dispatch entry ids whose context may be digested, most important first (the order is the line order). Entries not listed (handover, DevSwarm, repair) keep their text whole."
-value = ["agent-reminders", "task-tracker", "limit-conserve-inject", "procwatch-advisory", "gh-rt-advisory", "switch-notice", "idle-agent-sweep", "verify-first"]
+value = ["agent-reminders", "task-tracker", "limit-conserve-inject", "procwatch-advisory", "gh-rt-advisory", "switch-notice", "idle-agent-sweep"]
 
 [inject_gate.digest_line_chars]
 doc = "The most characters of one signal's headline in the digest."

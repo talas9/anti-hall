@@ -51,7 +51,6 @@ Settings switches, the generated reference and the Jev classifier.
 - `jev.speculationBackend` = "haiku": Which backend answers the semantic speculation question when jev.semanticJudge is on
 - `jev.triageBackend` = "jev": Which backend labels mesh messages in `ah-engine jev triage`
 - `context.verifyFirstSession` = true: verify-first-full (SessionStart): inject the full verify-first protocol (also re-injected after...
-- `context.verifyFirstTurn` = true: verify-first (UserPromptSubmit): the short per-turn verify-first nudge
 - `guards.claimLedger` = true: claim-ledger (Stop, never blocks): record claims in the last reply that nothing in the session backs
 - `guards.outputVerifyOncePerTurn` = true: Show the output-verify advisory once per turn per distinct pass/fail signal set instead of after...
 - `guards.outputVerifyGuard` = true: Output-verification guard (blocks unverified completion claims)

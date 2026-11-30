@@ -5,7 +5,6 @@
 
 # ---- bounded by a cap read from config, own eviction (registry follow-ups) -------------------------------------------------
 discard.rs | CAPTURED | one thread's logged discards, kept only in a test process (capture is off in production) and gone with the process | #848 the capture list of a test run
-daemon.rs | Shared.queue | accept queue cap (daemon.queue): a full queue answers busy | the connection queue; bounded by the cap, not a cache
 daemon.rs | Shared.busy_peer | exactly one slot per worker thread, built once at start-up and never grown | #969 per-worker peer pid of the request in flight (load QoS)
 db.rs | Mem.kv | registered as mem.db_kv_* and also constrained by tier.budget_kb in Tiered | active key-value items; SQLite remains the source of truth
 gitcache/mod.rs | GitCache.repos | gitcache.max_repos, idle entries expire after gitcache idle_ttl | memoised git state per repository
@@ -119,8 +118,6 @@ daemon.rs | Shared.plugin_version | one cached manifest version string | replace
 hookcfg/table.rs | CACHE | one commands map per host at the process's loaded plugin root | fallback command tables
 jev/assist.rs | ASKING_CHECK | one current check name per worker | replaced before each check
 script/host_mesh.rs | IDENT | cleared at each script call | request-local mesh identities
-script/host_parentinbox.rs | CACHE | devswarm_parent.drift_cache_keys_max; clears at cap | transcript session listings
-script/host_parentinbox.rs | CWDS | devswarm_parent.drift_cache_keys_max times drift_cache_cwd_factor; clears at cap | transcript head working directories
 script/mod.rs | CACHE | one library fingerprint snapshot for the current directory pair | replaced when home/root or TTL changes
 script/golden.rs | V | one String (the plugin.json version), set once per process and never replaced | golden corpus runner memo of the plugin version read (module is cfg(test) only)
 web/decisions.rs | RING | decisions.ring rows; drops oldest at cap | dashboard check decisions
@@ -147,3 +144,25 @@ rules.rs | RULES_COMPOSE | one fn pointer (OnceLock<fn>), set once by init(); bo
 registry.rs | FILLED | one entry per registry slot name (a count fixed by the code), pushed once per slot by init() | the names of the slots init() has filled, read by init_is_complete
 seatverdict.rs | CACHE | devswarm_parent.drift_cache_keys_max; clears at cap | transcript session listings (moved with the seat-verdict code from script/host_parentinbox.rs)
 seatverdict.rs | CWDS | devswarm_parent.drift_cache_keys_max * drift_cache_cwd_factor; clears at cap | cwd cache of the moved seat-verdict code
+
+# ---- #848 crate split drift (verified against the code on 2026-11-30) -------------------------------------------------------
+# Shared.queue was removed from the list above: its type is now overload::Queue<UnixStream> (lanes of VecDeque inside a struct), which the
+# scan no longer reads as a collection; the bound is unchanged (Queue::push takes the daemon.queue cap and evicts or refuses past it).
+agents/repo.rs | GIT_OVERRIDE | one Option slot per test thread; compiled only under test or the test-hooks feature, never in a production build | test override of the git program and its timeout
+script/host_mesh.rs | STORES | one handle per mesh database file the call opened; cleared by reset_call() at the start of each script call and by drop_store_cache() before a write | per-call mesh store handles
+script/host_mesh.rs | ROSTERS | one roster per mesh database file the call read; cleared together with STORES at the start of each script call | per-call roster rows
+script/host_parentinbox.rs | APP_STATES | one snapshot of the app database's builder states, replaced per call and dropped by end_call() when the next script call starts | per-call builder states
+script/host_parentinbox.rs | MARKERS | one marker index of one archived directory, dropped by end_call() when the next script call starts; never outlives one invocation | per-call archived-marker index
+health/exits.rs | NOTED | one (kind, detail) pair: the first drain of the process, later drains do not replace it | the cause of the first drain, read by the exit record
+health.rs | PEERS_LAST | one string: the last heartbeat_peers body, one short line per busy worker (daemon.workers, fixed at start) | skips an unchanged rewrite of the peers file
+tmpsweep.rs | LIVE | scratch directories made by tmpsweep::scratch in this process; emptied at exit by remove_registered; every caller is a test | test scratch directories awaiting the exit sweep
+daemon.rs | Shared.nofile | one short status word set once at start | result of raising the open-file limit, for status
+dispatch/recorders.rs | PENDING | per worker thread; length capped by recorders.max_pending (checked in defer), taken by settle() and begin() | async recorder runs left by the request in flight
+dispatch/recorders.rs | READY | per worker thread; holds only what PENDING held (at most recorders.max_pending), taken by run_pending() and begin() | recorder runs of a delivered reply
+dispatch/stopmemo.rs | MEMO | stopmemo.max_sessions entries; at the cap the oldest entry is evicted, an entry older than stopmemo.ttl_ms never answers | quiet Stop verdicts keyed by session
+delivery.rs | NOTED | delivery.pending_sessions_max entries; the map is cleared when full | latest Jev decision per (session, check) awaiting its outcome
+delivery.rs | CACHE | one compiled pattern per distinct command_re of the delivery.* rows (plugin config), so fixed by the config | compiled command_re of the delivery rows
+delivery.rs | BAD_REGEX_LOGS | compiled only for unit tests (cfg(test)); one row per bad pattern a test feeds it | test capture of the bad-pattern log
+meshw/stages.rs | STAGES | one row per distinct stage label (mesh_wake.stage_labels, a set fixed by the code), a repeated stage is summed; reset by begin() on each request | per-request mesh stage timings
+cfgstore.rs | ConfigStore.reloaded_on | compiled only under test or the test-hooks feature; one thread name per file reload of an isolated test process | test record of which thread ran each config reload
+script/mod.rs | HELD | one row per held check, set only by tests; hold::set(&[]) ends every hold | test hold of a check's call

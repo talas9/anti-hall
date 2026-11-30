@@ -247,6 +247,7 @@ value = [
   "oh-my-claudecode:explore", "oh-my-claudecode:analyst", "oh-my-claudecode:architect",
   "oh-my-claudecode:code-reviewer", "oh-my-claudecode:critic", "oh-my-claudecode:document-specialist",
   "oh-my-claudecode:scientist", "oh-my-claudecode:security-reviewer", "oh-my-claudecode:verifier",
+  "anti-hall:ah-reviewer", "anti-hall:ah-critic", "anti-hall:ah-auditor", "anti-hall:ah-investigator", "anti-hall:ah-verifier",
 ]
 
 [swarm_guard.write_tools]

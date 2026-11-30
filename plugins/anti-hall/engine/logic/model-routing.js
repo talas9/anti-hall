@@ -95,6 +95,30 @@ function mrTranscriptFamily(p) {
   return null;
 }
 
+// The role agent a brief belongs to (model_routing.steer_rows, first match wins), or null: only a generic or worker spawn is steered,
+// never one that already names a role agent. The description plus a bounded prompt prefix is read; a veto word keeps the brief on the worker.
+function mrSteer(description, prompt, subagentType) {
+  var from = ah.cfg('model_routing.steer_from_types');
+  if (from.indexOf(jx.asciiLower(subagentType)) < 0) return null;
+  var rows = ah.cfg('model_routing.steer_rows');
+  var brief = description + '\n' + jx.sliceUnits(prompt, ah.cfgNum('model_routing.steer_prompt_chars'));
+  // a review seat is never steered (it is the reviewer's job, whatever work words the subject carries)
+  if (ah.re.test(ah.cfg('model_routing.explore_hint_skip_re').reviewer, 'r', brief)) return null;
+  var reviewTokens = mrTokenize(brief);
+  if (mrSig(reviewTokens, new Set(reviewTokens), 'advisor.review_signals') > 0) return null;
+  // a negated instruction ('do not deploy') names work the brief forbids: it must not steer to the role that does it
+  var tokens = mrTokenize(brief.replace(jx.re('model_routing.steer_negated_re', 'gi'), ' '));
+  var set = new Set(tokens);
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i], hit = false, vetoed = false, j;
+    for (j = 0; j < r.phrases.length && !hit; j++) hit = mrHasPhrase(tokens, set, r.phrases[j]);
+    if (!hit) continue;
+    for (j = 0; j < r.veto.length && !vetoed; j++) vetoed = mrHasPhrase(tokens, set, r.veto[j]);
+    if (!vetoed) return r;
+  }
+  return null;
+}
+
 function mrBlock(t) { return { exact: { code: 2, out: text.blockJson(t), err: '' } }; }
 function mrAdvise(t) { return { exact: { code: 0, out: text.advisoryJson('PreToolUse', t) + '\n', err: '' } }; }
 
@@ -146,6 +170,10 @@ function mrParentModel(p) {
   return fam !== null ? fam : ah.cfg('telemetry.inherit_prefix') + 'unknown';
 }
 
+// A role steer is an advisory: the spawn runs on the model it asked for (an inherited one resolves to the parent's), the suggested
+// agent's model alias rides recommended_tier.
+function mrRequestedModel(requested, parent) { return requested.indexOf(ah.cfg('telemetry.inherit_prefix')) === 0 ? parent : requested; }
+
 function mrSelected(requested, parent, recommended, outcome) {
   var prefix = ah.cfg('telemetry.inherit_prefix');
   if ((outcome === 'down' || outcome === 'up') && mrRank(recommended) !== null) return recommended;
@@ -165,7 +193,7 @@ function mrRouted(v, p, input, cls, recommended, outcome) {
       verdict: v,
       meta: [{
         requested_model: requested, parent_model: parent, task_class: cls, recommended_tier: recommended,
-        selected_model: mrSelected(requested, parent, recommended, outcome), outcome: outcome, spawn_key: mrRouteKey(p, input.subagentType),
+        selected_model: cls === 'steer' ? mrRequestedModel(requested, parent) : mrSelected(requested, parent, recommended, outcome), outcome: outcome, spawn_key: mrRouteKey(p, input.subagentType),
         delegate: outcome === 'down' && blocked, blocked: blocked,
       }],
     },
@@ -254,9 +282,11 @@ function decide(p) {
   var subagentType = inp !== null && typeof inp.subagent_type === 'string' ? inp.subagent_type.trim() : '';
   var input = { model: model, omitted: omitted, subagentType: subagentType };
   // a named agent whose definition sets the model (agent_models): an omitted model argument means that model, not the inherited tier
-  if (omitted) {
-    var agentModels = ah.cfg('model_routing.agent_models'), typeKey = jx.asciiLower(subagentType);
-    if (Object.prototype.hasOwnProperty.call(agentModels, typeKey)) { model = agentModels[typeKey]; omitted = false; }
+  // ownModel: the spawn runs on the model its agent definition declares (omitted, or the same one named): the row-1..3 mechanical and
+  // deploy-floor rules judge a model somebody chose for a generic agent, not a role agent's own, so they skip it
+  var agentModels = ah.cfg('model_routing.agent_models'), typeKey = jx.asciiLower(subagentType), ownModel = false;
+  if (Object.prototype.hasOwnProperty.call(agentModels, typeKey)) {
+    if (omitted) { model = agentModels[typeKey]; omitted = false; ownModel = true; } else ownModel = model === agentModels[typeKey];
   }
   var tierMain = ah.cfg('model_routing.tier_main'), tierHaiku = ah.cfg('model_routing.tier_haiku'), tierOpus = ah.cfg('model_routing.tier_opus');
   var routingMode = ah.settings.enum('model_routing.mode_setting');
@@ -301,12 +331,12 @@ function decide(p) {
     (!mrT('model_routing.readonly_override_re', corpus) && (mrT('model_routing.write_re', corpus) || mrT('model_routing.write_imperative_re', corpus)));
   // a brief that writes a file or report or runs a script or shell commands needs a type that can: no Explore hint (it has no Write/Edit)
   var execShaped = ah.settings.bool('model_routing.explore_exec_setting') && (mrT('model_routing.exec_report_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' ')) || mrT('model_routing.build_exec_re', corpus.replace(jx.re('model_routing.negated_write_re', 'gi'), ' ')) || mrT('model_routing.design_ask_re', corpus));
-  var suppressHaiku = false;
+  var suppressHaiku = ownModel;
   var floorName = ah.settings.enum('model_routing.deploy_floor_setting');
   // the research exemption covers only the weak 'prod' words: a strong deploy signal or a secret, credential, rotate or roll-back word keeps the floor
   var readOnlyResearch = mrT('model_routing.research_re', corpus) && !writeShaped && !execShaped &&
     !mrT('model_routing.deploy_strong_re', corpus) && !mrT('model_routing.deploy_never_exempt_re', corpus);
-  if (floorName !== ah.cfg('model_routing.deploy_floor_off') && !readOnlyResearch && mrDeployShaped(corpus.replace(jx.re('model_routing.quoted_text_re', 'g'), '$1 '))) {
+  if (floorName !== ah.cfg('model_routing.deploy_floor_off') && !ownModel && !readOnlyResearch && mrDeployShaped(corpus.replace(jx.re('model_routing.quoted_text_re', 'g'), '$1 '))) {
     var floor = mrRank(floorName) !== null ? floorName : ah.cfg('model_routing.deploy_floor_default');
     // an omitted model inherits the session's: at or above the floor it is no cheap model (only an unknown or lower tier is advised)
     var inherited = omitted ? mrInheritedTier(p) : null;
@@ -360,6 +390,13 @@ function decide(p) {
   // Row 4: a genuine planning-intent phrase on an explicit haiku.
   if (model === tierHaiku && !mrReadOnlyMechanical(corpus) && mrT('model_routing.planning_intent_re', mrStrip(corpus))) {
     return mrRouted(mrTip(ah.cfg('model_routing.msg_row4_what'), ah.cfg('model_routing.msg_row4_instead'), ''), p, input, 'planning', tierOpus, 'up');
+  }
+
+  // Role steering: a brief that names one role agent's job, sent to a generic agent or the worker, is advised toward that agent.
+  var steered = mrSteer(description, prompt, subagentType);
+  if (steered !== null) {
+    return mrRouted(mrTip(mrPass('model_routing.msg_steer_what', { agent: steered.agent, from: subagentType === '' ? ah.cfg('model_routing.steer_generic_label') : subagentType }),
+      mrPass('model_routing.msg_steer_instead', { agent: steered.agent }), ah.cfg('model_routing.msg_steer_why')), p, input, 'steer', steered.model, 'exempt');
   }
 
   // Row 6: a research-shaped generic spawn that writes nothing is nudged toward Explore, which cannot recurse.
