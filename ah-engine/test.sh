@@ -4,6 +4,9 @@
 # passed. Extra arguments go to the runner: `cargo nextest run` when cargo-nextest is installed (per-test timeouts from
 # .config/nextest.toml, one process per test), else plain `cargo test` (print how to install nextest). Doctests always run
 # through `cargo test --doc` (nextest cannot run them).
+# Environment the suite needs: the thin client binary (`ah-hook`, crate ../ah-launcher) for crashloop_drill, engine_update, flip_parity and
+# tests/common: build it first (`cargo build --release` in ../ah-launcher) or point AH_HOOK_BIN at one; without it those tests panic with that
+# instruction. Unit tests keep their scratch state under this checkout's target/ (bootstrap::state_dir), whatever CARGO_TARGET_DIR is.
 set -u
 cd "$(dirname "$0")" || exit 1
 tree="$PWD/target"
