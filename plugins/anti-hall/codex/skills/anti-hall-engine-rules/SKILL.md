@@ -11,7 +11,7 @@ Every rule the engine enforces, with what, why and what to do instead.
 
 Generated from the same config the engine reads. Tier: essential rules are also in the session-start digest.
 
-- `waste.msg` (skill): idle waste: ~... tokens saved in ... min by ... rules (level .../...). Instead: end turns that have no new state; delete crons with nothing to watch.
+- `waste.msg` (skill): idle waste: ~... tokens saved in ... min by ... rules (level .../...). Instead: end turns that have no new state; delete a cron only when nothing at all is running (no agent, no background job): a fallback wake cron stays while agents run.
 - `silent_nudge.msg` (skill): ... of your own ... have gone silent past the ...m threshold: ....... Why: Advisory only; nothing was auto-killed. Instead: check the silent agents for progress.
 - `silent_nudge.runtime` (skill): ...... still running past the runtime block step, not finished and not stopped. Instead: stop it, or extend it with a stated reason (agents nudge <child> other "<reason>"); this block is shown once per session.
 - `broad_kill.pattern` (skill): `...` is blocked: it kills every process that matches a name or pattern, not one process you started.
