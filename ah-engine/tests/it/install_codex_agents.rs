@@ -44,13 +44,13 @@ fn install_adds_the_agents_keeps_the_rest_and_is_idempotent_then_uninstall_remov
     let cfg = std::fs::read_to_string(codex.join("config.toml")).unwrap();
     let doc: toml::Table = toml::from_str(&cfg).unwrap();
     let agents = doc["agents"].as_table().unwrap();
-    for k in ["reviewer", "AH-reviewer", "AH-critic", "AH-auditor", "AH-worker", "AH-mechanic", "AH-pr-babysitter"] {
+    for k in ["reviewer", "AH-reviewer", "AH-critic", "AH-auditor", "AH-worker", "AH-mechanic", "AH-pr-babysitter", "AH-investigator", "AH-deployer", "AH-verifier", "AH-shipper"] {
         assert!(agents.contains_key(k), "missing agents.{k}");
     }
     assert_eq!(agents["max_threads"].as_integer(), Some(3));
     assert_eq!(agents["AH-critic"]["config_file"].as_str(), Some("agents/ah-critic.toml"));
     assert!(agents["AH-critic"]["description"].as_str().unwrap().starts_with("Read-only design critic"));
-    for a in ["ah-reviewer", "ah-critic", "ah-auditor", "ah-worker", "ah-mechanic", "ah-pr-babysitter"] {
+    for a in ["ah-reviewer", "ah-critic", "ah-auditor", "ah-worker", "ah-mechanic", "ah-pr-babysitter", "ah-investigator", "ah-deployer", "ah-verifier", "ah-shipper"] {
         let shipped = std::fs::read(common::plugin_root().join(format!("codex/agents/{a}.toml"))).unwrap();
         assert_eq!(std::fs::read(codex.join(format!("agents/{a}.toml"))).unwrap(), shipped, "{a} is a byte copy");
     }

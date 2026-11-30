@@ -22,7 +22,6 @@ What the automatic guards check and how to read a block.
 - `verify-first-subagent`: Deliver the verify-first protocol to subagents
 - `verify-first-full`: Deliver session verify-first rules
 - `inbox-read-guard`: Require bounded DevSwarm inbox reads
-- `verify-first`: Deliver deduplicated verify-first reminders
 - `api-guard`: Check APIs against verified declarations
 - `cache-ttl-wait-guard`: Order long single waits to be split
 - `switch-notice`: Report guard switch changes
@@ -86,6 +85,7 @@ What the automatic guards check and how to read a block.
 - `guards.ownerApprovalPass` = false: SAFETY (confirm to change - see settings.js set/reset)
 - `guards.transcriptProtect` = true: Transcript protection
 - `guards.cacheWaitGuard` = true: cache-ttl-wait-guard (PreToolUse Bash, Monitor and TaskOutput, every agent, Claude and Codex...
+- `guards.planScenarios` = true: plan scenarios advisory (PreToolUse ExitPlanMode and Write of a plan file, engine-only): advise...
 - `guards.broadKill` = true: SAFETY (confirm to change — see settings.js set/reset)
 - `guards.uncommittedWork` = true: uncommitted-guard (GH #270; PreToolUse on Edit, Write, MultiEdit, NotebookEdit, apply_patch;...
 - `statusline.devswarm.enabled` = true: Show the DevSwarm statusline segment

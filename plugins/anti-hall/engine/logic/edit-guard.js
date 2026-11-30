@@ -311,6 +311,16 @@ function egTranscript(p) {
   return null;
 }
 
+// The payload's agent_type when it names a read-only role agent (the part after a plugin prefix, case-insensitive), else null.
+function egReadOnlyAgent(p) {
+  var t = egIsObj(p) && typeof p.agent_type === 'string' ? p.agent_type : '';
+  if (t === '') return null;
+  var bare = jx.asciiLower(t.slice(t.lastIndexOf(':') + 1));
+  var list = ah.cfg('edit_guard.read_only_agent_types');
+  for (var i = 0; i < list.length; i++) if (jx.asciiLower(list[i]) === bare) return t;
+  return null;
+}
+
 function egMain(p) {
   var transcript = egTranscript(p);
   if (transcript !== null) return transcript;
@@ -319,6 +329,15 @@ function egMain(p) {
   if (typeof tool !== 'string') return 'allow';
   var codexPatch = tool === ah.cfg('edit_guard.patch_tool');
   if (!codexPatch && ah.cfg('edit_guard.edit_tools').indexOf(tool) < 0) return 'allow';
+
+  // the read-only role agents (edit_guard.read_only_agent_types): the host stamps agent_type on a subagent's payload; none of them may edit
+  var roAgent = egReadOnlyAgent(p);
+  if (roAgent !== null) {
+    return egBlock(text.message('block', ah.cfg('edit_guard.guard_name'), {
+      what: text.render(ah.cfg('edit_guard.msg_read_only_what'), { agent: roAgent, tool: tool }), why: ah.cfg('edit_guard.msg_read_only_why'),
+      instead: ah.cfg('edit_guard.msg_read_only_instead'),
+    }), codexPatch);
+  }
 
   var ti = p.tool_input || {};
   var cwd = egStr(p.cwd);

@@ -67,7 +67,13 @@ Pick the agent by role; its model comes from its definition, so pass no `model`:
 | Adversarial critique of a change or plan | `anti-hall:AH-critic` | opus |
 | Divergent regression and coupling audit | `anti-hall:AH-auditor` | opus |
 | Shepherd one PR to merge (checks, update, merge on green + GO) | `anti-hall:AH-pr-babysitter` | sonnet |
+| Root-cause a bug, failing test or anomaly (read-only, proven cause) | `anti-hall:AH-investigator` | opus |
+| Run a named deploy or release via the project runbook | `anti-hall:AH-deployer` | opus |
+| Run one check (suite, data or log query, `gh pr checks`) and report raw output | `anti-hall:AH-verifier` | haiku |
+| Push committed work, open or update one PR (never merges) | `anti-hall:AH-shipper` | haiku |
 | Read-only search or research | `Explore` | - |
+
+A root-cause, deploy or release, run-the-suite, or push-and-open-PR brief sent to a generic agent or `AH-worker` gets an advisory toward the matching role agent (`model_routing.steer_rows`; first match wins, so "investigate then fix" goes to `AH-investigator`).
 
 A spawn of `anti-hall:AH-reviewer`, `AH-critic` or `AH-auditor` is a flagship review. A review on a generic agent with a non-flagship model is still blocked.
 
@@ -102,6 +108,10 @@ Don't send a planning problem to Haiku, or a log-tail to Fable/Opus.
 > cheap `model` with `effort: "low"`; reserve `high` and above for the work that needs deep
 > reasoning.
 
+## Planning: scenarios and error handling
+
+Before finalizing a plan, simulate the scenarios that could break it: concurrency and ordering (two events crossing), boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy data), failure mid-way (crash, timeout, half-written state), and interaction with other rules and agents. For each scenario state the expected outcome AND its error handling: how the error is detected, what the code does (retry, fail closed, fail open, roll back), what the user or agent sees, and how state recovers. Scale the depth with the blast radius. State explicitly which scenarios you chose not to cover and why. A plan handed to agents carries this section, and the plan reviewer (`anti-hall:AH-critic`) flags a missing one.
+
 ## Swarm topology for larger work
 
 For a big, multi-stream effort, use a tiered hierarchy so no single context holds
@@ -116,7 +126,7 @@ L2  Sub-orchestrators (one per independent stream; optional)
 L3  Workers
       do the actual Bash/edits/tests/research; return tight summaries.
       Shipped agents: `anti-hall:AH-worker` (implementation), `anti-hall:AH-mechanic` (mechanical edits),
-      `anti-hall:AH-reviewer` / `anti-hall:AH-critic` / `anti-hall:AH-auditor` (read-only seats), `anti-hall:AH-pr-babysitter` (one PR to merge).
+      `anti-hall:AH-reviewer` / `anti-hall:AH-critic` / `anti-hall:AH-auditor` (read-only seats), `anti-hall:AH-investigator` (read-only root cause), `anti-hall:AH-verifier` (run one check), `anti-hall:AH-shipper` (push, open PR), `anti-hall:AH-deployer` (named deploy), `anti-hall:AH-pr-babysitter` (one PR to merge).
 ```
 
 > **Inside DevSwarm, there is a HIGHER tier above all three, and it is the default for

@@ -4,6 +4,7 @@ git.setting_git_guard	- No AI co-author or credit line in commits or PRs: remove
 edit_guard.setting	- The coordinator and orchestrator never edit files outside .anti-hall/**: hand the change to a worker.
 api_guard.setting	- Verify API names against the installed runtime before writing calls to them.
 speculation_guard.setting	- No unverified claims: verify with a tool or label the claim unverified.
+	- Role agents in codex/agents: AH-investigator (root cause), AH-verifier (run a check), AH-shipper (push, open PR), AH-deployer (named deploy only), plus AH-worker, AH-mechanic, AH-reviewer, AH-critic, AH-auditor; the engine steer rows are Claude-only, so pick the agent yourself.
 !nested_spawn.setting	- Workers never spawn agents: do the task yourself and report back.
 task_guard.setting	- Never stop with open tasks idle: assign each to an agent or report why.
 	- Never delete data without the owner's explicit OK; delete only paths you created.
@@ -11,6 +12,7 @@ task_guard.setting	- Never stop with open tasks idle: assign each to an agent or
 tasklist_guard.setting	- Track work in the task list and a fresh progress file: changes with no tasks or a missing/stale progress file block the stop.
 --
 	- waste.msg: idle waste: ~... tokens saved in ... min by ... rules (level .../...).
+advisor.sw_scenarios	- plan.scenarios: A plan is being finalized with no scenarios and error-handling section.
 	- silent_nudge.msg: ... of your own ... have gone silent past the ...m threshold: .......
 	- silent_nudge.runtime: ...... still running past the runtime block step, not finished and not stopped.
 	- broad_kill.pattern: `...` is blocked: it kills every process that matches a name or pattern, not one process you started.
@@ -105,10 +107,10 @@ resource_watch.sw_enabled	- resource_watch.msg: Resource use is high: ....
 	- ship_it.adv: ... is missing from the plan phase file list.
 	- scan_throttle.group: a grouped command contains a heavy project scan.
 	- scan_throttle.first: a heavy project scan needs throttling.
-	- coordinator_work.nudge: ... shell steps that change files or repo state (git, gh, Bash writes) in the main thread within ... min.
 	- failure_nudge.msg: this command failed....
 	- merge_gate.msg: the merge is paused while recent work remains unverified.
 	- edit_guard.launcher: an edit to the managed launcher folder was stopped.
+	- edit_guard.read_only: ... is a read-only role: the ... call was stopped.
 	- edit_guard.cap: ... of ... lines is over the ...-line limit for the main thread at ...% usage.
 transcript_protect.sw	- transcript_protect.write: that write to a session transcript was stopped: transcripts are append-only for the harness, never the agent.
 	- inbox_read.inbox: reading the raw DevSwarm inbox file directly is blocked.
@@ -127,6 +129,7 @@ task_window.setting	- task_window.full: window full (.../...): T-... saved to th
 task_window.setting	- task_window.order: T-... [P...] in the backlog outranks T-... [P...].
 task_window.setting	- task_window.owner: task ... goes in progress with no owner.
 task_window.setting	- task_window.blocked: ... blocked tasks are already visible in the window: T-... saved to the backlog store as blocked and leaves it.
+task_window.setting	- task_window.save_failed: T-... could not be saved to the backlog store.
 task_window.setting	- task_window.drift: resumed list: ... saved window task(s) not loaded yet.
 task_window.setting	- task_window.import: resumed list not imported from ....
 task_window.setting	- task_window.backlog_dup: a backlog line already exists (task ...).

@@ -35,9 +35,22 @@ var omcx = {
     }
     return false;
   },
-  // Whether the plugin named by a foreign-path owner (omc_coexist.owner_omc, ...) is on. An owner with no detector is never on.
+  // True when OMX (oh-my-codex) is installed for Codex: the Codex config file (under $CODEX_HOME, else <home>/.codex) holds the settings
+  // header OMX seeds on install (omc_coexist.omx_marker). A missing, oversized or unreadable file counts as off.
+  omxEnabled: function (home, tag) {
+    var dir = ah.env.get(ah.cfg('omc_coexist.omx_home_env'));
+    if (typeof dir !== 'string' || dir === '' || dir.charAt(0) !== '/') dir = home ? home + '/' + ah.cfg('omc_coexist.omx_codex_dir') : '';
+    if (dir === '') return false;
+    var size = ah.fs.size(dir + '/' + ah.cfg('omc_coexist.omx_config_file'));
+    if (size === null || size > ah.cfgNum('omc_coexist.omx_config_max_bytes')) return false;
+    var f = jx.read(dir + '/' + ah.cfg('omc_coexist.omx_config_file'));
+    if (f.text === undefined) { ah.unable(tag + ':omx_config_unreadable'); return false; }
+    return f.text.indexOf(ah.cfg('omc_coexist.omx_marker')) !== -1;
+  },
+  // Whether the plugin named by a foreign-path owner (omc_coexist.owner_omc, owner_omx) is on. An owner with no detector is never on.
   ownerEnabled: function (owner, home, cwd, tag) {
     if (owner === ah.cfg('omc_coexist.owner_omc')) return omcx.enabled(home, cwd, tag);
+    if (owner === ah.cfg('omc_coexist.owner_omx')) return omcx.omxEnabled(home, tag);
     return false;
   },
   // True while an OMC autonomous loop (ralph, ultrawork, autopilot, team ...) is active for this session: task-guard's tgOmcActive.

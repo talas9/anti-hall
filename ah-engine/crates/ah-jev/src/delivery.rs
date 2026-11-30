@@ -818,7 +818,7 @@ mod tests {
 
     #[test]
     fn the_essential_reminders_are_never_shed_and_their_grace_stays_under_the_cap() {
-        for c in ["task-tracker", "tasklist-guard", "devswarm-parent-inbox", "devswarm-child-gate", "verify-first"] {
+        for c in ["task-tracker", "tasklist-guard", "devswarm-parent-inbox", "devswarm-child-gate"] {
             assert!(defaults::raw("diagnostics.shed_never").get(c).is_some(), "{c} must be in diagnostics.shed_never");
             let grace = defaults::raw("diagnostics.deadline_grace_ms").get(c).and_then(|v| v.as_integer()).unwrap_or(0) as u64;
             assert!(grace > 0 && grace <= defaults::num("diagnostics.deadline_grace_cap_ms") + 100, "{c} has a deadline grace");

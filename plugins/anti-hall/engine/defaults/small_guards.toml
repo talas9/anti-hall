@@ -662,7 +662,7 @@ value = { haiku = 1, sonnet = 2, opus = 3, fable = 3 }
 
 [model_routing.agent_models]
 doc = "Named agent types (lower case) whose own definition sets the model, mapped to that model. A spawn of one without a model argument runs on this model, not on the session's, so the routing rows treat it as an explicit spawn of that model instead of an inherited one (never a blocked 'no explicit model'). The shipped anti-hall agents."
-value = { "anti-hall:ah-reviewer" = "opus", "anti-hall:ah-critic" = "opus", "anti-hall:ah-auditor" = "opus", "anti-hall:ah-worker" = "sonnet", "anti-hall:ah-mechanic" = "haiku", "anti-hall:ah-pr-babysitter" = "sonnet" }
+value = { "anti-hall:ah-reviewer" = "opus", "anti-hall:ah-critic" = "opus", "anti-hall:ah-auditor" = "opus", "anti-hall:ah-worker" = "sonnet", "anti-hall:ah-mechanic" = "haiku", "anti-hall:ah-pr-babysitter" = "sonnet", "anti-hall:ah-investigator" = "opus", "anti-hall:ah-deployer" = "opus", "anti-hall:ah-verifier" = "haiku", "anti-hall:ah-shipper" = "haiku" }
 
 [model_routing.mechanical]
 doc = "Mechanical execution-only signal phrases, matched as token phrases after compatibility folding."
@@ -934,7 +934,23 @@ value = "routine execution was assigned to a flagship model."
 
 [model_routing.msg_row1_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). A table by host: each host names only its own models."
-value = { claude = "Route to anti-hall:AH-worker (code), AH-mechanic (docs), AH-reviewer/critic/auditor; Explore reads.", codex = "Route routine work to a cheaper model tier; where installed use AH-worker, AH-mechanic, AH-reviewer; keep the flagship tier for design." }
+value = { claude = "Route to anti-hall:AH-worker (code), -mechanic (docs), -reviewer/-critic/-auditor, -investigator (why), -verifier (check), -shipper (PR), -deployer (deploy); Explore reads.", codex = "Route routine work to a cheaper model tier; where installed use AH-worker, AH-mechanic, AH-reviewer; keep the flagship tier for design." }
+
+[model_routing.msg_codex_roles_what]
+doc = "Codex-only role-agent note (shown to a Codex session, which has no model-routing check): the codex/agents mirrors exist and the engine role-steer rows are Claude-only."
+value = "pick the role agent yourself: the engine steers spawns on Claude only."
+
+[model_routing.msg_codex_roles_why]
+doc = "Why the Codex role-agent note exists."
+value = "The model-routing check and its role-steer rows run only on Claude."
+
+[model_routing.msg_codex_roles_instead]
+doc = "What a Codex session does instead of waiting for a steer."
+value = "spawn AH-investigator (root cause), AH-verifier (run a check), AH-shipper (push, open PR) or AH-deployer (named deploy only) from the codex/agents folder; AH-worker, AH-mechanic, AH-reviewer, AH-critic and AH-auditor are there too."
+
+[model_routing.msg_codex_roles_digest]
+doc = "The one-line Codex digest of the role agents (#462): names the agents and says the steer rows are Claude-only. A table by host so the Claude digest stays unchanged."
+value = { codex = "Role agents in codex/agents: AH-investigator (root cause), AH-verifier (run a check), AH-shipper (push, open PR), AH-deployer (named deploy only), plus AH-worker, AH-mechanic, AH-reviewer, AH-critic, AH-auditor; the engine steer rows are Claude-only, so pick the agent yourself." }
 
 [model_routing.msg_row1_why]
 doc = "Row-1 block reason."
@@ -1079,6 +1095,43 @@ value = "use an Explore agent for read-only research."
 [model_routing.msg_row6_why]
 doc = "Row-6 advisory reason."
 value = "general-purpose carries the Agent tool and can recurse; chains waste ~7x tokens by depth 5."
+
+[model_routing.steer_from_types]
+doc = "Agent types (lower case) whose spawn may be steered to a role agent: the generic agent (no type) and the shipped worker. A spawn that already names a role agent is never steered."
+value = ["", "general-purpose", "anti-hall:ah-worker"]
+
+[model_routing.steer_prompt_chars]
+doc = "How many characters of the prompt, after the description, the steer rows read. The description carries the intent; a long prompt only adds noise."
+value = 400
+
+[model_routing.steer_rows]
+doc = "Role steering (#1035 follow-up): the first row, in this order, whose phrase list occurs as consecutive words in the brief and whose veto list does not, names the one role agent the brief belongs to. Order is the tie-break: a root-cause ask beats a deploy, a deploy beats a check, a check beats a push, so one brief names exactly one agent ('investigate then fix' is the investigator's job first). A veto word (an implementation verb) keeps a code-change brief on the worker; a negated instruction and a review brief (explore_hint_skip_re.reviewer or advisor.review_signals) are never steered. Each row: agent, model (the agent's own alias, for the telemetry row), phrases, veto. Tuning is editing this list."
+value = [
+  { agent = "anti-hall:AH-investigator", model = "opus", phrases = ["root cause", "root causes", "diagnose", "find the cause", "find the root", "why is failing", "why does fail", "why did fail", "trace the cause"], veto = ["fix", "implement", "refactor", "edit", "add", "change", "update", "remove", "rename", "make"] },
+  { agent = "anti-hall:AH-deployer", model = "opus", phrases = ["deploy to", "deploy the", "deploy it", "firebase deploy", "wrangler deploy", "wrangler publish", "npm publish", "cargo publish", "release to", "release the build", "release the app", "release it to", "publish the", "cut a release", "cut the release", "publish a release", "bump version", "bump the version", "roll out", "rollout", "roll back", "rollback", "ship to prod", "ship to production"], veto = ["fix", "implement", "refactor", "make", "change", "update", "remove", "rename"] },
+  { agent = "anti-hall:AH-verifier", model = "haiku", phrases = ["run the suite", "run the test suite", "run the tests", "run tests", "report the counts", "report counts", "check the counts", "gh pr checks", "verify the build"], veto = ["fix", "implement", "refactor", "write", "add", "edit", "make", "change", "update", "remove", "rename", "bump"] },
+  { agent = "anti-hall:AH-shipper", model = "haiku", phrases = ["open a pr", "open pr", "open a pull request", "create a pr", "create a pull request", "push the branch", "push branch", "git push", "update the pr"], veto = ["fix", "implement", "refactor", "write", "add", "edit", "make", "change", "remove", "rename", "bump"] },
+]
+
+[model_routing.steer_negated_re]
+doc = "Regex (case-insensitive, global) of a negated instruction ('do not deploy', 'never release', 'don't push'): removed from the brief before the steer rows read it, so a forbidden action never steers to the role that performs it."
+value = '''\b(?:do\s+not|don'?t|never|without|not)\s+(?:\w+\s+){0,2}?\w+'''
+
+[model_routing.msg_steer_what]
+doc = "Role-steer advisory headline. Placeholders: {agent}, {from}."
+value = "this brief fits the dedicated role agent {agent}, not {from}."
+
+[model_routing.msg_steer_instead]
+doc = "Role-steer advisory advice. Placeholder: {agent}."
+value = "spawn {agent}: its tools are fenced to the job and it sets its own model."
+
+[model_routing.msg_steer_why]
+doc = "Role-steer advisory reason."
+value = "The shipped role agents carry the right tools and model for this kind of work; a generic or worker spawn does not."
+
+[model_routing.steer_generic_label]
+doc = "How the steer headline names a spawn with no agent type."
+value = "a generic agent"
 
 # ---- file-backed guard state (checks::guardkit::fsio) -----------------------------
 
@@ -1589,7 +1642,7 @@ value = "this step was stopped after repeated main-thread shell steps that chang
 
 [coordinator_work.block_digest]
 doc = "The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry)."
-value = "Main thread: delegate heavy commands (builds, tests) from the first call; after {cfg:coordinator_work.block_setting} shell steps that change files or repo state (git, gh, Bash writes; Edit and Write are edit-guard's), hand the rest to a subagent."
+value = "Main thread: delegate heavy commands; after {cfg:coordinator_work.block_setting} shell steps that change files or repo state (git, gh, Bash writes), hand the rest to a subagent."
 
 [coordinator_work.block_why]
 doc = "Why a work call past the block threshold is blocked. {clear_min} is the minutes until the oldest counted calls age out and this call is allowed."
@@ -1863,6 +1916,22 @@ value = "leave that folder alone."
 doc = "What stays allowed next to the launcher directory."
 value = "the rest of .anti-hall/** (handovers, progress, history, state)."
 
+[edit_guard.read_only_agent_types]
+doc = "Agent types (the part after any plugin prefix, case-insensitive) fenced read-only: an Edit, Write, MultiEdit or NotebookEdit call carrying one of these as the payload's agent_type is blocked. These role agents investigate, verify, review, critique or audit and never change files; their tool lists already omit the edit tools, this is the engine-side second line."
+value = ["AH-investigator", "AH-verifier", "AH-reviewer", "AH-critic", "AH-auditor"]
+
+[edit_guard.msg_read_only_what]
+doc = "Read-only agent fence block headline; {agent} is the agent type, {tool} the tool name."
+value = "{agent} is a read-only role: the {tool} call was stopped."
+
+[edit_guard.msg_read_only_why]
+doc = "Read-only agent fence block reason."
+value = "investigators, verifiers, reviewers, critics and auditors report findings; changing files is the worker's job."
+
+[edit_guard.msg_read_only_instead]
+doc = "Read-only agent fence block advice."
+value = "report the finding to the lead and let anti-hall:AH-worker make the change."
+
 # ---- coordinator detection --------------------------------------------------
 
 [coordinator_work.main_entrypoints]
@@ -1941,9 +2010,9 @@ min = 1
 max = 1000
 
 [devswarm_prompt.child_override]
-doc = "The child workspace's communication-override reminder of every turn, byte for byte."
+doc = "The child workspace's ONE per-turn comms and report order (replaces the former override, report and reception reminders); {cli} is the DevSwarm CLI path and the id token is replaced by the builder id when that is a safe id. The full text stays in the SessionStart role message."
 value = '''
-💡 anti-hall · devswarm-comms: mesh only — native hivecontrol messaging blocked. Report: `heartbeat <id> --summary`. Direct: `send --to-primary`.'''
+⚠️ Do now (devswarm-child-workspace): mesh only, native hivecontrol messaging is blocked. Report progress and blockers with `{cli} heartbeat <DEVSWARM_BUILDER_ID> --summary "<status>"` (this satisfies the Stop-gate report; `send --to-primary --message-file <path>` is a separate direct message). Receive parent messages with `{cli} inbox pull <DEVSWARM_BUILDER_ID>`, then `{cli} inbox read-primary <DEVSWARM_BUILDER_ID>` and the `ackCommand` it returns.'''
 
 [devswarm_prompt.child_autonomy]
 doc = "The child's self-continue reminder, byte for byte."
@@ -1952,7 +2021,7 @@ value = '''
 
 [devswarm_prompt.child_owner_row]
 doc = "The order for one unread owner broadcast (urgent or needing a reply) in a child workspace's prompt. It is shown once per row (devswarm_prompt.child_owner_keepalive), and not at all once the child's acking read has marked the row read (a reply alone clears nothing: it names no row). Placeholders: {body} (the owner's text), {cli} (the engine CLI path), {seq} (the store seq to reply to), {id} (the child's id)."
-value = "⚠️ Do now: the owner broadcast to every workspace: {body}. Act on it, answer once in the chat with `{cli} mesh send --to admin --reply-to {seq} --message-file <path>` (to the owner's mailbox, never to the Primary), then run `{cli} mesh inbox read-primary {id}` and the `ackCommand` it returns so this row is marked read."
+value = "⚠️ Do now: the owner broadcast to every workspace: {body}. Act on it, answer once in the chat with `{cli} send --reply-to {seq} --message \"<your answer>\"` (to the owner's mailbox, never to the Primary), then run `{cli} inbox read-primary {id}` and the `ackCommand` it returns so this row is marked read."
 
 [devswarm_prompt.child_owner_keepalive]
 doc = "Turns after which an unchanged, already delivered owner broadcast order is repeated: the emit-dedupe store re-emits every prompt at 0, so this is large to make the order once per row."
@@ -1963,16 +2032,6 @@ max = 100000000
 [devswarm_prompt.child_owner_key]
 doc = "The emit-dedupe key prefix of a child's owner broadcast order; the row's seq is appended, so each row is shown once."
 value = "child-owner-bc:"
-
-[devswarm_prompt.child_reminder]
-doc = "The child's per-turn report reminder; {cli} is the DevSwarm CLI path and the id token is replaced by the builder id when that is a safe id."
-value = '''
-💡 anti-hall · devswarm-child-workspace: (per turn) keep the parent orchestrator updated — run `{cli} heartbeat <DEVSWARM_BUILDER_ID> --summary "<status>"` to report progress/blockers as you make them — this is what satisfies your Stop-gate report (`send --to-primary --message-file <path>` is a SEPARATE direct message, not a substitute) — and check for + act on any parent messages before continuing, so you stay visible on the parent's task list instead of drifting off it.'''
-
-[devswarm_prompt.child_receive]
-doc = "The child's reception reminder; {cli} is the DevSwarm CLI path and the id token is replaced by the builder id when that is a safe id."
-value = '''
-💡 anti-hall · devswarm-child-reception: to RECEIVE parent messages, run `{cli} inbox pull <DEVSWARM_BUILDER_ID>` (anti-hall devswarm CLI) — a SAFE, bounded drain that folds the native parent->child queue into your durable inbox (non-destructive count gate, one bounded read, never `monitor`). Then read them via `{cli} inbox read-primary <DEVSWARM_BUILDER_ID>` (read-only; after handling, run the `ackCommand` it returns). Substitute your own DEVSWARM_BUILDER_ID for <...>.'''
 
 [devswarm_prompt.id_token]
 doc = "The placeholder of the builder id in the child's reminders."
@@ -2130,7 +2189,7 @@ value = '''
 [devswarm_prompt.archive_request]
 doc = "The segment that relays a parent's request to archive the workspace. Placeholders: {cli}, {id}."
 value = '''
-💡 anti-hall · devswarm-archive-request: your parent asks you to archive this workspace. Confirm with YOUR user, then run `{cli} archive {id}`. NEVER auto-archive.'''
+⚠️ Do now (devswarm-archive-request): your parent asks you to archive this workspace. An agent never archives on its own initiative: the supervisor's auto-archive is allowed. Run `{cli} archive {id}` only when the owner (or the supervisor) has said so; under AFK park it as NEEDS OWNER.'''
 
 [devswarm_prompt.proto_key]
 doc = "A descriptor key JavaScript reads as the prototype of the merged object (JSON.parse makes it an own field, Object.assign then sets the prototype): the child-turn registration merges it the same way."

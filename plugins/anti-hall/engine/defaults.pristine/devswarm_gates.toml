@@ -63,6 +63,10 @@ value = "off"
 doc = "Words that must both appear (ASCII case-insensitive, at word boundaries, in any order) in a Bash command for it to plausibly be a devswarm send; `devswarm` also matches before `.js`."
 value = ["devswarm", "send"]
 
+[devswarm_gates.send_forms]
+doc = "Further word sets, each one an alternative to devswarm_gates.send_words: a Bash command holding every word of one set (same matching) also plausibly is a send. The engine form `ah-engine mesh send ...` that the owner-reply order renders carries no `devswarm`, so it is its own set."
+value = [["mesh", "send"]]
+
 [devswarm_gates.bash_tool]
 doc = "The tool name the reply tracker and the drain nudge observe."
 value = "Bash"

@@ -968,13 +968,15 @@ fn re_scope(brief: &str, wt: &str) -> Vec<String> {
 /// path or glob character) and the ones naming an existing top-level entry of the worktree, and make a directory a `<dir>/**` glob.
 fn prose_scope_globs(words: Vec<String>, wt: &str) -> Vec<String> {
     let (marks, lead, trail) = (t("devswarm_cli.sp_scope_pathlike_chars"), t("devswarm_cli.sp_scope_strip_lead"), t("devswarm_cli.sp_scope_strip_trail"));
+    let (file_re, aside) = (jsre::compile(t("devswarm_cli.sp_scope_file_re"), false), t("devswarm_cli.sp_scope_prose_lead"));
     let mut out: Vec<String> = Vec::new();
     for w in words {
+        let parenthetical = w.chars().next().is_some_and(|c| aside.contains(c));
         let w = w.trim_start_matches(|c| lead.contains(c)).trim_end_matches(|c| trail.contains(c));
         if w.is_empty() {
             continue;
         }
-        let glob = if w.chars().any(|c| marks.contains(c)) {
+        let glob = if w.chars().any(|c| marks.contains(c)) || (!parenthetical && file_re.is_match(w)) {
             if w.ends_with('/') { format!("{w}**") } else { w.to_string() }
         } else {
             match std::fs::metadata(std::path::Path::new(wt).join(w)) {

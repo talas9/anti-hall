@@ -261,7 +261,9 @@ fn w2_behaviour_matrix_advisory_only() {
     let mut p = w.payload();
     p["hook_event_name"] = json!("UserPromptSubmit");
     p["prompt"] = json!("");
-    // Empty prompt bypasses newRequest; pending work reaches the independent dispatchTier ask.
+    // Empty prompt bypasses newRequest; pending work reaches the independent dispatchTier ask. The DISPATCH NOW line (and its tier
+    // ask) is said only with context.taskTrackerLines on, which ships off since #958.
+    w.file(".anti-hall/settings.json", r#"{"context":{"taskTrackerLines":true}}"#);
     w.check("task-tracker", p, &[("ANTIHALL_JEV", "1")], false, "tier-jev-unavailable");
     w.jev_row("dispatchTier", "baseline-only", Some("no-key"));
 }

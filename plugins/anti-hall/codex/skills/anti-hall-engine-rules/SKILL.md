@@ -11,7 +11,8 @@ Every rule the engine enforces, with what, why and what to do instead.
 
 Generated from the same config the engine reads. Tier: essential rules are also in the session-start digest.
 
-- `waste.msg` (skill): idle waste: ~... tokens saved in ... min by ... rules (level .../...). Instead: end turns that have no new state; delete a cron only when nothing at all is running (no agent, no background job): a fallback wake cron stays while agents run.
+- `waste.msg` (skill): idle waste: ~... tokens saved in ... min by ... rules (level .../...). Instead: end turns that have no new state; delete crons with nothing to watch.
+- `plan.scenarios` (skill, switch `guards.planScenarios`): A plan is being finalized with no scenarios and error-handling section. Why: Plans that skip failure paths ship them broken; the cost of a missed scenario grows with the blast radius. Instead: Do now: before finalizing, simulate the scenarios that could break the plan: concurrency and ordering (two events crossing), boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy data), failure mid-way (crash, timeout, half-written state), and interaction with other rules and agents. For each state the expected outcome AND its error handling: how the error is detected, what the code does (retry, fail closed, fail open, roll back), what the user or agent sees, and how state recovers. Scale the depth with the blast radius. State which scenarios you chose not to cover and why.
 - `silent_nudge.msg` (skill): ... of your own ... have gone silent past the ...m threshold: ....... Why: Advisory only; nothing was auto-killed. Instead: check the silent agents for progress.
 - `silent_nudge.runtime` (skill): ...... still running past the runtime block step, not finished and not stopped. Instead: stop it, or extend it with a stated reason (agents nudge <child> other "<reason>"); this block is shown once per session.
 - `broad_kill.pattern` (skill): `...` is blocked: it kills every process that matches a name or pattern, not one process you started.
@@ -112,10 +113,11 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `ship_it.adv` (skill): ... is missing from the plan phase file list. Why: It may be a legitimate shared-file touch (`files:` is free text, so false positives are expected) or scope drift. Instead: check the phase scope in PLAN.md.
 - `scan_throttle.group` (skill): a grouped command contains a heavy project scan. Instead: consider running the scan background-throttled, e.g. `... <that command>`.
 - `scan_throttle.first` (skill): a heavy project scan needs throttling. Why: To keep the machine responsive. Instead: re-run it background-throttled: `...`.
-- `coordinator_work.nudge` (skill): ... shell steps that change files or repo state (git, gh, Bash writes) in the main thread within ... min. Instead: hand the rest to a subagent now.
+- `model_routing.codex_roles` (essential): pick the role agent yourself: the engine steers spawns on Claude only. Why: The model-routing check and its role-steer rows run only on Claude. Instead: spawn AH-investigator (root cause), AH-verifier (run a check), AH-shipper (push, open PR) or AH-deployer (named deploy only) from the codex/agents folder; AH-worker, AH-mechanic, AH-reviewer, AH-critic and AH-auditor are there too.
 - `failure_nudge.msg` (skill): this command failed.... Instead: trace the failure before retrying or patching.
 - `merge_gate.msg` (skill): the merge is paused while recent work remains unverified. Why: Merging now could ship unfinished work. Instead: verify the agreed result before merging.
 - `edit_guard.launcher` (skill): an edit to the managed launcher folder was stopped. Why: anti-hall manages those files itself; overwriting one could run unwanted code under a trusted name. Instead: leave that folder alone.
+- `edit_guard.read_only` (skill): ... is a read-only role: the ... call was stopped. Why: investigators, verifiers, reviewers, critics and auditors report findings; changing files is the worker's job. Instead: report the finding to the lead and let anti-hall:AH-worker make the change.
 - `edit_guard.cap` (skill): ... of ... lines is over the ...-line limit for the main thread at ...% usage. Why: Usage is near its limit, so only small edits are made here. Instead: split the change into edits of ... lines or fewer, or wait for the reset (...).
 - `transcript_protect.write` (skill, switch `guards.transcriptProtect`): that write to a session transcript was stopped: transcripts are append-only for the harness, never the agent. Why: The transcript is the harness's record of the session; a write by an agent corrupts it. Instead: keep notes in the session's progress file, not in the transcript.
 - `inbox_read.inbox` (skill): reading the raw DevSwarm inbox file directly is blocked. Why: It does not drain the queue, but bypasses the durable cursor, so messages get re-processed or skipped. Instead: read through the mesh inbox CLI.
@@ -136,6 +138,7 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `task_window.order` (skill, switch `guards.taskWindow`): T-... [P...] in the backlog outranks T-... [P...]. Instead: TaskCreate subject="..." first.
 - `task_window.owner` (skill, switch `guards.taskWindow`): task ... goes in progress with no owner. Instead: TaskUpdate taskId=... status=in_progress owner="..."
 - `task_window.blocked` (skill, switch `guards.taskWindow`): ... blocked tasks are already visible in the window: T-... saved to the backlog store as blocked and leaves it. Instead: TaskUpdate taskId=... status=deleted
+- `task_window.save_failed` (skill, switch `guards.taskWindow`): T-... could not be saved to the backlog store. Instead: keep task ... live and do not delete it; retry the blocked update later.
 - `task_window.drift` (skill, switch `guards.taskWindow`): resumed list: ... saved window task(s) not loaded yet. Instead: TaskCreate subject="..." (load the saved window first)
 - `task_window.import` (skill, switch `guards.taskWindow`): resumed list not imported from .... Instead: TaskCreate its window tasks yourself, or run ... if loaded
 - `task_window.backlog_dup` (skill, switch `guards.taskWindow`): a backlog line already exists (task ...). Instead: TaskUpdate taskId=... with the new backlog subject
@@ -154,6 +157,6 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `task_tracker.short` (skill, switch `context.taskTracker`): capture every request as a priority-sorted task; keep statuses current; delegate heavy work; drop nothing.
 - `roles.note_short` (skill, switch `context.roleNoteShort`): a subagent is told its role and where the engine guide is, in one line, not the verb list.
 - `task_tracker.primary` (skill): workspace-sized work needs a child workspace. Instead: assign the feature, fix or deploy to a child workspace.
-- `uncommitted.msg` (skill): this edit is paused: ... lines are uncommitted (limit ...). Why: Large unsaved changes are harder to review and resume. Instead: Commit the working changes, then continue editing.
+- `uncommitted.msg` (skill): this edit is paused: ... lines are uncommitted (limit ...). Why: Large unsaved changes are harder to review and resume. Instead: Commit YOUR changes (git add <the files you edited>, then git commit), then continue editing.
 
 _Generated from the engine registry by `ah-engine docs --format skill`; do not edit by hand._

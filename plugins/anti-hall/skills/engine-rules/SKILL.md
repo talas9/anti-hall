@@ -11,8 +11,9 @@ Every rule the engine enforces, with what, why and what to do instead.
 
 Generated from the same config the engine reads. Tier: essential rules are also in the session-start digest.
 
-- `waste.msg` (skill): idle waste: ~... tokens saved in ... min by ... rules (level .../...). Instead: end turns that have no new state; delete a cron only when nothing at all is running (no agent, no background job): a fallback wake cron stays while agents run.
-- `advisor.review` (skill, switch `guards.advisorReview`): A review-shaped agent on ... is not allowed while the advisor is available. Instead: Use an Opus, Fable or Codex agent for the review, or call the advisor yourself; retry this spawn once if the model is deliberate.
+- `waste.msg` (skill): idle waste: ~... tokens saved in ... min by ... rules (level .../...). Instead: end turns that have no new state; delete crons with nothing to watch.
+- `advisor.review` (skill, switch `guards.advisorReview`): A review-shaped agent on ... is not allowed while the advisor is available. Instead: Spawn anti-hall:AH-reviewer (not a general-purpose agent) or another Opus, Fable or Codex agent for the review, or call the advisor yourself; retry this spawn once if the model is deliberate.
+- `plan.scenarios` (skill, switch `guards.planScenarios`): A plan is being finalized with no scenarios and error-handling section. Why: Plans that skip failure paths ship them broken; the cost of a missed scenario grows with the blast radius. Instead: Do now: before finalizing, simulate the scenarios that could break the plan: concurrency and ordering (two events crossing), boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy data), failure mid-way (crash, timeout, half-written state), and interaction with other rules and agents. For each state the expected outcome AND its error handling: how the error is detected, what the code does (retry, fail closed, fail open, roll back), what the user or agent sees, and how state recovers. Scale the depth with the blast radius. State which scenarios you chose not to cover and why.
 - `advisor.plan` (skill, switch `guards.advisorPlan`): A plan is being written with no advisor call since the task began. Instead: Call the advisor on this plan first, then write it.
 - `advisor.retry` (skill, switch `guards.advisorRetry`): ... is being edited again after a failed test or build, with no advisor call in between. Instead: Consult the advisor on the failure before editing again.
 - `advisor.thinking` (skill, switch `guards.advisorThinking`): A second ... dispatch from a ... main, still with no advisor call since the owner's last message. Instead: Call the advisor tool now, then dispatch. This is blocked once per task; the next dispatch passes.
@@ -136,11 +137,13 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `model_routing.row1_jev` (skill): flagship spawn allowed after a non-mechanical verdict. Instead: if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'haiku'.
 - `model_routing.row2_jev` (skill): default-model spawn allowed after a non-mechanical verdict. Instead: if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'haiku'.
 - `model_routing.row3` (skill): a custom agent uses a flagship model for execution. Instead: use a cheaper model (anti-hall:AH-mechanic haiku, AH-worker sonnet) unless the role needs a flagship.
+- `model_routing.steer` (skill): this brief fits the dedicated role agent ..., not .... Why: The shipped role agents carry the right tools and model for this kind of work; a generic or worker spawn does not. Instead: spawn ...: its tools are fenced to the job and it sets its own model.
 - `model_routing.row4` (skill): planning work was assigned to haiku. Instead: consider opus or fable for deeper reasoning.
 - `model_routing.row6` (skill): research/read-only-shaped spawn uses subagent_type:'general-purpose'. Why: general-purpose carries the Agent tool and can recurse; chains waste ~7x tokens by depth 5. Instead: use an Explore agent for read-only research.
 - `failure_nudge.msg` (skill): this command failed.... Instead: trace the failure before retrying or patching.
 - `merge_gate.msg` (skill): the merge is paused while recent work remains unverified. Why: Merging now could ship unfinished work. Instead: verify the agreed result before merging.
 - `edit_guard.launcher` (skill): an edit to the managed launcher folder was stopped. Why: anti-hall manages those files itself; overwriting one could run unwanted code under a trusted name. Instead: leave that folder alone.
+- `edit_guard.read_only` (skill): ... is a read-only role: the ... call was stopped. Why: investigators, verifiers, reviewers, critics and auditors report findings; changing files is the worker's job. Instead: report the finding to the lead and let anti-hall:AH-worker make the change.
 - `edit_guard.cap` (skill): ... of ... lines is over the ...-line limit for the main thread at ...% usage. Why: Usage is near its limit, so only small edits are made here. Instead: split the change into edits of ... lines or fewer, or wait for the reset (...).
 - `transcript_protect.write` (skill, switch `guards.transcriptProtect`): that write to a session transcript was stopped: transcripts are append-only for the harness, never the agent. Why: The transcript is the harness's record of the session; a write by an agent corrupts it. Instead: keep notes in the session's progress file, not in the transcript.
 - `inbox_read.inbox` (skill): reading the raw DevSwarm inbox file directly is blocked. Why: It does not drain the queue, but bypasses the durable cursor, so messages get re-processed or skipped. Instead: read through the mesh inbox CLI.
@@ -162,6 +165,7 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `task_window.order` (skill, switch `guards.taskWindow`): T-... [P...] in the backlog outranks T-... [P...]. Instead: TaskCreate subject="..." first.
 - `task_window.owner` (skill, switch `guards.taskWindow`): task ... goes in progress with no owner. Instead: TaskUpdate taskId=... status=in_progress owner="..."
 - `task_window.blocked` (skill, switch `guards.taskWindow`): ... blocked tasks are already visible in the window: T-... saved to the backlog store as blocked and leaves it. Instead: TaskUpdate taskId=... status=deleted
+- `task_window.save_failed` (skill, switch `guards.taskWindow`): T-... could not be saved to the backlog store. Instead: keep task ... live and do not delete it; retry the blocked update later.
 - `task_window.drift` (skill, switch `guards.taskWindow`): resumed list: ... saved window task(s) not loaded yet. Instead: TaskCreate subject="..." (load the saved window first)
 - `task_window.import` (skill, switch `guards.taskWindow`): resumed list not imported from .... Instead: TaskCreate its window tasks yourself, or run ... if loaded
 - `task_window.backlog_dup` (skill, switch `guards.taskWindow`): a backlog line already exists (task ...). Instead: TaskUpdate taskId=... with the new backlog subject
@@ -183,7 +187,7 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `task_tracker.short` (skill, switch `context.taskTracker`): capture every request as a priority-sorted task; keep statuses current; delegate heavy work; drop nothing.
 - `roles.note_short` (skill, switch `context.roleNoteShort`): a subagent is told its role and where the engine guide is, in one line, not the verb list.
 - `task_tracker.primary` (skill): workspace-sized work needs a child workspace. Instead: assign the feature, fix or deploy to a child workspace.
-- `uncommitted.msg` (skill): this edit is paused: ... lines are uncommitted (limit ...). Why: Large unsaved changes are harder to review and resume. Instead: Commit the working changes, then continue editing.
+- `uncommitted.msg` (skill): this edit is paused: ... lines are uncommitted (limit ...). Why: Large unsaved changes are harder to review and resume. Instead: Commit YOUR changes (git add <the files you edited>, then git commit), then continue editing.
 - `fable_availability.msg` (skill): Fable is available this session (per ~/.claude.json). Why: Fable routing is re-enabled per MODEL-POLICY.md (2026-07-12); revisit if Fable's track record regresses. Instead: pass args.fableAvailable=true to the review workflow.
 
 _Generated from the engine registry by `ah-engine docs --format skill`; do not edit by hand._

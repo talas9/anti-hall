@@ -302,7 +302,7 @@ fn agents_never_pin_a_model_version() {
         assert!(aliases.contains(&model.as_str()), "{}: model {model} is not an alias", e.path().display());
         seen += 1;
     }
-    assert!(seen >= 6, "agents found: {seen}");
+    assert!(seen >= 10, "agents found: {seen}");
     for e in std::fs::read_dir(plugin().join("codex/agents")).unwrap().flatten() {
         let t: toml::Table = toml::from_str(&std::fs::read_to_string(e.path()).unwrap()).unwrap();
         assert!(!t.contains_key("model"), "{}: a Codex agent must not pin a model (inherit the user's default)", e.path().display());
@@ -1512,4 +1512,280 @@ fn rank_malformed_sidechain_assistant_row_keeps_the_main_model() {
     assert_eq!(rank_plan("rkm1", &[&att, USER, &main_model("claude-opus-5-5"), bad], None), (0, String::new()), "sidechain row ignored");
     let bad_main = r#"{"type":"assistant","content":"no message object"}"#;
     assert_eq!(rank_plan("rkm2", &[&att, USER, &main_model("claude-opus-5-5"), bad_main], None).0, 2, "a main-thread row still clears");
+}
+
+// ---- the four role agents (investigator, deployer, verifier, shipper) beside the original six ----
+
+const RULES_END: &str = "No claim without evidence: verify with a tool or label it unverified.";
+
+fn agent_md(name: &str) -> (String, String, String) {
+    let text = std::fs::read_to_string(plugin().join(format!("agents/{name}.md"))).unwrap();
+    let mut parts = text.splitn(3, "---");
+    parts.next();
+    let front = parts.next().unwrap().to_string();
+    let body = parts.next().unwrap().to_string();
+    let disallowed = front.lines().find_map(|l| l.strip_prefix("disallowedTools:")).unwrap_or("").to_string();
+    (front, body, disallowed)
+}
+
+#[test]
+fn every_ah_agent_carries_the_same_engine_rules_block_on_both_ports() {
+    let rules_of = |s: &str| s.find("anti-hall rules apply to you:").map(|a| s[a..s.find(RULES_END).unwrap() + RULES_END.len()].to_string()).unwrap();
+    let reference = rules_of(&agent_md("ah-worker").1);
+    for e in std::fs::read_dir(plugin().join("agents")).unwrap().flatten() {
+        let n = e.path().file_stem().unwrap().to_string_lossy().to_string();
+        assert_eq!(rules_of(&agent_md(&n).1), reference, "{n}: the rules block differs");
+        let toml = std::fs::read_to_string(plugin().join(format!("codex/agents/{n}.toml"))).unwrap();
+        assert_eq!(rules_of(&toml), reference, "{n}: the Codex rules block differs");
+    }
+    for n in ["ah-investigator", "ah-deployer", "ah-verifier", "ah-shipper"] {
+        let body = agent_md(n).1;
+        assert!(body.contains("Never spawn agents"), "{n}: no never-spawn rule");
+    }
+}
+
+#[test]
+fn the_role_agents_are_fenced_by_their_definitions() {
+    // the host enforces disallowedTools; the engine has no per-agent role registry (see the PR gap list)
+    for n in ["ah-investigator", "ah-verifier"] {
+        let d = agent_md(n).2;
+        for t in ["Edit", "Write", "NotebookEdit", "Agent", "Task"] {
+            assert!(d.contains(t), "{n} must disallow {t}: {d}");
+        }
+        let toml = std::fs::read_to_string(plugin().join(format!("codex/agents/{n}.toml"))).unwrap();
+        assert!(toml.contains("sandbox_mode = \"read-only\""), "{n}: Codex seat is read-only");
+    }
+    for n in ["ah-deployer", "ah-shipper", "ah-worker"] {
+        let d = agent_md(n).2;
+        assert!(d.contains("Agent") && d.contains("Task"), "{n} must disallow Agent and Task: {d}");
+    }
+    assert!(agent_md("ah-shipper").2.contains("Edit"), "the shipper never edits files");
+    assert!(agent_md("ah-deployer").0.contains("model: opus"), "deploys never go to a cheap model");
+    let t = std::fs::read_to_string(plugin().join("codex/agents/ah-deployer.toml")).unwrap();
+    assert!(t.contains("model_reasoning_effort = \"high\""));
+}
+
+#[test]
+fn deployer_is_held_by_the_deploy_floor_below_opus_and_passes_on_its_own_model() {
+    let tp = transcript("dep1", &[USER, WORK]);
+    let brief = "Deploy the backend to production and roll back on failure";
+    let mut cheap = spawn("dep1", &tp, brief, Some("haiku"), json!({}));
+    typed(&mut cheap, "anti-hall:AH-deployer");
+    let held = |p: &Value, extra: &[(&str, &str)]| {
+        let (code, out) = run_out("model-routing", extra, p);
+        code == 2 || out.contains("deploy")
+    };
+    assert!(held(&cheap, &[]), "an explicit haiku deploy spawn is held by the deploy floor");
+    let mut sonnet = spawn("dep1", &tp, brief, Some("sonnet"), json!({}));
+    typed(&mut sonnet, "anti-hall:AH-deployer");
+    assert!(held(&sonnet, &[("ANTIHALL_MODEL_ROUTING_DEPLOY_FLOOR", "opus")]), "with the floor set to opus an explicit sonnet deploy spawn is held");
+    let mut own = spawn("dep1", &tp, brief, None, json!({}));
+    typed(&mut own, "anti-hall:AH-deployer");
+    assert_eq!(run("model-routing", &[], &own), 0, "AH-deployer with no model runs on its own definition (opus)");
+    let mut opus = spawn("dep1", &tp, brief, Some("opus"), json!({}));
+    typed(&mut opus, "anti-hall:AH-deployer");
+    assert!(!held(&opus, &[("ANTIHALL_MODEL_ROUTING_DEPLOY_FLOOR", "opus")]), "an explicit opus deploy spawn passes even at an opus floor");
+}
+
+#[test]
+fn the_other_role_agents_spawn_without_a_model_and_a_review_brief_to_them_is_not_a_review() {
+    let tp = transcript("rol1", &[USER, ADVISOR, WORK]);
+    for (t, brief) in [
+        ("anti-hall:AH-investigator", "Investigate why the parser test fails"),
+        ("anti-hall:AH-verifier", "Run the test suite and report the counts"),
+        ("anti-hall:AH-shipper", "Push the branch and open the PR"),
+    ] {
+        let mut p = spawn("rol1", &tp, brief, None, json!({}));
+        typed(&mut p, t);
+        assert_eq!(run("model-routing", &[], &p), 0, "{t} without a model is not blocked");
+    }
+    for t in ["anti-hall:AH-deployer", "anti-hall:AH-shipper"] {
+        let mut p = spawn("rol1", &tp, &format!("Review PR 12 for {t}"), Some("sonnet"), json!({}));
+        typed(&mut p, t);
+        assert_eq!(run("model-routing", &[], &p), 2, "a review brief on {t} is steered to AH-reviewer");
+    }
+}
+
+#[test]
+fn shipper_commands_meet_the_git_guard() {
+    let tp = transcript("shp1", &[USER, WORK]);
+    let bash = |c: &str| {
+        let mut p = tool("shp1", &tp, "PreToolUse", "Bash", json!({"command": c}));
+        p["agent_id"] = json!("a1");
+        p["agent_type"] = json!("anti-hall:AH-shipper");
+        run("git", &[], &p)
+    };
+    let force = format!("git pu{}h --for{} origin feat/x", "s", "ce");
+    assert_eq!(bash(&force), 2, "a force push is blocked");
+    assert_eq!(bash("git commit -m 'x\n\nCo-Authored-By: Claude <noreply@anthropic.com>'"), 2, "an AI co-author line is blocked");
+    assert_eq!(bash("git pu\x73h -u origin feat/x"), 0, "a plain push of a feature branch is allowed");
+}
+
+/// The role steer: a brief that is one role agent's job, sent to a generic agent or the worker, is advised toward exactly that agent
+/// (an advisory, never a block); overlapping briefs resolve by the row order of model_routing.steer_rows.
+fn steer_target(desc: &str, subagent: Option<&str>) -> Option<String> {
+    let tp = transcript("steer", &[USER, WORK]);
+    let mut p = spawn("steer", &tp, desc, Some("sonnet"), json!({}));
+    if let Some(t) = subagent {
+        typed(&mut p, t);
+    }
+    let (code, out) = run_out("model-routing", &[], &p);
+    assert_eq!(code, 0, "a steer is advice, never a block: {desc}: {out}");
+    ["AH-investigator", "AH-deployer", "AH-verifier", "AH-shipper"].into_iter().filter(|a| out.contains(a)).map(String::from).reduce(|a, b| format!("{a}+{b}"))
+}
+
+#[test]
+fn each_role_brief_is_steered_to_exactly_one_agent() {
+    assert_eq!(steer_target("Find the root cause of the crash in the sync job", None).as_deref(), Some("AH-investigator"));
+    assert_eq!(steer_target("Deploy the backend to staging", None).as_deref(), Some("AH-deployer"));
+    assert_eq!(steer_target("Run the test suite and report the counts", None).as_deref(), Some("AH-verifier"));
+    assert_eq!(steer_target("Push the branch and open a PR", Some("anti-hall:AH-worker")).as_deref(), Some("AH-shipper"));
+}
+
+#[test]
+fn overlapping_briefs_resolve_to_one_agent_by_row_order() {
+    assert_eq!(steer_target("Diagnose why the parser test fails", None).as_deref(), Some("AH-investigator"), "a diagnosis: the investigator");
+    assert_eq!(steer_target("Diagnose why the parser test fails, then fix it", None), None, "root cause and fix: the implementation verb keeps it on the worker");
+    assert_eq!(steer_target("Deploy to staging and run the test suite after", None).as_deref(), Some("AH-deployer"), "deploy and verify: the deployer");
+    assert_eq!(steer_target("Run the tests, then push the branch", None).as_deref(), Some("AH-verifier"), "check before push: the verifier");
+}
+
+#[test]
+fn a_code_change_brief_or_a_named_role_agent_is_not_steered() {
+    assert_eq!(steer_target("Fix the parser bug and open a PR", None), None, "an implementation verb keeps the brief on the worker");
+    assert_eq!(steer_target("Add the release notes to the docs", None), None, "release notes are a docs edit, not a release");
+    assert_eq!(steer_target("Deploy the backend to staging", Some("anti-hall:AH-deployer")), None, "a spawn that already names the role agent is left alone");
+    assert_eq!(steer_target("Deploy the backend to staging", Some("anti-hall:AH-reviewer")), None, "only generic and worker spawns are steered");
+}
+
+#[test]
+fn a_review_negated_or_editing_brief_is_not_steered() {
+    assert_eq!(steer_target("Review the release diff", None), None, "a review brief is the reviewer's job, not the deployer's");
+    assert_eq!(steer_target("Review PR 12 and run the tests", None), None, "a test run inside a review brief is not the verifier's job");
+    assert_eq!(steer_target("audit the deploy script, do not deploy", None), None, "a forbidden deploy does not steer to the deployer");
+    assert_eq!(steer_target("Never release this; just read the changelog", None), None, "a negated release does not steer");
+    assert_eq!(steer_target("do not push yet, run the tests and report counts", None).as_deref(), Some("AH-verifier"), "the negated push is dropped, the test run steers");
+    assert_eq!(steer_target("make X accept tabs, then run the tests", None), None, "a change request keeps the brief on the worker");
+    assert_eq!(steer_target("Rename the helper and run the tests", None), None, "a rename keeps the brief on the worker");
+    assert_eq!(steer_target("Search the repo and tag the release notes", None), None, "tagging a release is no deploy");
+    assert_eq!(steer_target("Search and tag the release", None), None, "the bare noun release does not steer to the deployer");
+    assert_eq!(steer_target("Release the build to staging", None).as_deref(), Some("AH-deployer"), "an action phrase still steers");
+    assert_eq!(steer_target("Bump version, add CHANGELOG entry, tag", None).as_deref(), Some("AH-deployer"), "a release brief with a changelog entry is the deployer's");
+    assert_eq!(steer_target("Release the lock held by the stale job", None), None, "bare release is no trigger");
+    assert_eq!(steer_target("Run a check; test before release", None), None, "bare release is no trigger");
+}
+
+/// A steer is advice: the spawn runs on the model it asked for, so the route row's selected_model is the requested one.
+#[test]
+fn a_steer_logs_the_requested_model_as_selected() {
+    let tp = transcript("steer-sel", &[USER, WORK]);
+    let p = spawn("steer-sel", &tp, "Deploy the backend to staging", Some("sonnet"), json!({}));
+    let d = dir();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    c.args(["check", "model-routing"])
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HOME", d.join("home"))
+        .env("AH_ENGINE_DIR", d.join("state"))
+        .env("AH_ENGINE_NOSPAWN", "1")
+        .env("AH_ENGINE_PLUGIN_ROOT", plugin())
+        .current_dir(&d)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut ch = c.spawn().unwrap();
+    ch.stdin.take().unwrap().write_all(p.to_string().as_bytes()).unwrap();
+    let out = ch.wait_with_output().unwrap();
+    // the telemetry row is recorded by the daemon; the hook output itself names the agent, the golden corpus pins the row
+    assert!(String::from_utf8_lossy(&out.stdout).contains("AH-deployer"));
+}
+
+fn edit_as(agent: Option<&str>, tool_name: &str, input: Value) -> (i32, String) {
+    let tp = transcript("ro-fence", &[USER, WORK]);
+    let mut p = tool("ro-fence", &tp, "PreToolUse", tool_name, input);
+    if let Some(a) = agent {
+        p["agent_id"] = json!("a1");
+        p["agent_type"] = json!(a);
+    }
+    run_out("edit-guard", &[], &p)
+}
+
+#[test]
+fn read_only_role_agents_cannot_edit() {
+    let f = dir().join("ro-target.rs").to_string_lossy().to_string();
+    let edit = json!({"file_path": f, "old_string": "a", "new_string": "b"});
+    for a in ["AH-investigator", "anti-hall:AH-investigator", "anti-hall:AH-verifier", "anti-hall:AH-reviewer", "AH-critic", "anti-hall:AH-auditor"] {
+        let (code, out) = edit_as(Some(a), "Edit", edit.clone());
+        assert_eq!(code, 2, "an Edit from {a} is blocked: {out}");
+        assert!(out.contains("read-only"), "the block says why: {out}");
+    }
+    assert_eq!(edit_as(Some("anti-hall:AH-investigator"), "Write", json!({"file_path": f, "content": "x"})).0, 2, "Write is fenced");
+    assert_eq!(edit_as(Some("anti-hall:AH-verifier"), "NotebookEdit", json!({"notebook_path": f, "new_source": "x"})).0, 2, "NotebookEdit is fenced");
+    assert_eq!(edit_as(Some("anti-hall:AH-worker"), "Edit", edit.clone()).0, 0, "the worker may edit");
+    assert_eq!(edit_as(Some("general-purpose"), "Edit", edit).0, 0, "an unfenced type may edit");
+}
+
+#[test]
+fn a_read_only_command_from_the_verifier_is_allowed_and_every_role_agent_is_barred_from_spawning() {
+    let tp = transcript("ro-bash", &[USER, WORK]);
+    let mut p = tool("ro-bash", &tp, "PreToolUse", "Bash", json!({"command": "git log --oneline -5"}));
+    p["agent_id"] = json!("a1");
+    p["agent_type"] = json!("anti-hall:AH-verifier");
+    assert_eq!(run("git", &[], &p), 0, "a read-only git log from the verifier is allowed");
+    assert_eq!(run("edit-guard", &[], &p), 0, "the edit fence ignores a Bash call");
+    for a in ["anti-hall:AH-investigator", "anti-hall:AH-verifier", "anti-hall:AH-reviewer", "anti-hall:AH-critic", "anti-hall:AH-auditor", "anti-hall:AH-worker"] {
+        let mut s = spawn("ro-spawn", &tp, "Fix the parser bug", Some("sonnet"), json!({"agent_id": "a1", "agent_type": a}));
+        s["tool_input"]["subagent_type"] = json!("general-purpose");
+        assert_eq!(run("swarm-guard", &[], &s), 2, "an Agent spawn from {a} is blocked (nested spawn)");
+    }
+}
+
+// T-114: the plan-scenarios advisory. One advisory per plan, never a block, independent of the advisor tool.
+
+const PLAN_BODY: &str = "# Feature plan\n\n## Intent\nAdd the widget cache so reads stop hitting the store on every request, keeping the old path as a fallback.\n\n## Phases\n### Phase 1: cache layer\n- files: src/cache.rs, src/store.rs\n- steps: add a read-through cache in front of the store, keyed by id, with a size bound and an eviction pass.\n- acceptance: the cache test passes and the store sees one read for two requests.\n\n## Owner actions\nNone; no deploy step is needed for this change.\n";
+
+#[test]
+fn plan_scenarios_advises_once_on_a_plan_without_the_section() {
+    let tp = transcript("scen1", &[USER, WORK]);
+    let exit = tool("scen1", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": PLAN_BODY}));
+    let (code, out) = run_out("advisor-guard", &[], &exit);
+    assert_eq!(code, 0, "an advisory, never a block");
+    assert!(out.contains("Do now:") && out.contains("error handling"), "advisory text: {out}");
+    let (code, out) = run_out("advisor-guard", &[], &exit);
+    assert_eq!((code, out.as_str()), (0, ""), "the same plan is advised once");
+    let file = tool("scen1", &tp, "PreToolUse", "Write", json!({"file_path": "/r/PLAN.md", "content": format!("{PLAN_BODY}\n(revised)")}));
+    assert!(run_out("advisor-guard", &[], &file).1.contains("Do now:"), "a changed plan file is a new plan");
+    let other = tool("scen1", &tp, "PreToolUse", "Write", json!({"file_path": "/r/src/a.rs", "content": PLAN_BODY}));
+    assert_eq!(run_out("advisor-guard", &[], &other).1, "", "an ordinary file is not a plan");
+}
+
+#[test]
+fn plan_scenarios_silent_with_the_section_a_short_plan_or_off() {
+    let tp = transcript("scen2", &[USER, WORK]);
+    let with = format!("{PLAN_BODY}\n## Scenarios and error handling\n- two writers cross: the second waits; on timeout it fails closed and the caller sees a retry message.\n");
+    assert_eq!(run_out("advisor-guard", &[], &tool("scen2", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": with}))).1, "", "section present");
+    let phase = format!("{PLAN_BODY}\n- edge_cases: empty store, max size.\n- error handling: a failed read falls back to the store; state recovers on the next read.\n");
+    assert_eq!(run_out("advisor-guard", &[], &tool("scen2", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": phase}))).1, "", "phase fields count");
+    assert_eq!(run_out("advisor-guard", &[], &tool("scen2", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": "Fix the typo."}))).1, "", "a tiny plan");
+    let exit = tool("scen2", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": format!("{PLAN_BODY} off")}));
+    assert_eq!(run_out("advisor-guard", &[("ANTIHALL_PLAN_SCENARIOS", "0")], &exit).1, "", "switch off");
+}
+
+#[test]
+fn plan_scenarios_never_masks_the_advisor_plan_block() {
+    let tp = transcript("scen3", &[ADVISOR, USER, WORK]);
+    let exit = tool("scen3", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": PLAN_BODY}));
+    assert_eq!(run_out("advisor-guard", &[], &exit).0, 2, "the advisor rule blocks first");
+    let (code, out) = run_out("advisor-guard", &[], &exit);
+    assert_eq!(code, 0, "then the advisory, never a block");
+    assert!(out.contains("Do now:"), "the advisory follows once the block is spent: {out}");
+}
+
+#[test]
+fn plan_scenarios_rule_is_in_both_ports_generated_skills() {
+    for rel in ["skills/engine-rules/SKILL.md", "codex/skills/anti-hall-engine-rules/SKILL.md"] {
+        let t = std::fs::read_to_string(plugin().join(rel)).unwrap();
+        let line = t.lines().find(|l| l.contains("`plan.scenarios`")).unwrap_or_else(|| panic!("{rel} lacks the plan.scenarios rule"));
+        assert!(line.contains("concurrency and ordering") && line.contains("how the error is detected"), "{rel}: {line}");
+    }
 }

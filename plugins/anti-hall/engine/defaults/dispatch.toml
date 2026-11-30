@@ -80,8 +80,8 @@ doc = "Characters that separate the names of an exact-list matcher."
 value = "|,"
 
 [dispatch.payload_hash_checks]
-doc = "Built-in checks whose Node hook derives something from the exact stdin bytes (verify-first rotates its reminder by the SHA-1 of the whole payload): the dispatcher hands these the SHA-1 of the raw payload, computed only when one of them is selected."
-value = ["verify-first"]
+doc = "Built-in checks whose Node hook derives something from the exact stdin bytes (a check that rotates its text by the SHA-1 of the whole payload): the dispatcher hands these the SHA-1 of the raw payload, computed only when one of them is selected."
+value = []
 
 [dispatch.match_all]
 doc = "Matcher values that match every occurrence of the event."
@@ -236,7 +236,7 @@ max = 1000
 
 [dispatch.context_priority]
 doc = "Per hook entry id (a variant suffix after ':' or '#' takes its base name's row), the priority of its additionalContext in the combined output of an event that cannot block: protocol and role text and the reminders an agent must act on are pinned (>= dispatch.context_pin_priority), housekeeping notices are lowest. Blocks and decisions are not contexts and are never spilled."
-value = { "rule-digest" = 93, "verify-first" = 95, "verify-first-full" = 95, "verify-first-orch" = 90, "verify-first-orch-codex" = 90, "verify-first-subagent" = 95, "devswarm-child-role" = 90, "engine-role-note" = 85, "handover-resume" = 90, "auto-handover" = 90, "task-tracker" = 85, "devswarm-parent-inbox" = 85, "devswarm-child-turn" = 85, "devswarm-rt-advisory" = 80, "agent-reminders" = 80, "limit-conserve-inject" = 70, "version-alert" = 60, "switch-notice" = 60, "defect-nudge" = 40, "handover-hygiene" = 30, "procwatch-advisory" = 30, "gh-rt-advisory" = 30, "repo-self-drift" = 30, "fable-availability" = 25, "codex-availability" = 25, "devswarm-version" = 25, "claude-cli-version" = 25, "jev-review-reminder" = 20, "jev-weekly-scorecard" = 10 }
+value = { "rule-digest" = 93, "verify-first-full" = 95, "verify-first-orch" = 90, "verify-first-orch-codex" = 90, "verify-first-subagent" = 95, "devswarm-child-role" = 90, "engine-role-note" = 85, "handover-resume" = 90, "auto-handover" = 90, "task-tracker" = 85, "devswarm-parent-inbox" = 85, "devswarm-child-turn" = 85, "devswarm-rt-advisory" = 80, "agent-reminders" = 80, "limit-conserve-inject" = 70, "version-alert" = 60, "switch-notice" = 60, "defect-nudge" = 40, "handover-hygiene" = 30, "procwatch-advisory" = 30, "gh-rt-advisory" = 30, "repo-self-drift" = 30, "fable-availability" = 25, "codex-availability" = 25, "devswarm-version" = 25, "claude-cli-version" = 25, "jev-review-reminder" = 20, "jev-weekly-scorecard" = 10 }
 
 [dispatch.spill_label]
 doc = "Telemetry label (kind spill, status delivery.spills_by_event) of an over-cap spill whose file holds only context below dispatch.context_pin_priority."
@@ -659,7 +659,7 @@ value = [
   { id = "engine-role-guard", matcher = "Bash", timeout = 10, check = "engine-role-guard" },
   { id = "broad-kill-guard", matcher = "Bash", timeout = 10, check = "broad-kill-guard" },
   { id = "burn-breaker", matcher = "", timeout = 10, check = "burn-breaker" },
-  { id = "uncommitted-guard", matcher = "Write|Edit|MultiEdit|NotebookEdit", timeout = 10, check = "uncommitted-guard" },
+  { id = "uncommitted-guard", matcher = "Write|Edit|MultiEdit|NotebookEdit|Bash", timeout = 10, check = "uncommitted-guard" },
   { id = "queued-wait-guard", matcher = "Bash", timeout = 10, check = "queued-wait-guard" },
   { id = "lane-test-guard", matcher = "Bash", timeout = 10, check = "lane-test-guard" },
   { id = "wide-search-guard", matcher = "Bash", timeout = 10, check = "wide-search-guard" },
@@ -709,6 +709,9 @@ value = [
 ]
 
 # ---- codex ----
+# coordinator-work-guard (the main-thread WORK window, Pre + Post on Bash) is Claude-only: it has no Codex rows because the Codex
+# PostToolUse contract and the Codex main-thread (coordinator) detection are unverified (plugins/anti-hall/codex/README.md); the
+# Bash edit parity lives in command-guard, which runs on both hosts.
 
 [dispatch.hooks_codex_SessionStart]
 doc = "The codex SessionStart hook entries, in dispatch order."
@@ -772,7 +775,7 @@ value = [
   { id = "engine-role-guard", matcher = "Bash", timeout = 10, check = "engine-role-guard" },
   { id = "broad-kill-guard", matcher = "Bash", timeout = 10, check = "broad-kill-guard" },
   { id = "burn-breaker", matcher = "", timeout = 10, check = "burn-breaker" },
-  { id = "uncommitted-guard", matcher = "apply_patch", timeout = 10, check = "uncommitted-guard" },
+  { id = "uncommitted-guard", matcher = "apply_patch|Bash", timeout = 10, check = "uncommitted-guard" },
   { id = "queued-wait-guard", matcher = "Bash", timeout = 10, check = "queued-wait-guard" },
   { id = "lane-test-guard", matcher = "Bash", timeout = 10, check = "lane-test-guard" },
   { id = "wide-search-guard", matcher = "Bash", timeout = 10, check = "wide-search-guard" },
