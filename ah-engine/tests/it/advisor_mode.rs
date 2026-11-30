@@ -1620,3 +1620,39 @@ fn shipper_commands_meet_the_git_guard() {
     assert_eq!(bash("git commit -m 'x\n\nCo-Authored-By: Claude <noreply@anthropic.com>'"), 2, "an AI co-author line is blocked");
     assert_eq!(bash("git pu\x73h -u origin feat/x"), 0, "a plain push of a feature branch is allowed");
 }
+
+/// The role steer: a brief that is one role agent's job, sent to a generic agent or the worker, is advised toward exactly that agent
+/// (an advisory, never a block); overlapping briefs resolve by the row order of model_routing.steer_rows.
+fn steer_target(desc: &str, subagent: Option<&str>) -> Option<String> {
+    let tp = transcript("steer", &[USER, WORK]);
+    let mut p = spawn("steer", &tp, desc, Some("sonnet"), json!({}));
+    if let Some(t) = subagent {
+        typed(&mut p, t);
+    }
+    let (code, out) = run_out("model-routing", &[], &p);
+    assert_eq!(code, 0, "a steer is advice, never a block: {desc}: {out}");
+    ["AH-investigator", "AH-deployer", "AH-verifier", "AH-shipper"].into_iter().filter(|a| out.contains(a)).map(String::from).reduce(|a, b| format!("{a}+{b}"))
+}
+
+#[test]
+fn each_role_brief_is_steered_to_exactly_one_agent() {
+    assert_eq!(steer_target("Find the root cause of the crash in the sync job", None).as_deref(), Some("AH-investigator"));
+    assert_eq!(steer_target("Deploy the backend to staging", None).as_deref(), Some("AH-deployer"));
+    assert_eq!(steer_target("Run the test suite and report the counts", None).as_deref(), Some("AH-verifier"));
+    assert_eq!(steer_target("Push the branch and open a PR", Some("anti-hall:AH-worker")).as_deref(), Some("AH-shipper"));
+}
+
+#[test]
+fn overlapping_briefs_resolve_to_one_agent_by_row_order() {
+    assert_eq!(steer_target("Investigate why the parser test fails, then fix it", None).as_deref(), Some("AH-investigator"), "investigate then fix: the investigator first");
+    assert_eq!(steer_target("Deploy to staging and run the test suite after", None).as_deref(), Some("AH-deployer"), "deploy and verify: the deployer");
+    assert_eq!(steer_target("Run the tests, then push the branch", None).as_deref(), Some("AH-verifier"), "check before push: the verifier");
+}
+
+#[test]
+fn a_code_change_brief_or_a_named_role_agent_is_not_steered() {
+    assert_eq!(steer_target("Fix the parser bug and open a PR", None), None, "an implementation verb keeps the brief on the worker");
+    assert_eq!(steer_target("Add the release notes to the docs", None), None, "release notes are a docs edit, not a release");
+    assert_eq!(steer_target("Deploy the backend to staging", Some("anti-hall:AH-deployer")), None, "a spawn that already names the role agent is left alone");
+    assert_eq!(steer_target("Deploy the backend to staging", Some("anti-hall:AH-reviewer")), None, "only generic and worker spawns are steered");
+}

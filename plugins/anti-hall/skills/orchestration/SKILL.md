@@ -73,6 +73,8 @@ Pick the agent by role; its model comes from its definition, so pass no `model`:
 | Push committed work, open or update one PR (never merges) | `anti-hall:AH-shipper` | haiku |
 | Read-only search or research | `Explore` | - |
 
+A root-cause, deploy or release, run-the-suite, or push-and-open-PR brief sent to a generic agent or `AH-worker` gets an advisory toward the matching role agent (`model_routing.steer_rows`; first match wins, so "investigate then fix" goes to `AH-investigator`).
+
 A spawn of `anti-hall:AH-reviewer`, `AH-critic` or `AH-auditor` is a flagship review. A review on a generic agent with a non-flagship model is still blocked.
 
 ## Model floors (cost-aware)

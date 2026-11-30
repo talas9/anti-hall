@@ -1080,6 +1080,39 @@ value = "use an Explore agent for read-only research."
 doc = "Row-6 advisory reason."
 value = "general-purpose carries the Agent tool and can recurse; chains waste ~7x tokens by depth 5."
 
+[model_routing.steer_from_types]
+doc = "Agent types (lower case) whose spawn may be steered to a role agent: the generic agent (no type) and the shipped worker. A spawn that already names a role agent is never steered."
+value = ["", "general-purpose", "anti-hall:ah-worker"]
+
+[model_routing.steer_prompt_chars]
+doc = "How many characters of the prompt, after the description, the steer rows read. The description carries the intent; a long prompt only adds noise."
+value = 400
+
+[model_routing.steer_rows]
+doc = "Role steering (#1035 follow-up): the first row, in this order, whose phrase list occurs as consecutive words in the brief and whose veto list does not, names the one role agent the brief belongs to. Order is the tie-break: a root-cause ask beats a deploy, a deploy beats a check, a check beats a push, so one brief names exactly one agent ('investigate then fix' is the investigator's job first). A veto word (an implementation verb) keeps a code-change brief on the worker. Each row: agent, model (the agent's own alias, for the telemetry row), phrases, veto. Tuning is editing this list."
+value = [
+  { agent = "anti-hall:AH-investigator", model = "opus", phrases = ["root cause", "root causes", "diagnose", "find the cause", "find the root", "why is failing", "why does fail", "why did fail", "investigate why", "investigate the failure", "investigate the crash", "investigate the bug", "trace the cause"], veto = [] },
+  { agent = "anti-hall:AH-deployer", model = "opus", phrases = ["deploy", "deploys", "release", "publish", "roll out", "rollout", "roll back", "rollback", "ship to production"], veto = ["fix", "implement", "refactor", "write", "add", "edit", "notes", "docs", "document"] },
+  { agent = "anti-hall:AH-verifier", model = "haiku", phrases = ["run the suite", "run the test suite", "run the tests", "run tests", "report the counts", "report counts", "check the counts", "gh pr checks", "verify the build"], veto = ["fix", "implement", "refactor", "write", "add", "edit"] },
+  { agent = "anti-hall:AH-shipper", model = "haiku", phrases = ["open a pr", "open pr", "open a pull request", "create a pr", "create a pull request", "push the branch", "push branch", "git push", "update the pr"], veto = ["fix", "implement", "refactor", "write", "add", "edit"] },
+]
+
+[model_routing.msg_steer_what]
+doc = "Role-steer advisory headline. Placeholders: {agent}, {from}."
+value = "this brief fits the dedicated role agent {agent}, not {from}."
+
+[model_routing.msg_steer_instead]
+doc = "Role-steer advisory advice. Placeholder: {agent}."
+value = "spawn {agent}: its tools are fenced to the job and it sets its own model."
+
+[model_routing.msg_steer_why]
+doc = "Role-steer advisory reason."
+value = "The shipped role agents carry the right tools and model for this kind of work; a generic or worker spawn does not."
+
+[model_routing.steer_generic_label]
+doc = "How the steer headline names a spawn with no agent type."
+value = "a generic agent"
+
 # ---- file-backed guard state (checks::guardkit::fsio) -----------------------------
 
 [guardkit.state_dir_name]

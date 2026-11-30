@@ -95,6 +95,24 @@ function mrTranscriptFamily(p) {
   return null;
 }
 
+// The role agent a brief belongs to (model_routing.steer_rows, first match wins), or null: only a generic or worker spawn is steered,
+// never one that already names a role agent. The description plus a bounded prompt prefix is read; a veto word keeps the brief on the worker.
+function mrSteer(description, prompt, subagentType) {
+  var from = ah.cfg('model_routing.steer_from_types');
+  if (from.indexOf(jx.asciiLower(subagentType)) < 0) return null;
+  var rows = ah.cfg('model_routing.steer_rows');
+  var tokens = mrTokenize(description + '\n' + jx.sliceUnits(prompt, ah.cfgNum('model_routing.steer_prompt_chars')));
+  var set = new Set(tokens);
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i], hit = false, vetoed = false, j;
+    for (j = 0; j < r.phrases.length && !hit; j++) hit = mrHasPhrase(tokens, set, r.phrases[j]);
+    if (!hit) continue;
+    for (j = 0; j < r.veto.length && !vetoed; j++) vetoed = mrHasPhrase(tokens, set, r.veto[j]);
+    if (!vetoed) return r;
+  }
+  return null;
+}
+
 function mrBlock(t) { return { exact: { code: 2, out: text.blockJson(t), err: '' } }; }
 function mrAdvise(t) { return { exact: { code: 0, out: text.advisoryJson('PreToolUse', t) + '\n', err: '' } }; }
 
@@ -360,6 +378,13 @@ function decide(p) {
   // Row 4: a genuine planning-intent phrase on an explicit haiku.
   if (model === tierHaiku && !mrReadOnlyMechanical(corpus) && mrT('model_routing.planning_intent_re', mrStrip(corpus))) {
     return mrRouted(mrTip(ah.cfg('model_routing.msg_row4_what'), ah.cfg('model_routing.msg_row4_instead'), ''), p, input, 'planning', tierOpus, 'up');
+  }
+
+  // Role steering: a brief that names one role agent's job, sent to a generic agent or the worker, is advised toward that agent.
+  var steered = mrSteer(description, prompt, subagentType);
+  if (steered !== null) {
+    return mrRouted(mrTip(mrPass('model_routing.msg_steer_what', { agent: steered.agent, from: subagentType === '' ? ah.cfg('model_routing.steer_generic_label') : subagentType }),
+      mrPass('model_routing.msg_steer_instead', { agent: steered.agent }), ah.cfg('model_routing.msg_steer_why')), p, input, 'steer', steered.model, 'exempt');
   }
 
   // Row 6: a research-shaped generic spawn that writes nothing is nudged toward Explore, which cannot recurse.
