@@ -2883,7 +2883,7 @@ fn a_client_that_is_gone_before_the_ack_is_not_judged() {
     let mut released = [0u8; 64];
     assert!(holder.read(&mut released).unwrap() > 0, "the sleep holder is answered when its sleep ends");
     let st = wire_ctl_status(&e);
-    assert_eq!(dropped(&st), 1, "{}", st["wire"]);
+    assert_eq!(dropped(&st), 1, "{}", st);
     // the sleep holder and this status call are the only requests counted; the abandoned one added none
     assert_eq!(st["requests"].as_u64().unwrap(), before + 2, "only the holder and the status call were counted");
 }
