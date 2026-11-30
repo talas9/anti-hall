@@ -679,6 +679,7 @@ fn a_busy_store_lock_on_a_blocking_update_tells_the_agent() {
     let lock_dir = s.home().join(".anti-hall/task-window");
     std::fs::create_dir_all(&lock_dir).unwrap();
     let held = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(lock_dir.join(format!("{SID}.flock"))).unwrap();
+    // SAFETY: `flock` takes a valid open fd owned by `held` and has no memory-safety preconditions.
     assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0, "the test holds the store lock");
     let out = s.update(json!({"taskId": "2", "metadata": {"blockedOn": "waiting on legal"}}));
     assert!(blocked(&out) && out.contains("could not be saved to the backlog store") && out.contains("keep task 2 live and do not delete it"), "{out}");
