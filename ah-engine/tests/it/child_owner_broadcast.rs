@@ -99,6 +99,28 @@ impl Child {
         format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
     }
 
+    /// One hook check of the Primary's checkout (`check <name>`), the output it printed.
+    fn primary_check(&self, name: &str, payload: serde_json::Value) -> String {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        c.args(["check", name]).current_dir(&self.repo).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        self.base(&mut c);
+        c.env("AH_ENGINE_DISPATCH_IN_PROCESS", "1").env("ANTIHALL_DEVSWARM_SUPERVISOR", "on").env("CLAUDE_PLUGIN_ROOT", &self.dir);
+        let mut ch = c.spawn().unwrap();
+        ch.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
+        let o = ch.wait_with_output().unwrap();
+        format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+    }
+
+    /// The Primary's Stop through the parent gate.
+    fn primary_stop(&self) -> String {
+        let t = self.dir.join("pstop.jsonl");
+        std::fs::write(&t, "").unwrap();
+        let details = self.dir.join(".anti-hall/block-details/devswarm-parent-gate-session.md");
+        ah_engine::discard::harmless(std::fs::remove_file(&details));
+        let out = self.primary_check("devswarm-parent-gate", serde_json::json!({"hook_event_name":"Stop","session_id":"p1","cwd":self.repo,"transcript_path":t,"stop_hook_active":false}));
+        format!("{out}{}", std::fs::read_to_string(&details).unwrap_or_default())
+    }
+
     /// Every backticked command of `out` that starts with the engine path, JSON-unescaped; `<path>` is filled with `file`.
     fn commands(out: &str, file: &str) -> Vec<String> {
         let v: serde_json::Value = serde_json::from_str(out).unwrap_or_else(|e| panic!("hook output {e}: {out}"));
@@ -258,6 +280,44 @@ fn the_primarys_rendered_owner_chat_command_runs_and_the_reply_reaches_admin() {
     let (ok, o) = c.run_cmd(reply, &c.repo, false);
     assert!(ok && o.contains("\"ok\":true"), "the reply command is refused: {reply}: {o}");
     assert!(o.contains("\"to\":\"admin\"") && o.contains("\"type\":\"direct\""), "the reply is not a direct row to admin: {o}");
+}
+
+/// The Primary's Stop hold for an owner row clears when it runs the rendered reply command: the PostToolUse Bash tracker must
+/// recognise the engine form (`ah-engine mesh send --reply-to N`, no `devswarm` word) and record the reply to admin.
+#[test]
+fn the_owner_row_hold_clears_after_the_rendered_reply_command() {
+    let c = Child::new("hold");
+    c.turn();
+    let mut reg = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    reg.args(["mesh", "register-primary", "--worktree", c.repo.to_str().unwrap(), "--session", "p1"]).current_dir(&c.repo);
+    c.base(&mut reg);
+    assert!(reg.output().unwrap().status.success(), "register-primary");
+    c.send(Some("admin"), &["--to-primary", "--message", "owner direct to the primary"]);
+    let order = c.primary_turn();
+    let cmds = Child::commands(&order, "unused");
+    let reply = cmds.iter().find(|x| x.contains("--reply-to")).unwrap_or_else(|| panic!("no reply command: {cmds:?}")).clone();
+    assert!(reply.contains("--message \""), "the order does not name the inline --message form: {reply}");
+    // the Primary reads its mail (read-primary + the ackCommand), so only the unanswered owner row can still hold Stop
+    let pid = ah_engine::meshw::ident::primary_workspace_id(c.repo.to_str().unwrap()).unwrap();
+    let mut rd = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    rd.args(["mesh", "inbox", "read-primary", &pid]).current_dir(&c.repo).stdin(Stdio::null());
+    c.base(&mut rd);
+    let read: serde_json::Value = serde_json::from_slice(&rd.output().unwrap().stdout).expect("read-primary json");
+    let ack = read["ackCommand"].as_str().unwrap_or_else(|| panic!("no ackCommand: {read}")).to_string();
+    let (ok, o) = c.run_cmd(&ack, &c.repo, false);
+    assert!(ok, "ack: {ack}: {o}");
+    let held = c.primary_stop();
+    assert!(held.contains("UNANSWERED QUESTION") && held.contains("admin"), "the gate does not hold Stop on the unanswered owner row: {held}");
+    let (ok, o) = c.run_cmd(&reply, &c.repo, false);
+    assert!(ok && o.contains("\"ok\":true"), "the reply command is refused: {reply}: {o}");
+    // the PostToolUse the host would send for that Bash call
+    let tracked = c.primary_check(
+        "devswarm-parent-reply-tracker",
+        serde_json::json!({"hook_event_name":"PostToolUse","session_id":"p1","cwd":c.repo,"tool_name":"Bash","tool_input":{"command":reply},"tool_response":{"stdout":o}}),
+    );
+    assert!(tracked.trim().is_empty(), "the tracker prints nothing: {tracked}");
+    let released = c.primary_stop();
+    assert!(!released.contains("UNANSWERED QUESTION") && !released.contains("block"), "the gate still holds after the reply: {released}");
 }
 
 /// The shipped role texts: no command prefixed `{cli} mesh` (the placeholder already ends in `mesh`), the child text carries the owner

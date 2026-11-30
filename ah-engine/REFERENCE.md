@@ -6855,6 +6855,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_gates.rt_send_action` | `send` |  |  | The `action` of a send line in the DevSwarm CLI output and of a send receipt. |
 | `devswarm_gates.rt_state_dir` | `parent-gate` |  |  | Directory of the reply records, under the DevSwarm state directory. |
 | `devswarm_gates.rt_window_setting` | `5 entries` |  |  | Reply receipt freshness in milliseconds. The setting devswarm.receiptWindowMs: how recent a send receipt must be to credit a reply this turn. The engine answers only while it is unset. |
+| `devswarm_gates.send_forms` | `mesh, send` |  |  | Further word sets, each one an alternative to devswarm_gates.send_words: a Bash command holding every word of one set (same matching) also plausibly is a send. The engine form `ah-engine mesh send ...` that the owner-reply order renders carries no `devswarm`, so it is its own set. |
 | `devswarm_gates.send_words` | `devswarm, send` |  |  | Words that must both appear (ASCII case-insensitive, at word boundaries, in any order) in a Bash command for it to plausibly be a devswarm send; `devswarm` also matches before `.js`. |
 | `devswarm_gates.source_branch_env` | `DEVSWARM_SOURCE_BRANCH` |  |  | Environment variable DevSwarm sets only on a child workspace; non-empty means this session is a child. |
 | `devswarm_gates.supervisor_mode` | `6 entries` |  |  | Where the DevSwarm supervisor mode (auto, on, off) is read from (devswarm.supervisorMode; headline plugin option). |

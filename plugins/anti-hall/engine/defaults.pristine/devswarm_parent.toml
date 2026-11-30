@@ -446,7 +446,7 @@ max = 1000
 
 [devswarm_parent.owner_chat_row]
 doc = "The order for one owner chat row (GH #862), shown every prompt until the Primary answers it in the chat. Placeholders: {body} (the owner's text), {cli} (the engine CLI path), {seq} (the store seq to reply to)."
-value = "⚠️ Do now: the owner wrote in the chat: {body}. Reply in the chat with `{cli} send --reply-to {seq} --message-file <path>` (to the owner's mailbox, never to a workspace)."
+value = "⚠️ Do now: the owner wrote in the chat: {body}. Reply in the chat with `{cli} send --reply-to {seq} --message \"<your answer>\"` (to the owner's mailbox, never to a workspace)."
 
 [devswarm_parent.broadcast_head]
 doc = "The head of the broadcast feed segment."
