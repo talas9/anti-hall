@@ -101,7 +101,7 @@ value = "this edit is paused: {lines} lines are uncommitted (limit {max})."
 
 [uncommitted.msg_why]
 doc = "Why the guard blocks."
-value = "Large unsaved changes are harder to review and resume."
+value = "Big unsaved changes are hard to review."
 
 [uncommitted.msg_instead]
 doc = "What to do instead."

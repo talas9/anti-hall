@@ -59,7 +59,7 @@ value = "{tool} of a new handover outside .anti-hall/handovers/ is not allowed."
 
 [edit_guard.msg_foreign_why]
 doc = "Why a handover outside anti-hall's handover folder is blocked."
-value = "Handovers live under .anti-hall/handovers/<date>/<session>/, where resume and the handover index find them; another folder is never read on resume."
+value = "Handovers live under .anti-hall/handovers/<date>/<session>/, where resume and the index find them; no other folder is read."
 
 [edit_guard.msg_foreign_instead]
 doc = "What to do instead ({path} is the repository-relative path of this session's next handover; the absolute path is in the saved details). Kept under 115 characters with a full session id, or the visible line falls back to the details link."

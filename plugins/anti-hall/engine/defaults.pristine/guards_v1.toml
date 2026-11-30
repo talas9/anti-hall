@@ -252,7 +252,7 @@ value = "new work started after a SAFE TO COMPACT declaration."
 
 [compact_decl_v1.msg_why]
 doc = "Block message: why."
-value = "The declaration must be the last act of the turn; new work after it makes the handover stale."
+value = "The declaration must end the turn; new work after it makes the handover stale."
 
 [compact_decl_v1.msg_instead]
 doc = "Block message: what to do instead."

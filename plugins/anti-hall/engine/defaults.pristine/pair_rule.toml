@@ -95,7 +95,7 @@ value = "this agent has no name, so its task cannot be paired with it."
 
 [pair_rule.msg_pre_why]
 doc = "The spawn denial: why (saved details)."
-value = "An unnamed agent cannot be addressed by SendMessage and cannot be shown as the owner of a task."
+value = "An unnamed agent cannot be addressed by SendMessage or own a task."
 
 [pair_rule.msg_pre_instead]
 doc = "The spawn denial: the one step that clears it."
@@ -103,7 +103,7 @@ value = "add name: \"<short-name>\" to the Agent call (the name you will set as 
 
 [pair_rule.msg_pre_why_id]
 doc = "The spawn denial when guards.pairRuleByTaskId is on: why (saved details)."
-value = "An unnamed agent cannot be addressed by SendMessage and cannot be shown as the owner of a task. An agent whose description names an open task (#<task id>) is paired with that task."
+value = "An unnamed agent cannot be addressed by SendMessage or own a task. An agent whose description names an open task (#<task id>) is paired with that task."
 
 [pair_rule.msg_pre_instead_id]
 doc = "The spawn denial when guards.pairRuleByTaskId is on: the steps that clear it (the base step plus the task id one), at most 115 characters."
@@ -111,7 +111,7 @@ value = "add name: \"<short-name>\" to the Agent call, or start the description 
 
 [pair_rule.msg_pre_why_owner]
 doc = "The spawn denial when the description names an open task another agent owns: why (saved details). `{id}` the task id, `{owner}` its owner."
-value = "An unnamed agent cannot be addressed by SendMessage and cannot be shown as the owner of a task. Task #{id} is open but owned by \"{owner}\", so it is not free to pair with a new agent."
+value = "An unnamed agent cannot be addressed by SendMessage or own a task. Task #{id} is open but owned by \"{owner}\", so it is not free to pair with a new agent."
 
 [pair_rule.msg_pre_instead_owner]
 doc = "The spawn denial when the description names an open task another agent owns: the step that clears it (names the owner and the fix; `{id}` the task id, `{owner}` its owner cut to pair_rule.name_max), at most 115 characters."
@@ -123,7 +123,7 @@ value = "agent \"{name}\" is running but no open task names it as owner."
 
 [pair_rule.msg_post_why]
 doc = "The advisory: why (saved details)."
-value = "A task owned by the agent's name shows who works on it and the agent's live activity in the task panel."
+value = "A task owned by the agent's name shows who works on it and the agent's live activity."
 
 [pair_rule.msg_post_instead]
 doc = "The advisory: the step that clears it; `{name}` is the agent's name."
@@ -139,7 +139,7 @@ value = "{n} agent/task pairs are off: {items}{more}."
 
 [pair_rule.msg_stop_why]
 doc = "The Stop block: why (saved details)."
-value = "Each task should be owned by the name of the agent working on it, so the task panel pairs them."
+value = "Each task should be owned by the name of the agent working on it."
 
 [pair_rule.msg_stop_instead]
 doc = "The Stop block: the step that clears it, at most 115 characters (a longer one is shown as a pointer to the saved details) and about 78 so the visible line keeps its `(+n more)` tail. An agent short of a task needs a NEW task (changing the owner of a task the name already owns cannot add one); a task owned by an agent's id or description gets the launch name as owner (the listed item shows it)."

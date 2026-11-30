@@ -1589,14 +1589,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.msg_rawread_inbox_guard` | `devswarm-inbox-read` |  |  | The message id of the raw inbox read block. |
 | `command.msg_rawread_inbox_instead` | `read the inbox through the mesh CLI.` |  |  | What to do instead of a raw inbox read. |
 | `command.msg_rawread_inbox_what` | `a shell read of the raw DevSwarm inbox file is blocked.` |  |  | Heading of the raw inbox read block. |
-| `command.msg_rawread_inbox_why` | `It does not drain the queue, but bypasses the durable cursor, so messages get...` |  |  | Why a raw inbox read is blocked. |
+| `command.msg_rawread_inbox_why` | `It bypasses the durable cursor, so messages get re-processed or skipped.` |  |  | Why a raw inbox read is blocked. |
 | `command.msg_rawread_override` | `set DISABLE_ANTIHALL_DEVSWARM=1 to disable this guard entirely` |  |  | The override of the raw read block. |
 | `command.msg_remote_block_why` | `It is hard to undo or sensitive (a merge, release, repository setting, secret...` |  |  | Why a command on command.remote_block is blocked in the main thread. |
 | `command.msg_send_guard` | `devswarm-mesh-only` |  |  | The message id of the native-send block. |
 | `command.msg_send_instead` | `send the message through the DevSwarm mesh.` |  |  | What to do instead of a native send. |
 | `command.msg_send_override` | `set DISABLE_ANTIHALL_DEVSWARM=1 to disable this guard entirely` |  |  | The override of the native-send block. |
 | `command.msg_send_what` | ``hivecontrol workspace {kind}` is blocked.` |  |  | Heading of the native-send block. |
-| `command.msg_send_why` | `anti-hall's shared mesh store is the only agent-initiated messaging transport...` |  |  | Why a native send is blocked. |
+| `command.msg_send_why` | `anti-hall's shared mesh store is the only agent-initiated messaging transport.` |  |  | Why a native send is blocked. |
 | `command.msg_stash_allowed` | ``git stash list` (read-only).` |  |  | What stays allowed. |
 | `command.msg_stash_instead` | `save the work in a WIP commit.` |  |  | What to do instead of a stash. |
 | `command.msg_stash_scope_armed` | `this repo (guard armed: .anti-hall/protected-stashes exists or ANTIHALL_STASH...` |  |  | Scope text for an armed repository. |
@@ -2137,7 +2137,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `coordinator_work.block_override` | `{skip} (15-min TTL)` |  |  | The override line of the block ({skip} is the skip command). |
 | `coordinator_work.block_setting` | `5 entries` |  |  | The Nth work call in the window is blocked (guards.coordinatorWorkBlockAt); 0 means never. |
 | `coordinator_work.block_what` | `this step was stopped after repeated main-thread shell steps that change file...` |  |  | Block headline; {count} is the number of work calls in the window and {minutes} the window length. |
-| `coordinator_work.block_why` | `Too much hands-on work in the main thread. This is not a question for the use...` |  |  | Why a work call past the block threshold is blocked. {clear_min} is the minutes until the oldest counted calls age out and this call is allowed. |
+| `coordinator_work.block_why` | `Too much hands-on work in the main thread. Not a question for the user; it cl...` |  |  | Why a work call past the block threshold is blocked. {clear_min} is the minutes until the oldest counted calls age out and this call is allowed. |
 | `coordinator_work.bookkeeping_cli` | `^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:node\s+)?["\x27]?(?:\S*/)?(?:(?:\.an...` |  |  | Regex source of one DevSwarm bookkeeping call: optional env assignments, optional node, the DevSwarm CLI (`ah-engine mesh\|agents\|devswarm`, or the old `devswarm.js` and `ah-hook mesh` names), then one of the verbs ({verbs}); the binary path may be quoted (`'.../ah-engine' mesh ...`, the form the engine's own ackCommand and nudge commands use). |
 | `coordinator_work.bookkeeping_devnull` | `[0-9]?>\s*/dev/null` |  |  | Regex source of a redirect into /dev/null, which a bookkeeping call may carry besides the stderr merge. |
 | `coordinator_work.bookkeeping_filter` | `^\s*(?:{filters})(?:\s+(?:-{1,2}[0-9A-Za-z][0-9A-Za-z-]*(?:=\S+)?\|[0-9A-Za-z_...` |  |  | Regex source of one output-filter segment ({filters} are the allowed filter words); its arguments are flags, plain words or quoted strings. |
@@ -2320,7 +2320,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `edit_guard.msg_launcher_why` | `anti-hall manages those files itself; overwriting one could run unwanted code...` |  |  | Launcher-directory block reason. |
 | `edit_guard.msg_read_only_instead` | `report the finding to the lead and let anti-hall:AH-worker make the change.` |  |  | Read-only agent fence block advice. |
 | `edit_guard.msg_read_only_what` | `{agent} is a read-only role: the {tool} call was stopped.` |  |  | Read-only agent fence block headline; {agent} is the agent type, {tool} the tool name. |
-| `edit_guard.msg_read_only_why` | `investigators, verifiers, reviewers, critics and auditors report findings; ch...` |  |  | Read-only agent fence block reason. |
+| `edit_guard.msg_read_only_why` | `Read-only roles report findings; changing files is the worker's job.` |  |  | Read-only agent fence block reason. |
 | `edit_guard.notebook_tool` | `NotebookEdit` |  |  | The tool whose target is `tool_input.notebook_path` instead of `tool_input.file_path`. |
 | `edit_guard.patch_tool` | `apply_patch` |  |  | The Codex tool whose targets are the files of a patch (parsed with the shared apply_patch parser). |
 | `edit_guard.read_only_agent_types` | `AH-investigator, AH-verifier, AH-reviewer, AH-critic, AH-auditor` |  |  | Agent types (the part after any plugin prefix, case-insensitive) fenced read-only: an Edit, Write, MultiEdit or NotebookEdit call carrying one of these as the payload's agent_type is blocked. These role agents investigate, verify, review, critique or audit and never change files; their tool lists already omit the edit tools, this is the engine-side second line. |
@@ -2568,7 +2568,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `model_routing.msg_deploy_why` | `Auth/secret edge cases get mishandled by a cheap model.` |  |  | Deploy-floor advisory reason. |
 | `model_routing.msg_handover_instead` | `invoke the handover skill yourself in the session that holds the memory.` |  |  | Handover-delegation advisory advice. |
 | `model_routing.msg_handover_what` | `this spawn looks like it writes a session handover.` |  |  | Handover-delegation advisory headline. |
-| `model_routing.msg_handover_why` | `A subagent never lived this session, so its reconstruction loses decision/tri...` |  |  | Handover-delegation advisory reason. |
+| `model_routing.msg_handover_why` | `A subagent never lived this session, so its reconstruction loses fidelity.` |  |  | Handover-delegation advisory reason. |
 | `model_routing.msg_row1_digest` | `2 entries` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). A table by host: each host names only its own models. |
 | `model_routing.msg_row1_instead` | `use anti-hall:AH-mechanic (mechanical) or anti-hall:AH-worker (code); else mo...` |  |  | Row-1 block advice. |
 | `model_routing.msg_row1_jev_instead` | `if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'...` |  |  | Row-1 Jev relaxation advisory advice. |
@@ -2584,7 +2584,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `model_routing.msg_row2_block_instead` | `use anti-hall:AH-mechanic (mechanical) or anti-hall:AH-worker (code); else mo...` |  |  | Row-2 strict block advice. |
 | `model_routing.msg_row2_block_override` | `set ANTIHALL_MODEL_ROUTING=advisory to downgrade this block to an advisory` |  |  | Row-2 strict block override text. |
 | `model_routing.msg_row2_block_what` | `execution-shaped spawn with no explicit model is blocked (strict default).` |  |  | Row-2 strict block headline. |
-| `model_routing.msg_row2_block_why` | `An omitted model inherits the orchestrator's and cannot be verified here; on ...` |  |  | Row-2 strict block reason. |
+| `model_routing.msg_row2_block_why` | `An omitted model inherits the orchestrator's and cannot be verified; on a fla...` |  |  | Row-2 strict block reason. |
 | `model_routing.msg_row2_jev_instead` | `if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'...` |  |  | Row-2 Jev relaxation advisory advice. |
 | `model_routing.msg_row2_jev_what` | `default-model spawn allowed after a non-mechanical verdict.` |  |  | Row-2 Jev relaxation advisory headline. |
 | `model_routing.msg_row3_instead` | `use a cheaper model (anti-hall:AH-mechanic haiku, AH-worker sonnet) unless th...` |  |  | Row-3 advisory advice. |
@@ -2593,10 +2593,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `model_routing.msg_row4_what` | `planning work was assigned to haiku.` |  |  | Row-4 advisory headline. |
 | `model_routing.msg_row6_instead` | `use an Explore agent for read-only research.` |  |  | Row-6 advisory advice. |
 | `model_routing.msg_row6_what` | `research/read-only-shaped spawn uses subagent_type:'general-purpose'.` |  |  | Row-6 advisory headline. |
-| `model_routing.msg_row6_why` | `general-purpose carries the Agent tool and can recurse; chains waste ~7x toke...` |  |  | Row-6 advisory reason. |
+| `model_routing.msg_row6_why` | `general-purpose carries the Agent tool and can recurse; chains waste tokens.` |  |  | Row-6 advisory reason. |
 | `model_routing.msg_steer_instead` | `spawn {agent}: its tools are fenced to the job and it sets its own model.` |  |  | Role-steer advisory advice. Placeholder: {agent}. |
 | `model_routing.msg_steer_what` | `this brief fits the dedicated role agent {agent}, not {from}.` |  |  | Role-steer advisory headline. Placeholders: {agent}, {from}. |
-| `model_routing.msg_steer_why` | `The shipped role agents carry the right tools and model for this kind of work...` |  |  | Role-steer advisory reason. |
+| `model_routing.msg_steer_why` | `The shipped role agents carry the right tools and model for this work; a gene...` |  |  | Role-steer advisory reason. |
 | `model_routing.msg_update_instead` | `run `ah-engine update ...` directly in the main session.` |  |  | Update-in-session block advice. |
 | `model_routing.msg_update_what` | `a subagent spawn that runs the anti-hall update is blocked.` |  |  | Update-in-session block headline. |
 | `model_routing.msg_update_why` | `update.js runs migrations and the main session must judge the result.` |  |  | Update-in-session block reason. |
@@ -2716,7 +2716,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `inbox_read.inbox_segment` | `inbox` |  |  | First path segment under the DevSwarm root whose files are the raw inbox. |
 | `inbox_read.msg_inbox_instead` | `read through the mesh inbox CLI.` |  |  | What to do instead of reading the inbox. |
 | `inbox_read.msg_inbox_what` | `reading the raw DevSwarm inbox file directly is blocked.` |  |  | What the inbox block says was blocked. |
-| `inbox_read.msg_inbox_why` | `It does not drain the queue, but bypasses the durable cursor, so messages get...` |  |  | Why the inbox block applies. |
+| `inbox_read.msg_inbox_why` | `It bypasses the durable cursor, so messages get re-processed or skipped.` |  |  | Why the inbox block applies. |
 | `inbox_read.msg_override` | `set DISABLE_ANTIHALL_DEVSWARM=1 to disable this guard entirely` |  |  | How to disable the guard entirely. |
 | `inbox_read.setting` | `6 entries` |  |  | Where the on/off switch is read from (devswarm.inboxReadGuard, default on; it has no environment variable). |
 | `inbox_read.skip_name` | `devswarm-read-guard` |  |  | Name of the skip-file entry that disables the guard (a broad skip of everything does not cover it). |
@@ -3404,7 +3404,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `fable_availability.guard_name` | `fable-availability` |  |  | The guard id used in the availability message. |
 | `fable_availability.msg_instead` | `pass args.fableAvailable=true to the review workflow.` |  |  | Do-instead line of the availability message. |
 | `fable_availability.msg_what` | `Fable is available this session (per ~/.claude.json).` |  |  | First line of the availability message. |
-| `fable_availability.msg_why` | `Fable routing is re-enabled per MODEL-POLICY.md (2026-07-12); revisit if Fabl...` |  |  | Why line of the availability message. |
+| `fable_availability.msg_why` | `Fable routing is enabled per MODEL-POLICY.md.` |  |  | Why line of the availability message. |
 | `fable_availability.needle` | `fable` |  |  | Lower-case text a model name must contain to count as a Fable model. |
 | `fable_availability.options_list` | `4 entries` |  |  | Config key holding the extra model options, the fields of each entry that may name the model, and the flag that disables an entry. |
 | `fable_availability.state_file` | `.anti-hall/fable-availability.json` |  |  | The state file this check writes, relative to the home directory. |
@@ -3714,7 +3714,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `waste.level_multipliers` | `1, 4, 16` |  |  | The waste levels as multiples of guards.wasteWarnTokens: level n is reached when the window holds at least the n-th multiple of tokens. |
 | `waste.max_events` | `200` |  |  | Most events kept per category in the session's waste record (older ones are dropped first). |
 | `waste.ms_per_minute` | `60000` |  | ms | Milliseconds in a minute (the window is set in minutes). |
-| `waste.msg_instead` | `end turns that have no new state; delete a cron only when nothing at all is r...` |  |  | The order that follows the waste advisory. |
+| `waste.msg_instead` | `end turns that have no new state; delete a cron only when nothing is running ...` |  |  | The order that follows the waste advisory. |
 | `waste.msg_what` | `idle waste: ~{tokens} tokens saved in {m} min by {cat} rules (level {level}/{...` |  |  | The waste advisory when a category's level rose: {tokens} (estimated tokens saved in the window), {cat}, {m} (window minutes), {level} and {levels}. |
 | `waste.num_level_tokens` | `6 entries` |  |  | First saved-token warning threshold. The tokens saved in one window at which the first waste level is reached (guards.wasteWarnTokens); the later levels are waste.level_multipliers times it. |
 | `waste.num_window_min` | `6 entries` |  |  | Saved-token warning window, minutes. The rolling window (minutes) of the waste warning (guards.wasteWarnWindowMin). |
@@ -3798,7 +3798,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_skill_codex` | `the anti-hall-handover skill (pick it with /skills if it is not already loaded)` |  |  | How the Codex texts name the handover skill. |
 | `ctxbudget.ah_soft_instead` | `offer to save a handover.` |  |  | The soft advisory's instructions; {bloat} the bloat sentence. |
 | `ctxbudget.ah_soft_what` | `context looks high (~{pct}%, ESTIMATED).` |  |  | The soft advisory's first line; {pct} is the rounded percent. |
-| `ctxbudget.ah_soft_why` | `This session's exact context window could not be determined, so treat this as...` |  |  | The soft advisory's Why line. |
+| `ctxbudget.ah_soft_why` | `This session's context window is unknown, so treat this as a soft heads-up.` |  |  | The soft advisory's Why line. |
 | `ctxbudget.ah_spawn_activity_ms` | `120000` |  | ms | How recent a logged subagent spawn must be to hold back the pause nag (statusline phase-bar ACTIVITY_MS). |
 | `ctxbudget.ah_spawn_log` | `.anti-hall/agent-spawns.log` |  |  | The subagent spawn log, relative to the home directory (one `<ms> <session tag>` line per spawn). |
 | `ctxbudget.ah_suffix_fresh` | `\n\nEnd your reply to the user with exactly this line, verbatim: {line}` |  |  | The decisive suffix for a fresh handover; {line} is the good-point line. |
@@ -3815,7 +3815,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_what_pct` | `context is at ~{pct}%{label}: write a handover now.` |  |  | The fire directive's first line for a percent crossing; {pct} is the rounded percent, {label} the estimate clause. |
 | `ctxbudget.ah_what_tokens` | `context is ~{usedK}K tokens, past your autoHandover.maxTokens ceiling{ceiling...` |  |  | The fire directive's first line for a token-ceiling crossing; {usedK} is the tokens in thousands, {ceiling} the ceiling clause. |
 | `ctxbudget.ah_what_workspace` | `start the next PR in a fresh session: this workspace's context is ~{usedK}K t...` |  |  | The first line of the workspace ceiling order; {usedK} is the context in thousands of tokens, {k} the ceiling in thousands. |
-| `ctxbudget.ah_why_workspace` | `A workspace that carries one PR's context into the next pays for the old cont...` |  |  | The Why line of the workspace ceiling order. |
+| `ctxbudget.ah_why_workspace` | `Carrying one PR's context into the next costs tokens every turn; a fresh sess...` |  |  | The Why line of the workspace ceiling order. |
 | `ctxbudget.ca_ctx_low` | `low` |  |  | The context clause of the instructions when the percent is unknown. |
 | `ctxbudget.ca_ctx_pct` | `{pct}%` |  |  | The context clause of the instructions when the percent is known ({pct} rounded). |
 | `ctxbudget.ca_guard` | `compact-advice-guard` |  |  | The guard name of the compact-advice block. |
@@ -3827,7 +3827,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ca_tokens_vias` | `tokens, stop-tokens` |  |  | The firedVia words of a token-ceiling fire, whose SAFE declaration is allowed even at a low percent. |
 | `ctxbudget.ca_unsure_log_kind` | `compact_advice_unsure` |  |  | Engine log kind of a compact-advice-guard Stop decided without Node's exact reading. Deferred (the justified failure paths of a blocking guard, never weaker than Node): home_relative (a HOME that is set but relative or empty: libuv takes it as it is and Node resolves every state path against its own process directory), relative_transcript (a relative transcript path with no absolute payload cwd), transcript_line (a transcript line the interpreter cannot parse as V8 does), compact_timestamp (the latch comparison needs a compact boundary time that neither jx.isoMs nor jx.dateParse reads). Allowed, as the Node hook ends with an error that never blocks: home_none (neither HOME nor the passwd entry gives a home), home_test_guard (the real home under a spawn_ctx.test_markers variable), refused as the test-home guard does). |
 | `ctxbudget.ca_what` | `your reply recommends compacting ("{phrase}") but {why}.` |  |  | The block's first line; {phrase} is the recommendation, {why} the reasons. |
-| `ctxbudget.ca_why` | `"No background agents running" is necessary, not sufficient; only the auto-ha...` |  |  | The block's Why line. |
+| `ctxbudget.ca_why` | `"No background agents running" is not enough; only the auto-handover threshol...` |  |  | The block's Why line. |
 | `ctxbudget.ca_why_join` | `, and ` |  |  | What joins the reasons. |
 | `ctxbudget.ca_why_pct` | `context is {pct}% (auto-handover threshold {threshold}%)` |  |  | The reason when the context is known; {pct} rounded, {threshold} the auto-handover threshold. |
 | `ctxbudget.ca_why_unknown` | `context % is unknown` |  |  | The reason when the context is unknown. |
@@ -4638,7 +4638,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ask_guard.block_allowed` | `a question about a destructive or irreversible action, with the question head...` |  |  | What stays allowed, in the block message. |
 | `ask_guard.block_instead` | `continue with the recommended reversible option.` |  |  | What to do instead, in the block message. |
 | `ask_guard.block_what` | `this question would pause authorized work.` |  |  | Headline of the block message. |
-| `ask_guard.block_why` | `Work should not wait on a question.` |  |  | Why line of the block message. |
+| `ask_guard.block_why` | `Work must not wait on a question.` |  |  | Why line of the block message. |
 | `ask_guard.child_deny_instead` | `ask the Primary with `ah-engine mesh send --to-primary --question ...` and ke...` |  |  | What a denied child does instead. |
 | `ask_guard.child_deny_setting` | `6 entries` |  |  | Refuse child workspace questions. Where the child-workspace deny switch is read from (guards.denyChildQuestions, default on): a DevSwarm child workspace never opens AskUserQuestion; the call is refused with a pointer to the mesh (GH #694). The DESTRUCTIVE:/CREDENTIAL: marker does not exempt a child. |
 | `ask_guard.child_deny_what` | `a workspace agent never asks the user.` |  |  | Headline of the child deny message. |
@@ -4842,7 +4842,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `nested_spawn.msg_digest` | `Workers never spawn agents: do the task yourself and report back.` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
 | `nested_spawn.msg_instead` | `report back to the coordinator if more agents are needed.` |  |  | What to do instead of a nested spawn. |
 | `nested_spawn.msg_what` | `this agent is a worker and can't start agents of its own.` |  |  | What the block says. |
-| `nested_spawn.msg_why` | `Nested agents hide their cost from the coordinator (one burned about 2.5M tok...` |  |  | Why nested spawns are blocked. |
+| `nested_spawn.msg_why` | `Nested agents hide their cost from the coordinator.` |  |  | Why nested spawns are blocked. |
 | `nested_spawn.setting` | `6 entries` |  |  | On lets subagents and teammates start agents. |
 | `nested_spawn.summary` | `Runs inside swarm-guard on Agent and Task (Claude) and spawn_agent (Codex): b...` |  |  | One-line description of the nested-spawn check in the generated reference. |
 
@@ -4905,7 +4905,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `spawn_usage.msg_block_digest` | `At the usage-limit cap start no agents: finish running work or wait for reset.` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
 | `spawn_usage.msg_block_instead` | `wait for the usage limit to reset.` |  |  | What to do instead of the blocked spawn. |
 | `spawn_usage.msg_block_what` | `new agents can't start: the {limit} usage limit is at {pct}% (stop at {cap}%,...` |  |  | What the hard block says; {limit} the bucket, {pct} its usage, {cap} the hard threshold, {resets} the reset clause. |
-| `spawn_usage.msg_block_why` | `Another spawn could use up the limit and stop all work, including agents alre...` |  |  | Why the hard block applies. |
+| `spawn_usage.msg_block_why` | `Another spawn could use up the limit and stop all work, running agents included.` |  |  | Why the hard block applies. |
 | `spawn_usage.msg_resets_at` | `resets at {at}` |  |  | The reset clause when the reset time is known; {at} is an ISO time to the minute (UTC). |
 | `spawn_usage.msg_resets_unknown` | `reset time unknown` |  |  | The reset clause when the reset time is not in the usage cache. |
 | `spawn_usage.msg_soft_instead` | `use cheaper models for routine work.` |  |  | What to do instead, in the soft advice. |
@@ -5124,7 +5124,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.avail_tier_claude` | `an Opus or Fable agent` |  |  | Where a Claude session routes review while Codex is unavailable (a flagship seat: reviews never run on Sonnet or Haiku). |
 | `codex_handover.avail_tier_codex` | `a lower gpt tier` |  |  | Where a Codex session routes review while Codex is unavailable. |
 | `codex_handover.avail_what` | `Codex binary detected on PATH (per a SessionStart PATH probe).` |  |  | Headline of the availability tip when the Codex binary is on PATH. |
-| `codex_handover.avail_why` | `Necessary but not sufficient: it does not prove Codex is authenticated or fun...` |  |  | Reason line of the availability tip. |
+| `codex_handover.avail_why` | `Necessary, not sufficient: it does not prove Codex is authenticated or workin...` |  |  | Reason line of the availability tip. |
 | `codex_handover.availability_file` | `.anti-hall/codex-availability.json` |  |  | The shared Codex availability and quota file, relative to the home directory. |
 | `codex_handover.branch_prefix` | `## ` |  |  | The prefix of the branch line of `git status --porcelain --branch`. |
 | `codex_handover.branch_unknown` | `(unknown)` |  |  | The branch shown when git gives no branch line. |
@@ -5290,7 +5290,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.snap_ts_sep` | ` · ` |  |  | Separator before a message timestamp. |
 | `codex_handover.snaponly_instead` | `read the snapshot before continuing.` |  |  | Advice line when only a snapshot exists. |
 | `codex_handover.snaponly_what` | `a snapshot exists, but no session handover was saved.` |  |  | Headline when only a snapshot exists; {path} and {written}. |
-| `codex_handover.snaponly_why` | `It holds git state, a task-list snapshot and the last user messages verbatim,...` |  |  | Reason line when only a snapshot exists. |
+| `codex_handover.snaponly_why` | `It holds git state, a task-list snapshot and the last user messages, which ma...` |  |  | Reason line when only a snapshot exists. |
 | `codex_handover.state_dir` | `.anti-hall` |  |  | The per-user state directory, relative to the home directory. |
 | `codex_handover.status_deleted` | `deleted` |  |  | The status that removes a task from the snapshot. |
 | `codex_handover.status_pending` | `pending` |  |  | The status of a task that has none. |
@@ -5969,7 +5969,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `transcript_protect.link_re` | `(?:^\|[\s;&\|(])ln(?:\s\|$)` |  |  | Pattern (case-insensitive) for a command part that makes a link (`ln`): a link whose source is a protected path is blocked, because a later write through the link would reach the transcript (the link does not exist yet when the command is judged). |
 | `transcript_protect.msg_instead` | `keep notes in the session's progress file, not in the transcript.` |  |  | What to do instead of writing to a session transcript. |
 | `transcript_protect.msg_what` | `that write to a session transcript was stopped: transcripts are append-only f...` |  |  | The one-line block text, for a Bash command and for an edit. |
-| `transcript_protect.msg_why` | `The transcript is the harness's record of the session; a write by an agent co...` |  |  | Why a write to a session transcript is stopped. |
+| `transcript_protect.msg_why` | `The transcript is the harness's record; an agent write corrupts it.` |  |  | Why a write to a session transcript is stopped. |
 | `transcript_protect.path_calls` | `25 items` |  |  | Calls that pass a path on (or open a file on one): a variable assigned a value whose every call is one of these is that path (`p = os.path.expanduser('~/.claude/projects/..')`, `f = open(T, 'r+')`). A value that calls anything else (`df = pd.read_json(T)`, `q = T.replace('.jsonl', '.md')`) is data read from the path, or another path, and a write through it (`df.rename(columns=..)`) is not tied to the transcript. |
 | `transcript_protect.path_join_re` | `(?:\+\|/\|,)\s*[fFrRbB]?['"`]$` |  |  | Pattern (matched at the end of the code before a string that opens with an anchor fragment) for the operator that joins it to a folder expression: `<expr> + '/.claude/...'`, `<expr> / '.claude/...'` (pathlib), `join(<expr>, '.claude/...')`. Without one the string is a path of its own (relative to the cwd). |
 | `transcript_protect.probe_name` | `probe.jsonl` |  |  | File name used to ask whether an unknown file could land in a folder as a protected path (`<folder>/<this>` against transcript_protect.globs): a recursive copy or an extraction into a protected folder. |
@@ -6012,16 +6012,16 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `pair_rule.msg_pre_instead_id` | `add name: "<short-name>" to the Agent call, or start the description with #<o...` |  |  | The spawn denial when guards.pairRuleByTaskId is on: the steps that clear it (the base step plus the task id one), at most 115 characters. |
 | `pair_rule.msg_pre_instead_owner` | `#{id} is owned by "{owner}": TaskUpdate owner="" to free it, or spawn with na...` |  |  | The spawn denial when the description names an open task another agent owns: the step that clears it (names the owner and the fix; `{id}` the task id, `{owner}` its owner cut to pair_rule.name_max), at most 115 characters. |
 | `pair_rule.msg_pre_what` | `this agent has no name, so its task cannot be paired with it.` |  |  | The spawn denial: what happened. |
-| `pair_rule.msg_pre_why` | `An unnamed agent cannot be addressed by SendMessage and cannot be shown as th...` |  |  | The spawn denial: why (saved details). |
-| `pair_rule.msg_pre_why_id` | `An unnamed agent cannot be addressed by SendMessage and cannot be shown as th...` |  |  | The spawn denial when guards.pairRuleByTaskId is on: why (saved details). |
-| `pair_rule.msg_pre_why_owner` | `An unnamed agent cannot be addressed by SendMessage and cannot be shown as th...` |  |  | The spawn denial when the description names an open task another agent owns: why (saved details). `{id}` the task id, `{owner}` its owner. |
+| `pair_rule.msg_pre_why` | `An unnamed agent cannot be addressed by SendMessage or own a task.` |  |  | The spawn denial: why (saved details). |
+| `pair_rule.msg_pre_why_id` | `An unnamed agent cannot be addressed by SendMessage or own a task. An agent w...` |  |  | The spawn denial when guards.pairRuleByTaskId is on: why (saved details). |
+| `pair_rule.msg_pre_why_owner` | `An unnamed agent cannot be addressed by SendMessage or own a task. Task #{id}...` |  |  | The spawn denial when the description names an open task another agent owns: why (saved details). `{id}` the task id, `{owner}` its owner. |
 | `pair_rule.msg_stop_instead` | `TaskUpdate a task per listed agent to owner=its name (TaskCreate if none).` |  |  | The Stop block: the step that clears it, at most 115 characters (a longer one is shown as a pointer to the saved details) and about 78 so the visible line keeps its `(+n more)` tail. An agent short of a task needs a NEW task (changing the owner of a task the name already owns cannot add one); a task owned by an agent's id or description gets the launch name as owner (the listed item shows it). |
 | `pair_rule.msg_stop_instead_create` | `TaskCreate (not TaskUpdate) a task per agent, owner = full name.` |  |  | The Stop block's step when only agents are short of a task (no task owner to correct): a missing task slot is supplied only by a NEW task, because changing the owner of a task adds none. At most 66 characters (see msg_stop_instead). |
 | `pair_rule.msg_stop_instead_create_full` | `TaskCreate per agent, owner = exact names in the saved details.` |  |  | The create step when any listed name is shown cut or cleaned on the visible line, or is left off it (see pair_rule.msg_stop_instead_full): the exact names are only in the saved details. |
 | `pair_rule.msg_stop_instead_full` | `TaskCreate or TaskUpdate owner=the exact names in the saved details.` |  |  | The Stop block's step when any listed name is shown cut or cleaned on the visible line, or is left off it (see pair_rule.msg_post_instead_full): the exact names are only in the saved details, which the message links, and the step says to use those. |
 | `pair_rule.msg_stop_instead_mixed` | `TaskCreate per agent owning none, TaskUpdate owner of each #task.` |  |  | The Stop block's step when agents are short of a task AND tasks are owned by an agent's id or description: create for the former, correct the owner of the latter. |
 | `pair_rule.msg_stop_what` | `{n} agent/task pairs are off: {items}{more}.` |  |  | The Stop block: what is unpaired; `{n}` items, `{items}` the first ones, `{more}` the tail. Kept short: see pair_rule.what_budget. |
-| `pair_rule.msg_stop_why` | `Each task should be owned by the name of the agent working on it, so the task...` |  |  | The Stop block: why (saved details). |
+| `pair_rule.msg_stop_why` | `Each task should be owned by the name of the agent working on it.` |  |  | The Stop block: why (saved details). |
 | `pair_rule.name_max` | `24` |  |  | Most characters of an agent name or task owner shown on the visible line of a message (the saved details carry it whole). |
 | `pair_rule.name_min_chars` | `2` |  |  | Fewest characters an Agent or Task call's `name` needs to count as a name; a shorter or missing one is an unnamed spawn. |
 | `pair_rule.ref_end_chars` | ` 	\n:` |  |  | Characters that may follow the digits of the task reference (ASCII white space and `:`), besides the end of the whole description. Anything else (`#400a`, `#400,#401`, `#400#401`) is unclear and denied. |
@@ -6428,9 +6428,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `lane_test.msg_policy_instead` | `Build or check syntax, then report the change and that tests were not run.` |  |  | What to do instead under testPolicy none. |
 | `lane_test.msg_policy_override` | `tell the agent "skip lane-test-guard"` |  |  | How the user can lift the testPolicy block (shown on the last line). |
 | `lane_test.msg_policy_what` | `tests are off by owner policy ({label}): {cmd}` |  |  | Heading of the block under testPolicy none. Placeholders: {cmd} the command as it was written, {label} the kind of test run. |
-| `lane_test.msg_policy_why` | `The owner chose to verify at deploy instead of running tests here.` |  |  | Why every test run is blocked under testPolicy none. |
+| `lane_test.msg_policy_why` | `The owner chose to verify at deploy, not run tests here.` |  |  | Why every test run is blocked under testPolicy none. |
 | `lane_test.msg_what` | `a helper cannot run this full suite ({label}): {cmd}` |  |  | Heading of the block. Placeholders: {cmd} the command as it was written, {label} the kind of test run. |
-| `lane_test.msg_why` | `Full suites can queue behind a shared build lock and waste the work budget.` |  |  | Why suite runs are blocked for subagents. |
+| `lane_test.msg_why` | `Full suites queue behind a shared build lock and waste budget.` |  |  | Why suite runs are blocked for subagents. |
 | `lane_test.nextest_other_words` | `list, archive, show-config, self, help` |  |  | Words after nextest that do not run tests (nextest list, nextest archive): the command is not a suite run. |
 | `lane_test.nextest_run_words` | `run, r` |  |  | Words after nextest that run tests and are not a filter (nextest run); the filter comes after them. |
 | `lane_test.policy_none` | `none` |  |  | The testPolicy value under which every test-runner command is blocked. |
@@ -6593,9 +6593,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `advisor.msg_review_what` | `A review-shaped agent on {model} is not allowed while the advisor is available.` |  |  | Block text of the review rule. Placeholder: {model}. |
 | `advisor.msg_say_do_instead` | `Call the advisor tool now, or say plainly that you are not consulting it. Blo...` |  |  | What to do instead for the say-do rule. |
 | `advisor.msg_say_do_what` | `This turn says it will ask the advisor, but no advisor call followed.` |  |  | Block text of the say-do rule. |
-| `advisor.msg_scen_instead` | `Do now: before finalizing, simulate the scenarios that could break the plan: ...` |  |  | What to do instead for the plan-scenarios rule (the advisory's order, the owner-approved wording). |
+| `advisor.msg_scen_instead` | `Do now: before finalizing, simulate what could break the plan: concurrency an...` |  |  | What to do instead for the plan-scenarios rule (the advisory's order, the owner-approved wording). |
 | `advisor.msg_scen_what` | `A plan is being finalized with no scenarios and error-handling section.` |  |  | Rule text (engine-rules skill) and advisory fact of the plan-scenarios advisory. |
-| `advisor.msg_scen_why` | `Plans that skip failure paths ship them broken; the cost of a missed scenario...` |  |  | Why line of the plan-scenarios rule. |
+| `advisor.msg_scen_why` | `Plans that skip failure paths ship broken.` |  |  | Why line of the plan-scenarios rule. |
 | `advisor.msg_second_instead` | `Call the advisor on why the first attempt missed, then dispatch. Blocked once...` |  |  | What to do instead for the second-attempt rule. |
 | `advisor.msg_second_what` | `A second fix dispatch for {key} from a non-flagship main, with no advisor cal...` |  |  | Block text of the second-attempt rule. Placeholder: {key}. |
 | `advisor.msg_thinking_instead` | `Call the advisor tool now, then dispatch. This is blocked once per task; the ...` |  |  | What to do instead for the thinking rule. |
@@ -6764,7 +6764,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `uncommitted.msg_override` | `tell the agent "skip uncommitted-guard"` |  |  | How the user can lift the block (shown on the last line). |
 | `uncommitted.msg_soft` | `{lines} lines are uncommitted (warning at {soft}; edits pause at {max}). Comm...` |  |  | Soft warning added to the agent's context. Placeholders: {lines} uncommitted lines now, {soft} the soft line, {max} the hard line. |
 | `uncommitted.msg_what` | `this edit is paused: {lines} lines are uncommitted (limit {max}).` |  |  | Heading of the block. Placeholders: {lines} uncommitted lines now, {max} the hard line. |
-| `uncommitted.msg_why` | `Large unsaved changes are harder to review and resume.` |  |  | Why the guard blocks. |
+| `uncommitted.msg_why` | `Big unsaved changes are hard to review.` |  |  | Why the guard blocks. |
 | `uncommitted.path_keys` | `file_path, notebook_path, path` |  |  | Keys of an edit call's tool_input that name the file it edits, first string wins; the files an agent edited are the ones its count is taken over. |
 | `uncommitted.soft_warn_every_ms` | `120000` |  |  | Least time between two soft warnings for one directory. |
 | `uncommitted.state_dir` | `.anti-hall/uncommitted` |  |  | Where the per-directory counts are cached, relative to the user home. |
@@ -10559,7 +10559,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `handovers.meta_line_re` | `^\s*(?:\*\*)?(?:Trigger\|Date\|Repository\|Repo\|Predecessor\|Current release\|Curr...` |  |  | A metadata line at the top of an older handover (`Trigger: ...`, `Date: ...`): when a handover has no Situation, the first paragraph after such lines is taken instead. |
 | `handovers.msg_advisory_instead` | `run the handover maintenance command.` |  |  | What to do. Placeholder: {cmd}. |
 | `handovers.msg_advisory_what` | `{count} handover problem(s) and {days} day brief(s) out of date in {project}` |  |  | The advisory's first line. Placeholders: {count} (problems), {days} (days needing a rebuild), {project}. |
-| `handovers.msg_advisory_why` | `Searches for earlier work and decisions read these briefs, and a malformed or...` |  |  | Why it matters. |
+| `handovers.msg_advisory_why` | `Searches for earlier work read these briefs; a malformed or unindexed handove...` |  |  | Why it matters. |
 | `handovers.msg_busy` | `another handover index run is in progress for this project; try again shortly` |  |  | Printed when another index run holds the project's lock. |
 | `handovers.msg_check_clean` | `{project}: {handovers} handover(s) in {days} day(s): indexed, no problems` |  |  | Printed by `check` when everything is indexed and valid. Placeholders: {project}, {handovers}, {days}. |
 | `handovers.msg_check_summary` | `{project}: {problems} problem(s), {stale} day brief(s) out of date` |  |  | Summary line of `check` with problems. Placeholders: {project}, {problems}, {stale}. |
@@ -10673,7 +10673,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `procwatch.msg_broker_instead` | `check that no Codex job runs in that workspace, then run the listed stop comm...` |  |  | What to do about a leaked broker tree. |
 | `procwatch.msg_broker_item` | `broker pid {pid} in {cwd}: {children} child processes, {mem}, up {age}. Stop ...` |  |  | One leaked tree in the summary; {pid} the broker, {cwd} its workspace, {children} descendants, {mem} memory, {age} age, {cmd} the stop command. |
 | `procwatch.msg_broker_what` | `{n} leaked Codex broker tree(s): {list}{more}.` |  |  | Leaked-broker summary line; {n} trees, {list} the named ones, {more} the remainder note. |
-| `procwatch.msg_broker_why` | `The tree stays up after its Codex job ended and holds memory and swap. Mode: ...` |  |  | Why a leaked broker tree matters; {mode} is the broker check's mode. |
+| `procwatch.msg_broker_why` | `The tree outlives its Codex job and holds memory and swap. Mode: {mode}.` |  |  | Why a leaked broker tree matters; {mode} is the broker check's mode. |
 | `procwatch.msg_killed` | `Stopped {n} leftover process(es) (their class is set to kill): {list}.` |  |  | Line added when a sweep stopped orphans; {n} count, {list} the stopped ones. |
 | `procwatch.msg_more` | ` and {m} more` |  |  | Remainder note; {m} more. |
 | `procwatch.msg_orphans_instead` | `check the process owners before stopping any.` |  |  | What to do about orphans. |
@@ -10683,7 +10683,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `procwatch.msg_proc_cwd` | ` in {cwd}` |  |  | Appended to a named process when the report knows the directory it runs in (the project that owns it). Placeholder: {cwd}. |
 | `procwatch.msg_stuck_instead` | `check each silent agent for progress.` |  |  | What to do about a stuck agent. |
 | `procwatch.msg_stuck_what` | `{n} background agent(s) printed nothing for {minutes}+ minutes: {list}{more}.` |  |  | Stuck-agent line; {n} agents, {list} the named ones, {more} the remainder note. |
-| `procwatch.msg_stuck_why` | `They may be stuck, waiting for input, or finished without reporting, and they...` |  |  | Why a stuck agent matters. |
+| `procwatch.msg_stuck_why` | `They may be stuck, waiting for input, or finished without reporting, and keep...` |  |  | Why a stuck agent matters. |
 | `procwatch.orphan_cooldown_s` | `3600` |  | s | Least time between two orphan summaries to the same session. |
 | `procwatch.orphan_max_named` | `5` |  |  | The most orphan candidates one advisory names (the rest are counted). |
 | `procwatch.owner_var` | `CLAUDE_PID` |  |  | The environment variable that holds the pid of the Claude session process that started the process. |
@@ -10783,7 +10783,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `disk_watch.msg_reclaim_sep` | `; ` |  |  | Between reclaimable locations. |
 | `disk_watch.msg_vol` | `{path}: {free} free ({pct}%), {level}` |  |  | One volume line; {path} a path on it, {free} free, {pct} percent free, {level} warn or critical. |
 | `disk_watch.msg_what` | `Low disk space: {list}.` |  |  | Advisory first line; {list} the volume lines. |
-| `disk_watch.msg_why` | `A full disk fails builds and writes, and a machine with almost no space left ...` |  |  | Why it matters. |
+| `disk_watch.msg_why` | `A full disk fails builds and writes.` |  |  | Why it matters. |
 | `disk_watch.num_quiet_s` | `7 entries` |  |  | Quiet window (diskWatch.quietSeconds) after a low-space warning was shown: no warning again inside it unless the level got worse (warn to critical), whatever the volume does in between (a volume hovering at a floor, or a recovery and relapse, no longer warns every turn). 0 = no quiet window. Used while diskWatch.repeatOnChangeOnly is on. |
 | `disk_watch.num_repeat_drop_gb` | `7 entries` |  |  | Free space (GB) a low volume must lose since its last warning for the same level to warn again (diskWatch.repeatDropGb; used while diskWatch.repeatOnChangeOnly is on). |
 | `disk_watch.num_repeat_s` | `7 entries` |  |  | Reminder floor (diskWatch.repeatSeconds): an unchanged low-space warning is shown again after this many seconds; 0 = never repeat an unchanged one (used while diskWatch.repeatOnChangeOnly is on). |
@@ -14324,7 +14324,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `compact_decl_v1.msg_allowed` | `read-only tools.` |  |  | Block message: what stays allowed. |
 | `compact_decl_v1.msg_instead` | `retract the declaration before continuing.` |  |  | Block message: what to do instead. |
 | `compact_decl_v1.msg_what` | `new work started after a SAFE TO COMPACT declaration.` |  |  | Block headline; {phrase} is the declaration found, {tool} the tool that started new work. |
-| `compact_decl_v1.msg_why` | `The declaration must be the last act of the turn; new work after it makes the...` |  |  | Block message: why. |
+| `compact_decl_v1.msg_why` | `The declaration must end the turn; new work after it makes the handover stale.` |  |  | Block message: why. |
 | `compact_decl_v1.this_tool` | `this tool` |  |  | How the block message names the tool when the payload has no tool name. |
 
 ### guards_v1.toml / hook_proc
@@ -14542,7 +14542,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `edit_guard.msg_cap_instead` | `split the change into edits of {max} lines or fewer, or wait for the reset ({...` |  |  | What to do instead ({max} the limit, {resets} the reset text). It never points at starting an agent. |
 | `edit_guard.msg_cap_note` | `usage is at {pct}%: this {lines}-line edit is allowed in the main thread (lim...` |  |  | The note said with an edit allowed under the relief ({pct} the fullest usage percent, {lines} the edit size, {max} the limit). |
 | `edit_guard.msg_cap_what` | `{tool} of {lines} lines is over the {max}-line limit for the main thread at {...` |  |  | Heading of the block on an edit over the relief limit ({tool} the tool name, {lines} its size, {max} the limit, {pct} the usage percent). |
-| `edit_guard.msg_cap_why` | `Usage is near its limit, so only small edits are made here.` |  |  | Why the large edit is blocked at the usage cap. |
+| `edit_guard.msg_cap_why` | `Usage is near its limit: small edits only.` |  |  | Why the large edit is blocked at the usage cap. |
 | `edit_guard.msg_digest` | `The {cfg:command.msg_edit_who_coord} and {cfg:command.msg_edit_who_orch} neve...` |  |  | The one-line digest of this rule (#462): what the rule is and what to do, shown to agents at session start and after compaction (guard_rules.digest_entry). |
 | `edit_guard.msg_new_allowed` | `.anti-hall/handovers/**.` |  |  | What stays allowed next to a redirected handover document. |
 | `edit_guard.msg_new_instead` | `write it at the session handover path.` |  |  | What to do instead for a new handover document. |
@@ -14557,7 +14557,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `edit_guard.msg_patch_why` | `Edits in the main thread are checked against the delegation rule.` |  |  | Why an unparseable patch is blocked on the main thread. |
 | `edit_guard.msg_self_edit_instead` | `ask the user to update and re-trust the edit allowlist.` |  |  | What to do instead ({sub} names the worker). |
 | `edit_guard.msg_self_edit_what` | `{tool} on .anti-hall/edit-allow.json is not allowed.` |  |  | Heading of the block on an edit of the repository's own edit allowlist ({tool} is the tool name). |
-| `edit_guard.msg_self_edit_why` | `That file decides which files the main thread may edit, so the main thread ne...` |  |  | Why the repository's own edit allowlist is never edited by the main thread. |
+| `edit_guard.msg_self_edit_why` | `That file decides which files the main thread may edit, so it never edits it.` |  |  | Why the repository's own edit allowlist is never edited by the main thread. |
 | `edit_guard.msg_what` | `{tool} is not allowed: the {who} does not edit files directly.` |  |  | Heading of the delegation block ({tool} is the tool name, {who} the next text). |
 | `edit_guard.nudge_default_threshold` | `5` |  |  | The threshold used when the setting holds nothing usable. |
 | `edit_guard.nudge_note` | `💡 coordinator workload: pending work needs a workspace.\nDo instead: hand the...` |  |  | The once-per-session note to a DevSwarm Primary that keeps editing inline while actionable tasks are pending and no workspace is live. |

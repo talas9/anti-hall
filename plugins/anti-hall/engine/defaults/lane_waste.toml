@@ -119,7 +119,7 @@ value = "tests are off by owner policy ({label}): {cmd}"
 
 [lane_test.msg_policy_why]
 doc = "Why every test run is blocked under testPolicy none."
-value = "The owner chose to verify at deploy instead of running tests here."
+value = "The owner chose to verify at deploy, not run tests here."
 
 [lane_test.msg_policy_instead]
 doc = "What to do instead under testPolicy none."
@@ -223,7 +223,7 @@ value = "a helper cannot run this full suite ({label}): {cmd}"
 
 [lane_test.msg_why]
 doc = "Why suite runs are blocked for subagents."
-value = "Full suites can queue behind a shared build lock and waste the work budget."
+value = "Full suites queue behind a shared build lock and waste budget."
 
 [lane_test.msg_instead]
 doc = "What to do instead."

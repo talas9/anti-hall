@@ -98,7 +98,7 @@ value = "reading the raw DevSwarm inbox file directly is blocked."
 
 [inbox_read.msg_inbox_why]
 doc = "Why the inbox block applies."
-value = "It does not drain the queue, but bypasses the durable cursor, so messages get re-processed or skipped."
+value = "It bypasses the durable cursor, so messages get re-processed or skipped."
 
 [inbox_read.msg_inbox_instead]
 doc = "What to do instead of reading the inbox."
