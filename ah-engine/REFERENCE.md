@@ -634,6 +634,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `defaults_load.after_load_background` | `1` |  |  | 1 (the default) = the daemon does the work after its first load of the defaults (the heal, the fallback log lines and the last-known-good copy, which writes and syncs every defaults file on a fresh state directory) on a thread of its own, so it reaches its accept loop first and a guard call waiting for a cold start (client.cold_guard_wait_ms) gets its verdict instead of a hold. 0 = the daemon does that work before it serves, as before (#885). Clients and one-off commands are not affected. |
 | `defaults_load.backup_infix` | `.bak-` |  |  | What separates a defaults file's name from the time stamp of its one-time backup, taken before the first heal writes the file. |
 | `defaults_load.lkg_keep` | `3` |  |  | How many last-known-good copies of the defaults (one per engine version, plugin root and shipped content) the state directory keeps; older ones are removed. |
 | `defaults_load.msg_fallback` | `defaults {file} {key} rejected ({why}): using the {layer} copy` |  |  | Event-log detail when a defaults file or setting was rejected and another layer answered. Placeholders: {file}, {key} (empty for a whole file), {layer} (lkg or pristine), {why}. |

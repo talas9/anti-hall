@@ -139,6 +139,34 @@ fn a_block_is_exit_2_with_the_reason_on_stderr() {
     assert_eq!(code2, 2, "{err2}");
 }
 
+/// #885: concurrent force pushes on a fresh state directory, each asked once (no retry: the retry in `hook` is what hid this). The
+/// `hook` verb did not mark a guard event's call, so a cold start answered it at once on the unavailable path: exit 0, the push
+/// let through with one notice per session and silently after it. Each call now waits for the daemon it starts or finds starting;
+/// it is blocked by the git check, or, when the daemon cannot answer within the cold wait (a loaded machine), held as load. Never
+/// exit 0.
+#[test]
+fn a_cold_force_push_is_never_let_through() {
+    let e = Env::new("cold");
+    let payload = serde_json::json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/tmp", "session_id": "s",
+        "tool_input": {"command": format!("git {P} --force origin main")}})
+    .to_string();
+    let hold = ah_engine::defaults::text("dispatch.msg_capacity_hold");
+    let hold_lead = hold.split('{').next().unwrap_or("").trim().to_string();
+    let kids: Vec<_> = (0..4)
+        .map(|_| {
+            let mut ch = e.cmd().arg("hook").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            ch.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+            ch
+        })
+        .collect();
+    for ch in kids {
+        let o = ch.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(2), "a cold force push must be blocked or held, never let through: stderr={err}");
+        assert!(err.starts_with("\u{26d4} git safety: a force push was stopped.") || (!hold_lead.is_empty() && err.contains(&hold_lead)), "{err}");
+    }
+}
+
 #[test]
 fn benign_commands_and_other_tools_are_silent_exit_0() {
     let e = Env::new("allow");

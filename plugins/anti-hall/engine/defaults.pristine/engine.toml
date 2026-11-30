@@ -1431,6 +1431,12 @@ value = 3
 min = 1
 max = 100
 
+[defaults_load.after_load_background]
+doc = "1 (the default) = the daemon does the work after its first load of the defaults (the heal, the fallback log lines and the last-known-good copy, which writes and syncs every defaults file on a fresh state directory) on a thread of its own, so it reaches its accept loop first and a guard call waiting for a cold start (client.cold_guard_wait_ms) gets its verdict instead of a hold; every reload does that work inline, and one lock keeps two loads from writing the copy at once. 0 = the daemon does that work before it serves, as before (#885). Clients and one-off commands are not affected."
+value = 1
+min = 0
+max = 1
+
 [msg.advisory_defaults]
 doc = "Appended to the degraded notice when defaults fell back to another layer. Placeholders: {count} fallbacks in the window, {last} the last one's detail."
 value = " Defaults: {count} setting(s) or file(s) fell back to a safe copy (last: {last}); fix the file or run `ah-engine config heal`."
