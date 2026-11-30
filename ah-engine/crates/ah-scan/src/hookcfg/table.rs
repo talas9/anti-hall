@@ -390,6 +390,7 @@ mod tests {
                 "engine-role-guard",
                 "broad-kill-guard",
                 "burn-breaker",
+                "uncommitted-guard",
                 "queued-wait-guard",
                 "lane-test-guard",
                 "wide-search-guard",
