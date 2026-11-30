@@ -134,6 +134,22 @@ fn the_child_gate_reads_the_cron_list_from_the_stop_payload() {
     assert!(out.contains("Mailbox cron missing: no inbox tick for") && out.contains("CronList"), "switch off: {out}");
 }
 
+/// Slice B12: once the payload's cron list shows no inbox-tick job, the order to create it is given once per episode, not at every Stop
+/// up to the lifetime cap; the age-based text (no list in the payload) keeps its cap; a listed job ends the episode.
+#[test]
+fn the_missing_cron_order_is_given_once_when_the_cron_list_shows_it_missing() {
+    let h = stale_child("cron-once");
+    let first = gate(&h, Some(serde_json::json!([])), &CHILD_ENV);
+    assert!(first.contains("has no `inbox tick` cron"), "the first Stop is told: {first}");
+    let again = gate(&h, Some(serde_json::json!([])), &CHILD_ENV);
+    assert!(!again.contains("Mailbox cron missing") && !again.contains("has no `inbox tick` cron"), "the same list at the next Stop is not told the cron order again: {again}");
+    // no list in the payload: the age-based text repeats up to its cap (it cannot see the list)
+    let h2 = stale_child("cron-repeat-age");
+    let a = gate(&h2, None, &CHILD_ENV);
+    let b = gate(&h2, None, &CHILD_ENV);
+    assert!(a.contains("Mailbox cron missing") && b.contains("Mailbox cron missing"), "age-based: {a} / {b}");
+}
+
 // ---- the task tracker on a scheduled turn, and the waste warning --------------------------------------------------------------------
 
 const CRON_PROMPT: &str = "/home/x/.anti-hall/ah-engine/bin/ah-engine mesh inbox tick prim --quiet";
@@ -508,24 +524,23 @@ fn real_workspace_stop_gate_releases_unchanged_blocks_and_preserves_switch_off()
     let default = stale_child("gap-workspace-default-cap");
     let default_payload = stop(&default, Some(serde_json::json!([])));
     let mut signatures = Vec::new();
-    for _ in 0..4 {
+    // the cron list shows no tick job: that order is given once (B12); the heartbeat/inbox duty then has its own budget of two
+    for _ in 0..3 {
         assert!(default.raw("devswarm-child-gate", &default_payload, &CHILD_ENV).contains("block"));
         let record = std::fs::read_dir(default.home().join(".anti-hall/stop-reblock")).unwrap().next().unwrap().unwrap().path();
         let state: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(record).unwrap()).unwrap();
         signatures.push(state["devswarm-child-gate"]["sig"].clone());
     }
-    assert_eq!(signatures[0], signatures[1], "same missing-cron duty");
-    assert_eq!(signatures[2], signatures[3], "same heartbeat/inbox duty");
-    assert_ne!(signatures[1], signatures[2], "after the cron budget, the gate checks a distinct unfinished duty");
+    assert_eq!(signatures[1], signatures[2], "same heartbeat/inbox duty");
+    assert_ne!(signatures[0], signatures[1], "after the once-only cron order, the gate checks a distinct unfinished duty");
     assert!(!default.raw("devswarm-child-gate", &default_payload, &CHILD_ENV).contains("block"), "both default per-kind budgets are exhausted");
     let h = stale_child("gap-workspace-cap");
     let mut env = CHILD_ENV.to_vec();
     env.push(("ANTIHALL_STOP_REBLOCK_MAX", "0"));
     let p = stop(&h, Some(serde_json::json!([])));
-    assert!(h.raw("devswarm-child-gate", &p, &env).contains("block"));
-    assert!(!h.raw("devswarm-child-gate", &p, &env).contains("block"), "real workspace gate must honor the cap");
-    assert!(h.raw("devswarm-child-gate", &p, &env).contains("block"), "distinct heartbeat/inbox duty still fires after the cron breaker releases");
-    assert!(!h.raw("devswarm-child-gate", &p, &env).contains("block"), "the unchanged new duty honors the breaker too");
+    assert!(h.raw("devswarm-child-gate", &p, &env).contains("block"), "the cron order, once");
+    assert!(h.raw("devswarm-child-gate", &p, &env).contains("block"), "distinct heartbeat/inbox duty still fires after the once-only cron order");
+    assert!(!h.raw("devswarm-child-gate", &p, &env).contains("block"), "the unchanged new duty honors the breaker (cap 0): real workspace gate must honor the cap");
     let off = stale_child("gap-workspace-switch-off");
     let off_payload = stop(&off, Some(serde_json::json!([])));
     assert!(off.raw("devswarm-child-gate", &off_payload, &env).contains("block"));

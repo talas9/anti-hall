@@ -240,7 +240,13 @@ fn burn(env: &Env, a: &Agent, now: u64, soft: bool) -> Option<Raised> {
     if !running(a) || a.kind == kind_name("heartbeat") || !env.switch("burn.sw") {
         return None;
     }
-    let (lo, hi) = (defaults::num("burn.soft_tokens_no_outcome"), defaults::num("burn.hard_tokens_no_outcome"));
+    let (mut lo, mut hi) = (defaults::num("burn.soft_tokens_no_outcome"), defaults::num("burn.hard_tokens_no_outcome"));
+    // a read-only role reads a lot by design and has nothing to commit: the same relief the waste score gives it (agent_waste.relief) widens
+    // both lines, so an investigation is not paused at the pace of an implementer
+    if super::waste::formula::read_heavy(&a.name) {
+        let pct = defaults::raw("agent_waste.relief").get("divisor_pct").and_then(V::as_integer).unwrap_or(fmtn("pct") as i64).max(0) as u64;
+        (lo, hi) = (lo * pct / fmtn("pct"), hi * pct / fmtn("pct"));
+    }
     let t = tokens_since_outcome(a, now);
     let hit = if soft { lo > 0 && t >= lo && (hi == 0 || t < hi) } else { hi > 0 && t >= hi };
     hit.then(|| (t, String::new()))
@@ -731,6 +737,13 @@ fn idle_no_agents(env: &Env, a: &Agent, st: &State, tasks: &[Task], now: u64) ->
     Some((open.len() as u64, joined(&open, num(c, "tasks_shown"), c.str_field("joiner"))))
 }
 
+/// Whether a child's last line is a claim of running or background work (`nudges.idle_wake_claims`): the wording half of `false_claim`,
+/// read by the idle-agent sweep so it skips a waiting teammate only when this signal owns the condition.
+pub fn claims_wake(line: &str) -> bool {
+    let low = line.to_lowercase();
+    defaults::list("nudges.idle_wake_claims").iter().any(|p| low.contains(&p.to_lowercase()))
+}
+
 /// GH #515: an idle child whose last line claims running or background work, with no call in flight, no build or background shell
 /// and no output for `claim_ms`. Evidence: the idle seconds; text: the line.
 fn false_claim(env: &Env, a: &Agent, now: u64) -> Option<Raised> {
@@ -739,15 +752,16 @@ fn false_claim(env: &Env, a: &Agent, now: u64) -> Option<Raised> {
         return None;
     }
     let line = a.said.last()?;
-    let low = line.to_lowercase();
-    if !defaults::list("nudges.idle_wake_claims").iter().any(|p| low.contains(&p.to_lowercase())) {
+    if !claims_wake(line) {
         return None;
     }
     if env.act {
         metric("claim_checked");
     }
     let idle = now.saturating_sub(a.last_output_ms);
-    let shell = a.bg_bash.iter().any(|t| *t >= a.last_output_ms && now.saturating_sub(*t) <= lim("bg_bash_ms"));
+    // a background job the child started and has not seen end (within bg_bash_ms): the work the claim names (the test the lead's own wait
+    // check uses, compliance::covered). The launch always precedes the claim, so a start stamp is never compared with the last output.
+    let shell = a.bg_ids.values().any(|t| age_within(now, *t, lim("bg_bash_ms")));
     if idle < num(defaults::raw("nudges.idle_wake"), "claim_ms") || idle > lim("active_window_ms") || !a.pending.is_empty() || building(a, now) || shell {
         return None;
     }
@@ -948,7 +962,12 @@ fn text_for(a: &Agent, sig: &str, f: &Flag, now: u64) -> String {
             &[("agent", &who), ("kind", &kind), ("tokens", &sinks::count(f.evidence)), ("window", &age(lim("waste_window_ms")))],
         ),
         "burn_hard" => defaults::render(
-            if hold_reason(a, a.samples.last().map_or(f.since, |x| x.t)).is_some() { "burn.msg_hard_withheld" } else { "burn.msg_hard" },
+            match (hold_reason(a, a.samples.last().map_or(f.since, |x| x.t)).is_some(), super::waste::formula::read_heavy(&a.name)) {
+                (true, false) => "burn.msg_hard_withheld",
+                (true, true) => "burn.msg_hard_withheld_readonly",
+                (false, false) => "burn.msg_hard",
+                (false, true) => "burn.msg_hard_readonly",
+            },
             &[("agent", &who), ("kind", &kind), ("tokens", &sinks::count(f.evidence)), ("window", &age(lim("waste_window_ms")))],
         ),
         "agent_waste" => super::waste::text(&who, a, f.evidence, &f.text),
@@ -1478,6 +1497,24 @@ pub fn evaluate_all(env: &Env, st: &mut State) {
 /// Test hook: the stall signal for the agent at `now`, if one is raised.
 pub fn stalled_for_tests(env: &Env, a: &Agent, now: u64) -> Option<Raised> {
     stalled(env, a, now)
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+/// Test hook: the hard burn breaker's raise for the agent at `now`, if any.
+pub fn burn_hard_for_tests(env: &Env, a: &Agent, now: u64) -> Option<Raised> {
+    burn(env, a, now, false)
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+/// Test hook: the reminder text of signal `sig` raised on the agent.
+pub fn text_for_tests(a: &Agent, sig: &str, f: &Flag, now: u64) -> String {
+    text_for(a, sig, f, now)
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+/// Test hook: the false-claim signal at `now`, if one is raised.
+pub fn false_claim_for_tests(env: &Env, a: &Agent, now: u64) -> Option<Raised> {
+    false_claim(env, a, now)
 }
 
 #[cfg(any(test, feature = "test-hooks"))]

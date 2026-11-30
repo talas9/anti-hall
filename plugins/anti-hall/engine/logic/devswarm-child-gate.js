@@ -475,6 +475,7 @@ function cgCronText(ctx, textKey, ageMs, perMin) {
     waste.note(ctx.sid, 'forced_turn', ah.cfg('devswarm_gates.cg_cron_present_metric'), 0);
     return null;
   }
+  ctx.cronListedMissing = listed === false;
   return text.render(ah.cfg(listed === false ? 'devswarm_gates.cg_cron_missing_payload' : textKey), { m: m }) + cgWakeLine(ctx.l);
 }
 
@@ -572,7 +573,9 @@ function cgGate(p, root, l) {
   var cronWarn = cgCronWarn(ctx), kCron = ah.cfg('devswarm_gates.cg_kind_cron');
   if (cronWarn !== null) {
     var metric = cgCronMetric(ctx);
-    if (cgConsume(ctx, [kCron], MAX).block) {
+    // CronList (the payload's cron list) already shows no inbox-tick job: the order to create it is given once per episode (cleared when
+    // the job exists again), not every Stop up to the lifetime cap; the age-based text, which cannot see the list, keeps the cap
+    if (cgConsume(ctx, [kCron], ctx.cronListedMissing === true ? 1 : MAX).block) {
       cgPut(ctx, metric.rel, metric.body);
       state.lastCheckAt = ctx.now;
       cgWriteState(ctx, state);

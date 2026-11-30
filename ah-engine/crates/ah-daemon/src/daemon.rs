@@ -3400,10 +3400,11 @@ mod tests {
     /// as `hard_deadline` (`budget::note_dropped`); the notice is never also counted decided and then undelivered by `delivery::settle`.
     #[test]
     fn a_check_cut_at_the_hard_deadline_is_counted_lost_once_never_decided_then_undelivered() {
-        let (check, event) = ("switch-notice", "UserPromptSubmit");
+        // a guard check on a guard event: its dropped answer still tells the user once (#953: an advisory check on a non-guard event does not)
+        let (check, event) = ("claim-evidence-guard", "Stop");
         assert!(crate::script::cut_at_deadline(check, event), "precondition: {check} is cut at the request deadline on {event}");
         let sh = shared();
-        let payload = format!(r#"{{"session_id":"s-b1-cut-{}","cwd":"/","hook_event_name":"{event}","prompt":"hi"}}"#, std::process::id());
+        let payload = format!(r#"{{"session_id":"s-b1-cut-{}","cwd":"/","hook_event_name":"{event}","last_assistant_message":"hi"}}"#, std::process::id());
         let meta = crate::dispatch::native::Meta {
             host: "claude".into(),
             event: event.into(),

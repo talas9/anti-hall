@@ -98,6 +98,19 @@ fn stall_text(k: &str) -> &'static str {
     defaults::raw("agent_stall.texts").str_field(k)
 }
 
+/// A call that is the agent waiting on work, not burning time: queued on a shared lock (`agent_stall.policy.exempt_labels`, a substring of
+/// its label) or a call of a build class still inside `burn.doubt.max_ms` (`burn.doubt.classes`). The lane rules order this wait ("foreground
+/// under the lock"), so neither the stalled-call signal nor the waste score's wait share may count it.
+fn queued_wait(p: &super::Pending, now: u64) -> bool {
+    let low = p.label.to_lowercase();
+    if defaults::raw("agent_stall.policy").get("exempt_labels").map(V::strings).unwrap_or_default().iter().any(|l| low.contains(*l)) {
+        return true;
+    }
+    let doubt = defaults::raw("burn.doubt");
+    let max = doubt.get("max_ms").and_then(V::as_integer).unwrap_or(0).max(0) as u64;
+    doubt.get("classes").map(V::strings).unwrap_or_default().iter().any(|c| *c == p.class) && super::signals::age_within(now, p.ts, max)
+}
+
 /// The time-based signals of one running agent (task #185): `stalled_call` (one tool call in flight for long at near-zero CPU) and
 /// `no_outcome_time` (no outcome unit for long, whatever the tokens). Fills `stall` and `stall_level`; the level joins the score's.
 fn stall_check(env: &Env, a: &mut Agent) {
@@ -123,7 +136,7 @@ fn stall_check(env: &Env, a: &mut Agent) {
     let call = a
         .pending
         .iter()
-        .filter(|(_, p)| !p.bg && !exempt.contains(&p.name.to_lowercase().as_str()))
+        .filter(|(_, p)| !p.bg && !exempt.contains(&p.name.to_lowercase().as_str()) && !queued_wait(p, now))
         .min_by_key(|(_, p)| p.ts)
         .map(|(k, p)| (k.clone(), p.clone()));
     let limit = stall_lim("stalled_call_ms");
@@ -176,6 +189,13 @@ fn stall_check(env: &Env, a: &mut Agent) {
     a.waste.stall_level = level;
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
+/// Test hook: the stall signals' reason and level for the agent now.
+pub fn stall_check_for_tests(env: &Env, a: &mut Agent) -> (String, u8) {
+    stall_check(env, a);
+    (a.waste.stall.clone(), a.waste.stall_level)
+}
+
 /// The window of one agent as the formula's input, or `None` while there is too little history to judge.
 pub fn input_of(a: &Agent, now: u64) -> Option<Input> {
     let from = now.saturating_sub(lim("window_ms")).max(a.waste.reset_at);
@@ -206,11 +226,12 @@ pub fn input_of(a: &Agent, now: u64) -> Option<Input> {
         poll_n += u64::from(starts(label, &polls));
         look_n += u64::from(starts(label, &looks));
         let low = label.to_lowercase();
-        wait_n += u64::from(repeats.iter().any(|w| low.contains(w)) || pat("wait_tools").iter().any(|t| low.starts_with(t)));
+        let lock = defaults::raw("agent_stall.policy").get("exempt_labels").map(V::strings).unwrap_or_default().iter().any(|l| low.contains(*l));
+        wait_n += u64::from(!lock && (repeats.iter().any(|w| low.contains(w)) || pat("wait_tools").iter().any(|t| low.starts_with(t))));
     }
     let ratio = |x: u64, d: u64| if trusted && d > 0 { x as f64 / d as f64 } else { 0.0 };
     let window = lim("window_ms").max(1);
-    let pending: u64 = a.pending.values().map(|p| now.saturating_sub(p.ts.max(from))).sum();
+    let pending: u64 = a.pending.values().filter(|p| !queued_wait(p, now)).map(|p| now.saturating_sub(p.ts.max(from))).sum();
     let wait = (ratio(wait_n, n) + pending as f64 / window as f64).min(1.0);
     Some(Input {
         tokens,

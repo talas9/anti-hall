@@ -7458,3 +7458,115 @@ fn n862_past_the_hard_token_budget_the_nudge_blocks_the_stop() {
     let rows = rt_escalation_rows(&e);
     assert!(rows.iter().any(|r| r["child"] == "abc" && r["block"] == true && r["hard"] == true), "hard budget: block row: {rows:?}");
 }
+
+// ---- slice B4: a lock-queued wait is not a stall and not waste ----------------------------------------------------------------
+
+fn waiting_call(label: &str, class: &str, n: u64, age: u64) -> Agent {
+    let mut a = Agent { id: "w4".into(), kind: "subagent".into(), running: true, last_output_ms: n - age, ..Agent::default() };
+    a.pending.insert("c1".into(), Pending { name: "Bash".into(), ts: n - age, label: label.into(), class: class.into(), ..Pending::default() });
+    a
+}
+
+/// The lane rules order "foreground under the lock", so an agent parked 25 minutes in `lockf ... cargo-q.sh` (near-zero CPU) is neither
+/// a `stalled_call` nor scored as waiting waste; the same age on an ordinary call still is a stall, and a build class is exempt too.
+#[test]
+fn a_lock_queued_call_is_not_a_stalled_call_and_adds_no_wait_to_the_waste_score() {
+    let n = now0();
+    let h = home("b4-lock");
+    let e = env(&h, n);
+    let age = 25 * MIN;
+    let mut plain = waiting_call("Bash sleep 1500", "", n, age);
+    assert!(waste::stall_check_for_tests(&e, &mut plain).0.contains("Bash sleep"), "control: an ordinary 25 min call is a stalled_call");
+    for (label, class) in [("Bash lockf /tmp/cargo-heavy.lock cargo-q.sh nextest run", ""), ("Bash cargo-q.sh test", ""), ("Bash cargo build", "build")] {
+        let mut a = waiting_call(label, class, n, age);
+        let (why, level) = waste::stall_check_for_tests(&e, &mut a);
+        assert!(why.is_empty() && level == 0, "{label}: {why}");
+        a.samples = vec![
+            Sample { t: n - lim("waste_window_ms"), ..Sample::default() },
+            Sample { t: n, tin: 2_000_000, ..Sample::default() },
+        ];
+        let w = waste::input_of(&a, n).map(|i| i.wait).unwrap_or(0.0);
+        assert_eq!(w, 0.0, "{label}: the queued wait adds nothing to the wait share");
+    }
+    let mut p2 = waiting_call("Bash sleep 1500", "", n, age);
+    p2.samples = vec![Sample { t: n - lim("waste_window_ms"), ..Sample::default() }, Sample { t: n, tin: 2_000_000, ..Sample::default() }];
+    assert!(waste::input_of(&p2, n).map(|i| i.wait).unwrap_or(0.0) > 0.5, "control: an ordinary long call still counts as waiting");
+}
+
+// ---- slice B5: a claim of background work is true while a background job has not ended ----------------------------------------
+
+/// The launch of a background job always precedes the claim about it, so a running background cargo is not "nothing is running"; the
+/// same claim with no job (or one past bg_bash_ms) still is a false claim.
+#[test]
+fn a_claim_of_running_background_work_is_true_while_a_background_job_has_not_ended() {
+    let n = now0();
+    let h = home("b5-claim");
+    let e = env(&h, n);
+    let mut a = Agent { id: "w5".into(), kind: "subagent".into(), running: false, last_output_ms: n - 10 * MIN, ..Agent::default() };
+    a.said = vec!["The cargo build is still running in the background, I will report.".into()];
+    assert!(signals::false_claim_for_tests(&e, &a, n).is_some(), "control: no job running, the claim is false");
+    a.bg_bash = vec![n - 20 * MIN];
+    a.bg_ids.insert("bwxyz".into(), n - 20 * MIN);
+    assert!(signals::false_claim_for_tests(&e, &a, n).is_none(), "a background job launched before the claim and not ended is the work claimed");
+    a.bg_ids.insert("bwxyz".into(), n - lim("bg_bash_ms") - MIN);
+    assert!(signals::false_claim_for_tests(&e, &a, n).is_some(), "a job past bg_bash_ms no longer counts");
+}
+
+// ---- slice B7: a snooze offered during a build is not refused for want of an outcome ------------------------------------------
+
+/// #862 refuses a snooze with no outcome and no commit since the nudge, but the runtime order offers "extend: snooze" exactly while a
+/// long build or test is running: with a build call in flight (no result yet) the snooze stands; the same answer without one is refused.
+#[test]
+fn n862_a_snooze_stands_while_the_agent_is_inside_a_build_but_not_otherwise() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, n, child, mut st) = rt_open_nudge("b7-build");
+    let e = rt_tick(&h, &child, &mut st, n + 47 * MIN, 3);
+    answer_snooze_reason(&e, 30, "still working on it");
+    rt_tick(&h, &child, &mut st, n + 48 * MIN, 4);
+    assert_eq!(st.nudges.get("abc").expect("still open").snoozes, 0, "control: no outcome and no build: refused");
+    append(&child, &[tool(n + 48 * MIN + 1000, "bk", 10, "gb", "Bash", json!({"command": "cargo build --release"}))]);
+    let e = rt_tick(&h, &child, &mut st, n + 50 * MIN, 5);
+    answer_snooze_reason(&e, 30, "release build running, no outcome until it ends");
+    rt_tick(&h, &child, &mut st, n + 51 * MIN, 6);
+    let nd = st.nudges.get("abc").expect("still open");
+    assert_eq!(nd.snoozes, 1, "a build in flight is work: the snooze stands");
+    assert!(nd.snooze_until > n + 51 * MIN);
+}
+
+// ---- slice B8: the hand-off of a wait to the lead is one signal (false_claim), and it stands down while the job runs ------------
+
+#[test]
+fn a_waiting_on_hand_off_is_a_claim_only_while_no_background_job_runs() {
+    let n = now0();
+    let h = home("b8-claim");
+    let e = env(&h, n);
+    let mut a = Agent { id: "w8".into(), kind: "teammate".into(), running: false, last_output_ms: n - 10 * MIN, ..Agent::default() };
+    a.said = vec!["Sent the lead: waiting on the release pipeline; wake me when done.".into()];
+    assert!(signals::false_claim_for_tests(&e, &a, n).is_some(), "the hand-off line is a claim of work: with nothing running it is false");
+    a.bg_ids.insert("bpipe".into(), n - 20 * MIN);
+    assert!(signals::false_claim_for_tests(&e, &a, n).is_none(), "its background job still runs: the hand-off is true");
+}
+
+// ---- slice B10: the hard burn advisory and line are role-aware ----------------------------------------------------------------
+
+/// A read-only role has nothing to commit: its hard advisory says "report findings, stop" (never "commit what works"), and the relief the
+/// waste score gives it widens the hard line, so a reviewer past the implementer's line is not yet paused.
+#[test]
+fn the_hard_burn_advice_and_line_are_role_aware() {
+    let n = now0();
+    let h = home("b10-burn");
+    let e = env(&h, n);
+    let hi = defaults::num("burn.hard_tokens_no_outcome");
+    let spent = |name: &str| {
+        let mut a = Agent { id: format!("b10-{name}"), name: name.into(), kind: "subagent".into(), running: true, ..Agent::default() };
+        a.samples = vec![Sample { t: n - 10 * MIN, ..Sample::default() }, Sample { t: n, tin: hi + 1, ..Sample::default() }];
+        a
+    };
+    let (implementer, reviewer) = (spent("fix the bug"), spent("security reviewer"));
+    assert!(signals::burn_hard_for_tests(&e, &implementer, n).is_some(), "an implementer is over the hard line");
+    assert!(signals::burn_hard_for_tests(&e, &reviewer, n).is_none(), "a reviewer gets the read-only relief");
+    let f = Flag { since: n, evidence: hi + 1, ..Flag::default() };
+    let (code, read) = (signals::text_for_tests(&implementer, "burn_hard", &f, n), signals::text_for_tests(&reviewer, "burn_hard", &f, n));
+    assert!(code.contains("commit what works"), "{code}");
+    assert!(read.contains("report findings") && !read.contains("commit"), "{read}");
+}

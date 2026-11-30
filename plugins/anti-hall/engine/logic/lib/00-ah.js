@@ -300,6 +300,27 @@ var ah = {
       if (matches.some(function (r) { return r.known && ix.live.indexOf(r.state) >= 0; })) return true;
       return matches.every(function (r) { return ix.inactive.indexOf(r.state) >= 0; }) ? false : null;
     },
+    // true when a fresh tracker row of the agent `id` (an id, else a name) is a teammate idle between turns: alive (not gone, stopped or dead),
+    // waiting for its next message. Its state stays "done" (trackedLiveness false); task coverage reads this to count it as attended.
+    trackedIdle: function (id, rows) {
+      var ix = ah.transcript.trackedIndex(rows), matches = ix.byId.get(id);
+      if (matches === undefined) matches = ix.byName.get(id);
+      return matches !== undefined && matches.some(function (r) { return r.known === true && r.idle === true; });
+    },
+    // true when `id` is an idle teammate (trackedIdle) still inside agent_tracker.limits.idle_cover_ms of its last output: the only
+    // condition task coverage reads (a teammate idle longer is still idle for the sweep, but no longer covers a task).
+    trackedCovers: function (id, rows) {
+      var ix = ah.transcript.trackedIndex(rows), matches = ix.byId.get(id);
+      if (matches === undefined) matches = ix.byName.get(id);
+      return matches !== undefined && matches.some(function (r) { return r.known === true && r.covers === true; });
+    },
+    // true when a tracker row of the agent `id` (an id, else a name) has a last line the tracker's false_claim signal reads as a claim of
+    // running or background work (nudges.idle_wake_claims): the one condition the tracker owns for a waiting teammate.
+    trackedClaim: function (id, rows) {
+      var ix = ah.transcript.trackedIndex(rows), matches = ix.byId.get(id);
+      if (matches === undefined) matches = ix.byName.get(id);
+      return matches !== undefined && matches.some(function (r) { return r.claim === true; });
+    },
     // Like `agents`, but only the default window (the Node `runningAgents`): no widening, and an empty window is an empty list.
     agentsWindow: function (p) { return JSON.parse(ahHost.agentsWindow(p)); },
     // The last lines of a file with their byte offsets: {lines: [[offset, text|null]]} (text null: over lineMax, or not UTF-8), or null.

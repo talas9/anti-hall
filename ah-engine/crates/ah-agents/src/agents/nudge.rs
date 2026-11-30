@@ -179,13 +179,16 @@ fn budget_num(k: &str) -> u64 {
 }
 
 /// Why a snooze or `other` hold for this nudge is refused (the suffix of its message key), or None when it stands (#862): the agent used
-/// all its snoozes (`capped`), or it produced no outcome and no commit since the nudge was raised or its last snooze (`no_progress`).
-fn snooze_refusal(st: &State, n: &Nudge, a: &Agent) -> Option<(&'static str, &'static str)> {
+/// all its snoozes (`capped`), or it produced no outcome and no commit since the nudge was raised or its last snooze while not inside a
+/// build or test run (`no_progress`).
+fn snooze_refusal(st: &State, n: &Nudge, a: &Agent, now: u64) -> Option<(&'static str, &'static str)> {
     let max = budget_num("snooze_max");
     if max > 0 && st.nudge_snooze_total.get(&n.child).copied().unwrap_or(0) >= max {
         return Some(("capped", "msg.agent_nudge_snooze_capped"));
     }
-    if a.progress <= n.prog_mark && a.commits <= n.commit_mark {
+    // an agent inside a build or test run (a call of burn.doubt.classes in flight, or a background build with no end notice) is working with
+    // no outcome yet: that is exactly when the runtime order or block offers a snooze, so refusing it would punish valid long work
+    if a.progress <= n.prog_mark && a.commits <= n.commit_mark && !super::signals::building(a, now) {
         return Some(("no_progress", "msg.agent_nudge_snooze_no_progress"));
     }
     None
@@ -1368,7 +1371,7 @@ fn record(env: &Env, st: &mut State, key: &str, mut class: String, text: String,
         return; // an unclassified reply counts as no answer
     }
     if (class == ans("snooze") || class == ans("other"))
-        && let Some((why, msg_key)) = snooze_refusal(st, &n, &a)
+        && let Some((why, msg_key)) = snooze_refusal(st, &n, &a, now)
     {
         // #862: a snooze is not free: no progress since the nudge (or the last snooze), or the agent's snoozes are used up
         crate::metrics::bump("agent_nudge_snooze_refused", &[("why", why)]);

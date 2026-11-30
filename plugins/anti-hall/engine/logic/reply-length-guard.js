@@ -115,61 +115,6 @@ function rsSize(reply) {
   };
 }
 
-function rsAsked(userText) {
-  var res = ah.cfg('reply_length.detail_res');
-  for (var i = 0; i < res.length; i++) if (ah.re.find(res[i], 'i', userText)) return true;
-  return false;
-}
-
-// The user's last real prompt in the transcript tail: {text, again}, again = an earlier hit of this guard (its marker inside hook
-// feedback, not in an assistant message) stands after that prompt. null when the transcript cannot be read or holds no prompt.
-function rsOwner(tp) {
-  var types = ah.cfg('block_cap.record_types'), marker = ah.cfg('reply_length.marker');
-  var lines = ah.fs.tailLines(tp, ah.cfgNum('reply_length.tail_bytes'), true, [types.claude_user, types.codex_event, '\\u', marker]);
-  if (lines === null) return null;
-  var flags = ah.cfg('block_cap.non_owner_flags'), origins = ah.cfg('block_cap.owner_origins');
-  for (var i = lines.length - 1; i >= 0; i--) {
-    var r = jx.parse(lines[i]);
-    if (r.unsure) return null;
-    if (r.invalid || !jx.isObj(r.v)) continue;
-    var e = r.v, msg = e.message, content;
-    if (e.type === types.claude_user && jx.isObj(msg)) content = msg.content;
-    else if (e.type === types.codex_event && jx.isObj(e.payload) && e.payload.type === types.codex_user) {
-      msg = e.payload;
-      content = msg.message;
-    } else continue;
-    if ([e, msg].some(function (o) {
-      if (flags.some(function (f) { return !!o[f]; })) return true;
-      var origin = o.origin;
-      return !!origin && origins.indexOf(jx.isObj(origin) ? origin.kind : origin) < 0;
-    })) continue;
-    var t = '';
-    if (typeof content === 'string') t = content;
-    else if (Array.isArray(content)) {
-      if (content.some(function (b) { return b && b.type === types.tool_result; })) continue;
-      t = content.filter(function (b) { return b && b.type === types.text && typeof b.text === 'string'; })
-        .map(function (b) { return b.text; }).join('\n');
-    }
-    t = t.replace(jx.re('block_cap.leading_reminders_re', 'i'), '');
-    if (!t.trim() || jx.re('block_cap.injected_re', 'i').test(t)) continue;
-    return { text: t, again: rsAgain(lines, i + 1, marker) };
-  }
-  return null;
-}
-
-// True when a line from `from` on is hook feedback carrying the marker (an assistant message that quotes the marker is not feedback).
-function rsAgain(lines, from, marker) {
-  var tokens = ah.cfg('reply_length.feedback_tokens'), assistant = ah.cfg('reply_length.assistant_type');
-  for (var j = from; j < lines.length; j++) {
-    var l = lines[j];
-    if (l.indexOf(marker) < 0 || !tokens.some(function (k) { return l.indexOf(k) >= 0; })) continue;
-    var r = jx.parse(l);
-    if (r.unsure || r.invalid || !jx.isObj(r.v)) continue;
-    if (r.v.type !== assistant) return true;
-  }
-  return false;
-}
-
 function decide(p) {
   if (ah.env.get(ah.cfg('session.judge_child_env')) === ah.cfg('session.judge_child_on')) return 'allow';
   if (p === null || typeof p !== 'object') return 'allow';
@@ -197,9 +142,9 @@ function decide(p) {
 
   // the user's last message: detail, a plan, a design, a spec or a report asked for means a long reply is wanted
   var tp = typeof p.transcript_path === 'string' ? p.transcript_path : '';
-  var owner = tp ? rsOwner(tp) : null;
+  var owner = tp ? rp.owner(tp) : null;
   if (owner === null) return exempt(why.no_owner_text);
-  if (rsAsked(owner.text)) return exempt(why.asked);
+  if (rp.asked(owner.text)) return exempt(why.asked);
   ah.metric('reply_style_observed', ['result', res.over, 'reason', res.none]);
   var guard = ah.cfg('reply_length.guard_name');
   if (!on || ah.settings.skipped(guard)) return 'allow';
