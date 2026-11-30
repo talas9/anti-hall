@@ -5,8 +5,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report
 #![allow(clippy::panic, clippy::unreachable)] // integration tests: a panic is the failure report
 
-#[path = "common/testtmp.rs"]
-mod testtmp;
+// `common` runs `ah_engine::init()` before main of every test process (defaults are fail-closed until it ran)
+mod common;
+use common::testtmp;
 
 use ah_engine::mem::measure;
 use ah_engine::transcript::scan::{Flow, Window};
