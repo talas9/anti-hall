@@ -594,7 +594,9 @@ pub fn heartbeat_peers(peers: &[(u64, u64)]) {
     if last.as_deref() == Some(body.as_str()) {
         return;
     }
-    if std::fs::write(state_file("heartbeat_peers"), &body).is_ok() {
+    // advisory state rewritten every tick: atomic (a reader never sees half a line), no fsync (a power cut only loses one tick's figures)
+    let style = crate::atomic::Style { skip_sync: true, ..crate::atomic::Style::default() };
+    if crate::atomic::write_styled(state_file("heartbeat_peers"), &body, style).is_ok() {
         *last = Some(body);
     }
 }
