@@ -73,6 +73,15 @@ function ltBlock(words, label, whatKey, whyKey, insteadKey, overrideKey) {
   return { exact: { code: 2, out: text.blockJson(reason), err: reason + '\n' } };
 }
 
+// true when the payload's agent_type (the part after a plugin prefix, case-insensitive) is in lane_test.exempt_agent_types
+function ltExempt(p) {
+  var t = p && typeof p.agent_type === 'string' ? p.agent_type : '';
+  if (t === '') return false;
+  var bare = jx.asciiLower(t.slice(t.lastIndexOf(':') + 1)), list = ah.cfg('lane_test.exempt_agent_types');
+  for (var i = 0; i < list.length; i++) if (jx.asciiLower(list[i]) === bare) return true;
+  return false;
+}
+
 function decide(p, opts) {
   if (ah.settings.skipped(ah.cfg('lane_test.guard_name'))) return 'allow';
   var cmd = p && p.tool_input && typeof p.tool_input.command === 'string' ? p.tool_input.command : '';
@@ -85,7 +94,7 @@ function decide(p, opts) {
       if (runner !== null) return ltBlock(cmds[c].words, runner, 'lane_test.msg_policy_what', 'lane_test.msg_policy_why', 'lane_test.msg_policy_instead', 'lane_test.msg_policy_override');
     }
   }
-  if (!ah.settings.bool('lane_test.sw') || ah.settings.bool('lane_test.sw_allow_suites') || policy === ah.cfg('lane_test.policy_suites') || !sub) return 'allow';
+  if (!ah.settings.bool('lane_test.sw') || ah.settings.bool('lane_test.sw_allow_suites') || policy === ah.cfg('lane_test.policy_suites') || !sub || ltExempt(p)) return 'allow';
   var lockBound = ah.settings.bool('lane_test.sw_lock_bound_only');
   for (c = 0; c < cmds.length; c++) {
     var label = ltCargo(cmds[c].words), lock = true; // a cargo suite always queues behind the shared build lock

@@ -24,7 +24,7 @@ function pgExists(p) { return ah.fs.realpath(p) !== null; }
 
 function pgSafeId(id) {
   var extra = ah.cfg('devswarm_role.id_extra_chars');
-  return id !== '' && id !== '.' && id.indexOf('..') < 0 && id.split('').every(function (c) { return /[A-Za-z0-9]/.test(c) || extra.indexOf(c) >= 0; });
+  return typeof id === 'string' && id !== '' && id !== '.' && id.indexOf('..') < 0 && id.split('').every(function (c) { return /[A-Za-z0-9]/.test(c) || extra.indexOf(c) >= 0; });
 }
 
 // JSON.parse(readFileSync(p)) inside Node's try/catch: null when the file cannot be read or does not parse; a file over the read cap or a
