@@ -713,7 +713,7 @@ fn the_report_resource_warnings_reach_the_right_session_once() {
     let env = script_env(&h, Some("500"));
     let p = json!({"session_id": "sess-9"});
     let t = text_of(&h, &advise(&env, "UserPromptSubmit", &p));
-    assert!(t.contains("Resource use is high") && t.contains("python3") && t.contains("Nothing was stopped"), "{t}");
+    assert!(t.contains("Resource use is high") && t.contains("python3") && !t.contains("Stopped "), "{t}");
     assert_eq!(advise(&env, "UserPromptSubmit", &p), Verdict::Allow, "shown once");
     // another session does not get a process warning that belongs to sess-9
     assert_eq!(advise(&script_env(&h, Some("777")), "UserPromptSubmit", &json!({"session_id": "other"})), Verdict::Allow);
@@ -737,7 +737,7 @@ fn orphans_and_stops_are_summarised_once_per_cooldown() {
     let h2 = scratch("orphan-adv2");
     publish(&mut orphan_fixture(), &h2);
     let t = text_of(&h2, &advise(&script_env(&h2, None), "SessionStart", &p));
-    assert!(t.contains("Nothing was stopped") && !t.contains("Stopped "), "{t}");
+    assert!(t.contains("remain from ended sessions") && !t.contains("Stopped "), "{t}");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -771,7 +771,7 @@ fn a_silent_agent_of_this_session_is_named_once_and_never_stopped() {
     heartbeat(&h, "foreign-one", "s2", "running", 90.0);
     let Verdict::Advisory(j) = stuck(&h, "s1") else { panic!("an advisory naming the stuck agent") };
     let j = j + &details(&h, "procwatch", "s1");
-    assert!(j.contains("stuck-one") && j.contains("printed nothing for 20+ minutes") && j.contains("Nothing was stopped"), "{j}");
+    assert!(j.contains("stuck-one") && j.contains("printed nothing for 20+ minutes") && !j.contains("Stopped "), "{j}");
     assert!(!j.contains("fresh-one") && !j.contains("done-one") && !j.contains("foreign-one"));
     assert_eq!(stuck(&h, "s1"), Verdict::Allow, "the per-agent cooldown holds");
     write_settings(&h, json!({"procwatch": {"enabled": false}}));

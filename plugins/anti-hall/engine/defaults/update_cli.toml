@@ -622,6 +622,10 @@ value = "the agent registration markers do not pair up ({begin} begin line(s), {
 doc = "Printed when a shipped agent file or the config registrations cannot be handled."
 value = "install-codex: agents: {path}: {error}"
 
+[codex_install.err_agents_foreign]
+doc = "Printed when an [agents.AH-*] table already exists in config.toml outside the managed region; nothing is changed."
+value = "an [agents.AH-*] table already exists outside the managed region"
+
 [codex_install.err_no_root]
 doc = "Printed when the plugin directory cannot be found."
 value = "install-codex: cannot find the plugin directory (pass --root <dir> or set the plugin-root variable)"
