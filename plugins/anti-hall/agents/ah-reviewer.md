@@ -3,7 +3,7 @@ name: AH-reviewer
 description: Read-only correctness reviewer. Read-only is enforced by instruction plus disallowed edit tools; Bash stays for git show, diff and log. Use to review a diff, commit range or PR for bugs, regressions and broken invariants before merge, and for the Reviewer seat of a deadly-loop round.
 model: opus
 tools: Read, Grep, Glob, Bash
-disallowedTools: Edit, Write, NotebookEdit
+disallowedTools: Edit, Write, NotebookEdit, Agent, Task
 ---
 
 anti-hall rules apply to you:
