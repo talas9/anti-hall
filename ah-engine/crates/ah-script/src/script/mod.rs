@@ -460,19 +460,44 @@ fn lib_fingerprint(ds: &[PathBuf], ext: &str) -> Fingerprint {
     fp
 }
 
+/// `file_id` of `path` in logic directory `d`. The shipped directory (the plugin's own files, replaced only by a plugin update) is
+/// answered from a cache for `script.fingerprint_ttl_ms`, like the lib listing: statting the check's shipped script and each include
+/// on every call was a fifth of a quiet check's time. The owner's override directory is always stat-ed, so an owner's edit, new
+/// script or removal of one takes effect on the next call; a missing file is looked for again on every call.
+fn script_id(d: &Path, path: &Path) -> Option<(PathBuf, u64, u128)> {
+    type Cache = HashMap<PathBuf, (std::time::Instant, (PathBuf, u64, u128))>;
+    static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
+    let shipped = defaults::root().is_some_and(|r| r.join(defaults::text("script.logic_dir")) == d);
+    if !shipped {
+        return file_id(path);
+    }
+    let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
+    if let Some((at, id)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(path))
+        && at.elapsed() < ttl
+    {
+        return Some(id.clone());
+    }
+    let id = file_id(path)?;
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(HashMap::new);
+    m.retain(|_, (at, _)| at.elapsed() < ttl); // what outlived the interval is dead weight: the map holds one interval's scripts
+    m.insert(path.to_path_buf(), (std::time::Instant::now(), id.clone()));
+    Some(id)
+}
+
 /// The files a check runs from: the lib files (by name), then its own files (its includes, then its script); `None` when no
 /// script exists for `name`.
 fn resolve(name: &str, home: &str) -> Option<(Fingerprint, Fingerprint)> {
     let ext = defaults::text("script.ext");
     let ds = dirs(home);
-    let script = ds.iter().find_map(|d| file_id(&d.join(format!("{name}{ext}"))))?;
+    let script = ds.iter().find_map(|d| script_id(d, &d.join(format!("{name}{ext}"))))?;
     let libs = lib_fingerprint(&ds, ext);
     let mut fp: Fingerprint = Vec::new();
     // scripts the owner's configuration says this check builds on (`script.includes`: check name to script names), loaded as
     // libraries after the shared helpers and before the check's own script, which may then redefine the entry
     let includes: Vec<String> = defaults::raw("script.includes").get(name).map(|v| v.strings().into_iter().map(str::to_string).collect()).unwrap_or_default();
     for inc in includes {
-        fp.push(ds.iter().find_map(|d| file_id(&d.join(format!("{inc}{ext}"))))?);
+        fp.push(ds.iter().find_map(|d| script_id(d, &d.join(format!("{inc}{ext}"))))?);
     }
     fp.push(script);
     Some((libs, fp))
