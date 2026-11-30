@@ -488,12 +488,16 @@ doc = "A plan shorter than this many characters is too small to need a scenarios
 value = 400
 
 [advisor.scen_scenarios_re]
-doc = "Regular expression (JavaScript syntax, flags im) of a line that names the scenarios section: a heading or bold label with scenarios, edge cases or failure modes, or an edge_cases field of a plan phase."
-value = '^\s*(?:(?:#{1,6}\s+|\*\*)[^\n]*\b(?:scenarios?|edge[ -]cases?|failure modes?)\b|(?:[-*]\s+)?\**edge_cases\**\s*:)'
+doc = "Regular expression (JavaScript syntax, flags im) of a line that names the scenarios section: a heading or bold label with scenarios, edge cases, failure modes, risks or mitigations, or an edge_cases field of a plan phase."
+value = '^\s*(?:(?:#{1,6}\s+|\*\*)[^\n]*\b(?:scenarios?|edge[ -]cases?|failure modes?|risks?|mitigations?)\b|(?:[-*]\s+)?\**edge_cases\**\s*:)'
 
 [advisor.scen_errors_re]
-doc = "Regular expression (JavaScript syntax, flags im) of a line that names the error-handling part: a heading or bold label with error handling, or a bullet label for it."
-value = '^\s*(?:(?:#{1,6}\s+|\*\*)[^\n]*\b(?:error[ -]handling|error paths?|failure handling)\b|[-*]\s+\**(?:error[ -]handling|on error|recovery)\**\s*:)'
+doc = "Regular expression (JavaScript syntax, flags im) of a line that names the error-handling part: a heading or bold label with error handling or failure modes and recovery, or a bullet label for it."
+value = '^\s*(?:(?:#{1,6}\s+|\*\*)[^\n]*\b(?:error[ -]handling|error paths?|failure handling|failure modes? (?:and|&) recovery)\b|[-*]\s+\**(?:error[ -]handling|on error|recovery)\**\s*:)'
+
+[advisor.scen_negated_re]
+doc = "Regular expression (JavaScript syntax, flag i) of a negation word: a heading or label line that matches it (\"no scenarios or error handling here\") does not count as the scenarios or error-handling section."
+value = '\b(?:no|not|none|without|nothing|n/a|never|lacks?|missing|omitted?)\b'
 
 [advisor.msg_scen_what]
 doc = "Rule text (engine-rules skill) and advisory fact of the plan-scenarios advisory."
