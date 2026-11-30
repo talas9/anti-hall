@@ -73,6 +73,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "the test-only stand-in for the load average (cfg(test) or the test-hooks feature, none = no load) so a loaded test machine moves no deadline: test state, not a tunable",
     ),
     (
+        "crates/ah-scan/src/checks/guardkit/settings.rs",
+        "static FILE_CACHE",
+        "the thread-local per-call settings-file cache, None (off) until a script call arms it and cleared on every exit, a panic included: an initial empty state, not a tunable",
+    ),
+    (
         "src/transcript/scan.rs",
         "static FREED",
         "the condition variable that wakes a request waiting for its turn at reading a transcript window: synchronisation state, not a tunable",
@@ -608,15 +613,18 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Source lines worth checking: no comments, no inline `#[cfg(test)] mod tests { .. }` tail.
+/// Source lines worth checking: no comments, no inline `#[cfg(test)] mod <name> { .. }` tail.
 fn code_lines(text: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let lines: Vec<&str> = text.lines().collect();
     for (i, l) in lines.iter().enumerate() {
         let t = l.trim_start();
         if t.starts_with("#[cfg(test)]") {
-            if lines.get(i + 1).is_some_and(|n| n.trim_start().starts_with("mod tests {")) {
-                break; // inline test module: everything after is test code
+            if lines.get(i + 1).is_some_and(|n| {
+                let n = n.trim();
+                n.starts_with("mod ") && n.ends_with('{')
+            }) {
+                break; // inline test module (any name: `mod tests {`, `mod stat_cache_tests {`): everything after is test code
             }
             continue; // `#[cfg(test)] mod tests;` points at tests.rs
         }
