@@ -242,29 +242,46 @@ pub fn leave_after_load_to_daemon() {
     AFTER_TO_DAEMON.store(true, Ordering::SeqCst);
 }
 
-/// Let a long-lived process (the daemon) do the work after its first load ([`load::after`]) on a thread of its own when
+/// Let a long-lived process (the daemon) do the work after its FIRST load ([`load::after`]) on a thread of its own when
 /// `defaults_load.after_load_background` is 1, so the load returns before it: on a fresh state directory that work writes and
 /// syncs every defaults file of the last-known-good copy (about 0.6 s alone, several seconds with many daemons starting at once),
 /// and a daemon that is still doing it has not reached its accept loop, so every guard call that waits for it runs out of its cold
-/// wait (`client.cold_guard_wait_ms`) and is held as load (#885). Call before the first read.
+/// wait (`client.cold_guard_wait_ms`) and is held as load (#885). Only the first load is moved: every reload does that work inline,
+/// and all of it runs under one lock, so two loads never write the last-known-good copy at once. Call before the first read.
 pub fn after_load_in_background() {
     AFTER_IN_BACKGROUND.store(true, Ordering::SeqCst);
+}
+
+/// Serializes [`load::after`]: the background first load and a reload must not write the last-known-good copy at the same time
+/// (one's cleanup of the old copy could remove the copy the other is writing).
+static AFTER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn after_serialized(report: &load::Report, root: &Path) {
+    let _g = AFTER_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    load::after(report, root);
+}
+
+/// Whether this load's after-work goes to a thread of its own: only the first load of a process that asked for it
+/// ([`after_load_in_background`]) with the switch at 1. The request is consumed by the first load whatever the switch says, so
+/// every later load (a reload) is inline.
+fn after_in_background(switch: u64) -> bool {
+    AFTER_IN_BACKGROUND.swap(false, Ordering::SeqCst) && switch == 1
 }
 
 /// What follows a load that may write (the daemon, a client that parsed the files): log its fallbacks, keep the
 /// last-known-good copy. In-process tests and one-off commands write nothing.
 fn after_load(report: &load::Report, root: &Path) {
     if CACHE_WRITES.load(Ordering::SeqCst) && !(AFTER_TO_DAEMON.load(Ordering::SeqCst) && env_var("nospawn").is_none()) {
-        if AFTER_IN_BACKGROUND.load(Ordering::SeqCst) && num("defaults_load.after_load_background") == 1 {
+        if after_in_background(num("defaults_load.after_load_background")) {
             let (report, root) = (report.clone(), root.to_path_buf());
             // keep: a thread that cannot start leaves the copy to the next load (a stale or missing copy is never used)
             crate::discard::logged(
                 "defaults_after_load_thread",
-                std::thread::Builder::new().name("ah-defaults-after".into()).spawn(move || load::after(&report, &root)),
+                std::thread::Builder::new().name("ah-defaults-after".into()).spawn(move || after_serialized(&report, &root)),
             );
             return;
         }
-        load::after(report, root);
+        after_serialized(report, root);
     }
 }
 
@@ -709,6 +726,18 @@ pub fn all() -> Arc<[&'static Entry]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #885 P2: `defaults_load.after_load_background` 0 keeps the first load's after-work (the last-known-good write) inline, and
+    /// with it at 1 only the first load goes to a thread: a reload is always inline.
+    #[test]
+    fn only_the_first_load_writes_in_the_background_and_the_switch_at_zero_keeps_it_inline() {
+        after_load_in_background();
+        assert!(!after_in_background(0), "the switch at 0: the first load writes inline");
+        assert!(!after_in_background(1), "the request was consumed by the first load: a reload writes inline");
+        after_load_in_background();
+        assert!(after_in_background(1), "the switch at 1: the first load writes in the background");
+        assert!(!after_in_background(1), "a reload after it writes inline");
+    }
 
     #[test]
     fn cache_drops_the_previous_generation_when_the_defaults_change() {
