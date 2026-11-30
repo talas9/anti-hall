@@ -662,7 +662,7 @@ value = { haiku = 1, sonnet = 2, opus = 3, fable = 3 }
 
 [model_routing.agent_models]
 doc = "Named agent types (lower case) whose own definition sets the model, mapped to that model. A spawn of one without a model argument runs on this model, not on the session's, so the routing rows treat it as an explicit spawn of that model instead of an inherited one (never a blocked 'no explicit model'). The shipped anti-hall agents."
-value = { "anti-hall:ah-reviewer" = "opus", "anti-hall:ah-critic" = "opus", "anti-hall:ah-auditor" = "opus", "anti-hall:ah-worker" = "sonnet", "anti-hall:ah-mechanic" = "haiku", "anti-hall:ah-pr-babysitter" = "sonnet", "anti-hall:ah-investigator" = "opus", "anti-hall:ah-deployer" = "sonnet", "anti-hall:ah-verifier" = "haiku", "anti-hall:ah-shipper" = "haiku" }
+value = { "anti-hall:ah-reviewer" = "opus", "anti-hall:ah-critic" = "opus", "anti-hall:ah-auditor" = "opus", "anti-hall:ah-worker" = "sonnet", "anti-hall:ah-mechanic" = "haiku", "anti-hall:ah-pr-babysitter" = "sonnet", "anti-hall:ah-investigator" = "opus", "anti-hall:ah-deployer" = "opus", "anti-hall:ah-verifier" = "haiku", "anti-hall:ah-shipper" = "haiku" }
 
 [model_routing.mechanical]
 doc = "Mechanical execution-only signal phrases, matched as token phrases after compatibility folding."

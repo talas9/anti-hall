@@ -68,7 +68,7 @@ Pick the agent by role; its model comes from its definition, so pass no `model`:
 | Divergent regression and coupling audit | `anti-hall:AH-auditor` | opus |
 | Shepherd one PR to merge (checks, update, merge on green + GO) | `anti-hall:AH-pr-babysitter` | sonnet |
 | Root-cause a bug, failing test or anomaly (read-only, proven cause) | `anti-hall:AH-investigator` | opus |
-| Run a named deploy or release via the project runbook | `anti-hall:AH-deployer` | sonnet |
+| Run a named deploy or release via the project runbook | `anti-hall:AH-deployer` | opus |
 | Run one check (suite, data or log query, `gh pr checks`) and report raw output | `anti-hall:AH-verifier` | haiku |
 | Push committed work, open or update one PR (never merges) | `anti-hall:AH-shipper` | haiku |
 | Read-only search or research | `Explore` | - |

@@ -3,7 +3,7 @@ name: AH-verifier
 description: Read-only check runner. Read-only is enforced by instruction plus disallowed edit tools; Bash runs the check. Use to run one authoritative check (a test suite at a commit, a read-only data query, a post-deploy log query, `gh pr checks`) and report the raw counts and key output lines verbatim. The brief may ask for sonnet when the output needs interpretation.
 model: haiku
 tools: Read, Grep, Glob, Bash
-disallowedTools: Edit, Write, NotebookEdit
+disallowedTools: Agent, Task, Edit, Write, NotebookEdit
 ---
 
 anti-hall rules apply to you:

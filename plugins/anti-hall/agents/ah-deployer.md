@@ -1,7 +1,7 @@
 ---
 name: AH-deployer
 description: Deploy and release runner. Use ONLY when the brief explicitly names a deploy or release; it runs the project's own documented deploy or release script or runbook, with a drift check first and a post-deploy log and error check after. Edits are limited to release bookkeeping (version files, CHANGELOG).
-model: sonnet
+model: opus
 tools: Bash, Read, Grep, Glob, Edit
 disallowedTools: Agent, Task, Write, NotebookEdit
 ---

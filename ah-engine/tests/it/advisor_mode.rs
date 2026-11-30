@@ -1513,3 +1513,110 @@ fn rank_malformed_sidechain_assistant_row_keeps_the_main_model() {
     let bad_main = r#"{"type":"assistant","content":"no message object"}"#;
     assert_eq!(rank_plan("rkm2", &[&att, USER, &main_model("claude-opus-5-5"), bad_main], None).0, 2, "a main-thread row still clears");
 }
+
+// ---- the four role agents (investigator, deployer, verifier, shipper) beside the original six ----
+
+const RULES_END: &str = "No claim without evidence: verify with a tool or label it unverified.";
+
+fn agent_md(name: &str) -> (String, String, String) {
+    let text = std::fs::read_to_string(plugin().join(format!("agents/{name}.md"))).unwrap();
+    let mut parts = text.splitn(3, "---");
+    parts.next();
+    let front = parts.next().unwrap().to_string();
+    let body = parts.next().unwrap().to_string();
+    let disallowed = front.lines().find_map(|l| l.strip_prefix("disallowedTools:")).unwrap_or("").to_string();
+    (front, body, disallowed)
+}
+
+#[test]
+fn every_ah_agent_carries_the_same_engine_rules_block_on_both_ports() {
+    let rules_of = |s: &str| s.find("anti-hall rules apply to you:").map(|a| s[a..s.find(RULES_END).unwrap() + RULES_END.len()].to_string()).unwrap();
+    let reference = rules_of(&agent_md("ah-worker").1);
+    for e in std::fs::read_dir(plugin().join("agents")).unwrap().flatten() {
+        let n = e.path().file_stem().unwrap().to_string_lossy().to_string();
+        assert_eq!(rules_of(&agent_md(&n).1), reference, "{n}: the rules block differs");
+        let toml = std::fs::read_to_string(plugin().join(format!("codex/agents/{n}.toml"))).unwrap();
+        assert_eq!(rules_of(&toml), reference, "{n}: the Codex rules block differs");
+    }
+    for n in ["ah-investigator", "ah-deployer", "ah-verifier", "ah-shipper"] {
+        let body = agent_md(n).1;
+        assert!(body.contains("Never spawn agents"), "{n}: no never-spawn rule");
+    }
+}
+
+#[test]
+fn the_role_agents_are_fenced_by_their_definitions() {
+    // the host enforces disallowedTools; the engine has no per-agent role registry (see the PR gap list)
+    for n in ["ah-investigator", "ah-verifier"] {
+        let d = agent_md(n).2;
+        for t in ["Edit", "Write", "NotebookEdit", "Agent", "Task"] {
+            assert!(d.contains(t), "{n} must disallow {t}: {d}");
+        }
+        let toml = std::fs::read_to_string(plugin().join(format!("codex/agents/{n}.toml"))).unwrap();
+        assert!(toml.contains("sandbox_mode = \"read-only\""), "{n}: Codex seat is read-only");
+    }
+    for n in ["ah-deployer", "ah-shipper", "ah-worker"] {
+        let d = agent_md(n).2;
+        assert!(d.contains("Agent") && d.contains("Task"), "{n} must disallow Agent and Task: {d}");
+    }
+    assert!(agent_md("ah-shipper").2.contains("Edit"), "the shipper never edits files");
+    assert!(agent_md("ah-deployer").0.contains("model: opus"), "deploys never go to a cheap model");
+    let t = std::fs::read_to_string(plugin().join("codex/agents/ah-deployer.toml")).unwrap();
+    assert!(t.contains("model_reasoning_effort = \"high\""));
+}
+
+#[test]
+fn deployer_is_held_by_the_deploy_floor_below_opus_and_passes_on_its_own_model() {
+    let tp = transcript("dep1", &[USER, WORK]);
+    let brief = "Deploy the backend to production and roll back on failure";
+    let mut cheap = spawn("dep1", &tp, brief, Some("haiku"), json!({}));
+    typed(&mut cheap, "anti-hall:AH-deployer");
+    let held = |p: &Value, extra: &[(&str, &str)]| {
+        let (code, out) = run_out("model-routing", extra, p);
+        code == 2 || out.contains("deploy")
+    };
+    assert!(held(&cheap, &[]), "an explicit haiku deploy spawn is held by the deploy floor");
+    let mut sonnet = spawn("dep1", &tp, brief, Some("sonnet"), json!({}));
+    typed(&mut sonnet, "anti-hall:AH-deployer");
+    assert!(held(&sonnet, &[("ANTIHALL_MODEL_ROUTING_DEPLOY_FLOOR", "opus")]), "with the floor set to opus an explicit sonnet deploy spawn is held");
+    let mut own = spawn("dep1", &tp, brief, None, json!({}));
+    typed(&mut own, "anti-hall:AH-deployer");
+    assert_eq!(run("model-routing", &[], &own), 0, "AH-deployer with no model runs on its own definition (opus)");
+    let mut opus = spawn("dep1", &tp, brief, Some("opus"), json!({}));
+    typed(&mut opus, "anti-hall:AH-deployer");
+    assert!(!held(&opus, &[("ANTIHALL_MODEL_ROUTING_DEPLOY_FLOOR", "opus")]), "an explicit opus deploy spawn passes even at an opus floor");
+}
+
+#[test]
+fn the_other_role_agents_spawn_without_a_model_and_a_review_brief_to_them_is_not_a_review() {
+    let tp = transcript("rol1", &[USER, ADVISOR, WORK]);
+    for (t, brief) in [
+        ("anti-hall:AH-investigator", "Investigate why the parser test fails"),
+        ("anti-hall:AH-verifier", "Run the test suite and report the counts"),
+        ("anti-hall:AH-shipper", "Push the branch and open the PR"),
+    ] {
+        let mut p = spawn("rol1", &tp, brief, None, json!({}));
+        typed(&mut p, t);
+        assert_eq!(run("model-routing", &[], &p), 0, "{t} without a model is not blocked");
+    }
+    for t in ["anti-hall:AH-deployer", "anti-hall:AH-shipper"] {
+        let mut p = spawn("rol1", &tp, &format!("Review PR 12 for {t}"), Some("sonnet"), json!({}));
+        typed(&mut p, t);
+        assert_eq!(run("model-routing", &[], &p), 2, "a review brief on {t} is steered to AH-reviewer");
+    }
+}
+
+#[test]
+fn shipper_commands_meet_the_git_guard() {
+    let tp = transcript("shp1", &[USER, WORK]);
+    let bash = |c: &str| {
+        let mut p = tool("shp1", &tp, "PreToolUse", "Bash", json!({"command": c}));
+        p["agent_id"] = json!("a1");
+        p["agent_type"] = json!("anti-hall:AH-shipper");
+        run("git", &[], &p)
+    };
+    let force = format!("git pu{}h --for{} origin feat/x", "s", "ce");
+    assert_eq!(bash(&force), 2, "a force push is blocked");
+    assert_eq!(bash("git commit -m 'x\n\nCo-Authored-By: Claude <noreply@anthropic.com>'"), 2, "an AI co-author line is blocked");
+    assert_eq!(bash("git pu\x73h -u origin feat/x"), 0, "a plain push of a feature branch is allowed");
+}

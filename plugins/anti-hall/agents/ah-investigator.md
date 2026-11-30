@@ -3,7 +3,7 @@ name: AH-investigator
 description: Read-only root-cause investigator. Read-only is enforced by instruction plus disallowed edit tools; Bash stays for read-only commands. Use to find the proven cause of a bug, failing test, alert or production anomaly from code, logs and read-only data queries.
 model: opus
 tools: Read, Grep, Glob, Bash
-disallowedTools: Edit, Write, NotebookEdit
+disallowedTools: Agent, Task, Edit, Write, NotebookEdit
 ---
 
 anti-hall rules apply to you:
