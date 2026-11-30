@@ -91,8 +91,11 @@ fn entry_of(v: &serde_json::Value) -> Entry {
     }
 }
 
+/// A table of entries built once and kept for the life of the process.
+type Entries = &'static [Entry];
+
 /// Every schema entry, in schema order.
-pub fn entries() -> &'static [Entry] {
+pub fn entries() -> Entries {
     static ALL: OnceLock<Vec<Entry>> = OnceLock::new();
     ALL.get_or_init(|| {
         defaults::list("migrate.settings_schema").iter().filter_map(|t| serde_json::from_str::<serde_json::Value>(t).ok()).map(|v| entry_of(&v)).collect()
@@ -103,7 +106,7 @@ pub fn entries() -> &'static [Entry] {
 /// guards.taskWindow*, ...), as store entries built from their plugin defaults descriptors (`section`, `key`, `default`, `kind`,
 /// `env`, `aliases`, `min`, `max`, `values`). The descriptor is what the engine itself resolves a value from, so the CLI reads and
 /// writes exactly what the engine reads. A descriptor without `kind` is typed by its default.
-fn descriptor_entries() -> &'static [Entry] {
+fn descriptor_entries() -> Entries {
     static ALL: OnceLock<Vec<Entry>> = OnceLock::new();
     ALL.get_or_init(|| {
         let mut seen = std::collections::BTreeSet::new();
