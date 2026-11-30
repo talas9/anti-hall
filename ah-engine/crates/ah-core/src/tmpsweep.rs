@@ -68,7 +68,6 @@ pub fn remove_registered() {
 
 /// A fresh scratch directory `<temp>/<prefix><tag>-<pid>` (any older one of that name is replaced), removed when this process
 /// exits. A process killed before exit leaves it for [`sweep_configured`], which this runs once per process when the defaults are loaded.
-#[allow(clippy::panic)] // a test-only helper (every caller is a test) that is compiled into the lib: a scratch dir that cannot be made must fail the test loudly
 pub fn scratch(prefix: &str, tag: &str) -> PathBuf {
     REGISTER.get_or_init(|| {
         if defaults::is_loaded() {
@@ -79,7 +78,8 @@ pub fn scratch(prefix: &str, tag: &str) -> PathBuf {
     });
     let d = std::env::temp_dir().join(format!("{prefix}{tag}-{}", std::process::id()));
     crate::discard::harmless(std::fs::remove_dir_all(&d)); // keep: cleanup that raced; an absent dir is the goal state
-    std::fs::create_dir_all(&d).unwrap_or_else(|e| panic!("scratch dir {}: {e}", d.display()));
+    // a scratch dir that cannot be made is logged, and the caller's first write into it fails the test with the OS error
+    crate::discard::logged("scratch_dir_create", std::fs::create_dir_all(&d));
     LIVE.lock().unwrap_or_else(|e| e.into_inner()).push(d.clone());
     d
 }
