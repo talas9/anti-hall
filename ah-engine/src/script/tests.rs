@@ -4558,6 +4558,55 @@ mod afk_mode {
         crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
     }
 
+    /// The same fixture as `live_teammate`, but the tracker row is a teammate that ended its turn (idle between turns: not gone, not
+    /// stopped, no call open), its transcript fresh.
+    fn idle_teammate(h: &str, name: &str, finished: bool) {
+        live_teammate(h, name);
+        let id = "a000000000000001";
+        let rel = format!("{h}/.claude/projects/p/s1/subagents/agent-{id}.jsonl");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        std::fs::write(&rel, format!("{}\n", json!({"type": "assistant", "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "waiting for the lead"}]}}))).unwrap();
+        let mut st: crate::agents::State = serde_json::from_str(&std::fs::read_to_string(format!("{h}/.anti-hall/agent-tracker/state.json")).unwrap()).unwrap();
+        let a = st.agents.get_mut(id).unwrap();
+        a.kind = "teammate".into();
+        a.name = name.into();
+        a.finished = finished;
+        a.last_output_ms = now;
+        std::fs::write(format!("{h}/.anti-hall/agent-tracker/state.json"), serde_json::to_string(&st).unwrap()).unwrap();
+    }
+
+    /// Slice B1: a task owned by a teammate that is idle between turns is attended (it is alive, only waiting for its next message), so
+    /// no-stop does not name it; once the teammate is stopped (finished) the task is idle work again.
+    #[test]
+    fn no_stop_does_not_name_a_task_owned_by_an_idle_live_teammate() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        for (finished, held) in [(false, false), (true, true)] {
+            let h = home(if finished { "afk-nostop-idle-stopped" } else { "afk-nostop-idle-live" });
+            drained();
+            idle_teammate(&h, "integ-0331", finished);
+            task_rec(&h, "1", json!({"subject": "[P0] release all", "status": "in_progress", "owner": "integ-0331"}));
+            run(&h, "UserPromptSubmit", json!({"prompt": "no stopping"}), &[]);
+            let o = out(&run(&h, "Stop", json!({}), &[]));
+            assert_eq!(o.contains("release all"), held, "finished={finished}: {o}");
+            crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+        }
+    }
+
+    /// Slice B2: a task blocked by a native blockedBy that is still open is not idle work either (task-guard and the idle gate read it
+    /// the same way); the open blocker itself is named.
+    #[test]
+    fn no_stop_does_not_name_a_task_with_an_open_native_blocker() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        let h = home("afk-nostop-blockedby");
+        drained();
+        task_rec(&h, "1", json!({"subject": "[P1] blocked child", "status": "pending", "blockedBy": ["2"]}));
+        task_rec(&h, "2", json!({"subject": "[P1] free blocker", "status": "pending"}));
+        run(&h, "UserPromptSubmit", json!({"prompt": "no stopping"}), &[]);
+        let o = out(&run(&h, "Stop", json!({}), &[]));
+        assert!(o.contains("free blocker") && !o.contains("blocked child"), "{o}");
+        crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    }
+
     /// #844 item 1, the shape of the reported loop: the owner is an in-process teammate (a `teammate_spawned` launch, the team-mode
     /// shape) that the transcript shows running and the tracker has no row for. Its task is covered; a free task still is not.
     #[test]

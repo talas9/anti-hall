@@ -871,7 +871,12 @@ pub fn guard_rows(env: &Env, session: &str, transcript: &str, cwd: &str) -> Vec<
     sources::mark_dead(env, &mut st);
     let mut out = Vec::new();
     for a in st.agents.values() {
-        let state = signals::state_of(a);
+        let mut state = signals::state_of(a);
+        // a teammate between turns reads "done" for the tracker's own signals; for a guard it is alive (not gone, stopped or dead), so a
+        // task it owns stays attended. A one-shot subagent that ended its turn is finished and stays "done".
+        if state == state_name("done") && a.kind == kind_name("teammate") && !a.gone && !a.finished && !a.dead {
+            state = state_name("idle");
+        }
         let known = readable.contains(&a.id) && a.last_output_ms > 0 && env.now_ms.saturating_sub(a.last_output_ms) <= lim("active_window_ms");
         let (tool_use_id, agent_type) = launch_of(a);
         out.push(serde_json::json!({"id": a.id, "name": a.name, "parent": a.parent, "kind": a.kind,

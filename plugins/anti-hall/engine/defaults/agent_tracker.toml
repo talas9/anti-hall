@@ -222,7 +222,7 @@ value = { primary = "primary", solo = "solo" }
 
 [agent_tracker.guard_live_states]
 doc = "Tracker states that prove a task owner or spawn-ceiling row is live, when its backing transcript is readable and fresh. Finished, dead and stale rows never count as live."
-value = ["running", "waiting"]
+value = ["running", "waiting", "idle"]
 
 [agent_tracker.guard_inactive_states]
 doc = "Tracker states that conclusively exclude a retained row from live guard counts; absent or unreadable evidence remains unknown."
@@ -233,8 +233,8 @@ doc = "Kind of a background shell job exposed to task coverage from the tracker'
 value = "shell"
 
 [agent_tracker.states]
-doc = "The names of an agent's states: running, waiting (finished its turn with no tool call open, or the host says it waits for input; a host \"busy\" over an ended turn is a background shell, not work), done (a subagent that finished), stale (running but its heartbeat or transcript went quiet past the active window), dead (no live process and its project directory or transcript is gone, or silent past limits.dead_idle_ms with no live parent: out of the live list, its flags cleared, nothing deleted)."
-value = { running = "running", waiting = "waiting", done = "done", stale = "stale", dead = "dead" }
+doc = "The names of an agent's states: running, waiting (finished its turn with no tool call open, or the host says it waits for input; a host \"busy\" over an ended turn is a background shell, not work), done (a subagent that finished), idle (reported to guards only: a launched child between turns that is neither gone, stopped nor dead, so a task it owns is still attended), stale (running but its heartbeat or transcript went quiet past the active window), dead (no live process and its project directory or transcript is gone, or silent past limits.dead_idle_ms with no live parent: out of the live list, its flags cleared, nothing deleted)."
+value = { running = "running", waiting = "waiting", done = "done", idle = "idle", stale = "stale", dead = "dead" }
 
 [agent_tracker.channels]
 doc = "The names of the delivery channels, as they appear in telemetry and the status table."

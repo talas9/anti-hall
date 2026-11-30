@@ -157,6 +157,11 @@ var tk = {
     t.forEach(function (r) { rows.push({ id: r.id, description: r.name, kind: r.kind, live: ah.transcript.trackedLiveness(r.id, t) }); });
     return rows;
   },
+  // The task waits on a native blocker (blockedBy) that is itself still open in `tasks`: it cannot be worked yet, so nobody is idle on it.
+  // One source for the idle-gate, the task guard and the no-stop hold (#844: they cannot disagree).
+  openBlocked: function (t, tasks) {
+    return (t.blockedBy || []).some(function (id) { return tasks.some(function (o) { return String(o.id) === String(id) && tk.isOpen(o); }); });
+  },
   // The rows whose agent `owner` names: its id, its whole description, the name it was launched with, or (owner at least
   // task_guard.owner_match_min long) a part of its description. The orchestrator itself (task_guard.coordinator_owner_re) names none.
   matchingOwners: function (owner, rows) {
