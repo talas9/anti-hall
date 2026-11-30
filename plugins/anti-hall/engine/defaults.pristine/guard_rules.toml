@@ -157,6 +157,7 @@ value = [
   { id = "task_window.order", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_order" },
   { id = "task_window.owner", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_owner" },
   { id = "task_window.blocked", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_blocked" },
+  { id = "task_window.save_failed", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_save_failed" },
   { id = "task_window.drift", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_drift" },
   { id = "task_window.import", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_import" },
   { id = "task_window.backlog_dup", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_backlog_dup" },

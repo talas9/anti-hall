@@ -137,29 +137,9 @@ unit = "ms"
 
 # ---- verify-first ---------------------------------------------------------------------
 
-[verify_first.event]
-doc = "The hook event name in the check's output."
-value = "UserPromptSubmit"
-
-[verify_first.sw_turn]
-doc = "Where the on/off switch is read from (context.verifyFirstTurn, default on)."
-value = { section = "context", key = "verifyFirstTurn", option = "context_verify_first_turn", default = true }
-
 [verify_first.num_repeat_every]
 doc = "Turns between reminder repeats. Where the repeat interval is read from (guards.injectionRepeatEvery, delivered turns, default 10); 0 repeats the reminder every turn."
 value = { section = "guards", key = "injectionRepeatEvery", env = "ANTIHALL_INJECTION_REPEAT_EVERY", option = "guards_injection_repeat_every", default = 10, min = 0 }
-
-[verify_first.prefix]
-doc = "Text in front of the rotating line."
-value = "VERIFY-FIRST: "
-
-[verify_first.dedupe_key]
-doc = "The emit-dedupe key of the reminder."
-value = "verify-first"
-
-[verify_first.dedupe_normalized]
-doc = "What every rotating line is normalized to before hashing, so a different line is still the same block."
-value = "VERIFY-FIRST"
 
 [verify_first.sw_supervisor_mode]
 doc = "Where the DevSwarm supervisor mode is read from (devswarm.supervisorMode: auto, on or off, default auto): the first condition of the Primary gate."
@@ -180,33 +160,6 @@ value = "DEVSWARM_REPO_ID"
 [verify_first.env_devswarm_source_branch]
 doc = "The variable DevSwarm sets for a child workspace; a non-blank value means this session is a child, never a Primary."
 value = "DEVSWARM_SOURCE_BRANCH"
-
-[verify_first.nudges]
-doc = "The rotating reminder lines, in the order the Node hook lists them (the index is the payload digest modulo their number)."
-value = [
-  "Verify before you claim: evidence from a tool, or say 'I haven't checked'. No guessed facts.",
-  "NO SPECULATION: an inference - a cause, an attribution, a metric reading, a tidy 'because X' story - is a CLAIM. Verify it with data before stating it. Plausible is not verified.",
-  "'likely' / 'plausibly' / 'I suspect' / 'I think' / 'it must be' = a guess in disguise. Hedging doesn't make it safe. Pull the data, or say 'I don't know - here's what I'd check'.",
-  "Root cause before fix. The error you see is a symptom; trace it before you change anything.",
-  "'Probably' / 'should work' / 'seems to' = STOP and verify. Show the output, don't assume.",
-  "Done/fixed/passing only if you ran the check THIS turn and can paste the result.",
-  "User agreement is not correctness. Challenge a wrong premise with evidence, not agreement.",
-  "COMMAND DELEGATION: never run build/test/deploy/push/pull/install inline in the coordinator - delegate to a cheap subagent; never fill main context with raw command output.",
-  "Bias toward delegation: default to a subagent for any file/tool/command/build/test work; inline only genuinely atomic things. If it balloons, delegate.",
-  "Run builds/tests/deploys via a Haiku subagent; never dump raw command output into the main thread.",
-  "Capture every request and interruption in a priority-sorted task list before acting; run independent work as parallel agents (up to concurrency cap ~min(16, cores-2)); actively drain the list - no neglected tasks.",
-  "Communicate concisely: enough to convey meaning, not pages; offer to expand if the user wants more detail.",
-  "SCOPE & FIDELITY: solve the ACTUAL ask with the SIMPLEST sufficient solution - add no scope/platform/abstraction/dependency the user didn't request. Confirm before expanding scope.",
-  "Intent over letter: don't take wording hyper-literally or inflate a small ask into a big build. Match rigor to blast radius - heavy process is for risky/large work, not a reflex.",
-  "VERIFY DELEGATED WORK: a subagent's 'done / tests pass' is an UNVERIFIED CLAIM. Re-run the authoritative check yourself before marking a delegated task complete; reconcile multiple workers against ground truth, not against each other.",
-  "Default delegated heavy/long/parallel work to the BACKGROUND yourself (pass run_in_background) so the main thread stays free and the user never has to background it manually; then drain each on its completion notification and verify it - never fire-and-forget.",
-  "SYNTHESIZE, NEVER RELAY: never paste a subagent's raw return into the user thread - the #1 cause of message-context bloat. Subagents return TIGHT summaries under an output budget; for a big result require a structured {claim, evidence:file:line, verdict, blockers, next} schema (measured ~5x smaller, lossless); coordinator reports findings in its own words.",
-  "DONE = verified against the AGREED acceptance criteria, not 'tests pass' (tests prove behavior, not that it matches what was agreed) and not a subagent's 'per-spec/done'. Fidelity you can't verify mechanically (does the UI match the agreed mockup?) is 'built, PENDING OWNER REVIEW' - an open item, never a hidden follow-up. Autonomy doesn't lower this bar.",
-  "DISTRIBUTE MODELS - never an all-Opus fan-out (it inherits the flagship and burns the limit fast). Set model per seat by shape: implementation->sonnet, correctness/verify review->Codex (it doesn't use the Claude limit), planning/architecture->opus. Inside a Workflow this is YOUR authoring job - the model-routing guard exempts review seats. Always pull Codex for a second opinion on substantial code (correctness lens); keep architecture review on Opus.",
-  "Prefer SHALLOW+WIDE over deep nesting: a subagent is a worker, not a sub-orchestrator - it does the work, it doesn't re-delegate unless told. Route read-only research to Explore (can't recurse). When work is breadth-first and needs 3+ parallel/nested spawns, lift it into ONE deterministic Workflow instead of ad-hoc chains.",
-]
-
-# ---- idle-agent-sweep ---------------------
 
 [idle_sweep.summary]
 doc = "One-line description of the idle-agent-sweep check in the generated reference."
@@ -509,18 +462,6 @@ value = "targets"
 [idle_sweep.re_codex_id]
 doc = "A Codex agent id (JavaScript regex, ignore case)."
 value = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-
-[verify_first.primary_nudge]
-doc = "The sentence appended to the rotating line in a DevSwarm Primary session that may dispatch workspaces (byte-identical to the Node hook's DEVSWARM_PRIMARY_NUDGE)."
-value = "DEVSWARM PRIMARY: the workspace is your TOP fan-out tier. A workspace-scale MATTER (a feature/fix/deploy - multi-step, own branch, own review) gets its OWN child workspace: `~/.anti-hall/ah-engine/bin/ah-engine mesh spawn <branch> -p \"<brief>\"` - not a subagent. Subagents/Explore/Workflow are for lookups, single commands, scoped investigations and review passes."
-
-[verify_first.primary_joiner]
-doc = "Text between the rotating line and the Primary sentence."
-value = " "
-
-[verify_first.dedupe_normalized_primary]
-doc = "What the block is normalized to before hashing when the Primary sentence is appended."
-value = "VERIFY-FIRST+PRIMARY"
 
 [verify_first.no_ws_pattern]
 doc = "JavaScript regex source (flags: i) matched against a repo's CLAUDE.md / AGENTS.md: a match means the repo forbids workspaces for real work, so the Primary dispatch-tier text is withheld."
