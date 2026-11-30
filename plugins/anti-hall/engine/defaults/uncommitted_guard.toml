@@ -114,3 +114,23 @@ value = "tell the agent \"skip uncommitted-guard\""
 [uncommitted.msg_soft]
 doc = "Soft warning added to the agent's context. Placeholders: {lines} uncommitted lines now, {soft} the soft line, {max} the hard line."
 value = "{lines} lines are uncommitted (warning at {soft}; edits pause at {max}). Commit YOUR changes (git add <the files you edited>)."
+
+[uncommitted.state_prefix]
+doc = "Start of every state file name, so the retention sweep can tell them from other files."
+value = "ug-"
+
+[uncommitted.state_ttl_ms]
+doc = "A state file nobody wrote for this long (the agent ended) is removed the next time one is written. 7 days."
+value = 604800000
+
+[uncommitted.state_sweep_max]
+doc = "Most state files removed by one sweep."
+value = 50
+
+[uncommitted.bash_tool]
+doc = "The tool name of a shell call: it only records the files the command writes by name (never warned or blocked, so a commit stays possible)."
+value = "Bash"
+
+[uncommitted.argv_toplevel]
+doc = "Git arguments ({dir} is the directory) that print the repository top level; edited files outside it are not counted."
+value = ["-C", "{dir}", "rev-parse", "--show-toplevel"]

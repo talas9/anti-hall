@@ -202,8 +202,8 @@ doc = "git global options that take a value."
 value = ["-c", "-C", "--namespace", "--super-prefix", "--exec-path", "--config-env", "--git-dir", "--work-tree"]
 
 [command.git_fetch_dangerous_flags]
-doc = "git fetch options that rewrite or delete local refs."
-value = ["--prune", "-p", "--prune-tags", "--force", "-f"]
+doc = "git fetch options that rewrite local refs (--prune and -p only delete remote-tracking refs, so a routine fetch --prune is not held)."
+value = ["--prune-tags", "--force", "-f"]
 
 [command.git_heavy_subs]
 doc = "git subcommands that are always heavy."

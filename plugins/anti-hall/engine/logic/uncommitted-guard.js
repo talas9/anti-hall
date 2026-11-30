@@ -36,14 +36,50 @@ function ugCount(dir, paths) {
   return lines;
 }
 
-// The file the edit call targets (the first of uncommitted.path_keys that holds a string), made relative to `dir` when it lies inside it.
-function ugTarget(p, dir) {
-  var inp = p.tool_input !== null && typeof p.tool_input === 'object' ? p.tool_input : {}, keys = ah.cfg('uncommitted.path_keys');
-  for (var i = 0; i < keys.length; i++) {
-    var f = inp[keys[i]];
-    if (typeof f === 'string' && f !== '') return f.indexOf(dir + '/') === 0 ? f.slice(dir.length + 1) : f;
+// The absolute path `f` names (resolved against `dir`), with symlinks followed: for a file that does not exist yet its directory is
+// resolved instead, so a new file under a symlinked directory is judged by where it really lands.
+function ugResolve(f, dir) {
+  var abs = f.charAt(0) === '/' ? ah.path.resolveAbs(f) : ah.path.resolve(dir, f), real = ah.fs.realpath(abs);
+  if (real !== null) return real;
+  var cut = abs.lastIndexOf('/'), parent = ah.fs.realpath(cut > 0 ? abs.slice(0, cut) : '/');
+  return parent === null ? abs : (parent === '/' ? '' : parent) + abs.slice(cut);
+}
+
+// `abs` made relative to the repository top level `top`, or '' when it lies outside it: a file outside the repository (a scratchpad, a
+// memory file, a sibling checkout) is not part of this worktree's count and would make `git diff -- <path>` fail for every path.
+function ugInside(abs, top) {
+  return top !== '' && abs.indexOf(top + '/') === 0 ? abs.slice(top.length + 1) : '';
+}
+
+function ugTop(dir) {
+  var out = ugGit(dir, ah.cfg('uncommitted.argv_toplevel'), []);
+  if (out === null) return '';
+  var t = out.split('\n')[0];
+  return t === '' ? '' : (ah.fs.realpath(t) || t);
+}
+
+// The repository-relative files the call writes that are not known yet: the first of uncommitted.path_keys that holds a string for an
+// edit tool, the files a Bash command writes by name (wd.bashWrites; one it cannot name counts nothing) for Bash.
+function ugTargets(p, dir) {
+  var raw = [];
+  var inp = p.tool_input !== null && typeof p.tool_input === 'object' ? p.tool_input : {};
+  if (p.tool_name === ah.cfg('uncommitted.bash_tool')) {
+    var cmd = typeof inp.command === 'string' ? inp.command : '';
+    if (cmd !== '') wd.bashWrites(cmd, { cwd: dir }, 0).forEach(function (w) { if (w.abs) raw.push(w.abs); });
+  } else {
+    var keys = ah.cfg('uncommitted.path_keys');
+    for (var i = 0; i < keys.length; i++) { var f = inp[keys[i]]; if (typeof f === 'string' && f !== '') { raw.push(f); break; } }
   }
-  return '';
+  if (raw.length === 0) return [];
+  var top = ugTop(dir), out = [];
+  raw.forEach(function (f) { var rel = ugInside(ugResolve(f, dir), top); if (rel !== '' && out.indexOf(rel) < 0) out.push(rel); });
+  return out;
+}
+
+// Writes one agent's state file and drops the state files nobody has written for uncommitted.state_ttl_ms (agents that ended).
+function ugSave(rel, obj) {
+  ah.state.writeAtomic(rel, JSON.stringify(obj));
+  ah.state.sweep(ah.cfg('uncommitted.state_dir'), ah.cfg('uncommitted.state_prefix'), ah.cfgNum('uncommitted.state_ttl_ms'), ah.cfgNum('uncommitted.state_sweep_max'));
 }
 
 function decide(p) {
@@ -54,12 +90,18 @@ function decide(p) {
   var hard = ah.cfgNum('git.max_uncommitted_lines'), soft = ah.cfgNum('git.soft_uncommitted_lines');
   if (hard === 0 && soft === 0) return 'allow';
   // the count is per agent: only the paths this agent edited, kept in its own state file (agent id and directory)
-  var rel = ah.cfg('uncommitted.state_dir') + '/' + ah.fnv(dir + '\n' + id) + ah.cfg('uncommitted.state_ext'), now = ah.clock.now(), c = null, raw = ah.state.readText(rel);
+  var rel = ah.cfg('uncommitted.state_dir') + '/' + ah.cfg('uncommitted.state_prefix') + ah.fnv(dir + '\n' + id) + ah.cfg('uncommitted.state_ext'), now = ah.clock.now(), c = null, raw = ah.state.readText(rel);
   if (raw !== null) { try { c = JSON.parse(raw); } catch (e) { c = null; } }
-  var known = c !== null && typeof c === 'object' && Array.isArray(c.paths) ? c.paths.filter(function (x) { return typeof x === 'string'; }) : [];
-  var target = ugTarget(p, dir), isNew = target !== '' && known.indexOf(target) < 0;
+  // an absolute entry is a path outside the repository (an earlier version stored those): it would fail git for the whole count
+  var known = c !== null && typeof c === 'object' && Array.isArray(c.paths) ? c.paths.filter(function (x) { return typeof x === 'string' && x.charAt(0) !== '/'; }) : [];
+  var added = ugTargets(p, dir).filter(function (t) { return known.indexOf(t) < 0; }), isNew = added.length > 0;
   var counted = known; // the files edited BEFORE this call: a file this call is about to touch is not blamed on the agent until it has edited it
-  if (isNew) known = known.concat([target]).slice(-ah.cfgNum('uncommitted.max_paths'));
+  if (isNew) known = known.concat(added).slice(-ah.cfgNum('uncommitted.max_paths'));
+  // a Bash call only records the files it writes: it is never warned or blocked (a commit must stay possible)
+  if (p.tool_name === ah.cfg('uncommitted.bash_tool')) {
+    if (isNew) ugSave(rel, { ts: 0, lines: c !== null && typeof c.lines === 'number' ? c.lines : 0, warned: c !== null && typeof c.warned === 'number' ? c.warned : 0, paths: known });
+    return 'allow';
+  }
   if (!isNew && c !== null && typeof c === 'object' && typeof c.ts === 'number' && typeof c.lines === 'number' && now - c.ts <= ah.cfgNum('uncommitted.cache_ttl_ms')
       && c.lines < Math.min(soft || hard, hard || soft)) return 'allow';
   var lines = ugCount(dir, counted);
@@ -67,7 +109,7 @@ function decide(p) {
   var warned = c !== null && typeof c === 'object' && typeof c.warned === 'number' ? c.warned : 0;
   var warnOnly = ah.cfg('uncommitted.warn_only_agent_types').indexOf(jx.asciiLower(String(p[ah.cfg('uncommitted.agent_type_field')] || ''))) >= 0;
   var over = !warnOnly && hard > 0 && lines >= hard, warn = !over && soft > 0 && lines >= soft && now - warned > ah.cfgNum('uncommitted.soft_warn_every_ms');
-  ah.state.writeAtomic(rel, JSON.stringify({ ts: isNew ? 0 : now, lines: lines, warned: warn ? now : warned, paths: known }));
+  ugSave(rel, { ts: isNew ? 0 : now, lines: lines, warned: warn ? now : warned, paths: known });
   if (over) {
     var reason = text.message('block', ah.cfg('uncommitted.guard_name'), {
       what: text.render(ah.cfg('uncommitted.msg_what'), { lines: String(lines), max: String(hard) }),

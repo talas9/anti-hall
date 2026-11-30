@@ -848,7 +848,7 @@ fn a_command_over_the_classify_cap_is_blocked_within_the_runtime_budget() {
 }
 
 /// A plain `git fetch` only reads from the remote and is allowed in the main thread (command.read_only_subcommands no longer lists it, so
-/// isSafeGitFetch judges every fetch); one that rewrites or deletes local refs (`--prune`, `--force`, a `+` or `:` refspec) is still held.
+/// isSafeGitFetch judges every fetch); one that rewrites local refs (`--force`, a `+` or `:` refspec) is still held; `--prune` only drops remote-tracking refs and passes.
 #[test]
 fn a_plain_git_fetch_is_allowed_and_a_ref_rewriting_fetch_is_held() {
     let h = home("cmd-fetch");
@@ -866,10 +866,10 @@ fn a_plain_git_fetch_is_allowed_and_a_ref_rewriting_fetch_is_held() {
         let p = json!({"tool_name": "Bash", "session_id": "s", "cwd": proj, "tool_input": {"command": c}});
         matches!(run_forced("command", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
     };
-    for ok in ["git fetch origin", "git fetch -q origin", "git -C /tmp/x fetch origin"] {
+    for ok in ["git fetch", "git fetch origin", "git fetch -q origin", "git -C /tmp/x fetch origin", "git fetch --prune origin", "git fetch -p"] {
         assert!(!held(ok), "{ok} is read-only toward the tree");
     }
-    for bad in ["git fetch --prune origin", "git fetch -p", "git fetch origin +main:main", "git fetch --force origin"] {
+    for bad in ["git fetch origin +main:main", "git fetch --force origin", "git fetch --prune-tags origin"] {
         assert!(held(bad), "{bad} rewrites local refs");
     }
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
@@ -3214,6 +3214,22 @@ fn uncommitted_guard_blocks_a_subagent_edit_past_the_line_and_a_commit_lifts_it(
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "work"]);
     assert!(!blocked(edit(Some("s1"))), "a commit lifts the block at once");
+    // an edit OUTSIDE the repository must not switch the guard off for the agent (git fails on an outside pathspec)
+    let outside = format!("{h}/outside.txt");
+    std::fs::write(&outside, "o\n").unwrap();
+    assert!(!blocked(edit_file(Some("s3"), None, &outside)), "an outside edit is allowed");
+    std::fs::write(format!("{repo}/in.txt"), "line\n".repeat(400)).unwrap();
+    assert!(!blocked(edit_file(Some("s3"), None, "in.txt")), "the first edit of in.txt is judged on the files edited before it");
+    assert!(blocked(edit_file(Some("s3"), None, "a.txt")), "400 lines in the repo still count after an outside edit");
+    // a file a Bash command writes by name counts like an edited one, and Bash itself is never blocked
+    std::fs::write(format!("{repo}/viabash.txt"), "line\n".repeat(400)).unwrap();
+    let bash = |agent: &str, cmd: &str| {
+        let p = json!({"tool_name": "Bash", "cwd": repo, "agent_id": agent, "tool_input": {"command": cmd}});
+        run_forced("uncommitted-guard", &p, &e)
+    };
+    assert!(!blocked(bash("s4", "echo hi > viabash.txt")), "Bash only records");
+    assert!(blocked(edit_file(Some("s4"), None, "a.txt")), "the Bash-written file counts for s4");
+    assert!(!blocked(bash("s4", "git commit -am x")), "a commit by Bash is never blocked");
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
 }
 
