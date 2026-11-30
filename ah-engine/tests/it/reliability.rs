@@ -2613,10 +2613,13 @@ fn a_slow_daemon_that_never_trips_the_streak_holds_risky_calls_only_for_load_hol
     assert!(!e.fresh_slow_marker() && !e.fresh_down_marker(), "one late reply marks nothing: {}", e.health_log());
     std::thread::sleep(Duration::from_millis(700)); // the run is now older than client.load_hold_max_ms, with no OK reply in it
     let (_, _, capped) = e.dispatch("PreToolUse", DENY_IN);
+    // read the marker first: it lives only down_marker_ttl_ms (200), and the first `defaults::text` below loads the whole config in
+    // this test process (measured ~590 ms under load 11), which outlived the marker when it was checked after
+    let marked_down = e.fresh_down_marker();
     let log = e.health_log();
     let journal = std::fs::read_to_string(e.eng().join(ah_engine::defaults::text("diagnostics.counters_file"))).unwrap_or_default();
     assert_eq!(capped, 0, "past client.load_hold_max_ms a late reply no longer holds a force push: {log}");
-    assert!(e.fresh_down_marker(), "the capped late reply marks the daemon down: {log}");
+    assert!(marked_down, "the capped late reply marks the daemon down: {log}");
     assert!(journal.contains("client_marker\tdown\thold_expired\t"), "the capped hold is counted with its reason: {journal}");
 }
 
