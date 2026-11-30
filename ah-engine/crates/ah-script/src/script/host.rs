@@ -206,7 +206,9 @@ pub fn with_call<R>(st: Settings, f: impl FnOnce() -> R) -> R {
     super::host_proc::reset_call();
     super::host_spawn::reset_call();
     call_hooks(|h| h.reset);
+    settings::file_cache_begin();
     let r = f();
+    settings::file_cache_end();
     // per-call read caches (open store handles, rosters, the marker index, app states) are released when the call ends, so an idle
     // worker thread holds no file handle or index; the next call's reset clears them too, which also covers a call that unwound
     call_hooks(|h| h.end);
@@ -386,6 +388,7 @@ fn live_project_root(root: &str) -> bool {
 /// Validate a scoped write target and prepare its directory: `Err` for a policy violation, `Ok(None)` for an I/O failure,
 /// `Ok(Some(path))` for the file to write.
 fn scoped_target(home: &str, rel: &str, len: usize, want_dir: bool) -> rquickjs::Result<Option<PathBuf>> {
+    settings::file_cache_clear(); // a write under the state directory may change a settings file this call read
     if !paths::is_absolute(home) {
         return Err(refused(defaults::text("script.write_why_home")));
     }
@@ -871,6 +874,7 @@ pub fn state_remove(home: &str, rel: &str) -> rquickjs::Result<bool> {
 /// `min(maxRemove, script.sweep_max_remove)` of them, oldest first. Returns how many were removed. Links, directories and files
 /// of other names are never touched.
 pub fn state_sweep(home: &str, dir_rel: &str, prefix: &str, max_age_ms: f64, max_remove: f64) -> rquickjs::Result<f64> {
+    settings::file_cache_clear();
     if prefix.is_empty() || prefix.contains('/') || !max_age_ms.is_finite() || max_age_ms < 0.0 {
         return Err(refused(defaults::text("script.write_why_path")));
     }
@@ -897,6 +901,7 @@ pub fn state_sweep(home: &str, dir_rel: &str, prefix: &str, max_age_ms: f64, max
 /// The path of an EXISTING-or-not target under the state root, validated like [`scoped_target`] but creating nothing; a link at
 /// any existing part below the root is a refusal. `Ok(None)` when the path does not exist.
 fn scoped_existing(home: &str, rel: &str) -> rquickjs::Result<Option<PathBuf>> {
+    settings::file_cache_clear();
     if !paths::is_absolute(home) {
         return Err(refused(defaults::text("script.write_why_home")));
     }
