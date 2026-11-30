@@ -1361,4 +1361,23 @@ mod tests {
         let s = st.stats();
         assert_eq!((s.sessions, s.bytes), (0, 0), "{s:?}");
     }
+
+    /// A snapshot is rewritten only when the session changed since it was loaded or written: an unchanged one writes nothing, a
+    /// session that grew is written again.
+    #[test]
+    fn the_snapshot_skip_rewrites_a_changed_session() {
+        let d = Dir::new("persist-skip");
+        let f = d.0.join("s.jsonl");
+        std::fs::write(&f, (0..5).map(|i| line(i, 50)).collect::<String>()).unwrap();
+        let snaps = d.0.join("snaps");
+        let st = Store::with_cfg(cfg_with_budget(1 << 20), Some(snaps));
+        st.with(&f, 0, |_| ()).unwrap();
+        assert_eq!(st.persist_all(), 1, "the first write");
+        assert_eq!(st.persist_all(), 0, "nothing changed: no rewrite");
+        assert_eq!(st.stats().snapshot_writes, 1);
+        std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(&f).unwrap(), line(9, 50).as_bytes()).unwrap();
+        st.with(&f, 1, |_| ()).unwrap();
+        assert_eq!(st.persist_all(), 1, "the session grew: written again");
+        assert_eq!(st.stats().snapshot_writes, 2);
+    }
 }
