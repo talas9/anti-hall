@@ -4,8 +4,33 @@
 # These keys keep anti-hall's own rules in force and defer to the other plugin only while it is really on.
 
 [omc_coexist.owner_omc]
-doc = "The owner name of a foreign path that belongs to the OMC plugin: such a path is left alone while OMC is enabled (task_guard.omc_plugin_id in the user's or the project's Claude Code settings). An owner with no detector (omx) is treated as off."
+doc = "The owner name of a foreign path that belongs to the OMC plugin: such a path is left alone while OMC is enabled (task_guard.omc_plugin_id in the user's or the project's Claude Code settings). An owner with no detector is treated as off."
 value = "omc"
+
+[omc_coexist.owner_omx]
+doc = "The owner name of a foreign path that belongs to the OMX plugin (oh-my-codex): such a path is left alone while OMX is on, i.e. while the Codex config file (omc_coexist.omx_config_file) carries omc_coexist.omx_marker."
+value = "omx"
+
+[omc_coexist.omx_home_env]
+doc = "The environment variable that moves Codex's home directory; unset, the directory is omc_coexist.omx_codex_dir under the home directory."
+value = "CODEX_HOME"
+
+[omc_coexist.omx_codex_dir]
+doc = "Codex's default home directory name, under the user's home directory."
+value = ".codex"
+
+[omc_coexist.omx_config_file]
+doc = "The Codex config file inside Codex's home directory. OMX seeds its settings there on install and removes them on uninstall."
+value = "config.toml"
+
+[omc_coexist.omx_marker]
+doc = "The text OMX writes into the Codex config file while it is installed (its seeded settings header). A config file that holds it counts as OMX being on."
+value = "oh-my-codex top-level settings"
+
+[omc_coexist.omx_config_max_bytes]
+doc = "Largest Codex config file read for the OMX switch; a larger one counts as OMX being off."
+value = 1048576
+min = 1
 
 # ---- 1. Handovers at a foreign path ---------------------------------------------------------------------------------
 
