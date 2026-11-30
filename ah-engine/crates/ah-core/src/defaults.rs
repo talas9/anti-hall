@@ -277,6 +277,8 @@ impl<J> Handoff<J> {
 }
 
 static AFTER_QUEUE: std::sync::Mutex<Handoff<AfterJob>> = std::sync::Mutex::new(Handoff::new());
+/// Signalled when a background run of [`AFTER_QUEUE`] ends (see [`wait_idle`]).
+static AFTER_IDLE: std::sync::Condvar = std::sync::Condvar::new();
 
 fn lock_handoff<J>(q: &std::sync::Mutex<Handoff<J>>) -> std::sync::MutexGuard<'_, Handoff<J>> {
     q.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -301,9 +303,23 @@ fn begin_background<J>(q: &std::sync::Mutex<Handoff<J>>, job: J) {
     g.jobs.push_back(job);
 }
 
-/// The background run: every queued job in order, outside the lock; the run ends (`busy` cleared) only under the lock with the
-/// queue empty, so a job queued meanwhile is never left behind.
-fn drain<J>(q: &std::sync::Mutex<Handoff<J>>, run: impl Fn(&J)) {
+/// The background run: every queued job in order, outside the lock; the run ends (`busy` cleared, `idle` signalled) only under
+/// the lock with the queue empty, so a job queued meanwhile is never left behind. A job that panics ends the run too (the rest of
+/// the queue is dropped, as the thread is gone), so a reload waiting in [`wait_idle`] is never left waiting.
+fn drain<J>(q: &std::sync::Mutex<Handoff<J>>, idle: &std::sync::Condvar, run: impl Fn(&J)) {
+    struct End<'a, J>(&'a std::sync::Mutex<Handoff<J>>, &'a std::sync::Condvar);
+    impl<J> Drop for End<'_, J> {
+        fn drop(&mut self) {
+            // only on a panic: a normal end clears `busy` under the same lock that saw the queue empty
+            if std::thread::panicking() {
+                let mut g = lock_handoff(self.0);
+                g.busy = false;
+                g.jobs.clear();
+                self.1.notify_all();
+            }
+        }
+    }
+    let _end = End(q, idle);
     loop {
         let job = {
             let mut g = lock_handoff(q);
@@ -311,12 +327,30 @@ fn drain<J>(q: &std::sync::Mutex<Handoff<J>>, run: impl Fn(&J)) {
                 Some(j) => j,
                 None => {
                     g.busy = false;
+                    idle.notify_all();
                     return;
                 }
             }
         };
         run(&job);
     }
+}
+
+/// Block until no background run is in flight, so every queued job (the last-known-good copy of each accepted load) is on disk.
+/// True when it had to wait.
+fn wait_idle<J>(q: &std::sync::Mutex<Handoff<J>>, idle: &std::sync::Condvar) -> bool {
+    let mut g = lock_handoff(q);
+    let waited = g.busy;
+    while g.busy {
+        g = idle.wait(g).unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    waited
+}
+
+/// Whether a load answered a rejected file or setting from a copy behind the edited files (the last-known-good or pristine copy).
+/// A setting the edited files merely lack (`missing_key`) is not a rejection: it is the same on every layer.
+fn fell_back(report: &load::Report) -> bool {
+    report.notes.iter().any(|n| n.layer != load::Layer::Edited && n.code != "missing_key")
 }
 
 fn run_after(job: &AfterJob) {
@@ -337,10 +371,10 @@ fn after_load(report: &load::Report, root: &Path) {
         let job = || AfterJob { report: report.clone(), root: root.to_path_buf() };
         if after_in_background(num("defaults_load.after_load_background")) {
             begin_background(&AFTER_QUEUE, job());
-            let spawned = std::thread::Builder::new().name("ah-defaults-after".into()).spawn(|| drain(&AFTER_QUEUE, run_after));
+            let spawned = std::thread::Builder::new().name("ah-defaults-after".into()).spawn(|| drain(&AFTER_QUEUE, &AFTER_IDLE, run_after));
             if crate::discard::logged_ok("defaults_after_load_thread", spawned).is_none() {
                 // no thread: do the work here, so the run ends and no later reload is queued for a run that never comes
-                drain(&AFTER_QUEUE, run_after);
+                drain(&AFTER_QUEUE, &AFTER_IDLE, run_after);
             }
             return;
         }
@@ -443,6 +477,13 @@ pub fn reload(root: Option<&Path>) -> Result<Reloaded, DefaultsError> {
         detail: "nothing to reload".into(),
     })?;
     let mut data = load::load(&root, prev_data)?;
+    // A rejected edit falls back to the last-known-good copy, which the after-work of every accepted load writes. While the first
+    // load's background run is in flight that work is queued, so the copy on disk can predate an edit that is already live: the
+    // fallback would silently revert it. Only then (a fallback during that window), wait for the queued writes and load again;
+    // every other reload stays queued, never waiting (#885).
+    if fell_back(&data.report) && wait_idle(&AFTER_QUEUE, &AFTER_IDLE) {
+        data = load::load(&root, prev_data)?;
+    }
     if let Some(p) = prev_data
         && p.root() == data.root()
         && p.entries.len() == data.entries.len()
@@ -813,11 +854,12 @@ mod tests {
         let done: Arc<Mutex<Vec<u32>>> = Arc::default();
         let (release, gate) = mpsc::channel::<()>();
         let (started_tx, started) = mpsc::channel::<()>();
+        static IDLE: std::sync::Condvar = std::sync::Condvar::new();
         begin_background(&Q, 1);
         let worker = {
             let done = Arc::clone(&done);
             std::thread::spawn(move || {
-                drain(&Q, |j| {
+                drain(&Q, &IDLE, |j| {
                     if *j == 1 {
                         started_tx.send(()).unwrap();
                         gate.recv().unwrap(); // the first load's work is still running until released
@@ -840,6 +882,65 @@ mod tests {
         let d = Arc::clone(&done);
         assert!(!hand_off(&Q, || 3, move || d.lock().unwrap().push(3)), "after the run a reload is inline");
         assert_eq!(*done.lock().unwrap(), vec![1, 2, 3]);
+    }
+
+    /// #885 G5: a reload that fell back waits for the background run (the last-known-good write of an accepted edit) before it
+    /// reads that copy again: the waiter returns only once the blocked job is released and the run has ended; with no run in flight
+    /// it does not wait; a job that panics still ends the run, so no waiter hangs.
+    #[test]
+    fn a_fallback_reload_waits_for_the_queued_last_known_good_write_and_a_panicking_job_never_strands_it() {
+        use std::sync::{Arc, Mutex, mpsc};
+        static Q: Mutex<Handoff<u32>> = Mutex::new(Handoff::new());
+        static IDLE: std::sync::Condvar = std::sync::Condvar::new();
+        assert!(!wait_idle(&Q, &IDLE), "no run in flight: no wait");
+        let done: Arc<Mutex<Vec<u32>>> = Arc::default();
+        let (release, gate) = mpsc::channel::<()>();
+        let (started_tx, started) = mpsc::channel::<()>();
+        begin_background(&Q, 1);
+        let worker = {
+            let done = Arc::clone(&done);
+            std::thread::spawn(move || {
+                drain(&Q, &IDLE, |j| {
+                    if *j == 1 {
+                        started_tx.send(()).unwrap();
+                        gate.recv().unwrap();
+                    }
+                    done.lock().unwrap().push(*j);
+                })
+            })
+        };
+        started.recv().unwrap();
+        assert!(hand_off(&Q, || 2, || unreachable!("queued, not inline")), "the accepted edit's write is queued");
+        let (waited_tx, waited) = mpsc::channel::<(bool, Vec<u32>)>();
+        let d = Arc::clone(&done);
+        let waiter = std::thread::spawn(move || {
+            let w = wait_idle(&Q, &IDLE);
+            waited_tx.send((w, d.lock().unwrap().clone())).unwrap();
+        });
+        assert!(waited.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "the waiter does not return while job 1 is blocked");
+        release.send(()).unwrap();
+        let (w, seen) = waited.recv().unwrap();
+        assert!(w, "it had to wait");
+        assert_eq!(seen, vec![1, 2], "it returned only after every queued write, its own edit's included");
+        worker.join().unwrap();
+        waiter.join().unwrap();
+
+        begin_background(&Q, 9);
+        let panicked = std::thread::spawn(|| drain(&Q, &IDLE, |_| panic!("a failed write"))).join();
+        assert!(panicked.is_err());
+        assert!(!lock_handoff(&Q).busy, "a panicking job still ends the run");
+        assert!(!wait_idle(&Q, &IDLE), "so a later fallback reload never hangs");
+    }
+
+    /// A rejection answered by a later layer counts as a fallback; a setting the edited files merely lack does not.
+    #[test]
+    fn only_a_rejection_answered_behind_the_edited_files_counts_as_a_fallback() {
+        let note = |code: &'static str, layer| load::Note { code, file: "engine.toml".into(), key: String::new(), layer, detail: String::new() };
+        let rep = |notes| load::Report { notes, ..load::Report::default() };
+        assert!(fell_back(&rep(vec![note("parse", load::Layer::Lkg)])));
+        assert!(fell_back(&rep(vec![note("doc", load::Layer::Pristine)])));
+        assert!(!fell_back(&rep(vec![note("missing_key", load::Layer::Pristine)])), "a missing setting never waits");
+        assert!(!fell_back(&rep(vec![])));
     }
 
     #[test]
