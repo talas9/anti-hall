@@ -145,7 +145,7 @@ function tlUnknownLabel(seg) {
   var words = wd.words(seg).words, i = 0;
   while (i < words.length && /^[A-Za-z_]\w*=/.test(words[i])) i++;
   var verb = i < words.length ? words[i].slice(words[i].lastIndexOf('/') + 1) : '';
-  if (verb === 'git' && i + 1 < words.length) verb += ' ' + words[i + 1];
+  if (verb === 'git' && i + 1 < words.length) verb = [verb, words[i + 1]].join(' ');
   return text.render(tlT('counted_unknown'), { verb: verb === '' ? tlT('counted_unknown_verb') : verb });
 }
 
