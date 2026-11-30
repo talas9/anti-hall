@@ -70,7 +70,7 @@ fn run_env_unmeasured(check: &dyn Check, subject: &Subject<'_>, payload: &Value,
 
 /// Every built-in check, in a fixed order.
 pub fn registry() -> &'static [&'static dyn Check] {
-    static ALL: [&dyn Check; 89] = [
+    static ALL: [&dyn Check; 88] = [
         &scripted::GIT_GUARD,
         &scripted::MERGE_SIDE_PICK,
         &scripted::SHIP_IT_GUARD,
@@ -92,7 +92,6 @@ pub fn registry() -> &'static [&'static dyn Check] {
         &scripted::ORCH_ON_SPAWN,
         &scripted::VERIFY_FIRST_ORCH,
         &scripted::VERIFY_FIRST_ORCH_CODEX,
-        &scripted::VERIFY_FIRST,
         &scripted::IDLE_AGENT_SWEEP,
         &scripted::EMIT_DEDUPE_RESET,
         &scripted::LIMIT_CONSERVE_INJECT,
