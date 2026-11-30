@@ -52,10 +52,13 @@ pub(crate) fn coerce_json(v: &Value) -> Option<bool> {
     }
 }
 
+/// One parsed settings file (`None` when absent or unreadable), by path.
+type FileCacheMap = HashMap<String, Option<serde_json::Map<String, Value>>>;
+
 thread_local! {
     /// The settings files one script call has read, by path: `Some` only while a call runs ([`file_cache_begin`]). One call resolves
     /// ten or more settings, each of which read and parsed the same `settings.json` again (an open, a read and a parse apiece).
-    static FILE_CACHE: std::cell::RefCell<Option<HashMap<String, Option<serde_json::Map<String, Value>>>>> = const { std::cell::RefCell::new(None) };
+    static FILE_CACHE: std::cell::RefCell<Option<FileCacheMap>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Start sharing the settings files read on this thread until [`file_cache_end`] (one script call).
