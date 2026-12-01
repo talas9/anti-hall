@@ -973,8 +973,8 @@ value = 1
 unit = "ms"
 
 [client.max_reply]
-doc = "Largest reply the client reads."
-value = 2097152
+doc = "Largest reply the client reads. Above the effective config report (`config --json`, every setting: 2.1 MB at 15k settings) with room to grow; a reply past it reads as a truncated frame and the client falls back as if no daemon answered."
+value = 8388608
 unit = "bytes"
 
 [client.max_stdin]
@@ -1430,6 +1430,12 @@ doc = "How many last-known-good copies of the defaults (one per engine version, 
 value = 3
 min = 1
 max = 100
+
+[defaults_load.after_load_background]
+doc = "0 (the default) = the daemon does that work before it serves, as before (#885); it is off until a per-file last-known-good fallback lands (#1097), because with the background write a reload that fell back could revert an accepted edit or freeze other files. 1 = the daemon does the work after its first load of the defaults (the heal, the fallback log lines and the last-known-good copy, which writes and syncs every defaults file on a fresh state directory) on a thread of its own, so it reaches its accept loop first and a guard call waiting for a cold start (client.cold_guard_wait_ms) gets its verdict instead of a hold; a reload does that work inline, or, while the first load's work is still running, is queued behind it (never waited for, so `ctl reload` and the rules watcher answer at once), and two loads never write the copy at once. Clients and one-off commands are not affected."
+value = 0
+min = 0
+max = 1
 
 [msg.advisory_defaults]
 doc = "Appended to the degraded notice when defaults fell back to another layer. Placeholders: {count} fallbacks in the window, {last} the last one's detail."

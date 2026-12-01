@@ -16,17 +16,9 @@ fn repo_plugin() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("plugins/anti-hall")
 }
 
-/// The built thin client (`ah-launcher`): AH_HOOK_BIN, else its release or debug build in this checkout.
+/// The built thin client: `common::launcher_bin` (AH_HOOK_BIN, else its release or debug build, built on demand when there is none).
 fn launcher_bin() -> PathBuf {
-    if let Some(p) = std::env::var_os("AH_HOOK_BIN").map(PathBuf::from).filter(|p| p.is_file()) {
-        return p;
-    }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("ah-launcher/target");
-    ["release", "debug"]
-        .iter()
-        .map(|b| root.join(b).join("ah-hook"))
-        .find(|p| p.is_file())
-        .expect("no ah-hook binary: build ah-launcher (cargo build in ah-launcher/) or set AH_HOOK_BIN")
+    crate::common::launcher_bin()
 }
 
 fn scratch(tag: &str) -> PathBuf {

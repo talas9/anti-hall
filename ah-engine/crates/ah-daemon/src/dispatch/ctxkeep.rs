@@ -125,7 +125,7 @@ mod tests {
     fn ctx_keep_the_lowest_priority_goes_first_and_pinned_stay() {
         let env = env_with(true);
         // verify-first 95 (pinned), defect-nudge 40, jev-weekly-scorecard 10; the budget is 3000
-        let mut v = vec![big("verify-first", 1500), big("defect-nudge", 1200), big("jev-weekly-scorecard", 1200)];
+        let mut v = vec![big("verify-first-full", 1500), big("defect-nudge", 1200), big("jev-weekly-scorecard", 1200)];
         apply("UserPromptSubmit", &env, &mut v);
         assert!(ctx(v.first().unwrap()).is_some(), "pinned stays");
         assert!(ctx(v.get(1).unwrap()).is_some(), "the middle one fits once the lowest is gone");
@@ -146,7 +146,7 @@ mod tests {
     #[test]
     fn ctx_keep_pinned_contexts_are_never_dropped_even_over_the_budget() {
         let env = env_with(true);
-        let mut v = vec![big("verify-first", 2500), big("rule-digest", 2500)];
+        let mut v = vec![big("verify-first-full", 2500), big("rule-digest", 2500)];
         let before: Vec<String> = v.iter().map(|x| x.out.clone()).collect();
         apply("UserPromptSubmit", &env, &mut v);
         assert_eq!(v.iter().map(|x| x.out.clone()).collect::<Vec<_>>(), before);

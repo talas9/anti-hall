@@ -428,36 +428,80 @@ fn dirs(home: &str) -> Vec<PathBuf> {
     out
 }
 
-/// The lib files (by name) of the logic directories `ds`, each with its size and modification time. The listing is the same for every
-/// check, so it is taken once per `script.fingerprint_ttl_ms` and shared by all worker threads: a check call used to list the library
-/// directory and stat every lib file (about 40 file operations per check, 15 checks per tool call). An edited or added lib file is seen
-/// within the interval; 0 lists on every call.
-fn lib_fingerprint(ds: &[PathBuf], ext: &str) -> Fingerprint {
-    static CACHE: std::sync::Mutex<Option<(Vec<PathBuf>, std::time::Instant, Fingerprint)>> = std::sync::Mutex::new(None);
-    let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((key, at, fp)) = cache.as_ref()
-        && key.as_slice() == ds
+type LibListing = Vec<(String, (PathBuf, u64, u128))>;
+
+/// The `ext` files of the lib directory under logic directory `d` (by file name, each with its size and modification time). Kept per
+/// directory for `ttl`: the shipped directory is one entry shared by every call whatever the home, and an override directory (one per
+/// home) is its own entry, so calls for different homes never evict each other's listing (one shared slot listed the ~40 shipped
+/// files again on every change of home). A directory that is absent is listed once per interval too. `ttl` 0 lists on every call.
+fn lib_listing(d: &Path, ext: &str, ttl: std::time::Duration) -> LibListing {
+    type Cache = HashMap<PathBuf, (std::time::Instant, LibListing)>;
+    static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
+    if let Some((at, l)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(d))
         && at.elapsed() < ttl
     {
-        return fp.clone();
+        return l.clone();
     }
-    let mut libs: std::collections::BTreeMap<String, (PathBuf, u64, u128)> = std::collections::BTreeMap::new();
-    // the shipped directory last, so an override of the same file name wins
-    for d in ds.iter().rev() {
-        let Ok(rd) = std::fs::read_dir(d.join(defaults::text("script.lib_dir"))) else { continue };
+    let mut out: LibListing = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(d.join(defaults::text("script.lib_dir"))) {
         for e in rd.flatten() {
             let fname = e.file_name().to_string_lossy().to_string();
             if fname.ends_with(ext)
                 && let Some(id) = file_id(&e.path())
             {
-                libs.insert(fname, id);
+                out.push((fname, id));
             }
         }
     }
-    let fp: Fingerprint = libs.into_values().collect();
-    *cache = Some((ds.to_vec(), std::time::Instant::now(), fp.clone()));
-    fp
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(HashMap::new);
+    m.retain(|_, (at, _)| at.elapsed() < ttl); // what outlived the interval is dead weight
+    m.insert(d.to_path_buf(), (std::time::Instant::now(), out.clone()));
+    out
+}
+
+/// The lib files (by name) of the logic directories `ds`, each with its size and modification time. The listing is the same for every
+/// check, so it is taken once per `script.fingerprint_ttl_ms` per directory ([`lib_listing`]) and shared by all worker threads: a check
+/// call used to list the library directory and stat every lib file (about 40 file operations per check, 15 checks per tool call). An
+/// edited or added lib file is seen within the interval; 0 lists on every call.
+fn lib_fingerprint(ds: &[PathBuf], ext: &str) -> Fingerprint {
+    let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
+    let mut libs: std::collections::BTreeMap<String, (PathBuf, u64, u128)> = std::collections::BTreeMap::new();
+    // the shipped directory last, so an override of the same file name wins
+    for d in ds.iter().rev() {
+        libs.extend(lib_listing(d, ext, ttl));
+    }
+    libs.into_values().collect()
+}
+
+/// `file_id` of `path` in logic directory `d`. The shipped directory (the plugin's own files, replaced only by a plugin update) is
+/// answered from a cache for `script.fingerprint_ttl_ms`, like the lib listing: statting the check's shipped script and each include
+/// on every call was a fifth of a quiet check's time. The owner's override directory is always stat-ed, so an owner's edit, new
+/// script or removal of one takes effect on the next call; a missing file is looked for again on every call.
+fn script_id(d: &Path, path: &Path) -> Option<(PathBuf, u64, u128)> {
+    static CACHE: std::sync::Mutex<Option<IdCache>> = std::sync::Mutex::new(None);
+    let shipped = defaults::root().is_some_and(|r| r.join(defaults::text("script.logic_dir")) == d);
+    if !shipped {
+        return file_id(path);
+    }
+    cached_file_id(&CACHE, path, std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms")))
+}
+
+type IdCache = HashMap<PathBuf, (std::time::Instant, (PathBuf, u64, u128))>;
+
+/// `file_id` of `path`, reused from `cache` for `ttl`; a missing file is never cached.
+fn cached_file_id(cache: &std::sync::Mutex<Option<IdCache>>, path: &Path, ttl: std::time::Duration) -> Option<(PathBuf, u64, u128)> {
+    if let Some((at, id)) = cache.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(path))
+        && at.elapsed() < ttl
+    {
+        return Some(id.clone());
+    }
+    let id = file_id(path)?;
+    let mut g = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(HashMap::new);
+    m.retain(|_, (at, _)| at.elapsed() < ttl); // what outlived the interval is dead weight: the map holds one interval's scripts
+    m.insert(path.to_path_buf(), (std::time::Instant::now(), id.clone()));
+    Some(id)
 }
 
 /// The files a check runs from: the lib files (by name), then its own files (its includes, then its script); `None` when no
@@ -465,14 +509,14 @@ fn lib_fingerprint(ds: &[PathBuf], ext: &str) -> Fingerprint {
 fn resolve(name: &str, home: &str) -> Option<(Fingerprint, Fingerprint)> {
     let ext = defaults::text("script.ext");
     let ds = dirs(home);
-    let script = ds.iter().find_map(|d| file_id(&d.join(format!("{name}{ext}"))))?;
+    let script = ds.iter().find_map(|d| script_id(d, &d.join(format!("{name}{ext}"))))?;
     let libs = lib_fingerprint(&ds, ext);
     let mut fp: Fingerprint = Vec::new();
     // scripts the owner's configuration says this check builds on (`script.includes`: check name to script names), loaded as
     // libraries after the shared helpers and before the check's own script, which may then redefine the entry
     let includes: Vec<String> = defaults::raw("script.includes").get(name).map(|v| v.strings().into_iter().map(str::to_string).collect()).unwrap_or_default();
     for inc in includes {
-        fp.push(ds.iter().find_map(|d| file_id(&d.join(format!("{inc}{ext}"))))?);
+        fp.push(ds.iter().find_map(|d| script_id(d, &d.join(format!("{inc}{ext}"))))?);
     }
     fp.push(script);
     Some((libs, fp))
@@ -1318,4 +1362,77 @@ pub fn golden_debug_cases(check: &str) -> Vec<(String, String)> {
             (c["n"].as_str().unwrap_or("").to_string(), format!("{}/t/session.jsonl", l.home))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod stat_cache_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn the_shipped_script_stat_cache_hides_an_edit_until_the_ttl_then_shows_it() {
+        let d = crate::testtmp::path(format!("ah-statcache-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("x.js");
+        std::fs::write(&f, "a").unwrap();
+        let cache = std::sync::Mutex::new(None);
+        let ttl = Duration::from_millis(300);
+        let first = cached_file_id(&cache, &f, ttl).unwrap();
+        std::fs::write(&f, "a longer script").unwrap();
+        assert_eq!(cached_file_id(&cache, &f, ttl).unwrap(), first, "inside the interval the cached stat answers");
+        std::thread::sleep(ttl + Duration::from_millis(50));
+        let after = cached_file_id(&cache, &f, ttl).unwrap();
+        assert_ne!(after, first, "after the interval the edit is seen");
+        assert_eq!(after.1, "a longer script".len() as u64);
+        // ttl 0 stats on every call
+        std::fs::write(&f, "x").unwrap();
+        assert_eq!(cached_file_id(&cache, &f, Duration::ZERO).unwrap().1, 1);
+        // a missing file is never cached
+        std::fs::remove_file(&f).unwrap();
+        assert!(cached_file_id(&cache, &f, ttl).is_none() || cached_file_id(&cache, &f, Duration::ZERO).is_none());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn lib_listings_of_two_homes_do_not_evict_each_other() {
+        let ext = defaults::text("script.ext");
+        let (a, b) = (crate::testtmp::path(format!("ah-liba-{}", std::process::id())), crate::testtmp::path(format!("ah-libb-{}", std::process::id())));
+        for (d, n) in [(&a, "one"), (&b, "two")] {
+            let lib = d.join(defaults::text("script.lib_dir"));
+            std::fs::create_dir_all(&lib).unwrap();
+            std::fs::write(lib.join(format!("{n}{ext}")), "x").unwrap();
+        }
+        let ttl = Duration::from_secs(60);
+        let la = lib_listing(&a, ext, ttl);
+        let lb = lib_listing(&b, ext, ttl);
+        // a file added to the first directory is hidden while its listing is fresh: the second directory's call did not replace it
+        std::fs::write(a.join(defaults::text("script.lib_dir")).join(format!("added{ext}")), "y").unwrap();
+        assert_eq!(lib_listing(&a, ext, ttl), la);
+        assert_eq!(lib_listing(&b, ext, ttl), lb);
+        assert_eq!(lib_listing(&a, ext, Duration::ZERO).len(), 2, "ttl 0 lists again and sees it");
+        std::fs::remove_dir_all(&a).unwrap();
+        std::fs::remove_dir_all(&b).unwrap();
+    }
+
+    #[test]
+    fn a_panic_in_a_call_still_clears_the_per_call_settings_cache() {
+        let home = crate::testtmp::path(format!("ah-panicclr-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".anti-hall")).unwrap();
+        let rel = defaults::text("guardkit.settings_file");
+        let file = format!("{}/{rel}", home.display());
+        std::fs::write(&file, r#"{"v":1}"#).unwrap();
+        let h = home.to_str().unwrap().to_string();
+        let st = crate::checks::git::util::Settings { home: h.clone(), env: Default::default() };
+        let (st2, file2) = (st.clone(), file.clone());
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            host::with_call(st2.clone(), || {
+                assert!(crate::checks::guardkit::settings::read_object(&st2, rel).is_some());
+                std::fs::write(&file2, r#"{"v":2}"#).unwrap();
+                panic!("the script call unwinds");
+            })
+        }));
+        assert!(r.is_err());
+        assert_eq!(crate::checks::guardkit::settings::read_object(&st, rel).unwrap()["v"], 2, "no stale cache outlives the unwound call");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 }

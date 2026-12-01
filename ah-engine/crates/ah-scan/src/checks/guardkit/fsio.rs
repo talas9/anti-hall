@@ -18,7 +18,9 @@ pub fn write_atomic(path: &str, body: &str) -> std::io::Result<()> {
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    crate::atomic::write(p, body)
+    // advisory per-session state: fsync only when `guardkit.state_sync` asks (a full fsync was ~5 ms per write on macOS)
+    let style = crate::atomic::Style { skip_sync: defaults::num("guardkit.state_sync") == 0, ..crate::atomic::Style::default() };
+    crate::atomic::write_styled(p, body, style)
 }
 
 fn now_ms() -> f64 {

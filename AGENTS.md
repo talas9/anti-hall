@@ -170,7 +170,7 @@ The plugin enforces no-speculation discipline at three layers:
 
 **Tier 1 — Protocol (always-on, zero cost):** `verify-first-full` (SessionStart; a compact core pointing at the generated `PROTOCOL.md` by default, today's full text under `context.protocolLevel=full`),
 `verify-first-subagent` (SubagentStart — re-injects the Iron Law into every spawned
-subagent without the orchestration block, so workers don't recurse), and `verify-first` (per-turn) inject the Iron Law,
+subagent without the orchestration block, so workers don't recurse), inject the Iron Law,
 banning both confident inference-as-fact and hedge-word speculation.
 
 **Tier 2 — Lexical guard (on by default, zero cost):** `speculation-guard` (Stop)
@@ -285,7 +285,7 @@ feature/KB touches this area:
 - Stop — task-guard [C], tasklist-guard [C], speculation-guard [C], speculation-judge [C], claim-ledger [C], codex-nudge, devswarm-parent-gate [C], devswarm-child-gate [C], auto-handover-pause-nag [C], silent-agent-nudge [C], compact-advice-guard [C]
 - SubagentStart — verify-first-subagent
 - TaskCompleted+TaskCreated — task-lifecycle-log
-- UserPromptSubmit — verify-first [C], task-tracker [C], idle-agent-sweep [C], limit-conserve-inject [C], devswarm-parent-inbox [C], devswarm-child-turn [C], auto-handover [C]
+- UserPromptSubmit — task-tracker [C], idle-agent-sweep [C], limit-conserve-inject [C], devswarm-parent-inbox [C], devswarm-child-turn [C], auto-handover [C]
 
 **Skills** — Claude `/anti-hall:<name>`: `activate`, `deadly-loop`, `deadly-loop-multi`, `debt`, `defects`, `devswarm`, `doctor`, `engine` (+11 area skills `engine-*`), `handover`, `install-statusline`, `jev`, `orchestration`, `root-cause`, `settings`, `ship-it`, `simplify`, `system-briefing`, `update`.
 Codex `anti-hall-<name>`: activate, context-conserve, deadly-loop, debt, defects, devswarm, doctor, engine (+11 area skills engine-*), handover, install-statusline, jev, model-policy, omc, omx, orchestration, root-cause, settings, ship-it, simplify, system-briefing, update.
@@ -300,7 +300,7 @@ Codex `anti-hall-<name>`: activate, context-conserve, deadly-loop, debt, defects
 - autoHandover: enabled, pct=85, maxTokens=0, nag, nagStepPct=5, nagQuietMin=15, gateNewWork, gateBudgetPct=5, decisivePrompt | gateHousekeepingMarkers
 - guards: mergeGate=false, shipitGate=false, outputVerifyGuard, outputVerifyOncePerTurn, failureRootCauseNudge, failureNudgeFilter, failureNudgeHarmless, repoSelfDrift, stashGuard=false, broadKill, handoverCommitGuard, gitignoreHint, emitDedupe, codexQuotaDetect, allowReadOnlyVerify, allowReadOnlyVerifyScripts, projectCommandAllow, projectEditAllow, allowPlainPush, allowGcloudReads, allowBackgroundScratchScripts, modelRouting=strict, updateInSession, modelRoutingDeployFloor=sonnet, apiGuard, speculationGuard, claimLedger, taskGuard, tasklistGuard, scanThrottle, silentAgentNudge, idleAgentSweep, compactAdviceGuard, compactAdviceRecentTurns=10, compactDeclarationGuard | gitAliasResolve, gitReusedMessageCheck, gitGuardHeredocData, allowAnthropicEnvKey, injectionRepeatEvery, editGuardAllow, allowSubagentMailbox, coordinatorWorkWindowMinutes, coordinatorWorkNudgeAt, coordinatorWorkBlockAt, coordinatorWorkMaxEntries, bashEditParity, shellWriteChecks, reaperMatch, reaperExclude, reaperCodexBroker, reaperCodexBrokerMinAgeS, tasklistWorkThreshold, pruneCompletedTasksAfter, progressFreshMs, apiGuardThirdparty, noBlockingQuestions, denyChildQuestions, denyPrimaryQuestions, questionAgentsNote, sharedTreeAgentNote, mergeSidePickAdvisory, inferenceCheck, taskGuardOwnerBlockedMarker, dispatchDemand, idleNeglectMinPriority, maxParallelDispatch, idleNeglectProvenOnly, idleNeglectAgentMaxAgeMin, tasklistNoTaskTools, stopNagBudgetPerPrompt, silentAgentNudgeMin, staleAgentStopNote, idleAgentSweepCount, idleAgentSweepMin, compactAdviceMarginPct, stopHookVersionDowngrade, stopAck
 - safety: gitGuard, commandGuard, editGuard, swarmGuard
-- context: verifyFirstSession, verifyFirstOrchestration, protocolLevel=compact, codexOrchFullOn=session, orchFullOn=auto, verifyFirstTurn, verifyFirstSubagent, taskTracker, handoverResume, defectNudge, roleGuard, roleNote, injectGate, injectGateLimit, injectGateTask, injectGateComms, injectGateSwarm, shrinkInline, protocolOnce | inlineHookChars, inlineEventChars, dedupeWindowMin, injectGateLimitEvery, injectGateTaskEvery, injectGateCommsEvery, injectGateSwarmEvery
+- context: verifyFirstSession, verifyFirstOrchestration, protocolLevel=compact, codexOrchFullOn=session, orchFullOn=auto, verifyFirstSubagent, taskTracker, handoverResume, defectNudge, roleGuard, roleNote, injectGate, injectGateLimit, injectGateTask, injectGateComms, injectGateSwarm, shrinkInline, protocolOnce | inlineHookChars, inlineEventChars, dedupeWindowMin, injectGateLimitEvery, injectGateTaskEvery, injectGateCommsEvery, injectGateSwarmEvery
 - maintenance: repairOnReload, progressPrune, precompactSnapshot, taskLifecycleLog, sessionEndReaper
 - agents: tracker, reminders, wakeWatch, ownerNotify=false
 - versionAlerts: antiHall, claudeCli, devswarm

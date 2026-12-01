@@ -31,7 +31,7 @@ value = "WORKER: do the task yourself; do not re-delegate unless told to. Your a
 
 [verify_first.mn_line]
 doc = "The model-routing and no-re-delegation line the compact SessionStart text gains when the orchestration hook is switched off (Claude)."
-value = "M/N. Workers do not re-delegate; read-only research -> Explore; 3+ parallel/nested spawns -> a Workflow. Set the model per seat (build: sonnet/haiku, correctness review: Codex, design: opus); never all-Opus. Inside a Workflow script no guard polices models: you set them."
+value = "M/N. Workers do not re-delegate; read-only research -> Explore; 3+ parallel/nested spawns -> a Workflow. Set the model per seat (build: sonnet/haiku, review: a flagship model (Opus/Fable/Codex), design: opus); never all-Opus. Inside a Workflow script no guard polices models: you set them."
 
 [verify_first.mn_line_codex]
 doc = "The same line for a Codex session."
@@ -169,7 +169,7 @@ value = "Fable is available this session (per ~/.claude.json)."
 
 [fable_availability.msg_why]
 doc = "Why line of the availability message."
-value = "Fable routing is re-enabled per MODEL-POLICY.md (2026-07-12); revisit if Fable's track record regresses."
+value = "Fable routing is enabled per MODEL-POLICY.md."
 
 [fable_availability.msg_instead]
 doc = "Do-instead line of the availability message."

@@ -4719,6 +4719,22 @@ function mainFlow(payload) {
   if (isSkipped(ah.cfg('command.guard_name'))) return 'allow';
   guarded(() => { if (!settings.enabled('safety', 'commandGuard')) S.off = true; });
   if (S.off) return 'allow';
+  hit = guarded(() => {
+    // the read-only role agents (edit_guard.read_only_agent_types) may not write a file through Bash either: sed -i, a redirect, tee, cp/mv...
+    // (edit-guard fences their edit tools; wd.bashWrites is the shared parser, a write it cannot name counts). Read-only commands pass.
+    if (!ah.settings.bool('edit_guard.setting') || isSkipped(ah.cfg('command.edit_guard_name'))) return undefined;
+    const t = payload && typeof payload.agent_type === 'string' ? payload.agent_type : '';
+    if (t === '') return undefined;
+    const bare = t.slice(t.lastIndexOf(':') + 1).toLowerCase();
+    if (!ah.cfg('edit_guard.read_only_agent_types').some(function (a) { return a.toLowerCase() === bare; })) return undefined;
+    const cx = { cwd: payload && typeof payload.cwd === 'string' && payload.cwd ? payload.cwd : null };
+    if (!wd.bashWrites(command, cx).some(function (w) { return w.abs === null || wd.countablePath(w.abs, cx); })) return undefined;
+    return blockExact(text.message('block', ah.cfg('edit_guard.guard_name'), {
+      what: text.render(ah.cfg('edit_guard.msg_read_only_what'), { agent: t, tool: 'Bash' }), why: ah.cfg('edit_guard.msg_read_only_why'),
+      instead: ah.cfg('edit_guard.msg_read_only_instead'),
+    }));
+  });
+  if (hit) return hit;
   if (!coordinator.isCoordinator(payload)) return 'allow';
   hit = guarded(() => {
     if ((command.length > T.maxLen || cmdMayWrite(command, 0))
@@ -4749,7 +4765,7 @@ function mainFlow(payload) {
   const heavyNow = isHeavyCommand(command);
   wrapScript.count(S);
   if (!heavyNow) return 'allow';
-  if (guarded(() => settingsGet('guards', 'allowReadOnlyVerify') !== false && isBoundedScriptRun(command))) return 'allow';
+  if (guarded(() => settingsGet('guards', 'allowReadOnlyVerify') !== false && settingsGet('guards', 'allowReadOnlyVerifyScripts') !== false && isBoundedScriptRun(command))) return 'allow';
   if (guarded(() => settingsGet('guards', 'allowReadOnlyVerify') !== false && isBoundedVerificationCommand(command, { payload: payload }))) return 'allow';
   if (guarded(() => {
     if (settingsGet('guards', 'projectCommandAllow') !== false) {

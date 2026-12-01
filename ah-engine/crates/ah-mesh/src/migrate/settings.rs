@@ -91,8 +91,11 @@ fn entry_of(v: &serde_json::Value) -> Entry {
     }
 }
 
+/// A table of entries built once and kept for the life of the process.
+type Entries = &'static [Entry];
+
 /// Every schema entry, in schema order.
-pub fn entries() -> &'static [Entry] {
+pub fn entries() -> Entries {
     static ALL: OnceLock<Vec<Entry>> = OnceLock::new();
     ALL.get_or_init(|| {
         defaults::list("migrate.settings_schema").iter().filter_map(|t| serde_json::from_str::<serde_json::Value>(t).ok()).map(|v| entry_of(&v)).collect()
@@ -103,7 +106,7 @@ pub fn entries() -> &'static [Entry] {
 /// guards.taskWindow*, ...), as store entries built from their plugin defaults descriptors (`section`, `key`, `default`, `kind`,
 /// `env`, `aliases`, `min`, `max`, `values`). The descriptor is what the engine itself resolves a value from, so the CLI reads and
 /// writes exactly what the engine reads. A descriptor without `kind` is typed by its default.
-fn descriptor_entries() -> &'static [Entry] {
+fn descriptor_entries() -> Entries {
     static ALL: OnceLock<Vec<Entry>> = OnceLock::new();
     ALL.get_or_init(|| {
         let mut seen = std::collections::BTreeSet::new();
@@ -864,6 +867,22 @@ fn migrate_plugin_options(ctx: &Ctx) -> (u64, u64) {
     (migrated, errors)
 }
 
+/// Drop the stored override of every retired key (`migrate.retired_settings`, `section.key`); no other key is touched.
+fn drop_retired(ctx: &Ctx) -> (u64, u64) {
+    let (mut dropped, mut errors) = (0, 0);
+    for item in defaults::list("migrate.retired_settings") {
+        let Some((section, key)) = item.split_once('.') else { continue };
+        if file_value(ctx, section, key).is_none() {
+            continue;
+        }
+        match write_raw(ctx, section, key, None) {
+            Outcome::Done => dropped += 1,
+            _ => errors += 1,
+        }
+    }
+    (dropped, errors)
+}
+
 /// `migrateSettingsFromLegacy`: the legacy files' values, then the plugin options, into `settings.json`.
 fn migrate_from_legacy(ctx: &Ctx) -> (bool, u64, u64) {
     let (mut migrated, mut errors) = migrate_integrations(ctx);
@@ -894,6 +913,9 @@ fn migrate_from_legacy(ctx: &Ctx) -> (bool, u64, u64) {
     }
     let (m, e) = migrate_plugin_options(ctx);
     migrated += m;
+    errors += e;
+    let (d, e) = drop_retired(ctx);
+    migrated += d;
     errors += e;
     (errors == 0, migrated, errors)
 }
@@ -1081,5 +1103,23 @@ mod tests {
         assert_eq!(coerce_value(e, Some(&J::Str(" 12 ".into()))), Some(J::Num(12.0)));
         let m = find("devswarm", "summaryRetentionDays").unwrap();
         assert_eq!(coerce_value(m, Some(&J::Str("-4".into()))), Some(J::Num(0.0)));
+    }
+
+    #[test]
+    fn a_retired_key_is_dropped_and_every_other_setting_stays() {
+        let home = crate::testtmp::path(format!("ah-migrate-retired-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".anti-hall")).expect("temp dir");
+        std::fs::write(
+            home.join(".anti-hall/settings.json"),
+            r#"{"context":{"verifyFirstTurn":false,"verifyFirstSession":false},"afk":{"on":true}}"#,
+        )
+        .expect("write");
+        let ctx = Ctx::new(home.to_string_lossy().into_owned(), home.to_string_lossy().into_owned(), Default::default(), false, None, None);
+        assert_eq!(drop_retired(&ctx), (1, 0));
+        assert_eq!(file_value(&ctx, "context", "verifyFirstTurn"), None);
+        assert_eq!(file_value(&ctx, "context", "verifyFirstSession"), Some(J::Bool(false)));
+        assert_eq!(file_value(&ctx, "afk", "on"), Some(J::Bool(true)));
+        assert_eq!(drop_retired(&ctx), (0, 0), "nothing left to drop");
+        std::fs::remove_dir_all(&home).expect("cleanup");
     }
 }

@@ -281,7 +281,7 @@ value = ["Agent", "Task"]
 
 [sibling_sweep.search_agent_types]
 doc = "Subagent types that are search agents."
-value = ["Explore", "explore", "oh-my-claudecode:explore"]
+value = ["Explore", "explore", "oh-my-claudecode:explore", "anti-hall:ah-investigator", "anti-hall:AH-investigator"]
 
 [sibling_sweep.edit_tools]
 doc = "Tool names that change a file; one in the turn is what makes it a fix context (Claude and Codex)."

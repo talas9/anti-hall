@@ -326,12 +326,14 @@ fn set_region(toml: &str, new: Option<&str>) -> Result<String, String> {
         let b = new?.replace('\n', eol);
         Some(if ends_with_eol { b } else { b.strip_suffix(eol).unwrap_or(&b).to_string() })
     };
+    // the offsets come from find_region, so they are char boundaries inside `toml`; `get` keeps a bad one from panicking
+    let (before, after) = (|n: usize| toml.get(..n).unwrap_or_default(), |n: usize| toml.get(n..).unwrap_or_default());
     Ok(match (find_region(toml)?, new) {
-        (Some((s, e)), Some(_)) => format!("{}{}{}", &toml[..s], body(toml[..e].ends_with('\n')).unwrap_or_default(), &toml[e..]),
+        (Some((s, e)), Some(_)) => format!("{}{}{}", before(s), body(before(e).ends_with('\n')).unwrap_or_default(), after(e)),
         (Some((s, e)), None) => {
-            let strip = if toml[..e].ends_with('\n') { eol.to_string() } else { format!("{eol}{eol}") };
-            let head = &toml[..s];
-            format!("{}{}", head.strip_suffix(strip.as_str()).unwrap_or(head), &toml[e..])
+            let strip = if before(e).ends_with('\n') { eol.to_string() } else { format!("{eol}{eol}") };
+            let head = before(s);
+            format!("{}{}", head.strip_suffix(strip.as_str()).unwrap_or(head), after(e))
         }
         (None, None) => toml.to_string(),
         (None, Some(_)) if toml.is_empty() => body(true).unwrap_or_default(),
@@ -353,7 +355,7 @@ fn install_agents(root: &Path, target: &Path, config_path: &Path, toml: &str, dr
     }
     let next = set_region(toml, Some(&region(&agents))).map_err(|e| agents_err(config_path, &e))?;
     if !registers_cleanly(toml, &next) {
-        return Err(agents_err(config_path, &"an [agents.AH-*] table already exists outside the managed region"));
+        return Err(agents_err(config_path, &defaults::text("codex_install.err_agents_foreign")));
     }
     let dir = target.join(t("codex_install.agents_dir"));
     let mut changed = false;

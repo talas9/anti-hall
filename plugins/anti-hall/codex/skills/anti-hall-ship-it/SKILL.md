@@ -42,6 +42,7 @@ For L work, write `PLAN.md` at the repo root (GSD's `.planning/` convention is d
 - decisions and trade-offs
 - blast radius
 - phases with exact files, read-first paths, steps, edge cases, and acceptance checks
+- scenarios and error handling: Before finalizing a plan, simulate the scenarios that could break it: concurrency and ordering (two events crossing), boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy data), failure mid-way (crash, timeout, half-written state), and interaction with other rules and agents. For each scenario state the expected outcome AND its error handling: how the error is detected, what the code does (retry, fail closed, fail open, roll back), what the user or agent sees, and how state recovers. Scale the depth with the blast radius. State explicitly which scenarios you chose not to cover and why. Put it in a `## Scenarios and error handling` section.
 - goal coverage: map every clause of the intent/success-criterion to the specific phase(s)
   whose acceptance check actually proves it, or mark the clause explicitly "descoped." A
   clause with no phase acceptance test behind it, present only in prose, is a plan hole —

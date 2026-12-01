@@ -98,7 +98,7 @@ value = "reading the raw DevSwarm inbox file directly is blocked."
 
 [inbox_read.msg_inbox_why]
 doc = "Why the inbox block applies."
-value = "It does not drain the queue, but bypasses the durable cursor, so messages get re-processed or skipped."
+value = "It bypasses the durable cursor, so messages get re-processed or skipped."
 
 [inbox_read.msg_inbox_instead]
 doc = "What to do instead of reading the inbox."
@@ -283,7 +283,7 @@ value = [
   "ORCHESTRATION DISCIPLINE (coordinator, not worker; rules: PROTOCOL.md#orchestration):",
   "  A. Delegate builds, tests, deploys, noisy commands and broad searches to a subagent that returns a tight summary; inline only atomic work. Run independent tasks as parallel background agents (cap ~min(16, cores-2)).",
   "  B. Capture every request as a priority-sorted task and dispatch each unblocked one without being asked. A subagent's \"done\" is a claim: re-run the check or use a separate verifier; never paste raw subagent output.",
-  "  C. Workers do not re-delegate; read-only research -> Explore; 3+ parallel spawns -> a Workflow. Set the model per seat (build: sonnet/haiku, correctness review: Codex, design: opus); never all-Opus.",
+  "  C. Workers do not re-delegate; read-only research -> Explore; 3+ parallel spawns -> a Workflow. Set the model per seat (build: sonnet/haiku, review: a flagship model (Opus/Fable/Codex), design: opus); never all-Opus.",
 ]
 
 [verify_first_orch.full_lines_codex]

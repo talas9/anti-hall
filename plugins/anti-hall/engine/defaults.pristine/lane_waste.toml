@@ -119,7 +119,7 @@ value = "tests are off by owner policy ({label}): {cmd}"
 
 [lane_test.msg_policy_why]
 doc = "Why every test run is blocked under testPolicy none."
-value = "The owner chose to verify at deploy instead of running tests here."
+value = "The owner chose to verify at deploy, not run tests here."
 
 [lane_test.msg_policy_instead]
 doc = "What to do instead under testPolicy none."
@@ -189,6 +189,14 @@ value = [
 doc = "Default on: only a suite runner that queues behind a shared build lock (cargo test or nextest, make test, test.sh, replay and soak runners) is blocked for a subagent; a lock-free runner (a lane_test.rules row with shared_lock = false: node --test, npm/pnpm/yarn/bun test, pytest, flutter test) is allowed. Off blocks every suite-scale runner as before."
 value = { section = "guards", key = "laneTestLockBoundOnly", type = "boolean", env = "ANTIHALL_LANE_TEST_LOCK_BOUND_ONLY", option = "", default = true }
 
+[lane_test.exempt_plugin_prefixes]
+doc = "Plugin prefixes (the part of agent_type before the last colon, case-insensitive) whose agents lane_test.exempt_agent_types may exempt. An agent type with no prefix is judged by its bare name; one carrying any other plugin's prefix is never exempt."
+value = ["anti-hall"]
+
+[lane_test.exempt_agent_types]
+doc = "Agent types (the part after any plugin prefix, case-insensitive) that may run a suite-scale test command: a verifier's whole job is to run a test suite at a commit. The block stays for every other subagent."
+value = ["AH-verifier"]
+
 [lane_test.shared_lock_key]
 doc = "The lane_test.rules field that says whether a runner queues behind the shared build lock."
 value = "shared_lock"
@@ -215,7 +223,7 @@ value = "a helper cannot run this full suite ({label}): {cmd}"
 
 [lane_test.msg_why]
 doc = "Why suite runs are blocked for subagents."
-value = "Full suites can queue behind a shared build lock and waste the work budget."
+value = "Full suites can queue behind a shared build lock and waste budget."
 
 [lane_test.msg_instead]
 doc = "What to do instead."

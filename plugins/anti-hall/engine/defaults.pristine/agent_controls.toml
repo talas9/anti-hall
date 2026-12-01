@@ -258,7 +258,7 @@ value = "this question would pause authorized work."
 
 [ask_guard.block_why]
 doc = "Why line of the block message."
-value = "Work should not wait on a question."
+value = "Work must not wait on a question."
 
 [ask_guard.block_instead]
 doc = "What to do instead, in the block message."

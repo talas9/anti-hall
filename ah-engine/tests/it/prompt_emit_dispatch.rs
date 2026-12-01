@@ -204,6 +204,72 @@ fn idle_agent_sweep_through_the_dispatcher_reads_the_request_environment() {
     assert!(!ctx(&stale).contains("finished agent"), "a stale agent must not be listed: {stale}");
 }
 
+/// Slice B8 review: the sweep leaves a waiting teammate to the tracker only when the tracker's false_claim wording matches that teammate's
+/// last line (`claim` on its row). A teammate the tracker follows with other wording gets no tracker signal, so the sweep still orders it
+/// (once: the second prompt is deduped); a teammate whose line matches stays the tracker's.
+#[test]
+fn a_waiting_teammate_the_tracker_claim_does_not_cover_is_still_ordered_by_the_sweep() {
+    for (said, ordered) in [("All finished, standing by for the next task.", true), ("Sent the lead the hand-off: wake me when done.", false)] {
+        let e = Env::new(if ordered { "waitorder" } else { "waittracker" });
+        let t0 = 1_790_000_000_000u64;
+        let iso = |ms: u64| {
+            let s = ms / 1000;
+            let (days, sod) = (s / 86400, s % 86400);
+            format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.000Z", 2026, 9, 1 + (days - 20_697), sod / 3600, sod % 3600 / 60, sod % 60)
+        };
+        let (spawn_at, idle_at) = (t0 - 3_600_000, t0 - 1_800_000);
+        let transcript = e.dir.join("t.jsonl");
+        let lines = [
+            serde_json::json!({"type":"assistant","timestamp":iso(spawn_at - 1000),"message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Agent","input":{"description":"d","name":"zed"}}]}}),
+            serde_json::json!({"type":"user","timestamp":iso(spawn_at),"toolUseResult":{"status":"teammate_spawned","name":"zed","agent_id":"azed-4e73c1cee12244e6","teammate_id":"zed@team"},"message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"Spawned"}]}}),
+            serde_json::json!({"type":"user","timestamp":iso(idle_at),"message":{"content":format!("Another Claude session sent a message:\n<teammate-message teammate_id=\"zed\">\n{{\"type\":\"idle_notification\",\"from\":\"zed\",\"timestamp\":\"{}\"}}\n</teammate-message>", iso(idle_at))}}),
+        ];
+        std::fs::write(&transcript, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+        // the tracker follows zed: a teammate row whose own transcript ends with `said`
+        let rel = ".claude/projects/p/ws/subagents/agent-azed-4e73c1cee12244e6.jsonl";
+        let agent_path = e.home().join(rel);
+        std::fs::create_dir_all(agent_path.parent().unwrap()).unwrap();
+        // the tracker reads the real clock: stamp the teammate's own last line a few minutes ago so its row is known and idle
+        let real = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 - 300_000;
+        let (rd, rs) = (real / 1000 / 86400, real / 1000 % 86400);
+        let (z, y0) = (rd as i64 + 719_468, 0);
+        let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let (dd, mm) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+        let real_ts = format!("{:04}-{mm:02}-{dd:02}T{:02}:{:02}:{:02}.000Z", yoe + era * 400 + i64::from(mm <= 2) + y0, rs / 3600, rs % 3600 / 60, rs % 60);
+        let said_line = serde_json::json!({"type":"assistant","timestamp":real_ts,"message":{"stop_reason":"end_turn","content":[{"type":"text","text":said}]}});
+        std::fs::write(&agent_path, format!("{said_line}\n")).unwrap();
+        let mut st = ah_engine::agents::State::default();
+        st.agents.insert(
+            "azed-4e73c1cee12244e6".into(),
+            ah_engine::agents::Agent {
+                id: "azed-4e73c1cee12244e6".into(),
+                kind: "teammate".into(),
+                parent: "ws".into(),
+                name: "zed".into(),
+                cwd: "/tmp".into(),
+                path: agent_path.to_string_lossy().into_owned(),
+                ..Default::default()
+            },
+        );
+        std::fs::create_dir_all(e.home().join(".anti-hall/agent-tracker")).unwrap();
+        std::fs::write(e.home().join(".anti-hall/agent-tracker/state.json"), serde_json::to_string(&st).unwrap()).unwrap();
+        let map = e.map("UserPromptSubmit", "idle-agent-sweep");
+        let args = ["hook", "--event", "UserPromptSubmit", "--fallback-map", map.to_str().unwrap()];
+        let now = t0.to_string();
+        let extra = [("ANTIHALL_TEST_ISOLATION", "1"), ("ANTIHALL_TEST_NOW_MS", now.as_str()), ("ANTIHALL_PROMPT_DIGEST", "0")];
+        let (code, out, err) = e.run(&args, true, &ups("ws", "go on", Some(&transcript)), &extra);
+        assert_eq!((code, err.as_str()), (0, ""));
+        assert_eq!(out.contains("idle after saying they wait on background work"), ordered, "{said}: {out}");
+        if ordered {
+            let (_, again, _) = e.run(&args, true, &ups("ws", "go on again", Some(&transcript)), &extra);
+            assert!(!ctx(&again).contains("idle after saying they wait on background work"), "ordered once, then the schedule holds it: {again}");
+        }
+    }
+}
+
 fn session_start(source: &str) -> String {
     serde_json::json!({"session_id": "os", "cwd": "/tmp", "hook_event_name": "SessionStart", "source": source}).to_string()
 }

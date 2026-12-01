@@ -114,8 +114,7 @@ function igDecide(p) {
   if (!Array.isArray(tasks.tasks) || tk.unknownIds(tasks.tasks).length) return null;
   if (ah.cfg('idle_gate.reject_actionable_tasks') && tasks.tasks.some(function (t) {
     if (!tk.isOpen(t) || tk.blockedOnText(t)) return false;
-    var blocked = (t.blockedBy || []).some(function (id) { return tasks.tasks.some(function (other) { return String(other.id) === String(id) && tk.isOpen(other); }); });
-    return !blocked; // all live agents already disqualify this gate, so no live owner can cover this task
+    return !tk.openBlocked(t, tasks.tasks); // all live agents already disqualify this gate, so no live owner can cover this task
   })) return null;
   if (p.background_tasks !== undefined && (!Array.isArray(p.background_tasks) || p.background_tasks.length)) return null;
   var now = ah.clock.now(), marker = null, beat = null, markerRel = null, beatRel = null;

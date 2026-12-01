@@ -158,8 +158,8 @@ doc = "Idle wake: idle_ms of a main session with open unblocked unassigned tasks
 value = { idle_ms = 600000, claim_ms = 300000, task_ext = ".json", open_statuses = ["pending"], closed_statuses = ["completed", "deleted"], f_subject = "subject", f_status = "status", f_owner = "owner", f_blocked = "blockedBy", f_metadata = "metadata", f_blocked_on = "blockedOn", f_id = "id", tasks_shown = 5, joiner = ", " }
 
 [nudges.idle_wake_claims]
-doc = "Phrases (case-insensitive) that make a teammate's last line a claim of running or background work."
-value = ["running in the background", "still running", "in the background", "is running now", "are running now", "kicked off", "waiting for the build", "waiting on the gate", "waiting for the tests"]
+doc = "Phrases (case-insensitive) that make a teammate's last line a claim of running or background work, including the hand-off the lane rules order (SendMessage the lead \"waiting on <X>; wake me when done\", then end the turn): the false_claim signal owns that condition for a teammate the tracker follows, and stands down while its background job still runs."
+value = ["running in the background", "still running", "in the background", "is running now", "are running now", "kicked off", "waiting for the build", "waiting on the gate", "waiting for the tests", "wake me when done"]
 
 [nudges.parallel_limits]
 doc = "Parallelism check: a main session idle for idle_ms, with fewer running agents than the cap (spawn_ceiling.max_concurrent_setting; 0 = no cap) and open items: unassigned unblocked tasks while an agent runs, or gap lines of its last reply (bullet lines after a line holding a gap phrase, at most gap_lines_max) that no task subject covers. reply_chars: most characters of the last reply kept; items_shown: most items named."

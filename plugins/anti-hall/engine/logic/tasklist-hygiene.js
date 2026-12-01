@@ -171,11 +171,37 @@ function twLiveNs(open) {
   return out;
 }
 
-// The live open tasks (the backlog line is not one) plus the creates still holding a reserved slot.
-function twWindowCount(st, open, now) {
+// The agent rows task coverage reads (null when unreadable): the transcript scan's running agents and the tracker's rows.
+function twAgentRows(p) {
+  try {
+    var tpath = p && typeof p.transcript_path === 'string' ? p.transcript_path : '', scan = null;
+    if (tpath !== '') scan = ah.transcript.agents(tpath);
+    return tk.coverRows(scan, ah.transcript.trackedAgents(p));
+  } catch (e) { return null; }
+}
+
+// The live open tasks (the backlog line is not one) plus the creates still holding a reserved slot. A task a LIVE agent owns is that
+// agent's own work, not the lead's list pressure, so it holds no slot (task_window.agent_owned_free), up to
+// task_window.agent_owned_free_per_owner per distinct live agent: the pair rule asks for one task per
+// live agent, so with more live agents than the window size every slot would otherwise be taken and the pairing create refused.
+function twWindowCount(st, open, now, rows) {
   var S = twStates(), ttl = ah.cfgNum('task_window.reserve_ttl_ms'), liveN = twLiveNs(open);
   var blockedLive = open.filter(function (t) { var pr = twParse(t.content), it = pr === null ? null : twFind(st, pr.n); return it !== null && it.state === S.blocked; }).length;
-  return open.length - blockedLive + st.tasks.filter(function (it) {
+  var cap = ah.cfgNum('task_window.agent_owned_free_per_owner'), freed = {}, agentOwned = 0;
+  if (ah.settings.bool('task_window.agent_owned_free_setting') && rows !== null && rows !== undefined) open.forEach(function (t) {
+    var pr = twParse(t.content), it = pr === null ? null : twFind(st, pr.n), o = String(t.owner || '').trim();
+    if (o === '' || (it !== null && it.state === S.blocked)) return;
+    // only a LIVE owner frees a slot (unknown liveness frees none), and at most `cap` tasks per distinct owner agent
+    var live = tk.matchingOwners(o, rows).filter(function (r) { return r.live === true; });
+    if (live.length === 0) return;
+    // several live agents may share one launch name: the task is charged to the first matching agent still under its own cap
+    var free = live.filter(function (r) { return (freed[String(r.id)] || 0) < cap; });
+    if (free.length === 0) return;
+    var key = String(free[0].id);
+    freed[key] = (freed[key] || 0) + 1;
+    agentOwned++;
+  });
+  return open.length - blockedLive - agentOwned + st.tasks.filter(function (it) {
     return it.state === S.window && !it.id && typeof it.reservedAt === 'number' && now - it.reservedAt < ttl && liveN[it.n] !== true;
   }).length;
 }
@@ -375,7 +401,7 @@ function twPre(p, tool, inp) {
         return twBlock('block_drift', twR('what_drift', { missing: String(missing.length) }), twR('instead_drift', { subject: subs[0] }), [twR('drift_detail', { list: subs.join(twC('drift_sep')) }), twBacklogLine(st)]);
       }
     }
-    var size = ah.settings.num('task_window.size_setting'), count = twWindowCount(st, open, now);
+    var size = ah.settings.num('task_window.size_setting'), count = twWindowCount(st, open, now, twAgentRows(p));
     if (liveN[pr.n] === true) { write(); return null; } // already live: the harness answers a duplicate itself
     if (count >= size) {
       if (mine === null || mine.state !== S.blocked) dirty = twSave(st, pr, S.backlog, null, now, live) || dirty;

@@ -50,9 +50,21 @@ pub(super) enum Wrote {
 }
 
 /// A hash of every `transcript.*` setting in effect.
+///
+/// Cached per defaults generation: every snapshot read and write needs it, and the prefix scan walks every shipped setting.
 pub(super) fn config_stamp() -> u64 {
+    static CACHE: std::sync::Mutex<Option<(u64, u64)>> = std::sync::Mutex::new(None);
+    let generation = defaults::generation();
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((g, s)) = *c
+        && g == generation
+    {
+        return s;
+    }
     let text: String = defaults::with_prefix(defaults::text("transcript.stamp_prefix")).iter().map(|e| format!("{}={}\n", e.key, e.value.to_json())).collect();
-    text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, x| (h ^ u64::from(x)).wrapping_mul(0x0000_0100_0000_01b3))
+    let s = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, x| (h ^ u64::from(x)).wrapping_mul(0x0000_0100_0000_01b3));
+    *c = Some((generation, s));
+    s
 }
 
 fn hash(path: &Path) -> u64 {
@@ -114,7 +126,9 @@ pub(super) fn write(dir: &Path, path: &Path, s: &Session, max: usize) -> Wrote {
     if std::fs::create_dir_all(dir).is_err() {
         return Wrote::Failed;
     }
-    match crate::atomic::write(file_for(dir, path), bytes) {
+    // the snapshot is a cache the transcript rebuilds (a torn one is rejected by `read`): fsync only when the setting asks (an eviction on the hook path paid a full fsync, ~5 ms on macOS)
+    let style = crate::atomic::Style { skip_sync: defaults::num("transcript.snapshot_sync") == 0, ..crate::atomic::Style::default() };
+    match crate::atomic::write_styled(file_for(dir, path), bytes, style) {
         Ok(()) => Wrote::Yes,
         Err(_) => Wrote::Failed,
     }

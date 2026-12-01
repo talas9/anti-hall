@@ -297,9 +297,26 @@ pub(super) struct Session {
     pub(super) map_bytes: usize,
     /// The agent-scan digests (their own horizon, budget and coverage mark).
     pub(super) agent: AgentState,
+    /// What the snapshot file holds for this session, when this process wrote it or adopted it: a retire whose session still
+    /// has this key writes nothing (an evicted session that was reloaded and not appended to rewrote the same bytes each time).
+    pub(super) persisted: Option<[u64; 8]>,
 }
 
 impl Session {
+    /// What the snapshot of this session depends on: where it stands in the file and the stamps the snapshot is validated by.
+    pub(super) fn persist_key(&self) -> [u64; 8] {
+        [
+            self.offset,
+            self.seen_size,
+            self.seq,
+            self.covered_from,
+            self.facts.len() as u64,
+            self.id.map_or(0, |(d, i)| d ^ i.rotate_left(17)),
+            persist::config_stamp(),
+            self.agent.stamp,
+        ]
+    }
+
     pub(super) fn bytes(&self) -> usize {
         self.fact_bytes + self.map_bytes + self.pending_bytes_estimate() + self.agent.bytes()
     }
@@ -934,8 +951,8 @@ impl Store {
     fn retire(&self, path: &Path, slot: &Slot, cfg: &Cfg) {
         self.stats.evictions.fetch_add(1, Relaxed);
         self.adjust_total(slot.bytes.swap(0, Relaxed), 0);
-        if let Ok(sess) = slot.data.try_lock() {
-            self.write_snapshot(path, &sess, cfg);
+        if let Ok(mut sess) = slot.data.try_lock() {
+            self.write_snapshot(path, &mut sess, cfg);
         }
     }
 
@@ -965,8 +982,8 @@ impl Store {
         let slots: Vec<(PathBuf, Arc<Slot>)> = lock(&self.slots).iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let mut n = 0;
         for (k, s) in slots {
-            if let Ok(sess) = s.data.try_lock()
-                && self.write_snapshot(&k, &sess, &cfg)
+            if let Ok(mut sess) = s.data.try_lock()
+                && self.write_snapshot(&k, &mut sess, &cfg)
             {
                 n += 1;
             }
@@ -975,12 +992,19 @@ impl Store {
         n
     }
 
-    fn write_snapshot(&self, path: &Path, sess: &Session, cfg: &Cfg) -> bool {
+    fn write_snapshot(&self, path: &Path, sess: &mut Session, cfg: &Cfg) -> bool {
         if !sess.built {
+            return false;
+        }
+        // the file already holds this very state (the session was loaded from it or written once, and nothing was appended since): the
+        // write would only rename the same bytes over it, ~0.2 ms of file work on every eviction of an idle session on the hook path
+        let key = sess.persist_key();
+        if sess.persisted == Some(key) {
             return false;
         }
         match persist::write(&self.snap_dir(), path, sess, cfg.snapshot_max) {
             persist::Wrote::Yes => {
+                sess.persisted = Some(key);
                 self.stats.snapshot_writes.fetch_add(1, Relaxed);
                 true
             }
@@ -1074,6 +1098,7 @@ impl Store {
         cand.recount_maps();
         cand.fact_bytes = cand.facts.iter().map(|f| f.bytes(cfg.fact_fixed)).sum();
         cand.agent.recount(cfg.fact_fixed);
+        cand.persisted = Some(cand.persist_key());
         *s = cand;
         self.stats.snapshot_loads.fetch_add(1, Relaxed);
         true
@@ -1335,5 +1360,24 @@ mod tests {
         PROBE.with(|p| *p.borrow_mut() = None);
         let s = st.stats();
         assert_eq!((s.sessions, s.bytes), (0, 0), "{s:?}");
+    }
+
+    /// A snapshot is rewritten only when the session changed since it was loaded or written: an unchanged one writes nothing, a
+    /// session that grew is written again.
+    #[test]
+    fn the_snapshot_skip_rewrites_a_changed_session() {
+        let d = Dir::new("persist-skip");
+        let f = d.0.join("s.jsonl");
+        std::fs::write(&f, (0..5).map(|i| line(i, 50)).collect::<String>()).unwrap();
+        let snaps = d.0.join("snaps");
+        let st = Store::with_cfg(cfg_with_budget(1 << 20), Some(snaps));
+        st.with(&f, 0, |_| ()).unwrap();
+        assert_eq!(st.persist_all(), 1, "the first write");
+        assert_eq!(st.persist_all(), 0, "nothing changed: no rewrite");
+        assert_eq!(st.stats().snapshot_writes, 1);
+        std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(&f).unwrap(), line(9, 50).as_bytes()).unwrap();
+        st.with(&f, 1, |_| ()).unwrap();
+        assert_eq!(st.persist_all(), 1, "the session grew: written again");
+        assert_eq!(st.stats().snapshot_writes, 2);
     }
 }

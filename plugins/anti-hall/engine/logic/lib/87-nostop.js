@@ -58,6 +58,7 @@ var nostop = {
     var inProg = ah.cfg('taskstate.in_progress_statuses');
     return open.filter(function (t) {
       var o = typeof t.owner === 'string' ? t.owner.trim() : '';
+      if (tk.openBlocked(t, open)) return false; // waits on an open blocker: nothing to continue yet (as task-guard and the idle gate read it)
       if (o !== '' && !coord.test(o) && (tk.attendedOwner(o, rows) || tk.childAttended(o))) return false;
       if (tk.ownerHeld(t) || tk.blockedOnLive(t, rows)) return false;
       if (bgLive && inProg.indexOf(tk.statusLc(t)) >= 0) return false;

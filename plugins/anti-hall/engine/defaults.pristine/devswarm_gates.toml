@@ -63,6 +63,10 @@ value = "off"
 doc = "Words that must both appear (ASCII case-insensitive, at word boundaries, in any order) in a Bash command for it to plausibly be a devswarm send; `devswarm` also matches before `.js`."
 value = ["devswarm", "send"]
 
+[devswarm_gates.send_forms]
+doc = "Further word sets, each one an alternative to devswarm_gates.send_words: a Bash command holding every word of one set (same matching) also plausibly is a send. The engine form `ah-engine mesh send ...` that the owner-reply order renders carries no `devswarm`, so it is its own set."
+value = [["mesh", "send"]]
+
 [devswarm_gates.bash_tool]
 doc = "The tool name the reply tracker and the drain nudge observe."
 value = "Bash"
@@ -440,7 +444,7 @@ doc = "The field of a session_crons entry that holds its schedule; an entry with
 value = "schedule"
 
 [devswarm_gates.cg_cron_missing_payload]
-doc = "The mailbox-cron-missing text when the Stop payload's cron list is present and holds no mailbox tick job: {m} (age in whole minutes of the last tick marker or heartbeat); the wake re-verify line follows. No CronList step: the list is already known."
+doc = "The mailbox-cron-missing text when the Stop payload's cron list is present and holds no mailbox tick job: {m} (age in whole minutes of the last tick marker or heartbeat); the wake re-verify line follows. No CronList step: the list is already known. Said once per episode (the cron list shows no tick job), not at every Stop; creating the job ends the episode."
 value = "Mailbox cron missing: this session has no `inbox tick` cron (none of its scheduled jobs runs it; last sign of life {m}m ago) — `CronCreate` it with the tick prompt (see SessionStart directive); no `CronList` needed."
 
 [devswarm_gates.cg_cron_present_metric]

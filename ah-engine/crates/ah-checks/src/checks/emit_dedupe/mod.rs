@@ -124,13 +124,20 @@ fn finite(e: Option<&Js>, field: &str) -> Option<f64> {
 /// atomically, then run the throttled sweep of idle session files. `Err` is an I/O failure (the caller swallows it, as
 /// Node's `try`/`catch` does) or [`Defer`] for a state file it cannot read.
 fn write_entry(home: &str, session: &str, key: &str, entry: Js, now: f64) -> Result<(), WriteErr> {
+    write_entries(home, session, vec![(key, entry)], now)
+}
+
+/// [`write_entry`] for several keys in ONE read-merge-write (one open+write+rename instead of one per key).
+fn write_entries(home: &str, session: &str, entries: Vec<(&str, Js)>, now: f64) -> Result<(), WriteErr> {
     let path = state_path(home, session);
     let dir = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
     std::fs::create_dir_all(&dir).map_err(|_| WriteErr::Io)?;
     let mut state = read_state(&path).map_err(|_| WriteErr::Defer)?;
-    match state.iter_mut().find(|(k, _)| k == key) {
-        Some(slot) => slot.1 = entry,
-        None => state.push((key.to_string(), entry)),
+    for (key, entry) in entries {
+        match state.iter_mut().find(|(k, _)| k == key) {
+            Some(slot) => slot.1 = entry,
+            None => state.push((key.to_string(), entry)),
+        }
     }
     let ttl = num("emit_dedupe.key_ttl_ms");
     state.retain(|(_, e)| now - finite(Some(e), "lastSeenAt").unwrap_or(0.0) <= ttl);
@@ -413,27 +420,24 @@ fn evaluate(st: &Settings, o: &Opts<'_>, write: bool) -> Result<bool, Defer> {
     if !write {
         return Ok(emit);
     }
-    match write_entry(home, o.session_id, o.key, new_entry, now) {
+    // A suppressed call also bumps the doctor's counter: both keys go in one write.
+    let mut batch = vec![(o.key, new_entry)];
+    if !emit {
+        batch.push(suppressed_entry(&state, now));
+    }
+    match write_entries(home, o.session_id, batch, now) {
         Ok(()) => {}
         Err(WriteErr::Io) => return Ok(true), // cannot persist: never suppress on unverifiable state
         Err(WriteErr::Defer) => return Err(Defer),
     }
-    if !emit {
-        bump_suppressed(home, o.session_id, now);
-    }
     Ok(emit)
 }
 
-/// `bumpSuppressed`: the per-session suppression counter doctor reads. Best effort; never changes the decision.
-fn bump_suppressed(home: &str, session: &str, now: f64) {
-    let path = state_path(home, session);
-    let Ok(state) = read_state(&path) else { return };
+/// `bumpSuppressed`: the per-session suppression counter doctor reads, as the entry to write under `emit_dedupe.stats_key`.
+fn suppressed_entry(state: &[(String, Js)], now: f64) -> (&'static str, Js) {
     let key = defaults::text("emit_dedupe.stats_key");
-    let count = finite(state_get(&state, key), "suppressed").unwrap_or(0.0);
-    let stats = entry(vec![("suppressed", Js::Num(count + 1.0)), ("lastSeenAt", Js::Num(now)), ("lastSuppressedAt", Js::Num(now))]);
-    if write_entry(home, session, key, stats, now).is_err() {
-        crate::discard::note("emit_dedupe_write", "");
-    }
+    let count = finite(state_get(state, key), "suppressed").unwrap_or(0.0);
+    (key, entry(vec![("suppressed", Js::Num(count + 1.0)), ("lastSeenAt", Js::Num(now)), ("lastSuppressedAt", Js::Num(now))]))
 }
 
 /// `resetSession`: mark a context loss, so every record emitted before now counts as absent. Fail-open. The `emit-dedupe-reset`

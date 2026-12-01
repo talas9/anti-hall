@@ -73,6 +73,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "the test-only stand-in for the load average (cfg(test) or the test-hooks feature, none = no load) so a loaded test machine moves no deadline: test state, not a tunable",
     ),
     (
+        "crates/ah-scan/src/checks/guardkit/settings.rs",
+        "static FILE_CACHE",
+        "the thread-local per-call settings-file cache, None (off) until a script call arms it and cleared on every exit, a panic included: an initial empty state, not a tunable",
+    ),
+    (
         "src/transcript/scan.rs",
         "static FREED",
         "the condition variable that wakes a request waiting for its turn at reading a transcript window: synchronisation state, not a tunable",
@@ -608,24 +613,150 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Source lines worth checking: no comments, no inline `#[cfg(test)] mod tests { .. }` tail.
+/// Source lines worth checking: no comments, no inline `#[cfg(test)] mod <name> { .. }` body.
+/// The module is skipped up to its matching `}` and scanning resumes after it.
 fn code_lines(text: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let lines: Vec<&str> = text.lines().collect();
-    for (i, l) in lines.iter().enumerate() {
+    let mut i = 0;
+    while i < lines.len() {
+        let l = lines[i];
         let t = l.trim_start();
         if t.starts_with("#[cfg(test)]") {
-            if lines.get(i + 1).is_some_and(|n| n.trim_start().starts_with("mod tests {")) {
-                break; // inline test module: everything after is test code
+            if lines.get(i + 1).is_some_and(|n| {
+                let n = n.trim();
+                n.starts_with("mod ") && n.ends_with('{')
+            }) {
+                i = test_mod_end(&lines, i + 1) + 1; // inline test module (any name): skip to its closing brace
+                continue;
             }
-            continue; // `#[cfg(test)] mod tests;` points at tests.rs
-        }
-        if t.starts_with("//") {
+            i += 1; // `#[cfg(test)] mod tests;` points at tests.rs
             continue;
         }
-        out.push((i + 1, strip_trailing_comment(l)));
+        if !t.starts_with("//") {
+            out.push((i + 1, strip_trailing_comment(l)));
+        }
+        i += 1;
     }
     out
+}
+
+/// Index of the line holding the `}` that closes the block opened on line `start`.
+/// Braces inside "..." strings, raw strings, char literals, `//` and `/* */` comments do not count.
+/// An unbalanced module returns the last line (fail-safe: nothing after it is scanned as before).
+fn test_mod_end(lines: &[&str], start: usize) -> usize {
+    #[derive(PartialEq)]
+    enum St {
+        Code,
+        Str,
+        Raw(usize),
+        Block(usize),
+    }
+    let (mut st, mut depth) = (St::Code, 0usize);
+    for (li, l) in lines.iter().enumerate().skip(start) {
+        let b: Vec<char> = l.chars().collect();
+        let mut i = 0;
+        while i < b.len() {
+            let c = b[i];
+            match st {
+                St::Str => match c {
+                    '\\' => i += 1,
+                    '"' => st = St::Code,
+                    _ => {}
+                },
+                St::Raw(h) => {
+                    if c == '"' && b.len() >= i + 1 + h && b[i + 1..i + 1 + h].iter().all(|x| *x == '#') {
+                        i += h;
+                        st = St::Code;
+                    }
+                }
+                St::Block(d) => {
+                    if c == '/' && b.get(i + 1) == Some(&'*') {
+                        st = St::Block(d + 1);
+                        i += 1;
+                    } else if c == '*' && b.get(i + 1) == Some(&'/') {
+                        st = if d == 1 { St::Code } else { St::Block(d - 1) };
+                        i += 1;
+                    }
+                }
+                St::Code => match c {
+                    '/' if b.get(i + 1) == Some(&'/') => break,
+                    '/' if b.get(i + 1) == Some(&'*') => {
+                        st = St::Block(1);
+                        i += 1;
+                    }
+                    '"' => st = St::Str,
+                    'r' if !(i > 0 && (b[i - 1].is_alphanumeric() || b[i - 1] == '_')) && {
+                        let mut j = i + 1;
+                        while b.get(j) == Some(&'#') {
+                            j += 1;
+                        }
+                        b.get(j) == Some(&'"')
+                    } =>
+                    {
+                        let mut j = i + 1;
+                        while b[j] == '#' {
+                            j += 1;
+                        }
+                        st = St::Raw(j - i - 1);
+                        i = j;
+                    }
+                    '\'' => {
+                        // char literal ('{', '\n', '\'') vs lifetime ('a)
+                        if b.get(i + 1) == Some(&'\\') {
+                            let mut j = i + 2;
+                            while j < b.len() && b[j] != '\'' {
+                                j += 1;
+                            }
+                            i = j;
+                        } else if b.get(i + 2) == Some(&'\'') {
+                            i += 2;
+                        }
+                    }
+                    '{' => depth += 1,
+                    '}' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            return li;
+                        }
+                    }
+                    _ => {}
+                },
+            }
+            i += 1;
+        }
+    }
+    lines.len().saturating_sub(1)
+}
+
+#[test]
+fn code_lines_resumes_after_test_module() {
+    let src = [
+        "fn a() { let x = \"PROD_BEFORE\"; }",
+        "#[cfg(test)]",
+        "mod demo_tests {",
+        "    const T: &str = \"TEST_LIT } {\";",
+        "    const R: &str = r#\"}} \" {\"#;",
+        "    const C: char = '}';",
+        "    const D: char = '{';",
+        "    const E: char = '\\'';",
+        "    fn f<'a>(x: &'a str) {} // } stray",
+        "    /* } { */",
+        "    /* multi",
+        "       } */",
+        "    mod inner { fn g() { let _ = \"INNER_LIT\"; } }",
+        "}",
+        "pub fn create() { let y = \"PROD_AFTER\"; }",
+    ]
+    .join("\n");
+    let got: Vec<String> = code_lines(&src).into_iter().map(|(_, l)| l).collect();
+    let all = got.join("\n");
+    assert!(all.contains("PROD_BEFORE"), "{all}");
+    assert!(all.contains("PROD_AFTER"), "production code after a test module must be scanned: {all}");
+    assert!(!all.contains("TEST_LIT") && !all.contains("INNER_LIT"), "test module body must be skipped: {all}");
+    // `#[cfg(test)] mod x;` (out-of-line) skips nothing
+    let ool = code_lines("#[cfg(test)]\nmod tests;\nfn p() { let _ = \"KEEP\"; }");
+    assert!(ool.iter().any(|(_, l)| l.contains("KEEP")));
 }
 
 /// Drop a `// ...` tail that is not inside a string literal.

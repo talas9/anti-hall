@@ -70,8 +70,8 @@ doc = """Time-based no-outcome signals of the waste sensor. stalled_call_ms: one
 value = { stalled_call_ms = 600000, hard_factor_pct = 200, check_after_ms = 120000, min_cpu_span_ms = 60000, idle_pm = 20, no_outcome_ms = 1200000, no_outcome_other_ms = 5400000 }
 
 [agent_stall.policy]
-doc = "Tool names (lower case) whose calls legitimately run long and are never a stalled_call: spawning and waiting on other agents, monitors, questions to the owner."
-value = { exempt_tools = ["task", "agent", "taskoutput", "monitor", "sendmessage", "askuserquestion", "exitplanmode"] }
+doc = "Tool names (lower case) whose calls legitimately run long and are never a stalled_call: spawning and waiting on other agents, monitors, questions to the owner. exempt_labels: lower-case substrings of a call's label that mark it queued on a shared lock (the lock wrappers the lane rules order: foreground under the lock); such a call, like a call of a build class (burn.doubt.classes, bounded by burn.doubt.max_ms), is the agent waiting on work: never a stalled_call, and its queued wait adds nothing to the waste score's wait share."
+value = { exempt_tools = ["task", "agent", "taskoutput", "monitor", "sendmessage", "askuserquestion", "exitplanmode"], exempt_labels = ["lockf", "cargo-heavy", "cargo-q", "flock"] }
 
 [agent_stall.procs]
 doc = "The commands that read the process table, as argv. ps: pid, parent pid, instantaneous CPU percent, accumulated CPU time, command, no header. lsof: the open files of one path with their lock flag (fields p pid, c command, f fd, l lock), the path is appended after the `--`."

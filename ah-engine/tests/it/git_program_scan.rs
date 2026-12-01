@@ -60,10 +60,10 @@ fn verdict(home: &str, command: &str) -> ah_engine::checks::Verdict {
     ah_engine::script::run_forced("git", &payload, &json!({}), "PreToolUse", &env).expect("git script").expect("a verdict")
 }
 
-/// A compiled program (NUL bytes in it) run by path is not parsed as a shell script: a commit line with an AI credit that happens to
-/// sit in its bytes blocks nothing, while the same text in a real script still blocks.
+/// A compiled program (NUL bytes in it) run by path is not parsed as a shell script, but its printable runs are still scanned for a
+/// credit trailer: a commit line with an AI credit in its bytes blocks like the same text in a script; a binary without one passes.
 #[test]
-fn a_compiled_program_run_by_path_is_not_scanned_as_a_script() {
+fn a_compiled_program_run_by_path_has_its_printable_runs_scanned_for_a_credit() {
     let home = testtmp::path(format!("ah-gitbin-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
     let home = std::fs::canonicalize(&home).unwrap().to_string_lossy().into_owned();
@@ -77,9 +77,12 @@ fn a_compiled_program_run_by_path_is_not_scanned_as_a_script() {
     bin.extend_from_slice(line.as_bytes());
     exec("prog", &bin);
     exec("script.sh", format!("#!/bin/sh\n{line}").as_bytes());
+    exec("clean", b"\xcf\xfa\xed\xfe\x00\x00\x00\x01\ngit commit -m 'fix the gauge'\n");
     let b = verdict(&home, &format!("{home}/prog"));
     let s = verdict(&home, &format!("{home}/script.sh"));
+    let c = verdict(&home, &format!("{home}/clean"));
     ah_engine::discard::harmless(std::fs::remove_dir_all(&home)); // keep: scratch cleanup
-    assert!(!format!("{b:?}").contains("Block"), "a binary is no script: {b:?}");
+    assert!(format!("{b:?}").contains("Block"), "a credit trailer in a binary's printable runs blocks: {b:?}");
+    assert!(!format!("{c:?}").contains("Block"), "a binary without a credit trailer passes: {c:?}");
     assert!(format!("{s:?}").contains("Block"), "the same line in a real script still blocks: {s:?}");
 }

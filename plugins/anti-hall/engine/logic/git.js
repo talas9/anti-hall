@@ -2598,29 +2598,42 @@ function scriptFileVerdict(tok, cdDir, byPath) {
   if (size === null && byPath && !new RegExp(ah.cfg('git.script_written_prefix_re') + '(?:[^\\s\'"]*/)?' + tok.text.split('/').pop().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(S.raw)) return null;
   // the host reads at most script.read_max_bytes: a larger cap would scan a cut-off script
   const cap = Math.min(ah.cfgNum('git.script_scan_max_bytes'), ah.cfgNum('script.read_max_bytes'));
-  const body = size === null || size > cap ? null : ah.fs.readText(path, cap);
+  let body = size === null || size > cap ? null : ah.fs.readText(path, cap);
   if (body === null) {
     // a program run by path that is no script (a binary over the cap) is not reported
     const head = size !== null && byPath ? ah.fs.readText(path, 2) : '#!';
     if (head === '#!') S.scriptUnchecked = tok.text;
     return null;
   }
+  // a compiled program (a NUL byte in it) run by path is no shell script: only its printable runs are scanned, as a script body
+  if (body.indexOf('\0') >= 0) body = (body.match(new RegExp(ah.cfg('git.script_binary_run_re'), 'g')) || []).join('\n');
   // comment lines and greps of a pattern cannot reach a message; blanked, so line numbers stay
   const live = body.split('\n').map((l) => (TB.scriptInertLine.test(l) ? '' : l));
   const liveBody = live.join('\n');
-  let reaches = false, pushes = 0;
+  let reaches = false, pushes = 0, msgHit = null;
   const unread = [];
   try {
     forEachGitCommand(body, cdDir || S.procCwd, 0, (ev, sub, rest, dir, seg) => {
       if (sub === null) return;
       if (sub === 'push') { pushes++; reaches = true; return; }
       if (TB.sameCallSubs.has(sub)) reaches = true;
+      // an inline -m message is judged the way a direct commit's is (a credit trailer sits mid-line in the script, never at a line start)
+      if (msgHit === null && TB.backstopCommitSubs.has(sub)) {
+        for (const m of inlineCommitMessages(rest)) {
+          if (creditRegexes(m) || creditRegexes(normEscapes(m))) { msgHit = m; break; }
+        }
+      }
       const u = unreadCommitMessage(ev, sub, rest, dir, seg);
       if (u) unread.push(u);
     });
   } catch (e) {
     if (gitFatal(e)) throw e;
     reaches = true; // unparsed: keep the credit scan, as before
+  }
+  if (msgHit !== null) {
+    const ml = live.findIndex((l) => l.includes(msgHit));
+    const cl = ml < 0 ? live.findIndex((l) => /\bgit\b/.test(l)) : ml;
+    return gmKey('msg_script_credit', { file: tok.text, line: cl < 0 ? 1 : cl + 1 });
   }
   // PR #469 round 10: a gh pr/issue/release command (gh_subs x gh_actions) publishes its body text like a commit does; its body
   // and --body-file / --notes-file text are checked as the direct command is

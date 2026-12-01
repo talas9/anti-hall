@@ -847,6 +847,34 @@ fn a_command_over_the_classify_cap_is_blocked_within_the_runtime_budget() {
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
 }
 
+/// A plain `git fetch` only reads from the remote and is allowed in the main thread (command.read_only_subcommands no longer lists it, so
+/// isSafeGitFetch judges every fetch); one that rewrites local refs (`--force`, a `+` or `:` refspec) is still held; `--prune` only drops remote-tracking refs and passes.
+#[test]
+fn a_plain_git_fetch_is_allowed_and_a_ref_rewriting_fetch_is_held() {
+    let h = home("cmd-fetch");
+    let e = RequestEnv::from_pairs([
+        ("HOME", h.as_str()),
+        ("CLAUDE_CODE_ENTRYPOINT", "cli"),
+        ("DEVSWARM_REPO_ID", "r1"),
+        ("DEVSWARM_SOURCE_BRANCH", "feat"),
+        ("ANTIHALL_INGEST_DRY_RUN", "1"),
+    ]);
+    let proj = format!("{h}/proj");
+    std::fs::create_dir_all(format!("{proj}/.git/refs/heads")).unwrap();
+    std::fs::write(format!("{proj}/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    let held = |c: &str| {
+        let p = json!({"tool_name": "Bash", "session_id": "s", "cwd": proj, "tool_input": {"command": c}});
+        matches!(run_forced("command", &p, &e), Some(Some(Verdict::Exact(x))) if x.code == 2)
+    };
+    for ok in ["git fetch", "git fetch origin", "git fetch -q origin", "git -C /tmp/x fetch origin", "git fetch --prune origin", "git fetch -p"] {
+        assert!(!held(ok), "{ok} is read-only toward the tree");
+    }
+    for bad in ["git fetch origin +main:main", "git fetch --force origin", "git fetch --prune-tags origin"] {
+        assert!(held(bad), "{bad} rewrites local refs");
+    }
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
 /// The git guard asks for the same segments again and again (aliases, backstops, runners, shell definitions); the tokenizer and the
 /// segment splitter are kept per call, so a repeated question is not a second scan. `interpreter_polls` counts the interpreter's
 /// work on a fixed scale (a clock would make the test depend on the load of the machine).
@@ -1016,6 +1044,28 @@ mod swarm {
         std::fs::write(format!("{h}/CLAUDE.md"), "Rules: no worktrees here.\n").unwrap();
         // a repo rule that forbids worktrees makes the hint moot (guards.sharedTreeQuietNoWorktrees, default on)
         assert!(advisory(call(&h, &writer, T0 + 1, Some(8.0 * GB), 16.0 * GB)).is_none(), "silent under a no-worktrees rule");
+    }
+
+    // A4: the anti-hall read-only role agents (lower-case, plugin prefix kept: the form the guard compares) are no writers
+    #[test]
+    fn the_anti_hall_read_only_roles_are_no_shared_tree_writers() {
+        let h = swarm_home("sw-roles");
+        std::fs::write(format!("{h}/.anti-hall/settings.json"), r#"{"guards":{"maxConcurrentAgents":0}}"#).unwrap();
+        let busy = transcript(&h, json!({"subagent_type": "general-purpose", "prompt": "fix it"}));
+        let mut n = 0u64;
+        let mut quiet = |agent: &str| {
+            n += 1;
+            let p = json!({"tool_name": "Agent", "tool_input": {"subagent_type": agent}, "transcript_path": busy, "cwd": h});
+            advisory(call(&h, &p, T0 + n, Some(8.0 * GB), 16.0 * GB)).is_none()
+        };
+        for role in ["anti-hall:AH-reviewer", "anti-hall:AH-critic", "anti-hall:AH-auditor", "anti-hall:AH-investigator", "anti-hall:AH-verifier"] {
+            assert!(quiet(role), "{role} is read-only: no worktree advice next to a running writer");
+        }
+        assert!(!quiet("anti-hall:AH-worker"), "a worker still gets the advice");
+        // and a running read-only role is no writer for the next spawn
+        let reader = transcript(&h, json!({"subagent_type": "anti-hall:AH-investigator", "prompt": "find the cause"}));
+        let p = json!({"tool_name": "Agent", "tool_input": {"subagent_type": "anti-hall:AH-worker"}, "transcript_path": reader, "cwd": h});
+        assert!(advisory(call(&h, &p, T0 + 50, Some(8.0 * GB), 16.0 * GB)).is_none(), "a running investigator is no writer");
     }
 
     #[test]
@@ -2429,7 +2479,7 @@ fn the_shared_regex_cache_is_bounded_by_bytes_and_shared_across_threads() {
 #[test]
 fn the_prompt_checks_answer_a_raw_slash_command_prompt_like_a_plain_one() {
     let opts = json!({"payload_sha1": "015d8cb1790e94c77d711b8f8dcbc993aa175346"});
-    for check in ["verify-first", "task-tracker", "limit-conserve-inject", "auto-handover", "agent-reminders", "gh-rt-advisory"] {
+    for check in ["task-tracker", "limit-conserve-inject", "auto-handover", "agent-reminders", "gh-rt-advisory"] {
         let answer = |prompt: &str, tag: &str| {
             let h = home(&format!("raw-{check}-{tag}"));
             let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": "/tmp", "prompt": prompt});
@@ -3161,23 +3211,61 @@ fn uncommitted_guard_blocks_a_subagent_edit_past_the_line_and_a_commit_lifts_it(
     std::fs::write(format!("{repo}/a.txt"), "x\n").unwrap();
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "init"]);
-    let edit = |agent: Option<&str>| {
-        let mut p = json!({"tool_name": "Edit", "cwd": repo, "tool_input": {"file_path": "a.txt"}});
+    let edit_file = |agent: Option<&str>, kind: Option<&str>, file: &str| {
+        let mut p = json!({"tool_name": "Edit", "cwd": repo, "tool_input": {"file_path": file}});
         if let Some(a) = agent {
             p["agent_id"] = json!(a);
         }
+        if let Some(k) = kind {
+            p["agent_type"] = json!(k);
+        }
         run_forced("uncommitted-guard", &p, &e)
     };
+    let edit = |agent: Option<&str>| edit_file(agent, None, "a.txt");
     let blocked = |v: Option<Option<Verdict>>| matches!(v, Some(Some(Verdict::Exact(x))) if x.code == 2);
     assert!(!blocked(edit(Some("s1"))), "a clean worktree");
     std::fs::write(format!("{repo}/big.txt"), "line\n".repeat(400)).unwrap();
-    assert!(!blocked(edit(Some("s1"))), "a count under the soft line is trusted for the cache TTL");
+    assert!(!blocked(edit(Some("s1"))), "another agent's 400 untracked lines are not s1's: only files s1 edited count");
     std::fs::remove_dir_all(format!("{h}/.anti-hall/uncommitted")).unwrap();
-    assert!(blocked(edit(Some("s1"))), "400 untracked lines");
+    assert!(!blocked(edit(Some("s1"))), "still not s1's after the cache is gone");
+    assert!(!blocked(edit_file(Some("s1"), None, "big.txt")), "the first edit of big.txt is judged on the files edited before it");
+    assert!(blocked(edit(Some("s1"))), "s1 has now edited big.txt: its 400 untracked lines count");
+    assert!(!blocked(edit_file(Some("s2"), None, "a.txt")), "a second agent in the same tree is not blamed for s1's file");
+    assert!(!blocked(edit_file(Some("s1"), Some("anti-hall:ah-mechanic"), "a.txt")), "a mechanic is warned, never blocked");
     assert!(!blocked(edit(None)), "the main session is never judged");
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "work"]);
     assert!(!blocked(edit(Some("s1"))), "a commit lifts the block at once");
+    // an edit OUTSIDE the repository must not switch the guard off for the agent (git fails on an outside pathspec)
+    let outside = format!("{h}/outside.txt");
+    std::fs::write(&outside, "o\n").unwrap();
+    assert!(!blocked(edit_file(Some("s3"), None, &outside)), "an outside edit is allowed");
+    std::fs::write(format!("{repo}/in.txt"), "line\n".repeat(400)).unwrap();
+    assert!(!blocked(edit_file(Some("s3"), None, "in.txt")), "the first edit of in.txt is judged on the files edited before it");
+    assert!(blocked(edit_file(Some("s3"), None, "a.txt")), "400 lines in the repo still count after an outside edit");
+    // a file a Bash command writes by name counts like an edited one, and Bash itself is never blocked
+    std::fs::write(format!("{repo}/viabash.txt"), "line\n".repeat(400)).unwrap();
+    let bash = |agent: &str, cmd: &str| {
+        let p = json!({"tool_name": "Bash", "cwd": repo, "agent_id": agent, "tool_input": {"command": cmd}});
+        run_forced("uncommitted-guard", &p, &e)
+    };
+    assert!(!blocked(bash("s4", "echo hi > viabash.txt")), "Bash only records");
+    assert!(blocked(edit_file(Some("s4"), None, "a.txt")), "the Bash-written file counts for s4");
+    assert!(!blocked(bash("s4", "git commit -am x")), "a commit by Bash is never blocked");
+    // the cwd is a SUBDIRECTORY of the repository: the pathspecs are relative to the top, so git must run from the top
+    std::fs::create_dir_all(format!("{repo}/sub")).unwrap();
+    std::fs::write(format!("{repo}/sub/s.txt"), "line\n".repeat(400)).unwrap();
+    let sub = format!("{repo}/sub");
+    let in_sub = |file: &str| {
+        let p = json!({"tool_name": "Edit", "cwd": sub, "agent_id": "s5", "tool_input": {"file_path": file}});
+        run_forced("uncommitted-guard", &p, &e)
+    };
+    assert!(!blocked(in_sub("s.txt")), "the first edit of sub/s.txt is judged on the files edited before it");
+    assert!(blocked(in_sub("s.txt")), "400 untracked lines under a subdirectory cwd count");
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "sub"]);
+    std::fs::write(format!("{repo}/sub/s.txt"), "edit\n".repeat(400)).unwrap();
+    assert!(blocked(in_sub("s.txt")), "400 edited tracked lines under a subdirectory cwd count");
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
 }
 
@@ -4558,6 +4646,114 @@ mod afk_mode {
         crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
     }
 
+    /// The same fixture as `live_teammate`, but the tracker row is a teammate that ended its turn (idle between turns: not gone, not
+    /// stopped, no call open), its transcript fresh.
+    fn idle_teammate(h: &str, name: &str, finished: bool) {
+        live_teammate(h, name);
+        let id = "a000000000000001";
+        let rel = format!("{h}/.claude/projects/p/s1/subagents/agent-{id}.jsonl");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        std::fs::write(&rel, format!("{}\n", json!({"type": "assistant", "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "waiting for the lead"}]}}))).unwrap();
+        let mut st: crate::agents::State = serde_json::from_str(&std::fs::read_to_string(format!("{h}/.anti-hall/agent-tracker/state.json")).unwrap()).unwrap();
+        let a = st.agents.get_mut(id).unwrap();
+        a.kind = "teammate".into();
+        a.name = name.into();
+        a.finished = finished;
+        a.last_output_ms = now;
+        std::fs::write(format!("{h}/.anti-hall/agent-tracker/state.json"), serde_json::to_string(&st).unwrap()).unwrap();
+    }
+
+    /// Slice B1: a task owned by a teammate that is idle between turns is attended (it is alive, only waiting for its next message), so
+    /// no-stop does not name it; once the teammate is stopped (finished) the task is idle work again.
+    #[test]
+    fn no_stop_does_not_name_a_task_owned_by_an_idle_live_teammate() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        for (finished, held) in [(false, false), (true, true)] {
+            let h = home(if finished { "afk-nostop-idle-stopped" } else { "afk-nostop-idle-live" });
+            drained();
+            idle_teammate(&h, "integ-0331", finished);
+            task_rec(&h, "1", json!({"subject": "[P0] release all", "status": "in_progress", "owner": "integ-0331"}));
+            run(&h, "UserPromptSubmit", json!({"prompt": "no stopping"}), &[]);
+            let o = out(&run(&h, "Stop", json!({}), &[]));
+            assert_eq!(o.contains("release all"), held, "finished={finished}: {o}");
+            crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+        }
+    }
+
+    /// Slice B6: the idle-agent sweep names (and orders stopped) only a teammate the tracker shows alive between turns. One the tracker
+    /// followed but knows as stopped, and one it has no row for while it follows others (removed), are not named; a teammate idle in the
+    /// tracker is. (A tracker with no rows proves nothing: the transcript's finding stands, as every older case shows.)
+    #[test]
+    fn the_idle_sweep_does_not_name_a_removed_or_stopped_teammate() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        // (tracker row name, row finished) -> whether "integ-0331" is named
+        for (tag, row, finished, named) in [("norows", "", false, true), ("alive", "integ-0331", false, true), ("stopped", "integ-0331", true, false), ("removed", "someone-else", false, false)] {
+            let h = home(&format!("sweep-b6-{tag}"));
+            if !row.is_empty() {
+                idle_teammate(&h, row, finished);
+            }
+            let t = |ts: &str| ts.to_string();
+            let spawn = json!({"type": "assistant", "timestamp": t("2026-09-21T13:00:00.000Z"), "message": {"content": [{"type": "tool_use", "id": "toolu_sp1", "name": "Agent", "input": {"description": "d", "name": "integ-0331"}}]}});
+            let res = json!({"type": "user", "timestamp": t("2026-09-21T13:00:01.000Z"), "toolUseResult": {"agent_id": "ainteg-0331-4e73c1cee12244e6", "name": "integ-0331", "status": "teammate_spawned", "teammate_id": "integ-0331@team"}, "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_sp1", "content": "Spawned"}]}});
+            let idle = json!({"type": "user", "timestamp": t("2026-09-21T13:53:20.500Z"), "message": {"content": "Another Claude session sent a message:\n<teammate-message teammate_id=\"integ-0331\" color=\"blue\">\n{\"from\":\"integ-0331\",\"idleReason\":\"available\",\"timestamp\":\"2026-09-21T13:53:20.000Z\",\"type\":\"idle_notification\"}\n</teammate-message>"}});
+            std::fs::write(format!("{h}/t.jsonl"), format!("{spawn}\n{res}\n{idle}\n")).unwrap();
+            let p = json!({"cwd": h, "hook_event_name": "UserPromptSubmit", "prompt": "continue", "session_id": "s1", "transcript_path": format!("{h}/t.jsonl")});
+            let pairs = ["HOME", "ANTIHALL_TEST_ISOLATION", "ANTIHALL_TEST_NOW_MS", "ANTIHALL_INGEST_DRY_RUN", "ANTIHALL_IDLE_ORDER"]
+                .iter()
+                .zip([h.as_str(), "1", "1790000000000", "1", "0"])
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<Vec<_>>();
+            let o = format!("{:?}", crate::script::run_forced("idle-agent-sweep", &p, &Value::Null, "UserPromptSubmit", &RequestEnv::from_pairs(pairs)));
+            assert_eq!(o.contains("integ-0331"), named, "{tag}: {o}");
+            crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+        }
+    }
+
+    /// Slice B8: a teammate that handed a wait to its lead and went idle is one condition, one signal. With the tracker following agents
+    /// that signal is false_claim (the sweep's waiting order stands down); with no tracker rows the sweep's order speaks as before.
+    #[test]
+    fn a_handed_off_wait_is_one_signal_not_two() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        for (tag, row, order) in [("norows", false, true), ("tracked", true, false)] {
+            let h = home(&format!("sweep-b8-{tag}"));
+            if row {
+                idle_teammate(&h, "integ-0331", false);
+                // the tracker owns the signal only when its row's last line is a claim (agent row `claim`, read from the agent's own transcript)
+                let line = json!({"type": "assistant", "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "Sent the lead: waiting on the release pipeline; wake me when done."}]}});
+                std::fs::write(format!("{h}/.claude/projects/p/s1/subagents/agent-a000000000000001.jsonl"), format!("{line}\n")).unwrap();
+            }
+            task_rec(&h, "9", json!({"subject": "[P2] unrelated", "status": "pending", "owner": "someone"}));
+            let spawn = json!({"type": "assistant", "timestamp": "2026-09-21T13:00:00.000Z", "message": {"content": [{"type": "tool_use", "id": "toolu_sp1", "name": "Agent", "input": {"description": "d", "name": "integ-0331"}}]}});
+            let res = json!({"type": "user", "timestamp": "2026-09-21T13:00:01.000Z", "toolUseResult": {"agent_id": "ainteg-0331-4e73c1cee12244e6", "name": "integ-0331", "status": "teammate_spawned", "teammate_id": "integ-0331@team"}, "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_sp1", "content": "Spawned"}]}});
+            let idle = json!({"type": "user", "timestamp": "2026-09-21T13:33:20.500Z", "message": {"content": "Another Claude session sent a message:\n<teammate-message teammate_id=\"integ-0331\" color=\"blue\">\n{\"from\":\"integ-0331\",\"timestamp\":\"2026-09-21T13:33:20.000Z\",\"type\":\"idle_notification\"}\n</teammate-message>"}});
+            std::fs::write(format!("{h}/t.jsonl"), format!("{spawn}\n{res}\n{idle}\n")).unwrap();
+            let p = json!({"cwd": h, "hook_event_name": "UserPromptSubmit", "prompt": "continue", "session_id": "s1", "transcript_path": format!("{h}/t.jsonl")});
+            let pairs = ["HOME", "ANTIHALL_TEST_ISOLATION", "ANTIHALL_TEST_NOW_MS", "ANTIHALL_INGEST_DRY_RUN"]
+                .iter()
+                .zip([h.as_str(), "1", "1790000000000", "1"])
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<Vec<_>>();
+            let o = format!("{:?}", crate::script::run_forced("idle-agent-sweep", &p, &Value::Null, "UserPromptSubmit", &RequestEnv::from_pairs(pairs)));
+            assert_eq!(o.contains("saying they wait on background work"), order, "{tag}: {o}");
+            crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+        }
+    }
+
+    /// Slice B2: a task blocked by a native blockedBy that is still open is not idle work either (task-guard and the idle gate read it
+    /// the same way); the open blocker itself is named.
+    #[test]
+    fn no_stop_does_not_name_a_task_with_an_open_native_blocker() {
+        let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
+        let h = home("afk-nostop-blockedby");
+        drained();
+        task_rec(&h, "1", json!({"subject": "[P1] blocked child", "status": "pending", "blockedBy": ["2"]}));
+        task_rec(&h, "2", json!({"subject": "[P1] free blocker", "status": "pending"}));
+        run(&h, "UserPromptSubmit", json!({"prompt": "no stopping"}), &[]);
+        let o = out(&run(&h, "Stop", json!({}), &[]));
+        assert!(o.contains("free blocker") && !o.contains("blocked child"), "{o}");
+        crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+    }
+
     /// #844 item 1, the shape of the reported loop: the owner is an in-process teammate (a `teammate_spawned` launch, the team-mode
     /// shape) that the transcript shows running and the tracker has no row for. Its task is covered; a free task still is not.
     #[test]
@@ -4971,7 +5167,8 @@ mod afk_mode {
         let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
         let h = home("afk-q-stop");
         drained();
-        let q = json!({"last_assistant_message": "Shall I proceed?"});
+        // a plain question; "Shall I ...?" is an offer of work (afk.offer_res) and is counted as action=offer, not nudged
+        let q = json!({"last_assistant_message": "Which of the two options is correct?"});
         assert!(out(&run(&h, "Stop", q.clone(), &[])).is_empty(), "not AFK");
         run(&h, "UserPromptSubmit", json!({"prompt": "afk"}), &[]);
         assert!(out(&run(&h, "Stop", json!({"last_assistant_message": "Done."}), &[])).is_empty());
@@ -5326,13 +5523,14 @@ fn a_digest_line_whose_rule_switch_is_off_is_left_out_and_all_on_keeps_every_lin
     let mut checked = 0;
     for r in rows.iter().filter(|r| r["tier"] == "essential") {
         let src = r["source"].as_str().unwrap();
-        let line = digest_of(src, "claude");
         let hosts = r.get("hosts").and_then(|v| v.as_array()).map(|a| a.iter().any(|h| h == "claude")).unwrap_or(true);
-        if hosts {
-            assert!(all.contains(&line), "all on: {} missing", r["id"]);
+        if !hosts {
+            continue; // a Codex-only row has no Claude digest line (its own test is below)
         }
+        let line = digest_of(src, "claude");
+        assert!(all.contains(&line), "all on: {} missing", r["id"]);
         let setting = r["setting"].as_str().unwrap_or_default();
-        if setting.is_empty() || !hosts {
+        if setting.is_empty() {
             continue;
         }
         for one in setting.split(defaults::text("guard_rules.setting_sep")) {
@@ -5801,14 +5999,23 @@ mod idle_rule_counters {
                 }
             }
         };
+        // Task #1 is "listed" when `#1` appears as its own id (`#1` followed by a digit is another task). The visible block line is cut
+        // near 115 units (idle_rule.what_lapsed), so with an idle task also listed the lapsed ids reach only the saved details file:
+        // the check reads the visible text and that file, which every block rewrites.
+        let lists_one = |out: &str| {
+            let dir = format!("{h}/.anti-hall/block-details");
+            let saved: String = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|f| std::fs::read_to_string(f.path()).ok()).collect();
+            let all = format!("{out}\n{saved}");
+            all.match_indices("#1").any(|(i, _)| !all[i + 2..].starts_with(|ch: char| ch.is_ascii_digit()))
+        };
         let first = run();
-        assert!(first.contains("#9") && !first.contains("#1 "), "inside the owner hold: {first}");
+        assert!(first.contains("#9") && !lists_one(&first), "inside the owner hold: {first}");
         age();
         let second = run();
-        assert!(second.contains("#9") && !second.contains("#1 "), "the owner hold lapsed, the blocked_on hold starts fresh: {second}");
+        assert!(second.contains("#9") && !lists_one(&second), "the owner hold lapsed, the blocked_on hold starts fresh: {second}");
         age();
         let third = run();
-        assert!(third.contains("#1 "), "past both spans the task is listed: {third}");
+        assert!(lists_one(&third), "past both spans the task is listed: {third}");
     }
 }
 

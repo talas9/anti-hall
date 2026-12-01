@@ -320,6 +320,24 @@ fn wait_for_daemon_native_block(e: &Env, args: &[&str], payload: &str, extra: &[
     panic!("control: the warm daemon did not answer the guard natively");
 }
 
+/// #885: on the dispatcher path, an engine that cannot answer (an unwritable state directory: not even the spawn lock can be created,
+/// so no daemon can start) is no verdict. A force push (a hold class of dispatch.capacity_hold) is held with the capacity notice,
+/// exit 2, never let through with exit 0; a read-only call passes.
+#[test]
+fn the_dispatcher_holds_a_force_push_when_no_daemon_can_start_and_passes_a_read_only_call() {
+    let e = Env::new("nodir");
+    let map = e.map(&[]);
+    let args = ["hook", "--event", "PreToolUse", "--fallback-map", map.to_str().unwrap()];
+    let extra = [("AH_ENGINE_DIR", "/nonexistent/ah-e2e/x")];
+    let hold = ah_engine::defaults::text("dispatch.msg_capacity_hold");
+    let hold_lead = hold.split('{').next().unwrap_or("").trim().to_string();
+    assert!(!hold_lead.is_empty());
+    let (code, out, err) = e.run_with(&args, false, &bash("git push --force origin main", &e.dir), true, &extra);
+    assert!(code == 2 && out.is_empty() && err.contains(&hold_lead), "a force push is held: {code} {out:?} {err:?}");
+    let (code, out, err) = e.run_with(&args, false, &bash("git status", &e.dir), true, &extra);
+    assert_eq!(code, 0, "a read-only call passes: {out:?} {err:?}");
+}
+
 #[test]
 fn the_built_in_check_blocks_in_process_and_through_the_daemon() {
     let e = Env::new("block");
@@ -1023,8 +1041,11 @@ fn two_clients_with_different_environments_get_answers_for_their_own() {
     let p = bash(&["git push", "--force origin main"].join(" "), &e.dir);
     let off = [("ANTIHALL_GIT_GUARD", "0")];
     let stable_text = [("ANTIHALL_REPEAT_HINT", "0")];
-    // the first call starts the daemon (with the switch off in ITS environment) and is answered through Node: allowed
-    assert_eq!(e.run_with(&args, false, &p, true, &off).0, 0);
+    // the first call starts the daemon (with the switch off in ITS environment). It is a read-only call: a busy engine (daemon still
+    // starting, machine loaded) holds a risky one such as the push below, and this call is only here to give the daemon its environment
+    let warm = bash("echo warm", &e.dir);
+    let first = e.run_with(&args, false, &warm, true, &off);
+    assert_eq!(first.0, 0, "the first call, switch off in its environment: {first:?}");
     // wait until the daemon answers (bounded polling; not an assertion about speed)
     let mut up = false;
     for _ in 0..200 {

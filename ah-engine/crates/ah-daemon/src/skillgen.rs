@@ -536,7 +536,7 @@ fn sub_skill(host: &str, a: &str) -> Skill {
         for e in ss {
             let (sec, key) = (e.value.str_field("section"), e.value.str_field("key"));
             let d = e.value.get("default").map(|v| v.to_json().to_string()).unwrap_or_default();
-            let doc = settings_cli_description(&sec, &key).unwrap_or_else(|| e.doc.to_string());
+            let doc = settings_cli_description(sec, key).unwrap_or_else(|| e.doc.to_string());
             crate::discard::harmless(writeln!(o, "- `{sec}.{key}` = {d}: {}", short(&doc))); // keep: formatting into a String cannot fail
         }
         o.push('\n');

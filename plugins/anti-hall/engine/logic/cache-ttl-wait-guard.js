@@ -56,7 +56,7 @@ function cwBash(input, limit) {
 // cache_wait.home_forms that starts with `~` expands only unquoted at the start of a word; one that starts with `$` expands unquoted or
 // inside double quotes, never inside single quotes. Quotes are removed; nothing else is expanded.
 function cwShellWords(cmd) {
-  var forms = ah.cfg('cache_wait.home_forms'), home = ah.home(), out = [], cur = '', has = false, q = null, n = cmd.length;
+  var forms = ah.cfg('cache_wait.home_forms'), home = ah.home(), out = [], cur = [], has = false, q = null, n = cmd.length;
   home = typeof home === 'string' ? home.replace(/\/+$/, '') : '';
   var form = function (i, dollar) {
     if (home === '') return null;
@@ -67,21 +67,21 @@ function cwShellWords(cmd) {
   };
   for (var i = 0; i < n; i++) {
     var c = cmd.charAt(i), m;
-    if (q === "'") { if (c === "'") q = null; else cur += c; continue; }
+    if (q === "'") { if (c === "'") q = null; else cur.push(c); continue; }
     if (q === '"') {
       if (c === '"') { q = null; continue; }
-      if (c === '\\' && i + 1 < n) { cur += cmd.charAt(++i); continue; }
-      if ((m = form(i, true)) !== null) { cur += home + '/'; i += m.length - 1; continue; }
-      cur += c; continue;
+      if (c === '\\' && i + 1 < n) { cur.push(cmd.charAt(++i)); continue; }
+      if ((m = form(i, true)) !== null) { cur.push(home + '/'); i += m.length - 1; continue; }
+      cur.push(c); continue;
     }
-    if (c === ' ' || c === '\t' || c === '\n') { if (has) out.push(cur); cur = ''; has = false; continue; }
+    if (c === ' ' || c === '\t' || c === '\n') { if (has) out.push(cur.join('')); cur = []; has = false; continue; }
     if (c === "'" || c === '"') { q = c; has = true; continue; }
-    if (c === '\\' && i + 1 < n) { cur += cmd.charAt(++i); has = true; continue; }
-    if (!has && (m = form(i, false)) !== null) { cur += home + '/'; i += m.length - 1; has = true; continue; }
-    if ((m = form(i, true)) !== null) { cur += home + '/'; i += m.length - 1; has = true; continue; }
-    cur += c; has = true;
+    if (c === '\\' && i + 1 < n) { cur.push(cmd.charAt(++i)); has = true; continue; }
+    if (!has && (m = form(i, false)) !== null) { cur.push(home + '/'); i += m.length - 1; has = true; continue; }
+    if ((m = form(i, true)) !== null) { cur.push(home + '/'); i += m.length - 1; has = true; continue; }
+    cur.push(c); has = true;
   }
-  if (has) out.push(cur);
+  if (has) out.push(cur.join(''));
   return out;
 }
 

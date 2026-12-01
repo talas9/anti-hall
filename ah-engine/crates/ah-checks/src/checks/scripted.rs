@@ -132,9 +132,6 @@ pub static COMPACT_ADVICE_GUARD: Scripted = Scripted::new("compact-advice-guard"
 /// `session-end-mcp-reaper`.
 pub static SESSION_END_MCP_REAPER: Scripted = Scripted::new("session-end-mcp-reaper", "mcp_reaper.summary");
 
-/// `verify-first` (UserPromptSubmit).
-pub static VERIFY_FIRST: Scripted = Scripted::new("verify-first", "verify_first.summary");
-
 /// `verify-first-orch` (SessionStart, the Claude hook entry).
 pub static VERIFY_FIRST_ORCH: Scripted = Scripted::new("verify-first-orch", "verify_first_orch.summary");
 

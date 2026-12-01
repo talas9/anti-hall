@@ -194,6 +194,7 @@ static CLIENT: AtomicBool = AtomicBool::new(false);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static CACHE_WRITES: AtomicBool = AtomicBool::new(false);
 static AFTER_TO_DAEMON: AtomicBool = AtomicBool::new(false);
+static AFTER_IN_BACKGROUND: AtomicBool = AtomicBool::new(false);
 
 /// Make [`init`] read the daemon's snapshot cache (the thin hook client) instead of parsing the plugin's files. Call before
 /// the first read.
@@ -241,11 +242,110 @@ pub fn leave_after_load_to_daemon() {
     AFTER_TO_DAEMON.store(true, Ordering::SeqCst);
 }
 
+/// Let a long-lived process (the daemon) do the work after its FIRST load ([`load::after`]) on a thread of its own when
+/// `defaults_load.after_load_background` is 1, so the load returns before it: on a fresh state directory that work writes and
+/// syncs every defaults file of the last-known-good copy (about 0.6 s alone, several seconds with many daemons starting at once),
+/// and a daemon that is still doing it has not reached its accept loop, so every guard call that waits for it runs out of its cold
+/// wait (`client.cold_guard_wait_ms`) and is held as load (#885). Only the first load is moved: a reload does that work inline,
+/// except while the first load's work is still running, when it is queued behind it (see [`Handoff`]); two loads never write the
+/// last-known-good copy at once. Call before the first read.
+pub fn after_load_in_background() {
+    AFTER_IN_BACKGROUND.store(true, Ordering::SeqCst);
+}
+
+/// One load's after-work ([`load::after`]).
+struct AfterJob {
+    report: load::Report,
+    root: PathBuf,
+}
+
+/// Serializes the after-work of every load without making a reload wait for the first load's background work: while that work
+/// runs (`busy`), a reload's job is queued and the background thread runs it next, in arrival order; otherwise the reload runs its
+/// job inline under the same lock. A reload that waited instead (the lock alone) held its caller (`ctl reload`, the rules watcher)
+/// for the whole first last-known-good write, which on a loaded machine outlived `client.ctl_timeout_ms`, so the reload was
+/// answered with nothing (#885). Jobs are never merged: each load's fallback notes are logged. Only the first load starts a
+/// background run, so the queue holds at most the reloads of that window.
+struct Handoff<J> {
+    busy: bool,
+    jobs: std::collections::VecDeque<J>,
+}
+
+impl<J> Handoff<J> {
+    const fn new() -> Handoff<J> {
+        Handoff { busy: false, jobs: std::collections::VecDeque::new() }
+    }
+}
+
+static AFTER_QUEUE: std::sync::Mutex<Handoff<AfterJob>> = std::sync::Mutex::new(Handoff::new());
+
+fn lock_handoff<J>(q: &std::sync::Mutex<Handoff<J>>) -> std::sync::MutexGuard<'_, Handoff<J>> {
+    q.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Run the work now (`inline`), under the queue's lock, unless a background run is in flight: then queue its job (`job`) for that
+/// run. True when queued.
+fn hand_off<J>(q: &std::sync::Mutex<Handoff<J>>, job: impl FnOnce() -> J, inline: impl FnOnce()) -> bool {
+    let mut g = lock_handoff(q);
+    if g.busy {
+        g.jobs.push_back(job());
+        return true;
+    }
+    inline();
+    false
+}
+
+/// Mark a background run in flight with `job` as its first job; [`drain`] then runs it.
+fn begin_background<J>(q: &std::sync::Mutex<Handoff<J>>, job: J) {
+    let mut g = lock_handoff(q);
+    g.busy = true;
+    g.jobs.push_back(job);
+}
+
+/// The background run: every queued job in order, outside the lock; the run ends (`busy` cleared) only under the lock with the
+/// queue empty, so a job queued meanwhile is never left behind.
+fn drain<J>(q: &std::sync::Mutex<Handoff<J>>, run: impl Fn(&J)) {
+    loop {
+        let job = {
+            let mut g = lock_handoff(q);
+            match g.jobs.pop_front() {
+                Some(j) => j,
+                None => {
+                    g.busy = false;
+                    return;
+                }
+            }
+        };
+        run(&job);
+    }
+}
+
+fn run_after(job: &AfterJob) {
+    load::after(&job.report, &job.root);
+}
+
+/// Whether this load's after-work goes to a thread of its own: only the first load of a process that asked for it
+/// ([`after_load_in_background`]) with the switch at 1. The request is consumed by the first load whatever the switch says, so
+/// every later load (a reload) is inline.
+fn after_in_background(switch: u64) -> bool {
+    AFTER_IN_BACKGROUND.swap(false, Ordering::SeqCst) && switch == 1
+}
+
 /// What follows a load that may write (the daemon, a client that parsed the files): log its fallbacks, keep the
 /// last-known-good copy. In-process tests and one-off commands write nothing.
 fn after_load(report: &load::Report, root: &Path) {
     if CACHE_WRITES.load(Ordering::SeqCst) && !(AFTER_TO_DAEMON.load(Ordering::SeqCst) && env_var("nospawn").is_none()) {
-        load::after(report, root);
+        let job = || AfterJob { report: report.clone(), root: root.to_path_buf() };
+        if after_in_background(num("defaults_load.after_load_background")) {
+            begin_background(&AFTER_QUEUE, job());
+            let spawned = std::thread::Builder::new().name("ah-defaults-after".into()).spawn(|| drain(&AFTER_QUEUE, run_after));
+            if crate::discard::logged_ok("defaults_after_load_thread", spawned).is_none() {
+                // no thread: do the work here, so the run ends and no later reload is queued for a run that never comes
+                drain(&AFTER_QUEUE, run_after);
+            }
+            return;
+        }
+        // the report is cloned only when the job is queued; an inline run borrows the caller's
+        hand_off(&AFTER_QUEUE, job, || load::after(report, root));
     }
 }
 
@@ -690,6 +790,57 @@ pub fn all() -> Arc<[&'static Entry]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #885 P2: `defaults_load.after_load_background` 0 keeps the first load's after-work (the last-known-good write) inline, and
+    /// with it at 1 only the first load goes to a thread: a reload is always inline.
+    #[test]
+    fn only_the_first_load_writes_in_the_background_and_the_switch_at_zero_keeps_it_inline() {
+        after_load_in_background();
+        assert!(!after_in_background(0), "the switch at 0: the first load writes inline");
+        assert!(!after_in_background(1), "the request was consumed by the first load: a reload writes inline");
+        after_load_in_background();
+        assert!(after_in_background(1), "the switch at 1: the first load writes in the background");
+        assert!(!after_in_background(1), "a reload after it writes inline");
+    }
+
+    /// #885: a reload that arrives while the first load's background after-work runs is queued behind it and returns at once (it
+    /// never waits for that work: `ctl reload` answered nothing past client.ctl_timeout_ms); the run then does both jobs in order,
+    /// ends, and the next reload runs inline.
+    #[test]
+    fn a_reload_during_the_background_first_load_is_queued_not_waited_for_and_runs_after_it_in_order() {
+        use std::sync::{Arc, Mutex, mpsc};
+        static Q: Mutex<Handoff<u32>> = Mutex::new(Handoff::new());
+        let done: Arc<Mutex<Vec<u32>>> = Arc::default();
+        let (release, gate) = mpsc::channel::<()>();
+        let (started_tx, started) = mpsc::channel::<()>();
+        begin_background(&Q, 1);
+        let worker = {
+            let done = Arc::clone(&done);
+            std::thread::spawn(move || {
+                drain(&Q, |j| {
+                    if *j == 1 {
+                        started_tx.send(()).unwrap();
+                        gate.recv().unwrap(); // the first load's work is still running until released
+                    }
+                    done.lock().unwrap().push(*j);
+                })
+            })
+        };
+        started.recv().unwrap();
+        let ran_inline = Arc::new(Mutex::new(false));
+        let r = Arc::clone(&ran_inline);
+        // returns while job 1 is still blocked: had it waited, this line would deadlock before `release` is sent
+        assert!(hand_off(&Q, || 2, move || *r.lock().unwrap() = true), "queued behind the background run");
+        assert!(!*ran_inline.lock().unwrap(), "a queued reload does not run inline");
+        assert!(done.lock().unwrap().is_empty(), "nothing finished yet: the reload did not wait");
+        release.send(()).unwrap();
+        worker.join().unwrap();
+        assert_eq!(*done.lock().unwrap(), vec![1, 2], "both jobs, in arrival order");
+        assert!(!lock_handoff(&Q).busy, "the run ended with the queue empty");
+        let d = Arc::clone(&done);
+        assert!(!hand_off(&Q, || 3, move || d.lock().unwrap().push(3)), "after the run a reload is inline");
+        assert_eq!(*done.lock().unwrap(), vec![1, 2, 3]);
+    }
 
     #[test]
     fn cache_drops_the_previous_generation_when_the_defaults_change() {

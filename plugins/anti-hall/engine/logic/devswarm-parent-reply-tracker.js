@@ -1,6 +1,6 @@
 // check = "devswarm-parent-reply-tracker" (PostToolUse on Bash): a Primary's reply tracker. It never prints; it records that the Primary
 // answered a child. Answers what the Node hook answers: silent for every call it ignores (the switch is off, this is a child workspace,
-// the payload is not an object, the tool is not Bash, the command does not hold both the `devswarm` and `send` words, no project key
+// the payload is not an object, the tool is not Bash, the command holds neither the `devswarm` and `send` words nor another send_forms set (`mesh` and `send`), no project key
 // for the payload's working directory, DevSwarm inactive with no summary of the project); the send receipts of this turn's window
 // credited as reply records (the project's `<key>-replies.json`, appended as Node appends); else the send's own JSON line: a direct,
 // sent, non-question send (or one that answers) recorded as a reply, anything else silent. Where Node only logs to ~/.devswarm/parent-inbox.log (a response with
@@ -12,7 +12,8 @@
 'use strict';
 
 function rtLooksLikeSend(c) {
-  return ah.cfg('devswarm_gates.send_words').every(function (w) { return new RegExp('\\b' + w + '\\b', 'i').test(c); });
+  var sets = [ah.cfg('devswarm_gates.send_words')].concat(ah.cfg('devswarm_gates.send_forms'));
+  return sets.some(function (ws) { return ws.every(function (w) { return new RegExp('\\b' + w + '\\b', 'i').test(c); }); });
 }
 
 // `parseSendResponse(text)`: the last line that parses to an object whose action is `send`, or null.

@@ -118,6 +118,23 @@ fn the_decision_table_holds_for_a_subagent_on_both_hosts() {
     }
 }
 
+/// A1: AH-verifier runs suites at a commit; the exempt list (lane_test.exempt_agent_types) is matched without the plugin prefix and
+/// without case. Every other subagent, including AH-worker, is still held.
+#[test]
+fn the_verifier_may_run_a_suite_and_the_worker_may_not() {
+    let call = |agent: &str| {
+        let mut p = payload("cargo test --workspace", "subagent");
+        p["agent_type"] = json!(agent);
+        run(&["check", "lane-test-guard"], &[], &p.to_string()).0
+    };
+    for ok in ["anti-hall:AH-verifier", "AH-verifier", "anti-hall:ah-verifier"] {
+        assert_eq!(call(ok), 0, "{ok} must be allowed");
+    }
+    for held in ["anti-hall:AH-worker", "AH-worker", "general-purpose", "anti-hall:AH-verifier-x", "other:AH-verifier"] {
+        assert_eq!(call(held), 2, "{held} must still be held");
+    }
+}
+
 /// #621: with guards.laneTestLockBoundOnly off every suite-scale runner is blocked as before; a lock-bound runner is blocked either way.
 #[test]
 fn lock_bound_only_off_blocks_the_lock_free_runners_too() {

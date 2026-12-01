@@ -21,6 +21,7 @@ use crate::checks::runner::lit_re;
 use crate::defaults::{self, V};
 use serde_json::Value;
 use std::cell::Cell;
+use std::collections::HashMap;
 
 /// `coerceBoolToken` after the trim `coerceValue` does: `None` when the string is empty or not an on/off word.
 pub fn token(raw: &str) -> Option<bool> {
@@ -51,13 +52,56 @@ pub(crate) fn coerce_json(v: &Value) -> Option<bool> {
     }
 }
 
-/// Read a JSON object file under the home directory; `None` when absent, unreadable, not JSON or not an object.
+/// One parsed settings file (`None` when absent or unreadable), by path.
+type FileCacheMap = HashMap<String, Option<serde_json::Map<String, Value>>>;
+
+thread_local! {
+    /// The settings files one script call has read, by path: `Some` only while a call runs ([`file_cache_begin`]). One call resolves
+    /// ten or more settings, each of which read and parsed the same `settings.json` again (an open, a read and a parse apiece).
+    static FILE_CACHE: std::cell::RefCell<Option<FileCacheMap>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Start sharing the settings files read on this thread until [`file_cache_end`] (one script call).
+pub fn file_cache_begin() {
+    FILE_CACHE.with(|c| *c.borrow_mut() = Some(HashMap::new()));
+}
+
+/// Stop sharing, and forget what was read.
+pub fn file_cache_end() {
+    FILE_CACHE.with(|c| *c.borrow_mut() = None);
+}
+
+/// Forget what was read but keep sharing: called when the call writes under the state directory, so a later read sees its own write.
+pub fn file_cache_clear() {
+    FILE_CACHE.with(|c| {
+        if let Some(m) = c.borrow_mut().as_mut() {
+            m.clear();
+        }
+    });
+}
+
+/// Read a JSON object file under the home directory; `None` when absent, unreadable, not JSON or not an object. Within a script call
+/// ([`file_cache_begin`]) a file is read once.
 pub fn read_object(st: &Settings, rel: &str) -> Option<serde_json::Map<String, Value>> {
     if st.home.is_empty() {
         return None;
     }
+    let path = format!("{}/{rel}", st.home);
+    if let Some(hit) = FILE_CACHE.with(|c| c.borrow().as_ref().and_then(|m| m.get(&path).cloned())) {
+        return hit;
+    }
+    let got = read_object_file(&path);
+    FILE_CACHE.with(|c| {
+        if let Some(m) = c.borrow_mut().as_mut() {
+            m.insert(path, got.clone());
+        }
+    });
+    got
+}
+
+fn read_object_file(path: &str) -> Option<serde_json::Map<String, Value>> {
     // Node reads the file as UTF-8 with replacement characters, so invalid bytes do not make it unreadable there.
-    let txt = String::from_utf8_lossy(&std::fs::read(format!("{}/{rel}", st.home)).ok()?).into_owned();
+    let txt = String::from_utf8_lossy(&std::fs::read(path).ok()?).into_owned();
     // read the way JavaScript reads it: a number outside the f64 range (`1e400`) invalidates that one key (it reads as `null`), never the file
     match super::jsdiff::parse_settings_as_js(&txt) {
         Some((Value::Object(o), _)) => Some(o),
@@ -573,6 +617,30 @@ mod tests {
         let o = read_object(&st, defaults::text("guardkit.settings_file")).unwrap();
         assert_eq!(o["ok"], Value::Bool(true));
         assert_eq!(o["a"]["x"], Value::Null);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn the_settings_file_cache_is_per_call_so_an_edit_between_calls_is_seen() {
+        let home = crate::testtmp::path(format!("ah-fcache-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".anti-hall")).unwrap();
+        let rel = defaults::text("guardkit.settings_file");
+        let file = format!("{}/{rel}", home.display());
+        let st = Settings { home: home.to_str().unwrap().to_string(), env: Default::default() };
+        std::fs::write(&file, r#"{"v":1}"#).unwrap();
+        file_cache_begin();
+        assert_eq!(read_object(&st, rel).unwrap()["v"], 1);
+        std::fs::write(&file, r#"{"v":2}"#).unwrap();
+        assert_eq!(read_object(&st, rel).unwrap()["v"], 1, "inside one call the file is read once");
+        file_cache_clear();
+        assert_eq!(read_object(&st, rel).unwrap()["v"], 2, "a write by the call clears what it read");
+        std::fs::write(&file, r#"{"v":3}"#).unwrap();
+        file_cache_end();
+        file_cache_begin();
+        assert_eq!(read_object(&st, rel).unwrap()["v"], 3, "the next call sees the edit made between calls");
+        file_cache_end();
+        std::fs::write(&file, r#"{"v":4}"#).unwrap();
+        assert_eq!(read_object(&st, rel).unwrap()["v"], 4, "outside a call nothing is cached");
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

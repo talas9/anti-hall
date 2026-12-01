@@ -236,7 +236,7 @@ fn a_submodule_whose_branch_is_checked_out_elsewhere_is_repaired_detached_at_the
 
 #[test]
 fn a_prose_scope_brief_keeps_only_its_path_globs() {
-    let wt = std::env::temp_dir().join(format!("ah-scope-{}", std::process::id()));
+    let wt = crate::testtmp::path(format!("ah-scope-{}", std::process::id()));
     std::fs::create_dir_all(wt.join("src")).unwrap();
     std::fs::write(wt.join("Cargo.toml"), "").unwrap();
     let w = wt.to_str().unwrap();
@@ -247,5 +247,7 @@ fn a_prose_scope_brief_keeps_only_its_path_globs() {
     assert_eq!(re_scope("scope: src only", w), vec!["src/**".to_string()]);
     assert_eq!(re_scope("scope: Cargo.toml and src", w), vec!["Cargo.toml".to_string(), "src/**".to_string()]);
     assert!(re_scope("scope: nothing matching here", w).is_empty());
+    // a planned NEW root file (not on disk yet) is kept as a literal path; a parenthetical aside and an abbreviation are not
+    assert_eq!(re_scope("scope: NEWDOC.md, `notes.txt` and src (Next.js 16, e.g. later)", w), vec!["NEWDOC.md".to_string(), "notes.txt".to_string(), "src/**".to_string()]);
     crate::discard::harmless(std::fs::remove_dir_all(&wt)); // keep: cleanup
 }

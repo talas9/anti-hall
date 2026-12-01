@@ -68,7 +68,7 @@ value = ["grep", "sed", "awk"]
 
 [command.read_only_subcommands]
 doc = "Exact gh/git argv prefixes exempt from heavy-command delegation, including broad remote_block groups. Each shell segment and substitution is still checked; clone, builds, suites and wide scans keep their existing rules."
-value = { gh = ["release view", "release list", "run list", "run view", "pr checks"], git = ["fetch", "ls-remote"] }
+value = { gh = ["release view", "release list", "run list", "run view", "pr checks"], git = ["ls-remote"] }
 
 [command.read_only_global_value_flags]
 doc = "gh global options taking a value before a read-only subcommand; git uses its existing global-option parser."
@@ -202,8 +202,8 @@ doc = "git global options that take a value."
 value = ["-c", "-C", "--namespace", "--super-prefix", "--exec-path", "--config-env", "--git-dir", "--work-tree"]
 
 [command.git_fetch_dangerous_flags]
-doc = "git fetch options that rewrite or delete local refs."
-value = ["--prune", "-p", "--prune-tags", "--force", "-f"]
+doc = "git fetch options that rewrite local refs (--prune and -p only delete remote-tracking refs, so a routine fetch --prune is not held)."
+value = ["--prune-tags", "--force", "-f"]
 
 [command.git_heavy_subs]
 doc = "git subcommands that are always heavy."
@@ -400,7 +400,7 @@ doc = "The kind of a state-changing remote command."
 value = "a command that changes a shared remote"
 
 [command.msg_heavy_pull]
-doc = "The kind of a git pull or fetch that is held in the main thread (it reads from a shared remote and changes only local state, but can stall on network or credentials). `git pull --ff-only` is not held."
+doc = "The kind of a git pull or fetch that is held in the main thread (it reads from a shared remote and changes only local state, but can stall on network or credentials). `git pull --ff-only` and a plain `git fetch` (no --prune/--force, no + or : refspec; command.js isSafeGitFetch) are not held, so a held fetch is one that rewrites or deletes local refs."
 value = "a git pull or fetch from a shared remote"
 
 [command.msg_heavy_plain]
@@ -727,7 +727,7 @@ value = "`hivecontrol workspace {kind}` is blocked."
 
 [command.msg_send_why]
 doc = "Why a native send is blocked."
-value = "anti-hall's shared mesh store is the only agent-initiated messaging transport; a delegated send writes the native queue identically."
+value = "anti-hall's shared mesh store is the only agent-initiated messaging transport."
 
 [command.msg_send_instead]
 doc = "What to do instead of a native send."
@@ -747,7 +747,7 @@ value = "a helper tried to drain the DevSwarm mailbox."
 
 [command.msg_mailbox_why]
 doc = "Why a subagent may not touch the mailbox."
-value = "A subagent that acks or reads advances the shared cursor, so the main thread silently misses mail (defect f0958b13fe2b)."
+value = "A subagent that acks or reads advances the shared cursor, so the main thread silently misses mail."
 
 [command.msg_mailbox_instead]
 doc = "What to do instead."
@@ -795,7 +795,7 @@ value = "a shell read of the raw DevSwarm inbox file is blocked."
 
 [command.msg_rawread_inbox_why]
 doc = "Why a raw inbox read is blocked."
-value = "It does not drain the queue, but bypasses the durable cursor, so messages get re-processed or skipped."
+value = "It bypasses the durable cursor, so messages get re-processed or skipped."
 
 [command.msg_rawread_inbox_instead]
 doc = "What to do instead of a raw inbox read."
@@ -811,7 +811,7 @@ value = "`hivecontrol workspace monitor` is blocked."
 
 [command.msg_dsread_monitor_why]
 doc = "Why monitor is blocked."
-value = "It is a long-poll with no default timeout: it hangs the shell until a message arrives and consumes the native queue."
+value = "It is a long-poll with no default timeout: it hangs the shell until a message arrives and consumes the queue."
 
 [command.msg_dsread_rm_what]
 doc = "Heading of the read-messages block."

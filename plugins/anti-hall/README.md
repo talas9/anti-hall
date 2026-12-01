@@ -90,6 +90,10 @@ Subagents shipped with the plugin (Codex uses the same `AH-<name>` names, see th
 | `anti-hall:AH-worker` | sonnet | one bounded implementation task, commit per item |
 | `anti-hall:AH-mechanic` | haiku | mechanical, well-specified edits only |
 | `anti-hall:AH-pr-babysitter` | sonnet | shepherd one PR to merge: checks, branch update, merge on green plus a GO review |
+| `anti-hall:AH-investigator` | opus | read-only root cause of a bug, failing test or anomaly: a proven cause or the missing evidence |
+| `anti-hall:AH-deployer` | opus | run a deploy or release only when the brief names it, via the project's own runbook, with drift and post-deploy checks |
+| `anti-hall:AH-verifier` | haiku | run one authoritative check and report raw counts and key output verbatim |
+| `anti-hall:AH-shipper` | haiku | push committed work and open or update one PR; never merges or force pushes |
 
 ## Documentation
 

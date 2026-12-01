@@ -139,6 +139,34 @@ fn a_block_is_exit_2_with_the_reason_on_stderr() {
     assert_eq!(code2, 2, "{err2}");
 }
 
+/// #885: concurrent force pushes on a fresh state directory, each asked once (no retry: the retry in `hook` is what hid this). The
+/// `hook` verb did not mark a guard event's call, so a cold start answered it at once on the unavailable path: exit 0, the push
+/// let through with one notice per session and silently after it. Each call now waits for the daemon it starts or finds starting;
+/// it is blocked by the git check, or, when the daemon cannot answer within the cold wait (a loaded machine), held as load. Never
+/// exit 0.
+#[test]
+fn a_cold_force_push_is_never_let_through() {
+    let e = Env::new("cold");
+    let payload = serde_json::json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/tmp", "session_id": "s",
+        "tool_input": {"command": format!("git {P} --force origin main")}})
+    .to_string();
+    let hold = ah_engine::defaults::text("dispatch.msg_capacity_hold");
+    let hold_lead = hold.split('{').next().unwrap_or("").trim().to_string();
+    let kids: Vec<_> = (0..4)
+        .map(|_| {
+            let mut ch = e.cmd().arg("hook").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            ch.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+            ch
+        })
+        .collect();
+    for ch in kids {
+        let o = ch.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(2), "a cold force push must be blocked or held, never let through: stderr={err}");
+        assert!(err.starts_with("\u{26d4} git safety: a force push was stopped.") || (!hold_lead.is_empty() && err.contains(&hold_lead)), "{err}");
+    }
+}
+
 #[test]
 fn benign_commands_and_other_tools_are_silent_exit_0() {
     let e = Env::new("allow");
@@ -839,6 +867,38 @@ fn an_inert_credit_mention_in_a_script_is_allowed_and_a_credited_message_literal
     }
     let (out, err, code) = e.hook_in("bash literal.sh", w);
     assert!(code == 2 && err.contains("literal.sh") && err.contains("line 3"), "credited literal: code={code} stdout={out} stderr={err}");
+}
+
+/// An inline -m message in a script run by path is judged like a direct commit's: a credit trailer in a second -m (spaced, glued
+/// quote, or --message=) blocks; prose that only says "co-author" is allowed. A compiled program (NUL byte) run by path is no
+/// script, but its printable runs are still scanned for the trailer.
+#[test]
+fn an_inline_credit_message_in_a_script_run_by_path_is_blocked_and_prose_is_allowed() {
+    let e = Env::new("inlinecredit");
+    let (work, _) = pushed_repo(&e);
+    let w = work.to_str().unwrap();
+    let body = |commit: String| format!("#!/bin/sh\n{commit}\n");
+    std::fs::write(work.join("spaced.sh"), body(format!("git commit -q --allow-empty -m x -m '{CO}'"))).unwrap();
+    std::fs::write(work.join("glued.sh"), body(format!("git commit -q --allow-empty -m\"x\" -m\"{CO}\""))).unwrap();
+    std::fs::write(work.join("long.sh"), body(format!("git commit -q --allow-empty --message=x --message=\"{CO}\""))).unwrap();
+    std::fs::write(work.join("prose.sh"), body("git commit -q --allow-empty -m 'feat: add co-author support' -m 'notes on the co-author field'".into())).unwrap();
+    let mut nul = vec![0u8, 1, 2, 0];
+    nul.extend_from_slice(format!("git commit -m x -m \"{CO}\"").as_bytes());
+    nul.extend_from_slice(&[0, 0xff, 0]);
+    std::fs::write(work.join("prog.bin"), nul).unwrap();
+    let mut clean = vec![0u8, 1, 2, 0];
+    clean.extend_from_slice(b"usage: prog --help for the co-author flag");
+    clean.extend_from_slice(&[0, 0xff, 0]);
+    std::fs::write(work.join("clean.bin"), clean).unwrap();
+    let _ = e.hook("echo warm");
+    for cmd in ["bash spaced.sh", "bash glued.sh", "bash long.sh", "./prog.bin"] {
+        let (out, err, code) = e.hook_in(cmd, w);
+        let file = cmd.rsplit(' ').next().unwrap().trim_start_matches("./");
+        assert!(code == 2 && err.contains(file), "{cmd}: blocked: code={code} stdout={out} stderr={err}");
+    }
+    for cmd in ["bash prose.sh", "./clean.bin"] {
+        assert_eq!(e.hook_in(cmd, w), (String::new(), String::new(), 0), "{cmd}: allowed");
+    }
 }
 
 /// PR #469 round 10 (P2-1): a script run by path that publishes a body with a gh command (no git command) is scanned like the
