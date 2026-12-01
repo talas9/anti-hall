@@ -10,7 +10,7 @@ the update.
 
 Ships engine 0.3.39. Highlights:
 
-- Guard calls never fail open: a hold-rule call (git push, force push, gh remote changes) that cannot reach the engine under load is now held with a visible "engine was too busy… Nothing ran. Retry" message, never silently allowed; a starting daemon answers instead of refusing (#1094).
+- Guard calls never fail open: a hold-rule call (git push, force push, gh remote changes) that cannot reach the engine under load is now held with a visible "engine was too busy… Nothing ran. Retry" message, never silently allowed (#1094).
 - Mesh: owner-chat and owner-broadcast orders now render reply and ack commands the engine actually accepts, so the owner's replies land as direct rows (#1073).
 - Rules coherence review fixes across guards, tasks, nudges, stop, DevSwarm, dispatch and port parity (#1074, #1075, #1077, #1079, #1082, #1083).
 - New rule: plans simulate their scenarios and error handling, in both ports (#1076).
