@@ -6,6 +6,27 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## 0.307.4
+
+Ships engine 0.3.39. Highlights:
+
+- Guard calls never fail open: a hold-rule call (git push, force push, gh remote changes) that cannot reach the engine under load is now held with a visible "engine was too busy… Nothing ran. Retry" message, never silently allowed; a starting daemon answers instead of refusing (#1094).
+- Mesh: owner-chat and owner-broadcast orders now render reply and ack commands the engine actually accepts, so the owner's replies land as direct rows (#1073).
+- Rules coherence review fixes across guards, tasks, nudges, stop, DevSwarm, dispatch and port parity (#1074, #1075, #1077, #1079, #1082, #1083).
+- New rule: plans simulate their scenarios and error handling, in both ports (#1076).
+- Four new agents in both ports: AH-investigator, AH-deployer, AH-verifier and AH-shipper (#1068).
+- Hook-path performance: fewer fsyncs on atomic writes, faster task-guard and auto-handover, coalesced gate-case writes (#1089, #1090, #1091).
+- Rules reload: a reload during the first load's background work is queued behind it in arrival order instead of waiting on it (#1095).
+- No-hardcoding scanner now skips every inline `#[cfg(test)]` module, not only `mod tests` (#1093).
+- Release-gate and dev-suite test fixes (#1072, #1078, #1080, #1081, #1084, #1085, #1086, #1087, #1088, #1092, #1098).
+
+### Known issues
+
+- `script_latency`: task-guard and auto-handover p95 are slightly over the 1 ms budget under load; the budget was not raised (#1099).
+- `transcript_scan_peak` fails at its 16 MiB budget by design until #637.
+- On a cold engine start under load, hold-class guard calls can be held as "too busy" instead of answered; the hold is always visible, never silent (#1100).
+- `defaults_load.after_load_background` ships off until #1097.
+
 ## 0.307.3
 
 Ships engine 0.3.38. Highlights:
