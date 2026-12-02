@@ -175,7 +175,7 @@ fn load_impl(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool) -> Registry {
 
 /// What a cached registry is valid for: the defaults generation, the plugin root and every harness file's (layer, name,
 /// mtime, size), so an edit of a harness file reloads it (and re-arms its trust) even when the defaults did not reload.
-type Key = (u64, PathBuf, Vec<(u8, String, u128, u64)>);
+type Key = (u64, PathBuf, Option<PathBuf>, Vec<(u8, String, u128, u64)>);
 
 fn fingerprint(root: &Path) -> Vec<(u8, String, u128, u64)> {
     let (edited, pristine) = dirs(root);
@@ -196,7 +196,7 @@ static CACHE: Mutex<Option<(Key, Arc<Registry>)>> = Mutex::new(None);
 
 /// The harnesses of the plugin at `root`, cached until the defaults reload or a harness file changes.
 pub fn current_for(root: &Path, lkg_base: Option<&Path>) -> Arc<Registry> {
-    let key: Key = (defaults::generation(), root.to_path_buf(), fingerprint(root));
+    let key: Key = (defaults::generation(), root.to_path_buf(), lkg_base.map(Path::to_path_buf), fingerprint(root));
     if let Ok(g) = CACHE.lock()
         && let Some((k, reg)) = g.as_ref()
         && *k == key

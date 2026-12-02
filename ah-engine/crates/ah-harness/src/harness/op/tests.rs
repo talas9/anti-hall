@@ -69,7 +69,7 @@ fn setup(tag: &str, identical: bool) -> (Harness, EnvMap) {
 }
 
 fn req<'a>(op: &'a str, args: &[(&str, &str)], caller: Caller, env: &'a EnvMap) -> Request<'a> {
-    Request { op, args: args.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), passthrough: vec![], caller, env, cwd: None }
+    Request { op, args: args.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), passthrough: vec![], caller, env, cwd: None, own_bin: false }
 }
 
 #[test]

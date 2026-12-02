@@ -92,6 +92,18 @@ value = "auto"
 doc = "An environment variable that overrides harness.active for one call."
 value = "ANTIHALL_HARNESS"
 
+[harness.fallback]
+doc = "The harness a call uses when harness.active is auto and detection finds none (no host marker in the request environment, e.g. a daemon duty): today's DevSwarm behaviour. TODO(#1106): the per-project record of plan §5 replaces this fallback. Empty: no fallback (core anti-hall only)."
+value = "devswarm"
+
+[harness.err_none]
+doc = "Why a host call did not run: no harness serves it ({why}: none / a tie)."
+value = "no harness serves this call ({why})"
+
+[harness.err_bind]
+doc = "Why a caller's argv did not run as harness op {op}: it does not fit the op's argv template, or the harness renders it differently."
+value = "{op}: the argv '{argv}' does not match this op's template in the harness file"
+
 [harness.word_auto]
 doc = "The harness.active word for per-call detection."
 value = "auto"

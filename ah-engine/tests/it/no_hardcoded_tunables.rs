@@ -33,6 +33,11 @@ use std::path::{Path, PathBuf};
 /// (file suffix, substring of the offending line, reason it is structural).
 const ALLOW: &[(&str, &str, &str)] = &[
     (
+        "dsact/runner.rs",
+        "static TEST_REGISTRY",
+        "a test build's per-thread harness registry override (an edited, untrusted harness file cannot otherwise be reached): test plumbing, absent from the release binary, not a tunable",
+    ),
+    (
         "src/lib.rs",
         "static ENGINE_INIT_BEFORE_MAIN",
         "the pre-main hook of the lib unit-test processes (a function pointer in the init section): test plumbing, not a tunable",

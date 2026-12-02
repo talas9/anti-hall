@@ -225,7 +225,7 @@ fn source_freshness(inv: &Inv, runner: &dyn Runner, rest: &[&str]) -> SourceChec
     let quick = tnum("devswarm_cli.sp_git_timeout_ms");
     let source: Option<String> = match flag_value(rest, &tl("devswarm_cli.sp_flag_source")).filter(|v| !v.is_empty()) {
         Some(v) => Some(v),
-        None if inv.env.get(t("devswarm_cli.sp_env_repo_id")).is_some_and(|v| !v.is_empty()) => git(&tl("devswarm_cli.sp_git_current_branch"), quick).out(),
+        None if ident::caller_field(&inv.env, "harness.field_repo_id").is_some() => git(&tl("devswarm_cli.sp_git_current_branch"), quick).out(),
         None => Some(
             tl("devswarm_cli.sp_env_default_sources")
                 .iter()
@@ -846,7 +846,7 @@ fn gated_call(inv: &Inv, runner: &dyn Runner, verb: &str, args: &[&str], timeout
         let error = defaults::render("devswarm_recon.msg_capability_dormant", &[("name", &name), ("reason", &reason)]);
         return hivecontrol::Full { call: hivecontrol::Call { error, ..hivecontrol::Call::default() }, ..hivecontrol::Full::default() };
     }
-    hivecontrol::call_full(args, &inv.env, Some(&inv.cwd), timeout)
+    hivecontrol::call_op(args, &inv.env, Some(&inv.cwd), timeout, crate::harness::safety::Caller::Agent)
 }
 
 // ---- after the create ----------------------------------------------------------------------------------------------------
@@ -1115,7 +1115,7 @@ fn source_note(inv: &Inv, runner: &dyn Runner, rest: &[&str]) -> Option<String> 
 
 /// The wake-path warning after a spawn (`noWakePathLine(wakeCoverage(...))`): only a Claude Primary with no recent mailbox tick.
 fn wake_warning(inv: &Inv, now: i64) -> Option<String> {
-    if inv.env.get(defaults::text("mesh_write.env_source_branch")).is_some_and(|v| !js_trim(v).is_empty()) {
+    if ident::caller_is_child(&inv.env) {
         return None;
     }
     let agent = inv.env.get(defaults::text("devswarm_role.agent_env")).map(|v| js_trim(v).to_lowercase()).unwrap_or_default();
@@ -1283,9 +1283,10 @@ fn shell_word(a: &str) -> String {
 }
 
 /// Is it PROVEN that a failed create made nothing: the CLI ran and exited with a non-zero code. A signal, an overflow past the output
-/// limit (the process may have exited 0), a timeout or a spawn error prove nothing.
+/// limit (the process may have exited 0), a timeout or a spawn error prove nothing. A call the harness REFUSED (a denied flag, an
+/// untrusted or missing harness) never started a process, so that proves it too.
 fn proved_nothing_created(f: &hivecontrol::Full) -> bool {
-    !f.call.ok && !f.call.timed_out && !f.overflow && f.signal.is_none() && f.spawn_failed.is_none() && f.code.is_some_and(|c| c != 0)
+    !f.call.ok && (f.refused || !f.call.timed_out && !f.overflow && f.signal.is_none() && f.spawn_failed.is_none() && f.code.is_some_and(|c| c != 0))
 }
 
 /// The answer of a spawn that created nothing: `ok:false`, `created:false`, exit 2, an error that opens with the verdict and a `retry`

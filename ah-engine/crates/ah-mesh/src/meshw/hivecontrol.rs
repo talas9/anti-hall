@@ -160,15 +160,11 @@ pub struct Call {
     pub error: String,
 }
 
-/// The outcome of one call: the stdout of a clean exit 0, else `None` (`res.ok` false).
+/// The outcome of one read run as its harness op ([`call_op`], an agent's own call): the stdout of a clean exit 0, else `None`
+/// (`res.ok` false).
 pub fn run(args: &[&str], env: &Env) -> Option<String> {
-    let c = call(args, env, defaults::millis("mesh_write.hivecontrol_timeout_ms"));
+    let c = call_op(args, env, None, defaults::millis("mesh_write.hivecontrol_timeout_ms"), crate::harness::safety::Caller::Agent).call;
     c.ok.then_some(c.raw)
-}
-
-/// One call bounded by `timeout`, reporting what `defaultRun` reports (see [`Call`]).
-pub fn call(args: &[&str], env: &Env, timeout: std::time::Duration) -> Call {
-    call_in(args, env, None, timeout)
 }
 
 /// What Node's `spawnSync` error message says of a spawn failure (`r.error.message` is `spawnSync <bin> <CODE>`).
@@ -194,7 +190,7 @@ fn signal_name(n: i32) -> String {
         .map_or_else(|| format!("{}{n}", defaults::text("devswarm_cli.signal_prefix")), str::to_string)
 }
 
-/// [`call`] in a working directory (`spawnSync(bin, args, { cwd })`); `None` is the process's own.
+/// One call bounded by `timeout` in a working directory (`spawnSync(bin, args, { cwd })`; `None` is the process's own), reporting what `defaultRun` reports (see [`Call`]).
 pub fn call_in(args: &[&str], env: &Env, cwd: Option<&str>, timeout: std::time::Duration) -> Call {
     call_full(args, env, cwd, timeout).call
 }
@@ -202,7 +198,7 @@ pub fn call_in(args: &[&str], env: &Env, cwd: Option<&str>, timeout: std::time::
 /// Everything one `spawnSync` of `defaultRun` tells its caller, enough to build the `error` text it returns.
 #[derive(Debug, Clone, Default)]
 pub struct Full {
-    /// What [`call`] reports.
+    /// What [`call_in`] reports.
     pub call: Call,
     /// The stderr (decoded as UTF-8, lossily).
     pub stderr: String,
@@ -214,6 +210,9 @@ pub struct Full {
     pub spawn_failed: Option<std::io::ErrorKind>,
     /// The stdout or stderr passed the buffer limit (`ENOBUFS`).
     pub overflow: bool,
+    /// The harness refused the call before any process started (a denied flag, an untrusted or missing harness, a safety-table
+    /// hold): nothing ran, `call.error` is the seam's own reason, and no code, signal or spawn error exists to read.
+    pub refused: bool,
     /// What a harness op ([`op_full`]) parsed, on the uniform fields (a workspace record, a count); empty for a plain call.
     pub rows: Vec<serde_json::Value>,
 }
@@ -320,7 +319,7 @@ pub fn call_full(args: &[&str], env: &Env, cwd: Option<&str>, timeout: std::time
     let stderr = String::from_utf8_lossy(&ebytes).into_owned();
     let (code, signal) = (st.code(), st.signal());
     if st.success() {
-        return Full { call: Call { ok: true, raw, timed_out: false, error: String::new() }, stderr, code, signal, spawn_failed: None, overflow: false, rows: Vec::new() };
+        return Full { call: Call { ok: true, raw, timed_out: false, error: String::new() }, stderr, code, signal, spawn_failed: None, overflow: false, refused: false, rows: Vec::new() };
     }
     let trimmed = js_trim(&stderr);
     let detail = if trimmed.is_empty() { String::new() } else { format!(": {trimmed}") };
@@ -330,7 +329,65 @@ pub fn call_full(args: &[&str], env: &Env, cwd: Option<&str>, timeout: std::time
         (Some(sig), _) => defaults::render("devswarm_cli.hc_killed", &[("bin", &bin), ("args", &argv), ("signal", &signal_name(sig)), ("detail", &detail)]),
         (None, code) => defaults::render("devswarm_cli.hc_exited", &[("bin", &bin), ("args", &argv), ("status", &code.unwrap_or(0)), ("detail", &detail)]),
     };
-    Full { call: Call { ok: false, raw, timed_out: false, error }, stderr, code, signal, spawn_failed: None, overflow: false, rows: Vec::new() }
+    Full { call: Call { ok: false, raw, timed_out: false, error }, stderr, code, signal, spawn_failed: None, overflow: false, refused: false, rows: Vec::new() }
+}
+
+/// A [`crate::dsact::runner::Runner`] with [`call_full`]'s semantics (the request environment only, Node's error texts, the kill
+/// grace): the harness op runs through it and the caller reads the [`Full`] it kept.
+struct FullRunner<'a> {
+    env: &'a Env,
+    timeout: std::time::Duration,
+    last: std::cell::RefCell<Option<Full>>,
+}
+
+impl crate::dsact::runner::Runner for FullRunner<'_> {
+    fn run(&self, spec: &crate::dsact::runner::RunSpec) -> crate::dsact::runner::RunResult {
+        let args: Vec<&str> = spec.args.iter().map(String::as_str).collect();
+        let f = call_full(&args, self.env, spec.cwd.as_deref(), self.timeout);
+        let r = crate::dsact::runner::RunResult {
+            ok: f.call.ok,
+            status: f.code,
+            stdout: f.call.raw.clone(),
+            stderr: f.stderr.clone(),
+            timed_out: f.call.timed_out,
+            missing: f.spawn_failed.is_some(),
+            truncated: f.overflow,
+            stderr_truncated: false,
+            signal: f.signal,
+            error: Some(f.call.error.clone()).filter(|e| !e.is_empty()),
+        };
+        *self.last.borrow_mut() = Some(f);
+        r
+    }
+}
+
+/// [`call_full`] of the hivecontrol argv `argv` run as the harness op `devswarm_act.host_ops` names for its verb (T-119 #1106):
+/// the argv is bound to the harness file's template and must render back unchanged, the engine's safety table and trust gate
+/// admit it for `caller`, then it runs exactly as [`call_full`] does. A call the harness does not admit starts nothing and reports
+/// why in [`Call::error`].
+pub fn call_op(argv: &[&str], env: &Env, cwd: Option<&str>, timeout: std::time::Duration, caller: crate::harness::safety::Caller) -> Full {
+    use crate::dsact::runner::{HostCall, harness_for, host_op, op_for};
+    let owned: Vec<String> = argv.iter().map(|a| (*a).to_string()).collect();
+    let refused = |error: String| Full { call: Call { error, ..Call::default() }, refused: true, ..Full::default() };
+    let Some(op) = owned.get(1).and_then(|v| op_for(v)) else {
+        return refused(defaults::render("devswarm_act.msg_verb", &[("argv", &owned.join(" "))]));
+    };
+    let state = crate::dsact::runner::state_dir_of(env);
+    let h = match harness_for(env, state.as_deref()) {
+        Ok(h) => h,
+        Err(why) => return refused(why),
+    };
+    let call = match HostCall::bound(&h, op, &owned, caller, cwd.filter(|d| !d.is_empty()).map(str::to_string)) {
+        Ok(c) => c,
+        Err((_, why)) => return refused(why),
+    };
+    let runner = FullRunner { env, timeout, last: std::cell::RefCell::new(None) };
+    let sink: Box<dyn crate::harness::tele::Sink> = match state {
+        Some(d) => Box::new(crate::harness::tele::DirSink(d)),
+        None => Box::new(crate::harness::tele::MemSink::default()),
+    };
+    let out = host_op(&h, env, &call, &runner, sink.as_ref());
+    runner.last.borrow_mut().take().unwrap_or_else(|| refused(out.detail))
 }
 
 /// Why a failed call failed, in a line: the exit code (or signal, or spawn error) and the first line it printed, stderr before stdout,
@@ -476,7 +533,7 @@ pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, ca
     // no harness (or a tie) is the resolver's own notice, never a missing binary: the CLI may well be on PATH
     let h = match serving(env) {
         Ok(h) => h,
-        Err(notice) => return Full { call: Call { error: notice, ..Call::default() }, ..Full::default() },
+        Err(notice) => return Full { call: Call { error: notice, ..Call::default() }, refused: true, ..Full::default() },
     };
     let bin = h.file.harness.bin.name.clone();
     let spawn = |code: &str| defaults::render("devswarm_cli.hc_spawn_error", &[("bin", &bin), ("code", &code)]);
@@ -487,6 +544,7 @@ pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, ca
         caller,
         env,
         cwd: cwd.filter(|d| !d.is_empty()).map(str::to_string),
+        own_bin: false,
     };
     let out = op::run(&h, &Table::current(), &req, &System::configured(), &FileSink);
     // more than the cap was printed: what was kept is a cut-off document, never a success (Node's `ENOBUFS`, no stdout)
@@ -503,7 +561,7 @@ pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, ca
         }
         // refused before any process started (the safety table, an untrusted harness file, a host too old): the seam's own line,
         // so the owner sees why (an edited harness file needs `ah-engine harness trust`) instead of a missing binary
-        Some(ErrorKind::Refused | ErrorKind::Unsupported) if out.status.is_none() => Full { call: Call { error: out.detail, ..Call::default() }, ..Full::default() },
+        Some(ErrorKind::Refused | ErrorKind::Unsupported) if out.status.is_none() && out.signal.is_none() => Full { call: Call { error: out.detail, ..Call::default() }, refused: true, ..Full::default() },
         // stopped at its timeout: no stdout, as Node reports it
         Some(ErrorKind::Timeout | ErrorKind::InDoubt) if out.status.is_none() => Full {
             call: Call { timed_out: true, error: spawn(defaults::text("devswarm_cli.errno_etimedout")), ..Call::default() },
@@ -538,7 +596,7 @@ mod op_tests {
         let dir = crate::testtmp::path(format!("hc-op-{tag}-{}", std::process::id()));
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        let script = "#!/bin/sh\ncase \"$2\" in\n  message-count) echo '{\"count\":2}' ;;\n  read-messages) echo line1; echo boom >&2; exit 3 ;;\n  info) echo \"{\\\"branchName\\\":\\\"$DEVSWARM_REPO_ID-$3\\\"}\" ;;\nesac\n";
+        let script = "#!/bin/sh\ncase \"$2\" in\n  message-count) echo '{\"count\":2}' ;;\n  read-messages) echo line1; echo boom >&2; exit 3 ;;\n  info) echo \"{\\\"branchName\\\":\\\"$DEVSWARM_REPO_ID-$3\\\"}\" ;;\n  archive) if [ \"$3\" = bad ]; then echo nope >&2; exit 4; fi; echo '{\"archived\":true}' ;;\nesac\n";
         let f = bin.join("hivecontrol");
         std::fs::write(&f, script).unwrap();
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -623,6 +681,31 @@ exit 0
         assert!(!w.call.error.is_empty() && !w.call.error.contains("ENOENT"), "{}", w.call.error);
     }
 
+    /// End to end through `call_op` on a scripted host: a clean answer, a host exit (code, stderr and no refusal flag), and a call the
+    /// harness refuses before any process starts (a caller that may only read, a denied flag), which keeps its
+    /// reason in `call.error`, carries no code, signal or spawn error, and is marked `refused`.
+    #[test]
+    fn call_op_runs_a_scripted_host_and_marks_a_refusal_before_any_process() {
+        crate::defaults::init().unwrap();
+        let (dir, env) = stub("callop");
+        let cwd = dir.display().to_string();
+        let t = std::time::Duration::from_secs(10);
+        let ok = call_op(&["workspace", "archive", "ws1"], &env, Some(&cwd), t, Caller::Agent);
+        assert!(ok.call.ok && !ok.refused && ok.code == Some(0), "{:?}", ok.call);
+        assert_eq!(js_trim(&ok.call.raw), "{\"archived\":true}");
+        let bad = call_op(&["workspace", "archive", "bad"], &env, Some(&cwd), t, Caller::Agent);
+        assert!(!bad.call.ok && !bad.refused && bad.code == Some(4) && bad.stderr.contains("nope"), "{:?}", bad.call);
+        // a lookup may run read ops only: the archive is refused with the seam's reason and nothing runs
+        let held = call_op(&["workspace", "archive", "ws1"], &env, Some(&cwd), t, Caller::Lookup);
+        assert!(held.refused && !held.call.ok && !held.call.error.is_empty(), "{:?}", held.call);
+        assert_eq!((held.code, held.signal, held.spawn_failed), (None, None, None));
+        // a denied flag renders into the argv and is refused before a process starts
+        let denied = call_op(&["workspace", "archive", "ws1", "--force"], &env, Some(&cwd), t, Caller::Agent);
+        assert!(denied.refused && !denied.call.error.is_empty() && denied.code.is_none(), "{:?}", denied.call);
+        // failure_detail reads the refusal's own reason, never an empty cause
+        assert!(failure_detail(&held).contains(&held.call.error), "{}", failure_detail(&held));
+    }
+
     fn harness_of(toml_text: &str, pristine_identical: bool) -> crate::harness::Harness {
         crate::harness::Harness {
             name: "t".into(),
@@ -695,7 +778,7 @@ exit 0
         assert_eq!((r.call.ok, r.call.raw.as_str(), r.code), (true, "3\n", Some(0)), "{}", r.call.error);
         std::fs::write(&f, "#!/bin/sh\necho partial\nkill -9 $$\n").unwrap();
         let r = op_full(count, &[], &env, None, Caller::Agent);
-        assert!(!r.call.ok && r.call.error.contains("killed by signal") && r.signal == Some(9), "{:?}", (r.call.error, r.signal));
+        assert!(!r.call.ok && r.call.error.contains("killed by signal") && r.signal == Some(9) && !r.refused, "{:?}", (r.call.error, r.signal));
         let big = defaults::num("devswarm_act.output_cap_bytes") + 1024;
         std::fs::write(&f, format!("#!/bin/sh\nhead -c {big} /dev/zero | tr '\\0' x >&2\necho '{{\"count\":1}}'\n")).unwrap();
         let r = op_full(count, &[], &env, None, Caller::Agent);

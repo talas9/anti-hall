@@ -938,33 +938,7 @@ pub fn register(inv: &Inv, a: &Args) -> R<Answer> {
 /// `isChildWorkspaceCorroborated(env, home, cwd)`: the child-workspace variable is set AND the disk agrees (a registered descriptor
 /// of the builder id, or the cwd under the DevSwarm worktree layout). Fail-open: any doubt reads as not corroborated.
 fn child_workspace_corroborated(inv: &Inv) -> bool {
-    let name = |k: &str| defaults::text(k);
-    if !inv.env.get(name("devswarm_cli.regprim_child_env")).is_some_and(|v| !crate::checks::guardkit::text::js_trim(v).is_empty()) {
-        return false;
-    }
-    // signal 1: a registered descriptor for the builder id (a descriptor this process cannot see counts: fail toward gating)
-    if let Some(bid) = inv.env.get(name("devswarm_cli.regprim_builder_env"))
-        && !crate::checks::guardkit::text::js_trim(bid).is_empty()
-        && !bid.contains("..")
-        && bid.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-    {
-        let desc = idlock::devswarm_root(&inv.home).join(name("mesh_write.dir_workspaces")).join(format!("{bid}{}", name("mesh_write.json_suffix")));
-        match std::fs::metadata(desc) {
-            Ok(m) if m.is_file() => return true,
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return true,
-            _ => {}
-        }
-    }
-    // signal 2: the cwd sits under the real DevSwarm worktree layout
-    let cwd = if inv.cwd.is_empty() { return false } else { inv.cwd.as_str() };
-    if !std::fs::metadata(cwd).is_ok_and(|m| m.is_dir()) {
-        return false;
-    }
-    let repos = inv.home.join(name("devswarm_gates.cg_repos_dir"));
-    let repos = repos.to_string_lossy().into_owned();
-    let repos_real = ident::realpath(&repos).unwrap_or_else(|| ident::resolve_abs(&repos));
-    let cwd_real = ident::realpath(cwd).unwrap_or_else(|| ident::resolve_abs(cwd));
-    format!("{cwd_real}/").starts_with(&format!("{repos_real}/"))
+    ident::child_corroborated(&inv.env, &inv.home, &inv.cwd)
 }
 
 /// `appSessionOnWorktree(home, env, session, worktree)`: `(verdict, terminalActive)` when the DevSwarm app database maps the session

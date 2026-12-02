@@ -7503,6 +7503,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.gh_missing` | `gh is not on PATH; only the optional PR/CI helpers need it` |  |  | EV-07. |
 | `doctor_msg.git_broken` | `git is on PATH but does not run ({why}) - Fix: xcode-select --install (macOS)...` |  |  | EV-06. Placeholder: {why}. |
 | `doctor_msg.git_missing` | `git is not on PATH; git-aware guards and project detection are off - Fix: ins...` |  |  | EV-05. |
+| `doctor_msg.harness_untrusted` | `harness {name} edited and untrusted: archive/auto-archive/delete/poke held; r...` |  |  | One warning per harness whose loaded file is an edited copy the owner has not trusted (its archive, auto-archive, delete and poke ops are held). Placeholder: {name}. |
 | `doctor_msg.head_audit` | `Action audit` |  |  | The heading of the action audit section (what the acting features did and how often they were wrong). |
 | `doctor_msg.head_central_logs` | `Logs (--logs: recent anti-hall-log entries)` |  |  | Section heading of --logs (the Node doctor's). |
 | `doctor_msg.head_claude` | `Claude Code (claude doctor)` |  |  | Section heading. |
@@ -7513,6 +7514,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.head_environment` | `Environment` |  |  | The heading of the environment section. |
 | `doctor_msg.head_foreign` | `Foreign skill/hook conflict scan` |  |  | The heading of the other-plugins section. |
 | `doctor_msg.head_guards` | `Guard behavior (live self-tests)` |  |  | The heading of the live self-test section. |
+| `doctor_msg.head_harness` | `Harness` |  |  | The heading of the harness trust section (shown only when a loaded harness file is edited and untrusted). |
 | `doctor_msg.head_hooks` | `Hooks (present)` |  |  | The heading of the hooks section. |
 | `doctor_msg.head_install` | `Engine install` |  |  | Section heading. |
 | `doctor_msg.head_integrations` | `Integrations` |  |  | The heading of the notes about companions that are not installed (oh-my-claudecode, the Codex port). |
@@ -8144,7 +8146,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.channel_sibling_seen` | `sibling-seen-watermark` |  |  | The `channel` of a cursor-write failure of the caller-scoped seen watermark of a sibling partition. |
 | `mesh_write.channel_sibling_store` | `sibling-store-cursor` |  |  | The `channel` of a cursor-write failure of a sibling partition's store cursor. |
 | `mesh_write.channel_store_cursor` | `store-cursor` |  |  | The `channel` of a failed own-partition cursor move in an ack result. |
-| `mesh_write.child_repos_dir` | `.devswarm/repos` |  |  | The DevSwarm worktree layout under the home directory: a cwd below it corroborates a child workspace. |
 | `mesh_write.claude_dir` | `.claude` |  |  | The harness's directory under the home directory. |
 | `mesh_write.commondir_file` | `commondir` |  |  | The file of a linked worktree's git directory naming the common directory. |
 | `mesh_write.consumed_hash_seed_cap` | `2000` |  |  | How many of the newest already-read rows of the caller's own partition seed the duplicate check of a mesh-group read (`CONSUMED_HASH_SEED_CAP`). |
@@ -8861,7 +8862,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `mesh_write.hb_app_override_keys` | `ANTIHALL_DEVSWARM_APP_DB, ANTIHALL_DEVSWARM_APP_DB_CACHE_MS` |  |  | The environment variables that move the app database or its cache time; they are removed for the first-claim ownership read, so a caller cannot point ground truth at a database it wrote. |
-| `mesh_write.hb_app_repos_rel` | `.devswarm/repos` |  |  | The DevSwarm app's worktree tree under the home; a cwd inside it corroborates a child workspace. |
 | `mesh_write.hb_attempt_summary_cap` | `120` |  |  | How many UTF-16 units of a dropped summary an attempt record keeps. |
 | `mesh_write.hb_attempt_trim_over` | `100` |  |  | An attempt-record file with more lines than this is trimmed. |
 | `mesh_write.hb_attempt_trim_to` | `50` |  |  | How many of the newest lines a trimmed attempt-record file keeps. |
@@ -11084,6 +11084,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_act.hc_guard_roots` | `{temp}, /tmp, /private/tmp, /var/folders, {home}/.anti-hall/work` |  |  | Scratch directories a stub hivecontrol may live in while the guard is active (a real DevSwarm install is never there). `{temp}` is the system temp dir, `{home}/x` is under the home directory. Symlinks are followed before the check. |
 | `devswarm_act.hc_guard_stub_env` | `AH_HC_STUB_DIR` |  |  | The variable a test harness sets (a colon-separated list of directories) to name where its stub hivecontrol lives; with the guard active only a hivecontrol inside such a directory, or inside a root of hc_guard_roots, may run. |
 | `devswarm_act.hc_timeout_ms` | `60000` |  |  | Wall-clock bound of one hivecontrol call; on expiry only the engine's own child is killed. |
+| `devswarm_act.host_ops` | `8 entries` |  |  | The harness op (engine/defaults/harness/<name>.toml, T-119 #1106) each action runs through, by hivecontrol verb of the decision's argv (and `poke` for the poke kind). The decision argv is bound to that op's argv template; the harness renders, admits (engine safety table harness_ops.toml, trust gate) and runs it. A verb with no entry runs nothing (unavailable). |
 | `devswarm_act.id_verbs` | `archive, delete` |  |  | Verbs that default to the CURRENT workspace when no id is given, so an explicit non-empty id (never starting with `-`) is mandatory. |
 | `devswarm_act.interactive_caller` | `interactive` |  |  | The only value of ANTIHALL_CALLER (besides unset) under which a delete may run (Node: assertInteractiveCaller). |
 | `devswarm_act.ledger_file` | `dsact.ledger` |  |  | The action ledger (NDJSON, append-only) in the engine state directory: one `started` line before a spawn, one `finished` line after. A key that is started or done is never run again. |
@@ -12439,7 +12440,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_cli.recovery_op` | `archive` |  |  | The `op` the recovery marker of an archive names. |
 | `devswarm_cli.reg_retire_fields` | `retiredDuplicates, forwardedMessages, leftDuplicates, pendingDuplicates` |  |  | The fields a registration adds when it folded other registry rows of the same worktree into its id: the retired ids, the forwarded message count, the rows left (descriptor-backed), the rows not done this pass. |
 | `devswarm_cli.regprim_builder_env` | `DEVSWARM_BUILDER_ID` |  |  | The variable that names a child's own builder id; register-primary falls back to it for the session. |
-| `devswarm_cli.regprim_child_env` | `DEVSWARM_SOURCE_BRANCH` |  |  | The variable DevSwarm sets only on a child workspace. |
 | `devswarm_cli.relay_head_comma` | `, ` |  |  | The header words between the sequence number and the byte count. |
 | `devswarm_cli.relay_head_end` | ` bytes\n\n` |  |  | The end of the provenance header: the byte count's unit and the blank line before the body. |
 | `devswarm_cli.relay_head_from` | `relayed from ` |  |  | The start of the provenance header a relayed message carries; the original sender follows. |
@@ -12726,7 +12726,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_cli.sp_echo_head` | `git worktree add` |  |  | The command the create output echoes before a submodule worktree add (the fatal line that follows it belongs to that add). |
 | `devswarm_cli.sp_env_default_sources` | `DEVSWARM_DEFAULT_BRANCH, DEVSWARM_SOURCE_BRANCH` |  |  | The variables hivecontrol reads, in order, for the source branch outside DevSwarm when no source is given. |
 | `devswarm_cli.sp_env_launch_wait` | `ANTIHALL_DEVSWARM_SPAWN_LAUNCH_WAIT_MS` |  |  | The variable that sets how long a spawn waits for evidence that the child's session started (ms; 0 = one immediate check). |
-| `devswarm_cli.sp_env_repo_id` | `DEVSWARM_REPO_ID` |  |  | The variable DevSwarm sets inside a workspace: the create then branches from the caller's current branch when no source is given. |
 | `devswarm_cli.sp_err_add_failed` | `worktree add failed` |  |  | The repair error when git gave no text. |
 | `devswarm_cli.sp_err_branch_elsewhere` | `branch {branch} is checked out in another worktree` |  |  | The repair error when the branch is checked out in another worktree. {branch}. |
 | `devswarm_cli.sp_err_pinned_missing` | `pinned commit {sha} is missing from the local submodule clone and could not b...` |  |  | The repair error when the pinned commit cannot be fetched. {sha} {error}. |
@@ -16052,6 +16051,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_bin_location` | `{file}: known location {path} must be an absolute path whose file name is {name}` |  |  | A known_locations entry that is not an absolute (or ~/) path ending in the CLI name. Placeholders: {file}, {path}, {name}. |
 | `harness.err_bin_name` | `{file}: [harness.bin].name {name} must be a plain program name (no path); lis...` |  |  | A [harness.bin].name that is not a plain program name (a path separator or surrounding space). Placeholders: {file}, {name}. |
 | `harness.err_bin_shell` | `{file}: [harness.bin].name {name} is a shell or interpreter, never a harness CLI` |  |  | A [harness.bin].name on the harness.shell_bins deny-list. Placeholders: {file}, {name}. |
+| `harness.err_bind` | `{op}: the argv '{argv}' does not match this op's template in the harness file` |  |  | Why a caller's argv did not run as harness op {op}: it does not fit the op's argv template, or the harness renders it differently. |
 | `harness.err_body` | `{file}: op {op}: a stdin body may not also appear in argv` |  |  | An op whose body goes through stdin but whose argv also carries the body placeholder. Placeholders: {file}, {op}. |
 | `harness.err_dash` | `op {op}: value of {name} starts with a dash` |  |  | A placeholder value that starts with a dash (it would read as a flag). Placeholders: {op}, {name}. |
 | `harness.err_default_value` | `{file}: op {op}: default {name} must be a non-empty scalar` |  |  | An op default that is empty or not a scalar (string, integer, float, boolean). Placeholders: {file}, {op}, {name}. |
@@ -16077,6 +16077,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_no_bin` | `harness CLI {name} not found` |  |  | A host CLI that cannot be found. Placeholder: {name}. |
 | `harness.err_no_db` | `no database file found` |  |  | A source whose database file is not there. |
 | `harness.err_no_row` | `op {op}: not in the engine safety table (harness_ops.ops); it never runs` |  |  | An op without a row in the engine safety table: never runnable. Placeholder: {op}. |
+| `harness.err_none` | `no harness serves this call ({why})` |  |  | Why a host call did not run: no harness serves it ({why}: none / a tie). |
 | `harness.err_nonscalar` | `op {op}: default of {name} is not a scalar` |  |  | A placeholder whose default is not a scalar. Placeholders: {op}, {name}. |
 | `harness.err_output` | `op {op}: output did not parse as {format}: {detail}; sample: {sample}` |  |  | An output that does not read as declared. Placeholders: {op}, {format}, {detail}, {sample}. |
 | `harness.err_owner_destructive` | `op {op}: owner-destructive, the owner's own request only (caller: {kind})` |  |  | An owner-destructive op called by anyone but the owner (an agent, a lookup or an automatic kind). Placeholders: {op}, {kind} (the caller). |
@@ -16101,6 +16102,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_wait_value` | `op {op}: wait argument {name} = {value} is not a whole number` |  |  | The value of a wait op's wait argument is not a whole number. Placeholders: {op}, {name}, {value}. |
 | `harness.events_file` | `harness/events.ndjson` |  |  | One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory. |
 | `harness.fail_exit` | `1` |  |  | Exit status of `harness trust` that could not record. |
+| `harness.fallback` | `devswarm` |  |  | The harness a call uses when harness.active is auto and detection finds none (no host marker in the request environment, e.g. a daemon duty): today's DevSwarm behaviour. TODO(#1106): the per-project record of plan §5 replaces this fallback. Empty: no fallback (core anti-hall only). |
 | `harness.field_repo_id` | `repo_id` |  |  | The uniform identity field (ah.harness.identity) that holds the repository id of the caller's session. |
 | `harness.field_source_branch` | `source_branch` |  |  | The uniform identity field (ah.harness.identity) that holds the source branch of the caller's workspace. |
 | `harness.field_workspace_id` | `workspace_id` |  |  | The uniform identity field (ah.harness.identity) that holds the caller's own workspace id: what a child workspace may act on. |
@@ -16159,7 +16161,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `harness_ops.deny_argv` | `--force, --delete-branch, --allow-failed-archive-hook, --run-hooks, --activat...` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
-| `harness_ops.ops` | `18 entries` |  |  | Per uniform op: `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
+| `harness_ops.ops` | `19 entries` |  |  | Per uniform op: `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
 
 ## Messages
 

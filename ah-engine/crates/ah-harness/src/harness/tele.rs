@@ -27,6 +27,21 @@ impl Sink for FileSink {
     }
 }
 
+/// The events file under an explicit engine state directory (the caller's own: the action layer's, a request's).
+pub struct DirSink(pub std::path::PathBuf);
+
+impl Sink for DirSink {
+    fn emit(&self, event: &Value) {
+        let path = self.0.join(defaults::text("harness.events_file"));
+        if let Some(d) = path.parent() {
+            crate::discard::harmless(std::fs::create_dir_all(d)); // keep: a lost event never changes the op's result
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            crate::discard::harmless(writeln!(f, "{event}")); // keep: as above
+        }
+    }
+}
+
 /// Events kept in memory (tests).
 #[derive(Default)]
 pub struct MemSink(pub Mutex<Vec<Value>>);

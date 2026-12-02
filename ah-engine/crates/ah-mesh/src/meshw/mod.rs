@@ -468,9 +468,8 @@ fn with_self_id(inv: &Inv, a: args::Args) -> Result<args::Args, send::Answer> {
     if !takes_id {
         return Ok(a);
     }
-    let own = ident::env_nonempty(&inv.env, defaults::text("mesh_write.env_builder_id"))
+    let own = ident::caller_workspace_id(&inv.env)
         .filter(|i| idlock::is_safe_id(i))
-        .map(str::to_string)
         .or_else(|| {
             ident::caller_identity_detailed(&inv.env, &inv.cwd).ok().filter(|c| c.kind != defaults::text("mesh_write.kind_unresolvable")).map(|c| c.identity)
         })

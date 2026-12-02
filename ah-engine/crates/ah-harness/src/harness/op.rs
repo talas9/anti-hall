@@ -32,6 +32,10 @@ pub struct Request<'a> {
     pub env: &'a EnvMap,
     /// The working directory of the call.
     pub cwd: Option<String>,
+    /// Run the runner's OWN configured binary (`RunSpec::bin` = `None`): no CLI resolution and no `min_version` gate here, because
+    /// the caller keeps its own capability gate in front of the op (the DevSwarm action layer and the mesh verbs, whose refusal
+    /// lines are user-visible). Everything else (safety table, trust, rendering, deny-list, parsing, error kinds) still applies.
+    pub own_bin: bool,
 }
 
 /// What an op answered.
@@ -139,18 +143,25 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
         Ok(r) => r,
         Err((kind, why)) => return err(kind, why),
     };
-    let Some(bin) = detect::resolve_bin(f, req.env) else {
-        return Outcome { argv: rendered.argv, ..err(ErrorKind::Unavailable, defaults::render("harness.err_no_bin", &[("name", &f.harness.bin.name)])) };
+    let bin = if req.own_bin {
+        None
+    } else {
+        let Some(bin) = detect::resolve_bin(f, req.env) else {
+            return Outcome { argv: rendered.argv, ..err(ErrorKind::Unavailable, defaults::render("harness.err_no_bin", &[("name", &f.harness.bin.name)])) };
+        };
+        Some(bin)
     };
-    if let Some(want) = op.min_version.as_deref().and_then(parse_version) {
-        let have = probe::probe(h, &bin, runner).and_then(|p| p.version);
+    if let Some(bin) = &bin
+        && let Some(want) = op.min_version.as_deref().and_then(parse_version)
+    {
+        let have = probe::probe(h, bin, runner).and_then(|p| p.version);
         if let Some(have) = have.filter(|v| !at_least(v, &want)) {
             let (w, hv) = (op.min_version.clone().unwrap_or_default(), have.iter().map(u64::to_string).collect::<Vec<_>>().join("."));
             return Outcome { argv: rendered.argv, ..err(ErrorKind::Unsupported, defaults::render("harness.err_version_low", &[("op", &name), ("want", &w), ("have", &hv)])) };
         }
     }
     let res = runner.run_env(&RunSpec {
-        bin: Some(bin.display().to_string()),
+        bin: bin.map(|b| b.display().to_string()),
         args: rendered.argv.clone(),
         cwd: req.cwd.clone(),
         timeout_ms: rendered.timeout_ms,
@@ -193,7 +204,7 @@ pub fn lookup<'a>(h: &'a Harness, table: &'a Table, env: &'a EnvMap, runner: &'a
             .borrow_mut()
             .entry(op.to_string())
             .or_insert_with(|| {
-                let req = Request { op, args: BTreeMap::new(), passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: None };
+                let req = Request { op, args: BTreeMap::new(), passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: None, own_bin: false };
                 let out = run(h, table, &req, runner, sink);
                 out.ok.then(|| out.rows.into_iter().next()).flatten()
             })
