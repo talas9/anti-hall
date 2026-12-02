@@ -227,6 +227,19 @@ fn install_first(b: Backend, bump: bool) -> bool {
     install_once(&CUR, &CUR_W, &GENERATION, b, bump)
 }
 
+/// Install `b` if nothing is loaded; only the winner then runs `on_win` with the installed value, after the install and outside
+/// the lock. The winner is chosen before anything is published, so a racing initiator that reads what `on_win` publishes (the
+/// cache) has already lost, and the winner alone owns the after-work.
+fn install_then<T>(cur: &ArcSwapOption<T>, w: &Mutex<()>, generation: &AtomicU64, b: T, bump: bool, on_win: impl FnOnce(&T)) -> bool {
+    if !install_once(cur, w, generation, b, bump) {
+        return false;
+    }
+    if let Some(a) = cur.load_full() {
+        on_win(&a);
+    }
+    true
+}
+
 fn install_once<T>(cur: &ArcSwapOption<T>, w: &Mutex<()>, generation: &AtomicU64, b: T, bump: bool) -> bool {
     let _w = w.lock().unwrap_or_else(|e| e.into_inner());
     if cur.load().is_none() {
@@ -384,13 +397,16 @@ pub fn init() -> Result<(), DefaultsError> {
         detail: "no plugin root with engine/defaults/index.toml (see bootstrap)".into(),
     })?;
     let mut data = load::load(&root, None)?;
-    cache_best_effort(&data);
     let (report, root) = (data.report.clone(), data.root().to_path_buf());
     data.report.clean = Vec::new(); // the files' text is only for `after_load`; the snapshot keeps the notes, not a second copy of every file
-    // the cache write above stays before the install: it needs `report.clean`, which the snapshot drops, and `data` moves in here
-    if install_first(Backend::Full(data), true) {
-        after_load(&report, &root); // only the winning install heals / writes the last-known-good copy
-    }
+    // the winner is chosen first; only it publishes the cache (written from its snapshot: the writer reads the fingerprint, root
+    // and index, not `report.clean`) and runs the after-work, so a racing initiator that reads that cache has already lost
+    install_then(&CUR, &CUR_W, &GENERATION, Backend::Full(data), true, |b| {
+        if let Backend::Full(d) = b {
+            cache_best_effort(d);
+        }
+        after_load(&report, &root); // heals / writes the last-known-good copy
+    });
     Ok(())
 }
 
@@ -879,7 +895,43 @@ mod tests {
                 }
             });
             assert_eq!(generation.load(Ordering::SeqCst), 1, "only the winning install bumps");
-            assert_eq!(wins.load(Ordering::SeqCst), 1, "only the winning install runs the after-work");
+            assert_eq!(wins.load(Ordering::SeqCst), 1, "winner count: exactly one install_once call returns true");
+        }
+    }
+
+    /// A second cache-mode initiator that arrives once the cache is published must not take the install from the first: the
+    /// winner is chosen before anything is published, so the after-work (LKG write / `after_load`) runs exactly once.
+    #[test]
+    fn a_reader_of_the_published_cache_does_not_cost_the_winner_its_after_work() {
+        use std::sync::atomic::AtomicBool;
+        for _ in 0..50 {
+            let cur: ArcSwapOption<&str> = ArcSwapOption::const_empty();
+            let w = Mutex::new(());
+            let generation = AtomicU64::new(0);
+            let published = AtomicBool::new(false);
+            let after_work = AtomicU64::new(0);
+            std::thread::scope(|s| {
+                let (cur, w, generation, published, after_work) = (&cur, &w, &generation, &published, &after_work);
+                s.spawn(move || {
+                    install_then(cur, w, generation, "full", true, |_| {
+                        published.store(true, Ordering::SeqCst); // the cache
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                        after_work.fetch_add(1, Ordering::SeqCst);
+                    });
+                });
+                s.spawn(move || {
+                    while !published.load(Ordering::SeqCst) && cur.load().is_none() {
+                        std::thread::yield_now();
+                    }
+                    // arrives with the cache visible: installs its Lazy snapshot, runs no after-work of its own
+                    install_then(cur, w, generation, "lazy", false, |_| {
+                        after_work.fetch_add(100, Ordering::SeqCst);
+                    });
+                });
+            });
+            assert_eq!(after_work.load(Ordering::SeqCst), 1, "the after-work ran exactly once, by the winning full install");
+            assert_eq!(**cur.load().as_ref().unwrap(), "full");
+            assert_eq!(generation.load(Ordering::SeqCst), 1);
         }
     }
 
