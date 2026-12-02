@@ -71,11 +71,11 @@ pub fn by_kind(kind: &str) -> Option<Declared> {
     all().into_iter().find(|d| d.kind == kind)
 }
 
-/// Whether the caller's environment is an agent's (`mesh_identity.agent_env_markers`, or a DevSwarm builder id other than the
-/// identity it asks for): an agent never sends as a declared identity.
+/// Whether the caller's environment is an agent's (`mesh_identity.agent_env_markers`, or a host workspace identity, ANY loaded
+/// harness's `workspace_id`, other than the identity it asks for): an agent never sends as a declared identity.
 fn is_agent(env: &crate::meshw::ident::Env, asked: &str) -> bool {
     defaults::list("mesh_identity.agent_env_markers").iter().any(|k| env.contains_key(*k))
-        || env.get(defaults::text("mesh_identity.agent_env_builder")).is_some_and(|b| !b.is_empty() && b != asked)
+        || crate::meshw::hivecontrol::identity_other_than(env, defaults::text("mesh_write.identity_workspace"), asked)
 }
 
 /// Whether an ancestor process of this one is an agent harness (`mesh_identity.agent_ancestor_names`, at most
@@ -234,7 +234,7 @@ mod tests {
             assert!(cli_declared(&env, &args(&["send", &flag, "admin"])).is_err(), "{marker} marks an agent");
         }
         let mut builder = plain.clone();
-        builder.insert(defaults::text("mesh_identity.agent_env_builder").to_string(), "child-1".into());
+        builder.insert(defaults::text("mesh_write.env_builder_id").to_string(), "child-1".into());
         assert!(cli_declared(&builder, &args(&["send", &flag, "admin"])).is_err(), "a child builder is an agent");
         let mut via_env = plain.clone();
         via_env.insert(defaults::text("mesh_identity.sender_env").to_string(), "admin".into());

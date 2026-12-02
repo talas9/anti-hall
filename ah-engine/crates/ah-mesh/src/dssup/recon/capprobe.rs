@@ -10,7 +10,7 @@ use crate::checks::guardkit::text::js_trim;
 use crate::defaults;
 use crate::dsact::runner::{RunSpec, Runner};
 use crate::dssup::tick::Ctx;
-use crate::meshw::hivecontrol::{cache_keys, resolve_bin};
+use crate::meshw::hivecontrol::{cache_keys, harness_for, resolve_bin};
 use crate::meshw::ident::Env;
 use std::path::Path;
 
@@ -101,10 +101,15 @@ fn ask(runner: &dyn Runner, bin: &Path, args: Vec<String>) -> Option<String> {
     (r.ok && r.status == Some(0) && r.error.is_none() && !r.timed_out).then(|| format!("{}{}", r.stdout, r.stderr))
 }
 
-/// The probe of one build (`probe`, uncached): `{present, bin, version, versionSource, verbs, helpParsed}`.
-fn probe(runner: &dyn Runner, home: &Path, bin: &Path) -> OVal {
+/// The probe of one build (`probe`, uncached): `{present, bin, version, versionSource, verbs, helpParsed}`. The version is the
+/// harness seam's capability probe (T-119 #1106: the harness file's `[capabilities]` argv, cached once per build and shared with the
+/// op version gate); the `workspace` help pages are this host's own command listing, read here.
+fn probe(runner: &dyn Runner, home: &Path, bin: &Path, h: Option<&crate::harness::Harness>) -> OVal {
     let strs = |k: &str| defaults::list(k).iter().map(|a| (*a).to_string()).collect::<Vec<_>>();
-    let mut version = ask(runner, bin, strs("devswarm_recon.cp_version_args")).and_then(|o| parse_version(&o));
+    let mut version = h
+        .and_then(|h| crate::harness::probe::probe(h, bin, runner))
+        .and_then(|p| p.version)
+        .map(|v| v.iter().map(u64::to_string).collect::<Vec<_>>().join("."));
     let mut source = version.as_ref().map(|_| defaults::text("devswarm_recon.cp_src_binary"));
     if version.is_none() {
         version = app_version(home);
@@ -151,7 +156,7 @@ pub fn fill(ctx: &Ctx, env: &Env, runner: &dyn Runner) -> bool {
     let prev = std::fs::read(&path).ok().and_then(|b| OVal::parse(&String::from_utf8_lossy(&b))).filter(|v| matches!(v, OVal::Obj(_)));
     let same_build = prev.as_ref().and_then(|p| p.get("key")).is_some_and(|k| matches!(k, OVal::Str(x) if cache_keys(&bin).contains(x)));
     let fresh = prev.as_ref().and_then(|p| p.get("probe")).filter(|p| same_build && p.get("present").is_some_and(OVal::truthy)).cloned();
-    let probe = fresh.clone().unwrap_or_else(|| probe(runner, ctx.home, &bin));
+    let probe = fresh.clone().unwrap_or_else(|| probe(runner, ctx.home, &bin, harness_for(env).as_ref()));
     let mut dormant = match prev.as_ref().and_then(|p| p.get("dormantLog")) {
         Some(OVal::Obj(o)) if same_build => o.clone(),
         _ => Vec::new(),
@@ -193,7 +198,7 @@ pub fn ensure(home: &Path, now: i64, env: &Env, runner: &dyn Runner, verb: &str)
     let prev = std::fs::read(&path).ok().and_then(|b| OVal::parse(&String::from_utf8_lossy(&b))).filter(|v| matches!(v, OVal::Obj(_)));
     let same_build = prev.as_ref().and_then(|p| p.get("key")).is_some_and(|k| matches!(k, OVal::Str(x) if cache_keys(&bin).contains(x)));
     let fresh = prev.as_ref().and_then(|p| p.get("probe")).filter(|p| same_build && p.get("present").is_some_and(OVal::truthy)).cloned();
-    let probe = fresh.clone().unwrap_or_else(|| probe(runner, home, &bin));
+    let probe = fresh.clone().unwrap_or_else(|| probe(runner, home, &bin, harness_for(env).as_ref()));
     let mut dormant = match prev.as_ref().and_then(|p| p.get("dormantLog")) {
         Some(OVal::Obj(o)) if same_build => o.clone(),
         _ => Vec::new(),
@@ -287,6 +292,8 @@ mod tests {
         let mut env = Env::new();
         env.insert("HOME".into(), home.to_string_lossy().into_owned());
         env.insert(defaults::text("mesh_write.env_hivecontrol").into(), bin.to_string_lossy().into_owned());
+        // a DevSwarm terminal marker: the harness seam serves the call (its capability probe reads the version)
+        env.insert(defaults::text("devswarm_gates.repo_id_env").into(), "repo1".into());
         let st = Settings { home: home.to_string_lossy().into_owned(), env: env.clone() };
         Fix { _dir: dir, home, st, env }
     }

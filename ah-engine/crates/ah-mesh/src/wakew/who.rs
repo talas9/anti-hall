@@ -163,12 +163,6 @@ fn descriptor_at(descriptors: &[J], cwd: &str) -> Option<J> {
     descriptors.iter().find(|d| str_member(d, "worktreePath").is_some_and(|wt| !real_forms(&wt, cwd).is_disjoint(&cwd_forms))).cloned()
 }
 
-/// `isDevswarmActive`: the kill switch, the supervisor mode, then the session's repository id (the same rule as the compiled
-/// spawn-context helpers, which this calls).
-fn devswarm_active(st: &Settings) -> bool {
-    crate::checks::spawnctx::devswarm_active(st)
-}
-
 /// `isDevswarmActiveGate`: arms on positive evidence of DevSwarm and on nothing else.
 pub fn gate(p: &Proc) -> R<bool> {
     // the harness is resolved once for the whole gate
@@ -280,6 +274,12 @@ pub fn defer_reason(d: &Defer) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `isDevswarmActive`: the kill switch, the supervisor mode, then the session's repository id (the same rule as the compiled
+    /// spawn-context helpers, which this calls).
+    fn devswarm_active(st: &Settings) -> bool {
+        crate::checks::spawnctx::devswarm_active(st)
+    }
 
     fn st(env: &[(&str, &str)]) -> Settings {
         Settings { home: "/nonexistent-home".into(), env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }

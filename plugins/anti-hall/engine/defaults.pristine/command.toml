@@ -709,6 +709,10 @@ value = "devswarm-read-guard"
 doc = "The skip id of the DevSwarm native-send guard."
 value = "devswarm-send-guard"
 
+[command.hostcmd_guard]
+doc = "The skip id and message id of the host-command guard (a harness other than DevSwarm: its [guards] verb lists)."
+value = "host-command-guard"
+
 [command.mailbox_guard]
 doc = "The skip id of the subagent mailbox guard."
 value = "devswarm-subagent-mailbox-guard"
@@ -836,6 +840,38 @@ value = "read via the configured ANTIHALL_DEVSWARM_INBOX_CMD, or "
 [command.msg_dsread_override]
 doc = "The override of the native read block."
 value = "set DISABLE_ANTIHALL_DEVSWARM=1 to disable the read-guard entirely"
+
+[command.msg_hostcmd_consuming_what]
+doc = "Heading of the consuming-read block of the host-command guard. {cmd} is the matched verb phrase."
+value = "`{cmd}` consumes the host's message queue."
+
+[command.msg_hostcmd_consuming_why]
+doc = "Why a consuming read is blocked."
+value = "It marks messages read, so the durable inbox loses them."
+
+[command.msg_hostcmd_destructive_what]
+doc = "Heading of the destructive block of the host-command guard. {cmd} is the matched verb phrase."
+value = "`{cmd}` is blocked."
+
+[command.msg_hostcmd_destructive_why]
+doc = "Why a destructive host command is blocked."
+value = "It removes or interrupts live work and cannot be undone."
+
+[command.msg_hostcmd_focus_what]
+doc = "Heading of the focus-steal block of the host-command guard. {cmd} is the matched verb phrase."
+value = "`{cmd}` is blocked."
+
+[command.msg_hostcmd_focus_why]
+doc = "Why a focus-stealing host command is blocked."
+value = "It pulls the host window to the front and interrupts the owner."
+
+[command.msg_hostcmd_instead]
+doc = "What to do instead of a blocked host command."
+value = "read the inbox through the mesh CLI, or add a peek flag where the host has one."
+
+[command.msg_hostcmd_override]
+doc = "The override of the host-command block."
+value = "skip the host-command guard only on the owner's explicit instruction"
 
 # ---- settings the main-thread decision reads ---------------------------------------------------------------------------
 
