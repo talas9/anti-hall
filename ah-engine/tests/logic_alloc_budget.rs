@@ -93,6 +93,7 @@ fn alloc_of(check: &str, command: &str, home: &Path) -> (u64, u128) {
 
 #[test]
 fn long_commands_do_not_make_a_check_allocate_in_proportion_to_length_times_characters() {
+    ah_engine::testkit::isolate(); // #1106: never write the real home's state dir
     ah_engine::init(); // the defaults' hook validator is a registry slot (#848); this binary does not include tests/common
     // judge THIS checkout's logic, not an installed plugin the state directory points at (an explicit AH_ENGINE_PLUGIN_ROOT still wins,
     // which is how the budget is shown to fail on another tree)

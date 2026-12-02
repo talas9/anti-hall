@@ -44,7 +44,7 @@ pub fn registry(state_dir: Option<&std::path::Path>) -> std::sync::Arc<crate::ha
         return r;
     }
     match defaults::root() {
-        Some(root) => load::current_for(&root, state_dir.map(|d| d.join(crate::bootstrap::LKG_DIR)).as_deref()),
+        Some(root) => load::current_readonly_for(&root, state_dir.map(|d| d.join(crate::bootstrap::LKG_DIR)).as_deref()),
         None => std::sync::Arc::new(crate::harness::Registry::default()),
     }
 }

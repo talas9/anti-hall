@@ -234,7 +234,8 @@ pub fn current() -> Arc<Registry> {
     }
 }
 
-/// [`current`] without writing anything: for every request-time and read-only path.
+/// [`current`] without refreshing the last-known-good copies: for every request-time and read-only path. Telemetry and probe-cache
+/// writes made later through the op lookup remain by design.
 pub fn current_readonly() -> Arc<Registry> {
     match defaults::root() {
         Some(root) => current_readonly_for(&root, bootstrap::lkg_dir().as_deref()),
