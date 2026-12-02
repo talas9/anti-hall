@@ -192,6 +192,41 @@ fn each_role_runs_what_the_matrix_allows_and_is_refused_the_rest_with_who_may() 
     assert!(roles::check("subagent", "no-such-verb", &[], &e).is_ok());
 }
 
+/// A resolved harness for a test: `name` None is "no harness serves", Some serves with `workspace_id` as its uniform field.
+fn served(name: Option<&str>, workspace_id: Option<&str>) -> ah_engine::harness::detect::RequestHarness {
+    let mut h = ah_engine::harness::detect::RequestHarness::default();
+    h.name = name.map(str::to_string);
+    h.is_child = true;
+    h.identity.insert("workspace_id".to_string(), workspace_id.map(str::to_string));
+    h
+}
+
+#[test]
+fn a_workspace_child_own_id_is_the_serving_harness_field_never_the_legacy_variable_or_raw_whitespace() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let mesh = args(&["read", "--id", "ws-2"]);
+    // a harness serves and declares an id: that id is "self", the legacy variable is ignored
+    let e = env(&[("HOME", "/h"), ("DEVSWARM_BUILDER_ID", "legacy")]);
+    let h = served(Some("devswarm"), Some("ws-1"));
+    assert!(roles::check_for("workspace", "mesh", &args(&["read", "--id", "ws-1"]), &e, &h).is_ok());
+    let m = roles::check_for("workspace", "mesh", &mesh, &e, &h).unwrap_err();
+    assert!(m.contains("ws-2") && m.contains("ws-1") && !m.contains("legacy"), "{m}");
+    // a served harness with a blank or missing id: self is "" (no DevSwarm id invented, no raw whitespace), the legacy variable is NOT read
+    for blank in [Some("  "), Some(""), None] {
+        let h = served(Some("devswarm"), blank);
+        let m = roles::check_for("workspace", "mesh", &mesh, &e, &h).unwrap_err();
+        assert!(m.contains("ws-2") && !m.contains("legacy") && !m.contains("  "), "{blank:?}: {m}");
+        assert!(roles::check_for("workspace", "mesh", &args(&["read", "--id", ""]), &e, &h).is_ok(), "{blank:?}: self is the empty string");
+        assert!(roles::check_for("workspace", "mesh", &args(&["read", "--id", "  "]), &e, &h).is_err(), "{blank:?}: no raw whitespace leaks as self");
+    }
+    // no harness serves: the legacy builder variable is read
+    let h = served(None, Some("ignored"));
+    assert!(roles::check_for("workspace", "mesh", &args(&["read", "--id", "legacy"]), &e, &h).is_ok());
+    let m = roles::check_for("workspace", "mesh", &mesh, &e, &h).unwrap_err();
+    assert!(m.contains("legacy") && !m.contains("ignored"), "{m}");
+}
+
 /// Run the built binary with a clean environment.
 fn run(argv: &[&str], extra: &[(&str, &str)], stdin: &str) -> (i32, String, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-{}", std::process::id()));

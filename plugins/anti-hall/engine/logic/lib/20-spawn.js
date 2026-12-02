@@ -51,12 +51,14 @@ var spawn = {
     var r = h.identity[ah.cfg('harness.field_repo_id')];
     return typeof r === 'string' && r.trim() !== '';
   },
-  // A raw identity value: the serving harness's uniform field `cfgKey` (a config key naming the field) when it holds a non-blank value, else the
-  // legacy variable `legacyEnv` read as before (null when unset). A DevSwarm call yields the variable itself, so a blank value stays as it was.
+  // A raw identity value: the serving harness's uniform field `cfgKey` (a config key naming the field) when it holds a non-blank value, null when a
+  // harness serves the call and the field is missing or blank (no DevSwarm id is invented for another harness; as roles.rs `own_id`), and the
+  // legacy variable `legacyEnv` (null when unset) only when NO harness serves. A DevSwarm call maps the field to that same variable.
   ident: function (cfgKey, legacyEnv) {
     var h = spawn.harness();
-    if (h !== null) { var v = h.identity[ah.cfg(cfgKey)]; if (typeof v === 'string' && v.trim() !== '') return v; }
-    return ah.env.get(legacyEnv);
+    if (h === null) return ah.env.get(legacyEnv);
+    var v = h.identity[ah.cfg(cfgKey)];
+    return typeof v === 'string' && v.trim() !== '' ? v : null;
   },
   // `sanitizeSessionId`: only letters, digits, `_` and `-` survive; the unknown-session name when nothing is left.
   sanitize: function (raw) {
