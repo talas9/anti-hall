@@ -138,6 +138,11 @@ impl Manifest {
         self.read_shipped(relative).or_else(|| self.verified_twin(relative))
     }
 
+    /// A missing bootstrap index can be discovered through its exact release-bound twin or stored object.
+    pub fn has_release_index(&self) -> bool {
+        self.digest == bootstrap::PRISTINE_MANIFEST_SHA256 && self.verified_twin(bootstrap::INDEX_FILE).is_some()
+    }
+
     /// Paths whose metadata can change a verified fallback. Reading this list writes nothing.
     pub fn store_files(&self) -> Vec<PathBuf> {
         let Some(store) = &self.store else { return Vec::new() };

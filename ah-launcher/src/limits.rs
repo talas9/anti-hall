@@ -135,11 +135,11 @@ impl Ctr {
 
 thread_local! {
     /// Set while a decision is only peeked at ([`muted`]): its counters are not the call's outcome and must not move.
-    static MUTED: std::cell::Cell<bool> = std::cell::Cell::default();
+    static MUTED: std::sync::atomic::AtomicBool = const { std::sync::atomic::AtomicBool::new(false) };
 }
 
 pub fn bump(c: Ctr) {
-    if MUTED.with(std::cell::Cell::get) {
+    if MUTED.with(|m| m.load(Relaxed)) {
         return;
     }
     COUNTERS[c as usize].fetch_add(1, Relaxed);
@@ -147,9 +147,9 @@ pub fn bump(c: Ctr) {
 
 /// Run `f` with every counter bump of this thread suppressed (a peek at a decision that the real call will make and count again).
 pub fn muted<T>(f: impl FnOnce() -> T) -> T {
-    let before = MUTED.with(|m| m.replace(true));
+    let before = MUTED.with(|m| m.swap(true, Relaxed));
     let out = f();
-    MUTED.with(|m| m.set(before));
+    MUTED.with(|m| m.store(before, Relaxed));
     out
 }
 

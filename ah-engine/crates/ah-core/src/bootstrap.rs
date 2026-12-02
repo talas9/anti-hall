@@ -17,7 +17,7 @@
 //! 5. A development checkout: walking up from the executable until a directory holds
 //!    `plugins/anti-hall/engine/defaults/index.toml` (a `cargo build` tree inside the repository).
 //!
-//! `AH_ENGINE_PLUGIN_ROOT`, when set, is an explicit choice: if it has no `index.toml` the load fails (it is not replaced by
+//! `AH_ENGINE_PLUGIN_ROOT`, when set, is an explicit choice: if it has neither `index.toml` nor a release-verified replacement, the load fails (it is not replaced by
 //! another plugin). The host variables count only when their root has one. If the chosen root then fails validation the load
 //! fails too; later candidates are NOT tried, so a broken edit is never silently replaced by older files.
 use std::path::{Path, PathBuf};
@@ -174,19 +174,37 @@ pub fn env_root() -> Option<PathBuf> {
 }
 
 /// The first plugin root in the lookup order above. `cache_root` is the root the cache records. `None` when no candidate
-/// holds a defaults index (or the explicit `AH_ENGINE_PLUGIN_ROOT` does not).
+/// holds a defaults index or a release-verified replacement (or the explicit choice holds neither).
 pub fn locate_root(cache_root: Option<&Path>) -> Option<PathBuf> {
     if let Some(r) = env_root() {
-        return has_index(&r).then_some(r);
+        return root_available(&r).then_some(r);
     }
-    cache_root.map(Path::to_path_buf).filter(|r| has_index(r)).or_else(installed_root).or_else(dev_checkout)
+    cache_root.map(Path::to_path_buf).filter(|r| root_available(r)).or_else(installed_root).or_else(dev_checkout)
+}
+
+/// Root discovery for explicit repair also accepts a recorded directory whose bootstrap index is missing.
+/// No defaults are read or written here; the repair itself must verify its full release inventory and source bytes.
+pub fn locate_repair_root(cache_root: Option<&Path>) -> Option<PathBuf> {
+    if let Some(root) = env_root() {
+        return root.is_dir().then_some(root);
+    }
+    cache_root.map(Path::to_path_buf).filter(|root| root.is_dir()).or_else(|| installed_candidate().filter(|root| root.is_dir())).or_else(dev_checkout)
+}
+
+fn root_available(root: &Path) -> bool {
+    has_index(root) || crate::defaults::Manifest::load(root).is_some_and(|manifest| manifest.has_release_index())
 }
 
 fn installed_root() -> Option<PathBuf> {
+    let root = installed_candidate()?;
+    root_available(&root).then_some(root)
+}
+
+fn installed_candidate() -> Option<PathBuf> {
     let text = std::fs::read_to_string(state_dir()?.join(INSTALL_FILE)).ok()?;
     let record: serde_json::Value = serde_json::from_str(&text).ok()?;
     let root = PathBuf::from(record.get(INSTALL_ROOT_FIELD)?.as_str()?);
-    (!root.as_os_str().is_empty() && has_index(&root)).then_some(root)
+    (!root.as_os_str().is_empty()).then_some(root)
 }
 
 fn dev_checkout() -> Option<PathBuf> {

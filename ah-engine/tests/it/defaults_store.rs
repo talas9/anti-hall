@@ -625,3 +625,67 @@ fn degraded_doctor_restores_missing_release_bytes_only_on_explicit_repair() {
         assert_eq!(std::fs::read_to_string(fixture.plugin().join("engine/defaults/engine.toml")).unwrap(), "[[[broken\n", "repair preserves the owner's edited file");
     }
 }
+
+#[test]
+fn advertised_store_repair_discovers_the_installed_root_without_root_environment() {
+    for missing_index in [false, true] {
+        let mut fixture = Fixture::new(&format!("installed-root-{missing_index}"));
+        fixture.state = fixture.root.join("home/.anti-hall/ah-engine");
+        std::fs::create_dir_all(fixture.state()).unwrap();
+        std::fs::write(fixture.state().join(ah_engine::bootstrap::INSTALL_FILE), format!(r#"{{"plugin_root":{:?}}}"#, fixture.plugin().to_str().unwrap())).unwrap();
+        let release = fixture.root.join("verified-release");
+        copy_tree(&crate::common::plugin_root().join("engine"), &release.join("engine"));
+        if missing_index {
+            std::fs::copy(release.join("engine/defaults/index.toml"), fixture.plugin().join("engine/defaults.pristine/index.toml")).unwrap();
+            std::fs::remove_file(fixture.plugin().join("engine/defaults/index.toml")).unwrap();
+        } else {
+            fixture.break_edited();
+        }
+        // An installed binary outside the checkout cannot silently fall back to the development tree.
+        let binary = fixture.root.join("installed-engine");
+        std::fs::copy(BIN, &binary).unwrap();
+        let command = |args: &[&str]| {
+            let mut command = Command::new(&binary);
+            command.args(args).env_clear().env("HOME", fixture.root.join("home")).env("PATH", "/usr/bin:/bin").current_dir(&*fixture.root);
+            command
+        };
+        let before = snapshot(&fixture.root);
+        for args in [&["doctor", "--check"][..], &["doctor", "--fix", "--dry-run", "--only", "defaults-store-restore"][..]] {
+            let out = command(args).output().unwrap();
+            assert_unchanged(&fixture.root, &before, &format!("rootless read-only doctor: {}", String::from_utf8_lossy(&out.stderr)));
+        }
+        let wrong = fixture.root.join("wrong-root");
+        std::fs::create_dir_all(&wrong).unwrap();
+        let out = command(&["doctor", "--fix", "--only", "defaults-store-restore", "--plugin-root", wrong.to_str().unwrap()]).output().unwrap();
+        assert_ne!(out.status.code(), Some(0), "an incorrect explicit root cannot select install metadata");
+        assert!(!fixture.object("engine.toml").exists(), "an incorrect explicit root cannot repair the installed store");
+        let mut args = vec!["doctor", "--fix", "--only", "defaults-store-restore"];
+        if !missing_index {
+            // Offline release supply exercises the degraded path without changing the advertised rootless command.
+            args.extend(["--release-root", release.to_str().unwrap()]);
+        }
+        let out = command(&args).output().unwrap();
+        assert!(fixture.object("engine.toml").is_file(), "the advertised repair must find install metadata: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        if !missing_index {
+            assert_eq!(out.status.code(), Some(0), "degraded rootless repair succeeds");
+        } else {
+            assert!(!fixture.plugin().join("engine/defaults/index.toml").exists(), "repair must preserve the absent owner index");
+            std::fs::remove_file(fixture.plugin().join("engine/defaults.pristine/index.toml")).unwrap();
+        }
+        let mut child = command(&["hook", "--event", "Notification", "--host", "codex"])
+            .env("AH_ENGINE_NOSPAWN", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(b"{}").unwrap();
+        let hook = child.wait_with_output().unwrap();
+        assert_eq!(hook.status.code(), Some(0), "rootless startup must find the repaired verified store: {}", String::from_utf8_lossy(&hook.stderr));
+        if missing_index {
+            let inventory = ah_engine::defaults::Manifest::path(&fixture.plugin());
+            let text = std::fs::read_to_string(&inventory).unwrap();
+            std::fs::write(inventory, text.lines().next().unwrap().to_string() + "\n").unwrap();
+            let mut child = command(&["hook", "--event", "Notification", "--host", "claude"])
+                .env("AH_ENGINE_NOSPAWN", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            child.stdin.take().unwrap().write_all(b"{}").unwrap();
+            let rejected = child.wait_with_output().unwrap();
+            assert_eq!(rejected.status.code(), Some(75), "a truncated inventory cannot authorize missing-index discovery");
+        }
+    }
+}

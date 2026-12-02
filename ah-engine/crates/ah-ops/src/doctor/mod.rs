@@ -669,7 +669,10 @@ pub fn degraded(p: &Parsed, err: &str) -> i32 {
         .position(|a| a == "--plugin-root")
         .and_then(|i| p.rest.get(i + 1))
         .map(PathBuf::from)
-        .or_else(crate::bootstrap::env_root)
+        .or_else(|| {
+            let cached = crate::bootstrap::cache_path().as_deref().and_then(crate::defaults::cache_root);
+            crate::bootstrap::locate_repair_root(cached.as_deref())
+        })
         .filter(|r| r.is_dir());
     let repair = p.rest.iter().any(|arg| arg == "--repair" || arg == "--fix");
     let preview = p.rest.iter().any(|arg| arg == "--dry-run" || arg == "--check" || arg == "--help" || arg == "-h");
