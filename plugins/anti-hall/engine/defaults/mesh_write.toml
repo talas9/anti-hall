@@ -497,6 +497,10 @@ value = "h"
 doc = "The `-h` word."
 value = "-h"
 
+[mesh_write.roles_json_flag]
+doc = "The output flag the command line strips before the store reader takes its id word; the self-only check strips it the same way."
+value = "--json"
+
 [mesh_write.flag_json]
 doc = "Raw JSON output flag."
 value = "json"

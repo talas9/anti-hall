@@ -25,7 +25,7 @@ var roles = {
     var ownerArgs = r.owner_args || [];
     var owner;
     if (r.owner_first_word === true) { // the verb is the first word once --json (mesh strips it before picking its verb) and a bare `--` are set aside
-      var jsonFlag = ah.cfg('roles.json_flag'), verbWord = args.filter(function (a) { return a !== jsonFlag && a !== '--'; })[0];
+      var jsonFlag = ah.cfg('mesh_write.roles_json_flag'), verbWord = args.filter(function (a) { return a !== jsonFlag && a !== '--'; })[0];
       owner = verbWord !== undefined && ownerArgs.indexOf(verbWord) >= 0;
     } else owner = ownerArgs.some(function (o) { return args.indexOf(o) >= 0; });
     if (r.roles.indexOf(role) < 0 || (owner && ownerRoles.indexOf(role) < 0)) {
@@ -78,7 +78,7 @@ var roles = {
     var at = table[verb][words[0]];
     if (at < words.length) found.push(words[at]);
     // the reader sees the command line with the JSON flag removed (`mesh read --json ws-2`)
-    var json = ah.cfg('roles.json_flag');
+    var json = ah.cfg('mesh_write.roles_json_flag');
     var seen = args.filter(function (a) { return a !== json; });
     if (ah.cfg('mesh.store_reader_verbs').indexOf(words[0]) >= 0 && seen.length > 1 && seen[1].indexOf('-') !== 0) found.push(seen[1]);
     return found;
