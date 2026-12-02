@@ -1326,7 +1326,7 @@ fn long_lookup<'r>(r: &WrapperRow, names: &[(&'r Vec<String>, OptClass)], name: 
     if let Some((n, k)) = names.iter().find_map(|(v, k)| v.iter().find(|x| x.as_str() == name).map(|x| (x.as_str(), *k))) {
         return Look::Found(k, n);
     }
-    if !r.abbrev || name.len() < r.abbrev_min {
+    if !r.abbrev || name.chars().count() < r.abbrev_min {
         return Look::Absent;
     }
     let mut hits: Vec<(OptClass, &str)> = Vec::new();

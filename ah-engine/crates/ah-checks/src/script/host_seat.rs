@@ -578,6 +578,7 @@ mod tests {
         let tool = WrapperRow {
             long_split: names(&["command", "commit"]),
             long_req: names(&["rep"]),
+            long_flag: names(&["éclair"]),
             positional: 1,
             abbrev: true,
             abbrev_min: 2,
@@ -600,7 +601,7 @@ mod tests {
             r
         };
         let table = json!({
-            "tool": empty(json!({"long_split": ["command", "commit"], "long_req": ["rep"], "positional": 1, "abbrev": true, "abbrev_min": 2, "post_split": ["command", "commit"], "repl": ["rep"], "repl_default": "@@"})),
+            "tool": empty(json!({"long_split": ["command", "commit"], "long_req": ["rep"], "long_flag": ["éclair"], "positional": 1, "abbrev": true, "abbrev_min": 2, "post_split": ["command", "commit"], "repl": ["rep"], "repl_default": "@@"})),
             "w": empty(json!({}))
         });
         // (command line, readings)
@@ -610,6 +611,9 @@ mod tests {
             ("tool f --zzz x", "2 p=1"),
             ("tool f --comma x", "4 o=--command@3 p=1 s=x"),
             ("tool f --commi=x y", "3 o=--commit=x p=1 s=x"),
+            // abbrev_min counts code points in both parsers: `é` is one letter (two UTF-8 bytes, one UTF-16 unit), so it is under 2; `éc` is two
+            ("tool --é x", "3 o=--é p=2 ; 3 o=--é@2"),
+            ("tool --éc x", "3 o=--éclair p=2"),
             // the replacement fallback comes from the row
             ("tool --rep= x", "3 o=--rep= p=2 r=@@"),
             ("tool --rep v x", "4 o=--rep@2 p=3 r=v"),

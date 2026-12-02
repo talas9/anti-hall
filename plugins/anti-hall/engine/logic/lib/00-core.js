@@ -2099,7 +2099,7 @@ function wgLong(r, names, name) {
   if (name === '') return null;
   let k, j;
   for (k = 0; k < names.length; k++) { j = names[k][1].indexOf(name); if (j >= 0) return { cls: names[k][0], full: name }; }
-  if (!r.abbrev || name.length < r.abbrev_min) return null;
+  if (!r.abbrev || Array.from(name).length < r.abbrev_min) return null;
   const hits = [];
   for (k = 0; k < names.length; k++) {
     for (j = 0; j < names[k][1].length; j++) {
