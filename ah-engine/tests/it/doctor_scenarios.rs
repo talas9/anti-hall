@@ -143,6 +143,18 @@ impl Sc {
         &self.plugin
     }
 
+    /// Give a synthetic scenario an approved fallback independent of retained overlay twins.
+    fn pin_pristine(&self, file: &str) {
+        let bytes = fs::read(self.plugin.join("engine/defaults").join(file)).unwrap();
+        fs::write(self.plugin.join("engine/defaults.pristine").join(file), &bytes).unwrap();
+        let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
+        let sha: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        let manifest = ah_engine::defaults::Manifest::path(&self.plugin);
+        let mut text = fs::read_to_string(&manifest).unwrap();
+        text.push_str(&format!("{sha}  pristine/{file}\n"));
+        fs::write(manifest, text).unwrap();
+    }
+
     /// The asset names a lock for this machine lists.
     fn triples(&self) -> Vec<String> {
         let t = match host_os() {
@@ -1018,6 +1030,7 @@ fn cf_01_healthy_configuration() {
 fn cf_02_a_broken_edit_falls_back_to_the_pristine_copy() {
     let mut sc = Sc::new();
     sc.own_plugin();
+    sc.pin_pristine("limits.toml");
     sc.stub_engine("0.1.0"); // Node is no fallback: without a working engine the doctor fails
     let f = sc.plugin.join("engine/defaults/limits.toml");
     let mut text = fs::read_to_string(&f).unwrap();
@@ -1032,6 +1045,7 @@ fn cf_02_a_broken_edit_falls_back_to_the_pristine_copy() {
 fn cf_03_a_defaults_file_lacks_a_setting_and_the_repair_adds_it() {
     let mut sc = Sc::new();
     sc.own_plugin();
+    sc.pin_pristine("doctor.toml");
     // an older edited copy: drop one setting from an edited file (the pristine copy still has it)
     let f = sc.plugin.join("engine/defaults/doctor.toml");
     let text = fs::read_to_string(&f).unwrap();
@@ -1057,9 +1071,22 @@ fn cf_04_pristine_copy_missing() {
 }
 
 #[test]
+fn cf_04_a_corrupt_pinned_index_is_reported_with_an_intact_edited_index() {
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    let pristine = sc.plugin.join("engine/defaults.pristine/index.toml");
+    let mut text = fs::read_to_string(&pristine).unwrap();
+    text.push_str("\n# altered pinned index bytes\n");
+    fs::write(&pristine, text).unwrap();
+    let d = sc.doctor(&[]);
+    d.has("warn", &["engine/defaults.pristine", "no last-resort copy"]);
+}
+
+#[test]
 fn cf_05_unknown_settings_are_reported_not_failed() {
     let mut sc = Sc::new();
     sc.own_plugin();
+    sc.pin_pristine("doctor.toml");
     sc.stub_engine("0.1.0"); // Node is no fallback: without a working engine the doctor fails
     let f = sc.plugin.join("engine/defaults/doctor.toml");
     let mut text = fs::read_to_string(&f).unwrap();
@@ -1068,6 +1095,18 @@ fn cf_05_unknown_settings_are_reported_not_failed() {
     let d = sc.doctor(&[]);
     d.has("info", &["doctor.toml: unknown setting(s) doctor.not_a_real_key", "a typo?"]);
     assert_eq!(d.code, 0);
+}
+
+#[test]
+fn cf_05_an_unpinned_twin_is_ignored_as_the_unknown_settings_reference() {
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    let file = sc.plugin.join("engine/defaults/doctor.toml");
+    let mut text = fs::read_to_string(&file).unwrap();
+    text.push_str("\n[doctor.not_a_real_key]\ndoc = \"a typo.\"\nvalue = 1\n");
+    fs::write(file, text).unwrap();
+    let d = sc.doctor(&[]);
+    d.lacks("doctor.toml: unknown setting(s)");
 }
 
 #[test]
@@ -1604,9 +1643,10 @@ fn claude_doctor_missing_clean_problems_unsupported_and_hung() {
 
 #[test]
 fn the_plugin_root_flag_wins_over_the_environment() {
-    // the environment names a plugin whose pristine copy is missing and whose limits.toml is broken; the flag names a healthy one
+    // The environment names a plugin with broken limits.toml and an approved fallback; the flag names a healthy one.
     let mut broken = Sc::new();
     broken.own_plugin();
+    broken.pin_pristine("limits.toml");
     fs::write(broken.plugin.join("engine/defaults/limits.toml"), "[[[ nope").unwrap();
     let mut good = Sc::new();
     good.own_plugin();
@@ -1840,6 +1880,7 @@ fn repair_only_units_heal_rewrites_just_the_unit() {
 fn pinned_pristine_files_do_not_report_unknown_settings() {
     let mut sc = Sc::new();
     sc.own_plugin();
+    sc.pin_pristine("doctor.toml");
     for (f, key) in [("telemetry.toml", "zz_probe_a"), ("doctor.toml", "zz_probe_b")] {
         let p = sc.plugin.join("engine/defaults").join(f);
         let mut t = fs::read_to_string(&p).unwrap();
@@ -1897,7 +1938,11 @@ fn foreign_observer_hooks_are_info_and_a_blocking_gate_still_warns() {
     d.has("info", &["Stop observer", "claude-session-driver", "emit-event.cjs"]);
     d.has("info", &["Stop gate", "codex", "stop-review-gate-hook.mjs", "only while its own review gate"]);
     d.has("warn", &["foreign Stop hook", "rival", "rival-stop-guard.mjs"]);
-    assert!(!d.text.lines().any(|l| l.starts_with("  ⚠️ ") && l.contains("foreign Stop hook") && l.contains("stop-review-gate-hook.mjs")), "a gate that is off by default is information\n{}", d.text);
+    assert!(
+        !d.text.lines().any(|l| l.starts_with("  ⚠️ ") && l.contains("foreign Stop hook") && l.contains("stop-review-gate-hook.mjs")),
+        "a gate that is off by default is information\n{}",
+        d.text
+    );
     d.has("warn", &["foreign PreToolUse hook on Bash", "codex", "stop-review-gate-hook.mjs"]);
     assert!(!d.text.lines().any(|l| l.starts_with("  ⚠️ ") && l.contains("emit-event.cjs")), "the observer is never a warning\n{}", d.text);
 }
