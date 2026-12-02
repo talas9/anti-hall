@@ -227,29 +227,36 @@ fn install_first(b: Backend, bump: bool) -> bool {
     install_once(&CUR, &CUR_W, &GENERATION, b, bump)
 }
 
-/// Install `b` if nothing is loaded; only the winner then runs `on_win` with the installed value, after the install and outside
-/// the lock. The winner is chosen before anything is published, so a racing initiator that reads what `on_win` publishes (the
-/// cache) has already lost, and the winner alone owns the after-work.
+/// Install `b` if nothing is loaded; only the winner then runs `on_win` with the very `Arc` it installed, after the install and
+/// outside the lock. The winner is chosen before anything is published, so a racing initiator that reads what `on_win` publishes
+/// (the cache) has already lost, and the winner alone owns the after-work. `on_win` gets the installed `Arc`, never a re-read of
+/// `cur`: a concurrent `reload` may already have replaced it, and the cache and after-work must describe the winner's snapshot.
+/// Not covered here (pre-existing, a separate follow-up): ordering the cache publication of `init` against `reload`'s, which
+/// also writes the cache outside the lock.
 fn install_then<T>(cur: &ArcSwapOption<T>, w: &Mutex<()>, generation: &AtomicU64, b: T, bump: bool, on_win: impl FnOnce(&T)) -> bool {
-    if !install_once(cur, w, generation, b, bump) {
+    let Some(a) = install_arc(cur, w, generation, b, bump) else {
         return false;
-    }
-    if let Some(a) = cur.load_full() {
-        on_win(&a);
-    }
+    };
+    on_win(&a);
     true
 }
 
 fn install_once<T>(cur: &ArcSwapOption<T>, w: &Mutex<()>, generation: &AtomicU64, b: T, bump: bool) -> bool {
+    install_arc(cur, w, generation, b, bump).is_some()
+}
+
+/// The installed value when this call installed it, `None` when something was already loaded.
+fn install_arc<T>(cur: &ArcSwapOption<T>, w: &Mutex<()>, generation: &AtomicU64, b: T, bump: bool) -> Option<Arc<T>> {
     let _w = w.lock().unwrap_or_else(|e| e.into_inner());
     if cur.load().is_none() {
-        cur.store(Some(Arc::new(b)));
+        let a = Arc::new(b);
+        cur.store(Some(Arc::clone(&a)));
         if bump {
             generation.fetch_add(1, Ordering::SeqCst);
         }
-        return true;
+        return Some(a);
     }
-    false
+    None
 }
 
 fn cache_best_effort(d: &load::Data) {
@@ -900,39 +907,68 @@ mod tests {
     }
 
     /// A second cache-mode initiator that arrives once the cache is published must not take the install from the first: the
-    /// winner is chosen before anything is published, so the after-work (LKG write / `after_load`) runs exactly once.
+    /// winner is chosen before anything is published, so the after-work (LKG write / `after_load`) runs exactly once. This drives
+    /// the production pieces on local statics and a scratch directory: the shipped defaults loaded from the checkout, the real
+    /// `write_cache` as the winner's publication, and the real `Lazy::open` as the reader, which waits on the published cache file
+    /// itself (never on `cur`). Publishing before installing lets the reader's Lazy install win, and this fails.
     #[test]
     fn a_reader_of_the_published_cache_does_not_cost_the_winner_its_after_work() {
-        use std::sync::atomic::AtomicBool;
-        for _ in 0..50 {
-            let cur: ArcSwapOption<&str> = ArcSwapOption::const_empty();
+        let root = crate::repo::root().join("../plugins/anti-hall");
+        let dir = crate::testkit::TempDir::new("defaults-publish");
+        for round in 0..20 {
+            let cache = dir.0.join(format!("cache-{round}"));
+            let data = load::load_from(&root, None, None).expect("the shipped defaults load");
+            let cur: ArcSwapOption<Backend> = ArcSwapOption::const_empty();
             let w = Mutex::new(());
             let generation = AtomicU64::new(0);
-            let published = AtomicBool::new(false);
             let after_work = AtomicU64::new(0);
             std::thread::scope(|s| {
-                let (cur, w, generation, published, after_work) = (&cur, &w, &generation, &published, &after_work);
+                let (cur, w, generation, after_work, cache) = (&cur, &w, &generation, &after_work, &cache);
                 s.spawn(move || {
-                    install_then(cur, w, generation, "full", true, |_| {
-                        published.store(true, Ordering::SeqCst); // the cache
+                    install_then(cur, w, generation, Backend::Full(data), true, |b| {
+                        if let Backend::Full(d) = b {
+                            load::write_cache(d, cache).expect("the cache is published"); // as `cache_best_effort`
+                        }
                         std::thread::sleep(std::time::Duration::from_millis(2));
                         after_work.fetch_add(1, Ordering::SeqCst);
                     });
                 });
                 s.spawn(move || {
-                    while !published.load(Ordering::SeqCst) && cur.load().is_none() {
+                    let t0 = std::time::Instant::now();
+                    let lazy = loop {
+                        if let Some(l) = load::Lazy::open(cache, None) {
+                            break l; // the cache is visible: this initiator arrives as a thin client would
+                        }
+                        assert!(t0.elapsed().as_secs() < 30, "the cache was never published");
                         std::thread::yield_now();
-                    }
-                    // arrives with the cache visible: installs its Lazy snapshot, runs no after-work of its own
-                    install_then(cur, w, generation, "lazy", false, |_| {
+                    };
+                    install_then(cur, w, generation, Backend::Lazy(lazy), false, |_| {
                         after_work.fetch_add(100, Ordering::SeqCst);
                     });
                 });
             });
             assert_eq!(after_work.load(Ordering::SeqCst), 1, "the after-work ran exactly once, by the winning full install");
-            assert_eq!(**cur.load().as_ref().unwrap(), "full");
+            assert!(matches!(**cur.load().as_ref().unwrap(), Backend::Full(_)), "the winner's Full snapshot stays installed");
             assert_eq!(generation.load(Ordering::SeqCst), 1);
         }
+    }
+
+    /// `install_then` hands the callback the `Arc` it installed (not a re-read of `cur`, which a concurrent reload may already
+    /// have replaced), and a loser gets no callback.
+    #[test]
+    fn the_winner_callback_gets_the_arc_it_installed() {
+        let cur: ArcSwapOption<u32> = ArcSwapOption::const_empty();
+        let (w, generation) = (Mutex::new(()), AtomicU64::new(0));
+        let won = install_arc(&cur, &w, &generation, 7, true).expect("an empty slot is won");
+        assert!(Arc::ptr_eq(&won, &cur.load_full().unwrap()), "the returned Arc is the installed one");
+        assert!(install_arc(&cur, &w, &generation, 8, true).is_none(), "a loser installs nothing");
+        let cur2: ArcSwapOption<u32> = ArcSwapOption::const_empty();
+        let mut seen = None;
+        assert!(install_then(&cur2, &w, &generation, 1, false, |v| {
+            cur2.store(Some(Arc::new(2))); // a reload lands as the callback starts
+            seen = Some(*v);
+        }));
+        assert_eq!(seen, Some(1), "the callback saw the winner's value");
     }
 
     #[test]
