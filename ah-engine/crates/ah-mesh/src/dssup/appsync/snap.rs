@@ -14,7 +14,7 @@ use crate::checks::guardkit::ojson::OVal;
 use crate::checks::guardkit::text::js_number_of_str;
 use crate::checks::jsport::date::{self, Parsed};
 use crate::defaults;
-use crate::meshw::appdb::{col_set, norm_path, open, select_for};
+use crate::meshw::appdb::{col_set, norm_path, open, select_for, source};
 use crate::meshw::ident::R;
 use rusqlite::types::ValueRef;
 use std::collections::HashMap;
@@ -203,23 +203,22 @@ pub struct Snap {
     pub workspaces: Vec<Ws>,
 }
 
-fn table_rows(conn: &rusqlite::Connection, table: &str, schema: &[&str], missing: &mut Vec<String>) -> R<Option<Vec<HashMap<String, J>>>> {
-    let Some(have) = col_set(conn, table) else {
-        missing.push(format!("{table}{}", defaults::text("devswarm_sup.as_missing_table")));
+fn table_rows(conn: &rusqlite::Connection, key: &str, schema: &[&str], missing: &mut Vec<String>) -> R<Option<Vec<HashMap<String, J>>>> {
+    // a source the app harness does not describe reads as a missing table (the snapshot still answers)
+    let src = source(key);
+    let Some((src, have)) = src.as_ref().and_then(|s| col_set(conn, &s.table).map(|h| (s, h))) else {
+        missing.push(format!("{}{}", src.as_ref().map_or_else(|| defaults::text(key), |s| s.table.as_str()), defaults::text("devswarm_sup.as_missing_table")));
         return Ok(Some(Vec::new()));
     };
-    let mut present: Vec<&str> = Vec::new();
+    let table = &src.table;
     for c in schema {
-        if have.iter().any(|h| h == c) {
-            present.push(c);
-        } else {
+        if !src.columns.get(*c).is_some_and(|col| have.iter().any(|h| h == col)) {
             missing.push(format!("{table}.{c}"));
         }
     }
-    let Some(q) = select_for(table, schema, &have) else { return Ok(Some(Vec::new())) };
-    let prompt = defaults::text("mesh_write.app_prompt_column");
-    let Ok(mut st) = conn.prepare(&q) else { return Ok(None) };
-    let Ok(mut rows) = st.query([]) else { return Ok(None) };
+    let Some(pk) = select_for(src, schema, &have) else { return Ok(Some(Vec::new())) };
+    let Ok(mut st) = conn.prepare(&pk.sql) else { return Ok(None) };
+    let Ok(mut rows) = st.query(rusqlite::params_from_iter(pk.binds.iter())) else { return Ok(None) };
     let mut out = Vec::new();
     loop {
         let r = match rows.next() {
@@ -228,11 +227,11 @@ fn table_rows(conn: &rusqlite::Connection, table: &str, schema: &[&str], missing
             Err(_) => return Ok(None),
         };
         let mut m = HashMap::new();
-        for (i, c) in present.iter().enumerate() {
+        for (i, c) in pk.fields.iter().enumerate() {
             let Ok(v) = r.get_ref(i) else { return Ok(None) };
-            let key = if *c == prompt { defaults::text("devswarm_sup.as_prompt_len") } else { c };
+            let key = if src.length_of.iter().any(|l| l == c) { defaults::text("devswarm_sup.as_prompt_len") } else { c.as_str() };
             let Some(j) = jv(v) else { return Ok(None) };
-            m.insert((*key).to_string(), j);
+            m.insert(key.to_string(), j);
         }
         out.push(m);
     }
@@ -283,34 +282,36 @@ pub fn read(file: &str) -> R<Option<Snap>> {
         return Ok(None);
     }
     let Some(conn) = open(file) else { return Ok(None) };
-    let Some(bcols) = col_set(&conn, defaults::text("mesh_write.app_table_builders")) else { return Ok(None) };
+    let Some(bsrc) = source("mesh_write.app_src_builders") else { return Ok(None) };
+    let Some(bcols) = col_set(&conn, &bsrc.table) else { return Ok(None) };
     for core in defaults::list("mesh_write.app_core_columns") {
-        if !bcols.iter().any(|c| c == core) {
+        if !bsrc.columns.get(core).is_some_and(|c| bcols.iter().any(|h| h == c)) {
             return Ok(None);
         }
     }
     let mut missing = Vec::new();
     let t = |k: &str| defaults::text(k);
-    let Some(builders) = table_rows(&conn, t("mesh_write.app_table_builders"), &defaults::list("mesh_write.app_cols_builders"), &mut missing)? else {
+    let Some(builders) = table_rows(&conn, "mesh_write.app_src_builders", &defaults::list("mesh_write.app_cols_builders"), &mut missing)? else {
         return Ok(None);
     };
-    let Some(terminals) = table_rows(&conn, t("mesh_write.app_table_terminals"), &defaults::list("mesh_write.app_cols_builder_terminals"), &mut missing)?
-    else {
+    let Some(terminals) = table_rows(&conn, "mesh_write.app_src_terminals", &defaults::list("mesh_write.app_cols_builder_terminals"), &mut missing)? else {
         return Ok(None);
     };
-    let Some(prs) = table_rows(&conn, t("mesh_write.app_table_pull_requests"), &defaults::list("mesh_write.app_cols_pull_requests"), &mut missing)? else {
+    let Some(prs) = table_rows(&conn, "mesh_write.app_src_pull_requests", &defaults::list("mesh_write.app_cols_pull_requests"), &mut missing)? else {
         return Ok(None);
     };
-    let Some(repos) = table_rows(&conn, t("mesh_write.app_table_repositories"), &defaults::list("mesh_write.app_cols_repositories"), &mut missing)? else {
+    let Some(repos) = table_rows(&conn, "mesh_write.app_src_repositories", &defaults::list("mesh_write.app_cols_repositories"), &mut missing)? else {
         return Ok(None);
     };
     // workspace_messages is only schema-checked here
-    match col_set(&conn, t("devswarm_sup.as_msg_table")) {
-        None => missing.push(format!("{}{}", t("devswarm_sup.as_msg_table"), t("devswarm_sup.as_missing_table"))),
-        Some(have) => {
+    let msrc = source("mesh_write.app_src_messages");
+    let mtable = msrc.as_ref().map_or_else(|| t("mesh_write.app_src_messages"), |s| s.table.as_str());
+    match msrc.as_ref().and_then(|s| col_set(&conn, &s.table).map(|h| (s, h))) {
+        None => missing.push(format!("{mtable}{}", t("devswarm_sup.as_missing_table"))),
+        Some((s, have)) => {
             for c in defaults::list("devswarm_sup.as_msg_cols") {
-                if !have.iter().any(|h| h == c) {
-                    missing.push(format!("{}.{c}", t("devswarm_sup.as_msg_table")));
+                if !s.columns.get(c).is_some_and(|col| have.iter().any(|h| h == col)) {
+                    missing.push(format!("{mtable}.{c}"));
                 }
             }
         }
@@ -576,15 +577,18 @@ pub fn message_timestamps(file: &str, until_ms: f64) -> R<Option<RepoMessages>> 
         return Ok(None);
     }
     let Some(conn) = open(file) else { return Ok(None) };
-    let table = defaults::text("devswarm_sup.as_msg_table");
-    let Some(have) = col_set(&conn, table) else { return Ok(None) };
-    if !defaults::list("devswarm_sup.as_msg_cols").iter().all(|c| have.iter().any(|h| h == c)) {
-        return Ok(None);
-    }
+    let Some(src) = source("mesh_write.app_src_messages") else { return Ok(None) };
+    let Some(have) = col_set(&conn, &src.table) else { return Ok(None) };
+    // repository, branch, time (devswarm_sup.as_msg_cols), every one present, the time in [since, until)
+    let cols = defaults::list("devswarm_sup.as_msg_cols");
+    let &[_, _, at] = cols.as_slice() else { return Ok(None) };
+    let window = [(at, crate::harness::sql::Cmp::Ge), (at, crate::harness::sql::Cmp::Lt)];
+    let Some(pk) = crate::harness::sql::pick(&src, &cols, &have, &window).filter(|p| p.fields.len() == cols.len()) else { return Ok(None) };
     let Some(until) = date::to_iso(until_ms) else { return Ok(None) }; // `toISOString()` throws, Node's try/catch answers null
     let since = date::to_iso(0.0).unwrap_or_default();
-    let Ok(mut st) = conn.prepare(crate::sql::AS_MESSAGES) else { return Ok(None) };
-    let Ok(mut rows) = st.query(rusqlite::params![since, until]) else { return Ok(None) };
+    let binds: Vec<String> = pk.binds.iter().cloned().chain([since, until]).collect();
+    let Ok(mut st) = conn.prepare(&pk.sql) else { return Ok(None) };
+    let Ok(mut rows) = st.query(rusqlite::params_from_iter(binds.iter())) else { return Ok(None) };
     let mut out: Vec<(String, Vec<AppMsg>)> = Vec::new();
     loop {
         let r = match rows.next() {

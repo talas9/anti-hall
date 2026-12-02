@@ -1092,15 +1092,28 @@ fn source_note(inv: &Inv, runner: &dyn Runner, rest: &[&str]) -> Option<String> 
             _ => None,
         }
     };
+    // the app-database SELECT of exactly these fields, built by the seam: a table or column the app lacks reads as no note
+    let select = |key: &str, want: &[&str]| -> Option<crate::harness::sql::Picked> {
+        let src = crate::meshw::appdb::source(key)?;
+        let have = crate::harness::sql::table_columns(&conn, &src.table).ok()?;
+        crate::harness::sql::pick(&src, want, &have, &[]).filter(|p| p.fields.len() == want.len())
+    };
     let repos: Vec<(String, Option<String>)> = {
-        let mut st = conn.prepare(t("devswarm_cli.sp_appdb_repos")).ok()?;
-        let rows = st.query_map([], |r| Ok((r.get::<_, rusqlite::types::Value>(0)?, r.get::<_, rusqlite::types::Value>(1)?))).ok()?;
+        let pk = select("mesh_write.app_src_repositories", &[t("devswarm_sup.as_c_id"), t("devswarm_sup.as_c_path")])?;
+        let mut st = conn.prepare(&pk.sql).ok()?;
+        let rows = st
+            .query_map(rusqlite::params_from_iter(pk.binds.iter()), |r| Ok((r.get::<_, rusqlite::types::Value>(0)?, r.get::<_, rusqlite::types::Value>(1)?)))
+            .ok()?;
         rows.flatten().filter_map(|(id, p)| Some((text_of(id)?, text_of(p).filter(|x| !x.is_empty()).map(|x| norm(&x))))).collect()
     };
     let builders: Vec<(Option<String>, Option<String>, Option<String>)> = {
-        let mut st = conn.prepare(t("devswarm_cli.sp_appdb_builders")).ok()?;
+        let want = [t("mesh_write.app_col_branch"), t("devswarm_rt.col_repo"), t("mesh_write.app_col_worktree")];
+        let pk = select("mesh_write.app_src_builders", &want)?;
+        let mut st = conn.prepare(&pk.sql).ok()?;
         let rows = st
-            .query_map([], |r| Ok((r.get::<_, rusqlite::types::Value>(0)?, r.get::<_, rusqlite::types::Value>(1)?, r.get::<_, rusqlite::types::Value>(2)?)))
+            .query_map(rusqlite::params_from_iter(pk.binds.iter()), |r| {
+                Ok((r.get::<_, rusqlite::types::Value>(0)?, r.get::<_, rusqlite::types::Value>(1)?, r.get::<_, rusqlite::types::Value>(2)?))
+            })
             .ok()?;
         rows.flatten().map(|(b, rid, w)| (text_of(b), text_of(rid), text_of(w).filter(|x| !x.is_empty()).map(|x| norm(&x)))).collect()
     };

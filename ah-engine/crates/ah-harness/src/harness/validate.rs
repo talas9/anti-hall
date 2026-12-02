@@ -244,6 +244,10 @@ pub fn check(file: &str, name: &str, f: &File, table: &Table) -> Result<(), Stri
         for c in s.columns.keys().chain(s.columns.values()).chain(s.where_eq.keys()).chain(s.order_by.iter()) {
             ident_ok(file, src_name, c)?;
         }
+        // a length field names a mapped field (its column is what `length()` reads)
+        if let Some(f) = s.length_of.iter().find(|f| !s.columns.contains_key(*f)) {
+            return Err(defaults::render("harness.err_ident", &[("file", &file), ("source", src_name), ("name", f)]));
+        }
     }
     let prefix = defaults::text("harness.logic_prefix");
     let derive_key = defaults::text("harness.record_derive_key");

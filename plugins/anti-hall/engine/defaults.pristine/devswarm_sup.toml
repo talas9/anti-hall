@@ -1237,10 +1237,6 @@ value = "session.json"
 doc = "The key of the session file that holds the app version."
 value = "release"
 
-[devswarm_sup.as_msg_table]
-doc = "The app's message table (read for timestamps and branches only)."
-value = "workspace_messages"
-
 [devswarm_sup.as_c_id]
 doc = "The id column / descriptor key."
 value = "id"
@@ -1566,7 +1562,7 @@ max = 16777216
 unit = "ms"
 
 [devswarm_sup.as_msg_cols]
-doc = "The app message columns the gap report reads."
+doc = "The app message fields the gap report reads, in this order: the repository, the target branch and the creation time (the field the read window [since, until) applies to)."
 value = ["repositoryId", "toBranch", "createdAt"]
 
 [devswarm_sup.as_markers_app]

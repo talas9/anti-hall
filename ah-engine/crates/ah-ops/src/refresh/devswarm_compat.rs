@@ -82,12 +82,8 @@ pub(super) fn refresh(home: &Path, bin: &str, version: &str) {
     let conn = if started.elapsed() >= budget { None } else { db_path.as_deref().and_then(crate::meshw::appdb::open) };
     for spec in defaults::list("devswarm_compat.schema") {
         let Some((table, columns)) = spec.split_once(':') else { continue };
-        // Only identifiers from the shipped contract, quoted even though no SQL mutation is possible on this connection.
-        let names = conn.as_ref().and_then(|c| {
-            let mut stmt = c.prepare(&format!("PRAGMA table_info(\"{}\")", table.replace('"', "\"\""))).ok()?;
-            let rows = stmt.query_map([], |r| r.get::<_, String>(1)).ok()?;
-            rows.collect::<Result<Vec<_>, _>>().ok()
-        });
+        // the seam's quoted table introspection (a table the app lacks has no columns: every one is missing)
+        let names = conn.as_ref().and_then(|c| crate::harness::sql::table_columns(c, table).ok());
         let missing: Vec<&str> = columns.split(',').filter(|col| names.as_ref().is_none_or(|ns| !ns.iter().any(|n| n == *col))).collect();
         let status = if names.is_none() {
             "unverified"
