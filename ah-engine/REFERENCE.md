@@ -16110,7 +16110,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.sub_trust` | `trust` |  |  | The subcommand that records the owner's consent for one harness file. |
 | `harness.trust_failed` | `could not record the trust: {err}` |  |  | `harness trust` could not write its record. Placeholder: {err}. |
 | `harness.trust_file` | `harness/trust.json` |  |  | The owner's trust records (harness name -> sha256 of the file the owner accepted), relative to the engine state directory. |
-| `harness.trust_not_loaded` | `harness {name}: not trusted: the {layer} copy is loaded, not the edited file ...` |  |  | `harness trust` refused: the copy that loaded is not the edited file on disk, so its hash is not what the owner reviewed. Placeholders: {name}, {layer}, {detail}. |
+| `harness.trust_not_loaded` | `harness {name}: trust not recorded: the {layer} copy is loaded, not the edite...` |  |  | `harness trust` refused: the copy that loaded is not the edited file on disk, so its hash is not what the owner reviewed. Placeholders: {name}, {layer}, {detail}. |
 | `harness.trust_ok` | `harness {name} trusted (sha256 {hash}); any edit re-arms the hold` |  |  | `harness trust` recorded. Placeholders: {name}, {hash}. |
 | `harness.trust_stale` | `the edited file is missing or changed since it loaded` |  |  | The {detail} of harness.trust_not_loaded when the edited file is missing or changed since it loaded. |
 | `harness.trust_unknown` | `no loaded harness named {name}` |  |  | `harness trust` for a name with no loaded file. Placeholder: {name}. |

@@ -411,7 +411,7 @@ value = "no loaded harness named {name}"
 
 [harness.trust_not_loaded]
 doc = "`harness trust` refused: the copy that loaded is not the edited file on disk, so its hash is not what the owner reviewed. Placeholders: {name}, {layer}, {detail}."
-value = "harness {name}: not trusted: the {layer} copy is loaded, not the edited file ({detail}); fix the edited file so it loads, then trust it"
+value = "harness {name}: trust not recorded: the {layer} copy is loaded, not the edited file ({detail}); fix the edited file so it loads, then trust it"
 
 [harness.trust_stale]
 doc = "The {detail} of harness.trust_not_loaded when the edited file is missing or changed since it loaded."
