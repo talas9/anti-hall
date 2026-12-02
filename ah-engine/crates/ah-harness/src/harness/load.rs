@@ -107,6 +107,15 @@ pub fn read_text(name: &str, text: &str) -> Result<File, String> {
 
 /// Load every harness of the plugin at `root`. `lkg_base` is the engine's last-known-good directory (none: no such layer).
 pub fn load_from(root: &Path, lkg_base: Option<&Path>) -> Registry {
+    load_impl(root, lkg_base, true)
+}
+
+/// The same load for a read-only caller: the last-known-good copies are read but never refreshed, so it writes nothing.
+pub fn load_readonly(root: &Path, lkg_base: Option<&Path>) -> Registry {
+    load_impl(root, lkg_base, false)
+}
+
+fn load_impl(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool) -> Registry {
     let (edited, pristine) = dirs(root);
     let ext = defaults::text("harness.file_ext");
     let lkg = lkg_base.map(|b| lkg_dir(b, root));
@@ -136,7 +145,8 @@ pub fn load_from(root: &Path, lkg_base: Option<&Path>) -> Registry {
                     reg.notices.push(defaults::render("harness.notice_fallback", &[("name", name), ("layer", &layer.code()), ("detail", e)]));
                 }
                 // the edited copy validated: keep it as the last-known-good one (only when it changed)
-                if layer == Layer::Edited
+                if keep_lkg
+                    && layer == Layer::Edited
                     && let Some(d) = &lkg
                     && std::fs::read(d.join(&file)).ok().as_deref() != Some(bytes.as_slice())
                 {
