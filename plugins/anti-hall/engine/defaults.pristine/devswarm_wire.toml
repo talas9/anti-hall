@@ -512,10 +512,6 @@ value = "{name}="
 doc = "The control answer meaning 'nothing to say' (no advisory, or the layer is not running)."
 value = "-"
 
-[devswarm_wire.sql_last_selected]
-doc = "The statement that reads when a workspace was last selected in the app. {col} {table} {id} are the column, table and id column names."
-value = "SELECT {col} FROM {table} WHERE {id} = ?1"
-
 [devswarm_wire.label_chars]
 doc = "How many characters of a workspace id stand in for a missing label in an advisory."
 value = 8

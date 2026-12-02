@@ -66,7 +66,7 @@ pub fn probe(h: &Harness, bin: &Path, runner: &dyn Runner) -> Option<Probe> {
         if let Some(d) = p.parent() {
             crate::discard::harmless(std::fs::create_dir_all(d)); // keep: a cache that cannot be written only costs a probe next time
         }
-        crate::discard::harmless(std::fs::write(p, cache.to_string())); // keep: as above
+        crate::discard::harmless(crate::atomic::write(p, cache.to_string())); // keep: as above
     }
     Some(Probe { version: parse_version(&version_text), raw, cached: false })
 }
@@ -88,7 +88,7 @@ mod tests {
 
     fn harness(name: &str, extra: &str) -> Harness {
         let text = format!("[harness]\nname = \"{name}\"\nschema_version = 1\n[harness.bin]\nname = \"tcli\"\n[capabilities]\n{extra}cache_key = [\"bin_path\", \"bin_mtime\", \"bin_size\"]\n");
-        Harness { name: name.into(), file: read_text(name, &text).unwrap(), layer: Layer::Edited, sha256: String::new(), pristine_identical: true, rejected: None }
+        Harness { name: name.into(), file: read_text(name, &text).unwrap(), layer: Layer::Edited, sha256: String::new(), fill: String::new(), pristine_identical: true, rejected: None }
     }
 
     #[test]

@@ -499,18 +499,6 @@ pub const MESHW_JOURNAL_WAL: &str = "PRAGMA journal_mode = WAL;";
 pub const MESHW_FOREIGN_KEYS: &str = "PRAGMA foreign_keys = ON;";
 /// SQLite's change counter as seen by one connection: it differs between two reads exactly when another connection committed in between.
 pub const DATA_VERSION: &str = "PRAGMA data_version;";
-/// The DevSwarm app's `builders` columns (`devswarm-app-db.js` `tableColumns`), read-only.
-pub const MESHW_APP_BUILDER_COLUMNS: &str = "PRAGMA table_info(builders)";
-/// Start of the `builders` read `builderForWorktree` needs: id and active flag, then the worktree and type columns.
-pub const MESHW_APP_BUILDERS_SELECT: &str = "SELECT \"id\", \"isActive\", ";
-/// The worktree column.
-pub const MESHW_APP_COL_WORKTREE: &str = "\"worktreePath\"";
-/// The builder-type column.
-pub const MESHW_APP_COL_BUILDER_TYPE: &str = "\"builderType\"";
-/// A column the app database lacks reads as null (`selectPresent`).
-pub const MESHW_APP_COL_NULL: &str = "NULL";
-/// End of the `builders` read.
-pub const MESHW_APP_BUILDERS_FROM: &str = " FROM builders";
 /// The newest message rowid (the shadow's snapshot mark).
 pub const MESHW_MAX_MESSAGE_ID: &str = "SELECT MAX(id) FROM messages";
 /// Rows written after a mark (the shadow's concurrency signal).
@@ -520,22 +508,6 @@ pub const MESHW_ROW_BY_HASH: &str = "SELECT workspace_id, ts, hash, body, sender
 /// A row's timestamp by hash (the shadow replays Node's clock).
 pub const MESHW_TS_BY_HASH: &str = "SELECT ts FROM messages WHERE hash = ?1";
 
-/// Start of `PRAGMA table_info(<table>)` on the DevSwarm app database (`devswarm-app-db.js` `tableColumns`).
-pub const MESHW_APP_TABLE_INFO_OPEN: &str = "PRAGMA table_info(";
-/// End of it.
-pub const MESHW_APP_TABLE_INFO_CLOSE: &str = ")";
-/// Start of a snapshot read (`selectPresent`).
-pub const MESHW_APP_SELECT: &str = "SELECT ";
-/// Between the column list and the table.
-pub const MESHW_APP_FROM: &str = " FROM ";
-/// A terminal's prompt is read as its length only.
-pub const MESHW_APP_LENGTH_OPEN: &str = "length(";
-/// End of that expression.
-pub const MESHW_APP_LENGTH_CLOSE: &str = ")";
-/// Separator of the select list.
-pub const MESHW_APP_LIST_SEP: &str = ", ";
-/// Identifier quote of the select list.
-pub const MESHW_APP_QUOTE: &str = "\"";
 
 // ---- retention (src/dssup/retention): the statements of `companion/lib/devswarm-retention.js`, verbatim where Node's text is
 // one fixed statement ----
@@ -592,8 +564,6 @@ pub const RT_COMMIT: &str = "COMMIT";
 pub const RT_ROLLBACK: &str = "ROLLBACK";
 /// A broadcast row's sequence number and heartbeat flag.
 pub const RT_ROW_BROADCAST: &str = "SELECT seq, is_heartbeat FROM messages WHERE id = ?1";
-/// The app's messages in a time window: the repository, the branch they went to and when (never the text).
-pub const AS_MESSAGES: &str = "SELECT repositoryId, toBranch, createdAt FROM workspace_messages WHERE createdAt >= ?1 AND createdAt < ?2";
 /// The timestamps of the app messages a store has ingested.
 pub const AS_NATIVE_TS: &str = "SELECT ts FROM messages WHERE hash LIKE ?1";
 /// The reconcile port: every registry row with the two columns the conditional operations compare.

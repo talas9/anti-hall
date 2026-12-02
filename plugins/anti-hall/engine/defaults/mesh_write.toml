@@ -497,6 +497,14 @@ value = "h"
 doc = "The `-h` word."
 value = "-h"
 
+[mesh_write.roles_json_flag]
+doc = "The output flag the command line strips before the store reader takes its id word; the self-only check strips it the same way."
+value = "--json"
+
+[mesh_write.roles_self_positional]
+doc = "Per self-only engine verb: the mesh words that take a workspace id as a bare word, and its place among the words after the verb (a flag and its value do not count; 0 is the mesh word itself). A workspace child may only name itself there, as for roles.self_flags. `read` is both the store reader's word and a mesh verb; `inbox`, `plan` and `scope` take a subcommand first, so their id is the third word."
+value = { mesh = { read = 1, ensure = 1, register = 1, done = 1, archive-request = 1, nudge = 1, archive = 1, unarchive = 1, respawn = 1, correct = 1, archive-ignore = 1, archive-unignore = 1, wake-directive = 1, gate = 1, heartbeat = 1, inbox = 2, plan = 2, scope = 2 } }
+
 [mesh_write.flag_json]
 doc = "Raw JSON output flag."
 value = "json"
@@ -1255,21 +1263,29 @@ value = "isActive"
 doc = "The `builders` hidden flag column (archived = hidden and not active)."
 value = "isHidden"
 
-[mesh_write.app_table_builders]
-doc = "The app's builder (workspace) table."
-value = "builders"
+[mesh_write.app_harness]
+doc = "The harness whose `[sources]` describe the DevSwarm app database (tables and columns); the app-database readers build every SELECT from them through the harness seam."
+value = "devswarm"
 
-[mesh_write.app_table_terminals]
-doc = "The app's terminal table, read by the snapshot besides `builders`."
-value = "builder_terminals"
+[mesh_write.app_src_builders]
+doc = "The source (in the app harness's `[sources]`) of the app's builder (workspace) table."
+value = "app_builders"
 
-[mesh_write.app_table_pull_requests]
-doc = "The app's pull-request table, read by the snapshot."
-value = "pull_requests"
+[mesh_write.app_src_terminals]
+doc = "The source of the app's terminal table, read by the snapshot besides the builders; its prompt field is read as a length only."
+value = "app_terminals"
 
-[mesh_write.app_table_repositories]
-doc = "The app's repository table, read by the snapshot (a failed read of any of the three makes the snapshot null, as in Node)."
-value = "repositories"
+[mesh_write.app_src_pull_requests]
+doc = "The source of the app's pull-request table, read by the snapshot."
+value = "app_pull_requests"
+
+[mesh_write.app_src_repositories]
+doc = "The source of the app's repository table, read by the snapshot (a failed read of any of the three makes the snapshot null, as in Node)."
+value = "app_repositories"
+
+[mesh_write.app_src_messages]
+doc = "The source of the app's workspace-message table, only schema-checked by the snapshot."
+value = "app_messages"
 
 [mesh_write.app_cols_builders]
 doc = "Every `builders` column the snapshot reads (SCHEMA.builders)."
@@ -1286,10 +1302,6 @@ value = ["id", "repositoryId", "branchName", "number", "state", "isDraft", "url"
 [mesh_write.app_cols_repositories]
 doc = "Every `repositories` column the snapshot reads (SCHEMA.repositories)."
 value = ["id", "path", "name", "defaultBaseBranch"]
-
-[mesh_write.app_prompt_column]
-doc = "The terminal column read as its length only (never its text)."
-value = "initialPrompt"
 
 [mesh_write.app_cache_dir]
 doc = "Directory under the DevSwarm root of the cross-invocation archived-verdict cache."

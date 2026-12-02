@@ -488,7 +488,7 @@ pub fn harness_for(env: &Env) -> Option<crate::harness::Harness> {
 /// [`harness_for`], or why no harness serves the call: the resolver's tie notice, or the no-harness notice (both from config).
 fn serving(env: &Env) -> Result<crate::harness::Harness, String> {
     use crate::harness::detect::{Resolution, resolve};
-    let reg = crate::harness::load::current();
+    let reg = crate::harness::load::current_readonly();
     let none = || defaults::render("harness.notice_none", &[("env", &defaults::text("harness.active_env"))]);
     match resolve(&reg, env) {
         Resolution::Use(n) => reg.get(&n).cloned().ok_or_else(none),
@@ -520,7 +520,7 @@ pub fn identity_other_than(env: &Env, field: &str, asked: &str) -> bool {
         let file = crate::harness::load::dirs(root).1.join(format!("{name}{}", defaults::text("harness.file_ext")));
         crate::harness::load::read_text(name, &std::fs::read_to_string(file).ok()?).ok()
     };
-    identity_differs(&crate::harness::load::current(), manifest.as_ref(), &raw_twin, env, field, asked)
+    identity_differs(&crate::harness::load::current_readonly(), manifest.as_ref(), &raw_twin, env, field, asked)
 }
 
 fn identity_differs(

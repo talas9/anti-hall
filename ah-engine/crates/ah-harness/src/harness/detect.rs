@@ -302,12 +302,12 @@ pub fn for_request_static(reg: &Registry, env: &EnvMap) -> RequestHarness {
 
 /// [`for_request`] on the running plugin's harnesses.
 pub fn for_request_current(env: &EnvMap) -> RequestHarness {
-    for_request(&super::load::current(), env)
+    for_request(&super::load::current_readonly(), env)
 }
 
 /// [`for_request_static`] on the running plugin's harnesses.
 pub fn for_request_static_current(env: &EnvMap) -> RequestHarness {
-    for_request_static(&super::load::current(), env)
+    for_request_static(&super::load::current_readonly(), env)
 }
 
 #[cfg(test)]
@@ -320,7 +320,7 @@ mod tests {
         crate::defaults::init().unwrap();
         let toml = "[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n[env_forward]\nnames = [\"T_SESSION\", \"ORCA_PAIRING_CODE\", \"X_TOKEN\", \"MY_API_KEY\", \"ANTHROPIC_API_KEY\"]\n";
         let mk = |pristine_identical| Registry {
-            harnesses: vec![Harness { name: "t".into(), file: toml::from_str(toml).unwrap(), layer: Layer::Edited, sha256: "unrecorded".into(), pristine_identical, rejected: None }],
+            harnesses: vec![Harness { name: "t".into(), file: toml::from_str(toml).unwrap(), layer: Layer::Edited, sha256: "unrecorded".into(), fill: String::new(), pristine_identical, rejected: None }],
             ..Registry::default()
         };
         assert_eq!(forward_names(&mk(false)), Vec::<String>::new(), "an untrusted (edited, unreviewed) file forwards nothing");
@@ -369,7 +369,7 @@ mod tests {
         std::fs::write(home.join("installed.db"), "").unwrap();
         let file = |name: &str, detect: &str| -> crate::harness::Harness {
             let f: File = toml::from_str(&format!("[harness]\nname = \"{name}\"\nschema_version = 1\n[harness.bin]\nname = \"{name}\"\n[detect]\n{detect}\n")).unwrap();
-            crate::harness::Harness { name: name.into(), file: f, layer: crate::harness::Layer::Pristine, sha256: String::new(), pristine_identical: true, rejected: None }
+            crate::harness::Harness { name: name.into(), file: f, layer: crate::harness::Layer::Pristine, sha256: String::new(), fill: String::new(), pristine_identical: true, rejected: None }
         };
         let reg = Registry { harnesses: vec![file("disk", "file_exists = [\"~/installed.db\"]"), file("live", "env_nonblank = [\"LIVE_ID\"]"), file("also", "env_nonblank = [\"ALSO_ID\"]")], ..Registry::default() };
         let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(bootstrap::HOME_ENV.to_string(), home.display().to_string())]).collect() };
@@ -386,7 +386,7 @@ mod tests {
         ds.file.harness.active = true;
         let orca = {
             let f: File = toml::from_str("[harness]\nname = \"orca\"\nschema_version = 1\n[harness.bin]\nname = \"orca\"\n[detect]\nenv_nonblank = [\"ORCA_TERMINAL_HANDLE\"]\n").unwrap();
-            crate::harness::Harness { name: "orca".into(), file: f, layer: crate::harness::Layer::Pristine, sha256: String::new(), pristine_identical: true, rejected: None }
+            crate::harness::Harness { name: "orca".into(), file: f, layer: crate::harness::Layer::Pristine, sha256: String::new(), fill: String::new(), pristine_identical: true, rejected: None }
         };
         let both = Registry { harnesses: vec![ds, orca], ..Registry::default() };
         let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(bootstrap::HOME_ENV.to_string(), "/nonexistent-home".to_string())]).collect() };

@@ -14,6 +14,7 @@
 #[cfg_attr(any(target_os = "linux", target_os = "android"), unsafe(link_section = ".init_array"))]
 static ENGINE_INIT_BEFORE_MAIN: extern "C" fn() = {
     extern "C" fn run() {
+        ah_engine::testkit::isolate(); // #1106: no it test writes the real home's state dir (harness LKG copies, harness events); one that needs its own sets AH_ENGINE_DIR
         ah_engine::init();
     }
     run

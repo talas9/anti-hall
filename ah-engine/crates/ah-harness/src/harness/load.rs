@@ -41,8 +41,11 @@ pub struct Harness {
     pub file: File,
     /// Where it was taken from.
     pub layer: Layer,
-    /// sha256 (hex) of the bytes of the copy used (what the owner trusts).
+    /// What the owner trusts ([`trust_hash`]): sha256 (hex) of the bytes of the copy used, or, when the pristine fill added keys,
+    /// of those bytes together with the filled values, so the hash covers everything that was loaded.
     pub sha256: String,
+    /// The canonical form of the values the pristine fill added (empty: nothing was filled).
+    pub fill: String,
     /// Whether the SHA-256 of the loaded bytes matches the shipped manifest entry.
     pub pristine_identical: bool,
     /// Why the edited file was rejected, when another layer answered (`None`: the edited file loaded, or there is none).
@@ -56,7 +59,7 @@ pub struct Registry {
     pub harnesses: Vec<Harness>,
     /// The harnesses that are off: (name, why).
     pub off: Vec<(String, String)>,
-    /// One line per fallback or disabled file.
+    /// One line per fallback, pristine fill, or disabled file.
     pub notices: Vec<String>,
 }
 
@@ -70,6 +73,15 @@ impl Registry {
 /// sha256 of `bytes`, as lowercase hex.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     crate::hex::sha256_hex(bytes)
+}
+
+/// The trust hash of a harness file's `owner` bytes plus the canonical `fill` the pristine twin added to it on load. With no
+/// fill it is the plain sha256 of the bytes, so existing trust records stay valid. With a fill it is the sha256 of the owner
+/// bytes' hash and the fill: a plugin update that changes a filled value changes the hash and re-arms the hold, while a twin
+/// change outside the filled values (never loaded from the twin) does not.
+pub fn trust_hash(owner: &[u8], fill: &str) -> String {
+    let plain = sha256_hex(owner);
+    if fill.is_empty() { plain } else { sha256_hex(format!("{plain}\n{fill}").as_bytes()) }
 }
 
 /// The edited and the pristine harness directories of the plugin at `root`.
@@ -139,7 +151,48 @@ pub fn load_readonly(root: &Path, lkg_base: Option<&Path>) -> Registry {
     load_impl(root, lkg_base, false)
 }
 
+/// The (path, value) pairs a pristine fill added.
+type Additions = Vec<(String, toml::Value)>;
+
+/// Fill missing table keys recursively, recording each added (path, value). Explicit owner values (including arrays) remain
+/// authoritative.
+fn fill_tables(owner: &mut toml::Value, pristine: &toml::Value, path: &str, filled: &mut Additions) {
+    let (Some(owner), Some(pristine)) = (owner.as_table_mut(), pristine.as_table()) else { return };
+    for (key, value) in pristine {
+        let name = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+        if let Some(existing) = owner.get_mut(key) {
+            fill_tables(existing, value, &name, filled);
+        } else {
+            owner.insert(key.clone(), value.clone());
+            filled.push((name, value.clone()));
+        }
+    }
+}
+
+/// Fill only the additive data `sections` (`harness.fill_sections`) of `owner` from `pristine`: every other section is the
+/// owner's as written, so a key deleted there on purpose (an op, a guard list, `unavailable`) never comes back.
+fn fill_sections(owner: &mut toml::Value, pristine: &toml::Value, sections: &[&str]) -> Additions {
+    let mut filled = Vec::new();
+    let (Some(owner), Some(pristine)) = (owner.as_table_mut(), pristine.as_table()) else { return filled };
+    for &section in sections {
+        let Some(value) = pristine.get(section) else { continue };
+        match owner.get_mut(section) {
+            Some(existing) => fill_tables(existing, value, section, &mut filled),
+            None => {
+                owner.insert(section.to_string(), value.clone());
+                filled.push((section.to_string(), value.clone()));
+            }
+        }
+    }
+    filled
+}
+
 fn load_impl(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool) -> Registry {
+    load_with(root, lkg_base, keep_lkg, &defaults::list("harness.fill_sections"))
+}
+
+/// The load with the sections the pristine fill may add to (`harness.fill_sections`).
+fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&str]) -> Registry {
     let edited = dirs(root).0;
     let ext = defaults::text("harness.file_ext");
     let lkg = lkg_base.map(|b| lkg_dir(b, root));
@@ -151,11 +204,46 @@ fn load_impl(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool) -> Registry {
         let rel = Path::new(defaults::text("harness.dir")).join(&file);
         let rel = rel.to_string_lossy();
         let edited_bytes = std::fs::read(edited.join(&file)).ok();
+        // the fill source and the last fallback layer: only a twin whose SHA the manifest commits to (a stale twin: no fill)
         let twin_bytes = manifest.as_ref().and_then(|m| verified_twin_bytes(m, &rel));
+        let twin_text = twin_bytes.as_ref().map(|b| String::from_utf8_lossy(b));
+        let valid_twin = twin_text.as_deref().filter(|text| read_text(name, text).is_ok());
+        let label = format!("{name}{ext}");
+        let parse_err = |e: toml::de::Error| defaults::render("harness.err_parse", &[("file", &label), ("detail", &e.message())]);
+        // the merged file: (the filled file, the added (path, value) pairs); Ok(None) when the fill adds nothing
+        let merge = |text: &str, twin: &str| -> Result<Option<(File, Additions)>, String> {
+            let mut owner: toml::Value = toml::from_str(text).map_err(parse_err)?;
+            let pristine: toml::Value = toml::from_str(twin).map_err(parse_err)?;
+            let additions = fill_sections(&mut owner, &pristine, sections);
+            if additions.is_empty() {
+                return Ok(None);
+            }
+            let file: File = owner.try_into().map_err(parse_err)?;
+            validate::check(&label, name, &file, &safety::Table::current())?;
+            Ok(Some((file, additions)))
+        };
+        let mut filled: Additions = Vec::new();
+        let mut fill_err: Option<String> = None;
         let mut first_err: Option<String> = None;
         let mut tried = |layer: Layer, bytes: Option<Vec<u8>>| -> Option<(Layer, File, Vec<u8>)> {
             let b = bytes?;
-            match read_text(name, &String::from_utf8_lossy(&b)) {
+            let text = String::from_utf8_lossy(&b);
+            let result = read_text(name, &text).map(|original| {
+                let Some(twin) = valid_twin.filter(|_| layer != Layer::Pristine) else { return original };
+                match merge(&text, twin) {
+                    Ok(Some((file, additions))) => {
+                        filled = additions;
+                        file
+                    }
+                    Ok(None) => original,
+                    // the owner's file is valid alone: keep it as written rather than drop every edit for a fallback layer
+                    Err(e) => {
+                        fill_err = Some(e);
+                        original
+                    }
+                }
+            });
+            match result {
                 Ok(f) => Some((layer, f, b)),
                 Err(e) => {
                     first_err.get_or_insert(e);
@@ -164,23 +252,36 @@ fn load_impl(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool) -> Registry {
             }
         };
         let lkg_bytes = lkg.as_ref().and_then(|d| std::fs::read(d.join(&file)).ok());
-        let picked = tried(Layer::Edited, edited_bytes).or_else(|| tried(Layer::Lkg, lkg_bytes)).or_else(|| tried(Layer::Pristine, twin_bytes));
+        let picked = tried(Layer::Edited, edited_bytes).or_else(|| tried(Layer::Lkg, lkg_bytes)).or_else(|| tried(Layer::Pristine, twin_bytes.clone()));
         match picked {
             Some((layer, f, bytes)) => {
                 if let Some(e) = &first_err {
                     reg.notices.push(defaults::render("harness.notice_fallback", &[("name", name), ("layer", &layer.code()), ("detail", e)]));
                 }
+                // a shipped harness whose twin is missing or stale: the owner's file loads as written, never filled from unverified bytes
+                if layer != Layer::Pristine && !sections.is_empty() && twin_bytes.is_none() && shipped_names.contains(name.as_str()) && !manifest.as_ref().is_some_and(|m| m.matches(&rel, &bytes)) {
+                    reg.notices.push(defaults::render("harness.notice_no_verified_twin", &[("name", name)]));
+                }
+                if let Some(e) = &fill_err {
+                    reg.notices.push(defaults::render("harness.notice_fill_failed", &[("name", name), ("detail", e)]));
+                }
+                let paths: Vec<&str> = filled.iter().map(|(p, _)| p.as_str()).collect();
+                if !paths.is_empty() {
+                    reg.notices.push(defaults::render("harness.notice_filled", &[("name", name), ("sections", &paths.join(", "))]));
+                }
+                // the filled values in a canonical form (paths in table order, tables key-sorted), covered by the trust hash
+                let fill = if filled.is_empty() { String::new() } else { serde_json::to_string(&filled).unwrap_or_default() };
                 // the edited copy validated: keep it as the last-known-good one (only when it changed)
                 if keep_lkg
                     && layer == Layer::Edited
                     && let Some(d) = &lkg
                     && std::fs::read(d.join(&file)).ok().as_deref() != Some(bytes.as_slice())
                 {
-                    crate::discard::harmless(std::fs::create_dir_all(d).and_then(|_| std::fs::write(d.join(&file), &bytes))); // keep: a copy that cannot be kept only loses the fallback
+                    crate::discard::harmless(std::fs::create_dir_all(d).and_then(|_| crate::atomic::write(d.join(&file), &bytes))); // keep: a copy that cannot be kept only loses the fallback
                 }
                 // The manifest vouches for the loaded bytes independently of any surviving overlay twin.
                 let pristine_identical = manifest.as_ref().is_some_and(|m| m.matches(&rel, &bytes));
-                reg.harnesses.push(Harness { name: name.clone(), file: f, layer, sha256: sha256_hex(&bytes), pristine_identical, rejected: first_err });
+                reg.harnesses.push(Harness { name: name.clone(), file: f, layer, sha256: trust_hash(&bytes, &fill), fill, pristine_identical, rejected: first_err });
             }
             None => {
                 let why = first_err.unwrap_or_default();
@@ -216,31 +317,53 @@ fn fingerprint(root: &Path) -> Vec<(u8, String, u128, u64)> {
     out
 }
 
-static CACHE: Mutex<Option<(Key, Arc<Registry>)>> = Mutex::new(None);
+/// The cached registry, and whether the load that made it refreshed the last-known-good copies.
+static CACHE: Mutex<Option<(Key, Arc<Registry>, bool)>> = Mutex::new(None);
 
-/// The harnesses of the plugin at `root`, cached until the defaults reload or a harness file changes.
+/// The harnesses of the plugin at `root`, cached until the defaults reload or a harness file changes. This one refreshes the
+/// last-known-good copies of an edited file that validated; [`current_readonly_for`] never writes.
 pub fn current_for(root: &Path, lkg_base: Option<&Path>) -> Arc<Registry> {
+    cached(root, lkg_base, true)
+}
+
+/// [`current_for`] for a reader that must leave the state directory alone (a request-time lookup, the env-name slot, `doctor`): the
+/// last-known-good copies are read, never refreshed. A registry already cached by a refreshing load serves it too.
+pub fn current_readonly_for(root: &Path, lkg_base: Option<&Path>) -> Arc<Registry> {
+    cached(root, lkg_base, false)
+}
+
+fn cached(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool) -> Arc<Registry> {
     let key: Key = (defaults::generation(), root.to_path_buf(), lkg_base.map(Path::to_path_buf), fingerprint(root));
     if let Ok(g) = CACHE.lock()
-        && let Some((k, reg)) = g.as_ref()
+        && let Some((k, reg, kept)) = g.as_ref()
         && *k == key
+        && (*kept || !keep_lkg)
     {
         return reg.clone();
     }
-    let reg = Arc::new(load_from(root, lkg_base));
+    let reg = Arc::new(load_impl(root, lkg_base, keep_lkg));
     for n in &reg.notices {
         crate::health::log_event(defaults::text("harness.notice_event"), defaults::text("harness.notice_code"), n);
     }
     if let Ok(mut g) = CACHE.lock() {
-        *g = Some((key, reg.clone()));
+        *g = Some((key, reg.clone(), keep_lkg));
     }
     reg
 }
 
-/// The harnesses of the running plugin. Empty before the defaults are loaded.
+/// The harnesses of the running plugin. Empty before the defaults are loaded. Refreshes the last-known-good copies.
 pub fn current() -> Arc<Registry> {
     match defaults::root() {
         Some(root) => current_for(&root, bootstrap::lkg_dir().as_deref()),
+        None => Arc::new(Registry::default()),
+    }
+}
+
+/// [`current`] without refreshing the last-known-good copies: for every request-time and read-only path. Telemetry and probe-cache
+/// writes made later through the op lookup remain by design.
+pub fn current_readonly() -> Arc<Registry> {
+    match defaults::root() {
+        Some(root) => current_readonly_for(&root, bootstrap::lkg_dir().as_deref()),
         None => Arc::new(Registry::default()),
     }
 }

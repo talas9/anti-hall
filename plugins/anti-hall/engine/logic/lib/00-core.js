@@ -481,11 +481,11 @@ var spawn = {
     } catch (e) { return null; }
   },
   // Whether the caller is in a child workspace: the serving harness's role, else the legacy variable `legacyEnv` (non-blank after trimming).
-  // A source branch that is only whitespace stays "not a child" here, as it always has (the harness file's own rule counts it).
+  // A served harness decides, a whitespace-only source branch included (a child, the stricter reading shared with roles and the harness rule).
   childWorkspace: function (legacyEnv) {
     var legacy = ah.env.get(legacyEnv), h = spawn.harness();
     if (h === null) return legacy !== null && legacy.trim() !== '';
-    return h.child && !(legacy !== null && legacy !== '' && legacy.trim() === '');
+    return h.child;
   },
   // Whether the session carries a repository id: the serving harness's uniform field, else the legacy variable `legacyEnv` (non-blank after trimming).
   repoMarked: function (legacyEnv) {
@@ -839,7 +839,7 @@ var roles = {
     var ownerArgs = r.owner_args || [];
     var owner;
     if (r.owner_first_word === true) { // the verb is the first word once --json (mesh strips it before picking its verb) and a bare `--` are set aside
-      var jsonFlag = ah.cfg('roles.json_flag'), verbWord = args.filter(function (a) { return a !== jsonFlag && a !== '--'; })[0];
+      var jsonFlag = ah.cfg('mesh_write.roles_json_flag'), verbWord = args.filter(function (a) { return a !== jsonFlag && a !== '--'; })[0];
       owner = verbWord !== undefined && ownerArgs.indexOf(verbWord) >= 0;
     } else owner = ownerArgs.some(function (o) { return args.indexOf(o) >= 0; });
     if (r.roles.indexOf(role) < 0 || (owner && ownerRoles.indexOf(role) < 0)) {
@@ -881,10 +881,10 @@ var roles = {
     }
     return words;
   },
-  // The workspace ids `args` name as a bare word for `verb` (roles.self_positional); the store reader's words also read the
+  // The workspace ids `args` name as a bare word for `verb` (mesh_write.roles_self_positional); the store reader's words also read the
   // second word whatever flags precede it, so both readings are returned. Mirrors positional_targets in roles.rs.
   bareTargets: function (verb, args) {
-    var table = ah.cfg('roles.self_positional');
+    var table = ah.cfg('mesh_write.roles_self_positional');
     if (!Object.prototype.hasOwnProperty.call(table, verb)) return [];
     var words = roles.bareWords(args);
     if (words.length === 0 || !Object.prototype.hasOwnProperty.call(table[verb], words[0])) return [];
@@ -892,7 +892,7 @@ var roles = {
     var at = table[verb][words[0]];
     if (at < words.length) found.push(words[at]);
     // the reader sees the command line with the JSON flag removed (`mesh read --json ws-2`)
-    var json = ah.cfg('roles.json_flag');
+    var json = ah.cfg('mesh_write.roles_json_flag');
     var seen = args.filter(function (a) { return a !== json; });
     if (ah.cfg('mesh.store_reader_verbs').indexOf(words[0]) >= 0 && seen.length > 1 && seen[1].indexOf('-') !== 0) found.push(seen[1]);
     return found;
