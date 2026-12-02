@@ -246,8 +246,8 @@ pub fn run(args: &[String]) -> i32 {
         emit(&p, msg.clone(), json!({"error": msg, "status": info.status}));
         return 64;
     }
-    // role gate (owner feature 22): the hook path is every role's plumbing and stays out of it
-    if !hook && let Err((code, msg)) = crate::roles::gate(&p.command, &p.rest) {
+    // role gate (owner feature 22), on the words as typed (`--json` in place: mesh parses the whole line); the hook path is every role's plumbing and stays out of it
+    if !hook && let Err((code, msg)) = crate::roles::gate(&p.command, &p.raw) {
         if p.json {
             println!("{}", json!({"error": msg}));
         } else {

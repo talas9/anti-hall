@@ -50,6 +50,7 @@ pub fn install_layer() {
         script::host::register_host(script::host_seat::install);
         script::host::register_host(script::host_port::install);
         script::host::register_call_hooks(script::host::CallHooks { reset: Some(script::host_mesh::reset_call), end: Some(script::host_mesh::drop_store_cache) });
+        script::host::register_call_hooks(script::host::CallHooks { reset: Some(script::host_seat::reset_call), end: None });
         script::host::register_call_hooks(script::host::CallHooks { reset: Some(script::host_childturn::reset_call), end: None });
         script::host::register_call_hooks(script::host::CallHooks { reset: Some(script::host_parentinbox::reset_call), end: Some(script::host_parentinbox::end_call) });
         checks::taskstate::store::install_guard_open(script::host_d::guard_open_tasks);
