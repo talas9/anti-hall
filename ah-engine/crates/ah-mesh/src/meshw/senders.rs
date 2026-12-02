@@ -71,11 +71,11 @@ pub fn by_kind(kind: &str) -> Option<Declared> {
     all().into_iter().find(|d| d.kind == kind)
 }
 
-/// Whether the caller's environment is an agent's (`mesh_identity.agent_env_markers`, or a host workspace identity, the harness's
-/// `workspace_id`, other than the identity it asks for): an agent never sends as a declared identity.
+/// Whether the caller's environment is an agent's (`mesh_identity.agent_env_markers`, or a host workspace identity, ANY loaded
+/// harness's `workspace_id`, other than the identity it asks for): an agent never sends as a declared identity.
 fn is_agent(env: &crate::meshw::ident::Env, asked: &str) -> bool {
     defaults::list("mesh_identity.agent_env_markers").iter().any(|k| env.contains_key(*k))
-        || crate::meshw::hivecontrol::identity_of(env, defaults::text("mesh_write.identity_workspace")).is_some_and(|b| b != asked)
+        || crate::meshw::hivecontrol::identity_any(env, defaults::text("mesh_write.identity_workspace")).is_some_and(|b| b != asked)
 }
 
 /// Whether an ancestor process of this one is an agent harness (`mesh_identity.agent_ancestor_names`, at most

@@ -439,6 +439,18 @@ pub fn identity_of(env: &Env, field: &str) -> Option<String> {
     crate::harness::detect::identity(&h.file, env, &none).remove(field).flatten().filter(|v| !v.trim().is_empty())
 }
 
+/// Whether ANY loaded harness's `[identity]` gives the caller a non-blank `field` from the environment alone, and the first such
+/// value. Unlike [`identity_of`] it does not depend on which harness serves the call: a check that must only ever get STRICTER
+/// with more harnesses (an agent never sends as a declared identity) cannot be switched off by `harness.active`, a kill variable
+/// or a tie.
+pub fn identity_any(env: &Env, field: &str) -> Option<String> {
+    let none = |_: &str, _: &str| None;
+    crate::harness::load::current()
+        .harnesses
+        .iter()
+        .find_map(|h| crate::harness::detect::identity(&h.file, env, &none).remove(field).flatten().filter(|v| !v.trim().is_empty()))
+}
+
 /// One uniform op (`msg.count`, `msg.peek`, `workspace.info`, `workspace.wake`, ...) of the harness that serves `env` (T-119 #1106
 /// L2, plan §2.4): the harness file supplies the argv and the timeout, the engine's safety table admits the call, the CLI is
 /// resolved from the REQUEST environment, and the child runs with that environment in `cwd`. The answer is reported as a [`Full`]
@@ -462,14 +474,21 @@ pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, ca
         cwd: cwd.filter(|d| !d.is_empty()).map(str::to_string),
     };
     let out = op::run(&h, &Table::current(), &req, &System::configured(), &FileSink);
+    // more than the cap was printed: what was kept is a cut-off document, never a success (Node's `ENOBUFS`, no stdout)
+    if out.capped {
+        return Full { call: Call { error: spawn(defaults::text("devswarm_cli.errno_enobufs")), ..Call::default() }, overflow: true, ..Full::default() };
+    }
     if out.ok {
         return Full { call: Call { ok: true, raw: out.raw, ..Call::default() }, stderr: out.stderr, code: out.status, rows: out.rows, ..Full::default() };
     }
     match out.kind {
-        // no CLI, or a refusal before any process started: what a binary that is not there reports
-        Some(ErrorKind::Unavailable | ErrorKind::Refused | ErrorKind::Unsupported) if out.status.is_none() => {
+        // no CLI (or an op this harness does not offer): what a binary that is not there reports
+        Some(ErrorKind::Unavailable) if out.status.is_none() => {
             Full { call: Call { error: spawn(enoent), ..Call::default() }, spawn_failed: Some(std::io::ErrorKind::NotFound), ..Full::default() }
         }
+        // refused before any process started (the safety table, an untrusted harness file, a host too old): the seam's own line,
+        // so the owner sees why (an edited harness file needs `ah-engine harness trust`) instead of a missing binary
+        Some(ErrorKind::Refused | ErrorKind::Unsupported) if out.status.is_none() => Full { call: Call { error: out.detail, ..Call::default() }, ..Full::default() },
         // stopped at its timeout: no stdout, as Node reports it
         Some(ErrorKind::Timeout | ErrorKind::InDoubt) if out.status.is_none() => Full {
             call: Call { timed_out: true, error: spawn(defaults::text("devswarm_cli.errno_etimedout")), ..Call::default() },
@@ -546,5 +565,38 @@ mod op_tests {
         assert_eq!(identity_of(&env, defaults::text("mesh_write.identity_repo")).as_deref(), Some("repo9"));
         let bare: Env = env.iter().filter(|(k, _)| !k.starts_with("DEVSWARM_")).map(|(k, v)| (k.clone(), v.clone())).collect();
         assert_eq!(identity_of(&bare, defaults::text("mesh_write.identity_workspace")), None);
+    }
+
+    /// A read that prints past the output cap is never a success (its raw bytes are a cut-off document), and an op the safety
+    /// table refuses says why instead of reading as a missing CLI.
+    #[test]
+    fn a_capped_read_fails_and_a_refusal_keeps_its_reason() {
+        crate::defaults::init().unwrap();
+        let (dir, env) = stub("cap");
+        let f = dir.join("bin").join("hivecontrol");
+        let big = defaults::num("devswarm_act.output_cap_bytes") + 1024;
+        std::fs::write(&f, format!("#!/bin/sh
+head -c {big} /dev/zero | tr '\\0' x
+exit 0
+")).unwrap();
+        let r = op_full(defaults::text("mesh_write.op_msg_peek"), &[], &env, None, Caller::Agent);
+        assert_eq!((r.call.ok, r.overflow, r.call.raw.is_empty()), (false, true, true), "{}", r.call.error);
+        assert_eq!(r.call.error, "spawnSync hivecontrol ENOBUFS");
+        // a lookup may run read ops only: the wake is refused before any process starts, with the seam's reason
+        let w = op_full(defaults::text("agent_tracker.native_wake_op_wake"), &[("branch", "b"), ("prompt", "p")], &env, None, Caller::Lookup);
+        assert_eq!((w.call.ok, w.spawn_failed), (false, None));
+        assert!(!w.call.error.is_empty() && !w.call.error.contains("ENOENT"), "{}", w.call.error);
+    }
+
+    /// The agent check reads every loaded harness's identity: switching the harness off for the call does not switch it off.
+    #[test]
+    fn the_any_harness_identity_ignores_the_harness_choice() {
+        crate::defaults::init().unwrap();
+        let (_dir, mut env) = stub("any");
+        env.insert(defaults::text("mesh_write.env_builder_id").to_string(), "child-1".into());
+        env.insert(defaults::text("harness.active_env").to_string(), defaults::text("harness.word_none").to_string());
+        let field = defaults::text("mesh_write.identity_workspace");
+        assert_eq!(identity_of(&env, field), None, "no harness serves the call");
+        assert_eq!(identity_any(&env, field).as_deref(), Some("child-1"));
     }
 }
