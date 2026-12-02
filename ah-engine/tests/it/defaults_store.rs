@@ -110,20 +110,34 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-fn snapshot(root: &Path) -> BTreeMap<PathBuf, (Vec<u8>, std::time::SystemTime)> {
-    fn walk(root: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, (Vec<u8>, std::time::SystemTime)>) {
+fn snapshot(root: &Path) -> BTreeMap<PathBuf, (String, std::time::SystemTime)> {
+    fn walk(root: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, (String, std::time::SystemTime)>) {
         for entry in std::fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();
             if path.is_dir() {
                 walk(root, &path, files);
             } else {
-                files.insert(path.strip_prefix(root).unwrap().to_path_buf(), (std::fs::read(&path).unwrap(), entry.metadata().unwrap().modified().unwrap()));
+                files.insert(
+                    path.strip_prefix(root).unwrap().to_path_buf(),
+                    (ah_engine::hex::sha256_hex(&std::fs::read(&path).unwrap()), entry.metadata().unwrap().modified().unwrap()),
+                );
             }
         }
     }
     let mut files = BTreeMap::new();
     walk(root, root, &mut files);
     files
+}
+
+fn assert_unchanged(root: &Path, before: &BTreeMap<PathBuf, (String, std::time::SystemTime)>, reason: &str) {
+    let after = snapshot(root);
+    let changed: std::collections::BTreeSet<_> = before
+        .keys()
+        .chain(after.keys())
+        .filter(|path| before.get(*path) != after.get(*path))
+        .map(|path| format!("{} (before {:?}, after {:?})", path.display(), before.get(path), after.get(path)))
+        .collect();
+    assert!(changed.is_empty(), "{reason}: changed paths {changed:?}");
 }
 
 #[test]
@@ -154,7 +168,7 @@ fn a_missing_store_entry_fails_closed_and_doctor_names_the_file() {
     let doctor = fixture.command(&["doctor", "--check"]).output().unwrap();
     let diagnosis = format!("{}{}", String::from_utf8_lossy(&doctor.stdout), String::from_utf8_lossy(&doctor.stderr));
     assert!(diagnosis.contains("engine.toml") && diagnosis.contains("no pristine copy"), "{diagnosis}");
-    assert_eq!(snapshot(&fixture.root), before, "doctor must only read the plugin, HOME and state directory");
+    assert_unchanged(&fixture.root, &before, "doctor must only read the plugin, HOME and state directory");
 }
 
 #[test]
@@ -177,7 +191,7 @@ fn read_only_commands_do_not_materialize_missing_store_entries() {
     let before = snapshot(&fixture.root);
     for args in [&["doctor", "--check"][..], &["config"][..], &["harness", "status"][..]] {
         let out = fixture.command(args).output().unwrap();
-        assert_eq!(snapshot(&fixture.root), before, "{args:?} wrote files (exit {:?}): {}", out.status.code(), String::from_utf8_lossy(&out.stderr));
+        assert_unchanged(&fixture.root, &before, &format!("{args:?} wrote files (exit {:?}): {}", out.status.code(), String::from_utf8_lossy(&out.stderr)));
         assert!(!fixture.state().exists(), "{args:?} created the state directory");
     }
 }
@@ -205,7 +219,7 @@ fn a_valid_edit_without_any_verified_source_is_reported_and_excluded_from_lkg() 
     let doctor = fixture.command(&["doctor", "--check"]).output().unwrap();
     let diagnosis = format!("{}{}", String::from_utf8_lossy(&doctor.stdout), String::from_utf8_lossy(&doctor.stderr));
     assert!(diagnosis.contains("engine.toml") && diagnosis.contains("no pristine copy"), "{diagnosis}");
-    assert_eq!(snapshot(&fixture.root), before, "doctor must leave an incomplete store untouched");
+    assert_unchanged(&fixture.root, &before, "doctor must leave an incomplete store untouched");
 }
 
 #[test]
@@ -276,7 +290,7 @@ fn a_broken_harness_without_lkg_loads_its_verified_store_object() {
     let digest = ring::digest::digest(&ring::digest::SHA256, &shipped);
     let sha: String = digest.as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
     assert_eq!(orca["sha256"], sha, "the selected bytes must be exactly the verified shipped harness");
-    assert_eq!(snapshot(&fixture.root), before, "read-only harness status must preserve the store and leave no LKG");
+    assert_unchanged(&fixture.root, &before, "read-only harness status must preserve the store and leave no LKG");
 }
 
 #[test]
