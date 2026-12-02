@@ -135,9 +135,10 @@ parse = { format = "json", ok_when = "ok", rows = "result.agents[]", map = { ses
 # LIVE (2026-12-02, stripped env, cwd outside Orca):
 #   no target                         -> no_active_sender_terminal
 #   --terminal <terminal handle> --peek / --all / --peek --wait   -> ok (a daemon CAN read a TERMINAL mailbox)
-#   --terminal orca_session_id:<chat> -> session_caller_chat_not_declarable (a daemon can NEVER read a CHAT mailbox)
-# So daemon ingest works only for terminal / run: / dispatch: mailboxes. UNVERIFIED: run:/dispatch:
-# Chat mailboxes are readable only from inside the chat (its own hooks).
+#   --terminal orca_session_id:<chat> -> session_caller_chat_not_declarable (a chat cannot be NAMED)
+#   forwarded env ORCA_AGENT_SESSION_ID=<chat> + ORCA_STRUCTURED_SESSION=1 -> ok, that chat's own mailbox
+# So daemon ingest works for terminal mailboxes by handle, and for a chat only via that chat's own forwarded
+# session id. UNVERIFIED: run:/dispatch: mailboxes; daemon send via forwarded env.
 
 [ops."msg.peek"]
 target = "{mailbox}"
