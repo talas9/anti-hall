@@ -2,7 +2,9 @@
 use super::decide::decide;
 use super::ledger::{Begin, KeyState, Ledger, Word};
 use super::live::LiveState;
-use super::runner::{RunResult, RunSpec, Runner, at_least, parse_version};
+use super::runner::{self, HostCall, RunResult, RunSpec, Runner, at_least, parse_version};
+use crate::harness::Harness;
+use crate::harness::safety::Caller;
 use super::settings::ActSettings;
 use super::tele::{Attempt, gate_values};
 use crate::checks::git::util::Settings;
@@ -213,6 +215,29 @@ impl<'a> Act<'a> {
         Ok(verb.to_string())
     }
 
+    /// Who started `kind`, for the harness safety table: an automatic kind by name, else the owner (every other kind is an owner
+    /// request that [`Act::permit`] already admitted).
+    fn caller(&self, kind: &str) -> Caller {
+        if defaults::list("devswarm_act.automatic_kinds").contains(&kind) { Caller::Automatic(kind.to_string()) } else { Caller::Owner }
+    }
+
+    /// The harness call that runs `argv` (hivecontrol verb `verb`) for action `kind`: the op `devswarm_act.host_ops` names for the
+    /// verb (else the kind), bound to the harness file's template and admitted. `Err` is the line the report carries.
+    fn host_call(&self, kind: &str, verb: &str, argv: &[String], cwd: Option<String>) -> Result<(Harness, HostCall), String> {
+        let op = runner::op_for(verb).or_else(|| runner::op_for(kind)).ok_or_else(|| defaults::render("devswarm_act.msg_verb", &[("argv", &argv.join(" "))]))?;
+        let h = runner::harness_for(&self.env.to_map())?;
+        let call = HostCall::bound(&h, op, argv, self.caller(kind), cwd).map_err(|(_, why)| why)?;
+        Ok((h, call))
+    }
+
+    /// Run a harness call through this layer's runner, bounded by `timeout_ms` (the action's own bound: a user setting for create),
+    /// and hand back the process's raw result (the checks read its stdout, exit and stderr).
+    fn run_host(&self, (h, call): &(Harness, HostCall), timeout_ms: u64) -> RunResult {
+        let rec = runner::Recorder::new(self.runner).bounded(timeout_ms);
+        let out = runner::host_op(h, &self.env.to_map(), call, &rec);
+        rec.take(&out)
+    }
+
     /// Claim, run, check, record one action. `check` decides whether a successful process really did the job.
     pub(super) fn execute(&self, kind: &str, id: &str, d: &Value, timeout_ms: u64, check: &dyn Fn(&RunResult) -> Result<(), String>) -> Report {
         let started = std::time::Instant::now();
@@ -239,10 +264,21 @@ impl<'a> Act<'a> {
         };
         let cwd = d.get("cwd").and_then(Value::as_str).map(str::to_string);
         let mut spec = RunSpec { bin: None, args: vec![], cwd, timeout_ms, ..RunSpec::default() };
+        // the harness op the argv runs as (T-119 #1106): admitted and rendered BEFORE the key is claimed, so a refusal claims nothing
+        let mut host = None;
         if let Some(a) = &argv {
             match self.argv_ok(a).and_then(|v| self.capability(&v).map(|()| v)) {
                 Err(why) => return Report::new(kind, id, &key, Word::Unavailable, json!({"why": why})),
-                Ok(_) => spec.args = a.clone(),
+                Ok(verb) => {
+                    spec.args = a.clone();
+                    // TODO(#1106): the poke still runs the engine's own template (`devswarm_act.argv_poke`) until it is a declared op
+                    if !auto.get(1).is_some_and(|p| kind == *p) {
+                        match self.host_call(kind, &verb, a, spec.cwd.clone()) {
+                            Ok(hc) => host = Some(hc),
+                            Err(why) => return Report::new(kind, id, &key, Word::Unavailable, json!({"why": why})),
+                        }
+                    }
+                }
             }
         }
         let now = self.live.now_ms();
@@ -267,10 +303,16 @@ impl<'a> Act<'a> {
                 return Report::new(kind, id, &key, Word::Refused, json!({"why": why}));
             }
         };
-        if let Some(args) = pre {
-            let _check = self.runner.run(&RunSpec { bin: None, args, cwd: spec.cwd.clone(), timeout_ms, ..RunSpec::default() }); // keep: the check is informational, its answer changes nothing
+        if let Some(args) = pre
+            && let Ok(pre_call) = self.host_call(kind, &args[1], &args, spec.cwd.clone())
+        {
+            let _check = self.run_host(&pre_call, timeout_ms); // keep: the check is informational, its answer changes nothing
         }
-        let mut res = if argv.is_some() { self.runner.run(&spec) } else { RunResult { ok: true, ..RunResult::default() } };
+        let run = || match &host {
+            Some(hc) => self.run_host(hc, timeout_ms),
+            None => self.runner.run(&spec),
+        };
+        let mut res = if argv.is_some() { run() } else { RunResult { ok: true, ..RunResult::default() } };
         let retry = kind == defaults::list("devswarm_act.owner_kinds")[0] && !res.ok && !res.timed_out && !res.missing;
         let mut retried = false;
         if retry
@@ -278,7 +320,7 @@ impl<'a> Act<'a> {
             && re.is_match(&format!("{} {}", res.stderr, res.stdout))
         {
             retried = true;
-            res = self.runner.run(&spec);
+            res = run();
         }
         let verdict = if res.ok {
             check(&res)
@@ -531,8 +573,8 @@ impl<'a> Act<'a> {
             && let Some(title) = d.get("title").and_then(strings)
             && self.argv_ok(&title).is_ok()
         {
-            let t = self.runner.run(&RunSpec { bin: None, args: title, cwd: d["cwd"].as_str().map(str::to_string), timeout_ms: timeout, ..RunSpec::default() });
-            self.log(&json!({"ts": self.live.now_ms(), "kind": kind, "id": id, "key": key, "titled": t.ok}));
+            let titled = self.host_call(kind, &title[1], &title, d["cwd"].as_str().map(str::to_string)).is_ok_and(|hc| self.run_host(&hc, timeout).ok);
+            self.log(&json!({"ts": self.live.now_ms(), "kind": kind, "id": id, "key": key, "titled": titled}));
         }
         r
     }
