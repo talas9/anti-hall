@@ -87,6 +87,7 @@ fn allocated_by<T>(f: impl FnOnce() -> T) -> (T, usize) {
 
 #[test]
 fn an_answer_from_the_kept_walk_does_not_copy_the_walk() {
+    ah_engine::testkit::isolate(); // #1106: never write the real home's state dir
     // this measures the kept walk, which `agent_scan.use_store = 0` selects (with the store on, the default, no walk is kept)
     ah_engine::init();
     ah_engine::defaults::init().unwrap();

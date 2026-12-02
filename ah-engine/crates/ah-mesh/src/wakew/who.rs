@@ -84,15 +84,10 @@ pub fn is_child_workspace(p: &Proc) -> bool {
 }
 
 /// [`is_child_workspace`] for an already resolved harness (the pure core). When no harness serves the call the legacy variable
-/// decides (non-blank after trimming). A served harness decides, except that a source branch that is only whitespace stays
-/// "not a child" here, as it always has (the harness file's own rule counts it).
+/// decides (non-blank after trimming). A served harness decides, a whitespace-only source branch included: it is a child, as the
+/// role matrix, the harness file's own rule and the other sites count it (the stricter reading).
 pub fn child_workspace_for(p: &Proc, h: &RequestHarness) -> bool {
-    if h.name.is_some() {
-        let blank_only = p.env.get(defaults::text("wake_watch.env_source_branch")).is_some_and(|v| !v.is_empty() && js_trim(v).is_empty());
-        h.is_child && !blank_only
-    } else {
-        p.env_nonblank("wake_watch.env_source_branch").is_some()
-    }
+    if h.name.is_some() { h.is_child } else { p.env_nonblank("wake_watch.env_source_branch").is_some() }
 }
 
 /// The caller's own workspace id (trimmed, non-blank): the serving harness's uniform field, or the legacy builder variable when

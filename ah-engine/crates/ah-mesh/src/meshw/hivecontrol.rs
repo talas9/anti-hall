@@ -488,7 +488,7 @@ pub fn harness_for(env: &Env) -> Option<crate::harness::Harness> {
 /// [`harness_for`], or why no harness serves the call: the resolver's tie notice, or the no-harness notice (both from config).
 fn serving(env: &Env) -> Result<crate::harness::Harness, String> {
     use crate::harness::detect::{Resolution, resolve};
-    let reg = crate::harness::load::current();
+    let reg = crate::harness::load::current_readonly();
     let none = || defaults::render("harness.notice_none", &[("env", &defaults::text("harness.active_env"))]);
     match resolve(&reg, env) {
         Resolution::Use(n) => reg.get(&n).cloned().ok_or_else(none),
@@ -513,7 +513,7 @@ pub fn identity_of(env: &Env, field: &str) -> Option<String> {
 /// edited copy counts that copy (it can only add) and also its pristine twin, so an edit that drops or repoints the mapping
 /// does not switch the check off.
 pub fn identity_other_than(env: &Env, field: &str, asked: &str) -> bool {
-    identity_differs(&crate::harness::load::current(), &crate::harness::load::pristine_twin, env, field, asked)
+    identity_differs(&crate::harness::load::current_readonly(), &crate::harness::load::pristine_twin, env, field, asked)
 }
 
 fn identity_differs(reg: &crate::harness::Registry, twin: &dyn Fn(&str) -> Option<crate::harness::schema::File>, env: &Env, field: &str, asked: &str) -> bool {

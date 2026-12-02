@@ -23,7 +23,7 @@ pub(crate) mod testtmp;
 /// environment forwards.
 /// Idempotent.
 pub fn install_layer() {
-    ah_core::reqenv::install_harness_names(|| harness::detect::forward_names(&harness::load::current()));
+    ah_core::reqenv::install_harness_names(|| harness::detect::forward_names(&harness::load::current_readonly()));
 }
 
 // Unit-test start-up: isolate from the real home and fill the upward slots with neutral stand-ins before `main` of every test process.

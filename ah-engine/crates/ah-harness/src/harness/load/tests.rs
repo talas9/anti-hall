@@ -221,3 +221,17 @@ fn the_validator_checks_the_guards_vocabulary_entries_safe_flags_and_cli_verbs()
     assert!(bad("cli_verbs = [\"tcli\"]\ndestructive = [\"\"]").contains("plain words"));
     assert!(read_text("t", &file("cli_verbs = [\"tcli\"]\nconsuming_read = [\"inbox check --ack\", \"inbox check\"]\nconsuming_read_safe_flags = [\"--peek\", \"--all\"]\ndestructive = [\"wt rm\"]\nfocus_steal = [\"open\"]")).is_ok());
 }
+
+#[test]
+fn a_read_only_load_writes_no_last_known_good_copy_and_the_refreshing_load_does() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let r = root("ro-lkg", &[("devswarm", &good)], &[("devswarm", &good)]);
+    let base = r.join("lkg-ro");
+    let ro = current_readonly_for(&r, Some(&base));
+    assert_eq!(ro.get("devswarm").unwrap().layer, Layer::Edited);
+    assert!(!base.exists(), "a read-only load (doctor, the env-name slot, a request lookup) must not create state");
+    let rw = current_for(&r, Some(&base));
+    assert_eq!(rw.get("devswarm").unwrap().layer, Layer::Edited);
+    assert!(base.exists(), "the refreshing load keeps the last-known-good copy");
+}
