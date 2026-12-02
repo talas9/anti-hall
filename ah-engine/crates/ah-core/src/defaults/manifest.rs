@@ -1,5 +1,5 @@
-//! Verified shipped defaults and their pristine twins: a twin is a fallback only while its SHA-256 matches the manifest. Reads
-//! never write state.
+//! Verified shipped defaults, pristine twins and a content-addressed store. Reads never write state; explicit materialization
+//! only publishes shipped bytes whose SHA-256 matches the manifest.
 use crate::bootstrap;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -64,12 +64,7 @@ impl Manifest {
     /// Read with an explicitly chosen objects directory, for an install target or an isolated caller. `None` disables the store.
     pub fn load_with_store(root: &Path, store: Option<PathBuf>) -> Option<Self> {
         let text = std::fs::read_to_string(Self::path(root)).ok()?;
-        let mut manifest = Self {
-            root: root.to_path_buf(),
-            shipped: BTreeMap::new(),
-            pinned: BTreeMap::new(),
-            store,
-        };
+        let mut manifest = Self { root: root.to_path_buf(), shipped: BTreeMap::new(), pinned: BTreeMap::new(), store };
         for line in text.lines() {
             let (sha, path) = line.split_once("  ")?;
             if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) || !safe_path(path) {
@@ -124,6 +119,7 @@ impl Manifest {
 
     /// The pristine twin of a file, only when its bytes are the ones this manifest commits to: the pinned SHA for a pinned file,
     /// the shipped SHA for any other. A twin an overlay sync left behind from another release fails the check and is ignored.
+    /// When the twin cannot answer, read the verified shipped object from the store.
     pub fn verified_twin(&self, relative: &str) -> Option<Vec<u8>> {
         let sha = self.pinned.get(relative).or_else(|| self.shipped.get(relative))?;
         self.read_verified(bootstrap::PRISTINE_DIR, relative, sha).or_else(|| self.read_object(self.shipped.get(relative)?))

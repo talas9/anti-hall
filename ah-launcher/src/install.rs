@@ -604,7 +604,11 @@ pub fn run(
     let engine_bin = state.join("bin").join(&c.member_engine);
     let hook_bin = state.join("bin").join(&c.member_hook);
     let materialize = || {
-        let args = vec![engine_bin.display().to_string(), "config".to_string(), "materialize".to_string()];
+        let args = vec![
+            engine_bin.display().to_string(),
+            "config".to_string(),
+            "materialize".to_string(),
+        ];
         let (root_env, dir_env) = (s.text("env.plugin_root"), s.text("env.dir"));
         let mut envs = vec![(dir_env.as_str(), state)];
         if let Some(root) = plugin_root {

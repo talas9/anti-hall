@@ -307,6 +307,8 @@ fail() {
   exit 0
 }
 
+# Preserve shipped bytes even when the installed archive is current and the client returns early. Older engines may lack this verb.
+[ ! -x "$bindir/$engine_name" ] || AH_ENGINE_DIR=$state AH_ENGINE_PLUGIN_ROOT=$root "$bindir/$engine_name" config materialize </dev/null >/dev/null 2>&1 || :
 # the thin client owns install and update once it is installed
 if [ -x "$bindir/$hook_name" ]; then
   if [ "$verbose" -eq 1 ]; then exec "$bindir/$hook_name" --plugin-root "$root" install --lock "$lock" -v; fi

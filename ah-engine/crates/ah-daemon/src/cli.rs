@@ -4,8 +4,8 @@
 //! commands and whether each one changes state. The data (summary, arguments, `read_only`, status) is in
 //! `defaults/commands.toml`; the handlers are here. A test keeps the two in step, so a command cannot exist without
 //! documentation or be documented without existing.
-use crate::{client, daemon, defaults, docs, health};
 pub use crate::clidata::{Parsed, human};
+use crate::{client, daemon, defaults, docs, health};
 use serde_json::{Value, json};
 
 /// A command's shipped metadata.
@@ -353,9 +353,11 @@ fn report(p: &Parsed, verb: &str) -> i32 {
     match client::ctl_json(verb) {
         Some(v) => emit(p, human(&v), v),
         // no usable reply is not the same as no daemon: a daemon that answers a ping is running, its reply was unreadable
-        None if client::ping(&crate::paths::socket()).is_some() => {
-            emit(p, defaults::text("msg.cli_reply_failed").to_string(), json!({"running": true, "reply": false, "note": defaults::text("msg.cli_reply_failed")}))
-        }
+        None if client::ping(&crate::paths::socket()).is_some() => emit(
+            p,
+            defaults::text("msg.cli_reply_failed").to_string(),
+            json!({"running": true, "reply": false, "note": defaults::text("msg.cli_reply_failed")}),
+        ),
         None => emit(p, defaults::text("msg.cli_not_running").to_string(), json!({"running": false, "note": defaults::text("msg.cli_not_running")})),
     }
     0
@@ -654,7 +656,13 @@ fn cmd_config(p: &Parsed) -> i32 {
     match p.rest.first().map(String::as_str) {
         Some("materialize") => {
             let Some(manifest) = defaults::root().and_then(|root| defaults::Manifest::load(&root)) else { return 1 };
-            i32::from(manifest.materialize().is_err())
+            match manifest.materialize() {
+                Ok(()) => 0,
+                Err(error) => {
+                    eprintln!("{}: {error}", crate::bootstrap::PRISTINE_STORE_DIR);
+                    1
+                }
+            }
         }
         None => {
             let mut v = client::ctl_json("config").map(|mut v| {

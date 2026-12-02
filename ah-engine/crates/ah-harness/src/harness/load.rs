@@ -259,7 +259,12 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
                     reg.notices.push(defaults::render("harness.notice_fallback", &[("name", name), ("layer", &layer.code()), ("detail", e)]));
                 }
                 // a shipped harness whose twin is missing or stale: the owner's file loads as written, never filled from unverified bytes
-                if layer != Layer::Pristine && !sections.is_empty() && twin_bytes.is_none() && shipped_names.contains(name.as_str()) && !manifest.as_ref().is_some_and(|m| m.matches(&rel, &bytes)) {
+                if layer != Layer::Pristine
+                    && !sections.is_empty()
+                    && twin_bytes.is_none()
+                    && shipped_names.contains(name.as_str())
+                    && !manifest.as_ref().is_some_and(|m| m.matches(&rel, &bytes))
+                {
                     reg.notices.push(defaults::render("harness.notice_no_verified_twin", &[("name", name)]));
                 }
                 if let Some(e) = &fill_err {
@@ -273,6 +278,7 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
                 let fill = if filled.is_empty() { String::new() } else { serde_json::to_string(&filled).unwrap_or_default() };
                 // the edited copy validated: keep it as the last-known-good one (only when it changed)
                 if keep_lkg
+                    && (!shipped_names.contains(name.as_str()) || twin_bytes.is_some() || manifest.as_ref().is_some_and(|m| m.matches(&rel, &bytes)))
                     && layer == Layer::Edited
                     && let Some(d) = &lkg
                     && std::fs::read(d.join(&file)).ok().as_deref() != Some(bytes.as_slice())
@@ -281,7 +287,15 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
                 }
                 // The manifest vouches for the loaded bytes independently of any surviving overlay twin.
                 let pristine_identical = manifest.as_ref().is_some_and(|m| m.matches(&rel, &bytes));
-                reg.harnesses.push(Harness { name: name.clone(), file: f, layer, sha256: trust_hash(&bytes, &fill), fill, pristine_identical, rejected: first_err });
+                reg.harnesses.push(Harness {
+                    name: name.clone(),
+                    file: f,
+                    layer,
+                    sha256: trust_hash(&bytes, &fill),
+                    fill,
+                    pristine_identical,
+                    rejected: first_err,
+                });
             }
             None => {
                 let why = first_err.unwrap_or_default();
@@ -302,6 +316,7 @@ fn fingerprint(root: &Path) -> Vec<(u8, String, u128, u64)> {
     let mut paths: Vec<(u8, PathBuf)> = std::fs::read_dir(&edited).into_iter().flatten().flatten().map(|e| (0, e.path())).collect();
     if let Some(manifest) = defaults::Manifest::load(root) {
         let sub = Path::new(defaults::text("harness.dir"));
+        paths.extend(manifest.store_files().into_iter().map(|path| (3, path)));
         // every verifiable twin can answer a broken edit, so a changed twin changes what a load may return
         let twins = manifest.shipped_files().chain(manifest.pinned_files()).filter(|rel| Path::new(rel).parent() == Some(sub));
         paths.extend(twins.map(|rel| (1, root.join(bootstrap::PRISTINE_DIR).join(rel))));
