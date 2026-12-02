@@ -13028,6 +13028,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.dir_quarantine` | `quarantine` |  |  | Where a batch of no known shape is preserved, relative to the DevSwarm state directory. |
 | `devswarm_ingest.dir_wal` | `wal` |  |  | The delivery write-ahead log directory, relative to the DevSwarm state directory. |
 | `devswarm_ingest.dir_wal_spill` | `wal-spill` |  |  | Where bytes go when the WAL is not writable, relative to the DevSwarm state directory. |
+| `devswarm_ingest.direct_sender_key` | `from` |  |  | The normalized harness message field that carries a sender identity directly. |
 | `devswarm_ingest.discover_max_age_ms` | `900000` |  | ms | A Node ingest heartbeat written within this long names a project the Node daemon serves, so the engine serves it after the cutover. |
 | `devswarm_ingest.discover_ms` | `60000` |  | ms | How often the engine looks for projects it does not drain yet. |
 | `devswarm_ingest.done_body_prefix` | `DONE:` |  |  | The start of an auto done notice body (`DONE: <branch> ...`); the word after it names the sender's branch, for rows written before the ingest stamped a sender. |

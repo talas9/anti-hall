@@ -248,9 +248,12 @@ fn native_message_op(inv: &Inv, op: &str) -> hivecontrol::Full {
 
 fn native_message_count(inv: &Inv) -> (hivecontrol::Full, f64) {
     let full = native_message_op(inv, defaults::text("mesh_write.op_msg_count"));
+    let derived =
+        hivecontrol::harness_for(&inv.env).and_then(|h| h.file.ops.get(defaults::text("mesh_write.op_msg_count")).and_then(|op| op.derive.clone())).is_some();
     let count = full
         .rows
         .first()
+        .filter(|_| derived)
         .and_then(|row| row.get(defaults::text("harness.count_field")))
         .and_then(serde_json::Value::as_f64)
         .map_or_else(|| parse_count(&full.call.raw), |n| n.floor().max(0.0));
@@ -964,10 +967,7 @@ fn batch_lines(p: &Plan, batch: &import::Batch, seen: &mut std::collections::Has
         for k in defaults::list("mesh_write.row_fields") {
             o.put(k, pick(m, k));
         }
-        let resolved = match m.get(defaults::text("devswarm_ingest.from_branch_key")) {
-            None | Some(OVal::Null) => None,
-            Some(b) => import::branch_sender(&registry, &import::js_string(b)),
-        };
+        let resolved = import::message_sender(m, &registry);
         o.put(defaults::text("mesh_write.row_sender_field"), resolved.or_else(|| p.sender.clone()).as_deref().map_or(OVal::Null, s));
         lines.push_str(&o.done().stringify());
         lines.push('\n');
@@ -990,10 +990,7 @@ fn wake_messages(inv: &Inv, p: &Plan, batch: &import::Batch) -> usize {
 /// workspace checked out under its branch, else the pull's own sender).
 fn is_wake_message(m: &OVal, registry: &[(String, String)], fallback_sender: Option<&str>, provenance: bool) -> bool {
     let Some(OVal::Str(body)) = m.get(defaults::text("mesh_write.ndjson_message_field")) else { return false };
-    let resolved = match m.get(defaults::text("devswarm_ingest.from_branch_key")) {
-        None | Some(OVal::Null) => None,
-        Some(b) => import::branch_sender(registry, &import::js_string(b)),
-    };
+    let resolved = import::message_sender(m, registry);
     let sender = resolved.or_else(|| fallback_sender.map(str::to_string));
     body.starts_with(defaults::text("agent_tracker.wake_prefix"))
         && (!provenance || sender.is_none_or(|s| s.starts_with(defaults::text("mesh_write.primary_prefix")) || union::is_engine_sender(&s)))
@@ -1573,7 +1570,15 @@ mod tests {
                 ),
             );
             inv.env.insert(field.into(), mailbox.into());
-            let p = message_plan(&inv).finish(&inv, 0, false).unwrap();
+            let mut p = message_plan(&inv).finish(&inv, 0, false).unwrap();
+            p.sender = Some("primary-fallback".into());
+            p.store
+                .upsert_registry(
+                    &RegistryRow { id: "primary-fallback".into(), worktree_path: Some(inv.cwd.clone()), ..RegistryRow::default() },
+                    inv.now,
+                    |_, _| true,
+                )
+                .unwrap();
             assert_eq!(p.peek, Peek::Count(1.0));
             write_descriptor(&inv, &p.id, &p.ensured).unwrap();
             let outcome = pull_locked(&inv, &p);
@@ -1581,10 +1586,13 @@ mod tests {
             assert_eq!((outcome.res.imported, outcome.res.duplicate), (1, 0));
             let lines = std::fs::read_to_string(&p.inbox).unwrap();
             assert_eq!(lines.lines().count(), 1);
-            assert_eq!(OVal::parse(lines.trim()).unwrap().get("message"), Some(&s("one unread message")));
+            let line = OVal::parse(lines.trim()).unwrap();
+            assert_eq!(line.get("message"), Some(&s("one unread message")));
+            assert_eq!(line.get("sender"), Some(&s("sender-session")));
             let stored = p.store.reader().last_messages(&p.id, 10).unwrap();
             assert_eq!(stored.len(), 1);
             assert_eq!(stored[0]["body"], "one unread message");
+            assert_eq!(stored[0]["sender"], "sender-session");
             let fresh = capture_fresh(&inv, &p, &inv.cwd, &|_| {});
             let Fresh::Read { native, ok, entry: Some(_), wal_error, raw } = fresh else { panic!("expected captured Orca mail") };
             assert_eq!(native, 1.0);
@@ -1600,29 +1608,31 @@ mod tests {
     fn pull_preserves_devswarm_peek_argv_and_raw_delivery() {
         crate::defaults::init().unwrap();
         let raw = "[ { \"message\": \"legacy mail\", \"fromBranch\": \"sender-branch\", \"kind\": \"message\" } ]\n";
-        let mut inv = count_inv(
-            "devswarm-peek",
-            "hivecontrol",
-            &format!(
-                "#!/bin/sh\n[ \"$#\" = 2 ] || exit 9\ncase \"$1 $2\" in\n'workspace message-count') echo '{{\"count\":1}}';;\n'workspace read-messages') printf '%s' '{raw}';;\n*) exit 9;;\nesac\n"
-            ),
-        );
-        inv.env.insert(defaults::text("mesh_write.env_builder_id").into(), "child-1".into());
-        let p = message_plan(&inv).finish(&inv, 0, false).unwrap();
-        assert_eq!(p.peek, Peek::Count(1.0));
-        let full = native_message_op(&inv, defaults::text("mesh_write.op_msg_peek"));
-        assert!(full.call.ok, "{}", full.call.error);
-        assert_eq!(full.call.raw, raw);
-        assert!(normalized_pull_raw(&p, raw).is_none());
-        assert!(normalized_pull_raw(&p, "{\"ok\":true,\"result\":{\"messages\":[{\"body\":\"unrecognized\"}]}}").is_none());
-        write_descriptor(&inv, &p.id, &p.ensured).unwrap();
-        let outcome = pull_locked(&inv, &p);
-        assert!(outcome.res.ok, "{:?}", outcome.res);
-        assert_eq!((outcome.res.imported, outcome.res.duplicate), (1, 0));
-        assert_eq!(p.store.reader().last_messages(&p.id, 10).unwrap()[0]["body"], "legacy mail");
-        let Fresh::Read { raw: captured, ok, .. } = capture_fresh(&inv, &p, &inv.cwd, &|_| {}) else { panic!("expected legacy read") };
-        assert!(ok);
-        assert_eq!(captured, raw);
+        for (index, count) in [r#"{"count":1}"#, r#"{"messages":1,"total":0}"#].iter().enumerate() {
+            let mut inv = count_inv(
+                &format!("devswarm-peek-{index}"),
+                "hivecontrol",
+                &format!(
+                    "#!/bin/sh\n[ \"$#\" = 2 ] || exit 9\ncase \"$1 $2\" in\n'workspace message-count') echo '{count}';;\n'workspace read-messages') printf '%s' '{raw}';;\n*) exit 9;;\nesac\n"
+                ),
+            );
+            inv.env.insert(defaults::text("mesh_write.env_builder_id").into(), "child-1".into());
+            let p = message_plan(&inv).finish(&inv, 0, false).unwrap();
+            assert_eq!(p.peek, Peek::Count(1.0));
+            let full = native_message_op(&inv, defaults::text("mesh_write.op_msg_peek"));
+            assert!(full.call.ok, "{}", full.call.error);
+            assert_eq!(full.call.raw, raw);
+            assert!(normalized_pull_raw(&p, raw).is_none());
+            assert!(normalized_pull_raw(&p, "{\"ok\":true,\"result\":{\"messages\":[{\"body\":\"unrecognized\"}]}}").is_none());
+            write_descriptor(&inv, &p.id, &p.ensured).unwrap();
+            let outcome = pull_locked(&inv, &p);
+            assert!(outcome.res.ok, "{:?}", outcome.res);
+            assert_eq!((outcome.res.imported, outcome.res.duplicate), (1, 0));
+            assert_eq!(p.store.reader().last_messages(&p.id, 10).unwrap()[0]["body"], "legacy mail");
+            let Fresh::Read { raw: captured, ok, .. } = capture_fresh(&inv, &p, &inv.cwd, &|_| {}) else { panic!("expected legacy read") };
+            assert!(ok);
+            assert_eq!(captured, raw);
+        }
     }
 
     #[test]

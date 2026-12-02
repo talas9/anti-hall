@@ -377,6 +377,7 @@ printf '{"ok":true,"result":{"worktree":{"id":"%s","projectId":"request-project"
     let sink = MemSink::default();
     let resolved = for_request_with_cwd(&reg, &env, request_cwd.to_str(), &runner, &sink);
     assert_eq!(resolved.identity["worktree_id"].as_deref(), request_cwd.to_str());
+    assert_eq!(resolved.identity["mesh_workspace_id"], Some(crate::harness::load::sha256_hex(request_cwd.to_str().unwrap().as_bytes())));
     assert_eq!(resolved.identity["project_key"].as_deref(), Some("request-project"));
     assert!(resolved.is_child, "the role lookup uses the same request directory");
     let inherited = for_request_with_cwd(&reg, &env, None, &runner, &sink);
@@ -385,4 +386,5 @@ printf '{"ok":true,"result":{"worktree":{"id":"%s","projectId":"request-project"
     let missing_cwd = request_cwd.join("absent-directory");
     let failed = for_request_with_cwd(&reg, &env, missing_cwd.to_str(), &runner, &sink);
     assert_eq!(failed.identity["worktree_id"], None, "a failed chdir must not run the lookup in the process checkout");
+    assert_eq!(failed.identity["mesh_workspace_id"], None);
 }

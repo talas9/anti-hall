@@ -594,9 +594,9 @@ pub fn caller_field(env: &Env, field: &str) -> Option<String> {
     harness_of(env).identity.get(defaults::text(field)).cloned().flatten().filter(|v| !crate::checks::guardkit::text::js_trim(v).is_empty())
 }
 
-/// The caller's own workspace id (the serving harness's `workspace_id` field, non-blank).
+/// The caller's own mesh workspace id selected by the serving harness, non-blank.
 pub fn caller_workspace_id(env: &Env) -> Option<String> {
-    caller_field(env, "harness.field_workspace_id")
+    harness_of(env).workspace_id().map(str::to_string).filter(|id| !crate::checks::guardkit::text::js_trim(id).is_empty())
 }
 
 /// Whether the caller is a child workspace: the serving harness's role rule (as the role guards read it; a source branch of only
@@ -613,7 +613,7 @@ pub fn child_corroborated(env: &Env, home: &Path, cwd: &str) -> bool {
     if !h.is_child {
         return false;
     }
-    let id = h.identity.get(defaults::text("harness.field_workspace_id")).cloned().flatten().filter(|b| crate::meshw::idlock::is_safe_id(b));
+    let id = h.workspace_id().map(str::to_string).filter(|b| crate::meshw::idlock::is_safe_id(b));
     if let Some(id) = id {
         let desc = crate::meshw::idlock::devswarm_root(home)
             .join(defaults::text("mesh_write.dir_workspaces"))

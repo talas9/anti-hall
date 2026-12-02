@@ -37,6 +37,7 @@ names = ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "O
 [identity]
 session_id      = { env = "ORCA_AGENT_SESSION_ID" }                       # chat only (LIVE)
 terminal_handle = { env = "ORCA_TERMINAL_HANDLE" }                        # terminal agents + structured workers (SRC-only)
+mesh_workspace_id = { env = "ORCA_WORKTREE_ID", fallback_op = "self.workspace", fallback_field = "id", encoding = "sha256" } # mesh-safe digest of the host worktree id
 worktree_id     = { env = "ORCA_WORKTREE_ID", fallback_op = "self.workspace", fallback_field = "id" }   # env deleted in chats (LIVE)
 # Per-project key for the §5 record (LIVE). It is the same for every worktree of one repo:
 project_key     = { op = "self.workspace", field = "projectId" }          # e.g. "github:talas9/anti-hall"; stable across worktrees
@@ -45,6 +46,7 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 # UNVERIFIED: projectId for a repo without a GitHub remote (fall back to repoId).
 
 [role]
+child_identity_field = "mesh_workspace_id"
 child_when_any = [
   { op = "self.workspace", field = "parentWorktreeId", nonnull = true },  # LIVE field (null on main)
   { env = "ORCA_TERMINAL_HANDLE", matches = "worker_handle" },            # SRC-only. UNVERIFIED: handle format

@@ -11,10 +11,10 @@ use crate::checks::guardkit::settings::{get_num, get_setting};
 use crate::checks::guardkit::text::js_trim;
 use crate::checks::jsport::json::J;
 use crate::defaults;
-use ah_harness::harness::detect::{RequestHarness, for_request_current_in};
 use crate::meshw::ident::{self, Defer, Env, R};
 use crate::meshw::idlock::{devswarm_root, is_safe_id};
 use crate::migrate::{j_string, j_truthy};
+use ah_harness::harness::detect::{RequestHarness, for_request_current_in};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -100,6 +100,15 @@ pub fn builder_id_for(p: &Proc, h: &RequestHarness) -> Option<String> {
     }
 }
 
+/// The caller's mesh identity selected by its harness policy, or its legacy builder id.
+fn workspace_id_for(p: &Proc, h: &RequestHarness) -> Option<String> {
+    if h.child_identity_field.is_some() {
+        h.workspace_id().map(js_trim).filter(|id| is_safe_id(id)).map(str::to_string)
+    } else {
+        builder_id_for(p, h)
+    }
+}
+
 /// The registered descriptors (`readDescriptors`): the `*.json` files of `workspaces/` that parse and carry a worktree path, a
 /// session id and a safe id, in file-name order.
 pub fn read_descriptors(home: &Path) -> Vec<J> {
@@ -167,7 +176,7 @@ pub fn gate(p: &Proc) -> R<bool> {
         return Ok(true);
     }
     // (b) tier 1 of the identity: a child workspace with a builder id
-    if child_workspace_for(p, &h) && builder_id_for(p, &h).is_some() {
+    if child_workspace_for(p, &h) && workspace_id_for(p, &h).is_some() {
         return Ok(true);
     }
     // (c) tier 2: a registered descriptor for this directory
@@ -207,15 +216,21 @@ fn main_worktree(cwd: &str) -> R<Option<String>> {
 
 /// `resolveIdentity`: env first, then a descriptor matched by directory, then the Primary of the project.
 pub fn resolve_identity(p: &Proc) -> R<Option<Identity>> {
-    let h = harness_of(p);
-    if child_workspace_for(p, &h)
-        && let Some(bid) = builder_id_for(p, &h)
+    resolve_identity_for(p, &harness_of(p))
+}
+
+fn resolve_identity_for(p: &Proc, h: &RequestHarness) -> R<Option<Identity>> {
+    if child_workspace_for(p, h)
+        && let Some(bid) = workspace_id_for(p, h)
     {
         return Ok(Some(Identity { primary: false, id: bid, descriptor: None }));
     }
+    if child_workspace_for(p, h) && h.child_identity_field.is_some() {
+        return Ok(None);
+    }
     if let Some(d) = descriptor_at(&read_descriptors(&p.home), &p.cwd) {
         let id = str_member(&d, "id").unwrap_or_default();
-        if id.starts_with(defaults::text("mesh_write.primary_prefix")) {
+        if !child_workspace_for(p, h) && id.starts_with(defaults::text("mesh_write.primary_prefix")) {
             // a Primary's own record: confirm it against the registered id of this repo before relabelling it
             let registered = match main_worktree(&p.cwd)? {
                 Some(main) => Some(ident::primary_workspace_id(&main)?),
@@ -226,6 +241,9 @@ pub fn resolve_identity(p: &Proc) -> R<Option<Identity>> {
             }
         }
         return Ok(Some(Identity { primary: false, id, descriptor: Some(d) }));
+    }
+    if child_workspace_for(p, h) {
+        return Ok(None);
     }
     let Some(main) = main_worktree(&p.cwd)? else { return Ok(None) };
     let id = ident::primary_workspace_id(&main)?;
@@ -269,6 +287,63 @@ pub fn defer_reason(d: &Defer) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orca_child_without_a_descriptor_never_resolves_as_primary() {
+        crate::defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("ah-who-orca-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let env = Env::new();
+        let p = Proc {
+            home: home.clone(),
+            cwd: crate::repo::root().display().to_string(),
+            env: env.clone(),
+            st: Settings { home: home.display().to_string(), env },
+            root: String::new(),
+        };
+        assert!(read_descriptors(&home).is_empty());
+        let mut h = RequestHarness::default();
+        h.name = Some("orca".into());
+        h.is_child = true;
+        h.child_identity_field = Some("mesh_workspace_id".into());
+        assert!(resolve_identity_for(&p, &h).unwrap().is_none());
+        let reg = ah_harness::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let file = &reg.get("orca").unwrap().file;
+        h.identity = ah_harness::harness::detect::identity(file, &[("ORCA_WORKTREE_ID".into(), "repo::/checkout/child".into())].into(), &|_, _| None);
+        assert!(builder_id_for(&p, &h).is_none(), "an Orca mesh identity does not invent a DevSwarm builder id");
+        assert!(h.workspace_id().is_some());
+        let identity = resolve_identity_for(&p, &h).unwrap().unwrap();
+        assert_eq!(Some(identity.id.as_str()), h.workspace_id());
+        assert!(!identity.primary);
+        assert!(is_safe_id(&identity.id));
+        assert_eq!(identity.id.len(), 64);
+        h.identity.insert("mesh_workspace_id".into(), Some("unsafe::/id".into()));
+        assert!(resolve_identity_for(&p, &h).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_orca_child_with_no_mapped_id_ignores_a_matching_primary_descriptor() {
+        crate::defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("ah-who-orca-primary-{}", std::process::id()));
+        let cwd = crate::repo::root().display().to_string();
+        let dir = devswarm_root(&home).join(defaults::text("mesh_write.dir_workspaces"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let primary_id = ident::primary_workspace_id(&cwd).unwrap();
+        std::fs::write(dir.join(format!("{primary_id}.json")), serde_json::json!({
+            "id": primary_id, "worktreePath": cwd, "sessionId": "primary-session"
+        }).to_string()).unwrap();
+        let p = Proc { home: home.clone(), cwd, env: Env::new(), st: Settings { home: home.display().to_string(), env: Env::new() }, root: String::new() };
+        let reg = ah_harness::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let mut h = RequestHarness::default();
+        h.name = Some("orca".into());
+        h.is_child = true;
+        h.child_identity_field = reg.get("orca").unwrap().file.role.child_identity_field.clone();
+        assert!(descriptor_at(&read_descriptors(&home), &p.cwd).is_some());
+        assert!(h.child_identity_field.is_some());
+        assert!(resolve_identity_for(&p, &h).unwrap().is_none());
+        h.child_identity_field = None;
+        assert!(resolve_identity_for(&p, &h).unwrap().is_some(), "legacy descriptor recovery remains available");
+    }
 
     /// `isDevswarmActive`: the kill switch, the supervisor mode, then the session's repository id (the same rule as the compiled
     /// spawn-context helpers, which this calls).

@@ -185,7 +185,16 @@ fn source_value(s: &Source, env: &EnvMap, lookup: Lookup<'_>) -> Option<String> 
 
 /// The uniform identity fields of the caller.
 pub fn identity(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> std::collections::BTreeMap<String, Option<String>> {
-    f.identity.iter().map(|(k, s)| (k.clone(), source_value(s, env, lookup))).collect()
+    f.identity
+        .iter()
+        .map(|(k, s)| {
+            let value = source_value(s, env, lookup).map(|value| match s.encoding {
+                Some(super::schema::IdentityEncoding::Sha256) => super::load::sha256_hex(value.as_bytes()),
+                None => value,
+            });
+            (k.clone(), value)
+        })
+        .collect()
 }
 
 fn cond_holds(c: &Cond, env: &EnvMap, lookup: Lookup<'_>) -> bool {
@@ -249,6 +258,8 @@ pub struct RequestHarness {
     pub tie: Vec<String>,
     /// Whether the caller is a child workspace (false when no harness serves the call: the Primary).
     pub is_child: bool,
+    /// The configured mapped mesh identity field required before child descriptor fallback.
+    pub child_identity_field: Option<String>,
     /// The identity fields the harness file declares (a field only an op can answer comes from the seam's read-only lookup, None where it cannot run).
     pub identity: std::collections::BTreeMap<String, Option<String>>,
     /// The host verb lists of the harness's `[guards]`.
@@ -257,6 +268,12 @@ pub struct RequestHarness {
 }
 
 impl RequestHarness {
+    /// The configured mesh identity, or the legacy uniform workspace id.
+    pub fn workspace_id(&self) -> Option<&str> {
+        let field = self.child_identity_field.as_deref().unwrap_or_else(|| defaults::text("harness.field_workspace_id"));
+        self.identity.get(field).and_then(|value| value.as_deref())
+    }
+
     /// `child` or `primary` (the role names of the seam: an unknown role is the Primary).
     pub fn role(&self) -> &'static str {
         if self.is_child { defaults::text("harness.role_child") } else { defaults::text("harness.role_primary") }
@@ -289,6 +306,7 @@ pub fn for_request_with_cwd(reg: &Registry, env: &EnvMap, cwd: Option<&str>, run
     let table = super::safety::Table::current();
     let lookup = super::op::lookup_in(h, &table, env, cwd, runner, sink);
     r.is_child = is_child(&h.file, env, &lookup);
+    r.child_identity_field = h.file.role.child_identity_field.clone();
     r.identity = identity(&h.file, env, &lookup);
     r
 }

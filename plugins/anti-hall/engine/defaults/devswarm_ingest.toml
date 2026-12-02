@@ -428,6 +428,10 @@ value = ["fromBranch", "toBranch", "message", "status", "createdAt"]
 doc = "The start of a native message's dedupe hash."
 value = "native:"
 
+[devswarm_ingest.direct_sender_key]
+doc = "The normalized harness message field that carries a sender identity directly."
+value = "from"
+
 [devswarm_ingest.from_branch_key]
 doc = "The message field that names the branch it was sent from."
 value = "fromBranch"

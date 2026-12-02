@@ -161,12 +161,26 @@ pub struct Source {
     /// The value an empty (set but blank) variable stands for.
     #[serde(default)]
     pub empty_means: Option<String>,
+    /// Optional encoding for host identifiers used as filesystem-safe mesh ids.
+    #[serde(default)]
+    pub encoding: Option<IdentityEncoding>,
+}
+
+/// A declarative encoding applied after resolving an identity source.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum IdentityEncoding {
+    /// SHA-256 digest encoded as lowercase hexadecimal.
+    Sha256,
 }
 
 /// `[role]`: the caller is a child when any condition holds; otherwise (and when nothing can be evaluated) it is the Primary.
 #[derive(Debug, Clone, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Role {
+    /// The mapped mesh identity field a child must resolve before using any descriptor.
+    #[serde(default)]
+    pub child_identity_field: Option<String>,
     /// Any one holding makes the caller a child.
     #[serde(default)]
     pub child_when_any: Vec<Cond>,
