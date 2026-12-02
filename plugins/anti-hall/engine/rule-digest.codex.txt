@@ -35,6 +35,9 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 	- command.rawread_inbox: a shell read of the raw DevSwarm inbox file is blocked.
 	- command.dsread_monitor: `hivecontrol workspace monitor` is blocked.
 	- command.dsread_rm: `hivecontrol workspace read-messages` is blocked.
+	- command.hostcmd_consuming: `...` consumes the host's message queue.
+	- command.hostcmd_destructive: `...` is blocked.
+	- command.hostcmd_focus: `...` is blocked.
 	- ctxbudget.lc: limit conservation is active (...).
 	- ctxbudget.ah_tokens: context is ~...K tokens, past your autoHandover.maxTokens ceiling...: write a handover now.
 	- ctxbudget.ah_pct: context is at ~...%...: write a handover now.

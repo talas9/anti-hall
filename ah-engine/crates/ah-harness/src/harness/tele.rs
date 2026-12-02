@@ -61,7 +61,7 @@ mod tests {
 
     #[test]
     fn dir_sink_rotates_and_stays_bounded() {
-        let dir = std::env::temp_dir().join(format!("ah-tele-rot-{}", std::process::id()));
+        let dir = crate::testtmp::path(format!("ah-tele-rot-{}", std::process::id()));
         crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: scratch
         let sink = DirSink(dir.clone());
         let max = defaults::num("harness.events_max_bytes");

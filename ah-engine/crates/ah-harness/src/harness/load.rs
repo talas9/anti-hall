@@ -253,7 +253,7 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
                     && let Some(d) = &lkg
                     && std::fs::read(d.join(&file)).ok().as_deref() != Some(bytes.as_slice())
                 {
-                    crate::discard::harmless(std::fs::create_dir_all(d).and_then(|_| std::fs::write(d.join(&file), &bytes))); // keep: a copy that cannot be kept only loses the fallback
+                    crate::discard::harmless(std::fs::create_dir_all(d).and_then(|_| crate::atomic::write(d.join(&file), &bytes))); // keep: a copy that cannot be kept only loses the fallback
                 }
                 // trust is judged on the bytes actually used: a broken edited file that fell back to its twin is the twin
                 let pristine_identical = layer == Layer::Pristine || twin_bytes.as_deref() == Some(bytes.as_slice());
@@ -288,31 +288,53 @@ fn fingerprint(root: &Path) -> Vec<(u8, String, u128, u64)> {
     out
 }
 
-static CACHE: Mutex<Option<(Key, Arc<Registry>)>> = Mutex::new(None);
+/// The cached registry, and whether the load that made it refreshed the last-known-good copies.
+static CACHE: Mutex<Option<(Key, Arc<Registry>, bool)>> = Mutex::new(None);
 
-/// The harnesses of the plugin at `root`, cached until the defaults reload or a harness file changes.
+/// The harnesses of the plugin at `root`, cached until the defaults reload or a harness file changes. This one refreshes the
+/// last-known-good copies of an edited file that validated; [`current_readonly_for`] never writes.
 pub fn current_for(root: &Path, lkg_base: Option<&Path>) -> Arc<Registry> {
+    cached(root, lkg_base, true)
+}
+
+/// [`current_for`] for a reader that must leave the state directory alone (a request-time lookup, the env-name slot, `doctor`): the
+/// last-known-good copies are read, never refreshed. A registry already cached by a refreshing load serves it too.
+pub fn current_readonly_for(root: &Path, lkg_base: Option<&Path>) -> Arc<Registry> {
+    cached(root, lkg_base, false)
+}
+
+fn cached(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool) -> Arc<Registry> {
     let key: Key = (defaults::generation(), root.to_path_buf(), lkg_base.map(Path::to_path_buf), fingerprint(root));
     if let Ok(g) = CACHE.lock()
-        && let Some((k, reg)) = g.as_ref()
+        && let Some((k, reg, kept)) = g.as_ref()
         && *k == key
+        && (*kept || !keep_lkg)
     {
         return reg.clone();
     }
-    let reg = Arc::new(load_from(root, lkg_base));
+    let reg = Arc::new(load_impl(root, lkg_base, keep_lkg));
     for n in &reg.notices {
         crate::health::log_event(defaults::text("harness.notice_event"), defaults::text("harness.notice_code"), n);
     }
     if let Ok(mut g) = CACHE.lock() {
-        *g = Some((key, reg.clone()));
+        *g = Some((key, reg.clone(), keep_lkg));
     }
     reg
 }
 
-/// The harnesses of the running plugin. Empty before the defaults are loaded.
+/// The harnesses of the running plugin. Empty before the defaults are loaded. Refreshes the last-known-good copies.
 pub fn current() -> Arc<Registry> {
     match defaults::root() {
         Some(root) => current_for(&root, bootstrap::lkg_dir().as_deref()),
+        None => Arc::new(Registry::default()),
+    }
+}
+
+/// [`current`] without refreshing the last-known-good copies: for every request-time and read-only path. Telemetry and probe-cache
+/// writes made later through the op lookup remain by design.
+pub fn current_readonly() -> Arc<Registry> {
+    match defaults::root() {
+        Some(root) => current_readonly_for(&root, bootstrap::lkg_dir().as_deref()),
         None => Arc::new(Registry::default()),
     }
 }

@@ -66,7 +66,7 @@ pub fn probe(h: &Harness, bin: &Path, runner: &dyn Runner) -> Option<Probe> {
         if let Some(d) = p.parent() {
             crate::discard::harmless(std::fs::create_dir_all(d)); // keep: a cache that cannot be written only costs a probe next time
         }
-        crate::discard::harmless(std::fs::write(p, cache.to_string())); // keep: as above
+        crate::discard::harmless(crate::atomic::write(p, cache.to_string())); // keep: as above
     }
     Some(Probe { version: parse_version(&version_text), raw, cached: false })
 }

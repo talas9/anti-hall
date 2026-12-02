@@ -271,9 +271,9 @@ fn the_role_and_identity_sites_honour_an_orca_chat_and_keep_devswarm_as_it_was()
         assert_eq!(builder_id_for(&proc_of(&env), &h), None, "orca declares no workspace_id: no DevSwarm builder id is invented");
         assert!(!repo_marked(&env.to_map(), &h) && !devswarm_active_for(&proc_of(&env).st, &h), "an Orca session is not a DevSwarm one");
     }
-    // DevSwarm: the harness answer equals the legacy variables', also for the whitespace-only source branch (roles.rs counts it, who.rs never did)
+    // DevSwarm: the harness answer equals the legacy variables', also for the whitespace-only source branch (roles.rs, the harness rule and who.rs all count it as a child)
     let reg = ah_engine::harness::load::current();
-    for (branch, roles_child, who_child) in [("feat/x", true, true), (" ", true, false), ("", false, false)] {
+    for (branch, roles_child, who_child) in [("feat/x", true, true), (" ", true, true), ("", false, false)] {
         let e = RequestEnv::from_pairs([("DEVSWARM_BUILDER_ID", "b-1"), ("DEVSWARM_REPO_ID", "r-1"), ("DEVSWARM_SOURCE_BRANCH", branch), ("HOME", "/nonexistent-home")]);
         let h = for_request_with(&reg, &e.to_map(), &Scripted("null"), &MemSink::default());
         assert_eq!(h.name.as_deref(), Some("devswarm"));
@@ -325,4 +325,27 @@ fn an_orca_workspace_path_is_recognised_only_while_orca_is_active() {
     assert!(for_request_static(&live, &orca).in_workspace(orca_path), "active orca serving: its workspace path is one");
     assert!(!for_request_static(&live, &orca).in_workspace(ds_path), "an Orca session does not claim a DevSwarm path");
     assert!(for_request_static(&reg, &ds).in_workspace(ds_path) && !for_request_static(&reg, &ds).in_workspace(orca_path), "DevSwarm keeps its own marker only");
+}
+
+/// #1106: the it binary is isolated from the real home, so every state path the harness resolves (its events file, the
+/// last-known-good base) sits under the scratch `target/test-state`, and a request-time lookup writes nowhere else.
+#[test]
+fn harness_state_paths_sit_under_the_isolated_test_dir_never_the_real_home() {
+    use ah_engine::reqenv::RequestEnv;
+    ah_engine::init();
+    defaults::init().unwrap();
+    let scratch = ah_engine::repo::root().join("target").join("test-state");
+    for (what, p) in [("state_dir", ah_engine::bootstrap::state_dir()), ("lkg_dir", ah_engine::bootstrap::lkg_dir())] {
+        let p = p.unwrap_or_else(|| panic!("{what} unresolved"));
+        assert!(p.starts_with(&scratch), "{what} {} must be under {}", p.display(), scratch.display());
+    }
+    // the events sink writes into that dir: one event lands in the scratch file, the only place a harness test may write
+    use ah_engine::harness::tele::{FileSink, Sink};
+    let marker = format!("iso-{}", std::process::id());
+    FileSink.emit(&serde_json::json!({"caller": "iso-test", "marker": marker}));
+    let events = scratch.join(defaults::text("harness.events_file"));
+    assert!(std::fs::read_to_string(&events).is_ok_and(|t| t.contains(&marker)), "the harness event did not land in {}", events.display());
+    // a request-time lookup (the orca path) resolves through the same isolated dir and does not panic or write elsewhere
+    let env = RequestEnv::from_pairs([("ORCA_AGENT_SESSION_ID", "s-iso"), ("HOME", "/nonexistent-home")]).to_map();
+    let _ = ah_engine::harness::detect::for_request_current(&env);
 }

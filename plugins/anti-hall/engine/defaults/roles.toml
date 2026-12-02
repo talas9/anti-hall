@@ -72,14 +72,6 @@ value = "DEVSWARM_BUILDER_ID"
 doc = "Command-line flags whose value names a workspace; a workspace child may only name itself there."
 value = ["--id", "--workspace", "--builder"]
 
-[roles.self_positional]
-doc = "Per self-only engine verb: the mesh words that take a workspace id as a bare word, and its place among the words after the verb (a flag and its value do not count; 0 is the mesh word itself). A workspace child may only name itself there, as for roles.self_flags. `read` is both the store reader's word and a mesh verb; `inbox`, `plan` and `scope` take a subcommand first, so their id is the third word."
-value = { mesh = { read = 1, ensure = 1, register = 1, done = 1, archive-request = 1, nudge = 1, archive = 1, unarchive = 1, respawn = 1, correct = 1, archive-ignore = 1, archive-unignore = 1, wake-directive = 1, gate = 1, heartbeat = 1, inbox = 2, plan = 2, scope = 2 } }
-
-[roles.json_flag]
-doc = "The output flag the command line strips before the store reader takes its id word; the self-only check strips it the same way."
-value = "--json"
-
 [roles.engine_bin]
 doc = "The engine's executable name, as an agent types it in a Bash command."
 value = "ah-engine"

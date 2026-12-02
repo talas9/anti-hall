@@ -346,3 +346,17 @@ fn a_fill_that_breaks_a_valid_owner_file_keeps_the_owner_file_unfilled_with_a_no
     assert!(!reg.notices.iter().any(|n| n.contains("filled missing sections")), "{:?}", reg.notices);
     assert_eq!(std::fs::read(lkg_dir(&lkg_base, &r).join(format!("{name}.toml"))).unwrap(), owner.as_bytes(), "the raw owner bytes are the last-known-good copy");
 }
+
+#[test]
+fn a_read_only_load_writes_no_last_known_good_copy_and_the_refreshing_load_does() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let r = root("ro-lkg", &[("devswarm", &good)], &[("devswarm", &good)]);
+    let base = r.join("lkg-ro");
+    let ro = current_readonly_for(&r, Some(&base));
+    assert_eq!(ro.get("devswarm").unwrap().layer, Layer::Edited);
+    assert!(!base.exists(), "a read-only load (doctor, the env-name slot, a request lookup) must not create state");
+    let rw = current_for(&r, Some(&base));
+    assert_eq!(rw.get("devswarm").unwrap().layer, Layer::Edited);
+    assert!(base.exists(), "the refreshing load keeps the last-known-good copy");
+}

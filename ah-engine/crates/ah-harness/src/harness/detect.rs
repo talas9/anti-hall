@@ -302,12 +302,12 @@ pub fn for_request_static(reg: &Registry, env: &EnvMap) -> RequestHarness {
 
 /// [`for_request`] on the running plugin's harnesses.
 pub fn for_request_current(env: &EnvMap) -> RequestHarness {
-    for_request(&super::load::current(), env)
+    for_request(&super::load::current_readonly(), env)
 }
 
 /// [`for_request_static`] on the running plugin's harnesses.
 pub fn for_request_static_current(env: &EnvMap) -> RequestHarness {
-    for_request_static(&super::load::current(), env)
+    for_request_static(&super::load::current_readonly(), env)
 }
 
 #[cfg(test)]
