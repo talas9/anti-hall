@@ -13,6 +13,19 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
+/// Process-wide telemetry policy shared by the event log, observation counters, and telemetry inbox.
+static READ_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Suppress telemetry writes for the rest of this read-only CLI invocation.
+pub fn set_read_only() {
+    READ_ONLY.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether this CLI invocation leaves all telemetry sinks untouched.
+pub fn is_read_only() -> bool {
+    READ_ONLY.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// File name of the event log inside the state directory.
 pub fn log_name() -> &'static str {
     defaults::text("files.log")
@@ -182,6 +195,9 @@ fn append_to(p: &std::path::Path, line: &str) -> std::io::Result<()> {
 /// this home, as in a hook answered in-process; a regular file where `~/.anti-hall` should be is the same: no state dir can exist) is not an error: the line is dropped, so a hook's stderr stays what the Node
 /// hook prints.
 pub fn log_event(kind: &str, code: &str, detail: &str) {
+    if is_read_only() {
+        return;
+    }
     let line = event_line(kind, code, detail);
     let line = match queue_line(line) {
         None => return,

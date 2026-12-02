@@ -183,7 +183,8 @@ pub fn claude_section(doc: &mut Doc, ctx: &Ctx) {
         }
         Err(_) => (String::new(), false),
     };
-    if cache.parent().is_some_and(Path::is_dir) {
+    // Remember a real CLI version only when the defaults supplying the probe and its cache path have verified sources.
+    if !ver.is_empty() && defaults::load_report().is_none_or(|r| r.no_pristine.is_empty()) && cache.parent().is_some_and(Path::is_dir) {
         let verdict = if supported { defaults::text("doctor.claude_yes") } else { defaults::text("doctor.claude_no") };
         crate::discard::harmless(crate::atomic::write(&cache, format!("{ver} {verdict}\n"))); // keep: only a cache of a probe; the next run probes again
     }

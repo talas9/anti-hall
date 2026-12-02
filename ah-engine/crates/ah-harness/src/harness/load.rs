@@ -357,8 +357,10 @@ fn cached(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool) -> Arc<Registry>
         return reg.clone();
     }
     let reg = Arc::new(load_impl(root, lkg_base, keep_lkg));
-    for n in &reg.notices {
-        crate::health::log_event(defaults::text("harness.notice_event"), defaults::text("harness.notice_code"), n);
+    if keep_lkg {
+        for n in &reg.notices {
+            crate::health::log_event(defaults::text("harness.notice_event"), defaults::text("harness.notice_code"), n);
+        }
     }
     if let Ok(mut g) = CACHE.lock() {
         *g = Some((key, reg.clone(), keep_lkg));

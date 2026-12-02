@@ -241,6 +241,9 @@ fn journal_path() -> std::path::PathBuf {
 static MEM: Mutex<Option<Folded>> = Mutex::new(None);
 
 fn note(kind: &str, name: &str, outcome: &str, v: Val) {
+    if health::is_read_only() {
+        return;
+    }
     let key = (kind.to_string(), clean(name), outcome.to_string());
     // A durable kind (diagnostics.durable_counter_kinds: the advisory counters) goes to the journal even inside the daemon, so a
     // daemon restart does not lose it (GH #404: the advisor adherence counts were gone after every restart).
