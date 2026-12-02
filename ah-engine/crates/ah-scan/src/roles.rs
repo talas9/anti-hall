@@ -51,9 +51,14 @@ fn in_workspace(env: &RequestEnv, h: &RequestHarness) -> bool {
     if h.name.is_some() { h.is_child } else { env.get(defaults::text("roles.branch_env")).is_some_and(|v| !v.is_empty()) }
 }
 
-/// The caller's own workspace id: the serving harness's uniform field, else the legacy builder variable.
+/// The caller's own workspace id: the serving harness's uniform field when one serves the call (no DevSwarm builder id is
+/// invented for another harness, as `builder_id_for` in the wake watcher), else the legacy builder variable.
 fn own_id(env: &RequestEnv, h: &RequestHarness) -> String {
-    h.identity.get(defaults::text("harness.field_workspace_id")).cloned().flatten().or_else(|| env.get(defaults::text("roles.builder_env")).map(str::to_string)).unwrap_or_default()
+    if h.name.is_some() {
+        h.identity.get(defaults::text("harness.field_workspace_id")).cloned().flatten().unwrap_or_default()
+    } else {
+        env.get(defaults::text("roles.builder_env")).map(str::to_string).unwrap_or_default()
+    }
 }
 
 /// The role of a command-line caller, from its environment.
@@ -75,6 +80,11 @@ pub fn role_for(env: &RequestEnv, h: &RequestHarness) -> &'static str {
 /// Whether `role` may run `verb` with `args`, and the refusal text when not. A verb with no row is not this module's to
 /// judge (an unknown verb fails elsewhere); the switch `context.roleGuard` is read by the caller.
 pub fn check(role: &str, verb: &str, args: &[String], env: &RequestEnv) -> Result<(), String> {
+    check_for(role, verb, args, env, &resolve(env))
+}
+
+/// [`check`] for an already resolved harness (the gate resolves once and passes it to both the role and the check).
+pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness) -> Result<(), String> {
     let Some(r) = row(verb) else { return Ok(()) };
     let owner = args.iter().any(|a| r.owner_args.iter().any(|o| o == a));
     let owner_roles = defaults::list("roles.owner_roles");
@@ -87,7 +97,7 @@ pub fn check(role: &str, verb: &str, args: &[String], env: &RequestEnv) -> Resul
         return Err(defaults::render("roles.msg_refuse", &[("verb", &verb), ("role", &role), ("allowed", &allowed_list(owner)), ("why", &why)]));
     }
     if r.self_only.contains(&role) {
-        let me = own_id(env, &resolve(env));
+        let me = own_id(env, h);
         let me = me.as_str();
         let flags = defaults::list("roles.self_flags");
         for (i, a) in args.iter().enumerate() {
@@ -112,5 +122,6 @@ pub fn gate(verb: &str, args: &[String]) -> Result<(), (i32, String)> {
     {
         return Ok(());
     }
-    check(role_from_env(&env), verb, args, &env).map_err(|m| (defaults::num("roles.refuse_exit") as i32, m))
+    let h = resolve(&env);
+    check_for(role_for(&env, &h), verb, args, &env, &h).map_err(|m| (defaults::num("roles.refuse_exit") as i32, m))
 }

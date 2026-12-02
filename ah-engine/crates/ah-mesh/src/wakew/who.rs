@@ -171,12 +171,13 @@ fn devswarm_active(st: &Settings) -> bool {
 
 /// `isDevswarmActiveGate`: arms on positive evidence of DevSwarm and on nothing else.
 pub fn gate(p: &Proc) -> R<bool> {
+    // the harness is resolved once for the whole gate
+    let h = harness_of(p);
     // (a) the explicit opt-in / feature-detect
-    if devswarm_active(&p.st) {
+    if crate::checks::spawnctx::devswarm_active_for(&p.st, &h) {
         return Ok(true);
     }
     // (b) tier 1 of the identity: a child workspace with a builder id
-    let h = harness_of(p);
     if child_workspace_for(p, &h) && builder_id_for(p, &h).is_some() {
         return Ok(true);
     }
