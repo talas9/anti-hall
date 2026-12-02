@@ -313,7 +313,8 @@ impl<'a> Act<'a> {
             }
         };
         if let Some(args) = pre
-            && let Ok(pre_call) = self.host_call(kind, &args[1], &args, spec.cwd.clone())
+            && let Some(bin) = args.get(1)
+            && let Ok(pre_call) = self.host_call(kind, bin, &args, spec.cwd.clone())
         {
             let _check = self.run_host(&pre_call, timeout_ms); // keep: the check is informational, its answer changes nothing
         }
@@ -581,8 +582,9 @@ impl<'a> Act<'a> {
         if r.word == Word::Done
             && let Some(title) = d.get("title").and_then(strings)
             && self.argv_ok(&title).is_ok()
+            && let Some(bin) = title.get(1)
         {
-            let titled = self.host_call(kind, &title[1], &title, d["cwd"].as_str().map(str::to_string)).is_ok_and(|hc| self.run_host(&hc, timeout).ok);
+            let titled = self.host_call(kind, bin, &title, d["cwd"].as_str().map(str::to_string)).is_ok_and(|hc| self.run_host(&hc, timeout).ok);
             self.log(&json!({"ts": self.live.now_ms(), "kind": kind, "id": id, "key": key, "titled": titled}));
         }
         r
