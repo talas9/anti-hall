@@ -223,3 +223,101 @@ impl Breaker {
         (was_permanent && count > 0).then(|| defaults::render("devswarm_ingest.msg_log_recovered", &[("n", &count)]))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! Parity goldens of one monitor call (T-119 #1106 L2b): the exact spec the call runs with and the [`Poll`] each child result
+    //! reads as, recorded against the pre-harness path and kept unchanged through the move onto `msg.watch`.
+    #![allow(clippy::unwrap_used)] // a test module: a panic is the failure report
+    use super::*;
+    use crate::dsact::runner::RunResult;
+    use std::sync::Mutex;
+
+    struct Scripted {
+        reply: RunResult,
+        seen: Mutex<Vec<RunSpec>>,
+    }
+
+    impl Runner for Scripted {
+        fn run(&self, spec: &RunSpec) -> RunResult {
+            self.seen.lock().unwrap().push(spec.clone());
+            self.reply.clone()
+        }
+    }
+
+    /// The CLI of the goldens: a scratch file (never run: the runner is scripted).
+    fn scratch_bin(tag: &str) -> String {
+        let dir = crate::testtmp::path(format!("ah-monitor-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("hivecontrol");
+        std::fs::write(&bin, "").unwrap();
+        bin.display().to_string()
+    }
+
+    /// One monitor call with interval 30 s and timeout 30 s, answered by `reply`: the spec it ran with and its poll.
+    fn run_case(tag: &str, reply: RunResult) -> (String, Vec<RunSpec>, Poll) {
+        defaults::init().unwrap();
+        let bin = scratch_bin(tag);
+        let r = Scripted { reply, seen: Mutex::new(Vec::new()) };
+        let hc = Hc { bin: bin.clone(), source: "env".into() };
+        let p = poll(&r, &hc, "/w/main", 30, 30, 40_000);
+        (bin, r.seen.into_inner().unwrap(), p)
+    }
+
+    fn exited(status: i32, stdout: &str, stderr: &str) -> RunResult {
+        RunResult { ok: status == 0, status: Some(status), stdout: stdout.into(), stderr: stderr.into(), ..RunResult::default() }
+    }
+
+    #[test]
+    fn the_monitor_call_runs_the_same_argv_bound_cap_and_scrub() {
+        let (bin, seen, _) = run_case("spec", exited(0, "", ""));
+        let want = RunSpec {
+            bin: Some(bin),
+            args: ["workspace", "monitor", "-i", "30", "-t", "30"].map(String::from).to_vec(),
+            cwd: Some("/w/main".into()),
+            timeout_ms: 40_000,
+            cap_bytes: 67_108_864,
+            scrub_env: vec!["DEVSWARM_".into()],
+            stdin: None,
+        };
+        assert_eq!(seen, vec![want]);
+    }
+
+    #[test]
+    fn a_clean_exit_and_a_non_zero_exit_are_both_successful_polls() {
+        let (_, _, p) = run_case("ok", exited(0, "m1\n", ""));
+        assert_eq!(p, Poll { ok: true, raw: "m1\n".into(), ..Poll::default() });
+        let (bin, _, p) = run_case("exit-stderr", exited(2, "m2\n", "  bad thing \n"));
+        assert_eq!(p, Poll { ok: true, raw: "m2\n".into(), error: Some(format!("monitor {bin} exited 2 - stderr: bad thing")), ..Poll::default() });
+        let (bin, _, p) = run_case("exit-bare", exited(1, "", ""));
+        assert_eq!(p, Poll { ok: true, error: Some(format!("monitor {bin} exited 1 (no stderr output)")), ..Poll::default() });
+    }
+
+    #[test]
+    fn a_killed_child_keeps_what_it_printed_and_reads_as_a_timeout() {
+        let killed = RunResult { timed_out: true, signal: Some(9), stdout: "{\"partial\":1}\n".into(), error: Some("timed out".into()), ..RunResult::default() };
+        let (bin, _, p) = run_case("killed", killed);
+        let want = Poll { ok: false, raw: "{\"partial\":1}\n".into(), error: Some(format!("monitor {bin} ETIMEDOUT after 40000ms")), code: Some("ETIMEDOUT".into()), truncated: false };
+        assert_eq!(p, want);
+    }
+
+    #[test]
+    fn an_over_cap_output_is_kept_and_flagged() {
+        let (_, _, p) = run_case("cap", RunResult { truncated: true, ..exited(0, "big", "") });
+        assert_eq!(p, Poll { ok: true, raw: "big".into(), truncated: true, ..Poll::default() });
+    }
+
+    #[test]
+    fn a_failed_spawn_is_a_configuration_fault() {
+        let gone = RunResult { missing: true, error: Some("No such file or directory (os error 2)".into()), ..RunResult::default() };
+        let (bin, _, p) = run_case("enoent", gone);
+        assert_eq!(p, Poll { ok: false, error: Some(format!("spawn {bin} ENOENT")), code: Some("ENOENT".into()), ..Poll::default() });
+        let denied = RunResult { missing: true, error: Some("Permission denied (os error 13)".into()), ..RunResult::default() };
+        let (_, _, p) = run_case("eacces", denied);
+        assert_eq!(p.code.as_deref(), Some("EACCES"));
+        // a spawn error the OS does not report as missing (`ENOTDIR`) reads the same way
+        let notdir = RunResult { error: Some("Not a directory (os error 20)".into()), ..RunResult::default() };
+        let (_, _, p) = run_case("enotdir", notdir);
+        assert_eq!((p.ok, p.code.as_deref()), (false, Some("ENOTDIR")));
+    }
+}
