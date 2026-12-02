@@ -409,3 +409,5 @@
 {"env":{"HOME":"/nonexistent/home"},"event":"Stop","expect":{"v":"allow"},"files":{},"n":"408","payload":{"cwd":"/tmp","hook_event_name":"Stop","session_id":"s1"}}
 {"env":{"DEVSWARM_REPO_ID":"r1","DEVSWARM_SOURCE_BRANCH":"b","HOME":"/nonexistent/home"},"event":"Stop","expect":{"v":"allow"},"files":{},"n":"409","payload":{"cwd":"/tmp","hook_event_name":"Stop","session_id":"s1"}}
 {"env":{"DEVSWARM_REPO_ID":"r1","HOME":"/nonexistent/home"},"event":"Stop","expect":{"v":"allow"},"files":{},"n":"410","payload":{"cwd":"/tmp","hook_event_name":"Stop","session_id":"s1"}}
+{"env":{"HOME":"{HOME}","ORCA_AGENT_SESSION_ID":"s-1"},"event":"Stop","expect":{"v":"allow"},"files":{},"n":"411","payload":{"cwd":"/Users/u/orca/workspaces/r/w","hook_event_name":"Stop","session_id":"s1"}}
+{"env":{"HOME":"{HOME}","ORCA_AGENT_SESSION_ID":"s-1"},"event":"Stop","expect":{"v":"allow"},"files":{".devswarm/repos/r/w":{"dir":true}},"n":"412","payload":{"cwd":"{HOME}/.devswarm/repos/r/w","hook_event_name":"Stop","session_id":"s1"}}
