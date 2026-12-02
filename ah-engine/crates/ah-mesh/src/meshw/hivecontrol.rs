@@ -425,12 +425,9 @@ pub fn dormant_line(verb: &str, min_version: Option<&str>, note: Option<&str>, v
 /// The harness that serves a call with the request environment `env` (`harness.active`, else detection); `None` when no harness
 /// does, or two tie (the resolver's notice says so).
 pub fn harness_for(env: &Env) -> Option<crate::harness::Harness> {
-    use crate::harness::detect::{Resolution, resolve};
     let reg = crate::harness::load::current();
-    match resolve(&reg, env) {
-        Resolution::Use(name) => reg.get(&name).cloned(),
-        Resolution::None | Resolution::Tie(..) => None,
-    }
+    let name = crate::harness::detect::for_request_static(&reg, env).name?;
+    reg.get(&name).cloned()
 }
 
 /// A uniform identity field (`[identity]` of the harness file: `workspace_id`, `repo_id`, ...) of the caller with request
