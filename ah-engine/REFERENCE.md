@@ -11371,6 +11371,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_sup.as_c_number` | `number` |  |  | The pull request number column. |
 | `devswarm_sup.as_c_panel_status` | `panelStatus` |  |  | The terminal panel status column. |
 | `devswarm_sup.as_c_path` | `path` |  |  | The repository path column. |
+| `devswarm_sup.as_c_prompt` | `initialPrompt` |  |  | The logical initial prompt field whose length is exposed as as_prompt_len. |
 | `devswarm_sup.as_c_pull_request_id` | `pullRequestId` |  |  | The builder's pull request id column. |
 | `devswarm_sup.as_c_rank` | `rank` |  |  | The builder rank column. |
 | `devswarm_sup.as_c_repository_id` | `repositoryId` |  |  | The repository id column. |

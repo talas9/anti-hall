@@ -1209,6 +1209,10 @@ value = { type = "bool", section = "devswarm", key = "appSync", env = "ANTIHALL_
 doc = "The text added to a table name when the app database has no such table (the snapshot's `missing` list)."
 value = " (table)"
 
+[devswarm_sup.as_c_prompt]
+doc = "The logical initial prompt field whose length is exposed as as_prompt_len."
+value = "initialPrompt"
+
 [devswarm_sup.as_prompt_len]
 doc = "The select-list alias of the initial prompt's length (its text is never read)."
 value = "initialPromptLen"

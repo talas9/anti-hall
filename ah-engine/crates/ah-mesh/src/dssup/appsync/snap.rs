@@ -203,7 +203,13 @@ pub struct Snap {
     pub workspaces: Vec<Ws>,
 }
 
-fn table_rows(conn: &rusqlite::Connection, key: &str, src: Option<crate::harness::schema::SqlSource>, schema: &[&str], missing: &mut Vec<String>) -> R<Option<Vec<HashMap<String, J>>>> {
+fn table_rows(
+    conn: &rusqlite::Connection,
+    key: &str,
+    src: Option<crate::harness::schema::SqlSource>,
+    schema: &[&str],
+    missing: &mut Vec<String>,
+) -> R<Option<Vec<HashMap<String, J>>>> {
     // a source the app harness does not describe reads as a missing table (the snapshot still answers)
     let Some((src, have)) = src.as_ref().and_then(|s| col_set(conn, &s.table).map(|h| (s, h))) else {
         missing.push(format!("{}{}", src.as_ref().map_or_else(|| defaults::text(key), |s| s.table.as_str()), defaults::text("devswarm_sup.as_missing_table")));
@@ -228,7 +234,11 @@ fn table_rows(conn: &rusqlite::Connection, key: &str, src: Option<crate::harness
         let mut m = HashMap::new();
         for (i, c) in pk.fields.iter().enumerate() {
             let Ok(v) = r.get_ref(i) else { return Ok(None) };
-            let key = if src.length_of.iter().any(|l| l == c) { defaults::text("devswarm_sup.as_prompt_len") } else { c.as_str() };
+            let key = if c == defaults::text("devswarm_sup.as_c_prompt") && src.length_of.contains(c) {
+                defaults::text("devswarm_sup.as_prompt_len")
+            } else {
+                c.as_str()
+            };
             let Some(j) = jv(v) else { return Ok(None) };
             m.insert(key.to_string(), j);
         }
@@ -294,16 +304,39 @@ fn read_with(file: &str, source: impl Fn(&str) -> Option<crate::harness::schema:
     }
     let mut missing = Vec::new();
     let t = |k: &str| defaults::text(k);
-    let Some(builders) = table_rows(&conn, "mesh_write.app_src_builders", source("mesh_write.app_src_builders"), &defaults::list("mesh_write.app_cols_builders"), &mut missing)? else {
+    let Some(builders) =
+        table_rows(&conn, "mesh_write.app_src_builders", source("mesh_write.app_src_builders"), &defaults::list("mesh_write.app_cols_builders"), &mut missing)?
+    else {
         return Ok(None);
     };
-    let Some(terminals) = table_rows(&conn, "mesh_write.app_src_terminals", source("mesh_write.app_src_terminals"), &defaults::list("mesh_write.app_cols_builder_terminals"), &mut missing)? else {
+    let Some(terminals) = table_rows(
+        &conn,
+        "mesh_write.app_src_terminals",
+        source("mesh_write.app_src_terminals"),
+        &defaults::list("mesh_write.app_cols_builder_terminals"),
+        &mut missing,
+    )?
+    else {
         return Ok(None);
     };
-    let Some(prs) = table_rows(&conn, "mesh_write.app_src_pull_requests", source("mesh_write.app_src_pull_requests"), &defaults::list("mesh_write.app_cols_pull_requests"), &mut missing)? else {
+    let Some(prs) = table_rows(
+        &conn,
+        "mesh_write.app_src_pull_requests",
+        source("mesh_write.app_src_pull_requests"),
+        &defaults::list("mesh_write.app_cols_pull_requests"),
+        &mut missing,
+    )?
+    else {
         return Ok(None);
     };
-    let Some(repos) = table_rows(&conn, "mesh_write.app_src_repositories", source("mesh_write.app_src_repositories"), &defaults::list("mesh_write.app_cols_repositories"), &mut missing)? else {
+    let Some(repos) = table_rows(
+        &conn,
+        "mesh_write.app_src_repositories",
+        source("mesh_write.app_src_repositories"),
+        &defaults::list("mesh_write.app_cols_repositories"),
+        &mut missing,
+    )?
+    else {
         return Ok(None);
     };
     // workspace_messages is only schema-checked here
@@ -624,7 +657,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("app.db");
         let conn = rusqlite::Connection::open(&db).unwrap();
-        conn.execute_batch("CREATE TABLE builders(id TEXT, isActive INTEGER, hidden_flag INTEGER); INSERT INTO builders VALUES('visible', 0, 0), ('hidden', 0, 1);").unwrap();
+        conn.execute_batch(
+            "CREATE TABLE builders(id TEXT, isActive INTEGER, hidden_flag INTEGER); INSERT INTO builders VALUES('visible', 0, 0), ('hidden', 0, 1);",
+        )
+        .unwrap();
         drop(conn);
         let snap = read_with(db.to_str().unwrap(), |key| {
             let mut s = source(key)?;
@@ -632,12 +668,31 @@ mod tests {
                 s.columns.insert(defaults::text("devswarm_sup.as_c_is_hidden").into(), "hidden_flag".into());
             }
             Some(s)
-        }).unwrap().unwrap();
+        })
+        .unwrap()
+        .unwrap();
         assert_eq!(snap.workspaces.len(), 2);
         assert!(!snap.workspaces[0].active && !snap.workspaces[0].archived);
         assert_eq!(snap.workspaces[0].is_hidden, Some(false));
         assert!(snap.workspaces[1].archived);
         assert_eq!(snap.workspaces[1].is_hidden, Some(true));
+    }
+
+    #[test]
+    fn a_second_length_field_cannot_overwrite_the_prompt_length() {
+        crate::defaults::init().unwrap();
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE builder_terminals(initialPrompt TEXT, initialPromptWithheldAt TEXT); INSERT INTO builder_terminals VALUES('', 'other'), ('brief', '');").unwrap();
+        let mut src = source("mesh_write.app_src_terminals").unwrap();
+        src.length_of.push(defaults::text("devswarm_sup.as_c_withheld").into());
+        let mut missing = Vec::new();
+        let rows = table_rows(&conn, "mesh_write.app_src_terminals", Some(src), &defaults::list("mesh_write.app_cols_builder_terminals"), &mut missing)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rows[0][defaults::text("devswarm_sup.as_prompt_len")], J::Num(0.0));
+        assert_eq!(rows[0][defaults::text("devswarm_sup.as_c_withheld")], J::Num(5.0));
+        assert_eq!(rows[1][defaults::text("devswarm_sup.as_prompt_len")], J::Num(5.0));
+        assert_eq!(rows[1][defaults::text("devswarm_sup.as_c_withheld")], J::Num(0.0));
     }
 
     #[test]
