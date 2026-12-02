@@ -271,3 +271,75 @@ fn render_checks_the_resolved_value_and_a_derive_loop_is_refused_without_recursi
     let out = run(&h, &table, &req("msg.count", &[("mailbox", "t")], Caller::Agent, &env), &r, &sink);
     assert!(out.kind == Some(ErrorKind::Refused) && out.detail.contains("too deep"), "{out:?}");
 }
+
+/// A wait op that keeps a killed child's output: per-op cap and scrub, a margin of its own, and a non-zero exit that is an answer.
+const WATCH: &str = r#"
+[harness]
+name = "w"
+schema_version = 1
+[harness.bin]
+name = "tcli"
+[ops."msg.watch"]
+argv = ["watch", "-t", "{timeout}"]
+wait = { arg = "timeout", unit_ms = 1000, margin_ms = 2500 }
+timeout_ms = 100
+cap_bytes = 4096
+scrub_env = ["HOST_", "OTHER_"]
+parse = { format = "jsonl", map = { id = "id" } }
+errors = [{ exit_nonzero = true, ok = true }]
+"#;
+
+fn watch(tag: &str) -> (Harness, EnvMap) {
+    let (mut h, env) = setup(tag, true);
+    h.file = read_text("w", WATCH).unwrap();
+    (h, env)
+}
+
+#[test]
+fn a_wait_op_runs_with_its_own_cap_scrub_and_margin() {
+    let (h, env) = watch("watch-spec");
+    let r = scripted(true, "");
+    let out = run(&h, &Table::current(), &req("msg.watch", &[("timeout", "3")], Caller::Automatic("ingest".into()), &env), &r, &MemSink::default());
+    let seen = r.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1, "{out:?}");
+    assert_eq!((seen[0].timeout_ms, seen[0].cap_bytes, seen[0].scrub_env.clone()), (5_500, 4096, vec!["HOST_".to_string(), "OTHER_".to_string()]));
+    assert_eq!(out.timeout_ms, 5_500);
+    // an op that declares none keeps the runner's defaults
+    let (h, env) = setup("watch-none", true);
+    let r = scripted(true, r#"{"ok":true,"result":{"messages":[]}}"#);
+    run(&h, &Table::current(), &req("msg.peek", &[("mailbox", "t")], Caller::Agent, &env), &r, &MemSink::default());
+    let seen = r.seen.lock().unwrap().clone();
+    assert_eq!((seen[0].cap_bytes, seen[0].scrub_env.is_empty()), (0, true));
+}
+
+#[test]
+fn a_killed_wait_keeps_and_parses_its_output_but_stays_in_doubt() {
+    let (h, env) = watch("watch-kill");
+    let killed = RunResult { timed_out: true, signal: Some(9), stdout: "{\"id\":\"m1\"}\n{\"id\":\"m2\"}\n".into(), error: Some("late".into()), ..RunResult::default() };
+    let r = Scripted { reply: killed, seen: Mutex::new(Vec::new()) };
+    let out = run(&h, &Table::current(), &req("msg.watch", &[("timeout", "3")], Caller::Automatic("ingest".into()), &env), &r, &MemSink::default());
+    assert!(!out.ok && out.kind == Some(ErrorKind::InDoubt) && out.killed, "{out:?}");
+    assert_eq!(out.raw, "{\"id\":\"m1\"}\n{\"id\":\"m2\"}\n");
+    assert_eq!(out.rows.iter().map(|r| r["id"].as_str().unwrap_or_default().to_string()).collect::<Vec<_>>(), vec!["m1", "m2"]);
+    // a kill whose partial output does not parse keeps the kill's kind and its raw bytes
+    let r = Scripted { reply: RunResult { timed_out: true, stdout: "{\"id\":".into(), ..RunResult::default() }, seen: Mutex::new(Vec::new()) };
+    let out = run(&h, &Table::current(), &req("msg.watch", &[("timeout", "3")], Caller::Automatic("ingest".into()), &env), &r, &MemSink::default());
+    assert!(out.kind == Some(ErrorKind::InDoubt) && out.killed && out.raw == "{\"id\":", "{out:?}");
+}
+
+#[test]
+fn a_non_zero_exit_declared_as_an_answer_is_ok_with_its_rows() {
+    let (h, env) = watch("watch-exit");
+    let r = Scripted { reply: RunResult { status: Some(3), stdout: "{\"id\":\"m1\"}\n".into(), stderr: "warn".into(), ..RunResult::default() }, seen: Mutex::new(Vec::new()) };
+    let out = run(&h, &Table::current(), &req("msg.watch", &[("timeout", "3")], Caller::Automatic("ingest".into()), &env), &r, &MemSink::default());
+    assert!(out.ok && !out.killed && out.status == Some(3) && out.rows.len() == 1, "{out:?}");
+}
+
+#[test]
+fn an_error_rule_names_exactly_one_outcome() {
+    let bad = |rule: &str| read_text("w", &WATCH.replace("errors = [{ exit_nonzero = true, ok = true }]", rule));
+    assert!(bad("errors = [{ exit_nonzero = true, ok = true, kind = \"failed\" }]").is_err(), "success and a kind");
+    assert!(bad("errors = [{ exit_nonzero = true, exit = 2, ok = true }]").is_err(), "two matchers");
+    assert!(bad("errors = [{ exit_nonzero = true }]").is_err(), "no outcome");
+    assert!(bad("errors = [{ exit_nonzero = true, kind = \"transient\" }]").is_ok());
+}

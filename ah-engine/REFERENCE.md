@@ -13006,12 +13006,16 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `devswarm_ingest.absorbed_suffix` | `.absorbed` |  |  | The suffix a spill file gets once it is back in the WAL (kept, never deleted). |
+| `devswarm_ingest.arg_interval` | `interval` |  |  | The placeholder of msg.watch that carries interval_sec. |
+| `devswarm_ingest.arg_timeout` | `timeout` |  |  | The placeholder of msg.watch that carries the -t of the call (set_timeout_sec). |
 | `devswarm_ingest.backoff_base_ms` | `2000` |  | ms | The base of both backoff ladders: a transient failure waits base x 2^(n-1), a configuration failure base x the n-th step. |
 | `devswarm_ingest.backoff_shift_max` | `30` |  |  | The largest doubling exponent of a transient failure's backoff, before transient_cap_ms. |
 | `devswarm_ingest.beat_every_ms` | `30000` |  | ms | While the drain waits, how often it re-stamps its lock and heartbeat (consumers judge a daemon dead after 3 minutes). |
 | `devswarm_ingest.body_key` | `message` |  |  | The message field that holds its text. |
 | `devswarm_ingest.branch_dir_from` | `/` |  |  | The character of a native message's branch name that DevSwarm turns into `branch_dir_to` in the workspace's checkout directory name (`fix/foo` is checked out as `fix-foo`). |
 | `devswarm_ingest.branch_dir_to` | `-` |  |  | What `branch_dir_from` becomes in a checkout directory name. |
+| `devswarm_ingest.caller_kind` | `ingest` |  |  | The automatic kind the drain calls msg.watch as: harness_ops.toml lists it in that op's `auto`. Not a dsact kind (devswarm_act.automatic_kinds does not list it). |
+| `devswarm_ingest.code_refused` | `EREFUSED` |  |  | The error code of a monitor call the harness seam refused before any process started (an untrusted harness file, no harness serving the drain, a host too old): a configuration fault. |
 | `devswarm_ingest.code_timeout` | `ETIMEDOUT` |  |  | The error code of a monitor call the engine killed at its hard limit. |
 | `devswarm_ingest.container_keys` | `messages, data` |  |  | The object keys that hold a batch's message list, tried in order. |
 | `devswarm_ingest.created_key` | `createdAt` |  |  | The message field that holds its creation time. |
@@ -13032,20 +13036,17 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.drop_reason_primary_id` | `primary-id-error` |  |  | The drop reason when the Primary's workspace id could not be derived (detail: the resolver's code). |
 | `devswarm_ingest.drop_reason_unregistered` | `not-registered` |  |  | The drop reason for a project no workspace descriptor names while devswarm_ingest.require_registered is on (detail: its repo key). |
 | `devswarm_ingest.entry_rand_len` | `8` |  |  | How many random base-36 characters end a WAL entry id (`<time>-<pid>-<seq>-<random>`). |
-| `devswarm_ingest.env_hivecontrol` | `ANTIHALL_DEVSWARM_HIVECONTROL` |  |  | The environment variable that names the hivecontrol executable (the installer baked it into the unit; the engine reads it too). |
 | `devswarm_ingest.env_path` | `PATH` |  |  | The environment variable the heartbeat records the daemon's PATH from. |
-| `devswarm_ingest.flag_interval` | `-i` |  |  | The monitor option for the poll interval. |
-| `devswarm_ingest.flag_timeout` | `-t` |  |  | The monitor option for the long-poll timeout. |
 | `devswarm_ingest.from_branch_key` | `fromBranch` |  |  | The message field that names the branch it was sent from. |
 | `devswarm_ingest.git_worktree_args` | `worktree, list, --porcelain` |  |  | The words after git of the command that lists a repo's worktrees. |
-| `devswarm_ingest.hard_margin_ms` | `10000` |  | ms | How long beyond its own -t a monitor call may run before the engine kills its own child (a hivecontrol that ignores its timeout must not park the drain). What it printed before the kill is kept. |
+| `devswarm_ingest.harness` | `devswarm` |  |  | The harness the native drain reads (by name, never detection: its importer reads that host's payload only, and a daemon's environment may carry another host's markers). harness.active = none still switches it off. |
 | `devswarm_ingest.hash_fields` | `fromBranch, toBranch, message, status, createdAt` |  |  | The fields of a message that make its dedupe hash, in order (the partition id comes first). |
 | `devswarm_ingest.hash_prefix` | `native:` |  |  | The start of a native message's dedupe hash. |
 | `devswarm_ingest.hb_error_chars` | `300` |  |  | Most characters of the last monitor error the heartbeat keeps. |
+| `devswarm_ingest.hb_key_bin` | `hivecontrolBin` |  |  | The heartbeat key of the CLI the monitor op runs (Node's key). |
+| `devswarm_ingest.hb_key_source` | `hivecontrolSource` |  |  | The heartbeat key of where that CLI came from (Node's key). |
 | `devswarm_ingest.hb_path_chars` | `1024` |  |  | Most characters of the daemon's PATH the heartbeat keeps. |
 | `devswarm_ingest.hb_prefix` | `ingest-` |  |  | The start of a drain's heartbeat file name (followed by the repo key and .json). Node's file. |
-| `devswarm_ingest.hc_cache` | `hivecontrol-path.json` |  |  | The path cache the installer writes, relative to the DevSwarm state directory. |
-| `devswarm_ingest.hc_cache_key` | `hivecontrol` |  |  | The key of the path cache that holds the executable. |
 | `devswarm_ingest.idle_poll_ms` | `1000` |  | ms | How often an ingest thread that is only waiting (the manager between two discoveries, a drain between two monitor calls, a drain waiting for a Node holder's lock) looks at its stop flag: its sleep is split into naps this long. Every nap is a wake-up of an otherwise idle thread, so a shorter value costs idle CPU for every project; it is also the longest a waiting drain takes to notice a stop. A drain that is working checks the flag between steps (devswarm_ingest.stop_poll_ms is the poll of the stop-side joins). |
 | `devswarm_ingest.interval_sec` | `30` |  | s | The -i of every monitor call, and the least time between two calls after a successful one (Node: DEFAULT_MONITOR_INTERVAL_SEC was 3). Each call is a Node process of the DevSwarm CLI whose CPU (about 70 ms) is its start-up, not its polling, so the pause is what bounds the cost: 30 s halves the calls per minute, and a native message waits at most this long longer (the native queue is the discouraged channel; the mesh is not affected). |
 | `devswarm_ingest.js_object_text` | `[object Object]` |  |  | What JavaScript's String() makes of an object. |
@@ -13062,7 +13063,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.message_keys` | `message, fromBranch, toBranch` |  |  | An object with any of these keys is one message. |
 | `devswarm_ingest.mode` | `engine` |  |  | Who drains the DevSwarm native queue: engine (the default: the engine's daemon runs one drain per project; a live Node daemon holding a project's lock is waited for, never taken over) \| witness (the Node ingest daemons do; the engine starts nothing). Anything else reads as witness, so a typo never starts a second consumer. The engine never edits any settings file or any launchd / systemd unit. |
 | `devswarm_ingest.mode_words` | `witness, engine` |  |  | The words of devswarm_ingest.mode, in the order witness, engine. |
-| `devswarm_ingest.monitor_args` | `workspace, monitor` |  |  | The words after the executable of a monitor call. |
 | `devswarm_ingest.msg_exit_no_stderr` | `monitor {bin} exited {status} (no stderr output)` |  |  | The note of a monitor child that exited non-zero with no stderr. {bin} {status}. |
 | `devswarm_ingest.msg_exit_stderr` | `monitor {bin} exited {status} - stderr: {tail}` |  |  | The note of a monitor child that exited non-zero. {bin} {status} {tail}. |
 | `devswarm_ingest.msg_hb_transient` | `WARN: ingest lock heartbeat failed transiently (not lock loss) - will keep re...` |  |  | Logged once when re-stamping the lock failed for a reason that is not loss. |
@@ -13071,7 +13071,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.msg_legacy_alive` | `legacy per-worktree ingest holder(s) still alive for this repo - backing off ...` |  |  | Why a drain did not start: a legacy per-worktree consumer of the repo is alive. {holders}. |
 | `devswarm_ingest.msg_lock_held` | `another monitor consumer is already running (ingest lock held)` |  |  | Why a drain did not start: another consumer holds the project's lock. |
 | `devswarm_ingest.msg_lock_lost` | `ingest drain stopping: the lock was reclaimed by another consumer (lost heart...` |  |  | The log line when the project's lock was found taken by another consumer. |
-| `devswarm_ingest.msg_log_permanent` | `monitor spawn failing with a CONFIGURATION error ({code}): {error} - {n} cons...` |  |  | The log line of a configuration monitor failure. {code} {n} {since} {backoff} {error}. |
+| `devswarm_ingest.msg_log_permanent` | `monitor spawn failing with a CONFIGURATION error ({code}): {error} - {n} cons...` |  |  | The log line of a configuration monitor failure. {code} {n} {since} {backoff} {error} {hint} (the fix: permanent_hints for the code, else permanent_hint_default). |
 | `devswarm_ingest.msg_log_recovered` | `monitor spawn recovered after {n} consecutive configuration failure(s)` |  |  | The log line when the monitor works again after configuration failures. {n}. |
 | `devswarm_ingest.msg_log_transient` | `monitor call failed (transient): {error}` |  |  | The log line of a transient monitor failure. {error}. |
 | `devswarm_ingest.msg_loss` | `hivecontrol monitor returned {bytes} non-empty byte(s) of an unrecognised sha...` |  |  | The log line for a batch of no known shape. {bytes} {where} {suppressed}. |
@@ -13099,12 +13099,15 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.msg_wal_spill_blocked` | `WARN: delivery WAL not writable ({err}) - spilled batch(es) kept in {dir}; no...` |  |  | The log line when spilled batches could not go back into the WAL. {err} {dir}. |
 | `devswarm_ingest.msg_wal_unreadable` | `WARN: delivery WAL unreadable ({err}) at {file} - no new destructive monitor ...` |  |  | The log line when the WAL cannot be read. {err} {file}. |
 | `devswarm_ingest.msg_wal_write_failed` | `WARN: delivery WAL write failed ({what}) - the batch is imported from memory;...` |  |  | The log line when a batch could not be put in the WAL. {what}. |
-| `devswarm_ingest.output_cap_bytes` | `67108864` |  |  | Most bytes of one monitor call's output kept. The read is destructive, so this is far above any real batch; a batch that still exceeds it is logged, quarantined and kept whole in the WAL only up to this size. |
+| `devswarm_ingest.msg_watch_refused` | `monitor call refused: {detail}` |  |  | The error of a monitor call the harness seam refused before any process started. {detail} is the seam's reason (an edited harness file needs `ah-engine harness trust`). |
+| `devswarm_ingest.op_watch` | `msg.watch` |  |  | The harness op of one monitor call (its argv, long-poll bound, output cap and environment scrub are the harness file's `[ops."msg.watch"]`; its safety class is harness_ops.toml's). |
 | `devswarm_ingest.owner_file` | `ingest-owner.json` |  |  | The ownership marker the engine writes in the DevSwarm state directory (devswarm/<this>): {owner, pid, ts, validForMs}. owner is a word of devswarm_ingest.mode_words. The Node ingest installer, the ah-engine mesh self-heal, doctor --repair and the update heal read it and install or heal no Node ingest unit while owner is engine and ts is younger than validForMs. |
 | `devswarm_ingest.owner_refresh_ms` | `60000` |  | ms | How often the engine rewrites the ownership marker while it owns the drain. |
 | `devswarm_ingest.owner_valid_ms` | `3600000` |  | ms | How long the ownership marker stays valid after its last write (written into the marker as validForMs). It spans engine restarts, so a restart window never lets Node reinstall a retired unit; an engine that is gone for longer hands installs back to Node. |
 | `devswarm_ingest.permanent_cap_ms` | `300000` |  | ms | The longest backoff after a configuration failure. |
-| `devswarm_ingest.permanent_codes` | `ENOENT, EACCES, ENOTDIR` |  |  | The error codes that are CONFIGURATION faults (retrying every few seconds cannot fix them): the breaker escalates the backoff and logs only on a change. |
+| `devswarm_ingest.permanent_codes` | `ENOENT, EACCES, ENOTDIR, EREFUSED` |  |  | The error codes that are CONFIGURATION faults (retrying every few seconds cannot fix them): the breaker escalates the backoff and logs only on a change. |
+| `devswarm_ingest.permanent_hint_default` | `set ANTIHALL_DEVSWARM_HIVECONTROL to the absolute path of the hivecontrol CLI` |  |  | The fix the permanent-failure log line names for a CLI that cannot be found or started. |
+| `devswarm_ingest.permanent_hints` | `2 entries` |  |  | The fix the permanent-failure log line names, per configuration-fault code (a code not listed gets permanent_hint_default). |
 | `devswarm_ingest.permanent_steps` | `1, 2.5, 15, 60, 150` |  |  | Multipliers of backoff_base_ms for the successive configuration failures (the last one repeats). |
 | `devswarm_ingest.plugin_json` | `.claude-plugin/plugin.json` |  |  | The plugin manifest the heartbeat's codeVersion is read from, relative to the plugin root. |
 | `devswarm_ingest.porcelain_worktree` | `worktree ` |  |  | The start of a worktree line in that listing. |
@@ -13124,14 +13127,15 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.remembered` | `devswarm-ingest-projects.json` |  |  | The projects the engine has drained or found, a JSON list of paths, in the engine state directory. Nothing is ever removed from it. |
 | `devswarm_ingest.require_registered` | `true` |  |  | Drain only projects that DevSwarm registered: a project qualifies when a workspace descriptor (devswarm/workspaces/*.json) carries its repo key. A scratch clone, a plugin checkout or any other git directory an agent happened to work in never qualifies. Paths in devswarm_ingest.projects always qualify. The registered workspaces' worktrees are also a discovery source, so a new project is drained by the engine without a Node ingest unit. |
 | `devswarm_ingest.rollup_ms` | `900000` |  | ms | Once the configuration-failure ladder is capped, one 'still failing' line at most this often. |
-| `devswarm_ingest.scrub_env_prefixes` | `DEVSWARM_` |  |  | Environment variables whose name starts with one of these are removed from the monitor child, so a daemon started from inside a workspace never reads the queue as that workspace. |
 | `devswarm_ingest.set_timeout_sec` | `5 entries` |  |  | The -t of every monitor call: it long-polls at most this long, then exits (an empty exit is a quiet poll, not an error). Node: devswarm.monitorTimeoutSec. A value that is not a positive number reads as the default. |
 | `devswarm_ingest.shutdown_wait_ms` | `60000` |  | ms | How long the daemon waits at shutdown for the drain threads to finish the monitor call in flight (it has already taken its messages off the native queue, so they must reach the WAL and the store before the process exits). |
 | `devswarm_ingest.spawn_error_codes` | `2 entries, 2 entries, 2 entries` |  |  | How the operating system's words for a failed spawn map to the configuration-fault codes of the breaker: the first entry whose text the error contains. |
 | `devswarm_ingest.spill_probe` | `.probe` |  |  | The name of the file the spill directory is probed with (nothing is written to it). |
 | `devswarm_ingest.src_cache` | `cache` |  |  | The heartbeat's word for an executable taken from the path cache. |
 | `devswarm_ingest.src_env` | `env` |  |  | The heartbeat's word for an executable named by the environment variable. |
-| `devswarm_ingest.src_path` | `path` |  |  | The heartbeat's word for a bare executable name left to the OS to resolve. |
+| `devswarm_ingest.src_known` | `known` |  |  | The heartbeat's word for an executable taken from one of the harness file's known locations. |
+| `devswarm_ingest.src_path` | `path` |  |  | The heartbeat's word for an executable found on PATH, or the harness's bare CLI name when none resolves. |
+| `devswarm_ingest.status_key_bin` | `hivecontrol` |  |  | The key of the monitor CLI in a drain's status (the ingest status verb). |
 | `devswarm_ingest.status_scratch` | `ah-ingest-status-` |  |  | The start of the temporary directory the read-only status verb uses so it remembers nothing. |
 | `devswarm_ingest.stderr_tail_chars` | `2048` |  |  | Most characters of a failed monitor call's stderr kept in the error. |
 | `devswarm_ingest.stop_poll_ms` | `200` |  | ms | How often the manager checks whether a worker it asked to stop has finished (the joins of a lowered cap and of a shutdown). The naps of an ingest thread that only waits are devswarm_ingest.idle_poll_ms. |
@@ -16070,7 +16074,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_derive_class` | `{file}: op {op}: derives from {from}, which is unclassified or more destructive` |  |  | A derived op whose base is more destructive than it (by harness_ops class) or has no safety row. Placeholders: {file}, {op}, {from}. |
 | `harness.err_derive_cycle` | `{file}: op {op}: derive chain loops back to {from}` |  |  | An op whose derive chain comes back to an op already on it. Placeholders: {file}, {op}, {from}. |
 | `harness.err_derive_depth` | `op {op}: harness {name}: derive chain too deep (a loop)` |  |  | A derived op whose chain is longer than its file has ops (a loop the validator missed). Placeholders: {op}, {name}. |
-| `harness.err_error_rule` | `{file}: {at}: an error rule needs one matcher (exit, stderr_re or json_path) ...` |  |  | An error rule without exactly one matcher and a kind or map. Placeholders: {file}, {at}. |
+| `harness.err_error_rule` | `{file}: {at}: an error rule needs one matcher (exit, exit_nonzero, stderr_re ...` |  |  | An error rule without exactly one matcher and exactly one outcome (a kind or map, or ok = true). Placeholders: {file}, {at}. |
 | `harness.err_failed` | `host call failed (status {status}): {stderr}` |  |  | A host call that failed without a matching error rule. Placeholders: {status}, {stderr}. |
 | `harness.err_guards_cli` | `{file}: [guards] has rules but no cli_verbs` |  |  | Guard rules without cli_verbs (no command to anchor them to). Placeholders: {file}. |
 | `harness.err_guards_entry` | `{file}: [guards] {key}: entry {entry} must be plain words` |  |  | An empty or blank [guards] entry, or one with a shell metacharacter or a path separator. Placeholders: {file}, {key}, {entry}. |
@@ -16111,6 +16115,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_wait_missing` | `{file}: op {op}: a wait op needs a `wait` table (arg, unit_ms) or `timeout_ms...` |  |  | A wait op (the safety table marks it `wait`) with neither `wait` nor `timeout_ms`. Placeholders: {file}, {op}. |
 | `harness.err_wait_value` | `op {op}: wait argument {name} = {value} is not a whole number` |  |  | The value of a wait op's wait argument is not a whole number. Placeholders: {op}, {name}, {value}. |
 | `harness.events_file` | `harness/events.ndjson` |  |  | One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory. |
+| `harness.events_keep` | `3` |  |  | How many rotated generations of the harness events file are kept. |
+| `harness.events_max_bytes` | `1048576` |  |  | Size past which the harness events file is rotated before an event is appended. |
 | `harness.fail_exit` | `1` |  |  | Exit status of `harness trust` that could not record. |
 | `harness.fallback` | `devswarm` |  |  | The harness a call uses when harness.active is auto and detection finds none (no host marker in the request environment, e.g. a daemon duty): today's DevSwarm behaviour. TODO(#1106): the per-project record of plan §5 replaces this fallback. Empty: no fallback (core anti-hall only). |
 | `harness.field_repo_id` | `repo_id` |  |  | The uniform identity field (ah.harness.identity) that holds the repository id of the caller's session. |
@@ -16171,7 +16177,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `harness_ops.deny_argv` | `--force, --delete-branch, --allow-failed-archive-hook, --run-hooks, --activat...` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
-| `harness_ops.ops` | `19 entries` |  |  | Per uniform op: `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
+| `harness_ops.ops` | `19 entries` |  |  | Per uniform op: `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
 
 ## Messages
 

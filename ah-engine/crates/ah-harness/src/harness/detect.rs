@@ -124,17 +124,39 @@ fn saved(env: &EnvMap, b: &Bin) -> Option<PathBuf> {
 /// Only paths that exist are listed (none of them is run), and never a configured shell or interpreter (an override or saved
 /// path pointing at one would run the rendered argv as code).
 pub fn bin_candidates(b: &Bin, env: &EnvMap) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = Vec::new();
-    out.extend(b.env_override.as_deref().and_then(|k| nonblank(env, k)).map(PathBuf::from));
-    out.extend(saved(env, b));
-    out.extend(on_path(env, &b.name));
-    out.extend(b.known_locations.iter().filter_map(|p| expand(env, p)));
-    out.into_iter().filter(|p| p.is_file() && !p.file_name().and_then(|n| n.to_str()).is_some_and(super::validate::shell_bin)).collect()
+    labelled_candidates(b, env).into_iter().map(|(p, _)| p).collect()
+}
+
+/// Which step of the resolution a CLI path came from (a status label: the native drain's heartbeat records it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinFrom {
+    /// The override variable.
+    Override,
+    /// The saved path file.
+    Saved,
+    /// A `PATH` entry.
+    Path,
+    /// A known location.
+    Known,
+}
+
+fn labelled_candidates(b: &Bin, env: &EnvMap) -> Vec<(PathBuf, BinFrom)> {
+    let mut out: Vec<(PathBuf, BinFrom)> = Vec::new();
+    out.extend(b.env_override.as_deref().and_then(|k| nonblank(env, k)).map(|p| (PathBuf::from(p), BinFrom::Override)));
+    out.extend(saved(env, b).map(|p| (p, BinFrom::Saved)));
+    out.extend(on_path(env, &b.name).map(|p| (p, BinFrom::Path)));
+    out.extend(b.known_locations.iter().filter_map(|p| expand(env, p)).map(|p| (p, BinFrom::Known)));
+    out.into_iter().filter(|(p, _)| p.is_file() && !p.file_name().and_then(|n| n.to_str()).is_some_and(super::validate::shell_bin)).collect()
 }
 
 /// The CLI a call of `f` runs.
 pub fn resolve_bin(f: &File, env: &EnvMap) -> Option<PathBuf> {
-    bin_candidates(&f.harness.bin, env).into_iter().next()
+    resolve_bin_from(f, env).map(|(p, _)| p)
+}
+
+/// [`resolve_bin`] and the step it came from.
+pub fn resolve_bin_from(f: &File, env: &EnvMap) -> Option<(PathBuf, BinFrom)> {
+    labelled_candidates(&f.harness.bin, env).into_iter().next()
 }
 
 fn value_text(v: &Value) -> Option<String> {

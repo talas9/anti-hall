@@ -61,8 +61,8 @@ fn every_devswarm_op_renders_todays_argv_for_the_same_inputs() {
     assert_eq!(r("workspace.wake", &[("branch", "feat-x"), ("prompt", "you have mail")], &[]), ["workspace", "reactivate-child", "feat-x", "you have mail"]);
     assert_eq!(r("msg.peek", &[], &[]), ["workspace", "read-messages"]);
     assert_eq!(r("msg.count", &[], &[]), list("devswarm_gates.cg_probe_args"));
-    let (fi, ft) = (defaults::text("devswarm_ingest.flag_interval"), defaults::text("devswarm_ingest.flag_timeout"));
-    assert_eq!(r("msg.watch", &[("interval", "5"), ("timeout", "30")], &[]), cat(list("devswarm_ingest.monitor_args"), &[fi, "5", ft, "30"]));
+    // the native drain's monitor reads its argv from the harness file since L2b (devswarm_ingest.monitor_args / flag_* are gone)
+    assert_eq!(r("msg.watch", &[("interval", "5"), ("timeout", "30")], &[]), ["workspace", "monitor", "-i", "5", "-t", "30"]);
     assert_eq!(r("probe.capabilities", &[], &[]), list("devswarm_act.argv_version"));
 }
 

@@ -54,6 +54,16 @@ value = "harness/probe-cache.json"
 doc = "One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory."
 value = "harness/events.ndjson"
 
+[harness.events_max_bytes]
+doc = "Size past which the harness events file is rotated before an event is appended."
+value = 1048576
+min = 1
+
+[harness.events_keep]
+doc = "How many rotated generations of the harness events file are kept."
+value = 3
+min = 1
+
 [harness.layer_edited]
 doc = "The word of the editable layer (engine/defaults/harness/)."
 value = "edited"
@@ -314,8 +324,8 @@ doc = "An op derived from an undeclared op, or an identity / role source naming 
 value = "{file}: {at}: names undeclared op {from}"
 
 [harness.err_error_rule]
-doc = "An error rule without exactly one matcher and a kind or map. Placeholders: {file}, {at}."
-value = "{file}: {at}: an error rule needs one matcher (exit, stderr_re or json_path) and a kind (or a map with json_path)"
+doc = "An error rule without exactly one matcher and exactly one outcome (a kind or map, or ok = true). Placeholders: {file}, {at}."
+value = "{file}: {at}: an error rule needs one matcher (exit, exit_nonzero, stderr_re or json_path) and one outcome: a kind (or a map with json_path), or ok = true"
 
 [harness.err_ident]
 doc = "A SQLite identifier holding a quote or NUL. Placeholders: {file}, {source}, {name}."
