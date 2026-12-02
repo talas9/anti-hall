@@ -22,7 +22,22 @@ fn root(tag: &str, edited: &[(&str, &str)], pristine: &[(&str, &str)]) -> PathBu
             std::fs::write(d.join(format!("{n}.toml")), t).unwrap();
         }
     }
+    let manifest = defaults::Manifest::path(&shipped());
+    let rel = manifest.strip_prefix(shipped()).unwrap();
+    std::fs::copy(&manifest, r.join(rel)).unwrap();
     r
+}
+
+/// Ship `twin` as harness `name` of the scratch root `r`: write the pristine twin and commit its SHA in the manifest, as a
+/// plugin release does, so [`verified_twin_bytes`] accepts it.
+fn ship(r: &Path, name: &str, twin: &str) {
+    std::fs::write(dirs(r).1.join(format!("{name}.toml")), twin).unwrap();
+    let path = defaults::Manifest::path(r);
+    let rel = format!("{}/{name}.toml", defaults::text("harness.dir"));
+    let old = std::fs::read_to_string(&path).unwrap();
+    let mut lines: Vec<String> = old.lines().filter(|l| l.split_once("  ").map(|(_, p)| p) != Some(rel.as_str())).map(str::to_string).collect();
+    lines.insert(0, format!("{}  {rel}", sha256_hex(twin.as_bytes())));
+    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
 }
 
 #[test]
@@ -41,7 +56,8 @@ fn the_shipped_harness_files_load_from_the_edited_layer_and_orca_stays_inactive(
 fn a_broken_edited_file_falls_back_to_its_last_known_good_copy_then_its_pristine_twin() {
     crate::defaults::init().unwrap();
     let good = shipped_text("devswarm");
-    let r = root("fallback", &[("devswarm", "[harness\nnot toml")], &[("devswarm", &good)]);
+    // the manifest names every shipped harness: orca's current twin answers for its absent edited file, with no notice
+    let r = root("fallback", &[("devswarm", "[harness\nnot toml")], &[("devswarm", &good), ("orca", &shipped_text("orca"))]);
     let reg = load_from(&r, None);
     let h = reg.get("devswarm").unwrap();
     assert_eq!(h.layer, Layer::Pristine);
@@ -73,6 +89,36 @@ fn a_broken_edited_file_falls_back_to_its_last_known_good_copy_then_its_pristine
     assert!(crate::harness::safety::trust_refusal(loaded, None).is_some());
 }
 
+/// A twin that no longer matches the manifest (an overlay sync left it from another release) never answers: with no
+/// last-known-good copy the harness is switched off with a notice, never loaded from the stale bytes.
+#[test]
+fn a_stale_twin_is_ignored_and_without_a_last_known_good_copy_the_harness_is_off() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let stale = format!("{good}\n# a twin from another release\n");
+    let r = root("stale-twin", &[("devswarm", "[harness\nnot toml")], &[("devswarm", &stale)]);
+    let reg = load_readonly(&r, None);
+    assert!(reg.get("devswarm").is_none(), "a stale twin never answers");
+    assert!(reg.off.iter().any(|(n, _)| n == "devswarm"), "{:?}", reg.off);
+    std::fs::write(dirs(&r).1.join("devswarm.toml"), &good).unwrap();
+    let h = load_readonly(&r, None).get("devswarm").cloned().expect("the current twin answers");
+    assert!(h.layer == Layer::Pristine && crate::harness::safety::trusted(&h));
+}
+
+/// The manifest names the shipped harnesses: an absent edited file is still looked up, and its last-known-good copy answers.
+#[test]
+fn an_absent_edited_shipped_harness_is_answered_by_its_last_known_good_copy() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let edited_ok = good.replace("state_subdir = \"devswarm\"", "state_subdir = \"devswarm-edited\"");
+    let r = root("absent-edited", &[("devswarm", &edited_ok)], &[]);
+    let lkg_base = r.join("lkg");
+    assert_eq!(load_from(&r, Some(&lkg_base)).get("devswarm").unwrap().layer, Layer::Edited);
+    std::fs::remove_file(dirs(&r).0.join("devswarm.toml")).unwrap();
+    let missing = load_readonly(&r, Some(&lkg_base));
+    assert_eq!(missing.get("devswarm").expect("the manifest discovers an absent edited harness").layer, Layer::Lkg);
+}
+
 #[test]
 fn an_edited_harness_file_reloads_and_re_arms_its_trust_without_a_defaults_reload() {
     crate::defaults::init().unwrap();
@@ -99,9 +145,63 @@ fn a_broken_file_without_a_twin_disables_only_that_harness() {
     let r = root("off", &[("devswarm", &good), ("broken", "[harness]\nname = \"broken\"\nnope = 1"), ("mine", &added)], &[("devswarm", &good)]);
     let reg = load_from(&r, None);
     assert!(reg.get("devswarm").is_some());
-    assert_eq!(reg.off.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), vec!["broken"]);
+    assert_eq!(reg.off.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), vec!["broken", "orca"]);
     let mine = reg.get("mine").expect("a valid user-added harness loads");
     assert!(!mine.pristine_identical, "no twin: never counted as pristine");
+}
+
+#[test]
+fn a_pinned_harness_fallback_requires_the_manifest_sha() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let r = root("pinned", &[("devswarm", "[harness")], &[("devswarm", &good)]);
+    let manifest_path = defaults::Manifest::path(&r);
+    let mut manifest = std::fs::read_to_string(&manifest_path).unwrap();
+    manifest.push_str(&format!("{}  pristine/harness/devswarm.toml\n", sha256_hex(good.as_bytes())));
+    std::fs::write(&manifest_path, manifest).unwrap();
+    let reg = load_readonly(&r, None);
+    let h = reg.get("devswarm").expect("a verified pinned fallback loads");
+    assert_eq!(h.layer, Layer::Pristine);
+    assert!(h.pristine_identical && crate::harness::safety::trusted(h));
+    std::fs::write(dirs(&r).1.join("devswarm.toml"), format!("{good}\n# edited twin\n")).unwrap();
+    assert!(load_readonly(&r, None).get("devswarm").is_none(), "a mismatched pinned fallback is ignored");
+}
+
+#[test]
+fn shipped_hash_trust_survives_missing_twins_and_rejects_matching_edited_twins() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let r = root("manifest-trust", &[("devswarm", &good)], &[]);
+    let first = load_readonly(&r, None);
+    let h = first.get("devswarm").unwrap();
+    assert!(h.pristine_identical && crate::harness::safety::trusted(h), "shipped bytes need no twin");
+    let changed = good.replace("state_subdir = \"devswarm\"", "state_subdir = \"devswarm-edited\"");
+    for dir in [dirs(&r).0, dirs(&r).1] {
+        std::fs::write(dir.join("devswarm.toml"), &changed).unwrap();
+    }
+    let second = load_readonly(&r, None);
+    let h = second.get("devswarm").unwrap();
+    assert!(!h.pristine_identical && !crate::harness::safety::trusted(h), "equal edited twins do not establish shipped identity");
+    let manifest = defaults::Manifest::path(&r);
+    std::fs::write(manifest, "invalid manifest").unwrap();
+    std::fs::write(dirs(&r).0.join("devswarm.toml"), good).unwrap();
+    let third = load_readonly(&r, None);
+    let h = third.get("devswarm").unwrap();
+    assert!(!h.pristine_identical && !crate::harness::safety::trusted(h), "a broken manifest cannot establish trust");
+}
+
+#[test]
+fn twin_and_manifest_changes_invalidate_the_harness_cache() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let r = root("manifest-cache", &[("devswarm", &good)], &[]);
+    let before = fingerprint(&r);
+    std::fs::write(dirs(&r).1.join("devswarm.toml"), &good).unwrap();
+    assert_ne!(fingerprint(&r), before, "a verified twin can answer a broken edit, so it is part of the cache key");
+    let before = fingerprint(&r);
+    let manifest = defaults::Manifest::path(&r);
+    std::fs::write(manifest, "invalid").unwrap();
+    assert_ne!(fingerprint(&r), before, "the manifest is part of the cache key");
 }
 
 fn op_file(op: &str, body: &str) -> String {
@@ -160,7 +260,10 @@ fn the_validator_refuses_shell_or_path_bins_target_defaults_derive_cycles_and_no
     // identity / role lookups name read ops only, whatever their argv
     let ident = |op: &str, section: &str| format!("{}{section}\n", op_file(op, "target = \"{id}\"\nargv = [\"w\", \"rm\", \"{id}\"]"));
     assert!(bad(&ident("workspace.delete", "[identity]\nworkspace_id = { op = \"workspace.delete\", field = \"id\" }")).contains("not a read op"));
-    assert!(bad(&ident("workspace.delete", "[identity]\nworkspace_id = { env = \"X\", fallback_op = \"workspace.delete\", fallback_field = \"id\" }")).contains("not a read op"));
+    assert!(
+        bad(&ident("workspace.delete", "[identity]\nworkspace_id = { env = \"X\", fallback_op = \"workspace.delete\", fallback_field = \"id\" }"))
+            .contains("not a read op")
+    );
     let take = format!("{}[role]\nchild_when_any = [{{ op = \"msg.take\", field = \"id\", nonnull = true }}]\n", op_file("msg.take", ok_op));
     assert!(bad(&take).contains("not a read op"));
 }
@@ -196,7 +299,8 @@ fn a_wait_op_declares_its_wait_and_its_timeout_covers_that_wait_and_unread_keys_
 #[test]
 fn sql_column_keys_are_checked_and_short_deny_flags_are_caught_in_bundles() {
     crate::defaults::init().unwrap();
-    let src = |key: &str| format!("{}[sources.ws]\ndb = [\"/x.db\"]\ntable = \"t\"\ncolumns = {{ \"{key}\" = \"c\" }}\n", op_file("msg.peek", "argv = [\"x\"]"));
+    let src =
+        |key: &str| format!("{}[sources.ws]\ndb = [\"/x.db\"]\ntable = \"t\"\ncolumns = {{ \"{key}\" = \"c\" }}\n", op_file("msg.peek", "argv = [\"x\"]"));
     assert!(read_text("t", &src("id")).is_ok());
     assert!(read_text("t", &src("i\\\"d")).unwrap_err().contains("ws"));
     let table = crate::harness::safety::Table { deny: vec!["--force".into(), "-f".into()], ..Default::default() };
@@ -274,7 +378,8 @@ fn a_trusted_filled_file_is_held_again_when_the_pristine_fill_changes_until_the_
     let name = format!("filltrust{}", std::process::id());
     let owner = minimal(&name, "# the owner's edit\n");
     let twin = |table: &str, comment: &str| minimal(&name, &format!("{comment}[sources.app_x]\ntable = \"{table}\"\ncolumns = {{ id = \"id\" }}\n"));
-    let r = root("filltrust", &[(&name, &owner)], &[(&name, &twin("a", ""))]);
+    let r = root("filltrust", &[(&name, &owner)], &[]);
+    ship(&r, &name, &twin("a", ""));
     let load = || load_readonly(&r, None).get(&name).cloned().unwrap();
     let first = load();
     assert_eq!(first.file.sources["app_x"].table, "a", "the missing source was filled");
@@ -283,10 +388,10 @@ fn a_trusted_filled_file_is_held_again_when_the_pristine_fill_changes_until_the_
     trust(&first).unwrap();
     assert!(trusted(&first));
     // a twin change outside the filled values is never loaded from the twin: the trust holds
-    std::fs::write(dirs(&r).1.join(format!("{name}.toml")), twin("a", "# a new pristine comment\n")).unwrap();
+    ship(&r, &name, &twin("a", "# a new pristine comment\n"));
     assert!(trusted(&load()), "only what was loaded is trusted");
     // a plugin update that changes a filled value: the owner's bytes are the same, but what loads is not
-    std::fs::write(dirs(&r).1.join(format!("{name}.toml")), twin("b", "")).unwrap();
+    ship(&r, &name, &twin("b", ""));
     let second = load();
     assert_eq!(second.file.sources["app_x"].table, "b");
     assert_ne!(second.sha256, first.sha256);
@@ -334,7 +439,8 @@ fn a_fill_that_breaks_a_valid_owner_file_keeps_the_owner_file_unfilled_with_a_no
     let owner = minimal(&name, "# the owner's edit\n");
     let twin = minimal(&name, "[ops.\"t.read\"]\nargv = [\"x\"]\nparse = { format = \"sqlite\", source = \"app_y\" }\n[sources.app_y]\ntable = \"t\"\ncolumns = { id = \"id\" }\n");
     assert!(read_text(&name, &owner).is_ok() && read_text(&name, &twin).is_ok(), "each file is valid alone");
-    let r = root("fillfail", &[(&name, &owner)], &[(&name, &twin)]);
+    let r = root("fillfail", &[(&name, &owner)], &[]);
+    ship(&r, &name, &twin);
     let lkg_base = r.join("lkg");
     let reg = load_with(&r, Some(&lkg_base), true, &["ops"]);
     let h = reg.get(&name).unwrap();
@@ -359,4 +465,54 @@ fn a_read_only_load_writes_no_last_known_good_copy_and_the_refreshing_load_does(
     let rw = current_for(&r, Some(&base));
     assert_eq!(rw.get("devswarm").unwrap().layer, Layer::Edited);
     assert!(base.exists(), "the refreshing load keeps the last-known-good copy");
+}
+
+/// The fill reads only a manifest-verified twin: a stale twin (an overlay sync from another release) next to an edited file
+/// that lacks the app sources loads that file as written, unfilled, with a notice, never filled from the unverified bytes.
+#[test]
+fn a_stale_twin_never_fills_an_edited_file_which_loads_unfilled_with_a_notice() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let start = good.find("[sources.app_builders]").unwrap();
+    let end = good[start..].find("[guards]").unwrap() + start;
+    let old = format!("{}{}", &good[..start], &good[end..]);
+    assert!(read_text("devswarm", &old).is_ok(), "the edit without the app sources is valid alone");
+    let stale = format!("{good}\n# a twin from another release\n");
+    let r = root("stale-fill", &[("devswarm", &old)], &[("devswarm", &stale)]);
+    let lkg_base = r.join("lkg");
+    let reg = load_from(&r, Some(&lkg_base));
+    let h = reg.get("devswarm").unwrap();
+    assert_eq!(h.layer, Layer::Edited, "{:?}", reg.notices);
+    assert!(h.fill.is_empty() && !h.file.sources.contains_key("app_builders"), "never filled from unverified bytes");
+    assert_eq!(h.sha256, sha256_hex(old.as_bytes()));
+    assert!(reg.notices.iter().any(|n| n.contains("no verified pristine twin")), "{:?}", reg.notices);
+    assert!(!reg.notices.iter().any(|n| n.contains("filled missing sections")), "{:?}", reg.notices);
+    assert_eq!(std::fs::read(lkg_dir(&lkg_base, &r).join("devswarm.toml")).unwrap(), old.as_bytes(), "the raw owner bytes are the last-known-good copy");
+    // the same edit with the verified (current) twin is filled
+    std::fs::write(dirs(&r).1.join("devswarm.toml"), &good).unwrap();
+    let reg = load_readonly(&r, None);
+    let h = reg.get("devswarm").unwrap();
+    assert_eq!(h.layer, Layer::Edited);
+    assert!(h.file.sources.contains_key("app_builders") && !h.fill.is_empty(), "a verified twin fills");
+    assert_eq!(h.sha256, trust_hash(old.as_bytes(), &h.fill));
+    assert!(!reg.notices.iter().any(|n| n.contains("no verified pristine twin")), "{:?}", reg.notices);
+}
+
+/// With no twin on disk at all the edited file loads unfilled with the same notice; the unchanged shipped file gets none.
+#[test]
+fn a_missing_twin_loads_the_edit_unfilled_and_an_unchanged_shipped_file_needs_no_notice() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let start = good.find("[sources.app_builders]").unwrap();
+    let end = good[start..].find("[guards]").unwrap() + start;
+    let old = format!("{}{}", &good[..start], &good[end..]);
+    let r = root("missing-fill", &[("devswarm", &old)], &[]);
+    let reg = load_readonly(&r, None);
+    let h = reg.get("devswarm").unwrap();
+    assert!(h.layer == Layer::Edited && h.fill.is_empty() && !h.file.sources.contains_key("app_builders"));
+    assert!(reg.notices.iter().any(|n| n.contains("no verified pristine twin")), "{:?}", reg.notices);
+    std::fs::write(dirs(&r).0.join("devswarm.toml"), &good).unwrap();
+    let reg = load_readonly(&r, None);
+    assert!(reg.get("devswarm").unwrap().pristine_identical);
+    assert!(!reg.notices.iter().any(|n| n.contains("devswarm") && n.contains("no verified pristine twin")), "{:?}", reg.notices);
 }
