@@ -55,6 +55,7 @@ mod tests {
 
     #[test]
     fn the_shipped_template_is_empty_so_no_poke_is_built_and_bad_ids_never_fill_a_slot() {
+        defaults::set_overlay(&[]);
         assert_eq!(poke_argv("ws-1"), None, "no template shipped: no poke");
         for bad in ["", "-x", "../a", "a b", "a;b"] {
             assert_eq!(poke_argv(bad), None, "{bad:?}");

@@ -536,6 +536,7 @@ fn a_stale_workspace_is_poked_then_escalated_and_a_foreign_executor_leaves_it() 
 
 #[test]
 fn without_a_poke_template_a_descriptor_command_never_runs_and_the_workspace_escalates() {
+    ah_engine::defaults::set_overlay(&[]); // the shipped (empty) template, whatever another test in this process set
     let w = world("poke-none");
     let root = w.home.join(".anti-hall/devswarm");
     // a real program the descriptor names, and a marker it would write: the shipped (empty) template must leave it unrun

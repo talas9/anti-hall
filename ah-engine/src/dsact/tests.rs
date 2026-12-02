@@ -526,6 +526,8 @@ fn a_poke_argv_that_is_not_the_engines_template_never_runs() {
     for configured in [false, true] {
         if configured {
             engine_poke_template();
+        } else {
+            crate::defaults::set_overlay(&[]); // the shipped (empty) template, whatever another test in this process set
         }
         for (i, argv) in [json!(["/bin/echo", "wake"]), json!(["workspace", "wake", "ws-2"]), json!(["workspace", "archive", "ws-1"])].into_iter().enumerate() {
             let d = scratch(&format!("poke-foreign-{configured}-{i}"));
