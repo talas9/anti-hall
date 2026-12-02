@@ -12,7 +12,7 @@ Settings switches, the generated reference and the Jev classifier.
 | Verb | What it does | Roles |
 |---|---|---|
 | `ah-engine auto-handover-config` | `<get [--json]\|set <1-99>\|off\|on\|nag on\|off\|nag-step <n>\|nag-quiet <n>\|max-tokens <n>>` Get or change the auto-handover trigger's settings: `get [--json]` (the resolved values and... | main, codex |
-| `ah-engine config` | `[validate <file>\|heal\|set <key> <value> [--check] [--confirmed]\|reset <key> [--confirmed]\|undo <id> [--confirmed]\|apply\|history [--limit <n>] [--key <k>] [--verb <v>]]` Show the effective config and where each value comes from, validate a config file, or `heal` the... | main, codex, workspace, subagent (owner args: heal, set, reset, undo, apply) |
+| `ah-engine config` | `[validate <file>\|heal\|materialize\|set <key> <value> [--check] [--confirmed]\|reset <key> [--confirmed]\|undo <id> [--confirmed]\|apply\|history [--limit <n>] [--key <k>] [--verb <v>]]` Show the effective config and where each value comes from, validate a config file, or `heal` the... | main, codex, workspace, subagent (owner args: heal, set, reset, undo, apply) |
 | `ah-engine describe` | `[--part <a,b,...>] [--coverage]` The engine's generated self-description for the dashboard and agents: the generated reference... | main, codex, workspace, subagent |
 | `ah-engine docs` | `[--format md\|skill\|skill-list] [--host <host>] [--name <path>] [--out <file>]` Print the generated reference: every command, setting, metric, impact kind, check and error code | main, codex, workspace, subagent |
 | `ah-engine finding-dedup` | `[--file <findings.json>]` Advisory duplicate-finding detector for the deadly-loop reviewers: reads a JSON array of... | main, codex, workspace, subagent |
