@@ -34,16 +34,33 @@ fn glob_exists(path: &Path) -> bool {
     std::fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| e.file_name().to_str().is_some_and(|n| re.is_match(n))))
 }
 
-/// Whether harness `f` is present for a call with `env` (an inactive harness or one switched off by its kill variable never is).
-pub fn detected(f: &File, env: &EnvMap) -> bool {
+/// How strongly a harness is detected (plan §5): the calling session's own environment outranks files on disk (DevSwarm's
+/// app database exists on any machine it is installed on, so a file marker is weak evidence).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Strength {
+    /// Only a file / glob marker matched.
+    File,
+    /// An environment marker matched.
+    Env,
+}
+
+/// How strongly harness `f` is present for a call with `env` (an inactive harness or one switched off by its kill variable
+/// never is).
+pub fn detection(f: &File, env: &EnvMap) -> Option<Strength> {
     let d = &f.detect;
     if !f.harness.active || d.kill_env.as_deref().is_some_and(|k| nonblank(env, k).is_some()) {
-        return false;
+        return None;
     }
-    d.env_nonblank.iter().any(|k| nonblank(env, k).is_some())
-        || d.env_equals.iter().any(|e| env.get(&e.var).is_some_and(|v| *v == e.value))
-        || d.file_exists.iter().filter_map(|p| expand(env, p)).any(|p| p.exists())
-        || d.glob_exists.iter().filter_map(|p| expand(env, p)).any(|p| glob_exists(&p))
+    if d.env_nonblank.iter().any(|k| nonblank(env, k).is_some()) || d.env_equals.iter().any(|e| env.get(&e.var).is_some_and(|v| *v == e.value)) {
+        return Some(Strength::Env);
+    }
+    (d.file_exists.iter().filter_map(|p| expand(env, p)).any(|p| p.exists()) || d.glob_exists.iter().filter_map(|p| expand(env, p)).any(|p| glob_exists(&p)))
+        .then_some(Strength::File)
+}
+
+/// Whether harness `f` is present for a call with `env` (at any strength).
+pub fn detected(f: &File, env: &EnvMap) -> bool {
+    detection(f, env).is_some()
 }
 
 /// Which harness serves a call.
@@ -70,7 +87,10 @@ pub fn resolve(reg: &Registry, env: &EnvMap) -> Resolution {
             _ => Resolution::None,
         };
     }
-    let hits: Vec<String> = reg.harnesses.iter().filter(|h| detected(&h.file, env)).map(|h| h.name.clone()).collect();
+    // only the strongest matches compete: a harness matched by files alone loses to one matched by the environment
+    let found: Vec<(Strength, &str)> = reg.harnesses.iter().filter_map(|h| detection(&h.file, env).map(|s| (s, h.name.as_str()))).collect();
+    let best = found.iter().map(|(s, _)| *s).max();
+    let hits: Vec<String> = found.iter().filter(|(s, _)| Some(*s) == best).map(|(_, n)| n.to_string()).collect();
     match hits.as_slice() {
         [] => Resolution::None,
         [one] => Resolution::Use(one.clone()),
@@ -93,14 +113,15 @@ fn saved(env: &EnvMap, b: &Bin) -> Option<PathBuf> {
 }
 
 /// Every place the CLI of `b` may be, in resolution order: the override variable, the saved path, PATH, the known locations.
-/// Only paths that exist are listed (none of them is run).
+/// Only paths that exist are listed (none of them is run), and never a configured shell or interpreter (an override or saved
+/// path pointing at one would run the rendered argv as code).
 pub fn bin_candidates(b: &Bin, env: &EnvMap) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     out.extend(b.env_override.as_deref().and_then(|k| nonblank(env, k)).map(PathBuf::from));
     out.extend(saved(env, b));
     out.extend(on_path(env, &b.name));
     out.extend(b.known_locations.iter().filter_map(|p| expand(env, p)));
-    out.into_iter().filter(|p| p.is_file()).collect()
+    out.into_iter().filter(|p| p.is_file() && !p.file_name().and_then(|n| n.to_str()).is_some_and(super::validate::shell_bin)).collect()
 }
 
 /// The CLI a call of `f` runs.
@@ -199,5 +220,22 @@ mod tests {
         assert!(!detected(&f, &other), "HOME comes from the request, not the process");
         let g: File = toml::from_str("[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n[detect]\nfile_exists = [\"~/app/state-42.db\"]\n").unwrap();
         assert!(detected(&g, &env) && !detected(&g, &EnvMap::new()));
+    }
+
+    #[test]
+    fn an_environment_match_outranks_a_file_match_and_only_equal_strengths_tie() {
+        crate::defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("harness-rank-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("installed.db"), "").unwrap();
+        let file = |name: &str, detect: &str| -> crate::harness::Harness {
+            let f: File = toml::from_str(&format!("[harness]\nname = \"{name}\"\nschema_version = 1\n[harness.bin]\nname = \"{name}\"\n[detect]\n{detect}\n")).unwrap();
+            crate::harness::Harness { name: name.into(), file: f, layer: crate::harness::Layer::Pristine, sha256: String::new(), pristine_identical: true }
+        };
+        let reg = Registry { harnesses: vec![file("disk", "file_exists = [\"~/installed.db\"]"), file("live", "env_nonblank = [\"LIVE_ID\"]"), file("also", "env_nonblank = [\"ALSO_ID\"]")], ..Registry::default() };
+        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(bootstrap::HOME_ENV.to_string(), home.display().to_string())]).collect() };
+        assert_eq!(resolve(&reg, &env(&[("LIVE_ID", "1")])), Resolution::Use("live".into()), "env beats a file marker");
+        assert_eq!(resolve(&reg, &env(&[])), Resolution::Use("disk".into()), "a file marker alone still detects");
+        assert!(matches!(resolve(&reg, &env(&[("LIVE_ID", "1"), ("ALSO_ID", "1")])), Resolution::Tie(..)), "equal strengths tie");
     }
 }

@@ -2,8 +2,11 @@
 //! vocabularies). Every check is scoped to the one file: name = file name, a supported schema version, a CLI name, argv of
 //! literals and WHOLE-element placeholders only, required (never optional) target slots on targeted ops, compiling regular
 //! expressions, declared sources and derive ops, well-formed error rules, quote-free SQLite identifiers and derive scripts
-//! under `logic/harness/`.
-use super::safety::Table;
+//! under `logic/harness/`. Also: a plain CLI name that is no shell or interpreter, known locations that are absolute paths to
+//! that name, scalar non-empty defaults and none (nor `allow_dash`) for the target slot, acyclic derives whose base is no
+//! more destructive than the derived op, and identity / role lookups that name `read` ops only.
+use super::render::scalar;
+use super::safety::{Class, Table};
 use super::schema::{ErrorRule, File, Format, Op};
 use crate::defaults;
 
@@ -39,6 +42,37 @@ fn op_ok(file: &str, name: &str, op: &Op, f: &File, table: &Table) -> Result<(),
         && !f.ops.contains_key(&d.op)
     {
         return Err(defaults::render("harness.err_derive", &[("file", &file), ("at", &name), ("from", &d.op)]));
+    }
+    if let Some(d) = &op.derive {
+        let mut seen = vec![name];
+        let mut at_op = d.op.as_str();
+        loop {
+            if seen.contains(&at_op) {
+                return Err(defaults::render("harness.err_derive_cycle", &[("file", &file), ("op", &name), ("from", &at_op)]));
+            }
+            seen.push(at_op);
+            match f.ops.get(at_op).and_then(|o| o.derive.as_ref()) {
+                Some(next) => at_op = next.op.as_str(),
+                None => break,
+            }
+        }
+        let (base, derived) = (table.row(&d.op).map(|r| r.class), table.row(name).map(|r| r.class));
+        if derived.is_some() && base.is_none_or(|b| Some(b) > derived) {
+            return Err(defaults::render("harness.err_derive_class", &[("file", &file), ("op", &name), ("from", &d.op)]));
+        }
+    }
+    for (k, v) in &op.defaults {
+        if scalar(v).is_none_or(|t| t.is_empty()) {
+            return Err(defaults::render("harness.err_default_value", &[("file", &file), ("op", &name), ("name", k)]));
+        }
+    }
+    if let Some((t, _)) = op.target.as_deref().and_then(placeholder) {
+        if op.defaults.contains_key(t) {
+            return Err(defaults::render("harness.err_target_default", &[("file", &file), ("op", &name), ("name", &t)]));
+        }
+        if op.allow_dash.iter().any(|a| a == t) {
+            return Err(defaults::render("harness.err_target_dash", &[("file", &file), ("op", &name), ("name", &t)]));
+        }
     }
     if op.unavailable || op.derive.is_some() {
         return Ok(());
@@ -84,6 +118,33 @@ fn op_ok(file: &str, name: &str, op: &Op, f: &File, table: &Table) -> Result<(),
     Ok(())
 }
 
+/// Whether `name` is one of the configured shells / interpreters (never a harness CLI: it would run its arguments as code).
+pub fn shell_bin(name: &str) -> bool {
+    defaults::list("harness.shell_bins").iter().any(|s| s.eq_ignore_ascii_case(name))
+}
+
+fn bin_ok(file: &str, b: &super::schema::Bin) -> Result<(), String> {
+    let name = b.name.trim();
+    if name.is_empty() {
+        return Err(defaults::render("harness.err_bin", &[("file", &file)]));
+    }
+    if name != b.name || name.contains('/') || name.contains('\\') {
+        return Err(defaults::render("harness.err_bin_name", &[("file", &file), ("name", &b.name)]));
+    }
+    if shell_bin(name) {
+        return Err(defaults::render("harness.err_bin_shell", &[("file", &file), ("name", &name)]));
+    }
+    let home = defaults::text("harness.home_prefix");
+    for loc in &b.known_locations {
+        let p = std::path::Path::new(loc);
+        let absolute = p.is_absolute() || loc.starts_with(home);
+        if !absolute || p.file_name().and_then(|n| n.to_str()) != Some(name) || loc.contains("..") {
+            return Err(defaults::render("harness.err_bin_location", &[("file", &file), ("path", loc), ("name", &name)]));
+        }
+    }
+    Ok(())
+}
+
 fn ident_ok(file: &str, source: &str, name: &str) -> Result<(), String> {
     if name.is_empty() || name.contains('"') || name.contains('\0') {
         return Err(defaults::render("harness.err_ident", &[("file", &file), ("source", &source), ("name", &name)]));
@@ -100,9 +161,7 @@ pub fn check(file: &str, name: &str, f: &File, table: &Table) -> Result<(), Stri
     if u64::from(f.harness.schema_version) != want {
         return Err(defaults::render("harness.err_version", &[("file", &file), ("have", &f.harness.schema_version), ("want", &want)]));
     }
-    if f.harness.bin.name.trim().is_empty() {
-        return Err(defaults::render("harness.err_bin", &[("file", &file)]));
-    }
+    bin_ok(file, &f.harness.bin)?;
     for (op_name, op) in &f.ops {
         op_ok(file, op_name, op, f, table)?;
     }
@@ -112,6 +171,7 @@ pub fn check(file: &str, name: &str, f: &File, table: &Table) -> Result<(), Stri
     let names_op = |at: &str, op: &Option<String>, field: &Option<String>| -> Result<(), String> {
         match op {
             Some(o) if !f.ops.contains_key(o) => Err(defaults::render("harness.err_derive", &[("file", &file), ("at", &at), ("from", o)])),
+            Some(o) if table.row(o).is_none_or(|r| r.class != Class::Read) => Err(defaults::render("harness.err_lookup_op", &[("file", &file), ("at", &at), ("op", o)])),
             Some(_) if field.is_none() => Err(defaults::render("harness.err_identity", &[("file", &file), ("at", &at)])),
             _ => Ok(()),
         }

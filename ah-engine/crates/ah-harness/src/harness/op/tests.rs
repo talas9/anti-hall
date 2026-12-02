@@ -204,3 +204,53 @@ fn detection_identity_and_role_read_the_request_environment_only() {
     two.harnesses.push(active_orca);
     assert!(matches!(resolve(&two, &env(&[("DEVSWARM_REPO_ID", "r1"), ("ORCA_AGENT_SESSION_ID", "s1")])), Resolution::Tie(..)));
 }
+
+#[test]
+fn lookups_run_read_ops_only_and_an_untrusted_file_holds_lookups_and_destructive_ops_for_every_caller() {
+    let (h, env) = setup("lookup", false);
+    let table = Table::current();
+    let r = scripted(true, r#"{"ok":true,"result":{"messages":[{"id":"m1"}]}}"#);
+    let sink = MemSink::default();
+    // untrusted (edited, no matching twin): a lookup is held, even of a read op; destructive ops are held for the owner too
+    assert_eq!(lookup(&h, &table, &env, &r, &sink)("msg.peek", "id"), None);
+    let kind = |h: &Harness, op: &str, args: &[(&str, &str)], caller: Caller| run(h, &table, &req(op, args, caller, &env), &r, &sink);
+    let held = kind(&h, "msg.peek", &[("mailbox", "t")], Caller::Lookup);
+    assert!(held.kind == Some(ErrorKind::Refused) && held.detail.contains("harness trust"), "{held:?}");
+    assert_eq!(kind(&h, "workspace.delete", &[("id", "w1")], Caller::Owner).kind, Some(ErrorKind::Refused));
+    assert!(r.seen.lock().unwrap().is_empty(), "nothing ran");
+    // trusted: a lookup reads, but never reaches a non-read op (an owner may delete)
+    let (t, env) = setup("lookup-ok", true);
+    let k = |op: &str, args: &[(&str, &str)], caller: Caller| run(&t, &table, &req(op, args, caller, &env), &r, &sink);
+    assert!(lookup(&t, &table, &env, &r, &sink)("msg.peek", "id").is_none(), "msg.peek needs a mailbox: a lookup passes no args");
+    assert_eq!(k("workspace.delete", &[("id", "w1")], Caller::Lookup).kind, Some(ErrorKind::Refused));
+    assert_eq!(k("msg.send", &[("to", "a")], Caller::Lookup).kind, Some(ErrorKind::Refused));
+    assert!(r.seen.lock().unwrap().is_empty(), "nothing ran");
+    assert!(k("msg.peek", &[("mailbox", "t")], Caller::Lookup).ok);
+    assert!(k("workspace.delete", &[("id", "w1")], Caller::Owner).ok);
+}
+
+#[test]
+fn render_checks_the_resolved_value_and_a_derive_loop_is_refused_without_recursing() {
+    let (mut h, env) = setup("resolved", true);
+    let table = Table::current();
+    let r = scripted(true, "");
+    let sink = MemSink::default();
+    // defaults the validator would refuse, set after load: the renderer still refuses them
+    let arch = h.file.ops.get_mut("workspace.archive").unwrap();
+    arch.argv = vec!["w".into(), "archive".into(), "{id}".into(), "{s}".into()];
+    arch.defaults.insert("s".into(), toml::Value::String(String::new()));
+    arch.defaults.insert("id".into(), toml::Value::Array(vec![]));
+    let out = run(&h, &table, &req("workspace.archive", &[("id", "w1")], Caller::Owner, &env), &r, &sink);
+    assert!(out.kind == Some(ErrorKind::Refused) && out.detail.contains("missing"), "an empty resolved value: {out:?}");
+    let out = run(&h, &table, &req("workspace.archive", &[("id", ""), ("s", "x")], Caller::Owner, &env), &r, &sink);
+    assert!(out.kind == Some(ErrorKind::Refused) && out.detail.contains("not a scalar"), "{out:?}");
+    h.file.ops.get_mut("workspace.archive").unwrap().defaults.insert("id".into(), toml::Value::String("--all".into()));
+    let out = run(&h, &table, &req("workspace.archive", &[("s", "x")], Caller::Owner, &env), &r, &sink);
+    assert!(out.kind == Some(ErrorKind::Refused) && out.detail.contains("dash"), "a dash default: {out:?}");
+    assert!(r.seen.lock().unwrap().is_empty(), "nothing ran");
+    // a loop the validator never saw: refused at the depth bound, no stack overflow
+    h.file.ops.get_mut("msg.peek").unwrap().derive = Some(h.file.ops["msg.count"].derive.clone().unwrap());
+    h.file.ops.get_mut("msg.peek").unwrap().derive.as_mut().unwrap().op = "msg.count".into();
+    let out = run(&h, &table, &req("msg.count", &[("mailbox", "t")], Caller::Agent, &env), &r, &sink);
+    assert!(out.kind == Some(ErrorKind::Refused) && out.detail.contains("too deep"), "{out:?}");
+}

@@ -16022,6 +16022,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.active_env` | `ANTIHALL_HARNESS` |  |  | An environment variable that overrides harness.active for one call. |
 | `harness.body_arg` | `body` |  |  | The argument name of an op's body (sent through stdin when the op says body_via = "stdin", never in argv). |
 | `harness.caller_agent` | `agent` |  |  | The caller word of an op an agent's own command reached. |
+| `harness.caller_lookup` | `lookup` |  |  | The caller word of an identity / role lookup the engine ran on its own (read ops only, held on an untrusted harness file). |
 | `harness.caller_owner` | `owner` |  |  | The caller word of an owner-requested op. |
 | `harness.code_field` | `code` |  |  | The field of a warning object that holds its code (a warning may be a plain string or an object). |
 | `harness.count_field` | `count` |  |  | The row field of a derived count op (derive = { op, count_rows = true }). |
@@ -16030,21 +16031,31 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_argv_empty` | `{file}: op {op}: argv is empty` |  |  | An op with no argv (and neither unavailable nor derived). Placeholders: {file}, {op}. |
 | `harness.err_auto_kind` | `op {op}: the automatic kind {kind} may not reach it` |  |  | An op an automatic kind may not reach. Placeholders: {op}, {kind}. |
 | `harness.err_bin` | `{file}: [harness.bin].name is empty` |  |  | A harness file without a CLI name. Placeholder: {file}. |
+| `harness.err_bin_location` | `{file}: known location {path} must be an absolute path whose file name is {name}` |  |  | A known_locations entry that is not an absolute (or ~/) path ending in the CLI name. Placeholders: {file}, {path}, {name}. |
+| `harness.err_bin_name` | `{file}: [harness.bin].name {name} must be a plain program name (no path); lis...` |  |  | A [harness.bin].name that is not a plain program name (a path separator or surrounding space). Placeholders: {file}, {name}. |
+| `harness.err_bin_shell` | `{file}: [harness.bin].name {name} is a shell or interpreter, never a harness CLI` |  |  | A [harness.bin].name on the harness.shell_bins deny-list. Placeholders: {file}, {name}. |
 | `harness.err_body` | `{file}: op {op}: a stdin body may not also appear in argv` |  |  | An op whose body goes through stdin but whose argv also carries the body placeholder. Placeholders: {file}, {op}. |
 | `harness.err_dash` | `op {op}: value of {name} starts with a dash` |  |  | A placeholder value that starts with a dash (it would read as a flag). Placeholders: {op}, {name}. |
+| `harness.err_default_value` | `{file}: op {op}: default {name} must be a non-empty scalar` |  |  | An op default that is empty or not a scalar (string, integer, float, boolean). Placeholders: {file}, {op}, {name}. |
 | `harness.err_denied` | `op {op}: rendered argv holds the denied argument {arg}` |  |  | A rendered argv holding an argument of the engine deny-list. Placeholders: {op}, {arg}. |
 | `harness.err_derive` | `{file}: {at}: names undeclared op {from}` |  |  | An op derived from an undeclared op, or an identity / role source naming one. Placeholders: {file}, {at}, {from}. |
+| `harness.err_derive_class` | `{file}: op {op}: derives from {from}, which is unclassified or more destructive` |  |  | A derived op whose base is more destructive than it (by harness_ops class) or has no safety row. Placeholders: {file}, {op}, {from}. |
+| `harness.err_derive_cycle` | `{file}: op {op}: derive chain loops back to {from}` |  |  | An op whose derive chain comes back to an op already on it. Placeholders: {file}, {op}, {from}. |
+| `harness.err_derive_depth` | `op {op}: harness {name}: derive chain too deep (a loop)` |  |  | A derived op whose chain is longer than its file has ops (a loop the validator missed). Placeholders: {op}, {name}. |
 | `harness.err_error_rule` | `{file}: {at}: an error rule needs one matcher (exit, stderr_re or json_path) ...` |  |  | An error rule without exactly one matcher and a kind or map. Placeholders: {file}, {at}. |
 | `harness.err_failed` | `host call failed (status {status}): {stderr}` |  |  | A host call that failed without a matching error rule. Placeholders: {status}, {stderr}. |
 | `harness.err_ident` | `{file}: source {source}: identifier {name} may not hold a quote or a NUL` |  |  | A SQLite identifier holding a quote or NUL. Placeholders: {file}, {source}, {name}. |
 | `harness.err_identity` | `{file}: {at}: needs `env`, or `op` with `field`` |  |  | An identity or role source that names neither an env variable nor an op with a field. Placeholders: {file}, {at}. |
 | `harness.err_inactive` | `harness {name} is inactive` |  |  | A call to an inactive harness. Placeholder: {name}. |
 | `harness.err_logic` | `{file}: derive script {path} must live under {prefix}` |  |  | A derive script outside the allowed directory. Placeholders: {file}, {path}, {prefix}. |
+| `harness.err_lookup_class` | `op {op}: a lookup reaches read ops only` |  |  | An identity / role lookup that reached an op whose safety class is not read. Placeholder: {op}. |
+| `harness.err_lookup_op` | `{file}: {at}: names op {op}, which is not a read op in harness_ops.ops` |  |  | An identity or role source naming an op whose safety class is not read. Placeholders: {file}, {at}, {op}. |
 | `harness.err_missing_arg` | `op {op}: required value {name} is missing` |  |  | A required placeholder with no value. Placeholders: {op}, {name}. |
 | `harness.err_name` | `{file}: [harness].name {name} differs from the file name` |  |  | A harness file whose [harness].name differs from its file name. Placeholders: {file}, {name}. |
 | `harness.err_no_bin` | `harness CLI {name} not found` |  |  | A host CLI that cannot be found. Placeholder: {name}. |
 | `harness.err_no_db` | `no database file found` |  |  | A source whose database file is not there. |
 | `harness.err_no_row` | `op {op}: not in the engine safety table (harness_ops.ops); it never runs` |  |  | An op without a row in the engine safety table: never runnable. Placeholder: {op}. |
+| `harness.err_nonscalar` | `op {op}: default of {name} is not a scalar` |  |  | A placeholder whose default is not a scalar. Placeholders: {op}, {name}. |
 | `harness.err_output` | `op {op}: output did not parse as {format}: {detail}; sample: {sample}` |  |  | An output that does not read as declared. Placeholders: {op}, {format}, {detail}, {sample}. |
 | `harness.err_owner_destructive` | `op {op}: owner-destructive, never reachable from the automatic kind {kind}` |  |  | An owner-destructive op reached by an automatic kind. Placeholders: {op}, {kind}. |
 | `harness.err_parse` | `{file}: not a valid harness file: {detail}` |  |  | A harness file that is not valid TOML or not the schema. Placeholders: {file}, {detail}. |
@@ -16054,11 +16065,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_source` | `{file}: op {op}: parse source {source} is not a declared [sources] entry` |  |  | A sqlite parse that names no declared source. Placeholders: {file}, {op}, {source}. |
 | `harness.err_sql` | `source {source}: {detail}` |  |  | A source read that failed. Placeholders: {source}, {detail}. |
 | `harness.err_target_absent` | `{file}: op {op}: target {target} does not appear in argv` |  |  | A target that does not appear in argv. Placeholders: {file}, {op}, {target}. |
+| `harness.err_target_dash` | `{file}: op {op}: the target {name} may not be in allow_dash` |  |  | An op that lists its target slot in allow_dash (a target must never read as a flag). Placeholders: {file}, {op}, {name}. |
+| `harness.err_target_default` | `{file}: op {op}: the target {name} may not have a default` |  |  | An op that gives its target slot a default (a missing target would silently act on that one). Placeholders: {file}, {op}, {name}. |
 | `harness.err_target_missing` | `{file}: op {op}: a targeted op needs `target` and its placeholder in argv` |  |  | An op the safety table marks as targeted, without a target. Placeholders: {file}, {op}. |
 | `harness.err_target_optional` | `{file}: op {op}: the target {target} may not be optional` |  |  | A target slot written as optional. Placeholders: {file}, {op}, {target}. |
 | `harness.err_unavailable` | `op {op}: harness {name} declares it unavailable` |  |  | An op the harness declares unavailable. Placeholders: {op}, {name}. |
 | `harness.err_undeclared` | `op {op}: not declared by harness {name}` |  |  | An op the harness file does not map. Placeholders: {op}, {name}. |
-| `harness.err_untrusted` | `op {op}: held: harness {name} differs from its pristine copy or has none; the...` |  |  | An op held by the trust gate. Placeholders: {op}, {name}. |
+| `harness.err_untrusted` | `op {op}: held: harness {name} differs from its pristine copy or has none; the...` |  |  | An op held by the trust gate (reachable from an automatic kind, destructive_read or owner_destructive, or a lookup). Placeholders: {op}, {name}. |
 | `harness.err_version` | `{file}: schema_version {have} is not supported (this engine reads {want})` |  |  | A harness file in a format this engine does not read. Placeholders: {file}, {have}, {want}. |
 | `harness.err_version_low` | `op {op}: needs host version {want}, found {have}` |  |  | An op that needs a newer host. Placeholders: {op}, {want}, {have}. |
 | `harness.events_file` | `harness/events.ndjson` |  |  | One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory. |
@@ -16083,6 +16096,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.record_derive_key` | `lifecycle_derive` |  |  | The [record] entry that names a derive script instead of a host field. |
 | `harness.record_map_name` | `record` |  |  | The parse map name that means: use this harness's [record] table. |
 | `harness.schema_version` | `1` |  |  | The harness file format version this engine reads; a file declaring another version is rejected (and falls back to its twin). |
+| `harness.shell_bins` | `36 items` |  |  | Program names never accepted as a harness CLI, compared case-insensitively: shells and interpreters run their arguments as code, so a harness file naming one (or an override / saved path resolving to one) could run anything. A harness file whose [harness.bin].name is one of these is rejected; a resolved CLI path with one of these names is skipped. |
 | `harness.state_loaded` | `loaded` |  |  | The state word of a harness that loaded. |
 | `harness.state_off` | `off` |  |  | The state word of a harness that is off. |
 | `harness.status_line` | `{name}: {state} (layer {layer}, active {active}, trusted {trusted}, detected ...` |  |  | One line of `harness status`. Placeholders: {name}, {state}, {layer}, {active}, {trusted}, {detected}, {bin}. |

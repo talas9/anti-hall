@@ -82,7 +82,8 @@ fn an_edited_harness_file_reloads_and_re_arms_its_trust_without_a_defaults_reloa
 fn a_broken_file_without_a_twin_disables_only_that_harness() {
     crate::defaults::init().unwrap();
     let good = shipped_text("devswarm");
-    let added = shipped_text("orca").replace("name = \"orca\"", "name = \"mine\"");
+    // only [harness].name: the CLI stays `orca`, matching its known location
+    let added = shipped_text("orca").replacen("name = \"orca\"", "name = \"mine\"", 1);
     let r = root("off", &[("devswarm", &good), ("broken", "[harness]\nname = \"broken\"\nnope = 1"), ("mine", &added)], &[("devswarm", &good)]);
     let reg = load_from(&r, None);
     assert!(reg.get("devswarm").is_some());
@@ -109,4 +110,45 @@ fn the_validator_refuses_optional_or_missing_targets_mixed_placeholders_unknown_
     assert!(read_text("other", &op_file("msg.peek", "argv = [\"x\"]")).unwrap_err().contains("differs from the file name"));
     assert!(bad(&op_file("msg.peek", "argv = [\"x\"]").replace("schema_version = 1", "schema_version = 9")).contains("not supported"));
     assert!(read_text("t", &op_file("workspace.archive", "target = \"{id}\"\nargv = [\"w\", \"archive\", \"{id}\"]")).is_ok());
+}
+
+#[test]
+fn the_validator_refuses_shell_or_path_bins_target_defaults_derive_cycles_and_non_read_lookups() {
+    crate::defaults::init().unwrap();
+    let bad = |text: &str| read_text("t", text).unwrap_err();
+    let ok_op = "argv = [\"x\"]";
+    // the CLI: a plain program name, never a shell; known locations absolute and ending in that name
+    assert!(bad(&op_file("msg.peek", ok_op).replace("name = \"tcli\"", "name = \"/bin/sh\"")).contains("plain program name"));
+    assert!(bad(&op_file("msg.peek", ok_op).replace("name = \"tcli\"", "name = \"sh\"")).contains("shell or interpreter"));
+    assert!(bad(&op_file("msg.peek", ok_op).replace("name = \"tcli\"", "name = \"Bash\"")).contains("shell or interpreter"));
+    let loc = |l: &str| op_file("msg.peek", ok_op).replace("name = \"tcli\"", &format!("name = \"tcli\"\nknown_locations = [\"{l}\"]"));
+    assert!(bad(&loc("/bin/sh")).contains("known location"));
+    assert!(bad(&loc("bin/tcli")).contains("known location"));
+    assert!(read_text("t", &loc("/opt/x/tcli")).is_ok() && read_text("t", &loc("~/bin/tcli")).is_ok());
+    // the target slot: no default, never allow_dash; defaults are non-empty scalars
+    let arch = |extra: &str| op_file("workspace.archive", &format!("target = \"{{id}}\"\nargv = [\"w\", \"archive\", \"{{id}}\", \"{{s}}\"]\n{extra}"));
+    assert!(bad(&arch("defaults = { id = \"w1\", s = \"x\" }")).contains("may not have a default"));
+    assert!(bad(&arch("defaults = { s = \"x\" }\nallow_dash = [\"id\"]")).contains("may not be in allow_dash"));
+    assert!(bad(&arch("defaults = { s = \"\" }")).contains("non-empty scalar"));
+    assert!(bad(&arch("defaults = { s = [\"a\"] }")).contains("non-empty scalar"));
+    assert!(read_text("t", &arch("defaults = { s = \"x\" }")).is_ok());
+    // derives: no cycle (self or longer), and a base no more destructive than the derived op
+    let derive = |pairs: &[(&str, &str)]| {
+        let mut t = op_file("msg.peek", ok_op);
+        for (op, from) in pairs {
+            t.push_str(&format!("[ops.\"{op}\"]\nderive = {{ op = \"{from}\" }}\n"));
+        }
+        t
+    };
+    assert!(bad(&derive(&[("msg.count", "msg.count")])).contains("loops back"));
+    assert!(bad(&derive(&[("msg.count", "agent.list"), ("agent.list", "msg.count")])).contains("loops back"));
+    assert!(read_text("t", &derive(&[("msg.count", "msg.peek")])).is_ok());
+    let destructive_base = format!("{}[ops.\"msg.count\"]\nderive = {{ op = \"msg.take\" }}\n", op_file("msg.take", ok_op));
+    assert!(bad(&destructive_base).contains("more destructive"));
+    // identity / role lookups name read ops only, whatever their argv
+    let ident = |op: &str, section: &str| format!("{}{section}\n", op_file(op, "target = \"{id}\"\nargv = [\"w\", \"rm\", \"{id}\"]"));
+    assert!(bad(&ident("workspace.delete", "[identity]\nworkspace_id = { op = \"workspace.delete\", field = \"id\" }")).contains("not a read op"));
+    assert!(bad(&ident("workspace.delete", "[identity]\nworkspace_id = { env = \"X\", fallback_op = \"workspace.delete\", fallback_field = \"id\" }")).contains("not a read op"));
+    let take = format!("{}[role]\nchild_when_any = [{{ op = \"msg.take\", field = \"id\", nonnull = true }}]\n", op_file("msg.take", ok_op));
+    assert!(bad(&take).contains("not a read op"));
 }

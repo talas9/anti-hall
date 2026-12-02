@@ -5,16 +5,18 @@
 //! * an automatic caller reaches only ops whose row lists its kind, and never an `owner_destructive` op;
 //! * passthrough arguments only where the row allows them;
 //! * the deny-list is applied to the FULLY rendered argv (passthrough included);
-//! * trust: an op reachable from an automatic kind is held while its harness file differs from its pristine twin (or has none)
-//!   until the owner runs `ah-engine harness trust <name>`, which records the file's sha256; any later edit re-arms the hold.
+//! * an identity / role lookup reaches only `read` ops;
+//! * trust: an op reachable from an automatic kind, any `destructive_read` or `owner_destructive` op (whoever calls it) and every
+//!   lookup are held while the harness file differs from its pristine twin (or has none) until the owner runs
+//!   `ah-engine harness trust <name>`, which records the file's sha256; any later edit re-arms the hold.
 use super::load::Harness;
 use crate::{bootstrap, defaults};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// What an op does to the host.
-#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize, PartialEq, Eq)]
+/// What an op does to the host, least to most destructive (the declaration order is the order a derive is checked by).
+#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Class {
     /// Reads only.
@@ -83,6 +85,8 @@ pub enum Caller {
     Owner,
     /// An agent's own command.
     Agent,
+    /// An identity / role lookup the engine runs on its own (read ops only, trust-gated like an automatic kind).
+    Lookup,
 }
 
 impl Caller {
@@ -92,6 +96,7 @@ impl Caller {
             Caller::Automatic(k) => k.clone(),
             Caller::Owner => defaults::text("harness.caller_owner").to_string(),
             Caller::Agent => defaults::text("harness.caller_agent").to_string(),
+            Caller::Lookup => defaults::text("harness.caller_lookup").to_string(),
         }
     }
 }
@@ -136,7 +141,11 @@ pub fn admit(table: &Table, h: &Harness, op: &str, caller: &Caller) -> Result<()
             return Err((Refused, defaults::render("harness.err_auto_kind", &[("op", &op), ("kind", kind)])));
         }
     }
-    if !row.auto.is_empty() && !trusted(h) {
+    if *caller == Caller::Lookup && row.class != Class::Read {
+        return Err((Refused, defaults::render("harness.err_lookup_class", &[("op", &op)])));
+    }
+    let gated = !row.auto.is_empty() || row.class >= Class::DestructiveRead || *caller == Caller::Lookup;
+    if gated && !trusted(h) {
         return Err((Refused, defaults::render("harness.err_untrusted", &[("op", &op), ("name", &h.name)])));
     }
     Ok(())
