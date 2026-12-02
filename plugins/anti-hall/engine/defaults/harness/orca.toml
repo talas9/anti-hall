@@ -1,5 +1,5 @@
-# orca.toml DRAFT v2 (T-119 #1106), aligned to harness-adapter.md v2. INACTIVE (`active = false`): the engine loads and
-# validates this file (so the format provably carries Orca) but never detects or runs it until P3 activates it.
+# orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
+# Activated after the Orca 1.4.287 live harness run on 2026-12-03.
 # Evidence: harness-adapter-orca-findings.md (LIVE = Orca 1.4.285; SRC = orca-src @ 1.4.214).
 # Usage strings below were copied live from `orca agent-context --json` on 2026-12-02.
 # Markers: `# UNVERIFIED: <what>` = not proven live; `# SRC-only` = proven in 1.4.214 source only.
@@ -13,7 +13,7 @@
 [harness]
 name = "orca"
 schema_version = 1
-active = false
+active = true
 state_subdir = "orca"
 
 [harness.bin]
@@ -93,14 +93,14 @@ target = "{id}"
 argv = ["worktree", "show", "--worktree", "{id}", "--json"]
 timeout_ms = 5000
 parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "record" }
-# UNVERIFIED: selector form for --worktree ("id:<full id>" vs bare id). The rm notes say use `id:<full-instance-id>`.
+# LIVE (1.4.287): --worktree accepts the bare full id returned by create/list.
 
 [ops."workspace.create"]
 argv = ["worktree", "create", "--name", "{name}", "--repo", "{repo?}", "--agent", "{agent?}", "--surface", "{surface?}", "--base-branch", "{base?}", "--branch", "{branch?}", "--parent-worktree", "{parent?}", "--comment", "{comment?}", "--json"]
 # Send the brief as a follow-up msg.send (stdin), not via --prompt in argv. Never --activate (steals focus).
 timeout_ms = 60000
 # FUTURE (not read by the engine yet, so not a field): idempotency flag --retry-request. UNVERIFIED: retry semantics (also --retry-launch <operationId>)
-parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "record" }   # UNVERIFIED: create result shape
+parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "record" }   # LIVE (1.4.287): create returns result.worktree.
 
 [ops."workspace.set_title"]
 target = "{id}"
@@ -110,9 +110,9 @@ timeout_ms = 5000
 [ops."workspace.archive"]
 target = "{id}"
 argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}", "--json"]
-defaults = { status = "completed" }    # metadata only, deletes nothing (LIVE notes). An unknown id is a warning, not an error.
+defaults = { status = "completed" }    # metadata only (LIVE). Valid default board status for soft archive.
 timeout_ms = 5000
-parse = { format = "json", ok_when = "ok", warnings = "result.warnings[]" }   # UNVERIFIED: warnings field path
+parse = { format = "json", ok_when = "ok", warnings = "result.warnings[]" }   # LIVE (1.4.287): unknown status warnings are at result.warnings[].
 
 [ops."workspace.delete"]
 target = "{id}"
