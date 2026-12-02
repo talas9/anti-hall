@@ -230,7 +230,7 @@ fn resolve_identity_for(p: &Proc, h: &RequestHarness) -> R<Option<Identity>> {
     }
     if let Some(d) = descriptor_at(&read_descriptors(&p.home), &p.cwd) {
         let id = str_member(&d, "id").unwrap_or_default();
-        if !child_workspace_for(p, h) && id.starts_with(defaults::text("mesh_write.primary_prefix")) {
+        if id.starts_with(defaults::text("mesh_write.primary_prefix")) {
             // a Primary's own record: confirm it against the registered id of this repo before relabelling it
             let registered = match main_worktree(&p.cwd)? {
                 Some(main) => Some(ident::primary_workspace_id(&main)?),
@@ -241,9 +241,6 @@ fn resolve_identity_for(p: &Proc, h: &RequestHarness) -> R<Option<Identity>> {
             }
         }
         return Ok(Some(Identity { primary: false, id, descriptor: Some(d) }));
-    }
-    if child_workspace_for(p, h) {
-        return Ok(None);
     }
     let Some(main) = main_worktree(&p.cwd)? else { return Ok(None) };
     let id = ident::primary_workspace_id(&main)?;
@@ -343,6 +340,39 @@ mod tests {
         assert!(resolve_identity_for(&p, &h).unwrap().is_none());
         h.child_identity_field = None;
         assert!(resolve_identity_for(&p, &h).unwrap().is_some(), "legacy descriptor recovery remains available");
+    }
+
+    #[test]
+    fn devswarm_child_without_builder_keeps_primary_descriptor_and_fallback() {
+        crate::defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("ah-who-devswarm-primary-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let cwd = crate::repo::root().display().to_string();
+        let env: Env = [("DEVSWARM_SOURCE_BRANCH".into(), "feat/child".into())].into();
+        let p = Proc { home: home.clone(), cwd, env: env.clone(), st: Settings { home: home.display().to_string(), env }, root: String::new() };
+        let reg = ah_harness::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let h = ah_harness::harness::detect::for_request(&reg, &p.env);
+        assert!(child_workspace_for(&p, &h));
+        assert!(builder_id_for(&p, &h).is_none());
+        assert!(read_descriptors(&home).is_empty());
+        let primary = resolve_identity_for(&p, &h).unwrap().unwrap();
+        assert!(primary.primary);
+        let main = main_worktree(&p.cwd).unwrap().unwrap();
+        assert_eq!(primary.id, ident::primary_workspace_id(&main).unwrap());
+        let dir = devswarm_root(&home).join(defaults::text("mesh_write.dir_workspaces"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{}.json", primary.id)),
+            serde_json::json!({
+                "id": primary.id, "worktreePath": p.cwd, "sessionId": "primary-session"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let matched = resolve_identity_for(&p, &h).unwrap().unwrap();
+        assert!(matched.primary);
+        assert_eq!(matched.id, primary.id);
+        assert!(matched.descriptor.is_none());
     }
 
     /// `isDevswarmActive`: the kill switch, the supervisor mode, then the session's repository id (the same rule as the compiled
