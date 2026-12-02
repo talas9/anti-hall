@@ -1387,7 +1387,7 @@ Callers name an op, never a host verb: `self.workspace`, `workspace.list|info|cr
 
 Classes (`harness_ops.toml`): `read`, `soft_write`, `destructive_read` (`msg.take`: reading consumes), `owner_destructive` (`workspace.delete`: never reachable from an automatic kind). An op with no row loads but never runs. Automatic reach today: `workspace.archive` from `auto-archive`; `workspace.wake` and `msg.send` from `poke`, `escalate`. Passthrough only on `workspace.create` and `workspace.merge`.
 
-Rules enforced on every call: a placeholder fills one whole argv element (no shell); a targeted op must declare a required `target` slot; values empty or starting with `-` are rejected; bodies go through stdin; the deny-list (`--force`, `--delete-branch`, `--allow-failed-archive-hook`, `--run-hooks`, `--activate`, `--interrupt`) is checked on the fully rendered argv. An op the host file leaves out answers `unavailable`.
+Rules enforced on every call: a placeholder fills one whole argv element (no shell); a targeted op must declare a required `target` slot; an empty value counts as absent (an optional slot drops it, a required slot fails as missing); a value starting with `-` is rejected unless the slot sets `allow_dash`; bodies go through stdin; the deny-list (`--force`, `--delete-branch`, `--allow-failed-archive-hook`, `--run-hooks`, `--activate`, `--interrupt`) is checked on the fully rendered argv. An op the host file leaves out answers `unavailable`.
 
 Error kinds: `unavailable`, `unsupported`, `not_found`, `refused`, `transient`, `timeout`, `parse`, `in_doubt`, `failed`. A delivery the host held is an ok outcome with a `held` flag, not an error.
 
@@ -1395,11 +1395,11 @@ Error kinds: `unavailable`, `unsupported`, `not_found`, `refused`, `transient`, 
 
 Detection reads the request's forwarded environment and file metadata only, never starts a process. A harness is detected when any `[detect]` entry matches and it is `active` and its `kill_env` is unset (`DISABLE_ANTIHALL_DEVSWARM`, `DISABLE_ANTIHALL_ORCA`).
 
-`harness.active` = `auto` (default) | `none` (core anti-hall only) | `<name>`. Env override for one call: `ANTIHALL_HARNESS`. With `auto`, two detected harnesses give none plus a notice until one is named.
+`harness.active` = `auto` (default) | `none` (core anti-hall only) | `<name>`. Env override for one call: `ANTIHALL_HARNESS`. With `auto`, two detected harnesses tie only at the same detection strength (env beats file) and then give none plus a notice until one is named.
 
 ### Trust gate
 
-An op reachable from an automatic kind is **held** while its harness file differs from the pristine twin, or has no twin. The owner clears it with:
+The gate holds three cases: ops reachable from automatic kinds, every `destructive_read` and `owner_destructive` op whoever calls it, and every identity/role lookup. An op is **held** while its harness file differs from the pristine twin, or has no twin. The owner clears it with:
 
 ```
 ah-engine harness status            # layer, active, trusted, detected, resolved CLI per harness
@@ -1414,7 +1414,7 @@ Add `--json` for machine output. Only the owner runs `trust`; never run it for a
 1. Write `defaults/harness/<name>.toml` (`[harness].name` equals the file name; `schema_version = 1`) and copy it byte-identical to `defaults.pristine/harness/` if shipping it; a user-added file needs no twin.
 2. Map the ops the host supports; leave the rest out or mark `unavailable = true`.
 3. Run `ah-engine harness status`; the file must show `loaded`, else the notice names the error.
-4. `ah-engine harness trust <name>` (user-added files only) to let automatic kinds reach its ops.
+4. `ah-engine harness trust <name>` (user-added or edited files) to let automatic kinds reach its ops.
 
 No Rust, no rebuild. A derive script, when a field is not a table lookup, lives under `engine/logic/harness/`.
 
@@ -1427,11 +1427,11 @@ CLI `hivecontrol` (override `ANTIHALL_DEVSWARM_HIVECONTROL`). Detected by `DEVSW
 Selectable only after P3 sets `active = true`. What the file already encodes:
 
 - **Detect:** any of `ORCA_AGENT_SESSION_ID`, `ORCA_TERMINAL_HANDLE`, `ORCA_STRUCTURED_SESSION=1`. Not `ORCA_CLI_COMMAND` (deleted in macOS terminals).
-- **Ingest is peek-only:** `msg.peek` = `orchestration check --peek --terminal <mailbox>`. **Never run plain `orchestration check` or `--ack`**: it consumes the mailbox (`--ack` is a no-op). Guard lists `consuming_read` for this.
+- **Ingest is peek-only:** `msg.peek` = `orchestration check --peek --terminal <mailbox>`. **A plain `orchestration check` consumes the mailbox; `--ack` is a legacy no-op. Never use either from a watcher.** Guard lists `consuming_read` for this.
 - **Send:** `msg.send` = `orchestration send`, body on stdin. In a chat the sender binds through `ORCA_AGENT_SESSION_ID`; the daemon has no chat identity, so host send from it stays unavailable and the mesh carries the message.
 - **Soft archive** = `worktree set --workspace-status completed` (metadata only, deletes nothing). `worktree rm` is `workspace.delete` (owner only).
 - `workspace.merge_check` and `merge` are `unavailable`: use git/gh.
-- Orca mailboxes of a chat are readable only from inside that chat; a daemon may peek terminal mailboxes only.
+- A daemon can peek a terminal mailbox by handle, and a chat mailbox only via that same chat's forwarded `ORCA_AGENT_SESSION_ID` (plus `ORCA_STRUCTURED_SESSION=1`), never by naming the chat with `--terminal`/`--from` (refused: `session_caller_chat_not_declarable`). Daemon send via forwarded env is untested.
 
 ### Planned (P2b), not built
 
