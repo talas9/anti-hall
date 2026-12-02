@@ -16070,7 +16070,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.layer_pristine` | `pristine` |  |  | The word of the pristine layer (engine/defaults.pristine/harness/). |
 | `harness.lkg_subdir` | `harness` |  |  | The subdirectory of the engine's last-known-good directory that keeps the last edited copy of each harness file that validated in full. |
 | `harness.logic_prefix` | `logic/harness/` |  |  | Where a harness derive script must live (relative to engine/); a [logic] path elsewhere is rejected. |
+| `harness.notice_code` | `harness` |  |  | The event-log code of a harness notice. |
 | `harness.notice_disabled` | `harness {name}: off until its file is fixed: {detail}` |  |  | A harness file rejected with no copy to fall back to: that harness is off. Placeholders: {name}, {detail}. |
+| `harness.notice_event` | `harness_notice` |  |  | The event-log kind of a harness notice (a fallback or a disabled harness file). |
 | `harness.notice_fallback` | `harness {name}: the edited file was rejected ({detail}); using the {layer} copy` |  |  | An edited harness file rejected; another layer answers. Placeholders: {name}, {layer}, {detail}. |
 | `harness.notice_tie` | `harnesses {names} were all detected; none is used until harness.active (or {e...` |  |  | More than one harness detected for one call. Placeholders: {names}, {env}. |
 | `harness.ops_line` | `{op}: class {class}, automatic {auto}, passthrough {passthrough}, target {tar...` |  |  | One line of `harness ops`. Placeholders: {op}, {class}, {auto}, {passthrough}, {target}. |

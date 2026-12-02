@@ -70,3 +70,47 @@ pub fn probe(h: &Harness, bin: &Path, runner: &dyn Runner) -> Option<Probe> {
     }
     Some(Probe { version: parse_version(&version_text), raw, cached: false })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness::load::{Layer, read_text};
+    use crate::harness::runner::RunResult;
+    use std::sync::Mutex;
+
+    struct Count(Mutex<Vec<Vec<String>>>);
+    impl Runner for Count {
+        fn run(&self, spec: &RunSpec) -> RunResult {
+            self.0.lock().unwrap().push(spec.args.clone());
+            RunResult { ok: true, status: Some(0), stdout: format!("tcli {}", if spec.args == ["--version"] { "2.5.7" } else { "{}" }), ..RunResult::default() }
+        }
+    }
+
+    fn harness(name: &str, extra: &str) -> Harness {
+        let text = format!("[harness]\nname = \"{name}\"\nschema_version = 1\n[harness.bin]\nname = \"tcli\"\n[capabilities]\n{extra}cache_key = [\"bin_path\", \"bin_mtime\", \"bin_size\"]\n");
+        Harness { name: name.into(), file: read_text(name, &text).unwrap(), layer: Layer::Edited, sha256: String::new(), pristine_identical: true }
+    }
+
+    #[test]
+    fn a_probe_runs_once_per_cli_build_and_again_when_the_cli_changes() {
+        crate::defaults::init().unwrap();
+        let dir = crate::testtmp::path(format!("harness-probe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("tcli");
+        std::fs::write(&bin, "v1").unwrap();
+        let h = harness(&format!("p{}", std::process::id()), "probe_argv = [\"--version\"]\nformat = \"version\"\n");
+        let r = Count(Mutex::new(Vec::new()));
+        let first = probe(&h, &bin, &r).unwrap();
+        assert_eq!((first.cached, first.version.clone()), (false, Some(vec![2, 5, 7])));
+        let second = probe(&h, &bin, &r).unwrap();
+        assert_eq!((second.cached, second.version), (true, Some(vec![2, 5, 7])));
+        assert_eq!(r.0.lock().unwrap().len(), 1, "the cache answered the second time");
+        std::fs::write(&bin, "a larger v2").unwrap();
+        assert!(!probe(&h, &bin, &r).unwrap().cached, "a changed CLI is probed again");
+        // a separate version argv is used when the probe itself prints no version
+        let h2 = harness(&format!("q{}", std::process::id()), "probe_argv = [\"agent-context\", \"--json\"]\nformat = \"agent_context\"\nversion_argv = [\"--version\"]\n");
+        let p = probe(&h2, &bin, &r).unwrap();
+        assert_eq!(p.version, Some(vec![2, 5, 7]));
+        assert!(r.0.lock().unwrap().iter().any(|a| a == &["agent-context", "--json"]));
+    }
+}

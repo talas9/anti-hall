@@ -295,6 +295,14 @@ value = "harness {name}: off until its file is fixed: {detail}"
 doc = "More than one harness detected for one call. Placeholders: {names}, {env}."
 value = "harnesses {names} were all detected; none is used until harness.active (or {env}) names one"
 
+[harness.notice_event]
+doc = "The event-log kind of a harness notice (a fallback or a disabled harness file)."
+value = "harness_notice"
+
+[harness.notice_code]
+doc = "The event-log code of a harness notice."
+value = "harness"
+
 [harness.status_line]
 doc = "One line of `harness status`. Placeholders: {name}, {state}, {layer}, {active}, {trusted}, {detected}, {bin}."
 value = "{name}: {state} (layer {layer}, active {active}, trusted {trusted}, detected {detected}) cli {bin}"

@@ -41,9 +41,9 @@ pub struct Harness {
     pub file: File,
     /// Where it was taken from.
     pub layer: Layer,
-    /// sha256 (hex) of the EDITED file's bytes when it exists (what the owner trusts), else of the copy used.
+    /// sha256 (hex) of the bytes of the copy used (what the owner trusts).
     pub sha256: String,
-    /// Whether the edited file is byte-identical to its pristine twin (no twin: false).
+    /// Whether the copy used is the pristine twin or byte-identical to it (no twin: false).
     pub pristine_identical: bool,
 }
 
@@ -107,8 +107,6 @@ pub fn load_from(root: &Path, lkg_base: Option<&Path>) -> Registry {
         let file = format!("{name}{ext}");
         let edited_bytes = std::fs::read(edited.join(&file)).ok();
         let twin_bytes = std::fs::read(pristine.join(&file)).ok();
-        let pristine_identical = matches!((&edited_bytes, &twin_bytes), (Some(a), Some(b)) if a == b);
-        let trust_hash = sha256_hex(edited_bytes.as_deref().or(twin_bytes.as_deref()).unwrap_or_default());
         let mut first_err: Option<String> = None;
         let mut tried = |layer: Layer, bytes: Option<Vec<u8>>| -> Option<(Layer, File, Vec<u8>)> {
             let b = bytes?;
@@ -121,7 +119,7 @@ pub fn load_from(root: &Path, lkg_base: Option<&Path>) -> Registry {
             }
         };
         let lkg_bytes = lkg.as_ref().and_then(|d| std::fs::read(d.join(&file)).ok());
-        let picked = tried(Layer::Edited, edited_bytes.clone())
+        let picked = tried(Layer::Edited, edited_bytes)
             .or_else(|| tried(Layer::Lkg, lkg_bytes))
             .or_else(|| tried(Layer::Pristine, twin_bytes.clone()));
         match picked {
@@ -136,7 +134,9 @@ pub fn load_from(root: &Path, lkg_base: Option<&Path>) -> Registry {
                 {
                     crate::discard::harmless(std::fs::create_dir_all(d).and_then(|_| std::fs::write(d.join(&file), &bytes))); // keep: a copy that cannot be kept only loses the fallback
                 }
-                reg.harnesses.push(Harness { name: name.clone(), file: f, layer, sha256: trust_hash, pristine_identical });
+                // trust is judged on the bytes actually used: a broken edited file that fell back to its twin is the twin
+                let pristine_identical = layer == Layer::Pristine || twin_bytes.as_deref() == Some(bytes.as_slice());
+                reg.harnesses.push(Harness { name: name.clone(), file: f, layer, sha256: sha256_hex(&bytes), pristine_identical });
             }
             None => {
                 let why = first_err.unwrap_or_default();
@@ -148,27 +148,51 @@ pub fn load_from(root: &Path, lkg_base: Option<&Path>) -> Registry {
     reg
 }
 
-static CACHE: Mutex<Option<(u64, PathBuf, Arc<Registry>)>> = Mutex::new(None);
+/// What a cached registry is valid for: the defaults generation, the plugin root and every harness file's (layer, name,
+/// mtime, size), so an edit of a harness file reloads it (and re-arms its trust) even when the defaults did not reload.
+type Key = (u64, PathBuf, Vec<(u8, String, u128, u64)>);
 
-/// The harnesses of the running plugin (reloaded when the defaults reload). Empty before the defaults are loaded.
-pub fn current() -> Arc<Registry> {
-    let Some(root) = defaults::root() else { return Arc::new(Registry::default()) };
-    let generation = defaults::generation();
+fn fingerprint(root: &Path) -> Vec<(u8, String, u128, u64)> {
+    let (edited, pristine) = dirs(root);
+    let mut out = Vec::new();
+    for (i, d) in [edited, pristine].iter().enumerate() {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+            out.push((i as u8, e.file_name().to_string_lossy().into_owned(), t, m.len()));
+        }
+    }
+    out.sort();
+    out
+}
+
+static CACHE: Mutex<Option<(Key, Arc<Registry>)>> = Mutex::new(None);
+
+/// The harnesses of the plugin at `root`, cached until the defaults reload or a harness file changes.
+pub fn current_for(root: &Path, lkg_base: Option<&Path>) -> Arc<Registry> {
+    let key: Key = (defaults::generation(), root.to_path_buf(), fingerprint(root));
     if let Ok(g) = CACHE.lock()
-        && let Some((gen_seen, r, reg)) = g.as_ref()
-        && *gen_seen == generation
-        && *r == root
+        && let Some((k, reg)) = g.as_ref()
+        && *k == key
     {
         return reg.clone();
     }
-    let reg = Arc::new(load_from(&root, bootstrap::lkg_dir().as_deref()));
+    let reg = Arc::new(load_from(root, lkg_base));
     for n in &reg.notices {
-        crate::health::log_event("harness_notice", "harness", n);
+        crate::health::log_event(defaults::text("harness.notice_event"), defaults::text("harness.notice_code"), n);
     }
     if let Ok(mut g) = CACHE.lock() {
-        *g = Some((generation, root, reg.clone()));
+        *g = Some((key, reg.clone()));
     }
     reg
+}
+
+/// The harnesses of the running plugin. Empty before the defaults are loaded.
+pub fn current() -> Arc<Registry> {
+    match defaults::root() {
+        Some(root) => current_for(&root, bootstrap::lkg_dir().as_deref()),
+        None => Arc::new(Registry::default()),
+    }
 }
 
 #[cfg(test)]

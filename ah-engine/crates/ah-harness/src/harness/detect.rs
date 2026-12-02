@@ -181,3 +181,23 @@ pub fn forward_names(reg: &Registry) -> Vec<String> {
     out.dedup();
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_and_glob_markers_expand_home_from_the_request_environment() {
+        crate::defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("harness-detect-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("app")).unwrap();
+        std::fs::write(home.join("app/state-42.db"), "").unwrap();
+        let f: File = toml::from_str("[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n[detect]\nglob_exists = [\"~/app/state-*.db\"]\n").unwrap();
+        let env: EnvMap = [(bootstrap::HOME_ENV.to_string(), home.display().to_string())].into();
+        assert!(detected(&f, &env));
+        let other: EnvMap = [(bootstrap::HOME_ENV.to_string(), home.join("app").display().to_string())].into();
+        assert!(!detected(&f, &other), "HOME comes from the request, not the process");
+        let g: File = toml::from_str("[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n[detect]\nfile_exists = [\"~/app/state-42.db\"]\n").unwrap();
+        assert!(detected(&g, &env) && !detected(&g, &EnvMap::new()));
+    }
+}

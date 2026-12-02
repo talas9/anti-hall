@@ -165,4 +165,20 @@ mod tests {
         assert_eq!(first(&doc, "result.truncated"), Some(json!(true)));
         assert!(at(&doc, "result.missing").is_empty());
     }
+
+    fn file() -> File {
+        toml::from_str("[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n").unwrap()
+    }
+
+    #[test]
+    fn jsonl_and_text_outputs_read_into_mapped_rows() {
+        crate::defaults::init().unwrap();
+        let jsonl: Parse = toml::from_str("format = \"jsonl\"\nmap = { who = \"fromBranch\", text = \"message\" }").unwrap();
+        let p = parse(&file(), &jsonl, "{\"fromBranch\":\"a\",\"message\":\"hi\"}\n\n{\"fromBranch\":\"b\",\"message\":\"yo\"}\n").unwrap();
+        assert_eq!(p.rows, vec![json!({"who": "a", "text": "hi"}), json!({"who": "b", "text": "yo"})]);
+        assert!(parse(&file(), &jsonl, "not json\n").is_err());
+        let text: Parse = toml::from_str("format = \"text\"\npattern = '(?m)^(?P<id>[a-z0-9-]+)\\s+(?P<branch>\\S+)$'").unwrap();
+        let p = parse(&file(), &text, "ws-1 feat/a\nws-2 feat/b\n").unwrap();
+        assert_eq!(p.rows, vec![json!({"id": "ws-1", "branch": "feat/a"}), json!({"id": "ws-2", "branch": "feat/b"})]);
+    }
 }
