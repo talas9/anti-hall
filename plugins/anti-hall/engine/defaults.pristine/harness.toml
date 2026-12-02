@@ -439,6 +439,10 @@ value = "host call failed (status {status}): {stderr}"
 doc = "An edited harness file rejected; another layer answers. Placeholders: {name}, {layer}, {detail}."
 value = "harness {name}: the edited file was rejected ({detail}); using the {layer} copy"
 
+[harness.notice_filled]
+doc = "Missing harness table keys supplied by the current pristine twin. Placeholders: {name}, {sections}."
+value = "harness {name}: filled missing sections from pristine: {sections}"
+
 [harness.notice_disabled]
 doc = "A harness file rejected with no copy to fall back to: that harness is off. Placeholders: {name}, {detail}."
 value = "harness {name}: off until its file is fixed: {detail}"

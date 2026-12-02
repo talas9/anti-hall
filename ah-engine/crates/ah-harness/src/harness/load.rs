@@ -56,7 +56,7 @@ pub struct Registry {
     pub harnesses: Vec<Harness>,
     /// The harnesses that are off: (name, why).
     pub off: Vec<(String, String)>,
-    /// One line per fallback or disabled file.
+    /// One line per fallback, pristine fill, or disabled file.
     pub notices: Vec<String>,
 }
 
@@ -122,6 +122,20 @@ pub fn load_readonly(root: &Path, lkg_base: Option<&Path>) -> Registry {
     load_impl(root, lkg_base, false)
 }
 
+/// Fill missing table keys recursively. Explicit owner values (including arrays) remain authoritative.
+fn fill_tables(owner: &mut toml::Value, pristine: &toml::Value, path: &str, filled: &mut Vec<String>) {
+    let (Some(owner), Some(pristine)) = (owner.as_table_mut(), pristine.as_table()) else { return };
+    for (key, value) in pristine {
+        let name = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+        if let Some(existing) = owner.get_mut(key) {
+            fill_tables(existing, value, &name, filled);
+        } else {
+            owner.insert(key.clone(), value.clone());
+            filled.push(name);
+        }
+    }
+}
+
 fn load_impl(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool) -> Registry {
     let (edited, pristine) = dirs(root);
     let ext = defaults::text("harness.file_ext");
@@ -131,10 +145,29 @@ fn load_impl(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool) -> Registry {
         let file = format!("{name}{ext}");
         let edited_bytes = std::fs::read(edited.join(&file)).ok();
         let twin_bytes = std::fs::read(pristine.join(&file)).ok();
+        let twin_text = twin_bytes.as_ref().map(|b| String::from_utf8_lossy(b));
+        let valid_twin = twin_text.as_deref().filter(|text| read_text(name, text).is_ok());
+        let mut filled = Vec::new();
         let mut first_err: Option<String> = None;
         let mut tried = |layer: Layer, bytes: Option<Vec<u8>>| -> Option<(Layer, File, Vec<u8>)> {
             let b = bytes?;
-            match read_text(name, &String::from_utf8_lossy(&b)) {
+            let text = String::from_utf8_lossy(&b);
+            let result = read_text(name, &text).and_then(|original| {
+                let Some(twin) = valid_twin.filter(|_| layer != Layer::Pristine) else { return Ok(original) };
+                let mut owner: toml::Value = toml::from_str(&text).map_err(|e| e.to_string())?;
+                let pristine: toml::Value = toml::from_str(twin).map_err(|e| e.to_string())?;
+                let mut additions = Vec::new();
+                fill_tables(&mut owner, &pristine, "", &mut additions);
+                if additions.is_empty() {
+                    return Ok(original);
+                }
+                let file: File = owner.try_into().map_err(|e: toml::de::Error| e.to_string())?;
+                let label = format!("{name}{ext}");
+                validate::check(&label, name, &file, &safety::Table::current())?;
+                filled = additions;
+                Ok(file)
+            });
+            match result {
                 Ok(f) => Some((layer, f, b)),
                 Err(e) => {
                     first_err.get_or_insert(e);
@@ -150,6 +183,9 @@ fn load_impl(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool) -> Registry {
             Some((layer, f, bytes)) => {
                 if let Some(e) = &first_err {
                     reg.notices.push(defaults::render("harness.notice_fallback", &[("name", name), ("layer", &layer.code()), ("detail", e)]));
+                }
+                if !filled.is_empty() {
+                    reg.notices.push(defaults::render("harness.notice_filled", &[("name", name), ("sections", &filled.join(", "))]));
                 }
                 // the edited copy validated: keep it as the last-known-good one (only when it changed)
                 if keep_lkg

@@ -221,3 +221,41 @@ fn the_validator_checks_the_guards_vocabulary_entries_safe_flags_and_cli_verbs()
     assert!(bad("cli_verbs = [\"tcli\"]\ndestructive = [\"\"]").contains("plain words"));
     assert!(read_text("t", &file("cli_verbs = [\"tcli\"]\nconsuming_read = [\"inbox check --ack\", \"inbox check\"]\nconsuming_read_safe_flags = [\"--peek\", \"--all\"]\ndestructive = [\"wt rm\"]\nfocus_steal = [\"open\"]")).is_ok());
 }
+
+#[test]
+fn an_upgrade_fills_edited_and_lkg_tables_and_reads_the_app_database() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let start = good.find("[sources.app_builders]").unwrap();
+    let end = good[start..].find("[guards]").unwrap() + start;
+    let old = format!("{}{}", &good[..start], &good[end..])
+        .replace("state_subdir = \"devswarm\"", "state_subdir = \"owner-state\"")
+        .replace("argv = [\"workspace\", \"list\", \"{scope}\"]", "argv = [\"owner-list\", \"list\", \"{scope}\"]")
+        .replace("parent = \"sourceBranch|parentBranch\"\n", "");
+    let r = root("upgrade", &[("devswarm", &old)], &[("devswarm", &good)]);
+    let lkg_base = r.join("lkg");
+    let first = load_from(&r, Some(&lkg_base));
+    std::fs::write(dirs(&r).0.join("devswarm.toml"), "[harness\ninvalid").unwrap();
+    let second = load_readonly(&r, Some(&lkg_base));
+    let db = r.join("app.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch("CREATE TABLE builders(id TEXT, isActive INTEGER); INSERT INTO builders VALUES('upgraded', 1);").unwrap();
+    drop(conn);
+    for (reg, layer) in [(&first, Layer::Edited), (&second, Layer::Lkg)] {
+        let h = reg.get("devswarm").unwrap();
+        assert_eq!(h.layer, layer);
+        assert_eq!(h.sha256, sha256_hex(old.as_bytes()));
+        assert!(!h.pristine_identical && !crate::harness::safety::trusted(h));
+        assert_eq!(h.file.harness.state_subdir.as_deref(), Some("owner-state"));
+        assert_eq!(h.file.ops["workspace.list"].argv, ["owner-list", "list", "{scope}"]);
+        assert_eq!(h.file.record.get("parent"), read_text("devswarm", &good).unwrap().record.get("parent"));
+        assert!(reg.notices.iter().any(|n| n.contains("filled missing sections from pristine") && n.contains("sources")));
+        let mut source = h.file.sources["app_builders"].clone();
+        source.db_env = Some("UPGRADE_TEST_DB".into());
+        let env = [("UPGRADE_TEST_DB".to_string(), db.display().to_string())].into();
+        let rows = crate::harness::sql::read("app_builders", &source, &env).unwrap();
+        assert_eq!(rows[0]["id"], "upgraded");
+        assert_eq!(rows[0]["isActive"], 1);
+    }
+    assert_eq!(std::fs::read(lkg_dir(&lkg_base, &r).join("devswarm.toml")).unwrap(), old.as_bytes());
+}
