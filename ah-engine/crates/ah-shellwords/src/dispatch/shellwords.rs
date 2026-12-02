@@ -1194,6 +1194,8 @@ pub struct WrapperRow {
     pub post_split: Vec<String>,
     /// Options whose value is a replacement string.
     pub repl: Vec<String>,
+    /// The replacement string an option of `repl` declares when its value is empty or missing (xargs: `{}`).
+    pub repl_default: String,
     /// What a bare `-` is: empty = no option, `flag` = a flag, `amb` = unsure.
     pub dash_alone: String,
 }
@@ -1205,6 +1207,8 @@ pub struct Grammar {
     pub rows: std::collections::BTreeMap<String, WrapperRow>,
     /// The most candidates one parse returns; the next fork past it reports overflow.
     pub max_cands: usize,
+    /// The most wrappers one chain may walk through (`sudo env nice ..`); a deeper chain reports overflow.
+    pub max_depth: usize,
 }
 
 /// One word of the caller's array: its dequoted text and its raw form.
@@ -1262,6 +1266,8 @@ struct Walk<'a> {
     ws: &'a [Word<'a>],
     out: Vec<Cand>,
     overflow: bool,
+    /// Forks being explored: each is a suspended parent that still has its second reading to run.
+    pending: usize,
 }
 
 #[derive(Clone)]
@@ -1279,6 +1285,28 @@ enum Step {
     Unsure(String),
 }
 
+/// What a long-option lookup found.
+enum Look<'r> {
+    /// The option, by its full name.
+    Found(OptClass, &'r str),
+    /// Two or more options share the prefix.
+    Ambiguous,
+    /// No option has that name or prefix.
+    Absent,
+}
+
+/// Whether the walk goes on in a nested wrapper's state, or the parse stops.
+enum Nest {
+    Entered,
+    Stop,
+    No,
+}
+
+/// ASCII-only lower case: the script folds the same way (a locale-aware fold would read U+212A as `k`).
+fn fold(s: &str) -> String {
+    s.to_ascii_lowercase()
+}
+
 fn class_of_letter(r: &WrapperRow, c: char) -> Option<OptClass> {
     [(&r.short_flag, OptClass::Flag), (&r.short_req, OptClass::Req), (&r.short_opt, OptClass::Opt), (&r.short_split, OptClass::Split), (&r.short_amb, OptClass::Amb)]
         .iter()
@@ -1291,15 +1319,15 @@ fn long_names(r: &WrapperRow) -> [(&Vec<String>, OptClass); 5] {
 }
 
 /// A long option name: an exact name first, then a unique prefix (`abbrev`, at least `abbrev_min` letters) among `names`.
-fn long_lookup<'r>(r: &WrapperRow, names: &[(&'r Vec<String>, OptClass)], name: &str) -> Result<(OptClass, &'r str), ()> {
+fn long_lookup<'r>(r: &WrapperRow, names: &[(&'r Vec<String>, OptClass)], name: &str) -> Look<'r> {
     if name.is_empty() {
-        return Err(());
+        return Look::Absent;
     }
     if let Some((n, k)) = names.iter().find_map(|(v, k)| v.iter().find(|x| x.as_str() == name).map(|x| (x.as_str(), *k))) {
-        return Ok((k, n));
+        return Look::Found(k, n);
     }
     if !r.abbrev || name.len() < r.abbrev_min {
-        return Err(());
+        return Look::Absent;
     }
     let mut hits: Vec<(OptClass, &str)> = Vec::new();
     for (v, k) in names {
@@ -1309,13 +1337,19 @@ fn long_lookup<'r>(r: &WrapperRow, names: &[(&'r Vec<String>, OptClass)], name: 
             }
         }
     }
-    if hits.len() == 1 { Ok(hits[0]) } else { Err(()) }
+    match hits.len() {
+        0 => Look::Absent,
+        1 => Look::Found(hits[0].0, hits[0].1),
+        _ => Look::Ambiguous,
+    }
 }
 
+/// The index of the next word that is not a redirection, from `i` (a bare operator takes the next word with it). A word is a
+/// redirection by its raw form: a quoted or escaped `>` is a plain word.
 fn skip_redirs(ws: &[Word], mut i: usize) -> usize {
-    while i < ws.len() && is_redir(ws[i].text) {
+    while i < ws.len() && is_redir(ws[i].raw) {
         // a bare operator (`> /tmp/x`) takes the next word as its target
-        let bare = redir_split(ws[i].text).1.is_empty();
+        let bare = redir_split(ws[i].raw).1.is_empty();
         i += 1 + usize::from(bare);
     }
     i
@@ -1332,22 +1366,24 @@ impl Walk<'_> {
         self.out.push(c);
     }
 
-    /// The command word is at `idx` (or none, `idx` = len): a wrapper with a row is walked through too.
-    fn finish(&mut self, st: &St, idx: usize) {
-        let nested = self.ws.get(idx).map(|w| base(w.text).to_ascii_lowercase()).filter(|n| idx + 1 < self.ws.len() && self.g.rows.contains_key(n) && st.acc.chain.len() < self.ws.len());
-        match nested {
-            Some(n) => {
-                let mut acc = st.acc.clone();
-                acc.chain.push(n.clone());
-                let pos_left = self.g.rows.get(&n).map_or(0, |r| r.positional);
-                self.walk(St { i: idx + 1, opts_done: false, pos_left, name: n, acc });
-            }
-            None => self.emit(st, idx),
+    /// The command word is at `idx`: a wrapper with a row is walked through too, in place (no recursion), up to `max_depth`
+    /// wrappers; a deeper chain stops the parse with overflow.
+    fn nest(&mut self, st: &mut St, idx: usize) -> Nest {
+        let Some(n) = self.ws.get(idx).map(|w| fold(base(w.text))).filter(|n| idx + 1 < self.ws.len() && self.g.rows.contains_key(n)) else { return Nest::No };
+        if st.acc.chain.len() >= self.g.max_depth {
+            self.overflow = true;
+            return Nest::Stop;
         }
+        st.acc.chain.push(n.clone());
+        st.pos_left = self.g.rows.get(&n).map_or(0, |r| r.positional);
+        st.name = n;
+        st.i = idx + 1;
+        st.opts_done = false;
+        Nest::Entered
     }
 
-    /// The value of the option `name` of class `k` ended at word `i` (the rest `rest` of the word attached, else the next word);
-    /// an option the row lists in `repl` also declares its value as a replacement string.
+    /// The value of the option `name` of class `k` ended at word `i` (the rest `rest` of the word attached, else the next word that
+    /// is not a redirection); an option the row lists in `repl` also declares its value as a replacement string.
     fn take(&mut self, st: &mut St, row: &WrapperRow, name: String, k: OptClass, rest: Option<&str>, i: usize) {
         let ws = self.ws;
         let key = name.trim_start_matches('-').to_string();
@@ -1368,20 +1404,23 @@ impl Walk<'_> {
                 }
             }
             (OptClass::Req | OptClass::Split, None) => {
-                if let Some(w) = ws.get(i + 1) {
-                    val_idx = Some(i + 1);
+                let vi = skip_redirs(ws, i + 1);
+                if let Some(w) = ws.get(vi) {
+                    val_idx = Some(vi);
                     value = Some(w.text.to_string());
                     if k == OptClass::Split {
                         st.acc.splits.push(w.raw.to_string());
                     }
+                    next = vi + 1;
+                } else {
+                    // a missing value ends the words: no command
+                    next = vi.max(i + 2);
                 }
-                // a missing value ends the words: no command
-                next = i + 2;
             }
             _ => {}
         }
         if row.repl.contains(&key) {
-            st.acc.repls.push(value.filter(|v| !v.is_empty()).unwrap_or_else(|| "{}".to_string()));
+            st.acc.repls.push(value.filter(|v| !v.is_empty()).unwrap_or_else(|| row.repl_default.clone()));
         }
         st.acc.opts.push(WOpt { name, val_idx, attached });
         st.i = next;
@@ -1410,7 +1449,7 @@ impl Walk<'_> {
                 Some((n, v)) => (n, Some(v)),
                 None => (body, None),
             };
-            let Ok((k, full)) = long_lookup(row, &long_names(row), name) else { return Step::Unsure(format!("--{name}")) };
+            let Look::Found(k, full) = long_lookup(row, &long_names(row), name) else { return Step::Unsure(format!("--{name}")) };
             let opt = format!("--{full}");
             if eq.is_none() && k == OptClass::Amb {
                 return Step::Unsure(opt);
@@ -1421,7 +1460,7 @@ impl Walk<'_> {
                 Some(v) => {
                     st.acc.splits.extend((k == OptClass::Split).then(|| v.to_string()));
                     if row.repl.iter().any(|x| x == full) {
-                        st.acc.repls.push(if v.is_empty() { "{}".to_string() } else { v.to_string() });
+                        st.acc.repls.push(if v.is_empty() { row.repl_default.clone() } else { v.to_string() });
                     }
                     st.acc.opts.push(WOpt { name: opt, val_idx: None, attached: Some(v.to_string()) });
                     st.i = i + 1;
@@ -1453,18 +1492,27 @@ impl Walk<'_> {
         Step::Done
     }
 
-    /// The split options still read after an operand (`flock /tmp/l -c cmd`, `--command=cmd`, `--comm cmd`).
-    fn post_split(&mut self, st: &mut St, row: &WrapperRow) {
+    /// The split options still read after an operand (`flock /tmp/l -c cmd`, `--command=cmd`, `--comm cmd`). `true` when the parse
+    /// must stop: a long word is an ambiguous prefix of two split options, which is neither absent (the word is the command) nor
+    /// one option, so it reports overflow.
+    fn post_split(&mut self, st: &mut St, row: &WrapperRow) -> bool {
         let ws = self.ws;
         loop {
             st.i = skip_redirs(ws, st.i);
-            let Some(word) = ws.get(st.i) else { return };
+            let Some(word) = ws.get(st.i) else { return false };
             let w = word.text;
             let one = |s: &&String| s.chars().count() == 1;
             if let Some(body) = w.strip_prefix("--") {
                 let (name, eq) = body.split_once('=').map_or((body, None), |(n, v)| (n, Some(v)));
                 let longs = row.post_split.iter().filter(|s| !one(s)).cloned().collect::<Vec<_>>();
-                let Ok((_, full)) = long_lookup(row, &[(&longs, OptClass::Split)], name) else { return };
+                let full = match long_lookup(row, &[(&longs, OptClass::Split)], name) {
+                    Look::Found(_, full) => full,
+                    Look::Absent => return false,
+                    Look::Ambiguous => {
+                        self.overflow = true;
+                        return true;
+                    }
+                };
                 let (opt, i) = (format!("--{full}"), st.i);
                 match eq {
                     Some(v) => {
@@ -1477,7 +1525,7 @@ impl Walk<'_> {
                 continue;
             }
             if !w.starts_with('-') || w.len() < 2 {
-                return;
+                return false;
             }
             let shorts: String = row.post_split.iter().filter(one).flat_map(|s| s.chars()).collect();
             let mut found = None;
@@ -1487,10 +1535,10 @@ impl Walk<'_> {
                     break;
                 }
                 if !row.short_flag.contains(c) {
-                    return;
+                    return false;
                 }
             }
-            let Some((at, c)) = found else { return };
+            let Some((at, c)) = found else { return false };
             let i = st.i;
             for f in w[1..at].chars() {
                 st.acc.opts.push(WOpt { name: format!("-{f}"), val_idx: None, attached: None });
@@ -1501,15 +1549,19 @@ impl Walk<'_> {
 
     fn walk(&mut self, mut st: St) {
         let g = self.g;
-        let row = g.rows.get(&st.name);
         loop {
             if self.overflow {
                 return;
             }
+            let row = g.rows.get(&st.name);
             st.i = skip_redirs(self.ws, st.i);
             if st.i >= self.ws.len() {
                 let n = self.ws.len();
-                return self.finish(&st, n);
+                match self.nest(&mut st, n) {
+                    Nest::Entered => continue,
+                    Nest::Stop => return,
+                    Nest::No => return self.emit(&st, n),
+                }
             }
             let w = self.ws[st.i].text;
             if !st.opts_done {
@@ -1524,21 +1576,34 @@ impl Walk<'_> {
                         st.i += 1;
                         continue;
                     }
-                    return self.finish(&st, st.i);
+                    let at = st.i;
+                    match self.nest(&mut st, at) {
+                        Nest::Entered => continue,
+                        Nest::Stop => return,
+                        Nest::No => return self.emit(&st, at),
+                    }
                 };
                 match self.option(&mut st, row) {
                     Step::Done => continue,
                     Step::Unsure(name) => {
                         let i = st.i;
-                        // (A) a flag: parse on from the next word; (B) it takes one word: parse on after that word
+                        // the pending forks are bounded before this one descends: the readings already out plus the suspended
+                        // parents plus this one must fit the cap, else the parse reports overflow
+                        if self.out.len() + self.pending + 1 > g.max_cands {
+                            self.overflow = true;
+                            return;
+                        }
+                        // (A) a flag: parse on from the next word; (B) it takes one word (the next that is not a redirection): parse on after it
                         let mut a = st.clone();
                         a.acc.opts.push(WOpt { name: name.clone(), val_idx: None, attached: None });
                         a.i = i + 1;
-                        let has_val = i + 1 < self.ws.len();
+                        let vi = skip_redirs(self.ws, i + 1);
+                        self.pending += 1;
                         self.walk(a);
-                        if has_val {
-                            st.acc.opts.push(WOpt { name, val_idx: Some(i + 1), attached: None });
-                            st.i = i + 2;
+                        self.pending -= 1;
+                        if vi < self.ws.len() {
+                            st.acc.opts.push(WOpt { name, val_idx: Some(vi), attached: None });
+                            st.i = vi + 1;
                             continue;
                         }
                         return;
@@ -1546,41 +1611,59 @@ impl Walk<'_> {
                     Step::NotOpt => {}
                 }
             }
-            let Some(row) = row else { return self.finish(&st, st.i) };
+            let Some(row) = row else {
+                let at = st.i;
+                match self.nest(&mut st, at) {
+                    Nest::Entered => continue,
+                    Nest::Stop => return,
+                    Nest::No => return self.emit(&st, at),
+                }
+            };
             st.opts_done = true;
             if row.assign && is_assign(w) {
                 st.acc.assigns.push(st.i);
                 st.i += 1;
-                self.post_split(&mut st, row);
+                if self.post_split(&mut st, row) {
+                    return;
+                }
                 continue;
             }
             if st.pos_left > 0 {
                 st.pos_left -= 1;
                 st.acc.pos.push(st.i);
                 st.i += 1;
-                self.post_split(&mut st, row);
+                if self.post_split(&mut st, row) {
+                    return;
+                }
                 continue;
             }
-            return self.finish(&st, st.i);
+            let at = st.i;
+            match self.nest(&mut st, at) {
+                Nest::Entered => continue,
+                Nest::Stop => return,
+                Nest::No => return self.emit(&st, at),
+            }
         }
     }
 }
 
 /// The wrapper-option parser (`shell.wrapper_grammar`): `i` is the index of a wrapper word in `ws`; the options, NAME=VAL words and
-/// plain words after it are read by its row and the command word is found, through nested wrappers that have a row. An option the
+/// plain words after it are read by its row and the command word is found, through nested wrappers that have a row (up to
+/// `max_depth`; deeper reports overflow). An option the
 /// grammar is unsure about (an `amb` option with nothing attached, an unlisted letter, an ambiguous prefix) forks the parse: it is
-/// read as a flag, then as an option that takes the next word; at most `max_cands` readings come back and a further fork sets
-/// `overflow`. A wrapper with no row yields one reading that skips dash words. No wrapper words after `i` yields no reading.
-/// Redirections are skipped (a bare operator takes the next word with it). Indexes point into `ws`.
+/// read as a flag, then as an option that takes the next word; at most `max_cands` readings come back, a fork that cannot fit the cap
+/// is not explored, and a further fork sets `overflow`. A wrapper with no row yields one reading that skips dash words. No wrapper
+/// words after `i` yields no reading. Redirections (by their raw form) are skipped (a bare operator takes the next word with it).
+/// Indexes point into `ws`.
 pub fn wrapper_option_end(ws: &[Word], i: usize, g: &Grammar) -> Parsed {
     let Some(first) = ws.get(i) else { return Parsed::default() };
     if i + 1 >= ws.len() {
         return Parsed::default();
     }
-    let name = base(first.text).to_ascii_lowercase();
+    let name = fold(base(first.text));
     let pos_left = g.rows.get(&name).map_or(0, |r| r.positional);
     let acc = Cand { wrapper: name.clone(), chain: vec![name.clone()], ..Cand::default() };
-    let mut w = Walk { g, ws, out: Vec::new(), overflow: false };
+    let mut w = Walk { g, ws, out: Vec::new(), overflow: false, pending: 0 };
     w.walk(St { i: i + 1, opts_done: false, pos_left, name, acc });
     Parsed { cands: w.out, overflow: w.overflow }
 }

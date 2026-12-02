@@ -189,6 +189,7 @@ fn build_wrapper_grammar() -> shellwords::Grammar {
                         abbrev_min: count("abbrev_min"),
                         post_split: strs(r.get("post_split")),
                         repl: strs(r.get("repl")),
+                        repl_default: one("repl_default"),
                         dash_alone: one("dash_alone"),
                     };
                     (name.to_ascii_lowercase(), row)
@@ -196,7 +197,8 @@ fn build_wrapper_grammar() -> shellwords::Grammar {
                 .collect()
         })
         .unwrap_or_default();
-    shellwords::Grammar { rows, max_cands: usize::try_from(defaults::num("shell.wrapper_grammar_max_cands")).unwrap_or(usize::MAX) }
+    let cap = |key: &str| usize::try_from(defaults::num(key)).unwrap_or(usize::MAX);
+    shellwords::Grammar { rows, max_cands: cap("shell.wrapper_grammar_max_cands"), max_depth: cap("shell.wrapper_grammar_max_depth") }
 }
 
 /// The risk class a guard call falls in when no check could decide it for lack of capacity (`dispatch.capacity_hold`): `Some(rule)`

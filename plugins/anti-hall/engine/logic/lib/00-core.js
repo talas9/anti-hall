@@ -2054,15 +2054,18 @@ function xargsOptionEnd(words, m) {
 // (default: the same), `i` the index of a wrapper word. Returns {cands, overflow}; every index points into `words`. See the
 // Rust fn for the rules; the conformance rows in host_seat.rs hold the two equal. No site calls this yet.
 var wgCache = { gen: -1, g: null };
+// ASCII-only lower case, as the Rust twin folds (toLowerCase would read U+212A as `k`).
+function wgFold(s) { return s.replace(/[A-Z]/g, function (c) { return c.toLowerCase(); }); }
 function wgGrammar() {
   const gen = ah.cfgGen();
   if (wgCache.gen === gen && wgCache.g !== null) return wgCache.g;
-  const rows = ah.cfg('shell.wrapper_grammar'), g = { rows: new Map(), max: ah.cfgNum('shell.wrapper_grammar_max_cands') };
-  Object.keys(rows).forEach(function (n) { g.rows.set(n.toLowerCase(), rows[n]); });
+  const rows = ah.cfg('shell.wrapper_grammar'), g = { rows: new Map(), max: ah.cfgNum('shell.wrapper_grammar_max_cands'), maxDepth: ah.cfgNum('shell.wrapper_grammar_max_depth') };
+  Object.keys(rows).forEach(function (n) { g.rows.set(wgFold(n), rows[n]); });
   wgCache = { gen: gen, g: g };
   return g;
 }
 function wgBase(w) { const k = w.lastIndexOf('/'); return k < 0 ? w : w.slice(k + 1); }
+// A redirection is read from the word as written: a quoted or escaped `>` is a plain word.
 function wgIsRedir(word) {
   let w = word.replace(/^[0-9]+/, '');
   if (w.startsWith('&>')) w = w.slice(1);
@@ -2076,8 +2079,9 @@ function wgRedirTarget(word) {
   if (word.charAt(at) === '&' || word.charAt(at) === '|') at++;
   return word.slice(at);
 }
-function wgSkipRedirs(ws, i) {
-  while (i < ws.length && wgIsRedir(ws[i])) i += 1 + (wgRedirTarget(ws[i]) === '' ? 1 : 0);
+// The index of the next word that is not a redirection, from `i` (`rw` are the words as written).
+function wgSkipRedirs(rw, i) {
+  while (i < rw.length && wgIsRedir(rw[i])) i += 1 + (wgRedirTarget(rw[i]) === '' ? 1 : 0);
   return i;
 }
 function wgIsAssign(w) { return /^[A-Za-z_][A-Za-z0-9_]*=/.test(w); }
@@ -2089,7 +2093,8 @@ function wgLetterClass(r, c) {
   if (r.short_amb.indexOf(c) >= 0) return 'amb';
   return null;
 }
-// An exact long name first, then a unique prefix (abbrev, at least abbrev_min letters) among `names` ([[class, [names]], ...]).
+// An exact long name first, then a unique prefix (abbrev, at least abbrev_min letters) among `names` ([[class, [names]], ...]):
+// {cls, full}, {amb: true} for a prefix of two or more, null for none.
 function wgLong(r, names, name) {
   if (name === '') return null;
   let k, j;
@@ -2102,7 +2107,7 @@ function wgLong(r, names, name) {
       if (x.startsWith(name) && !hits.some(function (h) { return h.full === x; })) hits.push({ cls: names[k][0], full: x });
     }
   }
-  return hits.length === 1 ? hits[0] : null;
+  return hits.length === 0 ? null : hits.length === 1 ? hits[0] : { amb: true };
 }
 function wgLongNames(r) { return [['flag', r.long_flag], ['req', r.long_req], ['opt', r.long_opt], ['split', r.long_split], ['amb', r.long_amb]]; }
 function wgClone(st) {
@@ -2111,33 +2116,38 @@ function wgClone(st) {
 }
 function wrapperOptionEnd(words, i, raws) {
   const g = wgGrammar(), ws = words, rw = raws || words, out = { cands: [], overflow: false };
+  let pending = 0;
   if (i < 0 || i >= ws.length || i + 1 >= ws.length) return out;
   const emit = function (st, idx) {
     if (out.cands.length >= g.max) { out.overflow = true; return; }
     const c = wgClone(st).acc; c.idx = idx; out.cands.push(c);
   };
-  const finish = function (st, idx) {
-    if (idx < ws.length && idx + 1 < ws.length && st.acc.chain.length < ws.length) {
-      const n = wgBase(ws[idx]).toLowerCase();
-      if (g.rows.has(n)) {
-        const nx = wgClone(st); nx.acc.chain.push(n);
-        walk({ i: idx + 1, optsDone: false, posLeft: g.rows.get(n).positional, name: n, acc: nx.acc });
-        return;
-      }
-    }
-    emit(st, idx);
+  // The command word is at `idx`: a wrapper with a row is walked through too, in place, up to maxDepth wrappers (deeper: overflow).
+  // 'entered' (state moved into the nested wrapper), 'stop' (overflow) or 'no'.
+  const nest = function (st, idx) {
+    if (!(idx < ws.length && idx + 1 < ws.length)) return 'no';
+    const n = wgFold(wgBase(ws[idx]));
+    if (!g.rows.has(n)) return 'no';
+    if (st.acc.chain.length >= g.maxDepth) { out.overflow = true; return 'stop'; }
+    st.acc.chain.push(n);
+    st.posLeft = g.rows.get(n).positional;
+    st.name = n;
+    st.i = idx + 1;
+    st.optsDone = false;
+    return 'entered';
   };
-  // The value of option `name` (class `k`) ended at word `i`: the rest attached, else the next word; an option in `repl` declares it as a replacement.
+  // The value of option `name` (class `k`) ended at word `at`: the rest attached, else the next word that is not a redirection; an option in `repl` declares it as a replacement.
   const take = function (st, row, key, name, k, rest, at) {
     if (rest === '') rest = null;
     let valIdx = null, attached = null, next = at + 1, value = null;
     if (rest !== null && (k === 'flag' || k === 'opt' || k === 'amb')) { attached = rest; value = rest; }
     else if (rest !== null) { attached = rest; value = rest; if (k === 'split') st.acc.splits.push(rest); }
     else if (k === 'req' || k === 'split') {
-      if (at + 1 < ws.length) { valIdx = at + 1; value = ws[at + 1]; if (k === 'split') st.acc.splits.push(rw[at + 1]); }
-      next = at + 2;
+      const vi = wgSkipRedirs(rw, at + 1);
+      if (vi < ws.length) { valIdx = vi; value = ws[vi]; if (k === 'split') st.acc.splits.push(rw[vi]); next = vi + 1; }
+      else next = Math.max(vi, at + 2);
     }
-    if (row.repl.indexOf(key) >= 0) st.acc.repls.push(value !== null && value !== '' ? value : '{}');
+    if (row.repl.indexOf(key) >= 0) st.acc.repls.push(value !== null && value !== '' ? value : row.repl_default);
     st.acc.opts.push({ name: name, valIdx: valIdx, attached: attached });
     st.i = next;
   };
@@ -2152,12 +2162,12 @@ function wrapperOptionEnd(words, i, raws) {
     if (w.startsWith('--')) {
       const body = w.slice(2), q = body.indexOf('='), name = q < 0 ? body : body.slice(0, q), eq = q < 0 ? null : body.slice(q + 1);
       const f = wgLong(row, wgLongNames(row), name);
-      if (f === null) return { r: 'unsure', name: '--' + name };
+      if (f === null || f.amb) return { r: 'unsure', name: '--' + name };
       const opt = '--' + f.full;
       if (eq === null && f.cls === 'amb') return { r: 'unsure', name: opt };
       if (eq !== null) {
         if (f.cls === 'split') st.acc.splits.push(eq);
-        if (row.repl.indexOf(f.full) >= 0) st.acc.repls.push(eq === '' ? '{}' : eq);
+        if (row.repl.indexOf(f.full) >= 0) st.acc.repls.push(eq === '' ? row.repl_default : eq);
         st.acc.opts.push({ name: opt, valIdx: null, attached: eq });
         st.i++;
       } else take(st, row, f.full, opt, f.cls, null, st.i);
@@ -2165,10 +2175,8 @@ function wrapperOptionEnd(words, i, raws) {
     }
     if (row.num_opt && w.length > 1 && /^[0-9]+$/.test(w.slice(1))) { st.acc.opts.push({ name: w, valIdx: null, attached: null }); st.i++; return { r: 'done' }; }
     const cs = Array.from(w);
-    let at = 1;
     for (let k = 1; k < cs.length; k++) {
       const c = cs[k], rest = cs.slice(k + 1).join(''), opt = '-' + c, cls = wgLetterClass(row, c);
-      at = k;
       if (cls === null) return { r: 'unsure', name: opt };
       if (cls === 'flag') { st.acc.opts.push({ name: opt, valIdx: null, attached: null }); continue; }
       if (cls === 'amb' && rest === '') return { r: 'unsure', name: opt };
@@ -2176,70 +2184,85 @@ function wrapperOptionEnd(words, i, raws) {
       return { r: 'done' };
     }
     st.i++;
-    return { r: 'done', at: at };
+    return { r: 'done' };
   };
-  // The split options still read after an operand (`flock /tmp/l -c cmd`, `--command=cmd`, `--comm cmd`).
+  // The split options still read after an operand (`flock /tmp/l -c cmd`, `--command=cmd`, `--comm cmd`). true when the parse must stop:
+  // a long word that is an ambiguous prefix of two split options is neither absent (the word is the command) nor one option: overflow.
   const postSplit = function (st, row) {
     const longs = row.post_split.filter(function (s) { return Array.from(s).length !== 1; });
     const shorts = row.post_split.filter(function (s) { return Array.from(s).length === 1; }).join('');
     for (;;) {
-      st.i = wgSkipRedirs(ws, st.i);
-      if (st.i >= ws.length) return;
+      st.i = wgSkipRedirs(rw, st.i);
+      if (st.i >= ws.length) return false;
       const w = ws[st.i];
       if (w.startsWith('--')) {
         const body = w.slice(2), q = body.indexOf('='), name = q < 0 ? body : body.slice(0, q);
         const f = wgLong(row, [['split', longs]], name);
-        if (f === null) return;
+        if (f === null) return false;
+        if (f.amb) { out.overflow = true; return true; }
         if (q >= 0) { st.acc.splits.push(body.slice(q + 1)); st.acc.opts.push({ name: '--' + f.full, valIdx: null, attached: body.slice(q + 1) }); st.i++; }
         else take(st, row, f.full, '--' + f.full, 'split', null, st.i);
         continue;
       }
-      if (w.charAt(0) !== '-' || w.length < 2) return;
+      if (w.charAt(0) !== '-' || w.length < 2) return false;
       const cs = Array.from(w);
       let k, found = -1;
       for (k = 1; k < cs.length; k++) {
         if (shorts.indexOf(cs[k]) >= 0) { found = k; break; }
-        if (row.short_flag.indexOf(cs[k]) < 0) return;
+        if (row.short_flag.indexOf(cs[k]) < 0) return false;
       }
-      if (found < 0) return;
+      if (found < 0) return false;
       for (k = 1; k < found; k++) st.acc.opts.push({ name: '-' + cs[k], valIdx: null, attached: null });
       take(st, row, cs[found], '-' + cs[found], 'split', cs.slice(found + 1).join(''), st.i);
     }
   };
+  // The command word is at `at`: nest or emit. true = the walk is over, false = go on in the nested wrapper.
+  const finish = function (st, at) {
+    const n = nest(st, at);
+    if (n === 'entered') return false;
+    if (n === 'no') emit(st, at);
+    return true;
+  };
   const walk = function (st) {
-    const row = g.rows.has(st.name) ? g.rows.get(st.name) : null;
     for (;;) {
       if (out.overflow) return;
-      st.i = wgSkipRedirs(ws, st.i);
-      if (st.i >= ws.length) { finish(st, ws.length); return; }
+      const row = g.rows.has(st.name) ? g.rows.get(st.name) : null;
+      st.i = wgSkipRedirs(rw, st.i);
+      if (st.i >= ws.length) { if (finish(st, ws.length)) return; continue; }
       const w = ws[st.i];
       if (!st.optsDone) {
         if (w === '--') { st.optsDone = true; st.i++; continue; }
         if (row === null) {
           // a wrapper with no row: a dash word is skipped and takes no value
           if (w.charAt(0) === '-' && w.length > 1) { st.i++; continue; }
-          finish(st, st.i); return;
+          if (finish(st, st.i)) return;
+          continue;
         }
         const s = option(st, row);
         if (s.r === 'done') continue;
         if (s.r === 'unsure') {
-          const at = st.i, a = wgClone(st);
+          const at = st.i;
+          // the pending forks are bounded before this one descends: the readings already out plus the suspended parents plus this one must fit the cap
+          if (out.cands.length + pending + 1 > g.max) { out.overflow = true; return; }
+          const a = wgClone(st);
           a.acc.opts.push({ name: s.name, valIdx: null, attached: null });
           a.i = at + 1;
-          const hasVal = at + 1 < ws.length;
+          const vi = wgSkipRedirs(rw, at + 1);
+          pending++;
           walk(a);
-          if (hasVal) { st.acc.opts.push({ name: s.name, valIdx: at + 1, attached: null }); st.i = at + 2; continue; }
+          pending--;
+          if (vi < ws.length) { st.acc.opts.push({ name: s.name, valIdx: vi, attached: null }); st.i = vi + 1; continue; }
           return;
         }
       }
-      if (row === null) { finish(st, st.i); return; }
+      if (row === null) { if (finish(st, st.i)) return; continue; }
       st.optsDone = true;
-      if (row.assign && wgIsAssign(w)) { st.acc.assigns.push(st.i); st.i++; postSplit(st, row); continue; }
-      if (st.posLeft > 0) { st.posLeft--; st.acc.pos.push(st.i); st.i++; postSplit(st, row); continue; }
-      finish(st, st.i); return;
+      if (row.assign && wgIsAssign(w)) { st.acc.assigns.push(st.i); st.i++; if (postSplit(st, row)) return; continue; }
+      if (st.posLeft > 0) { st.posLeft--; st.acc.pos.push(st.i); st.i++; if (postSplit(st, row)) return; continue; }
+      if (finish(st, st.i)) return;
     }
   };
-  const name = wgBase(ws[i]).toLowerCase();
+  const name = wgFold(wgBase(ws[i]));
   walk({ i: i + 1, optsDone: false, posLeft: g.rows.has(name) ? g.rows.get(name).positional : 0, name: name, acc: { idx: 0, wrapper: name, chain: [name], opts: [], assigns: [], pos: [], splits: [], repls: [] } });
   return out;
 }
