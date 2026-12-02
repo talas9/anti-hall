@@ -85,6 +85,19 @@ pub fn host_op(h: &Harness, env: &EnvMap, call: &HostCall, runner: &dyn Runner) 
     op::run(h, &Table::current(), &req, runner, &tele::FileSink)
 }
 
+/// The admission of an argv the ENGINE built (the poke template `devswarm_act.argv_poke`, not a harness op yet): the safety table
+/// row of `op` for `caller` (and its trust gate) and the deny-list on the whole argv. TODO(#1106): the poke becomes a declared
+/// harness op once a host's poke verb is verified; until then no shipped harness file declares `workspace.poke`.
+pub fn admit_engine_argv(env: &EnvMap, op: &str, argv: &[String], caller: &Caller) -> Result<(), String> {
+    let h = harness_for(env)?;
+    let table = Table::current();
+    safety::admit(&table, &h, op, caller).map_err(|(_, why)| why)?;
+    match safety::denied(&table, argv) {
+        Some(bad) => Err(defaults::render("harness.err_denied", &[("op", &op), ("arg", &bad)])),
+        None => Ok(()),
+    }
+}
+
 /// The op `devswarm_act.host_ops` names for `key` (a hivecontrol verb, or the poke kind).
 pub fn op_for(key: &str) -> Option<&'static str> {
     Some(defaults::raw("devswarm_act.host_ops").str_field(key)).filter(|o| !o.is_empty())

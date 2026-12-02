@@ -271,8 +271,14 @@ impl<'a> Act<'a> {
                 Err(why) => return Report::new(kind, id, &key, Word::Unavailable, json!({"why": why})),
                 Ok(verb) => {
                     spec.args = a.clone();
-                    // TODO(#1106): the poke still runs the engine's own template (`devswarm_act.argv_poke`) until it is a declared op
-                    if !auto.get(1).is_some_and(|p| kind == *p) {
+                    // TODO(#1106): the poke runs the engine's own template (`devswarm_act.argv_poke`) until it is a declared op; it is
+                    // admitted by the safety table row of the poke op (automatic kind, trust gate, deny-list) before the claim
+                    if auto.get(1).is_some_and(|p| kind == *p) {
+                        let op = runner::op_for(kind).unwrap_or_default();
+                        if let Err(why) = runner::admit_engine_argv(&self.env.to_map(), op, a, &self.caller(kind)) {
+                            return Report::new(kind, id, &key, Word::Refused, json!({"why": why}));
+                        }
+                    } else {
                         match self.host_call(kind, &verb, a, spec.cwd.clone()) {
                             Ok(hc) => host = Some(hc),
                             Err(why) => return Report::new(kind, id, &key, Word::Unavailable, json!({"why": why})),
