@@ -12,6 +12,12 @@ fn quote(id: &str) -> String {
     format!("\"{}\"", id.replace('"', "\"\""))
 }
 
+/// A mapped field's projection, including any configured length-only read.
+fn projection(s: &SqlSource, field: &str, col: &str) -> String {
+    let value = if s.length_of.iter().any(|f| f == field) { format!("length({})", quote(col)) } else { quote(col) };
+    format!("{value} AS {}", quote(field))
+}
+
 /// The SELECT a source reads, and its bound values, in order.
 pub fn select(s: &SqlSource) -> (String, Vec<String>) {
     select_present(s, None)
@@ -25,7 +31,7 @@ pub fn select_present(s: &SqlSource, present: Option<&[String]>) -> (String, Vec
     // SQLite column names are case-insensitive: `prurl` in the table is `prUrl` in the map
     let has = |col: &str| present.is_none_or(|p| p.iter().any(|c| c.eq_ignore_ascii_case(col)));
     let cols: Vec<String> =
-        s.columns.iter().map(|(field, col)| if has(col) { format!("{} AS {}", q(col), q(field)) } else { format!("NULL AS {}", q(field)) }).collect();
+        s.columns.iter().map(|(field, col)| if has(col) { projection(s, field, col) } else { format!("NULL AS {}", q(field)) }).collect();
     let mut sql = format!("SELECT {} FROM {}", cols.join(", "), q(&s.table));
     let binds: Vec<String> = s.where_eq.values().cloned().collect();
     if !s.where_eq.is_empty() {
@@ -90,10 +96,7 @@ pub fn pick(s: &SqlSource, want: &[&str], have: &[String], key: &[(&str, Cmp)]) 
     if fields.is_empty() {
         return None;
     }
-    let list: Vec<String> = fields
-        .iter()
-        .filter_map(|f| col(f).map(|c| if s.length_of.iter().any(|l| l == f) { format!("length({}) AS {}", q(c), q(f)) } else { format!("{} AS {}", q(c), q(f)) }))
-        .collect();
+    let list: Vec<String> = fields.iter().filter_map(|f| col(f).map(|c| projection(s, f, c))).collect();
     let mut sql = format!("SELECT {} FROM {}", list.join(", "), q(&s.table));
     let mut conds: Vec<(String, Cmp)> = s.where_eq.keys().map(|c| (q(c), Cmp::Eq)).collect();
     conds.extend(key.iter().map(|(f, cmp)| (q(s.columns.get(*f).map_or(*f, String::as_str)), *cmp)));
@@ -148,6 +151,36 @@ pub fn read(name: &str, s: &SqlSource, env: &EnvMap) -> Result<Vec<Value>, Strin
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn generic_read_returns_lengths_for_length_of_fields() {
+        crate::defaults::init().unwrap();
+        let dir = crate::testtmp::path(format!("harness-sql-length-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("app.db");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch("CREATE TABLE terminals(id INT, initialPrompt TEXT); INSERT INTO terminals VALUES(1, 'secret 🦀'), (2, ''), (3, NULL);").unwrap();
+        drop(conn);
+        let source = SqlSource {
+            db: vec![],
+            db_env: Some("HARNESS_TEST_DB".into()),
+            table: "terminals".into(),
+            columns: BTreeMap::from([("id".into(), "id".into()), ("prompt".into(), "initialPrompt".into()), ("missing".into(), "absent".into())]),
+            where_eq: BTreeMap::new(),
+            order_by: Some("id".into()),
+            length_of: vec!["prompt".into(), "missing".into()],
+        };
+        let env: EnvMap = [("HARNESS_TEST_DB".into(), db.display().to_string())].into();
+        assert!(select(&source).0.contains(r#"length("initialPrompt") AS "prompt""#));
+        assert_eq!(
+            read("terminals", &source, &env).unwrap(),
+            vec![
+                serde_json::json!({"id": 1, "prompt": 8, "missing": null}),
+                serde_json::json!({"id": 2, "prompt": 0, "missing": null}),
+                serde_json::json!({"id": 3, "prompt": null, "missing": null}),
+            ]
+        );
+    }
 
     #[test]
     fn the_select_quotes_every_identifier_binds_every_value_and_reads_read_only() {
