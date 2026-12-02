@@ -105,6 +105,10 @@ pub struct Detect {
     /// Variables that, equal to a value, detect the harness.
     #[serde(default)]
     pub env_equals: Vec<EnvEquals>,
+    /// Variables that, set and non-blank and NOT equal (ASCII case-insensitively) to a value, detect the harness: a path-valued
+    /// override whose disabling word (`off`) must not count as presence.
+    #[serde(default)]
+    pub env_set_unless: Vec<EnvEquals>,
     /// Files whose existence detects the harness (`~/` is the home directory).
     #[serde(default)]
     pub file_exists: Vec<String>,

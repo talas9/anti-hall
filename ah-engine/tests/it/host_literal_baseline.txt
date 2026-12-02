@@ -8,4 +8,3 @@ crates/ah-mesh/src/dssup/recon/sweep/probe.rs	1
 crates/ah-mesh/src/meshw/archiveverb.rs	2
 crates/ah-mesh/src/meshw/dsbverbs.rs	4
 crates/ah-mesh/src/meshw/hivecontrol.rs	18
-crates/ah-mesh/src/meshw/pull.rs	2

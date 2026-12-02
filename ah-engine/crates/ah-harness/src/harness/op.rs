@@ -59,6 +59,19 @@ pub struct Outcome {
     pub detail: String,
     /// The argv run (empty when refused before rendering).
     pub argv: Vec<String>,
+    /// The host's stdout as printed (kept on a non-zero exit and on a kill: a destructive read cannot be repeated, so a caller
+    /// that must log the raw bytes before parsing them reads them here).
+    pub raw: String,
+    /// The host's stderr.
+    pub stderr: String,
+    /// The exit code of a host process that exited.
+    pub status: Option<i32>,
+    /// The signal that ended the host process (none: it exited, or never ran).
+    pub signal: Option<i32>,
+    /// The host printed more than the output cap on stdout: `raw` holds only the start.
+    pub capped: bool,
+    /// The host printed more than the output cap on stderr: `stderr` holds only the start (`raw` is whole unless `capped`).
+    pub stderr_capped: bool,
 }
 
 fn err(kind: ErrorKind, detail: String) -> Outcome {
@@ -147,18 +160,18 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
             return Outcome { argv: rendered.argv, ..err(ErrorKind::Unsupported, defaults::render("harness.err_version_low", &[("op", &name), ("want", &w), ("have", &hv)])) };
         }
     }
-    let res = runner.run(&RunSpec {
+    let res = runner.run_env(&RunSpec {
         bin: bin.map(|b| b.display().to_string()),
         args: rendered.argv.clone(),
         cwd: req.cwd.clone(),
         timeout_ms: rendered.timeout_ms,
         stdin: rendered.stdin.clone(),
         ..RunSpec::default()
-    });
+    }, req.env);
     let parsed: Option<Result<Parsed, String>> = op.parse.as_ref().filter(|_| !res.missing && !res.timed_out && !res.stdout.trim().is_empty()).map(|p| parse::parse(f, p, &res.stdout));
     let doc = parsed.as_ref().and_then(|p| p.as_ref().ok()).and_then(|p| p.doc.clone());
     let mut kind = errors::classify(class, &op.errors, &f.errors, &res, doc.as_ref());
-    let mut out = Outcome { argv: rendered.argv, ..Outcome::default() };
+    let mut out = Outcome { argv: rendered.argv, raw: res.stdout.clone(), stderr: res.stderr.clone(), status: res.status, signal: res.signal, capped: res.truncated, stderr_capped: res.stderr_truncated, ..Outcome::default() };
     match parsed {
         Some(Ok(p)) => {
             if kind.is_none() && !p.ok {

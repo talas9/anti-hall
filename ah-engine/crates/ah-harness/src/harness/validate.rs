@@ -160,6 +160,38 @@ fn ident_ok(file: &str, source: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A guard entry is plain words (letters, digits, `-`, `_`, `.`, `:`, `=`) separated by single spaces: it is matched against argv words.
+fn guard_words_ok(entry: &str) -> bool {
+    !entry.is_empty()
+        && entry.split(' ').all(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '=')))
+}
+
+fn guards_ok(file: &str, g: &std::collections::BTreeMap<String, Vec<String>>) -> Result<(), String> {
+    let keys = defaults::list("harness.guard_keys");
+    let rules = defaults::list("harness.guard_rule_keys");
+    let (cli, safe) = (defaults::text("harness.guard_cli_key"), defaults::text("harness.guard_safe_key"));
+    for (k, entries) in g {
+        if !keys.iter().any(|a| a == k) {
+            return Err(defaults::render("harness.err_guards_key", &[("file", &file), ("key", k)]));
+        }
+        for e in entries {
+            if !guard_words_ok(e) {
+                return Err(defaults::render("harness.err_guards_entry", &[("file", &file), ("key", k), ("entry", e)]));
+            }
+            if k == safe && !e.starts_with('-') {
+                return Err(defaults::render("harness.err_guards_flag", &[("file", &file), ("entry", e)]));
+            }
+            if k == cli && (e.contains(' ') || e.starts_with('-')) {
+                return Err(defaults::render("harness.err_guards_entry", &[("file", &file), ("key", k), ("entry", e)]));
+            }
+        }
+    }
+    if rules.iter().any(|r| g.get(*r).is_some_and(|v| !v.is_empty())) && g.get(cli).is_none_or(|v| v.is_empty()) {
+        return Err(defaults::render("harness.err_guards_cli", &[("file", &file)]));
+    }
+    Ok(())
+}
+
 /// Check `f`, read from `file`, as harness `name`.
 pub fn check(file: &str, name: &str, f: &File, table: &Table) -> Result<(), String> {
     if f.harness.name != name {
@@ -170,6 +202,7 @@ pub fn check(file: &str, name: &str, f: &File, table: &Table) -> Result<(), Stri
         return Err(defaults::render("harness.err_version", &[("file", &file), ("have", &f.harness.schema_version), ("want", &want)]));
     }
     bin_ok(file, &f.harness.bin)?;
+    guards_ok(file, &f.guards)?;
     for (op_name, op) in &f.ops {
         op_ok(file, op_name, op, f, table)?;
     }
