@@ -36,7 +36,6 @@ working", "write a handover") and the matching skill is picked.
 | `defects` | "File an anti-hall bug", "did they fix my report" | Files and tracks reports about anti-hall itself. |
 | `jev` | "Activate jev", "jev report" | Sets up and reports on the optional Jev classifier. |
 | `devswarm` | Using DevSwarm workspaces | Explains and tunes the optional DevSwarm integration. See [DevSwarm](devswarm.md). |
-| `harness` | "Which harness", "harness trust", "add a harness" | Explains the host-orchestrator seam (DevSwarm, Orca, your own): harness files, detection, the trust gate. |
 
 ## On Codex
 
