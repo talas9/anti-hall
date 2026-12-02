@@ -846,7 +846,7 @@ fn gated_call(inv: &Inv, runner: &dyn Runner, verb: &str, args: &[&str], timeout
         let error = defaults::render("devswarm_recon.msg_capability_dormant", &[("name", &name), ("reason", &reason)]);
         return hivecontrol::Full { call: hivecontrol::Call { error, ..hivecontrol::Call::default() }, ..hivecontrol::Full::default() };
     }
-    hivecontrol::call_full(args, &inv.env, Some(&inv.cwd), timeout)
+    hivecontrol::call_op(args, &inv.env, Some(&inv.cwd), timeout, crate::harness::safety::Caller::Agent)
 }
 
 // ---- after the create ----------------------------------------------------------------------------------------------------

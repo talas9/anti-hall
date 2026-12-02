@@ -171,7 +171,7 @@ fn archive_call(inv: &Inv, target: &str, cwd: &str) -> Call {
     let once = || -> Call {
         let mut args: Vec<&str> = defaults::list("devswarm_cli.hc_archive_args");
         args.push(target);
-        let f = hivecontrol::call_full(&args, &inv.env, Some(cwd), defaults::millis("devswarm_cli.app_archive_timeout_ms"));
+        let f = hivecontrol::call_op(&args, &inv.env, Some(cwd), defaults::millis("devswarm_cli.app_archive_timeout_ms"), crate::harness::safety::Caller::Agent);
         if f.call.ok {
             let body = OVal::parse(&f.call.raw);
             if matches!(body.as_ref().and_then(|b| b.get("archived")), Some(OVal::Bool(false))) {

@@ -155,7 +155,7 @@ value = ["workspace", "merge-into-source"]
 
 [devswarm_act.host_ops]
 doc = "The harness op (engine/defaults/harness/<name>.toml, T-119 #1106) each action runs through, by hivecontrol verb of the decision's argv (and `poke` for the poke kind). The decision argv is bound to that op's argv template; the harness renders, admits (engine safety table harness_ops.toml, trust gate) and runs it. A verb with no entry runs nothing (unavailable)."
-value = { archive = "workspace.archive", delete = "workspace.delete", create = "workspace.create", "update-title" = "workspace.set_title", "check-merge" = "workspace.merge_check", "merge-into-source" = "workspace.merge" }
+value = { archive = "workspace.archive", delete = "workspace.delete", create = "workspace.create", "update-title" = "workspace.set_title", "check-merge" = "workspace.merge_check", "merge-into-source" = "workspace.merge", list = "workspace.list" }
 
 [devswarm_act.archive_retry_re]
 doc = "A failed archive whose error matches this (case-insensitive) is retried once: the known-flaky terminal confirmation."
