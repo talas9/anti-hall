@@ -1495,6 +1495,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.eg_plan_mode` | `plan` |  |  | The permission mode in which non-source files may be edited. |
 | `command.eg_plans_rel` | `.claude/plans` |  |  | The host's plan directory under the home directory. |
 | `command.eg_project_deny_segments` | `.git, .anti-hall, .claude, .codex, .husky, .githooks` |  |  | Path segments the per-project edit allowlist never reaches. |
+| `command.env_value_flags` | `-u, -C, -S, --unset, --chdir, --split-string` |  |  | env options that take a separate value. |
 | `command.file_read_verbs` | `12 items` |  |  | Verbs that read file contents (the raw DevSwarm inbox read guard). |
 | `command.gcloud_boolean_flags` | `--quiet, --uri` |  |  | gcloud flags without a value the read-only grammar accepts. |
 | `command.gcloud_inspect_verbs` | `describe, list, get, get-value, view, read` |  |  | gcloud command-path verbs that read only. |
@@ -1698,6 +1699,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.whole_command_clis` | `12 items` |  |  | CLIs whose whole-command read-only form (version query or gcloud read piped to a closed sink) is light. |
 | `command.wrappers` | `18 items` |  |  | Words skipped when finding a segment's effective verb. |
 | `command.write_target_unknowable` | `$`*?[]{}` |  |  | A write target containing one of these characters cannot be resolved and is skipped. |
+| `command.xargs_value_flags` | `16 items` |  |  | xargs options that take a separate value. |
 
 ### flags.toml / docs
 

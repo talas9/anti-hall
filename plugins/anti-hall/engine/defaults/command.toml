@@ -40,6 +40,14 @@ value = [
   "--other-user", "--host",
 ]
 
+[command.env_value_flags]
+doc = "env options that take a separate value."
+value = ["-u", "-C", "-S", "--unset", "--chdir", "--split-string"]
+
+[command.xargs_value_flags]
+doc = "xargs options that take a separate value."
+value = ["-n", "-L", "-P", "-s", "-I", "-E", "-d", "-a", "--max-args", "--max-lines", "--max-procs", "--max-chars", "--replace", "--eof", "--delimiter", "--arg-file"]
+
 [command.timeout_value_flags]
 doc = "timeout options that take a value."
 value = ["-s", "--signal", "-k", "--kill-after"]

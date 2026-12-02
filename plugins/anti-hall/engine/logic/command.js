@@ -1163,7 +1163,7 @@ function detectHivectlMessageSend(command, depth) {
 // directly, separated only by flags (`orca --json orchestration check`), so words inside a message body or later arguments never match. An entry
 // word starting with a dash is a flag that must be present (`--ack`). A consuming read holds unless a `consuming_read_safe_flags` flag is
 // present, except an entry that itself names a flag, which holds whatever else is there. A flag counts only before a `--` separator, never as the
-// value of a `value_flags` flag, and never as `--flag=false|0|no|off`. A --help / -h segment never holds.
+// value of a `value_flags` flag, and never as `--flag=false|0|no|off`. A real --help / -h option (same flag rules) never holds.
 // Returns { kind: 'destructive' | 'focus_steal' | 'consuming_read', entry, flagged } or null. Unwraps bash -c, eval and substitutions like the others.
 function hostGuardSplit(entry) {
   const words = String(entry).split(/\s+/).filter(Boolean);
@@ -1206,9 +1206,10 @@ function detectHostCommandGuard(command, rules, depth) {
   let found = null;
   for (const seg of splitSegments(command)) {
     const dequoted = dequoteSegment(seg);
-    if (cli.indexOf(effectiveVerb(dequoted)) >= 0 && !hivectlSegmentHasHelpFlag(seg)) {
+    if (cli.indexOf(effectiveVerb(dequoted)) >= 0) {
       const all = tokenizeQuoted(seg);
       const toks = all.slice(effectiveVerbIndex(all) + 1);
+      if (hostGuardHasFlag(toks, '--help', valueFlags) || hostGuardHasFlag(toks, '-h', valueFlags)) continue;
       for (const kind of ['destructive', 'focus_steal', 'consuming_read']) {
         for (const entry of list(kind)) {
           const m = hostGuardSplit(entry);
@@ -1625,7 +1626,11 @@ function effectiveVerbIndex(tokens) {
       }
     } else if (word === 'env') {
       while (idx < tokens.length &&
-             (RX29.test(tokens[idx]) || tokens[idx].startsWith('-'))) idx++;
+             (RX29.test(tokens[idx]) || tokens[idx].startsWith('-'))) {
+        const f = tokens[idx]; idx++;
+        if (f === '--') break;
+        if (T.envValue.has(f) && idx < tokens.length) idx++;
+      }
     } else if (word === 'timeout') {
       while (idx < tokens.length && tokens[idx].startsWith('-')) {
         const f = tokens[idx]; idx++;
@@ -1650,7 +1655,11 @@ function effectiveVerbIndex(tokens) {
     } else if (word === 'xargs') {
       // xargs [-n N] [-I repl] [-P N] ... command. Best-effort: skip leading
       // flag tokens so the wrapped runner (e.g. `xargs pytest`) is found.
-      while (idx < tokens.length && tokens[idx].startsWith('-')) idx++;
+      while (idx < tokens.length && tokens[idx].startsWith('-')) {
+        const f = tokens[idx]; idx++;
+        if (f === '--') break;
+        if (T.xargsValue.has(f) && idx < tokens.length) idx++;
+      }
     }
   }
   return idx;
