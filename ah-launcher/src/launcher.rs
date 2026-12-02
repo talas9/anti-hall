@@ -533,31 +533,51 @@ impl L {
         Some(0)
     }
 
+    /// Missing verified defaults use the existing command-risk classifier. Direct file writes remain held while
+    /// the edit guards cannot load; advisory events and benign tool calls pass with one recovery notice per session.
+    fn defaults_unavailable(&self, err: &[u8]) -> i32 {
+        self.log_line("defaults_unavailable");
+        let writing = self.guard
+            && json_str_field(&self.payload, "tool_name").is_some_and(|tool| {
+                self.s.list("dispatch.defaults_unavailable_write_tools").contains(&tool)
+            });
+        if writing || limits::muted(|| self.capacity_decide(true, true)) {
+            write_out(b"", err);
+            say(&self.key("msg.defaults_unavailable_hold"));
+            return 2;
+        }
+        self.session_notice(
+            "msg.defaults_unavailable_notice",
+            "files.defaults_unavailable_notice",
+            &[("event", &self.event)],
+        );
+        0
+    }
+
     /// #882: no engine answer for lack of capacity (a cold start not up in time, the wall-clock backstop of a late engine): a guard
     /// call in a hold class of `dispatch.capacity_hold` (a push, a merge, a recursive delete, a deploy) is held with the engine's own
     /// reason and retry hint (`dispatch.msg_capacity_hold`), as the engine's client holds it (`dispatch::capacity_held`), never let
     /// through unchecked. Anything else, an unreadable payload or config, or `dispatch.failure_mode` `capacity` not open passes.
     fn capacity_held(&self) -> bool {
-        self.capacity_decide(false)
+        self.capacity_decide(false, false)
     }
 
     /// T-102: whether [`Self::capacity_held`] would hold this call, without holding it (no counter, no output).
     fn capacity_risky(&self) -> bool {
-        limits::muted(|| self.capacity_decide(true))
+        limits::muted(|| self.capacity_decide(true, false))
     }
 
     /// The hold decision of [`Self::capacity_held`]; `peek` answers it without the hold's counters, log line and output.
-    fn capacity_decide(&self, peek: bool) -> bool {
-        let open = self
-            .s
-            .shipped("dispatch.failure_mode")
+    fn capacity_decide(&self, peek: bool, allow_recovery: bool) -> bool {
+        let setting = |key| self.s.shipped(key).or_else(|| allow_recovery.then(|| builtin::capacity(key)).flatten());
+        let open = setting("dispatch.failure_mode")
             .and_then(|v| v.get("capacity"))
             .and_then(|v| v.as_str())
             == Some("open");
         if !self.guard || !open {
             return false;
         }
-        let Some(cfg) = self.s.shipped("dispatch.capacity_hold") else {
+        let Some(cfg) = setting("dispatch.capacity_hold") else {
             return false;
         };
         let Ok(p) = serde_json::from_slice::<serde_json::Value>(&self.payload) else {
@@ -585,7 +605,12 @@ impl L {
         // #907: the command read the way the shell reads it (in-word quotes and backslashes gone, only an unquoted separator splits,
         // the free text of a gh pr/issue/release command blanked), as dispatch::capacity_decide; a command it can not balance is held
         // under `unreadable` (#918 review: the quote-blind raw text alone would let any such tail switch the reading off)
-        let ncfg = Self::capacity_norm_cfg(cfg);
+        let ncfg = Self::capacity_norm_cfg(cfg).map(|mut parsed| {
+            if allow_recovery {
+                parsed.ro_verbs.extend(self.s.list("dispatch.defaults_recovery_verbs"));
+            }
+            parsed
+        });
         let mut norm = ncfg
             .as_ref()
             .and_then(|c| shellwords::normalise(command, c));
@@ -1475,9 +1500,7 @@ impl L {
                 if code == defer
                     && err.split(|byte| *byte == b'\n').any(|line| builtin::text("launcher.defaults_unavailable_marker").is_some_and(|marker| line == marker.as_bytes())) =>
             {
-                self.log_line("defaults_unavailable");
-                write_out(b"", &err);
-                2
+                self.defaults_unavailable(&err)
             }
             Run::Exited { code, .. } if code == defer => self.handed_back(),
             Run::Exited {

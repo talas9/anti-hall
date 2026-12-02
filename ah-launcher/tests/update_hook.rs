@@ -234,3 +234,21 @@ fn a_dry_automatic_update_names_its_decision_and_a_real_one_stays_silent() {
     let (code, out) = run(&[]);
     assert_eq!((code, out.trim()), (0, ""), "a real automatic run is silent");
 }
+
+#[test]
+fn a_failed_store_materialization_names_the_file_and_preserves_the_installed_engine() {
+    let (e, engine, _hook, real) = setup("uh-store-diagnostic");
+    let before = std::fs::read(&engine).unwrap();
+    let (tgz, _sha) = archive(&e, &real);
+    let candidate = e.path("pkg/ah-engine-v3.0.0-x86_64-unknown-linux-gnu/ah-engine");
+    exe(&candidate, b"#!/bin/sh\nif [ \"$1\" = config ] && [ \"$2\" = materialize ]; then echo 'defaults.pristine.d/objects: engine.toml' >&2; exit 1; fi\n[ \"$1\" = version ] && echo 3.0.0\nexit 0\n");
+    assert!(Command::new("tar").arg("-czf").arg(&tgz).arg("-C").arg(e.path("pkg")).arg("ah-engine-v3.0.0-x86_64-unknown-linux-gnu").status().unwrap().success());
+    let digest = Command::new("shasum").args(["-a", "256"]).arg(&tgz).output().unwrap();
+    let sha = String::from_utf8_lossy(&digest.stdout).split_whitespace().next().unwrap().to_string();
+    let (code, out) = update(&e, &["--from", tgz.to_str().unwrap(), "--sha256", &sha, "--no-restart"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("engine.toml"), "the failed defaults filename must reach the operator: {out}");
+    assert_eq!(std::fs::read(engine).unwrap(), before);
+    let log = std::fs::read_to_string(e.state.join("update.log")).unwrap();
+    assert!(log.contains("engine.toml"), "the materialization diagnostic must be retained: {log}");
+}

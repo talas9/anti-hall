@@ -54,6 +54,9 @@ pub const NUMS: &[(&str, u64)] = &[
 ];
 
 pub const STRS: &[(&str, &str)] = &[
+    ("files.defaults_unavailable_notice", "defaults-unavailable.notice"),
+    ("msg.defaults_unavailable_notice", "anti-hall: verified defaults are unavailable; this benign {event} call passed unchecked. Run `ah-engine doctor --fix --only defaults-store-restore` to restore the verified defaults store. Risky commands and file writes remain held until repair succeeds."),
+    ("msg.defaults_unavailable_hold", "anti-hall: verified defaults are unavailable; this risky call is held. Run `ah-engine doctor --fix --only defaults-store-restore` to restore the verified defaults store, then retry."),
     // Fixed wire bytes shared with ah-core bootstrap, independent of editable launcher settings.
     ("launcher.defaults_unavailable_marker", "defaults_no_pristine"),
     ("msg.launcher_st_unusable", "unusable: {files}"),
@@ -355,6 +358,8 @@ pub const TABLES: &[(&str, &[(&str, u64)])] = &[
 ];
 
 pub const LISTS: &[(&str, &[&str])] = &[
+    ("dispatch.defaults_recovery_verbs", &["doctor --fix !--apply", "doctor --repair !--apply"]),
+    ("dispatch.defaults_unavailable_write_tools", &["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch"]),
     ("cli.help_flags", &["--help", "-h"]),
     (
         "launcher.plugin_root_envs",
@@ -445,4 +450,16 @@ pub fn list_table(key: &str, field: &str) -> Option<&'static [&'static str]> {
 
 pub fn list(key: &str) -> Option<&'static [&'static str]> {
     LISTS.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+}
+
+/// Release-generated command-risk settings for the missing-defaults path, used when the disk classifier is unreadable.
+/// Values come from the same shipped TOML as the ordinary classifier and are checked for equality in the builtin test.
+pub fn capacity(key: &str) -> Option<&'static toml::Value> {
+    static DEFAULTS: std::sync::OnceLock<Option<toml::Table>> = std::sync::OnceLock::new();
+    let table = DEFAULTS.get_or_init(|| include_str!(concat!(env!("OUT_DIR"), "/capacity-defaults.toml")).parse().ok()).as_ref()?;
+    let mut value = table.get("dispatch")?;
+    for segment in key.strip_prefix("dispatch.")?.split('.') {
+        value = value.get(segment)?;
+    }
+    value.get("value")
 }

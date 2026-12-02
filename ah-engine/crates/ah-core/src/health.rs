@@ -146,7 +146,7 @@ fn event_line(kind: &str, code: &str, detail: &str) -> String {
 /// The event log's lock file: appends hold it shared, the trim holds it exclusive, so a trim never drops a line another
 /// process appended between its read and its replace (review finding 9).
 fn log_lock(log: &std::path::Path) -> Option<std::fs::File> {
-    std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(crate::paths::lock_for(log)).ok()
+    regular_file(&crate::paths::lock_for(log), std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)).ok()
 }
 
 /// Takes or releases an advisory flock lock on an open file; returns whether the call succeeded.
@@ -190,33 +190,51 @@ fn append_to(p: &std::path::Path, line: &str) -> std::io::Result<()> {
     let lock = log_lock(p);
     // an unlockable log is still appended to, only unordered against a trim
     let _shared = lock.as_ref().is_some_and(|l| flock(l, libc::LOCK_SH));
-    std::fs::OpenOptions::new().create(true).append(true).open(p)?.write_all(line.as_bytes())
+    regular_file(p, std::fs::OpenOptions::new().create(true).append(true))?.write_all(line.as_bytes())
 }
 
-/// Append a bootstrap diagnostic with limits recovered independently of a running defaults snapshot.
-/// Without a recoverable policy, retain a previous and current record as recovery slots.
-pub(crate) fn append_defaults_failure(p: &std::path::Path, line: &str, policy: Option<(u64, usize)>) -> std::io::Result<()> {
-    let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(p.with_file_name(crate::bootstrap::DEFAULTS_EVENT_LOCK_FILE))?;
+/// Open only a regular leaf, without following a link or blocking on a special file.
+fn regular_file(path: &std::path::Path, options: &mut std::fs::OpenOptions) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, path.display().to_string()));
+    }
+    Ok(file)
+}
+
+/// Append a bootstrap diagnostic under verified rotation settings. The independent release recovery cap permits bounded
+/// appends while rotation settings are unavailable. With no configured cap, preserve the log and leave stderr as evidence.
+pub(crate) fn append_defaults_failure(p: &std::path::Path, line: &str, policy: Option<(u64, usize)>, fallback_cap: Option<u64>) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let lock = regular_file(&p.with_file_name(crate::bootstrap::DEFAULTS_EVENT_LOCK_FILE), std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true))?;
     if !flock(&lock, libc::LOCK_EX) {
         return Err(std::io::Error::last_os_error());
     }
-    let keep = match policy {
-        Some((cap, keep)) if std::fs::metadata(p).is_ok_and(|m| m.len() > cap) => Some(keep),
-        Some(_) => None,
-        None => Some(1), // recovery layout: previous record followed by the current record
-    };
-    if let Some(keep) = keep {
-        let old = match std::fs::read_to_string(p) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => return Err(e),
-        };
+    let cap = policy.map(|(cap, _)| cap).or(fallback_cap).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, p.display().to_string()))?;
+    let mut log = regular_file(p, std::fs::OpenOptions::new().create(true).read(true).append(true))?;
+    let len = log.metadata()?.len();
+    if let Some((_, keep)) = policy.filter(|(cap, _)| len > *cap) {
+        let mut old = String::new();
+        log.seek(SeekFrom::Start(0))?;
+        log.read_to_string(&mut old)?;
         let retained = log_tail(&old, keep);
         let content = if retained.is_empty() { line.to_string() } else { format!("{retained}\n{line}") };
-        let style = crate::atomic::Style { bootstrap: true, ..crate::atomic::Style::default() };
-        return crate::atomic::write_styled(p, content, style);
+        let mut name = p.as_os_str().to_os_string();
+        name.push(format!(".{}.{}{}", std::process::id(), now_ms(), crate::bootstrap::TMP_SUFFIX));
+        let tmp = PathBuf::from(name);
+        let mut stage = regular_file(&tmp, std::fs::OpenOptions::new().create_new(true).write(true))?;
+        let staged = stage.write_all(content.as_bytes()).and_then(|()| stage.sync_all());
+        if let Err(error) = staged {
+            crate::discard::harmless(std::fs::remove_file(&tmp)); // keep: remove only the staging file this call created
+            return Err(error);
+        }
+        return crate::atomic::replace(&tmp, p, crate::atomic::Style { bootstrap: true, ..crate::atomic::Style::default() });
     }
-    std::fs::OpenOptions::new().create(true).append(true).open(p)?.write_all(line.as_bytes())
+    if policy.is_none() && len.saturating_add(line.len() as u64) > cap {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, p.display().to_string()));
+    }
+    log.write_all(line.as_bytes())
 }
 
 /// Append `ts<TAB>kind<TAB>code<TAB>detail`. The log is trimmed to its last `health.log_keep_lines` lines once it passes
@@ -654,11 +672,12 @@ pub fn peer_progress(pid: u32) -> Option<Duration> {
     let p = state_file("heartbeat_peers");
     let raw = std::fs::read_to_string(&p).ok()?;
     let age = std::fs::metadata(&p).and_then(|m| m.modified()).ok()?.elapsed().unwrap_or_default();
-    raw.lines().find_map(|l| {
-        let (who, ms) = l.split_once(' ')?;
-        (who.trim().parse::<u32>().ok()? == pid).then(|| ms.trim().parse::<u64>().ok()).flatten()
-    })
-    .map(|ms| Duration::from_millis(ms) + age)
+    raw.lines()
+        .find_map(|l| {
+            let (who, ms) = l.split_once(' ')?;
+            (who.trim().parse::<u32>().ok()? == pid).then(|| ms.trim().parse::<u64>().ok()).flatten()
+        })
+        .map(|ms| Duration::from_millis(ms) + age)
 }
 
 /// One reading of the daemon's heartbeat.
@@ -1558,23 +1577,68 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("defaults.events.log");
         std::fs::write(&log, "first\n").unwrap();
-        append_defaults_failure(&log, "second\n", Some((20, 1))).unwrap();
+        append_defaults_failure(&log, "second\n", Some((20, 1)), None).unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "first\nsecond\n");
-        append_defaults_failure(&log, "third\n", Some((1, 1))).unwrap();
+        append_defaults_failure(&log, "third\n", Some((1, 1)), None).unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "second\nthird\n");
         crate::discard::harmless(std::fs::remove_dir_all(dir));
     }
 
     #[test]
-    fn defaults_failures_keep_previous_and_current_without_any_policy_source() {
+    fn defaults_failures_keep_all_history_without_rotation_policy() {
         let dir = crate::testtmp::path(format!("ah-defaults-failures-recovery-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("defaults.events.log");
         std::fs::write(&log, "first\n").unwrap();
-        append_defaults_failure(&log, "second\n", None).unwrap();
+        append_defaults_failure(&log, "second\n", None, Some(defaults::num("health.log_cap"))).unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "first\nsecond\n");
-        append_defaults_failure(&log, "third\n", None).unwrap();
-        assert_eq!(std::fs::read_to_string(&log).unwrap(), "second\nthird\n");
+        append_defaults_failure(&log, "third\n", None, Some(defaults::num("health.log_cap"))).unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "first\nsecond\nthird\n");
+        crate::discard::harmless(std::fs::remove_dir_all(dir));
+    }
+
+    #[test]
+    fn defaults_failure_fallback_cap_bounds_append_without_discarding_history() {
+        let dir = crate::testtmp::path(format!("ah-defaults-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("defaults.events.log");
+        let old = "first\nsecond\n";
+        std::fs::write(&log, old).unwrap();
+        assert!(append_defaults_failure(&log, "third\n", None, Some(old.len() as u64)).is_err());
+        assert_eq!(std::fs::read_to_string(log).unwrap(), old);
+        crate::discard::harmless(std::fs::remove_dir_all(dir));
+    }
+
+    #[test]
+    fn defaults_failure_without_any_configured_cap_preserves_evidence() {
+        let dir = crate::testtmp::path(format!("ah-defaults-no-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("defaults.events.log");
+        std::fs::write(&log, "first\n").unwrap();
+        assert!(append_defaults_failure(&log, "second\n", None, None).is_err());
+        assert_eq!(std::fs::read_to_string(log).unwrap(), "first\n");
+        crate::discard::harmless(std::fs::remove_dir_all(dir));
+    }
+
+    #[test]
+    fn defaults_failure_rejects_a_non_regular_log() {
+        let dir = crate::testtmp::path(format!("ah-defaults-log-kind-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("defaults.events.log");
+        std::os::unix::fs::symlink("unrelated-missing-file", &log).unwrap();
+        assert!(append_defaults_failure(&log, "first\n", Some((100, 2)), None).is_err());
+        assert!(!dir.join("unrelated-missing-file").exists());
+        crate::discard::harmless(std::fs::remove_dir_all(dir));
+    }
+
+    #[test]
+    fn defaults_failure_rejects_a_non_regular_lock() {
+        let dir = crate::testtmp::path(format!("ah-defaults-lock-kind-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("defaults.events.log");
+        std::os::unix::fs::symlink("unrelated-missing-file", dir.join(crate::bootstrap::DEFAULTS_EVENT_LOCK_FILE)).unwrap();
+        assert!(append_defaults_failure(&log, "first\n", Some((100, 2)), None).is_err());
+        assert!(!dir.join("unrelated-missing-file").exists());
         crate::discard::harmless(std::fs::remove_dir_all(dir));
     }
 

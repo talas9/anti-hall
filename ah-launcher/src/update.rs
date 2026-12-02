@@ -1230,7 +1230,19 @@ impl U<'_> {
         let (root_env, dir_env) = (self.s.text("env.plugin_root"), self.s.text("env.dir"));
         let envs = [(root_env.as_str(), root), (dir_env.as_str(), self.dir.as_path())];
         let argv = vec![engine.display().to_string(), "config".to_string(), "materialize".to_string()];
-        matches!(self.run_in(&argv, &envs, None, self.limit), Ran::Done(0))
+        let out = self.tmp.join("materialize.out");
+        let passed = matches!(self.run_in(&argv, &envs, Some(&out), self.limit), Ran::Done(0));
+        if !passed {
+            let detail = fs::read_to_string(&out).unwrap_or_else(|error| error.to_string());
+            if detail.trim().is_empty() {
+                self.say(&format!("{}: {}", engine.display(), argv[1..].join(" ")));
+            } else {
+                for line in detail.lines() {
+                    self.say(line);
+                }
+            }
+        }
+        passed
     }
 
     fn update(&mut self) -> i32 {

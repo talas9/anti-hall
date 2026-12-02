@@ -1461,7 +1461,7 @@ value = ["flags.toml", "roles.toml", "script.toml", "telemetry.toml"]
 
 [doctor.fix_ids]
 doc = "The id of each repair step: the id in the repair report and the name `--only <id>` takes. The units heal has its own, units.doctor_id."
-value = { exec = "engine-binary-exec", quarantine = "engine-binary-quarantine", mkdir = "state-dir-create", private = "state-dir-private", heal = "config-heal" }
+value = { exec = "engine-binary-exec", quarantine = "engine-binary-quarantine", mkdir = "state-dir-create", private = "state-dir-private", heal = "config-heal", defaults_store = "defaults-store-restore" }
 
 [doctor.repair_only_flag]
 doc = "The flag that limits `doctor --repair` to ONE repair step, named by its id (`--only units-heal`). Nothing else is repaired, migrated or swept."
@@ -2702,3 +2702,15 @@ value = "a live hook runs hooks from {live}, not the deployed plugin {deployed} 
 [doctor_msg.config_no_pristine_file]
 doc = "Configuration warning for a manifest-listed defaults file lacking a verified shipped, pristine or stored source. Placeholder: {file}."
 value = "{file}: no pristine copy; last-known-good writes are disabled for this file - Fix: update or reinstall the plugin"
+
+[doctor_msg.fix_defaults_store]
+doc = "Repair row after restoring the verified release defaults objects."
+value = "restored the verified release defaults store"
+
+[doctor_msg.fix_defaults_store_dry]
+doc = "Read-only preview of the verified release defaults repair."
+value = "would restore the verified release defaults store"
+
+[doctor_msg.fix_defaults_store_no_root]
+doc = "Explicit repair failure when no plugin root can be located."
+value = "defaults store repair requires the installed plugin root"

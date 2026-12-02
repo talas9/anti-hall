@@ -3024,3 +3024,7 @@ value = "{file}: no pristine copy; the edited file will not be saved as last-kno
 [launcher.defaults_unavailable_marker]
 doc = "Fixed bootstrap wire-protocol line for a hook failure lacking verified defaults, mirrored in the launcher builtins and emitted by bootstrap::DEFAULTS_UNAVAILABLE_MARKER."
 value = "defaults_no_pristine"
+
+[files.defaults_unavailable_notice]
+doc = "Session notice ledger for benign hook calls that passed while verified defaults were unavailable."
+value = "defaults-unavailable.notice"

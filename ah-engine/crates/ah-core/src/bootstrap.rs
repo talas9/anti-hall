@@ -22,6 +22,21 @@
 //! fails too; later candidates are NOT tried, so a broken edit is never silently replaced by older files.
 use std::path::{Path, PathBuf};
 
+/// SHA-256 of the complete shipped manifest for this engine release. Updated by `ah-regen`.
+pub const PRISTINE_MANIFEST_SHA256: &str = "c6c62a1ad7c53ebd7e28a361cc536dc894dc39306261514354706d86d43287ce";
+
+/// Release tag whose source files match this engine's manifest commitment. Updated by `ah-regen`.
+pub const PRISTINE_RELEASE_TAG: &str = "v0.307.5";
+/// Independent transport policy available when the editable defaults cannot load.
+pub const RELEASE_REPAIR_CONFIG: &str = "engine/defaults-recovery.toml";
+/// SHA-256 of the release's independent recovery policy. Updated by `ah-regen`.
+pub const RELEASE_REPAIR_CONFIG_SHA256: &str = "beae141a2262d241002884ac0db8b8be8f179c185b0e12d0c08504b3930527ec";
+/// Exact byte length of the release's independent recovery policy. Updated by `ah-regen`.
+pub const RELEASE_REPAIR_CONFIG_BYTES: u64 = 272;
+
+/// Recovery command available when neither defaults nor recovery transport can load.
+pub const DEFAULTS_REPAIR_SOURCE_HINT: &str = "ah-hook doctor --repair --release-root <matching-release-directory>";
+
 /// The defaults directory, relative to the plugin root.
 pub const DEFAULTS_DIR: &str = "engine/defaults";
 /// The pristine copy of the shipped defaults, relative to the plugin root: a read-only sibling of [`DEFAULTS_DIR`],
@@ -61,6 +76,16 @@ pub const DEFAULTS_EVENT_FILE: &str = "defaults.events.log";
 pub const DEFAULTS_EVENT_LOCK_FILE: &str = "defaults.events.lock";
 /// A structured stderr line identifying an unavailable verified defaults source.
 pub const DEFAULTS_UNAVAILABLE_MARKER: &str = "defaults_no_pristine";
+/// Stable repair action accepted before defaults can load.
+pub const DEFAULTS_STORE_REPAIR_ID: &str = "defaults-store-restore";
+/// Explicit digest-verified source tree for an offline defaults store repair.
+pub const RELEASE_ROOT_ARG: &str = "--release-root";
+/// Repair diagnostic available when no configurable message can be loaded.
+pub const DEFAULTS_REPAIR_NO_ROOT: &str = "ah-engine: defaults store repair requires --plugin-root <installed-plugin>";
+/// Successful recovery diagnostic before defaults can load again.
+pub const DEFAULTS_REPAIR_DONE: &str = "ah-engine: verified release defaults store restored; retry the interrupted operation";
+/// Repair failure diagnostic before defaults can load.
+pub const DEFAULTS_REPAIR_FAILED: &str = "ah-engine: defaults store repair failed";
 /// The install record, needed before defaults can be read (matches `routine.state_file`).
 pub const INSTALL_FILE: &str = "install.json";
 /// The install record field shared by the bootstrap reader and install writer.

@@ -1258,10 +1258,16 @@ pub fn report_unavailable(e: &DefaultsError, writable: bool) {
             let detail = e.to_string().split_whitespace().collect::<Vec<_>>().join(" ");
             let detail = policy.map_or(detail.clone(), |(_, _, max)| detail.chars().take(max).collect());
             let event = format!("{}\tdefaults_no_pristine\tno_pristine\t{detail}\n", now.saturating_mul(1000));
+            let fallback_cap = bootstrap::locate_root(None)
+                .and_then(|root| super::recovery_policy(&root))
+                .and_then(|table| table.get("event_log_cap").and_then(toml::Value::as_integer))
+                .and_then(|cap| u64::try_from(cap).ok())
+                .filter(|cap| *cap > 0);
             crate::discard::harmless(crate::health::append_defaults_failure(
                 &parent.join(bootstrap::DEFAULTS_EVENT_FILE),
                 &event,
                 policy.map(|(cap, keep, _)| (cap, keep)),
+                fallback_cap,
             )); // keep: defaults.error and stderr also record the failure
         }
         crate::discard::harmless(crate::atomic::write_styled(p, format!("{now} {line}\n"), style)); // keep: the same line already went to stderr

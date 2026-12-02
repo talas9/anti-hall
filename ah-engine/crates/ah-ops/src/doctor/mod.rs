@@ -30,6 +30,7 @@ mod jev;
 mod logs;
 mod orphans;
 mod plugin;
+mod release;
 mod render;
 mod runtime;
 mod selftest;
@@ -71,6 +72,8 @@ pub enum Fix {
     Private(PathBuf),
     /// Add the settings the edited defaults files lack (from the pristine copy, with a backup).
     Heal,
+    /// Restore the content-addressed defaults store from digest-verified release bytes.
+    DefaultsStore(Option<PathBuf>),
 }
 
 /// The findings of a run, in report order.
@@ -387,6 +390,14 @@ fn apply_fix(fix: &Fix, dry: bool, root: Option<&Path>) -> (&'static str, Result
             let msg = defaults::render("doctor_msg.fix_private", &[("dir", &p.display())]);
             (defaults::raw("doctor.fix_ids").str_field("private"), if dry { Ok(msg) } else { crate::limits::ensure_private_dir(p).map(|()| msg).map_err(|e| e.to_string()) })
         }
+        Fix::DefaultsStore(source) => {
+            let id = defaults::raw("doctor.fix_ids").str_field("defaults_store");
+            let msg = defaults::text(if dry { "doctor_msg.fix_defaults_store_dry" } else { "doctor_msg.fix_defaults_store" }).to_string();
+            let Some(root) = root.map(Path::to_path_buf).or_else(defaults::root) else {
+                return (id, Err(defaults::text("doctor_msg.fix_defaults_store_no_root").to_string()));
+            };
+            (id, if dry { Ok(msg) } else { release::repair_store_from(&root, source.as_deref()).map(|()| msg) })
+        }
         Fix::Heal => {
             let id = defaults::raw("doctor.fix_ids").str_field("heal");
             let (Some(r), Some(report)) = (root.map(Path::to_path_buf).or_else(defaults::root), defaults::load_report()) else {
@@ -548,6 +559,13 @@ pub fn run_doctor(p: &Parsed) -> i32 {
     let engine_usable = install::section(&mut doc, &mut fixes, &ctx, root_path, &host) || path_engine(&mut doc, &ctx);
     runtime::state_section(&mut doc, &mut fixes, uid);
     plugin::config_section(&mut doc, &mut fixes, &ctx);
+    if let Some(source) = p.rest.iter().position(|arg| arg == crate::bootstrap::RELEASE_ROOT_ARG).and_then(|i| p.rest.get(i + 1)) {
+        for fix in &mut fixes {
+            if let Fix::DefaultsStore(release) = fix {
+                *release = Some(PathBuf::from(source));
+            }
+        }
+    }
     detect::stray_submodule_state(&mut doc, &ctx);
     plugin::registry_section(&mut doc, &ctx, root_path, &version);
     for flag in defaults::list("doctor.unhandled_flags") {
@@ -652,6 +670,26 @@ pub fn degraded(p: &Parsed, err: &str) -> i32 {
         .map(PathBuf::from)
         .or_else(crate::bootstrap::env_root)
         .filter(|r| r.is_dir());
+    let repair = p.rest.iter().any(|arg| arg == "--repair" || arg == "--fix");
+    let preview = p.rest.iter().any(|arg| arg == "--dry-run" || arg == "--check" || arg == "--help" || arg == "-h");
+    let only = p.rest.iter().position(|arg| arg == "--only").and_then(|i| p.rest.get(i + 1));
+    if repair && !preview && only.is_none_or(|id| id == crate::bootstrap::DEFAULTS_STORE_REPAIR_ID) {
+        let Some(root) = &root else {
+            eprintln!("{}", crate::bootstrap::DEFAULTS_REPAIR_NO_ROOT);
+            return 1;
+        };
+        let source = p.rest.iter().position(|arg| arg == crate::bootstrap::RELEASE_ROOT_ARG).and_then(|i| p.rest.get(i + 1)).map(Path::new);
+        return match release::repair_store_from(root, source) {
+            Ok(()) => {
+                println!("{}", crate::bootstrap::DEFAULTS_REPAIR_DONE);
+                0
+            }
+            Err(why) => {
+                eprintln!("{}: {why}", crate::bootstrap::DEFAULTS_REPAIR_FAILED);
+                1
+            }
+        };
+    }
     let client = std::env::var_os(crate::bootstrap::HOME_ENV).map(|h| PathBuf::from(h).join(crate::bootstrap::CLIENT_REL)).filter(|c| c.is_file());
     eprintln!("ah-engine: defaults unavailable: {err}");
     let (Some(c), Some(root)) = (client, root) else { return 70 };

@@ -1175,3 +1175,64 @@ fn the_cold_start_wait_also_runs_for_a_state_dir_with_a_long_socket_path() {
         "the engine ran only once the daemon's hashed socket was up (the cold wait ran)"
     );
 }
+
+#[test]
+fn missing_verified_defaults_classifies_both_hosts_and_keeps_repair_reachable() {
+    for (host, settings) in [
+        ("claude", "current"), ("codex", "current"), ("claude", "previous"), ("codex", "previous"),
+        ("claude", "missing"), ("codex", "missing"), ("claude", "broken"), ("codex", "broken"),
+    ] {
+        let env = Env::new(&format!("defaults-unavailable-{host}-{settings}"));
+        if settings == "previous" {
+            // An installed launcher's builtins must cover the interval before the updated settings arrive.
+            for (file, table, keys) in [
+                ("engine.toml", "files", &["defaults_unavailable_notice"][..]),
+                ("messages.toml", "msg", &["defaults_unavailable_notice", "defaults_unavailable_hold"][..]),
+                ("dispatch.toml", "dispatch", &["defaults_unavailable_write_tools", "defaults_recovery_verbs"][..]),
+            ] {
+                env.edit_toml(file, |text| {
+                    let mut text = text.to_string();
+                    for key in keys {
+                        let start = text.find(&format!("\n[{table}.{key}]")).unwrap();
+                        let end = text[start + 1..].find("\n[").map_or(text.len(), |at| start + 1 + at);
+                        text.replace_range(start..end, "");
+                    }
+                    text
+                });
+            }
+        }
+        if settings == "missing" || settings == "broken" {
+            for file in ["engine.toml", "dispatch.toml", "messages.toml"] {
+                if settings == "missing" {
+                    std::fs::remove_file(env.root.join("engine/defaults").join(file)).unwrap();
+                } else {
+                    env.edit_toml(file, |_| "[[[broken\n".to_string());
+                }
+            }
+        }
+        let engine = engine(&env, "echo defaults_no_pristine >&2\nexit 75");
+        for (event, tool, input, code) in [
+            ("PreToolUse", "Read", r#"{"file_path":"README.md"}"#, 0),
+            ("PreToolUse", "Bash", r#"{"command":"ls"}"#, 0),
+            ("PreToolUse", "Bash", r#"{"command":"ah-engine doctor --fix --only defaults-store-restore"}"#, 0),
+            ("PostToolUse", "Bash", r#"{"command":"git push origin fixture"}"#, 0),
+            ("PreToolUse", "Write", r#"{"file_path":"fixture.txt","content":"fixture"}"#, 2),
+            ("PreToolUse", "apply_patch", r#"{"patch":"fixture"}"#, 2),
+            ("PreToolUse", "Bash", r#"{"command":"git push origin fixture"}"#, 2),
+            ("PreToolUse", "Bash", r#"{"command":"ah-engine doctor --fix; git push origin fixture"}"#, 2),
+            ("PreToolUse", "Bash", r#"{"command":"ah-engine doctor --fix --apply"}"#, 2),
+        ] {
+            let payload = format!(r#"{{"session_id":"source-down","tool_name":"{tool}","tool_input":{input}}}"#);
+            let out = env.run_args(event, &["--host", host], payload.as_bytes(), Some(&engine), &[]);
+            assert_eq!(out.code, code, "{host}/{event}/{tool}: {}", out.err);
+            if code == 2 || tool == "Read" {
+                assert!(out.err.contains("ah-engine doctor --fix --only defaults-store-restore"), "{}", out.err);
+            } else {
+                assert!(out.err.is_empty(), "the benign notice is once per session: {}", out.err);
+            }
+        }
+        let next = env.run_args("Notification", &["--host", host], br#"{"session_id":"next-session"}"#, Some(&engine), &[]);
+        assert_eq!(next.code, 0);
+        assert!(next.err.contains("ah-engine doctor --fix"), "{}", next.err);
+    }
+}

@@ -835,3 +835,11 @@ value = ["git", "command"]
 [script.risk_open_counter]
 doc = "The status counter group (status.advisory.<group>.<check>) that counts a read-only call a risk-weighted closed guard (script.failure_risk_weighted) let through because it could not answer."
 value = "risk_open"
+
+[dispatch.defaults_unavailable_write_tools]
+doc = "Direct file-write tools held on guard events when verified defaults are unavailable, alongside the existing capacity command-risk classifier. Includes the Codex write-tool alias."
+value = ["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch"]
+
+[dispatch.defaults_recovery_verbs]
+doc = "Local doctor repair verbs admitted by the existing parsed command classifier only during an unavailable-defaults failure. The explicit apply flag remains excluded; composed risky commands are classified independently."
+value = ["doctor --fix !--apply", "doctor --repair !--apply"]

@@ -1605,3 +1605,11 @@ value = "started by the service manager"
 [msg.log_sqlite_alloc_failed]
 doc = "Event-log detail when SQLite could not be routed through the engine's allocator (it had already started); it stays on the C library's allocator."
 value = "sqlite already initialised: staying on the C library allocator"
+
+[msg.defaults_unavailable_notice]
+doc = "Once-per-session recovery notice when a benign event passes without verified defaults. Placeholder: {event}."
+value = "anti-hall: verified defaults are unavailable; this benign {event} call passed unchecked. Run `ah-engine doctor --fix --only defaults-store-restore` to restore the verified defaults store. Risky commands and file writes remain held until repair succeeds."
+
+[msg.defaults_unavailable_hold]
+doc = "Recovery instruction when unavailable verified defaults hold a risky command or direct file write."
+value = "anti-hall: verified defaults are unavailable; this risky call is held. Run `ah-engine doctor --fix --only defaults-store-restore` to restore the verified defaults store, then retry."

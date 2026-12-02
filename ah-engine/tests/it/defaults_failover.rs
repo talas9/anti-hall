@@ -99,6 +99,7 @@ fn the_shipped_defaults_sha_manifest_is_current() {
     let pinned = pinned_list();
     let expected = ah_engine::defaults::Manifest::render(&root, &pinned.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
     assert_eq!(std::fs::read_to_string(ah_engine::defaults::Manifest::path(&root)).unwrap(), expected, "stale SHA manifest: run ah-regen");
+    assert_eq!(ah_engine::hex::sha256_hex(expected.as_bytes()), ah_engine::bootstrap::PRISTINE_MANIFEST_SHA256, "stale release manifest commitment: run ah-regen");
     let manifest = ah_engine::defaults::Manifest::load(&root).expect("a valid SHA manifest");
     assert_eq!(manifest.shipped_files().collect::<Vec<_>>(), shipped.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>());
     for (name, bytes) in shipped {

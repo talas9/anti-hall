@@ -7,12 +7,13 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
 /// SHA-256 commitments for every shipped defaults file and the released pinned fallback files.
 pub struct Manifest {
     root: PathBuf,
+    digest: String,
     shipped: BTreeMap<String, String>,
     pinned: BTreeMap<String, String>,
     store: Option<PathBuf>,
@@ -70,7 +71,8 @@ impl Manifest {
     /// Read with an explicitly chosen objects directory, for an install target or an isolated caller. `None` disables the store.
     pub fn load_with_store(root: &Path, store: Option<PathBuf>) -> Option<Self> {
         let text = std::fs::read_to_string(Self::path(root)).ok()?;
-        let mut manifest = Self { root: root.to_path_buf(), shipped: BTreeMap::new(), pinned: BTreeMap::new(), store };
+        let mut manifest =
+            Self { digest: crate::hex::sha256_hex(text.as_bytes()), root: root.to_path_buf(), shipped: BTreeMap::new(), pinned: BTreeMap::new(), store };
         for line in text.lines() {
             let (sha, path) = line.split_once("  ")?;
             if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) || !safe_path(path) {
@@ -145,14 +147,44 @@ impl Manifest {
     /// Preserve the complete shipped set. Every absent or corrupt object must be recoverable from manifest-verified
     /// shipped bytes. An incomplete set or unsafe store path fails installation before a tree can become active.
     pub fn materialize(&self) -> std::io::Result<()> {
+        if self.digest != bootstrap::PRISTINE_MANIFEST_SHA256 {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, Self::path(&self.root).display().to_string()));
+        }
         let store = self.store.as_deref().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, bootstrap::PRISTINE_STORE_DIR))?;
         let dir = StoreDir::open(store, true)?;
         for (relative, sha) in &self.shipped {
             if dir.read(sha)?.is_some_and(|bytes| crate::hex::sha256_hex(&bytes) == *sha) {
                 continue;
             }
-            let bytes = self.read_shipped(relative).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, relative.clone()))?;
+            let bytes = self
+                .read_shipped(relative)
+                .or_else(|| self.read_verified(bootstrap::PRISTINE_DIR, relative, sha))
+                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, relative.clone()))?;
             dir.write(sha, &bytes)?;
+        }
+        Ok(())
+    }
+
+    /// Restore the current engine's store from a release tree whose complete manifest matches this engine release.
+    /// Intended for an explicit repair. Source files and owner edits are never changed.
+    pub fn repair_store(release_root: &Path) -> std::io::Result<()> {
+        Self::load(release_root)
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, Self::path(release_root).display().to_string()))?
+            .materialize()
+    }
+
+    /// Restore the release inventory during an explicit repair, after verifying this engine's complete commitment.
+    /// Publication uses the same descriptor-relative, no-follow protocol as the object store.
+    pub fn restore_inventory(root: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        let path = Self::path(root);
+        if crate::hex::sha256_hex(bytes) != bootstrap::PRISTINE_MANIFEST_SHA256 {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, path.display().to_string()));
+        }
+        let parent = path.parent().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        let name = path.file_name().and_then(|name| name.to_str()).ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        let dir = StoreDir::open(parent, true)?;
+        if dir.read(name)?.as_deref() != Some(bytes) {
+            dir.write(name, bytes)?;
         }
         Ok(())
     }
@@ -170,26 +202,25 @@ impl Manifest {
 }
 
 /// An opened store directory keeps reads, staging and publication relative to the checked directory even if a path
-/// component is replaced concurrently. Components at and below the state directory are opened without following links.
+/// component is replaced concurrently. Every component below the trusted filesystem root is opened without following links.
 struct StoreDir(File);
 
 impl StoreDir {
     fn open(path: &Path, create: bool) -> std::io::Result<Self> {
         let absolute = if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir()?.join(path) };
+        // The filesystem root is the trust anchor. macOS exposes root-owned aliases such as /tmp and /var.
+        // Resolve only a root-owned first component, then open every descendant through no-follow descriptors.
+        let mut components = absolute.components();
+        let _ = components.next();
+        let first = components.next().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        let root_component = Path::new("/").join(first.as_os_str());
+        let absolute = match std::fs::symlink_metadata(&root_component) {
+            Ok(metadata) if metadata.file_type().is_symlink() && metadata.uid() == 0 => Path::new("/").join(std::fs::read_link(root_component)?).join(components.as_path()),
+            _ => absolute,
+        };
         let path = absolute.as_path();
-        let suffix = Path::new(bootstrap::PRISTINE_STORE_DIR);
-        let anchor = if path.ends_with(suffix) { path.ancestors().nth(suffix.components().count()).unwrap_or(path) } else { path };
-        let mut parent = anchor.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        // Start at the closest existing ancestor outside state; missing parents are created through descriptors too.
-        while let Err(error) = std::fs::symlink_metadata(parent) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                return Err(error);
-            }
-            parent = parent.parent().ok_or(error)?;
-        }
-        // The caller chooses the state directory. Its existing parent may contain platform aliases such as /tmp.
-        let mut dir = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC).open(parent)?;
-        let relative = path.strip_prefix(parent).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+        let mut dir = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW).open("/")?;
+        let relative = path.strip_prefix("/").map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
         for component in relative.components() {
             let Component::Normal(name) = component else {
                 return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, path.display().to_string()));
@@ -290,16 +321,33 @@ mod tests {
         }
     }
 
+    fn released_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/anti-hall")
+    }
+
+    fn engine_bytes() -> Vec<u8> {
+        std::fs::read(released_root().join(bootstrap::DEFAULTS_DIR).join("engine.toml")).unwrap()
+    }
+
     fn store_fixture(tag: &str) -> (crate::testkit::TempDir, Manifest, PathBuf) {
+        fn copy_tree(source: &Path, target: &Path) {
+            std::fs::create_dir_all(target).unwrap();
+            for entry in std::fs::read_dir(source).unwrap() {
+                let entry = entry.unwrap();
+                if entry.path().is_dir() {
+                    copy_tree(&entry.path(), &target.join(entry.file_name()));
+                } else {
+                    std::fs::copy(entry.path(), target.join(entry.file_name())).unwrap();
+                }
+            }
+        }
         let temp = crate::testkit::TempDir::new(tag);
-        let shipped = temp.0.join(bootstrap::DEFAULTS_DIR);
-        std::fs::create_dir_all(&shipped).unwrap();
-        std::fs::write(shipped.join("engine.toml"), b"verified bytes").unwrap();
+        let source = released_root();
+        copy_tree(&source.join(bootstrap::DEFAULTS_DIR), &temp.0.join(bootstrap::DEFAULTS_DIR));
         let path = Manifest::path(&temp.0);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let sha = crate::hex::sha256_hex(b"verified bytes");
-        std::fs::write(path, format!("{sha}  engine.toml\n")).unwrap();
-        let store = temp.0.join("state").join(bootstrap::PRISTINE_STORE_DIR);
+        std::fs::copy(Manifest::path(&source), path).unwrap();
+        let store = temp.0.join("parent/state").join(bootstrap::PRISTINE_STORE_DIR);
         let manifest = Manifest::load_with_store(&temp.0, Some(store.clone())).unwrap();
         (temp, manifest, store)
     }
@@ -310,11 +358,11 @@ mod tests {
         let store = temp.0.join("missing/parents/state").join(bootstrap::PRISTINE_STORE_DIR);
         manifest.store = Some(store.clone());
         manifest.materialize().unwrap();
-        let sha = crate::hex::sha256_hex(b"verified bytes");
-        assert_eq!(std::fs::read(store.join(&sha)).unwrap(), b"verified bytes");
+        let sha = crate::hex::sha256_hex(&engine_bytes());
+        assert_eq!(std::fs::read(store.join(&sha)).unwrap(), engine_bytes());
         std::fs::write(manifest.root.join(bootstrap::DEFAULTS_DIR).join("engine.toml"), b"owner edit").unwrap();
         manifest.materialize().unwrap();
-        assert_eq!(manifest.read_object(&sha).unwrap(), b"verified bytes");
+        assert_eq!(manifest.read_object(&sha).unwrap(), engine_bytes());
     }
 
     #[test]
@@ -322,22 +370,80 @@ mod tests {
         let (_temp, manifest, store) = store_fixture("defaults-store-complete");
         std::fs::write(manifest.root.join(bootstrap::DEFAULTS_DIR).join("engine.toml"), b"edited").unwrap();
         assert_eq!(manifest.materialize().unwrap_err().kind(), std::io::ErrorKind::InvalidData);
-        assert!(!store.join(crate::hex::sha256_hex(b"verified bytes")).exists());
+        assert!(!store.join(crate::hex::sha256_hex(&engine_bytes())).exists());
+    }
+
+    #[test]
+    fn materialization_accepts_only_shipped_digest_verified_twins() {
+        let (_temp, manifest, store) = store_fixture("defaults-store-twin-source");
+        let edited = manifest.root.join(bootstrap::DEFAULTS_DIR).join("engine.toml");
+        let twin = manifest.root.join(bootstrap::PRISTINE_DIR).join("engine.toml");
+        std::fs::write(&edited, b"owner edit").unwrap();
+        std::fs::write(&twin, engine_bytes()).unwrap();
+        manifest.materialize().unwrap();
+        assert_eq!(std::fs::read(store.join(crate::hex::sha256_hex(&engine_bytes()))).unwrap(), engine_bytes());
+        assert_eq!(std::fs::read(edited).unwrap(), b"owner edit");
+    }
+
+    #[test]
+    fn materialization_rejects_a_truncated_release_manifest() {
+        let temp = crate::testkit::TempDir::new("defaults-store-truncated-inventory");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/anti-hall");
+        let text = std::fs::read_to_string(Manifest::path(&source)).unwrap();
+        let first = text.lines().next().unwrap();
+        let (_, relative) = first.split_once("  ").unwrap();
+        let path = Manifest::path(&temp.0);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("{first}\n")).unwrap();
+        let shipped = temp.0.join(bootstrap::DEFAULTS_DIR).join(relative);
+        std::fs::create_dir_all(shipped.parent().unwrap()).unwrap();
+        std::fs::copy(source.join(bootstrap::DEFAULTS_DIR).join(relative), shipped).unwrap();
+        let store = temp.0.join("parent/state").join(bootstrap::PRISTINE_STORE_DIR);
+        let manifest = Manifest::load_with_store(&temp.0, Some(store.clone())).unwrap();
+        assert_eq!(manifest.materialize().unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+        assert!(!store.exists(), "inventory rejection must precede store writes");
+    }
+
+    #[test]
+    fn explicit_inventory_repair_accepts_only_the_complete_release_commitment() {
+        let (_temp, manifest, _store) = store_fixture("defaults-inventory-repair");
+        let bytes = std::fs::read(Manifest::path(&released_root())).unwrap();
+        let path = Manifest::path(&manifest.root);
+        let truncated = format!("{}\n", std::str::from_utf8(&bytes).unwrap().lines().next().unwrap());
+        std::fs::write(&path, &truncated).unwrap();
+        assert!(Manifest::restore_inventory(&manifest.root, truncated.as_bytes()).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), truncated);
+        Manifest::restore_inventory(&manifest.root, &bytes).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        Manifest::load_with_store(&manifest.root, manifest.store.clone()).unwrap().materialize().unwrap();
+    }
+
+    #[test]
+    fn store_directory_parent_components_are_never_followed() {
+        let temp = crate::testkit::TempDir::new("defaults-store-parent-descriptor");
+        let target = crate::testkit::TempDir::new("defaults-store-parent-target");
+        let existing = target.0.join("state").join(bootstrap::PRISTINE_STORE_DIR);
+        std::fs::create_dir_all(&existing).unwrap();
+        let parent = temp.0.join("parent-link");
+        std::os::unix::fs::symlink(&target.0, &parent).unwrap();
+        let path = parent.join("state").join(bootstrap::PRISTINE_STORE_DIR);
+        assert!(StoreDir::open(&path, false).is_err(), "opening an existing store must reject a symlink in its parent path");
+        assert!(std::fs::read_dir(existing).unwrap().next().is_none(), "a read-only directory check never writes objects");
     }
 
     #[test]
     fn materialization_refuses_symlinked_store_directories() {
-        for ancestor in 0..=Path::new(bootstrap::PRISTINE_STORE_DIR).components().count() {
-            let (temp, manifest, store) = store_fixture("defaults-store-symlink-dir");
-            let outside = temp.0.join("other-private-directory");
-            std::fs::create_dir_all(&outside).unwrap();
+        for ancestor in 0..=Path::new(bootstrap::PRISTINE_STORE_DIR).components().count() + 1 {
+            let (_temp, manifest, store) = store_fixture("defaults-store-symlink-dir");
+            let outside_dir = crate::testkit::TempDir::new("defaults-store-private-sibling");
+            let outside = outside_dir.0.clone();
             let link = store.ancestors().nth(ancestor).unwrap();
             std::fs::create_dir_all(link.parent().unwrap()).unwrap();
             std::os::unix::fs::symlink(&outside, link).unwrap();
             let error = manifest.materialize().unwrap_err();
             assert!(matches!(error.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)));
             assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
-            assert!(manifest.read_object(&crate::hex::sha256_hex(b"verified bytes")).is_none());
+            assert!(manifest.read_object(&crate::hex::sha256_hex(&engine_bytes())).is_none());
         }
     }
 
@@ -346,12 +452,12 @@ mod tests {
         let (temp, manifest, store) = store_fixture("defaults-store-symlink-object");
         std::fs::create_dir_all(&store).unwrap();
         let target = temp.0.join("private-target");
-        std::fs::write(&target, b"verified bytes").unwrap();
-        let sha = crate::hex::sha256_hex(b"verified bytes");
+        std::fs::write(&target, engine_bytes()).unwrap();
+        let sha = crate::hex::sha256_hex(&engine_bytes());
         std::os::unix::fs::symlink(&target, store.join(&sha)).unwrap();
         assert_eq!(manifest.materialize().unwrap_err().raw_os_error(), Some(libc::ELOOP));
         assert!(manifest.read_object(&sha).is_none());
-        assert_eq!(std::fs::read(target).unwrap(), b"verified bytes");
+        assert_eq!(std::fs::read(target).unwrap(), engine_bytes());
     }
 
     #[test]
@@ -360,11 +466,11 @@ mod tests {
         std::fs::create_dir_all(&store).unwrap();
         let target = temp.0.join("private-stage-target");
         std::fs::write(&target, b"keep private bytes").unwrap();
-        let sha = crate::hex::sha256_hex(b"verified bytes");
+        let sha = crate::hex::sha256_hex(&engine_bytes());
         let stage = CString::new(format!("{sha}.private-stage{}", bootstrap::TMP_SUFFIX)).unwrap();
         std::os::unix::fs::symlink(&target, store.join(std::ffi::OsStr::from_bytes(stage.to_bytes()))).unwrap();
         let dir = StoreDir::open(&store, false).unwrap();
-        assert_eq!(dir.write_staged(&sha, b"verified bytes", &stage).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(dir.write_staged(&sha, &engine_bytes(), &stage).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(std::fs::read(target).unwrap(), b"keep private bytes");
         assert!(!store.join(sha).exists());
     }

@@ -345,7 +345,7 @@ fn a_cold_no_spawn_hook_never_populates_the_shipped_store() {
 }
 
 #[test]
-fn unavailable_defaults_preserve_two_distinct_failures_without_policy_or_cache() {
+fn unavailable_defaults_preserve_three_distinct_failures_without_rotation_policy_or_cache() {
     let fixture = Fixture::new("failure-history");
     fixture.break_edited();
     assert_eq!(fixture.hook().status.code(), Some(75));
@@ -353,9 +353,11 @@ fn unavailable_defaults_preserve_two_distinct_failures_without_policy_or_cache()
     let first = std::fs::read_to_string(&log).unwrap();
     std::fs::write(fixture.plugin().join("engine/defaults/engine.toml"), "[engine\n").unwrap();
     assert_eq!(fixture.hook().status.code(), Some(75));
-    let both = std::fs::read_to_string(log).unwrap();
-    assert!(both.starts_with(&first), "the first failure must survive the next append");
-    assert_eq!(both.lines().count(), 2);
+    std::fs::write(fixture.plugin().join("engine/defaults/engine.toml"), "[engine.invalid\n").unwrap();
+    assert_eq!(fixture.hook().status.code(), Some(75));
+    let all = std::fs::read_to_string(log).unwrap();
+    assert!(all.starts_with(&first), "the first failure must survive every append below the configured cap");
+    assert_eq!(all.lines().count(), 3);
 }
 
 /// Drive the release installer with a local archive containing the actual engine and launcher.
@@ -377,7 +379,10 @@ fn install_release(fixture: &Fixture) -> Output {
     let lock = fixture.plugin().join("ah-engine.lock");
     std::fs::write(&lock, serde_json::json!({"schema": 1, "version": version, "assets": {asset: sha}}).to_string()).unwrap();
     Command::new(launcher)
-        .arg("--plugin-root").arg(fixture.plugin()).args(["install", "--lock"]).arg(lock)
+        .arg("--plugin-root")
+        .arg(fixture.plugin())
+        .args(["install", "--lock"])
+        .arg(lock)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", fixture.root.join("home"))
@@ -388,7 +393,8 @@ fn install_release(fixture: &Fixture) -> Output {
         .env("AH_BOOTSTRAP_UNAME_M", "x86_64")
         .env("AH_BOOTSTRAP_LIBC", "gnu")
         .env("AH_ENGINE_RELEASE_BASE", format!("file://{}", fixture.root.join("releases").display()))
-        .output().unwrap()
+        .output()
+        .unwrap()
 }
 
 #[test]
@@ -402,14 +408,19 @@ fn first_launcher_hook_after_install_uses_the_store_with_no_twins_or_lkg() {
     assert!(!fixture.state().join(ah_engine::bootstrap::CACHE_FILE).exists());
     fixture.break_edited();
     let mut child = Command::new(fixture.state().join("bin/ah-hook"))
-        .arg("--plugin-root").arg(fixture.plugin()).arg("Notification")
+        .arg("--plugin-root")
+        .arg(fixture.plugin())
+        .arg("Notification")
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", fixture.root.join("home"))
         .env("AH_ENGINE_DIR", fixture.state())
         .env("AH_ENGINE_NOSPAWN", "1")
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
-        .spawn().unwrap();
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
     child.stdin.take().unwrap().write_all(b"{}").unwrap();
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -441,7 +452,7 @@ fn explicit_materialization_needs_no_parseable_engine_defaults() {
 }
 
 #[test]
-fn launcher_blocks_this_hooks_missing_verified_defaults_without_seeding() {
+fn launcher_holds_risky_commands_with_missing_verified_defaults_without_seeding() {
     for broken_engine in [true, false] {
         let tag = if broken_engine { "launcher-no-source" } else { "launcher-edited-wire" };
         let fixture = Fixture::new(tag);
@@ -456,7 +467,9 @@ fn launcher_blocks_this_hooks_missing_verified_defaults_without_seeding() {
             std::fs::write(fixture.plugin().join("engine/defaults/limits.toml"), "[[[broken\n").unwrap();
         }
         let mut child = Command::new(crate::common::launcher_bin())
-            .arg("--plugin-root").arg(fixture.plugin()).arg("PreToolUse")
+            .arg("--plugin-root")
+            .arg(fixture.plugin())
+            .arg("PreToolUse")
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", fixture.root.join("home"))
@@ -464,9 +477,12 @@ fn launcher_blocks_this_hooks_missing_verified_defaults_without_seeding() {
             .env("AH_ENGINE_NOSPAWN", "1")
             .env("AH_WRAPPER_TEST", "1")
             .env("AH_ENGINE_BIN", BIN)
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
-            .spawn().unwrap();
-        child.stdin.take().unwrap().write_all(b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}").unwrap();
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git push origin review-fixture\"}}").unwrap();
         let out = child.wait_with_output().unwrap();
         assert_eq!(out.status.code(), Some(2), "the launcher must block a known unavailable verified source: {}", String::from_utf8_lossy(&out.stderr));
         assert!(!fixture.object("engine.toml").exists());
@@ -499,5 +515,109 @@ fn startup_maintenance_help_leaves_an_empty_store_and_state_untouched() {
         let out = fixture.command(args).output().unwrap();
         assert_eq!(out.status.code(), Some(0), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
         assert_unchanged(&fixture.root, &before, "usage must leave the empty state directory untouched");
+    }
+}
+
+fn launcher_call(fixture: &Fixture, host: &str, event: &str, payload: &str) -> Output {
+    let mut child = Command::new(crate::common::launcher_bin())
+        .arg("--plugin-root")
+        .arg(fixture.plugin())
+        .args([event, "--host", host])
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HOME", fixture.root.join("home"))
+        .env("AH_ENGINE_DIR", fixture.state())
+        .env("AH_ENGINE_NOSPAWN", "1")
+        .env("AH_WRAPPER_TEST", "1")
+        .env("AH_ENGINE_BIN", BIN)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn unavailable_defaults_use_risk_weighting_and_one_recovery_notice_per_session_for_both_hosts() {
+    for host in ["claude", "codex"] {
+        let fixture = Fixture::new(&format!("risk-{host}"));
+        fixture.break_edited();
+        for (event, tool, input, expected) in [
+            ("PreToolUse", "Read", r#"{"file_path":"README.md"}"#, 0),
+            ("PreToolUse", "Bash", r#"{"command":"ls"}"#, 0),
+            ("PreToolUse", "Bash", r#"{"command":"ah-engine doctor --fix --only defaults-store-restore"}"#, 0),
+            ("Notification", "Write", r#"{"file_path":"example.txt","content":"fixture"}"#, 0),
+            ("PostToolUse", "Bash", r#"{"command":"git push origin review-fixture"}"#, 0),
+            ("PreToolUse", "Write", r#"{"file_path":"example.txt","content":"fixture"}"#, 2),
+            ("PreToolUse", "apply_patch", r#"{"patch":"fixture"}"#, 2),
+            ("PreToolUse", "Bash", r#"{"command":"git push origin review-fixture"}"#, 2),
+            ("PreToolUse", "Bash", r#"{"command":"ah-engine doctor --fix --only defaults-store-restore; git push origin review-fixture"}"#, 2),
+            ("PreToolUse", "Bash", r#"{"command":"ah-engine doctor --fix --apply"}"#, 2),
+        ] {
+            let payload = format!(r#"{{"session_id":"risk-session","tool_name":"{tool}","tool_input":{input}}}"#);
+            let out = launcher_call(&fixture, host, event, &payload);
+            assert_eq!(out.status.code(), Some(expected), "{host} {event} {tool}: {}", String::from_utf8_lossy(&out.stderr));
+            if expected == 2 {
+                assert!(String::from_utf8_lossy(&out.stderr).contains("ah-engine doctor --fix"), "held calls must name recovery");
+            } else if tool == "Read" {
+                assert!(String::from_utf8_lossy(&out.stderr).contains("ah-engine doctor --fix"), "the first benign call must name recovery");
+            }
+        }
+        let again = launcher_call(&fixture, host, "PreToolUse", r#"{"session_id":"risk-session","tool_name":"Read","tool_input":{}}"#);
+        assert!(again.stderr.is_empty(), "a session already warned must not repeat diagnostics: {}", String::from_utf8_lossy(&again.stderr));
+        let new_session = launcher_call(&fixture, host, "Notification", r#"{"session_id":"next-session"}"#);
+        assert!(String::from_utf8_lossy(&new_session.stderr).contains("ah-engine doctor --fix"));
+        assert!(!fixture.object("engine.toml").exists(), "hooks cannot repair inline");
+    }
+}
+
+#[test]
+fn doctor_explicit_store_repair_populates_objects_and_read_only_previews_write_nothing() {
+    for repair in ["--fix", "--repair"] {
+        let fixture = Fixture::new(&format!("repair-{}", repair.trim_start_matches('-')));
+        let source = crate::common::plugin_root().join("engine/defaults/engine.toml");
+        // Restore the exact verified twin in this fixture, then break the editable copy for the degraded path.
+        std::fs::copy(&source, fixture.plugin().join("engine/defaults.pristine/engine.toml")).unwrap();
+        let before = snapshot(&fixture.root);
+        for args in [&["doctor", "--check"][..], &["doctor", repair, "--dry-run", "--only", "defaults-store-restore"][..]] {
+            let out = fixture.command(args).output().unwrap();
+            assert_unchanged(&fixture.root, &before, &format!("read-only doctor {args:?}: {}", String::from_utf8_lossy(&out.stderr)));
+        }
+        let out = fixture.command(&["doctor", repair, "--only", "defaults-store-restore"]).output().unwrap();
+        assert!(
+            fixture.object("engine.toml").is_file(),
+            "healthy explicit repair must populate objects: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn degraded_doctor_restores_missing_release_bytes_only_on_explicit_repair() {
+    for repair in ["--fix", "--repair"] {
+        let fixture = Fixture::new(&format!("degraded-repair-{}", repair.trim_start_matches('-')));
+        let release = fixture.root.join("verified-release");
+        copy_tree(&crate::common::plugin_root().join("engine"), &release.join("engine"));
+        let inventory_path = ah_engine::defaults::Manifest::path(&fixture.plugin());
+        let inventory = std::fs::read_to_string(&inventory_path).unwrap();
+        std::fs::write(inventory_path, inventory.lines().next().unwrap().to_string() + "\n").unwrap();
+        fixture.break_edited();
+        assert_eq!(fixture.hook().status.code(), Some(75), "fixture must enter the degraded path");
+        let before = snapshot(&fixture.root);
+        for args in [
+            vec!["doctor", "--check", "--release-root", release.to_str().unwrap()],
+            vec!["doctor", repair, "--dry-run", "--release-root", release.to_str().unwrap()],
+        ] {
+            let out = fixture.command(&args).output().unwrap();
+            assert_unchanged(&fixture.root, &before, &format!("degraded read-only doctor {args:?}: {}", String::from_utf8_lossy(&out.stderr)));
+        }
+        let out = fixture.command(&["doctor", repair, "--only", "defaults-store-restore", "--release-root", release.to_str().unwrap()]).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(fixture.object("engine.toml").is_file(), "repair must preserve the missing verified release bytes");
+        assert_eq!(fixture.hook().status.code(), Some(0), "the next hook must load the repaired store");
+        assert_eq!(std::fs::read_to_string(fixture.plugin().join("engine/defaults/engine.toml")).unwrap(), "[[[broken\n", "repair preserves the owner's edited file");
     }
 }

@@ -48,7 +48,25 @@ fn targets(repo: &Path) -> Vec<Target> {
     let plugin = repo.join("plugins/anti-hall");
     let manifest = defaults::Manifest::path(&plugin);
     match defaults::Manifest::render(&plugin, &defaults::list("doctor.pristine_pinned")) {
-        Ok(text) => v.push(Target { rel: manifest.strip_prefix(repo).unwrap_or(&manifest).to_string_lossy().into_owned(), text }),
+        Ok(text) => {
+            let bootstrap = "ah-engine/crates/ah-core/src/bootstrap.rs";
+            let source = fs::read_to_string(repo.join(bootstrap)).unwrap_or_default();
+            let policy = fs::read(plugin.join(ah_engine::bootstrap::RELEASE_REPAIR_CONFIG)).unwrap_or_default();
+            let package: serde_json::Value = serde_json::from_slice(&fs::read(plugin.join(ah_engine::bootstrap::PLUGIN_MANIFEST)).unwrap_or_default()).unwrap_or_default();
+            let tag = format!("v{}", package["version"].as_str().unwrap_or_default());
+            let constants = [
+                ("pub const PRISTINE_MANIFEST_SHA256: &str = ", format!("{:?}", ah_engine::hex::sha256_hex(text.as_bytes()))),
+                ("pub const PRISTINE_RELEASE_TAG: &str = ", format!("{tag:?}")),
+                ("pub const RELEASE_REPAIR_CONFIG_SHA256: &str = ", format!("{:?}", ah_engine::hex::sha256_hex(&policy))),
+                ("pub const RELEASE_REPAIR_CONFIG_BYTES: u64 = ", policy.len().to_string()),
+            ];
+            let updated = source.lines().map(|line| {
+                constants.iter().find(|(prefix, _)| line.starts_with(prefix))
+                    .map_or_else(|| line.to_string(), |(prefix, value)| format!("{prefix}{value};"))
+            }).collect::<Vec<_>>().join("\n") + "\n";
+            v.push(Target { rel: bootstrap.to_string(), text: updated });
+            v.push(Target { rel: manifest.strip_prefix(repo).unwrap_or(&manifest).to_string_lossy().into_owned(), text });
+        }
         Err(e) => {
             eprintln!("{}: {e}", manifest.display());
             process::exit(2);
