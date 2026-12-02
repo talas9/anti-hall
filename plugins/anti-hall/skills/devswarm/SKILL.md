@@ -1376,7 +1376,7 @@ All under `plugins/anti-hall/engine/`:
 | File | Role |
 |---|---|
 | `defaults/harness/<name>.toml` | One mapping per host: `[harness]` (name, `schema_version = 1`, `active`, CLI `bin`), `[detect]`, `[env_forward]`, `[identity]`, `[role]`, `[paths]`, `[capabilities]`, `[record]`, `[ops."<op>"]`, `[[errors]]`, `[guards]`, `[legacy]` |
-| `defaults.pristine/harness/<name>.toml` | Byte-identical twin. Load chain per file: edited, then last-known-good, then pristine. A broken edit falls back (with a notice); a broken file with no twin switches only that harness off |
+| `defaults.pristine/harness/<name>.toml` | Pristine twin, used only while its SHA-256 matches the shipped entry in `defaults.pristine/index.sha256` (a stale twin left by an overlay sync is ignored). Load chain per file: edited, then last-known-good, then the verified twin. A broken edit falls back (with a notice); a broken file with no verified twin switches only that harness off. Trust (`pristine_identical`) = the loaded bytes match the manifest's shipped SHA |
 | `defaults/harness_ops.toml` | **Engine-owned** safety table (not editable per harness): each op's class, the automatic kinds that may reach it, whether passthrough args are allowed, and the argv deny-list |
 | `defaults/harness.toml` | The seam's own keys and texts: `harness.active`, timeouts, state file names |
 
@@ -1426,7 +1426,7 @@ Add `--json` for machine output. Only the owner runs `trust`; never run it for a
 
 ### Add a third harness (files only)
 
-1. Write `defaults/harness/<name>.toml` (`[harness].name` equals the file name; `schema_version = 1`) and copy it byte-identical to `defaults.pristine/harness/` if shipping it; a user-added file needs no twin.
+1. Write `defaults/harness/<name>.toml` (`[harness].name` equals the file name; `schema_version = 1`) and, if shipping it, copy it to `defaults.pristine/harness/` and regenerate the SHA manifest (`cargo run -q --bin ah-regen` from `ah-engine/`): the manifest, not the copy, is what makes it shipped and trusted. A user-added file needs no twin.
 2. Map the ops the host supports; leave the rest out or mark `unavailable = true`.
 3. Run `ah-engine harness status`; the file must show `loaded`, else the notice names the error.
 4. `ah-engine harness trust <name>` (user-added or edited files) to let automatic kinds reach its ops.

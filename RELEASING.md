@@ -30,7 +30,7 @@ Where each is declared:
 
 | Row | Declared in |
 |---|---|
-| plugin | `[compat.engine_min]`, `[compat.hook_min]`, `[compat.web_min]` in `plugins/anti-hall/engine/defaults/engine.toml` (and the same keys in `plugins/anti-hall/engine/defaults.pristine/engine.toml`). Data, read at run time: no rebuild. |
+| plugin | `[compat.engine_min]`, `[compat.hook_min]`, `[compat.web_min]` in `plugins/anti-hall/engine/defaults/engine.toml`; copy the edited file byte-for-byte to its twin `plugins/anti-hall/engine/defaults.pristine/engine.toml`, then regenerate the SHA manifest `engine/defaults.pristine/index.sha256` with `cargo run -q --bin ah-regen` (from `ah-engine/`): a twin is a fallback only while its SHA-256 matches the manifest. Data, read at run time: no rebuild. |
 | engine | `PLUGIN_MIN`, `HOOK_MIN`, `WEB_MIN` in `ah-engine/src/compat.rs` (constants of the build). |
 | hook client | `ENGINE_MIN` in `ah-launcher/src/compat.rs`; sent to the engine with each request (`env.hook_engine_min`). |
 | dashboard | `ENGINE_MIN` in `ah-web/src/compat.rs`; shown on the Updates page. |
@@ -55,7 +55,8 @@ Where each is declared:
    - [ ] `llms.txt` — hooks list, skills, disciplines, docs list.
    - [ ] `README.md` (root) and `plugins/anti-hall/README.md` — only if the change touches what they cover (overview, privacy/network table, escape hatch).
    - [ ] relevant other `docs/*.md` (and `docs/KB.md` topic map).
-4. - [ ] Verify: `cargo check` and a release build, then `~/.anti-hall/ah-engine/bin/ah-hook doctor --check` (a check of the local install: anti-hall ACTIVE), and `sh ah-engine/tests/plugin-dir-limits.sh .` (the Claude plugin directory limits: tracked-file count and non-image file size; `ah-engine/test.sh` runs it first and always, with `tests/wrapper.sh` and `tests/bootstrap.sh`). Never claim done without these THIS change.
+4. - [ ] Regenerate every generated file, the shipped defaults' SHA manifest (`plugins/anti-hall/engine/defaults.pristine/index.sha256`) included: `cargo run -q --bin ah-regen` from `ah-engine/` after any edit under `engine/defaults/` or `engine/defaults.pristine/`; `cargo run -q --bin ah-regen -- --check` must print `0/<n> stale`. A stale manifest makes every edited file's pristine twin unusable as a fallback.
+   Verify: `cargo check` and a release build, then `~/.anti-hall/ah-engine/bin/ah-hook doctor --check` (a check of the local install: anti-hall ACTIVE), and `sh ah-engine/tests/plugin-dir-limits.sh .` (the Claude plugin directory limits: tracked-file count and non-image file size; `ah-engine/test.sh` runs it first and always, with `tests/wrapper.sh` and `tests/bootstrap.sh`). Never claim done without these THIS change.
 5. - [ ] Commit on the release branch (NO AI-credit / Co-Authored-By trailer — git-guard blocks them), open a pull request into `dev` and merge it once `privacy-scan` is green (`gh pr merge --merge`, never `--auto` or `--admin`).
 6. - [ ] **Optional full gate on `dev`.** `ah-engine.yml` runs on pushes to `engine-proto`, `dev` and `main`, on pull requests, on the nightly and weekly schedules, on manual dispatch, and among tags only on `v*` (full tier, nightly test profile); an `rc-v*` tag triggers nothing. A push to `dev` already runs the full pack, so this optional gate is mostly redundant once the pull request has merged. For a candidate gate, label the pull request into `dev` `full-ci` or dispatch `ah-engine.yml` on the branch. The older candidate-tag recipe below does NOT start CI and is kept only for naming:
    - `git tag rc-v<version>` then `git push origin rc-v<version>`
