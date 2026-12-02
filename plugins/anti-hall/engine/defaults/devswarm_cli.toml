@@ -4843,10 +4843,6 @@ value = 6
 min = 1
 max = 64
 
-[devswarm_cli.act_reap_thread]
-doc = "The name of the thread that waits for a fired poke command to exit."
-value = "nudge-reap"
-
 [devswarm_cli.act_reason_already_archived_app]
 doc = "The reason on an archive of a workspace already archived in the app too."
 value = "already archived in the DevSwarm app"

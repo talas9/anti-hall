@@ -10,6 +10,10 @@ value = "{module}: the shared include defines no evaluator"
 doc = "Scripts, among those named in `script.includes` (and checks of the same name), that are compiled ONCE per worker interpreter instead of once per check built on them. Each is evaluated as the body of one function (`script.module_scope`); a check built on it evaluates its own files inside that scope (so it sees every declaration of the include with live bindings, as when the include was spliced in front of it) and the check of the same name answers from the include's own entry. Before this, command.js (231 KB) was compiled into each of the five checks that build on it plus the command check, and git.js (157 KB) into git-audit plus the git check, in each of the worker interpreters, and every reload after the memory limit unloaded one compiled it again. A script is listed here only if it keeps no per-check state other than what a call sets and clears itself (command.js `cmdBegin`/`cmdEnd`, git.js its per-call state)."
 value = ["command", "git"]
 
+[script.module_parts]
+doc = "Further scripts of the logic directory appended to the source of a shared include (`script.shared_includes`), by the include's name, in order: one module split over several files, all in the same scope. A listed script that does not exist makes the include's checks unavailable."
+value = { command = ["inc/command-carveouts"] }
+
 [script.module_scope]
 doc = "How a shared include (`script.shared_includes`) is compiled into a worker interpreter: its source as the body of a function that returns an evaluator, so its declarations stay private to the module and a check's body evaluated through the evaluator sees them. Placeholder: {source}."
 value = "(function () {\n{source}\n;return function (__src) { return eval(__src); };\n}).call(globalThis)"

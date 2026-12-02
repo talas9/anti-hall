@@ -35,6 +35,7 @@ pub(crate) mod testtmp;
 pub fn install_layer() {
     static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     ONCE.get_or_init(|| {
+        ah_harness::install_layer();
         ah_ipc::install_layer();
         ah_jev::install_layer();
         jev::sweep::install_host(dswire::jevhost::host());

@@ -23,8 +23,7 @@ function decide(p, opts) {
   if (gates.judgeChild()) return 'allow';
   if (!gates.isTrue('session_gates.jev_enabled_setting', gates.legacyEnabledStrict(), root)) return 'allow';
   if (gates.setting('jev_weekly.notice_setting', true, root) === false) return 'allow';
-  var child = ah.env.get(ah.cfg('session_gates.child_branch_env'));
-  if (child !== null && child.trim() !== '') return 'allow';
+  if (spawn.childWorkspace(ah.cfg('session_gates.child_branch_env'))) return 'allow';
   var key = ah.cfg('jev_weekly.latch_key');
   var last = gates.storedTime(ah.cfg('jev_weekly.latch_file'), key);
   var now = Date.now();

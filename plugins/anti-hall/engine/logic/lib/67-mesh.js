@@ -52,5 +52,13 @@ ah.mesh = {
   },
   childBusy: function (id, wt, session, now, freshMs) { return meshNeed('child_busy', ahHost.meshChildBusy(id, wt, session, now, freshMs), { none: true, unsure: true }); },
 };
+// The harness (host orchestrator) serving this request, read-only (#1106): identity() -> {field: value | null}, role() -> 'child' | 'primary',
+// guards() -> {list: [verbs]}, inWorkspace(path) -> bool. All empty / 'primary' / false when no harness serves the call. identity() and role() share one resolve per call; guards() and inWorkspace() run no op.
+ah.harness = {
+  identity: function () { return JSON.parse(ahHost.harnessInfo()).identity; },
+  role: function () { return JSON.parse(ahHost.harnessInfo()).role; },
+  guards: function () { return JSON.parse(ahHost.harnessGuards()); },
+  inWorkspace: function (path) { return ahHost.harnessInWorkspace(String(path)); },
+};
 // Whether the setting described by defaults entry `key` has a value anywhere in its chain (environment, plugin option, settings file).
 ah.settings.touched = function (key) { return ahHost.settingTouched(key); };

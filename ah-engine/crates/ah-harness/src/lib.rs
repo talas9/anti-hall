@@ -19,9 +19,12 @@ pub mod hcguard;
 #[path = "../../../tests/common/testtmp.rs"]
 pub(crate) mod testtmp;
 
-/// Fills the registry slots of the lower layers that this crate's code provides (#848). This layer fills none of its own.
+/// Fills the registry slots of the lower layers that this crate's code provides (#848): the harness env names the request
+/// environment forwards.
 /// Idempotent.
-pub fn install_layer() {}
+pub fn install_layer() {
+    ah_core::reqenv::install_harness_names(|| harness::detect::forward_names(&harness::load::current()));
+}
 
 // Unit-test start-up: isolate from the real home and fill the upward slots with neutral stand-ins before `main` of every test process.
 #[cfg(test)]

@@ -22,6 +22,10 @@ value = "trust"
 
 # ---- files and state ----------------------------------------------------------------------------------------------------
 
+[harness.forward_deny]
+doc = "Glob patterns (`*` = any run) of environment names the harness seam never adds to the request-environment allowlist, whatever a harness file declares: secret-shaped names. Names in request_env.presence_only are dropped as well. Only a trusted harness file contributes names at all."
+value = ["*TOKEN*", "*SECRET*", "*PAIRING*", "*PASSWORD*", "*_API_KEY*", "*PRIVATE_KEY*", "*SECRET_KEY*", "*ACCESS_KEY*"]
+
 [harness.dir]
 doc = "The subdirectory of engine/defaults/ (and of engine/defaults.pristine/) that holds one mapping file per host."
 value = "harness"
@@ -99,6 +103,26 @@ value = "none"
 [harness.path_env]
 doc = "The search-path variable a harness CLI name is looked up on."
 value = "PATH"
+
+[harness.role_child]
+doc = "The role name a caller inside a child workspace reports (ah.harness.role)."
+value = "child"
+
+[harness.role_primary]
+doc = "The role name the Primary (and any caller no harness serves) reports (ah.harness.role)."
+value = "primary"
+
+[harness.field_workspace_id]
+doc = "The uniform identity field (ah.harness.identity) that holds the caller's own workspace id: what a child workspace may act on."
+value = "workspace_id"
+
+[harness.field_repo_id]
+doc = "The uniform identity field (ah.harness.identity) that holds the repository id of the caller's session."
+value = "repo_id"
+
+[harness.field_source_branch]
+doc = "The uniform identity field (ah.harness.identity) that holds the source branch of the caller's workspace."
+value = "source_branch"
 
 # ---- running an op ------------------------------------------------------------------------------------------------------
 

@@ -34,12 +34,49 @@ var roles = {
       var me = ah.env.get(ah.cfg('roles.builder_env')) || '';
       var flags = ah.cfg('roles.self_flags');
       for (var i = 0; i < args.length; i++) {
-        if (flags.indexOf(args[i]) >= 0 && i + 1 < args.length && args[i + 1] !== me) {
-          return text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: args[i + 1], self: me });
+        // `--id ws-2` and `--id=ws-2`
+        var eq = args[i].indexOf('='), named = null;
+        if (eq > 0 && flags.indexOf(args[i].slice(0, eq)) >= 0) named = args[i].slice(eq + 1);
+        else if (flags.indexOf(args[i]) >= 0 && i + 1 < args.length) named = args[i + 1];
+        if (named !== null && named !== me) {
+          return text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: named, self: me });
         }
+      }
+      // the same check for a workspace id given as a bare word (`mesh read ws-2`)
+      var bare = roles.bareTargets(verb, args);
+      for (var j = 0; j < bare.length; j++) {
+        if (bare[j] !== me) return text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: bare[j], self: me });
       }
     }
     return null;
+  },
+  // The words that are not flags, split as the mesh command line splits them (mesh_write.value_required_flags / boolean_only_flags).
+  bareWords: function (args) {
+    var required = ah.cfg('mesh_write.value_required_flags'), boolean = ah.cfg('mesh_write.boolean_only_flags');
+    var words = [];
+    for (var i = 0; i < args.length; i++) {
+      if (args[i].indexOf('--') === 0) {
+        var name = args[i].slice(2);
+        if (name.indexOf('=') < 0 && boolean.indexOf(name) < 0 && i + 1 < args.length && (required.indexOf(name) >= 0 || args[i + 1].indexOf('--') !== 0)) i++;
+      } else words.push(args[i]);
+    }
+    return words;
+  },
+  // The workspace ids `args` name as a bare word for `verb` (roles.self_positional); the store reader's words also read the
+  // second word whatever flags precede it, so both readings are returned. Mirrors positional_targets in roles.rs.
+  bareTargets: function (verb, args) {
+    var table = ah.cfg('roles.self_positional');
+    if (!Object.prototype.hasOwnProperty.call(table, verb)) return [];
+    var words = roles.bareWords(args);
+    if (words.length === 0 || !Object.prototype.hasOwnProperty.call(table[verb], words[0])) return [];
+    var found = [];
+    var at = table[verb][words[0]];
+    if (at < words.length) found.push(words[at]);
+    // the reader sees the command line with the JSON flag removed (`mesh read --json ws-2`)
+    var json = ah.cfg('roles.json_flag');
+    var seen = args.filter(function (a) { return a !== json; });
+    if (ah.cfg('mesh.store_reader_verbs').indexOf(words[0]) >= 0 && seen.length > 1 && seen[1].indexOf('-') !== 0) found.push(seen[1]);
+    return found;
   },
   // The quoted spans of a Bash command as { s, e, kind } (kind "'" or '"', s the opening quote, e one past the closing one or
   // the end of the text). A heredoc body is a span of kind "h" (`quoted`: its delimiter is quoted, so nothing in it is expanded):

@@ -12,6 +12,7 @@ use super::tele::Sink;
 use super::{errors, probe, sql};
 use crate::defaults;
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -179,12 +180,21 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
 }
 
 /// A [`detect::Lookup`] that answers a field of an op's first row by running the op as a [`Caller::Lookup`] (read ops only,
-/// held on an untrusted harness file).
+/// held on an untrusted harness file). One op runs at most once per lookup closure (its first row, or its failure, is kept), so
+/// the several identity / role fields of one request that read the same op cost one host call.
 pub fn lookup<'a>(h: &'a Harness, table: &'a Table, env: &'a EnvMap, runner: &'a dyn Runner, sink: &'a dyn Sink) -> impl Fn(&str, &str) -> Option<Value> + 'a {
+    let rows: RefCell<BTreeMap<String, Option<Value>>> = RefCell::new(BTreeMap::new());
     move |op: &str, field: &str| {
-        let req = Request { op, args: BTreeMap::new(), passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: None };
-        let out = run(h, table, &req, runner, sink);
-        out.ok.then(|| out.rows.first().and_then(|r| parse::first(r, field))).flatten()
+        let row = rows
+            .borrow_mut()
+            .entry(op.to_string())
+            .or_insert_with(|| {
+                let req = Request { op, args: BTreeMap::new(), passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: None };
+                let out = run(h, table, &req, runner, sink);
+                out.ok.then(|| out.rows.into_iter().next()).flatten()
+            })
+            .clone();
+        row.and_then(|r| parse::first(&r, field))
     }
 }
 

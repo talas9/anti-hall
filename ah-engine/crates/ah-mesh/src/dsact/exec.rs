@@ -226,19 +226,23 @@ impl<'a> Act<'a> {
         // a merge's informational check is side-effecting, so it runs only once the key is claimed
         let pre = d.get("pre").and_then(strings).filter(|p| self.argv_ok(p).and_then(|_| self.capability(&p[1])).is_ok());
         let key = d.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
-        let argv = d.get("argv").and_then(strings);
+        let auto = defaults::list("devswarm_act.automatic_kinds");
+        // a poke runs only the engine's own template for this id, never an argv a descriptor supplied; an escalation runs nothing
+        let argv = match kind {
+            k if auto.get(1).is_some_and(|p| k == *p) => match (d.get("argv").and_then(strings), super::pokecmd::poke_argv(id)) {
+                (Some(a), Some(own)) if a == own => Some(own),
+                (None, _) => None,
+                _ => return Report::new(kind, id, &key, Word::Refused, json!({"why": defaults::text("devswarm_act.msg_poke_argv")})),
+            },
+            k if auto.get(2).is_some_and(|p| k == *p) => None,
+            _ => d.get("argv").and_then(strings),
+        };
         let cwd = d.get("cwd").and_then(Value::as_str).map(str::to_string);
-        let poking = defaults::list("devswarm_act.automatic_kinds")[1..].contains(&kind);
         let mut spec = RunSpec { bin: None, args: vec![], cwd, timeout_ms, ..RunSpec::default() };
         if let Some(a) = &argv {
-            if poking {
-                spec.bin = a.first().cloned();
-                spec.args = a[1..].to_vec();
-            } else {
-                match self.argv_ok(a).and_then(|v| self.capability(&v).map(|()| v)) {
-                    Err(why) => return Report::new(kind, id, &key, Word::Unavailable, json!({"why": why})),
-                    Ok(_) => spec.args = a.clone(),
-                }
+            match self.argv_ok(a).and_then(|v| self.capability(&v).map(|()| v)) {
+                Err(why) => return Report::new(kind, id, &key, Word::Unavailable, json!({"why": why})),
+                Ok(_) => spec.args = a.clone(),
             }
         }
         let now = self.live.now_ms();
