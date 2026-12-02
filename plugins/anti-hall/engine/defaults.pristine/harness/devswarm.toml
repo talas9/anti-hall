@@ -17,8 +17,9 @@ saved_path_field = "hivecontrol"
 
 [detect]
 # DEVSWARM_REPO_ID / DEVSWARM_BUILDER_ID are set inside DevSwarm terminals (devswarm_compat.environment); the app database
-# marks an installed DevSwarm (devswarm_compat.paths, macOS and Linux defaults).
-env_nonblank = ["DEVSWARM_REPO_ID", "DEVSWARM_BUILDER_ID", "DEVSWARM_SOURCE_BRANCH"]
+# marks an installed DevSwarm (devswarm_compat.paths, macOS and Linux defaults); a non-default database is named by ANTIHALL_DEVSWARM_APP_DB,
+# so setting it detects DevSwarm too.
+env_nonblank = ["DEVSWARM_REPO_ID", "DEVSWARM_BUILDER_ID", "DEVSWARM_SOURCE_BRANCH", "ANTIHALL_DEVSWARM_APP_DB"]
 file_exists = ["~/Library/Application Support/DevSwarm/devswarm.db", "~/.config/DevSwarm/devswarm.db"]
 kill_env = "DISABLE_ANTIHALL_DEVSWARM"
 

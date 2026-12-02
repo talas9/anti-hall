@@ -425,9 +425,19 @@ pub fn dormant_line(verb: &str, min_version: Option<&str>, note: Option<&str>, v
 /// The harness that serves a call with the request environment `env` (`harness.active`, else detection); `None` when no harness
 /// does, or two tie (the resolver's notice says so).
 pub fn harness_for(env: &Env) -> Option<crate::harness::Harness> {
+    serving(env).ok()
+}
+
+/// [`harness_for`], or why no harness serves the call: the resolver's tie notice, or the no-harness notice (both from config).
+fn serving(env: &Env) -> Result<crate::harness::Harness, String> {
+    use crate::harness::detect::{Resolution, resolve};
     let reg = crate::harness::load::current();
-    let name = crate::harness::detect::for_request_static(&reg, env).name?;
-    reg.get(&name).cloned()
+    let none = || defaults::render("harness.notice_none", &[("env", &defaults::text("harness.active_env"))]);
+    match resolve(&reg, env) {
+        Resolution::Use(n) => reg.get(&n).cloned().ok_or_else(none),
+        Resolution::Tie(_, notice) => Err(notice),
+        Resolution::None => Err(none()),
+    }
 }
 
 /// A uniform identity field (`[identity]` of the harness file: `workspace_id`, `repo_id`, ...) of the caller with request
@@ -439,16 +449,20 @@ pub fn identity_of(env: &Env, field: &str) -> Option<String> {
     crate::harness::detect::identity(&h.file, env, &none).remove(field).flatten().filter(|v| !v.trim().is_empty())
 }
 
-/// Whether ANY loaded harness's `[identity]` gives the caller a non-blank `field` from the environment alone, and the first such
-/// value. Unlike [`identity_of`] it does not depend on which harness serves the call: a check that must only ever get STRICTER
-/// with more harnesses (an agent never sends as a declared identity) cannot be switched off by `harness.active`, a kill variable
-/// or a tie.
-pub fn identity_any(env: &Env, field: &str) -> Option<String> {
+/// Whether ANY loaded harness's `[identity]` gives the caller a non-blank `field` from the environment alone that is not `asked`.
+/// Unlike [`identity_of`] it does not depend on which harness serves the call, and it is a union: a check that must only ever get
+/// STRICTER with more harnesses (an agent never sends as a declared identity) cannot be switched off by `harness.active`, a kill
+/// variable, a tie, or another harness whose variable happens to equal `asked`. A harness whose loaded file is an unreviewed
+/// edited copy counts that copy (it can only add) and also its pristine twin, so an edit that drops or repoints the mapping
+/// does not switch the check off.
+pub fn identity_other_than(env: &Env, field: &str, asked: &str) -> bool {
+    identity_differs(&crate::harness::load::current(), &crate::harness::load::pristine_twin, env, field, asked)
+}
+
+fn identity_differs(reg: &crate::harness::Registry, twin: &dyn Fn(&str) -> Option<crate::harness::schema::File>, env: &Env, field: &str, asked: &str) -> bool {
     let none = |_: &str, _: &str| None;
-    crate::harness::load::current()
-        .harnesses
-        .iter()
-        .find_map(|h| crate::harness::detect::identity(&h.file, env, &none).remove(field).flatten().filter(|v| !v.trim().is_empty()))
+    let other = |f: &crate::harness::schema::File| crate::harness::detect::identity(f, env, &none).remove(field).flatten().is_some_and(|v| !v.trim().is_empty() && v != asked);
+    reg.harnesses.iter().any(|h| other(&h.file) || (!h.pristine_identical && twin(&h.name).is_some_and(|t| other(&t))))
 }
 
 /// One uniform op (`msg.count`, `msg.peek`, `workspace.info`, `workspace.wake`, ...) of the harness that serves `env` (T-119 #1106
@@ -458,10 +472,11 @@ pub fn identity_any(env: &Env, field: &str) -> Option<String> {
 /// log, the pull results and [`failure_detail`] are unchanged. No harness for the call reads as a missing CLI.
 pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, caller: crate::harness::safety::Caller) -> Full {
     use crate::harness::{ErrorKind, op, runner::System, safety::Table, tele::FileSink};
-    let h = harness_for(env);
     let enoent = defaults::text("devswarm_cli.errno_enoent");
-    let Some(h) = h else {
-        return Full { call: Call { error: spawn_error(enoent), ..Call::default() }, spawn_failed: Some(std::io::ErrorKind::NotFound), ..Full::default() };
+    // no harness (or a tie) is the resolver's own notice, never a missing binary: the CLI may well be on PATH
+    let h = match serving(env) {
+        Ok(h) => h,
+        Err(notice) => return Full { call: Call { error: notice, ..Call::default() }, ..Full::default() },
     };
     let bin = h.file.harness.bin.name.clone();
     let spawn = |code: &str| defaults::render("devswarm_cli.hc_spawn_error", &[("bin", &bin), ("code", &code)]);
@@ -495,11 +510,18 @@ pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, ca
             ..Full::default()
         },
         _ if out.capped => Full { call: Call { error: spawn(defaults::text("devswarm_cli.errno_enobufs")), ..Call::default() }, overflow: true, ..Full::default() },
+        // the host answered and exited 0 with text the op's parse does not read (a `msg.count` that prints a bare number): the raw
+        // text is the answer, and the caller's own reading (`parse_count`) decides, as before the seam
+        Some(ErrorKind::Parse) if out.status == Some(0) => Full { call: Call { ok: true, raw: out.raw, ..Call::default() }, stderr: out.stderr, code: out.status, ..Full::default() },
         _ => {
             let trimmed = js_trim(&out.stderr);
             let detail = if trimmed.is_empty() { String::new() } else { format!(": {trimmed}") };
-            let error = defaults::render("devswarm_cli.hc_exited", &[("bin", &bin), ("args", &out.argv.join(" ")), ("status", &out.status.unwrap_or(0)), ("detail", &detail)]);
-            Full { call: Call { ok: false, raw: out.raw, timed_out: false, error }, stderr: out.stderr, code: out.status, ..Full::default() }
+            let argv = out.argv.join(" ");
+            let error = match out.signal {
+                Some(sig) => defaults::render("devswarm_cli.hc_killed", &[("bin", &bin), ("args", &argv), ("signal", &signal_name(sig)), ("detail", &detail)]),
+                None => defaults::render("devswarm_cli.hc_exited", &[("bin", &bin), ("args", &out.argv.join(" ")), ("status", &out.status.unwrap_or(0)), ("detail", &detail)]),
+            };
+            Full { call: Call { ok: false, raw: out.raw, timed_out: false, error }, stderr: out.stderr, code: out.status, signal: out.signal, ..Full::default() }
         }
     }
 }
@@ -547,11 +569,11 @@ mod op_tests {
         assert_eq!((read.code, failure_detail(&read).contains("boom")), (Some(3), true));
         let info = op_full(defaults::text("agent_tracker.native_wake_op_info"), &[("id", "ws1")], &env, Some(&cwd), Caller::Agent);
         assert_eq!(info.rows.first().and_then(|r| r.get("branch")).and_then(serde_json::Value::as_str), Some("repo9-ws1"), "{}", info.call.error);
-        // no harness serves a call with no host marker (no DevSwarm variable, no app database): a missing CLI, as before
+        // no harness serves a call with no host marker (no DevSwarm variable, no app database): the resolver's notice, not a missing CLI
         let bare: Env = env.iter().filter(|(k, _)| !k.starts_with("DEVSWARM_")).map(|(k, v)| (k.clone(), v.clone())).collect();
         let none = op_full(count_op, &[], &bare, Some(&cwd), Caller::Agent);
-        assert_eq!((none.call.ok, none.spawn_failed), (false, Some(std::io::ErrorKind::NotFound)));
-        assert_eq!(none.call.error, "spawnSync hivecontrol ENOENT");
+        assert_eq!((none.call.ok, none.spawn_failed), (false, None));
+        assert!(none.call.error.starts_with("no harness serves this call"), "{}", none.call.error);
     }
 
     /// B7: the caller's workspace and repository come from the harness file's `[identity]`, never from a host variable named in the
@@ -588,6 +610,20 @@ exit 0
         assert!(!w.call.error.is_empty() && !w.call.error.contains("ENOENT"), "{}", w.call.error);
     }
 
+    fn harness_of(toml_text: &str, pristine_identical: bool) -> crate::harness::Harness {
+        crate::harness::Harness {
+            name: "t".into(),
+            file: toml::from_str(toml_text).unwrap(),
+            layer: crate::harness::Layer::Edited,
+            sha256: "unrecorded".into(),
+            pristine_identical,
+            rejected: None,
+        }
+    }
+
+    const IDENT: &str = "[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n[identity]\nworkspace_id = { env = \"T_WS\" }\n";
+    const NO_IDENT: &str = "[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n";
+
     /// The agent check reads every loaded harness's identity: switching the harness off for the call does not switch it off.
     #[test]
     fn the_any_harness_identity_ignores_the_harness_choice() {
@@ -597,6 +633,75 @@ exit 0
         env.insert(defaults::text("harness.active_env").to_string(), defaults::text("harness.word_none").to_string());
         let field = defaults::text("mesh_write.identity_workspace");
         assert_eq!(identity_of(&env, field), None, "no harness serves the call");
-        assert_eq!(identity_any(&env, field).as_deref(), Some("child-1"));
+        assert!(identity_other_than(&env, field, "admin"));
+        assert!(!identity_other_than(&env, field, "child-1"), "the caller's own declared id is not another identity");
+    }
+
+    /// A union, never a first match: another harness whose variable equals the asked id does not hide DEVSWARM_BUILDER_ID=child-1,
+    /// and an edited copy that drops or repoints `[identity]` does not switch the check off (its pristine twin is read too; with no
+    /// twin the edited copy still counts, so it can only restrict).
+    #[test]
+    fn the_identity_check_is_a_union_and_an_edited_harness_cannot_relax_it() {
+        crate::defaults::init().unwrap();
+        let env: Env = [("DEVSWARM_BUILDER_ID".to_string(), "child-1".to_string()), ("T_WS".to_string(), "admin".to_string())].into();
+        let ds: crate::harness::schema::File = crate::harness::load::current().get("devswarm").map(|h| h.file.clone()).expect("devswarm loads");
+        let dev = crate::harness::Harness { name: "devswarm".into(), file: ds.clone(), layer: crate::harness::Layer::Pristine, sha256: "x".into(), pristine_identical: true, rejected: None };
+        let reg = |hs: Vec<crate::harness::Harness>| crate::harness::Registry { harnesses: hs, ..Default::default() };
+        let no_twin = |_: &str| None;
+        let f = "workspace_id";
+        // the first harness maps a variable equal to the asked id; the second still gives DEVSWARM_BUILDER_ID=child-1
+        assert!(identity_differs(&reg(vec![harness_of(IDENT, true), dev.clone()]), &no_twin, &env, f, "admin"));
+        // an edited devswarm.toml that drops [identity] (twin: the shipped file) still counts the twin
+        let mut dropped = dev.clone();
+        dropped.layer = crate::harness::Layer::Edited;
+        dropped.pristine_identical = false;
+        dropped.file = toml::from_str(&NO_IDENT.replace("\"t\"", "\"devswarm\"")).unwrap();
+        let twin = |n: &str| (n == "devswarm").then(|| ds.clone());
+        assert!(identity_differs(&reg(vec![dropped.clone()]), &twin, &env, f, "admin"));
+        assert!(!identity_differs(&reg(vec![dropped.clone()]), &no_twin, &env, f, "admin"), "no twin and nothing mapped: nothing to count");
+        // repointed at a variable that is not set
+        let mut moved = dropped.clone();
+        moved.file.identity = toml::from_str::<crate::harness::schema::File>(&IDENT.replace("T_WS", "NOT_SET").replace("\"t\"", "\"devswarm\"")).unwrap().identity;
+        assert!(identity_differs(&reg(vec![moved]), &twin, &env, f, "admin"));
+        // an edited copy that ADDS a mapping restricts even with no twin
+        assert!(identity_differs(&reg(vec![harness_of(IDENT, false)]), &no_twin, &env, f, "child-1"));
+        // nothing differs from the asked id: not an agent
+        assert!(!identity_differs(&reg(vec![dev]), &no_twin, &env, f, "child-1"));
+    }
+
+    /// An exit-0 answer the op's JSON parse does not read is still the host's answer (the caller reads it), a signal kill keeps the
+    /// "killed by signal" text, and stderr over the cap is as much an ENOBUFS as stdout.
+    #[test]
+    fn op_full_keeps_the_old_texts_for_a_bare_answer_a_signal_and_an_overflow() {
+        crate::defaults::init().unwrap();
+        let (dir, env) = stub("old");
+        let f = dir.join("bin").join("hivecontrol");
+        let count = defaults::text("mesh_write.op_msg_count");
+        std::fs::write(&f, "#!/bin/sh\necho 3\n").unwrap();
+        let r = op_full(count, &[], &env, None, Caller::Agent);
+        assert_eq!((r.call.ok, r.call.raw.as_str(), r.code), (true, "3\n", Some(0)), "{}", r.call.error);
+        std::fs::write(&f, "#!/bin/sh\necho partial\nkill -9 $$\n").unwrap();
+        let r = op_full(count, &[], &env, None, Caller::Agent);
+        assert!(!r.call.ok && r.call.error.contains("killed by signal") && r.signal == Some(9), "{:?}", (r.call.error, r.signal));
+        let big = defaults::num("devswarm_act.output_cap_bytes") + 1024;
+        std::fs::write(&f, format!("#!/bin/sh\nhead -c {big} /dev/zero | tr '\\0' x >&2\necho '{{\"count\":1}}'\n")).unwrap();
+        let r = op_full(count, &[], &env, None, Caller::Agent);
+        assert_eq!((r.call.ok, r.overflow), (false, true));
+        assert_eq!(r.call.error, "spawnSync hivecontrol ENOBUFS");
+    }
+
+    /// No harness (or a tie) reads as the resolver's notice, never a fake missing binary.
+    #[test]
+    fn no_harness_surfaces_the_resolver_notice_not_enoent() {
+        crate::defaults::init().unwrap();
+        let (_dir, mut env) = stub("none");
+        env.insert(defaults::text("harness.active_env").to_string(), defaults::text("harness.word_none").to_string());
+        let r = op_full(defaults::text("mesh_write.op_msg_count"), &[], &env, None, Caller::Agent);
+        assert!(!r.call.ok && r.spawn_failed.is_none() && !r.call.error.contains("ENOENT"), "{}", r.call.error);
+        assert!(r.call.error.starts_with("no harness serves this call"), "{}", r.call.error);
+        // the app-database override alone detects DevSwarm
+        let ds = crate::harness::load::current().get("devswarm").map(|h| h.file.clone()).unwrap();
+        let only: Env = [("ANTIHALL_DEVSWARM_APP_DB".to_string(), "/x/devswarm.db".to_string())].into();
+        assert!(crate::harness::detect::detected(&ds, &only));
     }
 }

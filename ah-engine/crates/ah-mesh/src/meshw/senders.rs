@@ -75,7 +75,7 @@ pub fn by_kind(kind: &str) -> Option<Declared> {
 /// harness's `workspace_id`, other than the identity it asks for): an agent never sends as a declared identity.
 fn is_agent(env: &crate::meshw::ident::Env, asked: &str) -> bool {
     defaults::list("mesh_identity.agent_env_markers").iter().any(|k| env.contains_key(*k))
-        || crate::meshw::hivecontrol::identity_any(env, defaults::text("mesh_write.identity_workspace")).is_some_and(|b| b != asked)
+        || crate::meshw::hivecontrol::identity_other_than(env, defaults::text("mesh_write.identity_workspace"), asked)
 }
 
 /// Whether an ancestor process of this one is an agent harness (`mesh_identity.agent_ancestor_names`, at most

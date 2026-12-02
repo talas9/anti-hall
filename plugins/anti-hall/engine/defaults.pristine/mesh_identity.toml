@@ -3,7 +3,7 @@
 # The owner writes to the mesh as `admin` (a human) and anti-hall's own messages go out as `ah-engine` (a proxy acting on the
 # owner's behalf); neither is ever stamped as the Primary, and nothing impersonates either. Operator use only: the owner's room (or
 # a plain, non-agent shell) declares `admin` with `--as admin` or the `sender_env` variable; a caller whose environment marks it
-# as an agent (`agent_env_markers`, `agent_env_builder`) is refused, and `ah-engine` (`cli = false`) is never selectable from the
+# as an agent (`agent_env_markers`, or a loaded harness's `[identity].workspace_id` other than the declared id) is refused, and `ah-engine` (`cli = false`) is never selectable from the
 # CLI. Every row stores its `sender_kind`; a row's kind and rank are read from that stored kind, never from the sender's name. A
 # Primary's and a child's rank come from `rank_primary` / `rank_child`. The rank drives wake privilege (`privileged_rank`),
 # precedence when instructions conflict (the higher rank wins) and display (`fromKind` / `fromRank` on listed rows).

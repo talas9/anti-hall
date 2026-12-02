@@ -62,6 +62,8 @@ pub struct Outcome {
     pub stderr: String,
     /// The exit code of a host process that exited.
     pub status: Option<i32>,
+    /// The signal that ended the host process (none: it exited, or never ran).
+    pub signal: Option<i32>,
     /// The host printed more than the output cap: `raw` holds only the start.
     pub capped: bool,
 }
@@ -156,7 +158,7 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
     let parsed: Option<Result<Parsed, String>> = op.parse.as_ref().filter(|_| !res.missing && !res.timed_out && !res.stdout.trim().is_empty()).map(|p| parse::parse(f, p, &res.stdout));
     let doc = parsed.as_ref().and_then(|p| p.as_ref().ok()).and_then(|p| p.doc.clone());
     let mut kind = errors::classify(class, &op.errors, &f.errors, &res, doc.as_ref());
-    let mut out = Outcome { argv: rendered.argv, raw: res.stdout.clone(), stderr: res.stderr.clone(), status: res.status, capped: res.truncated, ..Outcome::default() };
+    let mut out = Outcome { argv: rendered.argv, raw: res.stdout.clone(), stderr: res.stderr.clone(), status: res.status, signal: res.signal, capped: res.truncated || res.stderr_truncated, ..Outcome::default() };
     match parsed {
         Some(Ok(p)) => {
             if kind.is_none() && !p.ok {

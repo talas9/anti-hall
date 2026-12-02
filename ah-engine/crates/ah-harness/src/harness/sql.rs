@@ -7,6 +7,11 @@ use crate::defaults;
 use rusqlite::types::ValueRef;
 use serde_json::{Map, Value};
 
+/// `id` as an SQL identifier: double-quoted, an embedded quote doubled.
+fn quote(id: &str) -> String {
+    format!("\"{}\"", id.replace('"', "\"\""))
+}
+
 /// The SELECT a source reads, and its bound values, in order.
 pub fn select(s: &SqlSource) -> (String, Vec<String>) {
     select_present(s, None)
@@ -16,8 +21,9 @@ pub fn select(s: &SqlSource) -> (String, Vec<String>) {
 /// (an older host schema) reads as NULL instead of failing the whole read, as the engine's app-database readers always have.
 /// `None`: every mapped column is selected.
 pub fn select_present(s: &SqlSource, present: Option<&[String]>) -> (String, Vec<String>) {
-    let q = |id: &str| format!("\"{id}\"");
-    let has = |col: &str| present.is_none_or(|p| p.iter().any(|c| c == col));
+    let q = quote;
+    // SQLite column names are case-insensitive: `prurl` in the table is `prUrl` in the map
+    let has = |col: &str| present.is_none_or(|p| p.iter().any(|c| c.eq_ignore_ascii_case(col)));
     let cols: Vec<String> =
         s.columns.iter().map(|(field, col)| if has(col) { format!("{} AS {}", q(col), q(field)) } else { format!("NULL AS {}", q(field)) }).collect();
     let mut sql = format!("SELECT {} FROM {}", cols.join(", "), q(&s.table));
@@ -47,7 +53,7 @@ pub fn read(name: &str, s: &SqlSource, env: &EnvMap) -> Result<Vec<Value>, Strin
     let conn = rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)
         .map_err(|e| fail(&e))?;
     let present: Vec<String> = {
-        let mut info = conn.prepare(&format!("PRAGMA table_info(\"{}\")", s.table)).map_err(|e| fail(&e))?;
+        let mut info = conn.prepare(&format!("PRAGMA table_info({})", quote(&s.table))).map_err(|e| fail(&e))?;
         let names = info.query_map([], |r| r.get::<_, String>(1)).map_err(|e| fail(&e))?;
         names.collect::<Result<_, _>>().map_err(|e| fail(&e))?
     };
@@ -104,6 +110,14 @@ mod tests {
         // an older schema without a mapped column: that field reads as null, the read still answers
         let older = SqlSource { columns: BTreeMap::from([("id".into(), "id".into()), ("pr".into(), "prUrl".into())]), ..s.clone() };
         assert_eq!(read("ws", &older, &env).unwrap(), vec![serde_json::json!({"id": "a", "pr": null}), serde_json::json!({"id": "b", "pr": null})]);
+        // SQLite names columns case-insensitively: a mapped `prUrl` reads the table's `prurl`, and a table name holding a quote is quoted
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute_batch("CREATE TABLE cased(id TEXT, prurl TEXT); INSERT INTO cased VALUES('a','http://x'); CREATE TABLE \"we\"\"ird\"(id TEXT); INSERT INTO \"we\"\"ird\" VALUES('q');").unwrap();
+        drop(c);
+        let cased = SqlSource { table: "cased".into(), columns: BTreeMap::from([("id".into(), "id".into()), ("pr".into(), "prUrl".into())]), where_eq: BTreeMap::new(), order_by: None, ..s.clone() };
+        assert_eq!(read("ws", &cased, &env).unwrap(), vec![serde_json::json!({"id": "a", "pr": "http://x"})]);
+        let odd = SqlSource { table: "we\"ird".into(), columns: BTreeMap::from([("id".into(), "id".into())]), where_eq: BTreeMap::new(), order_by: None, ..s.clone() };
+        assert_eq!(read("ws", &odd, &env).unwrap(), vec![serde_json::json!({"id": "q"})]);
         let gone = SqlSource { table: "nosuch".into(), ..s.clone() };
         assert!(read("ws", &gone, &env).is_err(), "a missing table is an error");
         // a database that is not there is an error, never created

@@ -45,6 +45,10 @@ pub struct RunResult {
     pub missing: bool,
     /// More stdout was written than the cap kept (the rest was read and dropped).
     pub truncated: bool,
+    /// More stderr was written than the cap kept.
+    pub stderr_truncated: bool,
+    /// The signal that ended the process (none: it exited, or never ran).
+    pub signal: Option<i32>,
     /// The error.
     pub error: Option<String>,
 }
@@ -191,8 +195,9 @@ impl System {
         // a grandchild may hold the pipe open: wait a bounded while for what was written
         let grace = poll.saturating_mul(defaults::num("devswarm_act.poll_ms").max(1) as u32);
         let text = |rx: Option<Drained>| rx.map(|r| r.finish(grace)).map(|(b, d)| (String::from_utf8_lossy(&b).into_owned(), d)).unwrap_or_default();
-        let ((stdout, truncated), (stderr, _)) = (text(out_rx), text(err_rx));
+        let ((stdout, truncated), (stderr, stderr_truncated)) = (text(out_rx), text(err_rx));
         let code = status.and_then(|s| s.code());
+        let signal = status.and_then(|s| std::os::unix::process::ExitStatusExt::signal(&s));
         RunResult {
             ok: !timed_out && status.is_some_and(|s| s.success()),
             status: code,
@@ -201,6 +206,8 @@ impl System {
             timed_out,
             missing: false,
             truncated,
+            stderr_truncated,
+            signal,
             error: timed_out.then(|| defaults::render("devswarm_act.msg_timeout", &[("ms", &spec.timeout_ms)])),
         }
     }

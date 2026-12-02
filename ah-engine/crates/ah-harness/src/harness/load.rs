@@ -97,6 +97,13 @@ pub fn edited_bytes(name: &str) -> Option<Vec<u8>> {
     std::fs::read(dirs(&root).0.join(format!("{name}{}", defaults::text("harness.file_ext")))).ok()
 }
 
+/// The pristine twin of harness `name` of the running plugin, parsed and validated (none: no twin, or it does not load).
+pub fn pristine_twin(name: &str) -> Option<File> {
+    let root = defaults::root()?;
+    let bytes = std::fs::read(dirs(&root).1.join(format!("{name}{}", defaults::text("harness.file_ext")))).ok()?;
+    read_text(name, &String::from_utf8_lossy(&bytes)).ok()
+}
+
 /// Parse and validate one file's text as harness `name`.
 pub fn read_text(name: &str, text: &str) -> Result<File, String> {
     let file_label = format!("{name}{}", defaults::text("harness.file_ext"));
