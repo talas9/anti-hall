@@ -466,14 +466,33 @@ fn an_edge_inside_the_sweep_gap_is_not_lost() {
 
 // ---- poke / escalate -------------------------------------------------------------------------------------------------------
 
+/// A descriptor that opts in to the poke while carrying the retired command fields: their content must never run.
+fn poke_desc(w: &World, marker: &Path) -> Value {
+    json!({"id": "ws-1", "worktreePath": w.wt, "sessionId": "s1", "nudgeCommand": ["touch", marker.to_string_lossy()], "escalateCommand": ["touch", marker.to_string_lossy()]})
+}
+
+/// An engine poke template (the shipped one is empty): `workspace wake <id>`, with `wake` an allowed verb of the stand-in.
+fn engine_poke_template() {
+    let mut verbs: Vec<Value> = ah_engine::defaults::list("devswarm_act.verbs").into_iter().map(|v| json!(v)).collect();
+    verbs.push(json!("wake:"));
+    ah_engine::defaults::set_overlay(&[("devswarm_act.verbs", json!(verbs)), ("devswarm_act.argv_poke", json!(["workspace", "wake", "{id}"]))]);
+}
+
+fn wake_call() -> Vec<String> {
+    vec!["workspace".to_string(), "wake".into(), "ws-1".into()]
+}
+
+fn legacy_log(w: &World) -> String {
+    std::fs::read_to_string(w.home.join(".anti-hall/devswarm").join(ah_engine::defaults::text("devswarm_act.legacy_command_log"))).unwrap_or_default()
+}
+
 #[test]
 fn a_stale_workspace_is_poked_then_escalated_and_a_foreign_executor_leaves_it() {
     let w = world("poke");
+    engine_poke_template();
     let root = w.home.join(".anti-hall/devswarm");
-    write(
-        &root.join("workspaces/ws-1.json"),
-        &json!({"id": "ws-1", "worktreePath": w.wt, "sessionId": "s1", "nudgeCommand": ["poker", "--wake", "ws-1"], "escalateCommand": ["escalator", "ws-1"]}),
-    );
+    let marker = w.home.join("descriptor-command-ran");
+    write(&root.join("workspaces/ws-1.json"), &poke_desc(&w, &marker));
     app_db(&w, "open"); // PR open and passing: the heartbeat (two hours old) makes it stuck
     let stub = Arc::new(Stub::default());
     stub.git_fail.lock().unwrap().push("status".into()); // keep auto-archive out of this scenario
@@ -483,24 +502,25 @@ fn a_stale_workspace_is_poked_then_escalated_and_a_foreign_executor_leaves_it() 
     assert!(stub.calls.lock().unwrap().is_empty(), "executor node: no poke");
     let wire = wire(&w, &stub, Executor::Engine);
     wire.reconcile(Cause::Startup);
-    // the engine's own Node call (the parent notice after an escalation) is not one of the descriptor's commands
     let last = || stub.calls.lock().unwrap().iter().rfind(|c| c.first().map(String::as_str) != Some("node")).cloned().unwrap();
-    assert_eq!(last(), vec!["poker".to_string(), "--wake".into(), "ws-1".into()], "first the poke, as the descriptor says");
+    assert_eq!(last(), wake_call(), "first the poke: the engine's own template for the id, never the descriptor's command");
     assert_eq!(ah_engine::dswire::nudges::get(&w.state, "ws-1").attempts, 1);
     let n = stub.calls.lock().unwrap().len();
     wire.act_sweeps(true);
     assert_eq!(stub.calls.lock().unwrap().len(), n, "inside the cooldown the engine neither pokes again nor escalates");
-    // the cooldown passes: the second poke; then the pokes are used up and it escalates once
+    // the cooldown passes: the second poke; then the pokes are used up and it escalates once, running no command
     ah_engine::dswire::nudges::record(&w.state, "ws-1", Some(1), now() - 10_000_000);
     wire.act_sweeps(true);
-    assert_eq!(last(), vec!["poker".to_string(), "--wake".into(), "ws-1".into()]);
+    assert_eq!(last(), wake_call());
     ah_engine::dswire::nudges::record(&w.state, "ws-1", Some(2), now() - 10_000_000);
-    wire.act_sweeps(true);
-    assert_eq!(last(), vec!["escalator".to_string(), "ws-1".into()]);
     let n = stub.calls.lock().unwrap().len();
+    wire.act_sweeps(true);
+    assert_eq!(stub.calls.lock().unwrap().len(), n, "the escalation runs no command");
     wire.act_sweeps(true);
     assert_eq!(stub.calls.lock().unwrap().len(), n, "escalated is terminal");
     assert!(ah_engine::dswire::nudges::get(&w.state, "ws-1").escalated);
+    assert!(stub.calls.lock().unwrap().iter().all(|c| c.first().map(String::as_str) != Some("touch")), "{:?}", stub.calls.lock().unwrap());
+    assert!(!marker.exists(), "a descriptor's command never runs");
     // the parent notice of the escalation is the engine's own now (v1.0 lane L08a): Node is not asked, the action ledger has it once
     let node_asked = stub.calls.lock().unwrap().iter().filter(|c| c.first().map(String::as_str) == Some("node")).count();
     assert_eq!(node_asked, 0, "Node is not asked for the notice: {:?}", stub.calls.lock().unwrap());
@@ -509,6 +529,34 @@ fn a_stale_workspace_is_poked_then_escalated_and_a_foreign_executor_leaves_it() 
     let verdict: Value = serde_json::from_str(&std::fs::read_to_string(root.join("liveness/ws-1.json")).unwrap()).unwrap();
     assert_eq!(verdict["status"], "escalated", "Node's verdict file says so too");
     assert_eq!(verdict["nudgeAttempts"], 2);
+    let log = legacy_log(&w);
+    assert_eq!(log.lines().count(), 1, "the legacy fields are noted once: {log}");
+    assert!(log.contains("\"ws-1\"") && log.contains("nudgeCommand") && log.contains("escalateCommand") && !log.contains("touch"), "{log}");
+}
+
+#[test]
+fn without_a_poke_template_a_descriptor_command_never_runs_and_the_workspace_escalates() {
+    ah_engine::defaults::set_overlay(&[]); // the shipped (empty) template, whatever another test in this process set
+    let w = world("poke-none");
+    let root = w.home.join(".anti-hall/devswarm");
+    // a real program the descriptor names, and a marker it would write: the shipped (empty) template must leave it unrun
+    let marker = w.home.join("descriptor-command-ran");
+    let script = w.home.join("mark.sh");
+    std::fs::write(&script, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let s = script.to_string_lossy().to_string();
+    write(&root.join("workspaces/ws-1.json"), &json!({"id": "ws-1", "worktreePath": w.wt, "sessionId": "s1", "nudgeCommand": [s], "escalateCommand": [s]}));
+    app_db(&w, "open");
+    let stub = Arc::new(Stub::default());
+    stub.git_fail.lock().unwrap().push("status".into());
+    let wire = wire(&w, &stub, Executor::Engine);
+    wire.reconcile(Cause::Startup);
+    wire.act_sweeps(true);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(stub.calls.lock().unwrap().iter().all(|c| c.first() != Some(&s)), "{:?}", stub.calls.lock().unwrap());
+    assert!(ah_engine::dswire::nudges::get(&w.state, "ws-1").escalated, "no poke possible: escalated at once");
+    assert!(!marker.exists(), "the descriptor's program never ran");
+    assert_eq!(legacy_log(&w).lines().count(), 1);
 }
 
 #[test]
@@ -519,6 +567,7 @@ fn the_engine_does_not_poke_or_escalate_while_the_node_supervisor_still_logs() {
         &root.join("workspaces/ws-1.json"),
         &json!({"id": "ws-1", "worktreePath": w.wt, "sessionId": "s1", "nudgeCommand": ["poker", "--wake", "ws-1"], "escalateCommand": ["escalator", "ws-1"]}),
     );
+    engine_poke_template();
     app_db(&w, "open");
     let log = w.home.join(".anti-hall/devswarm-supervisor.log");
     std::fs::create_dir_all(log.parent().unwrap()).unwrap();
@@ -534,7 +583,7 @@ fn the_engine_does_not_poke_or_escalate_while_the_node_supervisor_still_logs() {
     let f = std::fs::OpenOptions::new().write(true).open(&log).unwrap();
     f.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)).unwrap();
     wire.act_sweeps(true);
-    assert_eq!(stub.calls.lock().unwrap().first().cloned(), Some(vec!["poker".to_string(), "--wake".into(), "ws-1".into()]), "now the engine pokes");
+    assert_eq!(stub.calls.lock().unwrap().first().cloned(), Some(wake_call()), "now the engine pokes, through its own template");
 }
 
 // ---- consumers -------------------------------------------------------------------------------------------------------------
@@ -1323,10 +1372,11 @@ fn pokable(w: &World) {
         &w.home.join(".anti-hall/devswarm/workspaces/ws-1.json"),
         &json!({"id": "ws-1", "worktreePath": w.wt, "sessionId": "s1", "nudgeCommand": ["poker", "--wake", "ws-1"], "escalateCommand": ["escalator", "ws-1"]}),
     );
+    engine_poke_template();
 }
 
 fn pokes(stub: &Stub) -> usize {
-    stub.calls.lock().unwrap().iter().filter(|c| c.first().map(String::as_str) == Some("poker")).count()
+    stub.calls.lock().unwrap().iter().filter(|c| **c == wake_call()).count()
 }
 
 fn stall_report(w: &World) -> Value {
@@ -1365,7 +1415,7 @@ fn a_child_writing_its_transcript_or_committing_is_not_poked_and_a_silent_one_is
     assert_eq!(pokes(&stub), 0, "a fresh commit also resets the silence clock");
     age_git(&w, 7_200_000);
     wire.reconcile(Cause::Periodic);
-    assert_eq!(pokes(&stub), 1, "all sources silent: poked, through the descriptor's own command");
+    assert_eq!(pokes(&stub), 1, "all sources silent: poked, through the engine's own template");
     let s = stall_report(&w);
     assert_eq!((s["ok"].clone(), s["by_action"]["poke"]["ok"].clone()), (json!(1), json!(1)));
     let log = std::fs::read_to_string(w.state.join("actions.ndjson")).unwrap();

@@ -1860,7 +1860,7 @@ doc = "The field of an NDJSON inbox line that names the sender (the Primary's id
 value = "sender"
 
 [mesh_write.field_nudge_command]
-doc = "The descriptor field that holds the nudge command."
+doc = "The descriptor field that opts a workspace in to the engine's poke (a legacy argv; never run)."
 value = "nudgeCommand"
 
 [mesh_write.empty_array]

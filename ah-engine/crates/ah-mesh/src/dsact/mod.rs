@@ -25,6 +25,7 @@ pub mod exec;
 pub mod ledger;
 pub mod live;
 pub mod nag;
+pub mod pokecmd;
 pub mod runner;
 pub mod settings;
 pub mod shadow;

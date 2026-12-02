@@ -6,6 +6,20 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## 0.307.5
+
+Security hotfix. Ships engine 0.3.40.
+
+- Workspace descriptors could carry a command that the engine daemon ran without its usual checks. Descriptors no longer carry anything executable: the poke path uses only an engine-owned template, empty by default, so automatic stall pokes are off and stale workspaces escalate instead (#1105, #1107).
+
+### Known issues
+
+- `script_latency`: task-guard and auto-handover p95 are slightly over the 1 ms budget under load; the budget was not raised (#1099).
+- `transcript_scan_peak` fails at its 16 MiB budget by design until #637.
+- On a cold engine start under load, hold-class guard calls can be held as "too busy" instead of answered; the hold is always visible, never silent (#1100).
+- `defaults_load.after_load_background` ships off until #1097.
+- The plugin is over the plugin-directory file limit (548 files vs 512), so it is held for directory review; installs are unaffected (#1110).
+
 ## 0.307.4
 
 Ships engine 0.3.39. Highlights:
