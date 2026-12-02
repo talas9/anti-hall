@@ -219,6 +219,20 @@ pub fn usage_section(doc: &mut Doc, ctx: &Ctx) {
     }
 }
 
+/// An owner override lib file named after a module the plugin merged into its shipped lib files: the engine skips it, so its edits
+/// no longer take effect. One warning per file with the fix.
+pub fn stale_lib_overrides_section(doc: &mut Doc, ctx: &Ctx) {
+    let stale = crate::script::stale_lib_overrides(&ctx.home);
+    if stale.is_empty() {
+        return;
+    }
+    let shipped = crate::script::shipped_lib_names();
+    doc.head(defaults::text("doctor_msg.head_stale_lib"));
+    for (_, path) in stale {
+        doc.warnl(defaults::render("doctor_msg.stale_lib", &[("path", &path.to_string_lossy()), ("shipped", &shipped)]));
+    }
+}
+
 // ---- Codex ----------------------------------------------------------------------------------------------------------------------
 
 /// Whether a Codex `hooks.json` registers anti-hall's hooks for every event the plugin's own Codex registration has. `None`: the
@@ -513,5 +527,22 @@ mod tests {
         // the OMC plugin enabled: its own text has something behind it, nothing is flagged
         std::fs::write(home.join(".claude/settings.json"), r#"{"enabledPlugins":{"oh-my-claudecode@omc":true}}"#).unwrap();
         assert_eq!(doc_for(&home).warn, 0);
+    }
+
+    /// An override lib file named after a merged-away module is reported with its path and the fix; a current-name override is not.
+    #[test]
+    fn a_stale_named_lib_override_is_reported_with_the_fix() {
+        let home = crate::tmpsweep::scratch("ah-stale-lib-doc-", "lib");
+        let lib = home.join(".anti-hall/logic/lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let ctx = Ctx::new(home.to_string_lossy().into_owned(), String::new(), BTreeMap::new(), true, None, None);
+        std::fs::write(lib.join("00-core.js"), "").unwrap(); // a current name: replaces, not stale
+        std::fs::write(lib.join("99-extra.js"), "").unwrap(); // an owner's own extra lib: loads, not stale
+        std::fs::write(lib.join("55-command-parts.js"), "").unwrap();
+        let mut doc = Doc::default();
+        stale_lib_overrides_section(&mut doc, &ctx);
+        assert_eq!(doc.warn, 1, "{doc:?}");
+        let body = format!("{doc:?}");
+        assert!(body.contains("55-command-parts.js") && body.contains("delete it or merge it into") && body.contains("00-core.js"), "{body}");
     }
 }

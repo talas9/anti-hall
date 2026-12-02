@@ -1,6 +1,6 @@
 // check = "limit-conserve-inject" (UserPromptSubmit). Conservation is active when the mode is `on`, or when `auto` and a usage bucket
 // of the OMC cache is at or over the threshold and the account-switch guard does not hold the reading stale. Then the directive is
-// built and emit-dedupe (lib/74-emit-dedupe.js) decides whether to send it this turn; everything else prints the empty context line.
+// built and emit-dedupe (lib/73-state.js (74-emit-dedupe)) decides whether to send it this turn; everything else prints the empty context line.
 // The account-switch state file is read and written as Node does. The home is Node's os.homedir() (hookProc.adoptHome: HOME unset
 // adopts the passwd home); a relative transcript path is opened for emit-dedupe from the payload cwd or the stand-in
 // directory; a number or boolean reset time is read by Date exactly as V8 reads it. What the engine cannot reproduce exactly is decided

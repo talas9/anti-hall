@@ -1,7 +1,7 @@
 //! Transcript primitives of D88 batch 7 (generic, no rules): readings of a transcript that a script cannot do for itself inside
 //! its time limit, bounded by a window and exact where JavaScript would be (a line only JavaScript reads, or a relative path,
 //! answers `{"unsure":true}` and the script defers). They return facts; the script decides. Installed by [`install`] from
-//! [`super::host::install`]; the `ah.transcript.*` shape is built from them by `engine/logic/lib/00-ah.js`.
+//! [`super::host::install`]; the `ah.transcript.*` shape is built from them by `engine/logic/lib/00-core.js (00-ah)`.
 //!
 //! | raw function | what it does |
 //! |---|---|

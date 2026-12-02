@@ -1,7 +1,7 @@
 //! Process primitives of D88 batch 7 (generic, no rules): what a script needs to look at the machine's processes and to end
 //! one it has decided to end. Like the rest of `ahHost` they hold no rule about WHICH process: a script reads the listing,
 //! applies its own rules and names the pids; these only list, probe, signal and wait, within bounds. Installed by [`install`]
-//! from [`super::host::install`]; the `ah.proc.*` / `ah.sleep` shape is built from them by `engine/logic/lib/00-ah.js`.
+//! from [`super::host::install`]; the `ah.proc.*` / `ah.sleep` shape is built from them by `engine/logic/lib/00-core.js (00-ah)`.
 //!
 //! | raw function | what it does |
 //! |---|---|

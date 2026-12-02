@@ -585,6 +585,7 @@ pub fn run_doctor(p: &Parsed) -> i32 {
     }
     detect::omc_text_section(&mut doc, &ctx);
     detect::usage_section(&mut doc, &ctx);
+    detect::stale_lib_overrides_section(&mut doc, &ctx);
     workflows_section(&mut doc, &ctx, &ctx.home, &ctx.cwd);
     detect::foreign_section(&mut doc, &ctx, root_path);
     if p.rest.iter().any(|a| a == defaults::text("doctor.logs_flag")) {

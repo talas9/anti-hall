@@ -7496,3 +7496,38 @@ mod fw1_counters {
         crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
     }
 }
+
+/// An owner override lib file named after a module the plugin merged into its shipped lib files must not load: beside the merged files it
+/// redeclares their top-level names, `load_libs` fails and every scripted check would defer. It is skipped with a logged warning.
+#[test]
+fn a_stale_named_lib_override_is_skipped_with_a_warning_and_checks_still_run() {
+    let h = home("stale-lib");
+    let e = env(&h);
+    std::fs::create_dir_all(format!("{h}/.anti-hall/logic/lib")).unwrap();
+    std::fs::write(format!("{h}/.anti-hall/logic/lib/55-command-parts.js"), "const ahNull = 1;").unwrap();
+    let p = json!({"tool_name": "Write", "tool_input": {"file_path": "a.rs"}, "cwd": "/x"});
+    assert_eq!(run_forced("ship-it-guard", &p, &e), Some(Some(Verdict::Allow)), "{:?}", crate::discard::captured());
+    let got = crate::discard::captured();
+    let line = got.iter().find(|(c, _)| c == "script_stale_lib_override").unwrap_or_else(|| panic!("no warning in {got:?}"));
+    assert!(line.1.contains("55-command-parts.js"), "{line:?}");
+    let stale = super::stale_lib_overrides(&h);
+    assert_eq!(stale.len(), 1);
+    assert_eq!(stale[0].0, "55-command-parts.js");
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
+/// An override of a CURRENT shipped lib file name still replaces it.
+#[test]
+fn a_current_named_lib_override_still_replaces_the_shipped_file() {
+    let h = home("cur-lib");
+    let e = env(&h);
+    std::fs::create_dir_all(format!("{h}/.anti-hall/logic/lib")).unwrap();
+    let root = defaults::root().expect("plugin root");
+    let shipped = std::fs::read_to_string(root.join("engine/logic/lib/00-core.js")).unwrap();
+    std::fs::write(format!("{h}/.anti-hall/logic/lib/00-core.js"), format!("{shipped}\nvar ahOwnerMarker = 'owner-lib';")).unwrap();
+    put_override(&h, "zz-lib", "function decide() { return {block: typeof ahOwnerMarker === 'undefined' ? 'shipped' : ahOwnerMarker}; }");
+    let p = json!({"tool_name": "Write", "tool_input": {}, "cwd": "/x"});
+    assert_eq!(run_forced("zz-lib", &p, &e), Some(Some(Verdict::Block("owner-lib".into()))));
+    assert!(super::stale_lib_overrides(&h).is_empty());
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}

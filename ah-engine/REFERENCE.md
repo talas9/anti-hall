@@ -2449,7 +2449,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `merge_gate.jev_true` | `unresolved hedge present` |  |  | The label for a true answer of the mergeGateHedge question. |
 | `merge_gate.merge_rules` | `2 entries, 3 entries, 4 entries, 2 entries, 2 entries` |  |  | The command shapes that are an auto-merge intent. verb: the command word (after leading assignments); prefix: the words that must follow it, in order; includes_any: when present, at least one of these words must appear after the prefix; needs_target: when true, a word after the prefix must match protected_target. |
 | `merge_gate.msg_instead` | `verify the agreed result before merging.` |  |  | The block message's alternative. |
-| `merge_gate.msg_instead_v2` | `owner replies: {resolutions}` |  |  | The block message's alternative with guards.mergeGateClearStep on; {resolutions} is the comma-joined merge_gate.resolutions list. Kept short on purpose: the visible instead is cut to the saved-instructions pointer past 115 characters (10-text.js message), which would hide the phrases. With the shipped list it renders to 112. |
+| `merge_gate.msg_instead_v2` | `owner replies: {resolutions}` |  |  | The block message's alternative with guards.mergeGateClearStep on; {resolutions} is the comma-joined merge_gate.resolutions list. Kept short on purpose: the visible instead is cut to the saved-instructions pointer past 115 characters (lib/00-core.js, section 10-text, message), which would hide the phrases. With the shipped list it renders to 112. |
 | `merge_gate.msg_override` | `tell the agent "skip merge-gate"` |  |  | The block message's override line. |
 | `merge_gate.msg_what` | `the merge is paused while recent work remains unverified.` |  |  | The block message's first line; {hedge} is the last hedge phrase found. |
 | `merge_gate.msg_what_v2` | `the merge is paused: your last message says "{hedge}" and no real user prompt...` |  |  | The block message's first line with guards.mergeGateClearStep on; {hedge} is the last hedge phrase found. |
@@ -9218,16 +9218,26 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `script.write_why_path` | `path outside the allowed shape` |  |  | Refusal reason of a scripted write whose path is absolute, outside the write root, too long, or has an empty, `.` or `..` part. |
 | `script.write_why_size` | `text over the size cap` |  |  | Refusal reason of a scripted write whose text is over script.write_max_bytes. |
 
+### script_shared.toml / doctor_msg
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `doctor_msg.head_stale_lib` | `Script overrides` |  |  | Heading of the doctor section on owner override lib files the engine skips. |
+| `doctor_msg.stale_lib` | `{path} is skipped: the plugin merged that module into its shipped lib files. ...` |  |  | An owner override lib file is named after a module the plugin merged into its shipped lib files, so the engine skips it. Placeholders: {path}, {shipped}. |
+
 ### script_shared.toml / script
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `script.lib_section_close` | ` ====` |  |  | End of the marker line that opens a merged module inside a shipped lib file. |
+| `script.lib_section_open` | `// ==== ` |  |  | Start of the marker line that opens a merged module inside a shipped lib file (`// ==== 55-command-parts ====`); the name after it is the file the module used to be, so an owner override of that name is stale. |
 | `script.module_entry` | `typeof {entry} === 'function' ? {entry} : undefined` |  |  | What the check of a shared include's own name evaluates through that include's evaluator: the include's entry function (placeholder {entry}, script.entry). |
 | `script.module_parts` | `1 entries` |  |  | Further scripts of the logic directory appended to the source of a shared include (`script.shared_includes`), by the include's name, in order: one module split over several files, all in the same scope. A listed script that does not exist makes the include's checks unavailable. |
 | `script.module_scope` | `(function () {\n{source}\n;return function (__src) { return eval(__src); };\n...` |  |  | How a shared include (`script.shared_includes`) is compiled into a worker interpreter: its source as the body of a function that returns an evaluator, so its declarations stay private to the module and a check's body evaluated through the evaluator sees them. Placeholder: {source}. |
 | `script.modules_global` | `__ah_modules` |  |  | Global object in which each worker interpreter keeps the evaluators of its shared includes, by script name. |
 | `script.msg_config_regex_invalid` | `settings pattern {key} does not compile: {error}` |  |  | Event-log note when a regular expression read from the settings does not compile (the call that used it takes its safe answer). Placeholders: {key} (the settings key, or the pattern text), {error}. |
 | `script.msg_no_evaluator` | `{module}: the shared include defines no evaluator` |  |  | Reason logged when a shared include (script.shared_includes) does not evaluate to its evaluator function. Placeholder: {module}. |
+| `script.msg_stale_lib` | `override lib file(s) {files} skipped: the plugin merged those modules into it...` |  |  | Event-log detail (code script_stale_lib_override) when the owner's override directory holds lib files named after a module the plugin merged into its shipped lib files: the engine skips them, because evaluated beside the merged shipped lib files they would redeclare their top-level names and make every scripted check defer. Placeholders: {files}, {shipped}. |
 | `script.shared_includes` | `command, git` |  |  | Scripts, among those named in `script.includes` (and checks of the same name), that are compiled ONCE per worker interpreter instead of once per check built on them. Each is evaluated as the body of one function (`script.module_scope`); a check built on it evaluates its own files inside that scope (so it sees every declaration of the include with live bindings, as when the include was spliced in front of it) and the check of the same name answers from the include's own entry. Before this, command.js (231 KB) was compiled into each of the five checks that build on it plus the command check, and git.js (157 KB) into git-audit plus the git check, in each of the worker interpreters, and every reload after the memory limit unloaded one compiled it again. A script is listed here only if it keeps no per-check state other than what a call sets and clears itself (command.js `cmdBegin`/`cmdEnd`, git.js its per-call state). |
 
 ### mcp_reaper.toml / env

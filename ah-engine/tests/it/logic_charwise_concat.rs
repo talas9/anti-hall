@@ -53,6 +53,23 @@ fn logical_lines(text: &str) -> Vec<(usize, String)> {
     out
 }
 
+/// The section a line of a merged lib file belongs to: the name in the nearest `// ==== <name> ====` marker above it, or "" before the first.
+fn section_at(text: &str, line_no: usize) -> String {
+    text.lines()
+        .take(line_no)
+        .filter_map(|l| l.strip_prefix("// ==== ").and_then(|r| r.strip_suffix(" ====")))
+        .last()
+        .unwrap_or("")
+        .to_string()
+}
+
+/// Whether allow entry `entry` ("file:substring" or "file#section:substring") covers `line` of `file` in `section`.
+fn allowed(entry: &str, file: &str, section: &str, line: &str) -> bool {
+    let Some((key, sub)) = entry.split_once(':') else { return false };
+    let (f, sec) = key.split_once('#').map_or((key, None), |(f, s)| (f, Some(s)));
+    f == file && sec.is_none_or(|s| s == section) && line.contains(sub)
+}
+
 fn config() -> toml::Table {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     std::fs::read_to_string(root.join("tests/logic_lint.toml")).unwrap().parse::<toml::Table>().unwrap()["charwise_concat"].as_table().unwrap().clone()
@@ -83,12 +100,14 @@ fn no_check_appends_one_character_at_a_time_to_a_growing_string() {
     let mut hits = Vec::new();
     for f in &files {
         let name = f.strip_prefix(root.parent().unwrap().join("plugins/anti-hall/engine/logic")).unwrap().to_string_lossy().into_owned();
-        for (i, line) in logical_lines(&std::fs::read_to_string(f).unwrap()) {
+        let text = std::fs::read_to_string(f).unwrap();
+        for (i, line) in logical_lines(&text) {
             let code = line.trim_start();
             if code.starts_with("//") || !re.is_match(&line) {
                 continue;
             }
-            if allow.iter().any(|a| a.split_once(':').is_some_and(|(file, sub)| file == name && line.contains(sub))) {
+            let section = section_at(&text, i);
+            if allow.iter().any(|a| allowed(a, &name, &section, &line)) {
                 continue;
             }
             hits.push(format!("{name}:{i}: {}", line.trim()));
@@ -109,4 +128,16 @@ fn a_statement_split_over_lines_is_read_as_one() {
     assert!(flagged("s = s +\n  ch\n"));
     assert!(!flagged("total +=\n  weights[field];"));
     assert!(!flagged("// cur +=\n// c;"));
+}
+
+#[test]
+fn a_section_keyed_allow_entry_covers_only_its_own_section() {
+    let l = "path += '/';";
+    assert!(allowed("lib/00-core.js#50-posix:path += '/'", "lib/00-core.js", "50-posix", l));
+    assert!(!allowed("lib/00-core.js#50-posix:path += '/'", "lib/00-core.js", "10-text", l), "same pattern in another section must be flagged");
+    assert!(allowed("command.js:path += '/'", "command.js", "", l), "an entry without a section covers the whole file");
+    let text = "a\n// ==== 10-text ====\nx += c;\n// ==== 50-posix ====\ny += c;\n";
+    assert_eq!(section_at(text, 1), "");
+    assert_eq!(section_at(text, 3), "10-text");
+    assert_eq!(section_at(text, 5), "50-posix");
 }

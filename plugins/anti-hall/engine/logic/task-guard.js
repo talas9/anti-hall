@@ -274,7 +274,7 @@ function tgAgentsRunning(home, now) {
 
 
 
-// `evaluate`: the per-task cover from this session's running agents, the parallel cap and the proven count (lib/69-tasks.js).
+// `evaluate`: the per-task cover from this session's running agents, the parallel cap and the proven count (lib/60-guards.js (69-tasks)).
 function tgEvaluate(actionable, tasks, open, running, now) { return tk.evaluate(actionable, tasks, open, running, now, true); }
 function tgLabel(t) { return tk.label(t); }
 

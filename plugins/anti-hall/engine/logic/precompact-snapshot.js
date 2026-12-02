@@ -6,7 +6,7 @@
 // snapshot (counted, native_unable): no home, the real home under a test marker, no local date, a sequence number too long to be exact;
 // a relative HOME or working directory resolves against the stand-in directory and a checkout the resolver cannot classify is read as
 // the directory itself (counted).
-// Mirrors hooks/precompact-snapshot.js and hooks/lib/handover-find.js (lib/73-handover.js). Keys and texts: codex_handover.toml.
+// Mirrors hooks/precompact-snapshot.js and hooks/lib/handover-find.js (lib/73-state.js (73-handover)). Keys and texts: codex_handover.toml.
 'use strict';
 
 function psIsObj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }

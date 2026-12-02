@@ -395,7 +395,7 @@ function afkQuestionHold(p, f, now, reply, on) {
   return block;
 }
 
-// ---- no-stop orders (GH #958 (a)): the owner's plain-word "do not stop" directives, held per session (lib/87-nostop.js) ----
+// ---- no-stop orders (GH #958 (a)): the owner's plain-word "do not stop" directives, held per session (lib/73-state.js (87-nostop)) ----
 function afkNoStopCapture(p, now) {
   if (!ah.settings.bool('afk.set_nostop') || ah.settings.skipped(ah.cfg('afk.guard_name'))) return;
   var prompt = typeof p.prompt === 'string' ? p.prompt.slice(0, ah.cfgNum('afk.nostop_prompt_max')) : '';

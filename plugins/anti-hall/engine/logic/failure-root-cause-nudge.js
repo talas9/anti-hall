@@ -3,7 +3,7 @@
 // harness refusal, an expected exit 1 from a predicate command, a shell glob/echo artefact beside output that printed fine
 // (guards.failureNudgeHarmless), and for every nudge after the first in one turn (the state is the
 // file the Node hook keeps). A request without a home directory shows the nudge (the gate cannot persist).
-// Mirrors hooks/failure-root-cause-nudge.js, hooks/lib/expected-failure.js and hooks/lib/turn-gate.js (lib/70-guardkit.js).
+// Mirrors hooks/failure-root-cause-nudge.js, hooks/lib/expected-failure.js and hooks/lib/turn-gate.js (lib/60-guards.js (70-guardkit)).
 // Tables, patterns and texts: small_guards.toml (failure_nudge.*, expected_failure.*, turn_gate.*).
 'use strict';
 

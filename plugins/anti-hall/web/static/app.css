@@ -301,3 +301,393 @@ html { scrollbar-gutter: stable; }
 
 /* every table (.data Telemetry, .ops-table cost, .h-table Health): numbers right-aligned with tabular figures, their header the same */
 table th.num,table td.num{text-align:right;font-variant-numeric:tabular-nums}
+
+/* ==== graph.css (merged into app.css, was a separate stylesheet loaded after it) ==== */
+/* ah-web-graph: styles for the shared node-graph component (agents, topology, rules/hooks editor).
+   Colours come from the theme tokens the component writes on .ahg (--ahg-*, from web.graph.theme.* in web_graph.toml);
+   chrome colours fall back to the page-level --ah-* tokens when tokens.css defines them. */
+@layer ahg {
+  .ahg {
+    --ahg-line: var(--ah-line, oklch(0.28 0.045 262));
+    --ahg-panel: var(--ah-panel, oklch(0.18 0.035 262));
+    --ahg-text: var(--ah-text, oklch(0.96 0.015 262));
+    --ahg-muted: var(--ah-muted, oklch(0.71 0.05 262));
+    --ahg-bad: var(--ah-bad, oklch(0.69 0.19 12));
+    --ahg-ok: var(--ah-ok, oklch(0.84 0.14 165));
+    --ahg-warn: var(--ah-warn, oklch(0.82 0.15 75));
+    --ahg-mono: var(--ah-mono, "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
+    --ahg-sans: var(--ah-sans, Inter, system-ui, -apple-system, "Segoe UI", sans-serif);
+    display: flex; width: 100%; height: 100%; min-height: 360px; container-type: inline-size;
+    font-family: var(--ahg-sans); color: var(--ahg-text);
+  }
+
+  .ahg-view {
+    position: relative; flex: 1 1 auto; min-width: 0; overflow: hidden; touch-action: none; cursor: grab; user-select: none;
+    border: 1px solid var(--ahg-line); border-radius: 16px; background-color: var(--ahg-bg);
+  }
+  .ahg-view:active { cursor: grabbing; }
+  .ahg-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .ahg-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+
+  /* wires (Lite tier, and Full tier when neither WebGPU nor Canvas2D is available) */
+  .ahg-wires { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+  .ahg-wires path { fill: none; stroke: var(--ahg-wire); stroke-width: 1.6; stroke-linecap: round; }
+  .ahg-wires path[data-hot="true"] { stroke: var(--ahg-wire-hot); stroke-width: 2.4; }
+
+  .ahg-lbl {
+    position: absolute; transform: translate(-50%, -50%); padding: 1px 7px; border-radius: 4px; pointer-events: none;
+    font: 400 11px/14px var(--ahg-mono); color: var(--ahg-muted); background: color-mix(in oklch, var(--ahg-bg) 85%, transparent);
+    border: 1px solid var(--ahg-line); white-space: nowrap;
+  }
+  .ahg-lbl[data-hot="true"] { color: var(--ahg-text); border-color: var(--ahg-wire-hot); }
+
+  /* node cards */
+  .ahg-node {
+    position: absolute; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 12px; cursor: pointer;
+    border-radius: 12px; border: 1px solid var(--ahg-line); text-align: left;
+    background: color-mix(in oklch, var(--ahg-panel) 88%, transparent); box-shadow: 0 8px 24px var(--shadow-float, rgb(0 0 0 / 20%));
+    transition: box-shadow .2s, border-color .2s;
+  }
+  .ahg-node:focus-visible { outline: 2px solid var(--k); outline-offset: 2px; }
+  .ahg-node[data-sel="true"] {
+    border-color: var(--k); background: color-mix(in oklch, var(--ahg-panel) 95%, var(--k));
+    box-shadow: none;
+  }
+  .ahg-node[data-hot="true"] { border-color: var(--ahg-wire-hot); box-shadow: none; }
+  .ahg-node[data-status="off"] { opacity: .55; }
+  .ahg-node[data-status="failed"] { border-color: var(--ahg-bad); }
+
+  .ahg-node::after { content: ""; position: absolute; right: 8px; top: 8px; width: 6px; height: 6px; border-radius: 50%; background: var(--st); }
+  .ahg-dot { flex: 0 0 auto; width: 12px; height: 12px; border-radius: 50%; background: var(--k); box-shadow: none; }
+  .ahg-dot[data-shape="square"] { border-radius: 3px; }
+  .ahg-dot[data-shape="diamond"] { border-radius: 2px; transform: rotate(45deg) scale(.86); }
+  .ahg-node[data-status="running"] .ahg-dot { animation: none; }
+  .ahg-node[data-status="idle"] .ahg-dot { box-shadow: none; opacity: .7; }
+
+  .ahg-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+  .ahg-txt b { font: 500 12px var(--ahg-sans); color: var(--ahg-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ahg-txt i { font: normal 400 10px var(--ahg-mono); color: var(--ahg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .ahg-more {
+    flex: 0 0 auto; width: 24px; height: 24px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--ahg-muted);
+    font: 500 14px/1 var(--ahg-sans); cursor: pointer; opacity: 0; transition: opacity .15s;
+  }
+  .ahg-node:hover .ahg-more, .ahg-node:focus-within .ahg-more, .ahg-node[data-sel="true"] .ahg-more { opacity: 1; }
+  .ahg-more:hover { color: var(--ahg-text); border-color: var(--ahg-line); }
+  @media (hover: none) { .ahg-more { opacity: 1; width: 32px; height: 32px; } }
+
+  .ahg-port { position: absolute; width: 9px; height: 9px; border-radius: 50%; transform: translate(-50%, -50%); background: var(--k); border: 2px solid var(--ahg-bg); box-sizing: content-box; }
+  .ahg-port.in { left: 0; }
+  .ahg-port.out { left: 100%; }
+  .ahg-port em { position: absolute; top: 50%; transform: translateY(-50%); font: 400 11px/14px var(--ahg-mono); color: var(--ahg-muted); white-space: nowrap; pointer-events: none; }
+  .ahg-port.in em { right: 12px; }
+  .ahg-port.out em { left: 12px; }
+
+  .ahg-chip { position: absolute; top: -11px; right: 10px; padding: 1px 8px; border-radius: 4px; font: 400 11px/14px var(--ahg-mono); white-space: nowrap; border: 1px solid var(--ahg-line); background: var(--ahg-panel); }
+  .ahg-chip.run { color: var(--ahg-warn); border-color: color-mix(in oklch, var(--ahg-warn) 55%, transparent); }
+  .ahg-chip.ok { color: var(--ahg-ok); border-color: color-mix(in oklch, var(--ahg-ok) 55%, transparent); }
+  .ahg-chip.bad { color: var(--ahg-bad); border-color: color-mix(in oklch, var(--ahg-bad) 55%, transparent); }
+
+  /* toolbar + minimap */
+  .ahg-tools { position: absolute; left: 12px; top: 12px; display: flex; flex-direction: column; border: 1px solid var(--ahg-line); border-radius: 10px; overflow: hidden; background: var(--ahg-panel); }
+  .ahg-tools button { width: 36px; height: 36px; border: 0; background: transparent; color: var(--ahg-text); font: 500 16px var(--ahg-sans); cursor: pointer; }
+  .ahg-tools button + button { border-top: 1px solid var(--ahg-line); }
+  .ahg-tools button:hover { background: color-mix(in oklch, var(--ahg-panel) 80%, var(--ahg-wire-hot)); }
+  .ahg-mini { position: absolute; right: 12px; bottom: 12px; border: 1px solid var(--ahg-line); border-radius: 10px; background: color-mix(in oklch, var(--ahg-panel) 85%, transparent); cursor: pointer; }
+  .ahg-mini-view { fill: color-mix(in oklch, var(--ahg-wire-hot) 12%, transparent); stroke: var(--ahg-wire-hot); stroke-width: 1; }
+  @container (max-width: 560px) { .ahg-mini, .ahg-lbl { display: none; } }
+
+  /* selection side panel slot */
+  .ahg-panel { flex: 0 0 min(300px, 38cqw); margin-left: 12px; padding: 14px; overflow: auto; border: 1px solid var(--ahg-line); border-radius: 16px; background: var(--ahg-panel); }
+  .ahg-panel-body { margin: 0; font: 12px/1.5 var(--ahg-mono); color: var(--ahg-muted); white-space: pre-wrap; }
+  @container (max-width: 700px) { .ahg-panel { position: absolute; right: 8px; bottom: 8px; max-height: 45%; width: calc(100% - 16px); flex: none; margin: 0; } }
+
+  /* action menu + confirm: native popovers anchored to the node card (top layer, so the world transform never distorts them) */
+  .ahg-pop {
+    inset: auto; margin: 0; padding: 6px; min-width: 190px; border: 1px solid var(--ahg-line); border-radius: 12px; color: var(--ahg-text);
+    background: color-mix(in oklch, var(--ahg-panel) 96%, transparent); box-shadow: 0 8px 24px var(--shadow-float, rgb(0 0 0 / 20%));
+    font: 13px var(--ahg-sans); position: fixed;
+  }
+  @supports (position-area: right) {
+    .ahg-menu { position-area: right span-bottom; margin-left: 8px; position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline; }
+    .ahg-confirm { position-area: bottom span-right; margin-top: 8px; position-try-fallbacks: flip-block, flip-inline; }
+  }
+  @supports not (position-area: right) {
+    .ahg-pop { left: min(var(--mx, 0px), calc(100vw - 260px)); top: min(var(--my, 0px), calc(100vh - 220px)); }
+  }
+  .ahg-pop ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .ahg-pop li button {
+    width: 100%; min-height: 36px; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 6px 10px;
+    border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  }
+  .ahg-pop li button:hover:not(:disabled), .ahg-pop li button:focus-visible { background: color-mix(in oklch, var(--ahg-panel) 75%, var(--ahg-wire-hot)); outline: none; }
+  .ahg-pop li button:disabled { opacity: .45; cursor: not-allowed; }
+  .ahg-pop li button.destructive { color: var(--ahg-bad); }
+  .ahg-fb { font: 400 11px/14px var(--ahg-mono); }
+  .ahg-fb.run { color: var(--ahg-warn); } .ahg-fb.ok { color: var(--ahg-ok); } .ahg-fb.bad { color: var(--ahg-bad); }
+  .ahg-empty { margin: 6px 10px; color: var(--ahg-muted); }
+  .ahg-confirm { max-width: 300px; padding: 14px; }
+  .ahg-confirm h3 { margin: 0 0 6px; font: 500 14px var(--ahg-sans); }
+  .ahg-confirm p { margin: 0 0 12px; color: var(--ahg-muted); line-height: 1.45; }
+  .ahg-btns { display: flex; gap: 8px; justify-content: flex-end; }
+  .ahg-btns button { min-height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--ahg-line); background: transparent; color: var(--ahg-text); font: 500 12px var(--ahg-sans); cursor: pointer; }
+  .ahg-btns button.destructive { border-color: color-mix(in oklch, var(--ahg-bad) 60%, transparent); background: color-mix(in oklch, var(--ahg-bad) 12%, transparent); color: var(--ahg-bad); }
+
+  /* live effects (fx.rs): the card of a node an event touched. Full animates it; Lite and reduced motion keep the static highlight. */
+  .ahg-wires path[data-busy="true"] { stroke-width: 3.2; }
+  .ahg-node[data-fx] {
+    border-color: var(--fx-c, var(--ahg-wire-hot));
+    box-shadow: none;
+  }
+  @keyframes ahgFxA { from { transform: scale(1.07); } to { transform: scale(1); } }
+  @keyframes ahgFxB { from { transform: scale(1.07); } to { transform: scale(1); } }
+  @keyframes ahgShakeA { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-7px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(3px); } }
+  @keyframes ahgShakeB { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-7px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(3px); } }
+  .ahg[data-tier="full"] .ahg-node[data-fx$="-a"] { animation: ahgFxA .5s ease-out; }
+  .ahg[data-tier="full"] .ahg-node[data-fx$="-b"] { animation: ahgFxB .5s ease-out; }
+  .ahg[data-tier="full"] .ahg-node[data-fx^="shake"][data-fx$="-a"] { animation: ahgShakeA .45s ease-in-out; }
+  .ahg[data-tier="full"] .ahg-node[data-fx^="shake"][data-fx$="-b"] { animation: ahgShakeB .45s ease-in-out; }
+  /* Lite tier: static; and honour reduced motion everywhere */
+  .ahg[data-tier="lite"] *, .ahg[data-tier="lite"] { animation: none !important; transition: none !important; }
+  @media (prefers-reduced-motion: reduce) { .ahg *, .ahg { animation: none !important; transition: none !important; } }
+}
+
+/* ==== live.css (merged into app.css, was a separate stylesheet loaded after it) ==== */
+/* The Live screen (ah-web/ui live.rs). Tokens come from app.css; the graph component's chrome is mapped onto them here. */
+button.nav-item { background: transparent; cursor: pointer; font-size: 12px; }
+.live-main { gap: 10px; }
+.live { display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; min-height: 0; }
+.live-stats { display: grid; grid-template-columns: repeat(5, minmax(90px, 130px)) minmax(0, 1fr); gap: 8px; }
+.live-block { color: var(--red); }
+.live-top ol { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font: 400 12px/16px var(--font-ui); }
+.live-top li { display: flex; gap: 6px; }
+.live-top li b { color: var(--cyan); font-weight: 500; }
+.live-cols { display: grid; grid-template-columns: repeat(5, 1fr); font-size: 12px; color: var(--muted); padding: 0 6px; }
+.live-graph { flex: 1 1 auto; min-height: 520px; height: calc(100vh - 400px); }
+.live .ahg {
+  --ah-line: var(--line); --ah-panel: var(--panel); --ah-text: var(--text); --ah-muted: var(--muted);
+  --ah-bad: var(--red); --ah-ok: var(--green); --ah-warn: var(--amber);
+  --ah-mono: var(--font-mono); --ah-sans: var(--font-ui);
+}
+.live-timeline { border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding: 8px 12px; }
+.live-timeline ol, .live-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 148px; overflow: auto; }
+.tl { display: flex; align-items: center; gap: 12px; font: 400 12px/16px var(--font-ui); min-width: 0; }
+.tl i { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--tl, var(--idle)); box-shadow: none; }
+.tl-check { color: var(--text-hi); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-ev, .tl-rule { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-age { margin-left: auto; color: var(--dim); white-space: nowrap; }
+.tl-allow { --tl: var(--green); } .tl-advise { --tl: var(--amber); } .tl-block { --tl: var(--red); }
+.tl-inject { --tl: var(--tl-inject); } .tl-travel { --tl: var(--cyan); } .tl-action { --tl: var(--violet); }
+.live-panel { display: flex; flex-direction: column; gap: 6px; }
+.live-panel .live-rows { max-height: none; }
+@media (max-width: 720px) { .live-stats { grid-template-columns: 1fr 1fr; } .live-top { grid-column: 1 / -1; } .live-cols { display: none; } }
+.task { display: flex; align-items: center; gap: 8px; font: 400 12px/16px var(--font-ui); min-width: 0; }
+.chip { flex: 0 0 auto; padding: 1px 8px; border-radius: 4px; border: 1px solid var(--line-2); font-size: 12px; color: var(--muted); }
+.chip-in_progress { color: var(--cyan); border-color: color-mix(in oklch, var(--cyan) 50%, transparent); }
+.chip-completed { color: var(--green); border-color: color-mix(in oklch, var(--green) 50%, transparent); }
+.chip-blocked { color: var(--red); border-color: color-mix(in oklch, var(--red) 50%, transparent); }
+.chip-pending { color: var(--amber); border-color: color-mix(in oklch, var(--amber) 50%, transparent); }
+.jev-row { display: flex; flex-direction: column; gap: 2px; font: 400 12px/16px var(--font-ui); padding: 4px 0; border-bottom: 1px solid var(--line); }
+
+/* sci-fi deck (Full): deep field, luminous core. Every motion below is triggered by data (a judgement, a fired effect); at rest the scene is still. */
+.live .ahg-view { background-color: var(--deep);  }
+/* Jev (the AI): its own violet, never red or green. off = grey baseline, shadow = outline only, on = solid, judging = glow. */
+.live .ahg-node[data-kind="jev"] { overflow: visible; border-color: color-mix(in oklch, var(--k) 60%, transparent); }
+.live .ahg-node[data-kind="jev"][data-status="off"] { --k: var(--jev-off) !important; opacity: .65; border-color: var(--line-2, var(--line)); }
+.live .ahg-node[data-kind="jev"][data-status="shadow"] { background: transparent; border: 1.5px dashed color-mix(in oklch, var(--k) 75%, transparent); box-shadow: none; }
+.live .ahg-node[data-kind="jev"][data-status="on"] { background: color-mix(in oklch, var(--ahg-panel) 92%, var(--k)); }
+.live .ahg-node[data-kind="jev"][data-status="judging"] { background: color-mix(in oklch, var(--ahg-panel) 85%, var(--k)); box-shadow: none; transition: box-shadow .4s; }
+.live .stat-v, .live .tl-age, .live .tl-check { font-variant-numeric: tabular-nums; }
+
+
+/* legend: the packet colour is the hook type; each chip carries its live rate */
+.live-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 8px; font: 400 12px/16px var(--font-ui); color: var(--muted); }
+.live-legend-t { font: 400 11px/14px var(--font-ui); }
+.live-legend-i { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.live-legend-i i { width: 9px; height: 9px; border-radius: 50%; background: var(--hk); box-shadow: none; }
+.live-legend-i b { color: var(--text-hi); font-weight: 500; font-variant-numeric: tabular-nums; }
+@media (max-width: 720px) { .live-legend { font-size: 12px; } }
+
+/* column headings drawn inside the graph, over their columns */
+.live .ahg-node[data-kind="colhead"] { pointer-events: none; background: transparent; border: 0; box-shadow: none; justify-content: center; color: var(--muted); }
+.live .ahg-node[data-kind="colhead"] .ahg-dot, .live .ahg-node[data-kind="colhead"]::after { display: none; }
+.live-graph { height: calc(100vh - 340px); }
+
+/* ==== health.css (merged into app.css, was a separate stylesheet loaded after it) ==== */
+/* The Health and Topology screens (ah-web/ui health.rs). Tokens come from app.css. */
+.health { display: flex; flex-direction: column; gap: 12px; flex: 1 1 auto; min-height: 0; overflow: auto; }
+.hl { border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; background: var(--card); font: 500 16px/24px var(--font-ui); }
+.hl-ok { color: var(--text); }
+.hl-warn, .hl-bad { border-color: var(--amber); color: var(--amber); }
+.hl-down { border-color: var(--down); color: var(--down); }
+.h-gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+.h-card { border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; background: var(--card); min-width: 0; }
+.h-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; align-items: start; }
+/* cards size to their content: a grid row never stretches a light card to its tallest neighbour */
+.h-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+.t-warn { color: var(--amber); }
+.t-bad { color: var(--red); }
+.meter { display: flex; flex-direction: column; gap: 6px; }
+.meter-bar { position: relative; height: 8px; border-radius: 4px; background: color-mix(in oklch, var(--line) 70%, transparent); overflow: hidden; }
+.meter-fill { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: linear-gradient(90deg, color-mix(in oklch, var(--ok) 55%, transparent), var(--ok)); transition: width .4s ease; }
+.m-warn .meter-fill { background: var(--amber); }
+.m-bad .meter-fill { background: var(--red); }
+.meter-tick { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text-hi); opacity: .7; }
+.meter-text { font: 400 12px/16px var(--font-num); color: var(--text-mid); }
+.holders { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.holders li { display: grid; grid-template-columns: 128px 1fr; gap: 12px; align-items: center; }
+/* one line per holder: name, bar, figure */
+.holders .meter { flex-direction: row; align-items: center; gap: 12px; }
+.holders .meter-bar { flex: 1 1 auto; }
+.holders .meter-text { flex: 0 0 64px; text-align: right; }
+.hname { font: 400 12px/16px var(--font-num); color: var(--text-mid); overflow: hidden; text-overflow: ellipsis; }
+.h-table { width: 100%; border-collapse: collapse; font: 400 13px/20px var(--font-ui); margin-top: 8px; }
+.h-table td.num { font-family: var(--font-num); font-size: 12px; }
+.h-table th { text-align: left; color: var(--muted); font-weight: 400; font-size: 12px; line-height: 16px; padding: 8px; }
+.h-table td { padding: 4px 8px; border-top: 1px solid var(--line); }
+.topo-graph { min-height: 480px; height: calc(100vh - 300px); }
+.topo .ahg-view { background-color: var(--deep);  }
+.topo-panel { display: flex; flex-direction: column; gap: 8px; }
+.topo-out { margin: 0; max-height: 240px; overflow: auto; font: 11px/1.4 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-mid); }
+@media (max-width: 720px) { .holders li { grid-template-columns: 1fr; } .h-table { display: block; overflow-x: auto; } }
+
+/* ==== manage.css (merged into app.css, was a separate stylesheet loaded after it) ==== */
+/* The Settings screens (ah-web/ui manage.rs). Tokens come from app.css; Lite already drops motion through [data-mode="lite"]. */
+.manage-main { gap: 10px; }
+.mg { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.mg-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; max-width: 80ch; }
+.mg-h { margin: 0; font: 500 16px var(--font-ui); }
+.mg-split { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.mg-cats { flex: 1 1 200px; max-width: 260px; display: flex; flex-direction: column; gap: 4px; position: sticky; top: 0; max-height: 80vh; overflow: auto; }
+.mg-cat { display: flex; justify-content: space-between; gap: 8px; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--text-mid); font-weight: 500; font-size: 12px; cursor: pointer; text-align: left; }
+.mg-cat .n { font: 11px var(--font-mono); color: var(--muted); white-space: nowrap; }
+.mg-cat.on { color: var(--cyan); background: color-mix(in oklch, var(--cyan) 9%, transparent); border-color: color-mix(in oklch, var(--cyan) 30%, transparent); }
+.mg-list { flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.mg-list.wide { flex-basis: 100%; }
+.mg-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.mg-check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
+.mg-card { border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding: 6px 16px 10px; }
+.mg-card > h2 { margin: 12px 0 4px; font: 500 14px var(--font-ui); color: var(--text-hi); }
+.mg-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
+.mg-card > h2 + .mg-row, .mg-card > .mg-row:first-child { border-top: 0; }
+.mg-row.changed { box-shadow: inset 3px 0 0 var(--violet); padding-left: 10px; }
+.mg-row.off .mg-name { color: var(--muted); }
+.mg-main { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.mg-title { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.mg-name { font: 500 13px var(--font-mono); color: var(--text-hi); overflow-wrap: anywhere; }
+.mg-doc { margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-mid); overflow-wrap: anywhere; }
+.mg-meta { margin: 0; font: 400 12px/16px var(--font-ui); color: var(--muted); overflow-wrap: anywhere; }
+.mg-side { flex: 0 1 auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+.mg-edit { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mg-input { min-height: 38px; background: var(--panel); color: var(--text); border: 1px solid var(--line-2); border-radius: 10px; padding: 0 10px; font: 500 13px var(--font-mono); }
+.mg-input.num { width: 110px; } .mg-input.txt { min-width: min(100%, 260px); flex: 1 1 260px; }
+.mg-ro { font: 12px var(--font-mono); color: var(--dim); max-width: 280px; overflow-wrap: anywhere; }
+.mono { font-family: var(--font-mono); }
+.mg-btn { min-height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--panel); color: var(--text); font-weight: 500; font-size: 12px; cursor: pointer; }
+.mg-btn.primary { border-color: color-mix(in oklch, var(--cyan) 50%, transparent); color: var(--cyan); }
+.mg-btn.danger { border-color: color-mix(in oklch, var(--red) 55%, transparent); color: var(--red); }
+.mg-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.mg-badge { font: 400 11px/14px var(--font-ui); padding: 2px 8px; border-radius: 4px; border: 1px solid var(--line-2); color: var(--muted); }
+.mg-badge.chg { color: var(--violet); border-color: color-mix(in oklch, var(--violet) 45%, transparent); }
+.mg-badge.warn { color: var(--amber); border-color: color-mix(in oklch, var(--amber) 45%, transparent); }
+.mg-badge.mode-on { color: var(--green); } .mg-badge.mode-shadow { color: var(--amber); } .mg-badge.mode-off { color: var(--idle); }
+.mg-chip { display: inline-block; margin: 0 4px 2px 0; padding: 0 6px; border-radius: 6px; background: color-mix(in oklch, var(--cyan) 8%, transparent); color: var(--cyan); }
+.mg-switch { width: 52px; height: 30px; border-radius: 4px; border: 1px solid var(--line-2); background: var(--panel); position: relative; cursor: pointer; padding: 0; }
+.mg-switch .knob { position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--idle); transition: left .18s; }
+.mg-switch.on { border-color: color-mix(in oklch, var(--cyan) 60%, transparent); background: color-mix(in oklch, var(--cyan) 22%, transparent); }
+.mg-switch.on .knob { left: 25px; background: var(--cyan); }
+.mg-switch:disabled { opacity: .5; cursor: not-allowed; }
+.mg-confirm { flex: 1 1 100%; border: 1px solid color-mix(in oklch, var(--amber) 50%, transparent); border-radius: 12px; padding: 10px 14px; background: color-mix(in oklch, var(--amber) 7%, transparent); }
+.mg-confirm p { margin: 4px 0 8px; font-size: 13px; color: var(--text); }
+.mg-fb { flex: 1 1 100%; margin: 0; font: 400 12px/16px var(--font-ui); overflow-wrap: anywhere; }
+.mg button:focus-visible, .mg input:focus-visible, .mg select:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+/* a category of options folds under its heading */
+.mg-fold > summary { cursor: pointer; list-style: none; }
+.mg-fold > summary::-webkit-details-marker { display: none; }
+.mg-fold > summary h2 { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
+.mg-fold > summary h2::before { content: "\25B8"; color: var(--dim); font-size: 12px; }
+.mg-fold[open] > summary h2::before { content: "\25BE"; }
+.mg-count { font: 11px var(--font-mono); color: var(--muted); }
+
+/* ==== ops.css (merged into app.css, was a separate stylesheet loaded after it) ==== */
+/* Accounts & usage, Updates and Logs (ah-web/ui ops.rs). Tokens come from app.css. Full eases the ring gauges; Lite shows the same
+   numbers as flat bars (no ring, no motion). */
+@property --p { syntax: "<number>"; inherits: true; initial-value: 0; }
+.ops-main { gap: 12px; overflow: auto; }
+.ops-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.card.ops-card { border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.ops-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ops-card-head strong { font: 500 15px var(--font-ui); }
+.ops-card-head .btn { margin-left: auto; }
+.ops-later { opacity: .6; border-style: dashed; }
+.ops-btn { flex: 0 0 auto; min-height: 36px; padding: 0 16px; }
+
+/* the Claude card's identity */
+.acct-who { display: flex; flex-direction: column; gap: 2px; }
+.acct-email { font: 500 14px var(--font-ui); overflow-wrap: anywhere; }
+.acct-name { font-size: 12px; color: var(--dim); }
+.acct-id { margin: 0; font: 11px var(--font-mono); color: var(--muted); }
+.kv dd[title] { cursor: help; }
+
+/* gauges */
+.gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.gauge { --gc: var(--green); display: flex; align-items: center; gap: 16px; }
+.gauge.g-warn { --gc: var(--amber); }
+.gauge.g-bad { --gc: var(--red); }
+.ring { flex: 0 0 auto; width: 92px; aspect-ratio: 1; position: relative; display: grid; place-items: center; transition: --p .7s ease; }
+.ring::before {
+  content: ""; position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(var(--gc) calc(var(--p) * 1%), color-mix(in oklch, var(--text) 22%, var(--panel)) 0);
+  mask: radial-gradient(farthest-side, transparent calc(100% - 9px), #000 calc(100% - 8px));
+}
+.ring span { position: relative; font: 500 17px var(--font-mono); color: var(--text-hi); }
+.g-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
+.g-name { font: 500 14px var(--font-ui); }
+.g-bar { display: none; height: 10px; border-radius: 6px; background: color-mix(in oklch, var(--text) 22%, var(--panel)); overflow: hidden; }
+.g-bar i { display: block; height: 100%; background: var(--gc); }
+.g-pct { display: none; font: 500 18px var(--font-mono); }
+.g-reset { font: 400 12px/16px var(--font-ui); color: var(--muted); }
+.g-warn-text { font-size: 12px; font-weight: 500; color: var(--gc); }
+.gauge.g-ok .g-warn-text { display: none; }
+[data-mode="lite"] .ring { display: none; }
+[data-mode="lite"] .g-bar, [data-mode="lite"] .g-pct { display: block; }
+
+/* table */
+.ops-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.ops-table th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 400; padding: 4px 8px; }
+.ops-table td { padding: 4px 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.ops-table td.num { font-family: var(--font-num); }
+.ops-table .num { text-align: right; }
+
+/* logs */
+.ops-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.ops-field { display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: 36px; }
+.ops-field .sect { margin: 0; white-space: nowrap; }
+.log-note { padding: 4px 8px; font: 400 12px/16px var(--font-ui); color: var(--muted); border-bottom: 1px dashed var(--line); margin-bottom: 4px; }
+.ops-field select, .ops-search { min-height: 36px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--card); color: var(--text); padding: 0 10px; font: inherit; }
+.ops-search { flex: 1 1 180px; min-width: 140px; }
+.ops-check { display: flex; align-items: center; gap: 6px; min-height: 36px; font-size: 12px; color: var(--dim); }
+.ops-log { flex: 1 1 auto; min-height: 280px; max-height: calc(100vh - 280px); overflow: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 6px 4px; font: 12px/1.45 var(--font-mono); }
+.log-line { display: grid; grid-template-columns: 96px 48px minmax(80px, 160px) 1fr; gap: 8px; padding: 1px 8px; align-items: baseline; }
+.log-line:hover { background: color-mix(in oklch, var(--cyan) 5%, transparent); }
+.log-line time { color: var(--muted); }
+.log-line .lv { font-weight: 500; font-size: 12px; }
+.log-line .lc { color: var(--cyan); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-line .lt { overflow-wrap: anywhere; color: var(--text); }
+.lv-debug .lv { color: var(--idle); } .lv-info .lv { color: var(--green); }
+.lv-warn .lv { color: var(--amber); } .lv-warn .lt { color: var(--amber); }
+.lv-error .lv { color: var(--red); } .lv-error .lt { color: var(--red); }
+@container main (max-width: 560px) { .log-line { grid-template-columns: 1fr; } .gauge { flex-wrap: wrap; } }
+
+/* agents tree: finished turn, a shell still running */
+.badge-idle { margin-left: 8px; padding: 1px 8px; border-radius: 4px; font: 400 12px/16px var(--font-ui); color: var(--idle); border: 1px solid color-mix(in oklch, var(--idle) 45%, transparent); background: color-mix(in oklch, var(--idle) 10%, transparent); }
+
+/* a button never wraps its label */
+.ops-btn { white-space: nowrap; flex: 0 0 auto; }
+
+/* ==== tree.css (merged into app.css, was a separate stylesheet loaded after it) ==== */
+/* Cost per agent: a project's header row, and the row of a name with its tree guides (the guides themselves are in app.css). */
+.ops-table tr.cost-group td { font-weight: 500; border-top: 1px solid var(--line); }
+.ops-table .tree-cell { display: flex; align-items: center; min-height: 28px; }
+.ops-table .tree-name { min-width: 0; }

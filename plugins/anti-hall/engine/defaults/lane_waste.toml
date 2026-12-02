@@ -1,7 +1,7 @@
 # Token-waste guards for subagents (GH #270), PreToolUse on Bash, Claude and Codex, engine-only (no Node twin): lane-test-guard keeps
 # a subagent from running suite-scale tests, queued-wait-guard keeps it from queueing heavy commands in the background and from
 # poll/sleep loops. Both judge SUBAGENTS only (the main session and a workspace child are never blocked). The decision logic is
-# engine/logic/lane-test-guard.js and queued-wait-guard.js over the shared command parser engine/logic/lib/52-lane-waste.js; every
+# engine/logic/lane-test-guard.js and queued-wait-guard.js over the shared command parser engine/logic/lib/00-core.js (52-lane-waste); every
 # list, pattern, number and text is here (D88).
 
 # ---- shared: the command parser ----------------------------------------------------------------------------

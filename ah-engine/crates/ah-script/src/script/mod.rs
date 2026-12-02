@@ -467,11 +467,91 @@ fn lib_listing(d: &Path, ext: &str, ttl: std::time::Duration) -> LibListing {
 fn lib_fingerprint(ds: &[PathBuf], ext: &str) -> Fingerprint {
     let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
     let mut libs: std::collections::BTreeMap<String, (PathBuf, u64, u128)> = std::collections::BTreeMap::new();
+    let shipped = shipped_logic_dir();
+    let mut stale: Vec<String> = Vec::new();
     // the shipped directory last, so an override of the same file name wins
     for d in ds.iter().rev() {
-        libs.extend(lib_listing(d, ext, ttl));
+        let mut listing = lib_listing(d, ext, ttl);
+        if shipped.as_deref() != Some(d.as_path()) {
+            // an override named after a module the plugin merged away would be evaluated in the shared context next to the merged files
+            // and redeclare their top-level names: every scripted check would defer. Skip it, say so.
+            if !listing.is_empty() {
+                let retired = retired_lib_names(ext, ttl);
+                listing.retain(|(n, _)| {
+                    let stale_name = retired.contains(n);
+                    if stale_name {
+                        stale.push(n.clone());
+                    }
+                    !stale_name
+                });
+            }
+        }
+        libs.extend(listing);
+    }
+    if !stale.is_empty() {
+        crate::discard::note("script_stale_lib_override", &defaults::render("script.msg_stale_lib", &[("files", &stale.join(", ")), ("shipped", &shipped_lib_names())]));
     }
     libs.into_values().collect()
+}
+
+/// The shipped logic directory (`script.logic_dir` under the plugin root), when the plugin root is known.
+fn shipped_logic_dir() -> Option<PathBuf> {
+    defaults::root().map(|r| r.join(defaults::text("script.logic_dir")))
+}
+
+/// File names of lib modules the plugin merged into its shipped lib files: the names in their `script.lib_section_marker` lines, as
+/// `<name><ext>`, minus any name a shipped lib file really has. Derived from the shipped files (nothing is listed in the engine), kept
+/// until the shipped fingerprint changes.
+fn retired_lib_names(ext: &str, ttl: std::time::Duration) -> std::collections::BTreeSet<String> {
+    type Memo = Option<(Vec<(String, (PathBuf, u64, u128))>, std::collections::BTreeSet<String>)>;
+    static MEMO: std::sync::Mutex<Memo> = std::sync::Mutex::new(None);
+    let Some(shipped) = shipped_logic_dir() else { return Default::default() };
+    let listing = lib_listing(&shipped, ext, ttl);
+    if let Some((fp, names)) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && *fp == listing
+    {
+        return names.clone();
+    }
+    let (open, close) = (defaults::text("script.lib_section_open"), defaults::text("script.lib_section_close"));
+    let own: std::collections::BTreeSet<&str> = listing.iter().map(|(n, _)| n.as_str()).collect();
+    let mut names = std::collections::BTreeSet::new();
+    for (_, (path, ..)) in &listing {
+        let Ok(text) = std::fs::read_to_string(path) else { continue };
+        for line in text.lines() {
+            if let Some(name) = line.strip_prefix(open).and_then(|r| r.strip_suffix(close)) {
+                let file = format!("{}{ext}", name.trim());
+                if !own.contains(file.as_str()) {
+                    names.insert(file);
+                }
+            }
+        }
+    }
+    *MEMO.lock().unwrap_or_else(|e| e.into_inner()) = Some((listing, names.clone()));
+    names
+}
+
+/// The lib files of the owner's override directory under `home` that carry the name of a module the plugin merged away: `(file name,
+/// path)`. The loader skips them (see [`lib_fingerprint`]); `doctor` lists them with the fix.
+pub fn stale_lib_overrides(home: &str) -> Vec<(String, PathBuf)> {
+    let ext = defaults::text("script.ext");
+    let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
+    let retired = retired_lib_names(ext, ttl);
+    let shipped = shipped_logic_dir();
+    dirs(home)
+        .into_iter()
+        .filter(|d| shipped.as_deref() != Some(d.as_path()))
+        .flat_map(|d| lib_listing(&d, ext, ttl))
+        .filter(|(n, _)| retired.contains(n))
+        .map(|(n, (p, ..))| (n, p))
+        .collect()
+}
+
+/// The shipped lib file names, comma-joined (what a stale override should be merged into).
+pub fn shipped_lib_names() -> String {
+    let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
+    shipped_logic_dir()
+        .map(|d| lib_listing(&d, defaults::text("script.ext"), ttl).into_iter().map(|(n, _)| n).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", "))
+        .unwrap_or_default()
 }
 
 /// `file_id` of `path` in logic directory `d`. The shipped directory (the plugin's own files, replaced only by a plugin update) is

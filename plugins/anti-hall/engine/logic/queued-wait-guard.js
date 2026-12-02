@@ -6,7 +6,7 @@
 // text is in lane_waste.toml. A failure of this script allows (script.failure_mode_by_check): the guard never blocks by breaking.
 'use strict';
 
-// The wait-duration readers live in lib/52-lane-waste.js (shared with cache-ttl-wait-guard).
+// The wait-duration readers live in lib/00-core.js (52-lane-waste) (shared with cache-ttl-wait-guard).
 var qwSleepSeconds = laneWaste.sleepSeconds, qwStripRedirects = laneWaste.stripRedirects, qwTimeoutSeconds = laneWaste.timeoutSeconds;
 
 function qwBlock(what, instead) {

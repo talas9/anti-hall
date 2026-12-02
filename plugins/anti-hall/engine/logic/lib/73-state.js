@@ -1,0 +1,2526 @@
+// 73-state.js: shared lib, 17 modules concatenated in file-name order (formerly lib/73-handover.js .. lib/89-usage.js). Section markers keep the old names.
+
+// ==== 73-handover ====
+// Shared helpers of the handover checks (mirror hooks/lib/handover-find.js): the session id, the local date, the repository root
+// a project's handovers live under and the search for the newest handover. Names, patterns and limits: codex_handover.toml
+// (codex_handover.*).
+'use strict';
+var ho = {
+  sanitize: function (raw) {
+    var safe = String(raw || '').replace(/[^A-Za-z0-9_-]/g, '');
+    return safe || ah.cfg('codex_handover.unknown_session');
+  },
+  // `localDate()`: the local calendar date as YYYY-MM-DD, or null when the zone is not the engine's own (a request that sets TZ to a
+  // zone other than UTC).
+  localDate: function () {
+    var tz = ah.env.get(ah.cfg('codex_handover.tz_var')), pad = function (n) { return String(n).padStart(2, '0'); };
+    if (tz !== null) {
+      // a request that names UTC itself has its date from the UTC clock; any other zone is Node's to apply
+      if (ah.cfg('codex_handover.utc_zone_names').indexOf(tz) < 0) return null;
+      var u = new Date(ah.clock.now());
+      return u.getUTCFullYear() + '-' + pad(u.getUTCMonth() + 1) + '-' + pad(u.getUTCDate());
+    }
+    var t = ah.clock.local(ah.clock.now());
+    return t.year + '-' + pad(t.month) + '-' + pad(t.day);
+  },
+  // `repoRoot(cwd)`: the git top level, or cwd itself when there is none or it is the home directory. null: the host cannot say.
+  // The checkout around a directory the way hooks/lib/handover-find.js asks for it: a path that does not exist has none (the host's
+  // own answer would look at its nearest existing ancestor, which Node's default does not).
+  context: function (cwd) {
+    if (ah.fs.realpath(cwd) === null) return { unsure: false, toplevel: null, root: null };
+    return ah.repo.context(cwd);
+  },
+  repoRoot: function (cwd) {
+    var ctx = ho.context(cwd);
+    if (ctx.unsure) return null;
+    var rh = ah.fs.realpath(spawn.osHome() || '') || spawn.osHome();
+    return ctx.toplevel && ctx.toplevel !== rh ? ctx.toplevel : cwd;
+  },
+  // `sessionProjectRoot(cwd)`: the outermost superproject's checkout (a submodule cwd climbs to it), or cwd itself when there is none
+  // or it is the home directory; hooks/lib/handover-find.js sessionProjectRoot. null: the host cannot say.
+  sessionProjectRoot: function (cwd) {
+    var ctx = ho.context(cwd);
+    if (ctx.unsure) return null;
+    var rh = ah.fs.realpath(spawn.osHome() || '') || spawn.osHome();
+    return ctx.root && ctx.root !== rh ? ctx.root : cwd;
+  },
+  handoversRoot: function (cwd) {
+    var r = ho.repoRoot(cwd);
+    return r === null ? null : ah.path.join(r, ah.cfg('codex_handover.handovers_dir'));
+  },
+  dirs: function (p) {
+    var names = ah.fs.readdir(p);
+    if (names === null) return [];
+    return names.filter(function (n) { return ah.fs.kind(p + '/' + n) === 'dir'; });
+  },
+  // Every file of the session directories under root whose name matches `re` (a RegExp): {filePath, mtimeMs, date, sessionId, seq}.
+  collect: function (root, re, only) {
+    var out = [];
+    ho.dirs(root).forEach(function (date) {
+      ho.dirs(root + '/' + date).forEach(function (sid) {
+        if (only && sid !== only) return;
+        var sp = root + '/' + date + '/' + sid, files = ah.fs.readdir(sp);
+        if (files === null) return;
+        files.forEach(function (f) {
+          var m = re.exec(f);
+          if (!m) return;
+          var fp = sp + '/' + f, st = ah.fs.lstat(fp), real = ah.fs.isFile(fp);
+          if (!st || !real) return;
+          out.push({ filePath: fp, mtimeMs: ah.fs.mtimeMs(fp), date: date, sessionId: sid, seq: m[1] ? parseInt(m[1], 10) : 1 });
+        });
+      });
+    });
+    return out;
+  },
+  handoverRe: /^HANDOVER(?:-(\d+))?\.md$/,
+  precompactRe: /^PRECOMPACT-(\d+)\.md$/,
+  newestHandover: function (root, want) {
+    var c = ho.collect(root, ho.handoverRe, null);
+    if (c.length === 0) return null;
+    var pool = c;
+    if (want) { var same = c.filter(function (x) { return x.sessionId === want; }); if (same.length > 0) pool = same; }
+    pool.sort(function (a, b) { return b.mtimeMs - a.mtimeMs; });
+    return pool[0];
+  },
+};
+
+// ==== 74-emit-dedupe ====
+// Shared emit-dedupe store: UserPromptSubmit delivery state, tool-hook advisory fingerprints and the context-loss marker.
+// The prompt-delivery helpers mirror hooks/lib/emit-dedupe.js. Files, limits and switches: prompt_emit.toml (emit_dedupe.*).
+'use strict';
+var dedupe = {
+  // `disabled()`: guards.emitDedupe is off, or context.dedupeWindowMin is 0.
+  disabled: function () { return !ah.settings.bool('emit_dedupe.sw_enabled') || ah.settings.num('emit_dedupe.num_window_min') === 0; },
+  stateRel: function (sessionId) {
+    var safe = String(sessionId).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, ah.cfgNum('emit_dedupe.session_safe_max'));
+    return ah.cfg('emit_dedupe.state_dir') + '/' + ah.cfg('emit_dedupe.file_prefix') + '-' + safe + '.json';
+  },
+  readState: function (rel) {
+    var raw = ah.state.readText(rel);
+    if (raw === null) return {};
+    try { var o = JSON.parse(raw); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch (e) { return {}; }
+  },
+  // Merge one key into the session file (re-read right before the write), drop keys unseen for the TTL, write atomically.
+  // false when the file could not be written.
+  writeEntry: function (sessionId, key, entry, now) {
+    var rel = dedupe.stateRel(sessionId), state = dedupe.readState(rel);
+    state[key] = entry;
+    Object.keys(state).forEach(function (k) {
+      var e = state[k], seen = e && typeof e.lastSeenAt === 'number' && isFinite(e.lastSeenAt) ? e.lastSeenAt : 0;
+      if (!(e && e.sessionOnly) && now - seen > ah.cfgNum('emit_dedupe.key_ttl_ms')) delete state[k];
+    });
+    var ok = false;
+    try { ok = ah.state.writeAtomic(rel, JSON.stringify(state), { leaveTemp: true }); } catch (e) { return false; }
+    if (ok) gk.pruneStale(rel.slice(0, rel.lastIndexOf('/')), ah.cfg('emit_dedupe.file_prefix'));
+    return ok;
+  },
+  // Tool-event attachments are not UserPromptSubmit attachments: transcript delivery scans cannot prove them.
+  // Store the LAST normalized facts, including silent recovery, not a set of facts ever seen. The caller
+  // supplies advisory text only; block text never passes through this method. Persistence failures always speak.
+  advisory: function (p, source, facts, content, subject) {
+    try {
+      var sid = p && p.session_id, profiles = ah.cfg('tool_advisory.profiles'), profile = profiles[source];
+      if (!profile || dedupe.disabled() || !ah.settings.bool(profile.setting) || typeof sid !== 'string' || !sid) return !!content;
+      var now = ah.clock.now(), key = ah.cfg('tool_advisory.key_prefix') + source + ':' + (subject || '');
+      var state = dedupe.readState(dedupe.stateRel(sid)), prev = state[key], hash = ah.sha1(JSON.stringify(facts === undefined ? null : facts));
+      var reset = state[ah.cfg('emit_dedupe.reset_key')], resetAt = reset && reset.resetAt || 0;
+      var sessionOnly = profile.session_only === true;
+      // The saved reset marker distinguishes a new context even when its reset and the previous emit share a timestamp.
+      var valid = prev && typeof prev.lastEmittedAt === 'number' && isFinite(prev.lastEmittedAt) && prev.lastEmittedAt <= now && prev.lastEmittedAt >= resetAt && (prev.resetAt || 0) === resetAt;
+      var seconds = ah.settings.num(profile.repeat), elapsed = valid ? now - prev.lastEmittedAt : 0;
+      var emit = !!content && (!valid || prev.hash !== hash || (seconds > 0 && elapsed >= seconds * ah.cfgNum('emit_dedupe.ms_per_second')));
+      var entry = { hash: hash, lastSeenAt: now, lastEmittedAt: emit || !valid ? now : prev.lastEmittedAt, sessionOnly: sessionOnly, resetAt: resetAt };
+      if (!dedupe.writeEntry(sid, key, entry, now)) return !!content;
+      if (content && !emit) {
+        dedupe.bumpSuppressed(sid, now);
+        waste.note(sid, 'repeated_advisory', source, content.length);
+      }
+      return emit;
+    } catch (e) { return !!content; } // absent/unreadable home or a failed state operation must not lose context
+  },
+  // `resetSession`: mark a context loss, so every record emitted before now counts as absent.
+  reset: function (sessionId) {
+    if (dedupe.disabled() || !sessionId) return;
+    var now = ah.clock.now();
+    dedupe.writeEntry(sessionId, ah.cfg('emit_dedupe.reset_key'), { resetAt: now, lastSeenAt: now }, now);
+  },
+  // `exactId(content)`: the hash of the exact emitted text and its segment count.
+  exactId: function (content) {
+    var t = String(content == null ? '' : content);
+    return { ch: ah.sha1(t), k: t.split(ah.cfg('emit_dedupe.segment_sep')).length };
+  },
+  tpId: function (tp) { return tp && typeof tp === 'string' ? ah.sha1(tp).slice(0, 16) : null; },
+  // Some attachment content element IS the emitted string, or holds it as a run of k whole separator-delimited segments.
+  matchesExact: function (els, ch, k) {
+    var sep = ah.cfg('emit_dedupe.segment_sep');
+    for (var i = 0; i < els.length; i++) {
+      if (ah.sha1(els[i]) === ch) return true;
+      var pieces = els[i].split(sep);
+      for (var j = 0; j + k <= pieces.length; j++) if (ah.sha1(pieces.slice(j, j + k).join(sep)) === ch) return true;
+    }
+    return false;
+  },
+  // The UserPromptSubmit hook_additional_context attachments in the last `bytes` of the transcript: {atts, size}, null when the tail cannot
+  // be used (missing, empty, or no timestamp anywhere in it), or {unsure: true} when an attachment's timestamp is in a form only V8 reads
+  // exactly (the decision then defers). Memoized per call.
+  scanMemo: {},
+  scanTail: function (tp, bytes) {
+    var mk = tp + '\0' + bytes;
+    if (Object.prototype.hasOwnProperty.call(dedupe.scanMemo, mk)) return dedupe.scanMemo[mk];
+    // The host reads the window and returns the delivered attachments (a 4 MB window is far past the script's CPU limit line by line).
+    var raw = ahHost.transcriptDedupeTail(tp, bytes), result = raw === null || raw === undefined ? null : JSON.parse(raw);
+    dedupe.scanMemo[mk] = result;
+    return result;
+  },
+  // true / false, null (unknown), or 'unsure' (a timestamp only V8 reads exactly): does some attachment in the tail (widened once to the
+  // wide window) satisfy `pred`?
+  findInTail: function (tp, pred) {
+    if (!tp || typeof tp !== 'string') return null;
+    var small = ah.cfgNum('emit_dedupe.tail_bytes'), t = dedupe.scanTail(tp, small);
+    if (!t) return null;
+    if (t.unsure) return 'unsure';
+    if (t.atts.some(pred)) return true;
+    var any = t.atts.length > 0;
+    if (t.size > small) {
+      var w = dedupe.scanTail(tp, ah.cfgNum('emit_dedupe.tail_bytes_wide'));
+      if (w && w.unsure) return 'unsure';
+      if (w) { if (w.atts.some(pred)) return true; any = any || w.atts.length > 0; }
+    }
+    return any ? false : null;
+  },
+  // guards.keepaliveCountsScheduled: true restores the old rule (a scheduled turn counts toward the keepalive like any other).
+  countsScheduled: function () { return ah.settings.bool('emit_dedupe.sw_counts_scheduled'); },
+  // The turns of the transcript newer than `afterTs` that count toward a keepalive: {n, sched, maxTs}, or null when the tail holds no user turn
+  // that names its origin (or cannot be read), so the caller counts the old way. Scheduled turns (emit_dedupe.uncounted_origins) are
+  // passed over: they advance `maxTs` and are counted in `sched`, but not in `n`.
+  countedTurns: function (tp, afterTs) {
+    if (!tp || typeof tp !== 'string') return null;
+    var r = ah.transcript.grep(tp, ah.cfgNum('emit_dedupe.tail_bytes_wide'), ah.cfg('emit_dedupe.origin_needles'), '', '');
+    if (!r || r.unsure || !Array.isArray(r.lines)) return null;
+    var field = ah.cfg('emit_dedupe.origin_field'), skip = ah.cfg('emit_dedupe.uncounted_origins');
+    var n = 0, sched = 0, maxTs = afterTs, seen = false;
+    r.lines.forEach(function (line) {
+      var rec;
+      try { rec = JSON.parse(line); } catch (e) { return; }
+      if (!rec || rec.type !== ah.cfg('emit_dedupe.origin_record_type') || typeof rec[field] !== 'string') return;
+      seen = true;
+      var ts = Date.parse(rec[ah.cfg('emit_dedupe.origin_ts_field')]);
+      if (!isFinite(ts) || ts <= afterTs) return;
+      if (skip.indexOf(rec[field]) < 0) n += 1; else sched += 1;
+      if (ts > maxTs) maxTs = ts;
+    });
+    return seen ? { n: n, sched: sched, maxTs: maxTs } : null;
+  },
+  // Whether the prompt now submitted is a turn the host scheduler delivered, PROVABLY: the newest user PROMPT record of the transcript (tool
+  // results are not prompts) names a scheduled origin (emit_dedupe.uncounted_origins), its text is this prompt, and no assistant record
+  // follows it (one would mean this prompt's own record is not written yet and the match is an earlier tick). A person's prompt differs from
+  // the cron's text, so it never reads as scheduled. Everything else - an unreadable transcript, a newer record naming no origin, an earlier
+  // tick with the same text - reads as not scheduled, so the caller speaks.
+  scheduledTurn: function (tp, prompt) {
+    if (!tp || typeof tp !== 'string' || typeof prompt !== 'string' || prompt.trim() === '') return false;
+    var r = ah.transcript.grep(tp, ah.cfgNum('emit_dedupe.tail_bytes_wide'), ah.cfg('emit_dedupe.record_needles'), '', '');
+    if (!r || r.unsure || !Array.isArray(r.lines)) return false;
+    var field = ah.cfg('emit_dedupe.origin_field'), userType = ah.cfg('emit_dedupe.origin_record_type'), asstType = ah.cfg('emit_dedupe.assistant_record_type');
+    var resultType = ah.cfg('emit_dedupe.tool_result_block_type'), last = null, answered = false;
+    r.lines.forEach(function (line) {
+      var rec;
+      try { rec = JSON.parse(line); } catch (e) { return; }
+      if (!rec || typeof rec !== 'object') return;
+      if (rec.type === asstType) { answered = true; return; }
+      if (rec.type !== userType) return;
+      var c = rec.message ? rec.message.content : null;
+      var isResult = Array.isArray(c) && c.length > 0 && c.every(function (b) { return b && b.type === resultType; });
+      if (isResult) return;
+      last = rec;
+      answered = false;
+    });
+    if (last === null || answered || typeof last[field] !== 'string' || ah.cfg('emit_dedupe.uncounted_origins').indexOf(last[field]) < 0) return false;
+    var c = last.message ? last.message.content : null;
+    var body = typeof c === 'string' ? c : Array.isArray(c) ? c.map(function (b) { return b && typeof b.text === 'string' ? b.text : ''; }).join('') : '';
+    return body.trim() === prompt.trim();
+  },
+  windowMs: function () {
+    var mins = ah.settings.num('emit_dedupe.num_window_min');
+    return isFinite(mins) && mins > 0 ? mins * ah.cfgNum('emit_dedupe.ms_per_minute') : ah.cfgNum('emit_dedupe.window_default_ms');
+  },
+  // `shouldEmit({sessionId, key, content, transcriptPath, keepaliveTurns, readPath})`: false when the block is a repeat the model
+  // already holds. Anything that cannot be persisted emits. `readPath` (optional) is the path the transcript is opened at when the
+  // payload's is relative (hookProc.open); the record still names the payload's own path, as Node's does.
+  shouldEmit: function (o) {
+    var r = dedupe.evaluate(o, true);
+    if (r === 'unsure') throw new Error('emit-dedupe: a transcript timestamp only JavaScript reads exactly');
+    return r;
+  },
+  // Whether the store can decide this block exactly (false: a transcript timestamp only V8 reads exactly, so the caller defers). Writes nothing.
+  canDecide: function (o) { return dedupe.evaluate(o, false) !== 'unsure'; },
+  // The decision of `shouldEmit` (true / false, or 'unsure'); false writes nothing, 'suppressed' writes only suppression records.
+  evaluate: function (o, commit) {
+    dedupe.scanMemo = {}; // the memo lives for one decision: the context outlives the request, and a transcript grows between requests
+    if (dedupe.disabled()) return true;
+    if (!o.sessionId || !o.key) return true;
+    var now = ah.clock.now(), windowMs = dedupe.windowMs(), maxPending = ah.cfgNum('emit_dedupe.max_pending_ms'), tol = ah.cfgNum('emit_dedupe.ts_tolerance_ms');
+    var keepalive = typeof o.keepaliveTurns === 'number' && isFinite(o.keepaliveTurns) && o.keepaliveTurns > 0 ? o.keepaliveTurns : 0;
+    var content = o.content == null ? '' : String(o.content), hash = ah.sha1(typeof o.normalize === 'function' ? String(o.normalize(content)) : content), key = String(o.key);
+    var tp = dedupe.tpId(o.transcriptPath), rel = dedupe.stateRel(o.sessionId), state = dedupe.readState(rel), prev = state[key];
+    var rk = ah.cfg('emit_dedupe.reset_key');
+    var resetAt = state[rk] && typeof state[rk].resetAt === 'number' && isFinite(state[rk].resetAt) ? state[rk].resetAt : 0;
+    var fin = function (v) { return typeof v === 'number' && isFinite(v); };
+    var prevOk = prev && typeof prev.hash === 'string' && fin(prev.lastEmittedAt) && prev.lastEmittedAt <= now && prev.lastEmittedAt >= resetAt && (prev.tp || null) === tp && (!o.stateOnly || (prev.resetAt || 0) === resetAt);
+    var same = prevOk && prev.hash === hash, lastSeen = prevOk && fin(prev.lastSeenAt) ? prev.lastSeenAt : 0, turns = prevOk && fin(prev.turnsSinceEmit) ? prev.turnsSinceEmit : 0;
+    var emit = true, nextTurns = 0, ctNext = null, delivered = false;
+    if (same) {
+      var since = prev.lastEmittedAt - tol, ch = typeof prev.ch === 'string' ? prev.ch : '', k = fin(prev.k) && prev.k > 0 ? prev.k : 1;
+      // A state-only caller may name the stable content that survives the dispatcher cuts.
+      // Neither a pending emission nor an unrelated attachment proves delivery.
+      var consumed = o.stateOnly && prev.delivered === true ? true : dedupe.findInTail(o.readPath || o.transcriptPath, function (a) {
+        return a.ts >= since && ((!!ch && dedupe.matchesExact(a.els, ch, k)) ||
+          (o.stateOnly && typeof prev.deliveryCh === 'string' && dedupe.matchesExact(a.els, prev.deliveryCh, prev.deliveryK)));
+      });
+      if (consumed === 'unsure') return 'unsure';
+      delivered = consumed === true;
+      if (o.stateOnly && delivered) { emit = false; nextTurns = turns; }
+      else if (consumed === null) {
+        if ((now - prev.lastEmittedAt) < windowMs) { emit = false; nextTurns = turns; }
+        else if (keepalive > 0 && !o.stateOnly) {
+          var newTurn = (now - lastSeen) >= ah.cfgNum('emit_dedupe.window_default_ms');
+          if (!(newTurn && turns >= keepalive)) { emit = false; nextTurns = turns + (newTurn ? 1 : 0); }
+        }
+      } else if (!consumed) {
+        if ((now - prev.lastEmittedAt) < maxPending) { emit = false; nextTurns = turns; }
+      } else if (keepalive > 0) {
+        // #709: a cron-delivered (scheduled) turn is not a turn the model needs a reminder for. Unless guards.keepaliveCountsScheduled is
+        // on, count the user turns of the transcript that are not scheduled and are newer than the last one counted (`ct`, absent until the first count: then the emit time); a wall-clock
+        // floor (guards.injectionRepeatMinS) still re-shows the block in a session that only ever sees scheduled turns. A transcript
+        // that shows no turn origin (another host, an old file) counts as before: one turn per call that finds a delivery.
+        var counted = dedupe.countsScheduled() ? null : dedupe.countedTurns(o.readPath || o.transcriptPath, fin(prev.ct) ? prev.ct : lastSeen);
+        var t;
+        if (counted !== null) { t = turns + counted.n; ctNext = counted.maxTs; }
+        else {
+          var nt = dedupe.findInTail(o.readPath || o.transcriptPath, function (a) { return a.ts >= lastSeen - tol; });
+          if (nt === 'unsure') return 'unsure';
+          t = turns + (nt === true ? 1 : 0);
+        }
+        var floorS = ah.settings.num('emit_dedupe.num_repeat_min_s');
+        var floorHit = counted !== null && isFinite(floorS) && floorS > 0 && (now - prev.lastEmittedAt) >= floorS * ah.cfgNum('emit_dedupe.ms_per_second');
+        if (t > keepalive || floorHit) emit = true; else {
+          emit = false; nextTurns = t;
+          // each evaluation that passed over a scheduled turn and still suppressed the block is one repeat of an unchanged advisory that
+          // the old rule (every delivered turn counts) moved toward re-sending: counted once, whatever the keepalive length
+          if (commit && counted !== null && counted.sched > 0) waste.note(o.sessionId, 'repeated_advisory', 'keepalive_scheduled', content.length);
+        }
+      }
+    }
+    var entry = emit
+      ? Object.assign({ hash: hash, tp: tp, lastEmittedAt: now, lastSeenAt: now, turnsSinceEmit: 0 }, dedupe.exactId(content))
+      : { hash: prev.hash, tp: prev.tp || null, ch: prev.ch, k: prev.k, lastEmittedAt: prev.lastEmittedAt, lastSeenAt: now, turnsSinceEmit: nextTurns, ct: ctNext !== null ? ctNext : prev.ct };
+    if (o.stateOnly) {
+      entry.sessionOnly = true; entry.resetAt = resetAt; entry.delivered = delivered;
+      if (emit && typeof o.deliveryContent === 'string' && o.deliveryContent) {
+        var deliveryId = dedupe.exactId(o.deliveryContent); entry.deliveryCh = deliveryId.ch; entry.deliveryK = deliveryId.k;
+      } else if (!emit) { entry.deliveryCh = prev.deliveryCh; entry.deliveryK = prev.deliveryK; }
+    }
+    if (!commit || (emit && commit === 'suppressed')) return emit;
+    if (!dedupe.writeEntry(o.sessionId, key, entry, now)) return true;
+    if (!emit) dedupe.bumpSuppressed(o.sessionId, now);
+    return emit;
+  },
+  // `record(opts)`: record an emit the caller makes regardless, so that later lookalikes still pending are suppressed. A write that fails
+  // is lost silently, as in Node.
+  record: function (o) {
+    if (dedupe.disabled() || !o.sessionId || !o.key) return;
+    var now = ah.clock.now(), content = o.content == null ? '' : String(o.content);
+    var hash = ah.sha1(typeof o.normalize === 'function' ? String(o.normalize(content)) : content);
+    dedupe.writeEntry(o.sessionId, String(o.key), Object.assign({ hash: hash, tp: dedupe.tpId(o.transcriptPath), lastEmittedAt: now, lastSeenAt: now, turnsSinceEmit: 0 }, dedupe.exactId(content)), now);
+  },
+  bumpSuppressed: function (sessionId, now) {
+    var state = dedupe.readState(dedupe.stateRel(sessionId)), sk = ah.cfg('emit_dedupe.stats_key'), prev = state[sk];
+    var count = prev && typeof prev.suppressed === 'number' && isFinite(prev.suppressed) ? prev.suppressed : 0;
+    dedupe.writeEntry(sessionId, sk, { suppressed: count + 1, lastSeenAt: now, lastSuppressedAt: now }, now);
+  },
+};
+
+// ==== 75-ctxbudget ====
+// Shared helpers of the context-budget checks (mirror hooks/lib/context-pct.js, context-pct-store.js, auto-handover-config.js,
+// auto-handover-state.js, auto-handover-gate.js and auto-handover-text.js): the context reading, the per-session latch, the effective
+// auto-handover settings, the post-handover gate and every text the checks inject. Files, limits, switches and texts:
+// ctxbudget.toml (ctxbudget.*).
+'use strict';
+var cb = {
+  r: function (k, a) { return text.render(ah.cfg(k), a || {}); },
+  c: function (k) { return ah.cfg(k); },
+  n: function (k) { return ah.cfgNum(k); },
+  sanitizeTag: function (s) { return s.trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, cb.n('ctxbudget.session_tag_max')); },
+  // `tagFromSessionId`: a non-blank string id, sanitized; null otherwise.
+  tagFromSessionId: function (sid) {
+    if (typeof sid !== 'string' || !sid.trim()) return null;
+    return cb.sanitizeTag(sid) || null;
+  },
+  // `sessionTag(payload)`: the sanitized session id, else the first 16 hex digits of the transcript path's SHA-1.
+  sessionTag: function (p) {
+    if (p && typeof p.session_id === 'string' && p.session_id.trim()) {
+      var safe = cb.sanitizeTag(p.session_id);
+      if (safe) return safe;
+    }
+    if (p && typeof p.transcript_path === 'string' && p.transcript_path) return ah.sha1(p.transcript_path).slice(0, cb.n('ctxbudget.ah_hash_tag_len'));
+    return null;
+  },
+  // A case only Node's own process state settles exactly (what it is is `why`): logged under ctxbudget.ah_unsure_log_kind and counted
+  // (native_unable at ctxbudget:<why>); the caller goes on with the stated stand-in.
+  unsure: function (why) { ah.log(ah.cfg('ctxbudget.ah_unsure_log_kind'), why); ah.unable('ctxbudget:' + why); },
+  // The transcript path to open (hookProc.openKnown); a relative one without an absolute payload cwd opens against the stand-in directory.
+  open: function (p, tp) { var o = hookProc.openKnown(p, tp); if (o === null) { cb.unsure('relative_transcript'); o = hookProc.open(p, tp); } return o; },
+  rel: function (dir, name) { return cb.c('ctxbudget.state_root') + '/' + dir + '/' + name; },
+  readObj: function (rel) {
+    var raw = ah.state.readText(rel);
+    if (raw === null) return null;
+    try { var o = JSON.parse(raw); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch (e) { return null; }
+  },
+  atomic: function (rel, obj) { try { ah.state.writeAtomic(rel, JSON.stringify(obj)); } catch (e) { /* best effort */ } },
+  // ---- the latch ----
+  latchRel: function (tag) { return cb.rel(cb.c('ctxbudget.latch_dir'), tag + '.json'); },
+  readLatch: function (tag) { return cb.readObj(cb.latchRel(tag)) || {}; },
+  writeLatch: function (tag, obj) { cb.atomic(cb.latchRel(tag), obj); },
+  // ---- the context reading ----
+  readStore: function (tag, maxAge) {
+    var raw = cb.readObj(cb.rel(cb.c('ctxbudget.pct_dir'), tag + '.json'));
+    if (!raw || typeof raw.pct !== 'number' || !isFinite(raw.pct)) return null;
+    var ts = typeof raw.ts === 'number' ? raw.ts : 0;
+    if (!ts || (ah.clock.now() - ts) > maxAge) return null;
+    return { pct: raw.pct, usedTokens: typeof raw.usedTokens === 'number' ? raw.usedTokens : null, maxTokens: typeof raw.maxTokens === 'number' ? raw.maxTokens : null };
+  },
+  readSticky: function (tag) {
+    var raw = cb.readObj(cb.rel(cb.c('ctxbudget.pct_dir'), tag + '.json'));
+    return raw && typeof raw.maxTokens === 'number' && isFinite(raw.maxTokens) && raw.maxTokens > 0 ? { maxTokens: raw.maxTokens } : null;
+  },
+  inferredRel: function (tag) { return cb.rel(cb.c('ctxbudget.pct_dir'), tag + cb.c('ctxbudget.inferred_suffix')); },
+  readInferred: function (tag) { var o = cb.readObj(cb.inferredRel(tag)); return !!(o && o.inferred === true); },
+  writeInferred: function (tag) { cb.atomic(cb.inferredRel(tag), { inferred: true, ts: ah.clock.now() }); },
+  lastUsage: function (lines) {
+    for (var i = lines.length - 1; i >= 0; i--) {
+      var line = lines[i];
+      if (!line || line.indexOf(cb.c('ctxbudget.usage_marker')) === -1) continue;
+      var e;
+      try { e = JSON.parse(line); } catch (x) { continue; }
+      if (!e || typeof e !== 'object' || e.type !== 'assistant' || e.isSidechain === true) continue;
+      var u = e.message && e.message.usage;
+      if (!u || typeof u !== 'object') continue;
+      var input = typeof u.input_tokens === 'number' ? u.input_tokens : 0, cc = typeof u.cache_creation_input_tokens === 'number' ? u.cache_creation_input_tokens : 0, cr = typeof u.cache_read_input_tokens === 'number' ? u.cache_read_input_tokens : 0;
+      if (input === 0 && cc === 0 && cr === 0) continue;
+      return cb.contextOf(u) || { input: input, cacheCreate: cc, cacheRead: cr };
+    }
+    return null;
+  },
+  // The real context size of one assistant usage object (#709). A message that holds a server-tool call (an advisor call) lists its model
+  // requests under `iterations` and reports the SUM of its main-model requests at the top level, which is what the host bills, not what
+  // the next request reads. The context is the LAST iteration whose kind is in `ctxbudget.usage_context_iteration_types`. null when the
+  // usage lists none (the caller reads the top-level fields, which are then the one request).
+  contextOf: function (u) {
+    var its = u[cb.c('ctxbudget.usage_iterations_key')], kinds = cb.c('ctxbudget.usage_context_iteration_types'), tk = cb.c('ctxbudget.usage_iteration_type_key');
+    if (!Array.isArray(its) || !Array.isArray(kinds)) return null;
+    var num = function (v) { return typeof v === 'number' && isFinite(v) ? v : 0; };
+    for (var i = its.length - 1; i >= 0; i--) {
+      var it = its[i];
+      if (!it || typeof it !== 'object' || kinds.indexOf(it[tk]) === -1) continue;
+      var r = { input: num(it.input_tokens), cacheCreate: num(it.cache_creation_input_tokens), cacheRead: num(it.cache_read_input_tokens) };
+      if (r.input + r.cacheCreate + r.cacheRead > 0) return r;
+    }
+    return null;
+  },
+  lastCodex: function (lines) {
+    for (var i = lines.length - 1; i >= 0; i--) {
+      var line = lines[i];
+      if (!line || line.indexOf(cb.c('ctxbudget.token_count_marker')) === -1) continue;
+      var e;
+      try { e = JSON.parse(line); } catch (x) { continue; }
+      if (!e || e.type !== 'event_msg') continue;
+      var pl = e.payload;
+      if (!pl || pl.type !== 'token_count') continue;
+      var info = pl.info;
+      if (!info || typeof info !== 'object') continue;
+      var lastKey = cb.c('ctxbudget.codex_usage_key'), last = info[lastKey]; // the last request's usage is the context; total_token_usage is the session's cumulative billing total
+      var used = last && typeof last.total_tokens === 'number' ? last.total_tokens : info.total_token_usage && typeof info.total_token_usage.total_tokens === 'number' ? info.total_token_usage.total_tokens : null;
+      var max = typeof info.model_context_window === 'number' ? info.model_context_window : null;
+      if (used === null || max === null || max <= 0) continue;
+      return { used: used, max: max };
+    }
+    return null;
+  },
+  // `getContextPct(transcriptPath, env, {home, sessionId})`: {pct, used, max, source, estimated, windowKnown, windowLabel} or null.
+  // `tp` is the path to open (a relative payload path joined to the hook's directory by the caller, hookProc.open), so it is read as
+  // Node's process reads it. `writes.inferred` is set when the inferred window must be recorded.
+  getContextPct: function (tp, sessionId, writes) {
+    var tag = cb.tagFromSessionId(sessionId);
+    if (tag) {
+      var stored = cb.readStore(tag, cb.n('ctxbudget.pct_fresh_ms'));
+      if (stored) return { pct: stored.pct, used: stored.usedTokens, max: stored.maxTokens, source: 'statusline', estimated: false, windowKnown: true, windowLabel: null };
+    }
+    if (typeof tp !== 'string' || !tp) return null;
+    var size = ah.fs.size(tp);
+    if (size === null || size <= 0) return null;
+    // both readers below look at the newest line holding their marker and skip every other, so only those lines are fetched
+    var lines = ah.fs.tailLines(tp, cb.n('ctxbudget.tail_bytes'), false, [cb.c('ctxbudget.token_count_marker'), cb.c('ctxbudget.usage_marker')]);
+    if (lines === null) return null;
+    var codex = cb.lastCodex(lines);
+    if (codex) return { pct: Math.max(0, Math.min(100, (codex.used / codex.max) * 100)), used: codex.used, max: codex.max, source: 'codex-transcript', estimated: false, windowKnown: true, windowLabel: null };
+    var usage = cb.lastUsage(lines);
+    if (!usage) return null;
+    var used = usage.input + usage.cacheCreate + usage.cacheRead, max, label, known = true;
+    var envMaxRaw = ah.env.get(cb.c('ctxbudget.context_window_env')), envMax = envMaxRaw === null ? NaN : parseInt(envMaxRaw, 10);
+    if (isFinite(envMax) && envMax > 0) { max = envMax; label = 'env'; }
+    else {
+      var sticky = tag ? cb.readSticky(tag) : null, already = tag ? cb.readInferred(tag) : false, over = used > cb.n('ctxbudget.default_window');
+      if (sticky && isFinite(sticky.maxTokens) && sticky.maxTokens > 0) { max = sticky.maxTokens; label = 'sticky'; }
+      else if (over || already) { max = cb.n('ctxbudget.inferred_window'); label = 'inferred-1m'; if (over && tag && writes) writes.inferred = tag; }
+      else { max = cb.n('ctxbudget.default_window'); label = 'default'; known = false; }
+    }
+    return { pct: Math.max(0, Math.min(100, (used / max) * 100)), used: used, max: max, source: 'estimate', estimated: true, windowKnown: known, windowLabel: label };
+  },
+  // ---- effective settings ----
+  markers: function () {
+    var entry = ah.cfg('ctxbudget.set_ah_markers'), raw = ah.state.readText(ah.cfg('guardkit.settings_file')), v = '';
+    if (raw !== null) {
+      try {
+        var o = JSON.parse(raw), sec = o && o[entry.section], x = sec && typeof sec === 'object' ? sec[entry.key] : undefined;
+        if (typeof x === 'string') v = x.trim(); else if (typeof x === 'number' || typeof x === 'boolean') v = String(x);
+      } catch (e) { /* no file settings */ }
+    }
+    return v ? v.split(new RegExp('[' + cb.c('ctxbudget.ah_marker_seps').join('') + ']')).map(function (s) { return s.trim(); }).filter(Boolean) : [];
+  },
+  resolveEffective: function () {
+    var off = { enabled: false, pct: 0, maxTokens: 0, workspaceMaxTokens: 0, nag: false, nagStepPct: 0, nagQuietMin: 0, gateNewWork: false, gateBudgetPct: 0, decisivePrompt: false, gateHousekeepingMarkers: [] };
+    var envRaw = ah.env.get(cb.c('ctxbudget.env_pct_off'));
+    if (envRaw !== null && String(envRaw).trim() !== '' && parseInt(envRaw, 10) === 0) return off;
+    if (!ah.settings.bool('ctxbudget.set_ah_enabled')) return off;
+    return {
+      enabled: true, pct: ah.settings.num('ctxbudget.set_ah_pct'), maxTokens: Math.floor(ah.settings.num('ctxbudget.set_ah_max_tokens')),
+      // GH #884: a DevSwarm workspace (child) session has its own, lower context ceiling
+      workspaceMaxTokens: devswarmGate.isChild() ? Math.floor(ah.settings.num('ctxbudget.set_ah_ws_max_tokens')) : 0,
+      nag: ah.settings.bool('ctxbudget.set_ah_nag'), nagStepPct: ah.settings.num('ctxbudget.set_ah_nag_step'), nagQuietMin: ah.settings.num('ctxbudget.set_ah_nag_quiet'),
+      gateNewWork: ah.settings.bool('ctxbudget.set_ah_gate'), gateBudgetPct: ah.settings.num('ctxbudget.set_ah_gate_budget'),
+      decisivePrompt: ah.settings.bool('ctxbudget.set_ah_decisive'), gateHousekeepingMarkers: cb.markers(),
+    };
+  },
+  overThreshold: function (result, cfg) {
+    if (!result || !cfg || !cfg.enabled) return null;
+    var used = typeof result.used === 'number' && isFinite(result.used) ? result.used : null;
+    var byPct = isFinite(result.pct) && result.pct >= cfg.pct, byTokens = cfg.maxTokens > 0 && used !== null && used >= cfg.maxTokens;
+    // the workspace ceiling first: in a workspace its order (a fresh session per PR) is the one that fits
+    if (cfg.workspaceMaxTokens > 0 && used !== null && used >= cfg.workspaceMaxTokens) return cb.c('ctxbudget.ah_via_workspace');
+    if (byPct && result.windowKnown !== false) return cb.c('ctxbudget.ah_via_pct');
+    if (byTokens) return cb.c('ctxbudget.ah_via_tokens');
+    if (byPct) return 'pct-unknown-window';
+    return null;
+  },
+  // ---- platform, handover paths ----
+  codexPayload: function (p) {
+    if (!p || typeof p !== 'object') return false;
+    if (typeof p.turn_id === 'string' && p.turn_id) return true;
+    var tp = typeof p.transcript_path === 'string' ? p.transcript_path : '';
+    return /(^|[\\/])rollout-[^\\/]*\.jsonl$/.test(tp) || /[\\/]\.codex[\\/]/.test(tp);
+  },
+  words: function (p) { return cb.codexPayload(p) ? { skill: cb.c('ctxbudget.ah_skill_codex'), reset: cb.c('ctxbudget.ah_reset_codex') } : { skill: cb.c('ctxbudget.ah_skill_claude'), reset: cb.c('ctxbudget.ah_reset_claude') }; },
+  nextHandoverName: function (sessionDir) {
+    var names = ah.fs.readdir(sessionDir) || [], count = names.filter(function (f) { return ho.handoverRe.test(f); }).length, seq = count + 1;
+    return seq > 1 ? text.render(cb.c('ctxbudget.ah_handover_name_n'), { n: seq }) : cb.c('ctxbudget.ah_handover_name');
+  },
+  // The payload's working directory, or null without one; a relative one (resolved by Node against its own directory) resolves
+  // against the stand-in directory (counted).
+  cwdOf: function (p) {
+    if (!p || typeof p.cwd !== 'string' || !p.cwd) return null;
+    if (!ah.path.isAbsolute(p.cwd)) { cb.unsure('relative_cwd'); return hookProc.cwd(p); }
+    return p.cwd;
+  },
+  // ho.localDate(); a request time zone other than UTC (which only Node applies) takes the UTC date (counted).
+  localDate: function () {
+    var d = ho.localDate();
+    if (d === null) { cb.unsure('local_date'); d = new Date(ah.clock.now()).toISOString().slice(0, 10); }
+    return d;
+  },
+  // handover-find repoRoot(cwd): the git top level unless it is the home directory, else cwd. The home compared is the call's own
+  // (ah.home(): HOME, or the passwd home hookProc.adoptHome made it), as Node's realHome(). A checkout the resolver cannot classify
+  // exactly is read as the directory itself (counted).
+  repoRoot: function (cwd) {
+    var ctx = ho.context(cwd), h = ah.home(), rh = ah.fs.realpath(h || '') || h;
+    if (ctx.unsure) { cb.unsure('repo_root'); ctx = { unsure: false, toplevel: null, root: null }; }
+    return ctx.toplevel && ctx.toplevel !== rh ? ctx.toplevel : cwd;
+  },
+  // `expectedHandoverPath(payload)`: the repo-relative path of the next handover; null with no cwd.
+  expectedHandoverPath: function (p) {
+    var cwd = cb.cwdOf(p);
+    if (cwd === null) return null;
+    var date = cb.localDate(), rr = cb.repoRoot(cwd);
+    var sid = ho.sanitize(p.session_id), name = cb.nextHandoverName(ah.path.join(rr, cb.c('ctxbudget.ah_handover_dir_rel')) + '/' + date + '/' + sid);
+    return [cb.c('ctxbudget.ah_handover_dir_rel'), date, sid, name].join('/');
+  },
+  // `sessionHandover(payload)`: {filePath, mtimeMs} of this session's newest handover; null.
+  sessionHandover: function (p) {
+    var cwd = cb.cwdOf(p);
+    if (cwd === null) return null;
+    var rr = cb.repoRoot(cwd);
+    var sid = ho.sanitize(p.session_id), root = ah.path.join(rr, cb.c('ctxbudget.ah_handover_dir_rel'));
+    var c = ho.collect(root, ho.handoverRe, sid);
+    if (c.length === 0) return null;
+    c.sort(function (a, b) { return b.mtimeMs - a.mtimeMs; });
+    return { filePath: c[0].filePath, mtimeMs: c[0].mtimeMs };
+  },
+  // ---- the gate ----
+  isHousekeeping: function (prompt, extra) {
+    if (typeof prompt !== 'string' || !prompt.trim()) return false;
+    var lower = prompt.toLowerCase(), markers = cb.c('ctxbudget.ah_housekeeping').concat(Array.isArray(extra) ? extra : []);
+    for (var i = 0; i < markers.length; i++) if (typeof markers[i] === 'string' && markers[i].trim() && lower.indexOf(markers[i].toLowerCase()) !== -1) return true;
+    return false;
+  },
+  isArmed: function (cfg, latch) { return !!(cfg && cfg.enabled && cfg.gateNewWork && latch && latch.fired === true && typeof latch.handoverPct === 'number' && isFinite(latch.handoverPct)); },
+  backstopDue: function (cfg, latch, pct) {
+    if (!cb.isArmed(cfg, latch) || !isFinite(pct)) return false;
+    if (typeof latch.gateBackstopAt === 'number' && isFinite(latch.gateBackstopAt)) return false;
+    return pct > latch.handoverPct + cfg.gateBudgetPct;
+  },
+  // `noteHandover`: the latch with the newest handover recorded, null when none is new.
+  noteHandover: function (latch, p, pct, now) {
+    if (!latch || latch.fired !== true || !isFinite(pct)) return null;
+    var h = cb.sessionHandover(p);
+    if (!h) return null;
+    var since = typeof latch.firedAt === 'number' && isFinite(latch.firedAt) ? latch.firedAt - cb.n('ctxbudget.ah_mtime_slack_ms') : 0;
+    if (h.mtimeMs < since) return null;
+    if (typeof latch.handoverMtime === 'number' && isFinite(latch.handoverMtime) && h.mtimeMs <= latch.handoverMtime) return null;
+    var next = Object.assign({}, latch, { handoverMtime: h.mtimeMs, handoverPath: h.filePath, handoverPct: pct, handoverSeenAt: now });
+    delete next.gateBackstopAt;
+    delete next.gateBackstopPct;
+    return next;
+  },
+  // ---- quiet mode (GH #958 (b)) ----
+  // Whether the session must keep working: the machine-wide AFK flag or the session's no-stop state is on, or a task is open (lib/87-nostop.js).
+  // A task of a subagent's own sidechain is not the session's work: the store lists only the session's tasks, and the transcript tail is read
+  // as hasOpenTasks reads it (sidechain records skipped); `lines` is the tail the caller already holds (read here when omitted).
+  quiet: function (p, lines) {
+    if (nostop.afkOn() || nostop.session(p) !== null) return true;
+    // GH #981: an OMC autonomous loop drives this session (task-guard defers to it the same way): no stopping-point advice against it
+    if (ah.settings.bool('ctxbudget.set_quiet_on_omc_loop') && omcx.loopActive(ah.home() || '', p && typeof p.cwd === 'string' ? p.cwd : '', p && p.session_id ? String(p.session_id) : '', ah.clock.now(), ah.cfg('ctxbudget.omc_tag'))) {
+      ah.metric('auto_handover_quiet_omc', []);
+      return true;
+    }
+    var home = ah.home(), sid = p && p.session_id ? String(p.session_id) : '';
+    if (home && sid !== '') {
+      var gaps = { n: 0, strict: true }, st = tk.storeTasks(home, sid, gaps);
+      if (st !== null && gaps.n === 0) return tk.withStore([], st).some(tk.isOpen);
+    }
+    if (lines === undefined) {
+      var tp = p && typeof p.transcript_path === 'string' ? p.transcript_path : null;
+      lines = tp ? ah.fs.tailLines(hookProc.open(p, tp), cb.n('ctxbudget.tail_bytes'), false) : null;
+    }
+    return cb.hasOpenTasks(lines) === true;
+  },
+  // The refresh nudge (the only context message in quiet mode): null unless the saved handover is older than the last task or milestone change
+  // by ctxbudget.refresh_stale_ms (or there is none) and the last nudge is older than ctxbudget.refresh_interval_ms.
+  refreshNudge: function (p, latch, pct, now) {
+    var last = latch && typeof latch.lastRefreshAt === 'number' && isFinite(latch.lastRefreshAt) ? latch.lastRefreshAt : 0;
+    if (now - last < cb.n('ctxbudget.refresh_interval_ms')) return null;
+    var h = cb.sessionHandover(p), change = nostop.lastChangeMs(p);
+    if (h !== null && change - h.mtimeMs <= cb.n('ctxbudget.refresh_stale_ms')) return null;
+    var instead = h === null ? cb.c('ctxbudget.refresh_instead_none') : cb.r('ctxbudget.refresh_instead', { min: Math.max(0, Math.round((now - h.mtimeMs) / 60000)) });
+    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.refresh_what', { pct: Math.round(pct) }), instead: instead });
+  },
+  // ---- texts ----
+  compactCommand: function (hp, codex) { return codex ? cb.c('ctxbudget.ah_compact_codex') : cb.r('ctxbudget.ah_compact_claude', { path: hp || cb.c('ctxbudget.ah_compact_no_path') }); },
+  fire: function (result, via, p, maxTokens, hp, cfg) {
+    var codex = cb.codexPayload(p), w = cb.words(p), what;
+    if (via === cb.c('ctxbudget.ah_via_workspace')) {
+      var wsK = cfg && isFinite(cfg.workspaceMaxTokens) ? Math.round(cfg.workspaceMaxTokens / 1000) : 0;
+      return text.message('order', cb.c('ctxbudget.ah_guard'), {
+        what: cb.r('ctxbudget.ah_what_workspace', { usedK: Math.round((result.used || 0) / 1000), k: wsK }), why: cb.c('ctxbudget.ah_why_workspace'),
+        instead: cb.r('ctxbudget.ah_instead_workspace', { skill: w.skill, file: hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '' }),
+      });
+    }
+    if (via === cb.c('ctxbudget.ah_via_tokens')) {
+      var ceilingK = isFinite(maxTokens) && maxTokens > 0 ? Math.round(maxTokens / 1000) : null;
+      what = cb.r('ctxbudget.ah_what_tokens', { usedK: Math.round((result.used || 0) / 1000), ceiling: ceilingK != null ? cb.r('ctxbudget.ah_ceiling', { k: ceilingK }) : '' });
+    } else {
+      var label = '';
+      if (result.estimated) label = result.windowLabel === 'inferred-1m' ? cb.c('ctxbudget.ah_label_inferred') : cb.c('ctxbudget.ah_label_estimated');
+      what = cb.r('ctxbudget.ah_what_pct', { pct: Math.round(result.pct), label: label });
+    }
+    var step3 = codex ? cb.c('ctxbudget.ah_fire_step3_codex') : cb.r('ctxbudget.ah_fire_step3_claude', { cmd: cb.compactCommand(hp, codex) });
+    return text.message('warn', cb.c('ctxbudget.ah_guard'), {
+      what: what, why: cb.c('ctxbudget.ah_fire_why'),
+      instead: cb.r('ctxbudget.ah_fire_step1', { skill: w.skill }) + (hp ? cb.r('ctxbudget.ah_fire_main_file', { path: hp }) : '') + cb.c('ctxbudget.ah_fire_step2') + step3 + cb.r('ctxbudget.ah_fire_tail', { bloat: cb.c('ctxbudget.ah_bloat') }),
+    });
+  },
+  milestone: function (pct, p) {
+    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_nag_what', { pct: Math.round(pct) }), instead: cb.r('ctxbudget.ah_nag_instead', { bloat: cb.c('ctxbudget.ah_bloat'), reset: cb.words(p).reset }) });
+  },
+  soft: function (pct) {
+    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_soft_what', { pct: Math.round(pct) }), why: cb.c('ctxbudget.ah_soft_why'), instead: cb.r('ctxbudget.ah_soft_instead', { bloat: cb.c('ctxbudget.ah_bloat') }) });
+  },
+  budgetLabel: function (b, max) {
+    var tokK = isFinite(max) && max > 0 ? Math.round((max * b) / 100 / 1000) : null;
+    return cb.r('ctxbudget.ah_budget', { b: b, tok: tokK ? cb.r('ctxbudget.ah_budget_tokens', { k: tokK }) : '' });
+  },
+  gateDirective: function (result, latch, cfg, p) {
+    var codex = cb.codexPayload(p), w = cb.words(p);
+    return text.message('warn', cb.c('ctxbudget.ah_guard'), {
+      what: cb.r('ctxbudget.ah_gate_what', { pct: Math.round(result.pct), hp: Math.round(latch.handoverPct), budget: cb.budgetLabel(cfg.gateBudgetPct, result.max) }),
+      why: cb.c('ctxbudget.ah_gate_why'), instead: cb.r('ctxbudget.ah_gate_instead', { ask: codex ? cb.c('ctxbudget.ah_gate_ask_codex') : cb.c('ctxbudget.ah_gate_ask_claude'), reset: w.reset }),
+      allowed: cb.c('ctxbudget.ah_gate_allowed'), override: cb.c('ctxbudget.ah_gate_override'),
+    });
+  },
+  // The state of the post-handover gate (GH #894): the handover point and the context band (autoHandover.nagStepPct points). An
+  // unchanged state is told again only after the on-change profile's repeat interval (ctxbudget.ah_gate_profile).
+  gateFacts: function (result, latch, cfg) {
+    var step = isFinite(cfg.nagStepPct) && cfg.nagStepPct > 0 ? cfg.nagStepPct : 1;
+    return { hp: Math.round(latch.handoverPct), band: Math.floor(result.pct / step) };
+  },
+  gateBackstop: function (pct, latch, cfg, p) {
+    var w = cb.words(p);
+    return text.message('warn', cb.c('ctxbudget.ah_guard'), {
+      what: cb.r('ctxbudget.ah_backstop_what', { pct: Math.round(pct), b: cfg.gateBudgetPct, hp: Math.round(latch.handoverPct) }),
+      instead: cb.r('ctxbudget.ah_backstop_instead', { skill: w.skill, reset: w.reset }),
+    });
+  },
+  // ---- the pause nag and the decisive prompt (hooks/auto-handover-pause-nag.js, hooks/lib/handover-freshness.js) ----
+  pause: function (pct, p) {
+    return text.message('order', cb.c('ctxbudget.ah_guard'), { what: cb.r('ctxbudget.ah_pause_what', { pct: Math.round(pct) }), instead: cb.r('ctxbudget.ah_pause_instead', { bloat: cb.c('ctxbudget.ah_bloat'), reset: cb.words(p).reset }) });
+  },
+  // `relativeHandoverPath(payload, filePath)`: the path relative to the working directory when it lies under it.
+  relativeHandoverPath: function (p, file) {
+    var cwd = cb.cwdOf(p);
+    if (!cwd || !file) return file;
+    var rel = ah.path.relative(cwd, file);
+    return rel && rel.indexOf('..') !== 0 ? rel : file;
+  },
+  // `buildDecisiveSuffix(payload, handoverPath, freshness, taskComplete)`.
+  decisiveSuffix: function (p, path, fresh, complete) {
+    var clear = cb.codexPayload(p) ? cb.c('ctxbudget.ah_clear_codex') : cb.c('ctxbudget.ah_clear_claude'), shown = path || cb.c('ctxbudget.ah_suffix_no_path');
+    var line = function () { return cb.r(complete ? 'ctxbudget.ah_line_complete' : 'ctxbudget.ah_line_continue', { clear: clear, path: shown }); };
+    if (fresh === false) return cb.r('ctxbudget.ah_suffix_stale', { line: line() });
+    if (fresh === null) return cb.r('ctxbudget.ah_suffix_unknown', { path: shown });
+    return cb.r('ctxbudget.ah_suffix_fresh', { line: line() });
+  },
+  // The tool uses inside an entry (`collectToolUses`).
+  toolUses: function (node, out) {
+    if (node === null || typeof node !== 'object' || Array.isArray(node)) return;
+    if (node.type === 'tool_use' && node.name) out.push(node);
+    var keys = ah.cfg('taskstate.tools_collect_keys');
+    for (var i = 0; i < keys.length; i++) {
+      var v = node[keys[i]];
+      if (Array.isArray(v)) v.forEach(function (it) { cb.toolUses(it, out); });
+      else if (v !== null && typeof v === 'object') cb.toolUses(v, out);
+    }
+  },
+  // `isFresh(lines, handoverMtimeMs, cwd)`: null (unknown), true (no counted work after the handover) or false. `cwd` is the hook's
+  // physical directory (the payload's absolute cwd, links resolved; null without one): Node's isUnderTmpRoot resolves a relative
+  // written path against it with path.resolve, which is exactly the lexical resolution below; with no cwd known that path resolves
+  // against the stand-in directory (counted). A line or a timestamp only V8 reads leaves the freshness unknown (null, counted).
+  isFresh: function (lines, mtime, cwd) {
+    if (typeof mtime !== 'number' || !isFinite(mtime)) return null;
+    var under = wd.underTmp;
+    wd.underTmp = function (q, c) {
+      if (!q) return false;
+      var base = c.cwd;
+      if (q.charAt(0) !== '/' && !base) { cb.unsure('fresh_path'); base = hookProc.base(); }
+      return wd.isUnder(ah.path.resolveAbs(q.charAt(0) === '/' ? q : base + '/' + q), c.tmp);
+    };
+    try { return cb.freshScan(lines, mtime, { tmp: wd.tmpdir(), cwd: cwd }); } finally { wd.underTmp = under; }
+  },
+  freshScan: function (lines, mtime, cx) {
+    var recognized = false, last = 0, byFiles = ah.settings.bool('tasklist_guard.file_count_setting'); // GH #794: real project files, not command text
+    for (var i = 0; i < (lines || []).length; i++) {
+      var line = lines[i];
+      if (!line) continue;
+      var r = jx.parse(line);
+      if (r.unsure) { cb.unsure('fresh_line'); return null; }
+      if (r.invalid) continue;
+      var e = r.v;
+      if (!e || typeof e !== 'object' || !e.message || typeof e.message !== 'object') continue;
+      recognized = true;
+      var ts = typeof e.timestamp === 'string' ? jx.isoMs(e.timestamp) : NaN;
+      if (ts === undefined) ts = jx.dateParse(e.timestamp);
+      if (ts === undefined) { cb.unsure('fresh_timestamp'); return null; }
+      if (!isFinite(ts)) continue;
+      var uses = [];
+      cb.toolUses(e, uses);
+      for (var u = 0; u < uses.length; u++) {
+        if ((byFiles ? wd.countedFiles(uses[u], cx) : wd.counted(uses[u], cx)) && ts > last) last = ts;
+      }
+    }
+    return recognized ? last <= mtime + cb.n('ctxbudget.ah_freshness_grace_ms') : null;
+  },
+  extractSection: function (t, heading) {
+    var escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    var m = new RegExp('^' + cb.c('ctxbudget.ah_heading_mark') + '\\s+' + escaped + '\\s*$', 'im').exec(t);
+    if (!m) return null;
+    var rest = t.slice(m.index + m[0].length), next = rest.search(new RegExp('^' + cb.c('ctxbudget.ah_heading_mark') + '\\s+', 'm'));
+    return (next === -1 ? rest : rest.slice(0, next)).trim();
+  },
+  wholeWords: function (key) { return new RegExp('^(?:' + cb.c(key).map(function (w) { return w.replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&'); }).join('|') + ')\\.?$', 'i'); },
+  // `isTaskCompleteFromFile(filePath)`: false on any read problem; a file over the read cap (a capped read shows another file) is not
+  // complete (counted).
+  taskComplete: function (file) {
+    var f = jx.read(file);
+    if (f.big) { cb.unsure('handover_big'); return false; }
+    if (f.absent || !f.text) return false;
+    var open = cb.extractSection(f.text, cb.c('ctxbudget.ah_heading_open'));
+    if (open !== null && cb.wholeWords('ctxbudget.ah_open_empty_words').test(open)) return true;
+    var next = cb.extractSection(f.text, cb.c('ctxbudget.ah_heading_next'));
+    return next !== null && cb.wholeWords('ctxbudget.ah_next_done_words').test(next);
+  },
+  // `hasOpenTasks(lines)`: true, false, or null when no task tool appeared in the tail.
+  hasOpenTasks: function (lines) {
+    if (!lines) return null;
+    var tools = cb.c('ctxbudget.ah_task_tools'), todo = tools[0], create = tools[1], update = tools[2], dflt = cb.c('ctxbudget.ah_default_status');
+    var saw = false, map = {}, keys = cb.c('ctxbudget.ah_task_id_keys'), i, j;
+    for (i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (!line) continue;
+      if (!tools.some(function (t) { return line.indexOf(t) !== -1; })) continue;
+      var r = jx.parse(line);
+      if (r.invalid) continue;
+      if (r.unsure) { cb.unsure('task_line'); continue; }
+      var e = r.v;
+      if (!e || e.type !== 'assistant' || e.isSidechain === true) continue;
+      var content = e.message && Array.isArray(e.message.content) ? e.message.content : [];
+      for (j = 0; j < content.length; j++) {
+        var item = content[j];
+        if (!item || item.type !== 'tool_use') continue;
+        if (item.name === todo) {
+          var todos = item.input && Array.isArray(item.input.todos) ? item.input.todos : [], n = 0;
+          map = {};
+          saw = true;
+          for (var k = 0; k < todos.length; k++) {
+            var t = todos[k], id = (t && (t.id || t.content)) || String(n++);
+            map['todo:' + id] = (t && t.status) || dflt;
+          }
+          continue;
+        }
+        if (item.name === create) {
+          saw = true;
+          var inp = item.input || {}, tuid = item.id || '';
+          if (tuid) map['task:' + tuid] = inp.status || dflt;
+          continue;
+        }
+        if (item.name === update) {
+          saw = true;
+          var up = item.input || {}, uid = null;
+          for (var q = 0; q < keys.length && uid === null; q++) if (up[keys[q]] !== undefined && up[keys[q]] !== null) uid = String(up[keys[q]]);
+          if (uid !== null && up.status) map['task:' + uid] = up.status;
+        }
+      }
+    }
+    if (!saw) return null;
+    var open = cb.c('ctxbudget.ah_open_statuses');
+    return Object.keys(map).some(function (key) { return open.indexOf(map[key]) !== -1; });
+  },
+  // `hasRecentSpawn(tag, now)`: a `<ms> <tag>` line of the spawn log within the activity window; a log over the read cap shows no
+  // spawn (counted).
+  recentSpawn: function (tag, now) {
+    if (!tag) return false;
+    var rel = cb.c('ctxbudget.ah_spawn_log'), size = ah.fs.size(ah.home() + '/' + rel);
+    if (size !== null && size > ah.cfgNum('script.read_max_bytes')) { cb.unsure('spawn_log_big'); return false; }
+    var txt = ah.state.readText(rel);
+    if (txt === null) return false;
+    var lines = txt.trim().split(/\r?\n/), win = cb.n('ctxbudget.ah_spawn_activity_ms');
+    return lines.some(function (line) {
+      if (!line) return false;
+      var sp = line.indexOf(' ');
+      if (sp < 0) return false;
+      var ms = parseInt(line.slice(0, sp), 10);
+      return line.slice(sp + 1) === tag && isFinite(ms) && (now - ms) <= win;
+    });
+  },
+  // `decisiveSuffixFor(payload, settings, lines)`: '' when off or without a handover file.
+  decisiveSuffixFor: function (p, cfg, lines) {
+    if (!cfg.decisivePrompt) return '';
+    var h = cb.sessionHandover(p);
+    if (!h) return '';
+    // Node's process.cwd() is the physical directory (getcwd resolves links, e.g. /tmp to /private/tmp)
+    var dir = cb.cwdOf(p), fresh = cb.isFresh(lines, h.mtimeMs, dir === null ? null : ah.fs.realpath(dir) || dir);
+    var complete = fresh === true ? cb.taskComplete(h.filePath) : false;
+    return cb.decisiveSuffix(p, cb.relativeHandoverPath(p, h.filePath), fresh, complete);
+  },
+};
+
+// ==== 76-compact-advice ====
+// Which "recommend compacting" replies are wrongly timed, and the current turn of a transcript (D88 batch 7): a translation of
+// hooks/lib/compact-advice.js (`findAdvice`, `lastRetraction`, `stripQuoted`, `readTurn`) for the compact-advice-guard. A check script
+// runs in the same language the Node hook does, so the phrase rules are the Node regular expressions as they are; this file is where
+// they are edited. A transcript line the interpreter might read differently from Node (JSON that only V8 parses, a timestamp of a
+// form only V8 reads) sets `cadv.unsure`, and the caller defers.
+'use strict';
+var cadv = {
+  unsure: false,
+  // Injected (not typed) user content never starts a turn.
+  NOT_TYPED_RE: /^\s*<(task-notification|local-command-|system-reminder|bash-std(out|err))/,
+  LEADING_REMINDERS_RE: /^(?:\s*<system-reminder>[\s\S]*?<\/system-reminder>)+/,
+  NOTIFY_RE: /^\s*<task-notification>/,
+  COMPACT_CMD_RE: /^\s*<command-name>\s*\/compact\s*<\/command-name>/,
+  // Negation just before a match, conditional and meta lead-ins, negation just after.
+  NEGATION_BEFORE_RE: /(?:\bnot\s+yet\b|\bnot\b|n['’]t\b|\bnever\b|\bno\s+need\b|\bno\s+reason\b|\bfar\s+from\b|\bnowhere\s+near\b|\bonce\b[\s\S]{0,60}\bit\s+will\s+be\b|\bretract(?:ed|ing)?\b)[^.!?\n]{0,20}$/i,
+  NEGATION_AFTER_RE: /^[^.!?\n]{0,30}[,;]\s*(?:but\s+|and\s+)?first\b|^\s*(?:after|once|when|if)\b/i,
+  CONDITIONAL_BEFORE_RE: /\b(?:if|when|once|after|until)\b[^:\n]{0,60}:\s*$/i,
+  META_BEFORE_RE: /\bwill\s+(?:only\s+)?(?:say|write|declare)\s*$|\bwhen\s+I\s+(?:say|write|declare)\s*$/i,
+  // Explicit recommendation forms only.
+  ADVICE_RES: [
+    /\bsafe\s+to\s+(?:\/compact|compact|\/clear)\b/gi,
+    /\bgood\s+(?:point|time|moment)\s+(?:to|for)\s+(?:\/?compact|\/?clear|\/new)\b/gi,
+    /\bsafe\s+for\s+(?:a\s+)?(?:context\s+)?(?:reset|compaction|\/?compact|\/new)\b/gi,
+    /\b(?:run|type|use|do|then|now|recommend(?:ed)?|suggest(?:ed)?)\s*:?\s*`*\/compact\b/gi,
+    /^[ \t]*(?:[-*+]|\d+[.)])?[ \t]*`*\/compact\b(?:[ \t]+(?:now|focus:\s*\S[^\n]*))?[ \t]*`*[ \t]*$/gim,
+  ],
+  RETRACT_RE: /\bretract(?:ed|ing)?\b[\s:,\-—–*_`"'“”]*(?:the\s+)?(?:[*_`✅🟢]\s*)*(?:safe[\s-]+(?:to|for)[\s-]+(?:compact|clear|reset|a\s+(?:context\s+)?reset)|good\s+point\s+(?:to|for)\s+\/?compact|\/compact)/gi,
+  LINE_RETRACT_RE: /^[ \t]*[*_`>\-•]*[ \t]*retract(?:ed|ing)?\b/gim,
+  MARKER_LINE_RE: /^[ \t]*(?:#{1,6}[ \t]+)?(?:[-*+•][ \t]+)?[*_`✅🟢⏳ \t]*(?:HANDOVER[ \t]+COMPLETE[ \t]*[—–-]+[ \t]*)?[*_`]*SAFE[ \t]+TO[ \t]+(?:\/?COMPACT|\/CLEAR)(?:[ \t]+(?:OR|AND)[ \t]+\/?(?:CLEAR|COMPACT|NEW))?(?:[ \t]+NOW)?[*_`]*[ \t]*[.!]?[ \t]*$/u,
+  LEAD_INTERJECTION_RE: /^(?:yes|yeah|yep|no|nope|ok|okay|sure|right|correct|agreed|indeed|actually|honestly|overall|great|good|alright|well|so|also|anyway|regardless)$/i,
+
+  // Whether a text holds the words of at least one recommendation wording (a necessary condition of findAdvice): the cheap first test.
+  mayAdvise: function (t) {
+    var lower = String(t).toLowerCase(), has = function (w) { return lower.indexOf(w.toLowerCase()) !== -1; };
+    var any = function (key) { return ah.cfg(key).some(has); };
+    return (has(ah.cfg('ctxbudget.advice_safe_word')) && any('ctxbudget.advice_needs_safe')) || has(ah.cfg('ctxbudget.advice_slash_compact')) ||
+      (has(ah.cfg('ctxbudget.advice_good_word')) && any('ctxbudget.advice_needs_good'));
+  },
+
+  // Fenced code, blockquote lines, double-quoted spans and quoted mentions blanked to spaces (same length, so indices stay comparable).
+  stripQuoted: function (text) {
+    var t = String(text || '');
+    // a pass that needs a character the text does not hold changes nothing: skipped, so a very long plain reply costs no regex scans
+    var has = function (c) { return t.indexOf(c) !== -1; };
+    if (has('```')) t = t.replace(/```[\s\S]*?```/g, function (m) { return m.replace(/[^\n]/g, ' '); });
+    if (has('>')) t = t.replace(/^[ \t]*>.*$/gm, function (m) { return ' '.repeat(m.length); });
+    if (has('"') || has('“') || has('”')) t = t.replace(/”[^”\n]{0,400}”|“[^”\n]{0,400}”|"[^"\n]{0,400}"/g, function (m) { return ' '.repeat(m.length); });
+    if (has('`')) t = t.replace(/`[^`\n]{0,400}`/g, function (m, off) {
+      if (!/\/(?:compact|clear|new)\b/i.test(m)) return ' '.repeat(m.length);
+      var before = t.slice(Math.max(0, off - 40), off);
+      var instruction = /(?:^|\n)[ \t]*(?:[-*+]|\d+[.)])?[ \t]*$/.test(before) || /\b(?:run|type|use|do|then|now|recommend(?:ed)?|suggest(?:ed)?)\s*:?\s*$/i.test(before);
+      return instruction ? m : ' '.repeat(m.length);
+    });
+    if (has("'")) t = t.replace(/(^|[\s([{])'([^'\n]{0,400})'(?=[\s.,;:!?)\]}]|$)/g, function (m, pre, inner) {
+      return /\/(?:compact|clear|new)\b/i.test(inner) ? m : pre + ' '.repeat(inner.length + 2);
+    });
+    return t;
+  },
+  isMarkerLine: function (t, index) {
+    var start = t.lastIndexOf('\n', index - 1) + 1, end = t.indexOf('\n', index);
+    if (end === -1) end = t.length;
+    return cadv.MARKER_LINE_RE.test(t.slice(start, end));
+  },
+  isTableRow: function (t, index) {
+    var start = t.lastIndexOf('\n', index - 1) + 1, end = t.indexOf('\n', index);
+    if (end === -1) end = t.length;
+    var line = t.slice(start, end), rel = index - start;
+    return /^\s*\|/.test(line) || (line.slice(0, rel).includes('|') && line.slice(rel).includes('|'));
+  },
+  isAtSentenceOrLineStart: function (t, index) {
+    var i = index, crossedNewline = false;
+    while (i > 0 && /[\s*_`"'“”✅🟢⏳❌⚠️\-•>]/.test(t[i - 1])) {
+      if (t[i - 1] === '\n') crossedNewline = true;
+      i--;
+    }
+    if (i === 0 || crossedNewline) return true;
+    if (/[.!?:]/.test(t[i - 1])) return true;
+    if (t[i - 1] === ',') {
+      var j = i - 1;
+      while (j > 0 && /\s/.test(t[j - 1])) j--;
+      var k = j;
+      while (k > 0 && /[A-Za-z]/.test(t[k - 1])) k--;
+      if (k < j && cadv.LEAD_INTERJECTION_RE.test(t.slice(k, j))) {
+        var s = k, crossed2 = false;
+        while (s > 0 && /\s/.test(t[s - 1])) {
+          if (t[s - 1] === '\n') crossed2 = true;
+          s--;
+        }
+        if (s === 0 || crossed2 || /[.!?:]/.test(t[s - 1])) return true;
+      }
+    }
+    return false;
+  },
+  isQuestionSentence: function (t, index) {
+    var m = /[.!?]/.exec(t.slice(index));
+    return !!m && m[0] === '?';
+  },
+  // The assistant's own compact recommendations as [{index, phrase}] by index, negated, quoted and questioned ones excluded.
+  findAdvice: function (text) {
+    var t = cadv.stripQuoted(text), out = [];
+    cadv.ADVICE_RES.forEach(function (re, reIndex) {
+      re.lastIndex = 0;
+      var m;
+      while ((m = re.exec(t)) !== null) {
+        var before = t.slice(Math.max(0, m.index - 60), m.index), after = t.slice(m.index + m[0].length, m.index + m[0].length + 40);
+        var negated = cadv.NEGATION_BEFORE_RE.test(before) || cadv.NEGATION_AFTER_RE.test(after) || cadv.CONDITIONAL_BEFORE_RE.test(before) || cadv.META_BEFORE_RE.test(before);
+        var questioned = cadv.isQuestionSentence(t, m.index), isBareSafePhrase = reIndex === 0, isCommandForm = reIndex === 3;
+        var isAllCaps = isBareSafePhrase && /^SAFE\s+TO\s+(?:\/?COMPACT|\/CLEAR)$/.test(m[0].trim());
+        var positioned = isAllCaps ? (cadv.isMarkerLine(t, m.index) || !cadv.isTableRow(t, m.index))
+          : ((!isBareSafePhrase && !isCommandForm) || cadv.isAtSentenceOrLineStart(t, m.index));
+        if (!negated && !questioned && positioned) out.push({ index: m.index, phrase: m[0].trim() });
+        if (m[0].length === 0) re.lastIndex++;
+      }
+    });
+    return out.sort(function (a, b) { return a.index - b.index; });
+  },
+  // The index of the last retraction line, or -1.
+  lastRetraction: function (text) {
+    var t = String(text || ''), last = -1, m;
+    cadv.RETRACT_RE.lastIndex = 0;
+    while ((m = cadv.RETRACT_RE.exec(t)) !== null) last = Math.max(last, m.index);
+    cadv.LINE_RETRACT_RE.lastIndex = 0;
+    while ((m = cadv.LINE_RETRACT_RE.exec(t)) !== null) last = Math.max(last, m.index);
+    return last;
+  },
+
+  textOfBlocks: function (content, textTypes) {
+    if (typeof content === 'string') return content;
+    if (!Array.isArray(content)) return '';
+    return content.filter(function (b) { return b && textTypes.indexOf(b.type) !== -1 && typeof b.text === 'string'; }).map(function (b) { return b.text; }).join('\n');
+  },
+  // The entry's time in ms, or null; `unsure` is set for a form only V8 reads.
+  tsOf: function (e) {
+    if (!e || typeof e.timestamp !== 'string') return null;
+    var ms = jx.isoMs(e.timestamp);
+    if (ms === undefined) { cadv.unsure = true; return null; }
+    return isFinite(ms) ? ms : null;
+  },
+  // One normalized event, a list of them (kind 'multi') or null.
+  classify: function (line) {
+    if (!line) return null;
+    var r = jx.parse(line);
+    if (r.unsure) { cadv.unsure = true; return null; }
+    if (r.invalid) return null;
+    var e = r.v;
+    if (!e || typeof e !== 'object') return null;
+    if (e.type === 'system' && e.subtype === 'compact_boundary') return { kind: 'compact', at: cadv.tsOf(e) };
+    if (e.isSidechain === true) return null;
+    if (e.type === 'user' && e.message) {
+      if (e.isMeta || e.isCompactSummary) return null;
+      var c = e.message.content;
+      if (Array.isArray(c) && c.some(function (b) { return b && b.type === 'tool_result'; })) return { kind: 'tool' };
+      var txt = cadv.textOfBlocks(c, ['text']);
+      if (cadv.NOTIFY_RE.test(txt)) return { kind: 'notify' };
+      var typed = txt.replace(cadv.LEADING_REMINDERS_RE, '');
+      if (!typed.trim() || cadv.NOT_TYPED_RE.test(typed) || cadv.COMPACT_CMD_RE.test(typed)) return null;
+      return { kind: 'user' };
+    }
+    if (e.type === 'assistant' && e.message) {
+      var ac = e.message.content, events = [];
+      if (Array.isArray(ac)) {
+        for (var i = 0; i < ac.length; i++) {
+          var b = ac[i];
+          if (!b) continue;
+          if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) events.push({ kind: 'text', text: b.text });
+          else if (b.type === 'tool_use') events.push({ kind: 'tool' });
+        }
+      } else if (typeof ac === 'string' && ac.trim()) {
+        events.push({ kind: 'text', text: ac });
+      }
+      return events.length === 1 ? events[0] : (events.length ? { kind: 'multi', events: events } : null);
+    }
+    if (e.type === 'compacted') return { kind: 'compact', at: cadv.tsOf(e) };
+    var p = e.payload;
+    if (!p || typeof p !== 'object') return null;
+    if (e.type === 'event_msg') {
+      if (p.type === 'context_compacted') return { kind: 'compact', at: cadv.tsOf(e) };
+      if (p.type === 'user_message' && typeof p.message === 'string' && p.message.trim() && !cadv.NOT_TYPED_RE.test(p.message)) return { kind: 'user' };
+      return null;
+    }
+    if (e.type === 'response_item') {
+      if (p.type === 'message' && p.role === 'assistant') {
+        var ct = cadv.textOfBlocks(p.content, ['output_text', 'text']);
+        return ct.trim() ? { kind: 'text', text: ct } : null;
+      }
+      if (/(?:function_call|tool_call|shell_call)/.test(String(p.type || ''))) return { kind: 'tool' };
+    }
+    return null;
+  },
+  // {turnText, finalText, turnsSinceCompact, compactAt} of the transcript lines, or null when a line cannot be read as Node reads it.
+  readTurn: function (lines) {
+    var turnParts = [], finalParts = [], since = null, compactAt = null;
+    cadv.unsure = false;
+    var apply = function (ev) {
+      if (ev.kind === 'user') { turnParts = []; finalParts = []; if (since !== null) since++; }
+      else if (ev.kind === 'notify') { finalParts = []; if (since !== null) since++; }
+      else if (ev.kind === 'compact') { since = 0; compactAt = ev.at; }
+      else if (ev.kind === 'tool') finalParts = [];
+      else if (ev.kind === 'text') { turnParts.push(ev.text); finalParts.push(ev.text); }
+    };
+    for (var i = 0; i < (lines || []).length; i++) {
+      var ev = cadv.classify(lines[i]);
+      if (cadv.unsure) return null;
+      if (!ev) continue;
+      if (ev.kind === 'multi') ev.events.forEach(apply); else apply(ev);
+    }
+    return { turnText: turnParts.join('\n'), finalText: finalParts.join('\n'), turnsSinceCompact: since, compactAt: compactAt };
+  },
+};
+
+// ==== 77-apply-patch ====
+// The Codex `apply_patch` parser shared by the guards that read a patch (api-guard, ship-it-guard, edit-guard): a translation of
+// hooks/lib/codex-apply-patch.js, itself a port of Codex's own lenient parser (codex-rs/apply-patch parser.rs +
+// streaming_parser.rs), so it accepts and rejects the same text Codex does. The markers are the patch grammar (a format, not a
+// setting). `applyPatch.parse(text)` never throws: {ok: true, files: [{op, path, moveTo, addedLines}]} or {ok: false, error}.
+// `applyPatch.targetPaths(files, base)` resolves every touched path (source and Move-to destination) onto `base`, an absolute
+// directory, the way Codex joins them onto the turn cwd (an absolute path wins).
+'use strict';
+var applyPatch = (function () {
+  var BEGIN = '*** Begin Patch', END = '*** End Patch', ADD = '*** Add File: ', DELETE = '*** Delete File: ';
+  var UPDATE = '*** Update File: ', MOVE = '*** Move to: ', EOF_MARK = '*** End of File', CTX = '@@ ', CTX_EMPTY = '@@';
+  var ENV_ID = '*** Environment ID:';
+
+  function fail(error) { return { ok: false, error: error }; }
+
+  // Rust str::lines(): split on \n, drop one trailing \r per line.
+  function rustLines(s) {
+    if (!s.length) return [];
+    return s.split('\n').map(function (l) { return l.endsWith('\r') ? l.slice(0, -1) : l; });
+  }
+
+  function boundariesOk(lines) {
+    if (!lines.length) return false;
+    return lines[0].trim() === BEGIN && lines[lines.length - 1].trim() === END;
+  }
+
+  function parse(text) {
+    if (typeof text !== 'string') return fail('patch text is not a string');
+    var lines = rustLines(text.trim());
+    if (!boundariesOk(lines)) {
+      var first = lines[0], last = lines[lines.length - 1];
+      if (lines.length >= 4 && (first === '<<EOF' || first === "<<'EOF'" || first === '<<"EOF"') && last.endsWith('EOF')) {
+        lines = lines.slice(1, -1);
+        if (!boundariesOk(lines)) return fail('patch must start with *** Begin Patch and end with *** End Patch');
+      } else {
+        return fail('patch must start with *** Begin Patch and end with *** End Patch');
+      }
+    }
+    var files = [], mode = 'notStarted', envSeen = false, cur = null;
+
+    function updateNotEmpty(line) {
+      if (mode !== 'update' || !cur) return null;
+      if (!cur.chunks.length) return "update hunk for '" + cur.file.path + "' is empty";
+      var lastc = cur.chunks[cur.chunks.length - 1];
+      if (lastc.old === 0 && lastc.nw === 0) {
+        return line === END ? 'update hunk does not contain any lines' : 'unexpected line in update hunk: ' + line;
+      }
+      return null;
+    }
+
+    // true (handled), false (not a header), or a string error.
+    function headers(trimmed) {
+      if (mode === 'started' && trimmed.startsWith(ENV_ID)) {
+        if (envSeen) return 'environment id specified more than once';
+        if (!trimmed.slice(ENV_ID.length).trim()) return 'environment id cannot be empty';
+        envSeen = true;
+        return true;
+      }
+      var err;
+      if (trimmed === END) {
+        if ((err = updateNotEmpty(trimmed))) return err;
+        mode = 'ended';
+        return true;
+      }
+      var marks = [[ADD, 'add'], [DELETE, 'delete'], [UPDATE, 'update']];
+      for (var k = 0; k < marks.length; k++) {
+        var marker = marks[k][0], op = marks[k][1];
+        if (trimmed.startsWith(marker)) {
+          if ((err = updateNotEmpty(trimmed))) return err;
+          var file = { op: op, path: trimmed.slice(marker.length), moveTo: null, addedLines: [] };
+          files.push(file);
+          mode = op;
+          cur = op === 'update' ? { file: file, chunks: [] } : null;
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function processLine(line) {
+      var trimmed = line.trim(), h;
+      switch (mode) {
+        case 'notStarted':
+          if (trimmed === BEGIN) { mode = 'started'; return null; }
+          return 'first line must be *** Begin Patch';
+        case 'started':
+        case 'delete':
+          h = headers(trimmed);
+          if (h === true) return null;
+          return typeof h === 'string' ? h : 'invalid hunk header: ' + trimmed;
+        case 'add':
+          h = headers(trimmed);
+          if (h === true) return null;
+          if (typeof h === 'string') return h;
+          if (line.startsWith('+')) { files[files.length - 1].addedLines.push(line.slice(1)); return null; }
+          return 'invalid hunk header: ' + trimmed;
+        case 'update': {
+          var u = line.replace(/\s+$/, '');
+          h = headers(u);
+          if (h === true) return null;
+          if (typeof h === 'string') return h;
+          var chunks = cur.chunks, lastc = chunks[chunks.length - 1];
+          var emptyLast = !!lastc && lastc.old === 0 && lastc.nw === 0;
+          if (lastc && lastc.eof) {
+            if (!u.length) return null;
+            if (u !== CTX_EMPTY && !u.startsWith(CTX)) return 'expected @@ after End of File';
+          }
+          if (!chunks.length && cur.file.moveTo === null && u.startsWith(MOVE)) {
+            cur.file.moveTo = u.slice(MOVE.length);
+            return null;
+          }
+          if ((u === CTX_EMPTY || u.startsWith(CTX)) && emptyLast) return 'unexpected line in update hunk: ' + line;
+          if (u === CTX_EMPTY || u.startsWith(CTX)) { chunks.push({ old: 0, nw: 0, eof: false }); return null; }
+          if (u === EOF_MARK) {
+            if (emptyLast) return 'update hunk does not contain any lines';
+            if (lastc) lastc.eof = true;
+            return null;
+          }
+          var ensure = function () { if (!chunks.length) chunks.push({ old: 0, nw: 0, eof: false }); return chunks[chunks.length - 1]; };
+          var c;
+          if (!line.length || line.startsWith(' ')) { c = ensure(); c.old++; c.nw++; return null; }
+          if (line.startsWith('+')) { c = ensure(); c.nw++; cur.file.addedLines.push(line.slice(1)); return null; }
+          if (line.startsWith('-')) { c = ensure(); c.old++; return null; }
+          return 'unexpected line in update hunk: ' + line;
+        }
+        case 'ended':
+          return trimmed.length ? 'content after *** End Patch' : null;
+        default:
+          return 'parser state error';
+      }
+    }
+
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i], err;
+      if (i === lines.length - 1 && line.length) {
+        if (line.trim() === END) {
+          err = updateNotEmpty(line.trim());
+          if (!err) mode = 'ended';
+        } else {
+          err = processLine(line);
+        }
+      } else {
+        err = processLine(line);
+      }
+      if (err) return fail(err);
+    }
+    if (mode !== 'ended') return fail('last line must be *** End Patch');
+    return { ok: true, files: files };
+  }
+
+  function targetPaths(files, base) {
+    var out = [], res = function (q) { return ah.path.resolveAbs(ah.path.isAbsolute(q) ? q : base + '/' + q); };
+    (files || []).forEach(function (f) {
+      out.push(res(f.path));
+      if (f.moveTo !== null && f.moveTo !== undefined) out.push(res(f.moveTo));
+    });
+    return out;
+  }
+
+  return { parse: parse, targetPaths: targetPaths };
+})();
+
+// ==== 78-hook-proc ====
+// What a Node hook read from its own process and the daemon cannot see (v1.0 lane L07): the working directory (`process.cwd()`)
+// and the home directory (`os.homedir()`). The engine answers them from the request instead of deferring: the payload's cwd when
+// it is absolute, else the first absolute directory among the configured stand-ins (hook_proc.cwd_envs; a relative payload cwd
+// resolves against it), and HOME as Node's `os.homedir()` reads it (the variable when set and non-empty, the passwd entry
+// otherwise; a relative value resolved against the working directory, as every Node path call on it would be). Also the text a
+// host call can take from a string Node would have kept as it is (`usv`).
+'use strict';
+var hookProc = {
+  // The directory the hook process would have run in, before the payload's own cwd is considered.
+  base: function () {
+    var names = ah.cfg('hook_proc.cwd_envs');
+    for (var i = 0; i < names.length; i++) {
+      var v = ah.env.get(names[i]);
+      if (v !== null && ah.path.isAbsolute(v)) return ah.path.resolveAbs(v);
+    }
+    return ah.cfg('hook_proc.cwd_last');
+  },
+  // `payload.cwd || process.cwd()`, made absolute.
+  cwd: function (p) {
+    var c = p !== null && typeof p === 'object' ? p.cwd : undefined;
+    if (typeof c === 'string' && c !== '') return ah.path.isAbsolute(c) ? c : ah.path.resolveAbs(hookProc.base() + '/' + c);
+    return hookProc.base();
+  },
+  // `path.resolve(cwd, q)` for the hook process of payload `p`.
+  resolve: function (p, q) { return ah.path.isAbsolute(q) ? ah.path.resolveAbs(q) : ah.path.resolveAbs(hookProc.cwd(p) + '/' + q); },
+  // The path a file read opens: an absolute `q` as it is (the kernel, not a lexical normalisation, decides `dir/..` and a trailing
+  // slash), a relative one joined to the hook process's directory.
+  open: function (p, q) { return ah.path.isAbsolute(q) ? q : hookProc.cwd(p) + '/' + q; },
+  // `os.homedir()`, absolute (null only when neither the variable nor the passwd entry gives one).
+  home: function (p) {
+    var h = ah.env.get(ah.cfg('env.home'));
+    if (h === null || h === '') h = ah.env.passwdHome();
+    if (h === null || h === '') return null;
+    return ah.path.isAbsolute(h) ? h : hookProc.resolve(p, h);
+  },
+  // The payload's cwd when it is an absolute path (the directory the host runs the hook in), else null.
+  absCwd: function (p) { var c = p !== null && typeof p === 'object' ? p.cwd : undefined; return typeof c === 'string' && ah.path.isAbsolute(c) ? c : null; },
+  // The path a Node hook would open, where that is known exactly: an absolute `q` as it is, a relative one joined to an absolute payload
+  // cwd; null when only the hook process's own directory (not in the payload) could resolve it.
+  openKnown: function (p, q) { if (ah.path.isAbsolute(q)) return q; var c = hookProc.absCwd(p); return c === null ? null : c + '/' + q; },
+  // Node's `os.homedir()` for the hook process: HOME when set (even empty or relative: libuv takes it as it is), else the passwd
+  // entry. {home, passwd} (absolute; `passwd` true when it came from the passwd entry, so the call must adopt it with ah.useHome),
+  // {relative: true} (HOME set but relative or empty: Node resolves every path on it against its own directory, which the engine
+  // cannot see) or {none: true} (neither gives a home).
+  nodeHome: function () {
+    var h = ah.env.get(ah.cfg('env.home')), passwd = h === null;
+    if (passwd) h = ah.env.passwdHome();
+    if (h === null) return { none: true };
+    if (!ah.path.isAbsolute(h)) return { relative: true };
+    return { home: h, passwd: passwd };
+  },
+  // companion/lib/test-home-guard.js `resolveHome`: true when a test marker (spawn_ctx.test_markers) is set without the opt-out and
+  // `h` is the real (passwd) home, which the Node hooks refuse to use under a test.
+  testGuarded: function (h) {
+    var set = function (k) { var v = ah.env.get(k); return v !== null && v !== ''; };
+    if (set(ah.cfg('spawn_ctx.real_home_optout_env')) || !ah.cfg('spawn_ctx.test_markers').some(set)) return false;
+    var real = ah.env.passwdHome();
+    return real !== null && real !== '' && ah.path.resolveAbs(h) === ah.path.resolveAbs(real);
+  },
+  // The home a Node hook would use, made the call's home: null when the call may go on, else why the engine cannot use it as Node
+  // does (relative_home, no_home, test_guard: the passwd home is the real one under a test marker, never touched); the caller defers.
+  adoptHome: function () {
+    var nh = hookProc.nodeHome();
+    if (nh.relative) return 'relative_home';
+    if (nh.none) return 'no_home';
+    if (nh.passwd) {
+      if (hookProc.testGuarded(nh.home)) return 'test_guard';
+      ah.useHome(nh.home);
+    }
+    return null;
+  },
+  // `t` with every lone surrogate (which a Node string may hold and a host call cannot take) replaced by U+FFFD: the same length in
+  // UTF-16 units, so offsets the host returns index the original text.
+  usv: function (t) { return t.toWellFormed(); }, // the interpreter's own native pass (a script regex over a 200 KB output cost ~8 ms)
+};
+
+// ==== 79-advisory ====
+// The advisory layer shared by the task and reply scripts (GitHub #225): fixed text once per session (again after a number of calls),
+// state tables once per content change, a per-session soft and hard cap per kind, and the per-kind counters (flagged, asked,
+// confirmed, injected, suppressed, jev_error, over_soft_cap) the engine reports under `advisory`. Blocks never pass through here.
+// All limits and names: advisory.toml. State: one small file per session; any read problem starts a fresh state (fail-open).
+'use strict';
+var adv = {
+  // Count one event of advisory kind `kind`; `name` is a key of advisory.metric_*.
+  metric: function (kind, name) { try { ahHost.advisory(kind, ah.cfg('advisory.metric_names')[name]); } catch (e) { /* a lost count never changes a decision */ } },
+  fileName: function (session) {
+    var safe = String(session === undefined || session === null || session === '' ? 'nosession' : session).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, ah.cfgNum('advisory.session_safe_max'));
+    return ah.cfg('advisory.state_prefix') + '-' + safe + ah.cfg('advisory.state_ext');
+  },
+  rel: function (session) { return ah.cfg('paths.base_dir') + '/' + adv.fileName(session); },
+  by: function (table, kind, dflt) {
+    var t = ah.cfg(table);
+    return t !== null && typeof t === 'object' && typeof t[kind] === 'number' && isFinite(t[kind]) && t[kind] > 0 ? t[kind] : ah.cfgNum(dflt);
+  },
+  // The session's state: {kinds: {kind: {n, seen, hash, t, fb}}}. Anything unreadable or of another shape is a fresh state.
+  load: function (session) {
+    var raw = null;
+    try { raw = ah.state.readText(adv.rel(session)); } catch (e) { raw = null; }
+    if (raw !== null) {
+      var r = jx.parse(raw);
+      if (!r.unsure && !r.invalid && jx.isObj(r.v) && jx.isObj(r.v.kinds)) return r.v;
+      ah.unable('advisory:state_shape');
+    }
+    return { kinds: {} };
+  },
+  entry: function (st, kind) {
+    var e = st.kinds[kind];
+    if (!jx.isObj(e)) e = st.kinds[kind] = {};
+    ['n', 'seen', 't', 'fb'].forEach(function (k) { if (typeof e[k] !== 'number' || !isFinite(e[k]) || e[k] < 0) e[k] = 0; });
+    if (typeof e.hash !== 'string') e.hash = '';
+    return e;
+  },
+  // The decision for one candidate, with nothing written: `content` null is a fixed text, a string is a state table.
+  // {emit, why, overSoft, st, e, hash}
+  // `shared` (optional): a state from `adv.load`, so several kinds decided together write one consistent file.
+  decide: function (kind, session, content, shared) {
+    var st = shared || adv.load(session), e = adv.entry(st, kind), hash = content === null ? '' : ah.sha1(content).slice(0, ah.cfgNum('advisory.hash_len'));
+    var out = { emit: true, why: '', overSoft: false, st: st, e: e, hash: hash, kind: kind, session: session };
+    if (e.n >= adv.by('advisory.cap_hard_by_kind', kind, 'advisory.cap_hard_default')) { out.emit = false; out.why = 'cap'; return out; }
+    if (content !== null) {
+      if (e.n > 0 && e.hash === hash) { out.emit = false; out.why = 'unchanged'; return out; }
+    } else if (e.n > 0 && e.seen + 1 < adv.by('advisory.repeat_turns_by_kind', kind, 'advisory.repeat_turns_default')) {
+      out.emit = false; out.why = 'repeat'; return out;
+    }
+    out.overSoft = e.n + 1 > adv.by('advisory.cap_soft_by_kind', kind, 'advisory.cap_soft_default');
+    return out;
+  },
+  save: function (d) {
+    var kinds = d.st.kinds, names = Object.keys(kinds), max = ah.cfgNum('advisory.max_kinds');
+    if (names.length > max) {
+      names.sort(function (a, b) { return (kinds[a].t || 0) - (kinds[b].t || 0); });
+      names.slice(0, names.length - max).forEach(function (k) { delete kinds[k]; });
+    }
+    try {
+      if (ah.state.writeAtomic(adv.rel(d.session), JSON.stringify(d.st))) ah.state.prune(ah.cfg('advisory.state_prefix'), adv.fileName(d.session));
+    } catch (e) { /* the state is best effort: a lost write only means a repeat */ }
+  },
+  // Record a decision from `decide`: counts it, updates and writes the state. Returns d.emit.
+  commit: function (d) {
+    adv.metric(d.kind, 'flagged');
+    var e = d.e;
+    e.t = ah.clock.now();
+    if (d.emit) {
+      e.n++; e.seen = 0; if (d.hash !== '') e.hash = d.hash;
+      adv.metric(d.kind, 'injected');
+      if (d.overSoft) adv.metric(d.kind, 'over_soft');
+    } else {
+      e.seen++;
+      adv.metric(d.kind, 'suppressed');
+    }
+    adv.save(d);
+    return d.emit;
+  },
+  // decide + commit: should this fixed text / state table reach the model now?
+  gate: function (kind, session, content) { return adv.commit(adv.decide(kind, session, content === undefined ? null : content)); },
+  // decide only (no count, no write): would `gate` let it through?
+  peek: function (kind, session, content) { return adv.decide(kind, session, content === undefined ? null : content).emit; },
+  // The rate-limited rule fallback of a judgment advisory whose Jev question failed: true at most advisory.fallback_per_session times a session.
+  fallback: function (kind, session) {
+    var st = adv.load(session), e = adv.entry(st, kind);
+    adv.metric(kind, 'jev_error');
+    if (e.fb >= ah.cfgNum('advisory.fallback_per_session')) { adv.metric(kind, 'suppressed'); return false; }
+    e.fb++; e.t = ah.clock.now();
+    adv.save({ st: st, session: session });
+    return true;
+  },
+};
+
+// ==== 80-inference ====
+// The unsupported-inference scan of the speculation guard (guards.inferenceCheck, default off; mirrors hooks/lib/inference-check.js):
+// a causal sentence in the reply whose stated cause no tool evidence in the transcript tail mentions. Every pattern and word list is in
+// inference.toml. Total: bad input answers null / [].
+'use strict';
+var inf = {
+  re: function (key, flags) { return jx.re(key, flags); },
+  stop: function () {
+    var g = ah.cfgGen();
+    if (inf.stopGen !== g) { inf.stopGen = g; inf.stopSet = new Set(ah.cfg('inference.stop_words').split(/\s+/)); }
+    return inf.stopSet;
+  },
+  connectives: function () {
+    var out = [];
+    ah.cfg('inference.connectives_after').forEach(function (s) { out.push({ src: s, before: false }); });
+    ah.cfg('inference.connectives_before').forEach(function (s) { out.push({ src: s, before: true }); });
+    return out;
+  },
+  // Cheap pre-filter: does the reply hold any causal wording?
+  anyConnective: function (t) {
+    var all = ah.cfg('inference.connectives_after').concat(ah.cfg('inference.connectives_before'));
+    for (var i = 0; i < all.length; i++) if (new RegExp(all[i], 'i').test(t)) return true;
+    return false;
+  },
+  stem: function (w) { return w.replace(new RegExp(ah.cfg('inference.stem_re'), 'i'), '').slice(0, ah.cfgNum('inference.stem_len')); },
+  // { idents: [lowercased], words: [stems] }
+  tokens: function (clause) {
+    var idents = new Set(), words = new Set(), stop = inf.stop();
+    var raw = String(clause).match(new RegExp(ah.cfg('inference.token_re'), 'g')) || [];
+    var trim = new RegExp(ah.cfg('inference.token_trim_re'), 'g'), ident = new RegExp(ah.cfg('inference.ident_re'));
+    for (var i = 0; i < raw.length; i++) {
+      var t = raw[i].replace(trim, '');
+      if (!t) continue;
+      var lower = t.toLowerCase();
+      if (stop.has(lower)) continue;
+      if (ident.test(t) && (/[a-z]/i.test(t) ? t.length >= ah.cfgNum('inference.ident_min_len_letters') : t.length >= ah.cfgNum('inference.ident_min_len_other'))) { idents.add(lower); continue; }
+      if (lower.length < ah.cfgNum('inference.word_min_len') || !/^[a-z]+$/.test(lower)) continue;
+      words.add(inf.stem(lower));
+    }
+    return { idents: Array.from(idents), words: Array.from(words) };
+  },
+  // [{text, start}] with offsets into `text`: split on newlines and on sentence punctuation followed by white space and a capital.
+  sentences: function (text) {
+    var out = [], src = String(text), lineRe = /[^\n]+/g, lm, sep = ah.cfg('inference.sentence_sep_re');
+    while ((lm = lineRe.exec(src)) !== null) {
+      var line = lm[0], cuts = [0], sepRe = new RegExp(sep, 'g'), sm;
+      while ((sm = sepRe.exec(line)) !== null) { cuts.push(sm.index + sm[0].length); if (sm[0].length === 0) sepRe.lastIndex++; }
+      cuts.push(line.length + 1);
+      for (var i = 0; i + 1 < cuts.length; i++) {
+        var seg = line.slice(cuts[i], Math.min(cuts[i + 1], line.length));
+        var lead = seg.length - seg.replace(/^\s+/, '').length, body = seg.trim();
+        if (body) out.push({ text: body, start: lm.index + cuts[i] + lead });
+      }
+    }
+    return out;
+  },
+  // [{sentence, cause}] of the masked reply (quoted spans blanked, offsets unchanged); the sentence and cause are read from `raw` when given.
+  claims: function (masked, raw) {
+    if (typeof masked !== 'string' || !inf.anyConnective(masked)) return [];
+    var src = typeof raw === 'string' && raw.length === masked.length ? raw : masked, claims = [], cons = inf.connectives();
+    var hyp = new RegExp(ah.cfg('inference.hypothetical_re'), 'i'), first = new RegExp(ah.cfg('inference.first_person_re')), question = new RegExp(ah.cfg('inference.question_re'));
+    var plan = new RegExp(ah.cfg('inference.plan_prefix_re'), 'i'), clauseEnd = new RegExp(ah.cfg('inference.cause_clause_split_re'));
+    var ss = inf.sentences(masked);
+    for (var i = 0; i < ss.length; i++) {
+      var s = ss[i].text, start = ss[i].start;
+      if (question.test(s) || plan.test(s)) continue;
+      var best = null;
+      for (var c = 0; c < cons.length; c++) {
+        var m = new RegExp(cons[c].src, 'i').exec(s);
+        if (m && (best === null || m.index < best.m.index)) best = { c: cons[c], m: m };
+      }
+      if (!best) continue;
+      var head = s.slice(0, best.m.index), tail = s.slice(best.m.index + best.m[0].length);
+      if (hyp.test(head) || hyp.test(tail.split(clauseEnd)[0])) continue;
+      if (first.test(head)) continue;
+      var rs = src.slice(start, start + s.length);
+      claims.push({ sentence: rs, cause: best.c.before ? rs.slice(0, best.m.index) : rs.slice(best.m.index + best.m[0].length) });
+    }
+    return claims;
+  },
+  textOf: function (v) {
+    if (v === null || v === undefined) return '';
+    if (typeof v === 'string') return v;
+    if (Array.isArray(v)) return v.map(function (b) { return (b && typeof b === 'object') ? inf.textOf(b.text !== null && b.text !== undefined ? b.text : b.content) : inf.textOf(b); }).join('\n');
+    if (typeof v === 'object') {
+      if (typeof v.text === 'string') return v.text;
+      if (v.content !== null && v.content !== undefined) return inf.textOf(v.content);
+      if (typeof v.output === 'string') return v.output;
+      try { return JSON.stringify(v); } catch (e) { return ''; }
+    }
+    return String(v);
+  },
+  fenced: function (s) {
+    var out = [], re = new RegExp(ah.cfg('inference.fence_re'), 'g'), m;
+    s = String(s);
+    while ((m = re.exec(s)) !== null) { out.push(m[2]); if (m[0].length === 0) re.lastIndex++; }
+    return out;
+  },
+  // Lowercased evidence chunks, oldest first, from transcript lines (Claude and Codex shapes).
+  evidence: function (lines) {
+    var chunks = [], max = ah.cfgNum('inference.max_chunk'), observe = new RegExp(ah.cfg('inference.observe_tools_re'), 'i'), notice = new RegExp(ah.cfg('inference.task_notification_re'));
+    function push(s) { var t = String(s || ''); if (t.trim()) chunks.push(t.slice(0, max).toLowerCase()); }
+    for (var i = 0; i < (lines || []).length; i++) {
+      var trimmed = typeof lines[i] === 'string' ? lines[i].trim() : '';
+      if (!trimmed || trimmed.charAt(0) !== '{') continue;
+      var pr = jx.parse(trimmed);
+      if (pr.unsure) { ah.unable('inference:line_unsure'); continue; }
+      var e = pr.v;
+      if (pr.invalid || !e || typeof e !== 'object') continue;
+      if (e.type === 'response_item' && e.payload && typeof e.payload === 'object') {
+        var p = e.payload;
+        if (p.type === 'function_call' || p.type === 'custom_tool_call' || p.type === 'local_shell_call') {
+          if (observe.test(String(p.name || 'shell'))) push(inf.textOf(p.arguments != null ? p.arguments : (p.input != null ? p.input : p.action)));
+        } else if (/_output$/.test(String(p.type || ''))) push(inf.textOf(p.output));
+        continue;
+      }
+      if (e.type === 'event_msg' && e.payload && e.payload.type === 'user_message') { inf.fenced(e.payload.message).forEach(push); continue; }
+      var msg = e.message && typeof e.message === 'object' ? e.message : e, role = e.role || msg.role || e.type, content = msg.content;
+      if (role === 'assistant') {
+        if (Array.isArray(content)) content.forEach(function (b) { if (b && b.type === 'tool_use' && observe.test(String(b.name || ''))) push(inf.textOf(b.input)); });
+      } else if (role === 'user') {
+        if (Array.isArray(content)) {
+          content.forEach(function (b) {
+            if (!b || typeof b !== 'object') return;
+            if (b.type === 'tool_result') push(inf.textOf(b.content));
+            else if (b.type === 'text') { if (notice.test(b.text || '')) push(b.text); else inf.fenced(b.text).forEach(push); }
+          });
+        } else if (typeof content === 'string') { if (notice.test(content)) push(content); else inf.fenced(content).forEach(push); }
+      }
+    }
+    return chunks;
+  },
+  supported: function (cause, chunks) {
+    var t = inf.tokens(cause);
+    if (t.idents.length === 0 && t.words.length === 0) return true; // nothing assessable: do not flag
+    var need = Math.min(ah.cfgNum('inference.words_needed'), t.words.length);
+    for (var i = 0; i < chunks.length; i++) {
+      var ch = chunks[i];
+      if (t.idents.some(function (x) { return ch.indexOf(x) >= 0; })) return true;
+      var hits = 0;
+      t.words.forEach(function (w) { if (ch.indexOf(w) >= 0) hits++; });
+      if (need > 0 && hits >= need) return true;
+    }
+    return false;
+  },
+  // { sentence, cause } of the first causal claim the evidence does not support, or null.
+  unsupported: function (masked, lines, raw) {
+    try {
+      if (typeof masked !== 'string' || new RegExp(ah.cfg('inference.unverified_re'), 'i').test(masked)) return null;
+      var claims = inf.claims(masked, raw);
+      if (claims.length === 0) return null;
+      var chunks = inf.evidence(lines);
+      for (var i = 0; i < claims.length; i++) if (!inf.supported(claims[i].cause, chunks)) return claims[i];
+      return null;
+    } catch (e) { return null; }
+  },
+  // The reply's own sentence quoted back into the block reason.
+  oneLine: function (s, max) {
+    var o = String(s).replace(new RegExp(ah.cfg('inference.oneline_control_re'), 'g'), ' ').replace(new RegExp(ah.cfg('inference.oneline_bidi_re'), 'g'), '').replace(/\s+/g, ' ').trim();
+    if (o.length > max) o = jx.sliceUnits(o, max).replace(/\s+$/, '') + ah.cfg('inference.ellipsis');
+    return o;
+  },
+};
+
+// ==== 81-standdown ====
+// Shared by delegate-only guards and the up-front switch notice: read-only spawn capability and guard predicates,
+// and the once-per-state stand-down note. Keys and texts: session_switches.toml
+// (standdown.*), spawn_guards.toml (spawn_usage.*), ctxbudget.toml (usage cache).
+'use strict';
+
+function swgUsageBuckets(home) {
+  var snap = usage.fresh(home, ah.cfg('ctxbudget.usage_reader_spawn')); // GH #981: the configured source; stale = no reading
+  if (snap === null) return null;
+  var parsed = snap.parsed;
+  var d = parsed.data, ts = typeof parsed.timestamp === 'number' ? parsed.timestamp : 0, now = ah.clock.now();
+  var pcts = ah.cfg('spawn_usage.bucket_pct'), resets = ah.cfg('spawn_usage.bucket_resets'), names = ah.cfg('spawn_usage.bucket_names'), out = [];
+  for (var i = 0; i < pcts.length; i++) {
+    var at = typeof d[resets[i]] === 'string' ? d[resets[i]] : null, pct = typeof d[pcts[i]] === 'number' ? d[pcts[i]] : 0;
+    if (at) { var rt = new Date(at).getTime(); if (isFinite(rt) && rt < now) pct = 0; } // a window that already reset counts as empty
+    else if (ts > 0 && (now - ts) > ah.cfgNum('ctxbudget.usage_max_stale_ms')) pct = 0; // a stale reading with no reset time
+    out.push({ name: names[i], pct: pct, resetsAt: at });
+  }
+  return out;
+}
+
+// The fullest bucket {name, pct, resetsAt}, or null when there is no reading.
+function swgFullest(buckets) {
+  if (!buckets || !buckets.length) return null;
+  return buckets.reduce(function (a, b) { return b.pct > a.pct ? b : a; });
+}
+
+function swgResetText(b) {
+  var t = b.resetsAt ? new Date(b.resetsAt).getTime() : NaN;
+  return isFinite(t) ? text.render(ah.cfg('spawn_usage.msg_resets_at'), { at: new Date(t).toISOString().slice(0, 16) + 'Z' }) : ah.cfg('spawn_usage.msg_resets_unknown');
+}
+
+// The ceiling at this usage: the base, less the reduce of the highest step whose percent the fullest bucket has reached, never under the floor.
+function swgCeiling(full) {
+  var ceil = ah.cfgNum('spawn_ceiling.base'), at = ah.cfg('spawn_ceiling.step_pct'), cut = ah.cfg('spawn_ceiling.step_reduce');
+  if (full) for (var i = 0; i < at.length; i++) if (full.pct >= at[i]) ceil = ah.cfgNum('spawn_ceiling.base') - cut[i];
+  return Math.max(ah.cfgNum('spawn_ceiling.floor'), ceil);
+}
+
+// The transcript's agent scan and the tracker's rows, each read ONCE per check call and shared by every swarm-guard count (the owner's
+// cap and the ceiling both count, and a long transcript made each host call the bulk of the script's time: GH #537). Keyed on the call's
+// request and payload objects, so the next call reads afresh. `agents`: null when there is no transcript path, else the host's answer.
+var swgSnap = { req: null, p: null, tp: null, agents: null, tracked: null };
+function swgSnapshot(p, tp) {
+  if (swgSnap.req !== ah.request || swgSnap.p !== p || swgSnap.tp !== tp) swgSnap = { req: ah.request, p: p, tp: tp, agents: undefined, tracked: undefined };
+  return swgSnap;
+}
+function swgSnapAgents(p, tp) {
+  var sn = swgSnapshot(p, tp);
+  if (sn.agents === undefined) sn.agents = typeof tp === 'string' && tp !== '' ? ah.transcript.agents(hookProc.open(p, tp)) : null;
+  return sn.agents;
+}
+function swgSnapTracked(p) {
+  var sn = swgSnapshot(p, p.transcript_path);
+  if (sn.tracked === undefined) sn.tracked = ah.transcript.trackedAgents(p);
+  return sn.tracked;
+}
+
+// The running agents of the session {n, names}, or null when they cannot be counted exactly (counted).
+function swgRunning(p) {
+  var tp = p.transcript_path;
+  if (typeof tp !== 'string' || tp === '') return null;
+  var found = swgSnapAgents(p, tp);
+  if (found === null) return null;
+  if (found.unsure) { ah.unable('swarm-guard:ceiling_agents_unsure'); return null; }
+  var tracked = swgSnapTracked(p), excluded = ah.cfg('spawn_ceiling.excluded_task_types'), unknownLive = !ah.cfg('spawn_ceiling.ignore_unknown_liveness');
+  var rows = found.rows.filter(function (a) {
+    if (excluded.indexOf(a.taskType) >= 0) return false;
+    var live = ah.transcript.trackedLiveness(a.id, tracked);
+    return live === null ? unknownLive : live;
+  });
+  var max = ah.cfgNum('spawn_ceiling.list_max'), ctl = new RegExp(ah.cfg('spawn_ceiling.control_re'), 'g');
+  var names = rows.slice(0, max).map(function (a) {
+    return String(a.description || '').replace(ctl, ' ').trim().slice(0, ah.cfgNum('spawn_ceiling.desc_max')) || ah.cfg('spawn_ceiling.unnamed');
+  });
+  return { n: rows.length, names: names };
+}
+
+
+// The agent type a spawn input names ('' when none): the first non-empty swarm_guard.agent_type_fields field.
+function swgAgentType(inp) {
+  if (!inp || typeof inp !== 'object') return '';
+  var fields = ah.cfg('swarm_guard.agent_type_fields');
+  for (var i = 0; i < fields.length; i++) if (typeof inp[fields[i]] === 'string' && inp[fields[i]]) return inp[fields[i]];
+  return '';
+}
+
+// Whether the owner's cap leaves this agent type out (guards.cap_excluded_agent_types: the Codex reviewers, on their own quota).
+function swgCapExcluded(atype) {
+  return atype !== '' && ah.cfg('guards.cap_excluded_agent_types').indexOf(atype) >= 0;
+}
+
+// The owner's cap count {n, names, toolUseIds} of the session, never null (a lower bound): the transcript's running agents (one of
+// unknown liveness counts as running) united with the tracker's live agent children, whose launches may lie outside the transcript
+// window (GH #494). Agent types of guards.cap_excluded_agent_types and tracker children of spawn_ceiling.cap_excluded_tracked_kinds
+// (background shell jobs) are not agents of the cap; a tracker child's agent type is the tracker's (its meta, or a known Codex
+// rescue). children: the counted tracker children {id, toolUseId, agentType}. toolUseIds: the launching tool call ids the transcript or a tracker child's meta shows.
+function swgCapRunning(p) {
+  var tp = p.transcript_path, session = typeof p.session_id === 'string' ? p.session_id : '';
+  var found = swgSnapAgents(p, tp);
+  if (found !== null && found.unsure) { ah.unable('swarm-guard:cap_agents_unsure'); found = null; }
+  var tracked = swgSnapTracked(p), rows = [], seen = {}, uses = {}, children = [];
+  if (!Array.isArray(tracked)) tracked = [];
+  var kinds = ah.cfg('spawn_ceiling.cap_excluded_tracked_kinds'), excluded = ah.cfg('spawn_ceiling.excluded_task_types');
+  if (found !== null && Array.isArray(found.rows)) found.rows.forEach(function (a) {
+    if (typeof a.toolUseId === 'string' && a.toolUseId !== '') uses[a.toolUseId] = true;
+    if (excluded.indexOf(a.taskType) >= 0) return;
+    if (swgCapExcluded(swgAgentType(a.spawnInput))) { seen[a.id] = true; return; } // nor counted again through the tracker
+    if (ah.transcript.trackedLiveness(a.id, tracked) === false) return;
+    seen[a.id] = true;
+    rows.push(a.description);
+  });
+  tracked.forEach(function (t) {
+    if (!t || t.id === session || t.parent !== session || kinds.indexOf(t.kind) >= 0) return;
+    // a child whose meta names its launch is that launch: its reservation is released and it counts once, as a child (P2-A)
+    if (typeof t.toolUseId === 'string' && t.toolUseId !== '') uses[t.toolUseId] = true;
+    if (seen[t.id] || seen[t.name] || swgCapExcluded(typeof t.agentType === 'string' ? t.agentType : '')) return;
+    if (ah.transcript.trackedLiveness(t.id, [t]) !== true) return;
+    seen[t.id] = true;
+    rows.push(t.name);
+    children.push({ id: t.id, toolUseId: typeof t.toolUseId === 'string' ? t.toolUseId : '', agentType: typeof t.agentType === 'string' ? t.agentType : '' });
+  });
+  var max = ah.cfgNum('spawn_ceiling.list_max'), ctl = new RegExp(ah.cfg('spawn_ceiling.control_re'), 'g');
+  var names = rows.slice(0, max).map(function (d) {
+    return String(d || '').replace(ctl, ' ').trim().slice(0, ah.cfgNum('spawn_ceiling.desc_max')) || ah.cfg('spawn_ceiling.unnamed');
+  });
+  return { n: rows.length, names: names, toolUseIds: uses, children: children };
+}
+
+// The tool call ids among `ids` (an object used as a set) that have a tool result in the transcript tail: an answered call, a
+// foreground result or an async launch, whether or not its agent still runs. {} when the tail cannot be read.
+function swgAnsweredIds(tp, ids) {
+  var out = {};
+  if (typeof tp !== 'string' || tp === '' || !Object.keys(ids).length) return out;
+  var r = ah.transcript.tailEntries(tp, ah.cfgNum('spawn_ceiling.answered_window_bytes'), ah.cfgNum('spawn_ceiling.answered_line_max_bytes'),
+    [['message', 'content', '*', 'type'], ['message', 'content', '*', 'tool_use_id']], 0);
+  if (r === null || !Array.isArray(r.lines)) { ah.unable('swarm-guard:cap_answered_unreadable'); return out; }
+  r.lines.forEach(function (l) {
+    var v = l[1];
+    if (typeof v === 'string') { try { v = JSON.parse(v); } catch (e) { return; } }
+    var c = v && v.message && v.message.content;
+    if (!Array.isArray(c)) return;
+    c.forEach(function (it) {
+      if (it && it.type === 'tool_result' && typeof it.tool_use_id === 'string' && ids[it.tool_use_id]) out[it.tool_use_id] = true;
+    });
+  });
+  return out;
+}
+
+// The same fresh breaker marker gates every spawn and every non-report tool call. Read-only.
+function bbMarker(p) {
+  var id = p[ah.cfg('burn.agent_field')];
+  if (typeof id !== 'string' || id === '') return null;
+  if (!ah.settings.bool('burn.sw') || ah.settings.skipped(ah.cfg('burn.guard_name'))) return null;
+  var home = ah.env.get(ah.cfg('env.home'));
+  if (home === null) home = ah.env.get(ah.cfg('env.home_alt'));
+  if (!home) return null;
+  var paths = ah.cfg('agent_tracker.paths'), key = [], max = ah.cfg('agent_reminders.key_max');
+  for (var i = 0; i < id.length && i < max; i++) key.push(/[A-Za-z0-9._-]/.test(id.charAt(i)) ? id.charAt(i) : '_');
+  var rel = ah.cfg('paths.base_dir') + '/' + paths.dir + '/' + ah.cfg('burn.marker_dir') + '/' + key.join('') + ah.cfg('burn.marker_ext');
+  var marker = ah.path.join(home, rel);
+  if (ah.fs.size(marker) === null) return null;
+  var raw = ah.fs.readText(marker), m;
+  if (raw === null) return null;
+  try { m = JSON.parse(raw); } catch (e) { return null; }
+  if (m === null || typeof m !== 'object' || typeof m.ts !== 'number' || ah.clock.now() - m.ts > ah.cfgNum('burn.marker_ttl_ms')) return null;
+  return { marker: m, rel: rel };
+}
+
+// A request-local decision: never infer a session-wide ban from one rejected model choice.
+var sd = {
+  reason: function (stop) {
+    return text.render(ah.cfg('standdown.reasons')[stop.kind], stop);
+  },
+  can_spawn: function (p) {
+    p = jx.isObj(p) ? p : {};
+    var opts = ah.request || {}, host = opts.host || p.host || (coordinator.isCodexPayload(p) ? ah.cfg('standdown.codex_host') : ah.cfg('dispatch.default_host'));
+    var hosts = ah.cfg('standdown.hosts'), policy = hosts[host], tools = null;
+    var fields = ah.cfg('standdown.tool_fields');
+    for (var i = 0; i < fields.length && tools === null; i++) {
+      if (Array.isArray(p[fields[i]])) tools = p[fields[i]];
+      else if (Array.isArray(opts[fields[i]])) tools = opts[fields[i]];
+    }
+    var mode = ah.settings.enum('standdown.spawn_setting');
+    var available = mode === 'on' || (mode !== 'off' && (!policy || (tools === null ? policy.default_available : tools.some(function (t) {
+      var name = typeof t === 'string' ? t : (t && t.name);
+      return policy.tools.indexOf(name) >= 0;
+    }))));
+    var stop = available ? null : { kind: 'host', host: host };
+    if (stop === null && !ah.settings.bool('nested_spawn.setting') && !ah.settings.skipped(ah.cfg('nested_spawn.guard_name')) && coordinator.subagentByPayload(p)) stop = { kind: 'nested' };
+    if (stop === null && bbMarker(p) !== null) stop = { kind: 'burn' };
+    // Claude's budget gates are inside swarm-guard's switch; Codex spawns currently bypass these gates.
+    if (stop === null && host !== ah.cfg('standdown.codex_host') && ah.settings.bool('swarm_guard.setting') && !ah.settings.skipped(ah.cfg('swarm_guard.guard_name'))) {
+      stop = sd.spawnStop(p);
+      if (stop === null && ah.settings.bool('spawn_ceiling.setting') && !ah.settings.skipped(ah.cfg('spawn_ceiling.guard_name'))) {
+        var home = hookProc.home(p), run = swgRunning(p);
+        if (home !== null && run !== null) {
+          var ceiling = swgCeiling(swgFullest(swgUsageBuckets(home)));
+          if (run.n >= ceiling) stop = { kind: 'ceiling', n: run.n, ceiling: ceiling };
+        }
+      }
+    }
+    if (stop === null && host !== ah.cfg('standdown.codex_host') && mrSpawnBan(p)) stop = { kind: 'routing' };
+    return { allowed: stop === null, stop: stop };
+  },
+  // The usage hard stop for this call as {name, pct, resets}, or null when spawning is allowed (the guard is off or skipped, no
+  // reading, or the fullest bucket is under spawn_usage.block_pct).
+  spawnStop: function (p) {
+    if (!ah.settings.bool('spawn_usage.setting') || ah.settings.skipped(ah.cfg('spawn_usage.guard_name'))) return null;
+    var home = hookProc.home(p);
+    if (home === null) return null;
+    var full = swgFullest(swgUsageBuckets(home));
+    if (full === null || full.pct < ah.cfgNum('spawn_usage.block_pct')) return null;
+    return { kind: 'usage', name: full.name, pct: Math.round(full.pct), resets: swgResetText(full) };
+  },
+  // The stop when `guard` is a delegate-only guard that stands down for this call, else null.
+  applies: function (p, guard) {
+    if (!ah.settings.bool('standdown.setting') || ah.cfg('standdown.guards').indexOf(guard) < 0) return null;
+    return sd.can_spawn(p).stop;
+  },
+  // The stand-down note, once per session and reset time ('' when already told or there is no session).
+  note: function (p, stop) {
+    var sid = p && typeof p.session_id === 'string' ? p.session_id : '';
+    if (sid === '') return '';
+    var what = text.render(ah.cfg('standdown.msg_what'), { reason: sd.reason(stop) });
+    ah.commit();
+    if (!adv.gate(ah.cfg('standdown.note_kind'), sid, what)) return '';
+    return text.message('warn', ah.cfg('standdown.guard_name'), { what: what, why: ah.cfg('standdown.msg_why') });
+  },
+};
+
+function mrRunsUpdate(corpus) {
+  var mrT = function (key, t) { return ah.re.test(ah.cfg(key), 'i', t); };
+  return mrT('model_routing.update_skill_path_re', corpus) || mrT('model_routing.update_slash_re', corpus) ||
+    (mrT('model_routing.update_node_re', corpus) && corpus.toLowerCase().indexOf(ah.cfg('model_routing.update_qualifier')) >= 0);
+}
+
+// Only the update-in-session row denies every model. Strict mechanical routing still allows the cheap tier.
+function mrSpawnBan(p) {
+  if (ah.settings.skipped(ah.cfg('model_routing.guard_name')) || ah.settings.enum('model_routing.mode_setting') === ah.cfg('model_routing.off_mode') || !ah.settings.bool('model_routing.update_setting')) return false;
+  var inp = jx.isObj(p.tool_input) ? p.tool_input : {};
+  var corpus = jx.sliceUnits((typeof inp.description === 'string' ? inp.description : '') + '\n' + (typeof inp.prompt === 'string' ? inp.prompt : (typeof p.prompt === 'string' ? p.prompt : '')), ah.cfgNum('model_routing.scan_limit'));
+  return mrRunsUpdate(corpus);
+}
+
+// ==== 82-limit-conserve ====
+// Shared read-only conservation decision. Account writes remain pending until the owning check accepts them.
+'use strict';
+
+// A JSON file under the home directory: {v} (parsed), {bad: true} (absent or not JSON), or {big: true} (too large to read here).
+function lcReadJson(path) {
+  var size = ah.fs.size(path);
+  if (size === null) return { bad: true };
+  if (size > ah.cfgNum('script.read_max_bytes')) return { big: true };
+  var raw = ah.fs.readText(path);
+  if (raw === null) return { bad: true };
+  try { return { v: JSON.parse(raw) }; } catch (e) { return { bad: true }; }
+}
+
+// The account-switch guard: true when the logged-in account changed and the usage cache has not been refreshed since. The write of
+// the account state Node makes at this point is not done here but left in `pend.w`: a case that cannot be settled must find nothing written.
+function lcAccountStale(home, pend, cachePath) {
+  if (!ah.settings.bool('ctxbudget.set_limit_account_check')) return false;
+  var cj = lcReadJson(home + '/' + ah.cfg('ctxbudget.claude_json'));
+  if (cj.big) { ah.unable('limit-conserve-inject:claude_json_big'); return false; } // the account cannot be read: no account change is assumed
+  var user = cj.v && typeof cj.v.userID === 'string' ? cj.v.userID : null;
+  if (user === null) return false;
+  var accountRel = ah.cfg('ctxbudget.account_state'), acc = lcReadJson(home + '/' + accountRel);
+  if (acc.big) { ah.unable('limit-conserve-inject:account_big'); return false; } // the stored account state is left as it is
+  var stored = acc.v && typeof acc.v === 'object' && typeof acc.v.userID === 'string' && typeof acc.v.usageCacheMtime === 'number' ? acc.v : null;
+  var mtime = ah.fs.mtimeMs(cachePath);
+  var write = function (m) { pend.w = function () { try { ah.state.writeAtomic(accountRel, text.render(ah.cfg('ctxbudget.lc_account_json'), { user: JSON.stringify(user), mtime: m === null ? ah.cfg('ctxbudget.json_null') : String(m) })); } catch (e) { /* best effort */ } }; };
+  if (!stored) { write(mtime); return false; }
+  if (stored.userID !== user) {
+    if (mtime !== null && mtime <= stored.usageCacheMtime) return true;
+    write(mtime);
+    return false;
+  }
+  if (mtime !== null && mtime !== stored.usageCacheMtime) write(mtime);
+  return false;
+}
+
+// The active conservation {reason, resetsAt}, or null when none.
+function lcConserving(home, pend) {
+  var mode = ah.settings.enum('ctxbudget.set_limit_mode');
+  if (mode === 'on') return { reason: ah.cfg('ctxbudget.lc_reason_manual'), resetsAt: null };
+  if (mode === 'off') return null;
+  var threshold = ah.settings.num('ctxbudget.set_limit_threshold');
+  // GH #981: the configured usage source; a stale snapshot is no reading (unknown), even with a reset time ahead
+  var snap = usage.fresh(home, ah.cfg('ctxbudget.usage_reader_conserve'));
+  if (snap === null) return null;
+  var parsed = snap.parsed, now = ah.clock.now();
+  var d = parsed.data, ts = typeof parsed.timestamp === 'number' ? parsed.timestamp : 0;
+  var effective = function (pct, resetsAt) {
+    if (resetsAt && typeof resetsAt === 'string') {
+      var rt = new Date(resetsAt).getTime();
+      if (isFinite(rt) && rt < now) return 0;
+    } else if (ts > 0 && (now - ts) > ah.cfgNum('ctxbudget.usage_max_stale_ms')) return 0;
+    return typeof pct === 'number' ? pct : 0;
+  };
+  var pcts = ah.cfg('ctxbudget.lc_bucket_pct'), resets = ah.cfg('ctxbudget.lc_bucket_resets'), names = ah.cfg('ctxbudget.lc_bucket_trip');
+  var trips = [], candidates = [];
+  for (var i = 0; i < pcts.length; i++) {
+    if (effective(d[pcts[i]], d[resets[i]]) < threshold) continue;
+    trips.push(names[i]);
+    if (d[resets[i]]) {
+      // a number or boolean is read by Date exactly as V8 reads it; an object or array goes through its text, which V8's legacy parser decides
+      if (typeof d[resets[i]] === 'object') { ah.unable('limit-conserve-inject:resets_object'); continue; } // no reset time is read from it
+      candidates.push(d[resets[i]]);
+    }
+  }
+  if (!trips.length) return null;
+  if (lcAccountStale(home, pend, snap.path)) return null;
+  var finite = candidates.filter(function (s) { return isFinite(new Date(s).getTime()); });
+  finite.sort(function (a, b) { return new Date(a).getTime() - new Date(b).getTime(); });
+  return { reason: trips.join('+'), resetsAt: finite.length ? finite[0] : null };
+}
+
+
+// Node's os.homedir() for this call: false when there is none or it is the real home under a test marker (Node's own guard then writes
+// nothing); a relative HOME is resolved against the stand-in directory (counted).
+function lcAdopt(p) {
+  var why = hookProc.adoptHome();
+  if (why === null) return true;
+  ah.unable('limit-conserve-inject:' + why);
+  if (why !== 'relative_home') return false;
+  var h = hookProc.home(p);
+  if (h === null) return false;
+  ah.useHome(h);
+  return true;
+}
+
+function lcSessionConserving(p, pend) {
+  if (ah.env.get(ah.cfg('ctxbudget.judge_child_env')) === ah.cfg('ctxbudget.judge_child_on') || !lcAdopt(p)) return null;
+  if (ah.settings.skipped(ah.cfg('ctxbudget.skip_limit_conserve'))) return null;
+  return lcConserving(ah.home(), pend);
+}
+
+// ==== 83-waste ====
+// The waste ledger (#709): `waste.note` counts an advisory or a turn the smarter rules did not send (events and an estimate of the tokens
+// of the text left out) and keeps a small per-session record of it; `waste.warning` turns that record into ONE advisory per level change:
+// the tokens saved in the last waste.num_window_min minutes per category against the levels waste.level_multipliers x guards.wasteWarnTokens.
+// A constant rate warns once, when it first reaches a level, and again only when the level rises; a fall is recorded silently, so a
+// relapse warns again (a dip within waste.hysteresis_pct of a threshold is not a fall). A record the disk will not take means no warning. Everything is best effort: a failure reads as no warning and never changes a decision. Keys, texts and limits:
+// prompt_emit.toml (waste.*), telemetry.toml (waste_events_total, waste_tokens_total, waste_warnings_total).
+'use strict';
+
+var waste = {
+  rel: function (sid) {
+    return ah.cfg('paths.base_dir') + '/' + ah.cfg('waste.state_dir') + '/' + String(sid).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, ah.cfgNum('waste.session_key_max')) + ah.cfg('waste.state_ext');
+  },
+  load: function (sid) {
+    var raw = ah.state.readText(waste.rel(sid)), st = { cats: {} };
+    if (raw === null || raw === undefined) return st;
+    try {
+      var o = JSON.parse(raw);
+      if (o && typeof o === 'object' && o.cats && typeof o.cats === 'object' && !Array.isArray(o.cats)) st.cats = o.cats;
+    } catch (e) { /* a damaged record starts afresh */ }
+    return st;
+  },
+  // The tokens an advisory of `bytes` bytes would have cost (waste.bytes_per_token bytes to a token, rounded up); 0 when unknown.
+  tokens: function (bytes) {
+    var per = ah.cfgNum('waste.bytes_per_token');
+    return typeof bytes === 'number' && isFinite(bytes) && bytes > 0 && per > 0 ? Math.ceil(bytes / per) : 0;
+  },
+  // One event the smarter rule saved: `category` (waste.categories), `source` (the rule), `bytes` (the text not sent, 0 when unknown).
+  note: function (sid, category, source, bytes) {
+    var tokens = waste.tokens(bytes);
+    ah.metric('waste_events_total', ['category', category, 'source', source]);
+    if (tokens > 0) ah.metric('waste_tokens_total', ['category', category, 'source', source], tokens);
+    if (tokens <= 0 || !sid || !ah.settings.bool('waste.sw_warn')) return;
+    try {
+      var st = waste.load(sid), c = st.cats[category];
+      if (!c || typeof c !== 'object' || !Array.isArray(c.ev)) c = st.cats[category] = { ev: [], level: 0 };
+      c.ev.push([ah.clock.now(), tokens]);
+      var cap = ah.cfgNum('waste.max_events');
+      if (c.ev.length > cap) c.ev = c.ev.slice(c.ev.length - cap);
+      ah.state.writeAtomic(waste.rel(sid), JSON.stringify(st));
+    } catch (e) { /* a lost record is a lost warning, never a decision */ }
+  },
+  // The advisory text for the categories whose level rose since the last call, or '' (nothing rose, the switch is off, no record).
+  warning: function (sid) {
+    if (!sid || !ah.settings.bool('waste.sw_warn')) return '';
+    try {
+      var st = waste.load(sid), now = ah.clock.now(), win = ah.settings.num('waste.num_window_min') * ah.cfgNum('waste.ms_per_minute');
+      var base = ah.settings.num('waste.num_level_tokens'), mult = ah.cfg('waste.level_multipliers'), rose = [], dirty = false;
+      var keep = 1 - ah.cfgNum('waste.hysteresis_pct') / 100; // a level is left only once the sum is under this share of its threshold
+      Object.keys(st.cats).forEach(function (cat) {
+        var c = st.cats[cat];
+        if (!c || typeof c !== 'object' || !Array.isArray(c.ev)) { delete st.cats[cat]; dirty = true; return; }
+        var kept = c.ev.filter(function (e) { return Array.isArray(e) && typeof e[0] === 'number' && typeof e[1] === 'number' && e[0] <= now && now - e[0] <= win; });
+        if (kept.length !== c.ev.length) { c.ev = kept; dirty = true; }
+        var sum = kept.reduce(function (a, e) { return a + e[1]; }, 0), level = 0;
+        mult.forEach(function (m, i) { if (sum >= m * base) level = i + 1; });
+        var was = typeof c.level === 'number' ? c.level : 0;
+        // hysteresis: a dip that stays within the margin of the level held keeps it, so a rate flapping around a threshold warns once
+        if (level < was && was <= mult.length && sum >= mult[was - 1] * base * keep) level = was;
+        if (level > was) rose.push({ cat: cat, sum: sum, level: level, n: kept.length });
+        if (level !== was) { c.level = level; dirty = true; }
+        if (kept.length === 0 && level === 0) { delete st.cats[cat]; dirty = true; }
+      });
+      // the record is what stops a repeat: a write the disk refuses would warn every turn, so it says nothing (fail quiet)
+      if (dirty && ah.state.writeAtomic(waste.rel(sid), JSON.stringify(st)) === false) return '';
+      if (rose.length === 0) return '';
+      rose.sort(function (a, b) { return b.sum - a.sum; });
+      var top = rose[0];
+      ah.metric('waste_warnings_total', ['category', top.cat]);
+      var what = text.render(ah.cfg('waste.msg_what'), { tokens: String(top.sum), cat: top.cat, m: String(ah.settings.num('waste.num_window_min')), level: String(top.level), levels: String(mult.length) });
+      return text.message('order', ah.cfg('waste.guard_name'), { what: what, instead: ah.cfg('waste.msg_instead') });
+    } catch (e) { return ''; }
+  },
+};
+
+// ==== 84-stop-reblock ====
+// #709: bounded repeats of an unchanged coordination Stop block. Safety checks never opt in.
+// Persistence is immediate: another Stop may arrive before any assistant reply is recorded.
+'use strict';
+var stopReblock = {
+  stable: function (v) {
+    if (Array.isArray(v)) return v.map(stopReblock.stable);
+    if (typeof v === 'string') return stopReblock.normal(v);
+    if (!v || typeof v !== 'object') return v;
+    var o = {}; Object.keys(v).sort().forEach(function (k) { o[k] = stopReblock.stable(v[k]); }); return o;
+  },
+  normal: function (s) {
+    ah.cfg('stop_reblock.normalise').forEach(function (pat) { s = s.replace(new RegExp(pat, 'gi'), ' '); });
+    return s.replace(/\s+/g, ' ').trim();
+  },
+  finish: function (guard, p, result, state) {
+    if (!ah.settings.bool('stop_reblock.setting') || !p || !p.session_id) return result;
+    if (ah.cfg('stop_reblock.excluded').indexOf(guard) >= 0 || ah.cfg('stop_reblock.guards').indexOf(guard) < 0) return result;
+    if (!result || !result.exact || typeof result.exact.out !== 'string') return result;
+    var lines = result.exact.out.trim().split('\n'), block = null, at = -1;
+    lines.forEach(function (line, i) {
+      var o; try { o = JSON.parse(line); } catch (e) { return; }
+      if (o && o.decision === 'block' && typeof o.reason === 'string') { block = o; at = i; }
+    });
+    if (block === null) return result;
+    var normal = stopReblock.normal(block.reason);
+    var sig = ah.sha1(JSON.stringify([normal, stopReblock.stable(state)]));
+    var rel = ah.cfg('paths.base_dir') + '/' + ah.cfg('stop_reblock.path').dir + '/' + ah.sha1(String(p.session_id)) + ah.cfg('stop_reblock.path').ext;
+    var lock = ah.cfg('stop_reblock.lock'), held;
+    try { held = ah.state.flock(rel + lock.suffix, lock.group, lock.wait_ms); } catch (e) { return result; }
+    if (typeof held !== 'number') return result;
+    try { return stopReblock.held(guard, result, lines, at, sig, rel); } finally { ah.state.unlock(held); }
+  },
+  held: function (guard, result, lines, at, sig, rel) {
+    var raw = ah.state.readText(rel), doc = {}, prior;
+    try { doc = JSON.parse(raw); } catch (e) { doc = {}; }
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) doc = {};
+    prior = doc[guard];
+    var count = prior && prior.sig === sig && typeof prior.count === 'number' && isFinite(prior.count) && prior.count >= 0 ? prior.count : 0;
+    var max = ah.settings.num('stop_reblock.max_setting');
+    if (!isFinite(max) || max < 0) return result;
+    max = Math.floor(max);
+    var release = count > max;
+    doc[guard] = { sig: sig, count: release ? count : count + 1, announced: release || false };
+    // An unwritable record cannot prove that a repeat budget was spent. Preserve the guard's decision.
+    try { if (!ah.state.writeAtomic(rel, JSON.stringify(doc))) return result; } catch (e) { return result; }
+    if (!release) return result;
+    ah.metric('waste_events_total', ['category', ah.cfg('stop_reblock.category'), 'source', guard]);
+    lines.splice(at, 1);
+    return { exact: { code: 0, out: lines.filter(Boolean).join('\n') + (lines.some(Boolean) ? '\n' : ''),
+      err: result.exact.err + (prior && prior.announced ? '' : text.render(ah.cfg('stop_reblock.released'), { guard: guard })) } };
+  },
+};
+
+// ==== 85-idle-order ====
+// Escalating idle orders (GH #744), shared by idle-agent-sweep (teammates, Codex agents) and devswarm-parent-inbox (child workspaces).
+// A child that stays idle past guards.idleOrderAfterMin gets one order to the coordinator; the order repeats on the escalating schedule
+// idle_order.steps_min (never every turn) up to idle_order.max_orders, and stops once the child is no longer idle (given work, answered,
+// archived or stopped: counted acted_on). The record is one small file per kind and scope. `plan` only reads; `apply` writes and counts.
+// Keys and texts: prompt_emit.toml (idle_order.*).
+'use strict';
+var idleOrder = {
+  enabled: function () { return ah.settings.bool('idle_order.sw_enabled'); },
+  afterMs: function () { return ah.settings.num('idle_order.num_after_min') * ah.cfgNum('idle_order.ms_per_minute'); },
+  stallEnabled: function () { return ah.settings.bool('idle_order.sw_stall'); },
+  stallAfterMs: function () { return ah.settings.num('idle_order.num_stall_after_min') * ah.cfgNum('idle_order.ms_per_minute'); },
+  safe: function (s) { return String(s).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, ah.cfgNum('idle_order.key_max')); },
+  rel: function (kind, scope) { return ah.cfg('idle_order.dir') + '/' + ah.cfg('idle_order.file_prefix') + '-' + idleOrder.safe(kind) + '-' + idleOrder.safe(scope) + '.json'; },
+  skip: function (kind, reason) { ah.metric('idle_order', ['kind', kind, 'outcome', 'suppressed', 'reason', reason]); },
+  // The record of one kind and scope: {id: {count, lastAt}}.
+  read: function (rel) {
+    var raw = ah.state.readText(rel), o = null;
+    try { o = raw === null ? null : JSON.parse(raw); } catch (e) { o = null; }
+    return o && typeof o === 'object' && o.subjects && typeof o.subjects === 'object' && !Array.isArray(o.subjects) ? o.subjects : {};
+  },
+  // `cands`: [{id, label, idleMs}] of the children that are idle past the threshold and eligible for an order; `keep`: ids that are
+  // idle past it but silenced this turn (unread mail, busy, focused...): their record is carried forward, so a flap neither counts as
+  // acted on nor restarts the schedule. Returns {rel, kind, due: [cand], next: subjects, acted: n, held: [reason]}; nothing is written.
+  plan: function (kind, scope, cands, now, keep) {
+    var rel = idleOrder.rel(kind, scope), prev = idleOrder.read(rel), next = {}, due = [], held = [];
+    var steps = ah.cfg('idle_order.steps_min'), max = ah.cfgNum('idle_order.max_orders'), perMin = ah.cfgNum('idle_order.ms_per_minute');
+    cands.forEach(function (c) {
+      var rec = prev[c.id], count = rec && isFinite(rec.count) ? rec.count : 0, last = rec && isFinite(rec.lastAt) ? rec.lastAt : 0;
+      // GH #764: an idle spell that began after the last order is a new one (the child worked in between): re-arm, so a snooze never hides it
+      if (count > 0 && isFinite(c.idleMs) && now - c.idleMs > last) { rec = undefined; count = 0; last = 0; }
+      if (count >= max) { next[c.id] = rec; held.push('cap'); return; }
+      var gap = count > 0 ? steps[Math.min(count, steps.length) - 1] * perMin : 0;
+      if (count > 0 && now - last < gap) { next[c.id] = rec; held.push('interval'); return; }
+      due.push(c);
+      next[c.id] = { count: count + 1, lastAt: now };
+    });
+    (keep || []).forEach(function (id) { if (Object.prototype.hasOwnProperty.call(prev, id) && !Object.prototype.hasOwnProperty.call(next, id)) next[id] = prev[id]; });
+    var acted = Object.keys(prev).filter(function (id) { return !Object.prototype.hasOwnProperty.call(next, id); }).length;
+    return { rel: rel, kind: kind, due: due, next: next, acted: acted, held: held, changed: due.length > 0 || acted > 0 };
+  },
+  // Write the record (only when it changed) and count. Call after ah.commit().
+  apply: function (pl) {
+    pl.held.forEach(function (r) { idleOrder.skip(pl.kind, r); });
+    if (pl.acted > 0) ah.metric('idle_order', ['kind', pl.kind, 'outcome', 'acted_on', 'reason', ''], pl.acted);
+    if (pl.due.length > 0) ah.metric('idle_order', ['kind', pl.kind, 'outcome', 'fired', 'reason', ''], pl.due.length);
+    if (!pl.changed) return;
+    ah.state.writeAtomic(pl.rel, JSON.stringify({ subjects: pl.next }));
+    gk.pruneStale(ah.cfg('idle_order.dir'), ah.cfg('idle_order.file_prefix'));
+  },
+  // The named list: "a (42m), b (31m) +2 more".
+  list: function (items, itemKey, joinerKey) {
+    var max = ah.cfgNum('idle_order.list_max');
+    var shown = items.slice(0, max).map(function (c) { return text.render(ah.cfg(itemKey), { name: c.label, task: c.task || '', min: Math.floor(c.idleMs / ah.cfgNum('idle_order.ms_per_minute')) }); });
+    return shown.join(ah.cfg(joinerKey || 'idle_order.list_joiner')) + (items.length > max ? text.render(ah.cfg('idle_order.more'), { m: items.length - max }) : '');
+  },
+};
+
+// ==== 86-done-order ====
+// Completed-task orders (GH #762), shared by tasklist-hygiene (PostToolUse), task-tracker (UserPromptSubmit) and task-guard (Stop).
+// Claude only: Codex has no task tools. A completed task that stays in the session list is re-sent on every turn, so it is ordered
+// deleted: once when it is marked completed, then again once it has stayed past guards.doneOrderAfterMin, on the escalating schedule
+// done_order.steps_min (never every turn) up to done_order.max_orders. A task that leaves the list after an order counts as followed.
+// The record is one small file per session: {ids: {<task id>: {first, count, lastAt}}}; `first` is when the engine first saw the task
+// done. `plan` only reads; `apply` writes and counts. Keys and texts: task_guards.toml (done_order.*).
+'use strict';
+var dord = {
+  on: function () { return ah.settings.bool('done_order.sw_enabled'); },
+  rel: function (sid) {
+    var s = tk.safeKey(typeof sid === 'string' && sid !== '' ? sid : ah.cfg('done_order.no_session')).slice(0, ah.cfgNum('done_order.key_max'));
+    return ah.cfg('done_order.dir') + '/' + ah.cfg('done_order.file_prefix') + '-' + s + '.json';
+  },
+  event: function (name) { ah.advisory(ah.cfg('metric.tasklist_hygiene').advisory_kind, ah.cfg('done_order.events')[name]); },
+  count: function (name, n) { for (var i = 0; i < n; i++) dord.event(name); },
+  // The record of one session: {id: {first, count, lastAt}}; anything unreadable is an empty record.
+  read: function (rel) {
+    var raw = ah.state.readText(rel), o = null;
+    try { o = raw === null ? null : JSON.parse(raw); } catch (e) { o = null; }
+    return o && typeof o === 'object' && o.ids && typeof o.ids === 'object' && !Array.isArray(o.ids) ? o.ids : {};
+  },
+  write: function (rel, ids) {
+    // bounded: the newest max_entries records are kept (the 7-day prune only drops whole stale files)
+    var keys = Object.keys(ids), cap = ah.cfgNum('done_order.max_entries');
+    if (keys.length > cap) {
+      keys.sort(function (a, b) { return dord.num(ids[b] && ids[b].lastAt || ids[b] && ids[b].first) - dord.num(ids[a] && ids[a].lastAt || ids[a] && ids[a].first); });
+      var kept = {};
+      keys.slice(0, cap).forEach(function (k) { kept[k] = ids[k]; });
+      ids = kept;
+    }
+    var ok = ah.state.writeAtomic(rel, JSON.stringify({ ids: ids }));
+    if (ok) gk.pruneStale(ah.cfg('done_order.dir'), ah.cfg('done_order.file_prefix'));
+    return ok;
+  },
+  // The list the orders are about: {list, shared, ambiguous}. A NAMED list (taskstate.list_id_env) is shared with other owners and its ids are
+  // keyed `<list>/<id>`; the variable set to a valid id with no store directory is ambiguous (which list the harness writes is unknown).
+  ctx: function () {
+    var home = ah.home(), named = tk.namedList(home);
+    if (named !== null) return { list: named, shared: true, ambiguous: false };
+    var id = ah.env.get(ah.cfg('taskstate.list_id_env'));
+    var set = typeof id === 'string' && new RegExp(ah.cfg('taskstate.list_id_re')).test(id);
+    return { list: '', shared: false, ambiguous: set };
+  },
+  // Owner by id of the NAMED list's tasks, read from the store exactly: null when it cannot be (no session id, no files, any file unreadable),
+  // and then nothing in the shared list is ordered. Every path that gives an order goes through this gate (`foreign`).
+  owners: function (sid) {
+    var gaps = { n: 0 }, st = tk.storeTasks(ah.home(), sid, gaps);
+    if (st === null || gaps.n > 0) return null;
+    var m = {};
+    st.forEach(function (t) { m[t.id] = t.ownerUnknown ? null : t.owner; });
+    return m;
+  },
+  // True when the task must not be ordered deleted: the list is ambiguous, or it is shared and the task's owner is not exactly known to be
+  // nobody (`owners` is `dord.owners(sid)` when the list is shared).
+  foreign: function (c, owners, id, own) {
+    if (c.ambiguous) return true;
+    if (!c.shared) return false;
+    if (owners === null || !Object.prototype.hasOwnProperty.call(owners, String(id))) return true;
+    var o = owners[String(id)];
+    if (o === '') return false;
+    // GH #794: a task owned by an agent THIS session launched (or by the coordinator itself) is the session's own, not another session's: the
+    // pairing rule makes every task's owner an agent name, so an owner that was never allowed here left every completed task unordered
+    // A name alone is not ownership (another session can hold a same-named agent): the task id must also be one this session's own transcript
+    // created or updated (`own['t:' + id]`, see `ownNames`).
+    return !(typeof o === 'string' && own !== undefined && own !== null && dord.isOwn(o, own) && own['t:' + String(id)] === true);  // null (an owner that could not be read) is foreign
+  },
+  // The rows of the tracker that are THIS session's own: the session itself, its launched agents (parent = this session id) and theirs, followed
+  // down. The tracker's guard rows hold every row of the project's cwd, other sessions' agents included, so a row whose parent is not this
+  // session (or one of its own agents) is never adopted. GH #794 review: ownership is by parent, never by cwd.
+  ownRows: function (p) {
+    var sid = p && typeof p === 'object' && typeof p.session_id === 'string' ? p.session_id : '';
+    if (sid === '') return null;
+    var rows;
+    try { rows = ah.transcript.trackedAgents(p); } catch (e) { return null; }
+    if (!Array.isArray(rows)) return null;
+    var ids = {}, own = [], grew = true;
+    ids[sid] = true;
+    while (grew) {
+      grew = false;
+      rows.forEach(function (r) {
+        var id = typeof r.id === 'string' ? r.id : '';
+        if (id === '' || ids[id] === true) return;
+        if (typeof r.parent === 'string' && ids[r.parent] === true) { ids[id] = true; grew = true; }
+      });
+    }
+    rows.forEach(function (r) { if (typeof r.id === 'string' && ids[r.id] === true) own.push(r); });
+    return own;
+  },
+  // The agents of this session by lower-case name and id (its own tracker rows, `ownRows`); null when it cannot be read.
+  ownNames: function (p) {
+    if (!ah.settings.bool('done_order.sw_own_owners') || !p || typeof p !== 'object') return null;
+    var rows = dord.ownRows(p);
+    if (rows === null) return null;
+    var set = {};
+    rows.forEach(function (r) {
+      if (typeof r.name === 'string' && r.name !== '') set['n:' + r.name.trim().toLowerCase()] = true;
+      if (typeof r.id === 'string' && r.id !== '') set['n:' + r.id.toLowerCase()] = true;
+    });
+    // the task ids this session's own transcript created or updated (TaskCreate result / TaskUpdate tool use): the only tasks of a shared list
+    // it may adopt by owner name
+    var tp = typeof p.transcript_path === 'string' ? p.transcript_path : '';
+    if (tp !== '' && ah.fs.size(tp)) {
+      var r = ah.transcript.tasks(tp, 'state', ah.cfgNum('taskstate.tail_bytes'), 0, typeof p.session_id === 'string' ? p.session_id : '');
+      if (r && !r.unreadable && Array.isArray(r.tasks)) r.tasks.forEach(function (t) { if (t && t.id !== undefined && t.id !== null) set['t:' + String(t.id)] = true; });
+      if (r && !r.unreadable && Array.isArray(r.created)) r.created.forEach(function (n) { set['t:' + String(n)] = true; });
+    }
+    return set;
+  },
+  isOwn: function (owner, own) {
+    // a coordinator-looking name (`main`) is NOT adopted: in a shared named list another session's coordinator holds tasks under that name too,
+    // so only the agents of this session's own parent chain (`ownNames`) are its own. The session's own unnamed list is never shared (`foreign`
+    // returns false for it before this is asked).
+    return own['n:' + owner.trim().toLowerCase()] === true;
+  },
+  // May this task be ordered deleted now (the gate `fresh` and `plan` share)?
+  orderable: function (sid, id, own) {
+    var c = dord.ctx();
+    return !dord.foreign(c, c.shared ? dord.owners(sid) : null, id, own);
+  },
+  key: function (c, id) { return c.list === '' ? String(id) : c.list + '/' + id; },
+  num: function (v) { return typeof v === 'number' && isFinite(v) && v >= 0 ? v : 0; },
+  // `tasks`: the session's task list (a read that is exact). Returns {rel, due: [ids], lingering, followed, next, changed}; nothing is written.
+  plan: function (sid, tasks, now, own) {
+    var rel = dord.rel(sid), prev = dord.read(rel), next = {}, due = [], lingering = 0;
+    var after = ah.settings.num('done_order.num_after_min') * ah.cfgNum('done_order.ms_per_minute');
+    var steps = ah.cfg('done_order.steps_min'), max = ah.cfgNum('done_order.max_orders'), perMin = ah.cfgNum('done_order.ms_per_minute');
+    var present = {}, c = dord.ctx(), owners = c.shared ? dord.owners(sid) : null;
+    tasks.forEach(function (t) { present[dord.key(c, t.id)] = true; });
+    tasks.filter(tk.isDone).forEach(function (t) {
+      var id = dord.key(c, t.id), rec = prev[id] && typeof prev[id] === 'object' ? prev[id] : {};
+      // fail safe: in a shared list a task another owner holds is never ordered deleted, nor is any task when the list is ambiguous
+      var foreign = dord.foreign(c, owners, t.id, own);
+      var first = rec.first > 0 ? rec.first : now, count = dord.num(rec.count), last = dord.num(rec.lastAt);
+      next[id] = { first: first, count: count, lastAt: last };
+      if (foreign) return;
+      if (now - first < after) return;
+      lingering++;
+      if (count >= max) return;
+      if (count > 0 && now - last < steps[Math.min(count, steps.length) - 1] * perMin) return;
+      due.push(String(t.id));
+      next[id] = { first: first, count: count + 1, lastAt: now };
+    });
+    var followed = Object.keys(prev).filter(function (id) { return !present[id] && dord.num(prev[id] && prev[id].count) > 0; }).length;
+    return { rel: rel, due: due, lingering: lingering, followed: followed, next: next, changed: JSON.stringify(prev) !== JSON.stringify(next) };
+  },
+  // Write the record (only when it changed) and count; call after ah.commit(). False when the record could not be saved: an order that
+  // cannot be counted is never given, so a caller that blocks gives no block then.
+  apply: function (pl) {
+    var ok = !pl.changed || dord.write(pl.rel, pl.next);
+    if (!ok) return false;
+    dord.count('lingering', pl.lingering);
+    dord.count('followed', pl.followed);
+    dord.count('emitted', pl.due.length);
+    return true;
+  },
+  // The order naming the due ids: "Do now: TaskUpdate status=deleted #a #b +2 more".
+  order: function (ids) {
+    var max = ah.cfgNum('done_order.list_max');
+    var list = ids.slice(0, max).map(function (id) { return text.render(ah.cfg('done_order.item'), { id: id }); }).join(ah.cfg('done_order.list_joiner'));
+    if (ids.length > max) list += text.render(ah.cfg('done_order.more'), { m: ids.length - max });
+    return text.render(ah.cfg('done_order.msg_list'), { n: ids.length, list: list });
+  },
+  // A task was just marked completed: the record starts at its first order (the line is given now). Returns the order, or '' when the
+  // record cannot be saved.
+  // GH #794: whether the session's history ledger already holds a written entry (not an engine-appended lifecycle row) for the task. false
+  // when it cannot be told (no project, no ledger, one over the read cap).
+  logged: function (p, id) {
+    if (!ah.settings.bool('done_order.sw_skip_logged') || !p || typeof p !== 'object') return false;
+    var cwd = typeof p.cwd === 'string' ? p.cwd : '', sid = typeof p.session_id === 'string' ? p.session_id : '';
+    if (cwd === '' || cwd.charAt(0) !== '/' || sid === '' || ah.home() === '') return false;
+    var root = task.sessionProjectRoot(cwd, ah.home());
+    if (root === null) root = ho.sessionProjectRoot(cwd);
+    if (root === null) return false;
+    var date = new Date(ah.clock.now()).toISOString().slice(0, 10);
+    var abs = root + '/' + ah.cfg('task_lifecycle_log.history_dir').join('/') + '/' + date + '/' + task.sessionPathId(sid) + ah.cfg('task_lifecycle_log.ledger_ext');
+    var size = ah.fs.size(abs);
+    if (size === null || size > ah.cfgNum('script.read_max_bytes')) return false;
+    var t = ah.fs.readText(abs);
+    return t !== null && new RegExp(text.render(ah.cfg('done_order.entry_re'), { id: String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }), 'm').test(t);
+  },
+  fresh: function (sid, id, now, p) {
+    if (!dord.orderable(sid, id, dord.ownNames(p))) return '';
+    var rel = dord.rel(sid), ids = dord.read(rel);
+    ids[dord.key(dord.ctx(), id)] = { first: now, count: 1, lastAt: now };
+    if (!dord.write(rel, ids)) return '';
+    dord.count('emitted', 1);
+    return text.render(ah.cfg(dord.logged(p, id) ? 'done_order.msg_fresh_logged' : 'done_order.msg_fresh'), { id: id });
+  },
+  // A task was deleted: if it had been ordered, the order was followed.
+  forget: function (sid, id) {
+    var rel = dord.rel(sid), ids = dord.read(rel);
+    id = dord.key(dord.ctx(), id);
+    if (!Object.prototype.hasOwnProperty.call(ids, id)) return;
+    var ordered = dord.num(ids[id] && ids[id].count) > 0;
+    delete ids[id];
+    if (dord.write(rel, ids) && ordered) dord.count('followed', 1);
+  },
+};
+
+// ==== 87-nostop ====
+// The no-stop facts shared by afk-mode (captures the owner's no-stop orders, holds a Stop), auto-handover and auto-handover-pause-nag
+// (stay quiet about stopping points, /compact and /clear while the session must keep working) (GH #958). The per-session no-stop state is
+// one small file, <state dir>/<afk.nostop_prefix><sid>.json = {on, since, holds}; the machine-wide AFK flag is read, never written, here.
+// Keys and texts: afk.toml (afk.nostop_*, afk.msg_nostop_stop), ctxbudget.toml (ctxbudget.refresh_*).
+'use strict';
+var nostop = {
+  rel: function (name) { return ah.cfg('replykit.state_dir') + '/' + name; },
+  readJson: function (rel) {
+    var t = ah.state.readText(rel);
+    if (t === null) return null;
+    try { var v = JSON.parse(t); return v !== null && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch (e) { return null; }
+  },
+  sid: function (p) {
+    var raw = p && p.session_id !== undefined && p.session_id !== null ? String(p.session_id) : '';
+    return raw.replace(new RegExp(ah.cfg('afk.session_id_unsafe'), 'g'), '');
+  },
+  sessRel: function (sid) { return nostop.rel(ah.cfg('afk.nostop_prefix') + sid + ah.cfg('replykit.json_ext')); },
+  // The session's no-stop state ({on, since, holds}), or null when none is recorded or the feature is switched off.
+  session: function (p) {
+    if (!ah.settings.bool('afk.set_nostop')) return null;
+    var sid = nostop.sid(p);
+    if (!sid) return null;
+    var s = nostop.readJson(nostop.sessRel(sid));
+    return s !== null && s.on === true ? s : null;
+  },
+  write: function (p, s) {
+    var sid = nostop.sid(p);
+    if (!sid) return false;
+    try { return ah.state.writeAtomic(nostop.sessRel(sid), JSON.stringify(s)); } catch (e) { return false; }
+  },
+  // Whether the machine-wide AFK flag is on (the master switch afk.enabled off means it never counts).
+  afkOn: function () {
+    if (!ah.settings.bool('afk.set_enabled')) return false;
+    var f = nostop.readJson(nostop.rel(ah.cfg('afk.flag_file')));
+    return f !== null && f.on === true;
+  },
+  // The session's tasks ([] none; null when the list cannot be read exactly: never a reason to hold or to stay quiet).
+  tasks: function (p) {
+    var home = ah.home(), tp = p && typeof p.transcript_path === 'string' ? p.transcript_path : null;
+    if (!home) return null;
+    var sid = p && p.session_id ? String(p.session_id) : undefined;
+    if (tp === null && sid === undefined) return null;
+    var r = tk.tasksOf(home, sid, tp === null ? undefined : tp, 'guard', true);
+    if (r.unsure || r.unreadable) return null;
+    return r.tasks || [];
+  },
+  // The open tasks of `tasks` that no live agent, DevSwarm workspace or running background job is working, read from the same rows
+  // and rules as the idle-tasks check (tk.coverRows, #844): an owner that names a live agent (id, launch name or description), a
+  // blockedOn that names a live agent or the owner, an in-progress task while a background shell, Monitor or tracked job runs.
+  uncovered: function (p, open) {
+    if (open.length === 0) return [];
+    var tracked = [], scan = null, tp = p && typeof p.transcript_path === 'string' ? p.transcript_path : '';
+    try { tracked = ah.transcript.trackedAgents(p); } catch (e) { tracked = []; }
+    if (tp !== '') { try { scan = ah.transcript.agents(tp); } catch (e) { scan = null; } }
+    var rows = tk.coverRows(scan, tracked);
+    var coord = new RegExp(ah.cfg('task_guard.coordinator_owner_re'), 'i');
+    var bgLive = tk.bgLive(rows);
+    var inProg = ah.cfg('taskstate.in_progress_statuses');
+    return open.filter(function (t) {
+      var o = typeof t.owner === 'string' ? t.owner.trim() : '';
+      if (tk.openBlocked(t, open)) return false; // waits on an open blocker: nothing to continue yet (as task-guard and the idle gate read it)
+      if (o !== '' && !coord.test(o) && (tk.attendedOwner(o, rows) || tk.childAttended(o))) return false;
+      if (tk.ownerHeld(t) || tk.blockedOnLive(t, rows)) return false;
+      if (bgLive && inProg.indexOf(tk.statusLc(t)) >= 0) return false;
+      return true;
+    });
+  },
+  // The task to name next: an in-progress one first, then the lowest id.
+  next: function (list) {
+    var inProg = ah.cfg('taskstate.in_progress_statuses'), best = null;
+    list.forEach(function (t) {
+      var a = inProg.indexOf(tk.statusLc(t)) >= 0, b = best !== null && inProg.indexOf(tk.statusLc(best)) >= 0;
+      if (best === null || (a && !b) || (a === b && Number(t.id) < Number(best.id))) best = t;
+    });
+    return best;
+  },
+  subject: function (t) {
+    var s = t && t.content && t.content !== t.id ? tk.oneLine(t.content, ah.cfgNum('afk.nostop_subject_max')) : '';
+    return s !== '' ? s : ah.cfg('afk.nostop_subject_none');
+  },
+  // The newest change to the session's work: the latest modification of a task-store file or of today's progress file (ms), or 0.
+  lastChangeMs: function (p) {
+    var best = 0, home = ah.home(), sid = p && p.session_id ? String(p.session_id) : '';
+    if (home && sid !== '' && !/[^A-Za-z0-9_-]/.test(sid)) {
+      var base = home + '/' + ah.cfg('taskstate.store_base').join('/') + '/', named = tk.namedList(home), dirs = [];
+      if (named !== null) dirs.push(base + named);
+      else ah.cfg('taskstate.store_dir_names').forEach(function (n) { dirs.push(tk.followPointer(base, base + text.render(n, { sid: sid, sid8: sid.slice(0, 8) }))); });
+      var suffix = ah.cfg('taskstate.store_file_suffix'), cap = ah.cfgNum('taskstate.store_max_files');
+      dirs.forEach(function (d) {
+        var names = ah.fs.readdir(d);
+        if (names === null) return;
+        names.slice(0, cap).forEach(function (n) {
+          if (n.length < suffix.length || n.slice(-suffix.length) !== suffix) return;
+          var m = ah.fs.mtimeMs(d + '/' + n);
+          if (typeof m === 'number' && m > best) best = m;
+        });
+      });
+    }
+    var cwd = p && typeof p.cwd === 'string' && p.cwd.charAt(0) === '/' ? p.cwd : null, ssid = nostop.sid(p);
+    if (cwd !== null && ssid) {
+      var root = ah.project.root(cwd);
+      if (root === null) root = cwd;
+      var segs = ah.cfg('tasklist_guard.progress_dir').concat([new Date(ah.clock.now()).toISOString().slice(0, 10), ssid + '.md']);
+      var pm = ah.fs.mtimeMs(root + '/' + segs.join('/'));
+      if (typeof pm === 'number' && pm > best) best = pm;
+    }
+    return best;
+  },
+};
+
+// ==== 88-omc ====
+// OMC / OMX coexistence facts shared by the checks that must agree on whether the OMC plugin is on (GH #981): edit-guard (a new
+// handover under a foreign plugin's folder while that plugin is off), auto-handover-pause-nag (quiet while an OMC loop runs) and
+// compact-advice-guard (defer to OMC's own context guard). Read-only: nothing here writes. The OMC plugin switch and loop
+// state are read with task-guard's keys (task_guard.omc_*), so every check agrees on when OMC is on; keys of this lib: omc_coexist.*.
+'use strict';
+var omcx = {
+  smallJson: function (path, max) {
+    var size = ah.fs.size(path);
+    if (size === null || size > max) return { none: true };
+    var f = jx.read(path);
+    if (f.text === undefined) return { none: true };
+    var r = jx.parse(f.text);
+    if (r.unsure) return { unsure: true };
+    return r.invalid ? { none: true } : { v: r.v };
+  },
+  // A project directory the files may be read under: an absolute path without `.` or `..` segments, else null (only the home's files are read).
+  cwdOk: function (cwd, tag) {
+    if (typeof cwd !== 'string' || cwd === '') return null;
+    if (cwd.charAt(0) !== '/' || cwd.split('/').some(function (s) { return s === '.' || s === '..'; })) { ah.unable(tag + ':omc_relative_cwd'); return null; }
+    return cwd;
+  },
+  // True when the OMC plugin is enabled in the user's or the project's Claude Code settings (enabledPlugins), and not switched off by its env kill switch.
+  enabled: function (home, cwd, tag) {
+    if (ah.env.get(ah.cfg('task_guard.omc_disable_env')) === ah.cfg('task_guard.omc_disable_value')) return false;
+    var dir = ah.cfg('task_guard.omc_claude_dir');
+    var files = home ? [home + '/' + dir + '/' + ah.cfg('task_guard.omc_settings_file')] : [];
+    cwd = omcx.cwdOk(cwd, tag);
+    if (cwd) ah.cfg('task_guard.omc_project_settings').forEach(function (f) { files.push(cwd + '/' + dir + '/' + f); });
+    for (var i = 0; i < files.length; i++) {
+      var r = omcx.smallJson(files[i], ah.cfgNum('task_guard.omc_settings_max_bytes'));
+      if (r.unsure) { ah.unable(tag + ':omc_settings_unsure'); continue; }
+      if (r.none) continue;
+      var plugins = jx.field(r.v, ah.cfg('task_guard.omc_plugins_key'));
+      if (plugins && plugins[ah.cfg('task_guard.omc_plugin_id')] === true) return true;
+    }
+    return false;
+  },
+  // True when OMX (oh-my-codex) is installed for Codex: the Codex config file (under $CODEX_HOME, else <home>/.codex) holds the settings
+  // header OMX seeds on install (omc_coexist.omx_marker). A missing, oversized or unreadable file counts as off.
+  omxEnabled: function (home, tag) {
+    var dir = ah.env.get(ah.cfg('omc_coexist.omx_home_env'));
+    if (typeof dir !== 'string' || dir === '' || dir.charAt(0) !== '/') dir = home ? home + '/' + ah.cfg('omc_coexist.omx_codex_dir') : '';
+    if (dir === '') return false;
+    var size = ah.fs.size(dir + '/' + ah.cfg('omc_coexist.omx_config_file'));
+    if (size === null || size > ah.cfgNum('omc_coexist.omx_config_max_bytes')) return false;
+    var f = jx.read(dir + '/' + ah.cfg('omc_coexist.omx_config_file'));
+    if (f.text === undefined) { ah.unable(tag + ':omx_config_unreadable'); return false; }
+    return f.text.indexOf(ah.cfg('omc_coexist.omx_marker')) !== -1;
+  },
+  // Whether the plugin named by a foreign-path owner (omc_coexist.owner_omc, owner_omx) is on. An owner with no detector is never on.
+  ownerEnabled: function (owner, home, cwd, tag) {
+    if (owner === ah.cfg('omc_coexist.owner_omc')) return omcx.enabled(home, cwd, tag);
+    if (owner === ah.cfg('omc_coexist.owner_omx')) return omcx.omxEnabled(home, tag);
+    return false;
+  },
+  // True while an OMC autonomous loop (ralph, ultrawork, autopilot, team ...) is active for this session: task-guard's tgOmcActive.
+  loopActive: function (home, cwd, sid, now, tag) {
+    var skip = ah.env.get(ah.cfg('task_guard.omc_skip_env')) || '';
+    if (skip.split(',').some(function (s) { return s.trim() === ah.cfg('task_guard.omc_skip_token'); })) return false;
+    if (!omcx.enabled(home, cwd, tag)) return false;
+    cwd = omcx.cwdOk(cwd, tag);
+    var rel = ah.cfg('task_guard.omc_state_dir').join('/');
+    var root = cwd && ah.fs.isDir(cwd + '/' + rel) ? cwd + '/' + rel : home + '/' + rel;
+    var files = ah.cfg('task_guard.omc_state_files');
+    for (var i = 0; i < files.length; i++) {
+      var r = omcx.smallJson(root + '/' + files[i], ah.cfgNum('task_guard.omc_state_max_bytes'));
+      if (r.unsure) { ah.unable(tag + ':omc_state_unsure'); continue; }
+      if (r.none || !jx.isObj(r.v) || r.v[ah.cfg('task_guard.omc_active_key')] !== true) continue;
+      var found = false, keys = ah.cfg('task_guard.omc_ts_keys');
+      for (var k = 0; k < keys.length && !found; k++) {
+        var v = r.v[keys[k]], n = 0;
+        if (typeof v === 'number') n = v;
+        else if (typeof v === 'string') { n = jx.isoMs(v); if (n === undefined) { ah.unable(tag + ':omc_ts_form'); n = 0; } }
+        if (!isFinite(n)) n = 0;
+        if (n > 0 && now - n <= ah.cfgNum('task_guard.omc_fresh_ms')) found = true;
+      }
+      if (!found) continue;
+      var s = r.v[ah.cfg('task_guard.omc_session_key')];
+      if (s === undefined || s === null) return true;
+      if (sid && String(s) === sid) return true;
+    }
+    return false;
+  },
+  // OMC's own Stop context guard blocked this session within omc_coexist.guard_recent_ms: its per-session block counter file was written
+  // that recently (the file holds only a count, so its modification time is the block time).
+  guardBlockedRecently: function (home, sid, now) {
+    if (!sid || !new RegExp(ah.cfg('omc_coexist.guard_sid_re')).test(sid)) return false;
+    var spec = ah.cfg('omc_coexist.guard_file');
+    var m = ah.fs.mtimeMs(home + '/' + spec.dir + '/' + spec.prefix + sid + spec.ext);
+    return m !== null && now - m >= 0 && now - m <= ah.cfgNum('omc_coexist.guard_recent_ms');
+  }
+};
+
+// ==== 89-usage ====
+// The subscription usage snapshot every usage reader shares (GH #981): limit conservation (82), the spawn stand-down and swarm-guard (81),
+// edit-guard's small-edit relief and the limit-status script. limitConserve.usageSource picks the file: omc-cache (the OMC plugin's
+// usage cache, ctxbudget.usage_cache), statusline (anti-hall's statusline snapshot of the host's rate limits, ctxbudget.usage_statusline_file)
+// or auto (the fresher of the two). A snapshot older than ctxbudget.usage_max_stale_ms is UNKNOWN, whatever its reset times say: a cache
+// nothing refreshes any more must not keep a 70% weekly reading alive for days. Keys: ctxbudget.toml, omc_coexist.toml.
+'use strict';
+var usage = {
+  // {path, parsed, ts} of one snapshot file, or null (absent, too big, not JSON, no data object). ts: its timestamp, else the file's mtime.
+  readOne: function (path) {
+    var size = ah.fs.size(path);
+    if (size === null || size > ah.cfgNum('script.read_max_bytes')) return null;
+    var raw = ah.fs.readText(path);
+    if (raw === null) return null;
+    var parsed;
+    try { parsed = JSON.parse(raw); } catch (e) { return null; }
+    if (!parsed || typeof parsed !== 'object' || !parsed.data || typeof parsed.data !== 'object') return null;
+    var ts = typeof parsed.timestamp === 'number' && isFinite(parsed.timestamp) && parsed.timestamp > 0 ? parsed.timestamp : ah.fs.mtimeMs(path);
+    return { path: path, parsed: parsed, ts: ts === null ? 0 : ts };
+  },
+  // The snapshot files of the configured source, in preference order.
+  paths: function (home) {
+    var src = ah.settings.enum('ctxbudget.set_usage_source');
+    var omc = ah.path.join(home, ah.cfg('ctxbudget.usage_cache')), sl = ah.path.join(home, ah.cfg('ctxbudget.usage_statusline_file'));
+    if (src === ah.cfg('ctxbudget.usage_source_omc')) return [omc];
+    if (src === ah.cfg('ctxbudget.usage_source_statusline')) return [sl];
+    return [sl, omc];
+  },
+  // The freshest snapshot of the configured source: {path, parsed, ts, stale}, or null when there is none. `stale`: older than
+  // ctxbudget.usage_max_stale_ms (or of unknown age); a caller treats a stale snapshot as no reading.
+  snapshot: function (home) {
+    var best = null;
+    usage.paths(home).forEach(function (p) {
+      var s = usage.readOne(p);
+      if (s !== null && (best === null || s.ts > best.ts)) best = s;
+    });
+    if (best === null) return null;
+    var age = ah.clock.now() - best.ts;
+    best.stale = !(best.ts > 0) || age > ah.cfgNum('ctxbudget.usage_max_stale_ms');
+    return best;
+  },
+  // The snapshot to act on, or null: none, or stale (counted per reader, `tag`).
+  fresh: function (home, tag) {
+    var s = usage.snapshot(home);
+    if (s === null) return null;
+    if (s.stale) { try { ah.metric('usage_snapshot_stale', ['reader', tag]); } catch (e) { /* counting never fails a hook */ } return null; }
+    return s;
+  }
+};
