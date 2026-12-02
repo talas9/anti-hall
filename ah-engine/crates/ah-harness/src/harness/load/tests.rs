@@ -48,6 +48,8 @@ fn a_broken_edited_file_falls_back_to_its_last_known_good_copy_then_its_pristine
     assert_eq!(reg.notices.len(), 1, "{:?}", reg.notices);
     // the twin answered, so the harness is trusted: a broken edit never holds DevSwarm's automatic ops
     assert!(h.pristine_identical && crate::harness::safety::trusted(h));
+    let (table, auto) = (crate::harness::safety::Table::current(), crate::harness::safety::Caller::Automatic("auto-archive".into()));
+    assert!(crate::harness::safety::admit(&table, h, "workspace.archive", &auto).is_ok(), "an automatic op runs after a pristine fallback");
     // a last-known-good copy (what the last validated edited file was) answers before the pristine twin
     let lkg_base = r.join("lkg");
     let edited_ok = good.replace("state_subdir = \"devswarm\"", "state_subdir = \"devswarm-edited\"");
@@ -59,6 +61,16 @@ fn a_broken_edited_file_falls_back_to_its_last_known_good_copy_then_its_pristine
     let h = second.get("devswarm").unwrap();
     assert_eq!((h.layer, h.file.harness.state_subdir.as_deref()), (Layer::Lkg, Some("devswarm-edited")));
     assert!(!crate::harness::safety::trusted(h), "a last-known-good copy that differs from the twin is not trusted until the owner says so");
+    assert!(crate::harness::safety::admit(&table, h, "workspace.archive", &auto).is_err(), "an automatic op is held after an untrusted fallback");
+    // `harness trust` refuses: the loaded bytes are the last-known-good copy, not the (broken) edited file the owner is looking at
+    let broken = std::fs::read(dirs(&r2).0.join("devswarm.toml")).unwrap();
+    let why = crate::harness::safety::trust_refusal(h, Some(&broken)).expect("refused");
+    assert!(why.contains(Layer::Lkg.code()) && why.contains(h.rejected.as_deref().unwrap()), "{why}");
+    // the edited file loaded: trust records it, unless it changed on disk since it loaded
+    let loaded = first.get("devswarm").unwrap();
+    assert!(crate::harness::safety::trust_refusal(loaded, Some(edited_ok.as_bytes())).is_none());
+    assert!(crate::harness::safety::trust_refusal(loaded, Some(&broken)).is_some());
+    assert!(crate::harness::safety::trust_refusal(loaded, None).is_some());
 }
 
 #[test]

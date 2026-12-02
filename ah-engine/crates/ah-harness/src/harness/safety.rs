@@ -9,7 +9,7 @@
 //! * trust: an op reachable from an automatic kind, any `destructive_read` or `owner_destructive` op (whoever calls it) and every
 //!   lookup are held while the harness file differs from its pristine twin (or has none) until the owner runs
 //!   `ah-engine harness trust <name>`, which records the file's sha256; any later edit re-arms the hold.
-use super::load::Harness;
+use super::load::{Harness, Layer};
 use crate::{bootstrap, defaults};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -113,6 +113,18 @@ fn trust_records() -> BTreeMap<String, String> {
 /// Whether `h` is trusted: byte-identical to its pristine twin, or the owner recorded exactly this file's hash.
 pub fn trusted(h: &Harness) -> bool {
     h.pristine_identical || trust_records().get(&h.name).is_some_and(|s| *s == h.sha256)
+}
+
+/// Why `harness trust` must not record `h`, given the editable file's bytes on disk now (`None`: it may). Trust names what the
+/// owner reviewed: the edited file. When another layer answered (a broken edit fell back to a last-known-good copy) or the file
+/// changed since it loaded, recording the loaded hash would trust bytes the owner did not choose, so it is refused, saying why.
+pub fn trust_refusal(h: &Harness, edited_now: Option<&[u8]>) -> Option<String> {
+    let current = edited_now.map(super::load::sha256_hex);
+    if h.layer == Layer::Edited && current.as_deref() == Some(h.sha256.as_str()) {
+        return None;
+    }
+    let why = h.rejected.clone().unwrap_or_else(|| defaults::text("harness.trust_stale").to_string());
+    Some(defaults::render("harness.trust_not_loaded", &[("name", &h.name), ("layer", &h.layer.code()), ("detail", &why)]))
 }
 
 /// Record the owner's trust in `h` (its current hash).

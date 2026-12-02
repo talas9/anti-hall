@@ -45,6 +45,8 @@ pub struct Harness {
     pub sha256: String,
     /// Whether the copy used is the pristine twin or byte-identical to it (no twin: false).
     pub pristine_identical: bool,
+    /// Why the edited file was rejected, when another layer answered (`None`: the edited file loaded, or there is none).
+    pub rejected: Option<String>,
 }
 
 /// Every harness file of one plugin root.
@@ -89,6 +91,12 @@ fn lkg_dir(lkg_base: &Path, root: &Path) -> PathBuf {
     lkg_base.join(defaults::text("harness.lkg_subdir")).join(tag.get(..16).unwrap_or(&tag))
 }
 
+/// The bytes of the editable harness file `name` of the running plugin, as they are on disk now.
+pub fn edited_bytes(name: &str) -> Option<Vec<u8>> {
+    let root = defaults::root()?;
+    std::fs::read(dirs(&root).0.join(format!("{name}{}", defaults::text("harness.file_ext")))).ok()
+}
+
 /// Parse and validate one file's text as harness `name`.
 pub fn read_text(name: &str, text: &str) -> Result<File, String> {
     let file_label = format!("{name}{}", defaults::text("harness.file_ext"));
@@ -124,8 +132,8 @@ pub fn load_from(root: &Path, lkg_base: Option<&Path>) -> Registry {
             .or_else(|| tried(Layer::Pristine, twin_bytes.clone()));
         match picked {
             Some((layer, f, bytes)) => {
-                if let Some(e) = first_err {
-                    reg.notices.push(defaults::render("harness.notice_fallback", &[("name", name), ("layer", &layer.code()), ("detail", &e)]));
+                if let Some(e) = &first_err {
+                    reg.notices.push(defaults::render("harness.notice_fallback", &[("name", name), ("layer", &layer.code()), ("detail", e)]));
                 }
                 // the edited copy validated: keep it as the last-known-good one (only when it changed)
                 if layer == Layer::Edited
@@ -136,7 +144,7 @@ pub fn load_from(root: &Path, lkg_base: Option<&Path>) -> Registry {
                 }
                 // trust is judged on the bytes actually used: a broken edited file that fell back to its twin is the twin
                 let pristine_identical = layer == Layer::Pristine || twin_bytes.as_deref() == Some(bytes.as_slice());
-                reg.harnesses.push(Harness { name: name.clone(), file: f, layer, sha256: sha256_hex(&bytes), pristine_identical });
+                reg.harnesses.push(Harness { name: name.clone(), file: f, layer, sha256: sha256_hex(&bytes), pristine_identical, rejected: first_err });
             }
             None => {
                 let why = first_err.unwrap_or_default();

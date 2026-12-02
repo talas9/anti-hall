@@ -63,7 +63,7 @@ fn setup(tag: &str, identical: bool) -> (Harness, EnvMap) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("tcli"), "").unwrap();
     let file = read_text("t", FILE).unwrap();
-    let h = Harness { name: format!("t-{tag}-{}", std::process::id()), file, layer: Layer::Edited, sha256: format!("sha-{tag}"), pristine_identical: identical };
+    let h = Harness { name: format!("t-{tag}-{}", std::process::id()), file, layer: Layer::Edited, sha256: format!("sha-{tag}"), pristine_identical: identical, rejected: None };
     let env: EnvMap = [("PATH".to_string(), dir.display().to_string())].into();
     (h, env)
 }
