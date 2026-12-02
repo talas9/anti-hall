@@ -175,12 +175,14 @@ fn source_value(s: &Source, env: &EnvMap, lookup: Lookup<'_>) -> Option<String> 
             _ => {}
         }
         if let (Some(op), Some(field)) = (&s.fallback_op, &s.fallback_field) {
-            return lookup(op, field).as_ref().and_then(value_text);
+            return lookup(op, field)
+                .as_ref()
+                .and_then(|v| if s.encoding.is_some() { v.as_str().filter(|v| !v.trim().is_empty()).map(str::to_string) } else { value_text(v) });
         }
         s.op.as_ref()?;
     }
     let (op, field) = (s.op.as_deref()?, s.field.as_deref()?);
-    lookup(op, field).as_ref().and_then(value_text)
+    lookup(op, field).as_ref().and_then(|v| if s.encoding.is_some() { v.as_str().filter(|v| !v.trim().is_empty()).map(str::to_string) } else { value_text(v) })
 }
 
 /// The uniform identity fields of the caller.
@@ -341,6 +343,27 @@ pub fn for_request_static_current(env: &EnvMap) -> RequestHarness {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orca_lookup_requires_a_nonblank_string_before_hashing_and_devswarm_keeps_legacy_values() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let orca = &reg.get("orca").unwrap().file;
+        for value in [Value::String(String::new()), Value::String(" \t".into()), Value::Null, Value::Bool(true), serde_json::json!(42)] {
+            let fields = identity(orca, &EnvMap::new(), &|_, _| Some(value.clone()));
+            assert_eq!(fields.get("mesh_workspace_id"), Some(&None));
+        }
+        let fields = identity(orca, &EnvMap::new(), &|_, _| Some(Value::String("repo::child".into())));
+        assert_eq!(fields.get("mesh_workspace_id").and_then(|v| v.as_deref()), Some(super::super::load::sha256_hex(b"repo::child").as_str()));
+        let source: Source = toml::from_str(
+            r#"op = "self.workspace"
+field = "id""#,
+        )
+        .unwrap();
+        for value in [Value::String(String::new()), Value::String(" \t".into()), Value::Bool(true), serde_json::json!(42)] {
+            assert_eq!(source_value(&source, &EnvMap::new(), &|_, _| Some(value.clone())), value_text(&value));
+        }
+    }
 
     #[test]
     fn only_a_trusted_harness_forwards_names_and_secret_shaped_ones_are_always_dropped() {
