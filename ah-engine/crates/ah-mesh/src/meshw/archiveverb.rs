@@ -1320,6 +1320,9 @@ mod tests {
         let shown = failure_text(&f, "ws1");
         assert_eq!(shown, f.call.error);
         assert!(!shown.is_empty() && shown != text("devswarm_cli.hc_err_unknown"), "{shown}");
+        let want = defaults::render("harness.err_untrusted", &[("op", &"archive"), ("name", &"devswarm")]);
+        let cmd = want.split('`').nth(1).expect("the config text names the trust command");
+        assert!(cmd.contains("harness trust") && shown.contains(cmd), "the hold text names the trust command {cmd:?}: {shown}");
     }
 
     #[test]

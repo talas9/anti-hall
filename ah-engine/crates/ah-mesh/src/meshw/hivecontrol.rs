@@ -561,7 +561,7 @@ pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, ca
         }
         // refused before any process started (the safety table, an untrusted harness file, a host too old): the seam's own line,
         // so the owner sees why (an edited harness file needs `ah-engine harness trust`) instead of a missing binary
-        Some(ErrorKind::Refused | ErrorKind::Unsupported) if out.status.is_none() => Full { call: Call { error: out.detail, ..Call::default() }, refused: true, ..Full::default() },
+        Some(ErrorKind::Refused | ErrorKind::Unsupported) if out.status.is_none() && out.signal.is_none() => Full { call: Call { error: out.detail, ..Call::default() }, refused: true, ..Full::default() },
         // stopped at its timeout: no stdout, as Node reports it
         Some(ErrorKind::Timeout | ErrorKind::InDoubt) if out.status.is_none() => Full {
             call: Call { timed_out: true, error: spawn(defaults::text("devswarm_cli.errno_etimedout")), ..Call::default() },
@@ -778,7 +778,7 @@ exit 0
         assert_eq!((r.call.ok, r.call.raw.as_str(), r.code), (true, "3\n", Some(0)), "{}", r.call.error);
         std::fs::write(&f, "#!/bin/sh\necho partial\nkill -9 $$\n").unwrap();
         let r = op_full(count, &[], &env, None, Caller::Agent);
-        assert!(!r.call.ok && r.call.error.contains("killed by signal") && r.signal == Some(9), "{:?}", (r.call.error, r.signal));
+        assert!(!r.call.ok && r.call.error.contains("killed by signal") && r.signal == Some(9) && !r.refused, "{:?}", (r.call.error, r.signal));
         let big = defaults::num("devswarm_act.output_cap_bytes") + 1024;
         std::fs::write(&f, format!("#!/bin/sh\nhead -c {big} /dev/zero | tr '\\0' x >&2\necho '{{\"count\":1}}'\n")).unwrap();
         let r = op_full(count, &[], &env, None, Caller::Agent);
