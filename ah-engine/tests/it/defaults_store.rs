@@ -294,16 +294,22 @@ fn a_broken_harness_without_lkg_loads_its_verified_store_object() {
 }
 
 #[test]
-fn a_valid_harness_edit_without_a_verified_source_never_becomes_lkg() {
+fn a_valid_harness_edit_without_a_verified_source_keeps_the_owner_bytes_in_harness_lkg() {
     let fixture = Fixture::new("harness-gap");
     let path = fixture.plugin().join("engine/defaults/harness/orca.toml");
     let mut bytes = std::fs::read(&path).unwrap();
     bytes.extend_from_slice(b"\n# owner edit before this harness reached the store\n");
-    std::fs::write(path, bytes).unwrap();
+    std::fs::write(path, &bytes).unwrap();
     let out = fixture.command(&["harness", "trust", "orca", "--json"]).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!fixture.object("harness/orca.toml").exists(), "an owner-edited harness cannot enter the shipped-byte store");
     let files = snapshot(&fixture.state());
-    assert!(!files.keys().any(|path| path.file_name().is_some_and(|name| name == "orca.toml")), "an edited harness with no verified source cannot become LKG");
+    let copies: Vec<_> = files.keys().filter(|path| path.file_name().is_some_and(|name| name == "orca.toml")).collect();
+    assert_eq!(copies.len(), 1, "the harness registry keeps its own LKG");
+    assert!(copies[0].starts_with(ah_engine::bootstrap::LKG_DIR));
+    assert_eq!(std::fs::read(fixture.state().join(copies[0])).unwrap(), bytes, "the harness LKG preserves the owner's exact bytes");
     assert!(files.keys().any(|path| path.file_name().is_some_and(|name| name == "devswarm.toml")), "verified harnesses still get LKG copies");
+    let out = fixture.hook();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!fixture.events().contains("defaults_no_pristine"), "a missing harness source must not degrade the engine defaults");
 }

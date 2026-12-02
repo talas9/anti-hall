@@ -278,7 +278,6 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
                 let fill = if filled.is_empty() { String::new() } else { serde_json::to_string(&filled).unwrap_or_default() };
                 // the edited copy validated: keep it as the last-known-good one (only when it changed)
                 if keep_lkg
-                    && (!shipped_names.contains(name.as_str()) || twin_bytes.is_some() || manifest.as_ref().is_some_and(|m| m.matches(&rel, &bytes)))
                     && layer == Layer::Edited
                     && let Some(d) = &lkg
                     && std::fs::read(d.join(&file)).ok().as_deref() != Some(bytes.as_slice())

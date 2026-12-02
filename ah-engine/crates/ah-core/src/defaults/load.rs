@@ -605,10 +605,20 @@ pub fn load_from(root: &Path, lkg_base: Option<&Path>, prev: Option<&Data>) -> R
     let print = files_print(root);
     let d = Dirs::new(root, lkg_base);
     let kinds: HashMap<&str, Kind> = super::required().iter().copied().collect();
+    let engine_files = [Layer::Pristine, Layer::Edited, Layer::Lkg]
+        .into_iter()
+        .find_map(|layer| d.dir(layer).and_then(|dir| d.files(layer, dir).ok()))
+        .unwrap_or_default();
     let no_pristine: Vec<String> = d
         .manifest
         .as_ref()
-        .map(|m| m.shipped_files().filter(|file| m.read_fallback(file).is_none()).map(str::to_string).collect())
+        .map(|m| {
+            m.shipped_files()
+                .filter(|file| *file == bootstrap::INDEX_FILE || engine_files.iter().any(|f| f.as_str() == *file))
+                .filter(|file| m.read_fallback(file).is_none())
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default();
     let mut first: Option<DefaultsError> = None;
     for base in [Layer::Edited, Layer::Lkg, Layer::Pristine] {
