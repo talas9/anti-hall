@@ -16085,6 +16085,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.events_file` | `harness/events.ndjson` |  |  | One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory. |
 | `harness.fail_exit` | `1` |  |  | Exit status of `harness trust` that could not record. |
 | `harness.file_ext` | `.toml` |  |  | The extension of a harness mapping file. |
+| `harness.forward_deny` | `8 items` |  |  | Glob patterns (`*` = any run) of environment names the harness seam never adds to the request-environment allowlist, whatever a harness file declares: secret-shaped names. Names in request_env.presence_only are dropped as well. Only a trusted harness file contributes names at all. |
 | `harness.home_prefix` | `~/` |  |  | The prefix that stands for the home directory in a harness file path. |
 | `harness.layer_edited` | `edited` |  |  | The word of the editable layer (engine/defaults/harness/). |
 | `harness.layer_lkg` | `lkg` |  |  | The word of the last-known-good layer. |
@@ -16103,6 +16104,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.probe_timeout_ms` | `5000` |  | ms | Timeout of a capability probe. |
 | `harness.record_derive_key` | `lifecycle_derive` |  |  | The [record] entry that names a derive script instead of a host field. |
 | `harness.record_map_name` | `record` |  |  | The parse map name that means: use this harness's [record] table. |
+| `harness.role_child` | `child` |  |  | The role name a caller inside a child workspace reports (ah.harness.role). |
+| `harness.role_primary` | `primary` |  |  | The role name the Primary (and any caller no harness serves) reports (ah.harness.role). |
 | `harness.schema_version` | `1` |  |  | The harness file format version this engine reads; a file declaring another version is rejected (and falls back to its twin). |
 | `harness.shell_bins` | `36 items` |  |  | Program names never accepted as a harness CLI, compared case-insensitively: shells and interpreters run their arguments as code, so a harness file naming one (or an override / saved path resolving to one) could run anything. A harness file whose [harness.bin].name is one of these is rejected; a resolved CLI path with one of these names is skipped. |
 | `harness.state_loaded` | `loaded` |  |  | The state word of a harness that loaded. |
