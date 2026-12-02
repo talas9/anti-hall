@@ -1232,6 +1232,11 @@ function detectHostCommandGuard(command, rules, depth) {
   }
   return null;
 }
+// Test entry (engine conformance rows, host_seat.rs): wrapperOptionEnd on each row; `grammar`/`max` replace the shipped table for the call. No guard calls it.
+function wrapperGrammarCases(args) {
+  if (args.grammar) wgCache = { gen: ah.cfgGen(), g: { rows: new Map(Object.keys(args.grammar).map((n) => [n, args.grammar[n]])), max: args.max } };
+  try { return args.rows.map((r) => wrapperOptionEnd(r.words, r.i, r.raws)); } finally { wgCache = { gen: -1, g: null }; }
+}
 function hostGuardCases(args) { cmdTables(); return args.cmds.map((c) => detectHostCommandGuard(c, args.rules)); }
 
 function buildHostCommandReason(hit) {
