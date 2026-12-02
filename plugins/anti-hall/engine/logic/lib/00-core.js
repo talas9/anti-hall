@@ -2012,6 +2012,47 @@ var wideWalk = {
 // per-file size limit (ah-engine/tests/plugin-dir-limits.toml). Globals of the shared context, like the other lib files.
 'use strict';
 
+// The shared xargs option model (git.xargs_* keys): walks the option words of an xargs call and returns the index of the first
+// word of the command it runs plus the replacement strings it declares. Used by git.js and command.js so both read the same options.
+function xargsOptionEnd(words, m) {
+  let i = 0;
+  const repls = [];
+  while (i < words.length) {
+    const w = words[i];
+    if (w === '--') { i++; break; }
+    if (w === '-' || !w.startsWith('-')) break;
+    i++;
+    if (w.startsWith('--')) {
+      if (w.startsWith('--replace')) repls.push(w.startsWith('--replace=') ? w.slice(10) : '{}');
+      if (w.indexOf('=') >= 0) continue;
+      const name = w.slice(2);
+      if (m.longOther.includes(name) || m.longReq.includes(name)) {
+        if (m.longReq.includes(name)) i++;
+        continue;
+      }
+      if (m.longReq.some((o) => o.startsWith(name)) && !m.longOther.some((o) => o.startsWith(name))) i++;
+      continue;
+    }
+    for (let k = 1; k < w.length; k++) {
+      const ch = w[k];
+      if (m.shortOpt.includes(ch)) {
+        if (ch === 'i') repls.push(w.slice(k + 1) || '{}');
+        break;
+      }
+      if (m.shortReq.includes(ch)) {
+        const val = k < w.length - 1 ? w.slice(k + 1) : (words[i] || '');
+        if (k === w.length - 1) i++;
+        if ((ch === 'I' || ch === 'J') && val) repls.push(val);
+        break;
+      }
+    }
+  }
+  return { idx: i, repls: repls };
+}
+function xargsModel() {
+  return { shortReq: ah.cfg('git.xargs_short_req'), shortOpt: ah.cfg('git.xargs_short_opt'), longReq: ah.cfg('git.xargs_long_req'), longOther: ah.cfg('git.xargs_long_other') };
+}
+
 function cmdSet(k) { return new Set(ah.cfg(k)); }
 
 function cmdRe(src, flags) {
@@ -2050,7 +2091,7 @@ function cmdBuildTables() {
   t.stashGlobalValue = cmdSet('command.stash_global_value_opts'); t.stashPushValue = cmdSet('command.stash_push_value_flags');
   t.fileReadVerbs = cmdSet('command.file_read_verbs'); t.patternFirstVerbs = cmdSet('command.pattern_first_verbs');
   t.wrappers = cmdSet('command.wrappers'); t.sudoValue = cmdSet('command.sudo_value_flags'); t.timeoutValue = cmdSet('command.timeout_value_flags');
-  t.niceValue = cmdSet('command.nice_value_flags'); t.taskpolicyValue = cmdSet('command.taskpolicy_value_flags');
+  t.envValue = cmdSet('command.env_value_flags'); t.niceValue = cmdSet('command.nice_value_flags'); t.taskpolicyValue = cmdSet('command.taskpolicy_value_flags');
   t.shellVerbs = cmdSet('command.shell_verbs'); t.testKeywords = cmdSet('command.test_keywords');
   t.nodeEvalFlags = cmdSet('command.node_eval_flags'); t.nodeEvalDeny = ah.cfg('command.node_eval_deny').map(function (s) { return cmdRe(s); });
   t.nodeSafeBracket = new RegExp(ah.cfg('command.node_eval_safe_bracket'), 'g'); t.nodeFsCall = new RegExp(ah.cfg('command.node_fs_method_call'), 'g'); t.nodeFsRead = cmdSet('command.node_fs_read_allowlist');

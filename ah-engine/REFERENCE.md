@@ -1495,6 +1495,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.eg_plan_mode` | `plan` |  |  | The permission mode in which non-source files may be edited. |
 | `command.eg_plans_rel` | `.claude/plans` |  |  | The host's plan directory under the home directory. |
 | `command.eg_project_deny_segments` | `.git, .anti-hall, .claude, .codex, .husky, .githooks` |  |  | Path segments the per-project edit allowlist never reaches. |
+| `command.env_value_flags` | `7 items` |  |  | env options that take a separate value. |
 | `command.file_read_verbs` | `12 items` |  |  | Verbs that read file contents (the raw DevSwarm inbox read guard). |
 | `command.gcloud_boolean_flags` | `--quiet, --uri` |  |  | gcloud flags without a value the read-only grammar accepts. |
 | `command.gcloud_inspect_verbs` | `describe, list, get, get-value, view, read` |  |  | gcloud command-path verbs that read only. |
@@ -1529,6 +1530,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.heavy_verbs` | `63 items` |  |  | Effective verbs that are always heavy in the main thread. |
 | `command.home_managed_dirs` | `9 items` |  |  | Directories under the home directory that hold managed tool installs: a script run from there is not work. |
 | `command.home_personal_dirs` | `.local/bin, Library, .claude/plugins` |  |  | Directories under the home directory that hold personal tools: an old script run from there is not work. |
+| `command.hostcmd_false_values` | `false, 0, no, off, ` |  |  | Values that turn a `--flag=value` off (`--peek=false` is not a peek). Compared lowercase. |
 | `command.hostcmd_guard` | `host-command-guard` |  |  | The skip id and message id of the host-command guard (a harness other than DevSwarm: its [guards] verb lists). |
 | `command.inbox_cmd_setting` | `6 entries` |  |  | devswarm.inboxCmd: a consumer-configured command to read pending mesh messages (no default). |
 | `command.inline_other_flags` | `-e, -E` |  |  | The inline-code flags of perl, ruby and node. |
@@ -1583,13 +1585,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.msg_heavy_suite_place` | ` Run the full test suite once, in a single dedicated run, not repeatedly in t...` |  |  | Added to the allowed text of a heavy-command block: where a full test suite should run (#621). Plain words, no internal jargon. |
 | `command.msg_heavy_what` | `{kind}{detail} can't run in the main thread.` |  |  | Heading of the heavy-command block ({kind} and {detail} are the next two texts). |
 | `command.msg_heavy_why` | `Its raw output would flood the main conversation.` |  |  | Why a heavy command is blocked. |
-| `command.msg_hostcmd_consuming_instead` | `read the inbox through the mesh CLI, or add a peek flag where the host has one.` |  |  | What to do instead of a blocked consuming read. |
+| `command.msg_hostcmd_consuming_instead` | `read the inbox through the mesh CLI, or add the host's peek flag (a bare flag...` |  |  | What to do instead of a blocked consuming read of the host's queue. |
 | `command.msg_hostcmd_consuming_what` | ``{cmd}` consumes the host's message queue.` |  |  | Heading of the consuming-read block of the host-command guard. {cmd} is the matched verb phrase. |
 | `command.msg_hostcmd_consuming_why` | `It marks messages read, so the durable inbox loses them.` |  |  | Why a consuming read is blocked. |
-| `command.msg_hostcmd_destructive_instead` | `ask the owner to run it, or use the mesh CLI, which archives and recovers wor...` |  |  | What to do instead of a blocked destructive host command. |
+| `command.msg_hostcmd_destructive_instead` | `leave live work running; ask the owner before removing or interrupting it.` |  |  | What to do instead of a blocked destructive host command. |
 | `command.msg_hostcmd_destructive_what` | ``{cmd}` is blocked.` |  |  | Heading of the destructive block of the host-command guard. {cmd} is the matched verb phrase. |
 | `command.msg_hostcmd_destructive_why` | `It removes or interrupts live work and cannot be undone.` |  |  | Why a destructive host command is blocked. |
-| `command.msg_hostcmd_focus_instead` | `use the mesh CLI or a headless host command that does not raise a window.` |  |  | What to do instead of a blocked focus-stealing host command. |
+| `command.msg_hostcmd_flagged_instead` | `drop the flag that marks messages handled and read the inbox through the mesh...` |  |  | What to do instead of a blocked consuming read whose matched entry names a flag (such as --ack): a peek flag does not lift it. |
+| `command.msg_hostcmd_focus_instead` | `work headless; ask the owner before bringing a host window to the front.` |  |  | What to do instead of a blocked focus-stealing host command. |
 | `command.msg_hostcmd_focus_what` | ``{cmd}` is blocked.` |  |  | Heading of the focus-steal block of the host-command guard. {cmd} is the matched verb phrase. |
 | `command.msg_hostcmd_focus_why` | `It pulls the host window to the front and interrupts the owner.` |  |  | Why a focus-stealing host command is blocked. |
 | `command.msg_hostcmd_override` | `skip the host-command guard only on the owner's explicit instruction` |  |  | The override of the host-command block. |
@@ -1701,7 +1704,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `docs.external_flags` | `32 items` |  |  | Flags that appear as string literals in the engine's source but belong to other programs it runs (git, gh, cargo, node, claude, hivecontrol) or to the thin client (`ah-hook`), so the flag drift test does not ask for a `[flag.*]` entry. |
+| `docs.external_flags` | `33 items` |  |  | Flags that appear as string literals in the engine's source but belong to other programs it runs (git, gh, cargo, node, claude, hivecontrol) or to the thin client (`ah-hook`), so the flag drift test does not ask for a `[flag.*]` entry. |
 
 ### telemetry.toml / telemetry
 
@@ -16078,7 +16081,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_failed` | `host call failed (status {status}): {stderr}` |  |  | A host call that failed without a matching error rule. Placeholders: {status}, {stderr}. |
 | `harness.err_guards_cli` | `{file}: [guards] has rules but no cli_verbs` |  |  | Guard rules without cli_verbs (no command to anchor them to). Placeholders: {file}. |
 | `harness.err_guards_entry` | `{file}: [guards] {key}: entry {entry} must be plain words` |  |  | An empty or blank [guards] entry, or one with a shell metacharacter or a path separator. Placeholders: {file}, {key}, {entry}. |
-| `harness.err_guards_flag` | `{file}: [guards] consuming_read_safe_flags: {entry} is not a flag` |  |  | A consuming_read_safe_flags entry that is not a flag (a word starting with a dash). Placeholders: {file}, {entry}. |
+| `harness.err_guards_flag` | `{file}: [guards] {key}: {entry} is not a flag` |  |  | A flag-list entry (harness.guard_flag_keys) that is not a flag (a word starting with a dash). Placeholders: {file}, {key}, {entry}. |
 | `harness.err_guards_key` | `{file}: [guards] {key} is not a guards key` |  |  | A [guards] key outside harness.guard_keys. Placeholders: {file}, {key}. |
 | `harness.err_ident` | `{file}: source {source}: identifier {name} may not hold a quote or a NUL` |  |  | A SQLite identifier holding a quote or NUL. Placeholders: {file}, {source}, {name}. |
 | `harness.err_identity` | `{file}: {at}: needs `env`, or `op` with `field`` |  |  | An identity or role source that names neither an env variable nor an op with a field. Placeholders: {file}, {at}. |
@@ -16126,9 +16129,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.fill_sections` | `sources, record` |  |  | The top-level harness-file sections whose missing keys an edited or last-known-good harness file takes from its pristine twin on load (purely additive data, so a pre-upgrade edited file still gets the new entries). Every other section (ops, guards, detect, legacy, ...) is the owner's as written: a key the owner deleted there stays deleted. The trust hash of a filled file covers the filled values too. |
 | `harness.forward_deny` | `8 items` |  |  | Glob patterns (`*` = any run) of environment names the harness seam never adds to the request-environment allowlist, whatever a harness file declares: secret-shaped names. Names in request_env.presence_only are dropped as well. Only a trusted harness file contributes names at all. |
 | `harness.guard_cli_key` | `cli_verbs` |  |  | The [guards] key that names the CLI verbs a guarded command starts with. |
-| `harness.guard_keys` | `consuming_read, consuming_read_safe_flags, destructive, focus_steal, cli_verbs` |  |  | The keys a harness file's [guards] may hold: the verb lists of the command-text guards, the safe flags of a consuming read and the CLI verbs a guarded command starts with. |
+| `harness.guard_flag_keys` | `consuming_read_safe_flags, value_flags` |  |  | The [guards] keys whose entries must be flags (a word starting with a dash): the safe flags of a consuming read and the flags that take a separate value. |
+| `harness.guard_keys` | `consuming_read, consuming_read_safe_flags, value_flags, destructive, focus_st...` |  |  | The keys a harness file's [guards] may hold: the verb lists of the command-text guards, the safe flags of a consuming read, the flags that take a separate value and the CLI verbs a guarded command starts with. |
 | `harness.guard_rule_keys` | `consuming_read, destructive, focus_steal` |  |  | The [guards] keys whose entries are verb phrases a command is matched against (each needs cli_verbs). |
-| `harness.guard_safe_key` | `consuming_read_safe_flags` |  |  | The [guards] key that lists the flags making a consuming read a peek. |
 | `harness.home_prefix` | `~/` |  |  | The prefix that stands for the home directory in a harness file path. |
 | `harness.layer_edited` | `edited` |  |  | The word of the editable layer (engine/defaults/harness/). |
 | `harness.layer_lkg` | `lkg` |  |  | The word of the last-known-good layer. |

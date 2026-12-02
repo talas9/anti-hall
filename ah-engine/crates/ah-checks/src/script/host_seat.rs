@@ -232,12 +232,54 @@ mod tests {
             ("orca open", Some("focus_steal")),
             ("orca --help", None),
             ("orca orchestration check --help", None),
+            ("orca worktree rm --help", None),
+            ("orca worktree rm -h", None),
+            ("orca worktree rm --body --help --worktree x", Some("destructive")),
+            ("orca orchestration check --ack --help", Some("consuming_read")),
+            ("orca worktree rm --worktree x -- --help", Some("destructive")),
+            ("xargs -n 1 printf %s", None),
+            ("env -u VAR orca worktree rm --worktree x", Some("destructive")),
+            ("env -C /tmp -u VAR orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -n 1 orca worktree rm --worktree x", Some("destructive")),
+            ("env -P /usr/bin orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -J % orca worktree rm --worktree %", Some("destructive")),
+            ("xargs -R 1 orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -i orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -l orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -e orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -I {} orca worktree rm --worktree {}", Some("destructive")),
+            ("xargs --replace orca worktree rm --worktree x", Some("destructive")),
+            ("xargs --process-slot-var V orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -0I {} orca worktree rm --worktree {}", Some("destructive")),
+            ("xargs -tn 1 orca worktree rm --worktree x", Some("destructive")),
+            ("xargs --max-lines=1 orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -I{} orca worktree rm --worktree {}", Some("destructive")),
+            ("env -S 'orca worktree rm --worktree x'", Some("destructive")),
+            ("env --split-string='orca worktree rm --worktree x'", Some("destructive")),
+            ("env -S'orca worktree rm --worktree x'", Some("destructive")),
+            ("env -S 'orca worktree list'", None),
+            ("'orca' worktree rm --worktree x", Some("destructive")),
+            ("true && env -u X orca worktree rm --worktree y", Some("destructive")),
             ("/Applications/Orca.app/Contents/Resources/bin/orca --json orchestration check", Some("consuming_read")),
             ("bash -c 'orca worktree rm --worktree x'", Some("destructive")),
             ("grep 'orca orchestration check' docs/KB.md", None),
             ("echo ok; orca orchestration check", Some("consuming_read")),
             ("orca orchestration send --to x", None),
             ("orca worktree list", None),
+            ("orca orchestration check --all --ack x", Some("consuming_read")),
+            ("orca orchestration check --peek=false", Some("consuming_read")),
+            ("orca orchestration check --peek=0", Some("consuming_read")),
+            ("orca orchestration check -- --peek", Some("consuming_read")),
+            ("orca orchestration check --types --peek", Some("consuming_read")),
+            ("orca orchestration check --types a,b --peek", None),
+            ("orca orchestration check --json --peek", None),
+            (r#"orca orchestration send --to x --body "don't run orca worktree rm""#, None),
+            (r#"orca orchestration send --to x --body "please orca open the file""#, None),
+            ("orca orchestration check --peek --wait", None),
+            ("ORCA_HOME=/x/orca orca worktree rm --worktree x", Some("destructive")),
+            ("sudo -u orca orca worktree rm --worktree x", Some("destructive")),
+            ("orca orchestration check --terminal -- --peek", Some("consuming_read")),
+            (r#"orca orchestration send --to x --body "--activate""#, None),
         ];
         let cmds: Vec<&str> = table.iter().map(|(c, _)| *c).collect();
         let got = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": cmds, "rules": guards})).expect("hostGuardCases answered");
@@ -248,5 +290,8 @@ mod tests {
         let reg = crate::harness::load::current();
         let ds = &reg.get("devswarm").unwrap().file.guards;
         assert!(ds.get("cli_verbs").is_some_and(|v| v.iter().any(|x| x == "hivecontrol")));
+        // ...so the generic matcher skips a DevSwarm command here (its cli verb is not in orca's cli_verbs): the mainFlow skip is proven by the null
+        let skipped = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": ["hivecontrol workspace message-parent --body x"], "rules": guards})).expect("answered");
+        assert!(skipped[0].is_null(), "{}", skipped[0]);
     }
 }

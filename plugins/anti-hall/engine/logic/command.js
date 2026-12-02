@@ -1158,42 +1158,71 @@ function detectHivectlMessageSend(command, depth) {
 }
 
 // Host-command guard (#1106 B5): a generic matcher driven by the serving harness's [guards] lists (ah.harness.guards()). `rules` is that map:
-// `cli_verbs` anchors a segment (the same effectiveVerb command-position rule as the DevSwarm detectors), then each entry of `destructive`,
-// `focus_steal` and `consuming_read` is a phrase of argv words that may be separated by flags (`orca --json orchestration check`). An
-// entry word starting with a dash is a flag that must be present (`--ack`). A consuming read holds unless a `consuming_read_safe_flags`
-// flag is present, except an entry that itself names a flag, which holds whatever else is there. A --help / -h segment never holds.
-// Returns { kind: 'destructive' | 'focus_steal' | 'consuming_read', entry } or null. Unwraps bash -c, eval and substitutions like the others.
-function hostGuardRe(entry, cliAlt) {
-  const words = String(entry).split(/\s+/).filter(Boolean), pos = words.filter((w) => w[0] !== '-'), flags = words.filter((w) => w[0] === '-');
-  const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return { re: pos.length ? new RegExp('\\b(?:' + cliAlt + ')\\s+(?:-\\S+\\s+)*' + pos.map((w, i) => (i ? '\\s+(?:-\\S+\\s+)*' : '') + esc(w)).join('') + '(?=\\s|$)', 'i') : null, flags };
+// `cli_verbs` anchors a segment (the same effectiveVerb command-position rule as the DevSwarm detectors). The argv words AFTER the cli word are
+// then matched in order: each entry of `destructive`, `focus_steal` and `consuming_read` is a phrase whose words must follow the cli word
+// directly, separated only by flags (`orca --json orchestration check`), so words inside a message body or later arguments never match. An entry
+// word starting with a dash is a flag that must be present (`--ack`). A consuming read holds unless a `consuming_read_safe_flags` flag is
+// present, except an entry that itself names a flag, which holds whatever else is there. A flag counts only before a `--` separator, never as the
+// value of a `value_flags` flag, and never as `--flag=false|0|no|off`. A real --help / -h option (same flag rules) never holds.
+// Returns { kind: 'destructive' | 'focus_steal' | 'consuming_read', entry, flagged } or null. Unwraps bash -c, eval and substitutions like the others.
+function hostGuardSplit(entry) {
+  const words = String(entry).split(/\s+/).filter(Boolean);
+  return { pos: words.filter((w) => w[0] !== '-'), flags: words.filter((w) => w[0] === '-') };
 }
-function hostGuardHasFlag(toks, flag) { return toks.some((t) => t === flag || t.startsWith(flag + '=')); }
+function hostGuardIsFlag(t) { return t.length > 1 && t[0] === '-'; }
+// The index after the flags (and the values of the value-taking ones) starting at i.
+function hostGuardSkipFlags(toks, i, valueFlags) {
+  while (i < toks.length && hostGuardIsFlag(toks[i]) && toks[i] !== '--') i += 1 + (toks[i].indexOf('=') < 0 && valueFlags.indexOf(toks[i]) >= 0 && toks[i + 1] !== '--' ? 1 : 0);
+  return i;
+}
+function hostGuardPhrase(toks, pos, valueFlags) {
+  let i = 0;
+  for (const w of pos) {
+    i = hostGuardSkipFlags(toks, i, valueFlags);
+    if (i >= toks.length || toks[i].toLowerCase() !== w.toLowerCase()) return false;
+    i++;
+  }
+  return true;
+}
+function hostGuardHasFlag(toks, flag, valueFlags) {
+  const off = ah.cfg('command.hostcmd_false_values');
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t === '--') return false;
+    if (!hostGuardIsFlag(t)) continue;
+    const eq = t.indexOf('=');
+    if (eq < 0) { if (t === flag) return true; if (valueFlags.indexOf(t) >= 0 && toks[i + 1] !== '--') i++; continue; }
+    if (t.slice(0, eq) === flag && off.indexOf(t.slice(eq + 1).toLowerCase()) < 0) return true;
+  }
+  return false;
+}
 function detectHostCommandGuard(command, rules, depth) {
   if (typeof command !== 'string' || !command.trim() || !rules || typeof rules !== 'object') return null;
   const cli = Array.isArray(rules.cli_verbs) ? rules.cli_verbs : [];
   if (!cli.length) return null;
   const d = typeof depth === 'number' ? depth : 0;
-  const safe = Array.isArray(rules.consuming_read_safe_flags) ? rules.consuming_read_safe_flags : [];
-  const order = ['destructive', 'focus_steal', 'consuming_read'];
+  const list = (k) => (Array.isArray(rules[k]) ? rules[k] : []);
+  const safe = list('consuming_read_safe_flags'), valueFlags = list('value_flags');
   let found = null;
   for (const seg of splitSegments(command)) {
     const dequoted = dequoteSegment(seg);
-    if (cli.indexOf(effectiveVerb(dequoted)) >= 0 && !hivectlSegmentHasHelpFlag(seg)) {
-      const toks = tokenizeQuoted(dequoted);
-      for (const kind of order) {
-        for (const entry of (Array.isArray(rules[kind]) ? rules[kind] : [])) {
-          const m = hostGuardRe(entry, cli.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'));
-          if (!m.flags.length && !m.re) continue;
-          if (m.re && !m.re.test(dequoted)) continue;
-          if (!m.flags.every((f) => hostGuardHasFlag(toks, f))) continue;
-          if (kind === 'consuming_read' && !m.flags.length && safe.some((f) => hostGuardHasFlag(toks, f))) continue;
-          return { kind, entry };
+    if (cli.indexOf(effectiveVerb(dequoted)) >= 0) {
+      const all = tokenizeQuoted(seg);
+      const toks = all.slice(effectiveVerbIndex(all) + 1);
+      if (hostGuardHasFlag(toks, '--help', valueFlags) || hostGuardHasFlag(toks, '-h', valueFlags)) continue;
+      for (const kind of ['destructive', 'focus_steal', 'consuming_read']) {
+        for (const entry of list(kind)) {
+          const m = hostGuardSplit(entry);
+          if (!m.flags.length && !m.pos.length) continue;
+          if (m.pos.length && !hostGuardPhrase(toks, m.pos, valueFlags)) continue;
+          if (!m.flags.every((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
+          if (kind === 'consuming_read' && !m.flags.length && safe.some((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
+          return { kind, entry, flagged: m.flags.length > 0 };
         }
       }
     }
     if (d < T.maxDepth) {
-      for (const payload of [extractShellCPayload(seg), extractEvalPayload(seg)]) {
+      for (const payload of [extractShellCPayload(seg), extractEvalPayload(seg), extractEnvSplitPayload(seg)]) {
         if (payload) { found = detectHostCommandGuard(payload, rules, d + 1); if (found) return found; }
       }
     }
@@ -1207,7 +1236,7 @@ function hostGuardCases(args) { cmdTables(); return args.cmds.map((c) => detectH
 
 function buildHostCommandReason(hit) {
   const t = hit.kind === 'consuming_read'
-    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), ah.cfg('command.msg_hostcmd_consuming_instead')]
+    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), hit.flagged ? ah.cfg('command.msg_hostcmd_flagged_instead') : ah.cfg('command.msg_hostcmd_consuming_instead')]
     : hit.kind === 'destructive'
       ? [ah.cfg('command.msg_hostcmd_destructive_what'), ah.cfg('command.msg_hostcmd_destructive_why'), ah.cfg('command.msg_hostcmd_destructive_instead')]
       : [ah.cfg('command.msg_hostcmd_focus_what'), ah.cfg('command.msg_hostcmd_focus_why'), ah.cfg('command.msg_hostcmd_focus_instead')];
@@ -1568,6 +1597,13 @@ function effectiveVerb(segment) {
 }
 function effectiveVerbRaw(segment) {
   const tokens = segment.trim().split(RX28).filter(Boolean);
+  const idx = effectiveVerbIndex(tokens);
+  if (idx >= tokens.length) return '';
+  // Strip Windows/Unix path separators on the verb (/usr/bin/npm, \git -> npm/git).
+  return basename(tokens[idx]).toLowerCase();
+}
+// The index in `tokens` of the verb effectiveVerb names (tokens.length when there is none).
+function effectiveVerbIndex(tokens) {
   let idx = 0;
   // Skip leading VAR=value assignments (FOO=1 docker build .).
   while (idx < tokens.length && RX29.test(tokens[idx])) idx++;
@@ -1590,7 +1626,11 @@ function effectiveVerbRaw(segment) {
       }
     } else if (word === 'env') {
       while (idx < tokens.length &&
-             (RX29.test(tokens[idx]) || tokens[idx].startsWith('-'))) idx++;
+             (RX29.test(tokens[idx]) || tokens[idx].startsWith('-'))) {
+        const f = tokens[idx]; idx++;
+        if (f === '--') break;
+        if (T.envValue.has(f) && idx < tokens.length) idx++;
+      }
     } else if (word === 'timeout') {
       while (idx < tokens.length && tokens[idx].startsWith('-')) {
         const f = tokens[idx]; idx++;
@@ -1613,14 +1653,11 @@ function effectiveVerbRaw(segment) {
             idx < tokens.length && !tokens[idx].startsWith('-')) idx++;
       }
     } else if (word === 'xargs') {
-      // xargs [-n N] [-I repl] [-P N] ... command. Best-effort: skip leading
-      // flag tokens so the wrapped runner (e.g. `xargs pytest`) is found.
-      while (idx < tokens.length && tokens[idx].startsWith('-')) idx++;
+      // xargs options: the shared model (git.xargs_*) finds where the wrapped command starts.
+      idx += xargsOptionEnd(tokens.slice(idx), xargsModel()).idx;
     }
   }
-  if (idx >= tokens.length) return '';
-  // Strip Windows/Unix path separators on the verb (/usr/bin/npm, \git -> npm/git).
-  return basename(tokens[idx]).toLowerCase();
+  return idx;
 }
 
 // Neutralize the CONTENTS of single- and double-quoted string literals in a
@@ -2350,6 +2387,30 @@ function extractShellCPayloadRaw(segment) {
     }
   }
   return '';
+}
+
+// `env -S VALUE` / `--split-string VALUE` / `-SVALUE` / `--split-string=VALUE`: env splits VALUE
+// into the command it runs (the rest of the words follow it). Returns that command string, or ''.
+function extractEnvSplitPayload(segment) {
+  return cmdMemo('envs:' + segment, function () {
+    const tokens = tokenizeQuoted(segment);
+    let i = 0;
+    while (i < tokens.length && basename(tokens[i]).toLowerCase() !== 'env') {
+      if (!(RX29.test(tokens[i]) || tokens[i].startsWith('-') || T.wrappers.has(basename(tokens[i]).toLowerCase()))) return '';
+      i++;
+    }
+    for (i++; i < tokens.length; i++) {
+      const f = tokens[i];
+      if (f === '--' || !(f.startsWith('-') || RX29.test(f))) return '';
+      let val = null;
+      if (f === '-S' || f === '--split-string') val = i + 1 < tokens.length ? tokens[++i] : '';
+      else if (f.startsWith('--split-string=')) val = f.slice('--split-string='.length);
+      else if (f.startsWith('-S')) val = f.slice(2);
+      if (val !== null) return [val].concat(tokens.slice(i + 1)).join(' ');
+      if (T.envValue.has(f)) i++;
+    }
+    return '';
+  });
 }
 
 // If a segment is `eval <payload>`, return the payload as a COMMAND string to be
