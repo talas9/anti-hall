@@ -479,12 +479,20 @@ fn merge_runs_check_merge_then_merge_into_source_once_per_request() {
     assert_eq!(r.actions(), vec![vec!["workspace", "check-merge"], vec!["workspace", "merge-into-source", "--squash"]]);
 }
 
+/// An engine poke template (the shipped one is empty): `workspace wake <id>`, with `wake` an allowed verb.
+fn engine_poke_template() {
+    let mut verbs: Vec<Value> = crate::defaults::list("devswarm_act.verbs").into_iter().map(|v| json!(v)).collect();
+    verbs.push(json!("wake:"));
+    crate::defaults::set_overlay(&[("devswarm_act.verbs", json!(verbs)), ("devswarm_act.argv_poke", json!(["workspace", "wake", "{id}"]))]);
+}
+
 fn stale_facts(attempts: u64, nudged_at: Option<i64>, nudge: bool) -> Value {
-    json!({"id": "ws-1", "status": "stale", "nudgeAttempts": attempts, "nudgedAt": nudged_at, "nudgeArgv": if nudge { json!(["/bin/echo", "wake"]) } else { Value::Null }, "escalateArgv": ["/bin/echo", "help"]})
+    json!({"id": "ws-1", "status": "stale", "nudgeAttempts": attempts, "nudgedAt": nudged_at, "nudgeArgv": if nudge { json!(["workspace", "wake", "ws-1"]) } else { Value::Null }, "escalateArgv": ["/bin/echo", "help"]})
 }
 
 #[test]
 fn a_stale_workspace_is_poked_then_escalated_once() {
+    engine_poke_template();
     let d = scratch("poke");
     let mut live = Fixture::new().with("poke-or-escalate:ws-1", vec![stale_facts(0, None, true)]);
     live.stale = vec!["ws-1".into()];
@@ -492,12 +500,15 @@ fn a_stale_workspace_is_poked_then_escalated_once() {
     let a = act(&d, &live, &r);
     let out = a.poke_sweep();
     assert_eq!((out[0].kind.as_str(), out[0].word), ("poke", Word::Done));
-    assert_eq!(r.calls.borrow().last().unwrap().bin.as_deref(), Some("/bin/echo"));
+    let last = r.calls.borrow().last().unwrap().clone();
+    assert_eq!((last.bin, last.args), (None, vec!["workspace".to_string(), "wake".into(), "ws-1".into()]), "the configured hivecontrol, the engine's template");
     assert_eq!(a.poke_sweep()[0].word, Word::Skipped, "poke:ws-1:1 is done");
-    // cooldown not elapsed after one attempt: escalate (not a second poke)
+    // cooldown not elapsed after one attempt: escalate (not a second poke), running no command
     live.facts.borrow_mut().insert("poke-or-escalate:ws-1".into(), vec![stale_facts(1, Some(NOW - 1000), true)]);
+    let n = r.calls.borrow().len();
     let e = a.poke_sweep();
     assert_eq!((e[0].kind.as_str(), e[0].word), ("escalate", Word::Done));
+    assert_eq!(r.calls.borrow().len(), n, "an escalation runs no command, not even one the facts carry");
     assert_eq!(a.poke_sweep()[0].word, Word::Skipped, "escalate is terminal");
     // attempts exhausted and no nudge command at all: escalate
     let d2 = scratch("poke2");
@@ -508,10 +519,32 @@ fn a_stale_workspace_is_poked_then_escalated_once() {
     assert_eq!(act(&d2, &live2, &Scripted::new()).poke_sweep()[0].kind, "escalate");
 }
 
-/// A poke is sent through the parent workspace: `hivecontrol workspace message-child` resolves the sender from the working directory,
-/// so a poke run with no directory failed ("Not in a git repository", "not a child of this workspace"). The decision names it.
+/// A poke argv that is not the engine's own template for the workspace (a descriptor's command reaching the facts) is refused
+/// before anything runs, with or without a template configured.
+#[test]
+fn a_poke_argv_that_is_not_the_engines_template_never_runs() {
+    for configured in [false, true] {
+        if configured {
+            engine_poke_template();
+        }
+        for (i, argv) in [json!(["/bin/echo", "wake"]), json!(["workspace", "wake", "ws-2"]), json!(["workspace", "archive", "ws-1"])].into_iter().enumerate() {
+            let d = scratch(&format!("poke-foreign-{configured}-{i}"));
+            let mut facts = stale_facts(0, None, true);
+            facts["nudgeArgv"] = argv.clone();
+            let mut live = Fixture::new().with("poke-or-escalate:ws-1", vec![facts]);
+            live.stale = vec!["ws-1".into()];
+            let r = Scripted::new();
+            let out = act(&d, &live, &r).poke_sweep();
+            assert_eq!((out[0].kind.as_str(), out[0].word), ("poke", Word::Refused), "{argv}: {}", out[0].json());
+            assert!(r.actions().is_empty() && r.calls.borrow().iter().all(|c| c.bin.is_none()), "{argv}: nothing ran");
+        }
+    }
+}
+
+/// A poke is sent through the parent workspace (the sender is resolved from the working directory). The decision names it.
 #[test]
 fn a_poke_runs_in_the_parent_workspace_directory() {
+    engine_poke_template();
     let d = scratch("poke-cwd");
     let mut facts = stale_facts(0, None, true);
     facts["parentCwd"] = json!("/work/parent");

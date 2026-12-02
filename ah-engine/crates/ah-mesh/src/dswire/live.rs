@@ -172,11 +172,17 @@ impl RtLive<'_> {
         })
     }
 
-    /// The poke / escalate facts of a stale workspace (see the decision script's `dsPokeOrEscalate`). The commands are the
-    /// descriptor's own argv arrays, run as Node's `defaultFireCommand` runs them.
+    /// The poke / escalate facts of a stale workspace (see the decision script's `dsPokeOrEscalate`). A descriptor's command
+    /// fields are never run: one only opts the workspace in to the engine's own poke ([`crate::dsact::pokecmd`]); an escalation
+    /// runs no command.
     fn nudge_facts(&self, id: &str) -> Option<Value> {
         let desc: Desc = facts::descriptors(&self.home).into_iter().find(|d| d.id == id)?;
-        let (nudge, escalate) = (desc.nudge, desc.escalate);
+        let keys = defaults::raw("devswarm_wire.desc_keys");
+        let legacy: Vec<&str> =
+            [(desc.nudge.is_some(), keys.str_field("nudge")), (desc.escalate.is_some(), keys.str_field("escalate"))].into_iter().filter_map(|(on, k)| on.then_some(k)).collect();
+        crate::dsact::pokecmd::note_legacy(&self.home, id, &legacy, self.now);
+        let nudge = desc.nudge.as_ref().and_then(|_| crate::dsact::pokecmd::poke_argv(id));
+        let escalate: Option<Vec<String>> = None;
         let st = super::nudges::get(&self.state_dir, id);
         // one cooldown between a poke and the next decision about the workspace: the periodic sweep is shorter than the cooldown,
         // and without this it would escalate a workspace it poked a minute ago (Node's liveness verdict is not `stale` again
