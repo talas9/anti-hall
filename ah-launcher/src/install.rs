@@ -603,6 +603,15 @@ pub fn run(
 
     let engine_bin = state.join("bin").join(&c.member_engine);
     let hook_bin = state.join("bin").join(&c.member_hook);
+    let materialize = || {
+        let args = vec![engine_bin.display().to_string(), "config".to_string(), "materialize".to_string()];
+        let (root_env, dir_env) = (s.text("env.plugin_root"), s.text("env.dir"));
+        let mut envs = vec![(dir_env.as_str(), state)];
+        if let Some(root) = plugin_root {
+            envs.push((root_env.as_str(), root));
+        }
+        let _ = run_limited(&args, &envs, None, limit, c.kill_grace, c.poll);
+    };
     let marker = state.join(&c.file_marker);
     let m = first_fields(&marker);
     let mark = |i: usize| m.get(i).map(String::as_str).unwrap_or("");
@@ -633,6 +642,7 @@ pub fn run(
         return r.failed("not_replaceable");
     }
     if engine_bin.exists() && format!("{} {}", mark(0), mark(1)) == want {
+        materialize();
         return 0; // this archive is what is installed
     }
     let attempt = state.join(&c.file_attempt);
@@ -846,12 +856,7 @@ pub fn run(
         // keeps the automatic form from fetching the archive again at every session
         return r.failed("not_replaceable");
     }
-    let args = vec![engine_bin.display().to_string(), "config".to_string(), "materialize".to_string()];
-    let mut envs = vec![(dir_env.as_str(), state)];
-    if let Some(root) = plugin_root {
-        envs.push((root_env.as_str(), root));
-    }
-    let _ = run_limited(&args, &envs, None, limit, c.kill_grace, c.poll);
+    materialize();
     r.rec(
         "installed",
         &[

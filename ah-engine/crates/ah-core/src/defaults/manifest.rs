@@ -58,12 +58,17 @@ impl Manifest {
 
     /// Read a complete manifest. Malformed or duplicate entries reject the manifest in full.
     pub fn load(root: &Path) -> Option<Self> {
+        Self::load_with_store(root, bootstrap::state_dir().map(|d| d.join(bootstrap::PRISTINE_STORE_DIR)))
+    }
+
+    /// Read with an explicitly chosen objects directory, for an install target or an isolated caller. `None` disables the store.
+    pub fn load_with_store(root: &Path, store: Option<PathBuf>) -> Option<Self> {
         let text = std::fs::read_to_string(Self::path(root)).ok()?;
         let mut manifest = Self {
             root: root.to_path_buf(),
             shipped: BTreeMap::new(),
             pinned: BTreeMap::new(),
-            store: bootstrap::state_dir().map(|d| d.join(bootstrap::PRISTINE_STORE_DIR)),
+            store,
         };
         for line in text.lines() {
             let (sha, path) = line.split_once("  ")?;

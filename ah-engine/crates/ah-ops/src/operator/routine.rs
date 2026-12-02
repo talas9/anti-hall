@@ -1151,7 +1151,7 @@ fn do_install(
     // Keep the incoming bytes before a live tree overlay can replace them. Check/dry-run exits before this write.
     let sources = src.tree.iter().chain(tg.roots.iter());
     for root in sources {
-        if let Some(manifest) = defaults::Manifest::load(root)
+        if let Some(manifest) = defaults::Manifest::load_with_store(root, Some(tg.state.join(crate::bootstrap::PRISTINE_STORE_DIR)))
             && let Err(e) = manifest.materialize()
         {
             log.say(defaults::render("routine.msg_stage_failed", &[("path", &root.display()), ("why", &e)]));
