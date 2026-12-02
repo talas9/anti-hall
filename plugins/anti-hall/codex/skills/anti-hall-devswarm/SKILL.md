@@ -922,7 +922,7 @@ The "no mailbox wake path" warning (per-prompt line, spawn warning, Stop-gate bl
 
 ## Harness adapter
 
-Codex-native mirror of the Claude `harness` skill: same files, ops and gates; only platform phrasing differs. The seam is engine-side and identical on both platforms (OMC and OMX alike); Codex agents run the engine binary directly.
+Codex mirror of the Claude `devswarm` skill's "Harness adapter" section: same files, ops and gates; only platform phrasing differs. The seam is engine-side and identical on both platforms (OMC and OMX alike); Codex agents run the engine binary directly.
 
 Resolve the engine binary: `"$HOME/.anti-hall/ah-engine/bin/ah-engine"` (below written `ah-engine`).
 
