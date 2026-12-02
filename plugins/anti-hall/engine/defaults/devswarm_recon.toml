@@ -1034,10 +1034,6 @@ value = "capability dormant: {name} — {reason}"
 doc = "The suffix of the file a rotated cursor journal's older records move to."
 value = ".1"
 
-[devswarm_recon.cp_version_args]
-doc = "The arguments that print the hivecontrol build's version (the capability probe)."
-value = ["--version"]
-
 [devswarm_recon.cp_help_args]
 doc = "The arguments that print the build's workspace commands (the capability probe)."
 value = ["workspace", "--help"]
