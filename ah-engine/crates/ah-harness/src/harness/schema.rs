@@ -427,7 +427,8 @@ pub struct ErrorRule {
     /// The exit status.
     #[serde(default)]
     pub exit: Option<i32>,
-    /// Matches any exit status other than 0 (a host process that exited; never a kill or a failed spawn).
+    /// Matches a host process that ended on its own without exit 0: a non-zero exit, or a signal the engine did not send (never the
+    /// engine's own kill at the timeout, never a failed spawn).
     #[serde(default)]
     pub exit_nonzero: bool,
     /// A regular expression over stderr.

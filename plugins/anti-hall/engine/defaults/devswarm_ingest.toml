@@ -76,53 +76,12 @@ min = 1
 max = 3600
 unit = "s"
 
-[devswarm_ingest.hard_margin_ms]
-doc = "How long beyond its own -t a monitor call may run before the engine kills its own child (a hivecontrol that ignores its timeout must not park the drain). What it printed before the kill is kept."
-value = 10000
-min = 1000
-max = 600000
-unit = "ms"
-
 [devswarm_ingest.max_pace_ms]
 doc = "The ceiling of the pause after a successful call, whatever interval_sec says."
 value = 300000
 min = 1000
 max = 3600000
 unit = "ms"
-
-[devswarm_ingest.output_cap_bytes]
-doc = "Most bytes of one monitor call's output kept. The read is destructive, so this is far above any real batch; a batch that still exceeds it is logged, quarantined and kept whole in the WAL only up to this size."
-value = 67108864
-min = 1048576
-max = 1073741824
-
-[devswarm_ingest.monitor_args]
-doc = "The words after the executable of a monitor call."
-value = ["workspace", "monitor"]
-
-[devswarm_ingest.flag_interval]
-doc = "The monitor option for the poll interval."
-value = "-i"
-
-[devswarm_ingest.flag_timeout]
-doc = "The monitor option for the long-poll timeout."
-value = "-t"
-
-[devswarm_ingest.scrub_env_prefixes]
-doc = "Environment variables whose name starts with one of these are removed from the monitor child, so a daemon started from inside a workspace never reads the queue as that workspace."
-value = ["DEVSWARM_"]
-
-[devswarm_ingest.env_hivecontrol]
-doc = "The environment variable that names the hivecontrol executable (the installer baked it into the unit; the engine reads it too)."
-value = "ANTIHALL_DEVSWARM_HIVECONTROL"
-
-[devswarm_ingest.hc_cache]
-doc = "The path cache the installer writes, relative to the DevSwarm state directory."
-value = "hivecontrol-path.json"
-
-[devswarm_ingest.hc_cache_key]
-doc = "The key of the path cache that holds the executable."
-value = "hivecontrol"
 
 [devswarm_ingest.env_path]
 doc = "The environment variable the heartbeat records the daemon's PATH from."
@@ -137,8 +96,28 @@ doc = "The heartbeat's word for an executable taken from the path cache."
 value = "cache"
 
 [devswarm_ingest.src_path]
-doc = "The heartbeat's word for a bare executable name left to the OS to resolve."
+doc = "The heartbeat's word for an executable found on PATH, or the harness's bare CLI name when none resolves."
 value = "path"
+
+[devswarm_ingest.src_known]
+doc = "The heartbeat's word for an executable taken from one of the harness file's known locations."
+value = "known"
+
+[devswarm_ingest.op_watch]
+doc = "The harness op of one monitor call (its argv, long-poll bound, output cap and environment scrub are the harness file's `[ops.\"msg.watch\"]`; its safety class is harness_ops.toml's)."
+value = "msg.watch"
+
+[devswarm_ingest.arg_interval]
+doc = "The placeholder of msg.watch that carries interval_sec."
+value = "interval"
+
+[devswarm_ingest.arg_timeout]
+doc = "The placeholder of msg.watch that carries the -t of the call (set_timeout_sec)."
+value = "timeout"
+
+[devswarm_ingest.caller_kind]
+doc = "The automatic kind the drain calls msg.watch as: harness_ops.toml lists it in that op's `auto`. Not a dsact kind (devswarm_act.automatic_kinds does not list it)."
+value = "ingest"
 
 [devswarm_ingest.stderr_tail_chars]
 doc = "Most characters of a failed monitor call's stderr kept in the error."
@@ -160,7 +139,11 @@ value = [
 
 [devswarm_ingest.permanent_codes]
 doc = "The error codes that are CONFIGURATION faults (retrying every few seconds cannot fix them): the breaker escalates the backoff and logs only on a change."
-value = ["ENOENT", "EACCES", "ENOTDIR"]
+value = ["ENOENT", "EACCES", "ENOTDIR", "EREFUSED"]
+
+[devswarm_ingest.code_refused]
+doc = "The error code of a monitor call the harness seam refused before any process started (an untrusted harness file, no harness serving the drain, a host too old): a configuration fault."
+value = "EREFUSED"
 
 [devswarm_ingest.permanent_steps]
 doc = "Multipliers of backoff_base_ms for the successive configuration failures (the last one repeats)."
@@ -284,6 +267,18 @@ unit = "ms"
 [devswarm_ingest.dir_heartbeats]
 doc = "The heartbeat directory, relative to the DevSwarm state directory."
 value = "heartbeats"
+
+[devswarm_ingest.hb_key_bin]
+doc = "The heartbeat key of the CLI the monitor op runs (Node's key)."
+value = "hivecontrolBin"
+
+[devswarm_ingest.hb_key_source]
+doc = "The heartbeat key of where that CLI came from (Node's key)."
+value = "hivecontrolSource"
+
+[devswarm_ingest.status_key_bin]
+doc = "The key of the monitor CLI in a drain's status (the ingest status verb)."
+value = "hivecontrol"
 
 [devswarm_ingest.hb_prefix]
 doc = "The start of a drain's heartbeat file name (followed by the repo key and .json). Node's file."
@@ -602,6 +597,10 @@ value = "monitor run failed (no error detail)"
 [devswarm_ingest.msg_spawn_failed]
 doc = "The error of a monitor child that could not be started. {bin} {code}."
 value = "spawn {bin} {code}"
+
+[devswarm_ingest.msg_watch_refused]
+doc = "The error of a monitor call the harness seam refused before any process started. {detail} is the seam's reason (an edited harness file needs `ah-engine harness trust`)."
+value = "monitor call refused: {detail}"
 
 [devswarm_ingest.msg_timeout]
 doc = "The error of a monitor child killed at its hard limit. {bin} {ms}."

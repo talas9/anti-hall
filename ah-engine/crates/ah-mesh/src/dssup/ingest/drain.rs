@@ -14,6 +14,8 @@
 // - a file that is absent or unparsable is the absent value
 use super::import::{self, Imported, Refused};
 use super::monitor::{self, Breaker, Hc, Poll};
+use crate::harness::detect::EnvMap;
+use crate::harness::tele::{DirSink, FileSink, Sink};
 use super::wal::{self, Capture};
 use crate::checks::git::util::Settings;
 use crate::checks::guardkit::nodelock::{self, Refresh};
@@ -86,10 +88,8 @@ impl Project {
 pub struct Cfg {
     /// `-i` of the monitor call.
     pub interval_sec: u64,
-    /// `-t` of the monitor call.
+    /// `-t` of the monitor call (its kill bound is the harness file's: `msg.watch` `wait`).
     pub timeout_sec: u64,
-    /// Kill bound of the monitor call.
-    pub hard_ms: u64,
     /// Base of the backoff ladders.
     pub base_backoff_ms: u64,
 }
@@ -106,7 +106,6 @@ impl Cfg {
         Cfg {
             interval_sec: defaults::num("devswarm_ingest.interval_sec"),
             timeout_sec,
-            hard_ms: timeout_sec * 1000 + defaults::num("devswarm_ingest.hard_margin_ms"),
             base_backoff_ms: defaults::num("devswarm_ingest.backoff_base_ms"),
         }
     }
@@ -172,7 +171,12 @@ pub struct Drainer {
     home: PathBuf,
     st: Settings,
     cfg: Cfg,
+    /// The CLI label of the last resolution (empty until [`Drainer::start`]).
     hc: Hc,
+    /// The monitor child's environment ([`monitor::child_env`]).
+    env: EnvMap,
+    /// The engine state directory of this home (harness last-known-good copies, op events).
+    state_dir: Option<PathBuf>,
     lock: Option<nodelock::Held>,
     store: Option<MeshStore>,
     breaker: Breaker,
@@ -230,8 +234,8 @@ pub fn log_line(home: &Path, line: &str) {
 
 impl Drainer {
     /// A drain for `project` (nothing is touched until [`Drainer::start`]).
+    /// It reads no harness file and writes nothing (the status verb builds one per project).
     pub fn new(home: &Path, st: &Settings, project: Project) -> Drainer {
-        let hc = monitor::resolve_hc(st, &devswarm_root(home));
         let cfg = Cfg::read(st);
         let wal_file = wal::wal_path(&devswarm_root(home), defaults::text("devswarm_ingest.wal_kind"), &project.repo_key);
         let code_version = defaults::root()
@@ -245,7 +249,9 @@ impl Drainer {
             home: home.to_path_buf(),
             st: st.clone(),
             cfg,
-            hc,
+            hc: Hc::default(),
+            env: monitor::child_env(home),
+            state_dir: crate::bootstrap::state_dir_for_home(Some(&home.to_string_lossy())),
             lock: None,
             store: None,
             mon: MonState::default(),
@@ -282,6 +288,34 @@ impl Drainer {
         log_line(&self.home, line);
     }
 
+    /// The harness that serves the drain, resolved per call from the child's environment (`harness.active`, detection, then
+    /// `harness.fallback` for a daemon with no host marker).
+    fn harness(&self) -> Result<crate::harness::Harness, String> {
+        crate::dsact::runner::harness_for(&self.env, self.state_dir.as_deref())
+    }
+
+    /// ONE monitor call through the harness op `msg.watch`; a drain no harness serves is a configuration fault of the call.
+    fn poll(&mut self, runner: &dyn Runner) -> Poll {
+        let h = match self.harness() {
+            Ok(h) => h,
+            Err(why) => {
+                return Poll {
+                    ok: false,
+                    error: Some(defaults::render("devswarm_ingest.msg_watch_refused", &[("detail", &why)])),
+                    code: Some(defaults::text("devswarm_ingest.code_refused").to_string()),
+                    ..Poll::default()
+                };
+            }
+        };
+        self.hc = monitor::resolve_hc(&h, &self.env);
+        let sink: Box<dyn Sink> = match &self.state_dir {
+            Some(d) => Box::new(DirSink(d.clone())),
+            None => Box::new(FileSink),
+        };
+        let call = monitor::Call { harness: &h, env: &self.env, sink: sink.as_ref(), hc: &self.hc };
+        monitor::poll(runner, &call, &self.project.worktree, self.cfg.interval_sec, self.cfg.timeout_sec)
+    }
+
     /// Take the lock, check no legacy consumer of the repo is alive, open the store and register the Primary. Nothing is read from
     /// the native queue before all of that holds.
     pub fn start(&mut self, runner: &dyn Runner) -> Start {
@@ -306,11 +340,15 @@ impl Drainer {
             }
         }
         self.last_refusal = None;
+        let resolved = self.harness().ok().map(|h| (detect_bin(&h, &self.env), monitor::resolve_hc(&h, &self.env)));
+        if let Some((_, hc)) = &resolved {
+            self.hc = hc.clone();
+        }
         self.log(&defaults::render(
             "devswarm_ingest.msg_started",
             &[("worktree", &self.project.worktree), ("ws", &self.project.workspace_id), ("bin", &self.hc.bin), ("src", &self.hc.source)],
         ));
-        if monitor::usable(&self.hc) == Some(false) {
+        if !resolved.as_ref().is_some_and(|(found, _)| *found) {
             self.log(&defaults::render("devswarm_ingest.msg_hc_unusable", &[("bin", &self.hc.bin), ("src", &self.hc.source)]));
         }
         self.self_register();
@@ -397,8 +435,8 @@ impl Drainer {
             .put("consecutiveMonitorFailures", n(self.mon.failures as f64))
             .put("lastMonitorErrorCode", s_or_null(self.mon.code.as_deref()))
             .put("lastMonitorError", self.mon.error.as_deref().map_or(OVal::Null, |e| trunc(e, "devswarm_ingest.hb_error_chars")))
-            .put("hivecontrolBin", s(&self.hc.bin))
-            .put("hivecontrolSource", s(&self.hc.source))
+            .put(defaults::text("devswarm_ingest.hb_key_bin"), s(&self.hc.bin))
+            .put(defaults::text("devswarm_ingest.hb_key_source"), s(&self.hc.source))
             .put("daemonPath", self.st.env.get(defaults::text("devswarm_ingest.env_path")).map_or(OVal::Null, |v| trunc(v, "devswarm_ingest.hb_path_chars")))
             .put("codeVersion", s_or_null(self.code_version.as_deref()))
             .put("startedAtMs", n(self.started_at as f64));
@@ -604,7 +642,7 @@ impl Drainer {
             return stop;
         }
         let started = std::time::Instant::now();
-        let poll: Poll = monitor::poll(runner, &self.hc, &self.project.worktree, self.cfg.interval_sec, self.cfg.timeout_sec, self.cfg.hard_ms);
+        let poll: Poll = self.poll(runner);
         let now = now_ms();
         self.mon.last_attempt = Some(now);
         self.stats.iterations += 1;
@@ -685,15 +723,22 @@ impl Drainer {
 
     /// The monitor outcome and counters, for the status verb.
     pub fn status(&self) -> Value {
-        json!({
+        let mut v = json!({
             "worktree": self.project.worktree, "repoKey": self.project.repo_key, "workspaceId": self.project.workspace_id,
             "lockHeld": self.lock.is_some(), "iterations": self.stats.iterations, "inserted": self.stats.inserted,
             "duplicate": self.stats.duplicate, "errors": self.stats.errors, "lossEvents": self.stats.loss_events,
             "walReplayed": self.stats.wal_replayed, "walBlocked": self.stats.wal_blocked, "tsFallbacks": self.stats.ts_fallbacks,
             "summaryDeferred": self.stats.summary_deferred, "lastMonitorOkMs": self.mon.last_ok,
-            "consecutiveMonitorFailures": self.mon.failures, "hivecontrol": self.hc.bin,
-        })
+            "consecutiveMonitorFailures": self.mon.failures,
+        });
+        v[defaults::text("devswarm_ingest.status_key_bin")] = json!(self.hc.bin);
+        v
     }
+}
+
+/// Whether harness `h` resolves its CLI from `env` (the start-up warning names an unusable one).
+fn detect_bin(h: &crate::harness::Harness, env: &EnvMap) -> bool {
+    crate::harness::detect::resolve_bin(&h.file, env).is_some()
 }
 
 /// Legacy per-worktree consumers of this repo that are still alive (their `ingest-<worktree hash>.lock` names a live local pid, or

@@ -21,7 +21,9 @@ fn rule_kind(r: &ErrorRule, res: &RunResult, doc: Option<&Value>) -> Option<Rule
         return decide(res.status == Some(code));
     }
     if r.exit_nonzero {
-        return decide(res.status.is_some_and(|s| s != 0));
+        // a process that ended on its own without exit 0: a non-zero exit, or a signal the engine did not send (its own kill is
+        // `timed_out`, decided above)
+        return decide(res.status.is_some_and(|s| s != 0) || (res.status.is_none() && res.signal.is_some()));
     }
     if let Some(re) = &r.stderr_re {
         return decide(regex::Regex::new(re).ok().is_some_and(|re| re.is_match(&res.stderr)));
@@ -91,6 +93,8 @@ mod tests {
         assert_eq!(classify(Class::DestructiveRead, &ok_nonzero, &[], &killed, None), Some(ErrorKind::InDoubt));
         let missing = RunResult { missing: true, ..RunResult::default() };
         assert_eq!(classify(Class::DestructiveRead, &ok_nonzero, &[], &missing, None), Some(ErrorKind::Unavailable));
+        let signalled = RunResult { signal: Some(15), ..RunResult::default() };
+        assert_eq!(classify(Class::DestructiveRead, &ok_nonzero, &[], &signalled, None), None, "a signal the engine did not send");
         // a spawn that failed without a status is not an exit: the rule does not match
         let spawn = RunResult { error: Some("Not a directory".into()), ..RunResult::default() };
         assert_eq!(classify(Class::DestructiveRead, &ok_nonzero, &[], &spawn, None), Some(ErrorKind::Failed));
