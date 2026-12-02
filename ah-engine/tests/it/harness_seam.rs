@@ -99,6 +99,11 @@ fn every_action_argv_runs_through_its_harness_op_unchanged() {
         (Caller::Owner, ds_fill("devswarm_act.argv_title", &[("branch", "feat/x"), ("title", "A title")])),
         (Caller::Owner, list("devswarm_act.argv_check_merge")),
         (Caller::Owner, cat(list("devswarm_act.argv_merge"), &["--squash"])),
+        // the mesh callers run as the agent: `rr list` (all), the roster's children listing, and the mesh archive verb's argv
+        (Caller::Agent, list("devswarm_cli.rr_list_args")),
+        (Caller::Agent, list("devswarm_recon.list_all_args")),
+        (Caller::Agent, list("mesh_write.roster_children_args")),
+        (Caller::Agent, cat(list("devswarm_cli.hc_archive_args"), &["ws-1"])),
     ];
     for (caller, argv) in cases {
         let op = op_for(&argv[1]).unwrap_or_else(|| panic!("no host op for {argv:?}"));

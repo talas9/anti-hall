@@ -1222,6 +1222,34 @@ mod tests {
         assert_eq!(parent_of(i64::from(i32::MAX), &mut table), None, "a process that does not exist has no parent");
     }
 
+    /// The harness says child AND the disk agrees: a registered descriptor of the caller's workspace id, or a cwd inside the
+    /// harness's workspace root (`[paths]`). The harness's own kill variable switches the whole path off.
+    #[test]
+    fn a_child_is_corroborated_by_its_descriptor_or_its_workspace_root_and_not_under_the_kill_variable() {
+        crate::defaults::init().unwrap();
+        let home = scratch("corroborated");
+        let reg_dir = home.join(".anti-hall/devswarm/workspaces");
+        std::fs::create_dir_all(&reg_dir).unwrap();
+        let wt = home.join("x/.devswarm/repos/r1/wt-1");
+        std::fs::create_dir_all(&wt).unwrap();
+        let elsewhere = home.join("plain");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let env = |extra: &[(&str, &str)]| -> Env {
+            let mut e: Env = [("HOME", home.to_str().unwrap()), ("DEVSWARM_SOURCE_BRANCH", "main"), ("DEVSWARM_BUILDER_ID", "ws-9")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            e.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+            e
+        };
+        let (cwd_wt, cwd_plain) = (wt.to_str().unwrap(), elsewhere.to_str().unwrap());
+        assert!(!child_corroborated(&env(&[]), &home, cwd_plain), "a child with no descriptor and a cwd outside the workspace root is not corroborated");
+        assert!(child_corroborated(&env(&[]), &home, cwd_wt), "a cwd inside the harness's workspace root corroborates");
+        std::fs::write(reg_dir.join("ws-9.json"), "{}").unwrap();
+        assert!(child_corroborated(&env(&[]), &home, cwd_plain), "a registered descriptor corroborates");
+        let kill = "DISABLE_ANTIHALL_DEVSWARM"; // the shipped devswarm.toml [detect] kill_env
+        assert!(!child_corroborated(&env(&[(kill, "1")]), &home, cwd_wt), "the kill variable switches the harness off: nothing to corroborate");
+        let primary: Env = env(&[]).into_iter().filter(|(k, _)| k != "DEVSWARM_SOURCE_BRANCH").collect();
+        assert!(!child_corroborated(&primary, &home, cwd_wt), "a Primary is never a child");
+    }
+
     #[test]
     fn a_fifo_is_skipped_and_counted_at_once_instead_of_blocking() {
         let dir = scratch("skip");

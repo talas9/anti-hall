@@ -157,6 +157,19 @@ fn a_failure_without_proof_does_not_claim_nothing_was_created() {
     assert!(!str_at(&out, &["error"]).unwrap_or_default().contains("NOTHING CREATED"));
 }
 
+/// A create the harness refuses before any process starts (here a denied flag) is PROVEN to have made nothing: the answer is the
+/// loud nothing-created one with the refusal's reason and an exact retry line, not "may have left a partial workspace".
+#[test]
+fn a_harness_refusal_of_the_create_proves_nothing_was_created() {
+    let r = repo(vec![], 2);
+    let (code, out) = run(Some("dev"), &["-p", "go", "--force"], &r, &[]);
+    assert_eq!(code, 2);
+    let error = str_at(&out, &["error"]).unwrap_or_default();
+    assert!(error.starts_with("NOTHING CREATED"), "{}", out.stringify());
+    assert_eq!(out.get("created"), Some(&OVal::Bool(false)), "{}", out.stringify());
+    assert!(str_at(&out, &["retry"]).is_some_and(|r| r.contains("ah-engine mesh spawn")), "{}", out.stringify());
+}
+
 /// A configured source that is absent while the default branch is unknown creates nothing: no base is guessed.
 #[test]
 fn an_absent_source_with_an_unknown_default_creates_nothing() {

@@ -39,10 +39,29 @@ pub fn harness_for(env: &EnvMap, state_dir: Option<&std::path::Path>) -> Result<
 /// The harness files of the running plugin, their last-known-good copies kept under `state_dir` (the caller's own engine state, so a
 /// call made for a request, or by a test with its own scratch state, never writes another engine's).
 pub fn registry(state_dir: Option<&std::path::Path>) -> std::sync::Arc<crate::harness::Registry> {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(r) = TEST_REGISTRY.with(|c| c.borrow().clone()) {
+        return r;
+    }
     match defaults::root() {
         Some(root) => load::current_for(&root, state_dir.map(|d| d.join(crate::bootstrap::LKG_DIR)).as_deref()),
         None => std::sync::Arc::new(crate::harness::Registry::default()),
     }
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    static TEST_REGISTRY: RefCell<Option<std::sync::Arc<crate::harness::Registry>>> = const { RefCell::new(None) };
+}
+
+/// Run `f` with `reg` serving as this thread's harness registry (a test of a held or edited harness file: the shipped files are
+/// always trusted, so the trust gate cannot otherwise be reached). Test builds only; the previous registry is restored after.
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn with_registry<T>(reg: std::sync::Arc<crate::harness::Registry>, f: impl FnOnce() -> T) -> T {
+    let prev = TEST_REGISTRY.with(|c| c.borrow_mut().replace(reg));
+    let out = f();
+    TEST_REGISTRY.with(|c| *c.borrow_mut() = prev);
+    out
 }
 
 /// The engine state directory of a request: the explicit engine dir, else under the request environment's HOME.

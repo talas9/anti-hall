@@ -374,6 +374,31 @@ mod tests {
         assert_eq!(detection(&both.get("devswarm").unwrap().file, &env(&[path])), Some(Strength::File));
     }
 
+    /// The shipped files, DevSwarm installed (its app database exists under HOME): Orca markers win once Orca is active (an
+    /// environment marker outranks an installed file); Orca's markers beside DevSwarm's own ENVIRONMENT markers are a genuine tie;
+    /// while Orca ships inactive the installed DevSwarm serves (an inactive harness never competes).
+    #[test]
+    fn orca_markers_beat_an_installed_devswarm_and_tie_only_with_devswarm_env_markers() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let home = crate::testtmp::path(format!("detect-orca-{}", std::process::id()));
+        let db = home.join("Library/Application Support/DevSwarm/devswarm.db");
+        std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+        std::fs::write(&db, "").unwrap();
+        let (h, rest) = (bootstrap::HOME_ENV, home.display().to_string());
+        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(h.to_string(), rest.clone())]).collect() };
+        let mut active = reg.clone();
+        for x in &mut active.harnesses {
+            x.file.harness.active = true;
+        }
+        let orca = [("ORCA_TERMINAL_HANDLE", "t-1")];
+        assert_eq!(detection(&active.get("devswarm").unwrap().file, &env(&[])), Some(Strength::File), "the installed app database is file strength");
+        assert_eq!(resolve(&active, &env(&orca)), Resolution::Use("orca".into()), "Orca's session env beats the installed DevSwarm file");
+        assert_eq!(resolve(&active, &env(&[("ORCA_AGENT_SESSION_ID", "c-1")])), Resolution::Use("orca".into()));
+        assert!(matches!(resolve(&active, &env(&[orca[0], ("DEVSWARM_REPO_ID", "r1")])), Resolution::Tie(..)), "both env marker sets: a real tie");
+        assert_eq!(resolve(&reg, &env(&orca)), Resolution::Use("devswarm".into()), "Orca ships inactive: the installed DevSwarm serves, no tie");
+    }
+
     #[test]
     fn a_named_harness_is_switched_off_by_its_kill_variable_and_a_whitespace_branch_is_a_child() {
         crate::defaults::init().unwrap();

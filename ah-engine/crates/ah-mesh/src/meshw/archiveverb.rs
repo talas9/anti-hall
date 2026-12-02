@@ -1296,6 +1296,32 @@ mod tests {
         assert_eq!(failure_text(&Full::default(), "ws1"), text("devswarm_cli.hc_err_unknown"));
     }
 
+    /// P1 end to end: an edited, untrusted harness file refuses the automatic archive before any process starts, and the archive
+    /// failure text carries the trust hold's own reason (it used to read "unknown hivecontrol failure").
+    #[test]
+    fn an_untrusted_harness_hold_reaches_the_archive_failure_text() {
+        use crate::harness::{load, safety};
+        crate::defaults::init().unwrap();
+        let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/anti-hall");
+        let good = std::fs::read_to_string(load::dirs(&shipped).0.join("devswarm.toml")).unwrap();
+        let root = scratch("untrusted-archive");
+        let (e, p) = load::dirs(&root);
+        for (d, t) in [(&e, good.replace("state_subdir = \"devswarm\"", &format!("state_subdir = \"devswarm-hold-{}\"", std::process::id()))), (&p, good.clone())] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("devswarm.toml"), t).unwrap();
+        }
+        let reg = std::sync::Arc::new(load::load_readonly(&root, None));
+        assert!(!safety::trusted(reg.get("devswarm").unwrap()), "edited and unreviewed");
+        let env: crate::meshw::ident::Env = [("HOME".to_string(), root.display().to_string())].into();
+        let f = crate::dsact::runner::with_registry(reg, || {
+            hivecontrol::call_op(&["workspace", "archive", "ws1"], &env, None, std::time::Duration::from_secs(5), safety::Caller::Automatic("auto-archive".into()))
+        });
+        assert!(f.refused && !f.call.ok && (f.code, f.signal, f.spawn_failed) == (None, None, None), "{:?}", f.call);
+        let shown = failure_text(&f, "ws1");
+        assert_eq!(shown, f.call.error);
+        assert!(!shown.is_empty() && shown != text("devswarm_cli.hc_err_unknown"), "{shown}");
+    }
+
     #[test]
     fn a_fifo_descriptor_is_not_a_regular_file_and_is_never_opened() {
         crate::defaults::init().unwrap();

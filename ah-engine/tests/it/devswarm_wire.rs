@@ -291,6 +291,44 @@ fn a_state_edge_leads_to_exactly_one_archive() {
     assert_eq!(node_file["ws-1"][0]["doneHead"], HEAD, "Node's gate (h) file records it, so a Node supervisor would refuse too");
 }
 
+/// T-119 L1: a harness file the owner edited and has not trusted holds the automatic archive before any key is claimed (so it
+/// claims nothing), and once the owner trusts exactly that file the very same edge archives, exactly once.
+#[test]
+fn an_untrusted_harness_holds_the_auto_archive_and_it_runs_once_trusted() {
+    use ah_engine::dsact::runner::with_registry;
+    use ah_engine::harness::{load, safety};
+    ah_engine::testkit::isolate();
+    let w = world("untrusted");
+    let stub = Arc::new(Stub::default());
+    let wire = wire(&w, &stub, Executor::Engine);
+    let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
+    let good = std::fs::read_to_string(load::dirs(&shipped).0.join("devswarm.toml")).unwrap();
+    let root = w.dir.join("plugin");
+    let (edited, pristine) = load::dirs(&root);
+    // the edit is unique per run: a trust record persists in the test state directory
+    for (d, text) in [(&edited, good.replace("state_subdir = \"devswarm\"", &format!("state_subdir = \"devswarm-mine-{}\"", std::process::id()))), (&pristine, good.clone())] {
+        std::fs::create_dir_all(d).unwrap();
+        std::fs::write(d.join("devswarm.toml"), text).unwrap();
+    }
+    let reg = Arc::new(load::load_readonly(&root, None));
+    let h = reg.get("devswarm").unwrap().clone();
+    assert!(!h.pristine_identical && !safety::trusted(&h), "the edited copy is held until the owner trusts it");
+    with_registry(reg.clone(), || {
+        wire.reconcile(Cause::Startup);
+        app_db(&w, "merged");
+        let r = wire.reconcile(Cause::Event);
+        assert!(!r.edges.is_empty(), "the merged PR is an edge");
+        wire.events_if_due();
+        assert!(archives(&stub).is_empty(), "an untrusted harness runs no automatic archive");
+        safety::trust(&h).unwrap();
+        wire.reconcile(Cause::Periodic);
+        wire.events_if_due();
+        assert_eq!(archives(&stub).len(), 1, "trusted now: the held edge archives, so the refusal claimed no ledger key");
+        wire.reconcile(Cause::Periodic);
+        assert_eq!(archives(&stub).len(), 1, "and only once");
+    });
+}
+
 #[test]
 fn the_cutover_switch_makes_the_engine_stand_down() {
     let w = world("cutover");
