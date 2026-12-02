@@ -1,0 +1,153 @@
+//! The engine-owned safety table (plan §2.2, `harness_ops.toml`) and the trust gate. A harness file supplies argv, parsing and
+//! error mapping only; this module decides whether a call may run at all:
+//!
+//! * an op with no row never runs (fail closed: a harness may declare ops the engine has not classified);
+//! * an automatic caller reaches only ops whose row lists its kind, and never an `owner_destructive` op;
+//! * passthrough arguments only where the row allows them;
+//! * the deny-list is applied to the FULLY rendered argv (passthrough included);
+//! * trust: an op reachable from an automatic kind is held while its harness file differs from its pristine twin (or has none)
+//!   until the owner runs `ah-engine harness trust <name>`, which records the file's sha256; any later edit re-arms the hold.
+use super::load::Harness;
+use crate::{bootstrap, defaults};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// What an op does to the host.
+#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Class {
+    /// Reads only.
+    Read,
+    /// Changes host state recoverably.
+    SoftWrite,
+    /// A read that consumes (a message taken cannot be read again).
+    DestructiveRead,
+    /// Deletes; the owner's request only.
+    OwnerDestructive,
+}
+
+/// One op's row.
+#[derive(Debug, Clone, Deserialize, serde::Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Row {
+    /// The class.
+    pub class: Class,
+    /// The automatic kinds that may reach it.
+    #[serde(default)]
+    pub auto: Vec<String>,
+    /// Whether the caller's trailing arguments may follow.
+    #[serde(default)]
+    pub passthrough: bool,
+    /// Whether the op acts on a named workspace (a required target slot).
+    #[serde(default)]
+    pub target: bool,
+}
+
+/// The table.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Table {
+    /// Op -> row.
+    pub ops: BTreeMap<String, Row>,
+    /// Arguments never sent.
+    pub deny: Vec<String>,
+}
+
+impl Table {
+    /// The table of the loaded defaults (empty, so nothing runs, when it does not read).
+    pub fn current() -> Table {
+        if !defaults::has("harness_ops.ops") {
+            return Table::default();
+        }
+        let ops = serde_json::from_value(defaults::raw("harness_ops.ops").to_json()).unwrap_or_default();
+        Table { ops, deny: defaults::list("harness_ops.deny_argv").into_iter().map(str::to_string).collect() }
+    }
+
+    /// The row of `op`.
+    pub fn row(&self, op: &str) -> Option<&Row> {
+        self.ops.get(op)
+    }
+
+    /// Whether `op` is a targeted op.
+    pub fn targeted(&self, op: &str) -> bool {
+        self.row(op).is_some_and(|r| r.target)
+    }
+}
+
+/// Who started a call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Caller {
+    /// An automatic trigger of the engine, by its dsact kind (`auto-archive`, `poke`, ...).
+    Automatic(String),
+    /// The owner's own request.
+    Owner,
+    /// An agent's own command.
+    Agent,
+}
+
+impl Caller {
+    /// The caller's telemetry word.
+    pub fn word(&self) -> String {
+        match self {
+            Caller::Automatic(k) => k.clone(),
+            Caller::Owner => defaults::text("harness.caller_owner").to_string(),
+            Caller::Agent => defaults::text("harness.caller_agent").to_string(),
+        }
+    }
+}
+
+/// The trust records (harness name -> sha256 the owner accepted).
+pub fn trust_path() -> Option<PathBuf> {
+    bootstrap::state_dir().map(|d| d.join(defaults::text("harness.trust_file")))
+}
+
+fn trust_records() -> BTreeMap<String, String> {
+    trust_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Whether `h` is trusted: byte-identical to its pristine twin, or the owner recorded exactly this file's hash.
+pub fn trusted(h: &Harness) -> bool {
+    h.pristine_identical || trust_records().get(&h.name).is_some_and(|s| *s == h.sha256)
+}
+
+/// Record the owner's trust in `h` (its current hash).
+pub fn trust(h: &Harness) -> std::io::Result<PathBuf> {
+    let path = trust_path().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+    let mut rec = trust_records();
+    rec.insert(h.name.clone(), h.sha256.clone());
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = path.with_extension(bootstrap::TMP_SUFFIX.trim_start_matches('.'));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&rec).unwrap_or_default())?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(path)
+}
+
+/// Whether `caller` may run `op` of `h` at all (before rendering). `Err` is (kind, the line to show).
+pub fn admit(table: &Table, h: &Harness, op: &str, caller: &Caller) -> Result<(), (super::ErrorKind, String)> {
+    use super::ErrorKind::Refused;
+    let Some(row) = table.row(op) else { return Err((Refused, defaults::render("harness.err_no_row", &[("op", &op)]))) };
+    if let Caller::Automatic(kind) = caller {
+        if row.class == Class::OwnerDestructive {
+            return Err((Refused, defaults::render("harness.err_owner_destructive", &[("op", &op), ("kind", kind)])));
+        }
+        if !row.auto.iter().any(|k| k == kind) {
+            return Err((Refused, defaults::render("harness.err_auto_kind", &[("op", &op), ("kind", kind)])));
+        }
+    }
+    if !row.auto.is_empty() && !trusted(h) {
+        return Err((Refused, defaults::render("harness.err_untrusted", &[("op", &op), ("name", &h.name)])));
+    }
+    Ok(())
+}
+
+/// Whether passthrough arguments may follow `op`.
+pub fn passthrough_allowed(table: &Table, op: &str) -> bool {
+    table.row(op).is_some_and(|r| r.passthrough)
+}
+
+/// The first denied argument of a fully rendered argv.
+pub fn denied<'a>(table: &Table, argv: &'a [String]) -> Option<&'a str> {
+    argv.iter().map(String::as_str).find(|a| table.deny.iter().any(|d| *a == d.as_str() || a.strip_prefix(d.as_str()).is_some_and(|r| r.starts_with('='))))
+}

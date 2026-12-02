@@ -1,0 +1,92 @@
+//! Tests of the per-file chain and the validator, on scratch plugin roots (never the real home).
+#![allow(clippy::unwrap_used, clippy::expect_used)] // a test module: a panic is the failure report
+
+use super::*;
+
+fn shipped() -> PathBuf {
+    crate::repo::root().join("../plugins/anti-hall")
+}
+
+fn shipped_text(name: &str) -> String {
+    std::fs::read_to_string(dirs(&shipped()).0.join(format!("{name}.toml"))).unwrap()
+}
+
+/// A scratch plugin root with the given (edited, pristine) harness files.
+fn root(tag: &str, edited: &[(&str, &str)], pristine: &[(&str, &str)]) -> PathBuf {
+    let r = crate::testtmp::path(format!("harness-load-{tag}-{}", std::process::id()));
+    crate::discard::harmless(std::fs::remove_dir_all(&r));
+    let (e, p) = dirs(&r);
+    for (d, files) in [(&e, edited), (&p, pristine)] {
+        std::fs::create_dir_all(d).unwrap();
+        for (n, t) in files {
+            std::fs::write(d.join(format!("{n}.toml")), t).unwrap();
+        }
+    }
+    r
+}
+
+#[test]
+fn the_shipped_harness_files_load_from_the_edited_layer_and_orca_stays_inactive() {
+    crate::defaults::init().unwrap();
+    let reg = load_from(&shipped(), None);
+    assert!(reg.notices.is_empty() && reg.off.is_empty(), "{:?} {:?}", reg.notices, reg.off);
+    let ds = reg.get("devswarm").expect("devswarm loads");
+    assert_eq!((ds.layer, ds.pristine_identical, ds.file.harness.active), (Layer::Edited, true, true));
+    let orca = reg.get("orca").expect("the Orca draft parses under the schema");
+    assert!(!orca.file.harness.active, "orca.toml ships inactive");
+    assert!(orca.file.ops.len() >= 15, "{}", orca.file.ops.len());
+}
+
+#[test]
+fn a_broken_edited_file_falls_back_to_its_last_known_good_copy_then_its_pristine_twin() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let r = root("fallback", &[("devswarm", "[harness\nnot toml")], &[("devswarm", &good)]);
+    let reg = load_from(&r, None);
+    let h = reg.get("devswarm").unwrap();
+    assert_eq!(h.layer, Layer::Pristine);
+    assert_eq!(reg.notices.len(), 1, "{:?}", reg.notices);
+    // a last-known-good copy (what the last validated edited file was) answers before the pristine twin
+    let lkg_base = r.join("lkg");
+    let edited_ok = good.replace("state_subdir = \"devswarm\"", "state_subdir = \"devswarm-edited\"");
+    let r2 = root("fallback2", &[("devswarm", &edited_ok)], &[("devswarm", &good)]);
+    let first = load_from(&r2, Some(&lkg_base));
+    assert_eq!(first.get("devswarm").unwrap().layer, Layer::Edited);
+    std::fs::write(dirs(&r2).0.join("devswarm.toml"), "[harness]\nname = 1").unwrap();
+    let second = load_from(&r2, Some(&lkg_base));
+    let h = second.get("devswarm").unwrap();
+    assert_eq!((h.layer, h.file.harness.state_subdir.as_deref()), (Layer::Lkg, Some("devswarm-edited")));
+}
+
+#[test]
+fn a_broken_file_without_a_twin_disables_only_that_harness() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let added = shipped_text("orca").replace("name = \"orca\"", "name = \"mine\"");
+    let r = root("off", &[("devswarm", &good), ("broken", "[harness]\nname = \"broken\"\nnope = 1"), ("mine", &added)], &[("devswarm", &good)]);
+    let reg = load_from(&r, None);
+    assert!(reg.get("devswarm").is_some());
+    assert_eq!(reg.off.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), vec!["broken"]);
+    let mine = reg.get("mine").expect("a valid user-added harness loads");
+    assert!(!mine.pristine_identical, "no twin: never counted as pristine");
+}
+
+fn op_file(op: &str, body: &str) -> String {
+    format!("[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"tcli\"\n[ops.\"{op}\"]\n{body}\n")
+}
+
+#[test]
+fn the_validator_refuses_optional_or_missing_targets_mixed_placeholders_unknown_fields_and_bad_names() {
+    crate::defaults::init().unwrap();
+    let bad = |text: &str| read_text("t", text).unwrap_err();
+    assert!(bad(&op_file("workspace.archive", "target = \"{id?}\"\nargv = [\"w\", \"archive\", \"{id?}\"]")).contains("may not be optional"));
+    assert!(bad(&op_file("workspace.archive", "argv = [\"w\", \"archive\"]")).contains("targeted op needs"));
+    assert!(bad(&op_file("workspace.archive", "target = \"{id}\"\nargv = [\"w\", \"archive\", \"id={id}\"]")).contains("whole element"));
+    assert!(bad(&op_file("msg.peek", "argv = [\"x\"]\ntypo = 1")).contains("unknown field"));
+    assert!(bad(&op_file("msg.peek", "argv = [\"x\"]\nerrors = [{ exit = 1 }]")).contains("one matcher"));
+    assert!(bad(&op_file("msg.send", "argv = [\"send\", \"{body}\"]\nbody_via = \"stdin\"")).contains("stdin body"));
+    assert!(bad(&op_file("msg.peek", "argv = [\"x\"]\nparse = { format = \"yaml\" }")).contains("unknown variant"));
+    assert!(read_text("other", &op_file("msg.peek", "argv = [\"x\"]")).unwrap_err().contains("differs from the file name"));
+    assert!(bad(&op_file("msg.peek", "argv = [\"x\"]").replace("schema_version = 1", "schema_version = 9")).contains("not supported"));
+    assert!(read_text("t", &op_file("workspace.archive", "target = \"{id}\"\nargv = [\"w\", \"archive\", \"{id}\"]")).is_ok());
+}

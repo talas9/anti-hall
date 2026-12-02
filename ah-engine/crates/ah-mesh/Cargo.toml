@@ -20,6 +20,7 @@ ah-store = { path = "../ah-store" }
 ah-scan = { path = "../ah-scan" }
 ah-ipc = { path = "../ah-ipc" }
 ah-jev = { path = "../ah-jev" }
+ah-harness = { path = "../ah-harness" }
 arc-swap = { workspace = true }
 hdrhistogram = { workspace = true }
 libc = { workspace = true }
@@ -39,3 +40,4 @@ ah-store = { path = "../ah-store", features = ["test-hooks"] }
 ah-scan = { path = "../ah-scan", features = ["test-hooks"] }
 ah-ipc = { path = "../ah-ipc" }
 ah-jev = { path = "../ah-jev", features = ["test-hooks"] }
+ah-harness = { path = "../ah-harness", features = ["test-hooks"] }

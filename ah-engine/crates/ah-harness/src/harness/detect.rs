@@ -1,0 +1,185 @@
+//! Detection, CLI resolution, identity and role (plan §3, §5). Everything reads a REQUEST environment map (what the client
+//! forwarded for this call), never the daemon's own environment, and nothing here starts a process: detection is env reads and
+//! file metadata; a field that needs an op is asked of the caller's `lookup` (which may run the op, or answer from a cache).
+use super::load::Registry;
+use super::schema::{Bin, Cond, File, Source};
+use crate::{bootstrap, defaults};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// A request environment (variable -> value).
+pub type EnvMap = HashMap<String, String>;
+
+/// Asks for `field` of the first row of `op` (None when the op is unavailable or the field absent).
+pub type Lookup<'a> = &'a dyn Fn(&str, &str) -> Option<Value>;
+
+fn nonblank<'a>(env: &'a EnvMap, k: &str) -> Option<&'a str> {
+    env.get(k).map(String::as_str).filter(|v| !v.trim().is_empty())
+}
+
+/// `~/x` -> `<HOME>/x` (HOME from the request environment); anything else as is.
+pub fn expand(env: &EnvMap, p: &str) -> Option<PathBuf> {
+    match p.strip_prefix(defaults::text("harness.home_prefix")) {
+        Some(rest) => nonblank(env, bootstrap::HOME_ENV).map(|h| Path::new(h).join(rest)),
+        None => Some(PathBuf::from(p)),
+    }
+}
+
+/// Whether a `*` glob (wildcards in the last component only) has a match.
+fn glob_exists(path: &Path) -> bool {
+    let (Some(dir), Some(pat)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else { return false };
+    let re = format!("^{}$", pat.split('*').map(regex::escape).collect::<Vec<_>>().join(".*"));
+    let Ok(re) = regex::Regex::new(&re) else { return false };
+    std::fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| e.file_name().to_str().is_some_and(|n| re.is_match(n))))
+}
+
+/// Whether harness `f` is present for a call with `env` (an inactive harness or one switched off by its kill variable never is).
+pub fn detected(f: &File, env: &EnvMap) -> bool {
+    let d = &f.detect;
+    if !f.harness.active || d.kill_env.as_deref().is_some_and(|k| nonblank(env, k).is_some()) {
+        return false;
+    }
+    d.env_nonblank.iter().any(|k| nonblank(env, k).is_some())
+        || d.env_equals.iter().any(|e| env.get(&e.var).is_some_and(|v| *v == e.value))
+        || d.file_exists.iter().filter_map(|p| expand(env, p)).any(|p| p.exists())
+        || d.glob_exists.iter().filter_map(|p| expand(env, p)).any(|p| glob_exists(&p))
+}
+
+/// Which harness serves a call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resolution {
+    /// This one.
+    Use(String),
+    /// None (core anti-hall only).
+    None,
+    /// More than one detected and no setting names one: none is used, and the notice says so.
+    Tie(Vec<String>, String),
+}
+
+/// The harness for a call: `harness.active` (or its environment override) names one, says `none`, or `auto` detects.
+pub fn resolve(reg: &Registry, env: &EnvMap) -> Resolution {
+    let env_choice = nonblank(env, defaults::text("harness.active_env")).map(str::to_string);
+    let choice = env_choice.unwrap_or_else(|| defaults::text("harness.active").to_string());
+    if choice == defaults::text("harness.word_none") {
+        return Resolution::None;
+    }
+    if choice != defaults::text("harness.word_auto") {
+        return match reg.get(&choice) {
+            Some(h) if h.file.harness.active => Resolution::Use(choice),
+            _ => Resolution::None,
+        };
+    }
+    let hits: Vec<String> = reg.harnesses.iter().filter(|h| detected(&h.file, env)).map(|h| h.name.clone()).collect();
+    match hits.as_slice() {
+        [] => Resolution::None,
+        [one] => Resolution::Use(one.clone()),
+        many => {
+            let names = many.join(", ");
+            Resolution::Tie(many.to_vec(), defaults::render("harness.notice_tie", &[("names", &names), ("env", &defaults::text("harness.active_env"))]))
+        }
+    }
+}
+
+fn on_path(env: &EnvMap, name: &str) -> Option<PathBuf> {
+    let path = env.get(defaults::text("harness.path_env"))?;
+    std::env::split_paths(path).map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+fn saved(env: &EnvMap, b: &Bin) -> Option<PathBuf> {
+    let file = expand(env, b.saved_path_file.as_deref()?)?;
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    v.get(b.saved_path_field.as_deref()?)?.as_str().filter(|s| !s.is_empty()).map(PathBuf::from)
+}
+
+/// Every place the CLI of `b` may be, in resolution order: the override variable, the saved path, PATH, the known locations.
+/// Only paths that exist are listed (none of them is run).
+pub fn bin_candidates(b: &Bin, env: &EnvMap) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    out.extend(b.env_override.as_deref().and_then(|k| nonblank(env, k)).map(PathBuf::from));
+    out.extend(saved(env, b));
+    out.extend(on_path(env, &b.name));
+    out.extend(b.known_locations.iter().filter_map(|p| expand(env, p)));
+    out.into_iter().filter(|p| p.is_file()).collect()
+}
+
+/// The CLI a call of `f` runs.
+pub fn resolve_bin(f: &File, env: &EnvMap) -> Option<PathBuf> {
+    bin_candidates(&f.harness.bin, env).into_iter().next()
+}
+
+fn value_text(v: &Value) -> Option<String> {
+    match v {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        other => Some(other.to_string()),
+    }
+}
+
+fn source_value(s: &Source, env: &EnvMap, lookup: Lookup<'_>) -> Option<String> {
+    if let Some(k) = &s.env {
+        match env.get(k) {
+            Some(v) if !v.trim().is_empty() => return Some(v.clone()),
+            Some(_) if s.empty_means.is_some() => return s.empty_means.clone(),
+            _ => {}
+        }
+        if let (Some(op), Some(field)) = (&s.fallback_op, &s.fallback_field) {
+            return lookup(op, field).as_ref().and_then(value_text);
+        }
+        if s.op.is_none() {
+            return None;
+        }
+    }
+    let (op, field) = (s.op.as_deref()?, s.field.as_deref()?);
+    lookup(op, field).as_ref().and_then(value_text)
+}
+
+/// The uniform identity fields of the caller.
+pub fn identity(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> std::collections::BTreeMap<String, Option<String>> {
+    f.identity.iter().map(|(k, s)| (k.clone(), source_value(s, env, lookup))).collect()
+}
+
+fn cond_holds(c: &Cond, env: &EnvMap, lookup: Lookup<'_>) -> bool {
+    let v: Option<Value> = match (&c.env, &c.op, &c.field) {
+        (Some(k), _, _) => env.get(k).map(|s| Value::String(s.clone())),
+        (None, Some(op), Some(field)) => lookup(op, field),
+        _ => None,
+    };
+    let Some(v) = v else { return false };
+    let text = value_text(&v);
+    (!c.nonnull || !v.is_null())
+        && (!c.nonblank || text.as_deref().is_some_and(|t| !t.trim().is_empty()))
+        && c.equals.as_ref().is_none_or(|e| text.as_deref() == Some(e.as_str()))
+        && c.matches.as_ref().is_none_or(|re| regex::Regex::new(re).is_ok_and(|re| text.as_deref().is_some_and(|t| re.is_match(t))))
+}
+
+/// Whether the caller is a child workspace. The fixed engine rule for every harness: when no condition holds (or none can be
+/// evaluated) the caller is the Primary, never archived or deleted on a guess.
+pub fn is_child(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> bool {
+    f.role.child_when_any.iter().any(|c| cond_holds(c, env, lookup))
+}
+
+/// Whether `path` lies inside a child workspace of harness `f`.
+pub fn in_workspace(f: &File, path: &str) -> bool {
+    f.paths.workspace_root_markers.iter().any(|m| path.contains(m.as_str()))
+        || f.paths.workspace_root_regex.iter().any(|re| regex::Regex::new(re).is_ok_and(|re| re.is_match(path)))
+}
+
+/// The union of the environment names every loaded harness needs forwarded (detect, identity, role, bin override,
+/// env_forward): the input of the client capture filter (plan §5; wired in P2b).
+pub fn forward_names(reg: &Registry) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for h in &reg.harnesses {
+        let f = &h.file;
+        out.extend(f.env_forward.names.iter().cloned());
+        out.extend(f.detect.env_nonblank.iter().cloned());
+        out.extend(f.detect.env_equals.iter().map(|e| e.var.clone()));
+        out.extend(f.detect.kill_env.iter().cloned());
+        out.extend(f.harness.bin.env_override.iter().cloned());
+        out.extend(f.identity.values().filter_map(|s| s.env.clone()));
+        out.extend(f.role.child_when_any.iter().filter_map(|c| c.env.clone()));
+    }
+    out.sort();
+    out.dedup();
+    out
+}

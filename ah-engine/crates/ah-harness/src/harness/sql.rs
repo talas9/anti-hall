@@ -1,0 +1,94 @@
+//! Declarative SQLite sources (plan §3 `[sources]`): a harness file names a table and maps uniform fields to columns; the
+//! engine builds the SELECT itself, every identifier double-quoted (the validator refused identifiers holding a quote or NUL)
+//! and every filter value bound as a parameter. The database is opened read-only and never created. No raw SQL exists.
+use super::detect::{EnvMap, expand};
+use super::schema::SqlSource;
+use crate::defaults;
+use rusqlite::types::ValueRef;
+use serde_json::{Map, Value};
+
+/// The SELECT a source reads, and its bound values, in order.
+pub fn select(s: &SqlSource) -> (String, Vec<String>) {
+    let q = |id: &str| format!("\"{id}\"");
+    let cols: Vec<String> = s.columns.iter().map(|(field, col)| format!("{} AS {}", q(col), q(field))).collect();
+    let mut sql = format!("SELECT {} FROM {}", cols.join(", "), q(&s.table));
+    let binds: Vec<String> = s.where_eq.values().cloned().collect();
+    if !s.where_eq.is_empty() {
+        let conds: Vec<String> = s.where_eq.keys().enumerate().map(|(i, c)| format!("{} = ?{}", q(c), i + 1)).collect();
+        sql.push_str(&format!(" WHERE {}", conds.join(" AND ")));
+    }
+    if let Some(o) = &s.order_by {
+        sql.push_str(&format!(" ORDER BY {}", q(o)));
+    }
+    (sql, binds)
+}
+
+/// The database a source reads: its variable when set, else the first candidate path that exists.
+pub fn db_path(s: &SqlSource, env: &EnvMap) -> Option<std::path::PathBuf> {
+    if let Some(p) = s.db_env.as_deref().and_then(|k| env.get(k)).filter(|v| !v.trim().is_empty()) {
+        return Some(p.into());
+    }
+    s.db.iter().filter_map(|p| expand(env, p)).find(|p| p.is_file())
+}
+
+/// Read source `name` of a harness: one JSON object per row, keyed by the uniform fields.
+pub fn read(name: &str, s: &SqlSource, env: &EnvMap) -> Result<Vec<Value>, String> {
+    let fail = |detail: &dyn std::fmt::Display| defaults::render("harness.err_sql", &[("source", &name), ("detail", detail)]);
+    let path = db_path(s, env).ok_or_else(|| fail(&defaults::text("harness.err_no_db")))?;
+    let conn = rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)
+        .map_err(|e| fail(&e))?;
+    let (sql, binds) = select(s);
+    let mut stmt = conn.prepare(&sql).map_err(|e| fail(&e))?;
+    let names: Vec<String> = stmt.column_names().into_iter().map(str::to_string).collect();
+    let mut rows = stmt.query(rusqlite::params_from_iter(binds.iter())).map_err(|e| fail(&e))?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().map_err(|e| fail(&e))? {
+        let mut m = Map::new();
+        for (i, n) in names.iter().enumerate() {
+            let v = match r.get_ref(i).map_err(|e| fail(&e))? {
+                ValueRef::Null => Value::Null,
+                ValueRef::Integer(x) => Value::from(x),
+                ValueRef::Real(x) => Value::from(x),
+                ValueRef::Text(t) | ValueRef::Blob(t) => Value::String(String::from_utf8_lossy(t).into_owned()),
+            };
+            m.insert(n.clone(), v);
+        }
+        out.push(Value::Object(m));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn the_select_quotes_every_identifier_binds_every_value_and_reads_read_only() {
+        crate::defaults::init().unwrap();
+        let s = SqlSource {
+            db: vec![],
+            db_env: Some("HARNESS_TEST_DB".into()),
+            table: "builders".into(),
+            columns: BTreeMap::from([("id".into(), "id".into()), ("title".into(), "label".into())]),
+            where_eq: BTreeMap::from([("isHidden".into(), "0".into())]),
+            order_by: Some("rank".into()),
+        };
+        let (sql, binds) = select(&s);
+        assert_eq!(sql, r#"SELECT "id" AS "id", "label" AS "title" FROM "builders" WHERE "isHidden" = ?1 ORDER BY "rank""#);
+        assert_eq!(binds, vec!["0".to_string()]);
+        let dir = crate::testtmp::path(format!("harness-sql-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("app.db");
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute_batch("CREATE TABLE builders(id TEXT, label TEXT, isHidden TEXT, rank INT); INSERT INTO builders VALUES('b','B','0',2),('a','A','0',1),('h','H','1',0);").unwrap();
+        drop(c);
+        let env: EnvMap = [("HARNESS_TEST_DB".to_string(), db.display().to_string())].into();
+        let rows = read("ws", &s, &env).unwrap();
+        assert_eq!(rows, vec![serde_json::json!({"id": "a", "title": "A"}), serde_json::json!({"id": "b", "title": "B"})]);
+        // a database that is not there is an error, never created
+        let none: EnvMap = [("HARNESS_TEST_DB".to_string(), dir.join("absent.db").display().to_string())].into();
+        assert!(read("ws", &s, &none).is_err());
+        assert!(!dir.join("absent.db").exists());
+    }
+}

@@ -98,7 +98,13 @@ fn handlers() -> &'static [(&'static str, Handler)] {
         ("query", crate::web::cmd_query),
         ("proc", crate::web::actions::run_proc),
         ("audit", crate::audit::run_cmd),
+        ("harness", cmd_harness),
     ]
+}
+
+/// `harness <status|ops|trust <name>>`: the host-orchestrator seam (crate ah-harness).
+fn cmd_harness(p: &Parsed) -> i32 {
+    crate::harness::cli::run(&p.rest, p.json)
 }
 
 /// Every command in the shipped registry data, in file order.
