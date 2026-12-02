@@ -1211,7 +1211,24 @@ pub fn archive_request(inv: &Inv, a: &Args) -> R<Answer> {
 /// Whether a poke was started; a command that fails is not an error (best effort, as Node's).
 fn fire_poke(inv: &Inv, id: &str) -> bool {
     use crate::dsact::runner::{RunSpec, Runner};
+    use crate::meshw::hivecontrol::{Cap, cap_verb};
     let Some(args) = crate::dsact::pokecmd::poke_argv(id) else { return false };
+    // the same gates as every other host action (#1107 review): the safety table row of the poke op for an agent's own command
+    // (trust gate, deny-list on the whole argv) and the capability of its verb (present, new enough)
+    let op = crate::dsact::runner::op_for(defaults::list("devswarm_act.automatic_kinds")[1]).unwrap_or_default();
+    if crate::dsact::runner::admit_engine_argv(&inv.env, crate::dsact::runner::state_dir_of(&inv.env).as_deref(), op, &args, &crate::harness::safety::Caller::Agent).is_err() {
+        return false;
+    }
+    let verb = args[1].as_str();
+    let min = defaults::list("devswarm_act.verbs").into_iter().find_map(|e| e.split_once(':').filter(|(v, _)| *v == verb).map(|(_, m)| m)).filter(|m| !m.is_empty());
+    let mut cap = cap_verb(&inv.env, &inv.home, verb, min, None);
+    if cap == Cap::Probe {
+        crate::dssup::recon::capprobe::ensure(&inv.home, inv.now, &inv.env, &System::configured(), verb);
+        cap = cap_verb(&inv.env, &inv.home, verb, min, None);
+    }
+    if cap != Cap::Ok {
+        return false;
+    }
     let spec = RunSpec { bin: None, args, cwd: Some(inv.cwd.clone()), timeout_ms: defaults::num("devswarm_act.hc_timeout_ms"), ..RunSpec::default() };
     let _poked = crate::dsact::runner::System::configured().run(&spec); // keep: the poke is one-way, its result means nothing here
     true

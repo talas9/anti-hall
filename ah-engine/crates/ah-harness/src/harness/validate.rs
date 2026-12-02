@@ -25,9 +25,10 @@ fn regex_ok(file: &str, at: &str, re: &str) -> Result<(), String> {
 }
 
 fn rule_ok(file: &str, at: &str, r: &ErrorRule) -> Result<(), String> {
-    let matchers = usize::from(r.exit.is_some()) + usize::from(r.stderr_re.is_some()) + usize::from(r.json_path.is_some());
+    let matchers = usize::from(r.exit.is_some()) + usize::from(r.exit_nonzero) + usize::from(r.stderr_re.is_some()) + usize::from(r.json_path.is_some());
     let mapped = r.kind.is_some() || (r.json_path.is_some() && !r.map.is_empty());
-    if matchers != 1 || !mapped {
+    // exactly one outcome: a kind (or map), or success
+    if matchers != 1 || mapped == r.ok {
         return Err(defaults::render("harness.err_error_rule", &[("file", &file), ("at", &at)]));
     }
     if let Some(re) = &r.stderr_re {

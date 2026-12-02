@@ -8,19 +8,14 @@
 //! and reads it as idle; it never kills or archives anything, and a workspace is woken at most once per `cooldown_ms`.
 use super::{Env, load_state, signals, state_name};
 use crate::defaults::{self, V};
+use crate::harness::safety::Caller;
 use crate::meshw::hivecontrol;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Duration;
 
 fn num(k: &str) -> u64 {
     defaults::raw("agent_tracker.native_wake").get(k).and_then(V::as_integer).unwrap_or(0).max(0) as u64
-}
-
-/// The hivecontrol arguments of one step (`info_args`, `reactivate_args`), from the plugin's agent_tracker.native_wake table.
-fn args(k: &str) -> Vec<&'static str> {
-    defaults::raw("agent_tracker.native_wake").get(k).map(V::strings).unwrap_or_default()
 }
 
 fn stamp_file(env: &Env, id: &str) -> PathBuf {
@@ -72,10 +67,13 @@ pub fn wake(home: &std::path::Path, who: &str, preview: &str, env: &HashMap<Stri
     if no_mail && super::sinks::Sink::backlog(&super::sinks::SessionQueue, &tr, &desc.session) == 0 {
         return None;
     }
-    // GH #845 phase 0: the subprocesses are timed as their own send stage (nothing is recorded outside a timed mesh send)
-    let call = |argv: &[&str]| crate::meshw::stages::time("hivecontrol", || hivecontrol::call_full(argv, env, cwd, Duration::from_millis(num("timeout_ms"))));
-    let info = call(&[args("info_args").as_slice(), &[desc.id.as_str()]].concat());
-    let branch = serde_json::from_str::<Value>(&info.call.raw).ok().and_then(|v| v["branch"].as_str().map(str::to_string)).filter(|b| !b.is_empty());
+    // GH #845 phase 0: the subprocesses are timed as their own send stage (nothing is recorded outside a timed mesh send). Both
+    // steps are uniform harness ops (T-119 #1106): the harness file of the caller's host gives the argv and the bound.
+    let call = |op: &str, a: &[(&str, &str)]| crate::meshw::stages::time("hivecontrol", || hivecontrol::op_full(op, a, env, cwd, Caller::Agent));
+    let info = call(defaults::text("agent_tracker.native_wake_op_info"), &[("id", desc.id.as_str())]);
+    // the uniform workspace record (plan §4): the harness file's `[record]` maps the host's own field names onto `branch`
+    let field = defaults::text("agent_tracker.native_wake_branch_field");
+    let branch = info.rows.first().and_then(|r| r.get(field)).and_then(Value::as_str).map(str::to_string).filter(|b| !b.is_empty());
     let Some(branch) = branch else {
         return Some(json!({"workspace": desc.id, "woken": false, "step": "info", "error": why(&info)}));
     };
@@ -83,7 +81,7 @@ pub fn wake(home: &std::path::Path, who: &str, preview: &str, env: &HashMap<Stri
         "msg.native_wake_prompt",
         &[("prefix", &defaults::text("agent_tracker.wake_prefix")), ("id", &desc.id), ("text", &super::cap(preview, num("text_cap")))],
     );
-    let done = call(&[args("reactivate_args").as_slice(), &[branch.as_str(), prompt.as_str()]].concat());
+    let done = call(defaults::text("agent_tracker.native_wake_op_wake"), &[("branch", branch.as_str()), ("prompt", prompt.as_str())]);
     let woken = done.call.ok;
     if woken {
         let stamp = json!({"ts": tr.now_ms}).to_string();
@@ -104,13 +102,14 @@ pub fn wake(home: &std::path::Path, who: &str, preview: &str, env: &HashMap<Stri
 
 #[cfg(test)]
 mod argv_tests {
-    /// The hivecontrol arguments are the plugin's agent_tracker.native_wake fields, not words compiled into the engine.
+    /// The two steps are uniform harness ops named by the plugin (T-119 #1106); their argv is the harness file's, not the engine's.
     #[test]
-    fn the_hivecontrol_arguments_come_from_the_plugin_table() {
-        let t = crate::defaults::raw("agent_tracker.native_wake");
-        assert_eq!(super::args("info_args"), t.get("info_args").unwrap().strings());
-        assert_eq!(super::args("reactivate_args"), t.get("reactivate_args").unwrap().strings());
-        assert!(!super::args("info_args").is_empty() && !super::args("reactivate_args").is_empty());
+    fn the_wake_steps_are_harness_ops_named_by_the_plugin() {
+        let table = crate::harness::safety::Table::current();
+        for k in ["agent_tracker.native_wake_op_info", "agent_tracker.native_wake_op_wake"] {
+            let op = crate::defaults::text(k);
+            assert!(table.row(op).is_some(), "{k} = {op} has a row in the engine's safety table");
+        }
     }
 
     /// #900: a send to a Primary seat never asks hivecontrol for a workspace the seat does not have (its `workspace info` error read as a

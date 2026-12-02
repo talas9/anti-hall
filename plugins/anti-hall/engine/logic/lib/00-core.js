@@ -1,0 +1,2570 @@
+// 00-core.js: shared lib, 16 modules concatenated in file-name order (formerly lib/00-ah.js .. lib/55-wrapper-script.js). Section markers keep the old names.
+
+// ==== 00-ah ====
+// anti-hall check logic: the `ah` API every check script uses (D88). The engine installs only the raw, generic,
+// read-only primitives as `ahHost`; this file shapes them. Editable like every other script here.
+'use strict';
+// The engine returns `undefined` for an absent optional value; the API gives `null`.
+function ahNull(v) { return v === undefined ? null : v; }
+// Node turns a lone surrogate into U+FFFD when it encodes a string to UTF-8 (a hash, a file write); the host cannot take one.
+var ahWfRe = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+function ahWf(t) { return typeof t === 'string' ? t.replace(ahWfRe, '\ufffd') : t; }
+// Count a case this script could not model exactly (at `site`, a short stable name such as `task-tracker.state_unsure`): a stand-in (stand_in: the script went on with a stand-in value) or, with `kind` 'abandoned', a dropped decision (abandoned). The caller applies the native decision.
+function ahUnableCount(site, kind) { try { if (kind === undefined) ahHost.unable(site); else ahHost.unable(site, kind); } catch (e) { /* a lost count never changes a decision */ } }
+// `req`: the `ah.request` object the memo was last checked under. The engine installs a fresh one before EVERY check call, so a new
+// call re-reads `cfgGen` once (a defaults reload between calls is seen) and the rest of the call costs no host call.
+var ahCfgMemo = { gen: -1, map: new Map(), req: null };
+// Memo hits and misses of this call's `ah.cfg` / `ah.settings` reads: handed to the host with the next call's one `cfgGen` read (no host call of their own).
+var ahCfgTally = { hit: 0, miss: 0 };
+// Settings values read in this call, by kind + key: the settings chain and the request's home/env are fixed for a call (`useHome` drops them).
+var ahSetMemo = { req: null, map: new Map() };
+function ahSet(kind, key, read) {
+  ah.cfgGen();
+  if (ahSetMemo.req !== ah.request) { ahSetMemo.req = ah.request; ahSetMemo.map = new Map(); }
+  var k = kind + '\u0000' + key, m = ahSetMemo.map;
+  if (m.has(k)) { ahCfgTally.hit++; return m.get(k); }
+  ahCfgTally.miss++;
+  var v = read(key);
+  m.set(k, v);
+  return v;
+}
+// Tracker-row indexes (ah.transcript.trackedIndex) by rows array; weak, so an array nobody holds takes its index with it.
+var ahTrackedIdx = new WeakMap();
+var ah = {
+  // Replaced before EVERY check call: authoritative dispatcher options, including --host. Never daemon-global state.
+  request: {},
+  // The defaults generation, read from the host once per check call (a defaults reload between calls is seen by the next one). Every memo keyed on it uses this.
+  cfgGen: function () {
+    var r = ah.request;
+    if (ahCfgMemo.req !== r || r === undefined || r === null) {
+      var h = ahCfgTally.hit, mi = ahCfgTally.miss;
+      ahCfgTally.hit = 0; ahCfgTally.miss = 0;
+      var g = ahHost.cfgGen(h, mi);
+      if (g !== ahCfgMemo.gen) { ahCfgMemo.gen = g; ahCfgMemo.map = new Map(); }
+      ahCfgMemo.req = r;
+    }
+    return ahCfgMemo.gen;
+  },
+  // Defaults entries, memoized until the engine loads a new defaults snapshot (a file edit or a plugin update).
+  cfg: function (key) {
+    ah.cfgGen();
+    var v = ahCfgMemo.map.get(key);
+    if (v === undefined) { ahCfgTally.miss++; v = JSON.parse(ahHost.cfg(key)); ahCfgMemo.map.set(key, v); } else ahCfgTally.hit++;
+    return v;
+  },
+  cfgNum: function (key) { return ahHost.cfgNum(key); },
+  unable: function (site, kind) { ahUnableCount(site, kind); },
+  // Add `by` (default 1) to the registered counter `name` ([metric.<name>] in a defaults file); `labels` = {label: value} or
+  // [label, value, ...]. A lost count never changes a decision.
+  metric: function (name, labels, by) {
+    try {
+      var o = labels || {};
+      if (Array.isArray(o)) { o = {}; for (var i = 0; i + 1 < labels.length; i += 2) o[String(labels[i])] = String(labels[i + 1]); }
+      ahHost.metric(name, JSON.stringify(o), by === undefined ? 1 : by);
+    } catch (e) { /* telemetry only */ }
+  },
+  // One advisory event of `kind` (flagged, asked, confirmed, injected, suppressed, jev_error) under `metric`; a lost count never changes a decision.
+  // {current, top: [[rule, n]..], last}: recorded guard blocks of the session, its most frequent rules, and the latest other session's count.
+  sessionBlocks: function (sid) { try { return JSON.parse(ahHost.sessionBlocks(sid)); } catch (e) { return { current: 0, top: [], last: 0 }; } },
+  advisory: function (kind, metric) { try { ahHost.advisory(kind, metric); } catch (e) { /* telemetry only */ } },
+  // The hook's own environment (the request's, never the daemon's); null when a variable is unset.
+  env: {
+    get: function (name) { return ahNull(ahHost.env(name)); },
+    passwdHome: function () { return ahNull(ahHost.passwdHome()); },
+  },
+  // The SCOPED write: an atomic write of `text` to `rel`, a path relative to the home directory that lies under the state
+  // directory (~/.anti-hall). Throws
+  // for a path outside it, a link below it or a text over the cap (the check then takes its failure policy); returns false
+  // when the disk refuses.
+  state: {
+    // `o.leaveTemp`: a failed rename leaves the temporary file behind, as the Node writers do (for a writer whose parity suite compares the directory).
+    writeAtomic: function (rel, t, o) { return ahHost.writeAtomic(rel, ahWf(t), !!(o && o.leaveTemp)); },
+    // The SCOPED append, same path rules; one O_APPEND write. false when the disk refuses.
+    appendFile: function (rel, t) { return ahHost.appendFile(rel, ahWf(t)); },
+    // The cross-process lock file `rel` (Node lock protocol) with the timings of the defaults group `group`: a handle, or null
+    // when it could not be taken. A lock still held when the call ends is released by the engine.
+    // `waitMs` (optional) replaces the group's wait (never past script.lock_wait_max_ms). Up to script.lock_max_held at once; take nested ones in a fixed order.
+    lock: function (rel, group, waitMs) { return ahNull(ahHost.lockAcquire(rel, group, waitMs === undefined ? null : waitMs)); },
+    // A kernel flock on a file no other (Node) writer locks: a handle, 'busy' (the wait ran out), 'failed' (not acquired: the file cannot be opened or is a link, or flock failed: write nothing),
+    // or null (ONLY: this platform or filesystem has no flock at all; the one case a caller may use another lock instead). Release with unlock.
+    flock: function (rel, group, waitMs) { var h = ahNull(ahHost.flockAcquire(rel, group, waitMs === undefined ? null : waitMs)); return h === 0 ? 'busy' : (h === -1 ? 'failed' : h); },
+    unlock: function (h) { return ahHost.lockRelease(h); },
+    // The fenced commit of a file guarded by the lock `h` taken in this call: `fenceSweep` (right after taking the lock, before
+    // reading `rel`) removes earlier holders' staged copies `<rel><infix>*`; `writeFenced` stages, re-checks that `h` is still
+    // ours, then renames; false when the lock was taken over (nothing of ours lands over the new holder's write).
+    fenceSweep: function (rel, infix) { return ahHost.fenceSweep(rel, infix); },
+    // `guard` (optional): [[rel, key, max], ...]; the commit is discarded when a watched number is above its bound at the rename.
+    writeFenced: function (rel, t, h, infix, guard) { return ahHost.writeFenced(rel, ahWf(t), h, infix, guard === undefined || guard === null ? null : JSON.stringify(guard)); },
+    // The retention sweep of the state files of one writer prefix (stale ones go; `keep` stays).
+    // Scoped read of a file under the state directory (null when absent, unreadable or over the cap).
+    readText: function (rel) { return ahNull(ahHost.stateRead(rel)); },
+    // Delete ONE regular file under the state directory; true when removed.
+    remove: function (rel) { return ahHost.stateRemove(rel); },
+    // Delete up to `max` regular files of a state sub-directory whose name starts with `prefix` and that are older than `ageMs` (oldest
+    // first, capped by script.sweep_max_remove). Returns the number removed.
+    sweep: function (dirRel, prefix, ageMs, max) { return ahHost.stateSweep(dirRel, prefix, ageMs, max); },
+    // The scoped operations under any absolute `root` (the home directory, or a project root): `rel` must start with the state
+    // directory. op: 'write', 'after_reply' (atomic, landing only once the reply was delivered), 'append', 'mkdir', 'remove', 'rename' (the text is the destination, relative like `rel`).
+    op: function (root, op, rel, t) { return ahHost.fileOp(root, rel, t === undefined ? '' : ahWf(t), op); },
+    prune: function (prefix, keep) { ahHost.pruneState(prefix, keep === undefined ? null : keep); },
+  },
+  // One allow-listed program (script.exec_programs), bounded in time, output and number of runs per call, with the request's
+  // environment plus `env` (an object) on top. Returns {status, stdout, stderr, truncated}, or null when it was not allowed, could
+  // not start, timed out, or its output was incomplete.
+  exec: function (prog, args, opts) {
+    opts = opts || {};
+    var pairs = [];
+    if (opts.env) for (var k in opts.env) if (Object.prototype.hasOwnProperty.call(opts.env, k)) pairs.push(k, String(opts.env[k]));
+    var r = ahHost.exec(prog, args || [], opts.cwd === undefined ? null : opts.cwd, pairs, opts.timeoutMs === undefined ? 0 : opts.timeoutMs);
+    return r === null ? null : JSON.parse(r);
+  },
+  // The engine's one clock: milliseconds since the epoch (tests pin it).
+  clock: {
+    now: function () { return ahHost.now(); },
+    // Local calendar fields of an instant: {year, month (1-12), day, hour, minute, second, weekday (0 = Sunday), offsetMinutes}.
+    local: function (ms) { var r = ahHost.localTime(ms === undefined ? ahHost.now() : ms); return JSON.parse(r); },
+  },
+  // Call right before the first change to shared state: the time limit is lifted for the rest of the call (an interrupt after the
+  // change would defer the call, and the Node hook would apply the change again).
+  commit: function () { ahHost.commit(); },
+  home: function () { return ahHost.home(); },
+  // Mark a file under the write root (a stable launcher) executable; false when it is not a plain file there.
+  markExecutable: function (rel) { return ahHost.fileExec(rel) === true; },
+  // Make absolute directory `h` the home of the rest of this call (settings, skips and the scoped state reads and writes), as a Node
+  // hook whose os.homedir() falls back to the passwd home sees it. false (nothing changed) for a path that is not absolute.
+  useHome: function (h) { ahSetMemo.req = null; return ahHost.useHome(h); },
+  pid: function () { return ahHost.pid(); },
+  fnv: function (t) { return ahHost.fnv(t); },
+  contentHash: function (parts) { return ahHost.contentHash(parts); },
+  settings: {
+    bool: function (key) { return ahSet('b', key, ahHost.settingBool); },
+    enum: function (key) { return ahSet('e', key, ahHost.settingEnum); },
+    str: function (key) { return ahSet('s', key, ahHost.settingStr); },
+    num: function (key) { return ahSet('n', key, ahHost.settingNum); },
+    // Like `num`, but a value below the entry's minimum is dropped (the next source is asked), the way the Node `settings.get` does.
+    numStrict: function (key) { return ahSet('m', key, ahHost.settingNumStrict); },
+    // The effective value of a free-text setting (its default when unset).
+    str: function (key) { return ahSet('s', key, ahHost.settingStr); },
+    skipped: function (guard) { return ahHost.skipped(guard); },
+    // `get(section, key, dflt)` of the settings chain for the described entry; `dflt` undefined: the entry's own default.
+    // Returns {status: 'value'|'none'|'undecidable', value}.
+    get: function (key, dflt, root) {
+      var r = JSON.parse(ahHost.settingGet(key, dflt === undefined ? '' : JSON.stringify(dflt), root || ''));
+      return { status: ['value', 'none', 'undecidable'][r[0]], value: r[1] };
+    },
+  },
+  fs: {
+    isFile: function (p) { return ahHost.isFile(p); },
+    size: function (p) { return ahNull(ahHost.fileSize(p)); },
+    realpath: function (p) { return ahNull(ahHost.realpath(p)); },
+    // {kind: 'file'|'dir'|'link'|'other', size, mtimeMs, mode} of the path itself (links not followed), or null.
+    // {kind: 'error', code} when it exists but cannot be examined; null when it does not exist.
+    lstat: function (p) { return JSON.parse(ahHost.lstat(p)); },
+    // {path} or {error: 'NotFound' | <other io error kind>}: the canonical path, or why there is none.
+    realpathEx: function (p) { return JSON.parse(ahHost.realpathEx(p)); },
+    isDir: function (p) { return ahHost.isDir(p); },
+    // 'file' | 'dir' | 'link' (not followed) | null
+    kind: function (p) { return ahNull(ahHost.kind(p)); },
+    mtimeMs: function (p) { return ahNull(ahHost.mtimeMs(p)); },
+    // File names sorted by bytes, or null.
+    listDir: function (p) { return ahNull(ahHost.listDir(p)); },
+    // Sorted entry names, or null (not a directory, or over the listing cap).
+    readdir: function (p) { return ahNull(ahHost.readdir(p)); },
+    // The target text of a symbolic link, or null.
+    readlink: function (p) { return ahNull(ahHost.readlink(p)); },
+    readText: function (p, max) { return ahNull(ahHost.readText(p, max === undefined ? 0 : max)); },
+    // Lowercase hex SHA-256 of a regular file (links not followed), or null.
+    sha256File: function (p) { return ahNull(ahHost.fileSha256(p)); },
+    // The first `n` bytes of a regular file as lowercase hex, or null.
+    readHeadHex: function (p, n) { return ahNull(ahHost.readHeadHex(p, n)); },
+  },
+  // The numeric user id of the engine's process (the hook runs as the same user).
+  uid: function () { return ahHost.uid(); },
+  path: {
+    isAbsolute: function (p) { return ahHost.pathIsAbsolute(p); },
+    basename: function (p) { return ahHost.pathBasename(p); },
+    join: function (a, b) { return ahHost.pathJoin(a, b); },
+    resolveAbs: function (p) { return ahHost.pathResolveAbs(p); },
+    relative: function (a, b) { return ahHost.pathRelative(a, b); },
+    resolve: function (a, b) { return ahHost.pathResolve(a, b); },
+  },
+  // Linear-time regex (no catastrophic backtracking): flags 'i' ignore case, 'm' multiline, 'r' engine syntax, else JavaScript syntax.
+  re: {
+    test: function (src, flags, text) { return ahHost.reTest(src, flags || '', text); },
+    find: function (src, flags, text) { return ahHost.reFind(src, flags || '', text); },
+    findAll: function (src, flags, text) {
+      var flat = ahHost.reFindAll(src, flags || '', text), out = [];
+      for (var i = 0; i + 1 < flat.length; i += 2) out.push([flat[i], flat[i + 1]]);
+      return out;
+    },
+    // The distinct finite numbers the matches of a regex spell in `text` (characters of `strip` removed from each match first), sorted
+    // ascending: one native pass over megabytes of text, then a list to bisect.
+    numbers: function (src, flags, text, strip) { return JSON.parse(ahHost.reNumbers(src, flags || '', text, strip || '')); },
+  },
+  // The effective value of a defaults key through the owner's editable layers (settings.json, config.toml, shipped default).
+  cfgLive: function (key) { return JSON.parse(ahHost.cfgLive(key)); },
+  sha1: function (t) { return ahHost.sha1(ahWf(t)); },
+  // Whether a blockedOn reason names the owner or a human (a word of dispatch_tier.owner_values): the engine's one owner matcher, the
+  // same the agent tracker's hold_owner uses (GH #959).
+  ownerNamed: function (t) { return typeof t === 'string' && ahHost.ownerNamed(ahWf(t)); },
+  // The engine's outbound secret scrubber (the `jev.scrub_rules` of the plugin's jev.toml).
+  scrub: function (t) { return ahHost.scrubSecrets(t); },
+  log: function (kind, t) { ahHost.log(kind, t); },
+  // Milliseconds left of the request being answered (null outside a daemon). The Jev ask itself is in lib/60-b3.js.
+  jev: {
+    deadlineLeftMs: function () { return ahNull(ahHost.deadlineLeftMs()); },
+    // The shadow reviews due: [[id, wholeDays, decisions]] (the review state is updated as Node updates it), or null when the state cannot be worked on.
+    reviewDue: function (afterDays, minDecisions) { var r = ahHost.jevReviewDue(afterDays, minDecisions); return r === null || r === undefined ? null : JSON.parse(r); },
+    // Record that the review reminder named these integration ids.
+    reviewShown: function (ids) { ahHost.jevReviewShown(JSON.stringify(ids)); },
+    // The one-time legacy-key notice: {notice: string|null}, or {unsure: true} when only Node can say.
+    // The 7-day verdict scorecard {generatedAt, integrations: [{id, calls, suggestion, reason, mode}], transports} (the jev-report data), or null
+    // when it could not be built. Read-only.
+    weeklyScorecard: function () { var r = ahHost.jevWeeklyScorecard(); return r === null || r === undefined ? null : JSON.parse(r); },
+    keyNotice: function (jevOn, judgeOn, allowAnthropic) { return JSON.parse(ahHost.jevKeyNotice(!!jevOn, !!judgeOn, !!allowAnthropic)); },
+  },
+  sys: {
+    // {available: bytes|null, total: bytes} of this machine; available counts reclaimable cache.
+    memory: function () { return JSON.parse(ahHost.memory()); },
+  },
+  repo: {
+    // {unsure, toplevel, root}: the checkout around a directory (root: the outermost superproject); unsure when the answer
+    // depends on something the engine does not reproduce.
+    // `ancestor` (default true) is the Node `missingPath: 'ancestor'` option of `resolveContext`.
+    context: function (dir, ancestor) { return JSON.parse(ahHost.repoContext(dir, ancestor === undefined ? true : !!ancestor)); },
+  },
+  // Sleep `ms` (bounded per call and in total by hostproc.sleep_max_ms / sleep_total_max_ms; the wait is not script time).
+  sleep: function (ms) { ahHost.sleep(ms); },
+  // Processes (ahHost proc primitives; bounded, no rule about which process).
+  proc: {
+    // {rows: [{pid, ppid, cmd}]} of the process table, or null when the listing failed; the pids shown can be signalled in this call.
+    list: function () { var r = ahHost.procList(); return r === null || r === undefined ? null : JSON.parse(r); },
+    // {ages: {"<pid>": seconds}} (an unknown age is left out) or {unsure: true}.
+    ages: function (pids) { return JSON.parse(ahHost.procAges(JSON.stringify(pids))); },
+    // {platform, managed: [pids], unverifiable} (the pids the platform's service manager owns) or {unsure: true}.
+    managed: function (pids) { return JSON.parse(ahHost.procManaged(JSON.stringify(pids))); },
+    // Send the polite (forced false) or the forced signal to ONE pid; true when sent. Refused for a pid below hostproc.min_signal_pid,
+    // the engine itself or its parent, a pid this call's own list() did not show, a forced signal not preceded by a polite one in
+    // this call, and anything past hostproc.signal_max_per_call.
+    signal: function (pid, forced) { return ahHost.procSignal(pid, !!forced); },
+  },
+  transcript: {
+    // The text evidence of the last windowBytes of a transcript: null (unreadable), {unsure: true}, or {truncated, items: [[kind, text, id?]]}
+    // with kind p (a user prompt), r (a tool result), a (an attachment), i (a tool call's input), t (assistant text, with the message id).
+    evidence: function (p, windowBytes) { var r = ahHost.transcriptEvidence(p, windowBytes || 0); return r === null || r === undefined ? null : JSON.parse(r); },
+    // The engine walks the evidence of the last windowBytes (what `evidence` lists, merged and joined as a reply check needs) and keeps
+    // the two big texts: null (unreadable), {unsure: true}, {truncated, walked: false} (no reply and no payloadText), or
+    // {truncated, walked: true, lastText, toolsThisTurn, toolsAtEnd, evidenceChars, withLastChars} (lengths in UTF-16 units).
+    // payloadText (a string or null): replies it already holds (NFC, white space collapsed) are left out of the evidence, and a window
+    // with no reply still walks. The next two questions are about the walk this call made.
+    evidenceWalk: function (p, windowBytes, payloadText) { var r = ahHost.transcriptEvidenceWalk(p, windowBytes || 0, payloadText === undefined ? null : payloadText); return r === null || r === undefined ? null : JSON.parse(r); },
+    // `which` is 'evidence' or 'withLast' (the evidence and the last reply): is `needle` in that text (indexOf >= 0)?
+    walkHas: function (which, needle) { return ahHost.transcriptWalkHas(which, needle); },
+    // The same sorted array `ah.re.numbers(src, flags, text, strip)` gives on that text.
+    walkNumbers: function (which, src, flags, strip) { return JSON.parse(ahHost.transcriptWalkNumbers(which, src, flags || '', strip || '')); },
+    // The tool uses of the lines of the last windowBytes that hold one of `needles`, read in the engine (the tasklist guard's work count):
+    // null (unreadable) or, in order, ['u'] (a line only JavaScript reads exactly: stop, defer), ['n'] (a line that is JSON null: stop) and
+    // [timestamp (a string, else null), [[name, file_path|null, command|null]]] per entry with a string timestamp or a tool use
+    // (found through the `keys` of nested objects; a non-string name is ''). Blank and invalid lines are left out.
+    toolUseScan: function (p, windowBytes, needles, keys) { var r = ahHost.toolUseScan(p, windowBytes || 0, needles, keys); return r === null || r === undefined ? null : JSON.parse(r); },
+    // The lines of the tail that hold a needle, each reduced to the facts a reducer reads (m: marks, r: regex captures, p: parsed paths, q: quoted pieces):
+    // null or an array of {m, r, p, q?}; the engine keeps them between calls, so only the appended bytes are digested. See host_ts.rs `features`.
+    features: function (p, windowBytes, spec) { var r = ahHost.transcriptFeatures(p, windowBytes, JSON.stringify(spec)); if (r === null || r === undefined) return null; var v = JSON.parse(r); return v && v.unsure ? null : v; },
+    // Finished-but-not-stopped named teammates of a Claude transcript tail: null, {unsure: true} or {teammates: [{name, idleSinceMs}]}.
+    teammates: function (p, tailBytes) { var r = ahHost.transcriptTeammates(p, tailBytes || 0); return r === null || r === undefined ? null : JSON.parse(r); },
+    // Finished-but-not-closed agents of a Codex rollout tail: null, {unsure: true} or {agents: [{id, label, idleSinceMs}]}.
+    codexAgents: function (p, tailBytes) { var r = ahHost.transcriptCodexAgents(p, tailBytes || 0); return r === null || r === undefined ? null : JSON.parse(r); },
+    // The running agents of a transcript: null (unreadable), {unsure: true}, or {rows: [{id, description, spawnInput}]}.
+    agents: function (p) { return JSON.parse(ahHost.agents(p)); },
+    // The same completion/liveness rules as the agent tracker, refreshed read-only.
+    trackedAgents: function (p) { return JSON.parse(ahHost.trackedAgents(p.session_id || '', p.transcript_path || '', p.cwd || '')); },
+    // The tracker rows indexed once: by id and by name, with the two state lists read once. Cached per rows array (the
+    // arrays are read-only to every caller), so a loop over many agents costs one pass over the rows, not one per agent.
+    trackedIndex: function (rows) {
+      var hit = ahTrackedIdx.get(rows);
+      if (hit !== undefined && hit.n === rows.length) return hit;
+      var byId = new Map(), byName = new Map();
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        if (!byId.has(r.id)) byId.set(r.id, []);
+        byId.get(r.id).push(r);
+        if (!byName.has(r.name)) byName.set(r.name, []);
+        byName.get(r.name).push(r);
+      }
+      hit = { n: rows.length, byId: byId, byName: byName, live: ah.cfg('agent_tracker.guard_live_states'), inactive: ah.cfg('agent_tracker.guard_inactive_states') };
+      ahTrackedIdx.set(rows, hit);
+      return hit;
+    },
+    // true (a live tracker row), false (all its rows inactive) or null (no row, or unknown) for the agent `id` (an id, else a name).
+    trackedLiveness: function (id, rows) {
+      var ix = ah.transcript.trackedIndex(rows), matches = ix.byId.get(id);
+      if (matches === undefined) matches = ix.byName.get(id);
+      if (matches === undefined) return null;
+      if (matches.some(function (r) { return r.known && ix.live.indexOf(r.state) >= 0; })) return true;
+      return matches.every(function (r) { return ix.inactive.indexOf(r.state) >= 0; }) ? false : null;
+    },
+    // true when a fresh tracker row of the agent `id` (an id, else a name) is a teammate idle between turns: alive (not gone, stopped or dead),
+    // waiting for its next message. Its state stays "done" (trackedLiveness false); task coverage reads this to count it as attended.
+    trackedIdle: function (id, rows) {
+      var ix = ah.transcript.trackedIndex(rows), matches = ix.byId.get(id);
+      if (matches === undefined) matches = ix.byName.get(id);
+      return matches !== undefined && matches.some(function (r) { return r.known === true && r.idle === true; });
+    },
+    // true when `id` is an idle teammate (trackedIdle) still inside agent_tracker.limits.idle_cover_ms of its last output: the only
+    // condition task coverage reads (a teammate idle longer is still idle for the sweep, but no longer covers a task).
+    trackedCovers: function (id, rows) {
+      var ix = ah.transcript.trackedIndex(rows), matches = ix.byId.get(id);
+      if (matches === undefined) matches = ix.byName.get(id);
+      return matches !== undefined && matches.some(function (r) { return r.known === true && r.covers === true; });
+    },
+    // true when a tracker row of the agent `id` (an id, else a name) has a last line the tracker's false_claim signal reads as a claim of
+    // running or background work (nudges.idle_wake_claims): the one condition the tracker owns for a waiting teammate.
+    trackedClaim: function (id, rows) {
+      var ix = ah.transcript.trackedIndex(rows), matches = ix.byId.get(id);
+      if (matches === undefined) matches = ix.byName.get(id);
+      return matches !== undefined && matches.some(function (r) { return r.claim === true; });
+    },
+    // Like `agents`, but only the default window (the Node `runningAgents`): no widening, and an empty window is an empty list.
+    agentsWindow: function (p) { return JSON.parse(ahHost.agentsWindow(p)); },
+    // The last lines of a file with their byte offsets: {lines: [[offset, text|null]]} (text null: over lineMax, or not UTF-8), or null.
+    tailLines: function (p, windowBytes, lineMax) { var r = ahHost.tailLines(p, windowBytes || 0, lineMax || 0); return r === null || r === undefined ? null : JSON.parse(r); },
+    // The newest maxLines lines parsed by the engine and cut down to the `keep` paths (lists of keys, '*' = every array element):
+    // {lines: [[offset, value]], dropped, droppedUnread} (older lines left out; of them over lineMax or not UTF-8), value null (over lineMax or not UTF-8), 0 (blank, or not a JSON object), the cut-down object,
+    // or the line's text when the engine's parser refused it (parse it yourself); null when unreadable.
+    // An incremental forward read from `from` (a `next` an earlier call returned; below 0: the last window), bounded per call and per line.
+    rangeEntries: function (p, from, windowBytes, lineMax, keep, maxLines) { var r = ahHost.rangeEntries(p, from, windowBytes || 0, lineMax || 0, JSON.stringify(keep), maxLines || 0); return r === null || r === undefined ? null : JSON.parse(r); },
+    tailEntries: function (p, windowBytes, lineMax, keep, maxLines) { var r = ahHost.tailEntries(p, windowBytes || 0, lineMax || 0, JSON.stringify(keep), maxLines || 0); return r === null || r === undefined ? null : JSON.parse(r); },
+    // null: no readable transcript; {hint:false}: no line can hold `hint`; {unsure:true}: a line JS might read differently;
+    // {parts:[...]}: the current turn's assistant text blocks.
+    turnText: function (p, maxBytes, hint) { return JSON.parse(ahHost.turnText(p, maxBytes, hint || '')); },
+  },
+};
+
+// ==== 10-text ====
+// Shared text helpers of the check scripts (mirror hooks/lib/block-message.js and the guard I/O shapes).
+'use strict';
+var text = {
+  isSpace: function (c) { return /^\s$/.test(c); },
+  clean: function (s) { return String(s).replace(/\s+/g, ' ').trim(); },
+  // `{name}` placeholders filled from args; an unknown one is left as written; a value is never re-scanned.
+  render: function (t, args) {
+    return t.replace(/\{([^{}]*)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(args, n) ? String(args[n]) : m; });
+  },
+  // Visible text has one leading icon, at most two lines and at most 250 UTF-16 units.
+  // Full context, exceptions and consent instructions belong only in the saved details.
+  plain: function (s) {
+    return text.clean(s).replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\u2300-\u27BF\uFE0F\u200D]/g, '').replace(/`/g, '').trim();
+  },
+  short: function (s, max) {
+    if (s.length <= max) return s;
+    var cut = s.slice(0, max - 1), space = cut.lastIndexOf(' ');
+    return (space > max / 2 ? cut.slice(0, space) : cut) + '…';
+  },
+  saveDetails: function (guard, p, session) {
+    var home = ah.home();
+    if (!home) return null;
+    var safe = String(session || ah.cfg('guardkit.details_session_default')).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 32);
+    var id = String(guard).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 48);
+    var rel = ah.cfg('paths.base_dir') + '/' + ah.cfg('guardkit.details_dir') + '/' + id + '-' + safe + ah.cfg('guardkit.details_ext');
+    var lines = [p.what || '', p.why || '', p.instead || '', p.allowed || ''];
+    if (p.override) lines.push(ah.cfg('guardkit.msg_labels').override + (typeof p.override === 'string' ? p.override : text.render(ah.cfg('guardkit.override_human'), { guard: guard })));
+    lines = lines.concat(p.extra || []);
+    // #972 wave 2: the guard's whole catalog of long texts (every message it can give, by raw key, placeholders unfilled) was appended
+    // to every details file. Only the entries the caller names (p.longKeys) are added now, rendered with p.longArgs.
+    var catalog = ah.cfg('guardkit.long_instructions')[guard];
+    if (catalog && Array.isArray(p.longKeys)) {
+      var entries = text.catalogEntries(catalog);
+      for (var i = 0; i < p.longKeys.length; i++) {
+        var k = p.longKeys[i];
+        if (Object.prototype.hasOwnProperty.call(entries, k)) lines.push(text.render(entries[k], p.longArgs || {}));
+      }
+    }
+    try { if (!ah.state.writeAtomic(rel, lines.filter(Boolean).join('\n\n') + '\n')) return null; } catch (e) { return null; }
+    return '~/' + rel;
+  },
+  // The entries of a long-text catalog (`key: text`, separated by a blank line) as {key: text}.
+  catalogEntries: function (catalog) {
+    var out = {}, re = /(?:^|\n\n)([A-Za-z0-9_]+): /g, m, marks = [];
+    while ((m = re.exec(String(catalog))) !== null) marks.push({ key: m[1], start: m.index, body: re.lastIndex });
+    for (var i = 0; i < marks.length; i++) out[marks[i].key] = String(catalog).slice(marks[i].body, i + 1 < marks.length ? marks[i + 1].start : undefined);
+    return out;
+  },
+  message: function (kind, guard, p, session) {
+    var icons = ah.cfg('guardkit.icons'), labels = ah.cfg('guardkit.msg_labels');
+    var names = ah.cfg('guardkit.plain_names');
+    var name = text.short(text.plain(names[guard] || String(guard).replace(/-/g, ' ')), 40);
+    var what = text.plain(p.what || ''), action = text.plain(p.instead || '');
+    // GH #764: the order form is the one single-line form of the idle orders (prompt_emit.toml idle_order.msg_*): icon, "Do now:" and
+    // the action in one template, guardkit.order_form (placeholders {name}, {what}, {action}).
+    var ordered = kind === 'order', form = ordered ? ah.cfg('guardkit.order_form') : '';
+    var prefix = ordered ? '' : (icons[kind] || icons.tip) + ' ' + name + ': ';
+    var needsDetails = !!p.details || action.length > 115 || ah.cfg('guardkit.details_actions').indexOf(action) !== -1;
+    var path = p.skipSave ? p.savedDetails : text.saveDetails(guard, p, session);
+    if (action.length > 115) action = path ? 'follow the saved instructions.' : 'restore access to the details folder and retry.';
+    if (needsDetails && !path) action = 'restore access to the details folder and retry.';
+    if (needsDetails && path) action += ' (details: ' + path + ')';
+    var second = action ? '\n' + labels.instead + action : '';
+    if (ordered) {
+      var over = text.render(form, { name: name, what: '', action: action }).length;
+      return text.render(form, { name: name, what: text.short(what, Math.min(115, Math.max(20, 250 - over))), action: action }).replace(/\s+$/, '');
+    }
+    // Bound dynamic claims, lists and names without cutting executable instructions or file paths.
+    var room = 250 - prefix.length - second.length;
+    if (room < 20) {
+      action = path ? 'follow the saved instructions. (details: ' + path + ')' : 'restore access to the details folder and retry.';
+      second = '\n' + labels.instead + action;
+      room = 250 - prefix.length - second.length;
+    }
+    // a must-keep tail of the claim (the rule that fired, the named heavy segment: GH #417, #857) outranks the generic head: the head
+    // shows only when it fits whole beside the tail (a cut head reads as a stub, "this heavy…"), else the tail stands alone
+    var tail = typeof p.whatTail === 'string' ? text.plain(p.whatTail) : '', lim = Math.min(115, room);
+    if (tail) return prefix + (what && what.length + 1 + tail.length <= lim ? what + ' ' + tail : text.short(tail, lim)) + second;
+    return prefix + text.short(what, lim) + second;
+  },
+  detailsMessage: function (kind, guard, p, session) {
+    var what = ah.cfg('guardkit.brief_what')[guard];
+    var instead = ah.cfg('guardkit.brief_instead')[guard];
+    // an addition to the short action (Part C of GH #800): joined to it with a comma, the original text kept whole in the saved details
+    var base = instead;
+    if (instead && typeof p.briefInsteadExtra === 'string' && p.briefInsteadExtra) instead = instead.replace(/[.\s]+$/, '') + ', ' + p.briefInsteadExtra;
+    // Save the complete original instructions, even when the short action needs no link.
+    var path = text.saveDetails(guard, p, session);
+    var tail = typeof p.briefExtra === 'string' ? p.briefExtra : '';
+    var out = text.message(kind, guard, { what: what || p.what, whatTail: tail, instead: instead || p.instead, savedDetails: path, skipSave: true, details: !!p.details }, session);
+    // the named heavy segment outranks the action's addition when both do not fit (both stay whole in the saved details the link names)
+    if (tail && base !== instead && out.indexOf(text.plain(tail)) === -1) out = text.message(kind, guard, { what: what || p.what, whatTail: tail, instead: base, savedDetails: path, skipSave: true, details: !!p.details }, session);
+    return out;
+  },
+  // `io.blockDecision(reason)`: the JSON decision and a newline on stdout.
+  blockJson: function (reason) { return JSON.stringify({ decision: 'block', reason: reason }) + '\n'; },
+  advisoryJson: function (event, t) { return JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: t } }); },
+};
+
+// ==== 20-spawn ====
+// Shared helpers of the spawn / path context checks (mirror hooks/lib/devswarm-detect.js, companion/lib/test-home-guard.js
+// and hooks/coordinator-detect.js). The home / state-home / DevSwarm tests are decisions, so they live here, not in the engine.
+'use strict';
+var spawn = {
+  // `os.homedir()` on POSIX: HOME when it is an absolute path.
+  osHome: function () {
+    var h = ah.env.get(ah.cfg('env.home'));
+    return h !== null && ah.path.isAbsolute(h) ? h : null;
+  },
+  // `resolveHome()`: {ok: home} | {guarded: true} (a test run on the real home: state unavailable) | {unknown: true}.
+  stateHome: function () {
+    var home = spawn.osHome();
+    if (home === null) return { unknown: true };
+    var set = function (k) { var v = ah.env.get(k); return v !== null && v !== ''; };
+    if (set(ah.cfg('spawn_ctx.real_home_optout_env'))) return { ok: home };
+    if (ah.cfg('spawn_ctx.test_markers').some(set)) {
+      var real = ah.env.passwdHome();
+      if (real !== null && ah.path.resolveAbs(home) === ah.path.resolveAbs(real)) return { guarded: true };
+    }
+    return { ok: home };
+  },
+  judgeChild: function () { return ah.env.get(ah.cfg('spawn_ctx.judge_child_env')) === ah.cfg('spawn_ctx.judge_child_value'); },
+  devswarmActive: function () {
+    if (ah.env.get(ah.cfg('spawn_ctx.devswarm_kill_env')) === ah.cfg('spawn_ctx.devswarm_kill_value')) return false;
+    var mode = ah.settings.enum('spawn_ctx.supervisor_setting').trim().toLowerCase();
+    if (mode === 'off') return false;
+    if (mode === 'on') return true;
+    return spawn.repoMarked(ah.cfg('spawn_ctx.devswarm_repo_env'));
+  },
+  // The harness serving this request (#1106): { child, identity }, or null when ah.harness is missing or no harness serves the call (a served
+  // harness lists every field it declares, so an empty identity means none). Callers then read the legacy variables, which stay readable.
+  harness: function () {
+    try {
+      if (typeof ah.harness === 'undefined' || ah.harness === null) return null;
+      var id = ah.harness.identity();
+      if (id === null || typeof id !== 'object' || Object.keys(id).length === 0) return null;
+      return { child: ah.harness.role() === ah.cfg('harness.role_child'), identity: id };
+    } catch (e) { return null; }
+  },
+  // Whether the caller is in a child workspace: the serving harness's role, else the legacy variable `legacyEnv` (non-blank after trimming).
+  // A source branch that is only whitespace stays "not a child" here, as it always has (the harness file's own rule counts it).
+  childWorkspace: function (legacyEnv) {
+    var legacy = ah.env.get(legacyEnv), h = spawn.harness();
+    if (h === null) return legacy !== null && legacy.trim() !== '';
+    return h.child && !(legacy !== null && legacy !== '' && legacy.trim() === '');
+  },
+  // Whether the session carries a repository id: the serving harness's uniform field, else the legacy variable `legacyEnv` (non-blank after trimming).
+  repoMarked: function (legacyEnv) {
+    var h = spawn.harness();
+    if (h === null) { var v = ah.env.get(legacyEnv); return v !== null && v.trim() !== ''; }
+    var r = h.identity[ah.cfg('harness.field_repo_id')];
+    return typeof r === 'string' && r.trim() !== '';
+  },
+  // A raw identity value: the serving harness's uniform field `cfgKey` (a config key naming the field) when it holds a non-blank value, null when a
+  // harness serves the call and the field is missing or blank (no DevSwarm id is invented for another harness; as roles.rs `own_id`), and the
+  // legacy variable `legacyEnv` (null when unset) only when NO harness serves. A DevSwarm call maps the field to that same variable.
+  ident: function (cfgKey, legacyEnv) {
+    var h = spawn.harness();
+    if (h === null) return ah.env.get(legacyEnv);
+    var v = h.identity[ah.cfg(cfgKey)];
+    return typeof v === 'string' && v.trim() !== '' ? v : null;
+  },
+  // `sanitizeSessionId`: only letters, digits, `_` and `-` survive; the unknown-session name when nothing is left.
+  sanitize: function (raw) {
+    var safe = String(raw).replace(/[^A-Za-z0-9_-]/g, '');
+    return safe === '' ? ah.cfg('spawn_ctx.unknown_session') : safe;
+  },
+  // `isSubagentByPayload`: one of the agent marker keys is present and not null (a present but falsy value still counts).
+  subagentByPayload: function (p) {
+    return p !== null && typeof p === 'object' && !Array.isArray(p) && ah.cfg('orch_on_spawn.agent_markers').some(function (k) {
+      return Object.prototype.hasOwnProperty.call(p, k) && p[k] !== null;
+    });
+  },
+  // The orchestration marker of a session (`readMarker`): {decision, epochId, sentAt}, or null when missing or malformed.
+  readMarker: function (home, sid) {
+    var file = ah.path.join(ah.path.join(ah.path.join(home, ah.cfg('spawn_ctx.state_root')), ah.cfg('orch_state.dir')),
+      ah.cfg('orch_state.prefix') + '-' + spawn.sanitize(sid) + '.json');
+    var raw = ah.fs.readText(file);
+    if (raw === null) return null;
+    var v;
+    try { v = JSON.parse(raw); } catch (e) { return null; }
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) return null;
+    if (typeof v.epochId !== 'string' || v.epochId === '') return null;
+    if (typeof v.decision !== 'string' || ah.cfg('orch_state.decisions').indexOf(v.decision) < 0) return null;
+    if (typeof v.sentAt !== 'number' || !isFinite(v.sentAt)) return null;
+    return v;
+  },
+};
+
+// ==== 30-verify-first ====
+// Helpers shared by the verify-first protocol checks (verify-first-subagent, verify-first-full): the plugin root Node derives
+// from the real location of hooks/verify-first-core.js, the root placeholder, the DevSwarm child test.
+'use strict';
+var vf = {
+  judgeChild: function () {
+    var e = ah.cfg('verify_first.judge_child_env');
+    return ah.env.get(e.name) === e.on;
+  },
+  childWorkspace: function () {
+    return spawn.childWorkspace(ah.cfg('verify_first.child_branch_env'));
+  },
+  // `detectPlatform(payload) === 'codex'`: a non-empty turn_id, or a Codex rollout / `.codex` transcript path.
+  codexPayload: function (p) {
+    if (p === null || typeof p !== 'object' || Array.isArray(p)) return false;
+    if (typeof p.turn_id === 'string' && p.turn_id !== '') return true;
+    var tp = typeof p.transcript_path === 'string' ? p.transcript_path : '';
+    return ah.cfg('verify_first.codex_transcript_patterns').some(function (src) { return ah.re.test(src, 'r', tp); });
+  },
+  dirname: function (p) {
+    if (p === '/') return null;
+    var i = p.lastIndexOf('/');
+    return i < 0 ? null : (i === 0 ? '/' : p.slice(0, i));
+  },
+  // The directory two levels above the real hooks/verify-first-core.js under the root the host named; null when that
+  // cannot be proven (the check then answers nothing and Node decides).
+  pluginRoot: function (opts) {
+    var given = opts !== null && typeof opts === 'object' && typeof opts.plugin_root === 'string' ? opts.plugin_root : ah.env.get(ah.cfg('env.plugin_root'));
+    if (given === null || given.charAt(0) !== '/') return null;
+    var real = ah.fs.realpath(given + '/' + ah.cfg('verify_first.root_probe'));
+    if (real === null) return null;
+    var up = vf.dirname(real);
+    return up === null ? null : vf.dirname(up);
+  },
+  withRoot: function (t, root) { return t.split(ah.cfg('verify_first.abs_marker')).join(root); },
+  // True when the session might get the DevSwarm Primary sentence, which only Node can decide (the callers defer).
+  primaryPossible: function () {
+    if (ah.env.get(ah.cfg('verify_first.env_devswarm_disable')) === '1') return false;
+    var mode = ah.settings.enum('verify_first.sw_supervisor_mode'), active;
+    if (mode === 'off') active = false;
+    else if (mode === 'on') active = true;
+    else active = spawn.repoMarked(ah.cfg('verify_first.env_devswarm_repo'));
+    if (!active) return false;
+    if (spawn.childWorkspace(ah.cfg('verify_first.env_devswarm_source_branch'))) return false;
+    return ah.settings.bool('verify_first.sw_dispatch_tier_text');
+  },
+  // The DevSwarm Primary dispatch-tier text gate (`primaryTierTextOn` / `noWorkspaceRepo` of hooks/lib): true = the text applies, false =
+  // it is withheld, null = the answer depends on something the engine does not reproduce (an absent or relative working directory, a
+  // repository layout the identity resolver cannot classify, a document over the read cap): the caller defers before writing anything.
+  tierTextOn: function (p) {
+    if (!vf.primaryPossible()) return false;
+    var cwd = jx.isObj(p) ? p.cwd : undefined;
+    if (!cwd) return null; // Node uses its own working directory
+    if (typeof cwd !== 'string') return false;
+    if (cwd.charAt(0) !== '/' || spawn.osHome() === null) return null;
+    var r = vf.noWorkspaceRepo(ah.path.resolveAbs(cwd));
+    return r === null ? null : !r;
+  },
+  noWorkspaceRepo: function (dir0) {
+    var entries = ah.settings.str('verify_first.sw_no_ws_repos').split(',').map(function (x) { return x.trim(); }).filter(function (x) { return x !== ''; });
+    if (entries.indexOf('*') >= 0) return true;
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i];
+      var hit = e.charAt(0) === '/' ? (dir0 === e || dir0.indexOf(e + '/') === 0) : dir0.split('/').indexOf(e) >= 0;
+      if (hit) return true;
+    }
+    if (!ah.settings.bool('verify_first.sw_no_ws_detect')) return false;
+    var ctx = ah.repo.context(dir0);
+    if (ctx.unsure) return null;
+    var re = ah.cfg('verify_first.no_ws_pattern'), docs = ah.cfg('verify_first.no_ws_docs'), cap = ah.cfgNum('script.read_max_bytes');
+    var dir = dir0;
+    for (var n = 0, levels = ah.cfgNum('verify_first.no_ws_levels'); n < levels; n++) {
+      for (var j = 0; j < docs.length; j++) {
+        var f = ah.path.join(dir, docs[j]), size = ah.fs.size(f);
+        if (size === null) continue;
+        if (size > cap) return null;
+        var t = ah.fs.readText(f, cap);
+        if (t !== null && ah.re.test(re, 'i', t)) return true;
+      }
+      if (ctx.root === dir) break;
+      var up = vf.dirname(dir);
+      if (up === null || up === dir) break;
+      dir = up;
+    }
+    return false;
+  },
+  // What a SessionStart owes a session about a block it already served (emit on change, not every start): 'first' (send the whole text:
+  // a fresh context, no record, the switch context.protocolOnce off, or a compaction or resume while context.protocolFullAfterCompact
+  // is on), 'resend' (compacted or resumed since, that switch off: the short form) or 'repeat'
+  // (served earlier, neither fresh nor compaction: one line). One small record per session under script.write_root/<dirKey>; any problem
+  // with it means 'first', never silence. Sources: verify_first.fresh_sources / resend_sources.
+  // `fullAfterCompact`: the caller's text is the protocol, sent whole again after a compaction or resume while the switch is on (#519).
+  deliveryKind: function (p, dirKey, prefixKey, fullAfterCompact) {
+    if (!ah.settings.bool('verify_first.setting_once')) { ah.metric('protocol_delivery', ['hook', ah.cfg(prefixKey), 'kind', ah.cfg('verify_first.metric_kind').first]); return 'first'; }
+    var sid = jx.isObj(p) && typeof p.session_id === 'string' && p.session_id !== '' ? p.session_id : null;
+    var home = spawn.stateHome();
+    if (sid === null || home.ok === undefined) return 'first';
+    var dirRel = ah.cfg('script.write_root') + '/' + ah.cfg(dirKey), prefix = ah.cfg(prefixKey);
+    var rel = dirRel + '/' + prefix + '-' + spawn.sanitize(sid) + '.json';
+    var seen = ah.fs.readText(ah.path.join(home.ok, rel)) !== null;
+    var source = typeof p.source === 'string' ? p.source : '';
+    var kind = 'first';
+    if (seen && ah.cfg('verify_first.fresh_sources').indexOf(source) < 0) kind = ah.cfg('verify_first.resend_sources').indexOf(source) >= 0 ? 'resend' : 'repeat';
+    // a compaction or resume buries the earlier text: the whole text again, once per such start (#519), unless switched off
+    if (kind === 'resend' && fullAfterCompact === true && ah.settings.bool('verify_first.setting_full_after_compact')) kind = 'first';
+    ah.metric('protocol_delivery', ['hook', prefix, 'kind', ah.cfg('verify_first.metric_kind')[kind]]);
+    try { ah.state.writeAtomic(rel, JSON.stringify({ source: source, kind: kind })); } catch (e) { /* a lost write only means the next start sends the whole text */ }
+    gk.pruneStale(dirRel, prefix);
+    return kind;
+  },
+  utf8Bytes: function (t) {
+    var n = 0;
+    for (var i = 0; i < t.length; i++) {
+      var c = t.charCodeAt(i);
+      if (c < 0x80) n += 1; else if (c < 0x800) n += 2; else if (c >= 0xd800 && c < 0xdc00) { n += 4; i++; } else n += 3;
+    }
+    return n;
+  },
+  // Cut `t` to at most `max` UTF-8 bytes at the last line break that fits (0 or less = no cap).
+  capBytes: function (t, max) {
+    if (!(max > 0)) return t;
+    var lines = t.split('\n'), out = '', i;
+    for (i = 0; i < lines.length; i++) {
+      var next = out === '' ? lines[i] : out + '\n' + lines[i];
+      if (vf.utf8Bytes(next) > max) break;
+      out = next;
+    }
+    return out === '' ? lines[0] : out;
+  },
+  // The session id as the UserPromptSubmit hooks use it (`payload.session_id` when truthy, `String(..)` of a number or true): a string,
+  // null for none, or undefined for an id the engine does not spell exactly as JavaScript (an array or object): the caller defers.
+  sessionOf: function (p) {
+    var v = jx.isObj(p) ? p.session_id : undefined;
+    if (v === undefined || v === null || v === false || v === 0 || v === '' || (typeof v === 'number' && isNaN(v))) return null;
+    if (typeof v === 'string') return v;
+    if (typeof v === 'number') return String(v);
+    if (v === true) return 'true';
+    return undefined;
+  },
+  // `payload.transcript_path` when a non-empty string: the path, null for none, or undefined for a relative path (Node would resolve it
+  // against its own working directory, which the engine does not share: the caller defers).
+  transcriptOf: function (p) {
+    var v = jx.isObj(p) ? p.transcript_path : undefined;
+    if (typeof v !== 'string' || v === '') return null;
+    return v.charAt(0) === '/' ? v : undefined;
+  },
+};
+
+// ==== 40-coordinator ====
+// Main-thread detection shared by the delegation checks (mirrors hooks/coordinator-detect.js `isCoordinator`,
+// `isSubagentByPayload`, `isCodexPayload`). The request's own CLAUDE_CODE_ENTRYPOINT is read, never the daemon's.
+'use strict';
+var coordinator = {
+  own: function (p, k) { return p !== null && typeof p === 'object' && Object.prototype.hasOwnProperty.call(p, k) ? p[k] : undefined; },
+  present: function (p, k) { var v = coordinator.own(p, k); return v !== undefined && v !== null; },
+  // Both Codex marker fields are non-empty strings.
+  payloadIsCodex: function (p) {
+    return ah.cfg('coordinator_work.codex_markers').every(function (k) { var v = coordinator.own(p, k); return typeof v === 'string' && v !== ''; });
+  },
+  // Codex: any present, non-null marker; Claude: a truthy one.
+  subagentByPayload: function (p) {
+    var markers = ah.cfg('coordinator_work.agent_markers');
+    return coordinator.payloadIsCodex(p) ? markers.some(function (k) { return coordinator.present(p, k); }) : markers.some(function (k) { return !!coordinator.own(p, k); });
+  },
+  isCodexPayload: function (p) {
+    return p !== null && typeof p === 'object' && !Array.isArray(p) && (p.tool_name === ah.cfg('coordinator_work.codex_tool') || coordinator.payloadIsCodex(p));
+  },
+  // True when the session is the main thread. An absent or unknown entry point is not the main thread (the Node guards fail open).
+  isCoordinator: function (p) {
+    var entry = ah.env.get(ah.cfg('coordinator_work.entrypoint_env'));
+    if (entry === null) entry = '';
+    if (coordinator.isCodexPayload(p)) {
+      return entry === '' && !ah.cfg('coordinator_work.agent_markers').some(function (k) { return coordinator.present(p, k); });
+    }
+    if (coordinator.subagentByPayload(p) || entry === ah.cfg('coordinator_work.subagent_entrypoint')) return false;
+    return ah.cfg('coordinator_work.main_entrypoints').indexOf(entry) >= 0 || entry.indexOf(ah.cfg('coordinator_work.main_entrypoint_prefix')) === 0;
+  },
+};
+
+// ==== 50-devswarm ====
+// Gate helpers of the DevSwarm prompt hooks (mirror hooks/lib/devswarm-primary-gate.js `inert`, devswarm-detect.js
+// `isDevswarmActive` and devswarm-role.js `isChildWorkspace`). Keys: small_guards.toml (devswarm_prompt.*).
+'use strict';
+var devswarmGate = {
+  nonBlank: function (v) { return v !== null && v.trim() !== ''; },
+  isChild: function () { return devswarmGate.nonBlank(ah.env.get(ah.cfg('devswarm_prompt.branch_env'))); },
+  // True when the Node hook for `child` (true: devswarm-child-turn, false: devswarm-parent-inbox) is provably silent in this
+  // environment. Node resolves the settings file against the home directory, so a request without HOME proves nothing
+  // about the files and only the environment-only conditions count.
+  silent: function (child, switchKey) {
+    if (ah.env.get(ah.cfg('devswarm_prompt.judge_env')) === ah.cfg('devswarm_prompt.judge_value')) return true;
+    var isChild = devswarmGate.isChild();
+    if ((!child && isChild) || (child && !isChild)) return true;
+    if (ah.env.get(ah.cfg('devswarm_prompt.kill_env')) === ah.cfg('devswarm_prompt.kill_value')) return true;
+    var home = ah.env.get(ah.cfg('env.home'));
+    if (home === null || home === '') return false;
+    if (!ah.settings.bool(switchKey)) return true;
+    var mode = ah.settings.enum('devswarm_prompt.mode_setting');
+    if (mode === 'off') return true;
+    if (mode === 'on') return false;
+    return !devswarmGate.nonBlank(ah.env.get(ah.cfg('devswarm_prompt.repo_env')));
+  },
+};
+
+// ==== 50-posix ====
+// Pure POSIX path functions with Node's `path.posix` semantics (the engine's `ah.path` covers the few the older checks needed;
+// guards that normalize text paths use these). No file system access.
+'use strict';
+var posix = (function () {
+  function normalizeString(path, allowAboveRoot) {
+    var res = '', lastSegmentLength = 0, lastSlash = -1, dots = 0, code = 0;
+    for (var i = 0; i <= path.length; ++i) {
+      if (i < path.length) code = path.charCodeAt(i);
+      else if (code === 47) break;
+      else code = 47;
+      if (code === 47) {
+        if (lastSlash === i - 1 || dots === 1) { /* nothing */ }
+        else if (dots === 2) {
+          if (res.length < 2 || lastSegmentLength !== 2 || res.charCodeAt(res.length - 1) !== 46 || res.charCodeAt(res.length - 2) !== 46) {
+            if (res.length > 2) {
+              var li = res.lastIndexOf('/');
+              if (li === -1) { res = ''; lastSegmentLength = 0; }
+              else { res = res.slice(0, li); lastSegmentLength = res.length - 1 - res.lastIndexOf('/'); }
+              lastSlash = i; dots = 0; continue;
+            } else if (res.length !== 0) { res = ''; lastSegmentLength = 0; lastSlash = i; dots = 0; continue; }
+          }
+          if (allowAboveRoot) { res += res.length > 0 ? '/..' : '..'; lastSegmentLength = 2; }
+        } else {
+          if (res.length > 0) res += '/' + path.slice(lastSlash + 1, i); else res = path.slice(lastSlash + 1, i);
+          lastSegmentLength = i - lastSlash - 1;
+        }
+        lastSlash = i; dots = 0;
+      } else if (code === 46 && dots !== -1) { ++dots; } else { dots = -1; }
+    }
+    return res;
+  }
+  function normalize(p) {
+    if (p.length === 0) return '.';
+    var isAbs = p.charCodeAt(0) === 47, trailing = p.charCodeAt(p.length - 1) === 47;
+    var path = normalizeString(p, !isAbs);
+    if (path.length === 0) return isAbs ? '/' : (trailing ? './' : '.');
+    if (trailing) path += '/';
+    return isAbs ? '/' + path : path;
+  }
+  function dirname(p) {
+    if (p.length === 0) return '.';
+    var hasRoot = p.charCodeAt(0) === 47, end = -1, matched = true;
+    for (var i = p.length - 1; i >= 1; --i) {
+      if (p.charCodeAt(i) === 47) { if (!matched) { end = i; break; } } else matched = false;
+    }
+    if (end === -1) return hasRoot ? '/' : '.';
+    if (hasRoot && end === 1) return '//';
+    return p.slice(0, end);
+  }
+  function basename(p) {
+    var e = p.length;
+    while (e > 0 && p.charCodeAt(e - 1) === 47) e--;
+    if (e === 0) return '';
+    return p.slice(p.lastIndexOf('/', e - 1) + 1, e);
+  }
+  function join() {
+    var parts = [];
+    for (var i = 0; i < arguments.length; i++) if (arguments[i].length > 0) parts.push(arguments[i]);
+    return parts.length === 0 ? '.' : normalize(parts.join('/'));
+  }
+  // `cwd` stands for process.cwd() when no argument is absolute.
+  function resolveIn(cwd, args) {
+    var resolved = '', abs = false;
+    for (var i = args.length - 1; i >= -1 && !abs; i--) {
+      var p = i >= 0 ? args[i] : cwd;
+      if (p.length === 0) continue;
+      resolved = p + '/' + resolved;
+      abs = p.charCodeAt(0) === 47;
+    }
+    resolved = normalizeString(resolved, !abs);
+    if (abs) return '/' + resolved;
+    return resolved.length > 0 ? resolved : '.';
+  }
+  return { normalize: normalize, dirname: dirname, basename: basename, join: join, resolveIn: resolveIn, isAbsolute: function (p) { return p.charCodeAt(0) === 47; } };
+})();
+
+// ==== 50-roles ====
+// Caller roles (owner feature 22): who is calling, which engine verbs that role may run, and the refusal text. The matrix, the
+// markers and every text are in roles.toml (roles.*). Mirrors ah-engine src/roles.rs, which gates the command line.
+'use strict';
+var roles = {
+  // 'subagent' | 'workspace' | 'codex' | 'main'; the payload tells a subagent, the environment a workspace child.
+  detect: function (p, host) {
+    if (coordinator.subagentByPayload(p)) return 'subagent';
+    var branch = ah.env.get(ah.cfg('roles.branch_env'));
+    if (branch !== null && branch !== '') return 'workspace';
+    return host === 'codex' || coordinator.payloadIsCodex(p) ? 'codex' : 'main';
+  },
+  row: function (verb) {
+    var m = ah.cfg('roles.matrix');
+    return Object.prototype.hasOwnProperty.call(m, verb) ? m[verb] : null;
+  },
+  verbsFor: function (role) {
+    var m = ah.cfg('roles.matrix');
+    return Object.keys(m).filter(function (v) { return m[v].roles.indexOf(role) >= 0; });
+  },
+  // null when the role may run it, else the refusal text.
+  refusal: function (role, verb, args) {
+    var r = roles.row(verb);
+    if (r === null) return null;
+    var ownerRoles = ah.cfg('roles.owner_roles');
+    var ownerArgs = r.owner_args || [];
+    var owner;
+    if (r.owner_first_word === true) { // the verb is the first word once --json (mesh strips it before picking its verb) and a bare `--` are set aside
+      var jsonFlag = ah.cfg('roles.json_flag'), verbWord = args.filter(function (a) { return a !== jsonFlag && a !== '--'; })[0];
+      owner = verbWord !== undefined && ownerArgs.indexOf(verbWord) >= 0;
+    } else owner = ownerArgs.some(function (o) { return args.indexOf(o) >= 0; });
+    if (r.roles.indexOf(role) < 0 || (owner && ownerRoles.indexOf(role) < 0)) {
+      var pool = owner ? r.roles.filter(function (x) { return ownerRoles.indexOf(x) >= 0; }) : r.roles;
+      return text.render(ah.cfg('roles.msg_refuse'), {
+        verb: verb, role: role, allowed: pool.join(', '),
+        why: ah.cfg(owner ? 'roles.msg_why_owner' : 'roles.msg_why_other'),
+      });
+    }
+    if ((r.self_only || []).indexOf(role) >= 0) {
+      var me = ah.env.get(ah.cfg('roles.builder_env')) || '';
+      var flags = ah.cfg('roles.self_flags');
+      for (var i = 0; i < args.length; i++) {
+        // `--id ws-2` and `--id=ws-2`
+        var eq = args[i].indexOf('='), named = null;
+        if (eq > 0 && flags.indexOf(args[i].slice(0, eq)) >= 0) named = args[i].slice(eq + 1);
+        else if (flags.indexOf(args[i]) >= 0 && i + 1 < args.length) named = args[i + 1];
+        if (named !== null && named !== me) {
+          return text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: named, self: me });
+        }
+      }
+      // the same check for a workspace id given as a bare word (`mesh read ws-2`)
+      var bare = roles.bareTargets(verb, args);
+      for (var j = 0; j < bare.length; j++) {
+        if (bare[j] !== me) return text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: bare[j], self: me });
+      }
+    }
+    return null;
+  },
+  // The words that are not flags, split as the mesh command line splits them (mesh_write.value_required_flags / boolean_only_flags).
+  bareWords: function (args) {
+    var required = ah.cfg('mesh_write.value_required_flags'), boolean = ah.cfg('mesh_write.boolean_only_flags');
+    var words = [];
+    for (var i = 0; i < args.length; i++) {
+      if (args[i].indexOf('--') === 0) {
+        var name = args[i].slice(2);
+        if (name.indexOf('=') < 0 && boolean.indexOf(name) < 0 && i + 1 < args.length && (required.indexOf(name) >= 0 || args[i + 1].indexOf('--') !== 0)) i++;
+      } else words.push(args[i]);
+    }
+    return words;
+  },
+  // The workspace ids `args` name as a bare word for `verb` (roles.self_positional); the store reader's words also read the
+  // second word whatever flags precede it, so both readings are returned. Mirrors positional_targets in roles.rs.
+  bareTargets: function (verb, args) {
+    var table = ah.cfg('roles.self_positional');
+    if (!Object.prototype.hasOwnProperty.call(table, verb)) return [];
+    var words = roles.bareWords(args);
+    if (words.length === 0 || !Object.prototype.hasOwnProperty.call(table[verb], words[0])) return [];
+    var found = [];
+    var at = table[verb][words[0]];
+    if (at < words.length) found.push(words[at]);
+    // the reader sees the command line with the JSON flag removed (`mesh read --json ws-2`)
+    var json = ah.cfg('roles.json_flag');
+    var seen = args.filter(function (a) { return a !== json; });
+    if (ah.cfg('mesh.store_reader_verbs').indexOf(words[0]) >= 0 && seen.length > 1 && seen[1].indexOf('-') !== 0) found.push(seen[1]);
+    return found;
+  },
+  // The quoted spans of a Bash command as { s, e, kind } (kind "'" or '"', s the opening quote, e one past the closing one or
+  // the end of the text). A heredoc body is a span of kind "h" (`quoted`: its delimiter is quoted, so nothing in it is expanded):
+  // it is text for `cat`/`tee`, and runs only where a shell or script word reads it (quotedRuns).
+  quotedSpans: function (cmd) {
+    var spans = [];
+    roles.scanQuoted(cmd, 0, false, spans);
+    return spans;
+  },
+  // Scans cmd from `from`, pushing spans; with `inSubst` it stops after the `)` that closes a `$(` (depth 0) and returns the index
+  // after it. A double-quoted span recurses into its `$( ... )` so a heredoc or quote inside the substitution is read as shell code,
+  // not as the end of the outer span (the `git commit -m "$(cat <<'EOF' ... EOF)"` shape).
+  scanQuoted: function (cmd, from, inSubst, spans) {
+    var n = cmd.length, j = from, depth = 0;
+    while (j < n) {
+      var c = cmd[j];
+      if (c === '\\') { j += 2; continue; }
+      if (inSubst && c === '(') { depth++; j++; continue; }
+      if (inSubst && c === ')') { if (depth === 0) return j + 1; depth--; j++; continue; }
+      if (c === '<' && cmd[j + 1] === '<') {
+        var h = shellScan.parseHeredocRaw(cmd, j);
+        if (h) { spans.push({ s: j, e: h.end, kind: 'h', quoted: h.quoted }); j = Math.max(h.end, j + 2); continue; }
+        j += 2; continue;
+      }
+      if (c === "'" || c === '"') {
+        var k = j + 1, mine = { s: j, e: n, kind: c }, inner = [];
+        spans.push(mine);
+        while (k < n && cmd[k] !== c) {
+          if (c === '"' && cmd[k] === '\\') { k += 2; continue; }
+          if (c === '"' && cmd[k] === '$' && cmd[k + 1] === '(') { k = roles.scanQuoted(cmd, k + 2, true, inner); continue; }
+          k++;
+        }
+        mine.e = Math.min(k + 1, n);
+        for (var q = 0; q < inner.length; q++) spans.push(inner[q]);
+        j = k + 1; continue;
+      }
+      j++;
+    }
+    return n;
+  },
+  // Whether the engine name at `at` inside quoted span `q` runs: a `$(` or backtick before it in a double-quoted span (a command
+  // substitution), or a span that is the script of a shell or of one of roles.script_words in the same simple command
+  // (`sh -c '...'`, `eval "..."`). Anything else in quotes is text, such as a commit message that names a verb.
+  quotedRuns: function (cmd, q, at) {
+    if ((q.kind === '"' || (q.kind === 'h' && !q.quoted)) && /\$\(|`/.test(cmd.slice(q.s + 1, at))) return true;
+    var head = cmd.slice(0, q.s), cut = Math.max(head.lastIndexOf(';'), head.lastIndexOf('&'), head.lastIndexOf('|'), head.lastIndexOf('\n'), head.lastIndexOf('('));
+    var words = head.slice(cut + 1).split(/\s+/), shells = shellScan.shellVerbs(), extra = ah.cfg('roles.script_words');
+    return words.some(function (w) { var b = shellScan.basename(w.replace(/^["']+|["']+$/g, '')); return shells.has(b) || extra.indexOf(b) >= 0; });
+  },
+  // The words of an engine call's argument text the way the shell splits them (#844 item 9): a quoted run is one word with its
+  // quotes removed (so `--text "a rule"` gives the word `a rule`, never a bare `rule`), a backslash escapes the next character, and
+  // the call ends at the first unquoted ; & | newline ) or backtick.
+  argWords: function (rest) {
+    var words = [], cur = [], has = false, i = 0, n = rest.length;
+    while (i < n) {
+      var c = rest.charAt(i);
+      if (c === '\\' && i + 1 < n) { cur.push(rest.charAt(i + 1)); has = true; i += 2; continue; }
+      if (c === "'" || c === '"') {
+        var j = i + 1;
+        while (j < n && rest.charAt(j) !== c) { if (c === '"' && rest.charAt(j) === '\\' && j + 1 < n) j++; j++; }
+        var body = rest.slice(i + 1, j);
+        cur.push(c === '"' ? body.replace(/\\(.)/g, '$1') : body); has = true; i = j + 1; continue;
+      }
+      if (/[;&|\n)`]/.test(c)) break;
+      if (/\s/.test(c)) { if (has) words.push(cur.join('')); cur = []; has = false; i++; continue; }
+      cur.push(c); has = true; i++;
+    }
+    if (has) words.push(cur.join(''));
+    return words.filter(function (w) { return w !== ''; });
+  },
+  // Every engine invocation in a Bash command as { verb, args }, leading flags such as --json skipped. An engine name inside
+  // quoted text counts only where the shell would run it (quotedRuns).
+  invocations: function (cmd) {
+    var out = [], hits = ah.re.findAll(ah.cfg('roles.bash_re'), 'r', cmd), spans = null, bin = ah.cfg('roles.engine_bin');
+    for (var i = 0; i < hits.length; i++) {
+      var at = cmd.lastIndexOf(bin, hits[i][1]);
+      if (spans === null) spans = roles.quotedSpans(cmd);
+      var q = null;
+      for (var si = 0; si < spans.length; si++) { var x = spans[si]; if (at > x.s && at < x.e && (q === null || x.s >= q.s)) q = x; }
+      if (q && !roles.quotedRuns(cmd, q, at)) continue;
+      // an engine call inside the quote it ran in (`sh -c "ah-engine stop"`) ends at that quote's closing mark
+      var end = cmd.length;
+      if (q && q.kind !== 'h') end = cmd.charAt(q.e - 1) === q.kind && q.e - 1 >= hits[i][1] ? q.e - 1 : q.e;
+      var toks = roles.argWords(cmd.slice(hits[i][1], end));
+      while (toks.length > 0 && toks[0].charAt(0) === '-') toks.shift();
+      if (toks.length > 0) out.push({ verb: toks[0], args: toks.slice(1) });
+    }
+    return out;
+  },
+};
+
+// ==== 50-task ====
+// Shared helpers of the task checks (mirror hooks/lib/handover-find.js `repoRoot`, companion/lib/identity.js `toplevel`, and the
+// ledger text rules of hooks/task-lifecycle-log.js). Patterns and limits: engine/defaults/task_guards.toml (taskkit.*).
+'use strict';
+var task = {
+  // The session id as a file-name part (`sanitizeSessionId`): unsafe characters removed, an empty result is the unknown id.
+  sessionPathId: function (raw) {
+    var safe = String(raw).replace(new RegExp(ah.cfg('taskkit.session_id_unsafe'), 'g'), '');
+    return safe === '' ? ah.cfg('taskkit.unknown_session') : safe;
+  },
+  // `sanitizeText(s, max)`: a non-string is empty; control characters become spaces, white space collapses, the text is trimmed
+  // and cut to `max` UTF-16 units with an ellipsis. null when the cut would split a surrogate pair (the engine cannot hold a
+  // lone half, so the Node hook decides).
+  sanitizeText: function (s, max) {
+    if (typeof s !== 'string') return '';
+    // Only a prefix long enough to hold `max` + 2 normalized characters is scanned: the cut text cannot depend on the rest.
+    var ctl = new RegExp(ah.cfg('taskkit.control_chars'), 'g'), norm = function (x) { return x.replace(ctl, ' ').replace(/\s+/g, ' '); };
+    for (var n = Math.max(max * 8, 4096); ; n *= 4) {
+      var whole = n >= s.length, out = norm(whole ? s : s.slice(0, n));
+      if (whole) {
+        out = out.trim();
+      } else {
+        out = out.replace(/^\s+/, '');
+        if (out.length < max + 2) continue;
+      }
+      if (out.length > max) {
+        var hi = out.charCodeAt(max - 1), lo = out.charCodeAt(max);
+        if (hi >= 0xD800 && hi <= 0xDBFF && lo >= 0xDC00 && lo <= 0xDFFF) return null;
+        return out.slice(0, max) + ah.cfg('taskkit.ellipsis');
+      }
+      return out;
+    }
+  },
+  under: function (child, parent) { return child === parent || (child.indexOf(parent) === 0 && child.charAt(parent.length) === '/'); },
+  parent: function (d) {
+    if (d === '/') return null;
+    var i = d.lastIndexOf('/');
+    return i <= 0 ? '/' : d.slice(0, i);
+  },
+  // The nearest ancestor of `dir` (inclusive) holding a `.git` entry of any kind.
+  nearestDotGit: function (dir) {
+    var name = ah.cfg('taskkit.git_entry');
+    for (var d = dir; d !== null; d = task.parent(d)) if (ah.fs.kind((d === '/' ? '' : d) + '/' + name) !== null) return d;
+    return null;
+  },
+  // The git directory behind `<top>/.git`: its real path, or null when the entry cannot be classified.
+  gitDirOf: function (top) {
+    var dot = (top === '/' ? '' : top) + '/' + ah.cfg('taskkit.git_entry'), k = ah.fs.kind(dot);
+    if (k === null) return null;
+    if (k === 'dir') return ah.fs.realpath(dot);
+    var text = ah.fs.readText(dot);
+    if (text === null) return null;
+    var m = new RegExp(ah.cfg('taskkit.gitdir_line'), 'm').exec(text);
+    if (!m || m[1] === undefined || m[1] === '') return null;
+    var joined = ah.path.isAbsolute(m[1]) ? m[1] : top + '/' + m[1];
+    var g = ah.fs.realpath(ah.path.resolveAbs(joined));
+    return g !== null && ah.fs.isDir(g) ? g : null;
+  },
+  realHome: function (home) { var r = ah.fs.realpath(home); return r === null ? home : r; },
+  // `repoRoot(cwd)`: the checkout that owns an absolute `cwd`, else `cwd` itself. null: the answer would depend on the Node
+  // process's own directory (a relative cwd) or on an unknown home; the caller defers.
+  repoRoot: function (cwd, home) {
+    if (cwd === '' || !ah.path.isAbsolute(cwd) || home === '') return null;
+    var real = ah.fs.realpath(ah.path.resolveAbs(cwd));
+    if (real === null) return cwd;
+    var top = task.nearestDotGit(real);
+    if (top === null) return cwd;
+    var g = task.gitDirOf(top);
+    if (g === null) return cwd;
+    if (task.under(real, g)) return cwd;
+    return top === task.realHome(home) ? cwd : top;
+  },
+  // True when the first `[core]` section of a git config holds a `worktree = <value>` line.
+  coreNamesWorktree: function (cfg) {
+    var lines = cfg.split('\n').map(function (l) { return l.replace(/\r+$/, ''); }), i = 0;
+    for (; i < lines.length; i++) if (lines[i].trim() === '[core]') break;
+    if (i >= lines.length) return false;
+    for (i++; i < lines.length; i++) {
+      var t = lines[i].trim();
+      if (t.charAt(0) === '[') break;
+      if (t.indexOf('worktree') === 0) {
+        var rest = t.slice('worktree'.length).trim();
+        if (rest.charAt(0) === '=' && rest.slice(1).trim() !== '') return true;
+      }
+    }
+    return false;
+  },
+  commonDirNamesWorktree: function (g) {
+    var c = ah.fs.readText(g + '/commondir');
+    c = c === null ? '' : c.trim();
+    if (c === '') return false;
+    var common = ah.fs.realpath(ah.path.resolveAbs(g + '/' + c));
+    if (common === null) common = g;
+    var cfg = ah.fs.readText(common + '/config');
+    return cfg !== null && task.coreNamesWorktree(cfg);
+  },
+  // `sessionProjectRoot(cwd)`: the outermost superproject's work tree. null where the checkout sits inside another one (a
+  // submodule or nested repository) or names a work tree: only git can classify those, so the caller defers.
+  sessionProjectRoot: function (cwd, home) {
+    if (cwd === '' || !ah.path.isAbsolute(cwd) || home === '') return null;
+    var real = ah.fs.realpath(ah.path.resolveAbs(cwd));
+    if (real === null) return cwd;
+    var top = task.nearestDotGit(real);
+    if (top === null) return cwd;
+    var g = task.gitDirOf(top);
+    if (g === null) return cwd;
+    if (task.under(real, g)) return cwd;
+    var dotKind = ah.fs.kind((top === '/' ? '' : top) + '/' + ah.cfg('taskkit.git_entry'));
+    var up = task.parent(top);
+    if ((up !== null && task.nearestDotGit(up) !== null) || (dotKind !== 'dir' && task.commonDirNamesWorktree(g))) return null;
+    return top === task.realHome(home) ? cwd : top;
+  },
+};
+
+// ==== 51-shell-scan ====
+// Shared shell-text primitives (mirror hooks/lib/shell-scan.js): the heredoc opener parser and the arithmetic-context scan,
+// the cross-platform basename and the shell-interpreter verb set. Pure: no file system or process access.
+'use strict';
+var shellScan = (function () {
+  // <<[-]WORD, <<'WORD', <<"WORD", <<WORD: the dash (tab-stripping mode) and the terminator word (quoted or bare).
+  var HEREDOC_RE = /^<<(-)?\s*("([^"]*)"|'([^']*)'|([A-Za-z_][A-Za-z0-9_]*))/;
+  var verbs = null, verbsGen = -1;
+  function shellVerbs() {
+    var g = ah.cfgGen();
+    if (verbs === null || g !== verbsGen) { verbs = new Set(ah.cfg('git.shell_verbs')); verbsGen = g; }
+    return verbs;
+  }
+  function basename(p) {
+    if (!p) return p;
+    var parts = p.split(/[\\/]/);
+    return parts[parts.length - 1];
+  }
+
+  // The scan state resumes from where the last call for this exact `cmd` left off (calls come at non-decreasing positions).
+  var scanState = null;
+
+  function parseHeredocRaw(cmd, i) {
+    var n = cmd.length;
+    if (cmd[i] !== '<' || cmd[i + 1] !== '<') return null;
+    // `<<<` is a here-STRING (no body): neither of its `<` opens a heredoc.
+    if (cmd[i + 2] === '<' || (i > 0 && cmd[i - 1] === '<')) return null;
+    var m = HEREDOC_RE.exec(cmd.slice(i));
+    if (!m) return null;
+    var dashStrip = !!m[1];
+    // The delimiter is the FULL shell word with quote removal, as bash reads it; a word that cannot be modelled exactly
+    // (unquoted `$` or backtick, unterminated quote, backslash-newline) returns null: no body is skipped, the strict fallback.
+    var j = i + m[0].length - m[2].length, word = [], quoted = false;
+    while (j < n && !/[ \t\r\n;&|<>()]/.test(cmd[j])) {
+      var ch = cmd[j];
+      if (ch === '$' || ch === '`') return null;
+      if (ch === "'") {
+        var close = cmd.indexOf("'", j + 1);
+        if (close === -1) return null;
+        word.push(cmd.slice(j + 1, close)); quoted = true; j = close + 1; continue;
+      }
+      if (ch === '"') {
+        var k = j + 1;
+        while (k < n && cmd[k] !== '"') {
+          if (cmd[k] === '$' || cmd[k] === '`') return null;
+          if (cmd[k] === '\\' && k + 1 < n && '\\"'.indexOf(cmd[k + 1]) >= 0) { word.push(cmd[k + 1]); k += 2; continue; }
+          word.push(cmd[k]); k++;
+        }
+        if (k >= n) return null;
+        quoted = true; j = k + 1; continue;
+      }
+      if (ch === '\\') {
+        if (j + 1 >= n || cmd[j + 1] === '\n' || cmd[j + 1] === '\r') return null;
+        word.push(cmd[j + 1]); quoted = true; j += 2; continue;
+      }
+      word.push(ch); j++;
+    }
+    if (!word.join('')) return null;
+    var openerEnd = j, lineEnd = cmd.indexOf('\n', openerEnd);
+    if (lineEnd === -1) return { end: n, openerText: cmd.slice(i, n), openerEnd: openerEnd, word: word.join(''), quoted: quoted, dashStrip: dashStrip, body: '', terminated: false };
+    var openerText = cmd.slice(i, lineEnd), idx = lineEnd + 1, bodyLines = [], terminated = false;
+    while (idx <= n) {
+      var nextNl = cmd.indexOf('\n', idx);
+      var lineRaw = nextNl === -1 ? cmd.slice(idx) : cmd.slice(idx, nextNl);
+      var line = dashStrip ? lineRaw.replace(/^\t+/, '') : lineRaw;
+      if (line === word.join('')) { terminated = true; idx = nextNl === -1 ? n : nextNl + 1; break; }
+      bodyLines.push(line);
+      if (nextNl === -1) { idx = n; break; }
+      idx = nextNl + 1;
+    }
+    return { end: idx, openerText: openerText, openerEnd: openerEnd, lineEnd: lineEnd, word: word.join(''), quoted: quoted, dashStrip: dashStrip, body: bodyLines.join('\n'), terminated: terminated };
+  }
+
+  // true when `pos` lies inside an open `$((`, `((` or `$[` whose innermost enclosing context is arithmetic.
+  function inArithmeticAt(cmd, pos) {
+    var n = cmd.length, st = scanState;
+    if (!st || st.cmd !== cmd || st.j > pos) st = scanState = { cmd: cmd, j: 0, stack: [], inSingle: false, inDouble: false, skipFrom: -1, skipTo: -1 };
+    while (st.j < pos) {
+      if (st.skipFrom !== -1 && st.j >= st.skipFrom) {
+        if (st.skipTo > pos) return false;
+        st.j = st.skipTo; st.skipFrom = -1; continue;
+      }
+      var j = st.j, c = cmd[j], c2 = cmd[j + 1], stack = st.stack, top = stack[stack.length - 1];
+      if (st.inSingle) { if (c === "'") st.inSingle = false; st.j = j + 1; continue; }
+      if (c === '\\') { st.j = j + 2; continue; }
+      if (!st.inDouble && c === '$' && c2 === "'") {
+        var k = j + 2;
+        while (k < n && cmd[k] !== "'") k += cmd[k] === '\\' ? 2 : 1;
+        st.j = k + 1; continue;
+      }
+      if (!st.inDouble && c === "'") { st.inSingle = true; st.j = j + 1; continue; }
+      if (c === '"') { st.inDouble = !st.inDouble; st.j = j + 1; continue; }
+      if (c === '$' && c2 === '(' && cmd[j + 2] === '(') { stack.push('A'); st.j = j + 3; continue; }
+      if (c === '$' && c2 === '[') { stack.push('B'); st.j = j + 2; continue; }
+      if (c === '$' && c2 === '(') { stack.push('C'); st.j = j + 2; continue; }
+      if (c === '(' && c2 === '(' && top !== 'A' && top !== 'B') { stack.push('A'); st.j = j + 2; continue; }
+      if (c === '(') { stack.push('P'); st.j = j + 1; continue; }
+      if (c === ')') {
+        if (top === 'A' && c2 === ')') { stack.pop(); st.j = j + 2; continue; }
+        if (top === 'C' || top === 'P') stack.pop();
+        st.j = j + 1; continue;
+      }
+      if (c === '[' && (top === 'B' || top === 'Q')) { stack.push('Q'); st.j = j + 1; continue; }
+      if (c === ']') { if (top === 'B' || top === 'Q') stack.pop(); st.j = j + 1; continue; }
+      if (!st.inDouble && c === '<' && c2 === '<' && top !== 'A' && top !== 'B') {
+        var h = parseHeredocRaw(cmd, j);
+        if (h) {
+          var bodyStart = j + h.openerText.length;
+          if (bodyStart < h.end && (st.skipFrom === -1 || bodyStart < st.skipFrom)) { st.skipFrom = bodyStart; st.skipTo = h.end; }
+        }
+        st.j = j + 2; continue;
+      }
+      st.j = j + 1;
+    }
+    var t = st.stack[st.stack.length - 1];
+    return t === 'A' || t === 'B';
+  }
+
+  function parseHeredocAt(cmd, i) {
+    if (inArithmeticAt(cmd, i)) return null;
+    return parseHeredocRaw(cmd, i);
+  }
+
+  return { HEREDOC_RE: HEREDOC_RE, basename: basename, shellVerbs: shellVerbs, parseHeredocAt: parseHeredocAt, parseHeredocRaw: parseHeredocRaw, inArithmeticAt: inArithmeticAt,
+    // a fresh call starts from a clean scan state
+    reset: function () { scanState = null; } };
+})();
+
+// ==== 52-lane-waste ====
+// Shared command reader of the token-waste guards (lane-test-guard, queued-wait-guard): splits a Bash command into its simple
+// commands, removes the wrappers in front of each (nice, lockf <file>, env X=1, timeout 5) and follows `sh -c '...'` scripts.
+// Quoted text stays inside one word, so a commit message that says "cargo test" is not a cargo command. Lists and limits:
+// lane_waste.* in lane_waste.toml. Pure: no file system or process access.
+'use strict';
+var laneWaste = {
+  // Simple commands of `cmd` as { words, inLoop, poll }: `words` start at the command that really runs (wrappers, assignments and shell
+  // keywords removed); `inLoop` says a while/until/for loop encloses it; `poll` says one of the enclosing loops runs until a condition
+  // holds (lane_waste.poll_openers: while, until), so its length is unknown, unlike a `for` over a list; `pre` is the wrapper words removed in front (and, for a
+  // command inside `sh -c '...'`, those of the shell too); `bound` is the part of `pre` a caller may read as a `timeout N` limit.
+  // `det` says a detach token sits inside the timeout-wrapped segment (see laneWaste.segDetach), so no wrapper bounds that command;
+  // whether the limit really holds is the caller's call (queued-wait-guard).
+  commands: function (cmd, depth) {
+    var out = [];
+    if (depth > ah.cfgNum('lane_waste.max_depth') || typeof cmd !== 'string' || cmd.trim() === '') return out;
+    var segs = laneWaste.split(cmd);
+    var shells = ah.cfg('lane_waste.shells'), flagRe = ah.cfg('lane_waste.script_flag_re');
+    for (var s = 0; s < segs.length; s++) {
+      var at = laneWaste.commandAt(segs[s].words);
+      if (at < 0) continue;
+      var words = segs[s].words.slice(at), pre = segs[s].words.slice(0, at);
+      // a wrapper inside a loop bounds one iteration only, so it does not count
+      var ownOk = !segs[s].inLoop;
+      var det = laneWaste.segDetach(segs[s], pre, words, depth);
+      out.push({ words: words, inLoop: segs[s].inLoop, poll: segs[s].poll, pre: pre, bound: ownOk ? pre : [], det: det });
+      // `eval 'script'` runs its words as a script: read it like `sh -c`, the eval word standing for the shell
+      if (ah.cfg('lane_waste.eval_words').indexOf(shellScan.basename(words[0])) >= 0 && words.length > 1) {
+        var ev = laneWaste.commands(words.slice(1).join(' '), depth + 1);
+        for (var e = 0; e < ev.length; e++) {
+          ev[e].bound = !ownOk ? [] : pre.concat(words.slice(0, 1), ev[e].bound);
+          ev[e].inLoop = ev[e].inLoop || segs[s].inLoop;
+          ev[e].poll = ev[e].poll || segs[s].poll;
+          ev[e].det = ev[e].det || det;
+          ev[e].pre = pre.concat(words.slice(0, 1), ev[e].pre);
+          out.push(ev[e]);
+        }
+      }
+      if (shells.indexOf(shellScan.basename(words[0])) >= 0) {
+        for (var a = 1; a + 1 < words.length; a++) {
+          if (ah.re.test(flagRe, 'r', words[a])) {
+            var inner = laneWaste.commands(words[a + 1], depth + 1);
+            for (var k = 0; k < inner.length; k++) {
+              inner[k].bound = !ownOk ? [] : pre.concat(words.slice(0, a + 1), inner[k].bound);
+              inner[k].inLoop = inner[k].inLoop || segs[s].inLoop;
+              inner[k].poll = inner[k].poll || segs[s].poll;
+              inner[k].det = inner[k].det || det;
+              inner[k].pre = pre.concat(words.slice(0, a + 1), inner[k].pre);
+              out.push(inner[k]);
+            }
+          }
+        }
+      }
+    }
+    // inside a script a timeout wraps (depth > 0) the whole script is the wrapped segment: one detach anywhere in it taints all of it
+    if (depth > 0) {
+      var any = false;
+      for (var t = 0; t < out.length; t++) any = any || out[t].det;
+      if (any) for (var u = 0; u < out.length; u++) out[u].det = true;
+    }
+    return out;
+  },
+  // True when one simple command detaches work that can outlive a `timeout` around it (lane_waste.detach_words): its list element ends
+  // in a lone `&` (seg.amp), it holds a process substitution `<(` `>(` (seg.proc), a detach word is its command word or a wrapper word
+  // in front of it (nohup, setsid, coproc, disown; never a substring of a path or an argument), or a `$( ... )` in it detaches.
+  // Quoted text is inert here: only a shell interpreter's or eval's script is read (laneWaste.commands recurses into it).
+  segDetach: function (seg, pre, words, depth) {
+    if (seg.amp || seg.proc) return true;
+    var dw = ah.cfg('lane_waste.detach_words'), all = pre.concat(words.slice(0, 1));
+    for (var i = 0; i < all.length; i++) if (dw.indexOf(shellScan.basename(all[i])) >= 0) return true;
+    for (var j = 0; j < seg.words.length; j++) {
+      var w = seg.words[j], at = w.indexOf('$(');
+      if (at < 0) continue;
+      var inner = laneWaste.commands(w.slice(at + 2, w.lastIndexOf(')') > at ? w.lastIndexOf(')') : w.length), depth + 1);
+      for (var k = 0; k < inner.length; k++) if (inner[k].det) return true;
+    }
+    return false;
+  },
+  // `cmd` cut at ; & | newline into { words, inLoop, poll }. A word keeps its quotes removed; a $( ... ) stays in its word.
+  split: function (cmd) {
+    var segs = [], words = [], cur = [], has = false, i = 0, n = cmd.length, loops = [], listStart = 0, procNext = false;
+    var openers = ah.cfg('lane_waste.loop_openers'), closer = ah.cfg('lane_waste.loop_closer'), polls = ah.cfg('lane_waste.poll_openers');
+    function polling() { for (var p = 0; p < loops.length; p++) if (polls.indexOf(loops[p]) >= 0) return true; return false; }
+    function endWord() { if (has) words.push(cur.join('')); cur = []; has = false; }
+    function endSeg() {
+      endWord();
+      if (words.length > 0) {
+        var first = words[0];
+        if (first === closer && loops.length > 0) loops.pop();
+        if (openers.indexOf(first) >= 0) loops.push(first);
+        segs.push({ words: words, inLoop: loops.length > 0, poll: polling(), amp: false, proc: procNext });
+      }
+      words = []; procNext = false;
+    }
+    function skipQuote(from, q) {
+      var k = from + 1;
+      while (k < n && cmd[k] !== q) k += q === '"' && cmd[k] === '\\' ? 2 : 1;
+      return k;
+    }
+    while (i < n) {
+      var c = cmd[i];
+      if (c === '\\') { if (i + 1 < n) { cur.push(cmd[i + 1]); has = true; } i += 2; continue; }
+      if (c === "'") { var e1 = skipQuote(i, "'"); cur.push(cmd.slice(i + 1, e1)); has = true; i = e1 + 1; continue; }
+      if (c === '"') { var e2 = skipQuote(i, '"'); cur.push(cmd.slice(i + 1, e2)); has = true; i = e2 + 1; continue; }
+      if (c === '$' && cmd[i + 1] === '(') {
+        var depth = 0, k2 = i + 1;
+        while (k2 < n) {
+          if (cmd[k2] === '(') depth++;
+          else if (cmd[k2] === ')') { depth--; if (depth === 0) break; }
+          k2++;
+        }
+        cur.push(cmd.slice(i, Math.min(k2 + 1, n))); has = true; i = k2 + 1; continue;
+      }
+      if (c === '#' && !has) { var nl = cmd.indexOf('\n', i); i = nl < 0 ? n : nl; continue; }
+      if (c === '(' || c === ')' || c === ';' || c === '\n') {
+        if (c === '(' && (cmd[i - 1] === '<' || cmd[i - 1] === '>')) procNext = true;
+        endSeg(); listStart = segs.length; i++; continue;
+      }
+      if (c === '&') {
+        if (cmd[i - 1] === '>' || cmd[i - 1] === '<' || cmd[i + 1] === '>') { cur.push(c); has = true; i++; continue; }
+        endSeg();
+        // a lone & sends the whole list element (and-or chain, pipeline) to the background
+        if (cmd[i + 1] !== '&') {
+          // `( ... ) &` and `{ ...; } &`: the group closed just before, so the last segment stands for it
+          for (var m = Math.min(listStart, segs.length - 1); m >= 0 && m < segs.length; m++) segs[m].amp = true;
+          listStart = segs.length;
+        }
+        i += cmd[i + 1] === '&' ? 2 : 1; continue;
+      }
+      if (c === '|') { endSeg(); i += cmd[i + 1] === '|' || cmd[i + 1] === '&' ? 2 : 1; continue; }
+      if (c === ' ' || c === '\t' || c === '\r') { endWord(); i++; continue; }
+      cur.push(c); has = true; i++;
+    }
+    endSeg();
+    return segs;
+  },
+  // The index of the command word after wrappers, assignments and shell keywords, or -1.
+  commandAt: function (words) {
+    var wr = ah.cfg('lane_waste.wrappers'), pos = ah.cfg('lane_waste.wrapper_positional'), kw = ah.cfg('lane_waste.prefix_words');
+    var i = 0;
+    while (i < words.length) {
+      var w = words[i];
+      if (kw.indexOf(w) >= 0 || /^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { i++; continue; }
+      var b = shellScan.basename(w);
+      if (!Object.prototype.hasOwnProperty.call(wr, b)) return i;
+      var vals = wr[b], plain = Object.prototype.hasOwnProperty.call(pos, b) ? pos[b] : 0;
+      i++;
+      // `coproc NAME { ...; }`: the name is not the command
+      if (ah.cfg('lane_waste.coproc_words').indexOf(b) >= 0 && i + 1 < words.length && words[i + 1] === ah.cfg('lane_waste.group_opener')) i++;
+      while (i < words.length) {
+        var x = words[i];
+        if (x === '--') { i++; break; }
+        if (x.charAt(0) === '-' && x.length > 1) { i += vals.indexOf(x) >= 0 ? 2 : 1; continue; }
+        if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(x) && b === 'env') { i++; continue; }
+        if (plain > 0) { plain--; i++; continue; }
+        break;
+      }
+    }
+    return -1;
+  },
+  // ---- wait-duration readers shared by queued-wait-guard and cache-ttl-wait-guard (lists and units: queued_wait.* in lane_waste.toml) ----
+  // The seconds a `sleep` argument list spells (each argument a number with an optional s/m/h/d suffix, or an infinity word), or null
+  // when one is not. A caller that judges a sleep treats null as an UNBOUNDED wait (fail closed), never as "not a wait".
+  sleepSeconds: function (args) {
+    var units = ah.cfg('queued_wait.duration_unit_s'), inf = ah.cfg('queued_wait.duration_infinity_words'), total = 0, seen = false;
+    var start = args.length > 0 && args[0] === '--' ? 1 : 0; // `--` ends the options: the operands follow
+    for (var i = start; i < args.length; i++) {
+      if (inf.indexOf(String(args[i]).toLowerCase()) >= 0) { total = Infinity; seen = true; continue; }
+      // a decimal (5, 5., .5, 0.5), optionally with an exponent (1e1), then an optional unit suffix
+      var m = /^(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)([a-z]?)$/.exec(args[i]);
+      if (m === null) return null;
+      var mult = m[2] === '' ? 1 : (Object.prototype.hasOwnProperty.call(units, m[2]) ? units[m[2]] : null);
+      if (mult === null) return null;
+      total += parseFloat(m[1]) * mult; seen = true;
+    }
+    return seen ? total : null;
+  },
+  // The words of `args` without shell redirections (`>/dev/null`, `2>&1`, `&>f`, a bare `>` with the file after it, and a redirection
+  // attached to a word: `60>/dev/null`, `60&>x`, `60<x` keep the `60`).
+  stripRedirects: function (args) {
+    var out = [];
+    for (var i = 0; i < args.length; i++) {
+      var a = String(args[i]), at = a.search(/[<>]/);
+      if (at < 0) { out.push(a); continue; }
+      var head = a.slice(0, at).replace(/&$/, '');
+      // a lone 0/1/2 before the operator is the shell's fd number (`2>&1`), not a duration; any other attached word is kept
+      if (/^[012]$/.test(head)) head = '';
+      if (head !== '') out.push(head);
+      if (/^[^<>]*[<>]+&?$/.test(a)) i++;
+    }
+    return out;
+  },
+  // True when the `timeout -s` value names a signal that does not terminate (queued_wait.timeout_silent_signals; SIG prefix and case ignored).
+  silentSignal: function (v) {
+    var t = String(v).toUpperCase().replace(/^SIG/, ''), list = ah.cfg('queued_wait.timeout_silent_signals');
+    return list.indexOf(t) >= 0;
+  },
+  // The seconds of the tightest `timeout [flags] N` (N above 0) among the wrapper words `pre` that bound a command, or null when none does.
+  timeoutSeconds: function (pre) {
+    var names = ah.cfg('queued_wait.timeout_commands'), valued = ah.cfg('lane_waste.wrappers'), best = null;
+    for (var i = 0; i < pre.length; i++) {
+      var b = shellScan.basename(pre[i]);
+      if (names.indexOf(b) < 0) continue;
+      var vals = Object.prototype.hasOwnProperty.call(valued, b) ? valued[b] : [], j = i + 1, silent = false, killSecs = 0;
+      var sigFlags = ah.cfg('queued_wait.timeout_signal_flags'), killFlags = ah.cfg('queued_wait.timeout_kill_flags');
+      while (j < pre.length && pre[j].charAt(0) === '-' && pre[j].length > 1) {
+        var fl = pre[j], val = null, eq = fl.indexOf('=');
+        var name = fl.charAt(1) === '-' ? (eq > 0 ? fl.slice(0, eq) : fl) : fl.slice(0, 2);
+        if (fl.charAt(1) === '-' && eq > 0) val = fl.slice(eq + 1);
+        else if (fl.charAt(1) !== '-' && fl.length > 2) val = fl.slice(2);
+        else if (vals.indexOf(fl) >= 0) { val = j + 1 < pre.length ? pre[j + 1] : null; j++; }
+        j++;
+        if (sigFlags.indexOf(name) >= 0 && val !== null && laneWaste.silentSignal(val)) silent = true;
+        // a kill-after of 0 (GNU: no follow-up kill) or one that does not parse adds no escalation
+        if (killFlags.indexOf(name) >= 0 && val !== null) { var ks = laneWaste.sleepSeconds([val]); killSecs = ks !== null && ks > 0 ? ks : 0; }
+      }
+      // a signal that does not terminate (0, CONT, STOP, ...) never ends the command; only a positive --kill-after still bounds it, and
+      // then the command lives for the duration plus the kill-after (a kill-after within the grace margin counts as part of the duration)
+      if (silent && killSecs <= 0) continue;
+      var secs = j < pre.length ? laneWaste.sleepSeconds([pre[j]]) : null;
+      // the duration itself must be positive (0 disables the timer, whatever the kill-after says)
+      if (secs === null || secs <= 0) continue;
+      if (secs !== null && silent) secs += Math.max(0, killSecs - ah.cfgNum('queued_wait.kill_after_grace_s'));
+      // timeout 0 (or a negative number) disables the limit (GNU), so it bounds nothing
+      if (secs !== null && secs > 0 && (best === null || secs < best)) best = secs;
+    }
+    return best;
+  },
+  // The command as a user would read it: the words joined by a space, cut at lane_waste.cmd_max characters.
+  shown: function (words) {
+    var t = text.clean(words.join(' ')), max = ah.cfgNum('lane_waste.cmd_max');
+    return t.length > max ? t.slice(0, max) + '...' : t;
+  },
+};
+
+// ==== 53-advisor ====
+// Shared reader of the advisor rules (GH #404): is the advisor tool present in this session, where its calls and the last owner
+// message sit in the transcript, the main model, and the per-agent state. Offsets are transcript byte offsets (monotonic), so
+// "called since X" is an offset comparison. Phase 3: a subagent is read from its OWN transcript (never the main one), and what a
+// scan saw is folded into the state (fold), so "advisor seen" and the newest offsets survive past the tail window. Every name,
+// size and pattern: advisor.* in advisor.toml. Reads fail open (null).
+'use strict';
+var advisorKit = {
+  // The tool names in `p`'s tool-list fields.
+  payloadTools: function (p) {
+    var out = [], keys = ah.cfg('advisor.payload_tool_keys');
+    for (var i = 0; i < keys.length; i++) {
+      var v = p[keys[i]];
+      if (!Array.isArray(v)) continue;
+      for (var j = 0; j < v.length; j++) {
+        if (typeof v[j] === 'string') out.push(v[j]);
+        else if (jx.isObj(v[j]) && typeof v[j].name === 'string') out.push(v[j].name);
+      }
+    }
+    return out;
+  },
+  // The transcript this hook call belongs to: the main session's, or a subagent's own (payload field, else advisor.agent_transcript_tpl).
+  // '' when a subagent's own transcript cannot be found: its rules then stay silent rather than read the main thread's.
+  // A hook inside a subagent carries `agent_id` and the MAIN session's transcript_path (SubagentStop alone adds agent_transcript_path).
+  // Claude Code keeps the subagent's own transcript at <dir>/<session>/subagents/[<subdir>/]agent-<agent_id>.jsonl (workflow agents
+  // one level down, advisor.agent_subdirs) and writes `agentId` on its first line. In order: a payload field naming it, the template,
+  // then the subdirectories. A missing file or a head naming another agent is silent: the main transcript is never a subagent's.
+  transcript: function (p) {
+    var tp = typeof p.transcript_path === 'string' ? p.transcript_path : '';
+    if (typeof p.agent_id !== 'string' || p.agent_id === '') return tp;
+    var own = '', keys = ah.cfg('advisor.agent_transcript_keys');
+    for (var i = 0; i < keys.length && own === ''; i++) if (typeof p[keys[i]] === 'string' && p[keys[i]] !== '') own = p[keys[i]];
+    var ext = ah.cfg('advisor.transcript_ext'), cut = tp.lastIndexOf('/');
+    if (own === '' && tp !== '' && cut >= 0 && tp.slice(-ext.length) === ext) {
+      own = text.render(ah.cfg('advisor.agent_transcript_tpl'), { dir: tp.slice(0, cut), session: tp.slice(cut + 1, tp.length - ext.length), agent: p.agent_id });
+      if (!ah.fs.isFile(own)) own = advisorKit.inSubdirs(own, text.render(ah.cfg('advisor.agent_file_tpl'), { agent: p.agent_id }) + ext);
+    }
+    if (own === '' || !ah.fs.isFile(own)) { advisorKit.silence('no_agent_transcript'); return ''; }
+    var head = ah.fs.readText(own, ah.cfgNum('advisor.agent_head_bytes'));
+    var m = typeof head === 'string' ? ah.re.find(ah.cfg('advisor.agent_id_re'), 'r', head) : null;
+    if (Array.isArray(m) && m.length >= 2) {
+      var hit = head.slice(m[0], m[1]), q = hit.lastIndexOf('"', hit.length - 2);
+      if (hit.slice(q + 1, hit.length - 1) !== p.agent_id) { advisorKit.silence('agent_mismatch'); return ''; }
+    }
+    return own;
+  },
+  // The agent's file one level below the subagents directory of `own` (advisor.agent_subdirs/<any>/<file>), else ''.
+  inSubdirs: function (own, file) {
+    var base = own.slice(0, own.lastIndexOf('/')), subs = ah.cfg('advisor.agent_subdirs');
+    for (var i = 0; i < subs.length; i++) {
+      var d = base + '/' + subs[i], kids = ah.fs.readdir(d);
+      if (!Array.isArray(kids)) continue;
+      for (var k = 0; k < kids.length; k++) if (ah.fs.isFile(d + '/' + kids[k] + '/' + file)) return d + '/' + kids[k] + '/' + file;
+    }
+    return '';
+  },
+  // Run `fn` holding this agent's state lock (advisor.lock_*), so the rules that share the state file (advisor-guard and the review
+  // rule in model-routing) never interleave a read-modify-write. `busy` is returned when the lock cannot be taken (fail open).
+  locked: function (p, fn, busy) {
+    var h = null;
+    try { h = ah.state.lock(advisorKit.stateRel(p) + ah.cfg('advisor.lock_suffix'), 'advisor'); } catch (e) { h = null; }
+    if (h === null) { advisorKit.silence('lock_busy'); return busy; }
+    try { return fn(); } finally { ah.state.unlock(h); }
+  },
+  // A rule stayed silent for `why` (a key of advisor.silence_metrics): counted, so "the agent never asks" can be told apart from
+  // "anti-hall could not tell the advisor is there".
+  silence: function (why) { var n = ah.cfg('advisor.silence_metrics')[why]; if (typeof n === 'string') advisorKit.raw('advisor.kind_availability', n); },
+  // Is a user entry the owner typing (not harness text, a reminder, a task notification or a peer)?
+  owner: function (e) {
+    if (e[ah.cfg('advisor.owner_skip_meta')] === true) return false;
+    if (jx.isObj(e.origin) && typeof e.origin.kind === 'string' && ah.cfg('advisor.owner_origin_kinds').indexOf(e.origin.kind) < 0) return false;
+    var c = e.message.content, skip = ah.cfg('advisor.non_owner_text_re');
+    if (typeof c === 'string') return c !== '' && !ah.re.test(skip, 'r', c);
+    if (!Array.isArray(c)) return false;
+    for (var k = 0; k < c.length; k++) if (jx.isObj(c[k]) && c[k].type === 'text' && typeof c[k].text === 'string' && !ah.re.test(skip, 'r', c[k].text)) return true;
+    return false;
+  },
+  ts: function (e) { var t = typeof e.timestamp === 'string' ? Date.parse(e.timestamp) : NaN; return isFinite(t) ? t : -1; },
+  // Was the file at `tp` rewritten since the fold `tx` read it? Its first bytes changed, or the last line the fold read is no longer
+  // at its offset with the same content (a rewrite that kept the head). One line is read (bounded by advisor.line_max_bytes).
+  rewritten: function (tp, tx, keep) {
+    if (typeof tx.head === 'string' && tx.head !== '' && ah.fs.readHeadHex(tp, tx.head.length / 2) !== tx.head) return true;
+    if (typeof tx.lastOff !== 'number' || typeof tx.lastSig !== 'string') return false;
+    var size = ah.fs.size(tp);
+    if (typeof size !== 'number' || size - tx.lastOff > ah.cfgNum('advisor.window_bytes')) return false; // a jump follows: handled there
+    var r = ah.transcript.rangeEntries(tp, tx.lastOff, ah.cfgNum('advisor.window_bytes'), ah.cfgNum('advisor.line_max_bytes'), keep, 1);
+    if (r === null || !Array.isArray(r.lines) || r.lines.length !== 1) return true;
+    return r.lines[0][0] !== tx.lastOff || ah.sha1(JSON.stringify(r.lines[0][1])) !== tx.lastSig;
+  },
+  // A fold of transcript `tp` that has read nothing yet.
+  freshTx: function (tp) { return { path: tp, pos: -1, full: false, lastAdvisor: -1, lastUser: -1, userTs: -1, seen: false, avail: null, model: null, sayAt: -1, advisorModel: null, mainModel: null }; },
+  // THE discard rule (GH #500), in one place: the main model and the advisor model of a decision come ONLY from entries positively
+  // read in the current read window. Any discarded input (a gap skipped, a line over advisor.line_max_bytes, an unparsable line, a
+  // truncated tail) makes both unknown (the guard stays on) until a fresh usable entry is read.
+  forget: function (tx) { tx.mainModel = null; tx.advisorModel = null; },
+  // The transcript read INCREMENTALLY into the per-agent state `st` (st.tx): only the bytes appended since the last call (from
+  // st.tx.pos, at most advisor.window_bytes per call, a line over advisor.line_max_bytes skipped without being buffered), folded
+  // into the newest owner message, advisor call, main model, advisor announcement and advisor_tool attachment. A first read of a
+  // transcript longer than the window, or a gap past it, reads the last window (`full` false: the head was not read). Another path
+  // or a shorter file (rewritten) starts afresh. Returns {lastAdvisor, lastUser, seen, avail, full, model, sayAt, scan: {calls (new
+  // this call), size, read, peak}} or null when the transcript is unreadable.
+  fold: function (p, st) {
+    var tp = advisorKit.transcript(p);
+    if (!tp || !ah.path.isAbsolute(tp)) return null;
+    var keep = [['type'], ['uuid'], ['isMeta'], ['origin', 'kind'], ['timestamp'], ['message', 'model'], ['message', 'content'], ['message', 'content', '*', 'type'],
+      ['message', 'content', '*', 'name'], ['message', 'content', '*', 'text']];
+    var att = ah.cfg('advisor.attachment');
+    keep.push([att.field, 'type'], [att.field, att.available_key], [att.field, att.change_key], [att.field, att.model_key], [ah.cfg('advisor.sidechain_key')]);
+    var tx = jx.isObj(st.tx) && st.tx.path === tp && typeof st.tx.pos === 'number' && typeof st.tx.full === 'boolean' ? st.tx : advisorKit.freshTx(tp);
+    // the same path rewritten (shorter or LONGER): its first bytes differ from the ones the fold started on, so start afresh
+    if (tx.pos >= 0 && advisorKit.rewritten(tp, tx, keep)) { tx = advisorKit.freshTx(tp); advisorKit.silence('rotated'); }
+    var read = function (from) { return ah.transcript.rangeEntries(tp, from, ah.cfgNum('advisor.window_bytes'), ah.cfgNum('advisor.line_max_bytes'), keep, ah.cfgNum('advisor.max_lines')); };
+    var r = read(tx.pos);
+    if (r !== null && r.shrunk === true) { tx = advisorKit.freshTx(tp); r = read(-1); }
+    if (r === null || !Array.isArray(r.lines)) return null;
+    if (tx.pos < 0) tx.full = r.start === 0;
+    if (typeof tx.head !== 'string' || tx.head === '') { var hh = ah.fs.readHeadHex(tp, ah.cfgNum('advisor.fingerprint_bytes')); tx.head = typeof hh === 'string' ? hh : ''; }
+    else if (r.jumped === true) { tx.full = false; tx.avail = null; tx.seen = false; advisorKit.silence('gap_skipped'); } // unread bytes may hold an "off" attachment: only the window decides
+    // a jump over unread bytes is a discard even on a state with no head fingerprint yet
+    if (r.jumped === true) advisorKit.forget(tx);
+    var names = ah.cfg('advisor.tool_names'), types = ah.cfg('advisor.block_types'), results = ah.cfg('advisor.result_types');
+    var flag = ah.cfg('advisor.flagship_model_re'), known = ah.cfg('advisor.known_model_re'), say = ah.cfg('advisor.say_do_re');
+    var calls = [];
+    for (var i = 0; i < r.lines.length; i++) {
+      var off = r.lines[i][0], e = r.lines[i][1];
+      if (e === null) { advisorKit.forget(tx); advisorKit.silence('line_discarded'); continue; } // a line over advisor.line_max_bytes (or not UTF-8) was skipped unread
+      if (typeof e === 'string') { try { e = JSON.parse(e); } catch (x) { advisorKit.forget(tx); advisorKit.silence('line_discarded'); continue; } } // an unparsable line
+      if (!jx.isObj(e)) continue;
+      var a = e[att.field];
+      if (e.type === att.entry_type && jx.isObj(a) && a.type === att.type) { // the harness put the advisor tool in (or took it out of) the prompt
+        var ch = a[att.change_key];
+        tx.avail = a[att.available_key] !== false && (typeof ch !== 'string' || att.change_on.indexOf(ch) >= 0);
+        // the NEWEST non-sidechain attachment decides the advisor model (a subagent's own attachment never does): one with no usable
+        // model string clears it (unknown: the guard stays on); an older attachment's model never carries over
+        if (e[ah.cfg('advisor.sidechain_key')] !== true) tx.advisorModel = typeof a[att.model_key] === 'string' && a[att.model_key] !== '' ? a[att.model_key] : null;
+        continue;
+      }
+      if (e.type === 'assistant' && !jx.isObj(e.message)) { if (e[ah.cfg('advisor.sidechain_key')] !== true) tx.mainModel = null; continue; } // a malformed sidechain row never touches the main model
+      if (!jx.isObj(e.message)) continue;
+      var c = e.message.content;
+      if (e.type === 'user') {
+        if (advisorKit.owner(e) && off > tx.lastUser) { tx.lastUser = off; tx.userTs = advisorKit.ts(e); tx.sayAt = -1; }
+      } else if (e.type === 'assistant') {
+        var m = e.message.model;
+        // the LATEST main-thread assistant entry only (never an earlier one's model, never a sidechain entry's): rank rule
+        if (e[ah.cfg('advisor.sidechain_key')] !== true) tx.mainModel = typeof m === 'string' && m !== '' ? m : null;
+        if (typeof m === 'string' && m !== '' && (ah.re.test(known, 'r', m) || ah.re.test(flag, 'r', m))) tx.model = m;
+        if (!Array.isArray(c)) continue;
+        for (var b = 0; b < c.length; b++) {
+          var blk = c[b];
+          if (!jx.isObj(blk)) continue;
+          if (types.indexOf(blk.type) >= 0 && names.indexOf(blk.name) >= 0) {
+            tx.seen = true; calls.push({ off: off, ts: advisorKit.ts(e), userTs: tx.userTs });
+            if (off > tx.lastAdvisor) tx.lastAdvisor = off;
+          } else if (results.indexOf(blk.type) >= 0) {
+            tx.seen = true;
+            if (off > tx.lastAdvisor) tx.lastAdvisor = off;
+          } else if (blk.type === 'text' && typeof blk.text === 'string' && ah.re.test(say, 'r', blk.text)) {
+            if (off > tx.sayAt) tx.sayAt = off;
+          }
+        }
+      }
+    }
+    // a last line still being written (unread bytes remain though the read was not cut by max_lines): nothing derived is trusted yet
+    if (typeof r.next === 'number' && typeof r.size === 'number' && r.next < r.size && r.lines.length < ah.cfgNum('advisor.max_lines')) { advisorKit.forget(tx); advisorKit.silence('line_discarded'); }
+    // the read stopped at advisor.max_lines with bytes left (GH #558): what it saw is not the end of the transcript, so present() is false (silent, counted) for this call
+    var behind = typeof r.next === 'number' && typeof r.size === 'number' && r.next < r.size && r.lines.length >= ah.cfgNum('advisor.max_lines');
+    tx.pos = typeof r.next === 'number' ? r.next : tx.pos;
+    if (r.lines.length > 0) { var last = r.lines[r.lines.length - 1]; tx.lastOff = last[0]; tx.lastSig = ah.sha1(JSON.stringify(last[1])); }
+    tx.read = r.read; tx.peak = r.peak; // the last read's bytes and largest line buffer: the latency test reads them
+    st.tx = tx;
+    advisorKit.consults(st, { calls: calls }); // counted where read: a call is read once, by whichever rule folds first
+    return { lastAdvisor: tx.lastAdvisor, lastUser: tx.lastUser, seen: tx.seen, avail: tx.avail, full: tx.full, behind: behind, model: tx.model, mainModel: typeof tx.mainModel === 'string' ? tx.mainModel : null, sayAt: tx.sayAt, advisorModel: typeof tx.advisorModel === 'string' ? tx.advisorModel : null,
+      scan: { calls: calls, size: r.size, read: r.read, peak: r.peak } };
+  },
+  // Does the session have an advisor tool? Signals that need no earlier advisor use come first: the payload's tool list, then the
+  // newest advisor_tool attachment of this agent's own transcript (the harness's record of the tool entering the prompt: an explicit
+  // "off" is silent). Then an advisor call, result or announcement seen. Last, when the head of the transcript was never read (so a
+  // missing attachment proves nothing), an advisor model configured in the Claude Code settings (advisor.settings_files). Else
+  // unknown: silent (fail open), counted.
+  present: function (p, scan, view) {
+    // a read cut at advisor.max_lines saw a stale model and owner message: nothing decides on it, whatever the payload's tool list says
+    if (view && view.behind === true) { advisorKit.silence('behind'); return false; }
+    var names = ah.cfg('advisor.tool_names'), listed = advisorKit.payloadTools(p);
+    for (var i = 0; i < listed.length; i++) if (names.indexOf(listed[i]) >= 0) return true;
+    if (!view) { advisorKit.silence('unknown'); return false; }
+    if (view.avail === false) { advisorKit.silence('off'); return false; }
+    if (view.avail === true || view.seen) return true;
+    if (!view.full && advisorKit.configured(p)) { advisorKit.silence('settings_only'); return true; }
+    advisorKit.silence('unknown');
+    return false;
+  },
+  // Rank rule (GH #500), asked only where a plan or a retry re-edit would be blocked (never inside present(), so the review rule and
+  // the phase-3 rules are untouched). True = skip the block: the MAIN session's model ranks equal or higher than the advisor model.
+  // Off (advisor.sw_rank), a subagent (payload agent_id: it has no main model of its own), or an unknown main or advisor model = false
+  // (the guard applies as today). The models are the ones the fold read this call (view.mainModel, view.advisorModel), so a main that
+  // switched down is ranked again at every call. Counted (advisor.rank_metrics). Sets view.rankKind/rankArgs for what().
+  rankSkip: function (p, view) {
+    if (!ah.settings.bool('advisor.sw_rank')) return false;
+    var m = ah.cfg('advisor.rank_metrics'), unk = ah.cfg('advisor.rank_unknown_label');
+    if (typeof p.agent_id === 'string' && p.agent_id !== '') { advisorKit.rankCount(m.applied_subagent, 'applied_subagent'); return false; }
+    var mm = view.mainModel, am = view.advisorModel;
+    var mr = advisorKit.modelRank(mm), ar = advisorKit.modelRank(am);
+    var args = { model: typeof mm === 'string' && mm !== '' ? mm : unk, advisor: typeof am === 'string' && am !== '' ? am : unk };
+    if (mr === null || ar === null) { view.rankKind = 'unknown'; view.rankArgs = args; advisorKit.rankCount(m.applied_unknown, 'applied_unknown'); return false; }
+    if (mr >= ar) { advisorKit.rankCount(m.skipped, 'skipped'); return true; }
+    view.rankKind = 'lower'; view.rankArgs = args;
+    advisorKit.rankCount(m.applied, 'applied');
+    return false;
+  },
+  // One rank verdict: the advisory kind counter (name) and the engine metric advisor_rank{result}.
+  rankCount: function (name, result) {
+    advisorKit.raw('advisor.kind_rank', name);
+    ah.metric('advisor_rank', ['result', result]);
+  },
+  // The block text of a rule: the ranked variant (names the models) when the rank rule ran, else the plain one. The three texts
+  // are passed in (advisor.msg_<rule>_what, _what_lower, _what_unknown); `extra` holds the rule's own placeholders.
+  what: function (view, plain, lower, unknown, extra) {
+    if (!jx.isObj(view) || !view.rankKind) return text.render(plain, extra);
+    var args = { model: view.rankArgs.model, advisor: view.rankArgs.advisor };
+    for (var k in extra) args[k] = extra[k];
+    return text.render(view.rankKind === 'lower' ? lower : unknown, args);
+  },
+  // The rank of a model id (advisor.model_ranks, substring, case-insensitive), null when none matches or more than one family does.
+  modelRank: function (model) {
+    if (typeof model !== 'string' || model === '') return null;
+    var low = model.toLowerCase(), t = ah.cfg('advisor.model_ranks'), hit = null;
+    for (var i = 0; i < t.length; i++) {
+      if (!jx.isObj(t[i]) || typeof t[i].match !== 'string' || low.indexOf(t[i].match) < 0) continue;
+      if (hit !== null) return null; // names more than one family (sonnet-opus): ambiguous = unknown
+      hit = t[i].rank;
+    }
+    return hit;
+  },
+  // Is an advisor model set in one of the Claude Code settings files (advisor.settings_files: {root: home|cwd|abs, path})?
+  configured: function (p) {
+    var files = ah.cfg('advisor.settings_files'), key = ah.cfg('advisor.settings_key'), max = ah.cfgNum('advisor.settings_read_max_bytes');
+    for (var i = 0; i < files.length; i++) {
+      var f = files[i];
+      if (!jx.isObj(f) || typeof f.path !== 'string') continue;
+      var base = f.root === 'home' ? ah.home() : f.root === 'cwd' ? (typeof p.cwd === 'string' ? p.cwd : '') : '';
+      var full = base === '' ? f.path : base + '/' + f.path;
+      if (!ah.path.isAbsolute(full)) continue;
+      var t = ah.fs.readText(full, max), o = null;
+      if (typeof t !== 'string' || t === '') continue;
+      try { o = JSON.parse(t); } catch (x) { continue; }
+      if (jx.isObj(o) && typeof o[key] === 'string' && o[key] !== '') return true;
+    }
+    return false;
+  },
+  // Is the main model a flagship? null when no known model was seen (the phase-3 rules are then silent).
+  flagship: function (model) {
+    if (typeof model !== 'string' || model === '') return null;
+    return ah.re.test(ah.cfg('advisor.flagship_model_re'), 'r', model);
+  },
+  // Block once per trigger: the advisory layer's hash gate (an unchanged trigger is held back) and per-kind cap, with its counters.
+  gate: function (kindKey, p, trigger) {
+    return adv.gate(ah.cfg(kindKey), advisorKit.scope(p), trigger);
+  },
+  block: function (what, instead, why) {
+    var reason = text.message('block', ah.cfg('advisor.guard_name'), { what: what, why: why || ah.cfg('advisor.msg_why'), instead: instead, override: '' });
+    return { exact: { code: 2, out: text.blockJson(reason), err: reason + '\n' } };
+  },
+  advise: function (event, t) { return { exact: { code: 0, out: text.advisoryJson(event, t) + '\n', err: '' } }; },
+  stopping: function (p) { return p.stop_hook_active === true; },
+  // The state owner: the session, or the subagent inside it (a payload with an agent_id): subagents never share the main thread's state.
+  scope: function (p) {
+    var sid = typeof p.session_id === 'string' ? p.session_id : '';
+    return typeof p.agent_id === 'string' && p.agent_id !== '' ? sid + '.' + p.agent_id : sid;
+  },
+  stateRel: function (p) {
+    var safe = String(advisorKit.scope(p) || 'nosession').replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, ah.cfgNum('advisor.session_safe_max'));
+    return ah.cfg('paths.base_dir') + '/' + ah.cfg('advisor.state_prefix') + '-' + safe + ah.cfg('advisor.state_ext');
+  },
+  // {fail: null | {advisorAt, files: [edited before the failure]}, edits: {file: n}, tx, tasks, fixes, sayDo, nudge}; anything
+  // unreadable is a fresh state.
+  load: function (p) {
+    var raw = null;
+    try { raw = ah.state.readText(advisorKit.stateRel(p)); } catch (e) { raw = null; }
+    if (raw !== null) {
+      var r = jx.parse(raw);
+      if (!r.unsure && !r.invalid && jx.isObj(r.v) && jx.isObj(r.v.edits)) return r.v;
+    }
+    return { fail: null, edits: {} };
+  },
+  // Adherence monitoring (GH #404 phase 2): count one event of `name` in the session's own tally and in the engine-wide advisory
+  // counters (kind `kindKey`, metric `metric`, a key of advisory.metric_names).
+  bump: function (st, name, kindKey, metric) {
+    if (!jx.isObj(st.stats)) st.stats = {};
+    st.stats[name] = (typeof st.stats[name] === 'number' ? st.stats[name] : 0) + 1;
+    adv.metric(ah.cfg(kindKey), metric);
+  },
+  // A counter whose name is built from a template of advisor.toml (a thinking type, a latency bucket): bounded by those lists.
+  raw: function (kindKey, name) { ah.advisory(ah.cfg(kindKey), name); },
+  // Count the advisor calls the transcript scan shows that were not counted yet (offsets past st.counted), once each: nudged (a
+  // phase-3 nudge or block was pending) or spontaneous, and the time from the owner's message to the call, bucketed.
+  // Returns true when the state changed.
+  consults: function (st, scan) {
+    if (scan === null || scan === undefined || !Array.isArray(scan.calls)) return false;
+    var done = typeof st.counted === 'number' ? st.counted : -1, top = done;
+    for (var i = 0; i < scan.calls.length; i++) {
+      var call = scan.calls[i];
+      if (call.off <= done) continue;
+      advisorKit.bump(st, 'consults', 'advisor.kind_consult', 'consult');
+      if (jx.isObj(st.nudge) && st.nudge.at < call.off) { advisorKit.bump(st, 'nudged', 'advisor.kind_consult', 'consult_nudged'); st.nudge = null; }
+      else advisorKit.bump(st, 'spontaneous', 'advisor.kind_consult', 'consult_spontaneous');
+      if (call.ts >= 0 && call.userTs >= 0 && call.ts >= call.userTs) advisorKit.raw('advisor.kind_consult', advisorKit.bucket((call.ts - call.userTs) / 1000));
+      if (call.off > top) top = call.off;
+    }
+    st.counted = top;
+    return top !== done;
+  },
+  bucket: function (secs) {
+    var b = ah.cfg('advisor.latency_buckets_s');
+    for (var i = 0; i < b.length; i++) if (secs <= b[i]) return text.render(ah.cfg('advisor.metric_latency_le_tpl'), { s: b[i] });
+    return text.render(ah.cfg('advisor.metric_latency_gt_tpl'), { s: b[b.length - 1] });
+  },
+  // Keep at most advisor.tasks_max keys of map `m` (the numerically or insertion oldest go first).
+  trim: function (m) {
+    var keys = Object.keys(m), max = ah.cfgNum('advisor.tasks_max');
+    for (var i = 0; i < keys.length - max; i++) delete m[keys[i]];
+  },
+  // Save the state, then return `verdict`; anything but allow falls back to allow when the save failed (the once-per-task cap lives in
+  // that state: unpersisted, the same block would repeat on every call). Counted.
+  keep: function (p, st, verdict) {
+    if (advisorKit.save(p, st) || verdict === 'allow') return verdict;
+    advisorKit.silence('state_unwritable');
+    return 'allow';
+  },
+  // Persist the state; false when it could not be written (a block then falls back to allow: an unpersisted cap is no cap).
+  save: function (p, st) { try { return ah.state.writeAtomic(advisorKit.stateRel(p), JSON.stringify(st)) === true; } catch (e) { return false; } },
+};
+
+// ==== 54-command-rx ====
+// The regular expressions command.js (the command check and the classifier coordinator-work-guard builds on) uses inside functions,
+// compiled once: the interpreter compiles a literal each time it is evaluated. Kept here, not in command.js, because that file is
+// near the plugin directory's per-file size limit (ah-engine/tests/plugin-dir-limits.toml). Globals of the shared context, like the
+// other lib files; only command.js refers to them.
+'use strict';
+
+var RX0 = /stack|memory|interrupt/i;
+var RX1 = /^\(\?i\)/;
+var RX2 = /--ack-as-owner\b|--ack\b/i;
+var RX3 = /--peek\b|--seq\b/i;
+var RX4 = /--ack\b/i;
+var RX5 = /^[A-Za-z0-9-]+$/;
+var RX6 = /^[A-Za-z0-9._-]+$/;
+var RX7 = /^\s*gitdir:\s*(.+?)\s*$/m;
+var RX8 = /\/+$/;
+var RX9 = /\$$/;
+var RX10 = /\\\$$/;
+var RX11 = /^\^(?:[A-Za-z0-9_\/-]|\\\.)+(?: |\$$)/;
+var RX12 = /^\{\d*,\}/;
+var RX13 = / |\\s/;
+var RX14 = /\\s|\\W|\\D| /;
+var RX15 = /(^|[^\\])\.|\\[sWD]|\[\^| /;
+var RX16 = /^[A-Za-z]:/;
+var RX17 = /^[*/]+$/;
+var RX18 = /[.*+?^${}()|[\]\\]/;
+var RX19 = /[:,]/;
+var RX20 = /(^|[\\/])(plugins|scripts|hooks|companion|statusline|tests)[\\/]/i;
+var RX21 = /\.(js|mjs|cjs|jsx|ts|tsx|py|sh|go|rs|c|h|cpp|java|rb)$/i;
+var RX22 = /(handover|handoff|compact.*(?:handover|handoff|prep))/i;
+var RX23 = /\.md$/i;
+var RX24 = /^(?:CONTINUE-HERE\.md|[^/]*\.continue-here\.md)$/;
+var RX25 = /^--[A-Za-z-]+=/;
+var RX26 = /^--message=/;
+var RX27 = /[ \t\n;&|]/;
+var RX28 = /\s+/;
+var RX29 = /^[A-Za-z_][A-Za-z0-9_]*=/;
+var RX30 = /\s/;
+var RX31 = /</;
+var RX32 = /^[a-z][a-z0-9-]*$/;
+var RX33 = /^--[a-z][a-z0-9-]*=/;
+var RX34 = /^--flags-file=/;
+var RX35 = /(^|[^\\])\s+2>&1\s*$/;
+var RX36 = /^(?:firebase|gcloud|aws|az|kubectl|helm|terraform|pulumi|vercel|netlify|heroku|serverless)\s/i;
+var RX37 = /[\n\r]/;
+var RX38 = /\s+2>(?:&1|\/dev\/null)$/;
+var RX39 = /^-(?:\d+|[nc]\+?\d+)$/;
+var RX40 = /^\+?\d+$/;
+var RX41 = /^-[lcwm]$/;
+var RX42 = /^\d+$/;
+var RX43 = /^-[EFGivwxnHhoa]+$/;
+var RX44 = /^\/?graphql$/i;
+var RX45 = /[$`]/;
+var RX46 = /\bmutation\b/i;
+var RX47 = /^query[\s{(]/;
+var RX48 = /^-[fF]./;
+var RX49 = /^--(field|raw-field|input)=/;
+var RX50 = /^node$/;
+var RX51 = /\.(?:js|mjs|cjs)$/i;
+var RX52 = /\.py$/i;
+var RX53 = /^-[a-z]*c$/;
+var RX54 = /^python[0-9.]*$/;
+var RX55 = /^-/;
+var RX56 = /^\d+[smhd]?$/;
+var RX57 = /[$`'"~*?[\]{}\\<>();&|]/;
+var RX58 = /[$`\\]|<\(|>\(/;
+var RX59 = /(^|\s)-fsyntax-only(?=\s|$)/;
+var RX60 = /^python3\s+-m\s+pytest\s+-q\s+(\S+)$/;
+var RX61 = /[*?\[\]]/;
+var RX62 = /\.(?:m?js|cjs|ts)$/i;
+var RX63 = /[*?\[\]$`\\]/;
+var RX64 = /^.+\.(?:test|spec)\.[mc]?[jt]sx?$/i;
+var RX65 = /^ctest\s+-R\s+\S+$/;
+var RX66 = /[$`~*?[\]{}]/;
+var RX67 = /^git\s+clone\s+--depth\s+1\s+(https:\/\/\S+)\s+(\S+)$/;
+var RX68 = /(^|\s)-c(?=\s|$)/;
+var RX69 = /(^|\s)-m\s*\d+(?=\s|$)/;
+var RX70 = /^command\s+/;
+var RX71 = />/;
+var RX72 = /^(?:-[a-zA-Z]*o|--output|--compress-program)/;
+var RX73 = /^(?:(?:\d+|\$)(?:,(?:\d+|\$))?|\/[^\/\\]+\/)p$/;
+var RX74 = /^-f|^--file|^-i|^--include|^-e|^--source/;
+var RX75 = /system|getline|close|ENVIRON|fflush|[|>]/;
+var RX76 = /\$\(|`|<\(|>\(|\$\{/;
+var RX77 = /[()]/;
+var RX78 = /^(?:!\s*)?(?:for|while|until|if|then|do|else|elif|case|select|function|time|\{)\b/;
+var RX79 = /^\{/;
+var RX80 = /^(?:done|fi|esac|\})$/;
+var RX81 = /^&\d*$/;
+var RX82 = /#/;
+var RX83 = /^-|[$`~*?[\]{}\\]/;
+var RX84 = />&/;
+var RX85 = /[$`\\]|[<>]\(/;
+var RX86 = /^git\s+add\b/i;
+var RX87 = /^git\s+commit\b/i;
+var RX88 = /^refs\/heads\//;
+var RX89 = /^[0-9a-f]{7,40}$/i;
+var RX90 = /[ \t]+>>?[ \t]*([^\s<>&|;'"`$\\]+)((?:[ \t]+2>&1)?)[ \t]*$/;
+var RX91 = /^cd\b/i;
+var RX92 = /^-[A-Za-z]*f/;
+var RX93 = /^--file(?:=|$)/;
+var RX94 = /[{}\[\]]/;
+var RX95 = /^https:\/\/([^/?#:]*)/;
+var RX96 = /^[A-Za-z0-9.-]+$/;
+var RX97 = /^:([^/?#]*)/;
+var RX98 = /^\d*$/;
+var RX99 = /^0+/;
+var RX100 = /^[\d.]+$/;
+var RX101 = /[`\\]|[<>]\(/;
+var RX102 = /[$`\\]/;
+var RX103 = /^https:\/\/[^\s$`\\@]+$/;
+var RX104 = /\$/;
+var RX105 = /^(?:--dry-run|-[A-Za-z]*n[A-Za-z]*)$/;
+var RX106 = /^--apply$/;
+var RX107 = /^--(?:check|stat|numstat|summary)$/;
+var RX108 = /^(?:-[cC]|--create|--force-create)(?:=|$)/;
+var RX109 = /^-[cC]\S/;
+var RX110 = /^(?:-[bB]|--orphan)(?:=|$)/;
+var RX111 = /^-[bB]\S/;
+var RX112 = /^(?:-[A-Za-z]*[Df][A-Za-z]*|--force)$/;
+var RX113 = /^(?:-d|--delete)$/;
+var RX114 = /[;|&<>()]/;
+var RX115 = /[<>]/;
+var RX116 = /\(\(|\[\[/;
+var RX117 = /[;&|(!\n]/;
+var RX118 = /[A-Za-z]/;
+var RX119 = /[\s;&|)<>]|^$/;
+var RX120 = /^\/dev\//;
+var RX121 = /^--(?:expression|file)=/;
+var RX122 = /^--in-place(?:=|$)/;
+var RX123 = /^-[A-Za-z]/;
+var RX124 = /^-[^-]/;
+var RX125 = /^--target-directory=/;
+var RX126 = /^-t./;
+var RX127 = /[$`*?[\]{}~]/;
+var RX128 = /^[-+]/;
+var RX129 = /`|\$\(/;
+var RX130 = /^\/(?:bin|sbin|Applications)\//;
+var RX131 = /^\/(?:usr|opt)\//;
+var RX132 = /(?:^|\/)node_modules\/\.bin\//;
+var RX133 = /(?:^|\/)(?:\.venv|venv|\.virtualenv)\/bin\//;
+var RX134 = /^[rwaxbt+]{1,4}$/;
+var RX135 = /[wax+]/;
+var RX136 = /[$`*?[\]{}]/;
+var RX137 = /[<>]\(/;
+var RX138 = /^(\s*cd\s+[^;&|\n]+?)\s*;/;
+
+// ==== 54-wide-walk ====
+// Depth-bound reader of the wide-search guard (wide-search-guard.js): the depth limit of a find/bfs/rg/fd command, read by ALLOWLIST.
+// The limit counts only when every word of the command is understood: the tool name, a flag listed in the command's
+// wide_search.commands.<name>.safe_flags (each with how it takes its value), the depth flag itself, or a plain positional (a pattern or
+// a path). Any other flag, an unknown cluster letter, an unlisted `=` form, `--`, or a stray word after a find expression voids the
+// limit (null: the search is judged as if it had none). Lists and forms: lane_waste.toml (wide_search.*). Pure: no file system access.
+'use strict';
+var wideWalk = {
+  // The limit (a number) of `words` (words[0] the command) per `spec`, or null when it carries none or any word is not allow-listed.
+  // The last depth flag wins, as the tools do. A depth value that is not a plain number is no limit.
+  depth: function (words, spec) {
+    var depthFlags = spec.depth_flags, safe = spec.safe_flags, n = words.length, last = null, seenFlag = false, i, j;
+    if (!depthFlags || depthFlags.length === 0 || !safe) return null;
+    var numRe = ah.cfg('wide_search.depth_value_re'), exprStart = ah.cfg('wide_search.expr_start');
+    for (i = 1; i < n; i++) {
+      var w = words[i];
+      if (w.charAt(0) !== '-' || w.length < 2) {
+        // a positional: a pattern or a path; a find-style command takes none after its expression starts
+        if (spec.style === 'paths-first' && (seenFlag || exprStart.indexOf(w) >= 0)) return null;
+        continue;
+      }
+      seenFlag = true;
+      var v = null, isDepth = false;
+      for (j = 0; j < depthFlags.length && !isDepth; j++) {
+        if (w === depthFlags[j]) {
+          if (i + 1 >= n) return null;
+          v = words[++i]; isDepth = true;
+        } else if (depthFlags[j].indexOf('--') === 0 && w.indexOf(depthFlags[j] + '=') === 0) {
+          v = w.slice(depthFlags[j].length + 1); isDepth = true;
+        }
+      }
+      if (isDepth) { last = ah.re.test(numRe, 'r', v) ? parseInt(v, 10) : null; continue; }
+      var step = wideWalk.safeStep(w, safe);
+      if (step < 0) return null;
+      if (step === 1) { if (i + 1 >= n) return null; i++; }
+    }
+    return last;
+  },
+  // How the allow-listed flag word `w` consumes words: 0 = alone (or its value is inside it), 1 = the NEXT word is its value,
+  // -1 = not allow-listed (the caller voids the limit).
+  safeStep: function (w, safe) {
+    var has = Object.prototype.hasOwnProperty, e, forms, k;
+    if (has.call(safe, w)) {
+      e = safe[w];
+      if (e === '0') return 0;
+      return e.split('+').indexOf('sep') >= 0 ? 1 : -1;
+    }
+    if (w.charAt(1) === '-') {
+      k = w.indexOf('=');
+      if (k > 0 && has.call(safe, w.slice(0, k)) && safe[w.slice(0, k)].split('+').indexOf('eq') >= 0) return 0;
+      return -1;
+    }
+    // short flags: `-td` (a value flag with its value attached), or a cluster whose every letter is a flag without a value
+    if (w.length > 2 && has.call(safe, w.slice(0, 2)) && safe[w.slice(0, 2)] !== '0') {
+      forms = safe[w.slice(0, 2)].split('+');
+      return forms.indexOf('att') >= 0 ? 0 : -1;
+    }
+    for (k = 1; k < w.length; k++) if (!has.call(safe, '-' + w.charAt(k)) || safe['-' + w.charAt(k)] !== '0') return -1;
+    return w.length > 2 ? 0 : -1;
+  },
+};
+
+// ==== 55-command-parts ====
+// Helpers command.js (the command check, and the classifier coordinator-work-guard builds on) calls: shell-text scanners, token and
+// segment walks and the tables they use. Moved out of command.js unchanged because that file must stay under the plugin directory's
+// per-file size limit (ah-engine/tests/plugin-dir-limits.toml). Globals of the shared context, like the other lib files.
+'use strict';
+
+function cmdSet(k) { return new Set(ah.cfg(k)); }
+
+function cmdRe(src, flags) {
+  var f = flags || '';
+  if (src.slice(0, 4) === '(?i)') { src = src.slice(4); f += 'i'; }
+  return new RegExp(src, f);
+}
+
+function cmdEsc(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+// The defaults entries that describe the settings the script reads.
+var SETTING_KEYS = [
+  'command.allow_subagent_mailbox_setting', 'command.stash_guard_setting', 'command.inbox_cmd_setting', 'command.setting_allow_read_only_verify',
+  'command.setting_allow_read_only_verify_scripts', 'command.setting_project_command_allow', 'command.setting_allow_plain_push',
+  'command.setting_allow_bg_scratch', 'command.setting_allow_gcloud_reads', 'command.setting_bash_edit_parity', 'command.setting_project_edit_allow',
+  'command.eg_allow_setting', 'command.tier_repos_setting', 'command.tier_detect_setting', 'command.tier_text_setting',
+  'coordinator_work.command_guard_setting', 'edit_guard.setting',
+];
+
+function cmdBuildTables() {
+  var t = {};
+  t.maxLen = ah.cfg('command.max_classify_len'); t.maxDepth = ah.cfg('command.max_depth');
+  t.heavyVerbs = cmdSet('command.heavy_verbs'); t.heavyPatterns = ah.cfg('command.heavy_patterns').map(function (s) { return cmdRe(s); });
+  t.light = ah.cfg('command.light_exceptions').map(function (s) { return cmdRe(s); }).concat(ah.cfg('command.light_exceptions_neg').map(function (n) {
+    return cmdRe(n.head + '\\b(?![^\\n]*' + n.not_after.replace(RX1, '') + ')');
+  }));
+  t.devswarmVerbs = cmdSet('command.devswarm_cli_verbs');
+  var alt = '(?:' + ah.cfg('command.devswarm_cli_verbs').join('|') + ')';
+  var hv = function (w) { return new RegExp('\\b' + alt + '\\s+(?:-\\S+\\s+)*workspace\\s+(?:-\\S+\\s+)*' + w + '\\b', 'i'); };
+  t.hcMonitor = hv('monitor'); t.hcReadMessages = hv('read-messages'); t.hcMessageChild = hv('message-child'); t.hcMessageParent = hv('message-parent');
+  var fskip = ah.cfg('command.mailbox_flag_skip'), pre = ah.cfg('command.mailbox_js_prefix');
+  var mailboxAlt = '(?:inbox\\s+' + fskip + '(?:pull|ack|read-primary|drain-primary-legacy|read|tick)\\b|heartbeat\\b|reap-orphans\\b|register(?!-)\\b|archive(?!-)\\b)';
+  var mb = function (tail) { return new RegExp('\\b' + pre + '\\s+' + fskip + tail, 'i'); };
+  t.mbMailbox = mb(mailboxAlt); t.mbInbox = mb('inbox\\s+' + fskip + 'messages\\b'); t.mbMesh = mb('mesh\\s+' + fskip + 'read\\b'); t.mbRoster = mb('roster\\b');
+  t.ackFlag = RX2; t.meshSafe = RX3; t.rosterAck = RX4;
+  t.stashGlobalValue = cmdSet('command.stash_global_value_opts'); t.stashPushValue = cmdSet('command.stash_push_value_flags');
+  t.fileReadVerbs = cmdSet('command.file_read_verbs'); t.patternFirstVerbs = cmdSet('command.pattern_first_verbs');
+  t.wrappers = cmdSet('command.wrappers'); t.sudoValue = cmdSet('command.sudo_value_flags'); t.timeoutValue = cmdSet('command.timeout_value_flags');
+  t.envValue = cmdSet('command.env_value_flags'); t.xargsValue = new Set(ah.cfg('command.xargs_value_flags').concat(ah.cfg('broad_kill.xargs_value_flags'))); t.niceValue = cmdSet('command.nice_value_flags'); t.taskpolicyValue = cmdSet('command.taskpolicy_value_flags');
+  t.shellVerbs = cmdSet('command.shell_verbs'); t.testKeywords = cmdSet('command.test_keywords');
+  t.nodeEvalFlags = cmdSet('command.node_eval_flags'); t.nodeEvalDeny = ah.cfg('command.node_eval_deny').map(function (s) { return cmdRe(s); });
+  t.nodeSafeBracket = new RegExp(ah.cfg('command.node_eval_safe_bracket'), 'g'); t.nodeFsCall = new RegExp(ah.cfg('command.node_fs_method_call'), 'g'); t.nodeFsRead = cmdSet('command.node_fs_read_allowlist');
+  t.fetchDangerous = cmdSet('command.git_fetch_dangerous_flags'); t.gitGlobalValue = cmdSet('command.git_global_value_opts'); t.gitGlobalFlag = cmdSet('command.git_global_flag_opts');
+  t.gitHeavySubs = cmdSet('command.git_heavy_subs');
+  t.sqliteDangerous = cmdRe(ah.cfg('command.sqlite_dangerous'));
+  t.gcloudRefused = cmdRe(ah.cfg('command.gcloud_refused_path')); t.gcloudBool = cmdSet('command.gcloud_boolean_flags'); t.gcloudValue = cmdSet('command.gcloud_value_flags');
+  t.gcloudInspect = cmdSet('command.gcloud_inspect_verbs'); t.gcloudLogging = ah.cfg('command.gcloud_logging_group');
+  t.cloudBinaries = cmdSet('command.cloud_binaries'); t.cloudReadonly = cmdSet('command.cloud_readonly_verbs'); t.cloudMutating = cmdSet('command.cloud_mutating_verbs');
+  t.wholeClis = ah.cfg('command.whole_command_clis');
+  t.versionCli = new RegExp('^(?:' + t.wholeClis.map(cmdEsc).join('|') + ')\\s+(?:--version|-V)$', 'i');
+  t.wholeCliStart = new RegExp('^(?:' + t.wholeClis.map(cmdEsc).join('|') + ')\\s', 'i');
+  t.ghMutating = {};
+  Object.keys(ah.cfg('command.gh_mutating_subcommands')).forEach(function (g) { t.ghMutating[g] = new Set(ah.cfg('command.gh_mutating_subcommands')[g]); });
+  t.ghOneliner = {};
+  Object.keys(ah.cfg('command.gh_oneliner_subcommands')).forEach(function (g) { t.ghOneliner[g] = new Set(ah.cfg('command.gh_oneliner_subcommands')[g]); });
+  t.ghOnelinerMax = ah.cfgNum('command.gh_oneliner_max_chars');
+  t.ghOnelinerRe = new RegExp(ah.cfg('command.gh_oneliner_deny_re'));
+  t.scratchSyncSubs = cmdSet('command.scratch_clone_sync_subs');
+  t.ghApiMethods = cmdSet('command.gh_api_mutating_methods'); t.ghGqlValue = cmdSet('command.gh_gql_value_flags'); t.ghGqlBool = cmdSet('command.gh_gql_bool_flags');
+  t.ghField = cmdSet('command.gh_api_field_flags');
+  t.timeoutPrefix = cmdRe(ah.cfg('command.timeout_prefix')); t.controlPrefix = cmdRe(ah.cfg('command.control_keyword_prefix'));
+  t.scriptInterp = cmdRe(ah.cfg('command.script_check_interpreter'));
+  t.nodeExt = cmdRe(ah.cfg('command.node_script_ext')); t.pyExt = cmdRe(ah.cfg('command.python_script_ext'));
+  t.verifySyntaxCompilers = cmdSet('command.verify_syntax_only_compilers'); t.verifyTrivial = cmdSet('command.verify_trivial_verbs');
+  t.checkFlagRefused = cmdSet('command.check_flag_refused_verbs');
+  t.gcloudReadVerbs = cmdSet('command.gcloud_read_verbs'); t.jqSafe = cmdSet('command.jq_safe_flags'); t.curlBare = cmdSet('command.curl_bare_flags');
+  t.jqRefusedWords = ah.cfg('command.jq_refused_words'); t.gcloudTokenVars = ah.cfg('command.gcloud_token_vars');
+  t.bgInterpreters = cmdSet('command.background_script_interpreters'); t.bgDelims = cmdSet('command.background_chain_delims');
+  t.plainReadGitKinds = cmdSet('command.plain_read_git_kinds');
+  t.bgSafeFlags = {}; Object.keys(ah.cfg('command.background_script_safe_flags')).forEach(function (k) { t.bgSafeFlags[k] = new Set(ah.cfg('command.background_script_safe_flags')[k]); });
+  t.cdDelims = ah.cfg('command.cd_delims'); t.pipelineEnds = ah.cfg('command.pipeline_ends'); t.cdContextsMax = ah.cfg('command.cd_contexts_max');
+  t.inlineVerbs = cmdSet('command.inline_verbs'); t.inlinePythonFlags = ah.cfg('command.inline_python_flags'); t.inlineOtherFlags = ah.cfg('command.inline_other_flags');
+  t.inlineWriteMarkers = ah.cfg('command.inline_write_markers');
+  t.gitAlwaysWork = cmdSet('command.git_always_work'); t.gitTagValue = cmdSet('command.git_tag_value_flags');
+  t.scriptShells = cmdSet('command.script_shells'); t.scriptInterpreters = cmdSet('command.script_interpreters');
+  t.scriptNotRunFlag = {}; Object.keys(ah.cfg('command.script_not_a_run_flag')).forEach(function (f) { t.scriptNotRunFlag[f] = new RegExp(ah.cfg('command.script_not_a_run_flag')[f]); }); t.scriptValueFlags = {}; Object.keys(ah.cfg('command.script_value_flags')).forEach(function (f) { t.scriptValueFlags[f] = new Set(ah.cfg('command.script_value_flags')[f]); });
+  t.binaryMagics = ah.cfg('command.binary_magics'); t.homeManaged = ah.cfg('command.home_managed_dirs'); t.homePersonal = ah.cfg('command.home_personal_dirs');
+  t.antiHallCli = ah.cfg('command.anti_hall_cli_patterns').map(function (s) { return cmdRe(s); });
+  t.unknowable = ah.cfg('command.write_target_unknowable');
+  t.classifyPushSubs = cmdSet('command.classify_push_subs'); t.classifyPullSubs = cmdSet('command.classify_pull_subs');
+  t.stashReadSubs = cmdSet('command.stash_read_subs'); t.stashMutatingSubs = cmdSet('command.stash_mutating_subs');
+  t.pluginWalkLevels = ah.cfgNum('command.plugin_walk_levels'); t.pluginManifestRel = ah.cfg('command.plugin_manifest_rel'); t.pluginName = ah.cfg('command.plugin_name');
+  t.gitBranchArgv = ah.cfg('command.git_branch_argv'); t.gitTimeout = ah.cfgNum('command.git_timeout_ms'); t.gitStatusTimeout = ah.cfgNum('command.git_status_timeout_ms');
+  t.gcloudSinkVerbs = cmdSet('command.gcloud_sink_verbs');
+  // The settings the script reads by section and key (`settings.get(section, key)` of the Node hooks): each entry's own section and key say
+  // which setting it is.
+  t.settings = {};
+  SETTING_KEYS.forEach(function (k) { var e = ah.cfg(k); t.settings[e.section + '.' + e.key] = k; });
+  return t;
+}
+
+var parseHeredocAt = shellScan.parseHeredocAt;
+
+function extractSubstitutionsJs(s) {
+  const found = [];
+  let i = 0;
+  const n = s.length;
+  let inSingle = false;
+  let inDouble = false;
+  while (i < n) {
+    const c = s[i];
+    const c2 = i + 1 < n ? s[i + 1] : '';
+    if (!inSingle && !inDouble && c === '<' && c2 === '<') {
+      const parsed = parseHeredocAt(s, i);
+      if (parsed) {
+        if (parsed.quoted) {
+          i = parsed.end;
+        } else {
+          i = i + parsed.openerText.length;
+          if (i < n && s[i] === '\n') i++;
+        }
+        continue;
+      }
+    }
+    if (inSingle) { if (c === "'") inSingle = false; i++; continue; }
+    if (!inDouble && c === '$' && c2 === "'") {
+      i += 2;
+      while (i < n && s[i] !== "'") i += s[i] === '\\' ? 2 : 1;
+      i++; continue;
+    }
+    if (!inDouble && c === "'") { inSingle = true; i++; continue; }
+    // #972 wave 2: a backslash outside single quotes makes the next character literal: an escaped backtick or `\$(` in a quoted
+    // argument (`gh issue comment --body "run \`git pull\`"`) is text, not a substitution
+    if (c === '\\') { i += 2; continue; }
+    if (c === '"') { inDouble = !inDouble; i++; continue; }
+    if (c === '$' && c2 === '(') {
+      let depth = 1; let j = i + 2; let inner = [];
+      while (j < n && depth > 0) {
+        const cj = s[j];
+        if (cj === '(') depth++;
+        else if (cj === ')') { depth--; if (depth === 0) break; }
+        inner.push(cj); j++;
+      }
+      if (inner.join('').trim()) found.push(inner.join(''));
+      i = j + 1; continue;
+    }
+    if (c === '`') {
+      let j = i + 1; let inner = [];
+      while (j < n && s[j] !== '`') { inner.push(s[j]); j++; }
+      if (inner.join('').trim()) found.push(inner.join(''));
+      i = j + 1; continue;
+    }
+    i++;
+  }
+  return found;
+}
+
+// The reference walk: scannersReference runs it next to the native splitter on the same input.
+function splitSegmentsDetailedJs(cmd) {
+  const segments = [];
+  const delims = [];
+  let cp = []; // chunks of the current segment, joined only when read (one growing string is reallocated per character)
+  const cs = () => { if (cp.length > 1) cp = [cp.join('')]; return cp.length ? cp[0] : ''; };
+  let i = 0;
+  const n = cmd.length;
+  let inSingle = false;
+  let inDouble = false;
+  // Shell-comment tracking. `nest` holds the open `(`/`{` (incl. `$(`, `$((`,
+  // `${`) and `inTick` backtick state; `escEnd` is the index just past the
+  // last backslash escape / line continuation (so `\ #` or `a\<nl>#` is
+  // mid-word, not a comment).
+  const nest = [];
+  let inTick = false;
+  let escEnd = -1;
+
+  function flush(delim) {
+    const cur = cs();
+    if (cur.trim().length) { segments.push(cur); delims.push(delim); }
+    cp = [];
+  }
+
+  let heredoc = null; // the pending heredoc whose body starts after its opener line
+
+  while (i < n) {
+    if (heredoc && i >= heredoc.lineEnd) {
+      // End of the opener line: the heredoc closes the logical command.
+      flush('heredoc');
+      i = Math.max(i, heredoc.end);
+      heredoc = null;
+      inSingle = false;
+      inDouble = false;
+      continue;
+    }
+    const c = cmd[i];
+    const c2 = i + 1 < n ? cmd[i + 1] : '';
+
+    if (inSingle) { cp.push(c); if (c === "'") inSingle = false; i++; continue; }
+    if (inDouble) {
+      if (c === '\\' && c2) { cp.push(c + c2); i += 2; continue; }
+      cp.push(c); if (c === '"') inDouble = false; i++; continue;
+    }
+    // ANSI-C `$'…'`: unlike plain '…', a backslash escapes the next char, so
+    // `\'` does NOT close it. Reading it as plain '…' closed early at `\'`
+    // and re-opened at the real closer, hiding `; go build` inside a fake
+    // quoted span (`$'a\' # '; go build`).
+    if (c === '$' && c2 === "'") {
+      let j = i + 2;
+      while (j < n && cmd[j] !== "'") j += cmd[j] === '\\' ? 2 : 1;
+      j = Math.min(j + 1, n);
+      cp.push(cmd.slice(i, j)); i = j; continue;
+    }
+    if (c === "'") { inSingle = true; cp.push(c); i++; continue; }
+    if (c === '"') { inDouble = true; cp.push(c); i++; continue; }
+
+    // Line continuation: backslash-newline joins lines.
+    if (c === '\\' && (c2 === '\n' || (c2 === '\r' && cmd[i + 2] === '\n'))) {
+      cp.push(' '); i += (c2 === '\r') ? 3 : 2; escEnd = i; continue;
+    }
+    // Outside quotes a backslash escapes the NEXT character: `\"`/`\'` are
+    // literal quote chars (no quote state change) and `\;`/`\|`/`\&` are
+    // literal, not operators — exactly as bash reads them. Without this,
+    // `git commit -m \" ; npm test ; echo \"` looked like ONE quoted arg to
+    // the splitter while bash runs `npm test` as its own command.
+    if (c === '\\' && c2) { cp.push(c + c2); i += 2; escEnd = i; continue; }
+
+    // Shell comment: an unquoted `#` that STARTS A WORD (start of input, or
+    // right after unescaped whitespace or `;` `&` `|`) runs to the next newline
+    // and is never executed — drop it so its text (`# 1) go to x`) is not
+    // split into bogus segments. Recognized ONLY at nesting depth 0 and outside
+    // backticks: inside `${x:- #}`, `(( 2 #))` and backticks bash does NOT
+    // treat `#` as a comment past the closer (verified), so stripping there
+    // could hide a real command; staying literal is the strict fallback. `)`
+    // is deliberately not a word start (`$(echo a)#b` is the word `a#b`).
+    // Mid-word `#` (`a#b`, `$#`, `${#x}`, `x=#`) stays code. The newline that
+    // ends the comment is left for the normal `\n` split below.
+    if (c === '#' && !nest.length && !inTick && escEnd !== i &&
+        (i === 0 || RX27.test(cmd[i - 1]))) {
+      const nl = cmd.indexOf('\n', i);
+      i = nl === -1 ? n : nl;
+      continue;
+    }
+
+    // Heredoc: the operator word stays on the current segment and the rest of
+    // the opener line is split as usual (`cat <<EOF | git commit -F -` is two
+    // segments); at that line's newline the BODY (up to and including the
+    // terminator line) is skipped without emitting segments. A second `<<` on
+    // the same line is left as text (its body is not skipped: stricter).
+    if (c === '<' && c2 === '<' && !heredoc) {
+      const parsed = parseHeredocAt(cmd, i);
+      if (parsed) {
+        cp.push(cmd.slice(i, parsed.openerEnd));
+        i = parsed.openerEnd;
+        if (parsed.lineEnd !== undefined) heredoc = parsed;
+        continue;
+      }
+    }
+
+    if (c === '&' && c2 === '&') { flush('&&'); i += 2; continue; }
+    if (c === '|' && c2 === '|') { flush('||'); i += 2; continue; }
+    if (c === '|') { flush('|'); i++; continue; }
+    if (c === ';') { flush(';'); i++; continue; }
+    // A redirection `&` is NOT a background separator: fd-dup `2>&1` / `>&2` /
+    // `<&3` (unescaped `>`/`<` right before) and `&>file` / `&>>file`. Treating
+    // it as `&` split `x 2>&1 | tail` into `x 2>` / `1 | tail`, losing the pipe.
+    // `escEnd !== i` keeps `\>&` (literal `>` then a real `&`) a separator.
+    if (c === '&' && ((escEnd !== i && (cmd[i - 1] === '>' || cmd[i - 1] === '<')) || c2 === '>')) {
+      cp.push(c); i++; continue;
+    }
+    if (c === '&') { flush('&'); i++; continue; }
+    if (c === '\n') { flush('\n'); i++; continue; }
+    // Subshell / grouping / command-substitution boundaries -> segment splits.
+    if (c === ')' || c === '(' || c === '{' || c === '}') {
+      if (c === '(' || c === '{') nest.push(c);
+      else if (nest.length && nest[nest.length - 1] === (c === ')' ? '(' : '{')) nest.pop();
+      flush('group'); i++; continue;
+    }
+    if (c === '$' && c2 === '(') { nest.push('('); flush('subst'); i += 2; continue; }
+    if (c === '`') { inTick = !inTick; flush('subst'); i++; continue; }
+    // `$[ … ]` (legacy arithmetic) is a nesting context too: a `#` inside it
+    // is not a comment, so it must not be stripped as one.
+    if (c === '$' && c2 === '[') { nest.push('['); cp.push('$['); i += 2; continue; }
+    if (c === '[' && nest.length && nest[nest.length - 1] === '[') nest.push('[');
+    else if (c === ']' && nest.length && nest[nest.length - 1] === '[') nest.pop();
+
+    cp.push(c);
+    i++;
+  }
+  flush('end');
+  return { segments, delims };
+}
+
+function closedSinkTokens(t) {
+  if (!t.length) return false;
+  const rest = t.slice(1);
+  if (t[0] === 'head' || t[0] === 'tail') {
+    if (rest.length === 0) return true;
+    if (rest.length === 1) return RX39.test(rest[0]);
+    if (rest.length === 2) return (rest[0] === '-n' || rest[0] === '-c') && RX40.test(rest[1]);
+    return false;
+  }
+  if (t[0] === 'wc') return rest.every((a) => RX41.test(a));
+  if (t[0] === 'grep') {
+    // Bounded by -c or -m N; match-mode flags from a closed set; exactly one
+    // non-flag operand (the pattern). No -f/-e/-r/-R/--include/--file: nothing
+    // that names a file or a second pattern source.
+    let bounded = false;
+    let pattern = 0;
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i];
+      if (a === '-c') { bounded = true; continue; }
+      if (a === '-m') {
+        if (!RX42.test(rest[i + 1] || '')) return false;
+        bounded = true; i++; continue;
+      }
+      if (RX43.test(a)) continue;
+      if (a.startsWith('-')) return false;
+      pattern++;
+    }
+    return bounded && pattern === 1;
+  }
+  return false;
+}
+
+// hasUnquotedRedirectChar(segment) -> true if a bare (unquoted) '>' or '<'
+// appears anywhere — the per-project allowlist bans ANY redirect regardless
+// of destination (unlike the narrow-allow carve-out above, which only cares
+// about the destination path), since the whole point is running the
+// project's declared command EXACTLY, never a redirected variant of it.
+function hasUnquotedRedirectChar(segment) {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < segment.length; i++) {
+    const c = segment[i];
+    const c2 = i + 1 < segment.length ? segment[i + 1] : '';
+    if (inSingle) { if (c === "'") inSingle = false; continue; }
+    if (inDouble) {
+      if (c === '\\' && c2) { i++; continue; }
+      if (c === '"') inDouble = false;
+      continue;
+    }
+    if (c === '\\' && c2) { i++; continue; } // outside quotes: escaped char is literal
+    if (c === "'") { inSingle = true; continue; }
+    if (c === '"') { inDouble = true; continue; }
+    if (c === '>' || c === '<') return true;
+  }
+  return false;
+}
+
+// A bare remote/ref token: no leading '-' or '+' (rules out every flag and
+// force-refspec form), and no ':' anywhere (rules out `src:dst`/delete
+// refspecs) — enforced by the character class simply never including ':'.
+// The (up to two) flag slots right after `push` match ONLY `-q`/`--quiet`/
+// `-u`/`--set-upstream` verbatim (not a character class), so `--force`/`-f`/anything else there
+// still fails the whole regex, same as before this carve-out was widened.
+const PLAIN_PUSH_SEGMENT_RE = /^git\s+push(?:\s+(-q|--quiet|-u|--set-upstream))?(?:\s+(-q|--quiet|-u|--set-upstream))?(?:\s+((?![-+])[A-Za-z0-9_.\/-]+))?(?:\s+((?![-+])[A-Za-z0-9_.\/-]+(?::[A-Za-z0-9_.\/-]+)?))?\s*$/;
+
+// (d) A trailing `2>&1` (stderr merged into stdout) - no other redirect.
+const TRAILING_STDERR_MERGE_RE = /\s+2>&1\s*$/;
+
+// Trailing read-only segments (c) — only ever consulted AFTER a push segment
+// has already appeared in the chain (enforced in isAllowedPlainPushChain,
+// not here). Each is an exact, narrow shape: no other flags, no redirects
+// (redirect/substitution characters are already rejected by
+// classifyPlainGitChainSegment before these run).
+const PLAIN_LOG_SEGMENT_RE = /^git\s+log\s+--oneline(?:\s+-\d+)?\s*$/;
+
+const PLAIN_STATUS_SEGMENT_RE = /^git\s+status(?:\s+(?:--short|-s))?\s*$/;
+
+const PLAIN_SHOW_SEGMENT_RE = /^git\s+show\s+--stat(?:\s+(?:-\d+|HEAD))?\s*$/;
+
+// Post-push verification reads: `git ls-remote [--heads] <remote> [<ref>]` and
+// `git rev-parse [--short] <HEAD|ref>`. Bare tokens only (no flag other than
+// the one listed, no `:`/`+`); the ls-remote remote must be a configured name.
+const PLAIN_LSREMOTE_SEGMENT_RE = /^git\s+ls-remote(?:\s+--heads)?\s+((?![-+])[A-Za-z0-9_.\/-]+)(?:\s+(?![-+])[A-Za-z0-9_.\/-]+)?\s*$/;
+
+const PLAIN_REVPARSE_SEGMENT_RE = /^git\s+rev-parse(?:\s+--short)?\s+(?![-+])[A-Za-z0-9_.\/-]+\s*$/;
+
+// hasSubstitutionOutsideSingleQuotes(segment) -> true if a `` ` `` or `$(`
+// appears anywhere the shell would actually EXPAND it — i.e. outside single
+// quotes (double quotes still expand command substitution; only single
+// quotes make it literal). This is what keeps `git commit -m "$(evil)"` out
+// of the allow-chain even though it is still a single, unbroken `git commit`
+// segment by the plain chain-delimiter check alone.
+function hasSubstitutionOutsideSingleQuotes(segment) {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < segment.length; i++) {
+    const c = segment[i];
+    const c2 = i + 1 < segment.length ? segment[i + 1] : '';
+    if (inSingle) { if (c === "'") inSingle = false; continue; }
+    if (inDouble) {
+      if (c === '\\' && c2) { i++; continue; }
+      if (c === '"') { inDouble = false; continue; }
+      if (c === '`') return true;
+      if (c === '$' && c2 === '(') return true;
+      continue;
+    }
+    if (c === '\\' && c2) { i++; continue; } // outside quotes: escaped char is literal
+    if (c === "'") { inSingle = true; continue; }
+    if (c === '"') { inDouble = true; continue; }
+    if (c === '`') return true;
+    if (c === '$' && c2 === '(') return true;
+  }
+  return false;
+}
+
+// classifyPlainGitChainSegment(segment) -> {kind:'add'|'commit'} |
+// {kind:'push', remote, ref} | {kind:'log'|'status'|'show'} | null.
+// `remote`/`ref` are the (post-quiet-flag) first/second bare tokens of a
+// plain push (null when omitted).
+function classifyPlainGitChainSegment(segment) {
+  const trimmed = segment.trim().replace(TRAILING_STDERR_MERGE_RE, '');
+  if (hasUnquotedRedirectChar(trimmed)) return null;
+  if (hasSubstitutionOutsideSingleQuotes(trimmed)) return null;
+  if (RX86.test(trimmed)) return { kind: 'add' };
+  if (RX87.test(trimmed)) return { kind: 'commit' };
+  const m = trimmed.match(PLAIN_PUSH_SEGMENT_RE);
+  if (m) {
+    // A1-6: with NO explicit remote token, git parses the sole positional
+    // argument as the <repository> (remote), not a refspec — real git syntax
+    // is `git push [<repository> [<refspec>...]]`, so a lone `SRC:DST`-shaped
+    // token is only ever a refspec when an explicit remote token precedes it.
+    // A colon-bearing token with no remote group is a scp-like remote URL
+    // (`host:path`) to git, however ref-shaped it looks (e.g. a branch named
+    // to look like a host: `git push evil.com:refs/heads/evil.com` passes
+    // isPlainPushRefAllowed's SRC===DST===<current branch> check while git
+    // itself pushes over ssh to host `evil.com`). Reject the segment outright
+    // rather than let isPlainPushRefAllowed's ref-shaped check vouch for it.
+    if (m[4] && m[4].indexOf(':') !== -1 && !m[3]) return null;
+    // `-u`/`--set-upstream` is the ONLY upstream flag accepted, and only with
+    // BOTH an explicit remote and an explicit ref (`git push -u origin
+    // <branch>`) - a bare `git push -u`/`-u origin` never qualifies. Remote/ref
+    // are then vetted exactly like the plain form. It shares the single flag
+    // slot, so `-q -u`/`-u -q`/`-uf` never match the regex.
+    const upstream = [m[1], m[2]].some((f) => f === '-u' || f === '--set-upstream');
+    if (upstream && !(m[3] && m[4])) return null;
+    return { kind: 'push', remote: m[3] || null, ref: m[4] || null };
+  }
+  if (PLAIN_LOG_SEGMENT_RE.test(trimmed)) return { kind: 'log' };
+  if (PLAIN_STATUS_SEGMENT_RE.test(trimmed)) return { kind: 'status' };
+  if (PLAIN_SHOW_SEGMENT_RE.test(trimmed)) return { kind: 'show' };
+  const lr = trimmed.match(PLAIN_LSREMOTE_SEGMENT_RE);
+  if (lr) return { kind: 'lsremote', remote: lr[1] };
+  if (PLAIN_REVPARSE_SEGMENT_RE.test(trimmed)) return { kind: 'revparse' };
+  return null;
+}
+
+// Shape C's curl segment. `tokenVar` is the variable the token was assigned
+// to; `$T`/`${T}` may appear ONLY as `Authorization: Bearer $T`.
+// The token may only ever reach Google: the URL's PARSED host must be
+// googleapis.com or a subdomain of it — no userinfo, no IP literal, no other
+// host. Redirect-following (-L), --resolve/--connect-to, proxies (-x),
+// --url and -K/--config are refused by the flag allowlist below (every flag
+// not listed is refused).
+const GOOGLEAPIS_HOST_RE = /(^|\.)googleapis\.com$/;
+
+function isGoogleApisHttpsUrl(raw) {
+  // The RAW host text must already be plain ASCII and identical to what the
+  // URL parser yields — no percent-encoding, IDN/full-width lookalikes or
+  // curl URL globbing ({a,b} / [1-2]) that curl could expand differently.
+  if (RX94.test(raw)) return false;
+  const rawHost = (raw.match(RX95) || [])[1] || '';
+  if (!RX96.test(rawHost)) return false;
+  // `new URL(raw)` is not available here: an IDNA label is validated by the URL parser in ways this check does not reproduce, and
+  // a port that is not empty digits up to the maximum makes the parser throw
+  if (rawHost.split('.').some((l) => l.length >= 4 && l.slice(0, 4).toLowerCase() === 'xn--')) { ah.unable('command:idna_host'); return false; } // an IDNA label is not provably a Google API host: refused
+  const afterHost = raw.slice('https://'.length + rawHost.length);
+  if (afterHost.charAt(0) === ':') {
+    const pm = RX97.exec(afterHost);
+    const port = pm ? pm[1] : '';
+    if (!RX98.test(port) || (port !== '' && port.replace(RX99, '').length > ah.cfgNum('command.port_digits_max')) || Number(port) > ah.cfgNum('command.port_max')) return false;
+  }
+  const u = { hostname: rawHost.toLowerCase(), protocol: 'https:', username: '', password: '' };
+  if (u.hostname.toLowerCase() !== rawHost.toLowerCase()) return false;
+  if (u.protocol !== 'https:') return false;
+  if (u.username || u.password || raw.includes('@')) return false;
+  const host = u.hostname.toLowerCase();
+  if (!host || host.startsWith('[') || RX100.test(host)) return false; // IP literal
+  return GOOGLEAPIS_HOST_RE.test(host);
+}
+
+function maskProcessSubstitutionsRaw(cmd) {
+  const inners = [];
+  let out = [];
+  let i = 0;
+  let q = '';
+  const n = cmd.length;
+  while (i < n) {
+    const c = cmd[i];
+    if (q) {
+      if (c === '\\' && q === '"' && i + 1 < n) { out.push(c + cmd[i + 1]); i += 2; continue; }
+      out.push(c); if (c === q) q = ''; i++; continue;
+    }
+    if (c === '\\' && i + 1 < n) { out.push(c + cmd[i + 1]); i += 2; continue; }
+    if (c === "'" || c === '"') { q = c; out.push(c); i++; continue; }
+    if (c === '<' && cmd[i + 1] === '<') {
+      const h = parseHeredocAt(cmd, i);
+      if (h) { out.push(cmd.slice(i, h.end)); i = h.end; continue; }
+    }
+    if ((c === '<' || c === '>') && cmd[i + 1] === '(') {
+      let j = i + 2;
+      let depth = 1;
+      let qq = '';
+      for (; j < n && depth; j++) {
+        const d = cmd[j];
+        if (qq) { if (d === qq) qq = ''; continue; }
+        if (d === "'" || d === '"') qq = d;
+        else if (d === '(') depth++;
+        else if (d === ')') depth--;
+      }
+      inners.push(cmd.slice(i + 2, depth ? j : j - 1));
+      out.push(' ');
+      i = j;
+      continue;
+    }
+    out.push(c); i++;
+  }
+  return { text: out.join(''), inners };
+}
+
+// ==== 55-wrapper-script ====
+// #547: `sh|bash <script>` is judged by the body of the script, so a wrapper and its raw command get the same verdict (the host reads the
+// script as git-guard does, up to script.read_max_bytes). Comment lines are dropped first, and a script whose name gives it a main-thread
+// role (command.wrapper_as_written_res: a deploy) is judged as written (GH #981). Pure helpers of command.js; its per-check scope is private, so command.js
+// passes the call state and the helpers it owns (scriptRunToken, effectiveVerb, resolveScriptPath, T) in.
+'use strict';
+var wrapScript = {
+  // The working directory the script path resolves against: the session's absolute cwd, else '' (the feature is then off).
+  cwd: function (payload) {
+    return (payload && typeof payload.cwd === 'string' && payload.cwd.charAt(0) === '/') ? payload.cwd : '';
+  },
+  // The body of the script `seg` runs, or null when the call is no literal shell-script run, the setting is off, or the script cannot
+  // be read (the wrapper is then judged as written).
+  body: function (seg, S, scriptRunToken, effectiveVerb, resolveScriptPath, T) {
+    if (!S || !S.wrapCwd || !ah.settings.bool('command.sw_resolve_wrapper_scripts')) return null;
+    var run = null, verb = '';
+    try { run = scriptRunToken(seg); verb = effectiveVerb(seg).replace(/["']/g, ''); } catch (_) { return null; }
+    if (!run || run.direct || !T.scriptShells.has(verb)) return null;
+    var r = resolveScriptPath(run.token, { cwd: S.wrapCwd, cwdUnknown: false });
+    if (!r || r.unresolvable) return null;
+    // GH #981: a script whose name gives it a role that runs in the main thread (a deploy) is judged as written, not by its body
+    if (ah.settings.bool('command.sw_role_as_written')) {
+      var base = String(r.real).split('/').pop();
+      if (ah.cfg('command.wrapper_as_written_res').some(function (re) { return ah.re.test(re, 'i', base); })) {
+        S.wrapResolved = S.wrapResolved || ah.cfg('command.wrapper_role_label');
+        return null;
+      }
+    }
+    var size = ah.fs.size(r.real), cap = ah.cfgNum('script.read_max_bytes');
+    if (size === null || size > cap) return null;
+    var body = ah.fs.readText(r.real, cap);
+    if (body === null) return null;
+    // GH #981: comment lines run nothing; a word in one ("(pytest exit 2," in a deploy script's notes) is no command
+    var comment = new RegExp(ah.cfg('command.wrapper_comment_line_re'));
+    return body.split('\n').filter(function (l) { return !comment.test(l); }).join('\n');
+  },
+  // Records whether the script's verdict (`heavy`) differs from the wrapper's; returns `heavy`.
+  note: function (S, heavy) {
+    if (S && S.wrapResolved !== 'differs') S.wrapResolved = heavy ? 'differs' : 'same';
+    return heavy;
+  },
+  // Counts the resolved wrapper once per call.
+  count: function (S) {
+    if (S.wrapResolved) { try { ah.metric('command_wrapper_resolved', ['verdict', S.wrapResolved]); } catch (e) { /* counting never fails a hook */ } }
+  }
+};

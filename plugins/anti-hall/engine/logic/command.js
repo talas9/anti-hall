@@ -16,7 +16,7 @@
 // engine's own failure policy.
 'use strict';
 
-// The regular expressions used inside functions (RX0..RX138) are in lib/54-command-rx.js.
+// The regular expressions used inside functions (RX0..RX138) are in lib/00-core.js (54-command-rx).
 
 // ---------------------------------------------------------------------------------------------------------------------
 // per-call state and the compatibility layer
@@ -915,7 +915,7 @@ LIB['./edit-guard.js'] = (function () {
 })();
 
 // ---------------------------------------------------------------------------------------------------------------------
-// hooks/lib/shell-scan.js (the heredoc parser and the shell-interpreter verbs are the shared shellScan of lib/51-shell-scan.js)
+// hooks/lib/shell-scan.js (the heredoc parser and the shell-interpreter verbs are the shared shellScan of lib/00-core.js (51-shell-scan))
 
 var basename = shellScan.basename;
 function tokenizeQuoted(segment) {
@@ -1222,7 +1222,7 @@ function detectHostCommandGuard(command, rules, depth) {
       }
     }
     if (d < T.maxDepth) {
-      for (const payload of [extractShellCPayload(seg), extractEvalPayload(seg)]) {
+      for (const payload of [extractShellCPayload(seg), extractEvalPayload(seg), extractEnvSplitPayload(seg)]) {
         if (payload) { found = detectHostCommandGuard(payload, rules, d + 1); if (found) return found; }
       }
     }
@@ -2392,6 +2392,30 @@ function extractShellCPayloadRaw(segment) {
     }
   }
   return '';
+}
+
+// `env -S VALUE` / `--split-string VALUE` / `-SVALUE` / `--split-string=VALUE`: env splits VALUE
+// into the command it runs (the rest of the words follow it). Returns that command string, or ''.
+function extractEnvSplitPayload(segment) {
+  return cmdMemo('envs:' + segment, function () {
+    const tokens = tokenizeQuoted(segment);
+    let i = 0;
+    while (i < tokens.length && basename(tokens[i]).toLowerCase() !== 'env') {
+      if (!(RX29.test(tokens[i]) || tokens[i].startsWith('-') || T.wrappers.has(basename(tokens[i]).toLowerCase()))) return '';
+      i++;
+    }
+    for (i++; i < tokens.length; i++) {
+      const f = tokens[i];
+      if (f === '--' || !(f.startsWith('-') || RX29.test(f))) return '';
+      let val = null;
+      if (f === '-S' || f === '--split-string') val = i + 1 < tokens.length ? tokens[++i] : '';
+      else if (f.startsWith('--split-string=')) val = f.slice('--split-string='.length);
+      else if (f.startsWith('-S')) val = f.slice(2);
+      if (val !== null) return [val].concat(tokens.slice(i + 1)).join(' ');
+      if (T.envValue.has(f)) i++;
+    }
+    return '';
+  });
 }
 
 // If a segment is `eval <payload>`, return the payload as a COMMAND string to be

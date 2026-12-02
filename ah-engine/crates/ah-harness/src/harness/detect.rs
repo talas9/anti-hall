@@ -59,7 +59,10 @@ pub fn detection(f: &File, env: &EnvMap) -> Option<Strength> {
     if d.env_nonblank.iter().any(|k| nonblank(env, k).is_some()) || d.env_equals.iter().any(|e| env.get(&e.var).is_some_and(|v| *v == e.value)) {
         return Some(Strength::Env);
     }
-    (d.file_exists.iter().filter_map(|p| expand(env, p)).any(|p| p.exists()) || d.glob_exists.iter().filter_map(|p| expand(env, p)).any(|p| glob_exists(&p)))
+    // an `env_set_unless` hit marks an installed harness (a path to its app database, like a file marker), not the calling
+    // session's own environment: it counts as file strength so a session-env harness (Orca's terminal handle) wins over it
+    (d.env_set_unless.iter().any(|e| nonblank(env, &e.var).is_some_and(|v| !v.trim().eq_ignore_ascii_case(&e.value)))
+        || d.file_exists.iter().filter_map(|p| expand(env, p)).any(|p| p.exists()) || d.glob_exists.iter().filter_map(|p| expand(env, p)).any(|p| glob_exists(&p)))
         .then_some(Strength::File)
 }
 
@@ -121,17 +124,39 @@ fn saved(env: &EnvMap, b: &Bin) -> Option<PathBuf> {
 /// Only paths that exist are listed (none of them is run), and never a configured shell or interpreter (an override or saved
 /// path pointing at one would run the rendered argv as code).
 pub fn bin_candidates(b: &Bin, env: &EnvMap) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = Vec::new();
-    out.extend(b.env_override.as_deref().and_then(|k| nonblank(env, k)).map(PathBuf::from));
-    out.extend(saved(env, b));
-    out.extend(on_path(env, &b.name));
-    out.extend(b.known_locations.iter().filter_map(|p| expand(env, p)));
-    out.into_iter().filter(|p| p.is_file() && !p.file_name().and_then(|n| n.to_str()).is_some_and(super::validate::shell_bin)).collect()
+    labelled_candidates(b, env).into_iter().map(|(p, _)| p).collect()
+}
+
+/// Which step of the resolution a CLI path came from (a status label: the native drain's heartbeat records it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinFrom {
+    /// The override variable.
+    Override,
+    /// The saved path file.
+    Saved,
+    /// A `PATH` entry.
+    Path,
+    /// A known location.
+    Known,
+}
+
+fn labelled_candidates(b: &Bin, env: &EnvMap) -> Vec<(PathBuf, BinFrom)> {
+    let mut out: Vec<(PathBuf, BinFrom)> = Vec::new();
+    out.extend(b.env_override.as_deref().and_then(|k| nonblank(env, k)).map(|p| (PathBuf::from(p), BinFrom::Override)));
+    out.extend(saved(env, b).map(|p| (p, BinFrom::Saved)));
+    out.extend(on_path(env, &b.name).map(|p| (p, BinFrom::Path)));
+    out.extend(b.known_locations.iter().filter_map(|p| expand(env, p)).map(|p| (p, BinFrom::Known)));
+    out.into_iter().filter(|(p, _)| p.is_file() && !p.file_name().and_then(|n| n.to_str()).is_some_and(super::validate::shell_bin)).collect()
 }
 
 /// The CLI a call of `f` runs.
 pub fn resolve_bin(f: &File, env: &EnvMap) -> Option<PathBuf> {
-    bin_candidates(&f.harness.bin, env).into_iter().next()
+    resolve_bin_from(f, env).map(|(p, _)| p)
+}
+
+/// [`resolve_bin`] and the step it came from.
+pub fn resolve_bin_from(f: &File, env: &EnvMap) -> Option<(PathBuf, BinFrom)> {
+    labelled_candidates(&f.harness.bin, env).into_iter().next()
 }
 
 fn value_text(v: &Value) -> Option<String> {
@@ -202,7 +227,7 @@ pub fn forward_names(reg: &Registry) -> Vec<String> {
         let f = &h.file;
         out.extend(f.env_forward.names.iter().cloned());
         out.extend(f.detect.env_nonblank.iter().cloned());
-        out.extend(f.detect.env_equals.iter().map(|e| e.var.clone()));
+        out.extend(f.detect.env_equals.iter().chain(&f.detect.env_set_unless).map(|e| e.var.clone()));
         out.extend(f.detect.kill_env.iter().cloned());
         out.extend(f.harness.bin.env_override.iter().cloned());
         out.extend(f.identity.values().filter_map(|s| s.env.clone()));
@@ -351,6 +376,49 @@ mod tests {
         assert_eq!(resolve(&reg, &env(&[("LIVE_ID", "1")])), Resolution::Use("live".into()), "env beats a file marker");
         assert_eq!(resolve(&reg, &env(&[])), Resolution::Use("disk".into()), "a file marker alone still detects");
         assert!(matches!(resolve(&reg, &env(&[("LIVE_ID", "1"), ("ALSO_ID", "1")])), Resolution::Tie(..)), "equal strengths tie");
+    }
+
+    #[test]
+    fn an_app_db_path_marker_is_file_strength_so_a_session_env_harness_wins_over_it() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let mut ds = reg.get("devswarm").unwrap().clone();
+        ds.file.harness.active = true;
+        let orca = {
+            let f: File = toml::from_str("[harness]\nname = \"orca\"\nschema_version = 1\n[harness.bin]\nname = \"orca\"\n[detect]\nenv_nonblank = [\"ORCA_TERMINAL_HANDLE\"]\n").unwrap();
+            crate::harness::Harness { name: "orca".into(), file: f, layer: crate::harness::Layer::Pristine, sha256: String::new(), pristine_identical: true, rejected: None }
+        };
+        let both = Registry { harnesses: vec![ds, orca], ..Registry::default() };
+        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(bootstrap::HOME_ENV.to_string(), "/nonexistent-home".to_string())]).collect() };
+        let path = ("ANTIHALL_DEVSWARM_APP_DB", "/some/app.db");
+        assert_eq!(resolve(&both, &env(&[("ORCA_TERMINAL_HANDLE", "t-1"), path])), Resolution::Use("orca".into()), "Orca's terminal env beats an exported APP_DB path");
+        assert_eq!(resolve(&both, &env(&[path])), Resolution::Use("devswarm".into()), "APP_DB alone still resolves DevSwarm");
+        assert_eq!(detection(&both.get("devswarm").unwrap().file, &env(&[path])), Some(Strength::File));
+    }
+
+    /// The shipped files, DevSwarm installed (its app database exists under HOME): Orca markers win once Orca is active (an
+    /// environment marker outranks an installed file); Orca's markers beside DevSwarm's own ENVIRONMENT markers are a genuine tie;
+    /// while Orca ships inactive the installed DevSwarm serves (an inactive harness never competes).
+    #[test]
+    fn orca_markers_beat_an_installed_devswarm_and_tie_only_with_devswarm_env_markers() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let home = crate::testtmp::path(format!("detect-orca-{}", std::process::id()));
+        let db = home.join("Library/Application Support/DevSwarm/devswarm.db");
+        std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+        std::fs::write(&db, "").unwrap();
+        let (h, rest) = (bootstrap::HOME_ENV, home.display().to_string());
+        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(h.to_string(), rest.clone())]).collect() };
+        let mut active = reg.clone();
+        for x in &mut active.harnesses {
+            x.file.harness.active = true;
+        }
+        let orca = [("ORCA_TERMINAL_HANDLE", "t-1")];
+        assert_eq!(detection(&active.get("devswarm").unwrap().file, &env(&[])), Some(Strength::File), "the installed app database is file strength");
+        assert_eq!(resolve(&active, &env(&orca)), Resolution::Use("orca".into()), "Orca's session env beats the installed DevSwarm file");
+        assert_eq!(resolve(&active, &env(&[("ORCA_AGENT_SESSION_ID", "c-1")])), Resolution::Use("orca".into()));
+        assert!(matches!(resolve(&active, &env(&[orca[0], ("DEVSWARM_REPO_ID", "r1")])), Resolution::Tie(..)), "both env marker sets: a real tie");
+        assert_eq!(resolve(&reg, &env(&orca)), Resolution::Use("devswarm".into()), "Orca ships inactive: the installed DevSwarm serves, no tie");
     }
 
     #[test]

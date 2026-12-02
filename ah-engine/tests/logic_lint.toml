@@ -15,15 +15,16 @@ forms = [
   "{ATOM} *\\+ *{ATOM}",
   "[^;?{}]*\\? *{ATOM} *: *{ATOM}",
 ]
-# Lines to leave alone, as "file:substring of the line". Each is a NUMBER accumulated (the rule cannot tell `n` the count from `c` the
+# Lines to leave alone, as "file:substring of the line", or "file#section:substring" for a merged lib file: the section is the name in its
+# `// ==== <section> ====` marker, so the exemption covers only the module it was written for, not the whole merged file. Each is a NUMBER accumulated (the rule cannot tell `n` the count from `c` the
 # character) or ONE append per call (a path part, a flag), never a per-character build.
 allow = [
   "sibling-sweep.js:bytes += n",
   "model-routing.js:used += n",
   "command.js:k += n;",
   "command.js:f += 'i'",
-  "lib/55-command-parts.js:f += 'i'",
-  "lib/50-posix.js:path += '/'",
+  "lib/00-core.js#55-command-parts:f += 'i'",
+  "lib/00-core.js#50-posix:path += '/'",
   "git.js:cur += '/' + segs[i]",
   "reply-length-guard.js:codeChars += n",
   "reply-length-guard.js:tabChars += n",

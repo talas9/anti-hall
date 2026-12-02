@@ -369,8 +369,20 @@ doc = "The live facts of a DevSwarm workspace's work that the roster shows besid
 value = { dir = "live-plan", stale_ms = 300000 }
 
 [agent_tracker.native_wake]
-doc = "The native wake of an idle DevSwarm workspace (`workspace reactivate-child`, run after a mesh send to the workspace and by `agents send`; switched with agents.wakeWatch). idle_ms: how long a running-looking workspace must have been silent before it is woken (one that ended its turn is woken at once); cooldown_ms: the least gap between two wakes of one workspace; timeout_ms: the bound of each hivecontrol call; text_cap: characters of a preview or an error kept; dir: the folder (under the tracker's base) holding each workspace's last-wake stamp. info_args: the hivecontrol arguments that read the workspace (its branch), before the workspace id. reactivate_args: the hivecontrol arguments that queue the wake prompt, before the branch and the prompt."
-value = { idle_ms = 120000, cooldown_ms = 300000, timeout_ms = 15000, text_cap = 200, dir = "native-wake", info_args = ["workspace", "info"], reactivate_args = ["workspace", "reactivate-child"] }
+doc = "The native wake of an idle DevSwarm workspace (`workspace reactivate-child`, run after a mesh send to the workspace and by `agents send`; switched with agents.wakeWatch). idle_ms: how long a running-looking workspace must have been silent before it is woken (one that ended its turn is woken at once); cooldown_ms: the least gap between two wakes of one workspace; text_cap: characters of a preview or an error kept; dir: the folder (under the tracker's base) holding each workspace's last-wake stamp. The two steps are the harness ops native_wake_op_info and native_wake_op_wake (their argv is the harness file's)."
+value = { idle_ms = 120000, cooldown_ms = 300000, text_cap = 200, dir = "native-wake" }
+
+[agent_tracker.native_wake_op_info]
+doc = "The harness op that reads the workspace record (its branch) before a native wake (T-119 #1106; argv in engine/defaults/harness/<name>.toml)."
+value = "workspace.info"
+
+[agent_tracker.native_wake_op_wake]
+doc = "The harness op that queues the wake prompt in an idle workspace (DevSwarm: `workspace reactivate-child <branch> <prompt>`)."
+value = "workspace.wake"
+
+[agent_tracker.native_wake_branch_field]
+doc = "The uniform workspace-record field (plan §4) the wake reads from the `workspace.info` answer; the harness file's [record] maps the host's own field onto it."
+value = "branch"
 
 [agent_tracker.native_wake_skip_primary]
 doc = "The `reason` label of native_wake_skipped for a Primary seat: it is the parent session, not a hivecontrol workspace, so there is no workspace to reactivate and `workspace info` would only answer \"Workspace not found for branch\" (#900)."

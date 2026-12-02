@@ -5,7 +5,7 @@
 // (counted, native_unable): no home, the real home under a test marker, a relative cwd, a request time zone other than UTC, a checkout
 // the resolver cannot classify. A prompt with text on an armed gate also asks the
 // postHandoverGate Jev integration without waiting. Mirrors hooks/auto-handover.js and lib/auto-handover-*.js, lib/context-pct.js
-// (lib/75-ctxbudget.js). Keys and texts: ctxbudget.toml (ctxbudget.*).
+// (lib/73-state.js (75-ctxbudget)). Keys and texts: ctxbudget.toml (ctxbudget.*).
 'use strict';
 
 function ahEmpty() { return { exact: { code: 0, out: ah.cfg('ctxbudget.ups_empty'), err: '' } }; }

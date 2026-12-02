@@ -1,7 +1,7 @@
 // check = "ship-it-guard" (PreToolUse on Write, Edit, MultiEdit, NotebookEdit; Bash and apply_patch for Codex).
 // Opt-in plan gate: blocks an edit of a hard-risk file when the repo has no PLAN.md, and advises on a code file that no
 // phase of the plan declares (structured edits only). A Bash write's targets come from command-guard's shell parsers
-// (script.includes: command, shell-writes), a Codex patch's from lib/77-apply-patch.js. Mirrors hooks/ship-it-guard.js. Every
+// (script.includes: command, shell-writes), a Codex patch's from lib/73-state.js (77-apply-patch). Mirrors hooks/ship-it-guard.js. Every
 // pattern, list and message is in engine/defaults/small_guards.toml (ship_it.*); this file is only the decision.
 'use strict';
 

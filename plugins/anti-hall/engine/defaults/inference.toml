@@ -1,6 +1,6 @@
 # ah-engine shipped defaults for the unsupported-inference scan of the speculation guard (guards.inferenceCheck, default off): a
 # confident causal claim in a reply that no tool evidence in the transcript tail mentions. Rules and word lists live here; the scan
-# itself is engine/logic/lib/80-inference.js. Format: see the header of engine.toml.
+# itself is engine/logic/lib/73-state.js (80-inference). Format: see the header of engine.toml.
 
 [inference.window_bytes]
 doc = "How much of the end of the transcript is read as evidence."

@@ -15,7 +15,9 @@ const vm = require('vm'), fs = require('fs'), os = require('os'), path = require
 const pluginDir = process.argv[2];
 const logicDir = path.join(pluginDir, 'engine', 'logic');
 const ctx = vm.createContext({ console, ah: { cfgGen: () => 1, cfg: () => [], env: { get: () => null } } });
-for (const f of ['lib/51-shell-scan.js', 'git.js']) vm.runInContext(fs.readFileSync(path.join(logicDir, f), 'utf8'), ctx, { filename: f });
+const section = (t, n) => { const m = '// ==== ' + n + ' ====\n', i = t.indexOf(m); if (i < 0) throw new Error('section marker not found: ' + n); const j = t.indexOf('\n// ==== ', i + m.length); return t.slice(i + m.length, j < 0 ? undefined : j); };
+vm.runInContext(section(fs.readFileSync(path.join(logicDir, 'lib/00-core.js'), 'utf8'), '51-shell-scan'), ctx, { filename: 'lib/00-core.js (51-shell-scan)' });
+vm.runInContext(fs.readFileSync(path.join(logicDir, 'git.js'), 'utf8'), ctx, { filename: 'git.js' });
 const splitSegments = vm.runInContext('splitSegments', ctx);
 
 const NL = '\n', VT = '\v', CR = '\r', BS = '\\';

@@ -3,7 +3,7 @@
 # The owner writes to the mesh as `admin` (a human) and anti-hall's own messages go out as `ah-engine` (a proxy acting on the
 # owner's behalf); neither is ever stamped as the Primary, and nothing impersonates either. Operator use only: the owner's room (or
 # a plain, non-agent shell) declares `admin` with `--as admin` or the `sender_env` variable; a caller whose environment marks it
-# as an agent (`agent_env_markers`, `agent_env_builder`) is refused, and `ah-engine` (`cli = false`) is never selectable from the
+# as an agent (`agent_env_markers`, or a loaded harness's `[identity].workspace_id` other than the declared id) is refused, and `ah-engine` (`cli = false`) is never selectable from the
 # CLI. Every row stores its `sender_kind`; a row's kind and rank are read from that stored kind, never from the sender's name. A
 # Primary's and a child's rank come from `rank_primary` / `rank_child`. The rank drives wake privilege (`privileged_rank`),
 # precedence when instructions conflict (the higher rank wins) and display (`fromKind` / `fromRank` on listed rows).
@@ -23,10 +23,6 @@ value = { display = "display", kind = "kind", rank = "rank", cli = "cli", on_beh
 [mesh_identity.agent_env_markers]
 doc = "Environment variables whose presence marks the caller as an agent (Claude Code, Codex, a DevSwarm agent): such a caller is refused when it declares an identity. The owner's room spawns its sends with a clean environment that has none of them."
 value = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CODEX_COMPANION_SESSION_ID", "CODEX_SANDBOX", "CODEX_THREAD_ID", "CODEX_MANAGED_BY_NPM", "DEVSWARM_AI_AGENT", "AI_AGENT"]
-
-[mesh_identity.agent_env_builder]
-doc = "The DevSwarm builder-id variable: set to anything but the identity being declared, it marks the caller as that builder's agent."
-value = "DEVSWARM_BUILDER_ID"
 
 [mesh_identity.agent_ancestor_names]
 doc = "Executable names (the basename of the process path) of an agent harness (Claude Code, Codex). A caller with any of these as an ancestor process is an agent, whatever its environment says (`env -i` strips the markers, not the parentage): it is refused when it declares an identity. The owner's room server is not under one."

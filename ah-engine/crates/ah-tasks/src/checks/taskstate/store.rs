@@ -1,4 +1,4 @@
-//! Claude Code's own task store, read the way the task guards read it (`tk.storeTasks` of `logic/lib/69-tasks.js`).
+//! Claude Code's own task store, read the way the task guards read it (`tk.storeTasks` of `logic/lib/60-guards.js (69-tasks)`).
 //!
 //! The store is the session's task list whenever it has one: the transcript tail of a long session no longer holds the creates, and
 //! an old tail disagrees with the store. Every reader of "is a task open" that sits next to a task guard must ask the store FIRST and

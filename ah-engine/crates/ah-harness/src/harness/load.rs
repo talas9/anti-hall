@@ -97,6 +97,13 @@ pub fn edited_bytes(name: &str) -> Option<Vec<u8>> {
     std::fs::read(dirs(&root).0.join(format!("{name}{}", defaults::text("harness.file_ext")))).ok()
 }
 
+/// The pristine twin of harness `name` of the running plugin, parsed and validated (none: no twin, or it does not load).
+pub fn pristine_twin(name: &str) -> Option<File> {
+    let root = defaults::root()?;
+    let bytes = std::fs::read(dirs(&root).1.join(format!("{name}{}", defaults::text("harness.file_ext")))).ok()?;
+    read_text(name, &String::from_utf8_lossy(&bytes)).ok()
+}
+
 /// Parse and validate one file's text as harness `name`.
 pub fn read_text(name: &str, text: &str) -> Result<File, String> {
     let file_label = format!("{name}{}", defaults::text("harness.file_ext"));
@@ -168,7 +175,7 @@ fn load_impl(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool) -> Registry {
 
 /// What a cached registry is valid for: the defaults generation, the plugin root and every harness file's (layer, name,
 /// mtime, size), so an edit of a harness file reloads it (and re-arms its trust) even when the defaults did not reload.
-type Key = (u64, PathBuf, Vec<(u8, String, u128, u64)>);
+type Key = (u64, PathBuf, Option<PathBuf>, Vec<(u8, String, u128, u64)>);
 
 fn fingerprint(root: &Path) -> Vec<(u8, String, u128, u64)> {
     let (edited, pristine) = dirs(root);
@@ -189,7 +196,7 @@ static CACHE: Mutex<Option<(Key, Arc<Registry>)>> = Mutex::new(None);
 
 /// The harnesses of the plugin at `root`, cached until the defaults reload or a harness file changes.
 pub fn current_for(root: &Path, lkg_base: Option<&Path>) -> Arc<Registry> {
-    let key: Key = (defaults::generation(), root.to_path_buf(), fingerprint(root));
+    let key: Key = (defaults::generation(), root.to_path_buf(), lkg_base.map(Path::to_path_buf), fingerprint(root));
     if let Ok(g) = CACHE.lock()
         && let Some((k, reg)) = g.as_ref()
         && *k == key

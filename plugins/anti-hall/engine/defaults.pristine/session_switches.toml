@@ -2,7 +2,7 @@
 #   standdown.*  the delegate-only guards stand down while spawning is unavailable, so the work has a path;
 #   upfront.*    ONE short line when the set of session-wide switches changes (spawn stop, limit conserve, guard skips);
 #   repeat.*     a guard that blocks the same session again and again says what is allowed and asks for a different approach.
-# Logic: engine/logic/lib/81-standdown.js (shared), engine/logic/switch-notice.js (the up-front line, run by the dispatcher on
+# Logic: engine/logic/lib/73-state.js (81-standdown) (shared), engine/logic/switch-notice.js (the up-front line, run by the dispatcher on
 # UserPromptSubmit and PreToolUse), ah-engine/src/learn.rs (the repeat learner, run on every blocking answer).
 
 [standdown.setting]

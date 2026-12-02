@@ -1,7 +1,7 @@
 // check = "inbox-read-guard" (PreToolUse on Read). Blocks a Read-tool read of the raw DevSwarm inbox, which must only be read
 // through the wrapper; dormant unless DevSwarm is active. A path inside the raw store is blocked too while the store-read
 // command exists (inbox_read_v1.store_cli_present: the shipped plugin has it). Home and a relative path resolve as the Node hook
-// process resolves them (lib/78-hook-proc.js). Mirrors hooks/inbox-read-guard.js `main` and hooks/lib/devswarm-inbox-paths.js
+// process resolves them (lib/73-state.js (78-hook-proc)). Mirrors hooks/inbox-read-guard.js `main` and hooks/lib/devswarm-inbox-paths.js
 // `classifyDevswarmPath`. Keys: spawn_context.toml (inbox_read.*) and guards_v1.toml (inbox_read_v1.*).
 'use strict';
 

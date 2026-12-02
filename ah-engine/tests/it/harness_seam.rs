@@ -24,10 +24,6 @@ fn ds_fill(key: &str, vars: &[(&str, &str)]) -> Vec<String> {
     }).collect()
 }
 
-fn native_wake(k: &str) -> Vec<String> {
-    defaults::raw("agent_tracker.native_wake").get(k).unwrap().strings().into_iter().map(str::to_string).collect()
-}
-
 fn cat(mut a: Vec<String>, b: &[&str]) -> Vec<String> {
     a.extend(b.iter().map(|s| s.to_string()));
     a
@@ -59,11 +55,14 @@ fn every_devswarm_op_renders_todays_argv_for_the_same_inputs() {
     assert_eq!(r("workspace.list", &[], &[]), list("devswarm_recon.list_all_args"));
     assert_eq!(r("workspace.list", &[("scope", "children")], &[]), list("mesh_write.roster_children_args"));
     assert_eq!(r("workspace.info", &[], &[]), list("devswarm_recon.probe_args"));
-    assert_eq!(r("workspace.info", &[("id", id)], &[]), cat(native_wake("info_args"), &[id]));
-    assert_eq!(r("workspace.wake", &[("branch", "feat-x"), ("prompt", "you have mail")], &[]), cat(native_wake("reactivate_args"), &["feat-x", "you have mail"]));
+    // the native wake and the mesh pull read their argv from the harness file since L2 (their old engine keys are gone): the
+    // goldens are the argv hivecontrol 2.5.7 answers (docs/DEVSWARM-2.5.7-COMPAT-EVIDENCE.md)
+    assert_eq!(r("workspace.info", &[("id", id)], &[]), ["workspace", "info", id]);
+    assert_eq!(r("workspace.wake", &[("branch", "feat-x"), ("prompt", "you have mail")], &[]), ["workspace", "reactivate-child", "feat-x", "you have mail"]);
+    assert_eq!(r("msg.peek", &[], &[]), ["workspace", "read-messages"]);
     assert_eq!(r("msg.count", &[], &[]), list("devswarm_gates.cg_probe_args"));
-    let (fi, ft) = (defaults::text("devswarm_ingest.flag_interval"), defaults::text("devswarm_ingest.flag_timeout"));
-    assert_eq!(r("msg.watch", &[("interval", "5"), ("timeout", "30")], &[]), cat(list("devswarm_ingest.monitor_args"), &[fi, "5", ft, "30"]));
+    // the native drain's monitor reads its argv from the harness file since L2b (devswarm_ingest.monitor_args / flag_* are gone)
+    assert_eq!(r("msg.watch", &[("interval", "5"), ("timeout", "30")], &[]), ["workspace", "monitor", "-i", "5", "-t", "30"]);
     assert_eq!(r("probe.capabilities", &[], &[]), list("devswarm_act.argv_version"));
 }
 
@@ -78,6 +77,54 @@ fn the_renderer_refuses_dash_values_where_todays_fill_passed_them() {
     let a: BTreeMap<String, String> = [("branch".to_string(), "b".to_string()), ("title".to_string(), "-x".to_string())].into();
     assert!(render(&Table::current(), "workspace.set_title", ds.file.ops.get("workspace.set_title").unwrap(), &a, &[]).is_err());
     assert_eq!(ds_fill("devswarm_act.argv_title", &[("branch", "b"), ("title", "-x")]).last().map(String::as_str), Some("-x"));
+}
+
+/// L1 (T-119 #1106): every argv the DevSwarm action decisions build (the act script's `dsFill` of `devswarm_act.argv_*`, the
+/// create / merge passthrough tails) binds to the harness op `devswarm_act.host_ops` names for its verb, and the harness renders
+/// it back to exactly that argv, so the action layer runs through `Harness::op` with today's argv. A mismatch is refused.
+#[test]
+fn every_action_argv_runs_through_its_harness_op_unchanged() {
+    use ah_engine::dsact::runner::{HostCall, harness_for, op_for};
+    use ah_engine::harness::safety::Caller;
+    ah_engine::init();
+    defaults::init().unwrap();
+    let h = harness_for(&Default::default(), None).expect("auto with no marker falls back to the devswarm harness");
+    assert_eq!(h.name, defaults::text("harness.fallback"));
+    let cases: Vec<(Caller, Vec<String>)> = vec![
+        (Caller::Automatic("auto-archive".into()), ds_fill("devswarm_act.argv_archive", &[("id", "ws-1")])),
+        (Caller::Owner, ds_fill("devswarm_act.argv_archive", &[("id", "ws-1")])),
+        (Caller::Owner, ds_fill("devswarm_act.argv_delete", &[("id", "ws-1")])),
+        (Caller::Owner, list("devswarm_act.argv_create")),
+        (Caller::Owner, cat(list("devswarm_act.argv_create"), &["feat/x", "--prompt", "do it"])),
+        (Caller::Owner, ds_fill("devswarm_act.argv_title", &[("branch", "feat/x"), ("title", "A title")])),
+        (Caller::Owner, list("devswarm_act.argv_check_merge")),
+        (Caller::Owner, cat(list("devswarm_act.argv_merge"), &["--squash"])),
+        // the mesh callers run as the agent: `rr list` (all), the roster's children listing, and the mesh archive verb's argv
+        (Caller::Agent, list("devswarm_cli.rr_list_args")),
+        (Caller::Agent, list("devswarm_recon.list_all_args")),
+        (Caller::Agent, list("mesh_write.roster_children_args")),
+        (Caller::Agent, cat(list("devswarm_cli.hc_archive_args"), &["ws-1"])),
+    ];
+    for (caller, argv) in cases {
+        let op = op_for(&argv[1]).unwrap_or_else(|| panic!("no host op for {argv:?}"));
+        let call = HostCall::bound(&h, op, &argv, caller.clone(), None).unwrap_or_else(|e| panic!("{argv:?} as {op}: {e:?}"));
+        assert_eq!(call.admit(&h).unwrap(), argv, "{op} renders today's argv");
+    }
+    // the guards the harness adds on top: an argv that does not fit its template, a dash id, a stripped or denied passthrough
+    let archive = op_for("archive").unwrap();
+    assert!(HostCall::bound(&h, archive, &cat(ds_fill("devswarm_act.argv_archive", &[("id", "ws-1")]), &["extra"]), Caller::Owner, None).is_err());
+    assert!(HostCall::bound(&h, archive, &ds_fill("devswarm_act.argv_archive", &[("id", "-ws")]), Caller::Owner, None).is_err());
+    assert!(HostCall::bound(&h, op_for("delete").unwrap(), &ds_fill("devswarm_act.argv_delete", &[("id", "ws-1")]), Caller::Automatic("auto-archive".into()), None).is_err());
+    let create = op_for("create").unwrap();
+    assert!(HostCall::bound(&h, create, &cat(list("devswarm_act.argv_create"), &["b", "--from-local"]), Caller::Owner, None).is_err(), "stripped: renders differently");
+    assert!(HostCall::bound(&h, create, &cat(list("devswarm_act.argv_create"), &["b", "--force"]), Caller::Owner, None).is_err(), "denied");
+    // `none` switches the host off; a named harness that is not there is no harness
+    let env = |v: &str| [(defaults::text("harness.active_env").to_string(), v.to_string())].into_iter().collect();
+    assert!(harness_for(&env(defaults::text("harness.word_none")), None).is_err());
+    assert!(harness_for(&env("no-such-harness"), None).is_err());
+    // the fallback harness's own kill variable switches it off here too (as detection and for_request read it)
+    let kill = h.file.detect.kill_env.clone().expect("the devswarm file declares its kill variable");
+    assert!(harness_for(&[(kill, "1".to_string())].into_iter().collect(), None).is_err());
 }
 
 fn request_env(pairs: &[(&str, &str)]) -> std::collections::HashMap<String, String> {
@@ -241,6 +288,23 @@ fn the_role_and_identity_sites_honour_an_orca_chat_and_keep_devswarm_as_it_was()
     assert_eq!(h.name, None);
     assert_eq!(ah_engine::roles::role_for(&e, &h), "workspace");
     assert!(child_workspace_for(&proc_of(&e), &h) && builder_id_for(&proc_of(&e), &h).as_deref() == Some("b-1"));
+}
+
+/// The engine-owned safety table classes the native watch as a CONSUMING read: DevSwarm's `workspace monitor` takes what it prints
+/// off the queue (devswarm.toml [guards] lists it as consuming), so it is trust-gated and never a plain read. It still long-polls
+/// (`wait`), and every shipped harness file that maps it still loads with that class.
+#[test]
+fn the_native_watch_is_a_destructive_read_that_waits() {
+    ah_engine::init();
+    defaults::init().unwrap();
+    let table = Table::current();
+    let row = table.row("msg.watch").expect("msg.watch has a row");
+    assert_eq!((row.class, row.wait), (ah_engine::harness::safety::Class::DestructiveRead, true));
+    let reg = ah_engine::harness::load::load_from(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"), None);
+    assert!(reg.off.is_empty(), "{:?}", reg.off);
+    for h in &reg.harnesses {
+        assert!(h.rejected.is_none(), "{}: {:?}", h.name, h.rejected);
+    }
 }
 
 /// L3 (#1106 B6): the JS path markers ask `ah.harness.inWorkspace(path)`. An Orca workspace path is a workspace only while orca is

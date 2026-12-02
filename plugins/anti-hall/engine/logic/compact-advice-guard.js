@@ -3,7 +3,7 @@
 // RECENT COMPACT (a boundary within guards.compactAdviceRecentTurns turns), unless the threshold-fired auto-handover latch allows it.
 // Almost no reply recommends compacting, so the cheap tests come first: the final text (last_assistant_message, else the current turn's
 // assistant text read by ah.transcript.turnText) must hold the words of a recommendation before the transcript is parsed. The phrase
-// rules are lib/76-compact-advice.js (the Node regular expressions); the context and latch are lib/75-ctxbudget.js. Every Stop is
+// rules are lib/73-state.js (76-compact-advice) (the Node regular expressions); the context and latch are lib/73-state.js (75-ctxbudget). Every Stop is
 // decided here: the home is Node's os.homedir() (HOME when set, else the passwd home; under a test marker the real
 // home is refused as companion/lib/test-home-guard.js does, where Node's hook ends with an error that never blocks); a relative
 // transcript path is opened from the absolute payload cwd (hookProc.openKnown); a compact boundary's timestamp is read by jx.isoMs, else

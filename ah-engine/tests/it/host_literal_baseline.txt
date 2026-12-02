@@ -1,6 +1,4 @@
 crates/ah-agents/src/agents/native_wake.rs	1
-crates/ah-mesh/src/dssup/ingest/drain.rs	3
-crates/ah-mesh/src/dssup/ingest/monitor.rs	1
 crates/ah-mesh/src/dssup/recon/capprobe.rs	5
 crates/ah-mesh/src/dssup/recon/pull.rs	1
 crates/ah-mesh/src/dssup/recon/sweep.rs	3
@@ -8,4 +6,3 @@ crates/ah-mesh/src/dssup/recon/sweep/probe.rs	1
 crates/ah-mesh/src/meshw/archiveverb.rs	2
 crates/ah-mesh/src/meshw/dsbverbs.rs	4
 crates/ah-mesh/src/meshw/hivecontrol.rs	18
-crates/ah-mesh/src/meshw/pull.rs	2

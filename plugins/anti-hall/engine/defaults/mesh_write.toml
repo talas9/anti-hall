@@ -1829,19 +1829,21 @@ value = 5
 min = 1
 max = 1000
 
-[mesh_write.pull_read_timeout_ms]
-doc = "How long the ONE bounded `hivecontrol workspace read-messages` of a pull may run."
-value = 10000
-min = 1000
-max = 600000
+[mesh_write.identity_workspace]
+doc = "The uniform identity field (the harness file's [identity]) naming the caller's host workspace: a pull's descriptor session falls back to it, and a sender carrying one other than the identity it declares is an agent (T-119 #1106)."
+value = "workspace_id"
 
-[mesh_write.hc_message_count]
-doc = "The hivecontrol arguments of the non-destructive count of unread native messages."
-value = ["workspace", "message-count"]
+[mesh_write.identity_repo]
+doc = "The uniform identity field naming the caller's host repository; a descriptor a pull writes records it."
+value = "repo_id"
 
-[mesh_write.hc_read_messages]
-doc = "The hivecontrol arguments of the destructive read of the native queue (it marks what it prints as read)."
-value = ["workspace", "read-messages"]
+[mesh_write.op_msg_count]
+doc = "The harness op of the non-destructive count of unread native messages (its argv and timeout are the harness file's, engine/defaults/harness/<name>.toml)."
+value = "msg.count"
+
+[mesh_write.op_msg_peek]
+doc = "The harness op of the ONE bounded read of the native queue in a pull (its argv and timeout are the harness file's); its raw bytes are logged durably before they are parsed, as for a destructive read."
+value = "msg.peek"
 
 [mesh_write.pull_count_keys]
 doc = "The keys of a `message-count` answer that may hold the count, in the order devswarm-pull.js parseCount tries them."
@@ -2446,10 +2448,6 @@ value = "ok:false {error}"
 [mesh_write.id_mismatch_warning]
 doc = "The stderr warning of warnIdMismatch: a child workspace addressing an id other than its own builder id; `{id}` is the addressed id, `{env_id}` its builder id."
 value = "⚠️ anti-hall · devswarm: addressing id \"{id}\" but this workspace's real DEVSWARM_BUILDER_ID is \"{env_id}\" — addressing the meshId row counts the wrong partition; use \"{env_id}\" unless you deliberately mean a different workspace"
-
-[mesh_write.child_repos_dir]
-doc = "The DevSwarm worktree layout under the home directory: a cwd below it corroborates a child workspace."
-value = ".devswarm/repos"
 
 [mesh_write.anchor_reason_unknown]
 doc = "The reason a refused anchor refresh reports when the registration named none."

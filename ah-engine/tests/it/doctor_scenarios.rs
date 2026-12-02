@@ -129,7 +129,6 @@ impl Sc {
         copy_dir(&real.join("engine"), &p.join("engine"));
         copy_dir(&real.join("hooks"), &p.join("hooks"));
         copy_dir(&real.join(".claude-plugin"), &p.join(".claude-plugin"));
-        copy_dir(&real.join("statusline"), &p.join("statusline"));
         // the libraries the DevSwarm hook self-tests run through: read-only links to the real ones (a test that edits one copies it first)
         for dir in ["scripts", "skills", "agents", "assets", "monitors", "docs"] {
             symlink(real.join(dir), p.join(dir)).unwrap();

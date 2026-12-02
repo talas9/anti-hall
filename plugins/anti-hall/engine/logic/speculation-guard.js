@@ -7,7 +7,7 @@
 // guard's own jev-judge.ndjson, and the Stop after a block reports that block's outcome to the Jev decision log. Anything this
 // script cannot model exactly is counted (native_unable at `speculation-guard.*`) and decided natively before any side effect: a state
 // file or transcript line only V8 reads is read as absent, a lone surrogate becomes U+FFFD, a relative transcript path reads nothing.
-// The causal-claim scan (guards.inferenceCheck, default off) is lib/80-inference.js. Blocks are never gated by Jev or the advisory
+// The causal-claim scan (guards.inferenceCheck, default off) is lib/73-state.js (80-inference). Blocks are never gated by Jev or the advisory
 // layer. Keys and texts: response_guards.toml (speculation_guard.*), inference.toml.
 'use strict';
 

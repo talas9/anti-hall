@@ -25,7 +25,7 @@
 #      and the flag's `ended` time (the last `back`), so a stale presence write cannot re-enter AFK right after `back`.
 #  10. no-stop orders (GH #958): the owner's plain-word no-stop directives set a per-session state (afk.nostop_*) that holds a Stop while open work
 #      nothing covers remains; see the section at the end of this file.
-# Logic: engine/logic/afk-mode.js, engine/logic/lib/87-nostop.js. Every phrase, pattern, number and text is here (D88). Regular expressions are Rust syntax.
+# Logic: engine/logic/afk-mode.js, engine/logic/lib/73-state.js (87-nostop). Every phrase, pattern, number and text is here (D88). Regular expressions are Rust syntax.
 
 [afk.set_enabled]
 doc = "The afk.enabled setting (master switch): off turns the whole AFK feature off (no idle detection, no prompt commands, no rule, no enforcement, no measurement); the `ah-engine afk` verbs still edit the flag."

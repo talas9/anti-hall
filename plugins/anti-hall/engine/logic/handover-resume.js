@@ -2,7 +2,7 @@
 // measured now, a note when the session that wrote it kept running, and the PreCompact snapshot when one exists; reports the lack of a
 // handover on a clear or a compaction. A relative working directory resolves against the stand-in directory and a repository root the host
 // cannot settle is read as the directory itself (both counted). Mirrors hooks/handover-resume.js and lib/handover-find.js
-// (lib/73-handover.js). Keys and texts: codex_handover.toml (codex_handover.*).
+// (lib/73-state.js (73-handover)). Keys and texts: codex_handover.toml (codex_handover.*).
 'use strict';
 
 function hrR(k, a) { return text.render(ah.cfg(k), a || {}); }
