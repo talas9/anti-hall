@@ -203,9 +203,8 @@ pub struct Snap {
     pub workspaces: Vec<Ws>,
 }
 
-fn table_rows(conn: &rusqlite::Connection, key: &str, schema: &[&str], missing: &mut Vec<String>) -> R<Option<Vec<HashMap<String, J>>>> {
+fn table_rows(conn: &rusqlite::Connection, key: &str, src: Option<crate::harness::schema::SqlSource>, schema: &[&str], missing: &mut Vec<String>) -> R<Option<Vec<HashMap<String, J>>>> {
     // a source the app harness does not describe reads as a missing table (the snapshot still answers)
-    let src = source(key);
     let Some((src, have)) = src.as_ref().and_then(|s| col_set(conn, &s.table).map(|h| (s, h))) else {
         missing.push(format!("{}{}", src.as_ref().map_or_else(|| defaults::text(key), |s| s.table.as_str()), defaults::text("devswarm_sup.as_missing_table")));
         return Ok(Some(Vec::new()));
@@ -278,6 +277,10 @@ fn app_version(db: &Path) -> Option<String> {
 
 /// `readSnapshot(file)`; `Ok(None)` is Node's null.
 pub fn read(file: &str) -> R<Option<Snap>> {
+    read_with(file, source)
+}
+
+fn read_with(file: &str, source: impl Fn(&str) -> Option<crate::harness::schema::SqlSource>) -> R<Option<Snap>> {
     if !std::fs::metadata(file).is_ok_and(|m| m.is_file()) {
         return Ok(None);
     }
@@ -291,16 +294,16 @@ pub fn read(file: &str) -> R<Option<Snap>> {
     }
     let mut missing = Vec::new();
     let t = |k: &str| defaults::text(k);
-    let Some(builders) = table_rows(&conn, "mesh_write.app_src_builders", &defaults::list("mesh_write.app_cols_builders"), &mut missing)? else {
+    let Some(builders) = table_rows(&conn, "mesh_write.app_src_builders", source("mesh_write.app_src_builders"), &defaults::list("mesh_write.app_cols_builders"), &mut missing)? else {
         return Ok(None);
     };
-    let Some(terminals) = table_rows(&conn, "mesh_write.app_src_terminals", &defaults::list("mesh_write.app_cols_builder_terminals"), &mut missing)? else {
+    let Some(terminals) = table_rows(&conn, "mesh_write.app_src_terminals", source("mesh_write.app_src_terminals"), &defaults::list("mesh_write.app_cols_builder_terminals"), &mut missing)? else {
         return Ok(None);
     };
-    let Some(prs) = table_rows(&conn, "mesh_write.app_src_pull_requests", &defaults::list("mesh_write.app_cols_pull_requests"), &mut missing)? else {
+    let Some(prs) = table_rows(&conn, "mesh_write.app_src_pull_requests", source("mesh_write.app_src_pull_requests"), &defaults::list("mesh_write.app_cols_pull_requests"), &mut missing)? else {
         return Ok(None);
     };
-    let Some(repos) = table_rows(&conn, "mesh_write.app_src_repositories", &defaults::list("mesh_write.app_cols_repositories"), &mut missing)? else {
+    let Some(repos) = table_rows(&conn, "mesh_write.app_src_repositories", source("mesh_write.app_src_repositories"), &defaults::list("mesh_write.app_cols_repositories"), &mut missing)? else {
         return Ok(None);
     };
     // workspace_messages is only schema-checked here
@@ -369,7 +372,7 @@ pub fn read(file: &str) -> R<Option<Snap>> {
         };
         terms_by_builder.entry(builder).or_default().push(v);
     }
-    let has_hidden = bcols.iter().any(|c| c == col("devswarm_sup.as_c_is_hidden"));
+    let has_hidden = bsrc.columns.get(col("devswarm_sup.as_c_is_hidden")).is_some_and(|physical| bcols.contains(physical));
     let mut workspaces: Vec<Ws> = Vec::new();
     let db_path = Path::new(file);
     for b in &builders {
@@ -613,6 +616,29 @@ pub fn message_timestamps(file: &str, until_ms: f64) -> R<Option<RepoMessages>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_remapped_hidden_column_keeps_inactive_visible_workspaces_unarchived() {
+        crate::defaults::init().unwrap();
+        let dir = crate::testtmp::path(format!("snapshot-hidden-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("app.db");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch("CREATE TABLE builders(id TEXT, isActive INTEGER, hidden_flag INTEGER); INSERT INTO builders VALUES('visible', 0, 0), ('hidden', 0, 1);").unwrap();
+        drop(conn);
+        let snap = read_with(db.to_str().unwrap(), |key| {
+            let mut s = source(key)?;
+            if key == "mesh_write.app_src_builders" {
+                s.columns.insert(defaults::text("devswarm_sup.as_c_is_hidden").into(), "hidden_flag".into());
+            }
+            Some(s)
+        }).unwrap().unwrap();
+        assert_eq!(snap.workspaces.len(), 2);
+        assert!(!snap.workspaces[0].active && !snap.workspaces[0].archived);
+        assert_eq!(snap.workspaces[0].is_hidden, Some(false));
+        assert!(snap.workspaces[1].archived);
+        assert_eq!(snap.workspaces[1].is_hidden, Some(true));
+    }
 
     #[test]
     fn a_blob_is_a_uint8array_and_an_unsafe_integer_is_nodes_null_snapshot() {
