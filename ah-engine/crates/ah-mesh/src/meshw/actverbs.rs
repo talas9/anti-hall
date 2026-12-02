@@ -1234,10 +1234,12 @@ fn poke_or_escalate(inv: &Inv, id: &str, desc: &OVal) -> OVal {
     let cooldown_elapsed = finite("nudgedAt").is_none_or(|t| now as f64 - t >= defaults::num("devswarm_cli.act_nudge_cooldown_ms") as f64);
     let mut out = Obj::default();
     // the descriptor's command fields only opt the workspace in to the engine's poke; their content is never run
-    let field = |k: &str| desc.get(defaults::raw("devswarm_wire.desc_keys").str_field(k)).filter(|v| matches!(v, OVal::Arr(a) if !a.is_empty()));
-    let legacy: Vec<&str> = ["nudge", "escalate"].into_iter().filter(|k| field(k).is_some()).map(|k| defaults::raw("devswarm_wire.desc_keys").str_field(k)).collect();
+    let keys = defaults::raw("devswarm_wire.desc_keys");
+    let (nudge_key, escalate_key) = (keys.str_field("nudge"), keys.str_field("escalate"));
+    let field = |k: &str| desc.get(k).is_some_and(|v| matches!(v, OVal::Arr(a) if !a.is_empty()));
+    let legacy: Vec<&str> = [nudge_key, escalate_key].into_iter().filter(|k| field(k)).collect();
     crate::dsact::pokecmd::note_legacy(&inv.home, id, &legacy, now);
-    if field("nudge").is_some()
+    if field(nudge_key)
         && attempts < defaults::num("devswarm_cli.act_nudge_max_attempts") as f64
         && cooldown_elapsed
         && fire_poke(inv, id)
