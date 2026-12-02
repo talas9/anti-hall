@@ -229,12 +229,12 @@ impl<'a> Act<'a> {
         let auto = defaults::list("devswarm_act.automatic_kinds");
         // a poke runs only the engine's own template for this id, never an argv a descriptor supplied; an escalation runs nothing
         let argv = match kind {
-            k if k == auto[1] => match (d.get("argv").and_then(strings), super::pokecmd::poke_argv(id)) {
+            k if auto.get(1).is_some_and(|p| k == *p) => match (d.get("argv").and_then(strings), super::pokecmd::poke_argv(id)) {
                 (Some(a), Some(own)) if a == own => Some(own),
                 (None, _) => None,
                 _ => return Report::new(kind, id, &key, Word::Refused, json!({"why": defaults::text("devswarm_act.msg_poke_argv")})),
             },
-            k if k == auto[2] => None,
+            k if auto.get(2).is_some_and(|p| k == *p) => None,
             _ => d.get("argv").and_then(strings),
         };
         let cwd = d.get("cwd").and_then(Value::as_str).map(str::to_string);
