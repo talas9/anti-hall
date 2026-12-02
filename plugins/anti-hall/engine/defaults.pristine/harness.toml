@@ -298,8 +298,8 @@ doc = "An op without a row in the engine safety table: never runnable. Placehold
 value = "op {op}: not in the engine safety table (harness_ops.ops); it never runs"
 
 [harness.err_owner_destructive]
-doc = "An owner-destructive op reached by an automatic kind. Placeholders: {op}, {kind}."
-value = "op {op}: owner-destructive, never reachable from the automatic kind {kind}"
+doc = "An owner-destructive op called by anyone but the owner (an agent, a lookup or an automatic kind). Placeholders: {op}, {kind} (the caller)."
+value = "op {op}: owner-destructive, the owner's own request only (caller: {kind})"
 
 [harness.err_auto_kind]
 doc = "An op an automatic kind may not reach. Placeholders: {op}, {kind}."

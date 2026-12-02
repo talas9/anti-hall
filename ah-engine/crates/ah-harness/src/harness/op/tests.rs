@@ -223,6 +223,8 @@ fn lookups_run_read_ops_only_and_an_untrusted_file_holds_lookups_and_destructive
     let k = |op: &str, args: &[(&str, &str)], caller: Caller| run(&t, &table, &req(op, args, caller, &env), &r, &sink);
     assert!(lookup(&t, &table, &env, &r, &sink)("msg.peek", "id").is_none(), "msg.peek needs a mailbox: a lookup passes no args");
     assert_eq!(k("workspace.delete", &[("id", "w1")], Caller::Lookup).kind, Some(ErrorKind::Refused));
+    let by_agent = k("workspace.delete", &[("id", "w1")], Caller::Agent);
+    assert!(by_agent.kind == Some(ErrorKind::Refused) && by_agent.detail.contains("owner"), "an agent never deletes: {by_agent:?}");
     assert_eq!(k("msg.send", &[("to", "a")], Caller::Lookup).kind, Some(ErrorKind::Refused));
     assert!(r.seen.lock().unwrap().is_empty(), "nothing ran");
     assert!(k("msg.peek", &[("mailbox", "t")], Caller::Lookup).ok);

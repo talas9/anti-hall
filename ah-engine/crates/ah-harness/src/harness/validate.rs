@@ -206,7 +206,8 @@ pub fn check(file: &str, name: &str, f: &File, table: &Table) -> Result<(), Stri
     }
     for (src_name, s) in &f.sources {
         ident_ok(file, src_name, &s.table)?;
-        for c in s.columns.values().chain(s.where_eq.keys()).chain(s.order_by.iter()) {
+        // the column keys too: each becomes the quoted `AS "<field>"` of the SELECT
+        for c in s.columns.keys().chain(s.columns.values()).chain(s.where_eq.keys()).chain(s.order_by.iter()) {
             ident_ok(file, src_name, c)?;
         }
     }

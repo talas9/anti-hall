@@ -2,7 +2,8 @@
 //! error mapping only; this module decides whether a call may run at all:
 //!
 //! * an op with no row never runs (fail closed: a harness may declare ops the engine has not classified);
-//! * an automatic caller reaches only ops whose row lists its kind, and never an `owner_destructive` op;
+//! * an automatic caller reaches only ops whose row lists its kind;
+//! * an `owner_destructive` op runs for the owner's own request only (never an agent, a lookup or an automatic kind);
 //! * passthrough arguments only where the row allows them;
 //! * the deny-list is applied to the FULLY rendered argv (passthrough included);
 //! * an identity / role lookup reaches only `read` ops;
@@ -148,10 +149,11 @@ pub fn trust(h: &Harness) -> std::io::Result<PathBuf> {
 pub fn admit(table: &Table, h: &Harness, op: &str, caller: &Caller) -> Result<(), (super::ErrorKind, String)> {
     use super::ErrorKind::Refused;
     let Some(row) = table.row(op) else { return Err((Refused, defaults::render("harness.err_no_row", &[("op", &op)]))) };
+    // deletes: the owner's own request only (an agent, a lookup or an automatic kind never reaches one)
+    if row.class == Class::OwnerDestructive && *caller != Caller::Owner {
+        return Err((Refused, defaults::render("harness.err_owner_destructive", &[("op", &op), ("kind", &caller.word())])));
+    }
     if let Caller::Automatic(kind) = caller {
-        if row.class == Class::OwnerDestructive {
-            return Err((Refused, defaults::render("harness.err_owner_destructive", &[("op", &op), ("kind", kind)])));
-        }
         if !row.auto.iter().any(|k| k == kind) {
             return Err((Refused, defaults::render("harness.err_auto_kind", &[("op", &op), ("kind", kind)])));
         }
@@ -171,7 +173,20 @@ pub fn passthrough_allowed(table: &Table, op: &str) -> bool {
     table.row(op).is_some_and(|r| r.passthrough)
 }
 
+/// Whether argv element `a` sends denied argument `d`: equal to it, or it followed by `=`; a short flag (`-x`) also inside a
+/// single-dash bundle (`-ax`) or with its value attached (`-xvalue`).
+fn sends(a: &str, d: &str) -> bool {
+    if a == d || a.strip_prefix(d).is_some_and(|r| r.starts_with('=')) {
+        return true;
+    }
+    let short = d.strip_prefix('-').filter(|f| !f.starts_with('-')).and_then(|f| f.chars().next().filter(|_| f.chars().count() == 1));
+    match (short, a.strip_prefix('-').filter(|b| !b.starts_with('-'))) {
+        (Some(x), Some(bundle)) => bundle.starts_with(x) || (bundle.chars().all(|c| c.is_ascii_alphabetic()) && bundle.contains(x)),
+        _ => false,
+    }
+}
+
 /// The first denied argument of a fully rendered argv.
-pub fn denied<'a>(table: &Table, argv: &'a [String]) -> Option<&'a str> {
-    argv.iter().map(String::as_str).find(|a| table.deny.iter().any(|d| *a == d.as_str() || a.strip_prefix(d.as_str()).is_some_and(|r| r.starts_with('='))))
+pub fn denied(table: &Table, argv: &[String]) -> Option<String> {
+    argv.iter().find(|a| table.deny.iter().any(|d| sends(a, d))).cloned()
 }

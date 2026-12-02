@@ -192,3 +192,19 @@ fn a_wait_op_declares_its_wait_and_its_timeout_covers_that_wait_and_unread_keys_
         assert!(reg.get(name).unwrap().file.ops.get("msg.watch").unwrap().wait.is_some(), "{name}");
     }
 }
+
+#[test]
+fn sql_column_keys_are_checked_and_short_deny_flags_are_caught_in_bundles() {
+    crate::defaults::init().unwrap();
+    let src = |key: &str| format!("{}[sources.ws]\ndb = [\"/x.db\"]\ntable = \"t\"\ncolumns = {{ \"{key}\" = \"c\" }}\n", op_file("msg.peek", "argv = [\"x\"]"));
+    assert!(read_text("t", &src("id")).is_ok());
+    assert!(read_text("t", &src("i\\\"d")).unwrap_err().contains("ws"));
+    let table = crate::harness::safety::Table { deny: vec!["--force".into(), "-f".into()], ..Default::default() };
+    let d = |a: &[&str]| crate::harness::safety::denied(&table, &a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(d(&["w", "--force"]), Some("--force".into()));
+    assert_eq!(d(&["--force=yes"]), Some("--force=yes".into()));
+    assert_eq!(d(&["-f"]), Some("-f".into()));
+    assert_eq!(d(&["-af"]), Some("-af".into()), "a bundle holding the short flag");
+    assert_eq!(d(&["-fx.txt"]), Some("-fx.txt".into()), "the short flag with its value attached");
+    assert_eq!(d(&["--forced", "-a", "-a1f", "--from"]), None);
+}
