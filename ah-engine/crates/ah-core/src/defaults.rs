@@ -23,6 +23,8 @@
 //!
 //! Where the plugin root is found is documented in [`crate::bootstrap`].
 mod load;
+mod manifest;
+pub use manifest::Manifest;
 
 /// The plugin root the snapshot cache at `path` records, if its defaults index still exists.
 pub fn cache_root(path: &std::path::Path) -> Option<std::path::PathBuf> {
