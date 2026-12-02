@@ -53,11 +53,7 @@ fn the_pristine_copy_preserves_the_released_defaults() {
     let manifest = ah_engine::defaults::Manifest::path(&plugin_src());
     let b: Vec<_> = files(&pristine).into_iter().filter(|(name, _)| pristine.join(name) != manifest).collect();
     let names = |v: &[(String, Vec<u8>)]| v.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
-    assert_eq!(
-        names(&a),
-        names(&b),
-        "the two defaults trees must have the same relative paths, excluding the SHA manifest"
-    );
+    assert_eq!(names(&a), names(&b), "the two defaults trees must have the same relative paths, excluding the SHA manifest");
     let mut pinned_here: Vec<String> = Vec::new();
     for ((n, x), (_, y)) in a.iter().zip(&b) {
         let released_sha256 = match n.as_str() {
@@ -89,49 +85,25 @@ fn the_pristine_copy_preserves_the_released_defaults() {
     assert_eq!(listed, pinned_here, "doctor.pristine_pinned must list exactly the SHA-pinned pristine files");
 }
 
-/// Generate manifest text from the supplied file bytes, with no filesystem writes or external tools.
-fn manifest_text(shipped: &[(String, Vec<u8>)], pristine: &[(String, Vec<u8>)]) -> String {
-    let doctor_bytes = &shipped.iter().find(|(name, _)| name == "doctor.toml").unwrap().1;
-    let doctor: toml::Value = toml::from_str(std::str::from_utf8(doctor_bytes).unwrap()).unwrap();
-    let mut pinned: Vec<&str> = doctor["doctor"]["pristine_pinned"]["value"].as_array().unwrap().iter().map(|name| name.as_str().unwrap()).collect();
-    pinned.push(ah_engine::bootstrap::INDEX_FILE);
-    pinned.sort_unstable();
-    pinned.dedup();
-    let mut text = String::new();
-    for (name, bytes) in shipped {
-        text.push_str(&format!("{}  {name}\n", ah_engine::hex::sha256_hex(bytes)));
-    }
-    for name in pinned {
-        let bytes = &pristine.iter().find(|(path, _)| path == name).unwrap().1;
-        text.push_str(&format!("{}  pristine/{name}\n", ah_engine::hex::sha256_hex(bytes)));
-    }
-    text
+/// The doctor's pinned list (`doctor.pristine_pinned`) of the repository's plugin.
+fn pinned_list() -> Vec<String> {
+    let doctor: toml::Value = toml::from_str(&std::fs::read_to_string(plugin_src().join("engine/defaults/doctor.toml")).unwrap()).unwrap();
+    doctor["doctor"]["pristine_pinned"]["value"].as_array().unwrap().iter().map(|name| name.as_str().unwrap().to_string()).collect()
 }
 
-/// The committed manifest is deterministic and covers every shipped defaults file and pinned fallback.
+/// The committed manifest is current (regenerate: `ah-regen`) and covers every shipped defaults file and pinned fallback.
 #[test]
 fn the_shipped_defaults_sha_manifest_is_current() {
     let root = plugin_src();
     let shipped = files(&root.join(ah_engine::bootstrap::DEFAULTS_DIR));
-    let pristine = files(&root.join(ah_engine::bootstrap::PRISTINE_DIR));
-    let expected = manifest_text(&shipped, &pristine);
-    assert_eq!(std::fs::read_to_string(ah_engine::defaults::Manifest::path(&root)).unwrap(), expected, "regenerate the shipped defaults manifest");
+    let pinned = pinned_list();
+    let expected = ah_engine::defaults::Manifest::render(&root, &pinned.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
+    assert_eq!(std::fs::read_to_string(ah_engine::defaults::Manifest::path(&root)).unwrap(), expected, "stale SHA manifest: run ah-regen");
     let manifest = ah_engine::defaults::Manifest::load(&root).expect("a valid SHA manifest");
     assert_eq!(manifest.shipped_files().collect::<Vec<_>>(), shipped.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>());
     for (name, bytes) in shipped {
         assert!(manifest.matches(&name, &bytes), "{name}: shipped SHA mismatch");
     }
-}
-
-/// From the engine workspace, pass the following arguments to the repository's Cargo runner:
-/// `test --release --test it defaults_failover::regenerate_shipped_defaults_sha_manifest -- --ignored --exact`.
-#[test]
-#[ignore = "explicitly rewrites the shipped SHA manifest"]
-fn regenerate_shipped_defaults_sha_manifest() {
-    let root = plugin_src();
-    let shipped = files(&root.join(ah_engine::bootstrap::DEFAULTS_DIR));
-    let pristine = files(&root.join(ah_engine::bootstrap::PRISTINE_DIR));
-    std::fs::write(ah_engine::defaults::Manifest::path(&root), manifest_text(&shipped, &pristine)).unwrap();
 }
 
 struct Env {
@@ -226,9 +198,9 @@ fn a_cold_start_with_a_broken_file_uses_the_last_known_good_copy_and_all_three_b
 fn config_heal_writes_missing_settings_into_a_checkout_the_automatic_heal_leaves_alone() {
     let e = Env::new("heal");
     std::fs::create_dir_all(e.plugin().join(".git")).unwrap();
-    let p = e.plugin().join("engine/defaults/flags.toml");
+    let p = e.plugin().join("engine/defaults/engine.toml");
     let text = std::fs::read_to_string(&p).unwrap();
-    let head = "[flag.active]\n";
+    let head = "[daemon.queue]\n";
     let at = text.find(head).unwrap();
     let end = at + head.len() + text[at + head.len()..].find("\n[").unwrap() + 1;
     let cut = format!("{}{}", &text[..at], &text[end..]);
@@ -246,8 +218,8 @@ fn config_heal_writes_missing_settings_into_a_checkout_the_automatic_heal_leaves
         .unwrap();
     assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
     let healed = std::fs::read_to_string(&p).unwrap();
-    assert!(healed.starts_with(&cut) && healed.contains("\n[flag.active]\n"), "the setting is appended, the rest kept");
-    assert!(String::from_utf8_lossy(&o.stdout).contains("flag.active"));
+    assert!(healed.starts_with(&cut) && healed.contains("\n[daemon.queue]\n"), "the setting is appended, the rest kept");
+    assert!(String::from_utf8_lossy(&o.stdout).contains("daemon.queue"));
     ah_engine::discard::harmless(std::fs::remove_dir_all(&e.dir));
 }
 
@@ -278,13 +250,29 @@ fn a_daemon_that_cannot_load_defaults_logs_a_crash_event() {
     ah_engine::discard::harmless(std::fs::remove_dir_all(&e.dir));
 }
 
-/// Overlay sync leaves old twins on disk. An unpinned twin cannot answer a broken edit.
+/// An unpinned twin whose bytes match the manifest's shipped SHA answers a broken edit (with no last-known-good copy, as after
+/// every update): the hook keeps working.
 #[test]
-fn an_unpinned_twin_is_ignored_even_when_it_matches_the_shipped_sha() {
-    let e = Env::new("stale-twin");
+fn an_unpinned_twin_answers_when_it_matches_the_shipped_sha() {
+    let e = Env::new("current-twin");
     e.corrupt(&e.plugin().join("engine/defaults/engine.toml"));
     let (code, err) = e.hook();
-    assert_eq!(code, 75, "the unpinned engine.toml twin must be ignored: {err}");
+    assert_eq!(code, 0, "the current engine.toml twin must answer: {err}");
+    ah_engine::discard::harmless(std::fs::remove_dir_all(&e.dir));
+}
+
+/// Overlay sync leaves old twins on disk: an unpinned twin whose SHA no longer matches the manifest is ignored and the load
+/// falls to the next layer (here none: exit 75).
+#[test]
+fn a_stale_unpinned_twin_is_ignored_and_the_hook_fails_closed() {
+    let e = Env::new("stale-twin");
+    e.corrupt(&e.plugin().join("engine/defaults/engine.toml"));
+    let twin = e.plugin().join("engine/defaults.pristine/engine.toml");
+    let mut text = std::fs::read_to_string(&twin).unwrap();
+    text.push_str("\n# a twin from another release\n");
+    std::fs::write(twin, text).unwrap();
+    let (code, err) = e.hook();
+    assert_eq!(code, 75, "a stale engine.toml twin must be ignored: {err}");
     assert!(err.contains("parse"), "{err}");
     ah_engine::discard::harmless(std::fs::remove_dir_all(&e.dir));
 }

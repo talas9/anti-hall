@@ -41,26 +41,25 @@ fn the_shipped_harness_files_load_from_the_edited_layer_and_orca_stays_inactive(
 }
 
 #[test]
-fn unpinned_twins_are_ignored_and_a_last_known_good_copy_still_answers() {
+fn a_broken_edited_file_falls_back_to_its_last_known_good_copy_then_its_pristine_twin() {
     crate::defaults::init().unwrap();
     let good = shipped_text("devswarm");
-    let orca = shipped_text("orca");
-    let r = root("fallback", &[("devswarm", "[harness\nnot toml")], &[("devswarm", &good), ("orca", &orca)]);
+    // the manifest names every shipped harness: orca's current twin answers for its absent edited file, with no notice
+    let r = root("fallback", &[("devswarm", "[harness\nnot toml")], &[("devswarm", &good), ("orca", &shipped_text("orca"))]);
     let reg = load_from(&r, None);
-    assert!(reg.get("devswarm").is_none(), "an unpinned twin never answers");
-    assert!(reg.get("orca").is_none(), "an unpinned pristine-only file is ignored");
-    assert_eq!(reg.off.len(), 2);
-    assert_eq!(reg.notices.len(), 2);
+    let h = reg.get("devswarm").unwrap();
+    assert_eq!(h.layer, Layer::Pristine);
+    assert_eq!(reg.notices.len(), 1, "{:?}", reg.notices);
+    // the twin answered, so the harness is trusted: a broken edit never holds DevSwarm's automatic ops
+    assert!(h.pristine_identical && crate::harness::safety::trusted(h));
     let (table, auto) = (crate::harness::safety::Table::current(), crate::harness::safety::Caller::Automatic("auto-archive".into()));
-    // A last-known-good copy preserves validated owner edits independently of ignored twins.
+    assert!(crate::harness::safety::admit(&table, h, "workspace.archive", &auto).is_ok(), "an automatic op runs after a pristine fallback");
+    // a last-known-good copy (what the last validated edited file was) answers before the pristine twin
     let lkg_base = r.join("lkg");
     let edited_ok = good.replace("state_subdir = \"devswarm\"", "state_subdir = \"devswarm-edited\"");
     let r2 = root("fallback2", &[("devswarm", &edited_ok)], &[("devswarm", &good)]);
     let first = load_from(&r2, Some(&lkg_base));
     assert_eq!(first.get("devswarm").unwrap().layer, Layer::Edited);
-    std::fs::remove_file(dirs(&r2).0.join("devswarm.toml")).unwrap();
-    let missing = load_readonly(&r2, Some(&lkg_base));
-    assert_eq!(missing.get("devswarm").expect("the manifest discovers an absent edited harness").layer, Layer::Lkg);
     std::fs::write(dirs(&r2).0.join("devswarm.toml"), "[harness]\nname = 1").unwrap();
     let second = load_from(&r2, Some(&lkg_base));
     let h = second.get("devswarm").unwrap();
@@ -76,6 +75,36 @@ fn unpinned_twins_are_ignored_and_a_last_known_good_copy_still_answers() {
     assert!(crate::harness::safety::trust_refusal(loaded, Some(edited_ok.as_bytes())).is_none());
     assert!(crate::harness::safety::trust_refusal(loaded, Some(&broken)).is_some());
     assert!(crate::harness::safety::trust_refusal(loaded, None).is_some());
+}
+
+/// A twin that no longer matches the manifest (an overlay sync left it from another release) never answers: with no
+/// last-known-good copy the harness is switched off with a notice, never loaded from the stale bytes.
+#[test]
+fn a_stale_twin_is_ignored_and_without_a_last_known_good_copy_the_harness_is_off() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let stale = format!("{good}\n# a twin from another release\n");
+    let r = root("stale-twin", &[("devswarm", "[harness\nnot toml")], &[("devswarm", &stale)]);
+    let reg = load_readonly(&r, None);
+    assert!(reg.get("devswarm").is_none(), "a stale twin never answers");
+    assert!(reg.off.iter().any(|(n, _)| n == "devswarm"), "{:?}", reg.off);
+    std::fs::write(dirs(&r).1.join("devswarm.toml"), &good).unwrap();
+    let h = load_readonly(&r, None).get("devswarm").cloned().expect("the current twin answers");
+    assert!(h.layer == Layer::Pristine && crate::harness::safety::trusted(&h));
+}
+
+/// The manifest names the shipped harnesses: an absent edited file is still looked up, and its last-known-good copy answers.
+#[test]
+fn an_absent_edited_shipped_harness_is_answered_by_its_last_known_good_copy() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let edited_ok = good.replace("state_subdir = \"devswarm\"", "state_subdir = \"devswarm-edited\"");
+    let r = root("absent-edited", &[("devswarm", &edited_ok)], &[]);
+    let lkg_base = r.join("lkg");
+    assert_eq!(load_from(&r, Some(&lkg_base)).get("devswarm").unwrap().layer, Layer::Edited);
+    std::fs::remove_file(dirs(&r).0.join("devswarm.toml")).unwrap();
+    let missing = load_readonly(&r, Some(&lkg_base));
+    assert_eq!(missing.get("devswarm").expect("the manifest discovers an absent edited harness").layer, Layer::Lkg);
 }
 
 #[test]
@@ -150,13 +179,14 @@ fn shipped_hash_trust_survives_missing_twins_and_rejects_matching_edited_twins()
 }
 
 #[test]
-fn ignored_twins_do_not_invalidate_the_harness_cache_but_manifest_changes_do() {
+fn twin_and_manifest_changes_invalidate_the_harness_cache() {
     crate::defaults::init().unwrap();
     let good = shipped_text("devswarm");
     let r = root("manifest-cache", &[("devswarm", &good)], &[]);
     let before = fingerprint(&r);
     std::fs::write(dirs(&r).1.join("devswarm.toml"), &good).unwrap();
-    assert_eq!(fingerprint(&r), before, "an ignored twin does not affect the cache key");
+    assert_ne!(fingerprint(&r), before, "a verified twin can answer a broken edit, so it is part of the cache key");
+    let before = fingerprint(&r);
     let manifest = defaults::Manifest::path(&r);
     std::fs::write(manifest, "invalid").unwrap();
     assert_ne!(fingerprint(&r), before, "the manifest is part of the cache key");

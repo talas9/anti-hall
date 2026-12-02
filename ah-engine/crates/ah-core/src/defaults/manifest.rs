@@ -1,4 +1,5 @@
-//! Verified shipped defaults and the explicitly pinned pristine fallbacks. Reads never write state.
+//! Verified shipped defaults and their pristine twins: a twin is a fallback only while its SHA-256 matches the manifest. Reads
+//! never write state.
 use crate::bootstrap;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -20,6 +21,38 @@ impl Manifest {
     /// The SHA-256 companion to the pristine bootstrap index.
     pub fn path(root: &Path) -> PathBuf {
         root.join(bootstrap::PRISTINE_DIR).join(bootstrap::INDEX_FILE).with_extension("sha256")
+    }
+
+    /// The manifest text for the plugin at `root`: one `<sha256>  <path>` line per file below the defaults directory (by
+    /// relative path), then one `<sha256>  pristine/<path>` line per pinned pristine file (`pinned` plus the bootstrap index,
+    /// sorted). The one generator: `ah-regen` writes it and the drift test compares against it. Reads only.
+    pub fn render(root: &Path, pinned: &[&str]) -> std::io::Result<String> {
+        fn walk(base: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
+            for e in std::fs::read_dir(dir)? {
+                let p = e?.path();
+                if p.is_dir() {
+                    walk(base, &p, out)?;
+                } else if let Ok(rel) = p.strip_prefix(base) {
+                    out.push(rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"));
+                }
+            }
+            Ok(())
+        }
+        let (shipped_dir, pristine_dir) = (root.join(bootstrap::DEFAULTS_DIR), root.join(bootstrap::PRISTINE_DIR));
+        let mut shipped = Vec::new();
+        walk(&shipped_dir, &shipped_dir, &mut shipped)?;
+        shipped.sort();
+        let mut pins: Vec<&str> = pinned.iter().copied().chain([bootstrap::INDEX_FILE]).collect();
+        pins.sort_unstable();
+        pins.dedup();
+        let mut text = String::new();
+        for name in &shipped {
+            text.push_str(&format!("{}  {name}\n", crate::hex::sha256_hex(&std::fs::read(shipped_dir.join(name))?)));
+        }
+        for name in pins {
+            text.push_str(&format!("{}  pristine/{name}\n", crate::hex::sha256_hex(&std::fs::read(pristine_dir.join(name))?)));
+        }
+        Ok(text)
     }
 
     /// Read a complete manifest. Malformed or duplicate entries reject the manifest in full.
@@ -78,9 +111,16 @@ impl Manifest {
         self.read_verified(bootstrap::PRISTINE_DIR, relative, sha)
     }
 
-    /// Verified shipped bytes, otherwise the verified pinned released fallback.
+    /// The pristine twin of a file, only when its bytes are the ones this manifest commits to: the pinned SHA for a pinned file,
+    /// the shipped SHA for any other. A twin an overlay sync left behind from another release fails the check and is ignored.
+    pub fn verified_twin(&self, relative: &str) -> Option<Vec<u8>> {
+        let sha = self.pinned.get(relative).or_else(|| self.shipped.get(relative))?;
+        self.read_verified(bootstrap::PRISTINE_DIR, relative, sha)
+    }
+
+    /// Verified shipped bytes, otherwise the verified pristine twin.
     pub fn read_fallback(&self, relative: &str) -> Option<Vec<u8>> {
-        self.read_shipped(relative).or_else(|| self.read_pristine(relative))
+        self.read_shipped(relative).or_else(|| self.verified_twin(relative))
     }
 
     fn read_verified(&self, dir: &str, relative: &str, sha: &str) -> Option<Vec<u8>> {

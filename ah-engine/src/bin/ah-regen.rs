@@ -1,7 +1,9 @@
 //! One command that regenerates every committed generated file and says what changed:
 //! `REFERENCE.md` (`ah-engine docs --format md`), per host the files generated from the dispatch table (the thin `hooks.json`,
-//! the per-hook registry, the wrapper's fallback list: `ah-engine gen-hooks`) and the `anti-hall:engine` skill family.
-//! The drift tests (`tests/it/{reference,hooks_files,roles}.rs`) name this command when a committed file is stale.
+//! the per-hook registry, the wrapper's fallback list: `ah-engine gen-hooks`), the `anti-hall:engine` skill family and the
+//! shipped defaults' SHA manifest (`engine/defaults.pristine/index.sha256`: every shipped defaults file and every pinned
+//! pristine file, `defaults::Manifest::render`).
+//! The drift tests (`tests/it/{reference,hooks_files,roles,defaults_failover}.rs`) name this command when a committed file is stale.
 //!
 //! `cargo run -q --bin ah-regen` rewrites the stale files and lists them; `--check` writes nothing and exits 1 when any file
 //! is stale (the CI-safe form); `--repo <dir>` names the checkout (default: the one this crate lives in). Nothing is deleted:
@@ -26,7 +28,7 @@ fn arg(name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
 
-fn targets() -> Vec<Target> {
+fn targets(repo: &Path) -> Vec<Target> {
     let mut v = vec![Target { rel: "ah-engine/REFERENCE.md".to_string(), text: docs::markdown() }];
     for host in table::hosts() {
         let files = defaults::raw("dispatch.generated_files").get(host).and_then(|h| h.as_table()).unwrap_or(&[]);
@@ -42,6 +44,16 @@ fn targets() -> Vec<Target> {
     for h in skillgen::digest_hosts() {
         v.push(Target { rel: format!("plugins/anti-hall/{}", skillgen::digest_rel(h)), text: skillgen::digest_file_for(h) });
     }
+    // last: it hashes the committed defaults files, which no target above writes
+    let plugin = repo.join("plugins/anti-hall");
+    let manifest = defaults::Manifest::path(&plugin);
+    match defaults::Manifest::render(&plugin, &defaults::list("doctor.pristine_pinned")) {
+        Ok(text) => v.push(Target { rel: manifest.strip_prefix(repo).unwrap_or(&manifest).to_string_lossy().into_owned(), text }),
+        Err(e) => {
+            eprintln!("{}: {e}", manifest.display());
+            process::exit(2);
+        }
+    }
     v
 }
 
@@ -50,7 +62,7 @@ fn main() {
     let check = env::args().any(|a| a == "--check");
     let repo = arg("--repo").map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
     let (mut stale, mut total) = (0usize, 0usize);
-    for t in targets() {
+    for t in targets(&repo) {
         total += 1;
         let path = repo.join(&t.rel);
         if fs::read_to_string(&path).unwrap_or_default() == t.text {

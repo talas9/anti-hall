@@ -143,18 +143,6 @@ impl Sc {
         &self.plugin
     }
 
-    /// Give a synthetic scenario an approved fallback independent of retained overlay twins.
-    fn pin_pristine(&self, file: &str) {
-        let bytes = fs::read(self.plugin.join("engine/defaults").join(file)).unwrap();
-        fs::write(self.plugin.join("engine/defaults.pristine").join(file), &bytes).unwrap();
-        let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
-        let sha: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
-        let manifest = ah_engine::defaults::Manifest::path(&self.plugin);
-        let mut text = fs::read_to_string(&manifest).unwrap();
-        text.push_str(&format!("{sha}  pristine/{file}\n"));
-        fs::write(manifest, text).unwrap();
-    }
-
     /// The asset names a lock for this machine lists.
     fn triples(&self) -> Vec<String> {
         let t = match host_os() {
@@ -1030,7 +1018,6 @@ fn cf_01_healthy_configuration() {
 fn cf_02_a_broken_edit_falls_back_to_the_pristine_copy() {
     let mut sc = Sc::new();
     sc.own_plugin();
-    sc.pin_pristine("limits.toml");
     sc.stub_engine("0.1.0"); // Node is no fallback: without a working engine the doctor fails
     let f = sc.plugin.join("engine/defaults/limits.toml");
     let mut text = fs::read_to_string(&f).unwrap();
@@ -1045,7 +1032,6 @@ fn cf_02_a_broken_edit_falls_back_to_the_pristine_copy() {
 fn cf_03_a_defaults_file_lacks_a_setting_and_the_repair_adds_it() {
     let mut sc = Sc::new();
     sc.own_plugin();
-    sc.pin_pristine("doctor.toml");
     // an older edited copy: drop one setting from an edited file (the pristine copy still has it)
     let f = sc.plugin.join("engine/defaults/doctor.toml");
     let text = fs::read_to_string(&f).unwrap();
@@ -1086,7 +1072,6 @@ fn cf_04_a_corrupt_pinned_index_is_reported_with_an_intact_edited_index() {
 fn cf_05_unknown_settings_are_reported_not_failed() {
     let mut sc = Sc::new();
     sc.own_plugin();
-    sc.pin_pristine("doctor.toml");
     sc.stub_engine("0.1.0"); // Node is no fallback: without a working engine the doctor fails
     let f = sc.plugin.join("engine/defaults/doctor.toml");
     let mut text = fs::read_to_string(&f).unwrap();
@@ -1098,13 +1083,18 @@ fn cf_05_unknown_settings_are_reported_not_failed() {
 }
 
 #[test]
-fn cf_05_an_unpinned_twin_is_ignored_as_the_unknown_settings_reference() {
+fn cf_05_a_stale_twin_is_ignored_as_the_unknown_settings_reference() {
     let mut sc = Sc::new();
     sc.own_plugin();
     let file = sc.plugin.join("engine/defaults/doctor.toml");
     let mut text = fs::read_to_string(&file).unwrap();
     text.push_str("\n[doctor.not_a_real_key]\ndoc = \"a typo.\"\nvalue = 1\n");
     fs::write(file, text).unwrap();
+    // a twin left from another release (SHA mismatch) is no reference: nothing to compare against, nothing reported
+    let twin = sc.plugin.join("engine/defaults.pristine/doctor.toml");
+    let mut stale = fs::read_to_string(&twin).unwrap();
+    stale.push_str("\n# a twin from another release\n");
+    fs::write(twin, stale).unwrap();
     let d = sc.doctor(&[]);
     d.lacks("doctor.toml: unknown setting(s)");
 }
@@ -1643,10 +1633,9 @@ fn claude_doctor_missing_clean_problems_unsupported_and_hung() {
 
 #[test]
 fn the_plugin_root_flag_wins_over_the_environment() {
-    // The environment names a plugin with broken limits.toml and an approved fallback; the flag names a healthy one.
+    // the environment names a plugin whose pristine copy is missing and whose limits.toml is broken; the flag names a healthy one
     let mut broken = Sc::new();
     broken.own_plugin();
-    broken.pin_pristine("limits.toml");
     fs::write(broken.plugin.join("engine/defaults/limits.toml"), "[[[ nope").unwrap();
     let mut good = Sc::new();
     good.own_plugin();
@@ -1880,7 +1869,6 @@ fn repair_only_units_heal_rewrites_just_the_unit() {
 fn pinned_pristine_files_do_not_report_unknown_settings() {
     let mut sc = Sc::new();
     sc.own_plugin();
-    sc.pin_pristine("doctor.toml");
     for (f, key) in [("telemetry.toml", "zz_probe_a"), ("doctor.toml", "zz_probe_b")] {
         let p = sc.plugin.join("engine/defaults").join(f);
         let mut t = fs::read_to_string(&p).unwrap();

@@ -241,7 +241,8 @@ fn check_entry(file: &str, key: &str, e: &toml::Table, kind: Option<Kind>) -> Re
 //   1. edited    the plugin's `engine/defaults/` (what the owner edits)
 //   2. lkg       the last-known-good copy in the state directory: every edited file that last validated in full, written
 //                after each successful load; used only when its stamp (engine version, plugin root, plugin version) matches
-//   3. pristine  verified shipped bytes and explicitly pinned released pristine files
+//   3. pristine  the plugin's `engine/defaults.pristine/` twin of each file, used only while its SHA-256 equals the manifest's
+//                entry for it (the pinned SHA for a pinned file, the shipped SHA for any other): a stale twin is ignored
 // Resolution is per file and per setting: a file that does not parse falls back as a whole, a setting that fails validation
 // falls back alone, and a setting the edited files lack is taken from the pristine copy (and reported for healing). When the
 // assembled set still fails a cross-file check (a duplicate, a required key, the hooks or the dispatch table), the whole
@@ -1014,7 +1015,8 @@ pub fn files_print(root: &Path) -> String {
     let mut fp = fingerprint(root);
     let mut items = vec![super::Manifest::path(root)];
     if let Some(manifest) = super::Manifest::load(root) {
-        items.extend(manifest.pinned_files().map(|name| root.join(bootstrap::PRISTINE_DIR).join(name)));
+        // every twin the manifest can vouch for feeds a fallback, so a changed twin changes what a load may return
+        items.extend(manifest.shipped_files().chain(manifest.pinned_files()).map(|name| root.join(bootstrap::PRISTINE_DIR).join(name)));
     }
     items.sort();
     items.dedup();
@@ -1274,13 +1276,6 @@ mod tests {
         for e in std::fs::read_dir(src).unwrap().flatten().filter(|e| e.path().is_file()) {
             std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
         }
-        // This fixture exercises the generic fallback/heal machinery with an explicitly pinned test file.
-        let manifest = super::super::Manifest::path(&root);
-        let bytes = std::fs::read(root.join(bootstrap::DEFAULTS_DIR).join("engine.toml")).unwrap();
-        std::fs::write(to.join("engine.toml"), &bytes).unwrap();
-        let mut text = std::fs::read_to_string(&manifest).unwrap();
-        text.push_str(&format!("{}  pristine/engine.toml\n", crate::hex::sha256_hex(&bytes)));
-        std::fs::write(manifest, text).unwrap();
         root
     }
 
@@ -1354,6 +1349,22 @@ mod tests {
         assert!(Dirs::new(&root, Some(&lkg)).lkg.is_some(), "the broken last-known-good copy is in play");
         let e = load_from(&root, Some(&lkg), None).err().expect("all three layers broken: no defaults (exit 75)");
         assert_eq!((e.code, e.file.as_str()), ("parse", "engine.toml"), "the edited file's own error is reported");
+        crate::discard::harmless(std::fs::remove_dir_all(&root));
+    }
+
+    /// An unpinned twin answers only while its bytes match the manifest's shipped SHA: a parseable twin left over from another
+    /// release is ignored, and the load falls to the next layer (here none: exit 75).
+    #[test]
+    fn a_stale_unpinned_twin_is_ignored_and_the_load_falls_through() {
+        let root = plugin_with_pristine("staletwin");
+        corrupt(&root.join(bootstrap::DEFAULTS_DIR), "engine.toml");
+        let twin = root.join(bootstrap::PRISTINE_DIR).join("engine.toml");
+        let text = std::fs::read_to_string(&twin).unwrap();
+        std::fs::write(&twin, format!("{text}\n# a twin from another release\n")).unwrap();
+        let e = load_from(&root, None, None).err().expect("a stale twin is no fallback");
+        assert_eq!((e.code, e.file.as_str()), ("parse", "engine.toml"));
+        std::fs::write(&twin, text).unwrap();
+        assert!(load_from(&root, None, None).is_ok(), "the current twin answers");
         crate::discard::harmless(std::fs::remove_dir_all(&root));
     }
 
@@ -1483,8 +1494,14 @@ mod tests {
         let cache = root.with_extension("state").join("defaults.cache");
         write_cache(&d, &cache).unwrap();
         assert!(Lazy::open(&cache, Some(&root)).is_some(), "a fresh cache is used");
-        std::fs::write(root.join(bootstrap::PRISTINE_DIR).join("git.toml"), "stale overlay twin").unwrap();
-        assert!(Lazy::open(&cache, Some(&root)).is_some(), "ignored twins do not invalidate the cache");
+        let twin = root.join(bootstrap::PRISTINE_DIR).join("git.toml");
+        let twin_text = std::fs::read(&twin).unwrap();
+        std::fs::write(&twin, "stale overlay twin").unwrap();
+        assert!(Lazy::open(&cache, Some(&root)).is_none(), "a changed twin invalidates the cache: verified twins feed the fallback");
+        std::fs::write(&twin, twin_text).unwrap();
+        let d = load_from(&root, None, None).unwrap();
+        write_cache(&d, &cache).unwrap();
+        assert!(Lazy::open(&cache, Some(&root)).is_some(), "a rewritten cache is used");
         let manifest = super::super::Manifest::path(&root);
         let text = std::fs::read_to_string(&manifest).unwrap();
         std::fs::write(&manifest, format!("{text}\n")).unwrap();

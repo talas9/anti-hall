@@ -1,6 +1,6 @@
 //! Loading the harness files (plan §3 "Loading"): the same per-file chain as the defaults (edited -> last-known-good ->
 //! pristine), each layer through the same full validation, with every check scoped to ONE harness. A broken edited file falls
-//! back to its last-known-good copy, then to a manifest-pinned pristine copy; a broken file with no copy to fall
+//! back to its last-known-good copy, then to its manifest-verified pristine twin (so DevSwarm keeps working); a broken file with no copy to fall
 //! back to disables only that harness, with a notice. A user-added harness has no twin: it loads, but the trust gate
 //! ([`super::safety`]) holds its automatically reachable ops until the owner trusts it.
 use super::schema::File;
@@ -113,6 +113,12 @@ pub fn read_text(name: &str, text: &str) -> Result<File, String> {
     Ok(f)
 }
 
+/// The pristine twin bytes of the harness file at `rel` (relative to the defaults directory), only while their SHA-256 matches
+/// the manifest's entry for it: a twin left behind by an overlay sync from another release is `None`.
+pub fn verified_twin_bytes(manifest: &defaults::Manifest, rel: &str) -> Option<Vec<u8>> {
+    manifest.verified_twin(rel)
+}
+
 /// The harness names and relative paths committed by the shipped defaults manifest.
 pub fn shipped_files(manifest: &defaults::Manifest) -> impl Iterator<Item = (&str, &str)> {
     let dir = Path::new(defaults::text("harness.dir"));
@@ -145,7 +151,7 @@ fn load_impl(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool) -> Registry {
         let rel = Path::new(defaults::text("harness.dir")).join(&file);
         let rel = rel.to_string_lossy();
         let edited_bytes = std::fs::read(edited.join(&file)).ok();
-        let twin_bytes = manifest.as_ref().and_then(|m| m.read_pristine(&rel));
+        let twin_bytes = manifest.as_ref().and_then(|m| verified_twin_bytes(m, &rel));
         let mut first_err: Option<String> = None;
         let mut tried = |layer: Layer, bytes: Option<Vec<u8>>| -> Option<(Layer, File, Vec<u8>)> {
             let b = bytes?;
@@ -195,7 +201,9 @@ fn fingerprint(root: &Path) -> Vec<(u8, String, u128, u64)> {
     let mut paths: Vec<(u8, PathBuf)> = std::fs::read_dir(&edited).into_iter().flatten().flatten().map(|e| (0, e.path())).collect();
     if let Some(manifest) = defaults::Manifest::load(root) {
         let sub = Path::new(defaults::text("harness.dir"));
-        paths.extend(manifest.pinned_files().filter(|rel| Path::new(rel).parent() == Some(sub)).map(|rel| (1, root.join(bootstrap::PRISTINE_DIR).join(rel))));
+        // every verifiable twin can answer a broken edit, so a changed twin changes what a load may return
+        let twins = manifest.shipped_files().chain(manifest.pinned_files()).filter(|rel| Path::new(rel).parent() == Some(sub));
+        paths.extend(twins.map(|rel| (1, root.join(bootstrap::PRISTINE_DIR).join(rel))));
     }
     paths.push((2, defaults::Manifest::path(root)));
     let mut out = Vec::new();

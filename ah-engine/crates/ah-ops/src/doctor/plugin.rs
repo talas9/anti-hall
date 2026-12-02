@@ -45,7 +45,7 @@ pub fn config_section(doc: &mut Doc, fixes: &mut Vec<Fix>, ctx: &Ctx) {
     let pristine = root.join(crate::bootstrap::PRISTINE_DIR);
     let edited = root.join(crate::bootstrap::DEFAULTS_DIR);
     let manifest = defaults::Manifest::load(&root);
-    if manifest.as_ref().and_then(|m| m.read_pristine(crate::bootstrap::INDEX_FILE)).is_none() {
+    if manifest.as_ref().and_then(|m| m.verified_twin(crate::bootstrap::INDEX_FILE)).is_none() {
         clean = false;
         doc.warnl(defaults::render("doctor_msg.config_no_pristine", &[("dir", &pristine.display())]));
     } else if let Ok(rd) = std::fs::read_dir(&edited) {
