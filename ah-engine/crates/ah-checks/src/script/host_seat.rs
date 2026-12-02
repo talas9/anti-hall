@@ -248,6 +248,10 @@ mod tests {
             (r#"orca orchestration send --to x --body "don't run orca worktree rm""#, None),
             (r#"orca orchestration send --to x --body "please orca open the file""#, None),
             ("orca orchestration check --peek --wait", None),
+            ("ORCA_HOME=/x/orca orca worktree rm --worktree x", Some("destructive")),
+            ("sudo -u orca orca worktree rm --worktree x", Some("destructive")),
+            ("orca orchestration check --terminal -- --peek", Some("consuming_read")),
+            (r#"orca orchestration send --to x --body "--activate""#, None),
         ];
         let cmds: Vec<&str> = table.iter().map(|(c, _)| *c).collect();
         let got = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": cmds, "rules": guards})).expect("hostGuardCases answered");

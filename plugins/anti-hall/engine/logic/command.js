@@ -1172,7 +1172,7 @@ function hostGuardSplit(entry) {
 function hostGuardIsFlag(t) { return t.length > 1 && t[0] === '-'; }
 // The index after the flags (and the values of the value-taking ones) starting at i.
 function hostGuardSkipFlags(toks, i, valueFlags) {
-  while (i < toks.length && hostGuardIsFlag(toks[i]) && toks[i] !== '--') i += 1 + (toks[i].indexOf('=') < 0 && valueFlags.indexOf(toks[i]) >= 0 ? 1 : 0);
+  while (i < toks.length && hostGuardIsFlag(toks[i]) && toks[i] !== '--') i += 1 + (toks[i].indexOf('=') < 0 && valueFlags.indexOf(toks[i]) >= 0 && toks[i + 1] !== '--' ? 1 : 0);
   return i;
 }
 function hostGuardPhrase(toks, pos, valueFlags) {
@@ -1191,7 +1191,7 @@ function hostGuardHasFlag(toks, flag, valueFlags) {
     if (t === '--') return false;
     if (!hostGuardIsFlag(t)) continue;
     const eq = t.indexOf('=');
-    if (eq < 0) { if (t === flag) return true; if (valueFlags.indexOf(t) >= 0) i++; continue; }
+    if (eq < 0) { if (t === flag) return true; if (valueFlags.indexOf(t) >= 0 && toks[i + 1] !== '--') i++; continue; }
     if (t.slice(0, eq) === flag && off.indexOf(t.slice(eq + 1).toLowerCase()) < 0) return true;
   }
   return false;
@@ -1208,8 +1208,7 @@ function detectHostCommandGuard(command, rules, depth) {
     const dequoted = dequoteSegment(seg);
     if (cli.indexOf(effectiveVerb(dequoted)) >= 0 && !hivectlSegmentHasHelpFlag(seg)) {
       const all = tokenizeQuoted(seg);
-      const at = all.findIndex((t) => cli.indexOf(basename(t).toLowerCase()) >= 0);
-      const toks = at < 0 ? [] : all.slice(at + 1);
+      const toks = all.slice(effectiveVerbIndex(all) + 1);
       for (const kind of ['destructive', 'focus_steal', 'consuming_read']) {
         for (const entry of list(kind)) {
           const m = hostGuardSplit(entry);
@@ -1235,12 +1234,16 @@ function detectHostCommandGuard(command, rules, depth) {
 function hostGuardCases(args) { cmdTables(); return args.cmds.map((c) => detectHostCommandGuard(c, args.rules)); }
 
 function buildHostCommandReason(hit) {
-  const key = hit.kind === 'consuming_read' ? (hit.flagged ? 'flagged' : 'consuming') : hit.kind === 'destructive' ? 'destructive' : 'focus';
+  const t = hit.kind === 'consuming_read'
+    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), hit.flagged ? ah.cfg('command.msg_hostcmd_flagged_instead') : ah.cfg('command.msg_hostcmd_consuming_instead')]
+    : hit.kind === 'destructive'
+      ? [ah.cfg('command.msg_hostcmd_destructive_what'), ah.cfg('command.msg_hostcmd_destructive_why'), ah.cfg('command.msg_hostcmd_destructive_instead')]
+      : [ah.cfg('command.msg_hostcmd_focus_what'), ah.cfg('command.msg_hostcmd_focus_why'), ah.cfg('command.msg_hostcmd_focus_instead')];
   return bm().blockMessage({
     guard: ah.cfg('command.hostcmd_guard'),
-    what: ah.cfg('command.msg_hostcmd_' + (key === 'flagged' ? 'consuming' : key) + '_what').replace('{cmd}', hit.entry),
-    why: ah.cfg('command.msg_hostcmd_' + (key === 'flagged' ? 'consuming' : key) + '_why'),
-    instead: ah.cfg('command.msg_hostcmd_' + key + '_instead'),
+    what: t[0].replace('{cmd}', hit.entry),
+    why: t[1],
+    instead: t[2],
     override: ah.cfg('command.msg_hostcmd_override'),
   });
 }
@@ -1593,6 +1596,13 @@ function effectiveVerb(segment) {
 }
 function effectiveVerbRaw(segment) {
   const tokens = segment.trim().split(RX28).filter(Boolean);
+  const idx = effectiveVerbIndex(tokens);
+  if (idx >= tokens.length) return '';
+  // Strip Windows/Unix path separators on the verb (/usr/bin/npm, \git -> npm/git).
+  return basename(tokens[idx]).toLowerCase();
+}
+// The index in `tokens` of the verb effectiveVerb names (tokens.length when there is none).
+function effectiveVerbIndex(tokens) {
   let idx = 0;
   // Skip leading VAR=value assignments (FOO=1 docker build .).
   while (idx < tokens.length && RX29.test(tokens[idx])) idx++;
@@ -1643,9 +1653,7 @@ function effectiveVerbRaw(segment) {
       while (idx < tokens.length && tokens[idx].startsWith('-')) idx++;
     }
   }
-  if (idx >= tokens.length) return '';
-  // Strip Windows/Unix path separators on the verb (/usr/bin/npm, \git -> npm/git).
-  return basename(tokens[idx]).toLowerCase();
+  return idx;
 }
 
 // Neutralize the CONTENTS of single- and double-quoted string literals in a

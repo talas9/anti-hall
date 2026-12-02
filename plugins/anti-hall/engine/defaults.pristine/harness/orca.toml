@@ -199,7 +199,7 @@ focus_steal = ["open", "--activate"]
 # Flags that make a consuming read a pure peek (a flag-bearing entry above, such as `--ack`, holds whatever else is present; `--unread` is NOT safe).
 consuming_read_safe_flags = ["--peek", "--all"]
 # Flags that take a separate value (`--types --peek`: --peek is that value, not a peek). A flag only counts outside such a slot and before a `--` separator.
-value_flags = ["--terminal", "--run", "--ack", "--types", "--timeout-ms", "--retry-request", "--pairing-code", "--environment"]
+value_flags = ["--terminal", "--run", "--ack", "--types", "--timeout-ms", "--retry-request", "--pairing-code", "--environment", "--to", "--body", "--subject", "--body-file"]
 # The CLI verbs a guarded command starts with (after wrappers and path prefixes).
 cli_verbs = ["orca"]
 
