@@ -8,7 +8,7 @@
 //! * the deny-list is applied to the FULLY rendered argv (passthrough included);
 //! * an identity / role lookup reaches only `read` ops;
 //! * trust: an op reachable from an automatic kind, any `destructive_read` or `owner_destructive` op (whoever calls it) and every
-//!   lookup are held while the harness file differs from its pristine twin (or has none) until the owner runs
+//!   lookup are held while the harness file SHA differs from its shipped manifest entry (or has none) until the owner runs
 //!   `ah-engine harness trust <name>`, which records the file's sha256; any later edit re-arms the hold.
 use super::load::{Harness, Layer};
 use crate::{bootstrap, defaults};
@@ -114,8 +114,8 @@ fn trust_records() -> BTreeMap<String, String> {
     trust_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
-/// Whether `h` is trusted: byte-identical to its pristine twin, or the owner recorded exactly this file's trust hash (its bytes
-/// plus any values the pristine fill added, [`super::load::trust_hash`]).
+/// Whether `h` is trusted: its loaded bytes matched their shipped manifest SHA, or the owner recorded exactly this file's trust
+/// hash (its bytes plus any values the pristine fill added, [`super::load::trust_hash`]).
 pub fn trusted(h: &Harness) -> bool {
     h.pristine_identical || trust_records().get(&h.name).is_some_and(|s| *s == h.sha256)
 }

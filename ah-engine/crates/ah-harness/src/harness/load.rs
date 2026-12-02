@@ -1,6 +1,6 @@
 //! Loading the harness files (plan §3 "Loading"): the same per-file chain as the defaults (edited -> last-known-good ->
 //! pristine), each layer through the same full validation, with every check scoped to ONE harness. A broken edited file falls
-//! back to its last-known-good copy, then to its pristine twin (so DevSwarm keeps working); a broken file with no copy to fall
+//! back to its last-known-good copy, then to its manifest-verified pristine twin (so DevSwarm keeps working); a broken file with no copy to fall
 //! back to disables only that harness, with a notice. A user-added harness has no twin: it loads, but the trust gate
 //! ([`super::safety`]) holds its automatically reachable ops until the owner trusts it.
 use super::schema::File;
@@ -46,7 +46,7 @@ pub struct Harness {
     pub sha256: String,
     /// The canonical form of the values the pristine fill added (empty: nothing was filled).
     pub fill: String,
-    /// Whether the copy used is the pristine twin or byte-identical to it (no twin: false).
+    /// Whether the SHA-256 of the loaded bytes matches the shipped manifest entry.
     pub pristine_identical: bool,
     /// Why the edited file was rejected, when another layer answered (`None`: the edited file loaded, or there is none).
     pub rejected: Option<String>,
@@ -109,10 +109,11 @@ pub fn edited_bytes(name: &str) -> Option<Vec<u8>> {
     std::fs::read(dirs(&root).0.join(format!("{name}{}", defaults::text("harness.file_ext")))).ok()
 }
 
-/// The pristine twin of harness `name` of the running plugin, parsed and validated (none: no twin, or it does not load).
+/// A manifest-verified shipped source of harness `name`, parsed and validated.
 pub fn pristine_twin(name: &str) -> Option<File> {
     let root = defaults::root()?;
-    let bytes = std::fs::read(dirs(&root).1.join(format!("{name}{}", defaults::text("harness.file_ext")))).ok()?;
+    let rel = Path::new(defaults::text("harness.dir")).join(format!("{name}{}", defaults::text("harness.file_ext")));
+    let bytes = defaults::Manifest::load(&root)?.read_fallback(rel.to_str()?)?;
     read_text(name, &String::from_utf8_lossy(&bytes)).ok()
 }
 
@@ -122,6 +123,22 @@ pub fn read_text(name: &str, text: &str) -> Result<File, String> {
     let f: File = toml::from_str(text).map_err(|e| defaults::render("harness.err_parse", &[("file", &file_label), ("detail", &e.message())]))?;
     validate::check(&file_label, name, &f, &safety::Table::current())?;
     Ok(f)
+}
+
+/// The pristine twin bytes of the harness file at `rel` (relative to the defaults directory), only while their SHA-256 matches
+/// the manifest's entry for it: a twin left behind by an overlay sync from another release is `None`.
+pub fn verified_twin_bytes(manifest: &defaults::Manifest, rel: &str) -> Option<Vec<u8>> {
+    manifest.verified_twin(rel)
+}
+
+/// The harness names and relative paths committed by the shipped defaults manifest.
+pub fn shipped_files(manifest: &defaults::Manifest) -> impl Iterator<Item = (&str, &str)> {
+    let dir = Path::new(defaults::text("harness.dir"));
+    let ext = defaults::text("harness.file_ext");
+    manifest
+        .shipped_files()
+        .filter(move |rel| Path::new(rel).parent() == Some(dir))
+        .filter_map(move |rel| Some((Path::new(rel).file_name()?.to_str()?.strip_suffix(ext)?, rel)))
 }
 
 /// Load every harness of the plugin at `root`. `lkg_base` is the engine's last-known-good directory (none: no such layer).
@@ -176,14 +193,19 @@ fn load_impl(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool) -> Registry {
 
 /// The load with the sections the pristine fill may add to (`harness.fill_sections`).
 fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&str]) -> Registry {
-    let (edited, pristine) = dirs(root);
+    let edited = dirs(root).0;
     let ext = defaults::text("harness.file_ext");
     let lkg = lkg_base.map(|b| lkg_dir(b, root));
+    let manifest = defaults::Manifest::load(root);
     let mut reg = Registry::default();
-    for name in names_in(&edited).union(&names_in(&pristine)) {
+    let shipped_names: BTreeSet<String> = manifest.as_ref().into_iter().flat_map(shipped_files).map(|(name, _)| name.to_string()).collect();
+    for name in names_in(&edited).union(&shipped_names) {
         let file = format!("{name}{ext}");
+        let rel = Path::new(defaults::text("harness.dir")).join(&file);
+        let rel = rel.to_string_lossy();
         let edited_bytes = std::fs::read(edited.join(&file)).ok();
-        let twin_bytes = std::fs::read(pristine.join(&file)).ok();
+        // the fill source and the last fallback layer: only a twin whose SHA the manifest commits to (a stale twin: no fill)
+        let twin_bytes = manifest.as_ref().and_then(|m| verified_twin_bytes(m, &rel));
         let twin_text = twin_bytes.as_ref().map(|b| String::from_utf8_lossy(b));
         let valid_twin = twin_text.as_deref().filter(|text| read_text(name, text).is_ok());
         let label = format!("{name}{ext}");
@@ -230,13 +252,15 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
             }
         };
         let lkg_bytes = lkg.as_ref().and_then(|d| std::fs::read(d.join(&file)).ok());
-        let picked = tried(Layer::Edited, edited_bytes)
-            .or_else(|| tried(Layer::Lkg, lkg_bytes))
-            .or_else(|| tried(Layer::Pristine, twin_bytes.clone()));
+        let picked = tried(Layer::Edited, edited_bytes).or_else(|| tried(Layer::Lkg, lkg_bytes)).or_else(|| tried(Layer::Pristine, twin_bytes.clone()));
         match picked {
             Some((layer, f, bytes)) => {
                 if let Some(e) = &first_err {
                     reg.notices.push(defaults::render("harness.notice_fallback", &[("name", name), ("layer", &layer.code()), ("detail", e)]));
+                }
+                // a shipped harness whose twin is missing or stale: the owner's file loads as written, never filled from unverified bytes
+                if layer != Layer::Pristine && !sections.is_empty() && twin_bytes.is_none() && shipped_names.contains(name.as_str()) && !manifest.as_ref().is_some_and(|m| m.matches(&rel, &bytes)) {
+                    reg.notices.push(defaults::render("harness.notice_no_verified_twin", &[("name", name)]));
                 }
                 if let Some(e) = &fill_err {
                     reg.notices.push(defaults::render("harness.notice_fill_failed", &[("name", name), ("detail", e)]));
@@ -255,8 +279,8 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
                 {
                     crate::discard::harmless(std::fs::create_dir_all(d).and_then(|_| crate::atomic::write(d.join(&file), &bytes))); // keep: a copy that cannot be kept only loses the fallback
                 }
-                // trust is judged on the bytes actually used: a broken edited file that fell back to its twin is the twin
-                let pristine_identical = layer == Layer::Pristine || twin_bytes.as_deref() == Some(bytes.as_slice());
+                // The manifest vouches for the loaded bytes independently of any surviving overlay twin.
+                let pristine_identical = manifest.as_ref().is_some_and(|m| m.matches(&rel, &bytes));
                 reg.harnesses.push(Harness { name: name.clone(), file: f, layer, sha256: trust_hash(&bytes, &fill), fill, pristine_identical, rejected: first_err });
             }
             None => {
@@ -274,15 +298,20 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
 type Key = (u64, PathBuf, Option<PathBuf>, Vec<(u8, String, u128, u64)>);
 
 fn fingerprint(root: &Path) -> Vec<(u8, String, u128, u64)> {
-    let (edited, pristine) = dirs(root);
+    let edited = dirs(root).0;
+    let mut paths: Vec<(u8, PathBuf)> = std::fs::read_dir(&edited).into_iter().flatten().flatten().map(|e| (0, e.path())).collect();
+    if let Some(manifest) = defaults::Manifest::load(root) {
+        let sub = Path::new(defaults::text("harness.dir"));
+        // every verifiable twin can answer a broken edit, so a changed twin changes what a load may return
+        let twins = manifest.shipped_files().chain(manifest.pinned_files()).filter(|rel| Path::new(rel).parent() == Some(sub));
+        paths.extend(twins.map(|rel| (1, root.join(bootstrap::PRISTINE_DIR).join(rel))));
+    }
+    paths.push((2, defaults::Manifest::path(root)));
     let mut out = Vec::new();
-    let both = [edited, pristine];
-    for (i, d) in both.iter().enumerate() {
-        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
-            let Ok(m) = e.metadata() else { continue };
-            let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
-            out.push((i as u8, e.file_name().to_string_lossy().into_owned(), t, m.len()));
-        }
+    for (layer, path) in paths {
+        let Ok(m) = std::fs::metadata(&path) else { continue };
+        let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+        out.push((layer, path.to_string_lossy().into_owned(), t, m.len()));
     }
     out.sort();
     out
