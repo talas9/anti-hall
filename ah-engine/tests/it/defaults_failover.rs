@@ -49,12 +49,14 @@ fn files(dir: &Path) -> Vec<(String, Vec<u8>)> {
 #[test]
 fn the_pristine_copy_preserves_the_released_defaults() {
     let (edited, pristine) = (plugin_src().join("engine/defaults"), plugin_src().join("engine/defaults.pristine"));
-    let (a, b) = (files(&edited), files(&pristine));
+    let a = files(&edited);
+    let manifest = ah_engine::defaults::Manifest::path(&plugin_src());
+    let b: Vec<_> = files(&pristine).into_iter().filter(|(name, _)| pristine.join(name) != manifest).collect();
     let names = |v: &[(String, Vec<u8>)]| v.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
     assert_eq!(
         names(&a),
         names(&b),
-        "the pristine copy must hold the same files (sync: cp plugins/anti-hall/engine/defaults/*.toml plugins/anti-hall/engine/defaults.pristine/)"
+        "the two defaults trees must have the same relative paths, excluding the SHA manifest"
     );
     let mut pinned_here: Vec<String> = Vec::new();
     for ((n, x), (_, y)) in a.iter().zip(&b) {
@@ -85,6 +87,51 @@ fn the_pristine_copy_preserves_the_released_defaults() {
     listed.sort();
     pinned_here.sort();
     assert_eq!(listed, pinned_here, "doctor.pristine_pinned must list exactly the SHA-pinned pristine files");
+}
+
+/// Generate manifest text from the supplied file bytes, with no filesystem writes or external tools.
+fn manifest_text(shipped: &[(String, Vec<u8>)], pristine: &[(String, Vec<u8>)]) -> String {
+    let doctor_bytes = &shipped.iter().find(|(name, _)| name == "doctor.toml").unwrap().1;
+    let doctor: toml::Value = toml::from_str(std::str::from_utf8(doctor_bytes).unwrap()).unwrap();
+    let mut pinned: Vec<&str> = doctor["doctor"]["pristine_pinned"]["value"].as_array().unwrap().iter().map(|name| name.as_str().unwrap()).collect();
+    pinned.push(ah_engine::bootstrap::INDEX_FILE);
+    pinned.sort_unstable();
+    pinned.dedup();
+    let mut text = String::new();
+    for (name, bytes) in shipped {
+        text.push_str(&format!("{}  {name}\n", ah_engine::hex::sha256_hex(bytes)));
+    }
+    for name in pinned {
+        let bytes = &pristine.iter().find(|(path, _)| path == name).unwrap().1;
+        text.push_str(&format!("{}  pristine/{name}\n", ah_engine::hex::sha256_hex(bytes)));
+    }
+    text
+}
+
+/// The committed manifest is deterministic and covers every shipped defaults file and pinned fallback.
+#[test]
+fn the_shipped_defaults_sha_manifest_is_current() {
+    let root = plugin_src();
+    let shipped = files(&root.join(ah_engine::bootstrap::DEFAULTS_DIR));
+    let pristine = files(&root.join(ah_engine::bootstrap::PRISTINE_DIR));
+    let expected = manifest_text(&shipped, &pristine);
+    assert_eq!(std::fs::read_to_string(ah_engine::defaults::Manifest::path(&root)).unwrap(), expected, "regenerate the shipped defaults manifest");
+    let manifest = ah_engine::defaults::Manifest::load(&root).expect("a valid SHA manifest");
+    assert_eq!(manifest.shipped_files().collect::<Vec<_>>(), shipped.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>());
+    for (name, bytes) in shipped {
+        assert!(manifest.matches(&name, &bytes), "{name}: shipped SHA mismatch");
+    }
+}
+
+/// From the engine workspace, pass the following arguments to the repository's Cargo runner:
+/// `test --release --test it defaults_failover::regenerate_shipped_defaults_sha_manifest -- --ignored --exact`.
+#[test]
+#[ignore = "explicitly rewrites the shipped SHA manifest"]
+fn regenerate_shipped_defaults_sha_manifest() {
+    let root = plugin_src();
+    let shipped = files(&root.join(ah_engine::bootstrap::DEFAULTS_DIR));
+    let pristine = files(&root.join(ah_engine::bootstrap::PRISTINE_DIR));
+    std::fs::write(ah_engine::defaults::Manifest::path(&root), manifest_text(&shipped, &pristine)).unwrap();
 }
 
 struct Env {
@@ -179,9 +226,9 @@ fn a_cold_start_with_a_broken_file_uses_the_last_known_good_copy_and_all_three_b
 fn config_heal_writes_missing_settings_into_a_checkout_the_automatic_heal_leaves_alone() {
     let e = Env::new("heal");
     std::fs::create_dir_all(e.plugin().join(".git")).unwrap();
-    let p = e.plugin().join("engine/defaults/engine.toml");
+    let p = e.plugin().join("engine/defaults/flags.toml");
     let text = std::fs::read_to_string(&p).unwrap();
-    let head = "[daemon.queue]\n";
+    let head = "[flag.active]\n";
     let at = text.find(head).unwrap();
     let end = at + head.len() + text[at + head.len()..].find("\n[").unwrap() + 1;
     let cut = format!("{}{}", &text[..at], &text[end..]);
@@ -199,8 +246,8 @@ fn config_heal_writes_missing_settings_into_a_checkout_the_automatic_heal_leaves
         .unwrap();
     assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
     let healed = std::fs::read_to_string(&p).unwrap();
-    assert!(healed.starts_with(&cut) && healed.contains("\n[daemon.queue]\n"), "the setting is appended, the rest kept");
-    assert!(String::from_utf8_lossy(&o.stdout).contains("daemon.queue"));
+    assert!(healed.starts_with(&cut) && healed.contains("\n[flag.active]\n"), "the setting is appended, the rest kept");
+    assert!(String::from_utf8_lossy(&o.stdout).contains("flag.active"));
     ah_engine::discard::harmless(std::fs::remove_dir_all(&e.dir));
 }
 
@@ -228,5 +275,30 @@ fn a_daemon_that_cannot_load_defaults_logs_a_crash_event() {
     let log = e.events();
     assert!(log.contains("\tstart_fail\tdefaults_parse\t"), "a crash event the breaker counts: {log}");
     assert!(std::fs::read_to_string(e.state().join("failure.json")).unwrap().contains("start_fail"));
+    ah_engine::discard::harmless(std::fs::remove_dir_all(&e.dir));
+}
+
+/// Overlay sync leaves old twins on disk. An unpinned twin cannot answer a broken edit.
+#[test]
+fn an_unpinned_twin_is_ignored_even_when_it_matches_the_shipped_sha() {
+    let e = Env::new("stale-twin");
+    e.corrupt(&e.plugin().join("engine/defaults/engine.toml"));
+    let (code, err) = e.hook();
+    assert_eq!(code, 75, "the unpinned engine.toml twin must be ignored: {err}");
+    assert!(err.contains("parse"), "{err}");
+    ah_engine::discard::harmless(std::fs::remove_dir_all(&e.dir));
+}
+
+/// A pinned file with parseable altered bytes is still ineligible as a fallback.
+#[test]
+fn a_pinned_pristine_file_requires_its_manifest_sha() {
+    let e = Env::new("bad-pin");
+    e.corrupt(&e.plugin().join("engine/defaults/flags.toml"));
+    let pristine = e.plugin().join("engine/defaults.pristine/flags.toml");
+    let mut text = std::fs::read_to_string(&pristine).unwrap();
+    text.push_str("\n# altered bytes\n");
+    std::fs::write(pristine, text).unwrap();
+    let (code, err) = e.hook();
+    assert_eq!(code, 75, "a mismatched SHA must reject the pinned fallback: {err}");
     ah_engine::discard::harmless(std::fs::remove_dir_all(&e.dir));
 }

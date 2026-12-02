@@ -152,8 +152,12 @@ fn read(path: &Path, name: &str) -> Result<String, DefaultsError> {
 
 /// The files of the plugin at `root`, in listing order: the index's `files`, then the `*.toml` of its `extra_dir` by name.
 fn file_list(dir: &Path) -> Result<Vec<String>, DefaultsError> {
+    file_list_text(dir, &read(&dir.join(bootstrap::INDEX_FILE), bootstrap::INDEX_FILE)?, None)
+}
+
+fn file_list_text(dir: &Path, text: &str, available: Option<&[&str]>) -> Result<Vec<String>, DefaultsError> {
     let index = bootstrap::INDEX_FILE;
-    let table: toml::Table = read(&dir.join(index), index)?.parse().map_err(|e: toml::de::Error| DefaultsError::new("parse", index, "", e))?;
+    let table: toml::Table = text.parse().map_err(|e: toml::de::Error| DefaultsError::new("parse", index, "", e))?;
     let safe = |n: &str| Path::new(n).components().all(|c| matches!(c, Component::Normal(_)));
     let mut files = Vec::new();
     for f in
@@ -170,7 +174,12 @@ fn file_list(dir: &Path) -> Result<Vec<String>, DefaultsError> {
             .as_str()
             .filter(|d| safe(d))
             .ok_or_else(|| DefaultsError::new("index", index, "extra_dir", "`extra_dir` must be a relative directory name"))?;
-        if let Ok(rd) = std::fs::read_dir(dir.join(d)) {
+        if let Some(available) = available {
+            let prefix = format!("{d}/");
+            let mut more: Vec<String> = available.iter().filter(|n| n.starts_with(&prefix) && n.ends_with(".toml")).map(|n| n.to_string()).collect();
+            more.sort();
+            files.extend(more);
+        } else if let Ok(rd) = std::fs::read_dir(dir.join(d)) {
             let mut more: Vec<String> =
                 rd.flatten().filter_map(|e| e.file_name().to_str().filter(|n| n.ends_with(".toml")).map(|n| format!("{d}/{n}"))).collect();
             more.sort();
@@ -232,7 +241,7 @@ fn check_entry(file: &str, key: &str, e: &toml::Table, kind: Option<Kind>) -> Re
 //   1. edited    the plugin's `engine/defaults/` (what the owner edits)
 //   2. lkg       the last-known-good copy in the state directory: every edited file that last validated in full, written
 //                after each successful load; used only when its stamp (engine version, plugin root, plugin version) matches
-//   3. pristine  the plugin's read-only `engine/defaults.pristine/`, byte-identical to the shipped defaults
+//   3. pristine  verified shipped bytes and explicitly pinned released pristine files
 // Resolution is per file and per setting: a file that does not parse falls back as a whole, a setting that fails validation
 // falls back alone, and a setting the edited files lack is taken from the pristine copy (and reported for healing). When the
 // assembled set still fails a cross-file check (a duplicate, a required key, the hooks or the dispatch table), the whole
@@ -294,6 +303,7 @@ struct Dirs {
     lkg: Option<PathBuf>,
     pristine: Option<PathBuf>,
     stamp: String,
+    manifest: Option<super::Manifest>,
 }
 
 impl Dirs {
@@ -301,7 +311,7 @@ impl Dirs {
         let pristine = Some(root.join(bootstrap::PRISTINE_DIR)).filter(|d| d.is_dir());
         let stamp = stamp(root);
         let lkg = lkg_base.map(|b| b.join(stamp_dir(&stamp))).filter(|d| std::fs::read_to_string(d.join(bootstrap::LKG_STAMP)).is_ok_and(|s| s == stamp));
-        Dirs { edited: root.join(bootstrap::DEFAULTS_DIR), lkg, pristine, stamp }
+        Dirs { edited: root.join(bootstrap::DEFAULTS_DIR), lkg, pristine, stamp, manifest: super::Manifest::load(root) }
     }
 
     fn dir(&self, l: Layer) -> Option<&Path> {
@@ -310,6 +320,30 @@ impl Dirs {
             Layer::Lkg => self.lkg.as_deref(),
             Layer::Pristine => self.pristine.as_deref(),
         }
+    }
+
+    fn text(&self, layer: Layer, dir: &Path, file: &str) -> Result<String, DefaultsError> {
+        if layer != Layer::Pristine {
+            return read(&dir.join(file), file);
+        }
+        self.manifest
+            .as_ref()
+            .and_then(|m| m.read_fallback(file))
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .ok_or_else(|| DefaultsError::new("io", file, "", std::io::Error::from(std::io::ErrorKind::NotFound)))
+    }
+
+    fn files(&self, layer: Layer, dir: &Path) -> Result<Vec<String>, DefaultsError> {
+        if layer != Layer::Pristine {
+            return file_list(dir);
+        }
+        let text = self.text(layer, dir, bootstrap::INDEX_FILE)?;
+        let files: Vec<&str> = self.manifest.as_ref().map(|m| m.shipped_files().collect()).unwrap_or_default();
+        file_list_text(dir, &text, Some(&files))
+    }
+
+    fn rows(&self, layer: Layer, dir: &Path, file: &str) -> Result<(String, Rows), DefaultsError> {
+        rows_from_text(self.text(layer, dir, file)?, file)
     }
 
     /// The layers after `base` that exist, in fallback order.
@@ -336,8 +370,7 @@ fn stamp_dir(stamp: &str) -> String {
 type Rows = Vec<(String, toml::Table)>;
 
 /// Read one file of a layer: its text and its settings.
-fn read_rows(dir: &Path, file: &str) -> Result<(String, Rows), DefaultsError> {
-    let text = read(&dir.join(file), file)?;
+fn rows_from_text(text: String, file: &str) -> Result<(String, Rows), DefaultsError> {
     let table: toml::Table = text.parse().map_err(|e: toml::de::Error| DefaultsError::new("parse", file, "", e))?;
     let mut rows = Vec::new();
     for (section, body) in table {
@@ -404,12 +437,12 @@ struct Pick {
 struct Files(HashMap<(Layer, String), Option<Rows>>);
 
 impl Files {
-    fn rows(&mut self, layer: Layer, dir: &Path, file: &str) -> Option<&Rows> {
-        self.0.entry((layer, file.to_string())).or_insert_with(|| read_rows(dir, file).ok().map(|(_, r)| r)).as_ref()
+    fn rows(&mut self, d: &Dirs, layer: Layer, dir: &Path, file: &str) -> Option<&Rows> {
+        self.0.entry((layer, file.to_string())).or_insert_with(|| d.rows(layer, dir, file).ok().map(|(_, r)| r)).as_ref()
     }
 
-    fn setting(&mut self, layer: Layer, dir: &Path, file: &str, key: &str) -> Option<toml::Table> {
-        self.rows(layer, dir, file)?.iter().find(|(k, _)| k == key).map(|(_, e)| e.clone())
+    fn setting(&mut self, d: &Dirs, layer: Layer, dir: &Path, file: &str, key: &str) -> Option<toml::Table> {
+        self.rows(d, layer, dir, file)?.iter().find(|(k, _)| k == key).map(|(_, e)| e.clone())
     }
 }
 
@@ -420,18 +453,18 @@ fn assemble(d: &Dirs, base: Layer, kinds: &HashMap<&str, Kind>, report: &mut Rep
     let mut cache = Files::default();
     // what the shipped copy says about each setting: its type is the expected one
     let mut shipped: HashMap<String, toml::Value> = HashMap::new();
-    let pristine_files = d.pristine.as_deref().and_then(|p| file_list(p).ok().map(|f| (p, f)));
+    let pristine_files = d.pristine.as_deref().and_then(|p| d.files(Layer::Pristine, p).ok().map(|f| (p, f)));
     if let Some((p, files)) = &pristine_files {
         for f in files {
-            if let Some(rows) = cache.rows(Layer::Pristine, p, f) {
+            if let Some(rows) = cache.rows(d, Layer::Pristine, p, f) {
                 shipped.extend(rows.iter().map(|(k, e)| (k.clone(), toml::Value::Table(e.clone()))));
             }
         }
     }
-    let files = match file_list(base_dir) {
+    let files = match d.files(base, base_dir) {
         Ok(f) => f,
         Err(e) => {
-            let (layer, f) = fallbacks.iter().find_map(|(l, dir)| file_list(dir).ok().map(|f| (*l, f))).ok_or_else(|| e.clone())?;
+            let (layer, f) = fallbacks.iter().find_map(|(l, dir)| d.files(*l, dir).ok().map(|f| (*l, f))).ok_or_else(|| e.clone())?;
             report.notes.push(Note { code: e.code, file: e.file.clone(), key: String::new(), layer, detail: e.detail.clone() });
             f
         }
@@ -439,12 +472,19 @@ fn assemble(d: &Dirs, base: Layer, kinds: &HashMap<&str, Kind>, report: &mut Rep
     let mut picks: Vec<Pick> = Vec::new();
     let mut seen: HashMap<String, String> = HashMap::new();
     for file in &files {
-        let (rows, from, text) = match read_rows(base_dir, file) {
+        let (rows, from, text) = match d.rows(base, base_dir, file) {
             Ok((text, rows)) => (rows, base, Some(text)),
             // a file the edited copy does not have at all: its settings are missing ones, taken from the pristine copy below
-            Err(e) if base == Layer::Edited && e.code == "io" && !base_dir.join(file).exists() && d.pristine.is_some() => (Vec::new(), base, None),
+            Err(e)
+                if base == Layer::Edited
+                    && e.code == "io"
+                    && !base_dir.join(file).exists()
+                    && d.pristine.as_deref().is_some_and(|p| d.rows(Layer::Pristine, p, file).is_ok()) =>
+            {
+                (Vec::new(), base, None)
+            }
             Err(e) => {
-                let found = fallbacks.iter().find_map(|(l, dir)| read_rows(dir, file).ok().map(|(_, r)| (*l, r)));
+                let found = fallbacks.iter().find_map(|(l, dir)| d.rows(*l, dir, file).ok().map(|(_, r)| (*l, r)));
                 let (layer, rows) = found.ok_or_else(|| e.clone())?;
                 report.notes.push(Note { code: e.code, file: file.clone(), key: String::new(), layer, detail: e.detail.clone() });
                 (rows, layer, None)
@@ -461,7 +501,7 @@ fn assemble(d: &Dirs, base: Layer, kinds: &HashMap<&str, Kind>, report: &mut Rep
                     clean = false;
                     let later: Vec<(Layer, &Path)> = fallbacks.iter().copied().filter(|(l, _)| *l > from).collect();
                     let alt = later.iter().find_map(|(l, dir)| {
-                        let alt = cache.setting(*l, dir, file, &key)?;
+                        let alt = cache.setting(d, *l, dir, file, &key)?;
                         validate(file, &key, &alt, kinds, shipped.get(&key)).ok().map(|()| (*l, alt))
                     });
                     let (layer, alt) = alt.ok_or_else(|| err.clone())?;
@@ -484,7 +524,7 @@ fn assemble(d: &Dirs, base: Layer, kinds: &HashMap<&str, Kind>, report: &mut Rep
         && let Some((p, pfiles)) = &pristine_files
     {
         for file in pfiles {
-            let Some(rows) = cache.rows(Layer::Pristine, p, file).cloned() else { continue };
+            let Some(rows) = cache.rows(d, Layer::Pristine, p, file).cloned() else { continue };
             for (key, e) in rows {
                 if seen.contains_key(&key) || validate(file, &key, &e, kinds, None).is_err() {
                     continue;
@@ -680,7 +720,10 @@ fn block_of(text: &str, key: &str) -> Option<String> {
 /// written. Before a file's first heal its text is backed up beside it. Idempotent: a second run finds nothing to add.
 pub fn heal_file(root: &Path, file: &str, keys: &[String]) -> Result<Option<Added>, String> {
     let path = root.join(bootstrap::DEFAULTS_DIR).join(file);
-    let pristine_text = std::fs::read_to_string(root.join(bootstrap::PRISTINE_DIR).join(file)).map_err(|e| e.to_string())?;
+    let pristine_text = super::Manifest::load(root)
+        .and_then(|m| m.read_fallback(file))
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .ok_or_else(|| DefaultsError::new("io", file, "", std::io::Error::from(std::io::ErrorKind::NotFound)).to_string())?;
     let pristine: toml::Table = pristine_text.parse().map_err(|e: toml::de::Error| e.to_string())?;
     let (old, existed) = match std::fs::read_to_string(&path) {
         Ok(t) => (t, true),
@@ -969,14 +1012,15 @@ pub fn write_cache(data: &Data, path: &Path) -> std::io::Result<()> {
 /// cache exists to avoid; an atomic replace changes the inode and an in-place edit the size or modification time.
 pub fn files_print(root: &Path) -> String {
     let mut fp = fingerprint(root);
-    fp.push((root.join(bootstrap::PRISTINE_DIR), None));
-    if let Ok(rd) = std::fs::read_dir(root.join(bootstrap::PRISTINE_DIR)) {
-        let mut items: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-        items.sort();
-        for p in items {
-            let m = std::fs::metadata(&p).ok().and_then(|m| Some((m.modified().ok()?, m.len(), m.ino())));
-            fp.push((p, m));
-        }
+    let mut items = vec![super::Manifest::path(root)];
+    if let Some(manifest) = super::Manifest::load(root) {
+        items.extend(manifest.pinned_files().map(|name| root.join(bootstrap::PRISTINE_DIR).join(name)));
+    }
+    items.sort();
+    items.dedup();
+    for p in items {
+        let m = std::fs::metadata(&p).ok().and_then(|m| Some((m.modified().ok()?, m.len(), m.ino())));
+        fp.push((p, m));
     }
     let d = ring::digest::digest(&ring::digest::SHA256, format!("{fp:?}").as_bytes());
     d.as_ref()[..12].iter().map(|b| format!("{b:02x}")).collect()
@@ -1227,9 +1271,16 @@ mod tests {
         let src = crate::repo::root().join("../plugins/anti-hall").join(bootstrap::PRISTINE_DIR);
         let to = root.join(bootstrap::PRISTINE_DIR);
         std::fs::create_dir_all(&to).unwrap();
-        for e in std::fs::read_dir(src).unwrap().flatten() {
+        for e in std::fs::read_dir(src).unwrap().flatten().filter(|e| e.path().is_file()) {
             std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
         }
+        // This fixture exercises the generic fallback/heal machinery with an explicitly pinned test file.
+        let manifest = super::super::Manifest::path(&root);
+        let bytes = std::fs::read(root.join(bootstrap::DEFAULTS_DIR).join("engine.toml")).unwrap();
+        std::fs::write(to.join("engine.toml"), &bytes).unwrap();
+        let mut text = std::fs::read_to_string(&manifest).unwrap();
+        text.push_str(&format!("{}  pristine/engine.toml\n", crate::hex::sha256_hex(&bytes)));
+        std::fs::write(manifest, text).unwrap();
         root
     }
 
@@ -1432,6 +1483,15 @@ mod tests {
         let cache = root.with_extension("state").join("defaults.cache");
         write_cache(&d, &cache).unwrap();
         assert!(Lazy::open(&cache, Some(&root)).is_some(), "a fresh cache is used");
+        std::fs::write(root.join(bootstrap::PRISTINE_DIR).join("git.toml"), "stale overlay twin").unwrap();
+        assert!(Lazy::open(&cache, Some(&root)).is_some(), "ignored twins do not invalidate the cache");
+        let manifest = super::super::Manifest::path(&root);
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&manifest, format!("{text}\n")).unwrap();
+        assert!(Lazy::open(&cache, Some(&root)).is_none(), "a manifest change invalidates the cache");
+        std::fs::write(&manifest, text).unwrap();
+        let d = load_from(&root, None, None).unwrap();
+        write_cache(&d, &cache).unwrap();
         set_int(&root, "engine.toml", "daemon.queue", 17); // same size as 16: an edit the length alone does not show
         assert!(Lazy::open(&cache, Some(&root)).is_none(), "a cache older than the files is not used");
         assert!(Lazy::open(&cache, None).is_none());
