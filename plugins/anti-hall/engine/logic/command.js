@@ -1207,15 +1207,15 @@ function hostGuardCases(args) { cmdTables(); return args.cmds.map((c) => detectH
 
 function buildHostCommandReason(hit) {
   const t = hit.kind === 'consuming_read'
-    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why')]
+    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why'), ah.cfg('command.msg_hostcmd_consuming_instead')]
     : hit.kind === 'destructive'
-      ? [ah.cfg('command.msg_hostcmd_destructive_what'), ah.cfg('command.msg_hostcmd_destructive_why')]
-      : [ah.cfg('command.msg_hostcmd_focus_what'), ah.cfg('command.msg_hostcmd_focus_why')];
+      ? [ah.cfg('command.msg_hostcmd_destructive_what'), ah.cfg('command.msg_hostcmd_destructive_why'), ah.cfg('command.msg_hostcmd_destructive_instead')]
+      : [ah.cfg('command.msg_hostcmd_focus_what'), ah.cfg('command.msg_hostcmd_focus_why'), ah.cfg('command.msg_hostcmd_focus_instead')];
   return bm().blockMessage({
     guard: ah.cfg('command.hostcmd_guard'),
     what: t[0].replace('{cmd}', hit.entry),
     why: t[1],
-    instead: ah.cfg('command.msg_hostcmd_instead'),
+    instead: t[2],
     override: ah.cfg('command.msg_hostcmd_override'),
   });
 }
