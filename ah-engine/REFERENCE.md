@@ -16057,7 +16057,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_no_row` | `op {op}: not in the engine safety table (harness_ops.ops); it never runs` |  |  | An op without a row in the engine safety table: never runnable. Placeholder: {op}. |
 | `harness.err_nonscalar` | `op {op}: default of {name} is not a scalar` |  |  | A placeholder whose default is not a scalar. Placeholders: {op}, {name}. |
 | `harness.err_output` | `op {op}: output did not parse as {format}: {detail}; sample: {sample}` |  |  | An output that does not read as declared. Placeholders: {op}, {format}, {detail}, {sample}. |
-| `harness.err_owner_destructive` | `op {op}: owner-destructive, never reachable from the automatic kind {kind}` |  |  | An owner-destructive op reached by an automatic kind. Placeholders: {op}, {kind}. |
+| `harness.err_owner_destructive` | `op {op}: owner-destructive, the owner's own request only (caller: {kind})` |  |  | An owner-destructive op called by anyone but the owner (an agent, a lookup or an automatic kind). Placeholders: {op}, {kind} (the caller). |
 | `harness.err_parse` | `{file}: not a valid harness file: {detail}` |  |  | A harness file that is not valid TOML or not the schema. Placeholders: {file}, {detail}. |
 | `harness.err_passthrough` | `op {op}: passthrough arguments are not allowed for this op` |  |  | Passthrough arguments for an op the safety table does not allow them on. Placeholder: {op}. |
 | `harness.err_placeholder` | `{file}: op {op}: argv element {elem} mixes a placeholder with text (a placeho...` |  |  | An argv element that mixes a placeholder with text. Placeholders: {file}, {op}, {elem}. |
@@ -16074,6 +16074,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_untrusted` | `op {op}: held: harness {name} differs from its pristine copy or has none; the...` |  |  | An op held by the trust gate (reachable from an automatic kind, destructive_read or owner_destructive, or a lookup). Placeholders: {op}, {name}. |
 | `harness.err_version` | `{file}: schema_version {have} is not supported (this engine reads {want})` |  |  | A harness file in a format this engine does not read. Placeholders: {file}, {have}, {want}. |
 | `harness.err_version_low` | `op {op}: needs host version {want}, found {have}` |  |  | An op that needs a newer host. Placeholders: {op}, {want}, {have}. |
+| `harness.err_wait_arg` | `{file}: op {op}: wait.arg {arg} must be a placeholder of argv and unit_ms at ...` |  |  | A `wait` whose arg is no placeholder of the op's argv, or whose unit_ms is 0. Placeholders: {file}, {op}, {arg}. |
+| `harness.err_wait_missing` | `{file}: op {op}: a wait op needs a `wait` table (arg, unit_ms) or `timeout_ms...` |  |  | A wait op (the safety table marks it `wait`) with neither `wait` nor `timeout_ms`. Placeholders: {file}, {op}. |
+| `harness.err_wait_value` | `op {op}: wait argument {name} = {value} is not a whole number` |  |  | The value of a wait op's wait argument is not a whole number. Placeholders: {op}, {name}, {value}. |
 | `harness.events_file` | `harness/events.ndjson` |  |  | One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory. |
 | `harness.fail_exit` | `1` |  |  | Exit status of `harness trust` that could not record. |
 | `harness.file_ext` | `.toml` |  |  | The extension of a harness mapping file. |
@@ -16107,10 +16110,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.sub_trust` | `trust` |  |  | The subcommand that records the owner's consent for one harness file. |
 | `harness.trust_failed` | `could not record the trust: {err}` |  |  | `harness trust` could not write its record. Placeholder: {err}. |
 | `harness.trust_file` | `harness/trust.json` |  |  | The owner's trust records (harness name -> sha256 of the file the owner accepted), relative to the engine state directory. |
+| `harness.trust_not_loaded` | `harness {name}: not trusted: the {layer} copy is loaded, not the edited file ...` |  |  | `harness trust` refused: the copy that loaded is not the edited file on disk, so its hash is not what the owner reviewed. Placeholders: {name}, {layer}, {detail}. |
 | `harness.trust_ok` | `harness {name} trusted (sha256 {hash}); any edit re-arms the hold` |  |  | `harness trust` recorded. Placeholders: {name}, {hash}. |
+| `harness.trust_stale` | `the edited file is missing or changed since it loaded` |  |  | The {detail} of harness.trust_not_loaded when the edited file is missing or changed since it loaded. |
 | `harness.trust_unknown` | `no loaded harness named {name}` |  |  | `harness trust` for a name with no loaded file. Placeholder: {name}. |
 | `harness.usage` | `usage: ah-engine harness <status\|ops\|trust <name>> [--json]` |  |  | The usage line of `harness`. |
 | `harness.usage_exit` | `64` |  |  | Exit status of `harness` with a wrong argument. |
+| `harness.wait_margin_ms` | `15000` |  | ms | Added to the host wait of a wait op (its `wait` argument x unit_ms) for the call's timeout, so the host can answer after its own wait ends. |
 | `harness.word_auto` | `auto` |  |  | The harness.active word for per-call detection. |
 | `harness.word_none` | `none` |  |  | The harness.active word for no harness. |
 | `harness.word_ok` | `ok` |  |  | The outcome word of an op that succeeded. |
@@ -16119,8 +16125,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `harness_ops.deny_argv` | `--force, --delete-branch, --allow-failed-archive-hook, --run-hooks, --activat...` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. |
-| `harness_ops.ops` | `18 entries` |  |  | Per uniform op: `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops are never reachable from an automatic kind, whatever this table says. |
+| `harness_ops.deny_argv` | `--force, --delete-branch, --allow-failed-archive-hook, --run-hooks, --activat...` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
+| `harness_ops.ops` | `18 entries` |  |  | Per uniform op: `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
 
 ## Messages
 
