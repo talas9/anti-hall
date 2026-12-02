@@ -20,7 +20,7 @@ pub fn poke_argv(id: &str) -> Option<Vec<String>> {
         return None;
     }
     let head = defaults::list("devswarm_act.argv_create");
-    let verb_ok = defaults::list("devswarm_act.verbs").iter().any(|e| e.split_once(':').is_some_and(|(v, _)| v == tpl[1]));
+    let verb_ok = defaults::list("devswarm_act.verbs").iter().any(|e| e.split_once(':').is_some_and(|(v, _)| tpl.get(1).is_some_and(|t| v == *t)));
     let slot = defaults::text("devswarm_act.poke_id_slot");
     if head.first() != tpl.first() || !verb_ok || tpl.iter().filter(|w| **w == slot).count() != 1 {
         return None;
@@ -64,7 +64,7 @@ mod tests {
 
     #[test]
     fn a_legacy_command_is_noted_once_per_workspace_by_field_name_only() {
-        let home = std::env::temp_dir().join(format!("ah-pokecmd-{}", std::process::id()));
+        let home = crate::testtmp::path(format!("ah-pokecmd-{}", std::process::id()));
         let _gone = std::fs::remove_dir_all(&home); // keep: a fresh scratch dir
         note_legacy(&home, "ws-1", &["nudgeCommand"], 1);
         note_legacy(&home, "ws-1", &["nudgeCommand", "escalateCommand"], 2);

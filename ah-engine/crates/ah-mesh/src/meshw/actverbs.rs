@@ -1338,7 +1338,7 @@ mod tests {
     fn the_nudge_verb_never_runs_a_command_taken_from_a_descriptor() {
         defaults::init().unwrap();
         defaults::set_overlay(&[]); // the shipped (empty) poke template
-        let home = std::env::temp_dir().join(format!("ah-nudge-verb-{}", std::process::id()));
+        let home = crate::testtmp::path(format!("ah-nudge-verb-{}", std::process::id()));
         let _gone = std::fs::remove_dir_all(&home); // keep: a fresh scratch dir
         std::fs::create_dir_all(&home).unwrap();
         let marker = home.join("descriptor-command-ran");
