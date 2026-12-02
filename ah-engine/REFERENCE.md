@@ -1529,6 +1529,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.heavy_verbs` | `63 items` |  |  | Effective verbs that are always heavy in the main thread. |
 | `command.home_managed_dirs` | `9 items` |  |  | Directories under the home directory that hold managed tool installs: a script run from there is not work. |
 | `command.home_personal_dirs` | `.local/bin, Library, .claude/plugins` |  |  | Directories under the home directory that hold personal tools: an old script run from there is not work. |
+| `command.hostcmd_guard` | `host-command-guard` |  |  | The skip id and message id of the host-command guard (a harness other than DevSwarm: its [guards] verb lists). |
 | `command.inbox_cmd_setting` | `6 entries` |  |  | devswarm.inboxCmd: a consumer-configured command to read pending mesh messages (no default). |
 | `command.inline_other_flags` | `-e, -E` |  |  | The inline-code flags of perl, ruby and node. |
 | `command.inline_python_flags` | `-c` |  |  | The inline-code flag of the python interpreters. |
@@ -1582,6 +1583,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.msg_heavy_suite_place` | ` Run the full test suite once, in a single dedicated run, not repeatedly in t...` |  |  | Added to the allowed text of a heavy-command block: where a full test suite should run (#621). Plain words, no internal jargon. |
 | `command.msg_heavy_what` | `{kind}{detail} can't run in the main thread.` |  |  | Heading of the heavy-command block ({kind} and {detail} are the next two texts). |
 | `command.msg_heavy_why` | `Its raw output would flood the main conversation.` |  |  | Why a heavy command is blocked. |
+| `command.msg_hostcmd_consuming_what` | ``{cmd}` consumes the host's message queue.` |  |  | Heading of the consuming-read block of the host-command guard. {cmd} is the matched verb phrase. |
+| `command.msg_hostcmd_consuming_why` | `It marks messages read, so the durable inbox loses them.` |  |  | Why a consuming read is blocked. |
+| `command.msg_hostcmd_destructive_what` | ``{cmd}` is blocked.` |  |  | Heading of the destructive block of the host-command guard. {cmd} is the matched verb phrase. |
+| `command.msg_hostcmd_destructive_why` | `It removes or interrupts live work and cannot be undone.` |  |  | Why a destructive host command is blocked. |
+| `command.msg_hostcmd_focus_what` | ``{cmd}` is blocked.` |  |  | Heading of the focus-steal block of the host-command guard. {cmd} is the matched verb phrase. |
+| `command.msg_hostcmd_focus_why` | `It pulls the host window to the front and interrupts the owner.` |  |  | Why a focus-stealing host command is blocked. |
+| `command.msg_hostcmd_instead` | `read the inbox through the mesh CLI, or add a peek flag where the host has one.` |  |  | What to do instead of a blocked host command. |
+| `command.msg_hostcmd_override` | `skip the host-command guard only on the owner's explicit instruction` |  |  | The override of the host-command block. |
 | `command.msg_mailbox_allowed` | ``inbox count`, `inbox peek-primary`, `mesh read --peek`, plain `roster`.` |  |  | What stays allowed. |
 | `command.msg_mailbox_guard` | `devswarm-mailbox` |  |  | The message id of the mailbox block. |
 | `command.msg_mailbox_instead` | `report back so the main agent can drain it.` |  |  | What to do instead. |
@@ -6346,7 +6355,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `roles.json_flag` | `--json` |  |  | The output flag the command line strips before the store reader takes its id word; the self-only check strips it the same way. |
 | `roles.line_max` | `100` |  |  | Longest one-line description of a verb or guard in a skill, in characters (longer ones are cut at a word with an ellipsis; the generated reference has the full text). |
 | `roles.main_skill` | `3 entries` |  |  | The main skill: its name, its description (when to load it) and its intro line. |
-| `roles.matrix` | `67 entries` |  |  | Per engine verb: its feature area (`group`, a key of roles.groups), the roles that may run it (`roles`), the roles limited to acting on themselves (`self_only`: a --id or --workspace naming another workspace is refused) and the arguments that make a run owner-level (`owner_args`: with one of them only the roles in `owner_roles` may run it; `mesh dump` is one, it shows every workspace). Every implemented command has a row; a test fails otherwise. Owner-level work (settings changes, restore, stop, go-live and rollback, reaper kill, update, DevSwarm archive, delete, recover and merge) is main (and the Codex main seat) only. |
+| `roles.matrix` | `67 entries` |  |  | Per engine verb: its feature area (`group`, a key of roles.groups), the roles that may run it (`roles`), the roles limited to acting on themselves (`self_only`: a --id or --workspace naming another workspace is refused) and the arguments that make a run owner-level (`owner_args`: with one of them only the roles in `owner_roles` may run it; `mesh dump` is one, it shows every workspace; a row with `owner_first_word = true` matches them only against the verb, the first word once `--json` and a bare `--` are set aside, so `mesh send --message dump` is not owner-level). Every implemented command has a row; a test fails otherwise. Owner-level work (settings changes, restore, stop, go-live and rollback, reaper kill, update, DevSwarm archive, delete, recover and merge) is main (and the Codex main seat) only. |
 | `roles.msg_none` | `none` |  |  | The verb list in the note when the role may run none. |
 | `roles.msg_note` | `anti-hall engine: you are {what} (role: {role}). Engine verbs you may run: {v...` |  |  | The role note injected at SessionStart / SubagentStart. Placeholders: {role}, {what}, {verbs}, {more}, {skill}. |
 | `roles.msg_note_more` | ` (+{n} more, see the guide)` |  |  | Added to the note when the verb list was shortened. Placeholder: {n}. |
@@ -16051,6 +16060,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_derive_depth` | `op {op}: harness {name}: derive chain too deep (a loop)` |  |  | A derived op whose chain is longer than its file has ops (a loop the validator missed). Placeholders: {op}, {name}. |
 | `harness.err_error_rule` | `{file}: {at}: an error rule needs one matcher (exit, stderr_re or json_path) ...` |  |  | An error rule without exactly one matcher and a kind or map. Placeholders: {file}, {at}. |
 | `harness.err_failed` | `host call failed (status {status}): {stderr}` |  |  | A host call that failed without a matching error rule. Placeholders: {status}, {stderr}. |
+| `harness.err_guards_cli` | `{file}: [guards] has rules but no cli_verbs` |  |  | Guard rules without cli_verbs (no command to anchor them to). Placeholders: {file}. |
+| `harness.err_guards_entry` | `{file}: [guards] {key}: entry {entry} must be plain words` |  |  | An empty or blank [guards] entry, or one with a shell metacharacter or a path separator. Placeholders: {file}, {key}, {entry}. |
+| `harness.err_guards_flag` | `{file}: [guards] consuming_read_safe_flags: {entry} is not a flag` |  |  | A consuming_read_safe_flags entry that is not a flag (a word starting with a dash). Placeholders: {file}, {entry}. |
+| `harness.err_guards_key` | `{file}: [guards] {key} is not a guards key` |  |  | A [guards] key outside harness.guard_keys. Placeholders: {file}, {key}. |
 | `harness.err_ident` | `{file}: source {source}: identifier {name} may not hold a quote or a NUL` |  |  | A SQLite identifier holding a quote or NUL. Placeholders: {file}, {source}, {name}. |
 | `harness.err_identity` | `{file}: {at}: needs `env`, or `op` with `field`` |  |  | An identity or role source that names neither an env variable nor an op with a field. Placeholders: {file}, {at}. |
 | `harness.err_inactive` | `harness {name} is inactive` |  |  | A call to an inactive harness. Placeholder: {name}. |
@@ -16091,6 +16104,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.field_workspace_id` | `workspace_id` |  |  | The uniform identity field (ah.harness.identity) that holds the caller's own workspace id: what a child workspace may act on. |
 | `harness.file_ext` | `.toml` |  |  | The extension of a harness mapping file. |
 | `harness.forward_deny` | `8 items` |  |  | Glob patterns (`*` = any run) of environment names the harness seam never adds to the request-environment allowlist, whatever a harness file declares: secret-shaped names. Names in request_env.presence_only are dropped as well. Only a trusted harness file contributes names at all. |
+| `harness.guard_cli_key` | `cli_verbs` |  |  | The [guards] key that names the CLI verbs a guarded command starts with. |
+| `harness.guard_keys` | `consuming_read, consuming_read_safe_flags, destructive, focus_steal, cli_verbs` |  |  | The keys a harness file's [guards] may hold: the verb lists of the command-text guards, the safe flags of a consuming read and the CLI verbs a guarded command starts with. |
+| `harness.guard_rule_keys` | `consuming_read, destructive, focus_steal` |  |  | The [guards] keys whose entries are verb phrases a command is matched against (each needs cli_verbs). |
+| `harness.guard_safe_key` | `consuming_read_safe_flags` |  |  | The [guards] key that lists the flags making a consuming read a peek. |
 | `harness.home_prefix` | `~/` |  |  | The prefix that stands for the home directory in a harness file path. |
 | `harness.layer_edited` | `edited` |  |  | The word of the editable layer (engine/defaults/harness/). |
 | `harness.layer_lkg` | `lkg` |  |  | The word of the last-known-good layer. |

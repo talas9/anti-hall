@@ -225,6 +225,38 @@ value = "{file}: op {op}: the target {name} may not have a default"
 doc = "An op that lists its target slot in allow_dash (a target must never read as a flag). Placeholders: {file}, {op}, {name}."
 value = "{file}: op {op}: the target {name} may not be in allow_dash"
 
+[harness.guard_keys]
+doc = "The keys a harness file's [guards] may hold: the verb lists of the command-text guards, the safe flags of a consuming read and the CLI verbs a guarded command starts with."
+value = ["consuming_read", "consuming_read_safe_flags", "destructive", "focus_steal", "cli_verbs"]
+
+[harness.guard_cli_key]
+doc = "The [guards] key that names the CLI verbs a guarded command starts with."
+value = "cli_verbs"
+
+[harness.guard_safe_key]
+doc = "The [guards] key that lists the flags making a consuming read a peek."
+value = "consuming_read_safe_flags"
+
+[harness.guard_rule_keys]
+doc = "The [guards] keys whose entries are verb phrases a command is matched against (each needs cli_verbs)."
+value = ["consuming_read", "destructive", "focus_steal"]
+
+[harness.err_guards_key]
+doc = "A [guards] key outside harness.guard_keys. Placeholders: {file}, {key}."
+value = "{file}: [guards] {key} is not a guards key"
+
+[harness.err_guards_entry]
+doc = "An empty or blank [guards] entry, or one with a shell metacharacter or a path separator. Placeholders: {file}, {key}, {entry}."
+value = "{file}: [guards] {key}: entry {entry} must be plain words"
+
+[harness.err_guards_flag]
+doc = "A consuming_read_safe_flags entry that is not a flag (a word starting with a dash). Placeholders: {file}, {entry}."
+value = "{file}: [guards] consuming_read_safe_flags: {entry} is not a flag"
+
+[harness.err_guards_cli]
+doc = "Guard rules without cli_verbs (no command to anchor them to). Placeholders: {file}."
+value = "{file}: [guards] has rules but no cli_verbs"
+
 [harness.err_derive_cycle]
 doc = "An op whose derive chain comes back to an op already on it. Placeholders: {file}, {op}, {from}."
 value = "{file}: op {op}: derive chain loops back to {from}"

@@ -107,6 +107,7 @@ argv = ["--version"]                                  # devswarm_act.argv_versio
 # command-text guards: the native queue verbs an agent must not run by hand (P2b moves the guard lists here)
 consuming_read = ["workspace read-messages", "workspace monitor"]
 destructive = ["workspace delete"]
+cli_verbs = ["hivecontrol", "devswarm"]
 
 [legacy]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"

@@ -207,4 +207,46 @@ mod tests {
         reset_call();
         assert!(INFO.with(|i| i.borrow().is_none()), "a new call resolves afresh");
     }
+
+    /// L3 B5 (#1106): the host-command guard reads the serving harness's `[guards]` (orca set active in the registry) and is flag-aware.
+    #[test]
+    fn the_host_command_guard_holds_orca_consuming_reads_destructive_and_focus_verbs_and_lets_peeks_through() {
+        crate::defaults::init().unwrap();
+        let bindir = crate::testtmp::path(format!("host-guard-{}", std::process::id()));
+        std::fs::create_dir_all(&bindir).unwrap();
+        std::fs::write(bindir.join("orca"), "").unwrap();
+        let mut live = (*crate::harness::load::current()).clone();
+        live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.active = true;
+        let env: std::collections::HashMap<String, String> =
+            [("ORCA_AGENT_SESSION_ID", "s-1"), ("PATH", bindir.to_str().unwrap()), ("HOME", "/nonexistent-home")].map(|(k, v)| (k.to_string(), v.to_string())).into();
+        let guards = crate::harness::detect::for_request_static(&live, &env).guards;
+        assert!(guards.contains_key("consuming_read_safe_flags") && guards.contains_key("cli_verbs"));
+        let table = [
+            ("orca orchestration check", Some("consuming_read")),
+            ("orca orchestration check --peek", None),
+            ("orca orchestration check --all", None),
+            ("orca orchestration check --peek --wait", None),
+            ("orca orchestration check --unread", Some("consuming_read")),
+            ("orca orchestration check --ack x", Some("consuming_read")),
+            ("orca worktree rm --worktree x", Some("destructive")),
+            ("orca open", Some("focus_steal")),
+            ("orca --help", None),
+            ("orca orchestration check --help", None),
+            ("/Applications/Orca.app/Contents/Resources/bin/orca --json orchestration check", Some("consuming_read")),
+            ("bash -c 'orca worktree rm --worktree x'", Some("destructive")),
+            ("grep 'orca orchestration check' docs/KB.md", None),
+            ("echo ok; orca orchestration check", Some("consuming_read")),
+            ("orca orchestration send --to x", None),
+            ("orca worktree list", None),
+        ];
+        let cmds: Vec<&str> = table.iter().map(|(c, _)| *c).collect();
+        let got = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": cmds, "rules": guards})).expect("hostGuardCases answered");
+        for (i, (cmd, want)) in table.iter().enumerate() {
+            assert_eq!(got[i]["kind"].as_str(), *want, "{cmd}: {}", got[i]);
+        }
+        // DevSwarm's own verbs stay with the DevSwarm detectors: the generic matcher is never anchored there by the dispatch
+        let reg = crate::harness::load::current();
+        let ds = &reg.get("devswarm").unwrap().file.guards;
+        assert!(ds.get("cli_verbs").is_some_and(|v| v.iter().any(|x| x == "hivecontrol")));
+    }
 }
