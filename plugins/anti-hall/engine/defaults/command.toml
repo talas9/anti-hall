@@ -45,8 +45,8 @@ doc = "env options that take a separate value."
 value = ["-u", "-C", "-S", "-P", "--unset", "--chdir", "--split-string"]
 
 [command.xargs_value_flags]
-doc = "xargs options that take a separate value (the GNU set and BSD -J; broad_kill.xargs_value_flags is merged in at load, so its BSD -R/-S/-i/-l/-e also apply)."
-value = ["-n", "-L", "-P", "-s", "-I", "-E", "-d", "-a", "-J", "--max-args", "--max-lines", "--max-procs", "--max-chars", "--replace", "--eof", "--delimiter", "--arg-file"]
+doc = "xargs options that take the next word as their value (GNU -a -d -E -I -L -n -P -s, BSD -J -R -S, and the long forms). GNU -i, -l and -e take only an attached optional value (-i{}, -l1), never the next word, so they are not listed (git.xargs_short_opt models the same)."
+value = ["-n", "-L", "-P", "-s", "-I", "-E", "-d", "-a", "-J", "-R", "-S", "--max-args", "--max-lines", "--max-procs", "--max-chars", "--replace", "--eof", "--delimiter", "--arg-file"]
 
 [command.timeout_value_flags]
 doc = "timeout options that take a value."
