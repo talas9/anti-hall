@@ -31,6 +31,8 @@ pub const PRISTINE_DIR: &str = "engine/defaults.pristine";
 pub const PLUGIN_MANIFEST: &str = ".claude-plugin/plugin.json";
 /// The last-known-good copies of the defaults inside the state directory (one subdirectory per stamp).
 pub const LKG_DIR: &str = "defaults.lkg";
+/// Content-addressed shipped defaults, relative to the engine state directory. Needed before defaults can load.
+pub const PRISTINE_STORE_DIR: &str = "defaults.pristine.d/objects";
 /// The stamp file inside a last-known-good subdirectory: what the copy is valid for.
 pub const LKG_STAMP: &str = "STAMP";
 /// The index file inside the defaults directory.

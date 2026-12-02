@@ -9,6 +9,7 @@ pub struct Manifest {
     root: PathBuf,
     shipped: BTreeMap<String, String>,
     pinned: BTreeMap<String, String>,
+    store: Option<PathBuf>,
 }
 
 fn safe_path(path: &str) -> bool {
@@ -58,7 +59,12 @@ impl Manifest {
     /// Read a complete manifest. Malformed or duplicate entries reject the manifest in full.
     pub fn load(root: &Path) -> Option<Self> {
         let text = std::fs::read_to_string(Self::path(root)).ok()?;
-        let mut manifest = Self { root: root.to_path_buf(), shipped: BTreeMap::new(), pinned: BTreeMap::new() };
+        let mut manifest = Self {
+            root: root.to_path_buf(),
+            shipped: BTreeMap::new(),
+            pinned: BTreeMap::new(),
+            store: bootstrap::state_dir().map(|d| d.join(bootstrap::PRISTINE_STORE_DIR)),
+        };
         for line in text.lines() {
             let (sha, path) = line.split_once("  ")?;
             if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) || !safe_path(path) {
@@ -121,6 +127,43 @@ impl Manifest {
     /// Verified shipped bytes, otherwise the verified pristine twin.
     pub fn read_fallback(&self, relative: &str) -> Option<Vec<u8>> {
         self.read_shipped(relative).or_else(|| self.verified_twin(relative))
+    }
+
+    /// Paths whose metadata can change a verified fallback. Reading this list writes nothing.
+    pub fn store_files(&self) -> Vec<PathBuf> {
+        let Some(store) = &self.store else { return Vec::new() };
+        std::iter::once(store.clone()).chain(self.shipped.values().map(|sha| store.join(sha))).collect()
+    }
+
+    /// Keep only manifest-verified shipped bytes. Existing objects are verified too, so a corrupt object can be repaired from
+    /// intact shipped bytes. No object is removed, and concurrent writers publish identical bytes atomically.
+    pub fn materialize(&self) -> std::io::Result<()> {
+        self.materialize_files(false)
+    }
+
+    /// On a thin-client load, fill only sources whose shipped pristine twin is absent or invalid. Install, update and daemon
+    /// startup use [`Self::materialize`] eagerly for the complete shipped set.
+    pub fn materialize_missing_twins(&self) -> std::io::Result<()> {
+        self.materialize_files(true)
+    }
+
+    fn materialize_files(&self, missing_twins_only: bool) -> std::io::Result<()> {
+        let Some(store) = &self.store else { return Ok(()) };
+        for (relative, sha) in &self.shipped {
+            let twin_sha = self.pinned.get(relative).unwrap_or(sha);
+            if (missing_twins_only && self.read_verified(bootstrap::PRISTINE_DIR, relative, twin_sha).is_some()) || self.read_object(sha).is_some() {
+                continue;
+            }
+            let Some(bytes) = self.read_shipped(relative) else { continue };
+            std::fs::create_dir_all(store)?;
+            crate::atomic::write_styled(store.join(sha), bytes, crate::atomic::Style { bootstrap: true, ..crate::atomic::Style::default() })?;
+        }
+        Ok(())
+    }
+
+    fn read_object(&self, sha: &str) -> Option<Vec<u8>> {
+        let bytes = std::fs::read(self.store.as_ref()?.join(sha)).ok()?;
+        (crate::hex::sha256_hex(&bytes) == sha).then_some(bytes)
     }
 
     fn read_verified(&self, dir: &str, relative: &str, sha: &str) -> Option<Vec<u8>> {
