@@ -366,6 +366,13 @@ fn the_pretooluse_guard_refuses_what_a_subagent_or_a_workspace_child_may_not_run
     let (code, err) = guard("ah-engine mesh read --db x --id ws-2", json!({}), &ws);
     assert_eq!(code, 2);
     assert!(err.contains("ws-2"), "{err}");
+    // a bare workspace id is checked like the flag: another id is refused, its own and a flag value are not
+    assert_eq!(guard("ah-engine mesh read ws-1", json!({}), &ws).0, 0);
+    let (code, err) = guard("ah-engine mesh read ws-2", json!({}), &ws);
+    assert_eq!((code, err.contains("ws-2")), (2, true), "{err}");
+    assert_eq!(guard("ah-engine mesh inbox read ws-2", json!({}), &ws).0, 2);
+    assert_eq!(guard("ah-engine mesh done ws-1 --message ws-2", json!({}), &ws).0, 0);
+    assert_eq!(guard("ah-engine mesh read ws-2", json!({}), &[]).0, 0, "the main session is not limited");
     // #844 item 9: an owner-level word inside quoted text is part of that text, not an owner argument
     assert_eq!(guard("ah-engine defect report --check x --text \"this rule misfired; archive it\"", json!({}), &ws).0, 0, "quoted text");
     assert_eq!(guard("ah-engine defect report --text 'the rule | archive' && ls", json!({}), &ws).0, 0, "single-quoted, then an operator");
