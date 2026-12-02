@@ -930,7 +930,7 @@ Resolve the engine binary: `"$HOME/.anti-hall/ah-engine/bin/ah-engine"` (below w
 
 A **harness** is the host orchestrator anti-hall runs inside (DevSwarm, Orca, ...). The engine reaches a host's CLI or database only through one seam, the `ah-harness` crate, driven by data files. Nothing host-specific is compiled in.
 
-*Status at this commit: the seam, both host files, the safety table and the `harness` CLI exist. The engine's feature callers still use their own DevSwarm paths and move onto the seam in P2b (see "Planned (P2b)").*
+*Status at this commit: the seam, both host files, the safety table, the `harness` CLI, the per-request resolver, the `ah.harness` script getters and trusted env forwarding are built. Role and identity (the `roles.rs` gate, spawn context, wake watcher and the devswarm role, scorecard, child-turn and parent-gate scripts) already read through the resolver. Lifecycle, messaging/ingest/wake and supervisor recon still use their own DevSwarm paths and move onto the seam in P2b (see "Planned (P2b)").*
 
 ### The files
 
@@ -959,9 +959,21 @@ Error kinds: `unavailable`, `unsupported`, `not_found`, `refused`, `transient`, 
 
 ### Detection and selection
 
-Detection reads the request's forwarded environment and file metadata only, never starts a process. A harness is detected when any `[detect]` entry matches and it is `active` and its `kill_env` is unset (`DISABLE_ANTIHALL_DEVSWARM`, `DISABLE_ANTIHALL_ORCA`).
+Detection reads the request's forwarded environment and file metadata only, never starts a process (`for_request` in `ah-harness`, `harness/detect.rs`). Per request the resolver gives the serving harness, whether the caller is a child, its identity fields (a field only an op can answer comes from the read-only, trust-gated lookup, once per op per request) and the `[guards]` lists. Where that lookup cannot run, the answer is Primary with no identity. A harness is detected when any `[detect]` entry matches and it is `active` and its `kill_env` is unset (`DISABLE_ANTIHALL_DEVSWARM`, `DISABLE_ANTIHALL_ORCA`).
 
 `harness.active` = `auto` (default) | `none` (core anti-hall only) | `<name>`. Env override for one call: `ANTIHALL_HARNESS`. With `auto`, two detected harnesses tie only at the same detection strength (env beats file) and then give none plus a notice until one is named.
+
+### Environment forwarding
+
+A request forwards only the names the engine allows. Each loaded harness adds the names its file needs (`[env_forward]`, `[detect]`, kill and CLI-override variables, `[identity]` and `[role]` env). Only a **trusted** harness file contributes: an edited, unreviewed one forwards nothing. A name matching `harness.forward_deny` (`*TOKEN*`, `*SECRET*`, `*PAIRING*`, `*PASSWORD*`, `*_API_KEY*`, `*PRIVATE_KEY*`, `*SECRET_KEY*`, `*ACCESS_KEY*`) or `request_env.presence_only` is always dropped, whatever a file declares.
+
+### Script getters
+
+Scripts read the serving harness through `ah.harness`: `identity()` (field to value or null), `role()` (`child` or `primary`), `guards()` (the host verb lists) and `inWorkspace(path)`. All answer empty, `primary` or false when no harness serves the call. `identity()` and `role()` share one resolve per call; `guards()` and `inWorkspace()` run no op. The helpers `spawn.harness()` and `spawn.ident()` wrap them and fall back to the legacy DevSwarm variables only when no harness serves the call.
+
+### Role and identity gate
+
+The engine-verb role gate (`roles.rs`) takes "in a workspace" and the caller's own workspace id from the serving harness. A workspace child is `self_only` on some verbs (`mesh`, `proj`): a `--id` / `--workspace` (also `--id=ws` form) or a bare workspace id naming another workspace is refused, and `mesh dump` is owner-level. When a harness serves but its id field is blank, the own id is empty; no DevSwarm id is invented for another harness.
 
 ### Trust gate
 
@@ -1001,7 +1013,7 @@ Selectable only after P3 sets `active = true`. What the file already encodes:
 
 ### Planned (P2b), not built
 
-- Feature callers (lifecycle, messaging/ingest/wake, supervisor recon) routed through the seam instead of their own DevSwarm paths.
+- Feature callers (lifecycle, messaging/ingest/wake, supervisor recon; role and identity are done) routed through the seam instead of their own DevSwarm paths.
 - Uniform workspace record consumed by the engine; derive script `logic/harness/<name>-derive.js`; declarative `[sources]` replacing SQL in Rust.
-- Per-project harness record for daemon duties (no request env); JS `ah.harness(op, args)`; role/identity/path markers in the guards via the adapter.
+- Per-project harness record for daemon duties (no request env); JS `ah.harness(op, args)` (the getters are built; running an op from a script is not); the guards consuming `ah.harness.guards()` / `inWorkspace()` (no script calls them yet).
 - Orca activation and live verification (P3).
