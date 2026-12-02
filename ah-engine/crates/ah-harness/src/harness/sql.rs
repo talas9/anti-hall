@@ -9,8 +9,17 @@ use serde_json::{Map, Value};
 
 /// The SELECT a source reads, and its bound values, in order.
 pub fn select(s: &SqlSource) -> (String, Vec<String>) {
+    select_present(s, None)
+}
+
+/// [`select`] against the columns the table really has (`present`, from its `table_info`): a mapped column the database lacks
+/// (an older host schema) reads as NULL instead of failing the whole read, as the engine's app-database readers always have.
+/// `None`: every mapped column is selected.
+pub fn select_present(s: &SqlSource, present: Option<&[String]>) -> (String, Vec<String>) {
     let q = |id: &str| format!("\"{id}\"");
-    let cols: Vec<String> = s.columns.iter().map(|(field, col)| format!("{} AS {}", q(col), q(field))).collect();
+    let has = |col: &str| present.is_none_or(|p| p.iter().any(|c| c == col));
+    let cols: Vec<String> =
+        s.columns.iter().map(|(field, col)| if has(col) { format!("{} AS {}", q(col), q(field)) } else { format!("NULL AS {}", q(field)) }).collect();
     let mut sql = format!("SELECT {} FROM {}", cols.join(", "), q(&s.table));
     let binds: Vec<String> = s.where_eq.values().cloned().collect();
     if !s.where_eq.is_empty() {
@@ -37,7 +46,13 @@ pub fn read(name: &str, s: &SqlSource, env: &EnvMap) -> Result<Vec<Value>, Strin
     let path = db_path(s, env).ok_or_else(|| fail(&defaults::text("harness.err_no_db")))?;
     let conn = rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)
         .map_err(|e| fail(&e))?;
-    let (sql, binds) = select(s);
+    let present: Vec<String> = {
+        let mut info = conn.prepare(&format!("PRAGMA table_info(\"{}\")", s.table)).map_err(|e| fail(&e))?;
+        let names = info.query_map([], |r| r.get::<_, String>(1)).map_err(|e| fail(&e))?;
+        names.collect::<Result<_, _>>().map_err(|e| fail(&e))?
+    };
+    // a table the database does not have is an error (no row at all), never an all-NULL answer
+    let (sql, binds) = if present.is_empty() { select(s) } else { select_present(s, Some(&present)) };
     let mut stmt = conn.prepare(&sql).map_err(|e| fail(&e))?;
     let names: Vec<String> = stmt.column_names().map(str::to_string).collect();
     let mut rows = stmt.query(rusqlite::params_from_iter(binds.iter())).map_err(|e| fail(&e))?;
@@ -86,6 +101,11 @@ mod tests {
         let env: EnvMap = [("HARNESS_TEST_DB".to_string(), db.display().to_string())].into();
         let rows = read("ws", &s, &env).unwrap();
         assert_eq!(rows, vec![serde_json::json!({"id": "a", "title": "A"}), serde_json::json!({"id": "b", "title": "B"})]);
+        // an older schema without a mapped column: that field reads as null, the read still answers
+        let older = SqlSource { columns: BTreeMap::from([("id".into(), "id".into()), ("pr".into(), "prUrl".into())]), ..s.clone() };
+        assert_eq!(read("ws", &older, &env).unwrap(), vec![serde_json::json!({"id": "a", "pr": null}), serde_json::json!({"id": "b", "pr": null})]);
+        let gone = SqlSource { table: "nosuch".into(), ..s.clone() };
+        assert!(read("ws", &gone, &env).is_err(), "a missing table is an error");
         // a database that is not there is an error, never created
         let none: EnvMap = [("HARNESS_TEST_DB".to_string(), dir.join("absent.db").display().to_string())].into();
         assert!(read("ws", &s, &none).is_err());
