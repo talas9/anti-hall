@@ -89,7 +89,10 @@ pub fn check(role: &str, verb: &str, args: &[String], env: &RequestEnv) -> Resul
 pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness) -> Result<(), String> {
     let Some(r) = row(verb) else { return Ok(()) };
     let is_owner_arg = |a: &str| r.owner_args.iter().any(|o| *o == a);
-    let owner = if r.owner_first_word { bare_words(args).first().is_some_and(|w| is_owner_arg(w)) } else { args.iter().any(|a| is_owner_arg(a)) };
+    // `owner_first_word`: the verb is the first word once the JSON flag (which `mesh` strips before it picks its verb) and a bare `--` are
+    // set aside; a word after a flag (`mesh --id x dump`) is not the verb the mesh command runs
+    let json = defaults::text("roles.json_flag");
+    let owner = if r.owner_first_word { args.iter().find(|a| *a != json && *a != "--").is_some_and(|w| is_owner_arg(w)) } else { args.iter().any(|a| is_owner_arg(a)) };
     let owner_roles = defaults::list("roles.owner_roles");
     let allowed_list = |owner_level: bool| {
         let pool: Vec<&str> = if owner_level { r.roles.iter().copied().filter(|x| owner_roles.contains(x)).collect() } else { r.roles.clone() };

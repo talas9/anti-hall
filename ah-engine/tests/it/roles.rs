@@ -653,13 +653,21 @@ fn mesh_dump_is_owner_level_only_as_the_verb_never_as_a_word_in_another_verbs_ar
         assert!(roles::check(role, "mesh", &args(&["dump"]), &e).is_ok(), "{role}");
     }
     // the word `dump` as a message or any other argument is plain text
-    for a in [&["send", "--to", "admin", "--message", "dump"][..], &["send", "--to", "dump", "--message", "hi"], &["read", "dump"]] {
+    for a in [&["send", "--to", "admin", "--message", "dump"][..], &["send", "--to", "dump", "--message", "hi"], &["read", "dump"], &["--id", "x", "dump"]] {
         assert!(roles::check("subagent", "mesh", &args(a), &e).is_ok(), "{a:?}");
+    }
+    // the mesh command strips --json before it picks the verb, so the flag in any place (and a bare `--`) cannot hide it
+    for a in [&["--json", "dump"][..], &["dump", "--json"], &["--", "dump"], &["--json", "--", "dump"]] {
+        assert!(roles::check("subagent", "mesh", &args(a), &e).is_err(), "{a:?}");
+        assert!(roles::check("main", "mesh", &args(a), &e).is_ok(), "main {a:?}");
     }
     // the pretooluse guard reads the same rule from an agent_id payload
     let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
     let (code, err) = guard("ah-engine mesh dump", sub.clone(), &[]);
     assert_eq!(code, 2, "{err}");
-    assert_eq!(guard("ah-engine mesh send --to admin --message dump", sub, &[]).0, 0);
+    assert_eq!(guard("ah-engine mesh send --to admin --message dump", sub.clone(), &[]).0, 0);
+    for c in ["ah-engine mesh --json dump", "ah-engine mesh dump --json", "ah-engine mesh -- dump"] {
+        assert_eq!(guard(c, sub.clone(), &[]).0, 2, "{c}");
+    }
     assert_eq!(guard("ah-engine mesh dump", json!({}), &[]).0, 0, "the main session may");
 }

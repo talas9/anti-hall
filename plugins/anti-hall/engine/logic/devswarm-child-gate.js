@@ -231,7 +231,7 @@ function cgCorroborated(ctx) {
   }
   var cwd = hookProc.cwd(ctx.p), cwdReal = ah.fs.realpath(cwd) || cwd;
   if (ah.harness.inWorkspace(cwdReal)) return true; // the serving harness's own workspace markers (none serving: false)
-  var reposDir = ctx.home + '/' + ah.cfg('devswarm_gates.cg_repos_dir'); // the legacy DevSwarm layout, kept when no harness serves
+  var reposDir = ctx.home + '/' + ah.cfg('devswarm_gates.cg_repos_dir'); // the legacy DevSwarm layout, always also checked
   if (ah.fs.lstat(reposDir) === null) return false;
   var rootReal = ah.fs.realpath(reposDir) || reposDir;
   return (cwdReal + '/').indexOf(rootReal + '/') === 0;
