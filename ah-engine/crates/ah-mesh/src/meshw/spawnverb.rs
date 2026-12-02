@@ -1094,8 +1094,14 @@ fn source_note(inv: &Inv, runner: &dyn Runner, rest: &[&str]) -> Option<String> 
     };
     // the app-database SELECT of exactly these fields, built by the seam: a table or column the app lacks reads as no note
     let select = |key: &str, want: &[&str]| -> Option<crate::harness::sql::Picked> {
-        let src = crate::meshw::appdb::source(key)?;
+        let mut src = crate::meshw::appdb::source(key)?;
         let have = crate::harness::sql::table_columns(&conn, &src.table).ok()?;
+        // This reader historically used SQLite's ASCII case-insensitive identifier matching.
+        for column in src.columns.values_mut() {
+            if let Some(actual) = have.iter().find(|actual| actual.eq_ignore_ascii_case(column)) {
+                column.clone_from(actual);
+            }
+        }
         crate::harness::sql::pick(&src, want, &have, &[]).filter(|p| p.fields.len() == want.len())
     };
     let repos: Vec<(String, Option<String>)> = {
