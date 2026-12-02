@@ -100,6 +100,14 @@ value = "none"
 doc = "The search-path variable a harness CLI name is looked up on."
 value = "PATH"
 
+[harness.role_child]
+doc = "The role name a caller inside a child workspace reports (ah.harness.role)."
+value = "child"
+
+[harness.role_primary]
+doc = "The role name the Primary (and any caller no harness serves) reports (ah.harness.role)."
+value = "primary"
+
 # ---- running an op ------------------------------------------------------------------------------------------------------
 
 [harness.default_timeout_ms]

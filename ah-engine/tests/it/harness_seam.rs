@@ -79,3 +79,54 @@ fn the_renderer_refuses_dash_values_where_todays_fill_passed_them() {
     assert!(render(&Table::current(), "workspace.set_title", ds.file.ops.get("workspace.set_title").unwrap(), &a, &[]).is_err());
     assert_eq!(ds_fill("devswarm_act.argv_title", &[("branch", "b"), ("title", "-x")]).last().map(String::as_str), Some("-x"));
 }
+
+fn request_env(pairs: &[(&str, &str)]) -> std::collections::HashMap<String, String> {
+    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([("HOME".to_string(), "/nonexistent-home".to_string())]).collect()
+}
+
+/// The request-env resolver (`for_request`) says what the command-line role gate (`roles::role_from_env`) says today for a
+/// DevSwarm child and a Primary, reports the declared identity, and gives Orca only while its file is active.
+#[test]
+fn the_request_resolver_matches_todays_role_and_resolves_orca_only_when_active() {
+    use ah_engine::harness::detect::for_request;
+    use ah_engine::reqenv::RequestEnv;
+    ah_engine::init();
+    defaults::init().unwrap();
+    let reg = ah_engine::harness::load::load_from(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"), None);
+    let role_of = |pairs: &[(&str, &str)]| ah_engine::roles::role_from_env(&RequestEnv::from_pairs(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string()))));
+    let child = [("DEVSWARM_BUILDER_ID", "b-1"), ("DEVSWARM_REPO_ID", "r-1"), ("DEVSWARM_SOURCE_BRANCH", "feat/x"), ("DEVSWARM_BUILDER_TERMINAL_ID", "t-1")];
+    let primary = [("DEVSWARM_BUILDER_ID", "b-0"), ("DEVSWARM_REPO_ID", "r-1"), ("DEVSWARM_SOURCE_BRANCH", "")];
+    for (pairs, want_child) in [(&child[..], true), (&primary[..], false)] {
+        let r = for_request(&reg, &request_env(pairs));
+        assert_eq!(r.name.as_deref(), Some("devswarm"));
+        assert_eq!(r.is_child, role_of(pairs) == "workspace", "same child/primary answer as roles.rs");
+        assert_eq!(r.is_child, want_child);
+        assert_eq!(r.role(), if want_child { "child" } else { "primary" });
+        assert_eq!(r.identity["workspace_id"].as_deref(), pairs.iter().find(|(k, _)| *k == "DEVSWARM_BUILDER_ID").map(|(_, v)| *v));
+    }
+    let r = for_request(&reg, &request_env(&child));
+    assert_eq!((r.identity["repo_id"].as_deref(), r.identity["terminal_id"].as_deref()), (Some("r-1"), Some("t-1")));
+    assert!(r.in_workspace("/Users/x/.devswarm/repos/y/z") && !r.in_workspace("/Users/x/code"));
+    assert_eq!(r.guards, reg.get("devswarm").unwrap().file.guards);
+    // no harness evidence: none, Primary, nothing inside a workspace
+    let none = for_request(&reg, &request_env(&[]));
+    assert_eq!((none.name.clone(), none.is_child, none.in_workspace("/Users/x/.devswarm/repos/y")), (None, false, false));
+    // the kill variable switches a harness off, also when a setting names it
+    assert_eq!(for_request(&reg, &request_env(&[("DEVSWARM_SOURCE_BRANCH", "b"), ("DISABLE_ANTIHALL_DEVSWARM", "1")])).name, None);
+    assert_eq!(for_request(&reg, &request_env(&[("ANTIHALL_HARNESS", "devswarm"), ("DISABLE_ANTIHALL_DEVSWARM", "1")])).name, None);
+    assert_eq!(for_request(&reg, &request_env(&[("ANTIHALL_HARNESS", "none"), ("DEVSWARM_SOURCE_BRANCH", "b")])).name, None, "none = core only");
+
+    // an Orca chat: orca.toml ships inactive, so auto finds nothing; active, the same environment resolves to it
+    let orca_env = request_env(&[("ORCA_AGENT_SESSION_ID", "s-1"), ("ORCA_STRUCTURED_SESSION", "1"), ("ORCA_ENVIRONMENT", "")]);
+    assert_eq!(for_request(&reg, &orca_env).name, None, "inactive orca is never resolved");
+    assert_eq!(for_request(&reg, &request_env(&[("ANTIHALL_HARNESS", "orca"), ("ORCA_AGENT_SESSION_ID", "s-1")])).name, None, "naming an inactive harness does not turn it on");
+    let mut live = reg.clone();
+    let o = live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
+    o.file.harness.active = true;
+    let r = for_request(&live, &orca_env);
+    assert_eq!(r.name.as_deref(), Some("orca"));
+    assert!(!r.is_child, "no op answers here, so the Primary");
+    assert_eq!(r.identity["session_id"].as_deref(), Some("s-1"));
+    assert_eq!(r.identity["project_key"], None, "an op-sourced field is absent: no op runs");
+    assert_eq!(r.identity["environment"].as_deref(), Some("local"), "set-but-empty means local (a chat), no op needed");
+}

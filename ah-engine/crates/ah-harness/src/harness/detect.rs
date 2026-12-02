@@ -2,7 +2,7 @@
 //! forwarded for this call), never the daemon's own environment, and nothing here starts a process: detection is env reads and
 //! file metadata; a field that needs an op is asked of the caller's `lookup` (which may run the op, or answer from a cache).
 use super::load::Registry;
-use super::schema::{Bin, Cond, File, Source};
+use super::schema::{Bin, Cond, File, Paths, Source};
 use crate::{bootstrap, defaults};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -180,8 +180,11 @@ pub fn is_child(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> bool {
 
 /// Whether `path` lies inside a child workspace of harness `f`.
 pub fn in_workspace(f: &File, path: &str) -> bool {
-    f.paths.workspace_root_markers.iter().any(|m| path.contains(m.as_str()))
-        || f.paths.workspace_root_regex.iter().any(|re| regex::Regex::new(re).is_ok_and(|re| re.is_match(path)))
+    paths_contain(&f.paths, path)
+}
+
+fn paths_contain(p: &Paths, path: &str) -> bool {
+    p.workspace_root_markers.iter().any(|m| path.contains(m.as_str())) || p.workspace_root_regex.iter().any(|re| regex::Regex::new(re).is_ok_and(|re| re.is_match(path)))
 }
 
 /// The union of the environment names every loaded harness needs forwarded (detect, identity, role, bin override,
@@ -201,6 +204,62 @@ pub fn forward_names(reg: &Registry) -> Vec<String> {
     out.sort();
     out.dedup();
     out
+}
+
+/// What one request's harness says about the caller (plan §5): everything a consumer needs without knowing a host's name.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RequestHarness {
+    /// The harness that serves the call (None: core anti-hall only, or a tie).
+    pub name: Option<String>,
+    /// More than one harness matched equally and no setting names one (empty otherwise).
+    pub tie: Vec<String>,
+    /// Whether the caller is a child workspace (false when no harness serves the call: the Primary).
+    pub is_child: bool,
+    /// The identity fields the harness file declares (a field only an op can answer is None here: no op runs).
+    pub identity: std::collections::BTreeMap<String, Option<String>>,
+    /// The host verb lists of the harness's `[guards]`.
+    pub guards: std::collections::BTreeMap<String, Vec<String>>,
+    paths: Paths,
+}
+
+impl RequestHarness {
+    /// `child` or `primary` (the role names of the seam: an unknown role is the Primary).
+    pub fn role(&self) -> &'static str {
+        if self.is_child { defaults::text("harness.role_child") } else { defaults::text("harness.role_primary") }
+    }
+
+    /// Whether `path` lies inside a child workspace of the serving harness (false with none).
+    pub fn in_workspace(&self, path: &str) -> bool {
+        self.name.is_some() && paths_contain(&self.paths, path)
+    }
+}
+
+/// The harness of one request: `harness.active` (auto | none | a name) and each harness's kill variable decide which serves it,
+/// then role, identity and guards are read from its file. Read-only: the seam has no read-only op caller yet, so the lookup
+/// answers nothing and a field or condition that needs an op is absent / false (the Primary, per the fixed role rule).
+pub fn for_request(reg: &Registry, env: &EnvMap) -> RequestHarness {
+    let (name, tie) = match resolve(reg, env) {
+        Resolution::Use(n) => (Some(n), Vec::new()),
+        Resolution::None => (None, Vec::new()),
+        Resolution::Tie(names, _) => (None, names),
+    };
+    // a harness named by the setting is still switched off by its own kill variable
+    let h = name.as_deref().and_then(|n| reg.get(n)).filter(|h| h.file.detect.kill_env.as_deref().is_none_or(|k| nonblank(env, k).is_none()));
+    let Some(h) = h else { return RequestHarness { tie, ..RequestHarness::default() } };
+    let none: Lookup<'_> = &|_, _| None;
+    RequestHarness {
+        name: Some(h.name.clone()),
+        tie,
+        is_child: is_child(&h.file, env, none),
+        identity: identity(&h.file, env, none),
+        guards: h.file.guards.clone(),
+        paths: h.file.paths.clone(),
+    }
+}
+
+/// [`for_request`] on the running plugin's harnesses.
+pub fn for_request_current(env: &EnvMap) -> RequestHarness {
+    for_request(&super::load::current(), env)
 }
 
 #[cfg(test)]

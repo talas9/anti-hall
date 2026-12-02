@@ -8,6 +8,8 @@
 //! | `meshSeat(cwd, session, now)` | the seat verdict `{state, id, worktree, holder, handover, stale, reason?, descriptorPath?, evidence?}` (read-only) |
 //! | `meshAdoptSeat(cwd, session, now, realDevswarm)` | `{verdict, adopted}`: the seat taken over from a closed holder (or registered for the first time under real DevSwarm) through `register-primary` |
 //! | `fileExec(rel)` | marks a file under the script write root executable (a stable launcher) |
+//! | `harnessInfo()` | the harness serving this request `{name, tie, isChild, role, identity, guards}` (read-only: no op runs, #1106) |
+//! | `harnessInWorkspace(path)` | whether `path` lies inside a child workspace of the serving harness |
 use super::host::with_settings;
 use crate::checks::guardkit::ojson::OVal;
 use crate::defaults;
@@ -91,6 +93,14 @@ fn exec_bit(rel: &str) -> bool {
     .unwrap_or(false)
 }
 
+/// `harnessInfo`: the request's harness (read-only; a daemon-side registry read, no process).
+fn harness_info() -> rquickjs::Result<String> {
+    with_settings(|st| {
+        let r = crate::harness::detect::for_request_current(&st.env);
+        json!({"name": r.name, "tie": r.tie, "isChild": r.is_child, "role": r.role(), "identity": r.identity, "guards": r.guards}).to_string()
+    })
+}
+
 /// Install the functions on `h`.
 pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set(
@@ -110,6 +120,11 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
                 Err(d) => unsure(&d.0),
             })
         })?,
+    )?;
+    h.set("harnessInfo", Function::new(c.clone(), || harness_info())?)?;
+    h.set(
+        "harnessInWorkspace",
+        Function::new(c.clone(), |path: String| -> rquickjs::Result<bool> { with_settings(|st| crate::harness::detect::for_request_current(&st.env).in_workspace(&path)) })?,
     )?;
     h.set("fileExec", Function::new(c.clone(), |rel: String| -> rquickjs::Result<bool> { Ok(exec_bit(&rel)) })?)?;
     Ok(())
