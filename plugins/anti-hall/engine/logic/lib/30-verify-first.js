@@ -7,8 +7,7 @@ var vf = {
     return ah.env.get(e.name) === e.on;
   },
   childWorkspace: function () {
-    var v = ah.env.get(ah.cfg('verify_first.child_branch_env'));
-    return v !== null && v.trim() !== '';
+    return spawn.childWorkspace(ah.cfg('verify_first.child_branch_env'));
   },
   // `detectPlatform(payload) === 'codex'`: a non-empty turn_id, or a Codex rollout / `.codex` transcript path.
   codexPayload: function (p) {
@@ -39,10 +38,9 @@ var vf = {
     var mode = ah.settings.enum('verify_first.sw_supervisor_mode'), active;
     if (mode === 'off') active = false;
     else if (mode === 'on') active = true;
-    else { var repo = ah.env.get(ah.cfg('verify_first.env_devswarm_repo')); active = repo !== null && repo.trim() !== ''; }
+    else active = spawn.repoMarked(ah.cfg('verify_first.env_devswarm_repo'));
     if (!active) return false;
-    var src = ah.env.get(ah.cfg('verify_first.env_devswarm_source_branch'));
-    if (src !== null && src.trim() !== '') return false;
+    if (spawn.childWorkspace(ah.cfg('verify_first.env_devswarm_source_branch'))) return false;
     return ah.settings.bool('verify_first.sw_dispatch_tier_text');
   },
   // The DevSwarm Primary dispatch-tier text gate (`primaryTierTextOn` / `noWorkspaceRepo` of hooks/lib): true = the text applies, false =

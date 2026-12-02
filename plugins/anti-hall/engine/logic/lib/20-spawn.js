@@ -25,8 +25,31 @@ var spawn = {
     var mode = ah.settings.enum('spawn_ctx.supervisor_setting').trim().toLowerCase();
     if (mode === 'off') return false;
     if (mode === 'on') return true;
-    var repo = ah.env.get(ah.cfg('spawn_ctx.devswarm_repo_env'));
-    return repo !== null && repo.trim() !== '';
+    return spawn.repoMarked(ah.cfg('spawn_ctx.devswarm_repo_env'));
+  },
+  // The harness serving this request (#1106): { child, identity }, or null when ah.harness is missing or no harness serves the call (a served
+  // harness lists every field it declares, so an empty identity means none). Callers then read the legacy variables, which stay readable.
+  harness: function () {
+    try {
+      if (typeof ah.harness === 'undefined' || ah.harness === null) return null;
+      var id = ah.harness.identity();
+      if (id === null || typeof id !== 'object' || Object.keys(id).length === 0) return null;
+      return { child: ah.harness.role() === ah.cfg('harness.role_child'), identity: id };
+    } catch (e) { return null; }
+  },
+  // Whether the caller is in a child workspace: the serving harness's role, else the legacy variable `legacyEnv` (non-blank after trimming).
+  // A source branch that is only whitespace stays "not a child" here, as it always has (the harness file's own rule counts it).
+  childWorkspace: function (legacyEnv) {
+    var legacy = ah.env.get(legacyEnv), h = spawn.harness();
+    if (h === null) return legacy !== null && legacy.trim() !== '';
+    return h.child && !(legacy !== null && legacy !== '' && legacy.trim() === '');
+  },
+  // Whether the session carries a repository id: the serving harness's uniform field, else the legacy variable `legacyEnv` (non-blank after trimming).
+  repoMarked: function (legacyEnv) {
+    var h = spawn.harness();
+    if (h === null) { var v = ah.env.get(legacyEnv); return v !== null && v.trim() !== ''; }
+    var r = h.identity[ah.cfg('harness.field_repo_id')];
+    return typeof r === 'string' && r.trim() !== '';
   },
   // `sanitizeSessionId`: only letters, digits, `_` and `-` survive; the unknown-session name when nothing is left.
   sanitize: function (raw) {
