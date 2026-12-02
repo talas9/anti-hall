@@ -10,6 +10,8 @@
 #   - msg.ack and terminal.* are deferred;
 #   - held = an ok outcome plus a parse warning.
 
+mailbox_identity = ["terminal_handle", "session_id"]
+
 [harness]
 name = "orca"
 schema_version = 1
@@ -148,7 +150,7 @@ parse = { format = "json", ok_when = "ok", rows = "result.agents[]", map = { ses
 target = "{mailbox}"
 argv = ["orchestration", "check", "--peek", "--terminal", "{mailbox}", "--json"]
 timeout_ms = 10000
-parse = { format = "json", ok_when = "ok", rows = "result.messages[]", map = { id = "id", type = "type", from = "from", to = "to", subject = "subject", body = "body", priority = "priority", for_item = "forItem", payload = "payload" } }
+parse = { format = "json", ok_when = "ok", rows = "result.messages[]", map = { id = "id", type = "type", kind = "type", from = "from", to = "to", subject = "subject", body = "body", message = "body", priority = "priority", for_item = "forItem", payload = "payload" } }
 
 [ops."msg.count"]
 derive = { op = "msg.peek", count_rows = true }

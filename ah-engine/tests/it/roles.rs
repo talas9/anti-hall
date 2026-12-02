@@ -264,6 +264,25 @@ fn a_workspace_child_own_id_is_the_serving_harness_field_never_the_legacy_variab
     assert!(m.contains("legacy") && !m.contains("ignored"), "{m}");
 }
 
+#[test]
+fn an_orca_child_self_only_guard_uses_its_mapped_mesh_digest() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let e = env(&[("HOME", "/h"), ("DEVSWARM_BUILDER_ID", "legacy")]);
+    let own = ah_engine::harness::load::sha256_hex(b"repo::child");
+    let foreign = ah_engine::harness::load::sha256_hex(b"repo::sibling");
+    let mut h = served(Some("orca"), Some("raw-worktree-id"));
+    h.child_identity_field = Some("mesh_workspace_id".to_string());
+    h.identity.insert("mesh_workspace_id".to_string(), Some(own.clone()));
+    for target in [&["read", "--id", own.as_str()][..], &["read", own.as_str()], &["read", &format!("--id={own}")]] {
+        assert!(roles::check_for("workspace", "mesh", &args(target), &e, &h).is_ok(), "{target:?}");
+    }
+    for target in [&["read", "--id", foreign.as_str()][..], &["read", foreign.as_str()], &["read", "--id", "raw-worktree-id"], &["read", "--id", "legacy"]] {
+        let message = roles::check_for("workspace", "mesh", &args(target), &e, &h).unwrap_err();
+        assert!(message.contains(&own), "{target:?}: {message}");
+    }
+}
+
 /// Run the built binary with a clean environment.
 fn run(argv: &[&str], extra: &[(&str, &str)], stdin: &str) -> (i32, String, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-{}", std::process::id()));

@@ -28,6 +28,8 @@ pub struct Open {
     pub ts: Option<i64>,
     /// The reader's worktree, when recorded.
     pub worktree: Option<String>,
+    /// The producing harness, when a host-specific decoder is required.
+    pub harness: Option<String>,
 }
 
 fn q(s: &str) -> String {
@@ -86,9 +88,14 @@ pub fn new_entry_id(now: i64) -> String {
 
 /// `appendBatch`: durable (fsynced) on return. `entry` reuses an id (an absorbed spill).
 pub fn append_batch(file: &Path, raw: &str, now: i64, worktree: Option<&str>, entry: Option<&str>) -> std::io::Result<String> {
+    append_batch_for_harness(file, raw, now, worktree, entry, None)
+}
+
+fn append_batch_for_harness(file: &Path, raw: &str, now: i64, worktree: Option<&str>, entry: Option<&str>, harness: Option<&str>) -> std::io::Result<String> {
     let e = entry.map_or_else(|| new_entry_id(now), str::to_string);
     let wt = worktree.filter(|w| !w.is_empty()).map(|w| format!(",\"worktree\":{}", q(w))).unwrap_or_default();
-    fsync_append(file, &format!("{{\"t\":\"batch\",\"e\":{},\"ts\":{now},\"raw\":{}{wt}}}\n", q(&e), q(raw)))?;
+    let host = harness.map(|h| format!(",\"harness\":{}", q(h))).unwrap_or_default();
+    fsync_append(file, &format!("{{\"t\":\"batch\",\"e\":{},\"ts\":{now},\"raw\":{}{wt}{host}}}\n", q(&e), q(raw)))?;
     Ok(e)
 }
 
@@ -127,6 +134,7 @@ pub fn pending(file: &Path) -> std::io::Result<Vec<Open>> {
                         raw: rec["raw"].as_str().unwrap_or_default().to_string(),
                         ts: rec["ts"].as_i64(),
                         worktree: rec["worktree"].as_str().filter(|w| !w.is_empty()).map(str::to_string),
+                        harness: rec.get("harness").and_then(Value::as_str).map(str::to_string),
                     },
                 );
             }
@@ -191,18 +199,24 @@ fn write_new(path: &Path, body: &str) -> std::io::Result<()> {
 
 /// `captureRaw`: the one write path for bytes a destructive read just returned.
 pub fn capture_raw(file: &Path, raw: &str, now: i64, worktree: Option<&str>) -> Capture {
-    let mut why = match append_batch(file, raw, now, worktree, None) {
+    capture_raw_for_harness(file, raw, now, worktree, None)
+}
+
+/// Capture a host-specific payload together with the decoder needed for replay.
+pub fn capture_raw_for_harness(file: &Path, raw: &str, now: i64, worktree: Option<&str>, harness: Option<&str>) -> Capture {
+    let host = harness.map(|h| format!(",\"harness\":{}", q(h))).unwrap_or_default();
+    let mut why = match append_batch_for_harness(file, raw, now, worktree, None, harness) {
         Ok(e) => return Capture::Wal(e),
         Err(e) => e.to_string(),
     };
     let rec = |extra: &str| {
-        format!("{{\"e\":{},\"ts\":{now},\"raw\":{},\"worktree\":{}{extra}}}", q(&new_entry_id(now)), q(raw), worktree.map_or("null".to_string(), q))
+        format!("{{\"e\":{},\"ts\":{now},\"raw\":{},\"worktree\":{}{host}{extra}}}", q(&new_entry_id(now)), q(raw), worktree.map_or("null".to_string(), q))
     };
     let dir = spill_dir(file);
     let spilled = std::fs::create_dir_all(&dir).and_then(|()| {
         let e = new_entry_id(now);
         let out = dir.join(format!("{e}{}", defaults::text("devswarm_ingest.json_suffix")));
-        write_new(&out, &format!("{{\"e\":{},\"ts\":{now},\"raw\":{},\"worktree\":{}}}", q(&e), q(raw), worktree.map_or("null".to_string(), q))).map(|()| out)
+        write_new(&out, &format!("{{\"e\":{},\"ts\":{now},\"raw\":{},\"worktree\":{}{host}}}", q(&e), q(raw), worktree.map_or("null".to_string(), q))).map(|()| out)
     });
     match spilled {
         Ok(p) => return Capture::Spilled(p, why),
@@ -262,8 +276,15 @@ pub fn absorb_spill(file: &Path, now: i64) -> Result<usize, String> {
                 .split('\n')
                 .any(|l| serde_json::from_str::<Value>(l).is_ok_and(|r| r["t"] == "batch" && r["e"] == e));
             if !already {
-                append_batch(file, rec["raw"].as_str().unwrap_or_default(), rec["ts"].as_i64().unwrap_or(now), rec["worktree"].as_str(), Some(e))
-                    .map_err(|e| e.to_string())?;
+                append_batch_for_harness(
+                    file,
+                    rec.get("raw").and_then(Value::as_str).unwrap_or_default(),
+                    rec.get("ts").and_then(Value::as_i64).unwrap_or(now),
+                    rec.get("worktree").and_then(Value::as_str),
+                    Some(e),
+                    rec.get("harness").and_then(Value::as_str),
+                )
+                .map_err(|e| e.to_string())?;
             }
             let mut to = p.clone().into_os_string();
             to.push(defaults::text("devswarm_ingest.absorbed_suffix"));
@@ -328,5 +349,33 @@ pub fn maybe_rotate(file: &Path, now: i64) {
     let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     if std::fs::create_dir_all(&dir).is_ok() {
         crate::discard::harmless(std::fs::rename(file, dir.join(format!("{stem}.{now}{}", defaults::text("devswarm_ingest.wal_suffix"))))); // keep: housekeeping only
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn orca_producer_survives_spill_absorption() {
+        crate::defaults::init().unwrap();
+        let root = crate::testtmp::path(format!("wal-orca-spill-{}", std::process::id()));
+        let file = root.join("wal/pull-reader.ndjson");
+        std::fs::create_dir_all(&file).unwrap();
+        let raw = r#"{"ok":true,"result":{"messages":[{"body":"spilled"}]}}"#;
+        let producer = defaults::text("mesh_write.orca_harness");
+        let Capture::Spilled(spill, _) = capture_raw_for_harness(&file, raw, 1, Some("worktree"), Some(producer)) else {
+            panic!("expected spill after WAL append fails");
+        };
+        let record: Value = serde_json::from_str(&std::fs::read_to_string(&spill).unwrap()).unwrap();
+        assert_eq!(record.get("harness").and_then(Value::as_str), Some(producer));
+        std::fs::rename(&file, root.join("blocked-wal-directory")).unwrap();
+        assert_eq!(absorb_spill(&file, 2).unwrap(), 1);
+        let entries = pending(&file).unwrap();
+        assert_eq!(entries.len(), 1);
+        let entry = entries.first().unwrap();
+        assert_eq!(entry.raw, raw);
+        assert_eq!(entry.harness.as_deref(), Some(producer));
+        assert_eq!(entry.worktree.as_deref(), Some("worktree"));
     }
 }

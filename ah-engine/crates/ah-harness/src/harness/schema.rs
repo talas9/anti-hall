@@ -21,6 +21,9 @@ pub struct File {
     /// Uniform identity field -> where it comes from.
     #[serde(default)]
     pub identity: BTreeMap<String, Source>,
+    /// Native mailbox identity fields, tried in order.
+    #[serde(default)]
+    pub mailbox_identity: Vec<String>,
     /// When the caller is a child (not the Primary).
     #[serde(default)]
     pub role: Role,

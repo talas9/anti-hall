@@ -241,8 +241,10 @@ fn parse_count(raw: &str) -> f64 {
 
 /// Bind both native message operations to the caller's mailbox.
 fn native_message_op(inv: &Inv, op: &str) -> hivecontrol::Full {
-    // Terminal callers name their handle. Chats use their session id, with their forwarded environment proving the caller.
-    let mailbox = hivecontrol::identity_of(&inv.env, "terminal_handle").or_else(|| hivecontrol::identity_of(&inv.env, "session_id")).unwrap_or_default();
+    let mailbox = hivecontrol::harness_for(&inv.env)
+        .filter(|h| h.name == defaults::text("mesh_write.orca_harness"))
+        .and_then(|h| h.file.mailbox_identity.iter().find_map(|field| hivecontrol::identity_of(&inv.env, field)))
+        .unwrap_or_default();
     hivecontrol::op_full(op, &[("mailbox", &mailbox)], &inv.env, Some(&inv.cwd), Caller::Agent)
 }
 
@@ -1003,34 +1005,23 @@ fn is_wake_message_for(m: &OVal, registry: &[(String, String)], fallback_sender:
 
 /// Re-read a harness envelope for fresh delivery and WAL replay. Legacy payloads retain their original bytes.
 fn normalized_pull_raw(p: &Plan, raw: &str) -> Option<String> {
+    normalized_pull_raw_for(p.native_harness.as_ref(), raw)
+}
+
+fn normalized_pull_raw_for(h: Option<&crate::harness::Harness>, raw: &str) -> Option<String> {
     if import::parse_batch(raw).recognized {
         return None;
     }
-    let h = p.native_harness.as_ref()?;
+    let h = h?;
     if h.name != defaults::text("mesh_write.orca_harness") {
         return None;
     }
     let parse = h.file.ops.get(defaults::text("mesh_write.op_msg_peek"))?.parse.as_ref()?;
     let parsed = crate::harness::parse::parse(&h.file, parse, raw).ok()?;
-    if !parsed.ok || parsed.rows.is_empty() {
+    if !parsed.ok {
         return None;
     }
-    let rows: Vec<_> = parsed
-        .rows
-        .into_iter()
-        .map(|mut row| {
-            if let Some(fields) = row.as_object_mut() {
-                if let Some(body) = fields.get("body").cloned() {
-                    fields.insert(defaults::text("devswarm_ingest.body_key").into(), body);
-                }
-                if let Some(kind) = fields.get("type").cloned() {
-                    fields.insert(defaults::text("mesh_write.field_kind").into(), kind);
-                }
-            }
-            row
-        })
-        .collect();
-    serde_json::to_string(&rows).ok()
+    serde_json::to_string(&parsed.rows).ok()
 }
 
 /// What ingesting `raws` in order (the open batches, then the new one) would make of the LAST one: its imported and duplicate
@@ -1051,7 +1042,11 @@ pub(crate) fn preview(p: &Plan, raws: &[&str]) -> (usize, usize, usize) {
 /// hash) and fsync it, then the best-effort store feed. `Err` when the durable append fails (the WAL entry then stays pending).
 fn ingest_raw(inv: &Inv, p: &Plan, raw: &str, at: &dyn Fn(&str)) -> Result<Ingested, String> {
     let normalized = normalized_pull_raw(p, raw);
-    let payload = normalized.as_deref().unwrap_or(raw);
+    ingest_normalized_raw(inv, p, raw, normalized.as_deref(), at)
+}
+
+fn ingest_normalized_raw(inv: &Inv, p: &Plan, raw: &str, normalized: Option<&str>, at: &dyn Fn(&str)) -> Result<Ingested, String> {
+    let payload = normalized.unwrap_or(raw);
     let batch = import::parse_batch(payload);
     let mut seen = inbox_hashes(&p.inbox).inspect_err(|why| {
         crate::metrics::bump("mesh_descriptor_read_skipped", &[("site", defaults::text("mesh_write.site_pull_inbox")), ("reason", why.as_str())]);
@@ -1205,12 +1200,35 @@ pub(crate) fn lock_params() -> nodelock::Params {
     pull_lock_params()
 }
 
+/// Decode a pending batch using its producer. Unlabelled batches use the legacy DevSwarm payload.
+fn ingest_pending(inv: &Inv, p: &Plan, entry: &wal::Open, at: &dyn Fn(&str)) -> Result<Ingested, String> {
+    let normalized = match entry.harness.as_deref() {
+        None => None,
+        Some(name) => {
+            let registry = crate::harness::load::current_readonly();
+            let harness = registry.get(name).ok_or_else(|| name.to_string())?;
+            harness.file.ops.get(defaults::text("mesh_write.op_msg_peek")).and_then(|op| op.parse.as_ref()).ok_or_else(|| name.to_string())?;
+            if import::parse_batch(&entry.raw).recognized {
+                None
+            } else {
+                Some(normalized_pull_raw_for(Some(harness), &entry.raw).ok_or_else(|| name.to_string())?)
+            }
+        }
+    };
+    ingest_normalized_raw(inv, p, &entry.raw, normalized.as_deref(), at)
+}
+
+fn capture_native(p: &Plan, raw: &str, now: i64, worktree: &str) -> wal::Capture {
+    let producer = p.native_harness.as_ref().filter(|h| h.name == defaults::text("mesh_write.orca_harness")).map(|h| h.name.as_str());
+    wal::capture_raw_for_harness(&p.wal, raw, now, Some(worktree), producer)
+}
+
 /// REPLAY FIRST: every batch a previous pull captured but never closed is ingested (inbox, store) and closed before any new
 /// destructive read. `Err` when an ingest or a close failed: the rest
 /// stays pending and nothing further is read.
 pub(crate) fn replay_pending(inv: &Inv, p: &Plan, at: &dyn Fn(&str)) -> Result<(), ()> {
     for entry in &p.pending {
-        let Ok(r) = ingest_raw(inv, p, &entry.raw, at) else { return Err(()) };
+        let Ok(r) = ingest_pending(inv, p, entry, at) else { return Err(()) };
         let raw_t = js_trim(&entry.raw);
         let empty = r.parsed == 0 && !raw_t.is_empty() && raw_t != defaults::text("mesh_write.empty_array");
         at("close:before");
@@ -1271,7 +1289,7 @@ pub(crate) fn capture_fresh(inv: &Inv, p: &Plan, worktree: &str, at: &dyn Fn(&st
     at("read:after");
     let (mut entry, mut wal_error) = (None, false);
     if !r.raw.is_empty() {
-        match wal::capture_raw(&p.wal, &r.raw, inv.now, Some(worktree)) {
+        match capture_native(p, &r.raw, inv.now, worktree) {
             wal::Capture::Wal(e) => entry = Some(e),
             _ => wal_error = true,
         }
@@ -1350,7 +1368,7 @@ fn adopt_foreign(inv: &Inv, p: &Plan, worktree: &str) -> Vec<(PathBuf, wal::Open
 /// nothing further is read.
 fn replay_entries(inv: &Inv, p: &Plan, entries: &[(PathBuf, wal::Open)]) -> Result<(), String> {
     for (file, b) in entries {
-        let r = ingest_raw(inv, p, &b.raw, &|_| {})?;
+        let r = ingest_pending(inv, p, b, &|_| {})?;
         let raw_t = js_trim(&b.raw);
         let empty = r.parsed == 0 && !raw_t.is_empty() && raw_t != defaults::text("mesh_write.empty_array");
         let closed = if empty {
@@ -1424,7 +1442,7 @@ fn pull_locked(inv: &Inv, p: &Plan) -> Outcome {
     let mut entry: Option<String> = None;
     let mut wal_error = false;
     if !r.raw.is_empty() {
-        match wal::capture_raw(&p.wal, &r.raw, inv.now, Some(&worktree)) {
+        match capture_native(p, &r.raw, inv.now, &worktree) {
             wal::Capture::Wal(e) => entry = Some(e),
             _ => wal_error = true,
         }
@@ -1651,10 +1669,58 @@ mod tests {
             assert_eq!(native, 1.0);
             assert!(ok && !wal_error);
             assert!(raw.contains("\"result\""), "WAL retains the host envelope");
+            assert_eq!(wal::pending(&p.wal).unwrap().first().unwrap().harness.as_deref(), Some(defaults::text("mesh_write.orca_harness")));
             assert_eq!(preview(&p, &[&raw]), (0, 1, 1));
             replay_entries(&inv, &p, &wal::pending(&p.wal).unwrap().into_iter().map(|b| (p.wal.clone(), b)).collect::<Vec<_>>()).unwrap();
             assert_eq!(p.store.reader().last_messages(&p.id, 10).unwrap().len(), 1);
         }
+    }
+
+    #[test]
+    fn devswarm_replays_adopted_orca_wal_with_producer_decoder() {
+        crate::defaults::init().unwrap();
+        let mut inv = count_inv("cross-harness-replay", "hivecontrol", "#!/bin/sh\nexit 9\n");
+        inv.env.insert(defaults::text("mesh_write.env_builder_id").into(), "child-1".into());
+        let p = message_plan(&inv);
+        let foreign = wal::wal_path(&devswarm_root(&inv.home), "pull", "prior-orca-reader");
+        let raw = r#"{"ok":true,"result":{"messages":[{"id":99,"type":"message","body":"captured by Orca","from":"orca-sender"}]}}"#;
+        assert!(matches!(
+            wal::capture_raw_for_harness(&foreign, raw, 1, Some(&inv.cwd), Some(defaults::text("mesh_write.orca_harness"))),
+            wal::Capture::Wal(_)
+        ));
+        let entries = adopt_foreign(&inv, &p, &inv.cwd);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries.first().unwrap().1.harness.as_deref(), Some(defaults::text("mesh_write.orca_harness")));
+        replay_entries(&inv, &p, &entries).unwrap();
+        let adopted = &entries.first().unwrap().0;
+        assert!(wal::pending(adopted).unwrap().is_empty());
+        let rows = p.store.reader().last_messages(&p.id, 10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows.first().unwrap().get("body").unwrap().as_str(), Some("captured by Orca"));
+        replay_entries(&inv, &p, &entries).unwrap();
+        assert_eq!(p.store.reader().last_messages(&p.id, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn replay_keeps_unavailable_producer_pending_and_legacy_entries_devswarm() {
+        crate::defaults::init().unwrap();
+        let mut inv = count_inv("unavailable-producer", "orca", "#!/bin/sh\nexit 9\n");
+        inv.env.insert("ORCA_TERMINAL_HANDLE".into(), "orca-reader".into());
+        let mut p = message_plan(&inv);
+        let raw = r#"[{"message":"legacy batch","fromBranch":"legacy-sender"}]"#;
+        wal::append_batch(&p.wal, raw, 1, Some(&inv.cwd), None).unwrap();
+        p.pending = wal::pending(&p.wal).unwrap();
+        assert_eq!(p.pending.first().unwrap().harness, None);
+        replay_pending(&inv, &p, &|_| {}).unwrap();
+        assert!(wal::pending(&p.wal).unwrap().is_empty());
+        assert_eq!(p.store.reader().last_messages(&p.id, 10).unwrap().len(), 1);
+        assert!(matches!(wal::capture_raw_for_harness(&p.wal, raw, 2, Some(&inv.cwd), Some("unavailable-test-harness")), wal::Capture::Wal(_)));
+        p.pending = wal::pending(&p.wal).unwrap();
+        assert!(replay_pending(&inv, &p, &|_| {}).is_err());
+        let entries = p.pending.iter().cloned().map(|b| (p.wal.clone(), b)).collect::<Vec<_>>();
+        assert!(replay_entries(&inv, &p, &entries).is_err());
+        assert_eq!(wal::pending(&p.wal).unwrap(), p.pending);
+        assert_eq!(p.store.reader().last_messages(&p.id, 10).unwrap().len(), 1);
     }
 
     #[test]
@@ -1686,6 +1752,40 @@ mod tests {
             assert!(ok);
             assert_eq!(captured, raw);
         }
+    }
+
+    #[test]
+    fn orca_pull_normalization_reads_the_harness_source_field_map() {
+        crate::defaults::init().unwrap();
+        let mut inv = count_inv("configured-fields", "orca", "#!/bin/sh\nexit 1\n");
+        inv.env.insert("ORCA_TERMINAL_HANDLE".into(), "terminal".into());
+        let mut p = message_plan(&inv);
+        let h = p.native_harness.as_mut().unwrap();
+        let parse = h.file.ops.get_mut(defaults::text("mesh_write.op_msg_peek")).unwrap().parse.as_mut().unwrap();
+        let Some(crate::harness::schema::MapSpec::Inline(map)) = parse.map.as_mut() else { panic!("inline message map") };
+        map.insert("message".into(), "configured_text".into());
+        map.insert("kind".into(), "configured_kind".into());
+        let raw = r#"{"ok":true,"result":{"messages":[{"body":"ignored body","type":"ignored kind","configured_text":"configured mail","configured_kind":"task"}]}}"#;
+        let normalized = normalized_pull_raw(&p, raw).unwrap();
+        let batch = import::parse_batch(&normalized);
+        let row = batch.messages.first().unwrap();
+        assert_eq!(row.get("message"), Some(&s("configured mail")));
+        assert_eq!(row.get("kind"), Some(&s("task")));
+    }
+
+    #[test]
+    fn orca_pull_mailbox_prefers_the_first_declared_identity() {
+        crate::defaults::init().unwrap();
+        let mut inv = count_inv(
+            "mailbox-precedence",
+            "orca",
+            "#!/bin/sh\n[ \"$*\" = \"orchestration check --peek --terminal terminal-first --json\" ] || exit 9\necho '{\"ok\":true,\"result\":{\"messages\":[]}}'\n",
+        );
+        inv.env.insert("ORCA_TERMINAL_HANDLE".into(), "terminal-first".into());
+        inv.env.insert("ORCA_AGENT_SESSION_ID".into(), "chat-second".into());
+        let (full, count) = native_message_count(&inv);
+        assert!(full.call.ok, "{}", full.call.error);
+        assert_eq!(count, 0.0);
     }
 
     #[test]

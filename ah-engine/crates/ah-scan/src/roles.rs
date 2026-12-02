@@ -57,7 +57,7 @@ fn in_workspace(env: &RequestEnv, h: &RequestHarness) -> bool {
 /// invented for another harness, as `builder_id_for` in the wake watcher), else the legacy builder variable.
 fn own_id(env: &RequestEnv, h: &RequestHarness) -> String {
     if h.name.is_some() {
-        h.identity.get(defaults::text("harness.field_workspace_id")).cloned().flatten().filter(|v| !v.trim().is_empty()).unwrap_or_default()
+        h.workspace_id().filter(|v| !v.trim().is_empty()).unwrap_or_default().to_string()
     } else {
         env.get(defaults::text("roles.builder_env")).map(str::to_string).unwrap_or_default()
     }
