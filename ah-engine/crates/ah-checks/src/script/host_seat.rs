@@ -148,8 +148,8 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
             })
         })?,
     )?;
-    h.set("harnessInfo", Function::new(c.clone(), || harness_info())?)?;
-    h.set("harnessGuards", Function::new(c.clone(), || harness_guards())?)?;
+    h.set("harnessInfo", Function::new(c.clone(), harness_info)?)?;
+    h.set("harnessGuards", Function::new(c.clone(), harness_guards)?)?;
     h.set(
         "harnessInWorkspace",
         Function::new(c.clone(), |path: String| -> rquickjs::Result<bool> { with_settings(|st| crate::harness::detect::for_request_static_current(&st.env).in_workspace(&path)) })?,
