@@ -508,15 +508,29 @@ pub fn identity_of(env: &Env, field: &str) -> Option<String> {
 
 /// Whether any harness identity differs from `asked`, or a shipped harness has no verified identity source.
 /// Loaded mappings and verified shipped mappings form a union, independent of harness selection. An edited, missing or
-/// disabled shipped harness cannot relax the check when its original mapping is unavailable. A missing manifest restricts
-/// the call because shipped harnesses cannot then be distinguished from owner additions.
+/// disabled shipped harness cannot relax the check: its verified shipped bytes (the unchanged edited file or the pristine twin
+/// whose SHA matches the manifest) are read too, and with neither available the check restricts. Without a readable manifest
+/// the check is the plain union of the loaded files and, for an edited one, its raw pristine twin (which can only add): a
+/// missing manifest never refuses a caller whose environment maps no other identity.
 pub fn identity_other_than(env: &Env, field: &str, asked: &str) -> bool {
-    let manifest = defaults::root().and_then(|root| defaults::Manifest::load(&root));
-    identity_differs(&crate::harness::load::current(), manifest.as_ref(), env, field, asked)
+    let root = defaults::root();
+    let manifest = root.as_deref().and_then(defaults::Manifest::load);
+    let raw_twin = |name: &str| {
+        let root = root.as_deref()?;
+        let file = crate::harness::load::dirs(root).1.join(format!("{name}{}", defaults::text("harness.file_ext")));
+        crate::harness::load::read_text(name, &std::fs::read_to_string(file).ok()?).ok()
+    };
+    identity_differs(&crate::harness::load::current(), manifest.as_ref(), &raw_twin, env, field, asked)
 }
 
-fn identity_differs(reg: &crate::harness::Registry, manifest: Option<&defaults::Manifest>, env: &Env, field: &str, asked: &str) -> bool {
-    let Some(manifest) = manifest else { return true };
+fn identity_differs(
+    reg: &crate::harness::Registry,
+    manifest: Option<&defaults::Manifest>,
+    raw_twin: &dyn Fn(&str) -> Option<crate::harness::schema::File>,
+    env: &Env,
+    field: &str,
+    asked: &str,
+) -> bool {
     let none = |_: &str, _: &str| None;
     let other = |f: &crate::harness::schema::File| {
         crate::harness::detect::identity(f, env, &none).remove(field).flatten().is_some_and(|v| !v.trim().is_empty() && v != asked)
@@ -524,6 +538,9 @@ fn identity_differs(reg: &crate::harness::Registry, manifest: Option<&defaults::
     if reg.harnesses.iter().any(|h| other(&h.file)) {
         return true;
     }
+    let Some(manifest) = manifest else {
+        return reg.harnesses.iter().any(|h| !h.pristine_identical && raw_twin(&h.name).is_some_and(|t| other(&t)));
+    };
     crate::harness::load::shipped_files(manifest).any(|(name, rel)| {
         if reg.get(name).is_some_and(|h| manifest.matches_sha256(rel, &h.sha256)) {
             return false;
@@ -748,10 +765,11 @@ exit 0
         }
         let good = std::fs::read_to_string(edited.join("devswarm.toml")).unwrap();
         let mut env: Env = [("DEVSWARM_BUILDER_ID".to_string(), "child-1".to_string())].into();
+        let raw_twin = |name: &str| crate::harness::load::read_text(name, &std::fs::read_to_string(pristine.join(format!("{name}.toml"))).ok()?).ok();
         let check = |env: &Env, asked: &str| {
             let reg = crate::harness::load::load_readonly(&root, None);
             let manifest = defaults::Manifest::load(&root);
-            identity_differs(&reg, manifest.as_ref(), env, "workspace_id", asked)
+            identity_differs(&reg, manifest.as_ref(), &raw_twin, env, "workspace_id", asked)
         };
         assert!(check(&env, "admin"));
         assert!(!check(&env, "child-1"));
@@ -760,28 +778,44 @@ exit 0
         std::fs::write(edited.join("devswarm.toml"), "[harness").unwrap();
         let recovered = crate::harness::load::load_readonly(&root, Some(&lkg));
         assert_eq!(recovered.get("devswarm").unwrap().layer, crate::harness::Layer::Lkg);
-        assert!(!identity_differs(&recovered, defaults::Manifest::load(&root).as_ref(), &env, "workspace_id", "child-1"), "a shipped LKG digest is still a verified source");
+        assert!(
+            !identity_differs(&recovered, defaults::Manifest::load(&root).as_ref(), &raw_twin, &env, "workspace_id", "child-1"),
+            "a shipped LKG digest is still a verified source"
+        );
         std::fs::write(edited.join("devswarm.toml"), &good).unwrap();
         let manifest_path = defaults::Manifest::path(&root);
         let manifest_text = std::fs::read_to_string(&manifest_path).unwrap();
         let changed_manifest = manifest_text.replace(&crate::harness::load::sha256_hex(good.as_bytes()), &crate::harness::load::sha256_hex(b"changed release"));
         std::fs::write(&manifest_path, changed_manifest).unwrap();
-        assert!(identity_differs(&recovered, defaults::Manifest::load(&root).as_ref(), &env, "workspace_id", "child-1"), "a changed manifest invalidates a previously verified loaded digest");
+        assert!(
+            identity_differs(&recovered, defaults::Manifest::load(&root).as_ref(), &raw_twin, &env, "workspace_id", "child-1"),
+            "a changed manifest invalidates a previously verified loaded digest"
+        );
         std::fs::write(&manifest_path, &manifest_text).unwrap();
         let (before_identity, identity_and_after) = good.split_once("[identity]\n").unwrap();
         let next_table = identity_and_after.find("\n[").unwrap();
         let dropped = format!("{before_identity}{}", &identity_and_after[next_table + 1..]);
-        std::fs::write(edited.join("devswarm.toml"), dropped).unwrap();
+        std::fs::write(edited.join("devswarm.toml"), &dropped).unwrap();
         assert!(crate::harness::load::load_readonly(&root, None).get("devswarm").unwrap().file.identity.is_empty());
+        let human = Env::new();
+        assert!(check(&env, "child-1"), "no verified shipped reference (no twin): the check restricts");
+        std::fs::write(pristine.join("devswarm.toml"), format!("{good}\n# a twin from another release\n")).unwrap();
+        assert!(check(&env, "child-1"), "a stale twin (SHA mismatch) cannot supply the reference");
         std::fs::write(pristine.join("devswarm.toml"), &good).unwrap();
-        assert!(check(&env, "admin"), "an unpinned stale twin cannot supply the missing reference");
-        assert!(check(&env, "child-1"), "an unavailable shipped reference conservatively restricts");
+        assert!(check(&env, "admin"), "the current twin supplies the dropped mapping: an agent still cannot send as admin");
+        assert!(!check(&env, "child-1"), "the current twin supplies the reference: the caller's own id is not another identity");
+        assert!(!check(&human, "admin"), "an edited devswarm with a current twin never refuses a human");
         std::fs::write(edited.join("devswarm.toml"), good.replace("DEVSWARM_BUILDER_ID", "NOT_SET")).unwrap();
         assert!(check(&env, "admin"), "repointing identity cannot relax the check");
+        assert!(!check(&human, "admin"));
         std::fs::write(edited.join("devswarm.toml"), "[harness").unwrap();
-        assert!(check(&env, "child-1"), "a disabled shipped harness restricts");
+        assert_eq!(crate::harness::load::load_readonly(&root, None).get("devswarm").unwrap().layer, crate::harness::Layer::Pristine);
+        assert!(check(&env, "admin") && !check(&env, "child-1") && !check(&human, "admin"), "a broken edit falls back to the current twin");
         std::fs::remove_file(edited.join("devswarm.toml")).unwrap();
-        assert!(check(&env, "child-1"), "a missing shipped harness restricts");
+        assert!(check(&env, "admin") && !check(&env, "child-1") && !check(&human, "admin"), "a missing edit is answered by the current twin");
+        std::fs::remove_file(pristine.join("devswarm.toml")).unwrap();
+        assert!(check(&env, "child-1"), "a missing shipped harness with no verified source restricts");
+        std::fs::write(pristine.join("devswarm.toml"), &good).unwrap();
         std::fs::write(edited.join("devswarm.toml"), &good).unwrap();
         env.clear();
         let added = "[harness]\nname = \"mine\"\nschema_version = 1\n[harness.bin]\nname = \"minecli\"\n[identity]\nworkspace_id = { env = \"MINE_WS\" }\n";
@@ -792,10 +826,16 @@ exit 0
         std::fs::write(edited.join("mine.toml"), added.split_once("[identity]").unwrap().0).unwrap();
         assert!(crate::harness::load::load_readonly(&root, None).get("mine").unwrap().file.identity.is_empty());
         assert!(!check(&env, "admin"), "an owner-added harness without an identity preserves existing behavior");
+        // without a readable manifest: the plain union of the loaded files and, for an edited one, its raw twin
         std::fs::write(defaults::Manifest::path(&root), "invalid").unwrap();
-        assert!(check(&env, "admin"), "a malformed manifest restricts");
+        assert!(!check(&env, "admin"), "a malformed manifest never refuses a caller that maps no other identity");
         std::fs::remove_file(defaults::Manifest::path(&root)).unwrap();
-        assert!(check(&env, "admin"), "an absent manifest restricts");
+        assert!(!check(&human, "admin"), "an absent manifest never refuses a human");
+        let agent: Env = [("DEVSWARM_BUILDER_ID".to_string(), "child-1".to_string())].into();
+        assert!(check(&agent, "admin"), "an absent manifest still counts the loaded mapping");
+        std::fs::write(edited.join("devswarm.toml"), &dropped).unwrap();
+        assert!(check(&agent, "admin"), "an absent manifest: the raw twin of an edited file still adds its mapping");
+        assert!(!check(&agent, "child-1"));
     }
 
     /// An exit-0 answer the op's JSON parse does not read is still the host's answer (the caller reads it), a signal kill keeps the
