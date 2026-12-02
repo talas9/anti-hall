@@ -121,7 +121,7 @@ impl Manifest {
     /// the shipped SHA for any other. A twin an overlay sync left behind from another release fails the check and is ignored.
     pub fn verified_twin(&self, relative: &str) -> Option<Vec<u8>> {
         let sha = self.pinned.get(relative).or_else(|| self.shipped.get(relative))?;
-        self.read_verified(bootstrap::PRISTINE_DIR, relative, sha)
+        self.read_verified(bootstrap::PRISTINE_DIR, relative, sha).or_else(|| self.read_object(self.shipped.get(relative)?))
     }
 
     /// Verified shipped bytes, otherwise the verified pristine twin.

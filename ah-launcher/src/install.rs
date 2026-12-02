@@ -846,6 +846,12 @@ pub fn run(
         // keeps the automatic form from fetching the archive again at every session
         return r.failed("not_replaceable");
     }
+    let args = vec![engine_bin.display().to_string(), "config".to_string(), "materialize".to_string()];
+    let mut envs = vec![(dir_env.as_str(), state)];
+    if let Some(root) = plugin_root {
+        envs.push((root_env.as_str(), root));
+    }
+    let _ = run_limited(&args, &envs, None, limit, c.kill_grace, c.poll);
     r.rec(
         "installed",
         &[

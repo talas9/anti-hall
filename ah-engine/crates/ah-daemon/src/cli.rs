@@ -207,6 +207,11 @@ pub fn run(args: &[String]) -> i32 {
         // nothing can be answered without settings: a hook defers to Node through the wrapper, anything else is a plain failure
         return if hook { crate::bootstrap::UNAVAILABLE_EXIT } else { 70 };
     }
+    if p.command == "serve"
+        && let Some(manifest) = defaults::root().and_then(|root| defaults::Manifest::load(&root))
+    {
+        crate::discard::harmless(manifest.materialize()); // keep: missing verified objects fail closed in the loader
+    }
     // debug mode for this process (the environment variable or the flag); the daemon also follows the config setting
     crate::debug::init(&p.rest);
     // #195: every `defaults::*` read answers the owner's settings.json and config.toml, not only the shipped value (a daemon's
@@ -647,6 +652,10 @@ fn cmd_config(p: &Parsed) -> i32 {
         return code;
     }
     match p.rest.first().map(String::as_str) {
+        Some("materialize") => {
+            let Some(manifest) = defaults::root().and_then(|root| defaults::Manifest::load(&root)) else { return 1 };
+            i32::from(manifest.materialize().is_err())
+        }
         None => {
             let mut v = client::ctl_json("config").map(|mut v| {
                 v["from"] = json!("daemon");

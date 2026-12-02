@@ -399,6 +399,7 @@ fi
 printf '%s %s %s %s\n' "$version" "$sha" "$esha" "$hsha" >"$marker"
 # remember this engine as the expected one (the thin client owns the integrity record); best effort
 [ ! -x "$bindir/$hook_name" ] || AH_ENGINE_DIR=$state "$bindir/$hook_name" --plugin-root "$root" integrity record </dev/null >/dev/null 2>&1
+AH_ENGINE_DIR=$state AH_ENGINE_PLUGIN_ROOT=$root "$bindir/$engine_name" config materialize </dev/null >/dev/null 2>&1 || :
 say "installed version=$version triple=$triple path=$bindir"
 printf '%s\n' "$(subst "$(m msg.install_done)" version "$version" triple "$triple" path "$bindir")"
 exit 0

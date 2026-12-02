@@ -1148,6 +1148,16 @@ fn do_install(
     log: &mut Log,
     head: Value,
 ) -> (Done, Value) {
+    // Keep the incoming bytes before a live tree overlay can replace them. Check/dry-run exits before this write.
+    let sources = src.tree.iter().chain(tg.roots.iter());
+    for root in sources {
+        if let Some(manifest) = defaults::Manifest::load(root)
+            && let Err(e) = manifest.materialize()
+        {
+            log.say(defaults::render("routine.msg_stage_failed", &[("path", &root.display()), ("why", &e)]));
+            return (Done::Failed, head);
+        }
+    }
     let ts = now_s();
     let jdir = tg.state.join(t("routine.deploys_dir")).join(format!("{ts:012}-{}", short(&pre.sha)));
     if let Err(e) = std::fs::create_dir_all(&jdir) {
