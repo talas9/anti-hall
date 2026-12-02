@@ -182,7 +182,7 @@ doc = "File whose contents are sent as the note (`devswarm relay`)."
 value = "--note-file"
 
 [flag.nudge]
-doc = "The nudge word a registered workspace answers to (`devswarm register`)."
+doc = "Opts a registered workspace in to the engine's poke (`devswarm register`). Its values are stored for compatibility and never run: what runs is devswarm_act.argv_poke."
 value = "--nudge"
 
 [flag.older-than]
