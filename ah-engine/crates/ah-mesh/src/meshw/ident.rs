@@ -585,7 +585,8 @@ pub(crate) fn env_nonempty<'a>(env: &'a Env, name: &str) -> Option<&'a str> {
 /// identity come from its file (`[role]`, `[identity]`, `[paths]`), never from a host variable read here; none serving is the
 /// Primary with no identity (plan §4: an unknown role is the Primary).
 pub fn harness_of(env: &Env) -> crate::harness::detect::RequestHarness {
-    crate::harness::detect::for_request_current(env)
+    let state = crate::dsact::runner::state_dir_of(env);
+    crate::harness::detect::for_request(&crate::dsact::runner::registry(state.as_deref()), env)
 }
 
 /// The caller's identity field `field` (a `harness.field_*` name) from the serving harness, non-blank.

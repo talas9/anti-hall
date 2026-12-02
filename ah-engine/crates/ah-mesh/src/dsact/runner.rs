@@ -16,8 +16,8 @@ use std::collections::BTreeMap;
 /// The harness that serves a call with request environment `env`: the one `harness.active` names or detection finds; with `auto`
 /// and nothing detected, `harness.fallback` (TODO(#1106): the per-project record of plan §5 replaces the fallback for daemon
 /// duties). `Err` says why none does (`none`, a tie, or no file of that name).
-pub fn harness_for(env: &EnvMap) -> Result<Harness, String> {
-    let reg = load::current();
+pub fn harness_for(env: &EnvMap, state_dir: Option<&std::path::Path>) -> Result<Harness, String> {
+    let reg = registry(state_dir);
     let auto = detect::resolve(&reg, env);
     let name = match auto {
         Resolution::Use(n) => n,
@@ -31,7 +31,23 @@ pub fn harness_for(env: &EnvMap) -> Result<Harness, String> {
             fallback.to_string()
         }
     };
-    reg.get(&name).filter(|h| h.file.harness.active).cloned().ok_or_else(|| defaults::render("harness.err_none", &[("why", &name)]))
+    // a harness switched off by its own kill variable never serves, the fallback included (as detection and for_request read it)
+    let killed = |h: &Harness| h.file.detect.kill_env.as_deref().is_some_and(|k| env.get(k).is_some_and(|v| !v.trim().is_empty()));
+    reg.get(&name).filter(|h| h.file.harness.active && !killed(h)).cloned().ok_or_else(|| defaults::render("harness.err_none", &[("why", &name)]))
+}
+
+/// The harness files of the running plugin, their last-known-good copies kept under `state_dir` (the caller's own engine state, so a
+/// call made for a request, or by a test with its own scratch state, never writes another engine's).
+pub fn registry(state_dir: Option<&std::path::Path>) -> std::sync::Arc<crate::harness::Registry> {
+    match defaults::root() {
+        Some(root) => load::current_for(&root, state_dir.map(|d| d.join(crate::bootstrap::LKG_DIR)).as_deref()),
+        None => std::sync::Arc::new(crate::harness::Registry::default()),
+    }
+}
+
+/// The engine state directory of a request: the explicit engine dir, else under the request environment's HOME.
+pub fn state_dir_of(env: &EnvMap) -> Option<std::path::PathBuf> {
+    crate::bootstrap::state_dir_for_home(env.get(crate::bootstrap::HOME_ENV).map(String::as_str))
 }
 
 /// One host call: the uniform op, its placeholder values, the caller's trailing arguments, who started it and where it runs.
@@ -50,11 +66,6 @@ pub struct HostCall {
 }
 
 impl HostCall {
-    /// A call of `op` with `args` (name, value) and nothing else.
-    pub fn new(op: &str, args: &[(&str, &str)], caller: Caller, cwd: Option<String>) -> HostCall {
-        HostCall { op: op.to_string(), args: args.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), passthrough: Vec::new(), caller, cwd }
-    }
-
     /// The call that runs exactly `argv` as harness op `op`: `argv` is bound to the op's template (see [`render::bind`]), and the
     /// harness must render it back to the same argv, so the call can never run something else. `Err` says why not.
     pub fn bound(h: &Harness, op: &str, argv: &[String], caller: Caller, cwd: Option<String>) -> Result<HostCall, (ErrorKind, String)> {
@@ -79,17 +90,17 @@ impl HostCall {
     }
 }
 
-/// Run `call` against harness `h` with `runner` (its own configured binary), writing one telemetry event.
-pub fn host_op(h: &Harness, env: &EnvMap, call: &HostCall, runner: &dyn Runner) -> Outcome {
+/// Run `call` against harness `h` with `runner` (its own configured binary), writing one telemetry event to `sink`.
+pub fn host_op(h: &Harness, env: &EnvMap, call: &HostCall, runner: &dyn Runner, sink: &dyn tele::Sink) -> Outcome {
     let req = op::Request { op: &call.op, args: call.args.clone(), passthrough: call.passthrough.clone(), caller: call.caller.clone(), env, cwd: call.cwd.clone(), own_bin: true };
-    op::run(h, &Table::current(), &req, runner, &tele::FileSink)
+    op::run(h, &Table::current(), &req, runner, sink)
 }
 
 /// The admission of an argv the ENGINE built (the poke template `devswarm_act.argv_poke`, not a harness op yet): the safety table
 /// row of `op` for `caller` (and its trust gate) and the deny-list on the whole argv. TODO(#1106): the poke becomes a declared
 /// harness op once a host's poke verb is verified; until then no shipped harness file declares `workspace.poke`.
-pub fn admit_engine_argv(env: &EnvMap, op: &str, argv: &[String], caller: &Caller) -> Result<(), String> {
-    let h = harness_for(env)?;
+pub fn admit_engine_argv(env: &EnvMap, state_dir: Option<&std::path::Path>, op: &str, argv: &[String], caller: &Caller) -> Result<(), String> {
+    let h = harness_for(env, state_dir)?;
     let table = Table::current();
     safety::admit(&table, &h, op, caller).map_err(|(_, why)| why)?;
     match safety::denied(&table, argv) {

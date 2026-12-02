@@ -365,7 +365,8 @@ pub fn call_op(argv: &[&str], env: &Env, cwd: Option<&str>, timeout: std::time::
     let Some(op) = owned.get(1).and_then(|v| op_for(v)) else {
         return refused(defaults::render("devswarm_act.msg_verb", &[("argv", &owned.join(" "))]));
     };
-    let h = match harness_for(env) {
+    let state = crate::dsact::runner::state_dir_of(env);
+    let h = match harness_for(env, state.as_deref()) {
         Ok(h) => h,
         Err(why) => return refused(why),
     };
@@ -374,7 +375,11 @@ pub fn call_op(argv: &[&str], env: &Env, cwd: Option<&str>, timeout: std::time::
         Err((_, why)) => return refused(why),
     };
     let runner = FullRunner { env, timeout, last: std::cell::RefCell::new(None) };
-    let out = host_op(&h, env, &call, &runner);
+    let sink: Box<dyn crate::harness::tele::Sink> = match state {
+        Some(d) => Box::new(crate::harness::tele::DirSink(d)),
+        None => Box::new(crate::harness::tele::MemSink::default()),
+    };
+    let out = host_op(&h, env, &call, &runner, sink.as_ref());
     runner.last.borrow_mut().take().unwrap_or_else(|| refused(out.detail))
 }
 

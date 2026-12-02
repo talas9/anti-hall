@@ -1216,7 +1216,7 @@ fn fire_poke(inv: &Inv, id: &str) -> bool {
     // the same gates as every other host action (#1107 review): the safety table row of the poke op for an agent's own command
     // (trust gate, deny-list on the whole argv) and the capability of its verb (present, new enough)
     let op = crate::dsact::runner::op_for(defaults::list("devswarm_act.automatic_kinds")[1]).unwrap_or_default();
-    if crate::dsact::runner::admit_engine_argv(&inv.env, op, &args, &crate::harness::safety::Caller::Agent).is_err() {
+    if crate::dsact::runner::admit_engine_argv(&inv.env, crate::dsact::runner::state_dir_of(&inv.env).as_deref(), op, &args, &crate::harness::safety::Caller::Agent).is_err() {
         return false;
     }
     let verb = args[1].as_str();

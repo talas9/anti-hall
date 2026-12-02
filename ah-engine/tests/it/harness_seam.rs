@@ -89,7 +89,7 @@ fn every_action_argv_runs_through_its_harness_op_unchanged() {
     use ah_engine::harness::safety::Caller;
     ah_engine::init();
     defaults::init().unwrap();
-    let h = harness_for(&Default::default()).expect("auto with no marker falls back to the devswarm harness");
+    let h = harness_for(&Default::default(), None).expect("auto with no marker falls back to the devswarm harness");
     assert_eq!(h.name, defaults::text("harness.fallback"));
     let cases: Vec<(Caller, Vec<String>)> = vec![
         (Caller::Automatic("auto-archive".into()), ds_fill("devswarm_act.argv_archive", &[("id", "ws-1")])),
@@ -116,8 +116,11 @@ fn every_action_argv_runs_through_its_harness_op_unchanged() {
     assert!(HostCall::bound(&h, create, &cat(list("devswarm_act.argv_create"), &["b", "--force"]), Caller::Owner, None).is_err(), "denied");
     // `none` switches the host off; a named harness that is not there is no harness
     let env = |v: &str| [(defaults::text("harness.active_env").to_string(), v.to_string())].into_iter().collect();
-    assert!(harness_for(&env(defaults::text("harness.word_none"))).is_err());
-    assert!(harness_for(&env("no-such-harness")).is_err());
+    assert!(harness_for(&env(defaults::text("harness.word_none")), None).is_err());
+    assert!(harness_for(&env("no-such-harness"), None).is_err());
+    // the fallback harness's own kill variable switches it off here too (as detection and for_request read it)
+    let kill = h.file.detect.kill_env.clone().expect("the devswarm file declares its kill variable");
+    assert!(harness_for(&[(kill, "1".to_string())].into_iter().collect(), None).is_err());
 }
 
 fn request_env(pairs: &[(&str, &str)]) -> std::collections::HashMap<String, String> {

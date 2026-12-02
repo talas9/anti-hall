@@ -3,7 +3,7 @@ use super::decide::decide;
 use super::ledger::{Begin, KeyState, Ledger, Word};
 use super::live::LiveState;
 use super::runner::{self, HostCall, RunResult, RunSpec, Runner, at_least, parse_version};
-use crate::harness::Harness;
+use crate::harness::{ErrorKind, Harness};
 use crate::harness::safety::Caller;
 use super::settings::ActSettings;
 use super::tele::{Attempt, gate_values};
@@ -223,10 +223,11 @@ impl<'a> Act<'a> {
 
     /// The harness call that runs `argv` (hivecontrol verb `verb`) for action `kind`: the op `devswarm_act.host_ops` names for the
     /// verb (else the kind), bound to the harness file's template and admitted. `Err` is the line the report carries.
-    fn host_call(&self, kind: &str, verb: &str, argv: &[String], cwd: Option<String>) -> Result<(Harness, HostCall), String> {
-        let op = runner::op_for(verb).or_else(|| runner::op_for(kind)).ok_or_else(|| defaults::render("devswarm_act.msg_verb", &[("argv", &argv.join(" "))]))?;
-        let h = runner::harness_for(&self.env.to_map())?;
-        let call = HostCall::bound(&h, op, argv, self.caller(kind), cwd).map_err(|(_, why)| why)?;
+    fn host_call(&self, kind: &str, verb: &str, argv: &[String], cwd: Option<String>) -> Result<(Harness, HostCall), (ErrorKind, String)> {
+        let unavailable = |why: String| (ErrorKind::Unavailable, why);
+        let op = runner::op_for(verb).or_else(|| runner::op_for(kind)).ok_or_else(|| unavailable(defaults::render("devswarm_act.msg_verb", &[("argv", &argv.join(" "))])))?;
+        let h = runner::harness_for(&self.env.to_map(), Some(&self.state_dir)).map_err(unavailable)?;
+        let call = HostCall::bound(&h, op, argv, self.caller(kind), cwd)?;
         Ok((h, call))
     }
 
@@ -234,7 +235,7 @@ impl<'a> Act<'a> {
     /// and hand back the process's raw result (the checks read its stdout, exit and stderr).
     fn run_host(&self, (h, call): &(Harness, HostCall), timeout_ms: u64) -> RunResult {
         let rec = runner::Recorder::new(self.runner).bounded(timeout_ms);
-        let out = runner::host_op(h, &self.env.to_map(), call, &rec);
+        let out = runner::host_op(h, &self.env.to_map(), call, &rec, &crate::harness::tele::DirSink(self.state_dir.clone()));
         rec.take(&out)
     }
 
@@ -275,13 +276,15 @@ impl<'a> Act<'a> {
                     // admitted by the safety table row of the poke op (automatic kind, trust gate, deny-list) before the claim
                     if auto.get(1).is_some_and(|p| kind == *p) {
                         let op = runner::op_for(kind).unwrap_or_default();
-                        if let Err(why) = runner::admit_engine_argv(&self.env.to_map(), op, a, &self.caller(kind)) {
+                        if let Err(why) = runner::admit_engine_argv(&self.env.to_map(), Some(&self.state_dir), op, a, &self.caller(kind)) {
                             return Report::new(kind, id, &key, Word::Refused, json!({"why": why}));
                         }
                     } else {
                         match self.host_call(kind, &verb, a, spec.cwd.clone()) {
                             Ok(hc) => host = Some(hc),
-                            Err(why) => return Report::new(kind, id, &key, Word::Unavailable, json!({"why": why})),
+                            // a harness refusal (safety table, trust hold, deny-list, a template mismatch) is refused; no harness is unavailable
+                            Err((ErrorKind::Refused, why)) => return Report::new(kind, id, &key, Word::Refused, json!({"why": why})),
+                            Err((_, why)) => return Report::new(kind, id, &key, Word::Unavailable, json!({"why": why})),
                         }
                     }
                 }
