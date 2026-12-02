@@ -88,7 +88,7 @@ pub fn check(role: &str, verb: &str, args: &[String], env: &RequestEnv) -> Resul
 /// [`check`] for an already resolved harness (the gate resolves once and passes it to both the role and the check).
 pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness) -> Result<(), String> {
     let Some(r) = row(verb) else { return Ok(()) };
-    let is_owner_arg = |a: &str| r.owner_args.iter().any(|o| *o == a);
+    let is_owner_arg = |a: &str| r.owner_args.contains(&a);
     // `owner_first_word`: the verb is the first word once the JSON flag (which `mesh` strips before it picks its verb) and a bare `--` are
     // set aside; a word after a flag (`mesh --id x dump`) is not the verb the mesh command runs
     let json = defaults::text("roles.json_flag");
