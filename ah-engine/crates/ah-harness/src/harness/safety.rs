@@ -153,10 +153,10 @@ pub fn admit(table: &Table, h: &Harness, op: &str, caller: &Caller) -> Result<()
     if row.class == Class::OwnerDestructive && *caller != Caller::Owner {
         return Err((Refused, defaults::render("harness.err_owner_destructive", &[("op", &op), ("kind", &caller.word())])));
     }
-    if let Caller::Automatic(kind) = caller {
-        if !row.auto.iter().any(|k| k == kind) {
-            return Err((Refused, defaults::render("harness.err_auto_kind", &[("op", &op), ("kind", kind)])));
-        }
+    if let Caller::Automatic(kind) = caller
+        && !row.auto.iter().any(|k| k == kind)
+    {
+        return Err((Refused, defaults::render("harness.err_auto_kind", &[("op", &op), ("kind", kind)])));
     }
     if *caller == Caller::Lookup && row.class != Class::Read {
         return Err((Refused, defaults::render("harness.err_lookup_class", &[("op", &op)])));
