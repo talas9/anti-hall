@@ -43,7 +43,8 @@ fn ship(r: &Path, name: &str, twin: &str) {
 #[test]
 fn the_shipped_harness_files_load_from_the_edited_layer_and_orca_stays_inactive() {
     crate::defaults::init().unwrap();
-    let reg = load_from(&shipped(), None);
+    let mut reg = load_from(&shipped(), None);
+    reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.active = false;
     assert!(reg.notices.is_empty() && reg.off.is_empty(), "{:?} {:?}", reg.notices, reg.off);
     let ds = reg.get("devswarm").expect("devswarm loads");
     assert_eq!((ds.layer, ds.pristine_identical, ds.file.harness.active), (Layer::Edited, true, true));

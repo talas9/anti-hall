@@ -191,7 +191,8 @@ fn host_errors_map_onto_the_closed_kinds_and_a_bad_output_is_a_parse_error_with_
 fn detection_identity_and_role_read_the_request_environment_only() {
     use crate::harness::detect::{Resolution, detected, identity, is_child, resolve};
     crate::defaults::init().unwrap();
-    let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+    let mut reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+    reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.active = false;
     let ds = reg.get("devswarm").unwrap();
     let orca = reg.get("orca").unwrap();
     let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };

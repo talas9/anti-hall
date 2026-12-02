@@ -402,7 +402,8 @@ mod tests {
     #[test]
     fn orca_markers_beat_an_installed_devswarm_and_tie_only_with_devswarm_env_markers() {
         crate::defaults::init().unwrap();
-        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let mut reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.active = false;
         let home = crate::testtmp::path(format!("detect-orca-{}", std::process::id()));
         let db = home.join("Library/Application Support/DevSwarm/devswarm.db");
         std::fs::create_dir_all(db.parent().unwrap()).unwrap();

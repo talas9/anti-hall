@@ -124,6 +124,7 @@ timeout_ms = 60000
 [ops."workspace.merge_check"]
 unavailable = true
 [ops."workspace.merge"]
+# UNVERIFIED: workspace.merge has not been verified live.
 unavailable = true
 
 [ops."agent.list"]
@@ -160,6 +161,7 @@ parse = { format = "json", ok_when = "ok", rows = "result.messages[]", map = "ms
 # LIVE: --peek --wait with a 2 s timeout returned ok (empty). The SRC code peek_wait_unsupported exists -> map to unsupported.
 
 [ops."msg.take"]
+# UNVERIFIED: msg.take has not been verified live; Orca has no per-message selector.
 # The consuming check. Only the agent itself may run it (safety class destructive_read in harness_ops.toml).
 argv = ["orchestration", "check", "--json"]
 
