@@ -168,3 +168,6 @@ delivery.rs | BAD_REGEX_LOGS | compiled only for unit tests (cfg(test)); one row
 meshw/stages.rs | STAGES | one row per distinct stage label (mesh_wake.stage_labels, a set fixed by the code), a repeated stage is summed; reset by begin() on each request | per-request mesh stage timings
 cfgstore.rs | ConfigStore.reloaded_on | compiled only under test or the test-hooks feature; one thread name per file reload of an isolated test process | test record of which thread ran each config reload
 script/mod.rs | HELD | one row per held check, set only by tests; hold::set(&[]) ends every hold | test hold of a check's call
+script/host_seat.rs | INFO | thread-local, one Option<String> per worker thread; reset to None by reset_call() at the start of each script call | the harness answer of the call in flight, resolved once per call
+reqenv.rs | HARNESS_NAMES | a OnceLock holding one fn pointer, set once by the harness layer's install_layer (first call wins); not a growing collection | upward slot for the harness layer's request-env names
+script/mod.rs | MEMO | exactly one entry (the lib listing fingerprint and its retired names), replaced when the shipped fingerprint changes | retired lib names derived from the shipped lib files

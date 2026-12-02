@@ -139,9 +139,7 @@ pub fn trust(h: &Harness) -> std::io::Result<PathBuf> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let tmp = path.with_extension(bootstrap::TMP_SUFFIX.trim_start_matches('.'));
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&rec).unwrap_or_default())?;
-    std::fs::rename(&tmp, &path)?;
+    crate::atomic::write(&path, serde_json::to_vec_pretty(&rec).unwrap_or_default())?;
     Ok(path)
 }
 

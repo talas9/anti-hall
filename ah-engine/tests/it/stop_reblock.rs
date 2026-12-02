@@ -288,6 +288,22 @@ fn actual_pause_without_cwd_still_blocks_instead_of_throwing() {
     assert!(out.contains("decision\\\":\\\"block"), "{out}");
 }
 
+/// #1106: the parent gate and the child gate share one child definition (spawn.childWorkspace). With DevSwarm serving, a whitespace-only
+/// source branch is a child, so the parent gate stands aside and the child gate applies: exactly one of the two gates acts on the Stop.
+#[test]
+fn a_blank_source_branch_is_a_child_for_both_stop_gates_so_exactly_the_child_gate_applies() {
+    let w = World::new("blank-branch-one-gate");
+    w.write(".anti-hall/devswarm/workspaces/b-1.json", json!({}));
+    let p = json!({"hook_event_name":"Stop","session_id":"parent","cwd":w.home});
+    for branch in [" ", "feat/x"] {
+        let env = [("DEVSWARM_REPO_ID", "r1"), ("DEVSWARM_SOURCE_BRANCH", branch), ("DEVSWARM_BUILDER_ID", "b-1"), ("DEVSWARM_AI_AGENT", "claude")];
+        let child = w.check("devswarm-child-gate", p.clone(), &env);
+        assert!(child.contains("decision\\\":\\\"block"), "child gate applies for source branch {branch:?}: {child}");
+        let parent = w.check("devswarm-parent-gate", p.clone(), &env);
+        assert!(!parent.contains("decision\\\":\\\"block"), "parent gate stands aside for source branch {branch:?}: {parent}");
+    }
+}
+
 #[test]
 fn child_gate_frozen_golden_corpus_still_matches() {
     let corpus = include_str!("../golden/devswarm-child-gate.jsonl");
@@ -295,11 +311,15 @@ fn child_gate_frozen_golden_corpus_still_matches() {
     for line in corpus.lines().filter(|s| !s.trim().is_empty()) {
         let raw: Value = serde_json::from_str(line).unwrap();
         let w = World::new(&format!("child-golden-{}", raw["n"].as_str().unwrap()));
-        // This frozen corpus has only HOME substitutions, text files, allow verdicts and no pinned clocks/watched writes.
+        // This frozen corpus has only HOME substitutions, text files and directories ({"dir":true}), allow verdicts and no pinned clocks/watched writes.
         let c: Value = serde_json::from_str(&line.replace("{HOME}", &w.home.to_string_lossy())).unwrap();
         assert_eq!(c["expect"], json!({"v":"allow"}), "unexpected corpus shape");
         for (rel, contents) in c["files"].as_object().unwrap() {
             let path = w.home.join(rel);
+            if contents["dir"] == json!(true) {
+                std::fs::create_dir_all(path).unwrap();
+                continue;
+            }
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, contents.as_str().expect("text fixture")).unwrap();
         }
@@ -308,7 +328,7 @@ fn child_gate_frozen_golden_corpus_still_matches() {
         assert!(matches!(got, Some(Some(ah_engine::checks::Verdict::Allow))), "case {}: {got:?}", c["n"]);
         count += 1;
     }
-    assert_eq!(count, 411);
+    assert_eq!(count, 413);
 }
 
 impl World {
