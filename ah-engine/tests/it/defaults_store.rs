@@ -73,10 +73,13 @@ impl Fixture {
 
     fn object(&self, relative: &str) -> PathBuf {
         let text = std::fs::read_to_string(ah_engine::defaults::Manifest::path(&self.plugin())).unwrap();
-        let sha = text.lines().find_map(|line| {
-            let (sha, name) = line.split_once("  ")?;
-            (name == relative).then_some(sha)
-        }).expect("a manifest entry for the tested file");
+        let sha = text
+            .lines()
+            .find_map(|line| {
+                let (sha, name) = line.split_once("  ")?;
+                (name == relative).then_some(sha)
+            })
+            .expect("a manifest entry for the tested file");
         self.state().join(ah_engine::bootstrap::PRISTINE_STORE_DIR).join(sha)
     }
 
@@ -85,7 +88,9 @@ impl Fixture {
     }
 
     fn events(&self) -> String {
-        std::fs::read_dir(self.state()).unwrap().flatten()
+        std::fs::read_dir(self.state())
+            .unwrap()
+            .flatten()
             .filter(|entry| entry.file_name().to_string_lossy().ends_with(".log"))
             .map(|entry| std::fs::read_to_string(entry.path()).unwrap_or_default())
             .collect()
@@ -141,7 +146,9 @@ fn a_missing_store_entry_fails_closed_and_doctor_names_the_file() {
     let out = fixture.hook();
     assert_eq!(out.status.code(), Some(75), "{}", String::from_utf8_lossy(&out.stderr));
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("defaults_no_pristine") && err.contains("engine.toml"), "{err}");
+    assert!(err.contains("engine.toml") && err.contains("no pristine copy"), "{err}");
+    let events = fixture.events();
+    assert!(events.contains("defaults_no_pristine") && events.contains("engine.toml"), "{events}");
     assert!(!fixture.state().join(ah_engine::bootstrap::LKG_DIR).exists(), "an unverified source must never become last-known-good");
     let before = snapshot(&fixture.root);
     let doctor = fixture.command(&["doctor", "--check"]).output().unwrap();
@@ -227,11 +234,14 @@ fn concurrent_materialization_leaves_only_complete_sha_verified_objects() {
         assert!(manifest.matches(relative, &bytes), "{relative}: concurrent writers must leave complete shipped bytes");
     }
     let entries: Vec<_> = std::fs::read_dir(fixture.state().join(ah_engine::bootstrap::PRISTINE_STORE_DIR)).unwrap().flatten().collect();
-    assert!(entries.iter().all(|entry| {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
-    }), "materialization must leave no temporary files behind");
+    assert!(
+        entries.iter().all(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+        }),
+        "materialization must leave no temporary files behind"
+    );
 }
 
 #[test]
@@ -249,4 +259,37 @@ fn materialization_keeps_old_objects_that_the_current_manifest_does_not_referenc
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(std::fs::read(&object).unwrap(), bytes, "old shipped objects must survive subsequent materialization");
     assert_eq!(std::fs::metadata(object).unwrap().modified().unwrap(), std::time::SystemTime::UNIX_EPOCH);
+}
+
+#[test]
+fn a_broken_harness_without_lkg_loads_its_verified_store_object() {
+    let fixture = Fixture::new("harness-fallback");
+    fixture.seed();
+    std::fs::write(fixture.plugin().join("engine/defaults/harness/orca.toml"), "[[[broken\n").unwrap();
+    let before = snapshot(&fixture.root);
+    let out = fixture.command(&["harness", "status", "--json"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let orca = result["harnesses"].as_array().unwrap().iter().find(|row| row["name"] == "orca").unwrap();
+    assert_eq!(orca["layer"], "pristine", "{result}");
+    let shipped = std::fs::read(fixture.object("harness/orca.toml")).unwrap();
+    let digest = ring::digest::digest(&ring::digest::SHA256, &shipped);
+    let sha: String = digest.as_ref().iter().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(orca["sha256"], sha, "the selected bytes must be exactly the verified shipped harness");
+    assert_eq!(snapshot(&fixture.root), before, "read-only harness status must preserve the store and leave no LKG");
+}
+
+#[test]
+fn a_valid_harness_edit_without_a_verified_source_never_becomes_lkg() {
+    let fixture = Fixture::new("harness-gap");
+    let path = fixture.plugin().join("engine/defaults/harness/orca.toml");
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.extend_from_slice(b"\n# owner edit before this harness reached the store\n");
+    std::fs::write(path, bytes).unwrap();
+    let out = fixture.command(&["harness", "trust", "orca", "--json"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!fixture.object("harness/orca.toml").exists(), "an owner-edited harness cannot enter the shipped-byte store");
+    let files = snapshot(&fixture.state());
+    assert!(!files.keys().any(|path| path.file_name().is_some_and(|name| name == "orca.toml")), "an edited harness with no verified source cannot become LKG");
+    assert!(files.keys().any(|path| path.file_name().is_some_and(|name| name == "devswarm.toml")), "verified harnesses still get LKG copies");
 }
