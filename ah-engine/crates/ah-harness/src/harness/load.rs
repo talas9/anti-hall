@@ -155,7 +155,8 @@ type Key = (u64, PathBuf, Vec<(u8, String, u128, u64)>);
 fn fingerprint(root: &Path) -> Vec<(u8, String, u128, u64)> {
     let (edited, pristine) = dirs(root);
     let mut out = Vec::new();
-    for (i, d) in [edited, pristine].iter().enumerate() {
+    let both = [edited, pristine];
+    for (i, d) in both.iter().enumerate() {
         for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
             let Ok(m) = e.metadata() else { continue };
             let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
