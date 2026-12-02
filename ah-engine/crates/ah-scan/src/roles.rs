@@ -7,6 +7,7 @@
 //! declare a narrower role in `ANTIHALL_ROLE`; it can never widen what the environment allows.
 use crate::defaults::{self, V};
 use crate::reqenv::RequestEnv;
+use ah_harness::harness::detect::{RequestHarness, for_request_current};
 
 /// One verb's row of the matrix.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,11 +39,32 @@ pub fn names() -> Vec<&'static str> {
     defaults::list("roles.names")
 }
 
+/// What the harness serving this request says about the caller. Role and identity come from the harness file (#1106); an op-backed
+/// answer runs the seam's read-only lookup, an env-only one (DevSwarm) runs no op.
+fn resolve(env: &RequestEnv) -> RequestHarness {
+    for_request_current(&env.to_map())
+}
+
+/// Whether the caller is inside a child workspace: the serving harness's answer, or, when no harness serves the call (none
+/// detected, switched off, a tie, nothing loaded), the legacy branch variable (kept readable: a non-empty value is a child).
+fn in_workspace(env: &RequestEnv, h: &RequestHarness) -> bool {
+    if h.name.is_some() { h.is_child } else { env.get(defaults::text("roles.branch_env")).is_some_and(|v| !v.is_empty()) }
+}
+
+/// The caller's own workspace id: the serving harness's uniform field, else the legacy builder variable.
+fn own_id(env: &RequestEnv, h: &RequestHarness) -> String {
+    h.identity.get(defaults::text("harness.field_workspace_id")).cloned().flatten().or_else(|| env.get(defaults::text("roles.builder_env")).map(str::to_string)).unwrap_or_default()
+}
+
 /// The role of a command-line caller, from its environment.
 pub fn role_from_env(env: &RequestEnv) -> &'static str {
+    role_for(env, &resolve(env))
+}
+
+/// [`role_from_env`] for an already resolved harness (the pure core; tests drive it with a scripted lookup).
+pub fn role_for(env: &RequestEnv, h: &RequestHarness) -> &'static str {
     let names = names();
-    let in_workspace = env.get(defaults::text("roles.branch_env")).is_some_and(|v| !v.is_empty());
-    let floor = if in_workspace { "workspace" } else { "main" };
+    let floor = if in_workspace(env, h) { "workspace" } else { "main" };
     // a declared role may only narrow: it counts when it is at least as specific as what the environment proves
     match env.get(defaults::text("roles.declared_env")).and_then(|d| names.iter().copied().find(|n| *n == d)) {
         Some(d) if names.iter().position(|n| *n == d) <= names.iter().position(|n| *n == floor) => d,
@@ -65,7 +87,8 @@ pub fn check(role: &str, verb: &str, args: &[String], env: &RequestEnv) -> Resul
         return Err(defaults::render("roles.msg_refuse", &[("verb", &verb), ("role", &role), ("allowed", &allowed_list(owner)), ("why", &why)]));
     }
     if r.self_only.contains(&role) {
-        let me = env.get(defaults::text("roles.builder_env")).unwrap_or_default();
+        let me = own_id(env, &resolve(env));
+        let me = me.as_str();
         let flags = defaults::list("roles.self_flags");
         for (i, a) in args.iter().enumerate() {
             if flags.contains(&a.as_str())

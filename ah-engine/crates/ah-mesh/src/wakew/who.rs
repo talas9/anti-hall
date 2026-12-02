@@ -7,10 +7,11 @@
 //! upstream resolver's error and the verb ends before anything is written.
 use super::read::Hashes;
 use crate::checks::git::util::Settings;
-use crate::checks::guardkit::settings::{get_enum, get_num, get_setting};
+use crate::checks::guardkit::settings::{get_num, get_setting};
 use crate::checks::guardkit::text::js_trim;
 use crate::checks::jsport::json::J;
 use crate::defaults;
+use ah_harness::harness::detect::{RequestHarness, for_request_current};
 use crate::meshw::ident::{self, Defer, Env, R};
 use crate::meshw::idlock::{devswarm_root, is_safe_id};
 use crate::migrate::{j_string, j_truthy};
@@ -71,9 +72,37 @@ impl Proc {
     }
 }
 
-/// `isChildWorkspace(env)`: a non-blank `DEVSWARM_SOURCE_BRANCH`.
+/// What the harness serving this watcher's process says about it (#1106): role and identity from the harness file, not from
+/// DevSwarm variables. An env-only harness (DevSwarm) runs no op; an op-backed one (Orca) runs the seam's read-only lookup.
+fn harness_of(p: &Proc) -> RequestHarness {
+    for_request_current(&p.env)
+}
+
+/// `isChildWorkspace(env)`: the serving harness's child answer.
 pub fn is_child_workspace(p: &Proc) -> bool {
-    p.env_nonblank("wake_watch.env_source_branch").is_some()
+    child_workspace_for(p, &harness_of(p))
+}
+
+/// [`is_child_workspace`] for an already resolved harness (the pure core). When no harness serves the call the legacy variable
+/// decides (non-blank after trimming). A served harness decides, except that a source branch that is only whitespace stays
+/// "not a child" here, as it always has (the harness file's own rule counts it).
+pub fn child_workspace_for(p: &Proc, h: &RequestHarness) -> bool {
+    if h.name.is_some() {
+        let blank_only = p.env.get(defaults::text("wake_watch.env_source_branch")).is_some_and(|v| !v.is_empty() && js_trim(v).is_empty());
+        h.is_child && !blank_only
+    } else {
+        p.env_nonblank("wake_watch.env_source_branch").is_some()
+    }
+}
+
+/// The caller's own workspace id (trimmed, non-blank): the serving harness's uniform field, or the legacy builder variable when
+/// no harness serves the call.
+pub fn builder_id_for(p: &Proc, h: &RequestHarness) -> Option<String> {
+    if h.name.is_some() {
+        h.identity.get(defaults::text("harness.field_workspace_id")).and_then(|v| v.as_deref()).map(|v| js_trim(v).to_string()).filter(|v| !v.is_empty())
+    } else {
+        p.env_nonblank("mesh_write.env_builder_id")
+    }
 }
 
 /// The registered descriptors (`readDescriptors`): the `*.json` files of `workspaces/` that parse and carry a worktree path, a
@@ -134,17 +163,10 @@ fn descriptor_at(descriptors: &[J], cwd: &str) -> Option<J> {
     descriptors.iter().find(|d| str_member(d, "worktreePath").is_some_and(|wt| !real_forms(&wt, cwd).is_disjoint(&cwd_forms))).cloned()
 }
 
-/// `isDevswarmActive`: the kill switch, the supervisor mode, then the DevSwarm repo variable. Keys: `spawn_ctx.*` (the same ones the compiled spawn-context helpers read).
+/// `isDevswarmActive`: the kill switch, the supervisor mode, then the session's repository id (the same rule as the compiled
+/// spawn-context helpers, which this calls).
 fn devswarm_active(st: &Settings) -> bool {
-    if st.env.get(defaults::text("spawn_ctx.devswarm_kill_env")).map(String::as_str) == Some(defaults::text("spawn_ctx.devswarm_kill_value")) {
-        return false;
-    }
-    // the mode entry has no legacy file, so its read never depends on the plugin root: the variable, `settings.json`, the plugin option, "auto"
-    match js_trim(&get_enum(st, defaults::raw("spawn_ctx.supervisor_setting"))).to_lowercase().as_str() {
-        "off" => false,
-        "on" => true,
-        _ => st.env.get(defaults::text("spawn_ctx.devswarm_repo_env")).is_some_and(|v| !js_trim(v).is_empty()),
-    }
+    crate::checks::spawnctx::devswarm_active(st)
 }
 
 /// `isDevswarmActiveGate`: arms on positive evidence of DevSwarm and on nothing else.
@@ -154,7 +176,8 @@ pub fn gate(p: &Proc) -> R<bool> {
         return Ok(true);
     }
     // (b) tier 1 of the identity: a child workspace with a builder id
-    if is_child_workspace(p) && p.env_nonblank("mesh_write.env_builder_id").is_some() {
+    let h = harness_of(p);
+    if child_workspace_for(p, &h) && builder_id_for(p, &h).is_some() {
         return Ok(true);
     }
     // (c) tier 2: a registered descriptor for this directory
@@ -194,8 +217,9 @@ fn main_worktree(cwd: &str) -> R<Option<String>> {
 
 /// `resolveIdentity`: env first, then a descriptor matched by directory, then the Primary of the project.
 pub fn resolve_identity(p: &Proc) -> R<Option<Identity>> {
-    if is_child_workspace(p)
-        && let Some(bid) = p.env_nonblank("mesh_write.env_builder_id")
+    let h = harness_of(p);
+    if child_workspace_for(p, &h)
+        && let Some(bid) = builder_id_for(p, &h)
     {
         return Ok(Some(Identity { primary: false, id: bid, descriptor: None }));
     }

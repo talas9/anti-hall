@@ -71,8 +71,13 @@ pub fn judge_child(env: &HashMap<String, String>) -> bool {
     env.get(defaults::text("spawn_ctx.judge_child_env")).is_some_and(|v| v == defaults::text("spawn_ctx.judge_child_value"))
 }
 
-/// `devswarm-detect.js` `isDevswarmActive(env)`: the kill switch, the supervisor mode, then the DevSwarm repo variable.
+/// `devswarm-detect.js` `isDevswarmActive(env)`: the kill switch, the supervisor mode, then the session's DevSwarm repository id.
 pub fn devswarm_active(st: &Settings) -> bool {
+    devswarm_active_for(st, &ah_harness::harness::detect::for_request_current(&st.env))
+}
+
+/// [`devswarm_active`] for an already resolved harness (the pure core).
+pub fn devswarm_active_for(st: &Settings, h: &ah_harness::harness::detect::RequestHarness) -> bool {
     if st.env.get(defaults::text("spawn_ctx.devswarm_kill_env")).is_some_and(|v| v == defaults::text("spawn_ctx.devswarm_kill_value")) {
         return false;
     }
@@ -80,7 +85,17 @@ pub fn devswarm_active(st: &Settings) -> bool {
     match js_trim(&mode).to_lowercase().as_str() {
         "off" => false,
         "on" => true,
-        _ => st.env.get(defaults::text("spawn_ctx.devswarm_repo_env")).is_some_and(|v| !js_trim(v).is_empty()),
+        _ => repo_marked(&st.env, h),
+    }
+}
+
+/// Whether the session carries a repository id: the serving harness's uniform field (#1106), or, when no harness serves the call,
+/// the legacy repo variable (kept readable). Blank (after trimming) is absent either way.
+pub fn repo_marked(env: &HashMap<String, String>, h: &ah_harness::harness::detect::RequestHarness) -> bool {
+    if h.name.is_some() {
+        h.identity.get(defaults::text("harness.field_repo_id")).and_then(|v| v.as_deref()).is_some_and(|v| !js_trim(v).is_empty())
+    } else {
+        env.get(defaults::text("spawn_ctx.devswarm_repo_env")).is_some_and(|v| !js_trim(v).is_empty())
     }
 }
 
