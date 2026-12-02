@@ -20,13 +20,15 @@ pub struct Row {
     pub self_only: Vec<&'static str>,
     /// Arguments that make a run owner-level.
     pub owner_args: Vec<&'static str>,
+    /// Owner arguments count only as the first bare word (the verb), not anywhere in the command.
+    pub owner_first_word: bool,
 }
 
 /// The row of `verb`, if the matrix has one.
 pub fn row(verb: &str) -> Option<Row> {
     let r = defaults::raw("roles.matrix").get(verb)?;
     let list = |k: &str| r.get(k).map(V::strings).unwrap_or_default();
-    Some(Row { group: r.str_field("group"), roles: list("roles"), self_only: list("self_only"), owner_args: list("owner_args") })
+    Some(Row { group: r.str_field("group"), roles: list("roles"), self_only: list("self_only"), owner_args: list("owner_args"), owner_first_word: r.get("owner_first_word").and_then(V::as_bool).unwrap_or(false) })
 }
 
 /// Every verb the matrix names, in file order.
@@ -86,7 +88,11 @@ pub fn check(role: &str, verb: &str, args: &[String], env: &RequestEnv) -> Resul
 /// [`check`] for an already resolved harness (the gate resolves once and passes it to both the role and the check).
 pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness) -> Result<(), String> {
     let Some(r) = row(verb) else { return Ok(()) };
-    let owner = args.iter().any(|a| r.owner_args.iter().any(|o| o == a));
+    let is_owner_arg = |a: &str| r.owner_args.contains(&a);
+    // `owner_first_word`: the verb is the first word once the JSON flag (which `mesh` strips before it picks its verb) and a bare `--` are
+    // set aside; a word after a flag (`mesh --id x dump`) is not the verb the mesh command runs
+    let json = defaults::text("roles.json_flag");
+    let owner = if r.owner_first_word { args.iter().find(|a| *a != json && *a != "--").is_some_and(|w| is_owner_arg(w)) } else { args.iter().any(|a| is_owner_arg(a)) };
     let owner_roles = defaults::list("roles.owner_roles");
     let allowed_list = |owner_level: bool| {
         let pool: Vec<&str> = if owner_level { r.roles.iter().copied().filter(|x| owner_roles.contains(x)).collect() } else { r.roles.clone() };
