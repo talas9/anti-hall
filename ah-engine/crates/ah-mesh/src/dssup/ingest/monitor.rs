@@ -238,9 +238,16 @@ impl Breaker {
         let log = (transitioned || rollup_due).then(|| {
             self.last_log_at = Some(now);
             let n = std::mem::take(&mut self.since_log);
+            let c = code.clone().unwrap_or_default();
+            let hint = defaults::raw("devswarm_ingest.permanent_hints")
+                .as_array()
+                .unwrap_or_default()
+                .iter()
+                .find(|e| e.str_field("code") == c)
+                .map_or_else(|| defaults::text("devswarm_ingest.permanent_hint_default").to_string(), |e| e.str_field("hint").to_string());
             defaults::render(
                 "devswarm_ingest.msg_log_permanent",
-                &[("code", &code.clone().unwrap_or_default()), ("n", &self.consecutive), ("since", &n), ("backoff", &backoff_ms), ("error", &message)],
+                &[("code", &c), ("n", &self.consecutive), ("since", &n), ("backoff", &backoff_ms), ("error", &message), ("hint", &hint)],
             )
         });
         Verdict { permanent: true, code, backoff_ms, consecutive: self.consecutive, log }
@@ -401,6 +408,46 @@ mod tests {
         assert!(p.error.as_deref().unwrap_or_default().contains("trust"), "{p:?}");
         assert!(defaults::list("devswarm_ingest.permanent_codes").contains(&defaults::text("devswarm_ingest.code_refused")));
         assert!(r.seen.lock().unwrap().is_empty(), "nothing ran");
+    }
+
+    /// The drain names its harness: another host's markers in the daemon's environment, or a detection tie, never move it off
+    /// DevSwarm's `msg.watch`; `harness.active = none` and the kill variable still switch it off.
+    #[test]
+    fn the_drain_harness_is_named_never_detected() {
+        let h = devswarm();
+        let dir = scratch("named");
+        let bin = dir.join("hivecontrol");
+        std::fs::write(&bin, "").unwrap();
+        let base = env_of(&h, &dir, Some(&bin.display().to_string()));
+        let with = |pairs: &[(&str, &str)]| {
+            let mut e = base.clone();
+            e.extend(pairs.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())));
+            e
+        };
+        let state = Some(dir.join("state"));
+        for env in [with(&[("ORCA_AGENT_SESSION_ID", "s1")]), with(&[("ORCA_AGENT_SESSION_ID", "s1"), ("DEVSWARM_REPO_ID", "r1")])] {
+            let named = super::super::drain::drain_harness(&env, state.as_deref()).unwrap();
+            assert_eq!(named.name, h.name);
+            let r = Scripted { reply: exited(0, "", ""), seen: Mutex::new(Vec::new()) };
+            assert!(call(&r, &named, &env).ok);
+            assert_eq!(r.seen.lock().unwrap()[0].args, ["workspace", "monitor", "-i", "30", "-t", "30"]);
+        }
+        let active = defaults::text("harness.active_env");
+        assert!(super::super::drain::drain_harness(&with(&[(active, "none")]), state.as_deref()).is_err());
+        let kill = h.file.detect.kill_env.clone().unwrap();
+        assert!(super::super::drain::drain_harness(&with(&[(&kill, "1")]), state.as_deref()).is_err());
+    }
+
+    #[test]
+    fn a_refused_call_logs_the_trust_hint_and_a_missing_cli_the_path_hint() {
+        defaults::init().unwrap();
+        let mut b = Breaker::new(1000);
+        let refused = Poll { ok: false, error: Some("monitor call refused: x".into()), code: Some(defaults::text("devswarm_ingest.code_refused").to_string()), ..Poll::default() };
+        let v = b.on_failure(&refused, 1);
+        assert!(v.permanent && v.log.as_deref().unwrap_or_default().contains("harness trust"), "{v:?}");
+        let gone = Poll { ok: false, error: Some("spawn hivecontrol ENOENT".into()), code: Some("ENOENT".into()), ..Poll::default() };
+        let v = Breaker::new(1000).on_failure(&gone, 1);
+        assert!(v.log.as_deref().unwrap_or_default().contains(defaults::text("devswarm_ingest.permanent_hint_default")), "{v:?}");
     }
 
     /// The real runner: the child gets the daemon's environment minus the workspace identity, with HOME the drain's home.

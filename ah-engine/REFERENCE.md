@@ -13029,6 +13029,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.env_path` | `PATH` |  |  | The environment variable the heartbeat records the daemon's PATH from. |
 | `devswarm_ingest.from_branch_key` | `fromBranch` |  |  | The message field that names the branch it was sent from. |
 | `devswarm_ingest.git_worktree_args` | `worktree, list, --porcelain` |  |  | The words after git of the command that lists a repo's worktrees. |
+| `devswarm_ingest.harness` | `devswarm` |  |  | The harness the native drain reads (by name, never detection: its importer reads that host's payload only, and a daemon's environment may carry another host's markers). harness.active = none still switches it off. |
 | `devswarm_ingest.hash_fields` | `fromBranch, toBranch, message, status, createdAt` |  |  | The fields of a message that make its dedupe hash, in order (the partition id comes first). |
 | `devswarm_ingest.hash_prefix` | `native:` |  |  | The start of a native message's dedupe hash. |
 | `devswarm_ingest.hb_error_chars` | `300` |  |  | Most characters of the last monitor error the heartbeat keeps. |
@@ -13060,7 +13061,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.msg_legacy_alive` | `legacy per-worktree ingest holder(s) still alive for this repo - backing off ...` |  |  | Why a drain did not start: a legacy per-worktree consumer of the repo is alive. {holders}. |
 | `devswarm_ingest.msg_lock_held` | `another monitor consumer is already running (ingest lock held)` |  |  | Why a drain did not start: another consumer holds the project's lock. |
 | `devswarm_ingest.msg_lock_lost` | `ingest drain stopping: the lock was reclaimed by another consumer (lost heart...` |  |  | The log line when the project's lock was found taken by another consumer. |
-| `devswarm_ingest.msg_log_permanent` | `monitor spawn failing with a CONFIGURATION error ({code}): {error} - {n} cons...` |  |  | The log line of a configuration monitor failure. {code} {n} {since} {backoff} {error}. |
+| `devswarm_ingest.msg_log_permanent` | `monitor spawn failing with a CONFIGURATION error ({code}): {error} - {n} cons...` |  |  | The log line of a configuration monitor failure. {code} {n} {since} {backoff} {error} {hint} (the fix: permanent_hints for the code, else permanent_hint_default). |
 | `devswarm_ingest.msg_log_recovered` | `monitor spawn recovered after {n} consecutive configuration failure(s)` |  |  | The log line when the monitor works again after configuration failures. {n}. |
 | `devswarm_ingest.msg_log_transient` | `monitor call failed (transient): {error}` |  |  | The log line of a transient monitor failure. {error}. |
 | `devswarm_ingest.msg_loss` | `hivecontrol monitor returned {bytes} non-empty byte(s) of an unrecognised sha...` |  |  | The log line for a batch of no known shape. {bytes} {where} {suppressed}. |
@@ -13095,6 +13096,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.owner_valid_ms` | `3600000` |  | ms | How long the ownership marker stays valid after its last write (written into the marker as validForMs). It spans engine restarts, so a restart window never lets Node reinstall a retired unit; an engine that is gone for longer hands installs back to Node. |
 | `devswarm_ingest.permanent_cap_ms` | `300000` |  | ms | The longest backoff after a configuration failure. |
 | `devswarm_ingest.permanent_codes` | `ENOENT, EACCES, ENOTDIR, EREFUSED` |  |  | The error codes that are CONFIGURATION faults (retrying every few seconds cannot fix them): the breaker escalates the backoff and logs only on a change. |
+| `devswarm_ingest.permanent_hint_default` | `set ANTIHALL_DEVSWARM_HIVECONTROL to the absolute path of the hivecontrol CLI` |  |  | The fix the permanent-failure log line names for a CLI that cannot be found or started. |
+| `devswarm_ingest.permanent_hints` | `2 entries` |  |  | The fix the permanent-failure log line names, per configuration-fault code (a code not listed gets permanent_hint_default). |
 | `devswarm_ingest.permanent_steps` | `1, 2.5, 15, 60, 150` |  |  | Multipliers of backoff_base_ms for the successive configuration failures (the last one repeats). |
 | `devswarm_ingest.plugin_json` | `.claude-plugin/plugin.json` |  |  | The plugin manifest the heartbeat's codeVersion is read from, relative to the plugin root. |
 | `devswarm_ingest.porcelain_worktree` | `worktree ` |  |  | The start of a worktree line in that listing. |

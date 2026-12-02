@@ -115,6 +115,10 @@ value = "interval"
 doc = "The placeholder of msg.watch that carries the -t of the call (set_timeout_sec)."
 value = "timeout"
 
+[devswarm_ingest.harness]
+doc = "The harness the native drain reads (by name, never detection: its importer reads that host's payload only, and a daemon's environment may carry another host's markers). harness.active = none still switches it off."
+value = "devswarm"
+
 [devswarm_ingest.caller_kind]
 doc = "The automatic kind the drain calls msg.watch as: harness_ops.toml lists it in that op's `auto`. Not a dsact kind (devswarm_act.automatic_kinds does not list it)."
 value = "ingest"
@@ -619,8 +623,18 @@ doc = "The log line of a transient monitor failure. {error}."
 value = "monitor call failed (transient): {error}"
 
 [devswarm_ingest.msg_log_permanent]
-doc = "The log line of a configuration monitor failure. {code} {n} {since} {backoff} {error}."
-value = "monitor spawn failing with a CONFIGURATION error ({code}): {error} - {n} consecutive, {since} since the last line. Retrying is futile until it is fixed: set ANTIHALL_DEVSWARM_HIVECONTROL to the absolute path of the hivecontrol CLI. Backing off {backoff} ms."
+doc = "The log line of a configuration monitor failure. {code} {n} {since} {backoff} {error} {hint} (the fix: permanent_hints for the code, else permanent_hint_default)."
+value = "monitor spawn failing with a CONFIGURATION error ({code}): {error} - {n} consecutive, {since} since the last line. Retrying is futile until it is fixed: {hint}. Backing off {backoff} ms."
+
+[devswarm_ingest.permanent_hint_default]
+doc = "The fix the permanent-failure log line names for a CLI that cannot be found or started."
+value = "set ANTIHALL_DEVSWARM_HIVECONTROL to the absolute path of the hivecontrol CLI"
+
+[devswarm_ingest.permanent_hints]
+doc = "The fix the permanent-failure log line names, per configuration-fault code (a code not listed gets permanent_hint_default)."
+value = [
+  { code = "EREFUSED", hint = "the harness seam refused the call (see the error): acknowledge an edited harness file with `ah-engine harness trust <name>`, or check harness.active and the harness's kill variable" },
+]
 
 [devswarm_ingest.msg_log_recovered]
 doc = "The log line when the monitor works again after configuration failures. {n}."

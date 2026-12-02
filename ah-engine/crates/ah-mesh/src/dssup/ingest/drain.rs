@@ -288,10 +288,12 @@ impl Drainer {
         log_line(&self.home, line);
     }
 
-    /// The harness that serves the drain, resolved per call from the child's environment (`harness.active`, detection, then
-    /// `harness.fallback` for a daemon with no host marker).
+    /// The harness the drain reads: the one `devswarm_ingest.harness` NAMES (the importer reads that host's payload only), never
+    /// detection (a daemon's own environment may carry another host's markers, or two hosts may tie: plan §5, a daemon duty never
+    /// guesses). `harness.active = none`, a harness switched off or killed by its variable, or no file of that name: `Err`, why.
+    /// Trust is the op's own gate (an edited, unacknowledged file is refused there).
     fn harness(&self) -> Result<crate::harness::Harness, String> {
-        crate::dsact::runner::harness_for(&self.env, self.state_dir.as_deref())
+        drain_harness(&self.env, self.state_dir.as_deref())
     }
 
     /// ONE monitor call through the harness op `msg.watch`; a drain no harness serves is a configuration fault of the call.
@@ -340,16 +342,19 @@ impl Drainer {
             }
         }
         self.last_refusal = None;
-        let resolved = self.harness().ok().map(|h| (detect_bin(&h, &self.env), monitor::resolve_hc(&h, &self.env)));
-        if let Some((_, hc)) = &resolved {
+        let resolved = self.harness().map(|h| (detect_bin(&h, &self.env), monitor::resolve_hc(&h, &self.env)));
+        if let Ok((_, hc)) = &resolved {
             self.hc = hc.clone();
         }
         self.log(&defaults::render(
             "devswarm_ingest.msg_started",
             &[("worktree", &self.project.worktree), ("ws", &self.project.workspace_id), ("bin", &self.hc.bin), ("src", &self.hc.source)],
         ));
-        if !resolved.as_ref().is_some_and(|(found, _)| *found) {
-            self.log(&defaults::render("devswarm_ingest.msg_hc_unusable", &[("bin", &self.hc.bin), ("src", &self.hc.source)]));
+        match &resolved {
+            Ok((true, _)) => {}
+            Ok((false, _)) => self.log(&defaults::render("devswarm_ingest.msg_hc_unusable", &[("bin", &self.hc.bin), ("src", &self.hc.source)])),
+            // no harness serves the drain: say why once at start (each poll is then refused as a configuration fault)
+            Err(why) => self.log(&defaults::render("devswarm_ingest.msg_watch_refused", &[("detail", why)])),
         }
         self.self_register();
         Start::Started
@@ -734,6 +739,18 @@ impl Drainer {
         v[defaults::text("devswarm_ingest.status_key_bin")] = json!(self.hc.bin);
         v
     }
+}
+
+/// [`Drainer::harness`] for the child environment `env` and engine state `state_dir`.
+pub fn drain_harness(env: &EnvMap, state_dir: Option<&Path>) -> Result<crate::harness::Harness, String> {
+    let none = |why: &str| defaults::render("harness.err_none", &[("why", &why)]);
+    let chosen = env.get(defaults::text("harness.active_env")).map(String::as_str).filter(|v| !v.trim().is_empty()).unwrap_or(defaults::text("harness.active"));
+    if chosen == defaults::text("harness.word_none") {
+        return Err(none(chosen));
+    }
+    let name = defaults::text("devswarm_ingest.harness");
+    let killed = |h: &crate::harness::Harness| h.file.detect.kill_env.as_deref().is_some_and(|k| env.get(k).is_some_and(|v| !v.trim().is_empty()));
+    crate::dsact::runner::registry(state_dir).get(name).filter(|h| h.file.harness.active && !killed(h)).cloned().ok_or_else(|| none(name))
 }
 
 /// Whether harness `h` resolves its CLI from `env` (the start-up warning names an unusable one).
