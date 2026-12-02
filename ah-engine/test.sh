@@ -88,6 +88,7 @@ fi
 # The shell checks run whatever the cargo steps said, each on its own, so none is skipped and the exit code stays honest.
 sh tests/wrapper.sh || rc=1
 sh tests/bootstrap.sh || rc=1
+sh tests/bootstrap_store.sh || rc=1
 [ "$checks_rc" -eq 0 ] || rc=1
 sleep 0.3
 survivors="$(comm -13 <(printf '%s\n' "$before") <(daemons))"

@@ -304,7 +304,7 @@ subst() { # subst TEXT name value ...: replace {name} placeholders
 fail() {
   say "fail why=$1"
   printf '%s\n' "$(subst "$(m msg.install_failed)" why "$1")" >&2
-  exit 0
+  exit "${2:-0}"
 }
 
 # the thin client owns install and update once it is installed
@@ -377,6 +377,8 @@ have_hook=0
 if tar -xzOf "$tmp/asset" "$mdir/$hook_name" >"$tmp/$hook_name" 2>/dev/null && [ -s "$tmp/$hook_name" ]; then have_hook=1; chmod 755 "$tmp/$hook_name"; fi
 
 esha=$(sha256_of "$tmp/$engine_name"); hsha=
+# Seed the verified sources before publishing either binary or its installed marker.
+AH_ENGINE_DIR=$state AH_ENGINE_PLUGIN_ROOT=$root "$tmp/$engine_name" config materialize </dev/null >/dev/null 2>&1 || fail materialize_failed 1
 kept=0
 if [ ! -e "$bindir/$engine_name" ]; then mv -f "$tmp/$engine_name" "$bindir/$engine_name" 2>/dev/null || fail cannot_install; else esha=$(sha256_of "$bindir/$engine_name"); kept=1; fi
 if [ "$have_hook" -eq 1 ]; then mv -f "$tmp/$hook_name" "$bindir/$hook_name" 2>/dev/null && hsha=$(sha256_of "$bindir/$hook_name"); else say "hook_not_in_archive"; fi
@@ -399,7 +401,6 @@ fi
 printf '%s %s %s %s\n' "$version" "$sha" "$esha" "$hsha" >"$marker"
 # remember this engine as the expected one (the thin client owns the integrity record); best effort
 [ ! -x "$bindir/$hook_name" ] || AH_ENGINE_DIR=$state "$bindir/$hook_name" --plugin-root "$root" integrity record </dev/null >/dev/null 2>&1
-AH_ENGINE_DIR=$state AH_ENGINE_PLUGIN_ROOT=$root "$bindir/$engine_name" config materialize </dev/null >/dev/null 2>&1 || :
 say "installed version=$version triple=$triple path=$bindir"
 printf '%s\n' "$(subst "$(m msg.install_done)" version "$version" triple "$triple" path "$bindir")"
 exit 0
