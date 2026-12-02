@@ -5,7 +5,7 @@
 # Format: see the header of engine.toml. Nothing here is compiled into the binary.
 
 [cmd.harness]
-doc = "The host-orchestrator seam (harness files in engine/defaults/harness/). `status` lists each harness file: the layer it loaded from (edited, lkg, pristine) or why it is off, whether it is active, trusted and detected for this call, and its resolved CLI path (resolved without running it). `ops` prints the engine-owned safety table (harness_ops.toml): each op's class, the automatic kinds that may reach it and whether it takes passthrough arguments. `trust <name>` is the owner's consent for an edited or user-added harness file: it records the file's hash, so the ops automatic kinds reach run again; any later edit re-arms the hold."
+doc = "The host-orchestrator seam (harness files in engine/defaults/harness/). `status` lists each harness file: the layer it loaded from (edited, lkg, pristine) or why it is off, whether it is active, trusted and detected for this call, and its resolved CLI path (resolved without running it). `ops` prints the engine-owned safety table (harness_ops.toml): each op's class, the automatic kinds that may reach it and whether it takes passthrough arguments. `trust <name>` is the owner's consent for an edited or user-added harness file: it records the file's hash, so the held ops run again (those automatic kinds reach, destructive_read and owner_destructive ops, and identity / role lookups); any later edit re-arms the hold."
 value = { args = "<status|ops|trust <name>>", read_only = false, read_only_args = ["status", "ops"], status = "implemented" }
 
 [harness.sub_status]
