@@ -1,6 +1,6 @@
 // check = "tasklist-hygiene" (engine-only; PostToolUse and PreToolUse on TaskCreate and TaskUpdate, Claude only: Codex has no task tools
 // and no task hook events). Keeps the session task list small, because the harness re-sends the whole list on every turn:
-// (1) PostToolUse: a task just marked completed gets an ORDER (done_order.msg_fresh, lib/86-done-order.js) to record the outcome in the history
+// (1) PostToolUse: a task just marked completed gets an ORDER (done_order.msg_fresh, lib/73-state.js (86-done-order)) to record the outcome in the history
 // ledger and delete it; a completed task that stays in the list is ordered again at UserPromptSubmit (task-tracker) and, with taskListEnforce = block, at Stop (task-guard);
 // (2) PostToolUse: a created or renamed task whose subject is over handover.taskSubjectMax, or a list with more open tasks than
 // handover.taskListBudget, gets one advisory line with the numbers (a state table of the advisory layer, so an unchanged state is not repeated);

@@ -34,13 +34,21 @@ const READ_TAIL_ALLOWED: &[(&str, &str)] = &[
     ("precompact-snapshot.js", "PreCompact: one read of the handover tail per compaction"),
 ];
 
+/// `src` without the `// ==== <name> ====` module of a merged lib file.
+fn without_section(src: &str, name: &str) -> String {
+    let marker = format!("// ==== {name} ====\n");
+    let Some(i) = src.find(&marker) else { return src.to_string() };
+    let rest = &src[i + marker.len()..];
+    let end = rest.find("\n// ==== ").map_or(src.len(), |j| i + marker.len() + j);
+    format!("{}{}", &src[..i], &src[end..])
+}
+
 #[test]
 fn only_the_listed_scripts_read_a_transcript_window_into_the_interpreter() {
     let mut bad = Vec::new();
     for (rel, src) in scripts() {
-        if rel == "lib/60-b3.js" {
-            continue; // the definition of the primitive
-        }
+        // the definition of the primitive is the `60-b3` module of the merged lib file: look at the rest of it
+        let src = if rel == "lib/60-guards.js" { without_section(&src, "60-b3") } else { src };
         if src.contains("ah.fs.readTail(") && !READ_TAIL_ALLOWED.iter().any(|(f, _)| *f == rel) {
             bad.push(format!("{rel}: ah.fs.readTail(...) pulls a whole window in as one string; use ah.fs.tailLines / ah.fs.tailHasAny"));
         }
@@ -69,7 +77,7 @@ fn the_stop_checks_ask_the_host_for_the_lines_they_parse() {
     // the prompt key, the code-edit scan and the context reading fetch only the lines they read
     assert!(get("task-guard.js").contains("ah.fs.tailLinesNewest("));
     assert!(get("codex-nudge.js").contains("ah.fs.tailLines("));
-    assert!(get("lib/75-ctxbudget.js").contains("ah.fs.tailLines("));
+    assert!(get("lib/73-state.js").contains("ah.fs.tailLines("));
     assert!(get("compact-advice-guard.js").contains("ah.fs.tailHasAny("));
     // and none of the Stop checks splits a transcript string itself
     for f in [

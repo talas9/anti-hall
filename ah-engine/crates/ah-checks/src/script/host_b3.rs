@@ -1,6 +1,6 @@
 //! Host primitives of D88 batch 3 (generic, no rules): the per-session state file store the Node guards share, and the
 //! shell-command scanner `scan-throttle` needs. Installed by [`install`] from [`super::host::install`]; the `ah.*` shape is
-//! built from them by the plugin's `engine/logic/lib/60-b3.js`.
+//! built from them by the plugin's `engine/logic/lib/60-guards.js (60-b3)`.
 //!
 //! | raw function | what it does |
 //! |---|---|

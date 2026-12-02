@@ -68,7 +68,7 @@ function wsPaths(words, spec) {
   return recursive ? out : null;
 }
 
-// The depth limit of a search command: wideWalk.depth (lib/54-wide-walk.js) reads it by allowlist (wide_search.commands.<name>.safe_flags).
+// The depth limit of a search command: wideWalk.depth (lib/00-core.js (54-wide-walk)) reads it by allowlist (wide_search.commands.<name>.safe_flags).
 
 // The deepest limit allowed under `root`: wide_search.depth_allow_max_by_root names a lower one for a root such as `/`.
 function wsDepthMax(root) {

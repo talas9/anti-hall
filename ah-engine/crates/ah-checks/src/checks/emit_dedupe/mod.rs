@@ -1,5 +1,5 @@
 //! The per-session emit-dedupe store; the `emit-dedupe-reset` check (`hooks/emit-dedupe-reset.js`,
-//! SessionStart) is a plugin script (`engine/logic/emit-dedupe-reset.js`, store in `lib/74-emit-dedupe.js`).
+//! SessionStart) is a plugin script (`engine/logic/emit-dedupe-reset.js`, store in `lib/73-state.js (74-emit-dedupe)`).
 //!
 //! Several UserPromptSubmit hooks decide whether to repeat a block the model already holds. They share one state file per
 //! session, `~/.anti-hall/emit-dedupe/dedupe-<session>.json`, which the Node hooks that are not ported still read and

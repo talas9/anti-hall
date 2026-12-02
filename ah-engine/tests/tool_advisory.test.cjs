@@ -6,7 +6,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
-const source = fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/logic/lib/74-emit-dedupe.js'), 'utf8');
+const section = (t, n) => { const m = '// ==== ' + n + ' ====\n', i = t.indexOf(m), j = t.indexOf('\n// ==== ', i + m.length); return t.slice(i + m.length, j < 0 ? undefined : j); };
+const libFile = f => fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/logic/lib', f), 'utf8');
+const source = section(libFile('73-state.js'), '74-emit-dedupe');
 function fixture(sessionOnly = false) {
   let now = 10000, writable = true, enabled = true, unreadable = false;
   const files = new Map(), metrics = [];
@@ -27,7 +29,7 @@ function fixture(sessionOnly = false) {
     gk: { pruneStale() {} },
   });
   vm.runInContext(source, context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/logic/lib/83-waste.js'), 'utf8'), context);
+  vm.runInContext(section(libFile('73-state.js'), '83-waste'), context);
   return { emit: (facts, content = 'notice') => context.dedupe.advisory({ session_id: 's' }, 'usage', facts, content),
     reset: () => context.dedupe.reset('s'), advance: ms => now += ms, disable: () => enabled = false, failWrites: () => writable = false, failReads: () => unreadable = true, metrics };
 }

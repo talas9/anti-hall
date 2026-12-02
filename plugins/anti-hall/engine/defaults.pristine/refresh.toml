@@ -3,7 +3,7 @@
 # claude-cli-version-refresh.js) and the detached `doctor.js --repair --migrations-only` start of hooks/repair-on-reload.js.
 #
 # How it works. The SessionStart checks (engine/logic/version-alert.js, claude-cli-version.js, devswarm-version.js through
-# lib/72-session.js, repair-on-reload.js) decide, in plugin JavaScript, that a cache is stale or that a repair is due. Where
+# lib/60-guards.js (72-session), repair-on-reload.js) decide, in plugin JavaScript, that a cache is stale or that a repair is due. Where
 # the Node hook started a detached process they now write a small request file under `refresh.request_dir` and answer
 # silently, as the Node hook did for that session. The scheduler job runs `ah-engine refresh` every `refresh.every_ms`; it
 # handles each request newer than the last one it handled: it runs the probe as a bounded subprocess, writes the cache the

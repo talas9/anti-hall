@@ -2,7 +2,7 @@
 // standing rule to the question call, `block` refuses it unless the first question starts with DESTRUCTIVE: or CREDENTIAL: (then
 // the use is appended to the marker log). Independent of that mode, guards.questionAgentsNote adds one line naming the
 // background agents the transcript proves are still in flight. In a DevSwarm child workspace the advice and the block point at
-// the parent. A relative transcript path is read from the hook process's directory (lib/78-hook-proc.js); a transcript line the
+// the parent. A relative transcript path is read from the hook process's directory (lib/73-state.js (78-hook-proc)); a transcript line the
 // host cannot read exactly as JavaScript would leaves the agents note out (counted); a home that is not an absolute path leaves the
 // marker line unwritten (logged), which does not change the decision.
 // Mirrors hooks/ask-guard.js. Keys and texts: agent_controls.toml (ask_guard.*).

@@ -1,5 +1,5 @@
-// anti-hall :: auto-handover-quiet (GH #958 (b)) -- Node mirror of the engine's quiet mode (engine/logic/lib/75-ctxbudget.js `quiet`,
-// `refreshNudge`; lib/87-nostop.js). While the machine-wide AFK flag or the session's no-stop state (both written by the engine) is on, or
+// anti-hall :: auto-handover-quiet (GH #958 (b)) -- Node mirror of the engine's quiet mode (engine/logic/lib/73-state.js (75-ctxbudget) `quiet`,
+// `refreshNudge`; lib/73-state.js (87-nostop)). While the machine-wide AFK flag or the session's no-stop state (both written by the engine) is on, or
 // the session has an open task, a context warning is never "reach a good stopping point" and never advises /compact or /clear. The one
 // message left is the handover refresh nudge, sent only when the saved handover is older than the session's last task or progress change.
 // Read-only, fail-open, pure Node built-ins. Texts and numbers mirror engine/defaults/ctxbudget.toml (ctxbudget.refresh_*).

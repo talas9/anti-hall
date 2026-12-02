@@ -7,7 +7,7 @@
 #   retry:  advisor-guard.js (PostToolUseFailure Bash + PreToolUse Write/Edit/MultiEdit), the same file edited again after a
 #           failed test or build that followed its first edit, with no advisor call in between. A passing test or build
 #           (PostToolUse Bash) clears the failure and the edit record.
-# The decision logic is engine/logic/advisor-guard.js, engine/logic/lib/53-advisor.js and engine/logic/model-routing.js; every
+# The decision logic is engine/logic/advisor-guard.js, engine/logic/lib/00-core.js (53-advisor) and engine/logic/model-routing.js; every
 # list, pattern, number and text is here (D88).
 
 [advisor.summary]

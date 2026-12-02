@@ -119,7 +119,10 @@ merge_case!(astral_symbol_boundary, "😀first pass😀", true);
 fn boundary_marshaling_is_linear() {
     let rt = rquickjs::Runtime::new().unwrap();
     let ctx = rquickjs::Context::full(&rt).unwrap();
-    let source = include_str!("../../../plugins/anti-hall/engine/logic/lib/68-reply.js");
+    let merged = include_str!("../../../plugins/anti-hall/engine/logic/lib/60-guards.js");
+    // the merged lib file keeps each old module under a `// ==== <name> ====` marker; take the reply module alone
+    let start = merged.find("// ==== 68-reply ====\n").unwrap() + "// ==== 68-reply ====\n".len();
+    let source = &merged[start..start + merged[start..].find("\n// ==== ").unwrap()];
     ctx.with(|ctx| {
         ctx.eval::<(), _>(
             r#"

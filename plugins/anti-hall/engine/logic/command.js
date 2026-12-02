@@ -16,7 +16,7 @@
 // engine's own failure policy.
 'use strict';
 
-// The regular expressions used inside functions (RX0..RX138) are in lib/54-command-rx.js.
+// The regular expressions used inside functions (RX0..RX138) are in lib/00-core.js (54-command-rx).
 
 // ---------------------------------------------------------------------------------------------------------------------
 // per-call state and the compatibility layer
@@ -915,7 +915,7 @@ LIB['./edit-guard.js'] = (function () {
 })();
 
 // ---------------------------------------------------------------------------------------------------------------------
-// hooks/lib/shell-scan.js (the heredoc parser and the shell-interpreter verbs are the shared shellScan of lib/51-shell-scan.js)
+// hooks/lib/shell-scan.js (the heredoc parser and the shell-interpreter verbs are the shared shellScan of lib/00-core.js (51-shell-scan))
 
 var basename = shellScan.basename;
 function tokenizeQuoted(segment) {

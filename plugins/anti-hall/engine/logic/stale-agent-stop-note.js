@@ -3,7 +3,7 @@
 // since, one line says so: the agent may be working, and a report the coordinator read earlier describes the state before the
 // message. It says nothing when the state is unknown. The scan is ah.transcript.agentScan (the pending messages, the launched
 // agents and the terminal ids; a TaskStop with no result yet is not counted). A relative transcript path is read from the hook
-// process's directory (lib/78-hook-proc.js); a transcript the host cannot read exactly as JavaScript would defers to Node.
+// process's directory (lib/73-state.js (78-hook-proc)); a transcript the host cannot read exactly as JavaScript would defers to Node.
 // Mirrors hooks/stale-agent-stop-note.js.
 // Keys and texts: agent_controls.toml (stale_note.*).
 'use strict';
