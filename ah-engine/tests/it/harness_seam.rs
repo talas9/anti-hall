@@ -169,6 +169,11 @@ fn harness_env_names_survive_the_capture_filter_and_resolve_through_the_lookup()
     let ds = RequestEnv::from_pairs([("DEVSWARM_BUILDER_ID", "b-1"), ("DEVSWARM_SOURCE_BRANCH", "main"), ("HOME", "/nonexistent-home")]);
     let r = for_request_with(&reg, &ds.to_map(), &runner, &MemSink::default());
     assert_eq!((r.name.as_deref(), r.is_child, r.identity["workspace_id"].as_deref()), (Some("devswarm"), true, Some("b-1")));
+    // the repo key is a record key, not a secret: it survives the deny-list and resolves both identity fields
+    let key = RequestEnv::from_pairs([("DEVSWARM_BUILDER_ID", "b-1"), ("DEVSWARM_REPO_KEY", "repo-key-1"), ("HOME", "/nonexistent-home")]);
+    assert_eq!(key.get("DEVSWARM_REPO_KEY"), Some("repo-key-1"));
+    let r = for_request_with(&reg, &key.to_map(), &runner, &MemSink::default());
+    assert_eq!((r.identity["project_key"].as_deref(), r.identity["repo_key"].as_deref()), (Some("repo-key-1"), Some("repo-key-1")));
     // a whitespace-only source branch is a child, as roles.rs reads it today (non-empty, not trimmed); empty is the Primary
     for (v, child) in [(" ", true), ("", false)] {
         let e = RequestEnv::from_pairs([("DEVSWARM_REPO_ID", "r-1"), ("DEVSWARM_SOURCE_BRANCH", v), ("HOME", "/nonexistent-home")]);

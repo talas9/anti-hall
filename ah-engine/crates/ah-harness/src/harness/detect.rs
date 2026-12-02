@@ -303,6 +303,25 @@ mod tests {
     }
 
     #[test]
+    fn every_name_the_shipped_harness_files_declare_survives_the_deny_list() {
+        crate::defaults::init().unwrap();
+        let reg = super::super::load::current();
+        let kept = forward_names(&reg);
+        let deny = crate::defaults::list("harness.forward_deny");
+        let mut checked = 0;
+        for h in &reg.harnesses {
+            let f = &h.file;
+            let names = f.env_forward.names.iter().cloned().chain(f.identity.values().filter_map(|s| s.env.clone())).chain(f.detect.env_nonblank.iter().cloned());
+            for n in names {
+                assert!(!deny.iter().any(|g| ah_shellwords::dispatch::shellwords::glob_match(g, &n)), "{}: {n} matches the deny-list", h.name);
+                assert!(kept.contains(&n), "{}: {n} is not forwarded", h.name);
+                checked += 1;
+            }
+        }
+        assert!(checked > 10 && kept.contains(&"DEVSWARM_REPO_KEY".to_string()), "checked {checked}");
+    }
+
+    #[test]
     fn file_and_glob_markers_expand_home_from_the_request_environment() {
         crate::defaults::init().unwrap();
         let home = crate::testtmp::path(format!("harness-detect-{}", std::process::id()));
