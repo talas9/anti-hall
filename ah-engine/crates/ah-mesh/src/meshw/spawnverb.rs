@@ -1283,9 +1283,10 @@ fn shell_word(a: &str) -> String {
 }
 
 /// Is it PROVEN that a failed create made nothing: the CLI ran and exited with a non-zero code. A signal, an overflow past the output
-/// limit (the process may have exited 0), a timeout or a spawn error prove nothing.
+/// limit (the process may have exited 0), a timeout or a spawn error prove nothing. A call the harness REFUSED (a denied flag, an
+/// untrusted or missing harness) never started a process, so that proves it too.
 fn proved_nothing_created(f: &hivecontrol::Full) -> bool {
-    !f.call.ok && !f.call.timed_out && !f.overflow && f.signal.is_none() && f.spawn_failed.is_none() && f.code.is_some_and(|c| c != 0)
+    !f.call.ok && (f.refused || !f.call.timed_out && !f.overflow && f.signal.is_none() && f.spawn_failed.is_none() && f.code.is_some_and(|c| c != 0))
 }
 
 /// The answer of a spawn that created nothing: `ok:false`, `created:false`, exit 2, an error that opens with the verdict and a `retry`

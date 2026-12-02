@@ -1,7 +1,7 @@
 # DevSwarm harness (T-119 #1106, plan .anti-hall/plans/harness-adapter.md §3). P2a SKELETON: every value is COPIED from today's
 # engine config (devswarm_act / devswarm_cli / devswarm_recon / devswarm_ingest / devswarm_gates / mesh_write /
-# agent_tracker.native_wake / roles / refresh [devswarm_compat.*]); nothing reads this file in place of those keys until P2b
-# migrates the callers. The argv of every op equals today's template for the same inputs (golden: tests/it/harness_seam.rs).
+# agent_tracker.native_wake / roles / refresh [devswarm_compat.*]); the lifecycle (archive, delete, wake, poke), read and wake
+# paths run their ops from this file; spawn and merge still read those keys. The argv of every op equals today's template for the same inputs (golden: tests/it/harness_seam.rs).
 # Safety classes, automatic reach, passthrough and the argv deny-list are NOT here: they are the engine's harness_ops.toml.
 
 [harness]

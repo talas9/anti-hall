@@ -140,6 +140,10 @@ fn only_a_clean_nonzero_exit_proves_nothing_was_created() {
     assert!(!proved_nothing_created(&Full { signal: Some(9), code: None, ..exited(1) }));
     assert!(!proved_nothing_created(&Full { spawn_failed: Some(std::io::ErrorKind::NotFound), code: None, ..exited(1) }));
     assert!(!proved_nothing_created(&Full { call: Call { timed_out: true, ..exited(1).call }, ..exited(1) }));
+    // a call the harness refused (a denied flag, an untrusted or missing harness) never started a process: proven, with no code at all
+    let refused = Full { call: Call { error: "refused".into(), ..Call::default() }, refused: true, ..Full::default() };
+    assert!(proved_nothing_created(&refused));
+    assert!(!proved_nothing_created(&Full { call: Call { ok: true, ..refused.call.clone() }, ..refused }), "a call that succeeded made something");
 }
 
 /// A create that failed without a proven non-zero exit (here: the CLI could not be started) keeps the old, non-claiming shape.

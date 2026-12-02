@@ -141,6 +141,10 @@ fn signal_name(sig: i32) -> String {
 
 /// The `error` `defaultRun` reports for a call that did not succeed.
 fn failure_text(f: &Full, target: &str) -> String {
+    // the harness refused before any process started (an untrusted harness file, a denied flag, no harness): its own reason
+    if f.refused || (f.code.is_none() && f.signal.is_none() && f.spawn_failed.is_none() && !f.overflow && !f.call.timed_out && !f.call.error.is_empty()) {
+        return f.call.error.clone();
+    }
     let bin = text("mesh_write.hivecontrol_bin");
     let spawn = |code: &str| tpl("devswarm_cli.hc_err_spawn", &[("bin", bin), ("code", code)]);
     if let Some(kind) = f.spawn_failed {
@@ -1275,6 +1279,22 @@ fn log_override(inv: &Inv, id: &str, cwd_project: Option<&str>, target: &str) {
 mod tests {
     use super::*;
     use crate::meshw::ident::fifo_kit::*;
+
+    /// A call the harness refused (an untrusted harness file, a denied flag, no harness) carries its reason only in `call.error`:
+    /// the archive failure reports it, not "unknown hivecontrol failure"; a real exit or a spawn error keeps its own text.
+    #[test]
+    fn a_harness_refusal_reports_its_own_reason() {
+        crate::defaults::init().unwrap();
+        let why = "harness devswarm is edited and not trusted: run `ah-engine harness trust devswarm`";
+        let refused = Full { call: hivecontrol::Call { error: why.into(), ..Default::default() }, refused: true, ..Full::default() };
+        assert_eq!(failure_text(&refused, "ws1"), why);
+        // the reason is also kept when only the shape marks it (no code, no signal, no spawn error)
+        let shaped = Full { call: hivecontrol::Call { error: why.into(), ..Default::default() }, ..Full::default() };
+        assert_eq!(failure_text(&shaped, "ws1"), why);
+        let exited = Full { code: Some(3), stderr: "boom".into(), ..Full::default() };
+        assert!(failure_text(&exited, "ws1").contains("exited 3"), "{}", failure_text(&exited, "ws1"));
+        assert_eq!(failure_text(&Full::default(), "ws1"), text("devswarm_cli.hc_err_unknown"));
+    }
 
     #[test]
     fn a_fifo_descriptor_is_not_a_regular_file_and_is_never_opened() {
