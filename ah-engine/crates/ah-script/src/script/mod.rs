@@ -475,14 +475,16 @@ fn lib_fingerprint(ds: &[PathBuf], ext: &str) -> Fingerprint {
         if shipped.as_deref() != Some(d.as_path()) {
             // an override named after a module the plugin merged away would be evaluated in the shared context next to the merged files
             // and redeclare their top-level names: every scripted check would defer. Skip it, say so.
-            let retired = retired_lib_names(ext, ttl);
-            listing.retain(|(n, _)| {
-                let stale_name = retired.contains(n);
-                if stale_name {
-                    stale.push(n.clone());
-                }
-                !stale_name
-            });
+            if !listing.is_empty() {
+                let retired = retired_lib_names(ext, ttl);
+                listing.retain(|(n, _)| {
+                    let stale_name = retired.contains(n);
+                    if stale_name {
+                        stale.push(n.clone());
+                    }
+                    !stale_name
+                });
+            }
         }
         libs.extend(listing);
     }

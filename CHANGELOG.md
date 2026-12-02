@@ -8,8 +8,6 @@ the update.
 
 ## Unreleased
 
-The release folds this in.
-
 - The plugin's shared script libraries are now three files (`engine/logic/lib/00-core.js`, `60-guards.js`, `73-state.js`) instead of about 30 (#1110). An owner override in `~/.anti-hall/logic/lib/` named after an old module (for example `55-command-parts.js`) is no longer loaded: beside the merged files it re-declared their names and made every scripted check defer. The engine now skips it, logs a `script_stale_lib_override` event naming the file, and `doctor` lists it with the fix: delete it, or merge its changes into the matching section of the merged file. Overrides named like a current file (`00-core.js`, `60-guards.js`, `73-state.js`) still replace it, and extra lib files with new names still load.
 
 ## 0.307.5
