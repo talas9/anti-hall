@@ -823,6 +823,9 @@ exit 0
         env.insert("MINE_WS".into(), "mine-1".into());
         assert!(check(&env, "admin"), "an owner-added identity still adds a restriction");
         assert!(!check(&env, "mine-1"), "an owner-added harness has no missing shipped reference");
+        // the union case: one harness mapping a var EQUAL to the asked id must not hide a second harness whose id differs
+        let union: Env = [("MINE_WS".to_string(), "admin".to_string()), ("DEVSWARM_BUILDER_ID".to_string(), "child-1".to_string())].into();
+        assert!(check(&union, "admin"), "the identity check is a union: a harness equal to the asked id cannot hide another that differs");
         std::fs::write(edited.join("mine.toml"), added.split_once("[identity]").unwrap().0).unwrap();
         assert!(crate::harness::load::load_readonly(&root, None).get("mine").unwrap().file.identity.is_empty());
         assert!(!check(&env, "admin"), "an owner-added harness without an identity preserves existing behavior");
