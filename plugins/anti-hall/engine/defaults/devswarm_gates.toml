@@ -227,6 +227,10 @@ value = ["workspace", "message-count"]
 doc = "Time limit of the native probe; a probe that runs past it is unknown in Node, so the engine defers."
 value = 5000
 
+[devswarm_gates.cg_probe_harnesses]
+doc = "Harnesses whose message-count output the child Stop gate reads itself: the first number of the probe's stdout (cg_probe_count_re), the PATH search for cg_probe_program, 'absent' when the CLI is missing, and the wake-prompt subtraction. For any other harness the gate takes the op's normalized count, and a missing CLI or an op that cannot run (an Orca chat with no mailbox) is an unknown count (null), never 0."
+value = ["devswarm"]
+
 [devswarm_gates.cg_probe_count_re]
 doc = "JavaScript regex source of the count in the probe output (the first match is parsed as a base-10 integer)."
 value = "-?\\d+"

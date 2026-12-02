@@ -1332,6 +1332,15 @@ pub fn deadline_left_ms() -> Option<f64> {
     crate::deadline::remaining().map(|d| d.as_millis() as f64)
 }
 
+/// Take one of the `script.exec_max_calls` host runs this script call may start (`ah.exec` and `ah.harness.run` share it): false when spent.
+pub fn take_exec_budget() -> bool {
+    EXECS.with(|c| {
+        let mut c = c.borrow_mut();
+        *c += 1;
+        *c <= defaults::num("script.exec_max_calls")
+    })
+}
+
 /// `exec(prog, args, cwd, envPairs, timeoutMs)`: run one allow-listed program (`script.exec_programs`, a bare name) with the
 /// request's environment (never the daemon's) plus `envPairs` (`[k, v, k, v, ...]`) on top, in `cwd` when given, through the
 /// engine's bounded runner (own process group, killed at the timeout, output drained while it runs, no stdin). The timeout is
@@ -1343,12 +1352,7 @@ pub fn exec(prog: &str, args: &[String], cwd: Option<&str>, env_pairs: &[String]
     if !defaults::list("script.exec_programs").contains(&prog) {
         return Ok("null".into());
     }
-    let spent = EXECS.with(|c| {
-        let mut c = c.borrow_mut();
-        *c += 1;
-        *c > defaults::num("script.exec_max_calls")
-    });
-    if spent {
+    if !take_exec_budget() {
         return Ok("null".into());
     }
     let base = with_settings(|st| st.env.clone())?;

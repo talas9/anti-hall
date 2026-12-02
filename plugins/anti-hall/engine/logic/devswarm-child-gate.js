@@ -373,10 +373,37 @@ function cgDurable(ctx) {
   return ctx.durable;
 }
 
-// `probeNativeMessageCount`: a count, 'absent' (no hivecontrol on the PATH) or null (it failed: unknown). A PATH the engine cannot
-// search exactly as Node's spawn does, and a probe that does not finish, give an unknown count (counted).
+// `probeNativeMessageCount`: a count, 'absent' (no hivecontrol on the PATH) or null (it failed: unknown). The count comes from the serving
+// harness's msg.count op (ah.harness.run). For a harness in devswarm_gates.cg_probe_harnesses the gate keeps its own reading of the host's
+// output (below); for any other harness (Orca) the op's normalized count is taken and a CLI that is missing or an op that cannot run (no
+// mailbox bound) is an unknown count: never 0, never 'absent'. When no harness serves the call the gate runs the CLI itself, as before.
 function cgNative(ctx) {
   if (ctx.native !== undefined) return ctx.native;
+  var hn = ah.harness.name();
+  if (hn === null) return cgNativeExec(ctx);
+  var own = ah.cfg('devswarm_gates.cg_probe_harnesses').indexOf(hn) >= 0;
+  if (own) {
+    var pre = cgNativePath(ctx);
+    if (pre !== undefined) return pre;
+  }
+  var r = ah.harness.run(ah.cfg('mesh_write.op_msg_count'), {}, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
+  if (r.absent) { ctx.native = own ? 'absent' : null; if (!own) ah.unable('devswarm-child-gate:probe_unfinished'); return ctx.native; }
+  if (!own) {
+    var row = r.ok && r.rows.length > 0 ? r.rows[0] : null;
+    var c = row !== null && typeof row === 'object' ? row[ah.cfg('harness.count_field')] : null;
+    var cn = typeof c === 'string' && /^\d+$/.test(c) ? parseInt(c, 10) : c;
+    if (typeof cn === 'number' && isFinite(cn) && cn >= 0 && Math.floor(cn) === cn) ctx.native = cn;
+    else { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; }
+    return ctx.native;
+  }
+  // it did not finish (refused, not startable, killed at the timeout, output past the cap): an unknown count
+  if (!r.ran || r.killed || r.truncated) { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; return null; }
+  return cgNativeCount(ctx, r.status, r.raw);
+}
+
+// The PATH search for the probe program, as Node's spawn does it: undefined when a candidate is found (go on and run the probe), else the
+// answer ('absent', or null for a candidate that is no regular file; a PATH the engine cannot search exactly is counted).
+function cgNativePath(ctx) {
   var path = ah.env.get(ah.cfg('devswarm_gates.cg_path_env')), prog = ah.cfg('devswarm_gates.cg_probe_program');
   if (path === null || path === '') { ah.unable('devswarm-child-gate:no_path'); ctx.native = 'absent'; return ctx.native; } // nothing to search: no hivecontrol
   var dirs = path.split(':').map(function (d) { if (d !== '' && d.charAt(0) === '/') return d; ah.unable('devswarm-child-gate:path_entry'); return hookProc.base() + (d === '' ? '' : '/' + d); });
@@ -389,11 +416,23 @@ function cgNative(ctx) {
     found = true;
   }
   if (!found) { ctx.native = 'absent'; return ctx.native; }
-  var r = ah.exec(prog, ah.cfg('devswarm_gates.cg_probe_args'), { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
+  return undefined;
+}
+
+// No harness serves the call: the gate runs the probe itself (the legacy path, unchanged).
+function cgNativeExec(ctx) {
+  var pre = cgNativePath(ctx);
+  if (pre !== undefined) return pre;
+  var r = ah.exec(ah.cfg('devswarm_gates.cg_probe_program'), ah.cfg('devswarm_gates.cg_probe_args'), { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
   if (r === null || r.truncated) { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; return null; } // it did not finish: an unknown count
+  return cgNativeCount(ctx, r.status, r.stdout);
+}
+
+// The count in a finished probe's output: the first number (cg_probe_count_re) of a zero exit, less the wake prompts the child's last pull counted.
+function cgNativeCount(ctx, status, stdout) {
   var n = null;
-  if (r.status === 0) {
-    var m = String(r.stdout || '').trim().match(new RegExp(ah.cfg('devswarm_gates.cg_probe_count_re')));
+  if (status === 0) {
+    var m = String(stdout || '').trim().match(new RegExp(ah.cfg('devswarm_gates.cg_probe_count_re')));
     if (m) {
       var v = parseInt(m[0], 10);
       n = isFinite(v) && v >= 0 ? v : null;

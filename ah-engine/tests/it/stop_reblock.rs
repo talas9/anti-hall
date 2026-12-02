@@ -935,3 +935,113 @@ fn issue_725_future_anchor_is_missing_and_reanchors_now() {
         assert!(w.stop_without_script_error().contains("Allow"));
     }
 }
+
+// ---- #1106 B4: the child gate's native count comes from the serving harness's msg.count op ----
+
+/// What the gate's block reason says about the native queue: `unread` (a known count above 0), `unknown` (the probe could not tell) or
+/// `none` (a count of 0, or no `hivecontrol`: the native queue adds nothing to the block).
+fn native_verdict(w: &World, out: &str) -> &'static str {
+    // the block frame names the details file; the full reason, with the inbound line, is in it
+    let full = std::fs::read_to_string(w.home.join(".anti-hall/block-details/devswarm-child-gate-parent.md")).unwrap_or_default();
+    if full.contains("unpulled/unread parent message(s)") {
+        "unread"
+    } else if full.contains("NATIVE unread count is UNKNOWN") {
+        "unknown"
+    } else {
+        assert!(out.contains("decision\\\":\\\"block"), "the gate still blocks on the missing report: {out}");
+        "none"
+    }
+}
+
+impl World {
+    /// A scratch `bin` directory holding a `hivecontrol` that prints `stdout` and exits `code` (none: no hivecontrol at all).
+    fn stub_bin(&self, stdout: Option<(&str, i32)>) -> String {
+        let dir = self.home.join("stub-bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        if let Some((out, code)) = stdout {
+            let f = dir.join("hivecontrol");
+            std::fs::write(&f, format!("#!/bin/sh\nprintf '%s' '{out}'\nexit {code}\n")).unwrap();
+            std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        dir.to_string_lossy().into_owned()
+    }
+
+    /// The child gate's Stop for a DevSwarm child with an empty durable inbox, `hivecontrol` as given.
+    fn child_stop(&self, stub: Option<(&str, i32)>) -> String {
+        self.write(".anti-hall/devswarm/workspaces/b-1.json", json!({}));
+        let bin = self.stub_bin(stub);
+        let p = json!({"hook_event_name":"Stop","session_id":"parent","cwd":self.home});
+        let env = [
+            ("DEVSWARM_REPO_ID", "r1"),
+            ("DEVSWARM_SOURCE_BRANCH", "feat/x"),
+            ("DEVSWARM_BUILDER_ID", "b-1"),
+            ("DEVSWARM_AI_AGENT", "claude"),
+            ("PATH", bin.as_str()),
+        ];
+        self.check("devswarm-child-gate", p, &env)
+    }
+}
+
+/// DevSwarm keeps the gate's own reading of `message-count`: the first number of the output of a zero exit, whatever the shape. The
+/// op's map would read `{"messages":1,"total":0}` as 0 (and a bare number as nothing): the gate must not.
+#[test]
+fn child_gate_native_count_reads_every_devswarm_shape_as_before_through_the_op() {
+    for (i, (stdout, code, want)) in [
+        (r#"{"count":3}"#, 0, "unread"),
+        (r#"{"unread":2}"#, 0, "unread"),
+        (r#"{"messages":1,"total":0}"#, 0, "unread"),
+        ("4", 0, "unread"),
+        ("4 unread messages", 0, "unread"),
+        (r#"{"count":0}"#, 0, "none"),
+        ("0", 0, "none"),
+        (r#"{"error":"no queue"}"#, 0, "unknown"),
+        ("", 0, "unknown"),
+        (r#"{"count":3}"#, 1, "unknown"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let w = World::new(&format!("native-shape-{i}"));
+        let out = w.child_stop(Some((stdout, code)));
+        assert_eq!(native_verdict(&w, &out), want, "hivecontrol printed {stdout:?} and exited {code}: {out}");
+    }
+}
+
+/// No `hivecontrol` on the PATH is the unchanged 'absent' outcome (nothing native to wait for), not an unknown count.
+#[test]
+fn child_gate_native_count_is_absent_with_no_hivecontrol_on_the_path() {
+    let w = World::new("native-absent");
+    let out = w.child_stop(None);
+    assert_eq!(native_verdict(&w, &out), "none");
+}
+
+impl World {
+    /// The child gate with a script fixture loaded after the shipped library (`ah` is the gate's own runtime).
+    fn child_stop_with(&self, fixture: &str, stub: Option<(&str, i32)>) -> String {
+        self.fixture(fixture);
+        self.child_stop(stub)
+    }
+}
+
+/// A harness the gate does not own (Orca): the op's normalized count is taken, and a missing CLI or an op that cannot run (an Orca
+/// chat has no mailbox to count) is an UNKNOWN count: never 0, never 'absent'. The fixtures make the real DevSwarm op look like
+/// another harness to the gate (its name), the second one runs a refused op the way Orca's mailbox-less count is refused.
+#[test]
+fn child_gate_native_count_for_another_harness_is_the_ops_count_or_unknown_never_zero() {
+    let other = "ah.harness.name = function () { return 'other'; };\n";
+    for (i, (stdout, code, want)) in [(r#"{"count":2}"#, 0, "unread"), (r#"{"count":0}"#, 0, "none"), (r#"{"messages":1,"total":0}"#, 0, "none"), ("4", 0, "unknown"), (r#"{"count":2}"#, 1, "unknown")]
+        .into_iter()
+        .enumerate()
+    {
+        let w = World::new(&format!("native-other-{i}"));
+        let out = w.child_stop_with(other, Some((stdout, code)));
+        assert_eq!(native_verdict(&w, &out), want, "the op's count of {stdout:?} (exit {code}): {out}");
+    }
+    let w = World::new("native-other-absent");
+    let out = w.child_stop_with(other, None);
+    assert_eq!(native_verdict(&w, &out), "unknown", "a missing CLI is unknown for a harness the gate does not own");
+    let refused = "ah.harness.name = function () { return 'other'; };\nvar runOp = ah.harness.run;\nah.harness.run = function (op, args, opts) { return runOp('workspace.delete', { id: 'w-1' }, opts); };\n";
+    let w = World::new("native-other-refused");
+    let out = w.child_stop_with(refused, Some((r#"{"count":5}"#, 0)));
+    assert_eq!(native_verdict(&w, &out), "unknown", "an op the table refuses (no mailbox to bind) is unknown, never 0: {out}");
+}

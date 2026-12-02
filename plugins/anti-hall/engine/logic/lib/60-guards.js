@@ -557,13 +557,24 @@ ah.mesh = {
   },
   childBusy: function (id, wt, session, now, freshMs) { return meshNeed('child_busy', ahHost.meshChildBusy(id, wt, session, now, freshMs), { none: true, unsure: true }); },
 };
-// The harness (host orchestrator) serving this request, read-only (#1106): identity() -> {field: value | null}, role() -> 'child' | 'primary',
-// guards() -> {list: [verbs]}, inWorkspace(path) -> bool. All empty / 'primary' / false when no harness serves the call. identity() and role() share one resolve per call; guards() and inWorkspace() run no op.
+// The harness (host orchestrator) serving this request (#1106): identity() -> {field: value | null}, role() -> 'child' | 'primary',
+// guards() -> {list: [verbs]}, inWorkspace(path) -> bool, name(), run(op, args, opts) (read ops only). All empty / 'primary' / false when no harness serves the call. identity() and role() share one resolve per call; guards() and inWorkspace() run no op.
 ah.harness = {
   identity: function () { return JSON.parse(ahHost.harnessInfo()).identity; },
   role: function () { return JSON.parse(ahHost.harnessInfo()).role; },
   guards: function () { return JSON.parse(ahHost.harnessGuards()); },
   inWorkspace: function (path) { return ahHost.harnessInWorkspace(String(path)); },
+  // The serving harness's name, null when none serves (shares the per-call resolve of identity() and role()).
+  name: function () { var n = JSON.parse(ahHost.harnessInfo()).name; return typeof n === 'string' && n !== '' ? n : null; },
+  // Run one READ op of the serving harness (the engine's safety table refuses every other class; the caller is a lookup, so an edited,
+  // unreviewed harness file is held). `args` maps placeholder -> text; `opts.timeoutMs` can only lower the op's own bound. Returns
+  // {served, ok, rows, error, absent, ran, raw, status, truncated, killed, harness}: served=false (no harness: nothing ran), absent (the
+  // host CLI is not installed), ran (a host process started; raw/status/truncated/killed describe it), ok=false with ran=false (refused
+  // or not startable: an UNKNOWN answer, never a zero).
+  run: function (op, args, opts) {
+    var t = opts && typeof opts.timeoutMs === 'number' ? opts.timeoutMs : -1;
+    return JSON.parse(ahHost.harnessRun(String(op), JSON.stringify(args || {}), t));
+  },
 };
 // Whether the setting described by defaults entry `key` has a value anywhere in its chain (environment, plugin option, settings file).
 ah.settings.touched = function (key) { return ahHost.settingTouched(key); };

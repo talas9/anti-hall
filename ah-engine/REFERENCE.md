@@ -6857,6 +6857,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_gates.cg_policy_dir` | `stop-policy` |  |  | Directory of the shared stop-policy budget files, under the DevSwarm state directory. |
 | `devswarm_gates.cg_probe_args` | `workspace, message-count` |  |  | Arguments of the non-destructive native message-count probe. |
 | `devswarm_gates.cg_probe_count_re` | `-?\d+` |  |  | JavaScript regex source of the count in the probe output (the first match is parsed as a base-10 integer). |
+| `devswarm_gates.cg_probe_harnesses` | `devswarm` |  |  | Harnesses whose message-count output the child Stop gate reads itself: the first number of the probe's stdout (cg_probe_count_re), the PATH search for cg_probe_program, 'absent' when the CLI is missing, and the wake-prompt subtraction. For any other harness the gate takes the op's normalized count, and a missing CLI or an op that cannot run (an Orca chat with no mailbox) is an unknown count (null), never 0. |
 | `devswarm_gates.cg_probe_program` | `hivecontrol` |  |  | The native message-count probe program (bare name, also listed in script.exec_programs). |
 | `devswarm_gates.cg_probe_timeout_ms` | `5000` |  |  | Time limit of the native probe; a probe that runs past it is unknown in Node, so the engine defers. |
 | `devswarm_gates.cg_report_fresh_ms` | `900000` |  |  | How recent this child's latest heartbeat (`mesh heartbeat`, with or without --summary) or summary row must be to satisfy the report duty at a Stop, on top of a report sent this stop episode (#844: a heartbeat from the previous turn is not "no heartbeat"). 0 = only this episode's report counts. |
@@ -16102,6 +16103,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_passthrough` | `op {op}: passthrough arguments are not allowed for this op` |  |  | Passthrough arguments for an op the safety table does not allow them on. Placeholder: {op}. |
 | `harness.err_placeholder` | `{file}: op {op}: argv element {elem} mixes a placeholder with text (a placeho...` |  |  | An argv element that mixes a placeholder with text. Placeholders: {file}, {op}, {elem}. |
 | `harness.err_regex` | `{file}: {at}: bad regular expression: {detail}` |  |  | A regular expression that does not compile. Placeholders: {file}, {at}, {detail}. |
+| `harness.err_script_args` | `op {op}: arguments must be an object of text values` |  |  | A check script's op arguments were not an object of text values. Placeholder: {op}. |
+| `harness.err_script_budget` | `no host runs left in this script call` |  |  | A check script spent its script.exec_max_calls host runs (ah.exec and ah.harness.run share them). |
+| `harness.err_script_none` | `no harness serves this call` |  |  | A check script asked to run an op while no harness serves the call (nothing ran). |
 | `harness.err_source` | `{file}: op {op}: parse source {source} is not a declared [sources] entry` |  |  | A sqlite parse that names no declared source. Placeholders: {file}, {op}, {source}. |
 | `harness.err_sql` | `source {source}: {detail}` |  |  | A source read that failed. Placeholders: {source}, {detail}. |
 | `harness.err_target_absent` | `{file}: op {op}: target {target} does not appear in argv` |  |  | A target that does not appear in argv. Placeholders: {file}, {op}, {target}. |
@@ -16157,6 +16161,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.role_child` | `child` |  |  | The role name a caller inside a child workspace reports (ah.harness.role). |
 | `harness.role_primary` | `primary` |  |  | The role name the Primary (and any caller no harness serves) reports (ah.harness.role). |
 | `harness.schema_version` | `1` |  |  | The harness file format version this engine reads; a file declaring another version is rejected (and falls back to its twin). |
+| `harness.script_timeout_max_ms` | `15000` |  | ms | Longest time one op run by a check script (ah.harness.run) may take: the script's own bound, the op's timeout_ms and this ceiling, whichever is least. |
 | `harness.shell_bins` | `36 items` |  |  | Program names never accepted as a harness CLI, compared case-insensitively: shells and interpreters run their arguments as code, so a harness file naming one (or an override / saved path resolving to one) could run anything. A harness file whose [harness.bin].name is one of these is rejected; a resolved CLI path with one of these names is skipped. |
 | `harness.state_loaded` | `loaded` |  |  | The state word of a harness that loaded. |
 | `harness.state_off` | `off` |  |  | The state word of a harness that is off. |

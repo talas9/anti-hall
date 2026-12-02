@@ -154,6 +154,12 @@ value = 15000
 min = 100
 unit = "ms"
 
+[harness.script_timeout_max_ms]
+doc = "Longest time one op run by a check script (ah.harness.run) may take: the script's own bound, the op's timeout_ms and this ceiling, whichever is least."
+value = 15000
+min = 100
+unit = "ms"
+
 [harness.wait_margin_ms]
 doc = "Added to the host wait of a wait op (its `wait` argument x unit_ms) for the call's timeout, so the host can answer after its own wait ends."
 value = 15000
@@ -410,6 +416,18 @@ value = "op {op}: not declared by harness {name}"
 [harness.err_unavailable]
 doc = "An op the harness declares unavailable. Placeholders: {op}, {name}."
 value = "op {op}: harness {name} declares it unavailable"
+
+[harness.err_script_none]
+doc = "A check script asked to run an op while no harness serves the call (nothing ran)."
+value = "no harness serves this call"
+
+[harness.err_script_args]
+doc = "A check script's op arguments were not an object of text values. Placeholder: {op}."
+value = "op {op}: arguments must be an object of text values"
+
+[harness.err_script_budget]
+doc = "A check script spent its script.exec_max_calls host runs (ah.exec and ah.harness.run share them)."
+value = "no host runs left in this script call"
 
 [harness.err_inactive]
 doc = "A call to an inactive harness. Placeholder: {name}."

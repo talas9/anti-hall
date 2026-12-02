@@ -10,6 +10,7 @@
 //! | `fileExec(rel)` | marks a file under the script write root executable (a stable launcher) |
 //! | `harnessInfo()` | the harness serving this request `{name, tie, isChild, role, identity, guards}`: one resolve per script call, its read-only lookup ops (trust-gated) run at most once (#1106) |
 //! | `harnessGuards()` | the `[guards]` verb lists of the serving harness: no op lookup |
+//! | `harnessRun(op, argsJson, timeoutMs)` | one READ op of the serving harness through the seam as a lookup caller (the safety table refuses anything else), bounded by the script's timeout, the op's and a config ceiling: `{served, ok, rows, error, absent, ran, raw, status, truncated, killed, harness}`; shares `ah.exec`'s per-call budget |
 //! | `harnessInWorkspace(path)` | whether `path` lies inside a child workspace of the serving harness: no op lookup |
 use super::host::with_settings;
 use crate::checks::guardkit::ojson::OVal;
@@ -128,6 +129,21 @@ fn harness_guards() -> rquickjs::Result<String> {
     with_settings(|st| json!(crate::harness::detect::for_request_static_current(&st.env).guards).to_string())
 }
 
+/// `harnessRun`: run one read op of the serving harness for a script (see `harness::scriptop::run`). Spends one of the call's
+/// `script.exec_max_calls` host runs; past it, or with a negative / non-finite `timeout_ms`, the op's own bound applies.
+fn harness_run(op: String, args: String, timeout_ms: f64) -> rquickjs::Result<String> {
+    if !super::host::take_exec_budget() {
+        return Ok(json!({"served": true, "ok": false, "rows": [], "error": defaults::text("harness.err_script_budget"), "absent": false, "ran": false, "raw": "", "status": null, "truncated": false, "killed": false, "harness": null}).to_string());
+    }
+    let started = std::time::Instant::now();
+    let asked = (timeout_ms.is_finite() && timeout_ms > 0.0).then_some(timeout_ms as u64);
+    let out = with_settings(|st| {
+        crate::harness::scriptop::run(&crate::harness::load::current_readonly(), &st.env, &op, &args, asked, &crate::harness::runner::System::configured(), &crate::harness::tele::FileSink).to_string()
+    });
+    super::host::credit_blocking(started); // the host CLI's wait is not script time
+    out
+}
+
 /// Install the functions on `h`.
 pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set(
@@ -150,6 +166,7 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     )?;
     h.set("harnessInfo", Function::new(c.clone(), harness_info)?)?;
     h.set("harnessGuards", Function::new(c.clone(), harness_guards)?)?;
+    h.set("harnessRun", Function::new(c.clone(), harness_run)?)?;
     h.set(
         "harnessInWorkspace",
         Function::new(c.clone(), |path: String| -> rquickjs::Result<bool> { with_settings(|st| crate::harness::detect::for_request_static_current(&st.env).in_workspace(&path)) })?,
