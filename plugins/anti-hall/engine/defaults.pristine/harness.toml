@@ -226,16 +226,16 @@ doc = "An op that lists its target slot in allow_dash (a target must never read 
 value = "{file}: op {op}: the target {name} may not be in allow_dash"
 
 [harness.guard_keys]
-doc = "The keys a harness file's [guards] may hold: the verb lists of the command-text guards, the safe flags of a consuming read and the CLI verbs a guarded command starts with."
-value = ["consuming_read", "consuming_read_safe_flags", "destructive", "focus_steal", "cli_verbs"]
+doc = "The keys a harness file's [guards] may hold: the verb lists of the command-text guards, the safe flags of a consuming read, the flags that take a separate value and the CLI verbs a guarded command starts with."
+value = ["consuming_read", "consuming_read_safe_flags", "value_flags", "destructive", "focus_steal", "cli_verbs"]
 
 [harness.guard_cli_key]
 doc = "The [guards] key that names the CLI verbs a guarded command starts with."
 value = "cli_verbs"
 
-[harness.guard_safe_key]
-doc = "The [guards] key that lists the flags making a consuming read a peek."
-value = "consuming_read_safe_flags"
+[harness.guard_flag_keys]
+doc = "The [guards] keys whose entries must be flags (a word starting with a dash): the safe flags of a consuming read and the flags that take a separate value."
+value = ["consuming_read_safe_flags", "value_flags"]
 
 [harness.guard_rule_keys]
 doc = "The [guards] keys whose entries are verb phrases a command is matched against (each needs cli_verbs)."
@@ -250,8 +250,8 @@ doc = "An empty or blank [guards] entry, or one with a shell metacharacter or a 
 value = "{file}: [guards] {key}: entry {entry} must be plain words"
 
 [harness.err_guards_flag]
-doc = "A consuming_read_safe_flags entry that is not a flag (a word starting with a dash). Placeholders: {file}, {entry}."
-value = "{file}: [guards] consuming_read_safe_flags: {entry} is not a flag"
+doc = "A flag-list entry (harness.guard_flag_keys) that is not a flag (a word starting with a dash). Placeholders: {file}, {key}, {entry}."
+value = "{file}: [guards] {key}: {entry} is not a flag"
 
 [harness.err_guards_cli]
 doc = "Guard rules without cli_verbs (no command to anchor them to). Placeholders: {file}."

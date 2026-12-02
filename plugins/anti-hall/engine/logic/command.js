@@ -1158,37 +1158,66 @@ function detectHivectlMessageSend(command, depth) {
 }
 
 // Host-command guard (#1106 B5): a generic matcher driven by the serving harness's [guards] lists (ah.harness.guards()). `rules` is that map:
-// `cli_verbs` anchors a segment (the same effectiveVerb command-position rule as the DevSwarm detectors), then each entry of `destructive`,
-// `focus_steal` and `consuming_read` is a phrase of argv words that may be separated by flags (`orca --json orchestration check`). An
-// entry word starting with a dash is a flag that must be present (`--ack`). A consuming read holds unless a `consuming_read_safe_flags`
-// flag is present, except an entry that itself names a flag, which holds whatever else is there. A --help / -h segment never holds.
-// Returns { kind: 'destructive' | 'focus_steal' | 'consuming_read', entry } or null. Unwraps bash -c, eval and substitutions like the others.
-function hostGuardRe(entry, cliAlt) {
-  const words = String(entry).split(/\s+/).filter(Boolean), pos = words.filter((w) => w[0] !== '-'), flags = words.filter((w) => w[0] === '-');
-  const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return { re: pos.length ? new RegExp('\\b(?:' + cliAlt + ')\\s+(?:-\\S+\\s+)*' + pos.map((w, i) => (i ? '\\s+(?:-\\S+\\s+)*' : '') + esc(w)).join('') + '(?=\\s|$)', 'i') : null, flags };
+// `cli_verbs` anchors a segment (the same effectiveVerb command-position rule as the DevSwarm detectors). The argv words AFTER the cli word are
+// then matched in order: each entry of `destructive`, `focus_steal` and `consuming_read` is a phrase whose words must follow the cli word
+// directly, separated only by flags (`orca --json orchestration check`), so words inside a message body or later arguments never match. An entry
+// word starting with a dash is a flag that must be present (`--ack`). A consuming read holds unless a `consuming_read_safe_flags` flag is
+// present, except an entry that itself names a flag, which holds whatever else is there. A flag counts only before a `--` separator, never as the
+// value of a `value_flags` flag, and never as `--flag=false|0|no|off`. A --help / -h segment never holds.
+// Returns { kind: 'destructive' | 'focus_steal' | 'consuming_read', entry, flagged } or null. Unwraps bash -c, eval and substitutions like the others.
+function hostGuardSplit(entry) {
+  const words = String(entry).split(/\s+/).filter(Boolean);
+  return { pos: words.filter((w) => w[0] !== '-'), flags: words.filter((w) => w[0] === '-') };
 }
-function hostGuardHasFlag(toks, flag) { return toks.some((t) => t === flag || t.startsWith(flag + '=')); }
+function hostGuardIsFlag(t) { return t.length > 1 && t[0] === '-'; }
+// The index after the flags (and the values of the value-taking ones) starting at i.
+function hostGuardSkipFlags(toks, i, valueFlags) {
+  while (i < toks.length && hostGuardIsFlag(toks[i]) && toks[i] !== '--') i += 1 + (toks[i].indexOf('=') < 0 && valueFlags.indexOf(toks[i]) >= 0 ? 1 : 0);
+  return i;
+}
+function hostGuardPhrase(toks, pos, valueFlags) {
+  let i = 0;
+  for (const w of pos) {
+    i = hostGuardSkipFlags(toks, i, valueFlags);
+    if (i >= toks.length || toks[i].toLowerCase() !== w.toLowerCase()) return false;
+    i++;
+  }
+  return true;
+}
+function hostGuardHasFlag(toks, flag, valueFlags) {
+  const off = ah.cfg('command.hostcmd_false_values');
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t === '--') return false;
+    if (!hostGuardIsFlag(t)) continue;
+    const eq = t.indexOf('=');
+    if (eq < 0) { if (t === flag) return true; if (valueFlags.indexOf(t) >= 0) i++; continue; }
+    if (t.slice(0, eq) === flag && off.indexOf(t.slice(eq + 1).toLowerCase()) < 0) return true;
+  }
+  return false;
+}
 function detectHostCommandGuard(command, rules, depth) {
   if (typeof command !== 'string' || !command.trim() || !rules || typeof rules !== 'object') return null;
   const cli = Array.isArray(rules.cli_verbs) ? rules.cli_verbs : [];
   if (!cli.length) return null;
   const d = typeof depth === 'number' ? depth : 0;
-  const safe = Array.isArray(rules.consuming_read_safe_flags) ? rules.consuming_read_safe_flags : [];
-  const order = ['destructive', 'focus_steal', 'consuming_read'];
+  const list = (k) => (Array.isArray(rules[k]) ? rules[k] : []);
+  const safe = list('consuming_read_safe_flags'), valueFlags = list('value_flags');
   let found = null;
   for (const seg of splitSegments(command)) {
     const dequoted = dequoteSegment(seg);
     if (cli.indexOf(effectiveVerb(dequoted)) >= 0 && !hivectlSegmentHasHelpFlag(seg)) {
-      const toks = tokenizeQuoted(dequoted);
-      for (const kind of order) {
-        for (const entry of (Array.isArray(rules[kind]) ? rules[kind] : [])) {
-          const m = hostGuardRe(entry, cli.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'));
-          if (!m.flags.length && !m.re) continue;
-          if (m.re && !m.re.test(dequoted)) continue;
-          if (!m.flags.every((f) => hostGuardHasFlag(toks, f))) continue;
-          if (kind === 'consuming_read' && !m.flags.length && safe.some((f) => hostGuardHasFlag(toks, f))) continue;
-          return { kind, entry };
+      const all = tokenizeQuoted(seg);
+      const at = all.findIndex((t) => cli.indexOf(basename(t).toLowerCase()) >= 0);
+      const toks = at < 0 ? [] : all.slice(at + 1);
+      for (const kind of ['destructive', 'focus_steal', 'consuming_read']) {
+        for (const entry of list(kind)) {
+          const m = hostGuardSplit(entry);
+          if (!m.flags.length && !m.pos.length) continue;
+          if (m.pos.length && !hostGuardPhrase(toks, m.pos, valueFlags)) continue;
+          if (!m.flags.every((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
+          if (kind === 'consuming_read' && !m.flags.length && safe.some((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
+          return { kind, entry, flagged: m.flags.length > 0 };
         }
       }
     }
@@ -1206,16 +1235,12 @@ function detectHostCommandGuard(command, rules, depth) {
 function hostGuardCases(args) { cmdTables(); return args.cmds.map((c) => detectHostCommandGuard(c, args.rules)); }
 
 function buildHostCommandReason(hit) {
-  const t = hit.kind === 'consuming_read'
-    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why')]
-    : hit.kind === 'destructive'
-      ? [ah.cfg('command.msg_hostcmd_destructive_what'), ah.cfg('command.msg_hostcmd_destructive_why')]
-      : [ah.cfg('command.msg_hostcmd_focus_what'), ah.cfg('command.msg_hostcmd_focus_why')];
+  const key = hit.kind === 'consuming_read' ? (hit.flagged ? 'flagged' : 'consuming') : hit.kind === 'destructive' ? 'destructive' : 'focus';
   return bm().blockMessage({
     guard: ah.cfg('command.hostcmd_guard'),
-    what: t[0].replace('{cmd}', hit.entry),
-    why: t[1],
-    instead: ah.cfg('command.msg_hostcmd_instead'),
+    what: ah.cfg('command.msg_hostcmd_' + (key === 'flagged' ? 'consuming' : key) + '_what').replace('{cmd}', hit.entry),
+    why: ah.cfg('command.msg_hostcmd_' + (key === 'flagged' ? 'consuming' : key) + '_why'),
+    instead: ah.cfg('command.msg_hostcmd_' + key + '_instead'),
     override: ah.cfg('command.msg_hostcmd_override'),
   });
 }

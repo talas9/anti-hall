@@ -169,7 +169,7 @@ fn guard_words_ok(entry: &str) -> bool {
 fn guards_ok(file: &str, g: &std::collections::BTreeMap<String, Vec<String>>) -> Result<(), String> {
     let keys = defaults::list("harness.guard_keys");
     let rules = defaults::list("harness.guard_rule_keys");
-    let (cli, safe) = (defaults::text("harness.guard_cli_key"), defaults::text("harness.guard_safe_key"));
+    let (cli, flag_keys) = (defaults::text("harness.guard_cli_key"), defaults::list("harness.guard_flag_keys"));
     for (k, entries) in g {
         if !keys.iter().any(|a| a == k) {
             return Err(defaults::render("harness.err_guards_key", &[("file", &file), ("key", k)]));
@@ -178,8 +178,8 @@ fn guards_ok(file: &str, g: &std::collections::BTreeMap<String, Vec<String>>) ->
             if !guard_words_ok(e) {
                 return Err(defaults::render("harness.err_guards_entry", &[("file", &file), ("key", k), ("entry", e)]));
             }
-            if k == safe && !e.starts_with('-') {
-                return Err(defaults::render("harness.err_guards_flag", &[("file", &file), ("entry", e)]));
+            if flag_keys.iter().any(|f| f == k) && !e.starts_with('-') {
+                return Err(defaults::render("harness.err_guards_flag", &[("file", &file), ("key", k), ("entry", e)]));
             }
             if k == cli && (e.contains(' ') || e.starts_with('-')) {
                 return Err(defaults::render("harness.err_guards_entry", &[("file", &file), ("key", k), ("entry", e)]));

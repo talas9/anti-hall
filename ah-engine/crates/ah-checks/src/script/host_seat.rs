@@ -238,6 +238,16 @@ mod tests {
             ("echo ok; orca orchestration check", Some("consuming_read")),
             ("orca orchestration send --to x", None),
             ("orca worktree list", None),
+            ("orca orchestration check --all --ack x", Some("consuming_read")),
+            ("orca orchestration check --peek=false", Some("consuming_read")),
+            ("orca orchestration check --peek=0", Some("consuming_read")),
+            ("orca orchestration check -- --peek", Some("consuming_read")),
+            ("orca orchestration check --types --peek", Some("consuming_read")),
+            ("orca orchestration check --types a,b --peek", None),
+            ("orca orchestration check --json --peek", None),
+            (r#"orca orchestration send --to x --body "don't run orca worktree rm""#, None),
+            (r#"orca orchestration send --to x --body "please orca open the file""#, None),
+            ("orca orchestration check --peek --wait", None),
         ];
         let cmds: Vec<&str> = table.iter().map(|(c, _)| *c).collect();
         let got = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": cmds, "rules": guards})).expect("hostGuardCases answered");
@@ -248,5 +258,8 @@ mod tests {
         let reg = crate::harness::load::current();
         let ds = &reg.get("devswarm").unwrap().file.guards;
         assert!(ds.get("cli_verbs").is_some_and(|v| v.iter().any(|x| x == "hivecontrol")));
+        // ...so the generic matcher skips a DevSwarm command here (its cli verb is not in orca's cli_verbs): the mainFlow skip is proven by the null
+        let skipped = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": ["hivecontrol workspace message-parent --body x"], "rules": guards})).expect("answered");
+        assert!(skipped[0].is_null(), "{}", skipped[0]);
     }
 }

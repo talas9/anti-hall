@@ -865,9 +865,25 @@ value = "`{cmd}` is blocked."
 doc = "Why a focus-stealing host command is blocked."
 value = "It pulls the host window to the front and interrupts the owner."
 
-[command.msg_hostcmd_instead]
-doc = "What to do instead of a blocked host command."
-value = "read the inbox through the mesh CLI, or add a peek flag where the host has one."
+[command.msg_hostcmd_consuming_instead]
+doc = "What to do instead of a blocked consuming read of the host's queue."
+value = "read the inbox through the mesh CLI, or add the host's peek flag (a bare flag, placed before any `--`)."
+
+[command.msg_hostcmd_flagged_instead]
+doc = "What to do instead of a blocked consuming read whose matched entry names a flag (such as --ack): a peek flag does not lift it."
+value = "drop the flag that marks messages handled and read the inbox through the mesh CLI."
+
+[command.msg_hostcmd_destructive_instead]
+doc = "What to do instead of a blocked destructive host command."
+value = "leave live work running; ask the owner before removing or interrupting it."
+
+[command.msg_hostcmd_focus_instead]
+doc = "What to do instead of a blocked focus-stealing host command."
+value = "work headless; ask the owner before bringing a host window to the front."
+
+[command.hostcmd_false_values]
+doc = "Values that turn a `--flag=value` off (`--peek=false` is not a peek). Compared lowercase."
+value = ["false", "0", "no", "off", ""]
 
 [command.msg_hostcmd_override]
 doc = "The override of the host-command block."
