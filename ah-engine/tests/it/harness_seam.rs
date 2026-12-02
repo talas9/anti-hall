@@ -24,10 +24,6 @@ fn ds_fill(key: &str, vars: &[(&str, &str)]) -> Vec<String> {
     }).collect()
 }
 
-fn native_wake(k: &str) -> Vec<String> {
-    defaults::raw("agent_tracker.native_wake").get(k).unwrap().strings().into_iter().map(str::to_string).collect()
-}
-
 fn cat(mut a: Vec<String>, b: &[&str]) -> Vec<String> {
     a.extend(b.iter().map(|s| s.to_string()));
     a
@@ -59,8 +55,11 @@ fn every_devswarm_op_renders_todays_argv_for_the_same_inputs() {
     assert_eq!(r("workspace.list", &[], &[]), list("devswarm_recon.list_all_args"));
     assert_eq!(r("workspace.list", &[("scope", "children")], &[]), list("mesh_write.roster_children_args"));
     assert_eq!(r("workspace.info", &[], &[]), list("devswarm_recon.probe_args"));
-    assert_eq!(r("workspace.info", &[("id", id)], &[]), cat(native_wake("info_args"), &[id]));
-    assert_eq!(r("workspace.wake", &[("branch", "feat-x"), ("prompt", "you have mail")], &[]), cat(native_wake("reactivate_args"), &["feat-x", "you have mail"]));
+    // the native wake and the mesh pull read their argv from the harness file since L2 (their old engine keys are gone): the
+    // goldens are the argv hivecontrol 2.5.7 answers (docs/DEVSWARM-2.5.7-COMPAT-EVIDENCE.md)
+    assert_eq!(r("workspace.info", &[("id", id)], &[]), ["workspace", "info", id]);
+    assert_eq!(r("workspace.wake", &[("branch", "feat-x"), ("prompt", "you have mail")], &[]), ["workspace", "reactivate-child", "feat-x", "you have mail"]);
+    assert_eq!(r("msg.peek", &[], &[]), ["workspace", "read-messages"]);
     assert_eq!(r("msg.count", &[], &[]), list("devswarm_gates.cg_probe_args"));
     let (fi, ft) = (defaults::text("devswarm_ingest.flag_interval"), defaults::text("devswarm_ingest.flag_timeout"));
     assert_eq!(r("msg.watch", &[("interval", "5"), ("timeout", "30")], &[]), cat(list("devswarm_ingest.monitor_args"), &[fi, "5", ft, "30"]));

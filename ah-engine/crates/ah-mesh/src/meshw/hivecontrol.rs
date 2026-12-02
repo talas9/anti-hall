@@ -214,6 +214,8 @@ pub struct Full {
     pub spawn_failed: Option<std::io::ErrorKind>,
     /// The stdout or stderr passed the buffer limit (`ENOBUFS`).
     pub overflow: bool,
+    /// What a harness op ([`op_full`]) parsed, on the uniform fields (a workspace record, a count); empty for a plain call.
+    pub rows: Vec<serde_json::Value>,
 }
 
 /// [`call_in`] with the stderr, the status and the failure kind kept.
@@ -318,7 +320,7 @@ pub fn call_full(args: &[&str], env: &Env, cwd: Option<&str>, timeout: std::time
     let stderr = String::from_utf8_lossy(&ebytes).into_owned();
     let (code, signal) = (st.code(), st.signal());
     if st.success() {
-        return Full { call: Call { ok: true, raw, timed_out: false, error: String::new() }, stderr, code, signal, spawn_failed: None, overflow: false };
+        return Full { call: Call { ok: true, raw, timed_out: false, error: String::new() }, stderr, code, signal, spawn_failed: None, overflow: false, rows: Vec::new() };
     }
     let trimmed = js_trim(&stderr);
     let detail = if trimmed.is_empty() { String::new() } else { format!(": {trimmed}") };
@@ -328,7 +330,7 @@ pub fn call_full(args: &[&str], env: &Env, cwd: Option<&str>, timeout: std::time
         (Some(sig), _) => defaults::render("devswarm_cli.hc_killed", &[("bin", &bin), ("args", &argv), ("signal", &signal_name(sig)), ("detail", &detail)]),
         (None, code) => defaults::render("devswarm_cli.hc_exited", &[("bin", &bin), ("args", &argv), ("status", &code.unwrap_or(0)), ("detail", &detail)]),
     };
-    Full { call: Call { ok: false, raw, timed_out: false, error }, stderr, code, signal, spawn_failed: None, overflow: false }
+    Full { call: Call { ok: false, raw, timed_out: false, error }, stderr, code, signal, spawn_failed: None, overflow: false, rows: Vec::new() }
 }
 
 /// Why a failed call failed, in a line: the exit code (or signal, or spawn error) and the first line it printed, stderr before stdout,
@@ -418,4 +420,106 @@ pub fn dormant_line(verb: &str, min_version: Option<&str>, note: Option<&str>, v
     let because = if min.is_empty() { reason.clone() } else { tpl("devswarm_cli.hc_line_needs", &[("min", min), ("have", have)]) };
     let line = tpl("devswarm_cli.hc_line", &[("name", &name), ("note", &note_part), ("because", &because)]);
     (reason, line)
+}
+
+/// One uniform op (`msg.count`, `msg.peek`, `workspace.info`, `workspace.wake`, ...) of the harness that serves `env` (T-119 #1106
+/// L2, plan §2.4): the harness file supplies the argv and the timeout, the engine's safety table admits the call, the CLI is
+/// resolved from the REQUEST environment, and the child runs with that environment in `cwd`. The answer is reported as a [`Full`]
+/// with the texts the callers have always reported (`spawnSync <bin> ENOENT`, `<bin> <args> exited <n>: <stderr>`), so the delivery
+/// log, the pull results and [`failure_detail`] are unchanged. No harness for the call reads as a missing CLI.
+pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, caller: crate::harness::safety::Caller) -> Full {
+    use crate::harness::detect::{Resolution, resolve};
+    use crate::harness::{ErrorKind, load, op, runner::System, safety::Table, tele::FileSink};
+    let reg = load::current();
+    let h = match resolve(&reg, env) {
+        Resolution::Use(name) => reg.get(&name).cloned(),
+        Resolution::None | Resolution::Tie(..) => None,
+    };
+    let enoent = defaults::text("devswarm_cli.errno_enoent");
+    let Some(h) = h else {
+        return Full { call: Call { error: spawn_error(enoent), ..Call::default() }, spawn_failed: Some(std::io::ErrorKind::NotFound), ..Full::default() };
+    };
+    let bin = h.file.harness.bin.name.clone();
+    let spawn = |code: &str| defaults::render("devswarm_cli.hc_spawn_error", &[("bin", &bin), ("code", &code)]);
+    let req = op::Request {
+        op,
+        args: args.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect(),
+        passthrough: Vec::new(),
+        caller,
+        env,
+        cwd: cwd.filter(|d| !d.is_empty()).map(str::to_string),
+    };
+    let out = op::run(&h, &Table::current(), &req, &System::configured(), &FileSink);
+    if out.ok {
+        return Full { call: Call { ok: true, raw: out.raw, ..Call::default() }, stderr: out.stderr, code: out.status, rows: out.rows, ..Full::default() };
+    }
+    match out.kind {
+        // no CLI, or a refusal before any process started: what a binary that is not there reports
+        Some(ErrorKind::Unavailable | ErrorKind::Refused | ErrorKind::Unsupported) if out.status.is_none() => {
+            Full { call: Call { error: spawn(enoent), ..Call::default() }, spawn_failed: Some(std::io::ErrorKind::NotFound), ..Full::default() }
+        }
+        // stopped at its timeout: no stdout, as Node reports it
+        Some(ErrorKind::Timeout | ErrorKind::InDoubt) if out.status.is_none() => Full {
+            call: Call { timed_out: true, error: spawn(defaults::text("devswarm_cli.errno_etimedout")), ..Call::default() },
+            ..Full::default()
+        },
+        _ if out.capped => Full { call: Call { error: spawn(defaults::text("devswarm_cli.errno_enobufs")), ..Call::default() }, overflow: true, ..Full::default() },
+        _ => {
+            let trimmed = js_trim(&out.stderr);
+            let detail = if trimmed.is_empty() { String::new() } else { format!(": {trimmed}") };
+            let error = defaults::render("devswarm_cli.hc_exited", &[("bin", &bin), ("args", &out.argv.join(" ")), ("status", &out.status.unwrap_or(0)), ("detail", &detail)]);
+            Full { call: Call { ok: false, raw: out.raw, timed_out: false, error }, stderr: out.stderr, code: out.status, ..Full::default() }
+        }
+    }
+}
+
+#[cfg(test)]
+mod op_tests {
+    use super::*;
+    use crate::harness::safety::Caller;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A stub host CLI in a scratch directory (the host-CLI guard lets a test reach only such a stub): it answers the DevSwarm
+    /// verbs the way hivecontrol 2.5.7 does, and echoes the request environment's repo id to prove the child got THAT environment.
+    fn stub(tag: &str) -> (PathBuf, Env) {
+        let dir = crate::testtmp::path(format!("hc-op-{tag}-{}", std::process::id()));
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let script = "#!/bin/sh\ncase \"$2\" in\n  message-count) echo '{\"count\":2}' ;;\n  read-messages) echo line1; echo boom >&2; exit 3 ;;\n  info) echo \"{\\\"branchName\\\":\\\"$DEVSWARM_REPO_ID-$3\\\"}\" ;;\nesac\n";
+        let f = bin.join("hivecontrol");
+        std::fs::write(&f, script).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let env: Env = [
+            ("PATH".to_string(), format!("{}:/usr/bin:/bin", bin.display())),
+            ("HOME".to_string(), dir.display().to_string()),
+            ("DEVSWARM_REPO_ID".to_string(), "repo9".to_string()),
+        ]
+        .into();
+        (dir, env)
+    }
+
+    /// T-119 L2: a harness op reports what the old direct call reported (the texts the pull log and the recon results carry), with
+    /// the argv from the harness file, the request environment in the child and the uniform record fields parsed.
+    #[test]
+    fn a_harness_op_keeps_the_call_texts_and_runs_in_the_request_environment() {
+        crate::defaults::init().unwrap();
+        let (dir, env) = stub("texts");
+        let cwd = dir.display().to_string();
+        let count_op = defaults::text("mesh_write.op_msg_count");
+        let count = op_full(count_op, &[], &env, Some(&cwd), Caller::Agent);
+        assert!(count.call.ok, "{}", count.call.error);
+        assert_eq!(count.rows.first().and_then(|r| r.get("count")).and_then(serde_json::Value::as_u64), Some(2));
+        let read = op_full(defaults::text("mesh_write.op_msg_peek"), &[], &env, Some(&cwd), Caller::Agent);
+        assert!(!read.call.ok);
+        assert_eq!(read.call.raw, "line1\n", "the stdout of a failed read is kept");
+        assert_eq!(read.call.error, "hivecontrol workspace read-messages exited 3: boom");
+        assert_eq!((read.code, failure_detail(&read).contains("boom")), (Some(3), true));
+        let info = op_full(defaults::text("agent_tracker.native_wake_op_info"), &[("id", "ws1")], &env, Some(&cwd), Caller::Agent);
+        assert_eq!(info.rows.first().and_then(|r| r.get("branch")).and_then(serde_json::Value::as_str), Some("repo9-ws1"), "{}", info.call.error);
+        // no harness serves a call with no host marker (no DevSwarm variable, no app database): a missing CLI, as before
+        let bare: Env = env.iter().filter(|(k, _)| !k.starts_with("DEVSWARM_")).map(|(k, v)| (k.clone(), v.clone())).collect();
+        let none = op_full(count_op, &[], &bare, Some(&cwd), Caller::Agent);
+        assert_eq!((none.call.ok, none.spawn_failed), (false, Some(std::io::ErrorKind::NotFound)));
+        assert_eq!(none.call.error, "spawnSync hivecontrol ENOENT");
+    }
 }

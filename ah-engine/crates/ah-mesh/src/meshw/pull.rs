@@ -34,6 +34,7 @@ use crate::checks::guardkit::text::js_trim;
 use crate::checks::jsport::num::to_js_string;
 use crate::defaults;
 use crate::dssup::ingest::{import, wal};
+use crate::harness::safety::Caller;
 use crate::meshw::appdb::{self, CacheWrite};
 use crate::meshw::common::{Inv, Obj, s};
 use crate::meshw::hivecontrol;
@@ -822,12 +823,7 @@ impl Plan {
         if busy {
             return Ok(self);
         }
-        let c = hivecontrol::call_in(
-            &defaults::list("mesh_write.hc_message_count"),
-            &inv.env,
-            Some(&inv.cwd),
-            defaults::millis("mesh_write.hivecontrol_timeout_ms"),
-        );
+        let c = hivecontrol::op_full(defaults::text("mesh_write.op_msg_count"), &[], &inv.env, Some(&inv.cwd), Caller::Agent).call;
         self.peek = if c.ok { Peek::Count(parse_count(&c.raw)) } else { Peek::Failed };
         if !c.ok {
             self.peek_error = (c.error.clone(), c.timed_out);
@@ -1206,8 +1202,7 @@ pub(crate) fn capture_fresh(inv: &Inv, p: &Plan, worktree: &str, at: &dyn Fn(&st
     }
     // hivecontrol names the workspace by the directory it runs in, so the call stands in the workspace's own checkout (a daemon's
     // working directory is no git repository: "Not in a git repository")
-    let full =
-        hivecontrol::call_full(&defaults::list("mesh_write.hc_message_count"), &inv.env, Some(&inv.cwd), defaults::millis("mesh_write.hivecontrol_timeout_ms"));
+    let full = hivecontrol::op_full(defaults::text("mesh_write.op_msg_count"), &[], &inv.env, Some(&inv.cwd), Caller::Agent);
     if !full.call.ok {
         return Fresh::CountFailed(hivecontrol::failure_detail(&full));
     }
@@ -1216,7 +1211,7 @@ pub(crate) fn capture_fresh(inv: &Inv, p: &Plan, worktree: &str, at: &dyn Fn(&st
     if native <= 0.0 {
         return Fresh::Empty;
     }
-    let r = hivecontrol::call_in(&defaults::list("mesh_write.hc_read_messages"), &inv.env, Some(&inv.cwd), defaults::millis("mesh_write.pull_read_timeout_ms"));
+    let r = hivecontrol::op_full(defaults::text("mesh_write.op_msg_peek"), &[], &inv.env, Some(&inv.cwd), Caller::Agent).call;
     at("read:after");
     let (mut entry, mut wal_error) = (None, false);
     if !r.raw.is_empty() {
@@ -1368,7 +1363,7 @@ fn pull_locked(inv: &Inv, p: &Plan) -> Outcome {
         return Outcome { res: PullRes { ok: true, locked: true, native_wake: Some(0), ..PullRes::default() }, ..Outcome::default() };
     }
     // ONE bounded read-messages (finite timeout, never monitor)
-    let r = hivecontrol::call_in(&defaults::list("mesh_write.hc_read_messages"), &inv.env, Some(&inv.cwd), defaults::millis("mesh_write.pull_read_timeout_ms"));
+    let r = hivecontrol::op_full(defaults::text("mesh_write.op_msg_peek"), &[], &inv.env, Some(&inv.cwd), Caller::Agent).call;
     // WAL the RAW bytes immediately, before the exit status is looked at and before any parse
     let mut entry: Option<String> = None;
     let mut wal_error = false;

@@ -53,6 +53,13 @@ pub struct RunResult {
 pub trait Runner {
     /// The run.
     fn run(&self, spec: &RunSpec) -> RunResult;
+    /// The run with the child's WHOLE environment given (a harness op's request environment: identity, PATH, HOME, overrides),
+    /// replacing the process's own; `scrub_env` still applies to it. A scripted runner has no environment to set: by default the
+    /// environment is ignored.
+    fn run_env(&self, spec: &RunSpec, env: &std::collections::HashMap<String, String>) -> RunResult {
+        let _unused = env; // keep: a runner that starts no process has no environment to give
+        self.run(spec)
+    }
 }
 
 /// The real runner.
@@ -111,6 +118,16 @@ fn drain(mut r: impl Read + Send + 'static, cap: usize) -> Drained {
 
 impl Runner for System {
     fn run(&self, spec: &RunSpec) -> RunResult {
+        self.spawn(spec, None)
+    }
+
+    fn run_env(&self, spec: &RunSpec, env: &std::collections::HashMap<String, String>) -> RunResult {
+        self.spawn(spec, Some(env))
+    }
+}
+
+impl System {
+    fn spawn(&self, spec: &RunSpec, env: Option<&std::collections::HashMap<String, String>>) -> RunResult {
         let bin = spec.bin.clone().unwrap_or_else(|| self.hc.clone());
         // a test build never reaches the real DevSwarm CLI (src/hcguard.rs): a refused call reads as a missing binary
         if let Err(why) = crate::hcguard::permit(&bin, None) {
@@ -119,7 +136,9 @@ impl Runner for System {
         let mut cmd = Command::new(&bin);
         let stdin = if spec.stdin.is_some() { Stdio::piped() } else { Stdio::null() };
         cmd.args(&spec.args).stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
-        if !spec.scrub_env.is_empty() {
+        if let Some(env) = env {
+            cmd.env_clear().envs(env.iter().filter(|(k, _)| !spec.scrub_env.iter().any(|p| k.starts_with(p.as_str()))));
+        } else if !spec.scrub_env.is_empty() {
             for (k, _) in std::env::vars_os() {
                 if k.to_str().is_some_and(|k| spec.scrub_env.iter().any(|p| k.starts_with(p.as_str()))) {
                     cmd.env_remove(&k);
