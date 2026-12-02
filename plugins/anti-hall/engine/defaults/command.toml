@@ -857,10 +857,6 @@ value = "`{cmd}` consumes the host's message queue."
 doc = "Why a consuming read is blocked."
 value = "It marks messages read, so the durable inbox loses them."
 
-[command.msg_hostcmd_consuming_instead]
-doc = "What to do instead of a blocked consuming read."
-value = "read the inbox through the mesh CLI, or add a peek flag where the host has one."
-
 [command.msg_hostcmd_destructive_what]
 doc = "Heading of the destructive block of the host-command guard. {cmd} is the matched verb phrase."
 value = "`{cmd}` is blocked."
@@ -868,10 +864,6 @@ value = "`{cmd}` is blocked."
 [command.msg_hostcmd_destructive_why]
 doc = "Why a destructive host command is blocked."
 value = "It removes or interrupts live work and cannot be undone."
-
-[command.msg_hostcmd_destructive_instead]
-doc = "What to do instead of a blocked destructive host command."
-value = "ask the owner to run it, or use the mesh CLI, which archives and recovers workspaces safely."
 
 [command.msg_hostcmd_focus_what]
 doc = "Heading of the focus-steal block of the host-command guard. {cmd} is the matched verb phrase."
