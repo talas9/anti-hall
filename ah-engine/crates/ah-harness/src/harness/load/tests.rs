@@ -164,3 +164,31 @@ fn the_validator_refuses_shell_or_path_bins_target_defaults_derive_cycles_and_no
     let take = format!("{}[role]\nchild_when_any = [{{ op = \"msg.take\", field = \"id\", nonnull = true }}]\n", op_file("msg.take", ok_op));
     assert!(bad(&take).contains("not a read op"));
 }
+
+#[test]
+fn a_wait_op_declares_its_wait_and_its_timeout_covers_that_wait_and_unread_keys_are_refused() {
+    crate::defaults::init().unwrap();
+    let bad = |text: &str| read_text("t", text).unwrap_err();
+    let watch = |extra: &str| op_file("msg.watch", &format!("argv = [\"monitor\", \"-t\", \"{{timeout}}\"]\n{extra}"));
+    assert!(bad(&watch("")).contains("wait op needs"));
+    assert!(bad(&watch("wait = { arg = \"nope\", unit_ms = 1000 }")).contains("wait.arg nope"));
+    assert!(bad(&watch("wait = { arg = \"timeout\", unit_ms = 0 }")).contains("unit_ms at least 1"));
+    assert!(read_text("t", &watch("timeout_ms = 200000")).is_ok());
+    // keys the engine does not read yet are refused, not silently ignored
+    assert!(bad(&op_file("msg.peek", "argv = [\"x\"]\nidempotency_flag = \"--retry\"")).contains("unknown field"));
+    assert!(bad(&op_file("msg.peek", "argv = [\"x\"]\nstderr_ignore_json_key = \"_k\"")).contains("unknown field"));
+    // the timeout is the host wait (value x unit) plus the margin, never below the op's own timeout
+    let f = read_text("t", &watch("wait = { arg = \"timeout\", unit_ms = 1000 }")).unwrap();
+    let op = f.ops.get("msg.watch").unwrap();
+    let table = crate::harness::safety::Table::current();
+    let render = |v: &str| crate::harness::render::render(&table, "msg.watch", op, &[("timeout".to_string(), v.to_string())].into(), &[]);
+    let margin = crate::defaults::num("harness.wait_margin_ms");
+    assert_eq!(render("120").unwrap().timeout_ms, 120_000 + margin);
+    assert_eq!(render("1").unwrap().timeout_ms, crate::defaults::num("harness.default_timeout_ms").max(1000 + margin));
+    assert!(render("soon").unwrap_err().1.contains("not a whole number"));
+    // the shipped DevSwarm and Orca watch ops both declare their wait
+    let reg = load_from(&shipped(), None);
+    for name in ["devswarm", "orca"] {
+        assert!(reg.get(name).unwrap().file.ops.get("msg.watch").unwrap().wait.is_some(), "{name}");
+    }
+}

@@ -98,7 +98,7 @@ parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "reco
 argv = ["worktree", "create", "--name", "{name}", "--repo", "{repo?}", "--agent", "{agent?}", "--surface", "{surface?}", "--base-branch", "{base?}", "--branch", "{branch?}", "--parent-worktree", "{parent?}", "--comment", "{comment?}", "--json"]
 # Send the brief as a follow-up msg.send (stdin), not via --prompt in argv. Never --activate (steals focus).
 timeout_ms = 60000
-idempotency_flag = "--retry-request"   # UNVERIFIED: retry semantics (also --retry-launch <operationId>)
+# FUTURE (not read by the engine yet, so not a field): idempotency flag --retry-request. UNVERIFIED: retry semantics (also --retry-launch <operationId>)
 parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "record" }   # UNVERIFIED: create result shape
 
 [ops."workspace.set_title"]
@@ -152,7 +152,8 @@ derive = { op = "msg.peek", count_rows = true }
 target = "{mailbox}"
 argv = ["orchestration", "check", "--peek", "--wait", "--timeout-ms", "{timeout_ms}", "--terminal", "{mailbox}", "--json"]
 defaults = { timeout_ms = 120000 }
-stderr_ignore_json_key = "_keepalive"   # JSON keepalive every 15 s
+wait = { arg = "timeout_ms", unit_ms = 1 }   # the call timeout covers the host wait plus harness.wait_margin_ms
+# FUTURE (not read by the engine yet, so not a field): stderr lines with JSON key _keepalive are keepalives (one every 15 s)
 parse = { format = "json", ok_when = "ok", rows = "result.messages[]", map = "msg.peek", timed_out = "result.timedOut" }
 # LIVE: --peek --wait with a 2 s timeout returned ok (empty). The SRC code peek_wait_unsupported exists -> map to unsupported.
 
@@ -164,7 +165,7 @@ argv = ["orchestration", "check", "--json"]
 argv = ["orchestration", "send", "--to", "{to}", "--subject", "{subject}", "--type", "{type?}", "--priority", "{priority?}", "--thread-id", "{thread?}", "--from", "{from?}", "--body-file", "-", "--json"]
 body_via = "stdin"
 timeout_ms = 15000
-idempotency_flag = "--retry-request"   # UNVERIFIED
+# FUTURE (not read by the engine yet, so not a field): idempotency flag --retry-request. UNVERIFIED
 parse = { format = "json", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }   # UNVERIFIED: warnings path in --json (the plain output showed warnings="...")
 # Sender: inside a chat, omit --from (ORCA_AGENT_SESSION_ID binds it). The daemon has no chat identity -> host send unavailable (§6).
 # UNVERIFIED: whether the daemon may send with --from <terminal handle> (CLI accepts it; host check not verified).

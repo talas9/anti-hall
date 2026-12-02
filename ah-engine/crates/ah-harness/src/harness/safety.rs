@@ -44,6 +44,9 @@ pub struct Row {
     /// Whether the op acts on a named workspace (a required target slot).
     #[serde(default)]
     pub target: bool,
+    /// Whether the op waits on the host (a long poll): its harness file must say how long, so the call is not killed mid-wait.
+    #[serde(default)]
+    pub wait: bool,
 }
 
 /// The table.
