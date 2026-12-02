@@ -466,6 +466,61 @@ mod tests {
         assert_eq!(read_states(&ok).unwrap().map(|s| s.len()), Some(1));
     }
 
+    /// Parity of every app-database reader (T-119 #1106, harness L2b): the snapshot, the builder states, the reconcile read and the
+    /// worktree lookup give byte-identical answers on fixture databases of the full schema, an older schema missing columns and a
+    /// table, a column spelled in another case, and odd cell types. The golden was captured from the readers before their SQL moved
+    /// into the harness file's `[sources]`; re-bless with `AH_BLESS_APPDB_PARITY=1` only for an intended change.
+    #[test]
+    fn every_app_database_reader_answers_the_same_on_fixture_databases() {
+        let full = "CREATE TABLE builders (id TEXT, repositoryId TEXT, sourceBranch TEXT, branchName TEXT, worktreePath TEXT, terminalId TEXT, label TEXT, createdAt TEXT, lastAccessed TEXT, rank INTEGER, isHidden INTEGER, pullRequestId TEXT, builderType TEXT, isPinned INTEGER, isActive INTEGER, lastSelectedAt TEXT, parentBuilderId TEXT);
+             INSERT INTO builders VALUES ('p', 'r1', NULL, 'main', '/nonexistent/repo', 't0', 'Primary', '2026-01-01T00:00:00Z', NULL, 0, 0, NULL, 'primary', 1, 1, '2026-01-02T00:00:00.000Z', NULL),
+                                         ('c', 'r1', 'main', 'feat/x', '/nonexistent/wt/c', 't1', 'Child', '2026-01-01T00:00:00Z', NULL, 1, 0, 'pr1', 'standard', 0, 1, NULL, 'p'),
+                                         ('z', 'r1', 'main', 'feat/z', '/nonexistent/wt/z', 't2', 'Gone', '2026-01-01T00:00:00Z', NULL, 2, 1, NULL, 'standard', 0, 0, '', 'p');
+             CREATE TABLE builder_terminals (id TEXT, builderId TEXT, terminalId TEXT, terminalType TEXT, aiAgent TEXT, ai_session_config TEXT, isActive INTEGER, panelStatus TEXT, createdAt TEXT, lastViewedAt TEXT, initialPrompt TEXT, initialPromptDeliveredAt TEXT, initialPromptWithheldAt TEXT);
+             INSERT INTO builder_terminals VALUES ('t1', 'c', 't1', 'ai', 'claude', '{}', 1, 'open', '2026-01-01T00:00:00Z', NULL, 'do the thing', '2026-01-01T00:01:00Z', NULL),
+                                                  ('t2', 'z', 't2', 'ai', 'claude', NULL, 0, 'closed', '2026-01-01T00:00:00Z', NULL, NULL, NULL, NULL);
+             CREATE TABLE pull_requests (id TEXT, repositoryId TEXT, branchName TEXT, number INTEGER, state TEXT, isDraft INTEGER, url TEXT, checkStatus TEXT, reviewStatus TEXT, lastSyncedAt TEXT);
+             INSERT INTO pull_requests VALUES ('pr1', 'r1', 'feat/x', 7, 'open', 0, 'http://x/7', 'passing', NULL, '2026-01-01T00:02:00Z');
+             CREATE TABLE repositories (id TEXT, path TEXT, name TEXT, defaultBaseBranch TEXT);
+             INSERT INTO repositories VALUES ('r1', '/nonexistent/repo', 'repo', 'main');
+             CREATE TABLE workspace_messages (repositoryId TEXT, toBranch TEXT, createdAt TEXT);";
+        let older = "CREATE TABLE builders (id TEXT, isActive INTEGER, label TEXT);
+             INSERT INTO builders VALUES ('a', 1, 'A'), ('b', 0, 'B');
+             CREATE TABLE builder_terminals (id TEXT, builderId TEXT, isActive INTEGER);
+             INSERT INTO builder_terminals VALUES ('t', 'a', 1);
+             CREATE TABLE repositories (id TEXT, path TEXT);";
+        let cased = "CREATE TABLE builders (id TEXT, ISACTIVE INTEGER, isHidden INTEGER, WorktreePath TEXT, builderType TEXT);
+             INSERT INTO builders VALUES ('a', 1, 0, '/nonexistent/wt/a', 'standard');";
+        let odd = "CREATE TABLE builders (id, isActive, isHidden, worktreePath, builderType, branchName, label);
+             INSERT INTO builders VALUES ('a', '1', 0, '/nonexistent/wt/a', x'6869', 2.5, 7), (3, 1, NULL, '/nonexistent/wt/a', NULL, NULL, NULL);
+             CREATE TABLE builder_terminals (id, builderId, isActive, panelStatus, initialPrompt);
+             INSERT INTO builder_terminals VALUES ('t', 'a', 1.0, x'00', x'0102');
+             CREATE TABLE pull_requests (id, number, state, checkStatus, lastSyncedAt);
+             INSERT INTO pull_requests VALUES ('p', '7', 1, NULL, 'not a date');";
+        let bigpr = "CREATE TABLE builders (id TEXT, isActive INTEGER); INSERT INTO builders VALUES ('a', 1);
+             CREATE TABLE pull_requests (id TEXT, number INTEGER); INSERT INTO pull_requests VALUES ('p', 9007199254740993);";
+        let mut out = String::new();
+        for (tag, sql) in [("full", full), ("older", older), ("cased", cased), ("odd", odd), ("bigpr", bigpr)] {
+            let dir = scratch(&format!("parity-{tag}"));
+            let file = db(&dir, sql);
+            let states = read_states(&file).unwrap();
+            let snap = crate::dssup::appsync::snap::read(&file).unwrap();
+            let app = crate::devswarm_rt::sources::read_app(Path::new(&file)).map(|mut a| {
+                a.sig = String::new();
+                a
+            });
+            let env: Env = [(defaults::text("mesh_write.env_app_db").to_string(), file.clone())].into_iter().collect();
+            let wt = ident::builder_for_worktree(&dir, &env, "/nonexistent/wt/a").unwrap();
+            let wt_c = ident::builder_for_worktree(&dir, &env, "/nonexistent/wt/c").unwrap();
+            out.push_str(&format!("== {tag}\nstates {states:?}\nsnap {snap:?}\napp {app:?}\nwt_a {wt:?}\nwt_c {wt_c:?}\n"));
+        }
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/meshw/appdb_parity.golden");
+        if std::env::var("AH_BLESS_APPDB_PARITY").is_ok() {
+            std::fs::write(&golden, &out).unwrap();
+        }
+        assert_eq!(out, std::fs::read_to_string(&golden).unwrap(), "an app-database reader changed its answer");
+    }
+
     /// `path.resolve(p)` against the working directory, then the real path.
     #[test]
     fn a_relative_worktree_path_resolves_against_the_working_directory() {
