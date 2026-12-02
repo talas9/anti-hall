@@ -22,7 +22,12 @@ var roles = {
     var r = roles.row(verb);
     if (r === null) return null;
     var ownerRoles = ah.cfg('roles.owner_roles');
-    var owner = (r.owner_args || []).some(function (o) { return args.indexOf(o) >= 0; });
+    var ownerArgs = r.owner_args || [];
+    var owner;
+    if (r.owner_first_word === true) { // the verb is the first word once --json (mesh strips it before picking its verb) and a bare `--` are set aside
+      var jsonFlag = ah.cfg('roles.json_flag'), verbWord = args.filter(function (a) { return a !== jsonFlag && a !== '--'; })[0];
+      owner = verbWord !== undefined && ownerArgs.indexOf(verbWord) >= 0;
+    } else owner = ownerArgs.some(function (o) { return args.indexOf(o) >= 0; });
     if (r.roles.indexOf(role) < 0 || (owner && ownerRoles.indexOf(role) < 0)) {
       var pool = owner ? r.roles.filter(function (x) { return ownerRoles.indexOf(x) >= 0; }) : r.roles;
       return text.render(ah.cfg('roles.msg_refuse'), {
