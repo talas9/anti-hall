@@ -490,6 +490,7 @@ pub fn reload(root: Option<&Path>) -> Result<Reloaded, DefaultsError> {
         && p.entries.iter().zip(data.entries.iter()).all(|(a, b)| std::ptr::eq(*a, *b))
     {
         // the same values, but possibly from another layer (a broken edit answered by its last-known-good copy): say so
+        cache_best_effort(&data); // a read-only startup may have enabled cache writes after resolving owner help flags
         after_load(&data.report, data.root());
         return Ok(Reloaded::Unchanged);
     }

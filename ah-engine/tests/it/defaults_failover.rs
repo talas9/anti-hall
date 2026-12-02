@@ -107,6 +107,44 @@ fn the_shipped_defaults_sha_manifest_is_current() {
     }
 }
 
+#[test]
+fn regeneration_rejects_missing_or_malformed_commitment_inputs_before_writing() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let cases = [
+        ("bootstrap-missing", "ah-engine/crates/ah-core/src/bootstrap.rs", None),
+        ("bootstrap-declarations", "ah-engine/crates/ah-core/src/bootstrap.rs", Some("// declarations absent\n")),
+        ("policy-missing", "plugins/anti-hall/engine/defaults-recovery.toml", None),
+        ("policy-malformed", "plugins/anti-hall/engine/defaults-recovery.toml", Some("not = [valid\n")),
+        ("package-missing", "plugins/anti-hall/.claude-plugin/plugin.json", None),
+        ("package-malformed", "plugins/anti-hall/.claude-plugin/plugin.json", Some("{}")),
+    ];
+    for (tag, relative, replacement) in cases {
+        let temp = crate::common::TempDir::at(crate::common::testtmp::path(format!("ah-regen-input-{tag}-{}", std::process::id())));
+        let repo = temp.join("repo");
+        copy_tree(&plugin_src().join("engine"), &repo.join("plugins/anti-hall/engine"));
+        for name in ["ah-engine/crates/ah-core/src/bootstrap.rs", "plugins/anti-hall/.claude-plugin/plugin.json"] {
+            let destination = repo.join(name);
+            std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            std::fs::copy(source.join(name), destination).unwrap();
+        }
+        let input = repo.join(relative);
+        if let Some(text) = replacement {
+            std::fs::write(&input, text).unwrap();
+        } else {
+            std::fs::remove_file(&input).unwrap();
+        }
+        let before = files(&repo);
+        let output = Command::new(env!("CARGO_BIN_EXE_ah-regen"))
+            .args(["--repo", repo.to_str().unwrap()])
+            .env("AH_ENGINE_DIR", temp.join("state"))
+            .env("AH_ENGINE_PLUGIN_ROOT", plugin_src())
+            .output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{tag}: {}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stderr).contains(relative), "{tag}: {}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(files(&repo), before, "{tag}: invalid generator inputs must leave every target untouched");
+    }
+}
+
 struct Env {
     dir: PathBuf,
 }

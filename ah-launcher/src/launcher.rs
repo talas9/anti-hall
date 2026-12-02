@@ -569,8 +569,21 @@ impl L {
 
     /// The hold decision of [`Self::capacity_held`]; `peek` answers it without the hold's counters, log line and output.
     fn capacity_decide(&self, peek: bool, allow_recovery: bool) -> bool {
-        let setting = |key| self.s.shipped(key).or_else(|| allow_recovery.then(|| builtin::capacity(key)).flatten());
-        let open = setting("dispatch.failure_mode")
+        let setting = |key| {
+            let value = self.s.shipped(key);
+            if !allow_recovery {
+                return value;
+            }
+            value.filter(|value| match key {
+                "dispatch.failure_mode" => value.get("capacity").and_then(toml::Value::as_str).is_some(),
+                "dispatch.capacity_hold" => value.get("tools").and_then(toml::Value::as_array).is_some()
+                    && value.get("field").and_then(toml::Value::as_str).is_some()
+                    && value.get("rules").and_then(toml::Value::as_table).is_some()
+                    && value.get("parsed").and_then(toml::Value::as_table).is_some(),
+                _ => false,
+            }).or_else(|| builtin::capacity(key))
+        };
+        let open = allow_recovery || setting("dispatch.failure_mode")
             .and_then(|v| v.get("capacity"))
             .and_then(|v| v.as_str())
             == Some("open");
@@ -614,6 +627,13 @@ impl L {
         let mut norm = ncfg
             .as_ref()
             .and_then(|c| shellwords::normalise(command, c));
+        if allow_recovery && listed && norm.as_ref().is_some_and(|n| {
+            n.output_redirs.iter().any(|r| !Self::capacity_parsed_regex(cfg, "redirs_inert", r))
+                || n.cmds.iter().any(|cmd| self.s.list("dispatch.defaults_unavailable_write_commands")
+                    .iter().any(|writer| cmd.rsplit('/').next() == Some(writer.as_str())))
+        }) {
+            return true;
+        }
         if let Some(n) = norm.as_ref().filter(|n| n.opt_skips > 0) {
             for _ in 0..n.opt_skips {
                 limits::bump(Ctr::CapacityWrapperOpt);

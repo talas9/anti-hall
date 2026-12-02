@@ -378,7 +378,7 @@ if tar -xzOf "$tmp/asset" "$mdir/$hook_name" >"$tmp/$hook_name" 2>/dev/null && [
 
 esha=$(sha256_of "$tmp/$engine_name"); hsha=
 # Seed the verified sources before publishing either binary or its installed marker.
-AH_ENGINE_DIR=$state AH_ENGINE_PLUGIN_ROOT=$root "$tmp/$engine_name" config materialize </dev/null >/dev/null 2>&1 || fail materialize_failed 1
+AH_ENGINE_DIR=$state AH_ENGINE_PLUGIN_ROOT=$root "$tmp/$engine_name" config materialize </dev/null >&2 || fail materialize_failed 1
 kept=0
 if [ ! -e "$bindir/$engine_name" ]; then mv -f "$tmp/$engine_name" "$bindir/$engine_name" 2>/dev/null || fail cannot_install; else esha=$(sha256_of "$bindir/$engine_name"); kept=1; fi
 if [ "$have_hook" -eq 1 ]; then mv -f "$tmp/$hook_name" "$bindir/$hook_name" 2>/dev/null && hsha=$(sha256_of "$bindir/$hook_name"); else say "hook_not_in_archive"; fi

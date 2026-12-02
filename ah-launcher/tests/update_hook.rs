@@ -252,3 +252,10 @@ fn a_failed_store_materialization_names_the_file_and_preserves_the_installed_eng
     let log = std::fs::read_to_string(e.state.join("update.log")).unwrap();
     assert!(log.contains("engine.toml"), "the materialization diagnostic must be retained: {log}");
 }
+
+#[test]
+fn shell_and_native_installers_report_the_rejected_defaults_filename() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ah-engine/tests/bootstrap_store.sh");
+    let output = Command::new("sh").arg(script).env("AH_HOOK_BIN", env!("CARGO_BIN_EXE_ah-hook")).output().unwrap();
+    assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+}

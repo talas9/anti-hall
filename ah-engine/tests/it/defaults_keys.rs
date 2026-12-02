@@ -80,6 +80,16 @@ fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
         let text = text.split("#[cfg(test)]\nmod tests {").next().unwrap_or("").to_string();
         literals.extend(re.captures_iter(&text).map(|c| c[1].to_string()));
     }
+    // The launcher's recovery path reads these through the same typed helpers. Definitions in builtin.rs
+    // and test-only literals are deliberately excluded from this genuine-reader scan.
+    let launcher = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../ah-launcher/src/launcher.rs")).unwrap();
+    let launcher = launcher.split("#[cfg(test)]").next().unwrap();
+    let readers = regex::Regex::new(r#"(?:self\.s\.(?:list|shipped)|self\.key|self\.session_notice|self\.message)\(\s*"([a-z][a-z0-9_.]*)""#).unwrap();
+    literals.extend(readers.captures_iter(launcher).map(|c| c[1].to_string()));
+    let notice = regex::Regex::new(r#"self\.session_notice\(\s*"([a-z][a-z0-9_.]*)",\s*"([a-z][a-z0-9_.]*)""#).unwrap();
+    for call in notice.captures_iter(launcher) {
+        literals.extend([call[1].to_string(), call[2].to_string()]);
+    }
     // a scheduled job names the setting that holds its interval (`every_key`); the scheduler reads it through that name
     for e in ah_engine::defaults::all().iter().filter(|e| e.key.starts_with("job.")) {
         if let Some(k) = e.value.get("every_key").and_then(ah_engine::defaults::V::as_str) {

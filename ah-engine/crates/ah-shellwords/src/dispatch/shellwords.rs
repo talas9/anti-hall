@@ -368,7 +368,7 @@ fn ro_walk(cmd: &str, cfg: &Cfg, home: Option<&std::ffi::OsStr>, lenient: bool) 
             }
             Tok::Sep("|") => lists.last_mut()?.pipe.push(Vec::new()),
             Tok::Sep(_) => return None,
-            Tok::Word(w, _, _, exp) => {
+            Tok::Word(w, _, _, exp, _) => {
                 let (a, b) = spans.next()?;
                 let item = lists.last_mut()?;
                 item.span = Some(item.span.map_or((a, b), |(a0, _)| (a0, b)));
@@ -581,12 +581,14 @@ pub struct Normalised {
     pub cmds: Vec<String>,
     /// #969: the code a shell named in `ro_shells` runs (`bash -c '..'`, `eval ..`), read again by [`normalise`] for its commands.
     pub shell_code: Vec<String>,
+    /// Unquoted output redirects, including their target; quoted argument text is excluded.
+    pub output_redirs: Vec<String>,
 }
 
 enum Tok {
     /// The word with quoted separators blanked, whether it can run something, its value as the shell passes it on (quotes
-    /// removed, nothing blanked: what a nested shell would read), and how it expands ([`Exp`]).
-    Word(String, bool, String, Exp),
+    /// removed, nothing blanked: what a nested shell would read), how it expands ([`Exp`]), and whether it contains an unquoted output redirect.
+    Word(String, bool, String, Exp, bool),
     Sep(&'static str),
     /// A heredoc body (its delimiter line kept) and whether it can run something (an unquoted delimiter and a substitution).
     Body(String, bool),
@@ -802,6 +804,7 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
     // cur: the word with quoted separators blanked; raw: its value as the shell passes it on
     let (mut cur, mut raw, mut live, mut in_word, mut brace) = (String::new(), String::new(), false, false, false);
     let mut exp = Exp::Lit;
+    let mut output_redirect = false;
     let mut pending: Vec<(String, bool, bool)> = Vec::new();
     let mut arith = 0usize;
     let mut i = 0;
@@ -818,15 +821,16 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
                 let (w, r) = (std::mem::take(&mut cur), std::mem::take(&mut raw));
                 if brace && cfg.brace_cap > 0 {
                     for (k, w) in braces(&w, cfg.brace_cap).into_iter().enumerate() {
-                        toks.push(Tok::Word(w, live, if k == 0 { r.clone() } else { String::new() }, exp));
+                        toks.push(Tok::Word(w, live, if k == 0 { r.clone() } else { String::new() }, exp, output_redirect));
                         spans.push((wstart, i));
                     }
                 } else {
-                    toks.push(Tok::Word(w, live, r, exp));
+                    toks.push(Tok::Word(w, live, r, exp, output_redirect));
                     spans.push((wstart, i));
                 }
                 live = false;
                 exp = Exp::Lit;
+                output_redirect = false;
                 in_word = false;
                 brace = false;
             }
@@ -1044,6 +1048,9 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
                 }
                 if c == '{' && (i == 0 || cs[i - 1] != '$') {
                     brace = true;
+                }
+                if arith == 0 && c == '>' && next != Some('(') {
+                    output_redirect = true;
                 }
                 if arith == 0 && let Some(h) = heredoc_at(&cs, i) {
                     pending.push(h);
@@ -1403,6 +1410,7 @@ pub fn normalise(cmd: &str, cfg: &Cfg) -> Option<Normalised> {
         for c in codes.drain(..) {
             if let Some((m, _)) = once(unwrap_sub(&c), cfg, 1) {
                 merge(&mut n.cmds, m.cmds);
+                n.output_redirs.extend(m.output_redirs);
                 next.extend(m.shell_code);
             }
         }
@@ -1429,6 +1437,22 @@ struct Found {
 /// One reading of `cmd`, and its words that hold a space (read again by [`normalise`]).
 fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)> {
     let toks = split(cmd, cfg)?;
+    let mut output_redirs = Vec::new();
+    for (i, tok) in toks.iter().enumerate() {
+        if let Tok::Word(word, _, _, _, true) = tok
+            && let Some(at) = word.rfind('>')
+        {
+            let redirect = &word[at..];
+            let (op, target) = redir_split(redirect);
+            let target = if target.is_empty() {
+                match toks.get(i + 1) {
+                    Some(Tok::Word(_, _, raw, _, _)) => raw.as_str(),
+                    _ => "",
+                }
+            } else { target };
+            output_redirs.push(format!("{op}{target}"));
+        }
+    }
     let (mut text, mut stripped, mut git_unknown, mut extra) = (String::new(), false, None, Vec::new());
     let mut found = Found::default();
     let mut nested: Vec<String> = Vec::new();
@@ -1549,7 +1573,7 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
     };
     for t in toks {
         match t {
-            Tok::Word(w, live, r, _) => group.push((w, live, r)),
+            Tok::Word(w, live, r, _, _) => group.push((w, live, r)),
             Tok::Body(b, runs) => {
                 emit(&mut group, &mut text, &mut stripped, &mut git_unknown, &mut nested, &mut found);
                 // the body is data (matched as written); what it substitutes runs, so that is read as a command, once as written
@@ -1586,7 +1610,7 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
     }
     emit(&mut group, &mut text, &mut stripped, &mut git_unknown, &mut nested, &mut found);
     let Found { cmds, shell_code, gh_unknown, unknown_cmds, scripts, cds, opt_skips } = found;
-    Some((Normalised { text, stripped, git_unknown, extra, gh_unknown, unknown_cmds, scripts, cds, opt_skips, cmds, shell_code }, nested))
+    Some((Normalised { text, stripped, git_unknown, extra, gh_unknown, unknown_cmds, scripts, cds, opt_skips, cmds, shell_code, output_redirs }, nested))
 }
 
 #[cfg(test)]
@@ -1804,6 +1828,18 @@ mod tests {
 
     fn n(c: &str) -> Normalised {
         normalise(c, &cfg()).unwrap_or_else(|| panic!("balanced: {c}"))
+    }
+
+    #[test]
+    fn output_redirect_metadata_excludes_quoted_data_and_arithmetic() {
+        for command in ["printf '%s' 'a>b'", "printf a\\>b", "echo $((8>>1))"] {
+            assert!(n(command).output_redirs.is_empty(), "{command}");
+        }
+        assert_eq!(n("printf value > out").output_redirs, [">out"]);
+        assert_eq!(n("printf value >out").output_redirs, [">out"]);
+        let shell = Cfg { ro_shells: vec!["bash".into()], script_inline_flags: vec!["-c".into()], ..cfg() };
+        assert_eq!(normalise("bash -c 'printf value >out'", &shell).unwrap().output_redirs, [">out"]);
+        assert_eq!(n("cat file 2>/dev/null").output_redirs, [">/dev/null"]);
     }
 
     /// #920: a gh subcommand outside the known list is a gh alias; a command name outside the known list is what a shell alias or

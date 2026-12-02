@@ -526,3 +526,11 @@ fn both_defaults_copies_are_byte_identical() {
         );
     }
 }
+
+#[test]
+fn generated_recovery_classifier_equals_shipped_policy() {
+    let docs = [("dispatch.toml", shipped("dispatch.toml"))];
+    for key in ["dispatch.failure_mode", "dispatch.capacity_hold"] {
+        assert_eq!(builtin::capacity(key), value(&docs, key), "{key}: recovery classifier drifted from the shipped policy");
+    }
+}

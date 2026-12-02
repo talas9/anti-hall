@@ -13,15 +13,15 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Process-wide telemetry policy shared by the event log, observation counters, and telemetry inbox.
+/// Process-wide inspection policy shared by the event log and observation counters.
 static READ_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Suppress telemetry writes for the rest of this read-only CLI invocation.
+/// Suppress diagnostic writes for the rest of this read-only inspection.
 pub fn set_read_only() {
     READ_ONLY.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// Whether this CLI invocation leaves all telemetry sinks untouched.
+/// Whether this CLI inspection leaves diagnostic sinks untouched.
 pub fn is_read_only() -> bool {
     READ_ONLY.load(std::sync::atomic::Ordering::SeqCst)
 }

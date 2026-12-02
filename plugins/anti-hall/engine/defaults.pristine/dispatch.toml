@@ -843,3 +843,7 @@ value = ["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch"]
 [dispatch.defaults_recovery_verbs]
 doc = "Local doctor repair verbs admitted by the existing parsed command classifier only during an unavailable-defaults failure. The explicit apply flag remains excluded; composed risky commands are classified independently."
 value = ["doctor --fix !--apply", "doctor --repair !--apply"]
+
+[dispatch.defaults_unavailable_write_commands]
+doc = "Known file-mutating shell commands held only when the verified defaults source is unavailable. Command positions come from the shared shell parser, so quoted data does not count."
+value = ["cp", "mv", "install", "tee", "touch", "mkdir", "rm", "rmdir", "ln", "dd", "truncate", "chmod", "chown", "patch"]

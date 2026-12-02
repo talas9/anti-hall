@@ -358,6 +358,7 @@ pub const TABLES: &[(&str, &[(&str, u64)])] = &[
 ];
 
 pub const LISTS: &[(&str, &[&str])] = &[
+    ("dispatch.defaults_unavailable_write_commands", &["cp", "mv", "install", "tee", "touch", "mkdir", "rm", "rmdir", "ln", "dd", "truncate", "chmod", "chown", "patch"]),
     ("dispatch.defaults_recovery_verbs", &["doctor --fix !--apply", "doctor --repair !--apply"]),
     ("dispatch.defaults_unavailable_write_tools", &["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch"]),
     ("cli.help_flags", &["--help", "-h"]),

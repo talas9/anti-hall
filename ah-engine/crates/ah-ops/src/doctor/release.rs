@@ -139,7 +139,7 @@ mod tests {
             }
         }
         let scratch = Scratch::new().unwrap();
-        let source = defaults::root().unwrap();
+        let source = bootstrap::locate_root(None).unwrap();
         let root = scratch.0.join("plugin");
         copy_tree(&source.join("engine"), &root.join("engine"));
         let store = scratch.0.join("state").join(bootstrap::PRISTINE_STORE_DIR);

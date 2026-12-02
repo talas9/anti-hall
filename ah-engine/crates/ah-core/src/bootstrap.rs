@@ -23,7 +23,7 @@
 use std::path::{Path, PathBuf};
 
 /// SHA-256 of the complete shipped manifest for this engine release. Updated by `ah-regen`.
-pub const PRISTINE_MANIFEST_SHA256: &str = "c6c62a1ad7c53ebd7e28a361cc536dc894dc39306261514354706d86d43287ce";
+pub const PRISTINE_MANIFEST_SHA256: &str = "e9f3d07f270e8bacfc418b75f3ae04f4fd63c3f8dc2b9b7b7182884151e55b3f";
 
 /// Release tag whose source files match this engine's manifest commitment. Updated by `ah-regen`.
 pub const PRISTINE_RELEASE_TAG: &str = "v0.307.5";

@@ -176,6 +176,18 @@ pub fn run_limited(
     grace: Duration,
     poll: Duration,
 ) -> Ran {
+    run_limited_output(argv, envs, out, limit, grace, poll, false)
+}
+
+fn run_limited_output(
+    argv: &[String],
+    envs: &[(&str, &Path)],
+    out: Option<&Path>,
+    limit: Duration,
+    grace: Duration,
+    poll: Duration,
+    inherit_output: bool,
+) -> Ran {
     let Some((prog, rest)) = argv.split_first() else {
         return Ran::CannotStart;
     };
@@ -192,6 +204,9 @@ pub fn run_limited(
             cmd.stdout(f).stderr(g);
         }
         Some(Err(_)) => return Ran::CannotStart,
+        None if inherit_output => {
+            cmd.stdout(Stdio::inherit()).stderr(Stdio::inherit());
+        }
         None => {
             cmd.stdout(Stdio::null()).stderr(Stdio::null());
         }
@@ -614,7 +629,7 @@ pub fn run(
         if let Some(root) = plugin_root {
             envs.push((root_env.as_str(), root));
         }
-        matches!(run_limited(&args, &envs, None, limit, c.kill_grace, c.poll), Ran::Done(0))
+        matches!(run_limited_output(&args, &envs, None, limit, c.kill_grace, c.poll, true), Ran::Done(0))
     };
     let marker = state.join(&c.file_marker);
     let m = first_fields(&marker);

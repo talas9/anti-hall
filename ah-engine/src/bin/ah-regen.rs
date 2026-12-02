@@ -28,6 +28,29 @@ fn arg(name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
 
+fn required<T>(path: &Path, result: Result<T, impl std::fmt::Display>) -> T {
+    result.unwrap_or_else(|error| {
+        eprintln!("{}: {error}", path.display());
+        process::exit(2);
+    })
+}
+
+#[derive(serde::Deserialize)]
+struct RecoveryInput {
+    source_url: String,
+    total_timeout_s: u64,
+    max_bytes: u64,
+    event_log_cap: u64,
+}
+
+fn constant_name(line: &str) -> Option<&str> {
+    let mut words = line.split_whitespace();
+    match (words.next(), words.next(), words.next()) {
+        (Some("pub"), Some("const"), Some(name)) => name.strip_suffix(':'),
+        _ => None,
+    }
+}
+
 fn targets(repo: &Path) -> Vec<Target> {
     let mut v = vec![Target { rel: "ah-engine/REFERENCE.md".to_string(), text: docs::markdown() }];
     for host in table::hosts() {
@@ -50,19 +73,35 @@ fn targets(repo: &Path) -> Vec<Target> {
     match defaults::Manifest::render(&plugin, &defaults::list("doctor.pristine_pinned")) {
         Ok(text) => {
             let bootstrap = "ah-engine/crates/ah-core/src/bootstrap.rs";
-            let source = fs::read_to_string(repo.join(bootstrap)).unwrap_or_default();
-            let policy = fs::read(plugin.join(ah_engine::bootstrap::RELEASE_REPAIR_CONFIG)).unwrap_or_default();
-            let package: serde_json::Value = serde_json::from_slice(&fs::read(plugin.join(ah_engine::bootstrap::PLUGIN_MANIFEST)).unwrap_or_default()).unwrap_or_default();
-            let tag = format!("v{}", package["version"].as_str().unwrap_or_default());
+            let bootstrap_path = repo.join(bootstrap);
+            let source = required(&bootstrap_path, fs::read_to_string(&bootstrap_path));
+            let policy_path = plugin.join(ah_engine::bootstrap::RELEASE_REPAIR_CONFIG);
+            let policy = required(&policy_path, fs::read(&policy_path));
+            let policy_text = required(&policy_path, std::str::from_utf8(&policy));
+            let parsed: RecoveryInput = required(&policy_path, toml::from_str(policy_text));
+            let valid_policy = !parsed.source_url.is_empty() && parsed.total_timeout_s > 0 && parsed.max_bytes > 0 && parsed.event_log_cap > 0;
+            required(&policy_path, valid_policy.then_some(()).ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData)));
+            let package_path = plugin.join(ah_engine::bootstrap::PLUGIN_MANIFEST);
+            let package_bytes = required(&package_path, fs::read(&package_path));
+            let package: serde_json::Value = required(&package_path, serde_json::from_slice(&package_bytes));
+            let version = required(&package_path, package.get("version").and_then(serde_json::Value::as_str).filter(|version| !version.is_empty()).ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData)));
+            let tag = format!("v{version}");
             let constants = [
-                ("pub const PRISTINE_MANIFEST_SHA256: &str = ", format!("{:?}", ah_engine::hex::sha256_hex(text.as_bytes()))),
-                ("pub const PRISTINE_RELEASE_TAG: &str = ", format!("{tag:?}")),
-                ("pub const RELEASE_REPAIR_CONFIG_SHA256: &str = ", format!("{:?}", ah_engine::hex::sha256_hex(&policy))),
-                ("pub const RELEASE_REPAIR_CONFIG_BYTES: u64 = ", policy.len().to_string()),
+                ("PRISTINE_MANIFEST_SHA256", format!("{:?}", ah_engine::hex::sha256_hex(text.as_bytes()))),
+                ("PRISTINE_RELEASE_TAG", format!("{tag:?}")),
+                ("RELEASE_REPAIR_CONFIG_SHA256", format!("{:?}", ah_engine::hex::sha256_hex(&policy))),
+                ("RELEASE_REPAIR_CONFIG_BYTES", policy.len().to_string()),
             ];
+            for (name, _) in &constants {
+                let count = source.lines().filter(|line| constant_name(line) == Some(*name) && line.split_once('=').is_some() && line.ends_with(';')).count();
+                required(&bootstrap_path, (count == 1).then_some(()).ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData)));
+            }
             let updated = source.lines().map(|line| {
-                constants.iter().find(|(prefix, _)| line.starts_with(prefix))
-                    .map_or_else(|| line.to_string(), |(prefix, value)| format!("{prefix}{value};"))
+                constants.iter().find(|(name, _)| constant_name(line) == Some(*name))
+                    .map_or_else(|| line.to_string(), |(_, value)| {
+                        let declaration = line.split_once('=').map_or(line, |(head, _)| head.trim_end());
+                        format!("{declaration} = {value};")
+                    })
             }).collect::<Vec<_>>().join("\n") + "\n";
             v.push(Target { rel: bootstrap.to_string(), text: updated });
             v.push(Target { rel: manifest.strip_prefix(repo).unwrap_or(&manifest).to_string_lossy().into_owned(), text });

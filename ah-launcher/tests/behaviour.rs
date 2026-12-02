@@ -1181,6 +1181,7 @@ fn missing_verified_defaults_classifies_both_hosts_and_keeps_repair_reachable() 
     for (host, settings) in [
         ("claude", "current"), ("codex", "current"), ("claude", "previous"), ("codex", "previous"),
         ("claude", "missing"), ("codex", "missing"), ("claude", "broken"), ("codex", "broken"),
+        ("claude", "wrong-type"), ("codex", "wrong-type"),
     ] {
         let env = Env::new(&format!("defaults-unavailable-{host}-{settings}"));
         if settings == "previous" {
@@ -1188,7 +1189,7 @@ fn missing_verified_defaults_classifies_both_hosts_and_keeps_repair_reachable() 
             for (file, table, keys) in [
                 ("engine.toml", "files", &["defaults_unavailable_notice"][..]),
                 ("messages.toml", "msg", &["defaults_unavailable_notice", "defaults_unavailable_hold"][..]),
-                ("dispatch.toml", "dispatch", &["defaults_unavailable_write_tools", "defaults_recovery_verbs"][..]),
+                ("dispatch.toml", "dispatch", &["defaults_unavailable_write_tools", "defaults_unavailable_write_commands", "defaults_recovery_verbs"][..]),
             ] {
                 env.edit_toml(file, |text| {
                     let mut text = text.to_string();
@@ -1210,10 +1211,18 @@ fn missing_verified_defaults_classifies_both_hosts_and_keeps_repair_reachable() 
                 }
             }
         }
+        if settings == "wrong-type" {
+            env.set("dispatch.failure_mode", "1");
+            env.set("dispatch.capacity_hold", "1");
+        }
         let engine = engine(&env, "echo defaults_no_pristine >&2\nexit 75");
         for (event, tool, input, code) in [
             ("PreToolUse", "Read", r#"{"file_path":"README.md"}"#, 0),
             ("PreToolUse", "Bash", r#"{"command":"ls"}"#, 0),
+            ("PreToolUse", "Bash", r#"{"command":"true; uname -s"}"#, 0),
+            ("PreToolUse", "Bash", r#"{"command":"printf '%s' 'a>b'"}"#, 0),
+            ("PreToolUse", "Bash", r#"{"command":"printf fixture > fixture.txt"}"#, 2),
+            ("PreToolUse", "Bash", r#"{"command":"cp source.txt fixture.txt"}"#, 2),
             ("PreToolUse", "Bash", r#"{"command":"ah-engine doctor --fix --only defaults-store-restore"}"#, 0),
             ("PostToolUse", "Bash", r#"{"command":"git push origin fixture"}"#, 0),
             ("PreToolUse", "Write", r#"{"file_path":"fixture.txt","content":"fixture"}"#, 2),
@@ -1223,7 +1232,7 @@ fn missing_verified_defaults_classifies_both_hosts_and_keeps_repair_reachable() 
             ("PreToolUse", "Bash", r#"{"command":"ah-engine doctor --fix --apply"}"#, 2),
         ] {
             let payload = format!(r#"{{"session_id":"source-down","tool_name":"{tool}","tool_input":{input}}}"#);
-            let out = env.run_args(event, &["--host", host], payload.as_bytes(), Some(&engine), &[]);
+            let out = env.run_args(event, &["--host", host], payload.as_bytes(), Some(&engine), &[("AH_ENGINE_NOSPAWN", "1")]);
             assert_eq!(out.code, code, "{host}/{event}/{tool}: {}", out.err);
             if code == 2 || tool == "Read" {
                 assert!(out.err.contains("ah-engine doctor --fix --only defaults-store-restore"), "{}", out.err);
@@ -1231,7 +1240,7 @@ fn missing_verified_defaults_classifies_both_hosts_and_keeps_repair_reachable() 
                 assert!(out.err.is_empty(), "the benign notice is once per session: {}", out.err);
             }
         }
-        let next = env.run_args("Notification", &["--host", host], br#"{"session_id":"next-session"}"#, Some(&engine), &[]);
+        let next = env.run_args("Notification", &["--host", host], br#"{"session_id":"next-session"}"#, Some(&engine), &[("AH_ENGINE_NOSPAWN", "1")]);
         assert_eq!(next.code, 0);
         assert!(next.err.contains("ah-engine doctor --fix"), "{}", next.err);
     }

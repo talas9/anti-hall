@@ -517,6 +517,7 @@ pub fn run_doctor(p: &Parsed) -> i32 {
     if !do_repair || f.dry_run {
         // a check reads and reports; the guards it exercises in-process must not leave telemetry (that would create the state directory)
         crate::telemetry::emit::set_read_only();
+        crate::health::set_read_only();
     }
     let (ctx, _) = match migrate::cli::context(p) {
         Ok(c) => c,

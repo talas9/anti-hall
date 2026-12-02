@@ -300,6 +300,10 @@ pub fn run(args: &[String]) -> i32 {
     let first = p.rest.iter().find(|a| !a.starts_with("--")).map_or("", String::as_str);
     if info.read_only || info.read_only_args.iter().any(|a| a == first) || info.read_only_flags.iter().any(|f| p.rest.iter().any(|a| a == f)) {
         crate::telemetry::emit::set_read_only();
+        // `check` executes a guard with its durable counters and state, while command telemetry remains suppressed.
+        if p.command != "check" {
+            crate::health::set_read_only();
+        }
     }
     match handlers().iter().find(|(n, _)| *n == p.command) {
         Some((_, h)) => run_recorded(&p, *h),

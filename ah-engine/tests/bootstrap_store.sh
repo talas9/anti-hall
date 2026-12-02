@@ -12,7 +12,7 @@ mkdir -p "$tmp/package/$member" "$tmp/releases/ah-engine-v$version" "$tmp/home"
 cat > "$tmp/package/$member/ah-engine" <<'ENGINE'
 #!/bin/sh
 case "$*" in
-  'config materialize') exit 1 ;;
+  'config materialize') printf '%s\n' 'defaults.pristine.d/objects: engine.toml' >&2; exit 1 ;;
   *) printf '%s\n' 9.8.7 ;;
 esac
 ENGINE
@@ -34,4 +34,17 @@ state=$tmp/home/.anti-hall/ah-engine
 [ ! -e "$state/bootstrap.installed" ]
 grep -q 'why=materialize_failed' "$state/bootstrap.log"
 grep -q 'materialize_failed' "$tmp/err"
+grep -q 'engine.toml' "$tmp/err" || { cat "$tmp/err" >&2; printf '%s\n' 'FAIL shell bootstrap discarded the failed filename' >&2; exit 1; }
+if [ -n "${AH_HOOK_BIN:-}" ]; then
+  mkdir -p "$tmp/native-home"
+  if HOME=$tmp/native-home AH_ENGINE_PLUGIN_ROOT=$plugin AH_WRAPPER_TEST=1 \
+    AH_ENGINE_RELEASE_BASE=file://$tmp/releases AH_BOOTSTRAP_UNAME_S=Linux \
+    AH_BOOTSTRAP_UNAME_M=x86_64 AH_BOOTSTRAP_UNAME_R=5.15.0 AH_BOOTSTRAP_LIBC=gnu \
+    "$AH_HOOK_BIN" --plugin-root "$plugin" install --lock "$tmp/lock" > "$tmp/native.out" 2> "$tmp/native.err"; then
+    printf '%s\n' 'FAIL native bootstrap accepted incomplete store population' >&2
+    exit 1
+  fi
+  grep -q 'engine.toml' "$tmp/native.err" || { cat "$tmp/native.err" >&2; printf '%s\n' 'FAIL native installer discarded the failed filename' >&2; exit 1; }
+  [ ! -e "$tmp/native-home/.anti-hall/ah-engine/bin/ah-engine" ]
+fi
 printf '%s\n' 'bootstrap_store: 1 passed, 0 failed'

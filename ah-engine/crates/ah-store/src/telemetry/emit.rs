@@ -34,7 +34,12 @@ thread_local! {
     static ITEMS: Cell<u64> = const { Cell::new(0) };
 }
 
-pub use crate::health::set_read_only;
+static READ_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Suppress command telemetry while preserving the behavior of an explicitly executed guard.
+pub fn set_read_only() {
+    READ_ONLY.store(true, std::sync::atomic::Ordering::SeqCst);
+}
 
 /// Whether this process is the daemon (its recorder sink is installed): counters kept here stay in memory instead of the shared journal.
 pub fn in_daemon() -> bool {
@@ -92,7 +97,7 @@ pub fn flush() {
 /// Append `evs` to the inbox at `path`. Best effort: a full inbox, a missing directory that cannot be made or an I/O error
 /// loses the events and nothing else.
 pub fn append_to(path: &Path, evs: &[Event]) {
-    if evs.is_empty() || crate::health::is_read_only() {
+    if evs.is_empty() || READ_ONLY.load(std::sync::atomic::Ordering::SeqCst) {
         return;
     }
     let mut bytes = Vec::new();
@@ -177,7 +182,7 @@ pub fn ingest_from(path: &Path, mut take: impl FnMut(Event)) -> Ingested {
 /// read-only, or when it has no marker. A panic or error inside is swallowed (this runs after the command's own answer). When it does
 /// write it takes no lock and makes no directory, and it touches only a file it has checked ([`open_child_counts`]); nothing is logged.
 pub fn write_child_counts() {
-    if !defaults::is_loaded() || crate::health::is_read_only() {
+    if !defaults::is_loaded() || READ_ONLY.load(std::sync::atomic::Ordering::SeqCst) {
         return;
     }
     crate::discard::harmless(std::panic::catch_unwind(|| {

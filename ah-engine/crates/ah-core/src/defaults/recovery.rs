@@ -20,7 +20,7 @@ mod tests {
 
     #[test]
     fn released_recovery_policy_keeps_the_configured_event_log_bound() {
-        let root = crate::defaults::root().unwrap();
+        let root = bootstrap::locate_root(None).unwrap();
         let policy = recovery_policy(&root).expect("the release recovery policy must match its compiled commitment");
         assert_eq!(policy.get("event_log_cap").and_then(toml::Value::as_integer), Some(crate::defaults::num("health.log_cap") as i64));
     }

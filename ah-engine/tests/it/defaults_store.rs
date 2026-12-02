@@ -547,6 +547,10 @@ fn unavailable_defaults_use_risk_weighting_and_one_recovery_notice_per_session_f
         for (event, tool, input, expected) in [
             ("PreToolUse", "Read", r#"{"file_path":"README.md"}"#, 0),
             ("PreToolUse", "Bash", r#"{"command":"ls"}"#, 0),
+            ("PreToolUse", "Bash", r#"{"command":"true; uname -s"}"#, 0),
+            ("PreToolUse", "Bash", r#"{"command":"printf '%s' 'a>b'"}"#, 0),
+            ("PreToolUse", "Bash", r#"{"command":"printf fixture > fixture.txt"}"#, 2),
+            ("PreToolUse", "Bash", r#"{"command":"cp source.txt fixture.txt"}"#, 2),
             ("PreToolUse", "Bash", r#"{"command":"ah-engine doctor --fix --only defaults-store-restore"}"#, 0),
             ("Notification", "Write", r#"{"file_path":"example.txt","content":"fixture"}"#, 0),
             ("PostToolUse", "Bash", r#"{"command":"git push origin review-fixture"}"#, 0),
