@@ -241,3 +241,20 @@ fn the_role_and_identity_sites_honour_an_orca_chat_and_keep_devswarm_as_it_was()
     assert_eq!(ah_engine::roles::role_for(&e, &h), "workspace");
     assert!(child_workspace_for(&proc_of(&e), &h) && builder_id_for(&proc_of(&e), &h).as_deref() == Some("b-1"));
 }
+
+/// The engine-owned safety table classes the native watch as a CONSUMING read: DevSwarm's `workspace monitor` takes what it prints
+/// off the queue (devswarm.toml [guards] lists it as consuming), so it is trust-gated and never a plain read. It still long-polls
+/// (`wait`), and every shipped harness file that maps it still loads with that class.
+#[test]
+fn the_native_watch_is_a_destructive_read_that_waits() {
+    ah_engine::init();
+    defaults::init().unwrap();
+    let table = Table::current();
+    let row = table.row("msg.watch").expect("msg.watch has a row");
+    assert_eq!((row.class, row.wait), (ah_engine::harness::safety::Class::DestructiveRead, true));
+    let reg = ah_engine::harness::load::load_from(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"), None);
+    assert!(reg.off.is_empty(), "{:?}", reg.off);
+    for h in &reg.harnesses {
+        assert!(h.rejected.is_none(), "{}: {:?}", h.name, h.rejected);
+    }
+}
