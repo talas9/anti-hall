@@ -22,6 +22,10 @@ value = "trust"
 
 # ---- files and state ----------------------------------------------------------------------------------------------------
 
+[harness.forward_deny]
+doc = "Glob patterns (`*` = any run) of environment names the harness seam never adds to the request-environment allowlist, whatever a harness file declares: secret-shaped names. Names in request_env.presence_only are dropped as well. Only a trusted harness file contributes names at all."
+value = ["*TOKEN*", "*SECRET*", "*PAIRING*", "*PASSWORD*", "*KEY*"]
+
 [harness.dir]
 doc = "The subdirectory of engine/defaults/ (and of engine/defaults.pristine/) that holds one mapping file per host."
 value = "harness"

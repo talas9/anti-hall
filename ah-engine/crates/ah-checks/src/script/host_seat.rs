@@ -8,8 +8,9 @@
 //! | `meshSeat(cwd, session, now)` | the seat verdict `{state, id, worktree, holder, handover, stale, reason?, descriptorPath?, evidence?}` (read-only) |
 //! | `meshAdoptSeat(cwd, session, now, realDevswarm)` | `{verdict, adopted}`: the seat taken over from a closed holder (or registered for the first time under real DevSwarm) through `register-primary` |
 //! | `fileExec(rel)` | marks a file under the script write root executable (a stable launcher) |
-//! | `harnessInfo()` | the harness serving this request `{name, tie, isChild, role, identity, guards}` (read-only: no op runs, #1106) |
-//! | `harnessInWorkspace(path)` | whether `path` lies inside a child workspace of the serving harness |
+//! | `harnessInfo()` | the harness serving this request `{name, tie, isChild, role, identity, guards}`: one resolve per script call, its read-only lookup ops (trust-gated) run at most once (#1106) |
+//! | `harnessGuards()` | the `[guards]` verb lists of the serving harness: no op lookup |
+//! | `harnessInWorkspace(path)` | whether `path` lies inside a child workspace of the serving harness: no op lookup |
 use super::host::with_settings;
 use crate::checks::guardkit::ojson::OVal;
 use crate::defaults;
@@ -93,12 +94,38 @@ fn exec_bit(rel: &str) -> bool {
     .unwrap_or(false)
 }
 
-/// `harnessInfo`: the request's harness (read-only; a daemon-side registry read, no process).
+thread_local! {
+    /// The `harnessInfo` answer of this script call: identity() and role() share one resolve (one lookup op run), not one each.
+    static INFO: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A new script call starts: the request's harness is resolved afresh.
+pub fn reset_call() {
+    INFO.with(|i| *i.borrow_mut() = None);
+}
+
+fn info_json(r: &crate::harness::detect::RequestHarness) -> String {
+    json!({"name": r.name, "tie": r.tie, "isChild": r.is_child, "role": r.role(), "identity": r.identity, "guards": r.guards}).to_string()
+}
+
+/// The call's cached answer, computed by `resolve` on the first ask only.
+fn cached_info(resolve: impl FnOnce() -> String) -> String {
+    if let Some(held) = INFO.with(|i| i.borrow().clone()) {
+        return held;
+    }
+    let fresh = resolve();
+    INFO.with(|i| *i.borrow_mut() = Some(fresh.clone()));
+    fresh
+}
+
+/// `harnessInfo`: the request's harness, resolved once per script call (its trust-gated read-only lookup ops run at most once).
 fn harness_info() -> rquickjs::Result<String> {
-    with_settings(|st| {
-        let r = crate::harness::detect::for_request_current(&st.env);
-        json!({"name": r.name, "tie": r.tie, "isChild": r.is_child, "role": r.role(), "identity": r.identity, "guards": r.guards}).to_string()
-    })
+    with_settings(|st| cached_info(|| info_json(&crate::harness::detect::for_request_current(&st.env))))
+}
+
+/// `harnessGuards`: the serving harness's `[guards]`, with no op lookup.
+fn harness_guards() -> rquickjs::Result<String> {
+    with_settings(|st| json!(crate::harness::detect::for_request_static_current(&st.env).guards).to_string())
 }
 
 /// Install the functions on `h`.
@@ -122,9 +149,10 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
         })?,
     )?;
     h.set("harnessInfo", Function::new(c.clone(), || harness_info())?)?;
+    h.set("harnessGuards", Function::new(c.clone(), || harness_guards())?)?;
     h.set(
         "harnessInWorkspace",
-        Function::new(c.clone(), |path: String| -> rquickjs::Result<bool> { with_settings(|st| crate::harness::detect::for_request_current(&st.env).in_workspace(&path)) })?,
+        Function::new(c.clone(), |path: String| -> rquickjs::Result<bool> { with_settings(|st| crate::harness::detect::for_request_static_current(&st.env).in_workspace(&path)) })?,
     )?;
     h.set("fileExec", Function::new(c.clone(), |rel: String| -> rquickjs::Result<bool> { Ok(exec_bit(&rel)) })?)?;
     Ok(())
@@ -141,5 +169,42 @@ mod tests {
         assert_eq!(js_text(Some(&OVal::Arr(vec![OVal::Num(1.0), OVal::Num(2.0)]))).as_deref(), Some("1,2"));
         assert_eq!(js_text(Some(&OVal::Obj(Vec::new()))).as_deref(), Some(defaults::text("devswarm_parent.js_object_text")));
         assert_eq!((js_text(Some(&OVal::Bool(false))), js_text(Some(&OVal::Num(0.0))), js_text(Some(&OVal::Null)), js_text(None)), (None, None, None, None));
+    }
+
+    /// One resolve per script call: identity() and role() share it (the lookup op runs once), guards() and inWorkspace() never run an op.
+    #[test]
+    fn a_script_calling_all_four_harness_getters_runs_the_lookup_op_at_most_once() {
+        use crate::harness::runner::{RunResult, RunSpec, Runner};
+        use crate::harness::tele::MemSink;
+        struct Scripted(std::cell::Cell<usize>);
+        impl Runner for Scripted {
+            fn run(&self, _: &RunSpec) -> RunResult {
+                self.0.set(self.0.get() + 1);
+                RunResult { ok: true, status: Some(0), stdout: r#"{"ok":true,"result":{"worktree":{"id":"r::/w","projectId":"github:o/r","parentWorktreeId":"wt-parent"}}}"#.into(), ..RunResult::default() }
+            }
+        }
+        crate::defaults::init().unwrap();
+        let bindir = crate::testtmp::path(format!("host-seat-harness-{}", std::process::id()));
+        std::fs::create_dir_all(&bindir).unwrap();
+        std::fs::write(bindir.join("orca"), "").unwrap();
+        let mut live = (*crate::harness::load::current()).clone();
+        live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.active = true;
+        let env: std::collections::HashMap<String, String> =
+            [("ORCA_AGENT_SESSION_ID", "s-1"), ("PATH", bindir.to_str().unwrap()), ("HOME", "/nonexistent-home")].map(|(k, v)| (k.to_string(), v.to_string())).into();
+        let runner = Scripted(Default::default());
+        reset_call();
+        // guards() and inWorkspace() first: the static path, no op
+        let guards = crate::harness::detect::for_request_static(&live, &env);
+        assert_eq!(guards.name.as_deref(), Some("orca"));
+        let _ = guards.in_workspace("/x");
+        assert_eq!(runner.0.get(), 0, "guards() and inWorkspace() never reach the op lookup");
+        // identity() and role() share one resolve
+        let resolve = || info_json(&crate::harness::detect::for_request_with(&live, &env, &runner, &MemSink::default()));
+        let (identity, role) = (cached_info(resolve), cached_info(|| unreachable!("a second resolve")));
+        assert_eq!(identity, role);
+        assert!(identity.contains(r#""role":"child""#) && identity.contains("github:o/r"), "{identity}");
+        assert_eq!(runner.0.get(), 1, "identity() + role() ran the lookup op once");
+        reset_call();
+        assert!(INFO.with(|i| i.borrow().is_none()), "a new call resolves afresh");
     }
 }

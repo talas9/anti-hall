@@ -16080,6 +16080,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.events_file` | `harness/events.ndjson` |  |  | One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory. |
 | `harness.fail_exit` | `1` |  |  | Exit status of `harness trust` that could not record. |
 | `harness.file_ext` | `.toml` |  |  | The extension of a harness mapping file. |
+| `harness.forward_deny` | `*TOKEN*, *SECRET*, *PAIRING*, *PASSWORD*, *KEY*` |  |  | Glob patterns (`*` = any run) of environment names the harness seam never adds to the request-environment allowlist, whatever a harness file declares: secret-shaped names. Names in request_env.presence_only are dropped as well. Only a trusted harness file contributes names at all. |
 | `harness.home_prefix` | `~/` |  |  | The prefix that stands for the home directory in a harness file path. |
 | `harness.layer_edited` | `edited` |  |  | The word of the editable layer (engine/defaults/harness/). |
 | `harness.layer_lkg` | `lkg` |  |  | The word of the last-known-good layer. |

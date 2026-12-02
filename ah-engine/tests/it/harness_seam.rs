@@ -151,7 +151,7 @@ fn harness_env_names_survive_the_capture_filter_and_resolve_through_the_lookup()
             RunResult { ok: true, status: Some(0), stdout: r#"{"ok":true,"result":{"worktree":{"id":"r::/w","projectId":"github:o/r","parentWorktreeId":"wt-parent"}}}"#.into(), ..RunResult::default() }
         }
     }
-    let bindir = std::env::temp_dir().join(format!("ah-harness-env-{}", std::process::id()));
+    let bindir = crate::common::testtmp::path(format!("ah-harness-env-{}", std::process::id()));
     std::fs::create_dir_all(&bindir).unwrap();
     std::fs::write(bindir.join("orca"), "").unwrap();
     // the names come from the harness files, not from request_env.allow: orca's are in no allowlist
