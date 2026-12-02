@@ -299,6 +299,10 @@ value = "harnesses {names} were all detected; none is used until harness.active 
 doc = "One line of `harness status`. Placeholders: {name}, {state}, {layer}, {active}, {trusted}, {detected}, {bin}."
 value = "{name}: {state} (layer {layer}, active {active}, trusted {trusted}, detected {detected}) cli {bin}"
 
+[harness.status_off_line]
+doc = "One line of `harness status` for a harness that is off. Placeholders: {name}, {state}, {why}."
+value = "{name}: {state}: {why}"
+
 [harness.status_none]
 doc = "`harness status` with no harness file."
 value = "no harness files"

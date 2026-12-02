@@ -126,9 +126,7 @@ fn source_value(s: &Source, env: &EnvMap, lookup: Lookup<'_>) -> Option<String> 
         if let (Some(op), Some(field)) = (&s.fallback_op, &s.fallback_field) {
             return lookup(op, field).as_ref().and_then(value_text);
         }
-        if s.op.is_none() {
-            return None;
-        }
+        s.op.as_ref()?;
     }
     let (op, field) = (s.op.as_deref()?, s.field.as_deref()?);
     lookup(op, field).as_ref().and_then(value_text)

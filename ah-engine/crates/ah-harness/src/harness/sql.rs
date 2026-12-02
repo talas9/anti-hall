@@ -39,7 +39,7 @@ pub fn read(name: &str, s: &SqlSource, env: &EnvMap) -> Result<Vec<Value>, Strin
         .map_err(|e| fail(&e))?;
     let (sql, binds) = select(s);
     let mut stmt = conn.prepare(&sql).map_err(|e| fail(&e))?;
-    let names: Vec<String> = stmt.column_names().into_iter().map(str::to_string).collect();
+    let names: Vec<String> = stmt.column_names().map(str::to_string).collect();
     let mut rows = stmt.query(rusqlite::params_from_iter(binds.iter())).map_err(|e| fail(&e))?;
     let mut out = Vec::new();
     while let Some(r) = rows.next().map_err(|e| fail(&e))? {

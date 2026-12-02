@@ -69,9 +69,6 @@ pub fn render(table: &Table, name: &str, op: &Op, args: &BTreeMap<String, String
     if let Some(bad) = safety::denied(table, &argv) {
         return Err(refuse("harness.err_denied", &[("arg", &bad)]));
     }
-    let stdin = match op.body_via {
-        Some(BodyVia::Stdin) => Some(args.get(defaults::text("harness.body_arg")).cloned().unwrap_or_default()),
-        None => None,
-    };
+    let stdin = op.body_via.map(|BodyVia::Stdin| args.get(defaults::text("harness.body_arg")).cloned().unwrap_or_default());
     Ok(Rendered { argv, stdin, timeout_ms: op.timeout_ms.unwrap_or_else(|| defaults::num("harness.default_timeout_ms")) })
 }

@@ -69,7 +69,7 @@ fn action_id() -> String {
 /// Run `req` against harness `h`.
 pub fn run(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, sink: &dyn Sink) -> Outcome {
     let started = Instant::now();
-    let out = run_inner(h, table, req, runner, sink);
+    let out = run_inner(h, table, req, runner);
     let outcome = out.kind.map_or_else(|| defaults::text("harness.word_ok").to_string(), |k| json!(k).as_str().unwrap_or_default().to_string());
     sink.emit(&json!({
         "ts": crate::isotime::iso(crate::health::now_ms() as i64),
@@ -86,7 +86,7 @@ pub fn run(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, s
     out
 }
 
-fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, sink: &dyn Sink) -> Outcome {
+fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner) -> Outcome {
     let name = req.op;
     let f = &h.file;
     if !f.harness.active {
@@ -100,7 +100,7 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
         return err(kind, why);
     }
     if let Some(d) = &op.derive {
-        let base = run_inner(h, table, &Request { op: &d.op, ..req.clone() }, runner, sink);
+        let base = run_inner(h, table, &Request { op: &d.op, ..req.clone() }, runner);
         if d.count_rows && base.ok {
             let n = base.rows.len();
             return Outcome { rows: vec![json!({ defaults::text("harness.count_field"): n })], ..base };

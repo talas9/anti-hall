@@ -30,7 +30,7 @@ fn status(reg: &Registry, env: &EnvMap, json_out: bool) -> i32 {
     }
     for (name, why) in &reg.off {
         let state = defaults::text("harness.state_off");
-        lines.push(format!("{name}: {state}: {why}"));
+        lines.push(defaults::render("harness.status_off_line", &[("name", name), ("state", &state), ("why", why)]));
         rows.push(json!({"name": name, "state": state, "why": why}));
     }
     if lines.is_empty() {

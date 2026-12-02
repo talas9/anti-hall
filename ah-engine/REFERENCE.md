@@ -74,6 +74,7 @@ Every command accepts `--json`. Read-only commands never change state.
 | `units` | `<status\|install\|heal\|uninstall> [--dry-run] [--bin <path>]` | no | implemented | The engine's service units: `status` lists the engine unit and the units the Node installers wrote, with whether the engine runs their duty; `install` writes (or refreshes) the one unit that keeps `ah-engine serve` running (launchd on macOS, a systemd user service and timer on Linux) and loads it; `heal` installs and then retires each Node unit whose duty the engine runs (the MCP reaper when its job is on, the DevSwarm supervisor and ingest when devswarm_sup.mode / devswarm_ingest.mode is engine); `uninstall` unloads the engine unit. `--dry-run` reports and changes nothing; `--bin <path>` names the engine binary the unit runs. A removed unit file is moved into the state directory, never deleted. A retired unit that comes back is recorded as a mistake and left alone. |
 | `codex-activate` | `` | no | implemented | Write the advisory Codex activation marker ~/.anti-hall/codex-activated.json ({activatedAt, scope = the working directory}) that the anti-hall-activate skill leaves after installing the hooks; it changes no real configuration and deleting it is harmless. |
 | `codex-limit-status` | `` | yes | implemented | Print whether limit conservation is active, as JSON (active, reason, weekly, fiveHour, sonnetWeekly, source, stale, resetsAt): the Codex skill anti-hall-context-conserve runs it. Same decision as the limit-conserve-inject hook: the limitConserve.mode setting (on, off, auto), else the OMC usage cache with the threshold, the reset-aware and snapshot-age rules and the account-switch guard. Read-only apart from the account-switch state file the hook keeps current. Fail-open: an unreadable cache is inactive. |
+| `harness` | `<status\|ops\|trust <name>>` | no | implemented | The host-orchestrator seam (harness files in engine/defaults/harness/). `status` lists each harness file: the layer it loaded from (edited, lkg, pristine) or why it is off, whether it is active, trusted and detected for this call, and its resolved CLI path (resolved without running it). `ops` prints the engine-owned safety table (harness_ops.toml): each op's class, the automatic kinds that may reach it and whether it takes passthrough arguments. `trust <name>` is the owner's consent for an edited or user-added harness file: it records the file's hash, so the ops automatic kinds reach run again; any later edit re-arms the hold. |
 
 ## Flags
 
@@ -6344,7 +6345,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `roles.guard_name` | `engine-role-guard` |  |  | The guard id the role guard answers to in skip.json and in its messages. |
 | `roles.line_max` | `100` |  |  | Longest one-line description of a verb or guard in a skill, in characters (longer ones are cut at a word with an ellipsis; the generated reference has the full text). |
 | `roles.main_skill` | `3 entries` |  |  | The main skill: its name, its description (when to load it) and its intro line. |
-| `roles.matrix` | `66 entries` |  |  | Per engine verb: its feature area (`group`, a key of roles.groups), the roles that may run it (`roles`), the roles limited to acting on themselves (`self_only`: a --id or --workspace naming another workspace is refused) and the arguments that make a run owner-level (`owner_args`: with one of them only the roles in `owner_roles` may run it). Every implemented command has a row; a test fails otherwise. Owner-level work (settings changes, restore, stop, go-live and rollback, reaper kill, update, DevSwarm archive, delete, recover and merge) is main (and the Codex main seat) only. |
+| `roles.matrix` | `67 entries` |  |  | Per engine verb: its feature area (`group`, a key of roles.groups), the roles that may run it (`roles`), the roles limited to acting on themselves (`self_only`: a --id or --workspace naming another workspace is refused) and the arguments that make a run owner-level (`owner_args`: with one of them only the roles in `owner_roles` may run it). Every implemented command has a row; a test fails otherwise. Owner-level work (settings changes, restore, stop, go-live and rollback, reaper kill, update, DevSwarm archive, delete, recover and merge) is main (and the Codex main seat) only. |
 | `roles.msg_none` | `none` |  |  | The verb list in the note when the role may run none. |
 | `roles.msg_note` | `anti-hall engine: you are {what} (role: {role}). Engine verbs you may run: {v...` |  |  | The role note injected at SessionStart / SubagentStart. Placeholders: {role}, {what}, {verbs}, {more}, {skill}. |
 | `roles.msg_note_more` | ` (+{n} more, see the guide)` |  |  | Added to the note when the verb list was shortened. Placeholder: {n}. |
@@ -16012,6 +16013,98 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_room.verb_room` | `room` |  |  | The mesh verb word of the room commands (`mesh room <sub> [<name>]`). |
 | `mesh_room.wake_members` | `members` |  |  | `wake` label of metric mesh_room_sends: every member but the sender is woken. |
 | `mesh_room.wake_mentions` | `mentions` |  |  | `wake` label of metric mesh_room_sends: the body's @mentions narrowed the wake. |
+
+### harness.toml / harness
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `harness.active` | `auto` |  |  | Which harness the engine uses: `auto` (detected per call; two detected = none, with a notice), `none` (core anti-hall only) or a harness name. |
+| `harness.active_env` | `ANTIHALL_HARNESS` |  |  | An environment variable that overrides harness.active for one call. |
+| `harness.body_arg` | `body` |  |  | The argument name of an op's body (sent through stdin when the op says body_via = "stdin", never in argv). |
+| `harness.caller_agent` | `agent` |  |  | The caller word of an op an agent's own command reached. |
+| `harness.caller_owner` | `owner` |  |  | The caller word of an owner-requested op. |
+| `harness.code_field` | `code` |  |  | The field of a warning object that holds its code (a warning may be a plain string or an object). |
+| `harness.count_field` | `count` |  |  | The row field of a derived count op (derive = { op, count_rows = true }). |
+| `harness.default_timeout_ms` | `15000` |  | ms | Timeout of an op whose harness file names none. |
+| `harness.dir` | `harness` |  |  | The subdirectory of engine/defaults/ (and of engine/defaults.pristine/) that holds one mapping file per host. |
+| `harness.err_argv_empty` | `{file}: op {op}: argv is empty` |  |  | An op with no argv (and neither unavailable nor derived). Placeholders: {file}, {op}. |
+| `harness.err_auto_kind` | `op {op}: the automatic kind {kind} may not reach it` |  |  | An op an automatic kind may not reach. Placeholders: {op}, {kind}. |
+| `harness.err_bin` | `{file}: [harness.bin].name is empty` |  |  | A harness file without a CLI name. Placeholder: {file}. |
+| `harness.err_body` | `{file}: op {op}: a stdin body may not also appear in argv` |  |  | An op whose body goes through stdin but whose argv also carries the body placeholder. Placeholders: {file}, {op}. |
+| `harness.err_dash` | `op {op}: value of {name} starts with a dash` |  |  | A placeholder value that starts with a dash (it would read as a flag). Placeholders: {op}, {name}. |
+| `harness.err_denied` | `op {op}: rendered argv holds the denied argument {arg}` |  |  | A rendered argv holding an argument of the engine deny-list. Placeholders: {op}, {arg}. |
+| `harness.err_derive` | `{file}: {at}: names undeclared op {from}` |  |  | An op derived from an undeclared op, or an identity / role source naming one. Placeholders: {file}, {at}, {from}. |
+| `harness.err_error_rule` | `{file}: {at}: an error rule needs one matcher (exit, stderr_re or json_path) ...` |  |  | An error rule without exactly one matcher and a kind or map. Placeholders: {file}, {at}. |
+| `harness.err_failed` | `host call failed (status {status}): {stderr}` |  |  | A host call that failed without a matching error rule. Placeholders: {status}, {stderr}. |
+| `harness.err_ident` | `{file}: source {source}: identifier {name} may not hold a quote or a NUL` |  |  | A SQLite identifier holding a quote or NUL. Placeholders: {file}, {source}, {name}. |
+| `harness.err_identity` | `{file}: {at}: needs `env`, or `op` with `field`` |  |  | An identity or role source that names neither an env variable nor an op with a field. Placeholders: {file}, {at}. |
+| `harness.err_inactive` | `harness {name} is inactive` |  |  | A call to an inactive harness. Placeholder: {name}. |
+| `harness.err_logic` | `{file}: derive script {path} must live under {prefix}` |  |  | A derive script outside the allowed directory. Placeholders: {file}, {path}, {prefix}. |
+| `harness.err_missing_arg` | `op {op}: required value {name} is missing` |  |  | A required placeholder with no value. Placeholders: {op}, {name}. |
+| `harness.err_name` | `{file}: [harness].name {name} differs from the file name` |  |  | A harness file whose [harness].name differs from its file name. Placeholders: {file}, {name}. |
+| `harness.err_no_bin` | `harness CLI {name} not found` |  |  | A host CLI that cannot be found. Placeholder: {name}. |
+| `harness.err_no_db` | `no database file found` |  |  | A source whose database file is not there. |
+| `harness.err_no_row` | `op {op}: not in the engine safety table (harness_ops.ops); it never runs` |  |  | An op without a row in the engine safety table: never runnable. Placeholder: {op}. |
+| `harness.err_output` | `op {op}: output did not parse as {format}: {detail}; sample: {sample}` |  |  | An output that does not read as declared. Placeholders: {op}, {format}, {detail}, {sample}. |
+| `harness.err_owner_destructive` | `op {op}: owner-destructive, never reachable from the automatic kind {kind}` |  |  | An owner-destructive op reached by an automatic kind. Placeholders: {op}, {kind}. |
+| `harness.err_parse` | `{file}: not a valid harness file: {detail}` |  |  | A harness file that is not valid TOML or not the schema. Placeholders: {file}, {detail}. |
+| `harness.err_passthrough` | `op {op}: passthrough arguments are not allowed for this op` |  |  | Passthrough arguments for an op the safety table does not allow them on. Placeholder: {op}. |
+| `harness.err_placeholder` | `{file}: op {op}: argv element {elem} mixes a placeholder with text (a placeho...` |  |  | An argv element that mixes a placeholder with text. Placeholders: {file}, {op}, {elem}. |
+| `harness.err_regex` | `{file}: {at}: bad regular expression: {detail}` |  |  | A regular expression that does not compile. Placeholders: {file}, {at}, {detail}. |
+| `harness.err_source` | `{file}: op {op}: parse source {source} is not a declared [sources] entry` |  |  | A sqlite parse that names no declared source. Placeholders: {file}, {op}, {source}. |
+| `harness.err_sql` | `source {source}: {detail}` |  |  | A source read that failed. Placeholders: {source}, {detail}. |
+| `harness.err_target_absent` | `{file}: op {op}: target {target} does not appear in argv` |  |  | A target that does not appear in argv. Placeholders: {file}, {op}, {target}. |
+| `harness.err_target_missing` | `{file}: op {op}: a targeted op needs `target` and its placeholder in argv` |  |  | An op the safety table marks as targeted, without a target. Placeholders: {file}, {op}. |
+| `harness.err_target_optional` | `{file}: op {op}: the target {target} may not be optional` |  |  | A target slot written as optional. Placeholders: {file}, {op}, {target}. |
+| `harness.err_unavailable` | `op {op}: harness {name} declares it unavailable` |  |  | An op the harness declares unavailable. Placeholders: {op}, {name}. |
+| `harness.err_undeclared` | `op {op}: not declared by harness {name}` |  |  | An op the harness file does not map. Placeholders: {op}, {name}. |
+| `harness.err_untrusted` | `op {op}: held: harness {name} differs from its pristine copy or has none; the...` |  |  | An op held by the trust gate. Placeholders: {op}, {name}. |
+| `harness.err_version` | `{file}: schema_version {have} is not supported (this engine reads {want})` |  |  | A harness file in a format this engine does not read. Placeholders: {file}, {have}, {want}. |
+| `harness.err_version_low` | `op {op}: needs host version {want}, found {have}` |  |  | An op that needs a newer host. Placeholders: {op}, {want}, {have}. |
+| `harness.events_file` | `harness/events.ndjson` |  |  | One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory. |
+| `harness.fail_exit` | `1` |  |  | Exit status of `harness trust` that could not record. |
+| `harness.file_ext` | `.toml` |  |  | The extension of a harness mapping file. |
+| `harness.home_prefix` | `~/` |  |  | The prefix that stands for the home directory in a harness file path. |
+| `harness.layer_edited` | `edited` |  |  | The word of the editable layer (engine/defaults/harness/). |
+| `harness.layer_lkg` | `lkg` |  |  | The word of the last-known-good layer. |
+| `harness.layer_pristine` | `pristine` |  |  | The word of the pristine layer (engine/defaults.pristine/harness/). |
+| `harness.lkg_subdir` | `harness` |  |  | The subdirectory of the engine's last-known-good directory that keeps the last edited copy of each harness file that validated in full. |
+| `harness.logic_prefix` | `logic/harness/` |  |  | Where a harness derive script must live (relative to engine/); a [logic] path elsewhere is rejected. |
+| `harness.notice_disabled` | `harness {name}: off until its file is fixed: {detail}` |  |  | A harness file rejected with no copy to fall back to: that harness is off. Placeholders: {name}, {detail}. |
+| `harness.notice_fallback` | `harness {name}: the edited file was rejected ({detail}); using the {layer} copy` |  |  | An edited harness file rejected; another layer answers. Placeholders: {name}, {layer}, {detail}. |
+| `harness.notice_tie` | `harnesses {names} were all detected; none is used until harness.active (or {e...` |  |  | More than one harness detected for one call. Placeholders: {names}, {env}. |
+| `harness.ops_line` | `{op}: class {class}, automatic {auto}, passthrough {passthrough}, target {tar...` |  |  | One line of `harness ops`. Placeholders: {op}, {class}, {auto}, {passthrough}, {target}. |
+| `harness.parse_sample_chars` | `300` |  |  | Most characters of an unparsable output kept in the error (a capped sample, never the whole output). |
+| `harness.path_env` | `PATH` |  |  | The search-path variable a harness CLI name is looked up on. |
+| `harness.probe_cache_file` | `harness/probe-cache.json` |  |  | The capability-probe cache (keyed on the resolved CLI path, its mtime and size), relative to the engine state directory. |
+| `harness.probe_timeout_ms` | `5000` |  | ms | Timeout of a capability probe. |
+| `harness.record_derive_key` | `lifecycle_derive` |  |  | The [record] entry that names a derive script instead of a host field. |
+| `harness.record_map_name` | `record` |  |  | The parse map name that means: use this harness's [record] table. |
+| `harness.schema_version` | `1` |  |  | The harness file format version this engine reads; a file declaring another version is rejected (and falls back to its twin). |
+| `harness.state_loaded` | `loaded` |  |  | The state word of a harness that loaded. |
+| `harness.state_off` | `off` |  |  | The state word of a harness that is off. |
+| `harness.status_line` | `{name}: {state} (layer {layer}, active {active}, trusted {trusted}, detected ...` |  |  | One line of `harness status`. Placeholders: {name}, {state}, {layer}, {active}, {trusted}, {detected}, {bin}. |
+| `harness.status_none` | `no harness files` |  |  | `harness status` with no harness file. |
+| `harness.status_off_line` | `{name}: {state}: {why}` |  |  | One line of `harness status` for a harness that is off. Placeholders: {name}, {state}, {why}. |
+| `harness.sub_ops` | `ops` |  |  | The subcommand that prints the engine-owned safety table. |
+| `harness.sub_status` | `status` |  |  | The subcommand that lists the harness files and their state. |
+| `harness.sub_trust` | `trust` |  |  | The subcommand that records the owner's consent for one harness file. |
+| `harness.trust_failed` | `could not record the trust: {err}` |  |  | `harness trust` could not write its record. Placeholder: {err}. |
+| `harness.trust_file` | `harness/trust.json` |  |  | The owner's trust records (harness name -> sha256 of the file the owner accepted), relative to the engine state directory. |
+| `harness.trust_ok` | `harness {name} trusted (sha256 {hash}); any edit re-arms the hold` |  |  | `harness trust` recorded. Placeholders: {name}, {hash}. |
+| `harness.trust_unknown` | `no loaded harness named {name}` |  |  | `harness trust` for a name with no loaded file. Placeholder: {name}. |
+| `harness.usage` | `usage: ah-engine harness <status\|ops\|trust <name>> [--json]` |  |  | The usage line of `harness`. |
+| `harness.usage_exit` | `64` |  |  | Exit status of `harness` with a wrong argument. |
+| `harness.word_auto` | `auto` |  |  | The harness.active word for per-call detection. |
+| `harness.word_none` | `none` |  |  | The harness.active word for no harness. |
+| `harness.word_ok` | `ok` |  |  | The outcome word of an op that succeeded. |
+
+### harness_ops.toml / harness_ops
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `harness_ops.deny_argv` | `--force, --delete-branch, --allow-failed-archive-hook, --run-hooks, --activat...` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. |
+| `harness_ops.ops` | `18 entries` |  |  | Per uniform op: `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops are never reachable from an automatic kind, whatever this table says. |
 
 ## Messages
 
