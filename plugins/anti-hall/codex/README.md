@@ -122,6 +122,7 @@ The Codex port exposes first-pass equivalents for the anti-hall skill surface:
 - `anti-hall-doctor`, `anti-hall-update`, `anti-hall-debt`, `anti-hall-simplify`, `anti-hall-install-statusline`, `anti-hall-omx`, `anti-hall-omc`
 - `anti-hall-defects` — file/list/show/rule on anti-hall defect reports
 - `anti-hall-devswarm` — DevSwarm integration: mesh CLI, recovery, auto-archive/prune, retention, app DB
+- `anti-hall-harness` — host-orchestrator seam: harness files, uniform ops, detection, trust gate (DevSwarm, Orca, user-added)
 - `anti-hall-jev` — activate/configure/check the opt-in Jev classifier
 - `anti-hall-system-briefing` — live enumeration of every installed hook, skill and substrate
 - `anti-hall-settings` — show/change any anti-hall setting; numbered-choice menu fallback (Codex has no `AskUserQuestion`) and no `/config` panel equivalent (Claude Code's `/config` carries only the headline switches, the safety guards and the keys) — `ah-engine settings` is the only front door, grouped by category (`show`, then `show --section <category>`)
