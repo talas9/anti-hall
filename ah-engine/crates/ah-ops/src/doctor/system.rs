@@ -152,7 +152,8 @@ fn claude_cache() -> PathBuf {
 /// An optional, bounded sub-check: Claude Code's own `claude doctor` (installation health, settings problems), run once per
 /// Claude Code version to learn whether the subcommand exists, skipped when the CLI is missing or does not have it. Its problem
 /// lines are shown next to ours; the checks it already makes (its install method, updater, settings parsing) are not repeated.
-pub fn claude_section(doc: &mut Doc, ctx: &Ctx) {
+/// Only an explicitly writable repair invocation may remember the probe result.
+pub fn claude_section(doc: &mut Doc, ctx: &Ctx, cache_writes: bool) {
     doc.head(defaults::text("doctor_msg.head_claude"));
     let path = ctx.env.get("PATH").map(String::as_str).unwrap_or("");
     let Some(claude) = which(defaults::text("doctor.claude_bin"), path) else {
@@ -184,7 +185,7 @@ pub fn claude_section(doc: &mut Doc, ctx: &Ctx) {
         Err(_) => (String::new(), false),
     };
     // Remember a real CLI version only when the defaults supplying the probe and its cache path have verified sources.
-    if !ver.is_empty() && defaults::load_report().is_none_or(|r| r.no_pristine.is_empty()) && cache.parent().is_some_and(Path::is_dir) {
+    if cache_writes && !ver.is_empty() && defaults::load_report().is_none_or(|r| r.no_pristine.is_empty()) && cache.parent().is_some_and(Path::is_dir) {
         let verdict = if supported { defaults::text("doctor.claude_yes") } else { defaults::text("doctor.claude_no") };
         crate::discard::harmless(crate::atomic::write(&cache, format!("{ver} {verdict}\n"))); // keep: only a cache of a probe; the next run probes again
     }

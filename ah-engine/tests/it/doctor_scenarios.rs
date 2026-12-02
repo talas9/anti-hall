@@ -1616,6 +1616,8 @@ fn claude_doctor_missing_clean_problems_unsupported_and_hung() {
     fs::set_permissions(sc.state(), fs::Permissions::from_mode(0o700)).unwrap();
     sc.programs(&[("claude", &script("echo 'error: unknown command doctor' >&2; exit 1"))], &[]);
     sc.doctor(&[]).has("info", &["has no usable `claude doctor`; skipped"]);
+    assert!(!sc.state().join("claude-doctor.version").exists(), "the read-only probe must not cache its verdict");
+    sc.doctor_raw(&["--repair", "--only", "probe-cache-fixture"]).has("info", &["has no usable `claude doctor`; skipped"]);
     assert!(fs::read_to_string(sc.state().join("claude-doctor.version")).unwrap().contains("no"));
     // the cached verdict spares the second probe: even a claude that would now succeed is not run for the same version
     sc.programs(&[("claude", &script("echo 'Claude Code doctor'; echo 'Warning: x'"))], &[]);
@@ -1630,6 +1632,45 @@ fn claude_doctor_missing_clean_problems_unsupported_and_hung() {
 }
 
 // ---- regressions -----------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn healthy_claude_probe_leaves_existing_state_unchanged_for_read_only_doctor() {
+    fn snapshot(dir: &Path) -> std::collections::BTreeMap<PathBuf, (Vec<u8>, std::time::SystemTime)> {
+        let mut files = std::collections::BTreeMap::new();
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            let metadata = fs::symlink_metadata(&path).unwrap();
+            if metadata.is_dir() {
+                files.extend(snapshot(&path));
+            } else if metadata.is_file() {
+                files.insert(path, (fs::read(entry.path()).unwrap(), metadata.modified().unwrap()));
+            }
+        }
+        files
+    }
+
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    sc.stub_engine("0.1.0");
+    fs::create_dir_all(sc.state()).unwrap();
+    fs::set_permissions(sc.state(), fs::Permissions::from_mode(0o700)).unwrap();
+    sc.programs(
+        &[(
+            "claude",
+            "if [ \"$1\" = --version ]; then echo '9.9.9 (Claude Code)'; exit 0; fi\necho 'Claude Code doctor'; echo 'No installation issues found.'",
+        )],
+        &[],
+    );
+    let before = snapshot(&sc.home);
+    for args in [&[][..], &["--check"][..], &["--dry-run"][..]] {
+        let out = sc.doctor_raw(args);
+        out.has("ok", &["claude doctor (Claude Code 9.9.9 (Claude Code)): no installation issues found"]);
+        assert_eq!(snapshot(&sc.home), before, "doctor {args:?} changed existing state");
+    }
+    sc.doctor_raw(&["--repair", "--only", "probe-cache-fixture"])
+        .has("ok", &["claude doctor (Claude Code 9.9.9 (Claude Code)): no installation issues found"]);
+    assert_eq!(fs::read_to_string(sc.state().join("claude-doctor.version")).unwrap(), "9.9.9 (Claude Code) yes\n");
+}
 
 #[test]
 fn the_plugin_root_flag_wins_over_the_environment() {

@@ -503,7 +503,7 @@ pub fn run_doctor(p: &Parsed) -> i32 {
         let forwarded = Parsed { command: "migrate".into(), json: true, rest: p.rest.clone(), raw: p.rest.clone() };
         return migrate::cli::run_migrate(&forwarded);
     }
-    if !do_repair {
+    if !do_repair || f.dry_run {
         // a check reads and reports; the guards it exercises in-process must not leave telemetry (that would create the state directory)
         crate::telemetry::emit::set_read_only();
     }
@@ -563,7 +563,7 @@ pub fn run_doctor(p: &Parsed) -> i32 {
         plugin::thin_section(&mut doc, r);
     }
     system::environment_section(&mut doc, &ctx, engine_usable, uid);
-    system::claude_section(&mut doc, &ctx);
+    system::claude_section(&mut doc, &ctx, do_repair && !f.dry_run);
     system::logs_section(&mut doc);
     system::witness_section(&mut doc, &ctx);
     doc.head(defaults::text("doctor_msg.head_guards"));
