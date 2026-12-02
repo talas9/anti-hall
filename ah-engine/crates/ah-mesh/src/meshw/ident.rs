@@ -581,6 +581,55 @@ pub(crate) fn env_nonempty<'a>(env: &'a Env, name: &str) -> Option<&'a str> {
     env.get(name).map(String::as_str).filter(|s| !s.is_empty())
 }
 
+/// The harness that serves a mesh verb's request environment (T-119 #1106): the per-request resolver the guards use. Role and
+/// identity come from its file (`[role]`, `[identity]`, `[paths]`), never from a host variable read here; none serving is the
+/// Primary with no identity (plan §4: an unknown role is the Primary).
+pub fn harness_of(env: &Env) -> crate::harness::detect::RequestHarness {
+    crate::harness::detect::for_request_current(env)
+}
+
+/// The caller's identity field `field` (a `harness.field_*` name) from the serving harness, non-blank.
+pub fn caller_field(env: &Env, field: &str) -> Option<String> {
+    harness_of(env).identity.get(defaults::text(field)).cloned().flatten().filter(|v| !crate::checks::guardkit::text::js_trim(v).is_empty())
+}
+
+/// The caller's own workspace id (the serving harness's `workspace_id` field, non-blank).
+pub fn caller_workspace_id(env: &Env) -> Option<String> {
+    caller_field(env, "harness.field_workspace_id")
+}
+
+/// Whether the caller is a child workspace: the serving harness's role rule (as the role guards read it; a source branch of only
+/// whitespace counts as a child there too).
+pub fn caller_is_child(env: &Env) -> bool {
+    harness_of(env).is_child
+}
+
+/// `isChildWorkspaceCorroborated(env, home, cwd)`: the harness says child AND the disk agrees, a registered descriptor of the
+/// caller's workspace id (one this process cannot see counts: fail toward gating) or a cwd inside the harness's workspace root
+/// (`[paths]`). Any doubt reads as not corroborated.
+pub fn child_corroborated(env: &Env, home: &Path, cwd: &str) -> bool {
+    let h = harness_of(env);
+    if !h.is_child {
+        return false;
+    }
+    let id = h.identity.get(defaults::text("harness.field_workspace_id")).cloned().flatten().filter(|b| crate::meshw::idlock::is_safe_id(b));
+    if let Some(id) = id {
+        let desc = crate::meshw::idlock::devswarm_root(home)
+            .join(defaults::text("mesh_write.dir_workspaces"))
+            .join(format!("{id}{}", defaults::text("mesh_write.json_suffix")));
+        match std::fs::metadata(&desc) {
+            Ok(m) if m.is_file() => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return true,
+            _ => {}
+        }
+    }
+    if cwd.is_empty() || !std::fs::metadata(cwd).is_ok_and(|m| m.is_dir()) {
+        return false;
+    }
+    let cwd_real = realpath(cwd).unwrap_or_else(|| resolve_abs(cwd));
+    h.in_workspace(&format!("{cwd_real}/"))
+}
+
 /// `{ identity, kind }` of `callerIdentityDetailed`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
@@ -643,7 +692,8 @@ pub fn registry_mesh_id(rows: &[Row], p: &str) -> R<Option<String>> {
 /// when its descriptor names such a path and the caller's directory is at or under it. The root's own workspace (the Primary) has a
 /// descriptor at the root itself, so it is never taken for this child.
 pub fn subdir_child_id(env: &Env, cwd: &str, home: &Path) -> R<Option<(String, String)>> {
-    let Some(bid) = env_nonempty(env, defaults::text("mesh_write.env_builder_id")) else { return Ok(None) };
+    let Some(bid) = caller_workspace_id(env) else { return Ok(None) };
+    let bid = bid.as_str();
     if !crate::meshw::idlock::is_safe_id(bid) {
         return Ok(None);
     }
@@ -659,7 +709,8 @@ pub fn subdir_child_id(env: &Env, cwd: &str, home: &Path) -> R<Option<(String, S
 /// worktree path is that checkout), else `None`. Its worktree label (`primary-<hash>`) names the same workspace; a report shows
 /// the builder id so a child never reads its own label as the Primary's id (#844 item 3).
 pub fn root_child_id(env: &Env, cwd: &str, home: &Path) -> R<Option<String>> {
-    let Some(bid) = env_nonempty(env, defaults::text("mesh_write.env_builder_id")) else { return Ok(None) };
+    let Some(bid) = caller_workspace_id(env) else { return Ok(None) };
+    let bid = bid.as_str();
     if !crate::meshw::idlock::is_safe_id(bid) {
         return Ok(None);
     }
@@ -688,8 +739,8 @@ pub fn caller_identity_detailed(env: &Env, cwd: &str) -> R<Caller> {
     if let Some(wt) = resolve_caller_worktree(cwd)? {
         return Ok(Caller { identity: primary_workspace_id(&wt)?, kind: defaults::text("mesh_write.kind_resolved").into(), mesh_id: None });
     }
-    if let Some(bid) = env_nonempty(env, defaults::text("mesh_write.env_builder_id")) {
-        return Ok(Caller { identity: bid.to_string(), kind: defaults::text("mesh_write.kind_declared").into(), mesh_id: None });
+    if let Some(bid) = caller_workspace_id(env) {
+        return Ok(Caller { identity: bid, kind: defaults::text("mesh_write.kind_declared").into(), mesh_id: None });
     }
     Ok(Caller { identity: primary_workspace_id(cwd)?, kind: defaults::text("mesh_write.kind_unresolvable").into(), mesh_id: None })
 }
@@ -722,8 +773,8 @@ pub fn project_cwd_for(home: &Path, env: &Env, cwd: &str) -> R<String> {
     if resolve_caller_worktree(cwd)?.is_some() {
         return Ok(cwd.to_string());
     }
-    if let Some(bid) = env_nonempty(env, defaults::text("mesh_write.env_builder_id"))
-        && let Some(d) = read_descriptor(home, bid)
+    if let Some(bid) = caller_workspace_id(env)
+        && let Some(d) = read_descriptor(home, &bid)
         && let Some(wt) = str_field(&d, defaults::text("mesh_write.field_worktree_path")).filter(|s| !s.is_empty())
         && wt.starts_with('/')
         && Path::new(&wt).exists()
@@ -773,7 +824,8 @@ pub fn rows_of(roster: &[serde_json::Value]) -> Vec<Row> {
 
 /// `declaredSelfId(env, cwd, registry)`.
 pub fn declared_self_id(env: &Env, cwd: &str, rows: &[Row]) -> R<Option<String>> {
-    let Some(bid) = env_nonempty(env, defaults::text("mesh_write.env_builder_id")) else { return Ok(None) };
+    let Some(bid) = caller_workspace_id(env) else { return Ok(None) };
+    let bid = bid.as_str();
     let Some(wt) = resolve_caller_worktree(cwd)? else { return Ok(None) };
     let Some(caller_wt) = canonical_worktree_real_path(&wt)? else { return Ok(None) };
     let Some(row) = rows.iter().find(|r| r.id == bid) else { return Ok(None) };

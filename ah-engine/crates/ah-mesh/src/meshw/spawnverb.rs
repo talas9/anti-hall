@@ -225,7 +225,7 @@ fn source_freshness(inv: &Inv, runner: &dyn Runner, rest: &[&str]) -> SourceChec
     let quick = tnum("devswarm_cli.sp_git_timeout_ms");
     let source: Option<String> = match flag_value(rest, &tl("devswarm_cli.sp_flag_source")).filter(|v| !v.is_empty()) {
         Some(v) => Some(v),
-        None if inv.env.get(t("devswarm_cli.sp_env_repo_id")).is_some_and(|v| !v.is_empty()) => git(&tl("devswarm_cli.sp_git_current_branch"), quick).out(),
+        None if ident::caller_field(&inv.env, "harness.field_repo_id").is_some() => git(&tl("devswarm_cli.sp_git_current_branch"), quick).out(),
         None => Some(
             tl("devswarm_cli.sp_env_default_sources")
                 .iter()
@@ -1115,7 +1115,7 @@ fn source_note(inv: &Inv, runner: &dyn Runner, rest: &[&str]) -> Option<String> 
 
 /// The wake-path warning after a spawn (`noWakePathLine(wakeCoverage(...))`): only a Claude Primary with no recent mailbox tick.
 fn wake_warning(inv: &Inv, now: i64) -> Option<String> {
-    if inv.env.get(defaults::text("mesh_write.env_source_branch")).is_some_and(|v| !js_trim(v).is_empty()) {
+    if ident::caller_is_child(&inv.env) {
         return None;
     }
     let agent = inv.env.get(defaults::text("devswarm_role.agent_env")).map(|v| js_trim(v).to_lowercase()).unwrap_or_default();

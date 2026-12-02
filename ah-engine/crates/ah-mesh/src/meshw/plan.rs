@@ -230,7 +230,7 @@ pub fn plan_ref_value(inv: &Inv, id: &str) -> R<Option<OVal>> {
     {
         wt = Some(v.clone());
     }
-    if wt.is_none() && inv.env.get(defaults::text("mesh_write.env_builder_id")).map(String::as_str) == Some(id) {
+    if wt.is_none() && crate::meshw::ident::caller_workspace_id(&inv.env).as_deref() == Some(id) {
         wt = ident::resolve_context(&inv.cwd, true)?.worktree_root.filter(|w| !w.is_empty()).map(OVal::Str);
     }
     Ok(wt)

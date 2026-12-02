@@ -485,7 +485,7 @@ pub fn sender_has_plan(inv: &Inv, from: &str) -> R<bool> {
         Some(OVal::Str(s)) if !s.is_empty() => Some(s.clone()),
         _ => None,
     });
-    if wt.is_none() && inv.env.get(defaults::text("mesh_write.env_builder_id")).map(String::as_str) == Some(from) {
+    if wt.is_none() && ident::caller_workspace_id(&inv.env).as_deref() == Some(from) {
         wt = ident::resolve_context(&inv.cwd, true)?.worktree_root;
     }
     let mut keys: Vec<String> = Vec::new();

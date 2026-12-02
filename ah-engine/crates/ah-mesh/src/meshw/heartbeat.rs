@@ -46,33 +46,13 @@ pub fn is_primary_label(id: &str) -> bool {
 /// `isChildWorkspaceCorroborated(env, home, cwd)`: the env var says child AND the disk agrees (a registered
 /// descriptor for the builder id, or a cwd under the app's repos tree).
 fn child_corroborated(inv: &Inv) -> bool {
-    if !inv.env.get(defaults::text("mesh_write.env_source_branch")).is_some_and(|v| !js_trim(v).is_empty()) {
-        return false;
-    }
-    if let Some(id) = inv.env.get(defaults::text("mesh_write.env_builder_id")).filter(|b| !js_trim(b).is_empty() && is_safe_id(b)) {
-        let desc = devswarm_root(&inv.home).join(defaults::text("mesh_write.dir_workspaces")).join(format!("{id}{}", defaults::text("mesh_write.json_suffix")));
-        match std::fs::metadata(&desc) {
-            Ok(m) if m.is_file() => return true,
-            // EACCES is not "no descriptor": a descriptor may exist that this process cannot see, so it corroborates
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return true,
-            _ => {}
-        }
-    }
-    let cwd = Path::new(&inv.cwd);
-    if !cwd.is_dir() {
-        return false;
-    }
-    let repos = inv.home.join(defaults::text("mesh_write.hb_app_repos_rel"));
-    let repos_real = std::fs::canonicalize(&repos).unwrap_or_else(|_| PathBuf::from(ident::resolve_abs(&repos.to_string_lossy())));
-    let cwd_real = std::fs::canonicalize(cwd).unwrap_or_else(|_| PathBuf::from(ident::resolve_abs(&inv.cwd)));
-    cwd_real.starts_with(&repos_real)
+    ident::child_corroborated(&inv.env, &inv.home, &inv.cwd)
 }
 
 /// `warnIdMismatch` can only speak for a child workspace whose builder id differs from the heartbeat's id.
 pub(crate) fn id_mismatch_possible(inv: &Inv, id: &str) -> bool {
-    let child = inv.env.get(defaults::text("mesh_write.env_source_branch")).is_some_and(|v| !crate::checks::guardkit::text::js_trim(v).is_empty());
-    let Some(env_id) = inv.env.get(defaults::text("mesh_write.env_builder_id")).filter(|b| is_safe_id(b)) else { return false };
-    child && env_id != id
+    let Some(env_id) = ident::caller_workspace_id(&inv.env).filter(|b| is_safe_id(b)) else { return false };
+    ident::caller_is_child(&inv.env) && env_id != id
 }
 
 /// `warnIdMismatch(id, ctx)`: when a corroborated child addresses an id other than its own `DEVSWARM_BUILDER_ID`, say so on
@@ -81,8 +61,8 @@ pub(crate) fn warn_id_mismatch(inv: &Inv, id: &str) -> bool {
     if !id_mismatch_possible(inv, id) || !child_corroborated(inv) {
         return false;
     }
-    let Some(env_id) = inv.env.get(defaults::text("mesh_write.env_builder_id")) else { return false };
-    eprintln!("{}", defaults::render("mesh_write.msg_hb_id_mismatch", &[("id", &quote(id)), ("env_id", &quote(env_id))]));
+    let Some(env_id) = ident::caller_workspace_id(&inv.env) else { return false };
+    eprintln!("{}", defaults::render("mesh_write.msg_hb_id_mismatch", &[("id", &quote(id)), ("env_id", &quote(&env_id))]));
     true
 }
 
