@@ -942,40 +942,8 @@ function extractEnvSPayload(segment) {
 // runners: xargs, find -exec, parallel
 
 function xargsCommandTokens(args) {
-  let i = 0;
-  const repls = [];
-  const longReq = TB.xargsLongReq, longOther = TB.xargsLongOther;
-  while (i < args.length) {
-    const w = args[i].text;
-    if (w === '--') { i++; break; }
-    if (w === '-' || !w.startsWith('-')) break;
-    i++;
-    if (w.startsWith('--')) {
-      if (w.startsWith('--replace')) repls.push(w.startsWith('--replace=') ? w.slice(10) : '{}');
-      if (w.indexOf('=') >= 0) continue;
-      const name = w.slice(2);
-      if (longOther.includes(name) || longReq.includes(name)) {
-        if (longReq.includes(name)) i++;
-        continue;
-      }
-      if (longReq.some((o) => o.startsWith(name)) && !longOther.some((o) => o.startsWith(name))) i++;
-      continue;
-    }
-    for (let k = 1; k < w.length; k++) {
-      const ch = w[k];
-      if (TB.xargsShortOpt.includes(ch)) {
-        if (ch === 'i') repls.push(w.slice(k + 1) || '{}');
-        break;
-      }
-      if (TB.xargsShortReq.includes(ch)) {
-        const val = k < w.length - 1 ? w.slice(k + 1) : (args[i] ? args[i].text : '');
-        if (k === w.length - 1) i++;
-        if ((ch === 'I' || ch === 'J') && val) repls.push(val);
-        break;
-      }
-    }
-  }
-  return { tokens: args.slice(i), repls: repls };
+  const r = xargsOptionEnd(args.map((a) => a.text), { shortReq: TB.xargsShortReq, shortOpt: TB.xargsShortOpt, longReq: TB.xargsLongReq, longOther: TB.xargsLongOther });
+  return { tokens: args.slice(r.idx), repls: r.repls };
 }
 
 function xargsGitVerdict(ev, d, cmd, heredocBodies, cwd, useJev) {
