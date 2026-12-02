@@ -906,6 +906,50 @@ mod tests {
         }
     }
 
+    /// The real `init`, raced: a fresh process (the process-wide `CUR` / `GENERATION` are shared with every other test, so this
+    /// re-runs the test binary on [`init_race_child`] alone) with a scratch state directory and this checkout's plugin root. Eight
+    /// threads call `init()` from a barrier; each parses the files for a while, so all of them pass the "already loaded" check at
+    /// the top before the first install, and exactly one may bump the generation. A loser that bumps (the old unconditional bump in
+    /// `init`) makes it 2 or more and the child fails.
+    #[test]
+    fn racing_full_inits_bump_the_generation_exactly_once() {
+        let root = crate::repo::root().join("../plugins/anti-hall");
+        let dir = crate::testkit::TempDir::new("defaults-init-race");
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "defaults::tests::init_race_child", "--nocapture", "--test-threads=1"])
+            .env("AH_ENGINE_PLUGIN_ROOT", &root)
+            .env("AH_ENGINE_DIR", &dir.0)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "the racing-init child failed:\n{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// The child of [`racing_full_inits_bump_the_generation_exactly_once`]; ignored so a plain run never reaches it.
+    #[test]
+    #[ignore = "run only as the child of racing_full_inits_bump_the_generation_exactly_once"]
+    fn init_race_child() {
+        use std::sync::Barrier;
+        crate::testkit::isolate();
+        assert!(std::env::var_os("AH_ENGINE_DIR").is_some() && !is_loaded() && generation() == 0, "not a fresh child process");
+        let start = Barrier::new(8);
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                let start = &start;
+                s.spawn(move || {
+                    start.wait();
+                    init().expect("the shipped defaults load");
+                });
+            }
+        });
+        assert!(is_loaded());
+        assert_eq!(generation(), 1, "only the winning init bumps the generation");
+    }
+
     /// A second cache-mode initiator that arrives once the cache is published must not take the install from the first: the
     /// winner is chosen before anything is published, so the after-work (LKG write / `after_load`) runs exactly once. This drives
     /// the production pieces on local statics and a scratch directory: the shipped defaults loaded from the checkout, the real
