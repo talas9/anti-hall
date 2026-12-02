@@ -81,6 +81,7 @@ pub(crate) struct Plan {
     /// Batches the WAL holds without a closing record, oldest first.
     pending: Vec<wal::Open>,
     peek: Peek,
+    native_harness: Option<crate::harness::Harness>,
     /// `res.error` of a failed `message-count` and whether it timed out.
     peek_error: (String, bool),
     /// The ensure creates the reader rows the caller declares: the legacy read positions are imported first when the partition has
@@ -238,11 +239,15 @@ fn parse_count(raw: &str) -> f64 {
     0.0
 }
 
-/// Bind the caller's mailbox and prefer the harness's normalized count (a derived count keeps the peek's raw messages).
-fn native_message_count(inv: &Inv) -> (hivecontrol::Full, f64) {
+/// Bind both native message operations to the caller's mailbox.
+fn native_message_op(inv: &Inv, op: &str) -> hivecontrol::Full {
     // Terminal callers name their handle. Chats use their session id, with their forwarded environment proving the caller.
     let mailbox = hivecontrol::identity_of(&inv.env, "terminal_handle").or_else(|| hivecontrol::identity_of(&inv.env, "session_id")).unwrap_or_default();
-    let full = hivecontrol::op_full(defaults::text("mesh_write.op_msg_count"), &[("mailbox", &mailbox)], &inv.env, Some(&inv.cwd), Caller::Agent);
+    hivecontrol::op_full(op, &[("mailbox", &mailbox)], &inv.env, Some(&inv.cwd), Caller::Agent)
+}
+
+fn native_message_count(inv: &Inv) -> (hivecontrol::Full, f64) {
+    let full = native_message_op(inv, defaults::text("mesh_write.op_msg_count"));
     let count = full
         .rows
         .first()
@@ -650,6 +655,7 @@ pub(crate) fn prepare_ex(inv: &Inv, id_in: &str, desc_in: Option<&OVal>, args: &
         declare: declare.puts,
         pending: Vec::new(),
         peek: Peek::NotAsked,
+        native_harness: hivecontrol::harness_for(&inv.env),
         peek_error: (String::new(), false),
         import_first: declare.import,
         retire_worktree: desc_wt.filter(|_| !args.rows_left_by_fold),
@@ -993,13 +999,43 @@ fn is_wake_message(m: &OVal, registry: &[(String, String)], fallback_sender: Opt
         && (!provenance || sender.is_none_or(|s| s.starts_with(defaults::text("mesh_write.primary_prefix")) || union::is_engine_sender(&s)))
 }
 
+/// Re-read a harness envelope for fresh delivery and WAL replay. Legacy payloads retain their original bytes.
+fn normalized_pull_raw(p: &Plan, raw: &str) -> Option<String> {
+    if import::parse_batch(raw).recognized {
+        return None;
+    }
+    let h = p.native_harness.as_ref()?;
+    let parse = h.file.ops.get(defaults::text("mesh_write.op_msg_peek"))?.parse.as_ref()?;
+    let parsed = crate::harness::parse::parse(&h.file, parse, raw).ok()?;
+    if !parsed.ok || parsed.rows.is_empty() {
+        return None;
+    }
+    let rows: Vec<_> = parsed
+        .rows
+        .into_iter()
+        .map(|mut row| {
+            if let Some(fields) = row.as_object_mut() {
+                if let Some(body) = fields.get("body").cloned() {
+                    fields.insert(defaults::text("devswarm_ingest.body_key").into(), body);
+                }
+                if let Some(kind) = fields.get("type").cloned() {
+                    fields.insert(defaults::text("mesh_write.field_kind").into(), kind);
+                }
+            }
+            row
+        })
+        .collect();
+    serde_json::to_string(&rows).ok()
+}
+
 /// What ingesting `raws` in order (the open batches, then the new one) would make of the LAST one: its imported and duplicate
 /// counts and the number of messages it parsed, without writing.
 pub(crate) fn preview(p: &Plan, raws: &[&str]) -> (usize, usize, usize) {
     let mut seen = inbox_hashes(&p.inbox).unwrap_or_default();
     let mut last = (0, 0, 0);
     for raw in raws {
-        let batch = import::parse_batch(raw);
+        let normalized = normalized_pull_raw(p, raw);
+        let batch = import::parse_batch(normalized.as_deref().unwrap_or(raw));
         let (_, imported, duplicate) = batch_lines(p, &batch, &mut seen);
         last = (imported, duplicate, batch.messages.len());
     }
@@ -1009,7 +1045,9 @@ pub(crate) fn preview(p: &Plan, raws: &[&str]) -> (usize, usize, usize) {
 /// `ingestRaw(raw)`: parse one raw native batch, append the new rows to the durable inbox (idempotent by the embedded content
 /// hash) and fsync it, then the best-effort store feed. `Err` when the durable append fails (the WAL entry then stays pending).
 fn ingest_raw(inv: &Inv, p: &Plan, raw: &str, at: &dyn Fn(&str)) -> Result<Ingested, String> {
-    let batch = import::parse_batch(raw);
+    let normalized = normalized_pull_raw(p, raw);
+    let payload = normalized.as_deref().unwrap_or(raw);
+    let batch = import::parse_batch(payload);
     let mut seen = inbox_hashes(&p.inbox).inspect_err(|why| {
         crate::metrics::bump("mesh_descriptor_read_skipped", &[("site", defaults::text("mesh_write.site_pull_inbox")), ("reason", why.as_str())]);
     })?;
@@ -1034,7 +1072,7 @@ fn ingest_raw(inv: &Inv, p: &Plan, raw: &str, at: &dyn Fn(&str)) -> Result<Inges
     if fallbacks > 0 {
         crate::metrics::bump("mesh_pull_ts_fallback", &[]);
     }
-    if import::ingest_payload_seen(p.feed_store(), &inv.home, &p.id, raw, inv.now, &before).is_ok()
+    if import::ingest_payload_seen(p.feed_store(), &inv.home, &p.id, payload, inv.now, &before).is_ok()
         && let Some(why) = summary::derive_after_write(p.feed_store(), inv, p.feed_key())
     {
         crate::meshw::log_summary_failure(defaults::text("mesh_write.verb_inbox"), &why);
@@ -1217,16 +1255,14 @@ pub(crate) fn capture_fresh(inv: &Inv, p: &Plan, worktree: &str, at: &dyn Fn(&st
     }
     // hivecontrol names the workspace by the directory it runs in, so the call stands in the workspace's own checkout (a daemon's
     // working directory is no git repository: "Not in a git repository")
-    let full = hivecontrol::op_full(defaults::text("mesh_write.op_msg_count"), &[], &inv.env, Some(&inv.cwd), Caller::Agent);
+    let (full, native) = native_message_count(inv);
     if !full.call.ok {
         return Fresh::CountFailed(hivecontrol::failure_detail(&full));
     }
-    let c = full.call;
-    let native = parse_count(&c.raw);
     if native <= 0.0 {
         return Fresh::Empty;
     }
-    let r = hivecontrol::op_full(defaults::text("mesh_write.op_msg_peek"), &[], &inv.env, Some(&inv.cwd), Caller::Agent).call;
+    let r = native_message_op(inv, defaults::text("mesh_write.op_msg_peek")).call;
     at("read:after");
     let (mut entry, mut wal_error) = (None, false);
     if !r.raw.is_empty() {
@@ -1378,7 +1414,7 @@ fn pull_locked(inv: &Inv, p: &Plan) -> Outcome {
         return Outcome { res: PullRes { ok: true, locked: true, native_wake: Some(0), ..PullRes::default() }, ..Outcome::default() };
     }
     // ONE bounded read-messages (finite timeout, never monitor)
-    let r = hivecontrol::op_full(defaults::text("mesh_write.op_msg_peek"), &[], &inv.env, Some(&inv.cwd), Caller::Agent).call;
+    let r = native_message_op(inv, defaults::text("mesh_write.op_msg_peek")).call;
     // WAL the RAW bytes immediately, before the exit status is looked at and before any parse
     let mut entry: Option<String> = None;
     let mut wal_error = false;
@@ -1485,6 +1521,110 @@ mod tests {
         }
     }
 
+    fn message_plan(inv: &Inv) -> Plan {
+        let id = "pull-test".to_string();
+        let inbox = inv.home.join("inbox.ndjson");
+        let ensured = OVal::parse(
+            &serde_json::json!({
+                "worktreePath": inv.cwd, "inboxPath": inbox, "sessionId": "test-session"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let row = RegistryRow { id: id.clone(), worktree_path: Some(inv.cwd.clone()), ..RegistryRow::default() };
+        let store = MeshStore::open(&inv.home.join("store.db")).unwrap();
+        store.upsert_registry(&row, inv.now, |_, _| true).unwrap();
+        Plan {
+            id,
+            ensured,
+            row,
+            store,
+            inbox,
+            rewrite_descriptor: false,
+            repo_key: "test-repo".into(),
+            feed: None,
+            cache: None,
+            declare: Vec::new(),
+            sender: None,
+            cwd: inv.cwd.clone(),
+            wal: inv.home.join("pull.ndjson"),
+            lock_file: inv.home.join("pull.lock"),
+            pending: Vec::new(),
+            peek: Peek::NotAsked,
+            native_harness: hivecontrol::harness_for(&inv.env),
+            peek_error: (String::new(), false),
+            import_first: false,
+            retire_worktree: None,
+            alias_of: None,
+            create: false,
+            rehome: false,
+        }
+    }
+
+    #[test]
+    fn pull_imports_one_orca_message_for_chat_and_terminal_and_replays_raw_wal() {
+        crate::defaults::init().unwrap();
+        for (field, mailbox) in [("ORCA_AGENT_SESSION_ID", "chat-import"), ("ORCA_TERMINAL_HANDLE", "terminal-import")] {
+            let mut inv = count_inv(
+                mailbox,
+                "orca",
+                &format!(
+                    "#!/bin/sh\n[ \"$#\" = 6 ] && [ \"$*\" = \"orchestration check --peek --terminal {mailbox} --json\" ] || exit 9\necho '{{\"ok\":true,\"result\":{{\"messages\":[{{\"id\":99,\"type\":\"message\",\"body\":\"one unread message\",\"from\":\"sender-session\"}}]}}}}'\n"
+                ),
+            );
+            inv.env.insert(field.into(), mailbox.into());
+            let p = message_plan(&inv).finish(&inv, 0, false).unwrap();
+            assert_eq!(p.peek, Peek::Count(1.0));
+            write_descriptor(&inv, &p.id, &p.ensured).unwrap();
+            let outcome = pull_locked(&inv, &p);
+            assert!(outcome.res.ok, "{:?}", outcome.res);
+            assert_eq!((outcome.res.imported, outcome.res.duplicate), (1, 0));
+            let lines = std::fs::read_to_string(&p.inbox).unwrap();
+            assert_eq!(lines.lines().count(), 1);
+            assert_eq!(OVal::parse(lines.trim()).unwrap().get("message"), Some(&s("one unread message")));
+            let stored = p.store.reader().last_messages(&p.id, 10).unwrap();
+            assert_eq!(stored.len(), 1);
+            assert_eq!(stored[0]["body"], "one unread message");
+            let fresh = capture_fresh(&inv, &p, &inv.cwd, &|_| {});
+            let Fresh::Read { native, ok, entry: Some(_), wal_error, raw } = fresh else { panic!("expected captured Orca mail") };
+            assert_eq!(native, 1.0);
+            assert!(ok && !wal_error);
+            assert!(raw.contains("\"result\""), "WAL retains the host envelope");
+            assert_eq!(preview(&p, &[&raw]), (0, 1, 1));
+            replay_entries(&inv, &p, &wal::pending(&p.wal).unwrap().into_iter().map(|b| (p.wal.clone(), b)).collect::<Vec<_>>()).unwrap();
+            assert_eq!(p.store.reader().last_messages(&p.id, 10).unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn pull_preserves_devswarm_peek_argv_and_raw_delivery() {
+        crate::defaults::init().unwrap();
+        let raw = "[ { \"message\": \"legacy mail\", \"fromBranch\": \"sender-branch\", \"kind\": \"message\" } ]\n";
+        let mut inv = count_inv(
+            "devswarm-peek",
+            "hivecontrol",
+            &format!(
+                "#!/bin/sh\n[ \"$#\" = 2 ] || exit 9\ncase \"$1 $2\" in\n'workspace message-count') echo '{{\"count\":1}}';;\n'workspace read-messages') printf '%s' '{raw}';;\n*) exit 9;;\nesac\n"
+            ),
+        );
+        inv.env.insert(defaults::text("mesh_write.env_builder_id").into(), "child-1".into());
+        let p = message_plan(&inv).finish(&inv, 0, false).unwrap();
+        assert_eq!(p.peek, Peek::Count(1.0));
+        let full = native_message_op(&inv, defaults::text("mesh_write.op_msg_peek"));
+        assert!(full.call.ok, "{}", full.call.error);
+        assert_eq!(full.call.raw, raw);
+        assert!(normalized_pull_raw(&p, raw).is_none());
+        assert!(normalized_pull_raw(&p, "{\"ok\":true,\"result\":{\"messages\":[{\"body\":\"unrecognized\"}]}}").is_none());
+        write_descriptor(&inv, &p.id, &p.ensured).unwrap();
+        let outcome = pull_locked(&inv, &p);
+        assert!(outcome.res.ok, "{:?}", outcome.res);
+        assert_eq!((outcome.res.imported, outcome.res.duplicate), (1, 0));
+        assert_eq!(p.store.reader().last_messages(&p.id, 10).unwrap()[0]["body"], "legacy mail");
+        let Fresh::Read { raw: captured, ok, .. } = capture_fresh(&inv, &p, &inv.cwd, &|_| {}) else { panic!("expected legacy read") };
+        assert!(ok);
+        assert_eq!(captured, raw);
+    }
+
     #[test]
     fn pull_count_binds_orca_chat_and_terminal_mailboxes_and_reads_the_derived_count() {
         crate::defaults::init().unwrap();
@@ -1509,11 +1649,8 @@ mod tests {
     #[test]
     fn pull_count_preserves_devswarm_count_and_argv() {
         crate::defaults::init().unwrap();
-        let mut inv = count_inv(
-            "devswarm",
-            "hivecontrol",
-            "#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1 $2\" = \"workspace message-count\" ] || exit 9\necho '{\"count\":7}'\n",
-        );
+        let mut inv =
+            count_inv("devswarm", "hivecontrol", "#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1 $2\" = \"workspace message-count\" ] || exit 9\necho '{\"count\":7}'\n");
         inv.env.insert(defaults::text("mesh_write.env_builder_id").into(), "child-1".into());
         let (full, count) = native_message_count(&inv);
         assert!(full.call.ok, "{}", full.call.error);
