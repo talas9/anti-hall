@@ -1439,6 +1439,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `git_audit.timeout_ms` | `4000` |  | ms | Timeout of the git log the audit runs in each repository. |
 | `git_audit.window_s` | `900` |  |  | How recent, in seconds, a commit must be for the audit to look at it. |
 
+### git.toml / shell
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `shell.wrapper_grammar` | `22 entries` |  |  | The one option grammar of every command that runs another command (`sudo -u bob rm f`, `timeout -s KILL 5 cmd`), by lower-case name; a wrapper with no row here keeps the old rule (a dash word is skipped and takes no value). Every row carries every field. short_flag / short_req / short_opt / short_split / short_amb: letters of the short options that take no value / take the attached rest or else the next word / take an attached value only / are a req whose value is a command line / are unsure (read as a flag and as a req, both ways). long_flag / long_req / long_opt / long_split / long_amb: the same classes for `--name` (`--name=v` always attaches the value). positional: plain words before the command (timeout DURATION, flock FILE). assign: NAME=VAL words may stand before the command. num_opt: `-NUM` is one option (`nice -10`). abbrev: a unique prefix of a long option, at least abbrev_min letters, names it (an exact name beats a prefix). post_split: split options still read after the operands (a one-letter name is a short option, any other a long one: `flock /tmp/l -c cmd`). repl: the options whose value is a replacement string (xargs -I). dash_alone: what a bare `-` is: empty = no option, `flag` = a flag, `amb` = unsure. A row an owner overlay sets must keep every field; an owner cannot add a new wrapper row. |
+| `shell.wrapper_grammar_max_cands` | `4` |  |  | The most candidates (alternative readings) the wrapper-option parser returns for one command word when an option is unsure (an unlisted letter, an ambiguous prefix, an option of the `amb` classes with no attached value): the next fork past this count makes the parse report overflow, which a guard treats as unsure (a deny guard blocks, the capacity hold holds). Read with `shell.wrapper_grammar`. |
+
 ### command.toml / command
 
 | Key | Default | Env override | Unit | What it is |
