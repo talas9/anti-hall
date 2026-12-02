@@ -220,12 +220,43 @@ fn current() -> Option<Arc<Backend>> {
     CUR.load_full()
 }
 
-/// Install `b` unless a snapshot is already active (a concurrent `init` won).
-fn install_first(b: Backend) {
-    let _w = CUR_W.lock().unwrap_or_else(|e| e.into_inner());
-    if CUR.load().is_none() {
-        CUR.store(Some(Arc::new(b)));
+/// Install `b` unless a snapshot is already active (a concurrent `init` won). `bump` moves [`generation`] in the same locked
+/// step, so only the winning install counts: a loser's bump would change what a generation-keyed gate hashes with no new snapshot.
+/// Returns whether this call installed it: only the winner runs the after-load work.
+fn install_first(b: Backend, bump: bool) -> bool {
+    install_once(&CUR, &CUR_W, &GENERATION, b, bump)
+}
+
+/// Install `b` if nothing is loaded; only the winner then runs `on_win` with the very `Arc` it installed, after the install and
+/// outside the lock. The winner is chosen before anything is published, so a racing initiator that reads what `on_win` publishes
+/// (the cache) has already lost, and the winner alone owns the after-work. `on_win` gets the installed `Arc`, never a re-read of
+/// `cur`: a concurrent `reload` may already have replaced it, and the cache and after-work must describe the winner's snapshot.
+/// Not covered here (pre-existing, a separate follow-up): ordering the cache publication of `init` against `reload`'s, which
+/// also writes the cache outside the lock.
+fn install_then<T>(cur: &ArcSwapOption<T>, w: &Mutex<()>, generation: &AtomicU64, b: T, bump: bool, on_win: impl FnOnce(&T)) -> bool {
+    let Some(a) = install_arc(cur, w, generation, b, bump) else {
+        return false;
+    };
+    on_win(&a);
+    true
+}
+
+fn install_once<T>(cur: &ArcSwapOption<T>, w: &Mutex<()>, generation: &AtomicU64, b: T, bump: bool) -> bool {
+    install_arc(cur, w, generation, b, bump).is_some()
+}
+
+/// The installed value when this call installed it, `None` when something was already loaded.
+fn install_arc<T>(cur: &ArcSwapOption<T>, w: &Mutex<()>, generation: &AtomicU64, b: T, bump: bool) -> Option<Arc<T>> {
+    let _w = w.lock().unwrap_or_else(|e| e.into_inner());
+    if cur.load().is_none() {
+        let a = Arc::new(b);
+        cur.store(Some(Arc::clone(&a)));
+        if bump {
+            generation.fetch_add(1, Ordering::SeqCst);
+        }
+        return Some(a);
     }
+    None
 }
 
 fn cache_best_effort(d: &load::Data) {
@@ -361,7 +392,7 @@ pub fn init() -> Result<(), DefaultsError> {
     if CLIENT.load(Ordering::SeqCst) {
         let want = crate::bootstrap::env_root();
         if let Some(lazy) = cache.as_deref().and_then(|c| load::Lazy::open(c, want.as_deref())) {
-            install_first(Backend::Lazy(lazy));
+            install_first(Backend::Lazy(lazy), false); // result unused: the Lazy path has no after-work
             return Ok(());
         }
     }
@@ -373,12 +404,16 @@ pub fn init() -> Result<(), DefaultsError> {
         detail: "no plugin root with engine/defaults/index.toml (see bootstrap)".into(),
     })?;
     let mut data = load::load(&root, None)?;
-    cache_best_effort(&data);
     let (report, root) = (data.report.clone(), data.root().to_path_buf());
     data.report.clean = Vec::new(); // the files' text is only for `after_load`; the snapshot keeps the notes, not a second copy of every file
-    install_first(Backend::Full(data));
-    GENERATION.fetch_add(1, Ordering::SeqCst);
-    after_load(&report, &root);
+    // the winner is chosen first; only it publishes the cache (written from its snapshot: the writer reads the fingerprint, root
+    // and index, not `report.clean`) and runs the after-work, so a racing initiator that reads that cache has already lost
+    install_then(&CUR, &CUR_W, &GENERATION, Backend::Full(data), true, |b| {
+        if let Backend::Full(d) = b {
+            cache_best_effort(d);
+        }
+        after_load(&report, &root); // heals / writes the last-known-good copy
+    });
     Ok(())
 }
 
@@ -842,6 +877,142 @@ mod tests {
         let d = Arc::clone(&done);
         assert!(!hand_off(&Q, || 3, move || d.lock().unwrap().push(3)), "after the run a reload is inline");
         assert_eq!(*done.lock().unwrap(), vec![1, 2, 3]);
+    }
+
+    /// A concurrent `init` that loses the install must not move the generation: the dssup duty gate hashes it, so a loser's bump
+    /// re-ran a gated duty. Exactly one of N racing installs bumps. (Local statics: the process-wide ones are shared with other tests.)
+    #[test]
+    fn racing_installs_bump_the_generation_exactly_once() {
+        use std::sync::Barrier;
+        for _ in 0..50 {
+            let cur: ArcSwapOption<u32> = ArcSwapOption::const_empty();
+            let w = Mutex::new(());
+            let generation = AtomicU64::new(0);
+            let wins = AtomicU64::new(0);
+            let start = Barrier::new(8);
+            std::thread::scope(|s| {
+                for i in 0..8 {
+                    let (cur, w, generation, start, wins) = (&cur, &w, &generation, &start, &wins);
+                    s.spawn(move || {
+                        start.wait();
+                        if install_once(cur, w, generation, i, true) {
+                            wins.fetch_add(1, Ordering::SeqCst); // stands for after_load: it must run once
+                        }
+                    });
+                }
+            });
+            assert_eq!(generation.load(Ordering::SeqCst), 1, "only the winning install bumps");
+            assert_eq!(wins.load(Ordering::SeqCst), 1, "winner count: exactly one install_once call returns true");
+        }
+    }
+
+    /// The real `init`, raced: a fresh process (the process-wide `CUR` / `GENERATION` are shared with every other test, so this
+    /// re-runs the test binary on [`init_race_child`] alone) with a scratch state directory and this checkout's plugin root. Eight
+    /// threads call `init()` from a barrier; each parses the files for a while, so all of them pass the "already loaded" check at
+    /// the top before the first install, and exactly one may bump the generation. A loser that bumps (the old unconditional bump in
+    /// `init`) makes it 2 or more and the child fails.
+    #[test]
+    fn racing_full_inits_bump_the_generation_exactly_once() {
+        let root = crate::repo::root().join("../plugins/anti-hall");
+        let dir = crate::testkit::TempDir::new("defaults-init-race");
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "defaults::tests::init_race_child", "--nocapture", "--test-threads=1"])
+            .env("AH_ENGINE_PLUGIN_ROOT", &root)
+            .env("AH_ENGINE_DIR", &dir.0)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "the racing-init child failed:\n{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// The child of [`racing_full_inits_bump_the_generation_exactly_once`]; ignored so a plain run never reaches it.
+    #[test]
+    #[ignore = "run only as the child of racing_full_inits_bump_the_generation_exactly_once"]
+    fn init_race_child() {
+        use std::sync::Barrier;
+        crate::testkit::isolate();
+        assert!(std::env::var_os("AH_ENGINE_DIR").is_some() && !is_loaded() && generation() == 0, "not a fresh child process");
+        let start = Barrier::new(8);
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                let start = &start;
+                s.spawn(move || {
+                    start.wait();
+                    init().expect("the shipped defaults load");
+                });
+            }
+        });
+        assert!(is_loaded());
+        assert_eq!(generation(), 1, "only the winning init bumps the generation");
+    }
+
+    /// A second cache-mode initiator that arrives once the cache is published must not take the install from the first: the
+    /// winner is chosen before anything is published, so the after-work (LKG write / `after_load`) runs exactly once. This drives
+    /// the production pieces on local statics and a scratch directory: the shipped defaults loaded from the checkout, the real
+    /// `write_cache` as the winner's publication, and the real `Lazy::open` as the reader, which waits on the published cache file
+    /// itself (never on `cur`). Publishing before installing lets the reader's Lazy install win, and this fails.
+    #[test]
+    fn a_reader_of_the_published_cache_does_not_cost_the_winner_its_after_work() {
+        let root = crate::repo::root().join("../plugins/anti-hall");
+        let dir = crate::testkit::TempDir::new("defaults-publish");
+        for round in 0..20 {
+            let cache = dir.0.join(format!("cache-{round}"));
+            let data = load::load_from(&root, None, None).expect("the shipped defaults load");
+            let cur: ArcSwapOption<Backend> = ArcSwapOption::const_empty();
+            let w = Mutex::new(());
+            let generation = AtomicU64::new(0);
+            let after_work = AtomicU64::new(0);
+            std::thread::scope(|s| {
+                let (cur, w, generation, after_work, cache) = (&cur, &w, &generation, &after_work, &cache);
+                s.spawn(move || {
+                    install_then(cur, w, generation, Backend::Full(data), true, |b| {
+                        if let Backend::Full(d) = b {
+                            load::write_cache(d, cache).expect("the cache is published"); // as `cache_best_effort`
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                        after_work.fetch_add(1, Ordering::SeqCst);
+                    });
+                });
+                s.spawn(move || {
+                    let t0 = std::time::Instant::now();
+                    let lazy = loop {
+                        if let Some(l) = load::Lazy::open(cache, None) {
+                            break l; // the cache is visible: this initiator arrives as a thin client would
+                        }
+                        assert!(t0.elapsed().as_secs() < 30, "the cache was never published");
+                        std::thread::yield_now();
+                    };
+                    install_then(cur, w, generation, Backend::Lazy(lazy), false, |_| {
+                        after_work.fetch_add(100, Ordering::SeqCst);
+                    });
+                });
+            });
+            assert_eq!(after_work.load(Ordering::SeqCst), 1, "the after-work ran exactly once, by the winning full install");
+            assert!(matches!(**cur.load().as_ref().unwrap(), Backend::Full(_)), "the winner's Full snapshot stays installed");
+            assert_eq!(generation.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    /// `install_then` hands the callback the `Arc` it installed (not a re-read of `cur`, which a concurrent reload may already
+    /// have replaced), and a loser gets no callback.
+    #[test]
+    fn the_winner_callback_gets_the_arc_it_installed() {
+        let cur: ArcSwapOption<u32> = ArcSwapOption::const_empty();
+        let (w, generation) = (Mutex::new(()), AtomicU64::new(0));
+        let won = install_arc(&cur, &w, &generation, 7, true).expect("an empty slot is won");
+        assert!(Arc::ptr_eq(&won, &cur.load_full().unwrap()), "the returned Arc is the installed one");
+        assert!(install_arc(&cur, &w, &generation, 8, true).is_none(), "a loser installs nothing");
+        let cur2: ArcSwapOption<u32> = ArcSwapOption::const_empty();
+        let mut seen = None;
+        assert!(install_then(&cur2, &w, &generation, 1, false, |v| {
+            cur2.store(Some(Arc::new(2))); // a reload lands as the callback starts
+            seen = Some(*v);
+        }));
+        assert_eq!(seen, Some(1), "the callback saw the winner's value");
     }
 
     #[test]
