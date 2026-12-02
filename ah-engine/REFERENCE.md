@@ -1699,7 +1699,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.whole_command_clis` | `12 items` |  |  | CLIs whose whole-command read-only form (version query or gcloud read piped to a closed sink) is light. |
 | `command.wrappers` | `18 items` |  |  | Words skipped when finding a segment's effective verb. |
 | `command.write_target_unknowable` | `$`*?[]{}` |  |  | A write target containing one of these characters cannot be resolved and is skipped. |
-| `command.xargs_value_flags` | `19 items` |  |  | xargs options that take the next word as their value (GNU -a -d -E -I -L -n -P -s, BSD -J -R -S, and the long forms). GNU -i, -l and -e take only an attached optional value (-i{}, -l1), never the next word, so they are not listed (git.xargs_short_opt models the same). |
 
 ### flags.toml / docs
 

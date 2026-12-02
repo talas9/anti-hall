@@ -1653,13 +1653,8 @@ function effectiveVerbIndex(tokens) {
             idx < tokens.length && !tokens[idx].startsWith('-')) idx++;
       }
     } else if (word === 'xargs') {
-      // xargs [-n N] [-I repl] [-P N] ... command. Best-effort: skip leading
-      // flag tokens so the wrapped runner (e.g. `xargs pytest`) is found.
-      while (idx < tokens.length && tokens[idx].startsWith('-')) {
-        const f = tokens[idx]; idx++;
-        if (f === '--') break;
-        if (T.xargsValue.has(f) && idx < tokens.length) idx++;
-      }
+      // xargs options: the shared model (git.xargs_*) finds where the wrapped command starts.
+      idx += xargsOptionEnd(tokens.slice(idx), xargsModel()).idx;
     }
   }
   return idx;
