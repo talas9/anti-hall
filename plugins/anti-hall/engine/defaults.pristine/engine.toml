@@ -3020,3 +3020,7 @@ value = { kind = "counter", unit = "requests", labels = ["event"] }
 [defaults_load.msg_no_pristine]
 doc = "Event-log detail for a manifest-listed defaults file lacking any SHA-verified source. Placeholder: {file}."
 value = "{file}: no pristine copy; the edited file will not be saved as last-known-good"
+
+[launcher.defaults_unavailable_marker]
+doc = "Fixed bootstrap wire-protocol line for a hook failure lacking verified defaults, mirrored in the launcher builtins and emitted by bootstrap::DEFAULTS_UNAVAILABLE_MARKER."
+value = "defaults_no_pristine"

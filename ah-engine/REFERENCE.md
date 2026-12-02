@@ -913,6 +913,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `launcher.cpu_soft_ms` | `500` |  | ms | Soft limit on the launcher's own CPU time: past it the launcher warns and counts it (at exit). |
 | `launcher.crashloop_max` | `5` |  | count | Daemon starts the launcher may ask for inside launcher.crashloop_window_s; past it the launcher stops asking and the hook is let through. |
 | `launcher.crashloop_window_s` | `60` |  | s | Window over which the launcher counts the daemon starts it asked for. |
+| `launcher.defaults_unavailable_marker` | `defaults_no_pristine` |  |  | Fixed bootstrap wire-protocol line for a hook failure lacking verified defaults, mirrored in the launcher builtins and emitted by bootstrap::DEFAULTS_UNAVAILABLE_MARKER. |
 | `launcher.diag_env` | `AH_ENGINE_WRAPPER_DIAG` |  |  | Test-only: environment variable naming a file the launcher appends its diagnostic lines to (an absolute path). |
 | `launcher.engine_bin_name` | `ah-engine` |  |  | Name of the engine binary looked up on PATH when none is installed. |
 | `launcher.engine_bin_rel` | `bin/ah-engine` |  |  | Path of the installed engine binary below the engine state directory. |

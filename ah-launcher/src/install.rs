@@ -603,12 +603,9 @@ pub fn run(
 
     let engine_bin = state.join("bin").join(&c.member_engine);
     let hook_bin = state.join("bin").join(&c.member_hook);
-    let materialize = |expected: &str| {
-        if expected.is_empty() || sha256_file(&engine_bin).as_deref() != Some(expected) {
-            return;
-        }
+    let materialize = |engine: &Path| {
         let args = vec![
-            engine_bin.display().to_string(),
+            engine.display().to_string(),
             "config".to_string(),
             "materialize".to_string(),
         ];
@@ -617,7 +614,7 @@ pub fn run(
         if let Some(root) = plugin_root {
             envs.push((root_env.as_str(), root));
         }
-        let _ = run_limited(&args, &envs, None, limit, c.kill_grace, c.poll);
+        matches!(run_limited(&args, &envs, None, limit, c.kill_grace, c.poll), Ran::Done(0))
     };
     let marker = state.join(&c.file_marker);
     let m = first_fields(&marker);
@@ -649,7 +646,10 @@ pub fn run(
         return r.failed("not_replaceable");
     }
     if engine_bin.exists() && format!("{} {}", mark(0), mark(1)) == want {
-        materialize(mark(2));
+        if mark(2).is_empty() || sha256_file(&engine_bin).as_deref() != Some(mark(2)) || !materialize(&engine_bin) {
+            r.rec("materialize_failed", &[]);
+            return 1;
+        }
         return 0; // this archive is what is installed
     }
     let attempt = state.join(&c.file_attempt);
@@ -788,6 +788,11 @@ pub fn run(
     if !reported.contains(&lock.version) {
         return fail("version_mismatch", &reported);
     }
+    // Preserve the incoming tree's complete verified set before making either binary live.
+    if !materialize(&new_engine) {
+        r.rec("materialize_failed", &[]);
+        return 1;
+    }
 
     // hold the shared install lock from here to the record; a held lock is not a failed attempt
     let integ = Integ::new(s, state);
@@ -862,9 +867,6 @@ pub fn run(
         // the engine here is not one this installer put there (a hand-built binary): an explicit run says so and fails; the marker above
         // keeps the automatic form from fetching the archive again at every session
         return r.failed("not_replaceable");
-    }
-    if engine_free {
-        materialize(&engine_sha);
     }
     r.rec(
         "installed",

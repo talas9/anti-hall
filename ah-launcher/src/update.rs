@@ -1226,6 +1226,13 @@ impl U<'_> {
         matches!(r, Ran::Done(0))
     }
 
+    fn materialize(&self, engine: &Path, root: &Path) -> bool {
+        let (root_env, dir_env) = (self.s.text("env.plugin_root"), self.s.text("env.dir"));
+        let envs = [(root_env.as_str(), root), (dir_env.as_str(), self.dir.as_path())];
+        let argv = vec![engine.display().to_string(), "config".to_string(), "materialize".to_string()];
+        matches!(self.run_in(&argv, &envs, None, self.limit), Ran::Done(0))
+    }
+
     fn update(&mut self) -> i32 {
         let (bin, dir) = (self.bin.clone(), self.dir.clone());
         let bindir = dir.join("bin");
@@ -1857,6 +1864,9 @@ impl U<'_> {
         if self.live {
             return self.install_live(&new_engine, &newsha, &src_label, newplug, &commit);
         }
+        if !self.materialize(&new_engine, &self.proot) {
+            return 1;
+        }
         if !cursha.is_empty() && cursha == newsha && !(have_hook && self.hook_differs(&new_hook)) {
             self.say(&self.m(
                 "msg.updater_already_current",
@@ -2242,6 +2252,10 @@ impl U<'_> {
         let kit_s = kit.display().to_string();
         let log_s = self.log.display().to_string();
         let kb_engine = bundle.join(&self.c.member_engine);
+        let plugin_src = newplug.clone().unwrap_or_else(|| bundle.join(&self.c.kit_plugin));
+        if !self.materialize(new_engine, &plugin_src) {
+            return 1;
+        }
         if sha256_file(new_engine).as_deref() == sha256_file(&kb_engine).as_deref()
             && kb_engine.exists()
         {
@@ -2287,9 +2301,6 @@ impl U<'_> {
                 &[("stage", &stage.display().to_string())],
             );
         }
-        let plugin_src = newplug
-            .clone()
-            .unwrap_or_else(|| bundle.join(&self.c.kit_plugin));
         if copy_tree(&plugin_src, &stage.join(&self.c.kit_plugin)).is_err() {
             let key = if newplug.is_some() {
                 "msg.updater_live_cannot_copy_plugin"
@@ -2324,6 +2335,9 @@ impl U<'_> {
                 ],
             ),
         );
+        if !self.materialize(new_engine, &stage.join(&self.c.kit_plugin)) {
+            return 1;
+        }
         if !self.install_lock() {
             return 1;
         }

@@ -37,6 +37,8 @@ pub const PRISTINE_STORE_DIR: &str = "defaults.pristine.d/objects";
 pub const LKG_STAMP: &str = "STAMP";
 /// The index file inside the defaults directory.
 pub const INDEX_FILE: &str = "index.toml";
+/// The defaults file containing the CLI help protocol, needed before startup maintenance can write.
+pub const ENGINE_FILE: &str = "engine.toml";
 /// Environment variables naming the plugin root, in order of precedence.
 pub const ROOT_ENVS: &[&str] = &["AH_ENGINE_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT"];
 /// The installed thin client (`ah-hook`), relative to the home directory: what the doctor hands over to when the defaults cannot load
@@ -55,6 +57,10 @@ pub const CACHE_FILE: &str = "defaults.cache";
 pub const ERROR_FILE: &str = "defaults.error";
 /// Bootstrap telemetry for defaults failures before any configured event-log path can be loaded.
 pub const DEFAULTS_EVENT_FILE: &str = "defaults.events.log";
+/// Stable serialization lock for failure records, available before settings can load.
+pub const DEFAULTS_EVENT_LOCK_FILE: &str = "defaults.events.lock";
+/// A structured stderr line identifying an unavailable verified defaults source.
+pub const DEFAULTS_UNAVAILABLE_MARKER: &str = "defaults_no_pristine";
 /// The install record, needed before defaults can be read (matches `routine.state_file`).
 pub const INSTALL_FILE: &str = "install.json";
 /// The install record field shared by the bootstrap reader and install writer.
@@ -62,9 +68,9 @@ pub const INSTALL_ROOT_FIELD: &str = "plugin_root";
 /// The temporary-file suffix of an atomic write made before any defaults are loaded (the same as the shipped
 /// `atomic.tmp_suffix`; a test keeps them equal).
 pub const TMP_SUFFIX: &str = ".tmp";
-/// The exit code that tells the reliability wrapper "the engine cannot answer, run the Node hooks" (the wrapper's protocol; it equals
-/// the shipped `dispatch.defer_exit`, which a test keeps true). It is used when no defaults can be loaded, i.e. exactly when no
-/// shipped setting can be read.
+/// The exit code handing an unanswered call back to the launcher (equal to the shipped `dispatch.defer_exit`).
+/// Missing verified defaults also emit [`DEFAULTS_UNAVAILABLE_MARKER`], allowing the launcher to reject that invocation.
+/// A plain deferral follows the launcher's existing unreachable-engine policy.
 pub const UNAVAILABLE_EXIT: i32 = 75;
 /// The state directory override (the same variable `env.dir` names in the defaults; a test keeps them equal).
 const STATE_ENV: &str = "AH_ENGINE_DIR";

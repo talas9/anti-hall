@@ -12,6 +12,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_ah-engine");
 
 struct Fixture {
     root: TempDir,
+    state: PathBuf,
 }
 
 impl Fixture {
@@ -26,11 +27,12 @@ impl Fixture {
         for name in manifest.shipped_files().filter(|name| !manifest.pinned_files().any(|pinned| pinned == *name)) {
             std::fs::remove_file(root.join("plugin/engine/defaults.pristine").join(name)).unwrap();
         }
-        Self { root }
+        let state = root.join("state");
+        Self { root, state }
     }
 
     fn state(&self) -> PathBuf {
-        self.root.join("state")
+        self.state.clone()
     }
 
     fn plugin(&self) -> PathBuf {
@@ -64,9 +66,11 @@ impl Fixture {
     }
 
     fn seed(&self) {
+        let materialized = self.command(&["config", "materialize"]).output().unwrap();
+        assert_eq!(materialized.status.code(), Some(0), "{}", String::from_utf8_lossy(&materialized.stderr));
         let out = self.hook();
         assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
-        assert!(self.object("engine.toml").is_file(), "startup must preserve the verified shipped engine.toml");
+        assert!(self.object("engine.toml").is_file(), "explicit materialization must preserve the verified shipped engine.toml");
         std::fs::remove_dir_all(self.state().join(ah_engine::bootstrap::LKG_DIR)).unwrap();
         std::fs::remove_file(self.state().join(ah_engine::bootstrap::CACHE_FILE)).unwrap();
     }
@@ -312,4 +316,188 @@ fn a_valid_harness_edit_without_a_verified_source_keeps_the_owner_bytes_in_harne
     let out = fixture.hook();
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!fixture.events().contains("defaults_no_pristine"), "a missing harness source must not degrade the engine defaults");
+}
+
+#[test]
+fn an_edited_index_cannot_send_a_manifest_file_without_a_verified_source_to_lkg() {
+    let fixture = Fixture::new("edited-index-gap");
+    let relative = "harness/orca.toml";
+    std::fs::write(fixture.plugin().join("engine/defaults").join(relative), "[custom.index_gap]\nvalue = true\ndoc = \"A loaded custom setting.\"\n").unwrap();
+    let index = fixture.plugin().join("engine/defaults/index.toml");
+    let text = std::fs::read_to_string(&index).unwrap();
+    std::fs::write(index, text.replacen("files = [", "files = [\"harness/orca.toml\", ", 1)).unwrap();
+    let output = fixture.hook();
+    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+    for entry in std::fs::read_dir(fixture.state().join(ah_engine::bootstrap::LKG_DIR)).unwrap().flatten() {
+        assert!(!entry.path().join(relative).exists(), "a manifest-listed file without a source entered LKG");
+    }
+    assert!(fixture.events().contains(relative), "the missing source must be reported");
+    let doctor = fixture.command(&["doctor", "--check"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&doctor.stdout).contains(relative), "doctor must name the loaded file");
+}
+
+#[test]
+fn a_cold_no_spawn_hook_never_populates_the_shipped_store() {
+    let fixture = Fixture::new("cold-hook-readonly");
+    let output = fixture.hook();
+    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(!fixture.state().join(ah_engine::bootstrap::PRISTINE_STORE_DIR).exists(), "hook maintenance must not populate the store");
+}
+
+#[test]
+fn unavailable_defaults_preserve_two_distinct_failures_without_policy_or_cache() {
+    let fixture = Fixture::new("failure-history");
+    fixture.break_edited();
+    assert_eq!(fixture.hook().status.code(), Some(75));
+    let log = fixture.state().join(ah_engine::bootstrap::DEFAULTS_EVENT_FILE);
+    let first = std::fs::read_to_string(&log).unwrap();
+    std::fs::write(fixture.plugin().join("engine/defaults/engine.toml"), "[engine\n").unwrap();
+    assert_eq!(fixture.hook().status.code(), Some(75));
+    let both = std::fs::read_to_string(log).unwrap();
+    assert!(both.starts_with(&first), "the first failure must survive the next append");
+    assert_eq!(both.lines().count(), 2);
+}
+
+/// Drive the release installer with a local archive containing the actual engine and launcher.
+fn install_release(fixture: &Fixture) -> Output {
+    let launcher = crate::common::launcher_bin();
+    let version = ah_engine::crate_version();
+    let triple = "x86_64-unknown-linux-gnu";
+    let member = format!("ah-engine-v{version}-{triple}");
+    let release = fixture.root.join("releases").join(format!("ah-engine-v{version}"));
+    let package = fixture.root.join("package");
+    std::fs::create_dir_all(package.join(&member)).unwrap();
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::copy(BIN, package.join(&member).join("ah-engine")).unwrap();
+    std::fs::copy(&launcher, package.join(&member).join("ah-hook")).unwrap();
+    let asset = format!("{member}.tar.gz");
+    let archive = release.join(&asset);
+    assert!(Command::new("tar").arg("-czf").arg(&archive).arg("-C").arg(&package).arg(&member).status().unwrap().success());
+    let sha = ah_engine::hex::sha256_hex(&std::fs::read(&archive).unwrap());
+    let lock = fixture.plugin().join("ah-engine.lock");
+    std::fs::write(&lock, serde_json::json!({"schema": 1, "version": version, "assets": {asset: sha}}).to_string()).unwrap();
+    Command::new(launcher)
+        .arg("--plugin-root").arg(fixture.plugin()).args(["install", "--lock"]).arg(lock)
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HOME", fixture.root.join("home"))
+        .env("AH_ENGINE_DIR", fixture.state())
+        .env("AH_ENGINE_NOSPAWN", "1")
+        .env("AH_WRAPPER_TEST", "1")
+        .env("AH_BOOTSTRAP_UNAME_S", "Linux")
+        .env("AH_BOOTSTRAP_UNAME_M", "x86_64")
+        .env("AH_BOOTSTRAP_LIBC", "gnu")
+        .env("AH_ENGINE_RELEASE_BASE", format!("file://{}", fixture.root.join("releases").display()))
+        .output().unwrap()
+}
+
+#[test]
+fn first_launcher_hook_after_install_uses_the_store_with_no_twins_or_lkg() {
+    let mut fixture = Fixture::new("install-first-hook");
+    fixture.state = fixture.root.join("home/.anti-hall/ah-engine");
+    let installed = install_release(&fixture);
+    assert!(installed.status.success(), "{}", String::from_utf8_lossy(&installed.stderr));
+    assert!(fixture.object("engine.toml").is_file());
+    assert!(!fixture.state().join(ah_engine::bootstrap::LKG_DIR).exists());
+    assert!(!fixture.state().join(ah_engine::bootstrap::CACHE_FILE).exists());
+    fixture.break_edited();
+    let mut child = Command::new(fixture.state().join("bin/ah-hook"))
+        .arg("--plugin-root").arg(fixture.plugin()).arg("Notification")
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HOME", fixture.root.join("home"))
+        .env("AH_ENGINE_DIR", fixture.state())
+        .env("AH_ENGINE_NOSPAWN", "1")
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn().unwrap();
+    child.stdin.take().unwrap().write_all(b"{}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(fixture.events().contains("using the pristine copy"), "the first hook must actually load its verified fallback: {}", fixture.events());
+    assert!(!fixture.events().contains("engine_handed_back"));
+}
+
+#[test]
+fn incomplete_store_rejects_install_before_binaries_or_marker_are_activated() {
+    let fixture = Fixture::new("install-incomplete");
+    let path = fixture.plugin().join("engine/defaults/engine.toml");
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.extend_from_slice(b"\n# complete owner edit without a shipped source\n");
+    std::fs::write(path, bytes).unwrap();
+    let installed = install_release(&fixture);
+    assert!(!installed.status.success(), "an incomplete store must reject installation");
+    assert!(!fixture.state().join("bin/ah-engine").exists());
+    assert!(!fixture.state().join("bin/ah-hook").exists());
+    assert!(!fixture.state().join("bootstrap.installed").exists());
+}
+
+#[test]
+fn explicit_materialization_needs_no_parseable_engine_defaults() {
+    let fixture = Fixture::new("materialize-before-load");
+    fixture.break_edited();
+    let out = fixture.command(&["config", "materialize"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "missing shipped bytes must fail even before defaults can parse");
+    assert!(fixture.object("actions.toml").exists(), "materialization must run before defaults initialization");
+}
+
+#[test]
+fn launcher_blocks_this_hooks_missing_verified_defaults_without_seeding() {
+    for broken_engine in [true, false] {
+        let tag = if broken_engine { "launcher-no-source" } else { "launcher-edited-wire" };
+        let fixture = Fixture::new(tag);
+        let engine = fixture.plugin().join("engine/defaults/engine.toml");
+        let text = std::fs::read_to_string(&engine).unwrap();
+        let table: toml::Table = text.parse().unwrap();
+        assert_eq!(table["launcher"]["defaults_unavailable_marker"]["value"].as_str(), Some(ah_engine::bootstrap::DEFAULTS_UNAVAILABLE_MARKER));
+        if broken_engine {
+            fixture.break_edited();
+        } else {
+            std::fs::write(engine, text.replace("value = \"defaults_no_pristine\"", "value = \"owner_marker\"")).unwrap();
+            std::fs::write(fixture.plugin().join("engine/defaults/limits.toml"), "[[[broken\n").unwrap();
+        }
+        let mut child = Command::new(crate::common::launcher_bin())
+            .arg("--plugin-root").arg(fixture.plugin()).arg("PreToolUse")
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", fixture.root.join("home"))
+            .env("AH_ENGINE_DIR", fixture.state())
+            .env("AH_ENGINE_NOSPAWN", "1")
+            .env("AH_WRAPPER_TEST", "1")
+            .env("AH_ENGINE_BIN", BIN)
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+            .spawn().unwrap();
+        child.stdin.take().unwrap().write_all(b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}").unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "the launcher must block a known unavailable verified source: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!fixture.object("engine.toml").exists());
+        assert!(!fixture.events().contains("engine_handed_back"));
+    }
+}
+
+#[test]
+fn unavailable_defaults_rotate_failure_history_with_verified_health_limits() {
+    let fixture = Fixture::new("failure-policy");
+    let engine: toml::Table = std::fs::read_to_string(fixture.plugin().join("engine/defaults/engine.toml")).unwrap().parse().unwrap();
+    let cap = engine["health"]["log_cap"]["value"].as_integer().unwrap() as usize;
+    let keep = engine["health"]["log_keep_lines"]["value"].as_integer().unwrap() as usize;
+    std::fs::create_dir_all(fixture.state()).unwrap();
+    let log = fixture.state().join(ah_engine::bootstrap::DEFAULTS_EVENT_FILE);
+    std::fs::write(&log, format!("{}\nretained failure\n", "x".repeat(cap))).unwrap();
+    std::fs::write(fixture.plugin().join("engine/defaults/actions.toml"), "[[[broken\n").unwrap();
+    assert_eq!(fixture.hook().status.code(), Some(75));
+    let history = std::fs::read_to_string(log).unwrap();
+    assert!(history.contains("retained failure"), "rotation must retain the old tail before appending");
+    assert!(history.contains("defaults_no_pristine"));
+    assert!(history.lines().count() <= keep + 1);
+}
+
+#[test]
+fn startup_maintenance_help_leaves_an_empty_store_and_state_untouched() {
+    let fixture = Fixture::new("startup-help");
+    let before = snapshot(&fixture.root);
+    for args in [&["config", "materialize", "--help"][..], &["serve", "--help"][..]] {
+        let out = fixture.command(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_unchanged(&fixture.root, &before, "usage must leave the empty state directory untouched");
+    }
 }

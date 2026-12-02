@@ -153,6 +153,13 @@ fn asks_for_help(args: &[String]) -> bool {
     args.iter().take_while(|a| *a != "--").any(|a| flags.contains(&a.as_str()))
 }
 
+fn bootstrap_help(manifest: &defaults::Manifest, args: &[String]) -> Option<bool> {
+    let text = String::from_utf8(manifest.read_fallback(crate::bootstrap::ENGINE_FILE)?).ok()?;
+    let table: toml::Table = text.parse().ok()?;
+    let flags = table.get("cli")?.get("help_flags")?.get("value")?.as_array()?;
+    Some(args.iter().take_while(|arg| *arg != "--").any(|arg| flags.iter().any(|flag| flag.as_str() == Some(arg.as_str()))))
+}
+
 /// Run the command line (arguments after the program name); returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
     let mut p = parse(args);
@@ -177,6 +184,28 @@ pub fn run(args: &[String]) -> i32 {
     if let Some(root) = p.rest.iter().position(|a| a == "--plugin-root").and_then(|i| p.rest.get(i + 1)).filter(|r| !r.is_empty()) {
         crate::bootstrap::set_root_flag(std::path::PathBuf::from(root));
     }
+    let materialize = p.command == "config" && p.rest.first().is_some_and(|arg| arg == "materialize");
+    let mut help = false;
+    if materialize || p.command == "serve" {
+        let cache = crate::bootstrap::cache_path().as_deref().and_then(defaults::cache_root);
+        let manifest = crate::bootstrap::locate_root(cache.as_deref()).and_then(|root| defaults::Manifest::load(&root));
+        let plain_work = p.rest.is_empty() || (materialize && p.rest.len() == 1);
+        // Without a verified help protocol, defer argument-bearing requests to the read-only loader and normal help dispatch.
+        help = manifest.as_ref().and_then(|manifest| bootstrap_help(manifest, &p.rest)).unwrap_or(!plain_work);
+        if !help {
+            let result = manifest.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData)).and_then(|manifest| manifest.materialize());
+            if materialize {
+                return match result {
+                    Ok(()) => 0,
+                    Err(error) => {
+                        eprintln!("{}: {error}", crate::bootstrap::PRISTINE_STORE_DIR);
+                        1
+                    }
+                };
+            }
+            crate::discard::harmless(result); // keep: daemon startup still diagnoses invalid defaults and may use a verified LKG
+        }
+    }
     // commands that only talk to the daemon or print a version need a few settings, not the docs of all of them
     // the status line runs after every turn: like the hook client it reads the snapshot cache instead of parsing every file
     let statusline = p.command == "statusline";
@@ -186,10 +215,10 @@ pub fn run(args: &[String]) -> i32 {
     if hook || statusline || wake_watch || ["version", "status", "ping", "ctl", "stop"].contains(&p.command.as_str()) {
         defaults::use_cache();
     }
-    if hook || statusline || wake_watch || p.command == "serve" {
+    if hook || statusline || wake_watch || (p.command == "serve" && !help) {
         defaults::write_cache_on_load();
     }
-    if p.command == "serve" {
+    if p.command == "serve" && !help {
         defaults::after_load_in_background();
     }
     if hook {
@@ -201,16 +230,11 @@ pub fn run(args: &[String]) -> i32 {
             return crate::doctor::degraded(&p, &e.to_string());
         }
         defaults::report_unavailable(&e);
-        if p.command == "serve" {
+        if p.command == "serve" && !help {
             defaults::log_start_failure(&e);
         }
-        // nothing can be answered without settings: a hook defers to Node through the wrapper, anything else is a plain failure
+        // A hook with a missing verified source emits the bootstrap marker that makes the launcher block this invocation.
         return if hook { crate::bootstrap::UNAVAILABLE_EXIT } else { 70 };
-    }
-    if p.command == "serve"
-        && let Some(manifest) = defaults::root().and_then(|root| defaults::Manifest::load(&root))
-    {
-        crate::discard::harmless(manifest.materialize()); // keep: missing verified objects fail closed in the loader
     }
     // debug mode for this process (the environment variable or the flag); the daemon also follows the config setting
     crate::debug::init(&p.rest);
@@ -654,16 +678,6 @@ fn cmd_config(p: &Parsed) -> i32 {
         return code;
     }
     match p.rest.first().map(String::as_str) {
-        Some("materialize") => {
-            let Some(manifest) = defaults::root().and_then(|root| defaults::Manifest::load(&root)) else { return 1 };
-            match manifest.materialize() {
-                Ok(()) => 0,
-                Err(error) => {
-                    eprintln!("{}: {error}", crate::bootstrap::PRISTINE_STORE_DIR);
-                    1
-                }
-            }
-        }
         None => {
             let mut v = client::ctl_json("config").map(|mut v| {
                 v["from"] = json!("daemon");

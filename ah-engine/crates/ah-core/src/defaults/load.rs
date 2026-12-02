@@ -481,6 +481,11 @@ fn assemble(d: &Dirs, base: Layer, kinds: &HashMap<&str, Kind>, report: &mut Rep
     let mut picks: Vec<Pick> = Vec::new();
     let mut seen: HashMap<String, String> = HashMap::new();
     for file in &files {
+        if d.manifest.as_ref().is_some_and(|m| m.shipped_files().any(|name| name == file) && m.read_fallback(file).is_none())
+            && !report.no_pristine.contains(file)
+        {
+            report.no_pristine.push(file.clone());
+        }
         let (rows, from, text) = match d.rows(base, base_dir, file) {
             Ok((text, rows)) => (rows, base, Some(text)),
             // a file the edited copy does not have at all: its settings are missing ones, taken from the pristine copy below
@@ -607,8 +612,8 @@ pub fn load_from(root: &Path, lkg_base: Option<&Path>, prev: Option<&Data>) -> R
     let kinds: HashMap<&str, Kind> = super::required().iter().copied().collect();
     let engine_files = [Layer::Pristine, Layer::Edited, Layer::Lkg]
         .into_iter()
-        .find_map(|layer| d.dir(layer).and_then(|dir| d.files(layer, dir).ok()))
-        .unwrap_or_default();
+        .flat_map(|layer| d.dir(layer).and_then(|dir| d.files(layer, dir).ok()).unwrap_or_default())
+        .collect::<std::collections::BTreeSet<_>>();
     let no_pristine: Vec<String> = d
         .manifest
         .as_ref()
@@ -912,9 +917,6 @@ pub fn heal_line(h: &Healed) -> (&'static str, &'static str, String) {
 /// engine degraded, `health.degraded_kinds`), missing settings are healed (or, in a version-controlled checkout, reported
 /// with the command that adds them), and the last-known-good copy is kept.
 pub fn after(report: &Report, root: &Path) {
-    if let Some(manifest) = super::Manifest::load(root) {
-        crate::discard::harmless(manifest.materialize_missing_twins()); // keep: unavailable shipped bytes remain absent and fail closed
-    }
     for file in &report.no_pristine {
         crate::health::log_event("defaults_no_pristine", "no_pristine", &super::render("defaults_load.msg_no_pristine", &[("file", file)]));
     }
@@ -1209,6 +1211,29 @@ pub fn log_start_failure(e: &DefaultsError) {
     }
 }
 
+/// Recover the event-log policy without initializing defaults, which may be the failed operation.
+/// A previously validated snapshot remains useful; otherwise only manifest-verified bytes supply limits.
+fn unavailable_log_policy() -> Option<(u64, usize, usize)> {
+    if let Some(snap) = bootstrap::cache_path().and_then(|p| Lazy::open_stale(&p)) {
+        let num = |key| snap.find(key).and_then(|e| e.value.as_integer()).and_then(|n| u64::try_from(n).ok());
+        if let (Some(cap), Some(keep), Some(text)) = (num("health.log_cap"), num("health.log_keep_lines"), num("health.event_text_max")) {
+            return Some((cap, usize::try_from(keep).ok()?, usize::try_from(text).ok()?));
+        }
+    }
+    let root = bootstrap::locate_root(None)?;
+    let manifest = super::Manifest::load(&root)?;
+    for file in manifest.shipped_files() {
+        let Some(bytes) = manifest.read_fallback(file) else { continue };
+        let Some(table) = std::str::from_utf8(&bytes).ok().and_then(|text| text.parse::<toml::Table>().ok()) else { continue };
+        let Some(health) = table.get("health").and_then(toml::Value::as_table) else { continue };
+        let num = |key| health.get(key).and_then(|v| v.get("value")).and_then(toml::Value::as_integer).and_then(|n| u64::try_from(n).ok());
+        if let (Some(cap), Some(keep), Some(text)) = (num("log_cap"), num("log_keep_lines"), num("event_text_max")) {
+            return Some((cap, usize::try_from(keep).ok()?, usize::try_from(text).ok()?));
+        }
+    }
+    None
+}
+
 /// Note why no defaults could be loaded where an operator can find it: the event log needs the very settings that are
 /// missing, so this is one line in `defaults.error` in the state directory (overwritten each time) and the same on stderr.
 pub fn report_unavailable(e: &DefaultsError, writable: bool) {
@@ -1219,18 +1244,25 @@ pub fn report_unavailable(e: &DefaultsError, writable: bool) {
     let ppid = unsafe { libc::getppid() };
     let line = format!("ah-engine: defaults unavailable: {e}\tpid={} ppid={ppid} argv={argv:?} cwd={cwd:?}", std::process::id());
     crate::discard::harmless(writeln!(std::io::stderr(), "{line}")); // keep: a closed stderr leaves nobody to tell
-    if writable
-        && let Some(p) = bootstrap::state_dir().map(|d| d.join(bootstrap::ERROR_FILE))
-    {
+    if !e.no_pristine.is_empty() {
+        crate::discard::harmless(writeln!(std::io::stderr(), "{}", bootstrap::DEFAULTS_UNAVAILABLE_MARKER)); // keep: the detailed diagnostic above also names each missing source
+    }
+    if writable && let Some(p) = bootstrap::state_dir().map(|d| d.join(bootstrap::ERROR_FILE)) {
         crate::discard::harmless(crate::limits::ensure_private_dir(p.parent().unwrap_or(Path::new(".")))); // keep: the write that follows fails too and the stderr line stands
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let style = crate::atomic::Style { bootstrap: true, ..crate::atomic::Style::default() };
         if !e.no_pristine.is_empty()
             && let Some(parent) = p.parent()
         {
+            let policy = unavailable_log_policy();
             let detail = e.to_string().split_whitespace().collect::<Vec<_>>().join(" ");
+            let detail = policy.map_or(detail.clone(), |(_, _, max)| detail.chars().take(max).collect());
             let event = format!("{}\tdefaults_no_pristine\tno_pristine\t{detail}\n", now.saturating_mul(1000));
-            crate::discard::harmless(crate::atomic::write_styled(parent.join(bootstrap::DEFAULTS_EVENT_FILE), event, style)); // keep: defaults.error and stderr also record the failure
+            crate::discard::harmless(crate::health::append_defaults_failure(
+                &parent.join(bootstrap::DEFAULTS_EVENT_FILE),
+                &event,
+                policy.map(|(cap, keep, _)| (cap, keep)),
+            )); // keep: defaults.error and stderr also record the failure
         }
         crate::discard::harmless(crate::atomic::write_styled(p, format!("{now} {line}\n"), style)); // keep: the same line already went to stderr
     }

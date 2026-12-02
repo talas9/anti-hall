@@ -54,6 +54,8 @@ pub const NUMS: &[(&str, u64)] = &[
 ];
 
 pub const STRS: &[(&str, &str)] = &[
+    // Fixed wire bytes shared with ah-core bootstrap, independent of editable launcher settings.
+    ("launcher.defaults_unavailable_marker", "defaults_no_pristine"),
     ("msg.launcher_st_unusable", "unusable: {files}"),
     ("msg.launcher_st_missing", "missing or wrong type: {keys}"),
     ("msg.launcher_st_incoherent", "incoherent: {rules}"),

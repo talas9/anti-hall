@@ -170,11 +170,15 @@ fn trim_log(p: &std::path::Path) {
     if let Ok(t) = std::fs::read_to_string(p)
         && t.len() as u64 > defaults::num("health.log_cap")
     {
-        let keep: Vec<&str> = t.lines().rev().take(defaults::num("health.log_keep_lines") as usize).collect::<Vec<_>>().into_iter().rev().collect();
-        if let Err(e) = crate::atomic::write(p, keep.join("\n") + "\n") {
+        let keep = log_tail(&t, defaults::num("health.log_keep_lines") as usize);
+        if let Err(e) = crate::atomic::write(p, keep + "\n") {
             crate::discard::harmless(std::io::stderr().write_all(event_line("health", "log_trim_failed", &e.to_string()).as_bytes())); // keep: a closed pipe leaves nobody to tell
         }
     }
+}
+
+fn log_tail(text: &str, keep: usize) -> String {
+    text.lines().rev().take(keep).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")
 }
 
 fn append_event_line(line: &str) -> std::io::Result<()> {
@@ -186,6 +190,32 @@ fn append_to(p: &std::path::Path, line: &str) -> std::io::Result<()> {
     let lock = log_lock(p);
     // an unlockable log is still appended to, only unordered against a trim
     let _shared = lock.as_ref().is_some_and(|l| flock(l, libc::LOCK_SH));
+    std::fs::OpenOptions::new().create(true).append(true).open(p)?.write_all(line.as_bytes())
+}
+
+/// Append a bootstrap diagnostic with limits recovered independently of a running defaults snapshot.
+/// Without a recoverable policy, retain a previous and current record as recovery slots.
+pub(crate) fn append_defaults_failure(p: &std::path::Path, line: &str, policy: Option<(u64, usize)>) -> std::io::Result<()> {
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(p.with_file_name(crate::bootstrap::DEFAULTS_EVENT_LOCK_FILE))?;
+    if !flock(&lock, libc::LOCK_EX) {
+        return Err(std::io::Error::last_os_error());
+    }
+    let keep = match policy {
+        Some((cap, keep)) if std::fs::metadata(p).is_ok_and(|m| m.len() > cap) => Some(keep),
+        Some(_) => None,
+        None => Some(1), // recovery layout: previous record followed by the current record
+    };
+    if let Some(keep) = keep {
+        let old = match std::fs::read_to_string(p) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e),
+        };
+        let retained = log_tail(&old, keep);
+        let content = if retained.is_empty() { line.to_string() } else { format!("{retained}\n{line}") };
+        let style = crate::atomic::Style { bootstrap: true, ..crate::atomic::Style::default() };
+        return crate::atomic::write_styled(p, content, style);
+    }
     std::fs::OpenOptions::new().create(true).append(true).open(p)?.write_all(line.as_bytes())
 }
 
@@ -1520,6 +1550,32 @@ mod tests {
         assert!(beat(start, "/old/place/ah-engine (deleted)").names_running(), "another exe path, same generation");
         assert!(beat(start, "").names_running(), "an unrecorded exe, same generation");
         assert!(!beat(start + 1, "/old/place/ah-engine").names_running(), "another start time is another generation");
+    }
+
+    #[test]
+    fn defaults_failures_append_and_rotate_using_the_recovered_policy() {
+        let dir = crate::testtmp::path(format!("ah-defaults-failures-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("defaults.events.log");
+        std::fs::write(&log, "first\n").unwrap();
+        append_defaults_failure(&log, "second\n", Some((20, 1))).unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "first\nsecond\n");
+        append_defaults_failure(&log, "third\n", Some((1, 1))).unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "second\nthird\n");
+        crate::discard::harmless(std::fs::remove_dir_all(dir));
+    }
+
+    #[test]
+    fn defaults_failures_keep_previous_and_current_without_any_policy_source() {
+        let dir = crate::testtmp::path(format!("ah-defaults-failures-recovery-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("defaults.events.log");
+        std::fs::write(&log, "first\n").unwrap();
+        append_defaults_failure(&log, "second\n", None).unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "first\nsecond\n");
+        append_defaults_failure(&log, "third\n", None).unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "second\nthird\n");
+        crate::discard::harmless(std::fs::remove_dir_all(dir));
     }
 
     #[test]

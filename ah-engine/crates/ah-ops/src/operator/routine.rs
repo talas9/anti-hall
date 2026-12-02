@@ -1149,11 +1149,15 @@ fn do_install(
     head: Value,
 ) -> (Done, Value) {
     // Keep the incoming bytes before a live tree overlay can replace them. Check/dry-run exits before this write.
-    let sources = src.tree.iter().chain(tg.roots.iter());
+    let sources: Vec<&PathBuf> = match &src.tree {
+        Some(tree) => vec![tree],
+        None => tg.roots.iter().collect(),
+    };
     for root in sources {
-        if let Some(manifest) = defaults::Manifest::load_with_store(root, Some(tg.state.join(crate::bootstrap::PRISTINE_STORE_DIR)))
-            && let Err(e) = manifest.materialize()
-        {
+        let materialized = defaults::Manifest::load_with_store(root, Some(tg.state.join(crate::bootstrap::PRISTINE_STORE_DIR)))
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData))
+            .and_then(|manifest| manifest.materialize());
+        if let Err(e) = materialized {
             log.say(defaults::render("routine.msg_stage_failed", &[("path", &root.display()), ("why", &e)]));
             return (Done::Failed, head);
         }

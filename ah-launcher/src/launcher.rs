@@ -1471,6 +1471,14 @@ impl L {
                 write_out(&out, &err);
                 c
             }
+            Run::Exited { code, err, .. }
+                if code == defer
+                    && err.split(|byte| *byte == b'\n').any(|line| builtin::text("launcher.defaults_unavailable_marker").is_some_and(|marker| line == marker.as_bytes())) =>
+            {
+                self.log_line("defaults_unavailable");
+                write_out(b"", &err);
+                2
+            }
             Run::Exited { code, .. } if code == defer => self.handed_back(),
             Run::Exited {
                 code,
