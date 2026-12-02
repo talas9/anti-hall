@@ -51,7 +51,7 @@ pub fn registry(state_dir: Option<&std::path::Path>) -> std::sync::Arc<crate::ha
 
 #[cfg(any(test, feature = "test-hooks"))]
 thread_local! {
-    static TEST_REGISTRY: RefCell<Option<std::sync::Arc<crate::harness::Registry>>> = const { RefCell::new(None) };
+    static TEST_REGISTRY: RefCell<Option<std::sync::Arc<crate::harness::Registry>>> = Default::default();
 }
 
 /// Run `f` with `reg` serving as this thread's harness registry (a test of a held or edited harness file: the shipped files are

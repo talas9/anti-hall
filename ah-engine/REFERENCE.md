@@ -7503,6 +7503,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.gh_missing` | `gh is not on PATH; only the optional PR/CI helpers need it` |  |  | EV-07. |
 | `doctor_msg.git_broken` | `git is on PATH but does not run ({why}) - Fix: xcode-select --install (macOS)...` |  |  | EV-06. Placeholder: {why}. |
 | `doctor_msg.git_missing` | `git is not on PATH; git-aware guards and project detection are off - Fix: ins...` |  |  | EV-05. |
+| `doctor_msg.harness_untrusted` | `harness {name} edited and untrusted: archive/auto-archive/delete/poke held; r...` |  |  | One warning per harness whose loaded file is an edited copy the owner has not trusted (its archive, auto-archive, delete and poke ops are held). Placeholder: {name}. |
 | `doctor_msg.head_audit` | `Action audit` |  |  | The heading of the action audit section (what the acting features did and how often they were wrong). |
 | `doctor_msg.head_central_logs` | `Logs (--logs: recent anti-hall-log entries)` |  |  | Section heading of --logs (the Node doctor's). |
 | `doctor_msg.head_claude` | `Claude Code (claude doctor)` |  |  | Section heading. |
@@ -7513,6 +7514,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.head_environment` | `Environment` |  |  | The heading of the environment section. |
 | `doctor_msg.head_foreign` | `Foreign skill/hook conflict scan` |  |  | The heading of the other-plugins section. |
 | `doctor_msg.head_guards` | `Guard behavior (live self-tests)` |  |  | The heading of the live self-test section. |
+| `doctor_msg.head_harness` | `Harness` |  |  | The heading of the harness trust section (shown only when a loaded harness file is edited and untrusted). |
 | `doctor_msg.head_hooks` | `Hooks (present)` |  |  | The heading of the hooks section. |
 | `doctor_msg.head_install` | `Engine install` |  |  | Section heading. |
 | `doctor_msg.head_integrations` | `Integrations` |  |  | The heading of the notes about companions that are not installed (oh-my-claudecode, the Codex port). |
