@@ -27,9 +27,9 @@ pub struct Desc {
     pub worktree: String,
     /// The session id.
     pub session: String,
-    /// The poke argv (descriptor `nudgeCommand`), when it is an array of strings.
+    /// The legacy descriptor `nudgeCommand`, when it is an array of strings: only an opt-in to the engine's own poke, never run.
     pub nudge: Option<Vec<String>>,
-    /// The escalate argv (descriptor `escalateCommand`).
+    /// The legacy descriptor `escalateCommand`: only noted, never run.
     pub escalate: Option<Vec<String>>,
 }
 

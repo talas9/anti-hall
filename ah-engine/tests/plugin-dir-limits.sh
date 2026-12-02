@@ -15,6 +15,10 @@ headroom_pct=$(val min_headroom_pct)
 case ${headroom_pct:-0} in
   '' | *[!0-9]*) echo "plugin-dir-limits: min_headroom_pct must be a whole number, got '$headroom_pct' (in $cfg)" >&2; exit 2 ;;
 esac
+files_headroom_pct=$(val min_files_headroom_pct)
+case ${files_headroom_pct:-0} in
+  '' | *[!0-9]*) echo "plugin-dir-limits: min_files_headroom_pct must be a whole number, got '$files_headroom_pct' (in $cfg)" >&2; exit 2 ;;
+esac
 headroom=$((max_bytes * ${headroom_pct:-0} / 100))
 if [ -z "$dir" ] || [ -z "$max_files" ] || [ -z "$max_bytes" ]; then
   echo "plugin-dir-limits: cannot read the limits from $cfg" >&2
@@ -24,8 +28,12 @@ fi
 list=$(git -C "$root" ls-files -- "$dir") || { echo "plugin-dir-limits: git ls-files failed in $root" >&2; exit 2; }
 count=$(printf '%s\n' "$list" | grep -c . || true)
 fail=0
+files_headroom=$((max_files * ${files_headroom_pct:-0} / 100))
 if [ "$count" -gt "$max_files" ]; then
   echo "FAIL: $dir has $count git-tracked files, the limit is $max_files" >&2
+  fail=1
+elif [ "$count" -gt $((max_files - files_headroom)) ]; then
+  echo "FAIL: $dir has $count git-tracked files, within $files_headroom of the limit of $max_files: remove files before a new one breaks the plugin directory gate" >&2
   fail=1
 fi
 

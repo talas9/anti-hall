@@ -82,7 +82,7 @@ pub struct Pool {
     checks: HashMap<String, Fingerprint>,
     /// The shared includes (`script.shared_includes`) compiled once into this runtime, by script name, with the file version each
     /// was built from. Every check built on one evaluates its own files inside that module's scope instead of carrying a copy.
-    modules: HashMap<String, (PathBuf, u64, u128)>,
+    modules: HashMap<String, Fingerprint>,
     /// Entries the memory limit unloaded, so a rebuild of one of them is counted as a reload (`script.toml` telemetry).
     evicted: std::collections::HashSet<String>,
     /// What the memory limit did on this runtime so far (the process-wide counters feed telemetry; this one is for tests and `pool_usage`).
@@ -517,9 +517,28 @@ fn resolve(name: &str, home: &str) -> Option<(Fingerprint, Fingerprint)> {
     let includes: Vec<String> = defaults::raw("script.includes").get(name).map(|v| v.strings().into_iter().map(str::to_string).collect()).unwrap_or_default();
     for inc in includes {
         fp.push(ds.iter().find_map(|d| script_id(d, &d.join(format!("{inc}{ext}"))))?);
+        push_module_parts(&ds, ext, &inc, &mut fp)?;
     }
     fp.push(script);
+    push_module_parts(&ds, ext, name, &mut fp)?;
     Some((libs, fp))
+}
+
+/// The extra scripts of shared include `module` (`script.module_parts`), which the engine appends to the module's source: pushed right after
+/// the module's own file, so a change to any of them is a change to the check's fingerprint. `None` when one of them does not exist.
+fn push_module_parts(ds: &[PathBuf], ext: &str, module: &str, fp: &mut Fingerprint) -> Option<()> {
+    for part in module_parts(module) {
+        fp.push(ds.iter().find_map(|d| script_id(d, &d.join(format!("{part}{ext}"))))?);
+    }
+    Some(())
+}
+
+/// The script names `script.module_parts` lists for shared include `module`; none for a script that is not a shared include.
+fn module_parts(module: &str) -> Vec<String> {
+    if !defaults::raw("script.shared_includes").strings().contains(&module) {
+        return Vec::new();
+    }
+    defaults::raw("script.module_parts").get(module).map(|v| v.strings().into_iter().map(str::to_string).collect()).unwrap_or_default()
 }
 
 /// Build the shared context: the host bindings, then the lib files of `libs`. `Err` carries the reason.
@@ -539,14 +558,16 @@ fn load_libs(pool: &Pool, libs: &Fingerprint) -> Result<Context, String> {
 
 /// Evaluate check `name`'s own files `own` in the shared context, inside `script.check_scope`, and register the entry it
 /// defines. `Err` carries the reason (an unreadable file, an exception, no entry function).
-fn load_check(ctx: &Context, modules: &mut HashMap<String, (PathBuf, u64, u128)>, name: &str, own: &Fingerprint, entry: &str) -> Result<bool, String> {
+fn load_check(ctx: &Context, modules: &mut HashMap<String, Fingerprint>, name: &str, own: &Fingerprint, entry: &str) -> Result<bool, String> {
     // a check built on a shared include (`script.shared_includes`, the first of its own files) evaluates the rest inside that
     // include's module scope, compiled once per runtime, instead of carrying its own copy of the include
     let shared = own.first().and_then(|(path, ..)| {
         let stem = path.file_stem()?.to_str()?.to_string();
         defaults::raw("script.shared_includes").strings().contains(&stem.as_str()).then_some(stem)
     });
-    let rest: &[(PathBuf, u64, u128)] = if shared.is_some() { &own[1..] } else { &own[..] };
+    // the module's own file and its parts (`script.module_parts`) come first; the rest is the check's own
+    let module_len = shared.as_deref().map_or(0, |m| 1 + module_parts(m).len()).min(own.len());
+    let rest: &[(PathBuf, u64, u128)] = &own[module_len..];
     let mut src = String::new();
     for (path, _, _) in rest {
         src.push_str(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?);
@@ -563,7 +584,7 @@ fn load_check(ctx: &Context, modules: &mut HashMap<String, (PathBuf, u64, u128)>
         let f: JsValue = match &shared {
             None => c.eval(body).catch(&c).map_err(|e| format!("{name}: {e}"))?,
             Some(module) => {
-                let (eval, fresh) = ensure_module(&c, modules, module, &own[0])?;
+                let (eval, fresh) = ensure_module(&c, modules, module, &own[..module_len])?;
                 compiled = fresh;
                 eval.call((body,)).catch(&c).map_err(|e| format!("{name}: {e}"))?
             }
@@ -582,9 +603,9 @@ fn load_check(ctx: &Context, modules: &mut HashMap<String, (PathBuf, u64, u128)>
 /// include, with live bindings, exactly as if the include were spliced in front of it.
 fn ensure_module<'js>(
     c: &rquickjs::Ctx<'js>,
-    modules: &mut HashMap<String, (PathBuf, u64, u128)>,
+    modules: &mut HashMap<String, Fingerprint>,
     module: &str,
-    file: &(PathBuf, u64, u128),
+    files: &[(PathBuf, u64, u128)],
 ) -> Result<(Function<'js>, bool), String> {
     let reg: rquickjs::Object = match c.globals().get(defaults::text("script.modules_global")) {
         Ok(o) => o,
@@ -594,17 +615,21 @@ fn ensure_module<'js>(
             o
         }
     };
-    if modules.get(module) == Some(file)
+    if modules.get(module).map(Vec::as_slice) == Some(files)
         && let Ok(f) = reg.get::<_, Function>(module)
     {
         return Ok((f, false));
     }
-    let text = std::fs::read_to_string(&file.0).map_err(|e| format!("{}: {e}", file.0.display()))?;
+    let mut text = String::new();
+    for (path, ..) in files {
+        text.push_str(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?);
+        text.push('\n');
+    }
     let scope = defaults::render("script.module_scope", &[("source", &text)]);
     let f: JsValue = c.eval(scope).catch(c).map_err(|e| format!("{module}: {e}"))?;
     let f = f.into_function().ok_or_else(|| defaults::render("script.msg_no_evaluator", &[("module", &module)]))?;
     reg.set(module, f.clone()).map_err(|e| e.to_string())?;
-    modules.insert(module.to_string(), file.clone());
+    modules.insert(module.to_string(), files.to_vec());
     Ok((f, true))
 }
 
