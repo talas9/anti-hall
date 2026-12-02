@@ -59,6 +59,10 @@ fn trust(reg: &Registry, name: &str, json_out: bool) -> i32 {
         eprintln!("{}", defaults::render("harness.trust_unknown", &[("name", &name)]));
         return defaults::num("harness.usage_exit") as i32;
     };
+    if let Some(why) = safety::trust_refusal(h, load::edited_bytes(name).as_deref()) {
+        eprintln!("{why}");
+        return defaults::num("harness.fail_exit") as i32;
+    }
     match safety::trust(h) {
         Ok(_) => {
             print(json_out, &defaults::render("harness.trust_ok", &[("name", &name), ("hash", &h.sha256)]), &json!({"name": name, "sha256": h.sha256}));

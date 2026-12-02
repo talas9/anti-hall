@@ -88,7 +88,7 @@ mod tests {
 
     fn harness(name: &str, extra: &str) -> Harness {
         let text = format!("[harness]\nname = \"{name}\"\nschema_version = 1\n[harness.bin]\nname = \"tcli\"\n[capabilities]\n{extra}cache_key = [\"bin_path\", \"bin_mtime\", \"bin_size\"]\n");
-        Harness { name: name.into(), file: read_text(name, &text).unwrap(), layer: Layer::Edited, sha256: String::new(), pristine_identical: true }
+        Harness { name: name.into(), file: read_text(name, &text).unwrap(), layer: Layer::Edited, sha256: String::new(), pristine_identical: true, rejected: None }
     }
 
     #[test]

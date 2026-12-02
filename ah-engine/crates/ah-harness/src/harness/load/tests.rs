@@ -48,6 +48,8 @@ fn a_broken_edited_file_falls_back_to_its_last_known_good_copy_then_its_pristine
     assert_eq!(reg.notices.len(), 1, "{:?}", reg.notices);
     // the twin answered, so the harness is trusted: a broken edit never holds DevSwarm's automatic ops
     assert!(h.pristine_identical && crate::harness::safety::trusted(h));
+    let (table, auto) = (crate::harness::safety::Table::current(), crate::harness::safety::Caller::Automatic("auto-archive".into()));
+    assert!(crate::harness::safety::admit(&table, h, "workspace.archive", &auto).is_ok(), "an automatic op runs after a pristine fallback");
     // a last-known-good copy (what the last validated edited file was) answers before the pristine twin
     let lkg_base = r.join("lkg");
     let edited_ok = good.replace("state_subdir = \"devswarm\"", "state_subdir = \"devswarm-edited\"");
@@ -59,6 +61,16 @@ fn a_broken_edited_file_falls_back_to_its_last_known_good_copy_then_its_pristine
     let h = second.get("devswarm").unwrap();
     assert_eq!((h.layer, h.file.harness.state_subdir.as_deref()), (Layer::Lkg, Some("devswarm-edited")));
     assert!(!crate::harness::safety::trusted(h), "a last-known-good copy that differs from the twin is not trusted until the owner says so");
+    assert!(crate::harness::safety::admit(&table, h, "workspace.archive", &auto).is_err(), "an automatic op is held after an untrusted fallback");
+    // `harness trust` refuses: the loaded bytes are the last-known-good copy, not the (broken) edited file the owner is looking at
+    let broken = std::fs::read(dirs(&r2).0.join("devswarm.toml")).unwrap();
+    let why = crate::harness::safety::trust_refusal(h, Some(&broken)).expect("refused");
+    assert!(why.contains(Layer::Lkg.code()) && why.contains(h.rejected.as_deref().unwrap()), "{why}");
+    // the edited file loaded: trust records it, unless it changed on disk since it loaded
+    let loaded = first.get("devswarm").unwrap();
+    assert!(crate::harness::safety::trust_refusal(loaded, Some(edited_ok.as_bytes())).is_none());
+    assert!(crate::harness::safety::trust_refusal(loaded, Some(&broken)).is_some());
+    assert!(crate::harness::safety::trust_refusal(loaded, None).is_some());
 }
 
 #[test]
@@ -151,4 +163,48 @@ fn the_validator_refuses_shell_or_path_bins_target_defaults_derive_cycles_and_no
     assert!(bad(&ident("workspace.delete", "[identity]\nworkspace_id = { env = \"X\", fallback_op = \"workspace.delete\", fallback_field = \"id\" }")).contains("not a read op"));
     let take = format!("{}[role]\nchild_when_any = [{{ op = \"msg.take\", field = \"id\", nonnull = true }}]\n", op_file("msg.take", ok_op));
     assert!(bad(&take).contains("not a read op"));
+}
+
+#[test]
+fn a_wait_op_declares_its_wait_and_its_timeout_covers_that_wait_and_unread_keys_are_refused() {
+    crate::defaults::init().unwrap();
+    let bad = |text: &str| read_text("t", text).unwrap_err();
+    let watch = |extra: &str| op_file("msg.watch", &format!("argv = [\"monitor\", \"-t\", \"{{timeout}}\"]\n{extra}"));
+    assert!(bad(&watch("")).contains("wait op needs"));
+    assert!(bad(&watch("wait = { arg = \"nope\", unit_ms = 1000 }")).contains("wait.arg nope"));
+    assert!(bad(&watch("wait = { arg = \"timeout\", unit_ms = 0 }")).contains("unit_ms at least 1"));
+    assert!(read_text("t", &watch("timeout_ms = 200000")).is_ok());
+    // keys the engine does not read yet are refused, not silently ignored
+    assert!(bad(&op_file("msg.peek", "argv = [\"x\"]\nidempotency_flag = \"--retry\"")).contains("unknown field"));
+    assert!(bad(&op_file("msg.peek", "argv = [\"x\"]\nstderr_ignore_json_key = \"_k\"")).contains("unknown field"));
+    // the timeout is the host wait (value x unit) plus the margin, never below the op's own timeout
+    let f = read_text("t", &watch("wait = { arg = \"timeout\", unit_ms = 1000 }")).unwrap();
+    let op = f.ops.get("msg.watch").unwrap();
+    let table = crate::harness::safety::Table::current();
+    let render = |v: &str| crate::harness::render::render(&table, "msg.watch", op, &[("timeout".to_string(), v.to_string())].into(), &[]);
+    let margin = crate::defaults::num("harness.wait_margin_ms");
+    assert_eq!(render("120").unwrap().timeout_ms, 120_000 + margin);
+    assert_eq!(render("1").unwrap().timeout_ms, crate::defaults::num("harness.default_timeout_ms").max(1000 + margin));
+    assert!(render("soon").unwrap_err().1.contains("not a whole number"));
+    // the shipped DevSwarm and Orca watch ops both declare their wait
+    let reg = load_from(&shipped(), None);
+    for name in ["devswarm", "orca"] {
+        assert!(reg.get(name).unwrap().file.ops.get("msg.watch").unwrap().wait.is_some(), "{name}");
+    }
+}
+
+#[test]
+fn sql_column_keys_are_checked_and_short_deny_flags_are_caught_in_bundles() {
+    crate::defaults::init().unwrap();
+    let src = |key: &str| format!("{}[sources.ws]\ndb = [\"/x.db\"]\ntable = \"t\"\ncolumns = {{ \"{key}\" = \"c\" }}\n", op_file("msg.peek", "argv = [\"x\"]"));
+    assert!(read_text("t", &src("id")).is_ok());
+    assert!(read_text("t", &src("i\\\"d")).unwrap_err().contains("ws"));
+    let table = crate::harness::safety::Table { deny: vec!["--force".into(), "-f".into()], ..Default::default() };
+    let d = |a: &[&str]| crate::harness::safety::denied(&table, &a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(d(&["w", "--force"]), Some("--force".into()));
+    assert_eq!(d(&["--force=yes"]), Some("--force=yes".into()));
+    assert_eq!(d(&["-f"]), Some("-f".into()));
+    assert_eq!(d(&["-af"]), Some("-af".into()), "a bundle holding the short flag");
+    assert_eq!(d(&["-fx.txt"]), Some("-fx.txt".into()), "the short flag with its value attached");
+    assert_eq!(d(&["--forced", "-a", "-a1f", "--from"]), None);
 }

@@ -77,6 +77,14 @@ fn op_ok(file: &str, name: &str, op: &Op, f: &File, table: &Table) -> Result<(),
     if op.unavailable || op.derive.is_some() {
         return Ok(());
     }
+    if table.row(name).is_some_and(|r| r.wait) && op.wait.is_none() && op.timeout_ms.is_none() {
+        return Err(defaults::render("harness.err_wait_missing", &[("file", &file), ("op", &name)]));
+    }
+    if let Some(w) = &op.wait
+        && (w.unit_ms == 0 || !op.argv.iter().any(|e| placeholder(e).is_some_and(|(n, _)| n == w.arg)))
+    {
+        return Err(defaults::render("harness.err_wait_arg", &[("file", &file), ("op", &name), ("arg", &w.arg)]));
+    }
     if op.argv.is_empty() {
         return Err(defaults::render("harness.err_argv_empty", &[("file", &file), ("op", &name)]));
     }
@@ -198,7 +206,8 @@ pub fn check(file: &str, name: &str, f: &File, table: &Table) -> Result<(), Stri
     }
     for (src_name, s) in &f.sources {
         ident_ok(file, src_name, &s.table)?;
-        for c in s.columns.values().chain(s.where_eq.keys()).chain(s.order_by.iter()) {
+        // the column keys too: each becomes the quoted `AS "<field>"` of the SELECT
+        for c in s.columns.keys().chain(s.columns.values()).chain(s.where_eq.keys()).chain(s.order_by.iter()) {
             ident_ok(file, src_name, c)?;
         }
     }

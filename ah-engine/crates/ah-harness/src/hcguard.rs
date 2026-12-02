@@ -66,8 +66,9 @@ pub fn declared_in(root: &Path, env: &crate::harness::detect::EnvMap) -> (Vec<St
     let mut names = vec![defaults::text("devswarm_act.hc_bin").to_string()];
     let mut paths: Vec<PathBuf> = Vec::new();
     let (edited, pristine) = crate::harness::load::dirs(root);
-    for dir in [edited, pristine] {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+    let both = [edited, pristine];
+    for dir in &both {
+        let Ok(rd) = std::fs::read_dir(dir) else { continue };
         for e in rd.flatten() {
             // lenient: only [harness.bin] is read, so a file the full schema rejects still declares its CLI
             let Some(b) = std::fs::read_to_string(e.path()).ok().and_then(|t| toml::from_str::<Lenient>(&t).ok()).map(|l| l.harness.bin) else { continue };

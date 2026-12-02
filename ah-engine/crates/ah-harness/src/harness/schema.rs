@@ -268,9 +268,6 @@ pub struct Op {
     /// The lowest host version that has this op.
     #[serde(default)]
     pub min_version: Option<String>,
-    /// A flag the host takes to make a retry idempotent.
-    #[serde(default)]
-    pub idempotency_flag: Option<String>,
     /// How the body is sent.
     #[serde(default)]
     pub body_via: Option<BodyVia>,
@@ -298,9 +295,19 @@ pub struct Op {
     /// The op is computed from another op's output.
     #[serde(default)]
     pub derive: Option<Derive>,
-    /// A JSON key whose lines on stderr are keepalives, not output.
+    /// A wait op: the placeholder holding how long the host waits, so the call's timeout covers that wait.
     #[serde(default)]
-    pub stderr_ignore_json_key: Option<String>,
+    pub wait: Option<Wait>,
+}
+
+/// `wait = { arg, unit_ms }`: the call's timeout is at least the wait (`arg`'s value x `unit_ms`) plus `harness.wait_margin_ms`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Wait {
+    /// The placeholder (without braces) whose value is the host's wait.
+    pub arg: String,
+    /// Milliseconds per unit of that value (1000 for seconds, 1 for milliseconds).
+    pub unit_ms: u64,
 }
 
 /// `derive = { op, count_rows }`.

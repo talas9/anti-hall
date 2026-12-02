@@ -289,7 +289,7 @@ mod tests {
         std::fs::write(home.join("installed.db"), "").unwrap();
         let file = |name: &str, detect: &str| -> crate::harness::Harness {
             let f: File = toml::from_str(&format!("[harness]\nname = \"{name}\"\nschema_version = 1\n[harness.bin]\nname = \"{name}\"\n[detect]\n{detect}\n")).unwrap();
-            crate::harness::Harness { name: name.into(), file: f, layer: crate::harness::Layer::Pristine, sha256: String::new(), pristine_identical: true }
+            crate::harness::Harness { name: name.into(), file: f, layer: crate::harness::Layer::Pristine, sha256: String::new(), pristine_identical: true, rejected: None }
         };
         let reg = Registry { harnesses: vec![file("disk", "file_exists = [\"~/installed.db\"]"), file("live", "env_nonblank = [\"LIVE_ID\"]"), file("also", "env_nonblank = [\"ALSO_ID\"]")], ..Registry::default() };
         let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(bootstrap::HOME_ENV.to_string(), home.display().to_string())]).collect() };

@@ -5,7 +5,7 @@
 # Format: see the header of engine.toml. Nothing here is compiled into the binary.
 
 [cmd.harness]
-doc = "The host-orchestrator seam (harness files in engine/defaults/harness/). `status` lists each harness file: the layer it loaded from (edited, lkg, pristine) or why it is off, whether it is active, trusted and detected for this call, and its resolved CLI path (resolved without running it). `ops` prints the engine-owned safety table (harness_ops.toml): each op's class, the automatic kinds that may reach it and whether it takes passthrough arguments. `trust <name>` is the owner's consent for an edited or user-added harness file: it records the file's hash, so the ops automatic kinds reach run again; any later edit re-arms the hold."
+doc = "The host-orchestrator seam (harness files in engine/defaults/harness/). `status` lists each harness file: the layer it loaded from (edited, lkg, pristine) or why it is off, whether it is active, trusted and detected for this call, and its resolved CLI path (resolved without running it). `ops` prints the engine-owned safety table (harness_ops.toml): each op's class, the automatic kinds that may reach it and whether it takes passthrough arguments. `trust <name>` is the owner's consent for an edited or user-added harness file: it records the file's hash, so the held ops run again (those automatic kinds reach, destructive_read and owner_destructive ops, and identity / role lookups); any later edit re-arms the hold."
 value = { args = "<status|ops|trust <name>>", read_only = false, read_only_args = ["status", "ops"], status = "implemented" }
 
 [harness.sub_status]
@@ -114,6 +114,12 @@ value = "primary"
 doc = "Timeout of an op whose harness file names none."
 value = 15000
 min = 100
+unit = "ms"
+
+[harness.wait_margin_ms]
+doc = "Added to the host wait of a wait op (its `wait` argument x unit_ms) for the call's timeout, so the host can answer after its own wait ends."
+value = 15000
+min = 0
 unit = "ms"
 
 [harness.probe_timeout_ms]
@@ -271,6 +277,18 @@ value = "{file}: op {op}: a stdin body may not also appear in argv"
 doc = "A required placeholder with no value. Placeholders: {op}, {name}."
 value = "op {op}: required value {name} is missing"
 
+[harness.err_wait_missing]
+doc = "A wait op (the safety table marks it `wait`) with neither `wait` nor `timeout_ms`. Placeholders: {file}, {op}."
+value = "{file}: op {op}: a wait op needs a `wait` table (arg, unit_ms) or `timeout_ms`, or the default timeout kills it mid-wait"
+
+[harness.err_wait_arg]
+doc = "A `wait` whose arg is no placeholder of the op's argv, or whose unit_ms is 0. Placeholders: {file}, {op}, {arg}."
+value = "{file}: op {op}: wait.arg {arg} must be a placeholder of argv and unit_ms at least 1"
+
+[harness.err_wait_value]
+doc = "The value of a wait op's wait argument is not a whole number. Placeholders: {op}, {name}, {value}."
+value = "op {op}: wait argument {name} = {value} is not a whole number"
+
 [harness.err_dash]
 doc = "A placeholder value that starts with a dash (it would read as a flag). Placeholders: {op}, {name}."
 value = "op {op}: value of {name} starts with a dash"
@@ -288,8 +306,8 @@ doc = "An op without a row in the engine safety table: never runnable. Placehold
 value = "op {op}: not in the engine safety table (harness_ops.ops); it never runs"
 
 [harness.err_owner_destructive]
-doc = "An owner-destructive op reached by an automatic kind. Placeholders: {op}, {kind}."
-value = "op {op}: owner-destructive, never reachable from the automatic kind {kind}"
+doc = "An owner-destructive op called by anyone but the owner (an agent, a lookup or an automatic kind). Placeholders: {op}, {kind} (the caller)."
+value = "op {op}: owner-destructive, the owner's own request only (caller: {kind})"
 
 [harness.err_auto_kind]
 doc = "An op an automatic kind may not reach. Placeholders: {op}, {kind}."
@@ -398,6 +416,14 @@ value = "harness {name} trusted (sha256 {hash}); any edit re-arms the hold"
 [harness.trust_unknown]
 doc = "`harness trust` for a name with no loaded file. Placeholder: {name}."
 value = "no loaded harness named {name}"
+
+[harness.trust_not_loaded]
+doc = "`harness trust` refused: the copy that loaded is not the edited file on disk, so its hash is not what the owner reviewed. Placeholders: {name}, {layer}, {detail}."
+value = "harness {name}: trust not recorded: the {layer} copy is loaded, not the edited file ({detail}); fix the edited file so it loads, then trust it"
+
+[harness.trust_stale]
+doc = "The {detail} of harness.trust_not_loaded when the edited file is missing or changed since it loaded."
+value = "the edited file is missing or changed since it loaded"
 
 [harness.trust_failed]
 doc = "`harness trust` could not write its record. Placeholder: {err}."

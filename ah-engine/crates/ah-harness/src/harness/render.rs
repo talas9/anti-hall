@@ -82,5 +82,13 @@ pub fn render(table: &Table, name: &str, op: &Op, args: &BTreeMap<String, String
         return Err(refuse("harness.err_denied", &[("arg", &bad)]));
     }
     let stdin = op.body_via.map(|BodyVia::Stdin| args.get(defaults::text("harness.body_arg")).cloned().unwrap_or_default());
-    Ok(Rendered { argv, stdin, timeout_ms: op.timeout_ms.unwrap_or_else(|| defaults::num("harness.default_timeout_ms")) })
+    let mut timeout_ms = op.timeout_ms.unwrap_or_else(|| defaults::num("harness.default_timeout_ms"));
+    // a wait op: the host waits as long as its wait argument says, so the call may not be killed before that wait ends
+    if let Some(w) = &op.wait
+        && let Some(v) = value(&w.arg)?
+    {
+        let units: u64 = v.trim().parse().map_err(|_| refuse("harness.err_wait_value", &[("name", &w.arg), ("value", &v)]))?;
+        timeout_ms = timeout_ms.max(units.saturating_mul(w.unit_ms).saturating_add(defaults::num("harness.wait_margin_ms")));
+    }
+    Ok(Rendered { argv, stdin, timeout_ms })
 }
