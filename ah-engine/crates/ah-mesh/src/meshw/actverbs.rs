@@ -1205,30 +1205,15 @@ pub fn archive_request(inv: &Inv, a: &Args) -> R<Answer> {
 
 // ---- nudge --------------------------------------------------------------------------------------------------------------
 
-/// `defaultFireCommand(argv)`: run a descriptor-supplied argv verbatim, detached, nothing captured. A missing or empty argv, or
-/// one that holds anything but strings, runs nothing; a command that cannot start is not an error (best effort, as Node's).
-fn fire_command(inv: &Inv, argv: Option<&OVal>) {
-    use std::os::unix::process::CommandExt;
-    let Some(OVal::Arr(items)) = argv else { return };
-    let words: Vec<&str> = items.iter().filter_map(|x| if let OVal::Str(t) = x { Some(t.as_str()) } else { None }).collect();
-    if words.is_empty() || words.len() != items.len() {
-        return;
-    }
-    let mut cmd = std::process::Command::new(words[0]);
-    cmd.args(&words[1..])
-        .env_clear()
-        .envs(&inv.env)
-        .current_dir(&inv.cwd)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .process_group(0);
-    if let Ok(mut child) = cmd.spawn() {
-        // reaped off to the side so the poke never waits for it and never leaves a zombie behind
-        crate::discard::harmless(std::thread::Builder::new().name(defaults::text("devswarm_cli.act_reap_thread").to_string()).spawn(move || {
-            crate::discard::harmless(child.wait()); // keep: the poke is one-way, its exit means nothing here
-        }));
-    }
+/// The poke of `nudge <id>`: the engine's own template for this id ([`crate::dsact::pokecmd::poke_argv`]), run as the configured
+/// hivecontrol (through the hivecontrol guard), bounded, its output discarded. A descriptor's command fields are never run.
+/// Whether a poke was started; a command that fails is not an error (best effort, as Node's).
+fn fire_poke(inv: &Inv, id: &str) -> bool {
+    use crate::dsact::runner::{RunSpec, Runner};
+    let Some(args) = crate::dsact::pokecmd::poke_argv(id) else { return false };
+    let spec = RunSpec { bin: None, args, cwd: Some(inv.cwd.clone()), timeout_ms: defaults::num("devswarm_act.hc_timeout_ms"), ..RunSpec::default() };
+    let _poked = crate::dsact::runner::System::configured().run(&spec); // keep: the poke is one-way, its result means nothing here
+    true
 }
 
 /// `pokeOrEscalate(descriptor, verdict, { home, now })` (`recovery.js`) for one workspace: a poke while the budget lasts, else the
@@ -1248,8 +1233,17 @@ fn poke_or_escalate(inv: &Inv, id: &str, desc: &OVal) -> OVal {
     let attempts = finite("nudgeAttempts").unwrap_or(0.0);
     let cooldown_elapsed = finite("nudgedAt").is_none_or(|t| now as f64 - t >= defaults::num("devswarm_cli.act_nudge_cooldown_ms") as f64);
     let mut out = Obj::default();
-    if desc.get("nudgeCommand").is_some_and(OVal::truthy) && attempts < defaults::num("devswarm_cli.act_nudge_max_attempts") as f64 && cooldown_elapsed {
-        fire_command(inv, desc.get("nudgeCommand"));
+    // the descriptor's command fields only opt the workspace in to the engine's poke; their content is never run
+    let keys = defaults::raw("devswarm_wire.desc_keys");
+    let (nudge_key, escalate_key) = (keys.str_field("nudge"), keys.str_field("escalate"));
+    let field = |k: &str| desc.get(k).is_some_and(|v| matches!(v, OVal::Arr(a) if !a.is_empty()));
+    let legacy: Vec<&str> = [nudge_key, escalate_key].into_iter().filter(|k| field(k)).collect();
+    crate::dsact::pokecmd::note_legacy(&inv.home, id, &legacy, now);
+    if field(nudge_key)
+        && attempts < defaults::num("devswarm_cli.act_nudge_max_attempts") as f64
+        && cooldown_elapsed
+        && fire_poke(inv, id)
+    {
         verdict::mirror_poke(&inv.home, id, attempts as u64 + 1, now);
         out.put("action", s(defaults::text("devswarm_cli.act_nudge_word_nudged"))).put("attempt", n(attempts + 1.0)).put("nudgeError", OVal::Null);
         return out.done();
@@ -1259,7 +1253,6 @@ fn poke_or_escalate(inv: &Inv, id: &str, desc: &OVal) -> OVal {
         prev.as_ref().and_then(|p| p.get("status")).and_then(serde_json::Value::as_str) == Some(defaults::text("devswarm_sup.status_escalated"));
     let last_error = prev.as_ref().and_then(|p| p.get("lastNudgeError")).and_then(|v| v.as_str().filter(|t| !t.is_empty())).map(str::to_string);
     verdict::mirror_escalate(&inv.home, id, now);
-    fire_command(inv, desc.get("escalateCommand"));
     if !was_escalated && let Some(OVal::Str(wt)) = desc.get("worktreePath").filter(|w| w.truthy()) {
         // only on the transition into escalated; a notice that cannot be built (the parent is the child itself) is simply none
         crate::discard::harmless(verdict::notify_parent(&inv.home, &inv.env, wt, id, finite("staleSince"), now)); // keep: Node's notify is fail-open
@@ -1271,7 +1264,8 @@ fn poke_or_escalate(inv: &Inv, id: &str, desc: &OVal) -> OVal {
     out.done()
 }
 
-/// `nudge <id>`: poke a stale workspace (or escalate it), through its descriptor's own commands.
+/// `nudge <id>`: poke a stale workspace through the engine's own poke template (or escalate it); a descriptor's command fields
+/// are never run.
 pub fn nudge(inv: &Inv, a: &Args) -> R<Answer> {
     let given = a.positionals.get(1).map(String::as_str).unwrap_or("");
     if !is_safe_id(given) {
@@ -1338,5 +1332,34 @@ mod tests {
         assert!(!is_primary_label("primary-0123ABCD"));
         assert!(!is_primary_label("primary-0123abc"));
         assert!(!is_primary_label("child-1"));
+    }
+
+    #[test]
+    fn the_nudge_verb_never_runs_a_command_taken_from_a_descriptor() {
+        defaults::init().unwrap();
+        defaults::set_overlay(&[]); // the shipped (empty) poke template
+        let home = std::env::temp_dir().join(format!("ah-nudge-verb-{}", std::process::id()));
+        let _gone = std::fs::remove_dir_all(&home); // keep: a fresh scratch dir
+        std::fs::create_dir_all(&home).unwrap();
+        let marker = home.join("descriptor-command-ran");
+        let script = home.join("mark.sh");
+        std::fs::write(&script, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let s_ = script.to_string_lossy().to_string();
+        let desc = OVal::Obj(vec![
+            ("id".into(), s("ws-1")),
+            ("nudgeCommand".into(), OVal::Arr(vec![s(&s_)])),
+            ("escalateCommand".into(), OVal::Arr(vec![s(&s_)])),
+        ]);
+        let inv = Inv { home: home.clone(), write_home: home.clone(), env: Default::default(), cwd: home.to_string_lossy().into(), now: 1_000_000, stdin: None, store_override: None };
+        let first = poke_or_escalate(&inv, "ws-1", &desc).stringify();
+        let again = poke_or_escalate(&inv, "ws-1", &desc).stringify();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!marker.exists(), "the descriptor's program never ran: {first} / {again}");
+        assert!(first.contains(defaults::text("devswarm_cli.act_nudge_word_escalate")), "no poke template shipped: it escalates: {first}");
+        let log = std::fs::read_to_string(crate::meshw::idlock::devswarm_root(&home).join(defaults::text("devswarm_act.legacy_command_log"))).unwrap();
+        assert_eq!(log.lines().count(), 1, "noted once: {log}");
+        assert!(!log.contains("mark.sh"), "the record names the fields, never their content: {log}");
+        let _gone = std::fs::remove_dir_all(&home); // keep: scratch cleanup
     }
 }
