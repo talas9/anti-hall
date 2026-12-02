@@ -9122,6 +9122,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `webapi.msg_audit_not_written` | `audit not written: {err}` |  |  | The note a settings or rules change carries when its audit row could not be written and no other note exists. Placeholder: err. |
 | `webapi.msg_audit_not_written_after` | `{note}; audit not written: {err}` |  |  | The note when the audit row could not be written and the change already carries a note. Placeholders: note (the existing note), err. |
 
+### script.toml / doctor_msg
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `doctor_msg.head_stale_lib` | `Script overrides` |  |  | Heading of the doctor section on owner override lib files the engine skips. |
+| `doctor_msg.stale_lib` | `{path} is skipped: the plugin merged that module into its shipped lib files. ...` |  |  | An owner override lib file is named after a module the plugin merged into its shipped lib files, so the engine skips it. Placeholders: {path}, {shipped}. |
+
 ### script.toml / script
 
 | Key | Default | Env override | Unit | What it is |
@@ -9151,6 +9158,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `script.idle_free_ms` | `60000` |  | ms | A worker whose script interpreter has not been called for this long, and that has nothing queued, frees the interpreter (its heap goes back to the allocator; the next scripted call rebuilds it from the plugin's files, a cold call). Bounds the memory the script pool holds when the load is bursty. 0 = never free. |
 | `script.includes` | `16 entries` |  |  | Scripts a check script builds on: check name to the names of other scripts in the logic directory, loaded as libraries (after the shared helpers, before the check's own script, which then defines the entry). A listed script that does not exist makes the check's script unavailable. |
 | `script.lib_dir` | `lib` |  |  | Sub-directory (of both the shipped and the override directory) whose `*.js` files are evaluated, in file-name order, before a check script. |
+| `script.lib_section_close` | ` ====` |  |  | End of the marker line that opens a merged module inside a shipped lib file. |
+| `script.lib_section_open` | `// ==== ` |  |  | Start of the marker line that opens a merged module inside a shipped lib file (`// ==== 55-command-parts ====`); the name after it is the file the module used to be, so an owner override of that name is stale. |
 | `script.lock_max_held` | `2` |  |  | Most cross-process locks (`ah.state.lock`) a script may hold at once in one call. A script that nests two takes them in one fixed order and releases the inner one first. |
 | `script.lock_wait_max_ms` | `5000` |  | ms | Longest wait a script may ask `ah.state.lock` for in place of its group's wait. |
 | `script.logic_dir` | `engine/logic` |  |  | Directory of the shipped check scripts, relative to the plugin root. |
@@ -9168,7 +9177,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `script.msg_not_number` | `{key} is not a number` |  |  | Error a script sees when it asks `ah.cfgNum` for a key whose value is not a number. |
 | `script.msg_scan_cut` | `the request's client stopped waiting during the scan` |  |  | Exception a native transcript scan raises in a script call cut at its request's client deadline; the call then takes its check's failure policy. |
 | `script.msg_settings_unreadable` | `settings file readable only by JavaScript` |  |  | Reason logged (then the failure policy applies) when the settings file holds something only JavaScript can parse. |
-| `script.msg_stale_lib` | `override lib file(s) {files} skipped: no shipped lib file has that name. Dele...` |  |  | Event-log detail (code script_stale_lib_override) when the owner's override directory holds lib files named after no shipped lib file: the engine skips them, because evaluated beside the merged shipped lib files they would redeclare their top-level names and make every scripted check defer. Placeholders: {files}, {shipped}. |
+| `script.msg_stale_lib` | `override lib file(s) {files} skipped: the plugin merged those modules into it...` |  |  | Event-log detail (code script_stale_lib_override) when the owner's override directory holds lib files named after a module the plugin merged into its shipped lib files: the engine skips them, because evaluated beside the merged shipped lib files they would redeclare their top-level names and make every scripted check defer. Placeholders: {files}, {shipped}. |
 | `script.msg_unanswered` | `the check gave no answer` |  |  | Reason logged when a check gave no answer at all (a deferral of any origin) and its failure policy decides. |
 | `script.msg_unknown_key` | `unknown defaults key {key}` |  |  | Error a script sees when it asks `ah.cfg` for a key that is not shipped. |
 | `script.msg_unknown_op` | `unknown file operation {op}` |  |  | Error a script sees when it asks a file operation the host does not have. Placeholder: {op}. |
@@ -14669,12 +14678,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `doctor_msg.head_omc_text` | `Instruction text from another orchestration layer` |  |  | Heading of the doctor section on instruction text that contradicts anti-hall. |
-| `doctor_msg.head_stale_lib` | `Script overrides` |  |  | Heading of the doctor section on owner override lib files the engine skips. |
 | `doctor_msg.head_usage` | `Usage readings` |  |  | Heading of the doctor section on a stale usage snapshot. |
 | `doctor_msg.omc_compact_below` | `OMC's context guard orders /compact from {omc}% but anti-hall blocks compact ...` |  |  | OMC's context guard threshold is below anti-hall's compact-advice cutoff and the defer switch is off. Placeholders: {omc}, {cutoff}. |
 | `doctor_msg.omc_compact_below_deferred` | `OMC's context guard orders /compact from {omc}%, below anti-hall's compact-ad...` |  |  | OMC's context guard threshold is below anti-hall's compact-advice cutoff; anti-hall defers to it. Placeholders: {omc}, {cutoff}. |
 | `doctor_msg.omc_text_line` | `{file}:{line} {why}: {text}` |  |  | One flagged instruction line. Placeholders: {file}, {line} (number), {why}, {text} (the line, cut). |
-| `doctor_msg.stale_lib` | `{path} is skipped: no shipped lib file has that name (the plugin merged its l...` |  |  | An owner override lib file is named after no shipped lib file, so the engine skips it. Placeholders: {path}, {shipped}. |
 | `doctor_msg.usage_stale` | `{path} is {hours} h old: usage readers ignore it (limitConserve.usageSource; ...` |  |  | A usage snapshot the configured source reads is older than ctxbudget.usage_max_stale_ms. Placeholders: {path}, {hours}. |
 
 ### omc_coexist.toml / edit_guard

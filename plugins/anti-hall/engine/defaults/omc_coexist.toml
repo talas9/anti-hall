@@ -288,14 +288,6 @@ doc = "Milliseconds in the hour doctor shows a stale usage snapshot's age in."
 value = 3600000
 unit = "ms"
 
-[doctor_msg.head_stale_lib]
-doc = "Heading of the doctor section on owner override lib files the engine skips."
-value = "Script overrides"
-
-[doctor_msg.stale_lib]
-doc = "An owner override lib file is named after a module the plugin merged into its shipped lib files, so the engine skips it. Placeholders: {path}, {shipped}."
-value = "{path} is skipped: the plugin merged that module into its shipped lib files. Fix: delete it or merge it into one of {shipped}."
-
 [doctor_msg.head_usage]
 doc = "Heading of the doctor section on a stale usage snapshot."
 value = "Usage readings"

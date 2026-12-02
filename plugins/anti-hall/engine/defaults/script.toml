@@ -65,6 +65,14 @@ value = "// ==== "
 doc = "End of the marker line that opens a merged module inside a shipped lib file."
 value = " ===="
 
+[doctor_msg.head_stale_lib]
+doc = "Heading of the doctor section on owner override lib files the engine skips."
+value = "Script overrides"
+
+[doctor_msg.stale_lib]
+doc = "An owner override lib file is named after a module the plugin merged into its shipped lib files, so the engine skips it. Placeholders: {path}, {shipped}."
+value = "{path} is skipped: the plugin merged that module into its shipped lib files. Fix: delete it or merge it into one of {shipped}."
+
 [script.msg_stale_lib]
 doc = "Event-log detail (code script_stale_lib_override) when the owner's override directory holds lib files named after a module the plugin merged into its shipped lib files: the engine skips them, because evaluated beside the merged shipped lib files they would redeclare their top-level names and make every scripted check defer. Placeholders: {files}, {shipped}."
 value = "override lib file(s) {files} skipped: the plugin merged those modules into its shipped lib files. Delete them or merge them into one of: {shipped}"
