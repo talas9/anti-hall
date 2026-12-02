@@ -112,6 +112,18 @@ value = "child"
 doc = "The role name the Primary (and any caller no harness serves) reports (ah.harness.role)."
 value = "primary"
 
+[harness.field_workspace_id]
+doc = "The uniform identity field (ah.harness.identity) that holds the caller's own workspace id: what a child workspace may act on."
+value = "workspace_id"
+
+[harness.field_repo_id]
+doc = "The uniform identity field (ah.harness.identity) that holds the repository id of the caller's session."
+value = "repo_id"
+
+[harness.field_source_branch]
+doc = "The uniform identity field (ah.harness.identity) that holds the source branch of the caller's workspace."
+value = "source_branch"
+
 # ---- running an op ------------------------------------------------------------------------------------------------------
 
 [harness.default_timeout_ms]

@@ -1160,7 +1160,7 @@ function pgWakeLine(ownId, l, home, cwd, now) {
   var valid = function (v) { return typeof v === 'string' && v !== '' && v.split('').every(function (c) { return /[A-Za-z0-9]/.test(c) || extra.indexOf(c) >= 0; }); };
   var id;
   if (ownId !== null && valid(ownId)) id = ownId;
-  else { var b = ah.env.get(ah.cfg('devswarm_role.builder_env')); id = valid(b) ? b : ah.cfg('devswarm_role.id_placeholder'); }
+  else { var b = spawn.ident('harness.field_workspace_id', ah.cfg('devswarm_role.builder_env')); id = valid(b) ? b : ah.cfg('devswarm_role.id_placeholder'); }
   var tick = text.render(ah.cfg('devswarm_role.pg_wake_tick'), { id: id, verb: l.verb }), watch = text.render(ah.cfg('devswarm_role.pg_wake_watch'), { watcher: pgDq(l.bin), wverb: l.wverb });
   return text.render(ah.cfg('devswarm_role.pg_wake_line'), { cli: pgDq(l.bin), verb: l.verb, cron: dwWakeCron(), tick: tick, watch: watch, id: id });
 }
@@ -1293,7 +1293,7 @@ function decide(p, opts, event) {
   if (dwUsableHome() !== null) {
     if (!ah.settings.bool('devswarm_role.sw_parent_gate')) return 'allow';
     if (ah.settings.skipped(ah.cfg('devswarm_role.gate_guard'))) return 'allow';
-    if (!dwActive() || dwNonBlank(ah.cfg('devswarm_role.branch_env'))) return 'allow';
+    if (!dwActive() || spawn.childWorkspace(ah.cfg('devswarm_role.branch_env'))) return 'allow';
   }
   var root = jx.isObj(opts) && typeof opts.plugin_root === 'string' ? opts.plugin_root : ah.env.get(ah.cfg('env.plugin_root'));
   var l = dwLaunchersNative(root, true);
