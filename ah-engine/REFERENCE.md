@@ -16105,6 +16105,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_wait_missing` | `{file}: op {op}: a wait op needs a `wait` table (arg, unit_ms) or `timeout_ms...` |  |  | A wait op (the safety table marks it `wait`) with neither `wait` nor `timeout_ms`. Placeholders: {file}, {op}. |
 | `harness.err_wait_value` | `op {op}: wait argument {name} = {value} is not a whole number` |  |  | The value of a wait op's wait argument is not a whole number. Placeholders: {op}, {name}, {value}. |
 | `harness.events_file` | `harness/events.ndjson` |  |  | One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory. |
+| `harness.events_keep` | `3` |  |  | How many rotated generations of the harness events file are kept. |
+| `harness.events_max_bytes` | `1048576` |  |  | Size past which the harness events file is rotated before an event is appended. |
 | `harness.fail_exit` | `1` |  |  | Exit status of `harness trust` that could not record. |
 | `harness.fallback` | `devswarm` |  |  | The harness a call uses when harness.active is auto and detection finds none (no host marker in the request environment, e.g. a daemon duty): today's DevSwarm behaviour. TODO(#1106): the per-project record of plan §5 replaces this fallback. Empty: no fallback (core anti-hall only). |
 | `harness.field_repo_id` | `repo_id` |  |  | The uniform identity field (ah.harness.identity) that holds the repository id of the caller's session. |
