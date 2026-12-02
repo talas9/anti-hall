@@ -278,3 +278,24 @@ fn an_orca_workspace_path_is_recognised_only_while_orca_is_active() {
     assert!(!for_request_static(&live, &orca).in_workspace(ds_path), "an Orca session does not claim a DevSwarm path");
     assert!(for_request_static(&reg, &ds).in_workspace(ds_path) && !for_request_static(&reg, &ds).in_workspace(orca_path), "DevSwarm keeps its own marker only");
 }
+
+/// #1106: the it binary is isolated from the real home, so every state path the harness resolves (its events file, the
+/// last-known-good base) sits under the scratch `target/test-state`, and a request-time lookup writes nowhere else.
+#[test]
+fn harness_state_paths_sit_under_the_isolated_test_dir_never_the_real_home() {
+    use ah_engine::reqenv::RequestEnv;
+    ah_engine::init();
+    defaults::init().unwrap();
+    let scratch = ah_engine::repo::root().join("target").join("test-state");
+    for (what, p) in [("state_dir", ah_engine::bootstrap::state_dir()), ("lkg_dir", ah_engine::bootstrap::lkg_dir())] {
+        let p = p.unwrap_or_else(|| panic!("{what} unresolved"));
+        assert!(p.starts_with(&scratch), "{what} {} must be under {}", p.display(), scratch.display());
+    }
+    let real = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".anti-hall/ah-engine/harness/events.ndjson"));
+    let before = real.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| (m.len(), m.modified().ok()));
+    // the orca lookup path: an op runs (and is recorded) for this request
+    let env = RequestEnv::from_pairs([("ORCA_AGENT_SESSION_ID", "s-iso"), ("HOME", "/nonexistent-home")]).to_map();
+    let _ = ah_engine::harness::detect::for_request_current(&env);
+    let after = real.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| (m.len(), m.modified().ok()));
+    assert_eq!(before, after, "a harness lookup in a test wrote to the real home's harness events");
+}
