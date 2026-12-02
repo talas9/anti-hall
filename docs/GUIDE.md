@@ -1164,7 +1164,7 @@ otherwise it removes the old anti-hall entry.
 To do cleanup by hand, run `/plugin` to find the install path, then invoke the
 uninstaller directly: `~/.anti-hall/ah-engine/bin/ah-engine uninstall-statusline`.
 
-See `statusline/STATUSLINE.md` for details and how to revert.
+See [`docs/STATUSLINE.md`](STATUSLINE.md) for details and how to revert.
 
 ### Recommended setup: Sonnet main + Opus advisor
 
