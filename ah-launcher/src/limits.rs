@@ -135,7 +135,7 @@ impl Ctr {
 
 thread_local! {
     /// Set while a decision is only peeked at ([`muted`]): its counters are not the call's outcome and must not move.
-    static MUTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static MUTED: std::cell::Cell<bool> = std::cell::Cell::default();
 }
 
 pub fn bump(c: Ctr) {
