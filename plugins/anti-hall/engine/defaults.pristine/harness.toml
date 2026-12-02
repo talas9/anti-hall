@@ -54,6 +54,16 @@ value = "harness/probe-cache.json"
 doc = "One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory."
 value = "harness/events.ndjson"
 
+[harness.events_max_bytes]
+doc = "Size past which the harness events file is rotated before an event is appended."
+value = 1048576
+min = 1
+
+[harness.events_keep]
+doc = "How many rotated generations of the harness events file are kept."
+value = 3
+min = 1
+
 [harness.layer_edited]
 doc = "The word of the editable layer (engine/defaults/harness/)."
 value = "edited"
