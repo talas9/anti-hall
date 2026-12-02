@@ -95,6 +95,18 @@ const ALLOW: &[(&str, &str)] = &[
         "`call_fn`, engine code that is not a hook (the GitHub poller, a statusline segment) reading a rule from a plugin script: there is no request, so the engine process's own settings environment selects the plugin home",
     ),
     (
+        "src/harness/cli.rs",
+        "`run`, the `ah-engine harness status|ops|trust` command-line process: its own environment IS the caller's, reported by `status`; the daemon is not involved (D76)",
+    ),
+    (
+        "src/harness/runner.rs",
+        "`System::spawn` with no request environment (`env` is None): lists the daemon's inherited variables only to REMOVE those that start with a `scrub_env` prefix from the child; no value is read or used. A request-driven spawn passes the forwarded request environment and never reaches this branch",
+    ),
+    (
+        "src/dssup/ingest/monitor.rs",
+        "`child_env`, the DevSwarm drain's monitor child (daemon background duty, no request): the daemon's own process environment plus a HOME override, kept for parity with what the child inherited before the seam (the request-env allowlist would strip what the CLI needs); the op's `scrub_env` still removes the workspace-identity variables",
+    ),
+    (
         "src/dsact/runner.rs",
         "names the daemon's inherited variables to REMOVE from a spawned hivecontrol child (scrub prefixes from config); no value is read or used",
     ),
