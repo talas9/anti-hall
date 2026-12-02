@@ -1214,14 +1214,14 @@ pub fn report_unavailable(e: &DefaultsError, writable: bool) {
     {
         crate::discard::harmless(crate::limits::ensure_private_dir(p.parent().unwrap_or(Path::new(".")))); // keep: the write that follows fails too and the stderr line stands
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let style = crate::atomic::Style { bootstrap: true, ..crate::atomic::Style::default() };
         if !e.no_pristine.is_empty()
             && let Some(parent) = p.parent()
-            && let Ok(mut events) = std::fs::OpenOptions::new().create(true).append(true).open(parent.join(bootstrap::DEFAULTS_EVENT_FILE))
         {
             let detail = e.to_string().split_whitespace().collect::<Vec<_>>().join(" ");
-            crate::discard::harmless(writeln!(events, "{}\tdefaults_no_pristine\tno_pristine\t{detail}", now.saturating_mul(1000)));
+            let event = format!("{}\tdefaults_no_pristine\tno_pristine\t{detail}\n", now.saturating_mul(1000));
+            crate::discard::harmless(crate::atomic::write_styled(parent.join(bootstrap::DEFAULTS_EVENT_FILE), event, style)); // keep: defaults.error and stderr also record the failure
         }
-        let style = crate::atomic::Style { bootstrap: true, ..crate::atomic::Style::default() };
         crate::discard::harmless(crate::atomic::write_styled(p, format!("{now} {line}\n"), style)); // keep: the same line already went to stderr
     }
 }
