@@ -1261,9 +1261,12 @@ pub struct Parsed {
     pub overflow: bool,
 }
 
+/// The words being walked (an unsized slice, named so the field reads `&Words`).
+type Words<'a> = [Word<'a>];
+
 struct Walk<'a> {
     g: &'a Grammar,
-    ws: &'a [Word<'a>],
+    ws: &'a Words<'a>,
     out: Vec<Cand>,
     overflow: bool,
     /// Forks being explored: each is a suspended parent that still has its second reading to run.
@@ -1337,9 +1340,9 @@ fn long_lookup<'r>(r: &WrapperRow, names: &[(&'r Vec<String>, OptClass)], name: 
             }
         }
     }
-    match hits.len() {
-        0 => Look::Absent,
-        1 => Look::Found(hits[0].0, hits[0].1),
+    match hits.as_slice() {
+        [] => Look::Absent,
+        [(k, n)] => Look::Found(*k, n),
         _ => Look::Ambiguous,
     }
 }
@@ -1347,9 +1350,9 @@ fn long_lookup<'r>(r: &WrapperRow, names: &[(&'r Vec<String>, OptClass)], name: 
 /// The index of the next word that is not a redirection, from `i` (a bare operator takes the next word with it). A word is a
 /// redirection by its raw form: a quoted or escaped `>` is a plain word.
 fn skip_redirs(ws: &[Word], mut i: usize) -> usize {
-    while i < ws.len() && is_redir(ws[i].raw) {
+    while let Some(w) = ws.get(i).filter(|w| is_redir(w.raw)) {
         // a bare operator (`> /tmp/x`) takes the next word as its target
-        let bare = redir_split(ws[i].raw).1.is_empty();
+        let bare = redir_split(w.raw).1.is_empty();
         i += 1 + usize::from(bare);
     }
     i
@@ -1429,7 +1432,7 @@ impl Walk<'_> {
     /// Read the option at `st.i`: `Done` (state advanced), `NotOpt`, or `Unsure` (letters before the unsure one are already recorded).
     fn option(&mut self, st: &mut St, row: &WrapperRow) -> Step {
         let ws = self.ws;
-        let w = ws[st.i].text;
+        let Some(w) = ws.get(st.i).map(|w| w.text) else { return Step::NotOpt };
         if w == "-" {
             return match row.dash_alone.as_str() {
                 "flag" => {
@@ -1469,13 +1472,13 @@ impl Walk<'_> {
             }
             return Step::Done;
         }
-        if row.num_opt && w.len() > 1 && w[1..].chars().all(|c| c.is_ascii_digit()) {
+        if row.num_opt && w.len() > 1 && w.get(1..).is_some_and(|d| d.chars().all(|c| c.is_ascii_digit())) {
             st.acc.opts.push(WOpt { name: w.to_string(), val_idx: None, attached: None });
             st.i += 1;
             return Step::Done;
         }
         for (at, c) in w.char_indices().skip(1) {
-            let rest = &w[at + c.len_utf8()..];
+            let rest = w.get(at + c.len_utf8()..).unwrap_or_default();
             let opt = format!("-{c}");
             let Some(k) = class_of_letter(row, c) else { return Step::Unsure(opt) };
             match k {
@@ -1540,10 +1543,10 @@ impl Walk<'_> {
             }
             let Some((at, c)) = found else { return false };
             let i = st.i;
-            for f in w[1..at].chars() {
+            for f in w.get(1..at).unwrap_or_default().chars() {
                 st.acc.opts.push(WOpt { name: format!("-{f}"), val_idx: None, attached: None });
             }
-            self.take(st, row, format!("-{c}"), OptClass::Split, Some(&w[at + c.len_utf8()..]), i);
+            self.take(st, row, format!("-{c}"), OptClass::Split, Some(w.get(at + c.len_utf8()..).unwrap_or_default()), i);
         }
     }
 
@@ -1563,7 +1566,7 @@ impl Walk<'_> {
                     Nest::No => return self.emit(&st, n),
                 }
             }
-            let w = self.ws[st.i].text;
+            let Some(w) = self.ws.get(st.i).map(|w| w.text) else { return };
             if !st.opts_done {
                 if w == "--" {
                     st.opts_done = true;
