@@ -63,6 +63,7 @@ fn git_head(runner: &dyn Runner, dir: &str) -> Option<String> {
         timeout_ms: defaults::num("devswarm_cli.done_git_timeout_ms"),
         cap_bytes: defaults::num("devswarm_cli.ready_git_max_bytes"),
         scrub_env: vec![],
+        stdin: None,
     });
     if r.missing || r.timed_out || r.truncated || r.error.is_some() || r.status != Some(0) {
         return None;

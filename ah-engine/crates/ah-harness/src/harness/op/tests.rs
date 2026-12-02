@@ -1,0 +1,258 @@
+//! Tests of `Harness::op` with a scripted runner: the safety table, the trust gate, rendering, parsing, error kinds and one
+//! telemetry event per op. No process is started (the runner is scripted; the CLI path is a scratch file).
+#![allow(clippy::unwrap_used, clippy::expect_used)] // a test module: a panic is the failure report
+
+use super::*;
+use crate::harness::load::{Harness, Layer, read_text};
+use crate::harness::runner::RunResult;
+use crate::harness::tele::MemSink;
+use std::sync::Mutex;
+
+struct Scripted {
+    reply: RunResult,
+    seen: Mutex<Vec<RunSpec>>,
+}
+
+impl Runner for Scripted {
+    fn run(&self, spec: &RunSpec) -> RunResult {
+        self.seen.lock().unwrap().push(spec.clone());
+        self.reply.clone()
+    }
+}
+
+fn scripted(ok: bool, stdout: &str) -> Scripted {
+    Scripted { reply: RunResult { ok, status: Some(if ok { 0 } else { 1 }), stdout: stdout.into(), ..RunResult::default() }, seen: Mutex::new(Vec::new()) }
+}
+
+const FILE: &str = r#"
+[harness]
+name = "t"
+schema_version = 1
+[harness.bin]
+name = "tcli"
+[ops."msg.peek"]
+target = "{mailbox}"
+argv = ["check", "--peek", "--terminal", "{mailbox}", "--json"]
+parse = { format = "json", ok_when = "ok", rows = "result.messages[]", map = { id = "id", body = "body" } }
+[ops."msg.send"]
+argv = ["send", "--to", "{to}", "--type", "{type?}", "--body-file", "-", "--json"]
+body_via = "stdin"
+parse = { format = "json", ok_when = "ok", warnings = "result.warnings[]", held_when_warning = "recipient_delivery_held" }
+[ops."workspace.archive"]
+target = "{id}"
+argv = ["w", "archive", "{id}"]
+[ops."workspace.delete"]
+target = "{id}"
+argv = ["w", "rm", "{id}"]
+[ops."workspace.create"]
+argv = ["w", "create"]
+strip = ["--from-local"]
+[ops."not.classified"]
+argv = ["anything"]
+[ops."msg.count"]
+derive = { op = "msg.peek", count_rows = true }
+[[errors]]
+json_path = "error.code"
+map = { consumer_fenced = "refused" }
+"#;
+
+/// A harness built from FILE, with its CLI a scratch file on the request PATH.
+fn setup(tag: &str, identical: bool) -> (Harness, EnvMap) {
+    crate::defaults::init().unwrap();
+    let dir = crate::testtmp::path(format!("harness-op-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("tcli"), "").unwrap();
+    let file = read_text("t", FILE).unwrap();
+    let h = Harness { name: format!("t-{tag}-{}", std::process::id()), file, layer: Layer::Edited, sha256: format!("sha-{tag}"), pristine_identical: identical, rejected: None };
+    let env: EnvMap = [("PATH".to_string(), dir.display().to_string())].into();
+    (h, env)
+}
+
+fn req<'a>(op: &'a str, args: &[(&str, &str)], caller: Caller, env: &'a EnvMap) -> Request<'a> {
+    Request { op, args: args.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), passthrough: vec![], caller, env, cwd: None }
+}
+
+#[test]
+fn a_read_renders_whole_elements_parses_rows_and_emits_one_event() {
+    let (h, env) = setup("read", true);
+    let r = scripted(true, r#"{"ok":true,"result":{"messages":[{"id":"m1","body":"hi","extra":1}]}}"#);
+    let sink = MemSink::default();
+    let out = run(&h, &Table::current(), &req("msg.peek", &[("mailbox", "term_1")], Caller::Agent, &env), &r, &sink);
+    assert!(out.ok, "{out:?}");
+    assert_eq!(out.rows, vec![json!({"id": "m1", "body": "hi"})]);
+    let spec = r.seen.lock().unwrap()[0].clone();
+    assert_eq!(spec.args, vec!["check", "--peek", "--terminal", "term_1", "--json"]);
+    assert!(spec.stdin.is_none());
+    let ev = sink.0.lock().unwrap().clone();
+    assert_eq!(ev.len(), 1);
+    assert_eq!((ev[0]["op"].as_str(), ev[0]["outcome"].as_str(), ev[0]["caller"].as_str()), (Some("msg.peek"), Some("ok"), Some("agent")));
+    // a derived count runs the base op and counts its rows
+    let out = run(&h, &Table::current(), &req("msg.count", &[("mailbox", "term_1")], Caller::Agent, &env), &r, &sink);
+    assert_eq!(out.rows, vec![json!({"count": 1})]);
+}
+
+#[test]
+fn a_send_goes_through_stdin_drops_an_absent_optional_flag_and_reads_held_as_ok() {
+    let (h, env) = setup("send", true);
+    let r = scripted(true, r#"{"ok":true,"result":{"warnings":[{"code":"recipient_delivery_held"}]}}"#);
+    let out = run(&h, &Table::current(), &req("msg.send", &[("to", "agent-b"), ("body", "--looks like a flag but is a body")], Caller::Owner, &env), &r, &MemSink::default());
+    assert!(out.ok && out.held && out.kind.is_none(), "{out:?}");
+    let spec = r.seen.lock().unwrap()[0].clone();
+    assert_eq!(spec.args, vec!["send", "--to", "agent-b", "--body-file", "-", "--json"], "the absent --type pair is dropped");
+    assert_eq!(spec.stdin.as_deref(), Some("--looks like a flag but is a body"));
+}
+
+#[test]
+fn refusals_happen_before_any_process_starts() {
+    let (h, env) = setup("refuse", true);
+    let table = Table::current();
+    let r = scripted(true, "{}");
+    let sink = MemSink::default();
+    let kind = |op: &str, args: &[(&str, &str)], caller: Caller| run(&h, &table, &req(op, args, caller, &env), &r, &sink).kind;
+    // a value that reads as a flag, a missing target
+    assert_eq!(kind("workspace.archive", &[("id", "--all")], Caller::Owner), Some(ErrorKind::Refused));
+    assert_eq!(kind("workspace.archive", &[], Caller::Owner), Some(ErrorKind::Refused));
+    // owner-destructive is never automatic; an automatic kind only reaches the ops its row lists
+    assert_eq!(kind("workspace.delete", &[("id", "w1")], Caller::Automatic("auto-archive".into())), Some(ErrorKind::Refused));
+    assert_eq!(kind("workspace.archive", &[("id", "w1")], Caller::Automatic("poke".into())), Some(ErrorKind::Refused));
+    // an op the engine has not classified never runs, whatever the harness file says
+    assert_eq!(kind("not.classified", &[], Caller::Owner), Some(ErrorKind::Refused));
+    // an op the file does not declare is unavailable
+    assert_eq!(kind("workspace.merge", &[], Caller::Owner), Some(ErrorKind::Unavailable));
+    // passthrough: refused where the row does not allow it; the deny-list applies to the whole rendered argv
+    let pass = |op: &str, tail: &[&str]| {
+        let mut q = req(op, &[("mailbox", "t")], Caller::Owner, &env);
+        q.passthrough = tail.iter().map(|s| s.to_string()).collect();
+        run(&h, &table, &q, &r, &sink)
+    };
+    assert_eq!(pass("msg.peek", &["--all"]).kind, Some(ErrorKind::Refused));
+    assert_eq!(pass("workspace.create", &["b1", "--force"]).kind, Some(ErrorKind::Refused));
+    assert_eq!(pass("workspace.create", &["b1", "--delete-branch=yes"]).kind, Some(ErrorKind::Refused));
+    assert!(r.seen.lock().unwrap().is_empty(), "nothing ran");
+    // the strip list leaves anti-hall's own flag out of an allowed passthrough
+    assert!(pass("workspace.create", &["b1", "--from-local"]).ok);
+    assert_eq!(r.seen.lock().unwrap()[0].args, vec!["w", "create", "b1"]);
+}
+
+#[test]
+fn the_trust_gate_holds_automatic_ops_of_an_untrusted_file_until_the_owner_trusts_this_exact_hash() {
+    let (mut h, env) = setup("trust", false);
+    let table = Table::current();
+    let r = scripted(true, "");
+    let sink = MemSink::default();
+    let archive = |h: &Harness| run(h, &table, &req("workspace.archive", &[("id", "w1")], Caller::Automatic("auto-archive".into()), &env), &r, &sink);
+    let out = archive(&h);
+    assert_eq!(out.kind, Some(ErrorKind::Refused), "{out:?}");
+    assert!(out.detail.contains("harness trust"), "{}", out.detail);
+    // ops no automatic kind reaches are not held
+    assert!(run(&h, &table, &req("msg.peek", &[("mailbox", "t")], Caller::Agent, &env), &r, &sink).kind != Some(ErrorKind::Refused));
+    crate::harness::safety::trust(&h).unwrap();
+    assert!(archive(&h).ok, "trusted");
+    h.sha256 = "sha-trust-edited".into();
+    assert_eq!(archive(&h).kind, Some(ErrorKind::Refused), "an edit re-arms the hold");
+}
+
+#[test]
+fn host_errors_map_onto_the_closed_kinds_and_a_bad_output_is_a_parse_error_with_a_capped_sample() {
+    let (h, env) = setup("errors", true);
+    let table = Table::current();
+    let fenced = scripted(false, r#"{"ok":false,"error":{"code":"consumer_fenced"}}"#);
+    let out = run(&h, &table, &req("msg.peek", &[("mailbox", "t")], Caller::Agent, &env), &fenced, &MemSink::default());
+    assert_eq!(out.kind, Some(ErrorKind::Refused));
+    let garbage = scripted(true, &"x".repeat(5000));
+    let out = run(&h, &table, &req("msg.peek", &[("mailbox", "t")], Caller::Agent, &env), &garbage, &MemSink::default());
+    assert_eq!(out.kind, Some(ErrorKind::Parse));
+    assert!(out.detail.len() < 1000, "{}", out.detail.len());
+    let late = Scripted { reply: RunResult { timed_out: true, ..RunResult::default() }, seen: Mutex::new(Vec::new()) };
+    assert_eq!(run(&h, &table, &req("workspace.archive", &[("id", "w1")], Caller::Owner, &env), &late, &MemSink::default()).kind, Some(ErrorKind::InDoubt));
+    // no CLI on the request PATH: unavailable, nothing run
+    let empty: EnvMap = [("PATH".to_string(), "/nonexistent-dir".to_string())].into();
+    let r = scripted(true, "{}");
+    assert_eq!(run(&h, &table, &req("msg.peek", &[("mailbox", "t")], Caller::Agent, &empty), &r, &MemSink::default()).kind, Some(ErrorKind::Unavailable));
+    assert!(r.seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn detection_identity_and_role_read_the_request_environment_only() {
+    use crate::harness::detect::{Resolution, detected, identity, is_child, resolve};
+    crate::defaults::init().unwrap();
+    let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+    let ds = reg.get("devswarm").unwrap();
+    let orca = reg.get("orca").unwrap();
+    let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+    let child = env(&[("DEVSWARM_REPO_ID", "r1"), ("DEVSWARM_BUILDER_ID", "b1"), ("DEVSWARM_SOURCE_BRANCH", "main")]);
+    let primary = env(&[("DEVSWARM_REPO_ID", "r1")]);
+    let no_op = |_: &str, _: &str| None;
+    assert!(detected(&ds.file, &child) && detected(&ds.file, &primary));
+    assert!(!detected(&ds.file, &env(&[("DEVSWARM_REPO_ID", "r1"), ("DISABLE_ANTIHALL_DEVSWARM", "1")])), "the kill switch wins");
+    assert!(!detected(&orca.file, &env(&[("ORCA_AGENT_SESSION_ID", "s1")])), "an inactive harness is never detected");
+    assert_eq!(resolve(&reg, &child), Resolution::Use("devswarm".into()));
+    assert_eq!(resolve(&reg, &env(&[("ANTIHALL_HARNESS", "none"), ("DEVSWARM_REPO_ID", "r1")])), Resolution::None);
+    assert_eq!(identity(&ds.file, &child, &no_op).get("workspace_id").cloned().flatten().as_deref(), Some("b1"));
+    assert!(is_child(&ds.file, &child, &no_op) && !is_child(&ds.file, &primary, &no_op));
+    // an op-backed field asks the lookup; nothing evaluable means Primary
+    let oenv = env(&[("ORCA_AGENT_SESSION_ID", "s1")]);
+    let parent = |op: &str, field: &str| (op == "self.workspace" && field == "parentWorktreeId").then(|| json!("wt-parent"));
+    assert!(is_child(&orca.file, &oenv, &parent));
+    assert!(!is_child(&orca.file, &oenv, &no_op));
+    assert_eq!(identity(&orca.file, &env(&[("ORCA_ENVIRONMENT", "")]), &no_op).get("environment").cloned().flatten().as_deref(), Some("local"));
+    // two detected harnesses: none is used, with a notice
+    let mut two = reg.clone();
+    let mut active_orca = orca.clone();
+    active_orca.file.harness.active = true;
+    two.harnesses.retain(|h| h.name != "orca");
+    two.harnesses.push(active_orca);
+    assert!(matches!(resolve(&two, &env(&[("DEVSWARM_REPO_ID", "r1"), ("ORCA_AGENT_SESSION_ID", "s1")])), Resolution::Tie(..)));
+}
+
+#[test]
+fn lookups_run_read_ops_only_and_an_untrusted_file_holds_lookups_and_destructive_ops_for_every_caller() {
+    let (h, env) = setup("lookup", false);
+    let table = Table::current();
+    let r = scripted(true, r#"{"ok":true,"result":{"messages":[{"id":"m1"}]}}"#);
+    let sink = MemSink::default();
+    // untrusted (edited, no matching twin): a lookup is held, even of a read op; destructive ops are held for the owner too
+    assert_eq!(lookup(&h, &table, &env, &r, &sink)("msg.peek", "id"), None);
+    let kind = |h: &Harness, op: &str, args: &[(&str, &str)], caller: Caller| run(h, &table, &req(op, args, caller, &env), &r, &sink);
+    let held = kind(&h, "msg.peek", &[("mailbox", "t")], Caller::Lookup);
+    assert!(held.kind == Some(ErrorKind::Refused) && held.detail.contains("harness trust"), "{held:?}");
+    assert_eq!(kind(&h, "workspace.delete", &[("id", "w1")], Caller::Owner).kind, Some(ErrorKind::Refused));
+    assert!(r.seen.lock().unwrap().is_empty(), "nothing ran");
+    // trusted: a lookup reads, but never reaches a non-read op (an owner may delete)
+    let (t, env) = setup("lookup-ok", true);
+    let k = |op: &str, args: &[(&str, &str)], caller: Caller| run(&t, &table, &req(op, args, caller, &env), &r, &sink);
+    assert!(lookup(&t, &table, &env, &r, &sink)("msg.peek", "id").is_none(), "msg.peek needs a mailbox: a lookup passes no args");
+    assert_eq!(k("workspace.delete", &[("id", "w1")], Caller::Lookup).kind, Some(ErrorKind::Refused));
+    let by_agent = k("workspace.delete", &[("id", "w1")], Caller::Agent);
+    assert!(by_agent.kind == Some(ErrorKind::Refused) && by_agent.detail.contains("owner"), "an agent never deletes: {by_agent:?}");
+    assert_eq!(k("msg.send", &[("to", "a")], Caller::Lookup).kind, Some(ErrorKind::Refused));
+    assert!(r.seen.lock().unwrap().is_empty(), "nothing ran");
+    assert!(k("msg.peek", &[("mailbox", "t")], Caller::Lookup).ok);
+    assert!(k("workspace.delete", &[("id", "w1")], Caller::Owner).ok);
+}
+
+#[test]
+fn render_checks_the_resolved_value_and_a_derive_loop_is_refused_without_recursing() {
+    let (mut h, env) = setup("resolved", true);
+    let table = Table::current();
+    let r = scripted(true, "");
+    let sink = MemSink::default();
+    // defaults the validator would refuse, set after load: the renderer still refuses them
+    let arch = h.file.ops.get_mut("workspace.archive").unwrap();
+    arch.argv = vec!["w".into(), "archive".into(), "{id}".into(), "{s}".into()];
+    arch.defaults.insert("s".into(), toml::Value::String(String::new()));
+    arch.defaults.insert("id".into(), toml::Value::Array(vec![]));
+    let out = run(&h, &table, &req("workspace.archive", &[("id", "w1")], Caller::Owner, &env), &r, &sink);
+    assert!(out.kind == Some(ErrorKind::Refused) && out.detail.contains("missing"), "an empty resolved value: {out:?}");
+    let out = run(&h, &table, &req("workspace.archive", &[("id", ""), ("s", "x")], Caller::Owner, &env), &r, &sink);
+    assert!(out.kind == Some(ErrorKind::Refused) && out.detail.contains("not a scalar"), "{out:?}");
+    h.file.ops.get_mut("workspace.archive").unwrap().defaults.insert("id".into(), toml::Value::String("--all".into()));
+    let out = run(&h, &table, &req("workspace.archive", &[("s", "x")], Caller::Owner, &env), &r, &sink);
+    assert!(out.kind == Some(ErrorKind::Refused) && out.detail.contains("dash"), "a dash default: {out:?}");
+    assert!(r.seen.lock().unwrap().is_empty(), "nothing ran");
+    // a loop the validator never saw: refused at the depth bound, no stack overflow
+    h.file.ops.get_mut("msg.peek").unwrap().derive = Some(h.file.ops["msg.count"].derive.clone().unwrap());
+    h.file.ops.get_mut("msg.peek").unwrap().derive.as_mut().unwrap().op = "msg.count".into();
+    let out = run(&h, &table, &req("msg.count", &[("mailbox", "t")], Caller::Agent, &env), &r, &sink);
+    assert!(out.kind == Some(ErrorKind::Refused) && out.detail.contains("too deep"), "{out:?}");
+}

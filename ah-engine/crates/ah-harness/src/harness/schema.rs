@@ -1,0 +1,447 @@
+//! The harness file format (`engine/defaults/harness/<name>.toml`, plan §3). Every section is a serde type that refuses unknown
+//! fields, so a typo in a harness file fails its load (and falls back to the twin) instead of being silently ignored. The closed
+//! vocabularies (parse formats, error kinds, cache keys, the stdin body route) are enums: a value outside them fails the load.
+//! What a harness file can NOT say: the safety class of an op, which automatic kinds may reach it, or whether it may take
+//! passthrough arguments. Those live in the engine-owned `harness_ops.toml` ([`super::safety`]).
+use serde::Deserialize;
+use std::collections::BTreeMap;
+
+/// One harness file.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct File {
+    /// Name, schema version, binary, state subdirectory.
+    pub harness: Head,
+    /// Whether this harness is present for a call (cheap reads only, never a spawn).
+    #[serde(default)]
+    pub detect: Detect,
+    /// The environment names the client forwards to the daemon for this harness.
+    #[serde(default)]
+    pub env_forward: EnvForward,
+    /// Uniform identity field -> where it comes from.
+    #[serde(default)]
+    pub identity: BTreeMap<String, Source>,
+    /// When the caller is a child (not the Primary).
+    #[serde(default)]
+    pub role: Role,
+    /// Workspace root markers.
+    #[serde(default)]
+    pub paths: Paths,
+    /// The capability probe.
+    #[serde(default)]
+    pub capabilities: Option<Capabilities>,
+    /// Uniform workspace record field -> host field (plan §4); `lifecycle_derive` names a derive script.
+    #[serde(default)]
+    pub record: BTreeMap<String, String>,
+    /// The ops this harness maps (`[ops."<op>"]`).
+    #[serde(default)]
+    pub ops: BTreeMap<String, Op>,
+    /// Error rules every op shares (tried after the op's own).
+    #[serde(default)]
+    pub errors: Vec<ErrorRule>,
+    /// Declarative read-only SQLite sources (the engine builds quoted SELECTs; never raw SQL).
+    #[serde(default)]
+    pub sources: BTreeMap<String, SqlSource>,
+    /// Host verb lists for the command-text guards.
+    #[serde(default)]
+    pub guards: BTreeMap<String, Vec<String>>,
+    /// Derive scripts (`logic/harness/...` only; they get no exec).
+    #[serde(default)]
+    pub logic: BTreeMap<String, String>,
+    /// Old environment / setting names and what they mean now.
+    #[serde(default)]
+    pub legacy: BTreeMap<String, String>,
+}
+
+/// `[harness]`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Head {
+    /// Must equal the file name (without the extension).
+    pub name: String,
+    /// The format version this file is written in.
+    pub schema_version: u32,
+    /// The subdirectory of the engine state directory this harness's own state lives in.
+    #[serde(default)]
+    pub state_subdir: Option<String>,
+    /// `false`: the file loads and validates but is never detected or run (a drafted harness).
+    #[serde(default = "yes")]
+    pub active: bool,
+    /// The host CLI.
+    pub bin: Bin,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// `[harness.bin]`: how the host CLI is found (never by running anything).
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Bin {
+    /// The executable name, looked up on PATH.
+    pub name: String,
+    /// An environment variable whose non-blank value is the executable to use.
+    #[serde(default)]
+    pub env_override: Option<String>,
+    /// Absolute locations tried after PATH (`~/` is the home directory).
+    #[serde(default)]
+    pub known_locations: Vec<String>,
+    /// A JSON file (`~/` is the home directory) that holds a saved path, read before PATH.
+    #[serde(default)]
+    pub saved_path_file: Option<String>,
+    /// The field of that JSON file holding the path.
+    #[serde(default)]
+    pub saved_path_field: Option<String>,
+}
+
+/// `[detect]`: any one match means the harness is present. Reads only: the request environment and file metadata.
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Detect {
+    /// Variables that, set and non-blank, detect the harness.
+    #[serde(default)]
+    pub env_nonblank: Vec<String>,
+    /// Variables that, equal to a value, detect the harness.
+    #[serde(default)]
+    pub env_equals: Vec<EnvEquals>,
+    /// Files whose existence detects the harness (`~/` is the home directory).
+    #[serde(default)]
+    pub file_exists: Vec<String>,
+    /// Globs (`*` in the last component only) whose first match detects the harness.
+    #[serde(default)]
+    pub glob_exists: Vec<String>,
+    /// A variable that, set and non-blank, switches this harness off.
+    #[serde(default)]
+    pub kill_env: Option<String>,
+}
+
+/// One `env_equals` row.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct EnvEquals {
+    /// The variable.
+    pub var: String,
+    /// The value it must equal.
+    pub value: String,
+}
+
+/// `[env_forward]`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct EnvForward {
+    /// The names forwarded.
+    #[serde(default)]
+    pub names: Vec<String>,
+}
+
+/// Where one identity field comes from: the request environment, or a field of an op's first row.
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    /// A request environment variable.
+    #[serde(default)]
+    pub env: Option<String>,
+    /// An op whose first row holds the value.
+    #[serde(default)]
+    pub op: Option<String>,
+    /// The field of that row.
+    #[serde(default)]
+    pub field: Option<String>,
+    /// The op tried when `env` is blank.
+    #[serde(default)]
+    pub fallback_op: Option<String>,
+    /// The field of the fallback op's row.
+    #[serde(default)]
+    pub fallback_field: Option<String>,
+    /// The value an empty (set but blank) variable stands for.
+    #[serde(default)]
+    pub empty_means: Option<String>,
+}
+
+/// `[role]`: the caller is a child when any condition holds; otherwise (and when nothing can be evaluated) it is the Primary.
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Role {
+    /// Any one holding makes the caller a child.
+    #[serde(default)]
+    pub child_when_any: Vec<Cond>,
+}
+
+/// One role condition over a request variable or an op field.
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Cond {
+    /// A request environment variable.
+    #[serde(default)]
+    pub env: Option<String>,
+    /// An op whose first row is read.
+    #[serde(default)]
+    pub op: Option<String>,
+    /// The field of that row.
+    #[serde(default)]
+    pub field: Option<String>,
+    /// Holds when the value is present and not null.
+    #[serde(default)]
+    pub nonnull: bool,
+    /// Holds when the value is present and not blank.
+    #[serde(default)]
+    pub nonblank: bool,
+    /// Holds when the value equals this.
+    #[serde(default)]
+    pub equals: Option<String>,
+    /// Holds when the value matches this regular expression.
+    #[serde(default)]
+    pub matches: Option<String>,
+}
+
+/// `[paths]`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Paths {
+    /// Substrings that mark a path as inside a child workspace.
+    #[serde(default)]
+    pub workspace_root_markers: Vec<String>,
+    /// Regular expressions that mark a path as inside a child workspace.
+    #[serde(default)]
+    pub workspace_root_regex: Vec<String>,
+}
+
+/// The output formats of a capability probe.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeFormat {
+    /// Free text holding a `major.minor.patch` version.
+    Version,
+    /// A JSON command list (`commands[]`).
+    AgentContext,
+    /// Any JSON document.
+    Json,
+}
+
+/// What a cached probe is keyed on.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CacheKey {
+    /// The resolved binary path.
+    BinPath,
+    /// Its modification time.
+    BinMtime,
+    /// Its size.
+    BinSize,
+}
+
+/// `[capabilities]`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Capabilities {
+    /// The probe's argv.
+    pub probe_argv: Vec<String>,
+    /// How the probe's output reads.
+    pub format: ProbeFormat,
+    /// What the cache is keyed on.
+    #[serde(default)]
+    pub cache_key: Vec<CacheKey>,
+    /// A separate version argv, when the probe does not print the version.
+    #[serde(default)]
+    pub version_argv: Option<Vec<String>>,
+}
+
+/// How an op's body reaches the host.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BodyVia {
+    /// Written to the child's stdin (never argv).
+    Stdin,
+}
+
+/// `[ops."<op>"]`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Op {
+    /// The argv after the binary: literals and whole-element placeholders `{x}` / `{x?}`.
+    #[serde(default)]
+    pub argv: Vec<String>,
+    /// The target placeholder (`{id}`), required and never optional on a targeted op.
+    #[serde(default)]
+    pub target: Option<String>,
+    /// The lowest host version that has this op.
+    #[serde(default)]
+    pub min_version: Option<String>,
+    /// How the body is sent.
+    #[serde(default)]
+    pub body_via: Option<BodyVia>,
+    /// The call's timeout (the engine default when absent).
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    /// How the output is read.
+    #[serde(default)]
+    pub parse: Option<Parse>,
+    /// This op's own error rules (tried before the file's).
+    #[serde(default)]
+    pub errors: Vec<ErrorRule>,
+    /// Values used when the caller gives none (a string, integer or boolean; read as its text).
+    #[serde(default)]
+    pub defaults: BTreeMap<String, toml::Value>,
+    /// Placeholders whose value may start with `-`.
+    #[serde(default)]
+    pub allow_dash: Vec<String>,
+    /// Arguments dropped from the passthrough tail (anti-hall's own flags).
+    #[serde(default)]
+    pub strip: Vec<String>,
+    /// The host has no such op: the call answers `unavailable` and the caller falls back.
+    #[serde(default)]
+    pub unavailable: bool,
+    /// The op is computed from another op's output.
+    #[serde(default)]
+    pub derive: Option<Derive>,
+    /// A wait op: the placeholder holding how long the host waits, so the call's timeout covers that wait.
+    #[serde(default)]
+    pub wait: Option<Wait>,
+}
+
+/// `wait = { arg, unit_ms }`: the call's timeout is at least the wait (`arg`'s value x `unit_ms`) plus `harness.wait_margin_ms`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Wait {
+    /// The placeholder (without braces) whose value is the host's wait.
+    pub arg: String,
+    /// Milliseconds per unit of that value (1000 for seconds, 1 for milliseconds).
+    pub unit_ms: u64,
+}
+
+/// `derive = { op, count_rows }`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Derive {
+    /// The op whose output is used.
+    pub op: String,
+    /// The answer is the number of its rows.
+    #[serde(default)]
+    pub count_rows: bool,
+}
+
+/// The output formats an op's parser reads.
+#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Format {
+    /// One JSON document.
+    Json,
+    /// One JSON document per line.
+    Jsonl,
+    /// Text, read by a regular expression's named groups.
+    Text,
+    /// A declared SQLite source.
+    Sqlite,
+}
+
+/// A row map: inline (uniform field -> host dotted path), or the name of `record` / another op whose map is reused.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum MapSpec {
+    /// The name of the record table or of another op.
+    Named(String),
+    /// Uniform field -> host dotted path.
+    Inline(BTreeMap<String, String>),
+}
+
+/// `parse = { ... }`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Parse {
+    /// The format.
+    pub format: Format,
+    /// The dotted path of the rows (`a.b[]` iterates a list; `|` separates alternatives tried in order).
+    #[serde(default)]
+    pub rows: Option<String>,
+    /// How each row maps onto uniform fields.
+    #[serde(default)]
+    pub map: Option<MapSpec>,
+    /// A dotted path that must be true for the call to count as ok.
+    #[serde(default)]
+    pub ok_when: Option<String>,
+    /// A dotted path of warnings (strings or objects with a `code`).
+    #[serde(default)]
+    pub warnings: Option<String>,
+    /// A warning that marks the outcome `held` (still ok).
+    #[serde(default)]
+    pub held_when_warning: Option<String>,
+    /// A dotted path that is true when the host truncated the list.
+    #[serde(default)]
+    pub truncated: Option<String>,
+    /// A dotted path that is true when a wait timed out (an ok, empty answer).
+    #[serde(default)]
+    pub timed_out: Option<String>,
+    /// Text format: a regular expression whose named groups are the row's fields (one row per match).
+    #[serde(default)]
+    pub pattern: Option<String>,
+    /// Sqlite format: the declared source.
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+/// The closed error kinds every op maps onto (plan §2.1). `held` is not one: it is an ok outcome with a flag.
+#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorKind {
+    /// The host or the op is not there.
+    Unavailable,
+    /// The host is there but too old or without the verb.
+    Unsupported,
+    /// The target does not exist.
+    NotFound,
+    /// The host or the engine refused.
+    Refused,
+    /// Worth one retry later.
+    Transient,
+    /// The call ran out of time (on a read).
+    Timeout,
+    /// The output did not read as declared.
+    Parse,
+    /// A writing call ended without a known result: verify, never re-run blindly.
+    InDoubt,
+    /// Anything else.
+    Failed,
+}
+
+/// One error rule: one matcher and the kind (or, for `json_path`, a code -> kind map).
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ErrorRule {
+    /// The exit status.
+    #[serde(default)]
+    pub exit: Option<i32>,
+    /// A regular expression over stderr.
+    #[serde(default)]
+    pub stderr_re: Option<String>,
+    /// A dotted path into the JSON output whose value is looked up in `map`.
+    #[serde(default)]
+    pub json_path: Option<String>,
+    /// The kind, when the matcher matches.
+    #[serde(default)]
+    pub kind: Option<ErrorKind>,
+    /// Value at `json_path` -> kind.
+    #[serde(default)]
+    pub map: BTreeMap<String, ErrorKind>,
+}
+
+/// A declarative SQLite source: the engine opens the database read-only and builds a quoted SELECT of the mapped columns.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SqlSource {
+    /// Candidate database paths, first existing wins (`~/` is the home directory).
+    pub db: Vec<String>,
+    /// A variable whose non-blank value is the database path (tried first).
+    #[serde(default)]
+    pub db_env: Option<String>,
+    /// The table.
+    pub table: String,
+    /// Uniform field -> column.
+    pub columns: BTreeMap<String, String>,
+    /// Column -> required value (bound, never spliced).
+    #[serde(default)]
+    pub where_eq: BTreeMap<String, String>,
+    /// A column to order by.
+    #[serde(default)]
+    pub order_by: Option<String>,
+}

@@ -134,6 +134,7 @@ dependencies = [
  "ah-checks",
  "ah-core",
  "ah-daemon",
+ "ah-harness",
  "ah-ipc",
  "ah-jev",
  "ah-loadscale",
@@ -165,6 +166,22 @@ dependencies = [
  "toml",
  "unicode-normalization",
  "ureq",
+]
+
+[[package]]
+name = "ah-harness"
+version = "0.0.0"
+dependencies = [
+ "ah-core",
+ "ah-loadscale",
+ "ah-shellwords",
+ "libc",
+ "regex",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]
@@ -224,6 +241,7 @@ name = "ah-mesh"
 version = "0.0.0"
 dependencies = [
  "ah-core",
+ "ah-harness",
  "ah-ipc",
  "ah-jev",
  "ah-loadscale",

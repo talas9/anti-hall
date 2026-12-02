@@ -1,0 +1,183 @@
+//! `Harness::op` (plan §2.4): admit (safety table, trust gate) -> render -> version gate -> run through the [`Runner`] ->
+//! parse -> map errors -> one telemetry event. Every refusal happens before a process starts. Nothing here retries: a
+//! transient or in-doubt outcome goes back to the caller, whose ledger decides (a writing op is never re-run blindly).
+use super::detect::{self, EnvMap};
+use super::load::Harness;
+use super::parse::{self, Parsed};
+use super::render;
+use super::runner::{RunSpec, Runner, at_least, parse_version};
+use super::safety::{self, Caller, Class, Table};
+use super::schema::{ErrorKind, Format};
+use super::tele::Sink;
+use super::{errors, probe, sql};
+use crate::defaults;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+
+/// One op call.
+#[derive(Debug, Clone)]
+pub struct Request<'a> {
+    /// The uniform op (`workspace.archive`, `msg.send`, ...).
+    pub op: &'a str,
+    /// Placeholder values (and `body`).
+    pub args: BTreeMap<String, String>,
+    /// The caller's own trailing arguments (only where the safety table allows them).
+    pub passthrough: Vec<String>,
+    /// Who started it.
+    pub caller: Caller,
+    /// The request environment (identity, PATH, HOME, overrides).
+    pub env: &'a EnvMap,
+    /// The working directory of the call.
+    pub cwd: Option<String>,
+}
+
+/// What an op answered.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Outcome {
+    /// It succeeded (possibly `held`).
+    pub ok: bool,
+    /// The error kind when it did not.
+    pub kind: Option<ErrorKind>,
+    /// The rows, on uniform fields.
+    pub rows: Vec<Value>,
+    /// The host accepted but held delivery (ok).
+    pub held: bool,
+    /// Warning codes.
+    pub warnings: Vec<String>,
+    /// The host truncated a list.
+    pub truncated: bool,
+    /// A wait ended without data (ok, empty).
+    pub timed_out: bool,
+    /// Why, when not ok.
+    pub detail: String,
+    /// The argv run (empty when refused before rendering).
+    pub argv: Vec<String>,
+}
+
+fn err(kind: ErrorKind, detail: String) -> Outcome {
+    Outcome { kind: Some(kind), detail, ..Outcome::default() }
+}
+
+fn action_id() -> String {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("{t:x}-{:x}", N.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Run `req` against harness `h`.
+pub fn run(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, sink: &dyn Sink) -> Outcome {
+    let started = Instant::now();
+    let out = run_inner(h, table, req, runner, 0);
+    let outcome = out.kind.map_or_else(|| defaults::text("harness.word_ok").to_string(), |k| json!(k).as_str().unwrap_or_default().to_string());
+    sink.emit(&json!({
+        "ts": crate::isotime::iso(crate::health::now_ms() as i64),
+        "harness": h.name,
+        "op": req.op,
+        "caller": req.caller.word(),
+        "outcome": outcome,
+        "held": out.held,
+        "warnings": out.warnings,
+        "latency_ms": started.elapsed().as_millis() as u64,
+        "argv_len": out.argv.len(),
+        "action_id": action_id(),
+    }));
+    out
+}
+
+/// `depth` counts the derive hops taken so far: a chain longer than the file has ops is a cycle the validator missed, refused
+/// instead of recursing until the stack overflows.
+fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize) -> Outcome {
+    let name = req.op;
+    let f = &h.file;
+    if !f.harness.active {
+        return err(ErrorKind::Unavailable, defaults::render("harness.err_inactive", &[("name", &h.name)]));
+    }
+    let Some(op) = f.ops.get(name) else { return err(ErrorKind::Unavailable, defaults::render("harness.err_undeclared", &[("op", &name), ("name", &h.name)])) };
+    if op.unavailable {
+        return err(ErrorKind::Unavailable, defaults::render("harness.err_unavailable", &[("op", &name), ("name", &h.name)]));
+    }
+    if let Err((kind, why)) = safety::admit(table, h, name, &req.caller) {
+        return err(kind, why);
+    }
+    if let Some(d) = &op.derive {
+        if depth >= f.ops.len() {
+            return err(ErrorKind::Refused, defaults::render("harness.err_derive_depth", &[("op", &name), ("name", &h.name)]));
+        }
+        let base = run_inner(h, table, &Request { op: &d.op, ..req.clone() }, runner, depth + 1);
+        if d.count_rows && base.ok {
+            let n = base.rows.len();
+            return Outcome { rows: vec![json!({ defaults::text("harness.count_field"): n })], ..base };
+        }
+        return base;
+    }
+    let class = table.row(name).map_or(Class::Read, |r| r.class);
+    if let Some(p) = op.parse.as_ref().filter(|p| p.format == Format::Sqlite) {
+        let src = p.source.clone().unwrap_or_default();
+        return match f.sources.get(&src).map(|s| sql::read(&src, s, req.env)) {
+            Some(Ok(rows)) => Outcome { ok: true, rows: rows.iter().map(|r| parse::map_row(r, &p.map.as_ref().map(|m| parse::map_of(f, m)).unwrap_or_default())).collect(), ..Outcome::default() },
+            Some(Err(e)) => err(ErrorKind::Unavailable, e),
+            None => err(ErrorKind::Parse, src),
+        };
+    }
+    let rendered = match render::render(table, name, op, &req.args, &req.passthrough) {
+        Ok(r) => r,
+        Err((kind, why)) => return err(kind, why),
+    };
+    let Some(bin) = detect::resolve_bin(f, req.env) else {
+        return Outcome { argv: rendered.argv, ..err(ErrorKind::Unavailable, defaults::render("harness.err_no_bin", &[("name", &f.harness.bin.name)])) };
+    };
+    if let Some(want) = op.min_version.as_deref().and_then(parse_version) {
+        let have = probe::probe(h, &bin, runner).and_then(|p| p.version);
+        if let Some(have) = have.filter(|v| !at_least(v, &want)) {
+            let (w, hv) = (op.min_version.clone().unwrap_or_default(), have.iter().map(u64::to_string).collect::<Vec<_>>().join("."));
+            return Outcome { argv: rendered.argv, ..err(ErrorKind::Unsupported, defaults::render("harness.err_version_low", &[("op", &name), ("want", &w), ("have", &hv)])) };
+        }
+    }
+    let res = runner.run(&RunSpec {
+        bin: Some(bin.display().to_string()),
+        args: rendered.argv.clone(),
+        cwd: req.cwd.clone(),
+        timeout_ms: rendered.timeout_ms,
+        stdin: rendered.stdin.clone(),
+        ..RunSpec::default()
+    });
+    let parsed: Option<Result<Parsed, String>> = op.parse.as_ref().filter(|_| !res.missing && !res.timed_out && !res.stdout.trim().is_empty()).map(|p| parse::parse(f, p, &res.stdout));
+    let doc = parsed.as_ref().and_then(|p| p.as_ref().ok()).and_then(|p| p.doc.clone());
+    let mut kind = errors::classify(class, &op.errors, &f.errors, &res, doc.as_ref());
+    let mut out = Outcome { argv: rendered.argv, ..Outcome::default() };
+    match parsed {
+        Some(Ok(p)) => {
+            if kind.is_none() && !p.ok {
+                kind = Some(ErrorKind::Failed);
+            }
+            out = Outcome { rows: p.rows, held: p.held, warnings: p.warnings, truncated: p.truncated, timed_out: p.timed_out, ..out };
+        }
+        Some(Err(e)) if kind.is_none() => {
+            let cap = defaults::num("harness.parse_sample_chars") as usize;
+            let sample: String = res.stdout.chars().take(cap).collect();
+            let format = op.parse.as_ref().map(|p| json!(p.format).as_str().unwrap_or_default().to_string()).unwrap_or_default();
+            kind = Some(ErrorKind::Parse);
+            out.detail = defaults::render("harness.err_output", &[("op", &name), ("format", &format), ("detail", &e), ("sample", &sample)]);
+        }
+        _ => {}
+    }
+    if kind.is_some() && out.detail.is_empty() {
+        out.detail = res.error.clone().unwrap_or_else(|| defaults::render("harness.err_failed", &[("status", &res.status.map_or_else(String::new, |s| s.to_string())), ("stderr", &res.stderr.trim())]));
+    }
+    Outcome { ok: kind.is_none(), kind, ..out }
+}
+
+/// A [`detect::Lookup`] that answers a field of an op's first row by running the op as a [`Caller::Lookup`] (read ops only,
+/// held on an untrusted harness file).
+pub fn lookup<'a>(h: &'a Harness, table: &'a Table, env: &'a EnvMap, runner: &'a dyn Runner, sink: &'a dyn Sink) -> impl Fn(&str, &str) -> Option<Value> + 'a {
+    move |op: &str, field: &str| {
+        let req = Request { op, args: BTreeMap::new(), passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: None };
+        let out = run(h, table, &req, runner, sink);
+        out.ok.then(|| out.rows.first().and_then(|r| parse::first(r, field))).flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests;

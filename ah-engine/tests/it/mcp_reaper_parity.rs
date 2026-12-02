@@ -91,6 +91,10 @@ fn engine_plugin() -> &'static Path {
         }
         let cap = (RUN_CAP - Duration::from_secs(10)).as_millis();
         for e in std::fs::read_dir(src.join("engine/defaults")).unwrap().flatten() {
+            if e.path().is_dir() {
+                link(&e.path(), &engine.join("defaults").join(e.file_name()));
+                continue;
+            }
             let mut text = std::fs::read_to_string(e.path()).unwrap();
             if e.file_name() == "host_proc.toml" {
                 for key in ["hostproc.list_timeout_ms", "hostproc.probe_timeout_ms"] {

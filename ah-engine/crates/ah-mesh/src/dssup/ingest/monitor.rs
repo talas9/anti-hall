@@ -72,6 +72,7 @@ pub fn poll(runner: &dyn Runner, hc: &Hc, cwd: &str, interval_sec: u64, timeout_
         timeout_ms: hard_ms,
         cap_bytes: defaults::num("devswarm_ingest.output_cap_bytes"),
         scrub_env: defaults::list("devswarm_ingest.scrub_env_prefixes").iter().map(|s| (*s).to_string()).collect(),
+        stdin: None,
     });
     if r.missing || (!r.timed_out && r.status.is_none() && r.error.is_some()) {
         let text = r.error.clone().unwrap_or_default();

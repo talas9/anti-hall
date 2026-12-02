@@ -150,6 +150,7 @@ fn git_in(runner: &dyn Runner, dir: &str, args: &[&str], timeout_ms: u64) -> G {
         timeout_ms,
         cap_bytes: tnum("devswarm_cli.sp_git_out_cap_bytes"),
         scrub_env: vec![],
+        stdin: None,
     });
     let error = if r.timed_out || r.truncated || r.missing { Some(r.error.clone().unwrap_or_default()) } else { r.error.clone() };
     G { status: r.status, stdout: r.stdout, stderr: r.stderr, error }

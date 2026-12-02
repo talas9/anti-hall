@@ -127,6 +127,7 @@ fn git(runner: &dyn Runner, cwd: &str, args: &[&str]) -> Option<Probe> {
         timeout_ms: defaults::num("devswarm_cli.ready_git_timeout_ms"),
         cap_bytes: defaults::num("devswarm_cli.ready_git_max_bytes"),
         scrub_env: vec![],
+        stdin: None,
     });
     if r.missing || r.timed_out || r.truncated || r.error.is_some() {
         return None;
