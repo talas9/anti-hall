@@ -56,6 +56,23 @@ fn only_the_listed_scripts_read_a_transcript_window_into_the_interpreter() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
+/// The text of section `name` of a merged lib file: from its `// ==== <name> ====` marker to the next marker. Panics when the marker is missing,
+/// so a renamed section fails the test instead of silently asserting on nothing.
+fn section(src: &str, name: &str) -> String {
+    let marker = format!("// ==== {name} ====");
+    let i = src.find(&marker).unwrap_or_else(|| panic!("section marker {marker:?} not found"));
+    let rest = &src[i + marker.len()..];
+    rest[..rest.find("\n// ==== ").unwrap_or(rest.len())].to_string()
+}
+
+#[test]
+fn a_missing_section_marker_fails_loudly() {
+    let src = "// ==== a ====\nx\n// ==== b ====\ny\n";
+    assert_eq!(section(src, "a").trim(), "x");
+    assert_eq!(section(src, "b").trim(), "y");
+    assert!(std::panic::catch_unwind(|| section(src, "c")).is_err());
+}
+
 #[test]
 fn every_allowance_is_still_needed() {
     let all = scripts();
@@ -77,7 +94,7 @@ fn the_stop_checks_ask_the_host_for_the_lines_they_parse() {
     // the prompt key, the code-edit scan and the context reading fetch only the lines they read
     assert!(get("task-guard.js").contains("ah.fs.tailLinesNewest("));
     assert!(get("codex-nudge.js").contains("ah.fs.tailLines("));
-    assert!(get("lib/73-state.js").contains("ah.fs.tailLines("));
+    assert!(section(get("lib/73-state.js"), "75-ctxbudget").contains("ah.fs.tailLines("));
     assert!(get("compact-advice-guard.js").contains("ah.fs.tailHasAny("));
     // and none of the Stop checks splits a transcript string itself
     for f in [

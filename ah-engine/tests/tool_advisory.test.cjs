@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
-const section = (t, n) => { const m = '// ==== ' + n + ' ====\n', i = t.indexOf(m), j = t.indexOf('\n// ==== ', i + m.length); return t.slice(i + m.length, j < 0 ? undefined : j); };
+const section = (t, n) => { const m = '// ==== ' + n + ' ====\n', i = t.indexOf(m); if (i < 0) throw new Error('section marker not found: ' + n); const j = t.indexOf('\n// ==== ', i + m.length); return t.slice(i + m.length, j < 0 ? undefined : j); };
 const libFile = f => fs.readFileSync(path.join(__dirname, '../../plugins/anti-hall/engine/logic/lib', f), 'utf8');
 const source = section(libFile('73-state.js'), '74-emit-dedupe');
 function fixture(sessionOnly = false) {
@@ -33,6 +33,10 @@ function fixture(sessionOnly = false) {
   return { emit: (facts, content = 'notice') => context.dedupe.advisory({ session_id: 's' }, 'usage', facts, content),
     reset: () => context.dedupe.reset('s'), advance: ms => now += ms, disable: () => enabled = false, failWrites: () => writable = false, failReads: () => unreadable = true, metrics };
 }
+test('a missing section marker throws instead of returning an empty slice', () => {
+  assert.throws(() => section('// ==== a ====\nx\n', 'b'), /section marker not found: b/);
+  assert.equal(section('// ==== a ====\nx\n', 'a'), 'x\n');
+});
 test('ten identical tool advisories emit once and count nine saved events with the source', () => {
   const f = fixture();
   for (let i = 0; i < 10; i++) assert.equal(f.emit('A'), i === 0);

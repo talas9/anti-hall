@@ -1777,7 +1777,7 @@ doc = "The block message's first line with guards.mergeGateClearStep on; {hedge}
 value = 'the merge is paused: your last message says "{hedge}" and no real user prompt has resolved it.'
 
 [merge_gate.msg_instead_v2]
-doc = "The block message's alternative with guards.mergeGateClearStep on; {resolutions} is the comma-joined merge_gate.resolutions list. Kept short on purpose: the visible instead is cut to the saved-instructions pointer past 115 characters (10-text.js message), which would hide the phrases. With the shipped list it renders to 112."
+doc = "The block message's alternative with guards.mergeGateClearStep on; {resolutions} is the comma-joined merge_gate.resolutions list. Kept short on purpose: the visible instead is cut to the saved-instructions pointer past 115 characters (lib/00-core.js, section 10-text, message), which would hide the phrases. With the shipped list it renders to 112."
 value = "owner replies: {resolutions}"
 
 [merge_gate.msg_override]

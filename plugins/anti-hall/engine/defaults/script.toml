@@ -57,6 +57,18 @@ value = "__ahCheckEntries"
 doc = "Reason logged (then the failure policy applies) when a check's script defines no entry function. Placeholders: {check}, {entry}."
 value = "{check}: the script defines no {entry} function"
 
+[script.lib_section_open]
+doc = "Start of the marker line that opens a merged module inside a shipped lib file (`// ==== 55-command-parts ====`); the name after it is the file the module used to be, so an owner override of that name is stale."
+value = "// ==== "
+
+[script.lib_section_close]
+doc = "End of the marker line that opens a merged module inside a shipped lib file."
+value = " ===="
+
+[script.msg_stale_lib]
+doc = "Event-log detail (code script_stale_lib_override) when the owner's override directory holds lib files named after a module the plugin merged into its shipped lib files: the engine skips them, because evaluated beside the merged shipped lib files they would redeclare their top-level names and make every scripted check defer. Placeholders: {files}, {shipped}."
+value = "override lib file(s) {files} skipped: the plugin merged those modules into its shipped lib files. Delete them or merge them into one of: {shipped}"
+
 [script.msg_call_error]
 doc = "Reason logged when a loaded script call fails. Placeholders: {name}, {func}, {check}, {event}, {error}."
 value = "{name}.{func} check={check} event={event}: {error}"
