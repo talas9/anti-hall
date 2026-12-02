@@ -8118,12 +8118,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.app_db_linux` | `DevSwarm/devswarm.db` |  |  | The DevSwarm app database under the config directory on Linux. |
 | `mesh_write.app_db_macos` | `Library/Application Support/DevSwarm/devswarm.db` |  |  | The DevSwarm app database under the home directory on macOS. |
 | `mesh_write.app_db_off` | `off` |  |  | Its disabling value. |
+| `mesh_write.app_harness` | `devswarm` |  |  | The harness whose `[sources]` describe the DevSwarm app database (tables and columns); the app-database readers build every SELECT from them through the harness seam. |
 | `mesh_write.app_max_exact_int` | `9007199254740991` |  |  | Integers beyond this magnitude are not exact JavaScript numbers; node:sqlite throws on one in any column it selects, so a database holding one reads as no snapshot. |
-| `mesh_write.app_prompt_column` | `initialPrompt` |  |  | The terminal column read as its length only (never its text). |
-| `mesh_write.app_table_builders` | `builders` |  |  | The app's builder (workspace) table. |
-| `mesh_write.app_table_pull_requests` | `pull_requests` |  |  | The app's pull-request table, read by the snapshot. |
-| `mesh_write.app_table_repositories` | `repositories` |  |  | The app's repository table, read by the snapshot (a failed read of any of the three makes the snapshot null, as in Node). |
-| `mesh_write.app_table_terminals` | `builder_terminals` |  |  | The app's terminal table, read by the snapshot besides `builders`. |
+| `mesh_write.app_src_builders` | `app_builders` |  |  | The source (in the app harness's `[sources]`) of the app's builder (workspace) table. |
+| `mesh_write.app_src_messages` | `app_messages` |  |  | The source of the app's workspace-message table, only schema-checked by the snapshot. |
+| `mesh_write.app_src_pull_requests` | `app_pull_requests` |  |  | The source of the app's pull-request table, read by the snapshot. |
+| `mesh_write.app_src_repositories` | `app_repositories` |  |  | The source of the app's repository table, read by the snapshot (a failed read of any of the three makes the snapshot null, as in Node). |
+| `mesh_write.app_src_terminals` | `app_terminals` |  |  | The source of the app's terminal table, read by the snapshot besides the builders; its prompt field is read as a length only. |
 | `mesh_write.app_wal_suffix` | `-wal` |  |  | Suffix of the app database's write-ahead log, part of the cache signature. |
 | `mesh_write.archive_request_marker` | `[[ANTIHALL_ARCHIVE_REQUEST]]` |  |  | Body marker of an archive-request send. |
 | `mesh_write.armed_archived_skip` | `archived-skip` |  |  | The watcherArmed word of a child whose own workspace is archived (its watcher stays silent on purpose). |
@@ -11295,7 +11296,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_wire.role_matrix` | `51 entries` |  |  | Which roles may run each verb (the permission matrix). Reads are open to every role; the verbs that act (including skip, which switches a guard off, and the notice verb, whose --post is an act) are for the main session only. |
 | `devswarm_wire.role_words` | `main, child, subagent, codex` |  |  | The roles a caller can have, in this order: main (the interactive main session), child (a DevSwarm workspace child), subagent (a spawned agent or any automated caller), codex (a Codex session). |
 | `devswarm_wire.session_flag` | `--session` |  |  | The flag that names the session an advisory is for. |
-| `devswarm_wire.sql_last_selected` | `SELECT {col} FROM {table} WHERE {id} = ?1` |  |  | The statement that reads when a workspace was last selected in the app. {col} {table} {id} are the column, table and id column names. |
 | `devswarm_wire.state_ignore_contains` | `mesh_write.tmp_suffix` |  |  | Name fragments in the watched state directories that are not hints for a reconcile (each key is a setting that names the fragment). A writer stages a file as `<name>.json.tmp.<pid>` and renames it; the rename is the event, the staged name is noise (Node's heartbeat and plan writers made several hints per write). |
 | `devswarm_wire.state_ignore_prefixes` | `mesh_write.ingest_beat_prefix` |  |  | File-name prefixes in the watched state directories that are not hints for a reconcile (each key is a setting that names the prefix). The ingest daemons' heartbeats (ingest-*.json, written every ~2 s) are never a reconcile input; without this they drove most reconciles. |
 | `devswarm_wire.store_poll_ms` | `500` |  | ms | How often the held connection of each active mesh store, and of the app database, is asked `PRAGMA data_version` (it changes when another process commits). This replaces watching the SQLite files, which a reader's own open touches. |
@@ -11409,9 +11409,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_sup.as_markers_app` | `devswarm-app, devswarm-app-deleted, devswarm-ui-sync` |  |  | The `archivedBy` values that mark a marker as written from the app's own state (those the app showing open again may retire). |
 | `devswarm_sup.as_missing_table` | ` (table)` |  |  | The text added to a table name when the app database has no such table (the snapshot's `missing` list). |
 | `devswarm_sup.as_msg_archived_dir` | `archived path is not a real directory` |  |  | Why a marker was not written: the archived directory is a link or a file. |
-| `devswarm_sup.as_msg_cols` | `repositoryId, toBranch, createdAt` |  |  | The app message columns the gap report reads. |
+| `devswarm_sup.as_msg_cols` | `repositoryId, toBranch, createdAt` |  |  | The app message fields the gap report reads, in this order: the repository, the target branch and the creation time (the field the read window [since, until) applies to). |
 | `devswarm_sup.as_msg_retired_dir` | `retired dir is not a real directory` |  |  | Why a marker was not retired: the retired directory is a link or a file. |
-| `devswarm_sup.as_msg_table` | `workspace_messages` |  |  | The app's message table (read for timestamps and branches only). |
 | `devswarm_sup.as_native_like` | `native:%` |  |  | The hash pattern of the app messages the ingest stored. |
 | `devswarm_sup.as_pr_word` | `PR` |  |  | The word that starts a finish signal. |
 | `devswarm_sup.as_primary_type` | `primary` |  |  | The builder type of the Primary checkout. |
@@ -12718,8 +12717,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_cli.skip_file` | `skip.json` |  |  | The skip file under the anti-hall directory (read by every guard's skip check). |
 | `devswarm_cli.skip_ms_per_min` | `60000` |  |  | Milliseconds in a minute (a skip's expiry is the clock plus ttl minutes). |
 | `devswarm_cli.sp_ahead_suffix` | ` (it also has {ahead} local {commits} not on {remote}, so it cannot be fast-f...` |  |  | The stale-branch line's tail when the branch also has local commits. {ahead} {commits} {remote}. |
-| `devswarm_cli.sp_appdb_builders` | `SELECT branchName, repositoryId, worktreePath FROM builders` |  |  | The app-database query of the workspaces (branch, repository, worktree). |
-| `devswarm_cli.sp_appdb_repos` | `SELECT id, path FROM repositories` |  |  | The app-database query of the repositories (id, path). |
 | `devswarm_cli.sp_aside_infix` | `.pre-wt-` |  |  | The infix of the directory a pre-copied submodule path is moved aside to (pid and time follow). |
 | `devswarm_cli.sp_base_timeout_ms` | `10000` |  |  | Timeout of reading the new worktree's starting commit for its plan. |
 | `devswarm_cli.sp_checked_out_dirty` | ` ({def} is checked out at {at} with local changes, so it was not updated)` |  |  | The stale-branch line's tail when the default branch is checked out with local changes. {def} {at}. |
