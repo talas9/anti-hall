@@ -92,6 +92,21 @@ fn a_read_renders_whole_elements_parses_rows_and_emits_one_event() {
 }
 
 #[test]
+fn the_stdout_cap_flag_is_not_set_by_a_capped_stderr_alone() {
+    let (h, env) = setup("capflags", true);
+    let ok = r#"{"ok":true,"result":{"messages":[]}}"#;
+    let run_with = |reply: RunResult| {
+        let r = Scripted { reply, seen: Mutex::new(Vec::new()) };
+        run(&h, &Table::current(), &req("msg.peek", &[("mailbox", "term_1")], Caller::Agent, &env), &r, &MemSink::default())
+    };
+    let base = RunResult { ok: true, status: Some(0), stdout: ok.into(), ..RunResult::default() };
+    let out = run_with(RunResult { stderr_truncated: true, ..base.clone() });
+    assert_eq!((out.capped, out.stderr_capped), (false, true), "raw is whole when only stderr went over the cap");
+    let out = run_with(RunResult { truncated: true, ..base });
+    assert_eq!((out.capped, out.stderr_capped), (true, false));
+}
+
+#[test]
 fn a_send_goes_through_stdin_drops_an_absent_optional_flag_and_reads_held_as_ok() {
     let (h, env) = setup("send", true);
     let r = scripted(true, r#"{"ok":true,"result":{"warnings":[{"code":"recipient_delivery_held"}]}}"#);

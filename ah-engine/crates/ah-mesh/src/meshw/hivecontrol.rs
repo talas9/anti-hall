@@ -490,7 +490,7 @@ pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, ca
     };
     let out = op::run(&h, &Table::current(), &req, &System::configured(), &FileSink);
     // more than the cap was printed: what was kept is a cut-off document, never a success (Node's `ENOBUFS`, no stdout)
-    if out.capped {
+    if out.capped || out.stderr_capped {
         return Full { call: Call { error: spawn(defaults::text("devswarm_cli.errno_enobufs")), ..Call::default() }, overflow: true, ..Full::default() };
     }
     if out.ok {
@@ -509,7 +509,7 @@ pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, ca
             call: Call { timed_out: true, error: spawn(defaults::text("devswarm_cli.errno_etimedout")), ..Call::default() },
             ..Full::default()
         },
-        _ if out.capped => Full { call: Call { error: spawn(defaults::text("devswarm_cli.errno_enobufs")), ..Call::default() }, overflow: true, ..Full::default() },
+        _ if out.capped || out.stderr_capped => Full { call: Call { error: spawn(defaults::text("devswarm_cli.errno_enobufs")), ..Call::default() }, overflow: true, ..Full::default() },
         // the host answered and exited 0 with text the op's parse does not read (a `msg.count` that prints a bare number): the raw
         // text is the answer, and the caller's own reading (`parse_count`) decides, as before the seam
         Some(ErrorKind::Parse) if out.status == Some(0) => Full { call: Call { ok: true, raw: out.raw, ..Call::default() }, stderr: out.stderr, code: out.status, ..Full::default() },
@@ -574,6 +574,19 @@ mod op_tests {
         let none = op_full(count_op, &[], &bare, Some(&cwd), Caller::Agent);
         assert_eq!((none.call.ok, none.spawn_failed), (false, None));
         assert!(none.call.error.starts_with("no harness serves this call"), "{}", none.call.error);
+    }
+
+    /// The recon sweep reads a drain that resolved no harness as "hivecontrol missing" (an environment fact), through the config
+    /// regex; a tie notice needs the owner's choice and stays an error.
+    #[test]
+    fn the_no_harness_notice_counts_as_hivecontrol_missing_and_the_tie_notice_does_not() {
+        crate::defaults::init().unwrap();
+        let re = regex::Regex::new(defaults::text("devswarm_recon.re_hc_missing")).unwrap();
+        let env = defaults::text("harness.active_env");
+        assert!(re.is_match(&defaults::render("harness.notice_none", &[("env", &env)])));
+        assert!(!re.is_match(&defaults::render("harness.notice_tie", &[("names", &"a, b"), ("env", &env)])));
+        assert!(re.is_match("spawnSync hivecontrol ENOENT"), "the old missing-binary text still matches");
+        assert!(!re.is_match("hivecontrol workspace read-messages exited 3: boom"));
     }
 
     /// B7: the caller's workspace and repository come from the harness file's `[identity]`, never from a host variable named in the

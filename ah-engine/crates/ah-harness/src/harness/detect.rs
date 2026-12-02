@@ -56,12 +56,13 @@ pub fn detection(f: &File, env: &EnvMap) -> Option<Strength> {
     if !f.harness.active || killed(f, env) {
         return None;
     }
-    if d.env_nonblank.iter().any(|k| nonblank(env, k).is_some()) || d.env_equals.iter().any(|e| env.get(&e.var).is_some_and(|v| *v == e.value))
-        || d.env_set_unless.iter().any(|e| nonblank(env, &e.var).is_some_and(|v| !v.trim().eq_ignore_ascii_case(&e.value)))
-    {
+    if d.env_nonblank.iter().any(|k| nonblank(env, k).is_some()) || d.env_equals.iter().any(|e| env.get(&e.var).is_some_and(|v| *v == e.value)) {
         return Some(Strength::Env);
     }
-    (d.file_exists.iter().filter_map(|p| expand(env, p)).any(|p| p.exists()) || d.glob_exists.iter().filter_map(|p| expand(env, p)).any(|p| glob_exists(&p)))
+    // an `env_set_unless` hit marks an installed harness (a path to its app database, like a file marker), not the calling
+    // session's own environment: it counts as file strength so a session-env harness (Orca's terminal handle) wins over it
+    (d.env_set_unless.iter().any(|e| nonblank(env, &e.var).is_some_and(|v| !v.trim().eq_ignore_ascii_case(&e.value)))
+        || d.file_exists.iter().filter_map(|p| expand(env, p)).any(|p| p.exists()) || d.glob_exists.iter().filter_map(|p| expand(env, p)).any(|p| glob_exists(&p)))
         .then_some(Strength::File)
 }
 
@@ -353,6 +354,24 @@ mod tests {
         assert_eq!(resolve(&reg, &env(&[("LIVE_ID", "1")])), Resolution::Use("live".into()), "env beats a file marker");
         assert_eq!(resolve(&reg, &env(&[])), Resolution::Use("disk".into()), "a file marker alone still detects");
         assert!(matches!(resolve(&reg, &env(&[("LIVE_ID", "1"), ("ALSO_ID", "1")])), Resolution::Tie(..)), "equal strengths tie");
+    }
+
+    #[test]
+    fn an_app_db_path_marker_is_file_strength_so_a_session_env_harness_wins_over_it() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let mut ds = reg.get("devswarm").unwrap().clone();
+        ds.file.harness.active = true;
+        let orca = {
+            let f: File = toml::from_str("[harness]\nname = \"orca\"\nschema_version = 1\n[harness.bin]\nname = \"orca\"\n[detect]\nenv_nonblank = [\"ORCA_TERMINAL_HANDLE\"]\n").unwrap();
+            crate::harness::Harness { name: "orca".into(), file: f, layer: crate::harness::Layer::Pristine, sha256: String::new(), pristine_identical: true, rejected: None }
+        };
+        let both = Registry { harnesses: vec![ds, orca], ..Registry::default() };
+        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(bootstrap::HOME_ENV.to_string(), "/nonexistent-home".to_string())]).collect() };
+        let path = ("ANTIHALL_DEVSWARM_APP_DB", "/some/app.db");
+        assert_eq!(resolve(&both, &env(&[("ORCA_TERMINAL_HANDLE", "t-1"), path])), Resolution::Use("orca".into()), "Orca's terminal env beats an exported APP_DB path");
+        assert_eq!(resolve(&both, &env(&[path])), Resolution::Use("devswarm".into()), "APP_DB alone still resolves DevSwarm");
+        assert_eq!(detection(&both.get("devswarm").unwrap().file, &env(&[path])), Some(Strength::File));
     }
 
     #[test]
