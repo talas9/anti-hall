@@ -205,6 +205,22 @@ fn a_workspace_child_may_name_only_itself_as_a_bare_workspace_id_too() {
     for own in [&["read", "ws-1"][..], &["read", "ws-1", "--last", "5"], &["done", "ws-1"], &["inbox", "read", "ws-1"], &["inbox", "count"], &["done"], &["roster"], &["unread"]] {
         assert!(roles::check("workspace", "mesh", &args(own), &e).is_ok(), "{own:?}");
     }
+    // the `--flag=value` forms name a workspace too
+    for flag in ["--id", "--workspace", "--builder"] {
+        let m = roles::check("workspace", "mesh", &args(&["nudge", &format!("{flag}=ws-2")]), &e).unwrap_err();
+        assert!(m.contains("ws-2"), "{flag}: {m}");
+        assert!(roles::check("workspace", "mesh", &args(&["nudge", &format!("{flag}=ws-1")]), &e).is_ok(), "{flag}");
+    }
+    // the store reader drops --json before it takes its id word; mesh takes the whole line (--message swallows --json)
+    assert!(roles::check("workspace", "mesh", &args(&["read", "--json", "ws-2"]), &e).is_err());
+    assert!(roles::check("workspace", "mesh", &args(&["read", "--json", "ws-1"]), &e).is_ok());
+    assert!(roles::check("workspace", "mesh", &args(&["nudge", "--message", "--json", "ws-2"]), &e).is_err());
+    // `mesh dump` shows every workspace: owner-level
+    let m = roles::check("workspace", "mesh", &args(&["dump"]), &e).unwrap_err();
+    assert!(m.contains("reserved for the main session"), "{m}");
+    for role in ["main", "codex"] {
+        assert!(roles::check(role, "mesh", &args(&["dump"]), &e).is_ok(), "{role}");
+    }
     // a flag value is not a bare word: a message body naming another workspace is not an id
     assert!(roles::check("workspace", "mesh", &args(&["done", "ws-1", "--message", "ws-2"]), &e).is_ok());
     // Primary (main and the Codex main seat) and a subagent are not limited to themselves
@@ -283,6 +299,12 @@ fn the_command_line_refuses_a_workspace_child_an_owner_verb_and_a_sibling() {
     let (code, _, err) = run(&["mesh", "read", "--db", "/nonexistent/x.db", "--id", "ws-2"], &ws, "");
     assert_eq!(code, 77, "{err}");
     assert!(err.contains("may only act on itself"), "{err}");
+    // mesh parses the whole line: here `--message` takes `--json` as its value and ws-2 is the target
+    let (code, out, err) = run(&["mesh", "nudge", "--message", "--json", "ws-2"], &ws, "");
+    assert_eq!(code, 77, "{err}");
+    assert!(out.contains("may only act on itself"), "--json prints the refusal as JSON: {out}");
+    let (code, _, err) = run(&["mesh", "dump", "--db", "/nonexistent/x.db"], &ws, "");
+    assert_eq!(code, 77, "{err}");
     // a read verb is open to it, and the main session is not gated
     assert_eq!(run(&["version"], &ws, "").0, 0);
     assert_eq!(run(&["version"], &[], "").0, 0);
@@ -378,6 +400,13 @@ fn the_pretooluse_guard_refuses_what_a_subagent_or_a_workspace_child_may_not_run
     assert_eq!(guard("ah-engine defect report --text 'the rule | archive' && ls", json!({}), &ws).0, 0, "single-quoted, then an operator");
     assert_eq!(guard("ah-engine defect archive abc", json!({}), &ws).0, 2, "a bare owner argument is still refused");
     assert_eq!(guard("sh -c \"ah-engine defect archive abc\"", json!({}), &ws).0, 2, "inside the quote it runs in");
+    assert_eq!(guard("ah-engine mesh read --json ws-2", json!({}), &ws).0, 2, "the reader drops --json before its id word");
+    assert_eq!(guard("ah-engine mesh read --json ws-1", json!({}), &ws).0, 0);
+    assert_eq!(guard("ah-engine mesh nudge --message --json ws-2", json!({}), &ws).0, 2, "--message takes --json, ws-2 is the target");
+    assert_eq!(guard("ah-engine mesh nudge --id=ws-2", json!({}), &ws).0, 2, "the = form");
+    assert_eq!(guard("ah-engine mesh nudge --workspace=ws-1", json!({}), &ws).0, 0);
+    assert_eq!(guard("ah-engine mesh dump --db x", json!({}), &ws).0, 2, "dump shows every workspace");
+    assert_eq!(guard("ah-engine mesh dump --db x", json!({}), &[]).0, 0, "the main session may");
     // no engine call, no work
     assert_eq!(guard("git status", json!({"agent_id": "a1"}), &[]).0, 0);
     // switch off

@@ -101,11 +101,16 @@ pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &
         let me = me.as_str();
         let flags = defaults::list("roles.self_flags");
         for (i, a) in args.iter().enumerate() {
-            if flags.contains(&a.as_str())
-                && let Some(t) = args.get(i + 1)
+            // `--id ws-2` and `--id=ws-2`
+            let named = match a.split_once('=') {
+                Some((k, v)) if flags.contains(&k) => Some(v),
+                _ if flags.contains(&a.as_str()) => args.get(i + 1).map(String::as_str),
+                _ => None,
+            };
+            if let Some(t) = named
                 && t != me
             {
-                return Err(defaults::render("roles.msg_refuse_self", &[("verb", &verb), ("target", t), ("self", &me)]));
+                return Err(defaults::render("roles.msg_refuse_self", &[("verb", &verb), ("target", &t), ("self", &me)]));
             }
         }
         // the same check for a workspace id given as a bare word (`mesh read ws-2`)
@@ -144,8 +149,10 @@ fn positional_targets(verb: &str, args: &[String]) -> Vec<String> {
     let Some(word) = words.first().copied() else { return Vec::new() };
     let Some(at) = place.get(word).and_then(V::as_integer) else { return Vec::new() };
     let mut found: Vec<String> = words.get(at as usize).map(|w| w.to_string()).into_iter().collect();
+    // the reader sees the command line with the JSON flag removed (`mesh read --json ws-2`)
+    let json = defaults::text("roles.json_flag");
     if defaults::list("mesh.store_reader_verbs").contains(&word)
-        && let Some(w) = args.get(1).filter(|w| !w.starts_with('-'))
+        && let Some(w) = args.iter().filter(|a| *a != json).nth(1).filter(|w| !w.starts_with('-'))
     {
         found.push(w.clone());
     }

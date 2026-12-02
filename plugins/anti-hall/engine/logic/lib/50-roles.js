@@ -34,8 +34,12 @@ var roles = {
       var me = ah.env.get(ah.cfg('roles.builder_env')) || '';
       var flags = ah.cfg('roles.self_flags');
       for (var i = 0; i < args.length; i++) {
-        if (flags.indexOf(args[i]) >= 0 && i + 1 < args.length && args[i + 1] !== me) {
-          return text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: args[i + 1], self: me });
+        // `--id ws-2` and `--id=ws-2`
+        var eq = args[i].indexOf('='), named = null;
+        if (eq > 0 && flags.indexOf(args[i].slice(0, eq)) >= 0) named = args[i].slice(eq + 1);
+        else if (flags.indexOf(args[i]) >= 0 && i + 1 < args.length) named = args[i + 1];
+        if (named !== null && named !== me) {
+          return text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: named, self: me });
         }
       }
       // the same check for a workspace id given as a bare word (`mesh read ws-2`)
@@ -68,7 +72,10 @@ var roles = {
     var found = [];
     var at = table[verb][words[0]];
     if (at < words.length) found.push(words[at]);
-    if (ah.cfg('mesh.store_reader_verbs').indexOf(words[0]) >= 0 && args.length > 1 && args[1].indexOf('-') !== 0) found.push(args[1]);
+    // the reader sees the command line with the JSON flag removed (`mesh read --json ws-2`)
+    var json = ah.cfg('roles.json_flag');
+    var seen = args.filter(function (a) { return a !== json; });
+    if (ah.cfg('mesh.store_reader_verbs').indexOf(words[0]) >= 0 && seen.length > 1 && seen[1].indexOf('-') !== 0) found.push(seen[1]);
     return found;
   },
   // The quoted spans of a Bash command as { s, e, kind } (kind "'" or '"', s the opening quote, e one past the closing one or
