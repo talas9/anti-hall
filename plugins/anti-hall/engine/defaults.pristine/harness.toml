@@ -120,6 +120,10 @@ value = "workspace_id"
 doc = "The uniform identity field (ah.harness.identity) that holds the repository id of the caller's session."
 value = "repo_id"
 
+[harness.field_source_branch]
+doc = "The uniform identity field (ah.harness.identity) that holds the source branch of the caller's workspace."
+value = "source_branch"
+
 # ---- running an op ------------------------------------------------------------------------------------------------------
 
 [harness.default_timeout_ms]
