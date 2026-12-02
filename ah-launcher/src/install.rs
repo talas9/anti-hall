@@ -603,7 +603,10 @@ pub fn run(
 
     let engine_bin = state.join("bin").join(&c.member_engine);
     let hook_bin = state.join("bin").join(&c.member_hook);
-    let materialize = || {
+    let materialize = |expected: &str| {
+        if expected.is_empty() || sha256_file(&engine_bin).as_deref() != Some(expected) {
+            return;
+        }
         let args = vec![
             engine_bin.display().to_string(),
             "config".to_string(),
@@ -646,7 +649,7 @@ pub fn run(
         return r.failed("not_replaceable");
     }
     if engine_bin.exists() && format!("{} {}", mark(0), mark(1)) == want {
-        materialize();
+        materialize(mark(2));
         return 0; // this archive is what is installed
     }
     let attempt = state.join(&c.file_attempt);
@@ -860,7 +863,9 @@ pub fn run(
         // keeps the automatic form from fetching the archive again at every session
         return r.failed("not_replaceable");
     }
-    materialize();
+    if engine_free {
+        materialize(&engine_sha);
+    }
     r.rec(
         "installed",
         &[
