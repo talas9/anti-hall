@@ -23,6 +23,8 @@ periodic_runs_per_window = 3
 # changed (the values are `'static`), not a copy of the whole set. Measured over `reloads` edits after `warmup` more.
 reloads = 50
 warmup = 5
+# Seconds of daemon uptime before the baseline heap sample: the scheduled work of the first ~30 s steps the heap with no reload involved.
+settle_secs = 45
 # Bytes the `defaults_leak` holder may grow by, per reload.
 leak_bytes_per_reload = 4096
 # Kilobytes the counted heap (`status --memory` heap_live_kb) may grow by, per reload.

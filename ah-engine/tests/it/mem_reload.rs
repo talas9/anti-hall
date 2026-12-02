@@ -126,6 +126,14 @@ fn fifty_defaults_reloads_do_not_keep_a_copy_of_the_defaults_each() {
     let (head, tail) = text.split_once("[client.ctl_timeout_ms]").unwrap();
     let tail = tail.replacen("value = 1500", "value = 60000", 1);
     std::fs::write(&engine_toml, format!("{head}[client.ctl_timeout_ms]{tail}")).unwrap();
+    // the script pool frees an idle worker's interpreter after `script.idle_free_ms` and rebuilds it on the next scripted call: a
+    // swing of megabytes at a moment that depends on the clock, which lands in either sample of the heap and reads as growth
+    // (or shrinkage) per reload. Keep the interpreters, so the heap difference is what the reloads retained.
+    let script_toml = plugin.join("engine/defaults/script.toml");
+    let text = std::fs::read_to_string(&script_toml).unwrap();
+    let (head, tail) = text.split_once("[script.idle_free_ms]").unwrap();
+    let (doc, tail) = tail.split_once("value = 60000").unwrap();
+    std::fs::write(&script_toml, format!("{head}[script.idle_free_ms]{doc}value = 0{tail}")).unwrap();
 
     // the allocator tuning the client hands a daemon it spawns (`daemon.malloc_conf`), read from the plugin copy like the client does
     let shipped: toml::Table = std::fs::read_to_string(plugin.join("engine/defaults/engine.toml")).unwrap().parse().unwrap();
@@ -148,6 +156,7 @@ fn fifty_defaults_reloads_do_not_keep_a_copy_of_the_defaults_each() {
             common::stop_child(&ah_engine::paths::socket_in(self.0), self.1);
         }
     }
+    let started = Instant::now();
     let _stop = Stop(&state, &mut child);
     wait_for("daemon ping", || run(&root, &state, &plugin, &["ctl", "ping"]).0 == 0);
 
@@ -155,6 +164,13 @@ fn fifty_defaults_reloads_do_not_keep_a_copy_of_the_defaults_each() {
     for _ in 0..warmup {
         v += 1;
         edited_and_reloaded(&root, &state, &plugin, v);
+    }
+    // The daemon's own scheduled work moves the heap with no reload involved: measured on a daemon that is never reloaded, the
+    // heap steps up by about 1.7 MB at ~30 s of uptime (first run of a scheduled job). That step is not retained by a reload, but it
+    // lands in either heap sample, and a one-off 1.7 MB over 50 reloads reads as 34 KB per reload. Take the baseline after it.
+    let settled = Duration::from_secs(n("settle_secs"));
+    if let Some(left) = settled.checked_sub(started.elapsed()) {
+        std::thread::sleep(left);
     }
     let (leak0, heap0) = held(&root, &state, &plugin);
     for _ in 0..reloads {
