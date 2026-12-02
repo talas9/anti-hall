@@ -80,24 +80,7 @@ pub(super) fn refresh(home: &Path, bin: &str, version: &str) {
     let env: crate::meshw::ident::Env = std::env::vars().collect();
     let db_path = crate::meshw::ident::app_db_path(home, &env);
     let conn = if started.elapsed() >= budget { None } else { db_path.as_deref().and_then(crate::meshw::appdb::open) };
-    for spec in defaults::list("devswarm_compat.schema") {
-        let Some((table, columns)) = spec.split_once(':') else { continue };
-        // Only identifiers from the shipped contract, quoted even though no SQL mutation is possible on this connection.
-        let names = conn.as_ref().and_then(|c| {
-            let mut stmt = c.prepare(&format!("PRAGMA table_info(\"{}\")", table.replace('"', "\"\""))).ok()?;
-            let rows = stmt.query_map([], |r| r.get::<_, String>(1)).ok()?;
-            rows.collect::<Result<Vec<_>, _>>().ok()
-        });
-        let missing: Vec<&str> = columns.split(',').filter(|col| names.as_ref().is_none_or(|ns| !ns.iter().any(|n| n == *col))).collect();
-        let status = if names.is_none() {
-            "unverified"
-        } else if missing.is_empty() {
-            "schema_verified"
-        } else {
-            "incompatible"
-        };
-        checks.push(json!({"dependency": table, "status": status, "missingColumns": missing}));
-    }
+    checks.extend(schema_checks(conn.as_ref()));
     let environment: Vec<Value> = defaults::list("devswarm_compat.environment")
         .iter()
         .map(|name| json!({"name": name, "present": env.get(*name).is_some_and(|v| !v.is_empty()), "status": "semantics_unverified"}))
@@ -118,4 +101,87 @@ pub(super) fn refresh(home: &Path, bin: &str, version: &str) {
         "manifest": contract, "checks": checks, "environment": environment, "appDb": db_path,
     });
     crate::discard::harmless(super::write_file(&path, &report.to_string())); // retry next version refresh if unwritable
+}
+
+fn schema_checks(conn: Option<&rusqlite::Connection>) -> Vec<Value> {
+    let mut checks = Vec::new();
+    for spec in defaults::list("devswarm_compat.schema") {
+        let Some((table, columns)) = spec.split_once(':') else { continue };
+        // the seam's quoted table introspection (a table the app lacks has no columns: every one is missing)
+        let names = conn.and_then(|c| crate::harness::sql::table_columns(c, table).ok());
+        let missing: Vec<&str> = columns.split(',').filter(|col| names.as_ref().is_none_or(|ns| !ns.iter().any(|n| n == *col))).collect();
+        let status = if names.is_none() {
+            "unverified"
+        } else if missing.is_empty() {
+            "schema_verified"
+        } else {
+            "incompatible"
+        };
+        checks.push(json!({"dependency": table, "status": status, "missingColumns": missing}));
+    }
+    checks
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use rusqlite::Connection;
+
+    fn complete_schema(conn: &Connection) {
+        for spec in defaults::list("devswarm_compat.schema") {
+            let (table, columns) = spec.split_once(':').expect("configured table and columns");
+            let quote = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
+            let columns = columns.split(',').map(quote).collect::<Vec<_>>().join(", ");
+            conn.execute_batch(&format!("CREATE TABLE {} ({columns})", quote(table))).unwrap();
+        }
+    }
+
+    fn assert_status(checks: &[Value], status: &str) {
+        assert_eq!(checks.len(), defaults::list("devswarm_compat.schema").len());
+        assert!(!checks.is_empty());
+        assert!(checks.iter().all(|check| check["status"] == status), "{checks:?}");
+    }
+
+    #[test]
+    fn complete_app_schema_is_compatible() {
+        let conn = Connection::open_in_memory().unwrap();
+        complete_schema(&conn);
+        let checks = schema_checks(Some(&conn));
+        assert_status(&checks, "schema_verified");
+        assert!(checks.iter().all(|check| check["missingColumns"].as_array().unwrap().is_empty()));
+    }
+
+    #[test]
+    fn missing_app_table_is_incompatible() {
+        let conn = Connection::open_in_memory().unwrap();
+        let (table, columns) = defaults::list("devswarm_compat.schema")[0].split_once(':').unwrap();
+        let checks = schema_checks(Some(&conn));
+        assert_status(&checks, "incompatible");
+        let missing = checks.iter().find(|check| check["dependency"] == table).unwrap();
+        assert_eq!(missing["status"], "incompatible");
+        assert_eq!(missing["missingColumns"], json!(columns.split(',').collect::<Vec<_>>()));
+    }
+
+    #[test]
+    fn absent_app_db_is_unverified_and_is_not_created() {
+        let path = crate::testtmp::path(format!("ah-compat-absent-{}", std::process::id()));
+        let conn = crate::meshw::appdb::open(path.to_str().unwrap());
+        assert!(conn.is_none());
+        assert_status(&schema_checks(conn.as_ref()), "unverified");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn locked_app_db_is_unverified() {
+        let path = crate::testtmp::path(format!("ah-compat-locked-{}", std::process::id()));
+        let writer = Connection::open(&path).unwrap();
+        complete_schema(&writer);
+        let reader = crate::meshw::appdb::open(path.to_str().unwrap()).unwrap();
+        writer.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        assert_status(&schema_checks(Some(&reader)), "unverified");
+        writer.execute_batch("ROLLBACK").unwrap();
+        assert_status(&schema_checks(Some(&reader)), "schema_verified");
+    }
 }

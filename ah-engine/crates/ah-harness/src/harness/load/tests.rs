@@ -223,6 +223,131 @@ fn the_validator_checks_the_guards_vocabulary_entries_safe_flags_and_cli_verbs()
 }
 
 #[test]
+fn an_upgrade_fills_edited_and_lkg_tables_and_reads_the_app_database() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let start = good.find("[sources.app_builders]").unwrap();
+    let end = good[start..].find("[guards]").unwrap() + start;
+    let old = format!("{}{}", &good[..start], &good[end..])
+        .replace("state_subdir = \"devswarm\"", "state_subdir = \"owner-state\"")
+        .replace("argv = [\"workspace\", \"list\", \"{scope}\"]", "argv = [\"owner-list\", \"list\", \"{scope}\"]")
+        .replace("parent = \"sourceBranch|parentBranch\"\n", "");
+    let r = root("upgrade", &[("devswarm", &old)], &[("devswarm", &good)]);
+    let lkg_base = r.join("lkg");
+    let first = load_from(&r, Some(&lkg_base));
+    std::fs::write(dirs(&r).0.join("devswarm.toml"), "[harness\ninvalid").unwrap();
+    let second = load_readonly(&r, Some(&lkg_base));
+    let db = r.join("app.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch("CREATE TABLE builders(id TEXT, isActive INTEGER); INSERT INTO builders VALUES('upgraded', 1);").unwrap();
+    drop(conn);
+    for (reg, layer) in [(&first, Layer::Edited), (&second, Layer::Lkg)] {
+        let h = reg.get("devswarm").unwrap();
+        assert_eq!(h.layer, layer);
+        assert!(!h.fill.is_empty(), "the fill is recorded");
+        assert_eq!(h.sha256, trust_hash(old.as_bytes(), &h.fill), "the trust hash covers the owner bytes and the filled values");
+        assert_ne!(h.sha256, sha256_hex(old.as_bytes()));
+        assert!(!h.pristine_identical && !crate::harness::safety::trusted(h));
+        assert_eq!(h.file.harness.state_subdir.as_deref(), Some("owner-state"));
+        assert_eq!(h.file.ops["workspace.list"].argv, ["owner-list", "list", "{scope}"]);
+        assert_eq!(h.file.record.get("parent"), read_text("devswarm", &good).unwrap().record.get("parent"));
+        assert!(reg.notices.iter().any(|n| n.contains("filled missing sections from pristine") && n.contains("sources")));
+        let mut source = h.file.sources["app_builders"].clone();
+        source.db_env = Some("UPGRADE_TEST_DB".into());
+        let env = [("UPGRADE_TEST_DB".to_string(), db.display().to_string())].into();
+        let rows = crate::harness::sql::read("app_builders", &source, &env).unwrap();
+        assert_eq!(rows[0]["id"], "upgraded");
+        assert_eq!(rows[0]["isActive"], 1);
+    }
+    assert_eq!(std::fs::read(lkg_dir(&lkg_base, &r).join("devswarm.toml")).unwrap(), old.as_bytes());
+}
+
+/// A minimal harness file named `name`, followed by `rest`.
+fn minimal(name: &str, rest: &str) -> String {
+    format!("[harness]\nname = \"{name}\"\nschema_version = 1\n[harness.bin]\nname = \"tcli\"\n{rest}")
+}
+
+#[test]
+fn a_trusted_filled_file_is_held_again_when_the_pristine_fill_changes_until_the_owner_re_trusts_it() {
+    use crate::harness::safety::{trust, trust_refusal, trusted};
+    crate::defaults::init().unwrap();
+    let name = format!("filltrust{}", std::process::id());
+    let owner = minimal(&name, "# the owner's edit\n");
+    let twin = |table: &str, comment: &str| minimal(&name, &format!("{comment}[sources.app_x]\ntable = \"{table}\"\ncolumns = {{ id = \"id\" }}\n"));
+    let r = root("filltrust", &[(&name, &owner)], &[(&name, &twin("a", ""))]);
+    let load = || load_readonly(&r, None).get(&name).cloned().unwrap();
+    let first = load();
+    assert_eq!(first.file.sources["app_x"].table, "a", "the missing source was filled");
+    assert!(!trusted(&first));
+    assert!(trust_refusal(&first, Some(owner.as_bytes())).is_none(), "trust names the edited file plus its fill");
+    trust(&first).unwrap();
+    assert!(trusted(&first));
+    // a twin change outside the filled values is never loaded from the twin: the trust holds
+    std::fs::write(dirs(&r).1.join(format!("{name}.toml")), twin("a", "# a new pristine comment\n")).unwrap();
+    assert!(trusted(&load()), "only what was loaded is trusted");
+    // a plugin update that changes a filled value: the owner's bytes are the same, but what loads is not
+    std::fs::write(dirs(&r).1.join(format!("{name}.toml")), twin("b", "")).unwrap();
+    let second = load();
+    assert_eq!(second.file.sources["app_x"].table, "b");
+    assert_ne!(second.sha256, first.sha256);
+    assert!(!trusted(&second), "the changed fill re-arms the hold");
+    assert!(trust_refusal(&second, Some(owner.as_bytes())).is_none());
+    assert!(trust_refusal(&second, Some(b"other bytes")).is_some(), "a file changed since the load is refused");
+    trust(&second).unwrap();
+    assert!(trusted(&load()), "re-trusted");
+}
+
+#[test]
+fn the_fill_covers_only_the_additive_sections_so_a_deleted_guard_op_or_unavailable_flag_stays_deleted() {
+    crate::defaults::init().unwrap();
+    let ds = shipped_text("devswarm");
+    let start = ds.find("[sources.app_builders]").unwrap();
+    let end = ds.find("[sources.app_terminals]").unwrap();
+    let ds_edit = format!("{}{}", &ds[..start], &ds[end..]).replace("destructive = [\"workspace delete\"]\n", "");
+    let op_start = ds_edit.find("[ops.\"workspace.delete\"]").unwrap();
+    let op_end = ds_edit[op_start + 1..].find("[ops.").unwrap() + op_start + 1;
+    let ds_edit = format!("{}{}", &ds_edit[..op_start], &ds_edit[op_end..]);
+    assert!(!ds_edit.contains("workspace.delete") && !ds_edit.contains("[sources.app_builders]"), "the test edit applied");
+    let orca = shipped_text("orca");
+    let orca_edit = orca
+        .replace("consuming_read_safe_flags = [\"--peek\", \"--all\"]\n", "")
+        .replace("[ops.\"workspace.merge_check\"]\nunavailable = true\n", "");
+    assert_ne!(orca_edit, orca);
+    let r = root("fillscope", &[("devswarm", &ds_edit), ("orca", &orca_edit)], &[("devswarm", &ds), ("orca", &orca)]);
+    let reg = load_readonly(&r, None);
+    let (d, o) = (reg.get("devswarm").unwrap(), reg.get("orca").unwrap());
+    assert_eq!(d.layer, Layer::Edited, "{:?}", reg.notices);
+    assert!(d.file.sources.contains_key("app_builders"), "a missing data source is filled");
+    assert!(!d.file.ops.contains_key("workspace.delete"), "a deleted op stays deleted");
+    assert!(!d.file.guards.contains_key("destructive"), "a deleted guard list stays deleted");
+    assert_eq!(o.layer, Layer::Edited, "{:?}", reg.notices);
+    assert!(!o.file.guards.contains_key("consuming_read_safe_flags"), "the read exemptions stay deleted");
+    assert!(!o.file.ops.contains_key("workspace.merge_check"), "a deleted unavailable op stays deleted");
+}
+
+#[test]
+fn a_fill_that_breaks_a_valid_owner_file_keeps_the_owner_file_unfilled_with_a_notice() {
+    crate::defaults::init().unwrap();
+    // the shipped fill sections (sources, record) merge recursively, so two valid files stay valid; a fill of `ops` alone
+    // brings in an op whose declared source the owner's file lacks, which the merged validation rejects
+    let name = format!("fillfail{}", std::process::id());
+    let owner = minimal(&name, "# the owner's edit\n");
+    let twin = minimal(&name, "[ops.\"t.read\"]\nargv = [\"x\"]\nparse = { format = \"sqlite\", source = \"app_y\" }\n[sources.app_y]\ntable = \"t\"\ncolumns = { id = \"id\" }\n");
+    assert!(read_text(&name, &owner).is_ok() && read_text(&name, &twin).is_ok(), "each file is valid alone");
+    let r = root("fillfail", &[(&name, &owner)], &[(&name, &twin)]);
+    let lkg_base = r.join("lkg");
+    let reg = load_with(&r, Some(&lkg_base), true, &["ops"]);
+    let h = reg.get(&name).unwrap();
+    assert_eq!(h.layer, Layer::Edited, "the owner's file is kept, not a fallback layer: {:?}", reg.notices);
+    assert!(h.rejected.is_none() && h.fill.is_empty());
+    assert!(h.file.ops.is_empty() && h.file.sources.is_empty(), "loaded as written, unfilled");
+    assert_eq!(h.sha256, sha256_hex(owner.as_bytes()));
+    assert!(reg.notices.iter().any(|n| n.contains("pristine fill was rejected") && n.contains("app_y")), "{:?}", reg.notices);
+    assert!(!reg.notices.iter().any(|n| n.contains("filled missing sections")), "{:?}", reg.notices);
+    assert_eq!(std::fs::read(lkg_dir(&lkg_base, &r).join(format!("{name}.toml"))).unwrap(), owner.as_bytes(), "the raw owner bytes are the last-known-good copy");
+}
+
+#[test]
 fn a_read_only_load_writes_no_last_known_good_copy_and_the_refreshing_load_does() {
     crate::defaults::init().unwrap();
     let good = shipped_text("devswarm");

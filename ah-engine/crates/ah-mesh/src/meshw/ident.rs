@@ -901,33 +901,39 @@ pub fn builder_for_worktree(home: &Path, env: &Env, worktree: &str) -> R<Option<
     }
     // read only and never waiting for a lock, like Node's node:sqlite: a locked database reads as unavailable
     let Some(conn) = crate::meshw::appdb::open(&file) else { return Ok(None) };
-    let cols: Vec<String> = match conn.prepare(crate::sql::MESHW_APP_BUILDER_COLUMNS) {
-        Ok(mut st) => st.query_map([], |r| r.get::<_, String>(1)).map(|it| it.flatten().collect()).unwrap_or_default(),
-        Err(_) => return Ok(None),
-    };
+    let Some(src) = crate::meshw::appdb::source("mesh_write.app_src_builders") else { return Ok(None) };
+    let Ok(cols) = crate::harness::sql::table_columns(&conn, &src.table) else { return Ok(None) };
+    let has = |f: &str| src.columns.get(f).is_some_and(|c| cols.iter().any(|x| x == c));
     for core in defaults::list("mesh_write.app_core_columns") {
-        if !cols.iter().any(|c| c == core) {
+        if !has(core) {
             return Ok(None);
         }
     }
-    let has = |c: &str| cols.iter().any(|x| x == c);
-    let wt_col = if has(defaults::text("mesh_write.app_col_worktree")) { crate::sql::MESHW_APP_COL_WORKTREE } else { crate::sql::MESHW_APP_COL_NULL };
-    let type_col = if has(defaults::text("mesh_write.app_col_builder_type")) { crate::sql::MESHW_APP_COL_BUILDER_TYPE } else { crate::sql::MESHW_APP_COL_NULL };
-    let q = format!("{}{wt_col}, {type_col}{}", crate::sql::MESHW_APP_BUILDERS_SELECT, crate::sql::MESHW_APP_BUILDERS_FROM);
-    let Ok(mut st) = conn.prepare(&q) else { return Ok(None) };
-    let Ok(mut rows) = st.query([]) else { return Ok(None) };
+    // id and active flag, then the worktree and type: a column the table lacks reads as null (`selectPresent`)
+    let want = [
+        defaults::text("mesh_write.app_col_id"),
+        defaults::text("mesh_write.app_col_active"),
+        defaults::text("mesh_write.app_col_worktree"),
+        defaults::text("mesh_write.app_col_builder_type"),
+    ];
+    let Some(pk) = crate::harness::sql::pick(&src, &want, &cols, &[]) else { return Ok(None) };
+    let at = |f: &str| pk.fields.iter().position(|x| x == f);
+    let (i_id, i_active, i_wt, i_bt) = (at(want[0]), at(want[1]), at(want[2]), at(want[3]));
+    let Ok(mut st) = conn.prepare(&pk.sql) else { return Ok(None) };
+    let Ok(mut rows) = st.query(rusqlite::params_from_iter(pk.binds.iter())) else { return Ok(None) };
     // Map(id -> state): a repeated id keeps its first position with the last values (JavaScript Map.set)
     let mut order: Vec<String> = Vec::new();
     let mut map: HashMap<String, (bool, Option<String>, Option<String>)> = HashMap::new();
     while let Ok(Some(r)) = rows.next() {
-        let Ok(idv) = r.get_ref(0) else { return Ok(None) };
+        let cell = |i: Option<usize>| i.map_or(Ok(ValueRef::Null), |i| r.get_ref(i));
+        let Ok(idv) = cell(i_id) else { return Ok(None) };
         let Some(id) = js_str(idv) else { continue };
-        let active = r.get_ref(1).map(js_num).unwrap_or(f64::NAN) == 1.0;
-        let wt = match r.get_ref(2).ok().and_then(|v| if let ValueRef::Text(t) = v { Some(String::from_utf8_lossy(t).into_owned()) } else { None }) {
+        let active = cell(i_active).map(js_num).unwrap_or(f64::NAN) == 1.0;
+        let wt = match cell(i_wt).ok().and_then(|v| if let ValueRef::Text(t) = v { Some(String::from_utf8_lossy(t).into_owned()) } else { None }) {
             Some(s) => norm_path(&s)?,
             None => None,
         };
-        let bt = r.get_ref(3).ok().and_then(js_str);
+        let bt = cell(i_bt).ok().and_then(js_str);
         if !map.contains_key(&id) {
             order.push(id.clone());
         }

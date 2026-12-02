@@ -114,7 +114,8 @@ fn trust_records() -> BTreeMap<String, String> {
     trust_path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
-/// Whether `h` is trusted: byte-identical to its pristine twin, or the owner recorded exactly this file's hash.
+/// Whether `h` is trusted: byte-identical to its pristine twin, or the owner recorded exactly this file's trust hash (its bytes
+/// plus any values the pristine fill added, [`super::load::trust_hash`]).
 pub fn trusted(h: &Harness) -> bool {
     h.pristine_identical || trust_records().get(&h.name).is_some_and(|s| *s == h.sha256)
 }
@@ -123,7 +124,8 @@ pub fn trusted(h: &Harness) -> bool {
 /// owner reviewed: the edited file. When another layer answered (a broken edit fell back to a last-known-good copy) or the file
 /// changed since it loaded, recording the loaded hash would trust bytes the owner did not choose, so it is refused, saying why.
 pub fn trust_refusal(h: &Harness, edited_now: Option<&[u8]>) -> Option<String> {
-    let current = edited_now.map(super::load::sha256_hex);
+    // the same composite the load recorded: the file as it is now plus the values the pristine fill added to it
+    let current = edited_now.map(|b| super::load::trust_hash(b, &h.fill));
     if h.layer == Layer::Edited && current.as_deref() == Some(h.sha256.as_str()) {
         return None;
     }

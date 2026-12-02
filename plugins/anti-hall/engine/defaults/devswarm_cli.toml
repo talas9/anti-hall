@@ -4215,14 +4215,6 @@ value = "{count} of the workspace's submodule worktree(s) failed to create — s
 doc = "The note when the named source branch already has a workspace in the app. {source}."
 value = "note: --source {source} already has a workspace; the DevSwarm app may show the new workspace nested under it."
 
-[devswarm_cli.sp_appdb_repos]
-doc = "The app-database query of the repositories (id, path)."
-value = "SELECT id, path FROM repositories"
-
-[devswarm_cli.sp_appdb_builders]
-doc = "The app-database query of the workspaces (branch, repository, worktree)."
-value = "SELECT branchName, repositoryId, worktreePath FROM builders"
-
 [devswarm_cli.sp_log_op]
 doc = "The central-log operation of a spawn's timings."
 value = "spawn"

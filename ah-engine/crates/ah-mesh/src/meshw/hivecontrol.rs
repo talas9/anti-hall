@@ -712,6 +712,7 @@ exit 0
             file: toml::from_str(toml_text).unwrap(),
             layer: crate::harness::Layer::Edited,
             sha256: "unrecorded".into(),
+            fill: String::new(),
             pristine_identical,
             rejected: None,
         }
@@ -741,7 +742,7 @@ exit 0
         crate::defaults::init().unwrap();
         let env: Env = [("DEVSWARM_BUILDER_ID".to_string(), "child-1".to_string()), ("T_WS".to_string(), "admin".to_string())].into();
         let ds: crate::harness::schema::File = crate::harness::load::current().get("devswarm").map(|h| h.file.clone()).expect("devswarm loads");
-        let dev = crate::harness::Harness { name: "devswarm".into(), file: ds.clone(), layer: crate::harness::Layer::Pristine, sha256: "x".into(), pristine_identical: true, rejected: None };
+        let dev = crate::harness::Harness { name: "devswarm".into(), file: ds.clone(), layer: crate::harness::Layer::Pristine, sha256: "x".into(), fill: String::new(), pristine_identical: true, rejected: None };
         let reg = |hs: Vec<crate::harness::Harness>| crate::harness::Registry { harnesses: hs, ..Default::default() };
         let no_twin = |_: &str| None;
         let f = "workspace_id";

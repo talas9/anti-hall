@@ -60,6 +60,32 @@ fn repo(exists: Vec<&'static str>, remote: i32) -> Repo {
     Repo { exists, remote, ls_out, head_ok: true, calls: RefCell::new(Vec::new()) }
 }
 
+#[test]
+fn source_note_matches_app_columns_case_insensitively() {
+    defaults::init().unwrap();
+    let home = crate::testtmp::path(format!("ah-source-note-case-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let db = home.join("app.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch("CREATE TABLE repositories(ID TEXT, PATH TEXT); CREATE TABLE builders(branchname TEXT, repositoryid TEXT, worktreepath TEXT);").unwrap();
+    conn.execute("INSERT INTO repositories VALUES(?1, ?2)", rusqlite::params!["repo", home.to_str().unwrap()]).unwrap();
+    conn.execute("INSERT INTO builders VALUES('feature', 'repo', NULL)", []).unwrap();
+    drop(conn);
+    let env = [(defaults::text("mesh_write.env_app_db").to_string(), db.to_string_lossy().into_owned())].into();
+    let inv = Inv {
+        home: home.clone(),
+        write_home: home.clone(),
+        env,
+        cwd: home.to_string_lossy().into_owned(),
+        now: 1,
+        stdin: None,
+        store_override: None,
+    };
+    let runner = repo(vec!["feature"], 0);
+    assert_eq!(source_note(&inv, &runner, &["-s", "feature"]), Some(tpl("devswarm_cli.sp_source_note", &[("source", "feature")])));
+    assert_eq!(source_note(&inv, &runner, &["-s", "other"]), None);
+}
+
 fn str_at<'a>(v: &'a OVal, path: &[&str]) -> Option<&'a str> {
     let mut cur = v;
     for k in path {

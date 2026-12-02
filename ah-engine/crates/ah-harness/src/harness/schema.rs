@@ -452,7 +452,9 @@ pub struct ErrorRule {
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SqlSource {
-    /// Candidate database paths, first existing wins (`~/` is the home directory).
+    /// Candidate database paths, first existing wins (`~/` is the home directory). Empty: the database is located by its reader
+    /// (the engine's DevSwarm app-database readers use `mesh_write.app_db_*`).
+    #[serde(default)]
     pub db: Vec<String>,
     /// A variable whose non-blank value is the database path (tried first).
     #[serde(default)]
@@ -467,4 +469,7 @@ pub struct SqlSource {
     /// A column to order by.
     #[serde(default)]
     pub order_by: Option<String>,
+    /// Fields read as the byte length of their column (`length("<col>")`), never its value: a large text the reader only weighs.
+    #[serde(default)]
+    pub length_of: Vec<String>,
 }
