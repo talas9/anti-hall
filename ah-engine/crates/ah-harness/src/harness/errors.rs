@@ -8,17 +8,28 @@ use super::safety::Class;
 use super::schema::{ErrorKind, ErrorRule};
 use serde_json::Value;
 
-fn rule_kind(r: &ErrorRule, res: &RunResult, doc: Option<&Value>) -> Option<ErrorKind> {
+/// What a matching rule decides: an error kind, or success (`ok = true`).
+#[derive(Clone, Copy)]
+enum Ruled {
+    Kind(ErrorKind),
+    Ok,
+}
+
+fn rule_kind(r: &ErrorRule, res: &RunResult, doc: Option<&Value>) -> Option<Ruled> {
+    let decide = |hit: bool| hit.then(|| if r.ok { Some(Ruled::Ok) } else { r.kind.map(Ruled::Kind) }).flatten();
     if let Some(code) = r.exit {
-        return (res.status == Some(code)).then_some(r.kind).flatten();
+        return decide(res.status == Some(code));
+    }
+    if r.exit_nonzero {
+        return decide(res.status.is_some_and(|s| s != 0));
     }
     if let Some(re) = &r.stderr_re {
-        return regex::Regex::new(re).ok().filter(|re| re.is_match(&res.stderr)).and(r.kind);
+        return decide(regex::Regex::new(re).ok().is_some_and(|re| re.is_match(&res.stderr)));
     }
     let path = r.json_path.as_deref()?;
     let v = parse::first(doc?, path)?;
     let key = v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
-    r.map.get(&key).copied().or(r.kind)
+    r.map.get(&key).copied().map(Ruled::Kind).or_else(|| decide(true))
 }
 
 /// The kind of a finished call, or `None` when it succeeded. `doc` is the parsed JSON output, when there is one.
@@ -29,10 +40,11 @@ pub fn classify(class: Class, op_rules: &[ErrorRule], file_rules: &[ErrorRule], 
     if res.timed_out {
         return Some(if class == Class::Read { ErrorKind::Timeout } else { ErrorKind::InDoubt });
     }
+    // a missing CLI and a kill are decided above: no rule can turn them into a success
     let ruled = op_rules.iter().chain(file_rules).find_map(|r| rule_kind(r, res, doc));
     match (res.ok, ruled) {
-        (_, Some(k)) => Some(k),
-        (true, None) => None,
+        (_, Some(Ruled::Kind(k))) => Some(k),
+        (_, Some(Ruled::Ok)) | (true, None) => None,
         (false, None) => Some(ErrorKind::Failed),
     }
 }
@@ -68,5 +80,22 @@ mod tests {
         // the op's own rule wins over the file's
         let own = vec![ErrorRule { exit: Some(4), kind: Some(ErrorKind::Transient), ..ErrorRule::default() }];
         assert_eq!(classify(Class::Read, &own, &rules, &res(false, 4, ""), None), Some(ErrorKind::Transient));
+    }
+
+    #[test]
+    fn a_non_zero_exit_rule_can_mean_success_but_never_for_a_kill_or_a_missing_cli() {
+        let ok_nonzero = vec![ErrorRule { exit_nonzero: true, ok: true, ..ErrorRule::default() }];
+        assert_eq!(classify(Class::DestructiveRead, &ok_nonzero, &[], &res(false, 2, "boom"), None), None, "a non-zero exit is an answer");
+        assert_eq!(classify(Class::DestructiveRead, &ok_nonzero, &[], &res(true, 0, ""), None), None);
+        let killed = RunResult { timed_out: true, signal: Some(9), ..RunResult::default() };
+        assert_eq!(classify(Class::DestructiveRead, &ok_nonzero, &[], &killed, None), Some(ErrorKind::InDoubt));
+        let missing = RunResult { missing: true, ..RunResult::default() };
+        assert_eq!(classify(Class::DestructiveRead, &ok_nonzero, &[], &missing, None), Some(ErrorKind::Unavailable));
+        // a spawn that failed without a status is not an exit: the rule does not match
+        let spawn = RunResult { error: Some("Not a directory".into()), ..RunResult::default() };
+        assert_eq!(classify(Class::DestructiveRead, &ok_nonzero, &[], &spawn, None), Some(ErrorKind::Failed));
+        // an earlier specific rule still wins over the success rule
+        let both = vec![ErrorRule { exit: Some(4), kind: Some(ErrorKind::NotFound), ..ErrorRule::default() }, ok_nonzero[0].clone()];
+        assert_eq!(classify(Class::Read, &both, &[], &res(false, 4, ""), None), Some(ErrorKind::NotFound));
     }
 }

@@ -314,8 +314,8 @@ doc = "An op derived from an undeclared op, or an identity / role source naming 
 value = "{file}: {at}: names undeclared op {from}"
 
 [harness.err_error_rule]
-doc = "An error rule without exactly one matcher and a kind or map. Placeholders: {file}, {at}."
-value = "{file}: {at}: an error rule needs one matcher (exit, stderr_re or json_path) and a kind (or a map with json_path)"
+doc = "An error rule without exactly one matcher and exactly one outcome (a kind or map, or ok = true). Placeholders: {file}, {at}."
+value = "{file}: {at}: an error rule needs one matcher (exit, exit_nonzero, stderr_re or json_path) and one outcome: a kind (or a map with json_path), or ok = true"
 
 [harness.err_ident]
 doc = "A SQLite identifier holding a quote or NUL. Placeholders: {file}, {source}, {name}."

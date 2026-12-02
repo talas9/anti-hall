@@ -88,7 +88,8 @@ pub fn render(table: &Table, name: &str, op: &Op, args: &BTreeMap<String, String
         && let Some(v) = value(&w.arg)?
     {
         let units: u64 = v.trim().parse().map_err(|_| refuse("harness.err_wait_value", &[("name", &w.arg), ("value", &v)]))?;
-        timeout_ms = timeout_ms.max(units.saturating_mul(w.unit_ms).saturating_add(defaults::num("harness.wait_margin_ms")));
+        let margin = w.margin_ms.unwrap_or_else(|| defaults::num("harness.wait_margin_ms"));
+        timeout_ms = timeout_ms.max(units.saturating_mul(w.unit_ms).saturating_add(margin));
     }
     Ok(Rendered { argv, stdin, timeout_ms })
 }
