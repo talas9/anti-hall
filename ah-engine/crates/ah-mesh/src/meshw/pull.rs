@@ -942,7 +942,7 @@ fn inbox_hashes(inbox: &Path) -> Result<std::collections::HashSet<String>, Strin
 
 /// One batch against the hashes already seen: the lines to append and the counts (a message already seen, in the inbox or earlier
 /// in the same batch, is a duplicate).
-fn batch_lines(p: &Plan, batch: &import::Batch, seen: &mut std::collections::HashSet<String>) -> (String, usize, usize) {
+fn batch_lines(p: &Plan, batch: &import::Batch, normalized_orca: bool, seen: &mut std::collections::HashSet<String>) -> (String, usize, usize) {
     let (mut imported, mut duplicate) = (0, 0);
     let mut lines = String::new();
     let pick = |m: &OVal, k: &str| -> OVal {
@@ -967,7 +967,7 @@ fn batch_lines(p: &Plan, batch: &import::Batch, seen: &mut std::collections::Has
         for k in defaults::list("mesh_write.row_fields") {
             o.put(k, pick(m, k));
         }
-        let resolved = import::message_sender(m, &registry);
+        let resolved = import::message_sender_for(m, &registry, normalized_orca);
         o.put(defaults::text("mesh_write.row_sender_field"), resolved.or_else(|| p.sender.clone()).as_deref().map_or(OVal::Null, s));
         lines.push_str(&o.done().stringify());
         lines.push('\n');
@@ -980,17 +980,22 @@ fn batch_lines(p: &Plan, batch: &import::Batch, seen: &mut std::collections::Has
 /// queued, which only points at mail and which nothing ever accepts, so the native queue keeps counting it. Classified as
 /// [`union::is_wake_line`] classifies the inbox line the message becomes (the wake prefix and a Primary or unresolved sender, the
 /// `devswarm.noiseProvenance` rule), so this count and the unread count agree on what a wake prompt is.
-fn wake_messages(inv: &Inv, p: &Plan, batch: &import::Batch) -> usize {
+fn wake_messages(inv: &Inv, p: &Plan, batch: &import::Batch, normalized_orca: bool) -> usize {
     let registry = if batch.messages.is_empty() { Vec::new() } else { import::registry_pairs(p.feed_store().reader()) };
     let provenance = union::provenance_of_process(&inv.home);
-    batch.messages.iter().filter(|m| is_wake_message(m, &registry, p.sender.as_deref(), provenance)).count()
+    batch.messages.iter().filter(|m| is_wake_message_for(m, &registry, p.sender.as_deref(), provenance, normalized_orca)).count()
 }
 
 /// Whether one native message is a wake prompt: `is_wake_line` over the message's body and its resolved sender (the registered
 /// workspace checked out under its branch, else the pull's own sender).
+#[cfg(test)]
 fn is_wake_message(m: &OVal, registry: &[(String, String)], fallback_sender: Option<&str>, provenance: bool) -> bool {
+    is_wake_message_for(m, registry, fallback_sender, provenance, false)
+}
+
+fn is_wake_message_for(m: &OVal, registry: &[(String, String)], fallback_sender: Option<&str>, provenance: bool, normalized_orca: bool) -> bool {
     let Some(OVal::Str(body)) = m.get(defaults::text("mesh_write.ndjson_message_field")) else { return false };
-    let resolved = import::message_sender(m, registry);
+    let resolved = import::message_sender_for(m, registry, normalized_orca);
     let sender = resolved.or_else(|| fallback_sender.map(str::to_string));
     body.starts_with(defaults::text("agent_tracker.wake_prefix"))
         && (!provenance || sender.is_none_or(|s| s.starts_with(defaults::text("mesh_write.primary_prefix")) || union::is_engine_sender(&s)))
@@ -1002,6 +1007,9 @@ fn normalized_pull_raw(p: &Plan, raw: &str) -> Option<String> {
         return None;
     }
     let h = p.native_harness.as_ref()?;
+    if h.name != defaults::text("mesh_write.orca_harness") {
+        return None;
+    }
     let parse = h.file.ops.get(defaults::text("mesh_write.op_msg_peek"))?.parse.as_ref()?;
     let parsed = crate::harness::parse::parse(&h.file, parse, raw).ok()?;
     if !parsed.ok || parsed.rows.is_empty() {
@@ -1033,7 +1041,7 @@ pub(crate) fn preview(p: &Plan, raws: &[&str]) -> (usize, usize, usize) {
     for raw in raws {
         let normalized = normalized_pull_raw(p, raw);
         let batch = import::parse_batch(normalized.as_deref().unwrap_or(raw));
-        let (_, imported, duplicate) = batch_lines(p, &batch, &mut seen);
+        let (_, imported, duplicate) = batch_lines(p, &batch, normalized.is_some(), &mut seen);
         last = (imported, duplicate, batch.messages.len());
     }
     last
@@ -1049,7 +1057,7 @@ fn ingest_raw(inv: &Inv, p: &Plan, raw: &str, at: &dyn Fn(&str)) -> Result<Inges
         crate::metrics::bump("mesh_descriptor_read_skipped", &[("site", defaults::text("mesh_write.site_pull_inbox")), ("reason", why.as_str())]);
     })?;
     let before = seen.clone();
-    let (lines, imported, duplicate) = batch_lines(p, &batch, &mut seen);
+    let (lines, imported, duplicate) = batch_lines(p, &batch, normalized.is_some(), &mut seen);
     // DURABLE append precedes the WAL `done`: one append of the whole batch, a leading newline after a torn tail, then the fsync
     if !lines.is_empty() {
         if let Some(d) = p.inbox.parent() {
@@ -1069,12 +1077,12 @@ fn ingest_raw(inv: &Inv, p: &Plan, raw: &str, at: &dyn Fn(&str)) -> Result<Inges
     if fallbacks > 0 {
         crate::metrics::bump("mesh_pull_ts_fallback", &[]);
     }
-    if import::ingest_payload_seen(p.feed_store(), &inv.home, &p.id, payload, inv.now, &before).is_ok()
+    if import::ingest_payload_seen_for(p.feed_store(), &inv.home, &p.id, payload, inv.now, &before, normalized.is_some()).is_ok()
         && let Some(why) = summary::derive_after_write(p.feed_store(), inv, p.feed_key())
     {
         crate::meshw::log_summary_failure(defaults::text("mesh_write.verb_inbox"), &why);
     }
-    Ok(Ingested { imported, duplicate, parsed: batch.messages.len(), wake: wake_messages(inv, p, &batch) })
+    Ok(Ingested { imported, duplicate, parsed: batch.messages.len(), wake: wake_messages(inv, p, &batch, normalized.is_some()) })
 }
 
 /// The ensure's writes (cache, descriptor, pre-created files, registry row, declared reader, summary), the caller holding the
@@ -1555,6 +1563,51 @@ mod tests {
             alias_of: None,
             create: false,
             rehome: false,
+        }
+    }
+
+    #[test]
+    fn from_only_pull_rows_keep_devswarm_fallback_and_orca_wake_provenance() {
+        crate::defaults::init().unwrap();
+        for null_branch in [false, true] {
+            for orca in [false, true] {
+                let mut inv = count_inv(&format!("from-only-{null_branch}-{orca}"), if orca { "orca" } else { "hivecontrol" }, "#!/bin/sh\nexit 1\n");
+                if orca {
+                    inv.env.insert("ORCA_TERMINAL_HANDLE".into(), "terminal".into());
+                } else {
+                    inv.env.insert(defaults::text("mesh_write.env_builder_id").into(), "child-1".into());
+                }
+                let mut p = message_plan(&inv);
+                p.sender = Some("primary-aaaa1111".into());
+                p.store
+                    .upsert_registry(
+                        &RegistryRow { id: "primary-aaaa1111".into(), worktree_path: Some(inv.cwd.clone()), ..RegistryRow::default() },
+                        1,
+                        |_, _| true,
+                    )
+                    .unwrap();
+                let body = format!("{} waiting", defaults::text("agent_tracker.wake_prefix"));
+                let mut message = serde_json::json!({"message": body, "body": body, "from": "peer-session", "kind": "task", "type": "task"});
+                if null_branch {
+                    message.as_object_mut().unwrap().insert("fromBranch".into(), serde_json::Value::Null);
+                }
+                let raw =
+                    if orca { serde_json::json!({"ok":true,"result":{"messages":[message]}}).to_string() } else { serde_json::json!([message]).to_string() };
+                let normalized = normalized_pull_raw(&p, &raw);
+                assert_eq!(normalized.is_some(), orca);
+                let batch = import::parse_batch(normalized.as_deref().unwrap_or(&raw));
+                let row = batch.messages.first().unwrap();
+                assert_eq!(is_wake_message_for(row, &[], p.sender.as_deref(), true, normalized.is_some()), !orca);
+                assert_eq!(preview(&p, &[&raw]), (1, 0, 1));
+                let got = ingest_raw(&inv, &p, &raw, &|_| {}).unwrap();
+                assert_eq!(got.imported, 1);
+                let expected = if orca { "peer-session" } else { "primary-aaaa1111" };
+                let lines = std::fs::read_to_string(&p.inbox).unwrap();
+                assert_eq!(OVal::parse(lines.trim()).unwrap().get("sender"), Some(&s(expected)));
+                let rows = p.store.reader().last_messages(&p.id, 5).unwrap();
+                assert_eq!(rows.first().unwrap().get("sender").unwrap().as_str(), Some(expected));
+                assert_eq!(preview(&p, &[&raw]), (0, 1, 1));
+            }
         }
     }
 

@@ -190,6 +190,15 @@ pub fn message_sender(message: &OVal, registry: &[(String, String)]) -> Option<S
     }
 }
 
+/// Resolve a sender using direct identities only after the caller normalized an Orca envelope.
+pub fn message_sender_for(message: &OVal, registry: &[(String, String)], normalized_orca: bool) -> Option<String> {
+    if normalized_orca {
+        message_sender(message, registry)
+    } else {
+        field(message, defaults::text("devswarm_ingest.from_branch_key")).and_then(|branch| branch_sender(registry, &branch))
+    }
+}
+
 /// The sender of a message whose branch names no registered workspace: a child's queue is the Primary's outbound (`pull` stamps
 /// the Primary's id the same way), so it is the one registered Primary. The Primary's own queue carries the children's notices,
 /// and two Primaries are ambiguous: neither is guessed.
@@ -270,6 +279,19 @@ pub fn ingest_payload_seen(
     now: i64,
     inbox_hashes: &std::collections::HashSet<String>,
 ) -> Result<Imported, Refused> {
+    ingest_payload_seen_for(store, home, workspace_id, raw, now, inbox_hashes, false)
+}
+
+/// [`ingest_payload_seen`] with trusted Orca normalization provenance supplied by the pull adapter.
+pub fn ingest_payload_seen_for(
+    store: &MeshStore,
+    home: &Path,
+    workspace_id: &str,
+    raw: &str,
+    now: i64,
+    inbox_hashes: &std::collections::HashSet<String>,
+    normalized_orca: bool,
+) -> Result<Imported, Refused> {
     let batch = parse_batch(raw);
     let scope = hash_scope(store.reader(), workspace_id);
     let mut rows = rows(workspace_id, &scope, &batch, now);
@@ -278,7 +300,7 @@ pub fn ingest_payload_seen(
         // Sender: the legacy branch's registered workspace, or a normalized harness sender identity.
         let registry = registry_pairs(store.reader());
         for (r, m) in rows.iter_mut().zip(&batch.messages) {
-            r.sender = message_sender(m, &registry);
+            r.sender = message_sender_for(m, &registry, normalized_orca);
             if r.sender.is_none() {
                 r.sender = fallback_sender(&registry, workspace_id);
                 fallbacks += usize::from(r.sender.is_some());
@@ -343,6 +365,32 @@ mod tests {
             ("dupA".into(), "/x/a/same-dir".into()),
             ("dupB".into(), "/y/b/same-dir".into()),
         ]
+    }
+
+    #[test]
+    fn from_only_messages_keep_devswarm_fallback_and_use_normalized_orca_sender() {
+        crate::defaults::init().unwrap();
+        for (index, branch) in ["", ",\"fromBranch\":null"].iter().enumerate() {
+            for normalized_orca in [false, true] {
+                let dir = crate::testtmp::path(format!("ah-import-from-only-{index}-{normalized_orca}-{}", std::process::id()));
+                std::fs::create_dir_all(&dir).unwrap();
+                let store = MeshStore::open(&dir.join("store.db")).unwrap();
+                for (id, wt) in [("child", "/w/child"), ("primary-aaaa1111", "/w/main")] {
+                    store.upsert_registry(&RegistryRow { id: id.into(), worktree_path: Some(wt.into()), ..RegistryRow::default() }, 1, |a, b| a == b).unwrap();
+                }
+                let raw = format!(r#"[{{"message":"hello","from":"peer-session"{branch}}}]"#);
+                let result = if normalized_orca {
+                    ingest_payload_seen_for(&store, &dir, "child", &raw, 1, &std::collections::HashSet::new(), true)
+                } else {
+                    ingest_payload(&store, &dir, "child", &raw, 1)
+                }
+                .unwrap();
+                assert_eq!(result.inserted, 1);
+                let messages = store.reader().last_messages("child", 5).unwrap();
+                let sender = messages.first().unwrap().get("sender").unwrap().as_str();
+                assert_eq!(sender, Some(if normalized_orca { "peer-session" } else { "primary-aaaa1111" }));
+            }
+        }
     }
 
     #[test]

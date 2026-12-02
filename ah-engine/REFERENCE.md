@@ -8587,6 +8587,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.op_nd` | `nd` |  |  | The `k` of a read-receipt op that moves the NDJSON inbox cursor (Node's). |
 | `mesh_write.op_own` | `own` |  |  | The `k` of a read-receipt op that moves the caller's own partition cursor. |
 | `mesh_write.op_sibling` | `sibling` |  |  | The `k` of a read-receipt op that moves a sibling partition's cursor (Node's). |
+| `mesh_write.orca_harness` | `orca` |  |  | The harness whose normalized message envelopes carry direct sender identities. |
 | `mesh_write.origin_ndjson` | `ndjson` |  |  | The `origin` of a row that came from the NDJSON inbox. |
 | `mesh_write.origin_store` | `store` |  |  | The `origin` of a store row in a union read. |
 | `mesh_write.owner_bc_field` | `ownerBroadcasts` |  |  | The member of a non-Primary workspace's summary entry that lists the unread owner broadcasts needing it (needsReply or urgent): from, seq, ts, urgency, needsReply and the body cut to owner_chat_body_max. The child's prompt hook turns each into an order. |

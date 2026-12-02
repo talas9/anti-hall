@@ -3183,3 +3183,7 @@ value = "mm-warn-"
 [metric.mesh_read_peek_mismatch]
 doc = "Reads or peeks that returned no message while reporting a non-zero unread count (the #615 disagreement), by reason."
 value = { kind = "counter", unit = "reads", labels = ["reason"] }
+
+[mesh_write.orca_harness]
+doc = "The harness whose normalized message envelopes carry direct sender identities."
+value = "orca"
