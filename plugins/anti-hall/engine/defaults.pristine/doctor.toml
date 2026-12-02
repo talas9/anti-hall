@@ -2714,3 +2714,12 @@ value = "would restore the verified release defaults store"
 [doctor_msg.fix_defaults_store_no_root]
 doc = "Explicit repair failure when no plugin root can be located."
 value = "defaults store repair requires the installed plugin root"
+
+# Doctor-specific flags stay with the repair contract; the reference collects every `flag.*` entry.
+[flag.only]
+doc = "Run only the named doctor repair step; `defaults-store-restore` repairs the verified release defaults store."
+value = "--only"
+
+[flag.release-root]
+doc = "Use this plugin release directory as the offline source for `doctor --fix --only defaults-store-restore`; the complete release inventory and every source digest must verify."
+value = "--release-root"

@@ -542,8 +542,8 @@ impl Call<'_> {
                     err,
                 }
             }
-            Run::TimedOut => Ran::none(End::TimedOut),
-            Run::GroupAlive | Run::SpawnFailed { .. } => Ran::none(End::Unrunnable),
+            Run::TimedOut { .. } => Ran::none(End::TimedOut),
+            Run::GroupAlive { .. } | Run::SpawnFailed { .. } => Ran::none(End::Unrunnable),
         }
     }
 

@@ -147,7 +147,7 @@ Every flag in a command's arguments, with the commands that take it. A flag shar
 | `--nudge` | `devswarm` | Opts a registered workspace in to the engine's poke (`devswarm register`). Its values are stored for compatibility and never run: what runs is devswarm_act.argv_poke. |
 | `--offset` | `query` | Rows to skip before the page starts (`query`). |
 | `--older-than` | `devswarm` | Only items older than this many days (`devswarm plan-prune`). |
-| `--only` | `doctor` | undocumented |
+| `--only` | `doctor` | Run only the named doctor repair step; `defaults-store-restore` repairs the verified release defaults store. |
 | `--out` | `docs` | Write generated documentation to the named output file. |
 | `--part` | `describe` | Comma-separated parts of the self-description to return (`describe`). |
 | `--plan` | `devswarm` | The nonce printed by `plan-prune`, proving the prune was planned first (`devswarm prune`). |
@@ -159,7 +159,7 @@ Every flag in a command's arguments, with the commands that take it. A flag shar
 | `--reason` | `devswarm` | Why the action is taken; recorded with it (`devswarm`). |
 | `--receipt` |  | Delivery receipt identifier for inbox acknowledgement. |
 | `--registered` | `handovers` | Walk every project the SessionStart check has seen (`handovers index`). |
-| `--release-root` | `doctor` | undocumented |
+| `--release-root` | `doctor` | Use this plugin release directory as the offline source for `doctor --fix --only defaults-store-restore`; the complete release inventory and every source digest must verify. |
 | `--repair` | `doctor` | Run the repair pass after the diagnostics (`doctor`). |
 | `--repair-ingest-orphans` | `doctor` | Add the report section that previews retiring orphaned ingest entries; with `--apply` it does so (`doctor`). |
 | `--repair-resurrected` | `doctor` | Add the report section that previews retiring resurrected entries (`doctor`). |

@@ -426,8 +426,8 @@ pub enum Run {
         err: Vec<u8>,
         overflow: bool,
     },
-    TimedOut,
-    GroupAlive,
+    TimedOut { err: Vec<u8> },
+    GroupAlive { err: Vec<u8> },
     SpawnFailed {
         errno: Option<i32>,
     },
@@ -555,6 +555,7 @@ fn capture(
     mut r: impl Read + Send + 'static,
     cap: usize,
     chunk: usize,
+    observed: Option<Arc<std::sync::Mutex<Vec<u8>>>>,
 ) -> Option<mpsc::Receiver<(Vec<u8>, bool)>> {
     let (tx, rx) = mpsc::channel();
     go(move || {
@@ -566,7 +567,12 @@ fn capture(
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     if !overflow && out.len() + n <= cap && limits::mem_ok(n) {
-                        out.extend_from_slice(&buf[..n]);
+                        if let Some(bytes) = buf.get(..n) {
+                            out.extend_from_slice(bytes);
+                            if let Some(prefix) = &observed && let Ok(mut prefix) = prefix.lock() {
+                                prefix.extend_from_slice(bytes);
+                            }
+                        }
                     } else {
                         overflow = true; // keep draining so the child is never blocked on a full pipe
                     }
@@ -684,7 +690,11 @@ pub fn run_child(o: &Opts) -> Run {
         let st = st.clone();
         move || pump(stdin, feed, st, dtx)
     });
-    let (orx, erx) = (capture(so, out_cap, chunk), capture(se, err_cap, chunk));
+    // A deadline can precede stderr EOF or the capture thread's final send. Retain the already-observed bounded prefix
+    // so a complete bootstrap failure marker cannot disappear merely because the pipe did not finish draining.
+    let stderr_prefix = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (orx, erx) = (capture(so, out_cap, chunk, None), capture(se, err_cap, chunk, Some(stderr_prefix.clone())));
+    let observed_stderr = || stderr_prefix.lock().map(|prefix| prefix.clone()).unwrap_or_default();
     let waiting = go(move || {
         let _ = wtx.send(child.wait());
     });
@@ -731,7 +741,7 @@ pub fn run_child(o: &Opts) -> Run {
             }
             if !answered {
                 finish(reaper);
-                return Run::TimedOut;
+                return Run::TimedOut { err: erx.recv_timeout(o.drain).map(|(err, _)| err).unwrap_or_else(|_| observed_stderr()) };
             }
             answered_cut = true;
             late.ok()
@@ -745,7 +755,7 @@ pub fn run_child(o: &Opts) -> Run {
         std::thread::sleep(o.grace);
         kill_group(pgid, libc::SIGKILL);
         finish(reaper);
-        return Run::GroupAlive;
+        return Run::GroupAlive { err: erx.recv_timeout(o.drain).map(|(err, _)| err).unwrap_or_else(|_| observed_stderr()) };
     }
     finish(reaper);
     let code = match status {
@@ -755,9 +765,13 @@ pub fn run_child(o: &Opts) -> Run {
         _ => return Run::SpawnFailed { errno: None },
     };
     let wait = o.drain;
-    let (Ok((out, o1)), Ok((err, o2))) = (orx.recv_timeout(wait), erx.recv_timeout(wait)) else {
-        return Run::GroupAlive;
+    let out = orx.recv_timeout(wait);
+    let err = erx.recv_timeout(wait);
+    let (out, o1) = match out {
+        Ok(out) => out,
+        Err(_) => return Run::GroupAlive { err: err.map(|(err, _)| err).unwrap_or_else(|_| observed_stderr()) },
     };
+    let Ok((err, o2)) = err else { return Run::GroupAlive { err: observed_stderr() }; };
     Run::Exited {
         code,
         out,
@@ -770,6 +784,34 @@ pub fn run_child(o: &Opts) -> Run {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn an_observed_stderr_prefix_is_available_before_eof_and_remains_bounded() {
+        struct WaitForEof(mpsc::Receiver<()>);
+        impl Read for WaitForEof {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                let _ = self.0.recv();
+                Ok(0)
+            }
+        }
+        let marker = b"defaults_no_pristine\n";
+        let (finish, until_eof) = mpsc::channel();
+        let reader = io::Cursor::new(marker.to_vec()).chain(WaitForEof(until_eof));
+        let prefix = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let output = capture(reader, marker.len(), marker.len(), Some(prefix.clone())).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while prefix.lock().unwrap().len() != marker.len() && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert_eq!(prefix.lock().unwrap().as_slice(), marker);
+        assert!(output.try_recv().is_err(), "the prefix must survive while EOF is still pending");
+        finish.send(()).unwrap();
+        assert_eq!(output.recv_timeout(Duration::from_secs(2)).unwrap(), (marker.to_vec(), false));
+        let prefix = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let output = capture(io::Cursor::new(vec![b'x'; 128]), 32, 16, Some(prefix.clone())).unwrap();
+        assert!(output.recv_timeout(Duration::from_secs(2)).unwrap().1);
+        assert_eq!(prefix.lock().unwrap().len(), 32, "observing cannot exceed the output cap");
+    }
 
     fn pol() -> Retry {
         Retry {

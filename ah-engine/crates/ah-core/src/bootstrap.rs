@@ -23,7 +23,7 @@
 use std::path::{Path, PathBuf};
 
 /// SHA-256 of the complete shipped manifest for this engine release. Updated by `ah-regen`.
-pub const PRISTINE_MANIFEST_SHA256: &str = "e9f3d07f270e8bacfc418b75f3ae04f4fd63c3f8dc2b9b7b7182884151e55b3f";
+pub const PRISTINE_MANIFEST_SHA256: &str = "6a9e7ba15e060ba24e0adc08ddfbe25085f68d100d45cf4e82364e453062b00d";
 
 /// Release tag whose source files match this engine's manifest commitment. Updated by `ah-regen`.
 pub const PRISTINE_RELEASE_TAG: &str = "v0.307.5";
@@ -167,10 +167,11 @@ pub fn env_root() -> Option<PathBuf> {
     if let Some(flag) = ROOT_FLAG.get() {
         return Some(flag.clone());
     }
-    if let Some(own) = std::env::var_os(ROOT_ENVS[0]).filter(|v| !v.is_empty()) {
+    let (own_env, host_envs) = ROOT_ENVS.split_first()?;
+    if let Some(own) = std::env::var_os(own_env).filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(own));
     }
-    ROOT_ENVS[1..].iter().filter_map(std::env::var_os).filter(|v| !v.is_empty()).map(PathBuf::from).find(|r| has_index(r))
+    host_envs.iter().filter_map(std::env::var_os).filter(|v| !v.is_empty()).map(PathBuf::from).find(|r| has_index(r))
 }
 
 /// The first plugin root in the lookup order above. `cache_root` is the root the cache records. `None` when no candidate

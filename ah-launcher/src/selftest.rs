@@ -177,7 +177,7 @@ fn check_engine(s: &Settings, state_dir: &Path, engine: Option<String>) -> Resul
         Run::Exited { code, .. } => {
             Err(s.msg("msg.launcher_st_ver_exit", &[("code", &code.to_string())]))
         }
-        Run::TimedOut | Run::GroupAlive => {
+        Run::TimedOut { .. } | Run::GroupAlive { .. } => {
             Err(s.msg("msg.launcher_st_ver_timeout", &[("ms", &ms.to_string())]))
         }
         Run::SpawnFailed { errno } => Err(s.msg(

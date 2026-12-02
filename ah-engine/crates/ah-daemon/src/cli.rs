@@ -180,20 +180,17 @@ pub fn run(args: &[String]) -> i32 {
     let materialize = p.command == "config" && p.rest.first().is_some_and(|arg| arg == "materialize");
     // Argument-bearing startup requests first load read-only so help uses the owner's effective flags, including overlays.
     let deferred_startup = (materialize && p.rest.len() > 1) || (p.command == "serve" && !p.rest.is_empty());
-    if (materialize || p.command == "serve") && !deferred_startup {
+    if materialize && !deferred_startup {
         let cache = crate::bootstrap::cache_path().as_deref().and_then(defaults::cache_root);
         let manifest = crate::bootstrap::locate_root(cache.as_deref()).and_then(|root| defaults::Manifest::load(&root));
         let result = manifest.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData)).and_then(|manifest| manifest.materialize());
-        if materialize {
-            return match result {
-                Ok(()) => 0,
-                Err(error) => {
-                    eprintln!("{}: {error}", crate::bootstrap::PRISTINE_STORE_DIR);
-                    1
-                }
-            };
-        }
-        crate::discard::harmless(result); // keep: daemon startup still diagnoses invalid defaults and may use a verified LKG
+        return match result {
+            Ok(()) => 0,
+            Err(error) => {
+                eprintln!("{}: {error}", crate::bootstrap::PRISTINE_STORE_DIR);
+                1
+            }
+        };
     }
     // commands that only talk to the daemon or print a version need a few settings, not the docs of all of them
     // the status line runs after every turn: like the hook client it reads the snapshot cache instead of parsing every file
@@ -259,11 +256,11 @@ pub fn run(args: &[String]) -> i32 {
         return 0;
     }
     if deferred_startup {
-        let result = defaults::root()
-            .and_then(|root| defaults::Manifest::load(&root))
-            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData))
-            .and_then(|manifest| manifest.materialize());
         if materialize {
+            let result = defaults::root()
+                .and_then(|root| defaults::Manifest::load(&root))
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData))
+                .and_then(|manifest| manifest.materialize());
             return match result {
                 Ok(()) => 0,
                 Err(error) => {
@@ -272,7 +269,6 @@ pub fn run(args: &[String]) -> i32 {
                 }
             };
         }
-        crate::discard::harmless(result); // keep: daemon startup diagnoses invalid defaults and may use a verified LKG
         defaults::write_cache_on_load();
         defaults::after_load_in_background();
         if let Err(error) = defaults::reload(None) {

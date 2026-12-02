@@ -1245,3 +1245,39 @@ fn missing_verified_defaults_classifies_both_hosts_and_keeps_repair_reachable() 
         assert!(next.err.contains("ah-engine doctor --fix"), "{}", next.err);
     }
 }
+
+#[test]
+fn a_complete_unavailable_marker_survives_a_timeout_without_broadening_ordinary_capacity_holds() {
+    for host in ["claude", "codex"] {
+        let env = Env::new(&format!("defaults-unavailable-timeout-{host}"));
+        let write = br#"{"session_id":"ordinary","tool_name":"apply_patch","tool_input":{"patch":"fixture"}}"#;
+        let knobs = [("AH_ENGINE_NOSPAWN", "1"), ("AH_HOOK_TIMEOUT_MS", "1500")];
+        for body in ["exec sleep 60", "printf defaults_no_pristine >&2\nexec sleep 60"] {
+            let ordinary = engine(&env, body);
+            let out = env.run_args("PreToolUse", &["--host", host], write, Some(&ordinary), &knobs);
+            assert_eq!(out.code, 0, "a timeout without a complete marker retains its capacity policy: {}", out.err);
+        }
+        for (kind, body) in [("timeout", "echo defaults_no_pristine >&2\nexec sleep 60"), ("group", "echo defaults_no_pristine >&2\nsleep 60 &\nexit 75")] {
+            let unavailable = engine(&env, body);
+            for (index, (tool, expected)) in [("Read", 0), ("Read", 0), ("apply_patch", 2)].into_iter().enumerate() {
+                let payload = format!(r#"{{"session_id":"unavailable-{kind}","tool_name":"{tool}","tool_input":{{}}}}"#);
+                let out = env.run_args("PreToolUse", &["--host", host], payload.as_bytes(), Some(&unavailable), &knobs);
+                assert_eq!(out.code, expected, "a complete unavailable marker must survive the deadline: {host}/{kind}/{tool}: {}", out.err);
+                if tool == "Read" && index == 1 {
+                    assert!(out.err.is_empty(), "a repeated timed-out marker cannot repeat the benign notice: {}", out.err);
+                } else {
+                    assert!(out.err.contains("ah-engine doctor --fix --only defaults-store-restore"), "held writes keep actionable recovery: {}", out.err);
+                }
+            }
+        }
+        for (tool, expected) in [("Read", 0), ("apply_patch", 2)] {
+            let cold = Env::new(&format!("defaults-unavailable-cold-timeout-{host}-{tool}"));
+            cold.set("client.cold_guard_wait_ms", "1500");
+            let engine = engine(&cold, "echo defaults_no_pristine >&2\nexec sleep 60");
+            let payload = format!(r#"{{"session_id":"cold-unavailable","tool_name":"{tool}","tool_input":{{}}}}"#);
+            let out = cold.run_args("PreToolUse", &["--host", host], payload.as_bytes(), Some(&engine), &[]);
+            assert_eq!(out.code, expected, "the first cold-start kick preserves the marker for {host}/{tool}: {}", out.err);
+            assert!(out.err.contains("ah-engine doctor --fix --only defaults-store-restore"), "{}", out.err);
+        }
+    }
+}

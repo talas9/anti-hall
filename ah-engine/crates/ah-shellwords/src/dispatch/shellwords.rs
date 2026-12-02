@@ -1442,7 +1442,7 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
         if let Tok::Word(word, _, _, _, true) = tok
             && let Some(at) = word.rfind('>')
         {
-            let redirect = &word[at..];
+            let redirect = word.get(at..)?;
             let (op, target) = redir_split(redirect);
             let target = if target.is_empty() {
                 match toks.get(i + 1) {

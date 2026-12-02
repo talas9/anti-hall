@@ -94,7 +94,7 @@ fn repair_with(
     }
     let target = scratch.0.join(&manifest_path);
     std::fs::create_dir_all(target.parent().ok_or_else(|| manifest_path.display().to_string())?).map_err(|error| error.to_string())?;
-    std::fs::write(target, bytes).map_err(|error| error.to_string())?;
+    crate::atomic::write(target, bytes).map_err(|error| error.to_string())?;
     let manifest = defaults::Manifest::load_with_store(&scratch.0, store).ok_or_else(|| manifest_path.display().to_string())?;
     for relative in manifest.shipped_files() {
         if manifest.read_fallback(relative).is_some() {
@@ -103,16 +103,17 @@ fn repair_with(
         let path = Path::new(bootstrap::DEFAULTS_DIR).join(relative);
         let target = scratch.0.join(&path);
         std::fs::create_dir_all(target.parent().ok_or_else(|| relative.to_string())?).map_err(|error| error.to_string())?;
-        for directory in [bootstrap::DEFAULTS_DIR, bootstrap::PRISTINE_DIR] {
+        let source_dirs = [bootstrap::DEFAULTS_DIR, bootstrap::PRISTINE_DIR];
+        for directory in source_dirs {
             if let Ok(bytes) = std::fs::read(root.join(directory).join(relative)) {
-                std::fs::write(&target, bytes).map_err(|error| error.to_string())?;
+                crate::atomic::write(&target, bytes).map_err(|error| error.to_string())?;
                 if manifest.read_shipped(relative).is_some() {
                     break;
                 }
             }
         }
         if manifest.read_shipped(relative).is_none() {
-            std::fs::write(&target, download(&path.to_string_lossy())?).map_err(|error| error.to_string())?;
+            crate::atomic::write(&target, download(&path.to_string_lossy())?).map_err(|error| error.to_string())?;
             if manifest.read_shipped(relative).is_none() {
                 return Err(relative.to_string());
             }

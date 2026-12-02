@@ -562,7 +562,7 @@ fn unavailable_defaults_use_risk_weighting_and_one_recovery_notice_per_session_f
         ] {
             let payload = format!(r#"{{"session_id":"risk-session","tool_name":"{tool}","tool_input":{input}}}"#);
             let out = launcher_call(&fixture, host, event, &payload);
-            assert_eq!(out.status.code(), Some(expected), "{host} {event} {tool}: {}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(out.status.code(), Some(expected), "{host} {event} {tool}: {}\nlauncher trace:\n{}", String::from_utf8_lossy(&out.stderr), std::fs::read_to_string(fixture.state().join("launcher.log")).unwrap_or_default());
             if expected == 2 {
                 assert!(String::from_utf8_lossy(&out.stderr).contains("ah-engine doctor --fix"), "held calls must name recovery");
             } else if tool == "Read" {
@@ -646,7 +646,10 @@ fn advertised_store_repair_discovers_the_installed_root_without_root_environment
         std::fs::copy(BIN, &binary).unwrap();
         let command = |args: &[&str]| {
             let mut command = Command::new(&binary);
-            command.args(args).env_clear().env("HOME", fixture.root.join("home")).env("PATH", "/usr/bin:/bin").current_dir(&*fixture.root);
+            command.args(args).env_clear()
+                // Rootless recovery must discover only this private HOME's install record.
+                .env_remove("AH_ENGINE_PLUGIN_ROOT").env_remove("CLAUDE_PLUGIN_ROOT").env_remove("PLUGIN_ROOT")
+                .env("HOME", fixture.root.join("home")).env("PATH", "/usr/bin:/bin").current_dir(&*fixture.root);
             command
         };
         let before = snapshot(&fixture.root);
@@ -688,4 +691,27 @@ fn advertised_store_repair_discovers_the_installed_root_without_root_environment
             assert_eq!(rejected.status.code(), Some(75), "a truncated inventory cannot authorize missing-index discovery");
         }
     }
+}
+
+#[test]
+fn automatic_store_seeding_reports_failure_without_blocking_hooks() {
+    use std::time::{Duration, Instant};
+    let fixture = Fixture::new("background-seed-failure");
+    std::fs::create_dir_all(fixture.object("actions.toml")).unwrap();
+    let _daemon = crate::common::Daemon::with_sock(
+        fixture.command(&["serve"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(),
+        fixture.state().join("e.sock"),
+    );
+    let start = Instant::now();
+    loop {
+        let ready = fixture.command(&["ctl", "ping"]).output().unwrap().status.success();
+        if ready && fixture.events().contains("defaults_store_materialize") {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "the daemon must answer and diagnose the failed store seed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let hook = fixture.hook();
+    assert_eq!(hook.status.code(), Some(0), "a healthy benign hook still runs: {}", String::from_utf8_lossy(&hook.stderr));
+    assert!(fixture.object("actions.toml").is_dir(), "the invalid object must remain untouched");
 }

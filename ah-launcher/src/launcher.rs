@@ -493,8 +493,16 @@ impl L {
                 retry: self.retry(),
                 reaper: self.reaper_on().then(Vec::new),
             });
+            let unavailable = match &r {
+                Run::Exited { code, err, .. } if *code == self.s.num("dispatch.defer_exit") as i32 => Some(err.as_slice()),
+                Run::TimedOut { err } | Run::GroupAlive { err } => Some(err.as_slice()),
+                _ => None,
+            };
+            if let Some(err) = unavailable.filter(|err| Self::defaults_marker(err)) {
+                return Some(self.defaults_unavailable(err));
+            }
             match r {
-                Run::TimedOut => {
+                Run::TimedOut { .. } => {
                     self.diag(&format!(
                         "cold_guard_gave_up event={} cap_ms={cap} kick_cut=1",
                         self.event
@@ -531,6 +539,12 @@ impl L {
         }
         self.cold_notice();
         Some(0)
+    }
+
+    fn defaults_marker(err: &[u8]) -> bool {
+        err.split_inclusive(|byte| *byte == b'\n').any(|line| {
+            line.strip_suffix(b"\n").is_some_and(|line| builtin::text("launcher.defaults_unavailable_marker").is_some_and(|marker| line == marker.as_bytes()))
+        })
     }
 
     /// Missing verified defaults use the existing command-risk classifier. Direct file writes remain held while
@@ -1518,7 +1532,7 @@ impl L {
             }
             Run::Exited { code, err, .. }
                 if code == defer
-                    && err.split(|byte| *byte == b'\n').any(|line| builtin::text("launcher.defaults_unavailable_marker").is_some_and(|marker| line == marker.as_bytes())) =>
+                    && Self::defaults_marker(&err) =>
             {
                 self.defaults_unavailable(&err)
             }
@@ -1546,7 +1560,10 @@ impl L {
                 self.unreachable_notice_for("msg.launcher_unreachable_why_silent");
                 0
             }
-            Run::TimedOut => {
+            Run::TimedOut { err } => {
+                if Self::defaults_marker(&err) {
+                    return self.defaults_unavailable(&err);
+                }
                 self.diag(&format!(
                     "engine_timed event={} timeout_ms={eng_ms} done={}",
                     self.event,
@@ -1565,7 +1582,10 @@ impl L {
                 self.unreachable_notice_for("msg.launcher_unreachable_why_timed_out");
                 0
             }
-            Run::GroupAlive => {
+            Run::GroupAlive { err } => {
+                if Self::defaults_marker(&err) {
+                    return self.defaults_unavailable(&err);
+                }
                 self.diag(&format!(
                     "engine_group_alive event={} timeout_ms={eng_ms}",
                     self.event

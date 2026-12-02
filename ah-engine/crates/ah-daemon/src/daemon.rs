@@ -2997,6 +2997,18 @@ fn peek_head(s: &UnixStream) -> Vec<u8> {
 }
 
 fn accept_loop(sh: &Arc<Shared>, listener: &UnixListener) {
+    // The singleton owns one bounded inventory pass. Cold guard calls can already reach this listener while the
+    // store syncs; explicit install/materialize still requires a complete, durable inventory before activation.
+    crate::discard::logged(
+        "defaults_store_thread",
+        crate::threads::spawn_named("ah-defaults-store".into(), || {
+            let result = defaults::root()
+                .and_then(|root| defaults::Manifest::load(&root))
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData))
+                .and_then(|manifest| manifest.materialize());
+            crate::discard::logged("defaults_store_materialize", result);
+        }),
+    );
     note_qos(sh, crate::qos::apply_self("accept"));
     let me = limits::uid();
     let fd = listener.as_raw_fd();
