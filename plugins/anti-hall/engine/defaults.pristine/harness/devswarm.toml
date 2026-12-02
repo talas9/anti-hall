@@ -34,8 +34,9 @@ source_branch = { env = "DEVSWARM_SOURCE_BRANCH" }
 project_key   = { env = "DEVSWARM_REPO_KEY" }
 
 [role]
-# roles.branch_env: non-empty in a workspace child, empty in a Primary
-child_when_any = [{ env = "DEVSWARM_SOURCE_BRANCH", nonblank = true }]
+# roles.branch_env: NON-EMPTY (not trimmed: a whitespace-only value is still a child, the stricter reading roles.rs has today)
+# in a workspace child, empty in a Primary. `(?s).` matches any one character, so only the empty string fails.
+child_when_any = [{ env = "DEVSWARM_SOURCE_BRANCH", matches = "(?s)." }]
 
 [paths]
 workspace_root_markers = ["/.devswarm/repos/"]

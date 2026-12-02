@@ -44,11 +44,16 @@ pub enum Strength {
     Env,
 }
 
+/// Whether harness `f`'s own kill variable switches it off for a call with `env` (a named choice honours it like detection does).
+fn killed(f: &File, env: &EnvMap) -> bool {
+    f.detect.kill_env.as_deref().is_some_and(|k| nonblank(env, k).is_some())
+}
+
 /// How strongly harness `f` is present for a call with `env` (an inactive harness or one switched off by its kill variable
 /// never is).
 pub fn detection(f: &File, env: &EnvMap) -> Option<Strength> {
     let d = &f.detect;
-    if !f.harness.active || d.kill_env.as_deref().is_some_and(|k| nonblank(env, k).is_some()) {
+    if !f.harness.active || killed(f, env) {
         return None;
     }
     if d.env_nonblank.iter().any(|k| nonblank(env, k).is_some()) || d.env_equals.iter().any(|e| env.get(&e.var).is_some_and(|v| *v == e.value)) {
@@ -83,7 +88,7 @@ pub fn resolve(reg: &Registry, env: &EnvMap) -> Resolution {
     }
     if choice != defaults::text("harness.word_auto") {
         return match reg.get(&choice) {
-            Some(h) if h.file.harness.active => Resolution::Use(choice),
+            Some(h) if h.file.harness.active && !killed(&h.file, env) => Resolution::Use(choice),
             _ => Resolution::None,
         };
     }
@@ -234,24 +239,30 @@ impl RequestHarness {
     }
 }
 
-/// The harness of one request: `harness.active` (auto | none | a name) and each harness's kill variable decide which serves it,
-/// then role, identity and guards are read from its file. Read-only: the seam has no read-only op caller yet, so the lookup
-/// answers nothing and a field or condition that needs an op is absent / false (the Primary, per the fixed role rule).
+/// The harness of one request: `harness.active` (auto | none | a name) and each harness's kill variable decide which serves it
+/// ([`resolve`]), then role, identity and guards are read from its file. A field or condition only an op can answer is asked of
+/// the seam's read-only `Caller::Lookup` path (trust-gated, one host call per op per request); where that op cannot run it is
+/// absent / false (the Primary, per the fixed role rule). The default runner is the real one, which the test guard
+/// ([`crate::hcguard`]) keeps off a real host in a test build; [`for_request_with`] takes a runner of its own.
 pub fn for_request(reg: &Registry, env: &EnvMap) -> RequestHarness {
+    for_request_with(reg, env, &super::runner::System::configured(), &super::tele::FileSink)
+}
+
+/// [`for_request`] with an explicit runner and telemetry sink.
+pub fn for_request_with(reg: &Registry, env: &EnvMap, runner: &dyn super::runner::Runner, sink: &dyn super::tele::Sink) -> RequestHarness {
     let (name, tie) = match resolve(reg, env) {
         Resolution::Use(n) => (Some(n), Vec::new()),
         Resolution::None => (None, Vec::new()),
         Resolution::Tie(names, _) => (None, names),
     };
-    // a harness named by the setting is still switched off by its own kill variable
-    let h = name.as_deref().and_then(|n| reg.get(n)).filter(|h| h.file.detect.kill_env.as_deref().is_none_or(|k| nonblank(env, k).is_none()));
-    let Some(h) = h else { return RequestHarness { tie, ..RequestHarness::default() } };
-    let none: Lookup<'_> = &|_, _| None;
+    let Some(h) = name.as_deref().and_then(|n| reg.get(n)) else { return RequestHarness { tie, ..RequestHarness::default() } };
+    let table = super::safety::Table::current();
+    let lookup = super::op::lookup(h, &table, env, runner, sink);
     RequestHarness {
         name: Some(h.name.clone()),
         tie,
-        is_child: is_child(&h.file, env, none),
-        identity: identity(&h.file, env, none),
+        is_child: is_child(&h.file, env, &lookup),
+        identity: identity(&h.file, env, &lookup),
         guards: h.file.guards.clone(),
         paths: h.file.paths.clone(),
     }
@@ -296,5 +307,20 @@ mod tests {
         assert_eq!(resolve(&reg, &env(&[("LIVE_ID", "1")])), Resolution::Use("live".into()), "env beats a file marker");
         assert_eq!(resolve(&reg, &env(&[])), Resolution::Use("disk".into()), "a file marker alone still detects");
         assert!(matches!(resolve(&reg, &env(&[("LIVE_ID", "1"), ("ALSO_ID", "1")])), Resolution::Tie(..)), "equal strengths tie");
+    }
+
+    #[test]
+    fn a_named_harness_is_switched_off_by_its_kill_variable_and_a_whitespace_branch_is_a_child() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        let named = [("ANTIHALL_HARNESS", "devswarm")];
+        assert_eq!(resolve(&reg, &env(&named)), Resolution::Use("devswarm".into()));
+        assert_eq!(resolve(&reg, &env(&[named[0], ("DISABLE_ANTIHALL_DEVSWARM", "1")])), Resolution::None, "resolve() itself honours the kill variable");
+        let ds = &reg.get("devswarm").unwrap().file;
+        let no_op = |_: &str, _: &str| None;
+        for (v, child) in [(" ", true), ("\n", true), ("b", true), ("", false)] {
+            assert_eq!(is_child(ds, &env(&[("DEVSWARM_SOURCE_BRANCH", v)]), &no_op), child, "source branch {v:?}: non-empty, not trimmed (roles.rs parity)");
+        }
     }
 }

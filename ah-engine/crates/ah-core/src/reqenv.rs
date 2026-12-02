@@ -9,9 +9,29 @@ use std::collections::BTreeMap;
 
 use crate::defaults;
 
-/// Whether `name` is on the forwarding allowlist (`request_env.allow`; a trailing `*` matches a prefix).
+/// Upward slot: the environment names the loaded host harnesses need forwarded (their `[detect]`, `[identity]`, `[role]`,
+/// `[env_forward]` and kill / override variables), filled by the harness layer. Empty: only `request_env.allow` is forwarded.
+static HARNESS_NAMES: std::sync::OnceLock<fn() -> Vec<String>> = std::sync::OnceLock::new();
+
+/// Fill the harness-names slot (called by the harness layer's `install_layer`; the first call wins).
+pub fn install_harness_names(f: fn() -> Vec<String>) {
+    crate::discard::harmless(HARNESS_NAMES.set(f).map_err(|_| ())); // keep: already installed by an earlier init in this process
+    crate::registry::filled("HARNESS_ENV_NAMES");
+}
+
+/// The names the harnesses add to the allowlist right now (read once per request environment, not per variable).
+fn harness_names() -> Vec<String> {
+    HARNESS_NAMES.get().map_or_else(Vec::new, |f| f())
+}
+
+fn allowed_with(name: &str, extra: &[String]) -> bool {
+    presence_only(name) || extra.iter().any(|n| n == name) || defaults::list("request_env.allow").into_iter().any(|a| a.strip_suffix('*').map_or(a == name, |prefix| name.starts_with(prefix)))
+}
+
+/// Whether `name` is on the forwarding allowlist: `request_env.allow` (a trailing `*` matches a prefix) plus the names every
+/// loaded harness declares (plan §5), so the client capture and the daemon's receipt use the same union.
 pub fn allowed(name: &str) -> bool {
-    presence_only(name) || defaults::list("request_env.allow").into_iter().any(|a| a.strip_suffix('*').map_or(a == name, |prefix| name.starts_with(prefix)))
+    allowed_with(name, &harness_names())
 }
 
 /// Whether `name` is forwarded as a presence flag only (`request_env.presence_only`): a secret the checks must be able to tell is set
@@ -51,9 +71,10 @@ impl From<BTreeMap<String, String>> for RequestEnv {
     /// (flagged incomplete) when the rest would exceed `request_env.max_bytes`.
     fn from(m: BTreeMap<String, String>) -> Self {
         let flagged = m.contains_key(defaults::text("request_env.incomplete_key"));
+        let extra = harness_names();
         let kept: BTreeMap<String, String> = m
             .into_iter()
-            .filter(|(k, _)| allowed(k))
+            .filter(|(k, _)| allowed_with(k, &extra))
             .filter_map(|(k, v)| {
                 if !presence_only(&k) {
                     return Some((k, v));

@@ -80,7 +80,8 @@ lifecycle_derive = "logic/harness/orca-derive.js"   # UNVERIFIED: whether a deri
 [ops."self.workspace"]
 argv = ["worktree", "current", "--json"]
 timeout_ms = 5000
-parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "record" }
+# no map: [identity] / [role] read the HOST's own fields here (projectId, repoId, parentWorktreeId), which the uniform record omits
+parse = { format = "json", ok_when = "ok", rows = "result.worktree" }
 
 [ops."workspace.list"]
 argv = ["worktree", "list", "--repo", "{repo?}", "--limit", "{limit?}", "--json"]
