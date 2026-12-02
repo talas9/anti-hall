@@ -16103,6 +16103,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.notice_disabled` | `harness {name}: off until its file is fixed: {detail}` |  |  | A harness file rejected with no copy to fall back to: that harness is off. Placeholders: {name}, {detail}. |
 | `harness.notice_event` | `harness_notice` |  |  | The event-log kind of a harness notice (a fallback or a disabled harness file). |
 | `harness.notice_fallback` | `harness {name}: the edited file was rejected ({detail}); using the {layer} copy` |  |  | An edited harness file rejected; another layer answers. Placeholders: {name}, {layer}, {detail}. |
+| `harness.notice_none` | `no harness serves this call: none was detected from the environment or the ho...` |  |  | No harness serves a call (none detected from its environment or the host's files, or harness.active says none). Placeholder: {env}. |
 | `harness.notice_tie` | `harnesses {names} were all detected; none is used until harness.active (or {e...` |  |  | More than one harness detected for one call. Placeholders: {names}, {env}. |
 | `harness.ops_line` | `{op}: class {class}, automatic {auto}, passthrough {passthrough}, target {tar...` |  |  | One line of `harness ops`. Placeholders: {op}, {class}, {auto}, {passthrough}, {target}. |
 | `harness.parse_sample_chars` | `300` |  |  | Most characters of an unparsable output kept in the error (a capped sample, never the whole output). |
