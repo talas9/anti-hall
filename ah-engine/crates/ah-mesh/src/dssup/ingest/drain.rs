@@ -734,7 +734,7 @@ impl Drainer {
             "duplicate": self.stats.duplicate, "errors": self.stats.errors, "lossEvents": self.stats.loss_events,
             "walReplayed": self.stats.wal_replayed, "walBlocked": self.stats.wal_blocked, "tsFallbacks": self.stats.ts_fallbacks,
             "summaryDeferred": self.stats.summary_deferred, "lastMonitorOkMs": self.mon.last_ok,
-            "consecutiveMonitorFailures": self.mon.failures,
+            "consecutiveMonitorFailures": self.mon.failures, "lastMonitorErrorCode": self.mon.code, "lastMonitorError": self.mon.error,
         });
         v[defaults::text("devswarm_ingest.status_key_bin")] = json!(self.hc.bin);
         v
@@ -803,4 +803,91 @@ pub fn legacy_holders(runner: &dyn Runner, home: &Path, main_worktree: &str) -> 
         }
     }
     live
+}
+
+#[cfg(test)]
+mod tests {
+    //! The drain's poll wiring (T-119 #1106 L2b-1): a killed monitor child's output reaches the WAL and the importer, and a drain no
+    //! harness serves never starts a process.
+    #![allow(clippy::unwrap_used)] // a test module: a panic is the failure report
+    use super::*;
+    use crate::dsact::runner::RunResult;
+    use std::sync::Mutex;
+
+    struct Scripted {
+        reply: RunResult,
+        calls: Mutex<u32>,
+    }
+
+    impl Runner for Scripted {
+        fn run(&self, _spec: &RunSpec) -> RunResult {
+            *self.calls.lock().unwrap() += 1;
+            self.reply.clone()
+        }
+    }
+
+    /// A started-by-hand drain on a scratch home (lock taken, store open, Primary registered); the override variable names a stub CLI.
+    fn drainer(tag: &str) -> Drainer {
+        defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("ah-drain-{tag}-{}", std::process::id()));
+        let wt = home.join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        let project = Project { worktree: wt.display().to_string(), repo_key: "k".into(), workspace_id: "primary-t".into() };
+        let st = Settings::from_env(&crate::reqenv::RequestEnv::capture());
+        let mut d = Drainer::new(&home, &st, project);
+        d.lock = nodelock::acquire_respecting_live(&d.lock_path().to_string_lossy(), lock_params());
+        assert!(d.lock.is_some(), "the scratch lock");
+        d.store = Some(crate::meshw::common::open_store(&d.inv(), "k").unwrap());
+        d.self_register();
+        let bin = home.join("hivecontrol");
+        std::fs::write(&bin, "").unwrap();
+        let var = d.harness().unwrap().file.harness.bin.env_override.clone().unwrap();
+        d.env.insert(var, bin.display().to_string());
+        d
+    }
+
+    #[test]
+    fn a_killed_child_reaches_the_wal_and_the_importer_and_reads_as_a_timeout() {
+        let killed = RunResult { timed_out: true, signal: Some(9), stdout: "{\"partial\":1}\n".into(), error: Some("timed out".into()), ..RunResult::default() };
+        let r = Scripted { reply: killed, calls: Mutex::new(0) };
+        let mut d = drainer("killed");
+        let p = d.poll(&r);
+        assert_eq!((p.ok, p.code.as_deref()), (false, Some("ETIMEDOUT")));
+        assert_eq!(p.raw, "{\"partial\":1}\n");
+        let step = d.step(&r);
+        assert!(!step.stop && step.wait_ms > 0);
+        assert_eq!(*r.calls.lock().unwrap(), 2, "poll and step each ran the child once");
+        let wal = std::fs::read_to_string(&d.wal_file).unwrap();
+        assert!(wal.contains("partial"), "the raw output was written to the WAL first: {wal}");
+        assert!(wal::pending(&d.wal_file).unwrap().is_empty(), "the importer ran and the batch was closed");
+        assert_eq!(d.stats.iterations, 1);
+        assert_eq!(d.stats.errors, 1, "a killed read is a failed poll");
+        let st = d.status();
+        assert!(st["lastMonitorError"].as_str().unwrap().contains("ETIMEDOUT"), "{st}");
+        d.stop();
+    }
+
+    #[test]
+    fn a_drain_no_harness_serves_never_runs_the_child_and_backs_off() {
+        let r = Scripted { reply: RunResult::default(), calls: Mutex::new(0) };
+        let mut d = drainer("none");
+        d.env.insert(defaults::text("harness.active_env").to_string(), defaults::text("harness.word_none").to_string());
+        let p = d.poll(&r);
+        assert_eq!((p.ok, p.code.as_deref()), (false, Some("EREFUSED")));
+        let step = d.step(&r);
+        assert!(!step.stop && step.wait_ms > 0, "a backoff is applied");
+        assert_eq!(*r.calls.lock().unwrap(), 0, "the child never ran");
+        let st = d.status();
+        assert_eq!(st["lastMonitorErrorCode"], "EREFUSED");
+        assert!(st["lastMonitorError"].as_str().is_some_and(|e| !e.is_empty()), "{st}");
+        assert_eq!(st["consecutiveMonitorFailures"], 1);
+        d.stop();
+    }
+
+    #[test]
+    fn status_carries_no_monitor_error_before_any_failure() {
+        let d = Drainer::new(&crate::testtmp::path(format!("ah-drain-fresh-{}", std::process::id())), &Settings::from_env(&crate::reqenv::RequestEnv::capture()), Project { worktree: "/w".into(), repo_key: "k".into(), workspace_id: "primary-t".into() });
+        let st = d.status();
+        assert!(st["lastMonitorErrorCode"].is_null() && st["lastMonitorError"].is_null());
+    }
 }
