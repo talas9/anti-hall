@@ -927,7 +927,8 @@ pub fn ensure(inv: &Inv, a: &Args) -> R<Answer> {
     register_verb(inv, a, true)
 }
 
-/// `register <id> --worktree P --session S [--inbox P --cursor P --nudge CMD]`.
+/// `register <id> --worktree P --session S [--inbox P --cursor P --nudge CMD]`. `--nudge` is kept for compatibility: it opts the
+/// workspace in to the engine's poke (`devswarm_act.argv_poke`); its values are stored but never run (#1105).
 pub fn register(inv: &Inv, a: &Args) -> R<Answer> {
     register_verb(inv, a, false)
 }

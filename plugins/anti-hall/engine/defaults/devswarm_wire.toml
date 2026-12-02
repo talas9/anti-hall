@@ -14,11 +14,11 @@ doc = "Who runs the automatic archive of finished workspaces: engine | node | of
 value = "engine"
 
 [devswarm_rt."act.poke.executor"]
-doc = "Who pokes a stale workspace (its descriptor's nudgeCommand): auto | engine | node | off. Default auto: the engine once devswarm_sup.mode is `engine` (the engine owns every supervisor duty and the Node supervisor job is off), otherwise node. An explicit `engine` while the Node supervisor still runs is held back by the double-run guard (devswarm_sup.guard_ms)."
+doc = "Who pokes a stale workspace that opted in (its descriptor's nudgeCommand, never run: the poke is devswarm_act.argv_poke): auto | engine | node | off. Default auto: the engine once devswarm_sup.mode is `engine` (the engine owns every supervisor duty and the Node supervisor job is off), otherwise node. An explicit `engine` while the Node supervisor still runs is held back by the double-run guard (devswarm_sup.guard_ms)."
 value = "auto"
 
 [devswarm_rt."act.escalate.executor"]
-doc = "Who escalates a stale workspace once its pokes are used up (its descriptor's escalateCommand, once, and the one-time notice to the parent): auto | engine | node | off. Same default and guard as poke."
+doc = "Who escalates a stale workspace once its pokes are used up (the verdict and the one-time notice to the parent; no command is run, a descriptor's escalateCommand never): auto | engine | node | off. Same default and guard as poke."
 value = "auto"
 
 [devswarm_wire.executor_auto]
