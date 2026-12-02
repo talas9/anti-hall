@@ -45,6 +45,10 @@ pub struct RunResult {
     pub missing: bool,
     /// More stdout was written than the cap kept (the rest was read and dropped).
     pub truncated: bool,
+    /// More stderr was written than the cap kept.
+    pub stderr_truncated: bool,
+    /// The signal that ended the process (none: it exited, or never ran).
+    pub signal: Option<i32>,
     /// The error.
     pub error: Option<String>,
 }
@@ -53,6 +57,13 @@ pub struct RunResult {
 pub trait Runner {
     /// The run.
     fn run(&self, spec: &RunSpec) -> RunResult;
+    /// The run with the child's WHOLE environment given (a harness op's request environment: identity, PATH, HOME, overrides),
+    /// replacing the process's own; `scrub_env` still applies to it. A scripted runner has no environment to set: by default the
+    /// environment is ignored.
+    fn run_env(&self, spec: &RunSpec, env: &std::collections::HashMap<String, String>) -> RunResult {
+        let _unused = env; // keep: a runner that starts no process has no environment to give
+        self.run(spec)
+    }
 }
 
 /// The real runner.
@@ -111,6 +122,16 @@ fn drain(mut r: impl Read + Send + 'static, cap: usize) -> Drained {
 
 impl Runner for System {
     fn run(&self, spec: &RunSpec) -> RunResult {
+        self.spawn(spec, None)
+    }
+
+    fn run_env(&self, spec: &RunSpec, env: &std::collections::HashMap<String, String>) -> RunResult {
+        self.spawn(spec, Some(env))
+    }
+}
+
+impl System {
+    fn spawn(&self, spec: &RunSpec, env: Option<&std::collections::HashMap<String, String>>) -> RunResult {
         let bin = spec.bin.clone().unwrap_or_else(|| self.hc.clone());
         // a test build never reaches the real DevSwarm CLI (src/hcguard.rs): a refused call reads as a missing binary
         if let Err(why) = crate::hcguard::permit(&bin, None) {
@@ -119,7 +140,9 @@ impl Runner for System {
         let mut cmd = Command::new(&bin);
         let stdin = if spec.stdin.is_some() { Stdio::piped() } else { Stdio::null() };
         cmd.args(&spec.args).stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
-        if !spec.scrub_env.is_empty() {
+        if let Some(env) = env {
+            cmd.env_clear().envs(env.iter().filter(|(k, _)| !spec.scrub_env.iter().any(|p| k.starts_with(p.as_str()))));
+        } else if !spec.scrub_env.is_empty() {
             for (k, _) in std::env::vars_os() {
                 if k.to_str().is_some_and(|k| spec.scrub_env.iter().any(|p| k.starts_with(p.as_str()))) {
                     cmd.env_remove(&k);
@@ -172,8 +195,9 @@ impl Runner for System {
         // a grandchild may hold the pipe open: wait a bounded while for what was written
         let grace = poll.saturating_mul(defaults::num("devswarm_act.poll_ms").max(1) as u32);
         let text = |rx: Option<Drained>| rx.map(|r| r.finish(grace)).map(|(b, d)| (String::from_utf8_lossy(&b).into_owned(), d)).unwrap_or_default();
-        let ((stdout, truncated), (stderr, _)) = (text(out_rx), text(err_rx));
+        let ((stdout, truncated), (stderr, stderr_truncated)) = (text(out_rx), text(err_rx));
         let code = status.and_then(|s| s.code());
+        let signal = status.and_then(|s| std::os::unix::process::ExitStatusExt::signal(&s));
         RunResult {
             ok: !timed_out && status.is_some_and(|s| s.success()),
             status: code,
@@ -182,6 +206,8 @@ impl Runner for System {
             timed_out,
             missing: false,
             truncated,
+            stderr_truncated,
+            signal,
             error: timed_out.then(|| defaults::render("devswarm_act.msg_timeout", &[("ms", &spec.timeout_ms)])),
         }
     }

@@ -17,8 +17,10 @@ saved_path_field = "hivecontrol"
 
 [detect]
 # DEVSWARM_REPO_ID / DEVSWARM_BUILDER_ID are set inside DevSwarm terminals (devswarm_compat.environment); the app database
-# marks an installed DevSwarm (devswarm_compat.paths, macOS and Linux defaults).
+# marks an installed DevSwarm (devswarm_compat.paths, macOS and Linux defaults); a non-default database is named by ANTIHALL_DEVSWARM_APP_DB,
+# so setting it detects DevSwarm too.
 env_nonblank = ["DEVSWARM_REPO_ID", "DEVSWARM_BUILDER_ID", "DEVSWARM_SOURCE_BRANCH"]
+env_set_unless = [{ var = "ANTIHALL_DEVSWARM_APP_DB", value = "off" }]   # mesh_write.app_db_off: `off` disables the app database, it is not a marker
 file_exists = ["~/Library/Application Support/DevSwarm/devswarm.db", "~/.config/DevSwarm/devswarm.db"]
 kill_env = "DISABLE_ANTIHALL_DEVSWARM"
 
@@ -85,16 +87,25 @@ defaults = { scope = "all" }
 parse = { format = "json", rows = "[]|workspaces[]|children[]", map = "record" }
 
 [ops."workspace.info"]
-argv = ["workspace", "info", "{id?}"]                 # devswarm_recon.probe_args (current workspace) / agent_tracker.native_wake info_args + id
-parse = { format = "json", rows = "[]", map = "record" }
+argv = ["workspace", "info", "{id?}"]                 # devswarm_recon.probe_args (current workspace) / the native wake (agent_tracker.native_wake_op_info) + id
+timeout_ms = 15000                                    # the native wake's bound per step
+parse = { format = "json", rows = "", map = "record" }   # one object (hivecontrol 2.5.7 `workspace info --help`)
 
 [ops."workspace.wake"]
 target = "{branch}"
-argv = ["workspace", "reactivate-child", "{branch}", "{prompt}"]   # agent_tracker.native_wake reactivate_args + branch + prompt
+argv = ["workspace", "reactivate-child", "{branch}", "{prompt}"]   # the native wake (agent_tracker.native_wake_op_wake)
+timeout_ms = 15000                                    # the native wake's bound per step
 
 [ops."msg.count"]
-argv = ["workspace", "message-count"]                 # devswarm_gates.cg_probe_args
-parse = { format = "json", rows = "[]", map = { count = "count|unread|unreadCount|total|pending" } }
+argv = ["workspace", "message-count"]                 # devswarm_gates.cg_probe_args; mesh_write.op_msg_count names this op
+timeout_ms = 5000                                     # mesh_write.hivecontrol_timeout_ms
+parse = { format = "json", rows = "", map = { count = "count|unread|unreadCount|total|pending" } }   # one object `{count}`
+
+[ops."msg.peek"]
+# DevSwarm 2.5.7 read-messages does not consume (refresh.toml [devswarm_compat.*]); the mesh pull still logs its raw bytes durably
+# before parsing them, as for a destructive read
+argv = ["workspace", "read-messages"]                 # mesh_write.op_msg_peek names this op
+timeout_ms = 10000                                    # the bound of the pull's one read
 
 [ops."msg.watch"]
 argv = ["workspace", "monitor", "-i", "{interval}", "-t", "{timeout}"]   # devswarm_ingest.monitor_args + flag_interval + flag_timeout

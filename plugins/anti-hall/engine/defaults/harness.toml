@@ -425,6 +425,10 @@ value = "harness {name}: off until its file is fixed: {detail}"
 doc = "More than one harness detected for one call. Placeholders: {names}, {env}."
 value = "harnesses {names} were all detected; none is used until harness.active (or {env}) names one"
 
+[harness.notice_none]
+doc = "No harness serves a call (none detected from its environment or the host's files, or harness.active says none). Placeholder: {env}."
+value = "no harness serves this call: none was detected from the environment or the host's files; name one with harness.active (or {env})"
+
 [harness.notice_event]
 doc = "The event-log kind of a harness notice (a fallback or a disabled harness file)."
 value = "harness_notice"
