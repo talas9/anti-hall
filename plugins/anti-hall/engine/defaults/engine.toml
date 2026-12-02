@@ -3016,3 +3016,7 @@ value = { kind = "counter", unit = "exits", labels = ["kind"] }
 [metric.deadline_load_scaled]
 doc = "#969: guard requests whose deadlines a loaded machine stretched (daemon.load_scale_max_permille), by hook event."
 value = { kind = "counter", unit = "requests", labels = ["event"] }
+
+[defaults_load.msg_no_pristine]
+doc = "Event-log detail for a manifest-listed defaults file lacking any SHA-verified source. Placeholder: {file}."
+value = "{file}: no pristine copy; the edited file will not be saved as last-known-good"

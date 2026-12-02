@@ -42,6 +42,12 @@ pub fn config_section(doc: &mut Doc, fixes: &mut Vec<Fix>, ctx: &Ctx) {
             fixes.push(Fix::Heal);
         }
     }
+    if let Some(r) = &report {
+        for file in &r.no_pristine {
+            clean = false;
+            doc.warnl(defaults::render("doctor_msg.config_no_pristine_file", &[("file", file)]));
+        }
+    }
     let pristine = root.join(crate::bootstrap::PRISTINE_DIR);
     let edited = root.join(crate::bootstrap::DEFAULTS_DIR);
     let manifest = defaults::Manifest::load(&root);

@@ -53,6 +53,8 @@ pub const DEFAULTS_ERROR_ENV: &str = "AH_DOCTOR_DEFAULTS_ERROR";
 pub const CACHE_FILE: &str = "defaults.cache";
 /// The last-resort error note inside the state directory (written when no defaults could be loaded, so no log path exists).
 pub const ERROR_FILE: &str = "defaults.error";
+/// Bootstrap telemetry for defaults failures before any configured event-log path can be loaded.
+pub const DEFAULTS_EVENT_FILE: &str = "defaults.events.log";
 /// The install record, needed before defaults can be read (matches `routine.state_file`).
 pub const INSTALL_FILE: &str = "install.json";
 /// The install record field shared by the bootstrap reader and install writer.

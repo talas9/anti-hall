@@ -34,17 +34,23 @@ pub struct DefaultsError {
     pub key: String,
     /// The parser's or validator's detail.
     pub detail: String,
+    /// Manifest-listed files lacking any verified source when every load layer failed.
+    pub no_pristine: Vec<String>,
 }
 
 impl DefaultsError {
     fn new(code: &'static str, file: &str, key: &str, detail: impl fmt::Display) -> DefaultsError {
-        DefaultsError { code, file: file.to_string(), key: key.to_string(), detail: detail.to_string() }
+        DefaultsError { code, file: file.to_string(), key: key.to_string(), detail: detail.to_string(), no_pristine: Vec::new() }
     }
 }
 
 impl fmt::Display for DefaultsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} file={} key={} detail={}", self.code, self.file, self.key, self.detail)
+        write!(f, "{} file={} key={} detail={}", self.code, self.file, self.key, self.detail)?;
+        if !self.no_pristine.is_empty() {
+            write!(f, "; no pristine copy: {}", self.no_pristine.join(", "))?;
+        }
+        Ok(())
     }
 }
 
@@ -246,7 +252,7 @@ fn check_entry(file: &str, key: &str, e: &toml::Table, kind: Option<Kind>) -> Re
 // Resolution is per file and per setting: a file that does not parse falls back as a whole, a setting that fails validation
 // falls back alone, and a setting the edited files lack is taken from the pristine copy (and reported for healing). When the
 // assembled set still fails a cross-file check (a duplicate, a required key, the hooks or the dispatch table), the whole
-// last-known-good copy is tried, then the whole pristine copy. Only when all fail is the load an error (exit 75: Node runs).
+// last-known-good copy is tried, then the whole pristine copy. Only when all fail is the load an error (a hook exits 75 so the wrapper can defer).
 
 /// A source of defaults files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -292,6 +298,8 @@ pub struct Report {
     pub notes: Vec<Note>,
     /// Per edited file, the settings it lacks that the pristine copy has.
     pub missing: std::collections::BTreeMap<String, Vec<String>>,
+    /// Manifest-listed files with no SHA-verified shipped, twin or stored source.
+    pub no_pristine: Vec<String>,
     /// The edited files that validated in full, with their text.
     pub clean: Vec<(String, String)>,
     /// The stamp the last-known-good copy is written under.
@@ -491,7 +499,7 @@ fn assemble(d: &Dirs, base: Layer, kinds: &HashMap<&str, Kind>, report: &mut Rep
                 (rows, layer, None)
             }
         };
-        let mut clean = text.is_some();
+        let mut clean = text.is_some() && !report.no_pristine.contains(file);
         for (key, e) in rows {
             if let Some(first) = seen.get(&key) {
                 return Err(DefaultsError::new("duplicate", file, &key, format!("also in {first}")));
@@ -597,12 +605,17 @@ pub fn load_from(root: &Path, lkg_base: Option<&Path>, prev: Option<&Data>) -> R
     let print = files_print(root);
     let d = Dirs::new(root, lkg_base);
     let kinds: HashMap<&str, Kind> = super::required().iter().copied().collect();
+    let no_pristine: Vec<String> = d
+        .manifest
+        .as_ref()
+        .map(|m| m.shipped_files().filter(|file| m.read_fallback(file).is_none()).map(str::to_string).collect())
+        .unwrap_or_default();
     let mut first: Option<DefaultsError> = None;
     for base in [Layer::Edited, Layer::Lkg, Layer::Pristine] {
         if d.dir(base).is_none() {
             continue;
         }
-        let mut report = Report { stamp: d.stamp.clone(), ..Report::default() };
+        let mut report = Report { stamp: d.stamp.clone(), no_pristine: no_pristine.clone(), ..Report::default() };
         match assemble(&d, base, &kinds, &mut report).and_then(|picks| finish(root, picks, prev)) {
             Ok(mut data) => {
                 if let Some(e) = &first {
@@ -620,7 +633,9 @@ pub fn load_from(root: &Path, lkg_base: Option<&Path>, prev: Option<&Data>) -> R
             }
         }
     }
-    Err(first.unwrap_or_else(|| DefaultsError::new("io", "", "", "no defaults layer")))
+    let mut error = first.unwrap_or_else(|| DefaultsError::new("io", "", "", "no defaults layer"));
+    error.no_pristine = no_pristine;
+    Err(error)
 }
 
 /// Keep the last-known-good copy for `report` under `base`: every edited file that validated in full, then the stamp the
@@ -887,6 +902,12 @@ pub fn heal_line(h: &Healed) -> (&'static str, &'static str, String) {
 /// engine degraded, `health.degraded_kinds`), missing settings are healed (or, in a version-controlled checkout, reported
 /// with the command that adds them), and the last-known-good copy is kept.
 pub fn after(report: &Report, root: &Path) {
+    if let Some(manifest) = super::Manifest::load(root) {
+        crate::discard::harmless(manifest.materialize_missing_twins()); // keep: unavailable shipped bytes remain absent and fail closed
+    }
+    for file in &report.no_pristine {
+        crate::health::log_event("defaults_no_pristine", "no_pristine", &super::render("defaults_load.msg_no_pristine", &[("file", file)]));
+    }
     for h in heal(root, report, false) {
         let (kind, code, detail) = heal_line(&h);
         crate::health::log_event(kind, code, &detail);
@@ -1015,6 +1036,7 @@ pub fn files_print(root: &Path) -> String {
     let mut fp = fingerprint(root);
     let mut items = vec![super::Manifest::path(root)];
     if let Some(manifest) = super::Manifest::load(root) {
+        items.extend(manifest.store_files());
         // every twin the manifest can vouch for feeds a fallback, so a changed twin changes what a load may return
         items.extend(manifest.shipped_files().chain(manifest.pinned_files()).map(|name| root.join(bootstrap::PRISTINE_DIR).join(name)));
     }
@@ -1179,7 +1201,7 @@ pub fn log_start_failure(e: &DefaultsError) {
 
 /// Note why no defaults could be loaded where an operator can find it: the event log needs the very settings that are
 /// missing, so this is one line in `defaults.error` in the state directory (overwritten each time) and the same on stderr.
-pub fn report_unavailable(e: &DefaultsError) {
+pub fn report_unavailable(e: &DefaultsError, writable: bool) {
     // Defaults are unavailable: diagnostics cannot read configurable limits or texts here.
     let argv: Vec<String> = std::env::args_os().take(4).map(|a| a.to_string_lossy().chars().take(160).collect()).collect();
     let cwd = std::env::current_dir().ok().map(|p| p.to_string_lossy().into_owned());
@@ -1187,9 +1209,18 @@ pub fn report_unavailable(e: &DefaultsError) {
     let ppid = unsafe { libc::getppid() };
     let line = format!("ah-engine: defaults unavailable: {e}\tpid={} ppid={ppid} argv={argv:?} cwd={cwd:?}", std::process::id());
     crate::discard::harmless(writeln!(std::io::stderr(), "{line}")); // keep: a closed stderr leaves nobody to tell
-    if let Some(p) = bootstrap::state_dir().map(|d| d.join(bootstrap::ERROR_FILE)) {
+    if writable
+        && let Some(p) = bootstrap::state_dir().map(|d| d.join(bootstrap::ERROR_FILE))
+    {
         crate::discard::harmless(crate::limits::ensure_private_dir(p.parent().unwrap_or(Path::new(".")))); // keep: the write that follows fails too and the stderr line stands
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        if !e.no_pristine.is_empty()
+            && let Some(parent) = p.parent()
+            && let Ok(mut events) = std::fs::OpenOptions::new().create(true).append(true).open(parent.join(bootstrap::DEFAULTS_EVENT_FILE))
+        {
+            let detail = e.to_string().split_whitespace().collect::<Vec<_>>().join(" ");
+            crate::discard::harmless(writeln!(events, "{}\tdefaults_no_pristine\tno_pristine\t{detail}", now.saturating_mul(1000)));
+        }
         let style = crate::atomic::Style { bootstrap: true, ..crate::atomic::Style::default() };
         crate::discard::harmless(crate::atomic::write_styled(p, format!("{now} {line}\n"), style)); // keep: the same line already went to stderr
     }

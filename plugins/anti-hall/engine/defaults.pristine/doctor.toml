@@ -2698,3 +2698,7 @@ value = "stray submodule history: {path} (left unchanged; history belongs at the
 [doctor_msg.witness_live_root]
 doc = "A host hook registration runs from a plugin root other than the deployed one. Placeholders: {live}, {deployed}."
 value = "a live hook runs hooks from {live}, not the deployed plugin {deployed} - Fix: re-register the hooks (codex-install) from the deployed plugin"
+
+[doctor_msg.config_no_pristine_file]
+doc = "Configuration warning for a manifest-listed defaults file lacking a verified shipped, pristine or stored source. Placeholder: {file}."
+value = "{file}: no pristine copy; last-known-good writes are disabled for this file - Fix: update or reinstall the plugin"

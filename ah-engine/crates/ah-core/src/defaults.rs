@@ -368,6 +368,7 @@ pub fn init() -> Result<(), DefaultsError> {
     let cached = cache.as_deref().and_then(load::cache_root);
     let root = crate::bootstrap::locate_root(cached.as_deref()).ok_or_else(|| DefaultsError {
         code: "no_root",
+        no_pristine: Vec::new(),
         file: String::new(),
         key: String::new(),
         detail: "no plugin root with engine/defaults/index.toml (see bootstrap)".into(),
@@ -440,6 +441,7 @@ pub fn reload(root: Option<&Path>) -> Result<Reloaded, DefaultsError> {
     };
     let root = root.map(Path::to_path_buf).or_else(|| prev_data.map(|d| d.root().to_path_buf())).ok_or_else(|| DefaultsError {
         code: "no_root",
+        no_pristine: Vec::new(),
         file: String::new(),
         key: String::new(),
         detail: "nothing to reload".into(),
@@ -490,7 +492,7 @@ pub fn load_report() -> Option<Report> {
 
 /// Note a failed load where it can be found (see `load::report_unavailable`).
 pub fn report_unavailable(e: &DefaultsError) {
-    load::report_unavailable(e);
+    load::report_unavailable(e, CACHE_WRITES.load(Ordering::SeqCst));
 }
 
 /// Log a daemon that could not start for want of defaults as a crash (see `load::log_start_failure`).

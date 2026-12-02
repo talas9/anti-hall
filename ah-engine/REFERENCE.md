@@ -645,6 +645,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `defaults_load.msg_heal_none` | `nothing to heal: the edited defaults have every setting of the pristine copy` |  |  | Printed by `config heal` when no edited defaults file lacks a setting of the pristine copy. |
 | `defaults_load.msg_heal_skipped` | `defaults {file}: missing keys {keys}: run `ah-engine config heal` to add them` |  |  | Event-log detail when missing settings were not written because the plugin root is a version-controlled checkout. Placeholders: {file}, {keys}. |
 | `defaults_load.msg_lkg_failed` | `could not write the last-known-good defaults: {err}` |  |  | Event-log detail when the last-known-good copy of the defaults could not be written. Placeholder: {err}. |
+| `defaults_load.msg_no_pristine` | `{file}: no pristine copy; the edited file will not be saved as last-known-good` |  |  | Event-log detail for a manifest-listed defaults file lacking any SHA-verified source. Placeholder: {file}. |
 | `defaults_load.vcs_markers` | `.git` |  |  | Entries (a directory or a file) that mark a version-controlled checkout: when the plugin root or a directory above it holds one, missing settings are never written into its files automatically (only `ah-engine config heal` writes there). |
 
 ### engine.toml / discard
@@ -7441,6 +7442,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.config_fell_back` | `{file}: {detail}; using the {layer} copy instead - Fix: correct the edit, or ...` |  |  | CF-02. Placeholders: {file}, {detail}, {layer}, {code}. |
 | `doctor_msg.config_missing_keys` | `{file} lacks {n} setting(s) the engine reads ({keys}); the shipped value is u...` |  |  | CF-03. Placeholders: {file}, {n}, {keys}. |
 | `doctor_msg.config_no_pristine` | `{dir} is missing; a broken edit of the defaults would have no last-resort cop...` |  |  | CF-04. Placeholder: {dir}. |
+| `doctor_msg.config_no_pristine_file` | `{file}: no pristine copy; last-known-good writes are disabled for this file -...` |  |  | Configuration warning for a manifest-listed defaults file lacking a verified shipped, pristine or stored source. Placeholder: {file}. |
 | `doctor_msg.config_ok` | `configuration: {n} settings read from the plugin's defaults` |  |  | CF-01. Placeholder: {n}. |
 | `doctor_msg.config_settings_bad` | `{path} is unreadable ({err}); anti-hall settings fall back to defaults - Fix:...` |  |  | CF-07. Placeholders: {path}, {err}. |
 | `doctor_msg.config_unknown` | `{file}: unknown setting(s) {keys} (a typo?); they are ignored` |  |  | CF-05. Placeholders: {file}, {keys}. |
