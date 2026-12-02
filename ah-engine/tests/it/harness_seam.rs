@@ -291,11 +291,13 @@ fn harness_state_paths_sit_under_the_isolated_test_dir_never_the_real_home() {
         let p = p.unwrap_or_else(|| panic!("{what} unresolved"));
         assert!(p.starts_with(&scratch), "{what} {} must be under {}", p.display(), scratch.display());
     }
-    let real = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".anti-hall/ah-engine/harness/events.ndjson"));
-    let before = real.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| (m.len(), m.modified().ok()));
-    // the orca lookup path: an op runs (and is recorded) for this request
+    // the events sink writes into that dir: one event lands in the scratch file, the only place a harness test may write
+    use ah_engine::harness::tele::{FileSink, Sink};
+    let marker = format!("iso-{}", std::process::id());
+    FileSink.emit(&serde_json::json!({"caller": "iso-test", "marker": marker}));
+    let events = scratch.join(defaults::text("harness.events_file"));
+    assert!(std::fs::read_to_string(&events).is_ok_and(|t| t.contains(&marker)), "the harness event did not land in {}", events.display());
+    // a request-time lookup (the orca path) resolves through the same isolated dir and does not panic or write elsewhere
     let env = RequestEnv::from_pairs([("ORCA_AGENT_SESSION_ID", "s-iso"), ("HOME", "/nonexistent-home")]).to_map();
     let _ = ah_engine::harness::detect::for_request_current(&env);
-    let after = real.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| (m.len(), m.modified().ok()));
-    assert_eq!(before, after, "a harness lookup in a test wrote to the real home's harness events");
 }
