@@ -223,9 +223,9 @@ fn the_role_and_identity_sites_honour_an_orca_chat_and_keep_devswarm_as_it_was()
         assert_eq!(builder_id_for(&proc_of(&env), &h), None, "orca declares no workspace_id: no DevSwarm builder id is invented");
         assert!(!repo_marked(&env.to_map(), &h) && !devswarm_active_for(&proc_of(&env).st, &h), "an Orca session is not a DevSwarm one");
     }
-    // DevSwarm: the harness answer equals the legacy variables', also for the whitespace-only source branch (roles.rs counts it, who.rs never did)
+    // DevSwarm: the harness answer equals the legacy variables', also for the whitespace-only source branch (roles.rs, the harness rule and who.rs all count it as a child)
     let reg = ah_engine::harness::load::current();
-    for (branch, roles_child, who_child) in [("feat/x", true, true), (" ", true, false), ("", false, false)] {
+    for (branch, roles_child, who_child) in [("feat/x", true, true), (" ", true, true), ("", false, false)] {
         let e = RequestEnv::from_pairs([("DEVSWARM_BUILDER_ID", "b-1"), ("DEVSWARM_REPO_ID", "r-1"), ("DEVSWARM_SOURCE_BRANCH", branch), ("HOME", "/nonexistent-home")]);
         let h = for_request_with(&reg, &e.to_map(), &Scripted("null"), &MemSink::default());
         assert_eq!(h.name.as_deref(), Some("devswarm"));

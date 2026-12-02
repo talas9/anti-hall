@@ -38,11 +38,11 @@ var spawn = {
     } catch (e) { return null; }
   },
   // Whether the caller is in a child workspace: the serving harness's role, else the legacy variable `legacyEnv` (non-blank after trimming).
-  // A source branch that is only whitespace stays "not a child" here, as it always has (the harness file's own rule counts it).
+  // A served harness decides, a whitespace-only source branch included (a child, the stricter reading shared with roles and the harness rule).
   childWorkspace: function (legacyEnv) {
     var legacy = ah.env.get(legacyEnv), h = spawn.harness();
     if (h === null) return legacy !== null && legacy.trim() !== '';
-    return h.child && !(legacy !== null && legacy !== '' && legacy.trim() === '');
+    return h.child;
   },
   // Whether the session carries a repository id: the serving harness's uniform field, else the legacy variable `legacyEnv` (non-blank after trimming).
   repoMarked: function (legacyEnv) {
