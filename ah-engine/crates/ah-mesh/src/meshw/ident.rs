@@ -918,7 +918,8 @@ pub fn builder_for_worktree(home: &Path, env: &Env, worktree: &str) -> R<Option<
     ];
     let Some(pk) = crate::harness::sql::pick(&src, &want, &cols, &[]) else { return Ok(None) };
     let at = |f: &str| pk.fields.iter().position(|x| x == f);
-    let (i_id, i_active, i_wt, i_bt) = (at(want[0]), at(want[1]), at(want[2]), at(want[3]));
+    let [w_id, w_active, w_wt, w_bt] = &want;
+    let (i_id, i_active, i_wt, i_bt) = (at(w_id), at(w_active), at(w_wt), at(w_bt));
     let Ok(mut st) = conn.prepare(&pk.sql) else { return Ok(None) };
     let Ok(mut rows) = st.query(rusqlite::params_from_iter(pk.binds.iter())) else { return Ok(None) };
     // Map(id -> state): a repeated id keeps its first position with the last values (JavaScript Map.set)

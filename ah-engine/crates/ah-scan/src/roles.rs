@@ -132,17 +132,20 @@ pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &
 fn bare_words(args: &[String]) -> Vec<&str> {
     let required = defaults::list("mesh_write.value_required_flags");
     let boolean = defaults::list("mesh_write.boolean_only_flags");
-    let (mut words, mut i) = (Vec::new(), 0);
-    while i < args.len() {
-        match args[i].strip_prefix("--") {
+    let (mut words, mut rest) = (Vec::new(), args.iter());
+    while let Some(arg) = rest.next() {
+        match arg.strip_prefix("--") {
             Some(name) => {
-                if !name.contains('=') && !boolean.contains(&name) && i + 1 < args.len() && (required.contains(&name) || !args[i + 1].starts_with("--")) {
-                    i += 1;
+                if !name.contains('=')
+                    && !boolean.contains(&name)
+                    && let Some(next) = rest.as_slice().first()
+                    && (required.contains(&name) || !next.starts_with("--"))
+                {
+                    rest.next();
                 }
             }
-            None => words.push(args[i].as_str()),
+            None => words.push(arg.as_str()),
         }
-        i += 1;
     }
     words
 }
