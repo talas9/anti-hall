@@ -196,6 +196,10 @@ kind = "unsupported"
 consuming_read = ["orchestration check --ack", "orchestration check"]
 destructive = ["worktree rm", "terminal send --interrupt"]
 focus_steal = ["open", "--activate"]
+# Flags that make a consuming read a pure peek (a flag-bearing entry above, such as `--ack`, holds whatever else is present; `--unread` is NOT safe).
+consuming_read_safe_flags = ["--peek", "--all"]
+# The CLI verbs a guarded command starts with (after wrappers and path prefixes).
+cli_verbs = ["orca"]
 
 [logic]
 # derive_state = "logic/harness/orca-derive.js"   # lifecycle join with agent list (see [record])

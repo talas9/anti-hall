@@ -208,3 +208,16 @@ fn sql_column_keys_are_checked_and_short_deny_flags_are_caught_in_bundles() {
     assert_eq!(d(&["-fx.txt"]), Some("-fx.txt".into()), "the short flag with its value attached");
     assert_eq!(d(&["--forced", "-a", "-a1f", "--from"]), None);
 }
+
+#[test]
+fn the_validator_checks_the_guards_vocabulary_entries_safe_flags_and_cli_verbs() {
+    crate::defaults::init().unwrap();
+    let file = |guards: &str| format!("[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"tcli\"\n[guards]\n{guards}\n");
+    let bad = |guards: &str| read_text("t", &file(guards)).unwrap_err();
+    assert!(bad("consuming_read = [\"inbox check\"]").contains("no cli_verbs"));
+    assert!(bad("cli_verbs = [\"tcli\"]\nconsuming_read_typo = [\"x\"]").contains("not a guards key"));
+    assert!(bad("cli_verbs = [\"tcli\"]\nconsuming_read_safe_flags = [\"peek\"]").contains("not a flag"));
+    assert!(bad("cli_verbs = [\"tcli\"]\ndestructive = [\"a;b\"]").contains("plain words"));
+    assert!(bad("cli_verbs = [\"tcli\"]\ndestructive = [\"\"]").contains("plain words"));
+    assert!(read_text("t", &file("cli_verbs = [\"tcli\"]\nconsuming_read = [\"inbox check --ack\", \"inbox check\"]\nconsuming_read_safe_flags = [\"--peek\", \"--all\"]\ndestructive = [\"wt rm\"]\nfocus_steal = [\"open\"]")).is_ok());
+}
