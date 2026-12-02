@@ -1157,6 +1157,69 @@ function detectHivectlMessageSend(command, depth) {
   return null;
 }
 
+// Host-command guard (#1106 B5): a generic matcher driven by the serving harness's [guards] lists (ah.harness.guards()). `rules` is that map:
+// `cli_verbs` anchors a segment (the same effectiveVerb command-position rule as the DevSwarm detectors), then each entry of `destructive`,
+// `focus_steal` and `consuming_read` is a phrase of argv words that may be separated by flags (`orca --json orchestration check`). An
+// entry word starting with a dash is a flag that must be present (`--ack`). A consuming read holds unless a `consuming_read_safe_flags`
+// flag is present, except an entry that itself names a flag, which holds whatever else is there. A --help / -h segment never holds.
+// Returns { kind: 'destructive' | 'focus_steal' | 'consuming_read', entry } or null. Unwraps bash -c, eval and substitutions like the others.
+function hostGuardRe(entry, cliAlt) {
+  const words = String(entry).split(/\s+/).filter(Boolean), pos = words.filter((w) => w[0] !== '-'), flags = words.filter((w) => w[0] === '-');
+  const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return { re: pos.length ? new RegExp('\\b(?:' + cliAlt + ')\\s+(?:-\\S+\\s+)*' + pos.map((w, i) => (i ? '\\s+(?:-\\S+\\s+)*' : '') + esc(w)).join('') + '(?=\\s|$)', 'i') : null, flags };
+}
+function hostGuardHasFlag(toks, flag) { return toks.some((t) => t === flag || t.startsWith(flag + '=')); }
+function detectHostCommandGuard(command, rules, depth) {
+  if (typeof command !== 'string' || !command.trim() || !rules || typeof rules !== 'object') return null;
+  const cli = Array.isArray(rules.cli_verbs) ? rules.cli_verbs : [];
+  if (!cli.length) return null;
+  const d = typeof depth === 'number' ? depth : 0;
+  const safe = Array.isArray(rules.consuming_read_safe_flags) ? rules.consuming_read_safe_flags : [];
+  const order = ['destructive', 'focus_steal', 'consuming_read'];
+  let found = null;
+  for (const seg of splitSegments(command)) {
+    const dequoted = dequoteSegment(seg);
+    if (cli.indexOf(effectiveVerb(dequoted)) >= 0 && !hivectlSegmentHasHelpFlag(seg)) {
+      const toks = tokenizeQuoted(dequoted);
+      for (const kind of order) {
+        for (const entry of (Array.isArray(rules[kind]) ? rules[kind] : [])) {
+          const m = hostGuardRe(entry, cli.map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'));
+          if (!m.flags.length && !m.re) continue;
+          if (m.re && !m.re.test(dequoted)) continue;
+          if (!m.flags.every((f) => hostGuardHasFlag(toks, f))) continue;
+          if (kind === 'consuming_read' && !m.flags.length && safe.some((f) => hostGuardHasFlag(toks, f))) continue;
+          return { kind, entry };
+        }
+      }
+    }
+    if (d < T.maxDepth) {
+      for (const payload of [extractShellCPayload(seg), extractEvalPayload(seg)]) {
+        if (payload) { found = detectHostCommandGuard(payload, rules, d + 1); if (found) return found; }
+      }
+    }
+  }
+  if (d < T.maxDepth) {
+    for (const inner of extractSubstitutions(command)) { found = detectHostCommandGuard(inner, rules, d + 1); if (found) return found; }
+  }
+  return null;
+}
+function hostGuardCases(args) { cmdTables(); return args.cmds.map((c) => detectHostCommandGuard(c, args.rules)); }
+
+function buildHostCommandReason(hit) {
+  const t = hit.kind === 'consuming_read'
+    ? [ah.cfg('command.msg_hostcmd_consuming_what'), ah.cfg('command.msg_hostcmd_consuming_why')]
+    : hit.kind === 'destructive'
+      ? [ah.cfg('command.msg_hostcmd_destructive_what'), ah.cfg('command.msg_hostcmd_destructive_why')]
+      : [ah.cfg('command.msg_hostcmd_focus_what'), ah.cfg('command.msg_hostcmd_focus_why')];
+  return bm().blockMessage({
+    guard: ah.cfg('command.hostcmd_guard'),
+    what: t[0].replace('{cmd}', hit.entry),
+    why: t[1],
+    instead: ah.cfg('command.msg_hostcmd_instead'),
+    override: ah.cfg('command.msg_hostcmd_override'),
+  });
+}
+
 function mailboxTouchInSegment(dequoted) {
   if (T.mbMailbox.test(dequoted)) return true;
   if (T.mbInbox.test(dequoted) && T.ackFlag.test(dequoted)) return true;
@@ -3421,6 +3484,17 @@ function mainFlow(payload) {
       const cwd = (payload && payload.cwd) || '';
       const fileKind = detectProtectedFileRead(command, io.homeOf(), cwd);
       if (fileKind) return blockExact(buildRawFileReadReason(fileKind));
+    }
+    return undefined;
+  });
+  if (hit) return hit;
+  hit = guarded(() => {
+    // the serving harness's [guards] lists drive the generic matcher (DevSwarm keeps its detectors above)
+    if (!isSkipped(ah.cfg('command.hostcmd_guard'))) {
+      const rules = guarded(() => ah.harness.guards());
+      // the DevSwarm detectors above own the verbs of command.devswarm_cli_verbs: a harness anchored there is never matched twice
+      const hostHit = rules && !(rules.cli_verbs || []).some((v) => T.devswarmVerbs.has(v)) ? detectHostCommandGuard(command, rules) : null;
+      if (hostHit) return blockExact(buildHostCommandReason(hostHit));
     }
     return undefined;
   });
