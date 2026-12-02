@@ -56,6 +56,7 @@ reference and the changelog pages are generated at build time by `tools/site_gen
 | [`HOOK-LATENCY.md`](./HOOK-LATENCY.md) | Measured hook latency: wall p50/p95 and CPU per hook, and the per-tool-call total for each event. |
 | [`KB-devswarm-hivecontrol.md`](./KB-devswarm-hivecontrol.md) | DevSwarm & the `hivecontrol` CLI — multi-workspace orchestration. |
 | [`KB-devswarm-app-db.md`](./KB-devswarm-app-db.md) | The DevSwarm desktop app's database: what anti-hall reads (read-only), field evidence, sync, screenshot sync, 2.5.3 notes. |
+| [`KB-agent-messaging-comparison.md`](./KB-agent-messaging-comparison.md) | Agent messaging compared: anti-hall mesh vs DevSwarm native vs Orca, and what it means for the harness adapter. |
 
 ## Project
 
