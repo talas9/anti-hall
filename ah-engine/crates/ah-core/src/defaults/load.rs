@@ -1162,20 +1162,22 @@ mod tests {
 
     use super::*;
 
+    /// Recursive directory copy for the fixtures.
+    fn cp(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let (p, q) = (e.path(), to.join(e.file_name()));
+            if p.is_dir() {
+                cp(&p, &q);
+            } else {
+                std::fs::copy(&p, &q).unwrap();
+            }
+        }
+    }
+
     /// A copy of the repository plugin's `engine/defaults/` and `hooks/` fallback lists under a fresh temporary root,
     /// without the pristine copy (so a rejection has no layer to fall back on); see [`plugin_with_pristine`].
     pub(crate) fn plugin_copy(tag: &str) -> PathBuf {
-        fn cp(from: &Path, to: &Path) {
-            std::fs::create_dir_all(to).unwrap();
-            for e in std::fs::read_dir(from).unwrap().flatten() {
-                let (p, q) = (e.path(), to.join(e.file_name()));
-                if p.is_dir() {
-                    cp(&p, &q);
-                } else {
-                    std::fs::copy(&p, &q).unwrap();
-                }
-            }
-        }
         let base = crate::testtmp::path(format!("ah-defaults-load-{tag}-{}", std::process::id()));
         crate::discard::harmless(std::fs::remove_dir_all(&base));
         let root = base.join("plugin");
@@ -1226,10 +1228,7 @@ mod tests {
         let root = plugin_copy(tag);
         let src = crate::repo::root().join("../plugins/anti-hall").join(bootstrap::PRISTINE_DIR);
         let to = root.join(bootstrap::PRISTINE_DIR);
-        std::fs::create_dir_all(&to).unwrap();
-        for e in std::fs::read_dir(src).unwrap().flatten() {
-            std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
-        }
+        cp(&src, &to);
         root
     }
 
