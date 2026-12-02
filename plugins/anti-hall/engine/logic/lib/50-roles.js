@@ -67,10 +67,10 @@ var roles = {
     }
     return words;
   },
-  // The workspace ids `args` name as a bare word for `verb` (roles.self_positional); the store reader's words also read the
+  // The workspace ids `args` name as a bare word for `verb` (mesh_write.roles_self_positional); the store reader's words also read the
   // second word whatever flags precede it, so both readings are returned. Mirrors positional_targets in roles.rs.
   bareTargets: function (verb, args) {
-    var table = ah.cfg('roles.self_positional');
+    var table = ah.cfg('mesh_write.roles_self_positional');
     if (!Object.prototype.hasOwnProperty.call(table, verb)) return [];
     var words = roles.bareWords(args);
     if (words.length === 0 || !Object.prototype.hasOwnProperty.call(table[verb], words[0])) return [];

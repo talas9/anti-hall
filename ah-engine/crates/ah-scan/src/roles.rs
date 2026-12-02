@@ -147,10 +147,10 @@ fn bare_words(args: &[String]) -> Vec<&str> {
     words
 }
 
-/// The workspace ids `args` name as a bare word for `verb` (`roles.self_positional`). The store reader's words
+/// The workspace ids `args` name as a bare word for `verb` (`mesh_write.roles_self_positional`). The store reader's words
 /// (`mesh.store_reader_verbs`) read their id as the second word whatever flags precede it, so both readings are returned.
 fn positional_targets(verb: &str, args: &[String]) -> Vec<String> {
-    let Some(place) = defaults::raw("roles.self_positional").get(verb) else { return Vec::new() };
+    let Some(place) = defaults::raw("mesh_write.roles_self_positional").get(verb) else { return Vec::new() };
     let words = bare_words(args);
     let Some(word) = words.first().copied() else { return Vec::new() };
     let Some(at) = place.get(word).and_then(V::as_integer) else { return Vec::new() };
