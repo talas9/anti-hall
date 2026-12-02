@@ -110,7 +110,7 @@ timeout_ms = 5000
 [ops."workspace.archive"]
 target = "{id}"
 argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}", "--json"]
-defaults = { status = "completed" }    # metadata only (LIVE). Valid default board status for soft archive.
+defaults = { status = "completed" }    # LIVE. Returns workspaceStatus=completed and isArchived=false. Harness lifecycle treats completed as archived.
 timeout_ms = 5000
 parse = { format = "json", ok_when = "ok", warnings = "result.warnings[]" }   # LIVE (1.4.287): unknown status warnings are at result.warnings[].
 

@@ -206,13 +206,19 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
 /// held on an untrusted harness file). One op runs at most once per lookup closure (its first row, or its failure, is kept), so
 /// the several identity / role fields of one request that read the same op cost one host call.
 pub fn lookup<'a>(h: &'a Harness, table: &'a Table, env: &'a EnvMap, runner: &'a dyn Runner, sink: &'a dyn Sink) -> impl Fn(&str, &str) -> Option<Value> + 'a {
+    lookup_in(h, table, env, None, runner, sink)
+}
+
+/// [`lookup`] in the request's working directory, inherited by every identity and role op.
+pub fn lookup_in<'a>(h: &'a Harness, table: &'a Table, env: &'a EnvMap, cwd: Option<&str>, runner: &'a dyn Runner, sink: &'a dyn Sink) -> impl Fn(&str, &str) -> Option<Value> + 'a {
+    let cwd = cwd.map(str::to_string);
     let rows: RefCell<BTreeMap<String, Option<Value>>> = RefCell::new(BTreeMap::new());
     move |op: &str, field: &str| {
         let row = rows
             .borrow_mut()
             .entry(op.to_string())
             .or_insert_with(|| {
-                let req = Request { op, args: BTreeMap::new(), passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: None, own_bin: false };
+                let req = Request { op, args: BTreeMap::new(), passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: cwd.clone(), own_bin: false };
                 let out = run(h, table, &req, runner, sink);
                 out.ok.then(|| out.rows.into_iter().next()).flatten()
             })

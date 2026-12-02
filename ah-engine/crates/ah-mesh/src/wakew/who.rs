@@ -11,7 +11,7 @@ use crate::checks::guardkit::settings::{get_num, get_setting};
 use crate::checks::guardkit::text::js_trim;
 use crate::checks::jsport::json::J;
 use crate::defaults;
-use ah_harness::harness::detect::{RequestHarness, for_request_current};
+use ah_harness::harness::detect::{RequestHarness, for_request_current_in};
 use crate::meshw::ident::{self, Defer, Env, R};
 use crate::meshw::idlock::{devswarm_root, is_safe_id};
 use crate::migrate::{j_string, j_truthy};
@@ -75,7 +75,7 @@ impl Proc {
 /// What the harness serving this watcher's process says about it (#1106): role and identity from the harness file, not from
 /// DevSwarm variables. An env-only harness (DevSwarm) runs no op; an op-backed one (Orca) runs the seam's read-only lookup.
 fn harness_of(p: &Proc) -> RequestHarness {
-    for_request_current(&p.env)
+    for_request_current_in(&p.env, Some(&p.cwd))
 }
 
 /// `isChildWorkspace(env)`: the serving harness's child answer.

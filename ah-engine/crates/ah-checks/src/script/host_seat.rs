@@ -120,7 +120,7 @@ fn cached_info(resolve: impl FnOnce() -> String) -> String {
 
 /// `harnessInfo`: the request's harness, resolved once per script call (its trust-gated read-only lookup ops run at most once).
 fn harness_info() -> rquickjs::Result<String> {
-    with_settings(|st| cached_info(|| info_json(&crate::harness::detect::for_request_current(&st.env))))
+    with_settings(|st| cached_info(|| info_json(&crate::harness::detect::for_request_current_in(&st.env, crate::script::call_cwd().as_deref()))))
 }
 
 /// `harnessGuards`: the serving harness's `[guards]`, with no op lookup.

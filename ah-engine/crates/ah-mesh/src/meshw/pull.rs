@@ -238,6 +238,20 @@ fn parse_count(raw: &str) -> f64 {
     0.0
 }
 
+/// Bind the caller's mailbox and prefer the harness's normalized count (a derived count keeps the peek's raw messages).
+fn native_message_count(inv: &Inv) -> (hivecontrol::Full, f64) {
+    // Terminal callers name their handle. Chats use their session id, with their forwarded environment proving the caller.
+    let mailbox = hivecontrol::identity_of(&inv.env, "terminal_handle").or_else(|| hivecontrol::identity_of(&inv.env, "session_id")).unwrap_or_default();
+    let full = hivecontrol::op_full(defaults::text("mesh_write.op_msg_count"), &[("mailbox", &mailbox)], &inv.env, Some(&inv.cwd), Caller::Agent);
+    let count = full
+        .rows
+        .first()
+        .and_then(|row| row.get(defaults::text("harness.count_field")))
+        .and_then(serde_json::Value::as_f64)
+        .map_or_else(|| parse_count(&full.call.raw), |n| n.floor().max(0.0));
+    (full, count)
+}
+
 /// Whether Node would adopt another reader's WAL (`pull-*.ndjson`) under that reader's lock: a file whose open batches ALL name
 /// `worktree` (`adoptForWorktree`), or a file an earlier adopter claimed that still holds an open batch. The engine does not adopt.
 fn foreign_open_batches(root: &Path, own: &Path, worktree: &str) -> bool {
@@ -823,8 +837,9 @@ impl Plan {
         if busy {
             return Ok(self);
         }
-        let c = hivecontrol::op_full(defaults::text("mesh_write.op_msg_count"), &[], &inv.env, Some(&inv.cwd), Caller::Agent).call;
-        self.peek = if c.ok { Peek::Count(parse_count(&c.raw)) } else { Peek::Failed };
+        let (full, count) = native_message_count(inv);
+        let c = full.call;
+        self.peek = if c.ok { Peek::Count(count) } else { Peek::Failed };
         if !c.ok {
             self.peek_error = (c.error.clone(), c.timed_out);
         }
@@ -1450,6 +1465,72 @@ fn pull_locked(inv: &Inv, p: &Plan) -> Outcome {
 mod tests {
     use super::*;
     use crate::meshw::ident::fifo_kit::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn count_inv(tag: &str, bin_name: &str, script: &str) -> Inv {
+        let home = crate::testtmp::path(format!("pull-count-{tag}-{}", std::process::id()));
+        let bin = home.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let cli = bin.join(bin_name);
+        std::fs::write(&cli, script).unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Inv {
+            env: [("PATH".to_string(), format!("{}:/usr/bin:/bin", bin.display())), ("HOME".to_string(), home.display().to_string())].into(),
+            cwd: home.display().to_string(),
+            write_home: home.clone(),
+            home,
+            now: 0,
+            stdin: None,
+            store_override: None,
+        }
+    }
+
+    #[test]
+    fn pull_count_binds_orca_chat_and_terminal_mailboxes_and_reads_the_derived_count() {
+        crate::defaults::init().unwrap();
+        for (field, mailbox, argv) in [
+            ("ORCA_AGENT_SESSION_ID", "chat-17", "orchestration check --peek --terminal chat-17 --json"),
+            ("ORCA_TERMINAL_HANDLE", "terminal-23", "orchestration check --peek --terminal terminal-23 --json"),
+        ] {
+            let mut inv = count_inv(
+                mailbox,
+                "orca",
+                &format!(
+                    "#!/bin/sh\n[ \"$*\" = \"{argv}\" ] && [ \"${field}\" = \"{mailbox}\" ] || exit 9\necho '{{\"ok\":true,\"result\":{{\"messages\":[{{\"id\":99}},{{\"id\":100}}]}}}}'\n"
+                ),
+            );
+            inv.env.insert(field.into(), mailbox.into());
+            let (full, count) = native_message_count(&inv);
+            assert!(full.call.ok, "{}", full.call.error);
+            assert_eq!(count, 2.0, "the raw message ids are not the normalized count");
+        }
+    }
+
+    #[test]
+    fn pull_count_preserves_devswarm_count_and_argv() {
+        crate::defaults::init().unwrap();
+        let mut inv = count_inv(
+            "devswarm",
+            "hivecontrol",
+            "#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1 $2\" = \"workspace message-count\" ] || exit 9\necho '{\"count\":7}'\n",
+        );
+        inv.env.insert(defaults::text("mesh_write.env_builder_id").into(), "child-1".into());
+        let (full, count) = native_message_count(&inv);
+        assert!(full.call.ok, "{}", full.call.error);
+        assert_eq!(count, parse_count(&full.call.raw));
+        assert_eq!(count, 7.0);
+    }
+
+    #[test]
+    fn pull_count_refuses_an_orca_caller_without_a_mailbox() {
+        crate::defaults::init().unwrap();
+        let mut inv = count_inv("missing-mailbox", "orca", "#!/bin/sh\nexit 99\n");
+        inv.env.insert("ORCA_STRUCTURED_SESSION".into(), "1".into());
+        let (full, _) = native_message_count(&inv);
+        assert!(!full.call.ok);
+        assert!(full.refused, "the missing mailbox is refused before the CLI runs");
+        assert!(full.call.error.contains("mailbox"), "{}", full.call.error);
+    }
 
     /// A native `task` the Primary's `reactivate-child` queued is a wake prompt; a child's message with the same words, or any
     /// other message, is not (the native queue counts the wake tasks for ever, so the gate subtracts exactly these).

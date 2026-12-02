@@ -806,6 +806,8 @@ thread_local! {
     /// The tool call the request on this thread is deciding (its `tool_name` and `tool_input`), set by [`set_call`]; `None` when the
     /// payload is no tool call. Read by [`read_only_call`] so a closed guard that cannot answer is told what the call was.
     static CALL: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+    /// The working directory carried by this request, independent of the daemon process directory.
+    static CALL_CWD: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     /// The environment of the request on this thread ([`set_call_env`]): the hold reader's home and PATH lookups read it, never the
     /// daemon's own (D76). Unset it is an incomplete environment, so a call is held as one that cannot be read, never passed unchecked.
     static CALL_ENV: std::cell::RefCell<crate::reqenv::RequestEnv> = std::cell::RefCell::new(crate::reqenv::RequestEnv::incomplete());
@@ -814,8 +816,14 @@ thread_local! {
 /// Names the tool call the request on this thread is deciding (a payload without a `tool_name` clears it), so a guard that cannot
 /// answer can tell a read-only call from a risky one ([`read_only_call`]).
 pub fn set_call(payload: &Value) {
+    CALL_CWD.with(|c| *c.borrow_mut() = payload.get("cwd").and_then(Value::as_str).map(str::to_string));
     let call = payload.get("tool_name").map(|t| serde_json::json!({"tool_name": t, "tool_input": payload.get("tool_input").cloned().unwrap_or(Value::Null)}));
     CALL.with(|c| *c.borrow_mut() = call);
+}
+
+/// The working directory of the current request, when the caller supplied one.
+pub fn call_cwd() -> Option<String> {
+    CALL_CWD.with(|c| c.borrow().clone())
 }
 
 /// Names the environment of the request on this thread, with [`set_call`]: what the hold reader reads its home and PATH from.
@@ -1539,5 +1547,18 @@ mod stat_cache_tests {
         assert!(r.is_err());
         assert_eq!(crate::checks::guardkit::settings::read_object(&st, rel).unwrap()["v"], 2, "no stale cache outlives the unwound call");
         std::fs::remove_dir_all(&home).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod request_cwd_tests {
+    #[test]
+    fn the_request_cwd_is_kept_and_cleared_when_the_next_request_has_none() {
+        super::set_call(&serde_json::json!({"cwd": "/request/checkout"}));
+        assert_eq!(super::call_cwd().as_deref(), Some("/request/checkout"));
+        super::set_call(&serde_json::json!({}));
+        assert_eq!(super::call_cwd(), None);
+        super::set_call(&serde_json::Value::Null);
+        assert_eq!(super::call_cwd(), None);
     }
 }

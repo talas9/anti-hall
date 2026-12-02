@@ -279,10 +279,15 @@ pub fn for_request(reg: &Registry, env: &EnvMap) -> RequestHarness {
 
 /// [`for_request`] with an explicit runner and telemetry sink.
 pub fn for_request_with(reg: &Registry, env: &EnvMap, runner: &dyn super::runner::Runner, sink: &dyn super::tele::Sink) -> RequestHarness {
+    for_request_with_cwd(reg, env, None, runner, sink)
+}
+
+/// [`for_request_with`] with the caller's working directory for identity and role lookup ops.
+pub fn for_request_with_cwd(reg: &Registry, env: &EnvMap, cwd: Option<&str>, runner: &dyn super::runner::Runner, sink: &dyn super::tele::Sink) -> RequestHarness {
     let mut r = for_request_static(reg, env);
     let Some(h) = r.name.as_deref().and_then(|n| reg.get(n)) else { return r };
     let table = super::safety::Table::current();
-    let lookup = super::op::lookup(h, &table, env, runner, sink);
+    let lookup = super::op::lookup_in(h, &table, env, cwd, runner, sink);
     r.is_child = is_child(&h.file, env, &lookup);
     r.identity = identity(&h.file, env, &lookup);
     r
@@ -303,6 +308,11 @@ pub fn for_request_static(reg: &Registry, env: &EnvMap) -> RequestHarness {
 /// [`for_request`] on the running plugin's harnesses.
 pub fn for_request_current(env: &EnvMap) -> RequestHarness {
     for_request(&super::load::current_readonly(), env)
+}
+
+/// [`for_request_current`] with the request's working directory for lookup ops.
+pub fn for_request_current_in(env: &EnvMap, cwd: Option<&str>) -> RequestHarness {
+    for_request_with_cwd(&super::load::current_readonly(), env, cwd, &super::runner::System::configured(), &super::tele::FileSink)
 }
 
 /// [`for_request_static`] on the running plugin's harnesses.
