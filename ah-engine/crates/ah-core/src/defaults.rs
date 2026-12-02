@@ -220,12 +220,23 @@ fn current() -> Option<Arc<Backend>> {
     CUR.load_full()
 }
 
-/// Install `b` unless a snapshot is already active (a concurrent `init` won).
-fn install_first(b: Backend) {
-    let _w = CUR_W.lock().unwrap_or_else(|e| e.into_inner());
-    if CUR.load().is_none() {
-        CUR.store(Some(Arc::new(b)));
+/// Install `b` unless a snapshot is already active (a concurrent `init` won). `bump` moves [`generation`] in the same locked
+/// step, so only the winning install counts: a loser's bump would change what a generation-keyed gate hashes with no new snapshot.
+/// Returns whether this call installed it: only the winner runs the after-load work.
+fn install_first(b: Backend, bump: bool) -> bool {
+    install_once(&CUR, &CUR_W, &GENERATION, b, bump)
+}
+
+fn install_once<T>(cur: &ArcSwapOption<T>, w: &Mutex<()>, generation: &AtomicU64, b: T, bump: bool) -> bool {
+    let _w = w.lock().unwrap_or_else(|e| e.into_inner());
+    if cur.load().is_none() {
+        cur.store(Some(Arc::new(b)));
+        if bump {
+            generation.fetch_add(1, Ordering::SeqCst);
+        }
+        return true;
     }
+    false
 }
 
 fn cache_best_effort(d: &load::Data) {
@@ -361,7 +372,7 @@ pub fn init() -> Result<(), DefaultsError> {
     if CLIENT.load(Ordering::SeqCst) {
         let want = crate::bootstrap::env_root();
         if let Some(lazy) = cache.as_deref().and_then(|c| load::Lazy::open(c, want.as_deref())) {
-            install_first(Backend::Lazy(lazy));
+            install_first(Backend::Lazy(lazy), false); // result unused: the Lazy path has no after-work
             return Ok(());
         }
     }
@@ -376,9 +387,10 @@ pub fn init() -> Result<(), DefaultsError> {
     cache_best_effort(&data);
     let (report, root) = (data.report.clone(), data.root().to_path_buf());
     data.report.clean = Vec::new(); // the files' text is only for `after_load`; the snapshot keeps the notes, not a second copy of every file
-    install_first(Backend::Full(data));
-    GENERATION.fetch_add(1, Ordering::SeqCst);
-    after_load(&report, &root);
+    // the cache write above stays before the install: it needs `report.clean`, which the snapshot drops, and `data` moves in here
+    if install_first(Backend::Full(data), true) {
+        after_load(&report, &root); // only the winning install heals / writes the last-known-good copy
+    }
     Ok(())
 }
 
@@ -842,6 +854,33 @@ mod tests {
         let d = Arc::clone(&done);
         assert!(!hand_off(&Q, || 3, move || d.lock().unwrap().push(3)), "after the run a reload is inline");
         assert_eq!(*done.lock().unwrap(), vec![1, 2, 3]);
+    }
+
+    /// A concurrent `init` that loses the install must not move the generation: the dssup duty gate hashes it, so a loser's bump
+    /// re-ran a gated duty. Exactly one of N racing installs bumps. (Local statics: the process-wide ones are shared with other tests.)
+    #[test]
+    fn racing_installs_bump_the_generation_exactly_once() {
+        use std::sync::Barrier;
+        for _ in 0..50 {
+            let cur: ArcSwapOption<u32> = ArcSwapOption::const_empty();
+            let w = Mutex::new(());
+            let generation = AtomicU64::new(0);
+            let wins = AtomicU64::new(0);
+            let start = Barrier::new(8);
+            std::thread::scope(|s| {
+                for i in 0..8 {
+                    let (cur, w, generation, start, wins) = (&cur, &w, &generation, &start, &wins);
+                    s.spawn(move || {
+                        start.wait();
+                        if install_once(cur, w, generation, i, true) {
+                            wins.fetch_add(1, Ordering::SeqCst); // stands for after_load: it must run once
+                        }
+                    });
+                }
+            });
+            assert_eq!(generation.load(Ordering::SeqCst), 1, "only the winning install bumps");
+            assert_eq!(wins.load(Ordering::SeqCst), 1, "only the winning install runs the after-work");
+        }
     }
 
     #[test]
