@@ -56,7 +56,9 @@ pub fn detection(f: &File, env: &EnvMap) -> Option<Strength> {
     if !f.harness.active || killed(f, env) {
         return None;
     }
-    if d.env_nonblank.iter().any(|k| nonblank(env, k).is_some()) || d.env_equals.iter().any(|e| env.get(&e.var).is_some_and(|v| *v == e.value)) {
+    if d.env_nonblank.iter().any(|k| nonblank(env, k).is_some()) || d.env_equals.iter().any(|e| env.get(&e.var).is_some_and(|v| *v == e.value))
+        || d.env_set_unless.iter().any(|e| nonblank(env, &e.var).is_some_and(|v| !v.trim().eq_ignore_ascii_case(&e.value)))
+    {
         return Some(Strength::Env);
     }
     (d.file_exists.iter().filter_map(|p| expand(env, p)).any(|p| p.exists()) || d.glob_exists.iter().filter_map(|p| expand(env, p)).any(|p| glob_exists(&p)))
@@ -202,7 +204,7 @@ pub fn forward_names(reg: &Registry) -> Vec<String> {
         let f = &h.file;
         out.extend(f.env_forward.names.iter().cloned());
         out.extend(f.detect.env_nonblank.iter().cloned());
-        out.extend(f.detect.env_equals.iter().map(|e| e.var.clone()));
+        out.extend(f.detect.env_equals.iter().chain(&f.detect.env_set_unless).map(|e| e.var.clone()));
         out.extend(f.detect.kill_env.iter().cloned());
         out.extend(f.harness.bin.env_override.iter().cloned());
         out.extend(f.identity.values().filter_map(|s| s.env.clone()));

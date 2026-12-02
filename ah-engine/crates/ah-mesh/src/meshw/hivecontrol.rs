@@ -701,7 +701,14 @@ exit 0
         assert!(r.call.error.starts_with("no harness serves this call"), "{}", r.call.error);
         // the app-database override alone detects DevSwarm
         let ds = crate::harness::load::current().get("devswarm").map(|h| h.file.clone()).unwrap();
-        let only: Env = [("ANTIHALL_DEVSWARM_APP_DB".to_string(), "/x/devswarm.db".to_string())].into();
-        assert!(crate::harness::detect::detected(&ds, &only));
+        let var = defaults::text("mesh_write.env_app_db");
+        let with = |v: &str| -> Env { [(var.to_string(), v.to_string())].into() };
+        assert!(crate::harness::detect::detected(&ds, &with("/x/devswarm.db")));
+        // `off` disables the app database: it is no marker (the harness file's word is the engine's own `app_db_off`)
+        let off = defaults::text("mesh_write.app_db_off");
+        assert_eq!(ds.detect.env_set_unless.iter().map(|e| (e.var.as_str(), e.value.as_str())).collect::<Vec<_>>(), vec![(var, off)]);
+        for v in [off, "OFF", " off ", ""] {
+            assert!(!crate::harness::detect::detected(&ds, &with(v)), "{v:?}");
+        }
     }
 }
