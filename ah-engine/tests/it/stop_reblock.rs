@@ -295,11 +295,15 @@ fn child_gate_frozen_golden_corpus_still_matches() {
     for line in corpus.lines().filter(|s| !s.trim().is_empty()) {
         let raw: Value = serde_json::from_str(line).unwrap();
         let w = World::new(&format!("child-golden-{}", raw["n"].as_str().unwrap()));
-        // This frozen corpus has only HOME substitutions, text files, allow verdicts and no pinned clocks/watched writes.
+        // This frozen corpus has only HOME substitutions, text files and directories ({"dir":true}), allow verdicts and no pinned clocks/watched writes.
         let c: Value = serde_json::from_str(&line.replace("{HOME}", &w.home.to_string_lossy())).unwrap();
         assert_eq!(c["expect"], json!({"v":"allow"}), "unexpected corpus shape");
         for (rel, contents) in c["files"].as_object().unwrap() {
             let path = w.home.join(rel);
+            if contents["dir"] == json!(true) {
+                std::fs::create_dir_all(path).unwrap();
+                continue;
+            }
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, contents.as_str().expect("text fixture")).unwrap();
         }
@@ -308,7 +312,7 @@ fn child_gate_frozen_golden_corpus_still_matches() {
         assert!(matches!(got, Some(Some(ah_engine::checks::Verdict::Allow))), "case {}: {got:?}", c["n"]);
         count += 1;
     }
-    assert_eq!(count, 411);
+    assert_eq!(count, 413);
 }
 
 impl World {

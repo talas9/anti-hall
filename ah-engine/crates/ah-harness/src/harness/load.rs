@@ -157,7 +157,7 @@ fn load_impl(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool) -> Registry {
                     && let Some(d) = &lkg
                     && std::fs::read(d.join(&file)).ok().as_deref() != Some(bytes.as_slice())
                 {
-                    crate::discard::harmless(std::fs::create_dir_all(d).and_then(|_| std::fs::write(d.join(&file), &bytes))); // keep: a copy that cannot be kept only loses the fallback
+                    crate::discard::harmless(std::fs::create_dir_all(d).and_then(|_| crate::atomic::write(d.join(&file), &bytes))); // keep: a copy that cannot be kept only loses the fallback
                 }
                 // trust is judged on the bytes actually used: a broken edited file that fell back to its twin is the twin
                 let pristine_identical = layer == Layer::Pristine || twin_bytes.as_deref() == Some(bytes.as_slice());
