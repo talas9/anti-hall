@@ -375,7 +375,7 @@ mod tests {
         assert!(path_findings(Some("/usr/bin:/bin")).is_empty());
     }
 
-    /// An edited, unreviewed harness file is reported with its trust command; a file identical to its pristine twin is not.
+    /// An edited, unreviewed harness file is reported with its trust command; a file matching its shipped manifest SHA is silent.
     #[test]
     fn an_edited_untrusted_harness_is_a_warning_and_a_pristine_one_is_silent() {
         use ah_mesh::harness::{load, safety};
@@ -389,10 +389,10 @@ mod tests {
         for d in [&e, &p] {
             std::fs::create_dir_all(d).unwrap();
         }
-        std::fs::write(p.join("devswarm.toml"), &good).unwrap();
+        std::fs::copy(defaults::Manifest::path(&shipped), defaults::Manifest::path(&root)).unwrap();
         std::fs::write(e.join("devswarm.toml"), &good).unwrap();
         let reg = load::load_readonly(&root, None);
-        assert!(harness_findings(&reg, &safety::trusted).is_empty(), "identical to its twin: trusted, no finding");
+        assert!(harness_findings(&reg, &safety::trusted).is_empty(), "matches its manifest SHA: trusted, no finding");
         std::fs::write(e.join("devswarm.toml"), good.replace("state_subdir = \"devswarm\"", "state_subdir = \"devswarm-x\"")).unwrap();
         let reg = load::load_readonly(&root, None);
         let found = harness_findings(&reg, &|_| false);

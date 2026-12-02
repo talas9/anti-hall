@@ -22,6 +22,9 @@ fn root(tag: &str, edited: &[(&str, &str)], pristine: &[(&str, &str)]) -> PathBu
             std::fs::write(d.join(format!("{n}.toml")), t).unwrap();
         }
     }
+    let manifest = defaults::Manifest::path(&shipped());
+    let rel = manifest.strip_prefix(shipped()).unwrap();
+    std::fs::copy(&manifest, r.join(rel)).unwrap();
     r
 }
 
@@ -38,24 +41,26 @@ fn the_shipped_harness_files_load_from_the_edited_layer_and_orca_stays_inactive(
 }
 
 #[test]
-fn a_broken_edited_file_falls_back_to_its_last_known_good_copy_then_its_pristine_twin() {
+fn unpinned_twins_are_ignored_and_a_last_known_good_copy_still_answers() {
     crate::defaults::init().unwrap();
     let good = shipped_text("devswarm");
-    let r = root("fallback", &[("devswarm", "[harness\nnot toml")], &[("devswarm", &good)]);
+    let orca = shipped_text("orca");
+    let r = root("fallback", &[("devswarm", "[harness\nnot toml")], &[("devswarm", &good), ("orca", &orca)]);
     let reg = load_from(&r, None);
-    let h = reg.get("devswarm").unwrap();
-    assert_eq!(h.layer, Layer::Pristine);
-    assert_eq!(reg.notices.len(), 1, "{:?}", reg.notices);
-    // the twin answered, so the harness is trusted: a broken edit never holds DevSwarm's automatic ops
-    assert!(h.pristine_identical && crate::harness::safety::trusted(h));
+    assert!(reg.get("devswarm").is_none(), "an unpinned twin never answers");
+    assert!(reg.get("orca").is_none(), "an unpinned pristine-only file is ignored");
+    assert_eq!(reg.off.len(), 2);
+    assert_eq!(reg.notices.len(), 2);
     let (table, auto) = (crate::harness::safety::Table::current(), crate::harness::safety::Caller::Automatic("auto-archive".into()));
-    assert!(crate::harness::safety::admit(&table, h, "workspace.archive", &auto).is_ok(), "an automatic op runs after a pristine fallback");
-    // a last-known-good copy (what the last validated edited file was) answers before the pristine twin
+    // A last-known-good copy preserves validated owner edits independently of ignored twins.
     let lkg_base = r.join("lkg");
     let edited_ok = good.replace("state_subdir = \"devswarm\"", "state_subdir = \"devswarm-edited\"");
     let r2 = root("fallback2", &[("devswarm", &edited_ok)], &[("devswarm", &good)]);
     let first = load_from(&r2, Some(&lkg_base));
     assert_eq!(first.get("devswarm").unwrap().layer, Layer::Edited);
+    std::fs::remove_file(dirs(&r2).0.join("devswarm.toml")).unwrap();
+    let missing = load_readonly(&r2, Some(&lkg_base));
+    assert_eq!(missing.get("devswarm").expect("the manifest discovers an absent edited harness").layer, Layer::Lkg);
     std::fs::write(dirs(&r2).0.join("devswarm.toml"), "[harness]\nname = 1").unwrap();
     let second = load_from(&r2, Some(&lkg_base));
     let h = second.get("devswarm").unwrap();
@@ -99,9 +104,62 @@ fn a_broken_file_without_a_twin_disables_only_that_harness() {
     let r = root("off", &[("devswarm", &good), ("broken", "[harness]\nname = \"broken\"\nnope = 1"), ("mine", &added)], &[("devswarm", &good)]);
     let reg = load_from(&r, None);
     assert!(reg.get("devswarm").is_some());
-    assert_eq!(reg.off.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), vec!["broken"]);
+    assert_eq!(reg.off.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), vec!["broken", "orca"]);
     let mine = reg.get("mine").expect("a valid user-added harness loads");
     assert!(!mine.pristine_identical, "no twin: never counted as pristine");
+}
+
+#[test]
+fn a_pinned_harness_fallback_requires_the_manifest_sha() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let r = root("pinned", &[("devswarm", "[harness")], &[("devswarm", &good)]);
+    let manifest_path = defaults::Manifest::path(&r);
+    let mut manifest = std::fs::read_to_string(&manifest_path).unwrap();
+    manifest.push_str(&format!("{}  pristine/harness/devswarm.toml\n", sha256_hex(good.as_bytes())));
+    std::fs::write(&manifest_path, manifest).unwrap();
+    let reg = load_readonly(&r, None);
+    let h = reg.get("devswarm").expect("a verified pinned fallback loads");
+    assert_eq!(h.layer, Layer::Pristine);
+    assert!(h.pristine_identical && crate::harness::safety::trusted(h));
+    std::fs::write(dirs(&r).1.join("devswarm.toml"), format!("{good}\n# edited twin\n")).unwrap();
+    assert!(load_readonly(&r, None).get("devswarm").is_none(), "a mismatched pinned fallback is ignored");
+}
+
+#[test]
+fn shipped_hash_trust_survives_missing_twins_and_rejects_matching_edited_twins() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let r = root("manifest-trust", &[("devswarm", &good)], &[]);
+    let first = load_readonly(&r, None);
+    let h = first.get("devswarm").unwrap();
+    assert!(h.pristine_identical && crate::harness::safety::trusted(h), "shipped bytes need no twin");
+    let changed = good.replace("state_subdir = \"devswarm\"", "state_subdir = \"devswarm-edited\"");
+    for dir in [dirs(&r).0, dirs(&r).1] {
+        std::fs::write(dir.join("devswarm.toml"), &changed).unwrap();
+    }
+    let second = load_readonly(&r, None);
+    let h = second.get("devswarm").unwrap();
+    assert!(!h.pristine_identical && !crate::harness::safety::trusted(h), "equal edited twins do not establish shipped identity");
+    let manifest = defaults::Manifest::path(&r);
+    std::fs::write(manifest, "invalid manifest").unwrap();
+    std::fs::write(dirs(&r).0.join("devswarm.toml"), good).unwrap();
+    let third = load_readonly(&r, None);
+    let h = third.get("devswarm").unwrap();
+    assert!(!h.pristine_identical && !crate::harness::safety::trusted(h), "a broken manifest cannot establish trust");
+}
+
+#[test]
+fn ignored_twins_do_not_invalidate_the_harness_cache_but_manifest_changes_do() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let r = root("manifest-cache", &[("devswarm", &good)], &[]);
+    let before = fingerprint(&r);
+    std::fs::write(dirs(&r).1.join("devswarm.toml"), &good).unwrap();
+    assert_eq!(fingerprint(&r), before, "an ignored twin does not affect the cache key");
+    let manifest = defaults::Manifest::path(&r);
+    std::fs::write(manifest, "invalid").unwrap();
+    assert_ne!(fingerprint(&r), before, "the manifest is part of the cache key");
 }
 
 fn op_file(op: &str, body: &str) -> String {
@@ -160,7 +218,10 @@ fn the_validator_refuses_shell_or_path_bins_target_defaults_derive_cycles_and_no
     // identity / role lookups name read ops only, whatever their argv
     let ident = |op: &str, section: &str| format!("{}{section}\n", op_file(op, "target = \"{id}\"\nargv = [\"w\", \"rm\", \"{id}\"]"));
     assert!(bad(&ident("workspace.delete", "[identity]\nworkspace_id = { op = \"workspace.delete\", field = \"id\" }")).contains("not a read op"));
-    assert!(bad(&ident("workspace.delete", "[identity]\nworkspace_id = { env = \"X\", fallback_op = \"workspace.delete\", fallback_field = \"id\" }")).contains("not a read op"));
+    assert!(
+        bad(&ident("workspace.delete", "[identity]\nworkspace_id = { env = \"X\", fallback_op = \"workspace.delete\", fallback_field = \"id\" }"))
+            .contains("not a read op")
+    );
     let take = format!("{}[role]\nchild_when_any = [{{ op = \"msg.take\", field = \"id\", nonnull = true }}]\n", op_file("msg.take", ok_op));
     assert!(bad(&take).contains("not a read op"));
 }
@@ -196,7 +257,8 @@ fn a_wait_op_declares_its_wait_and_its_timeout_covers_that_wait_and_unread_keys_
 #[test]
 fn sql_column_keys_are_checked_and_short_deny_flags_are_caught_in_bundles() {
     crate::defaults::init().unwrap();
-    let src = |key: &str| format!("{}[sources.ws]\ndb = [\"/x.db\"]\ntable = \"t\"\ncolumns = {{ \"{key}\" = \"c\" }}\n", op_file("msg.peek", "argv = [\"x\"]"));
+    let src =
+        |key: &str| format!("{}[sources.ws]\ndb = [\"/x.db\"]\ntable = \"t\"\ncolumns = {{ \"{key}\" = \"c\" }}\n", op_file("msg.peek", "argv = [\"x\"]"));
     assert!(read_text("t", &src("id")).is_ok());
     assert!(read_text("t", &src("i\\\"d")).unwrap_err().contains("ws"));
     let table = crate::harness::safety::Table { deny: vec!["--force".into(), "-f".into()], ..Default::default() };
