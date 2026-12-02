@@ -458,7 +458,7 @@ fn a_child_cannot_send_as_admin_and_the_rooms_admin_send_may_wake_all() {
     assert_ne!(r.code, 0, "a child sent as admin via --as: {}", r.stdout);
     // the room: no agent marker, no builder id
     let mut room = f.inv.clone();
-    room.env.remove(defaults::text("mesh_identity.agent_env_builder"));
+    room.env.remove(defaults::text("mesh_write.env_builder_id"));
     room.env.insert(defaults::text("mesh_identity.sender_env").to_string(), "admin".into());
     let b = send::run(&room, &argv(&["send", "--broadcast", "--message", "@all heads up"])).unwrap();
     assert_eq!(b.code, 0, "the room's admin broadcast: {}", b.stdout);
@@ -616,7 +616,7 @@ fn room_ops_honour_the_declared_sender_and_refuse_an_agent() {
     let f = fx("room-admin");
     let (_primary, _key) = registry(&f, &["child-1"]);
     let mut owner = f.inv.clone();
-    owner.env.remove(defaults::text("mesh_identity.agent_env_builder"));
+    owner.env.remove(defaults::text("mesh_write.env_builder_id"));
     owner.env.insert(defaults::text("mesh_identity.sender_env").to_string(), "admin".into());
     let room = |inv: &Inv, words: &[&str]| crate::meshw::rooms::run(inv, &argv(words)).unwrap();
     let created = room(&owner, &["room", "create", "lab"]);

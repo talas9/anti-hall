@@ -8333,6 +8333,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.id_lock_stale_ms` | `900000` |  |  | A lock older than this is taken over whoever holds it (Node's LOCK_STALE_MS, 15 minutes). |
 | `mesh_write.id_lock_step_ms` | `25` |  |  | Pause between those retries, in milliseconds (Node: 25). |
 | `mesh_write.id_mismatch_warning` | `⚠️ anti-hall · devswarm: addressing id "{id}" but this workspace's real DEVSW...` |  |  | The stderr warning of warnIdMismatch: a child workspace addressing an id other than its own builder id; `{id}` is the addressed id, `{env_id}` its builder id. |
+| `mesh_write.identity_repo` | `repo_id` |  |  | The uniform identity field naming the caller's host repository; a descriptor a pull writes records it. |
+| `mesh_write.identity_workspace` | `workspace_id` |  |  | The uniform identity field (the harness file's [identity]) naming the caller's host workspace: a pull's descriptor session falls back to it, and a sender carrying one other than the identity it declares is an agent (T-119 #1106). |
 | `mesh_write.inbox_positionals` | `3` |  |  | The words of `inbox <sub> <id>` that mean something (the command, the subcommand, the id); any further word is ignored, as Node ignores it. |
 | `mesh_write.inbox_read_limit` | `2000` |  |  | DEFAULT_INBOX_READ_LIMIT: the most unread rows one read-primary returns; a larger backlog is truncated by Node's per-source cap, which the engine leaves to Node. |
 | `mesh_write.inbox_self_id_subs` | `10 items` |  |  | The `inbox` subcommands that take a workspace id and read the calling session's own when none is given. |
@@ -15954,7 +15956,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `mesh_identity.agent_ancestor_depth` | `16` |  |  | How many parent processes up the caller's ancestry are checked against `agent_ancestor_names`. |
 | `mesh_identity.agent_ancestor_names` | `claude, codex` |  |  | Executable names (the basename of the process path) of an agent harness (Claude Code, Codex). A caller with any of these as an ancestor process is an agent, whatever its environment says (`env -i` strips the markers, not the parentage): it is refused when it declares an identity. The owner's room server is not under one. |
-| `mesh_identity.agent_env_builder` | `DEVSWARM_BUILDER_ID` |  |  | The DevSwarm builder-id variable: set to anything but the identity being declared, it marks the caller as that builder's agent. |
 | `mesh_identity.agent_env_markers` | `10 items` |  |  | Environment variables whose presence marks the caller as an agent (Claude Code, Codex, a DevSwarm agent): such a caller is refused when it declares an identity. The owner's room spawns its sends with a clean environment that has none of them. |
 | `mesh_identity.flag_as` | `as` |  |  | `send --as <id>` (operator use): send as a declared identity (an id of `identities` with `cli = true`) instead of the caller's workspace; refused for an agent caller. |
 | `mesh_identity.flag_reply_to` | `reply-to` |  |  | `send --reply-to <seq>`: answer the message with that store seq: the send goes to its sender (a mailbox identity such as admin to its mailbox, a workspace to that workspace). It is a target mode of its own (not combined with --to, --to-primary, --broadcast or --room). |

@@ -1829,6 +1829,14 @@ value = 5
 min = 1
 max = 1000
 
+[mesh_write.identity_workspace]
+doc = "The uniform identity field (the harness file's [identity]) naming the caller's host workspace: a pull's descriptor session falls back to it, and a sender carrying one other than the identity it declares is an agent (T-119 #1106)."
+value = "workspace_id"
+
+[mesh_write.identity_repo]
+doc = "The uniform identity field naming the caller's host repository; a descriptor a pull writes records it."
+value = "repo_id"
+
 [mesh_write.op_msg_count]
 doc = "The harness op of the non-destructive count of unread native messages (its argv and timeout are the harness file's, engine/defaults/harness/<name>.toml)."
 value = "msg.count"

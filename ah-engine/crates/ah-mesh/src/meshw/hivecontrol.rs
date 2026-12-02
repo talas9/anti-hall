@@ -422,19 +422,34 @@ pub fn dormant_line(verb: &str, min_version: Option<&str>, note: Option<&str>, v
     (reason, line)
 }
 
+/// The harness that serves a call with the request environment `env` (`harness.active`, else detection); `None` when no harness
+/// does, or two tie (the resolver's notice says so).
+pub fn harness_for(env: &Env) -> Option<crate::harness::Harness> {
+    use crate::harness::detect::{Resolution, resolve};
+    let reg = crate::harness::load::current();
+    match resolve(&reg, env) {
+        Resolution::Use(name) => reg.get(&name).cloned(),
+        Resolution::None | Resolution::Tie(..) => None,
+    }
+}
+
+/// A uniform identity field (`[identity]` of the harness file: `workspace_id`, `repo_id`, ...) of the caller with request
+/// environment `env`, from the environment alone (no host CLI is run for it); `None` when no harness serves the call, the field is
+/// not mapped, or its value is blank (T-119 #1106 B7: the engine no longer reads a host's variables by name).
+pub fn identity_of(env: &Env, field: &str) -> Option<String> {
+    let h = harness_for(env)?;
+    let none = |_: &str, _: &str| None;
+    crate::harness::detect::identity(&h.file, env, &none).remove(field).flatten().filter(|v| !v.trim().is_empty())
+}
+
 /// One uniform op (`msg.count`, `msg.peek`, `workspace.info`, `workspace.wake`, ...) of the harness that serves `env` (T-119 #1106
 /// L2, plan §2.4): the harness file supplies the argv and the timeout, the engine's safety table admits the call, the CLI is
 /// resolved from the REQUEST environment, and the child runs with that environment in `cwd`. The answer is reported as a [`Full`]
 /// with the texts the callers have always reported (`spawnSync <bin> ENOENT`, `<bin> <args> exited <n>: <stderr>`), so the delivery
 /// log, the pull results and [`failure_detail`] are unchanged. No harness for the call reads as a missing CLI.
 pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, caller: crate::harness::safety::Caller) -> Full {
-    use crate::harness::detect::{Resolution, resolve};
-    use crate::harness::{ErrorKind, load, op, runner::System, safety::Table, tele::FileSink};
-    let reg = load::current();
-    let h = match resolve(&reg, env) {
-        Resolution::Use(name) => reg.get(&name).cloned(),
-        Resolution::None | Resolution::Tie(..) => None,
-    };
+    use crate::harness::{ErrorKind, op, runner::System, safety::Table, tele::FileSink};
+    let h = harness_for(env);
     let enoent = defaults::text("devswarm_cli.errno_enoent");
     let Some(h) = h else {
         return Full { call: Call { error: spawn_error(enoent), ..Call::default() }, spawn_failed: Some(std::io::ErrorKind::NotFound), ..Full::default() };
@@ -521,5 +536,18 @@ mod op_tests {
         let none = op_full(count_op, &[], &bare, Some(&cwd), Caller::Agent);
         assert_eq!((none.call.ok, none.spawn_failed), (false, Some(std::io::ErrorKind::NotFound)));
         assert_eq!(none.call.error, "spawnSync hivecontrol ENOENT");
+    }
+
+    /// B7: the caller's workspace and repository come from the harness file's `[identity]`, never from a host variable named in the
+    /// engine; a caller no harness serves has none.
+    #[test]
+    fn identity_comes_from_the_harness_file() {
+        crate::defaults::init().unwrap();
+        let (_dir, mut env) = stub("ident");
+        env.insert(defaults::text("mesh_write.env_builder_id").to_string(), "child-1".into());
+        assert_eq!(identity_of(&env, defaults::text("mesh_write.identity_workspace")).as_deref(), Some("child-1"));
+        assert_eq!(identity_of(&env, defaults::text("mesh_write.identity_repo")).as_deref(), Some("repo9"));
+        let bare: Env = env.iter().filter(|(k, _)| !k.starts_with("DEVSWARM_")).map(|(k, v)| (k.clone(), v.clone())).collect();
+        assert_eq!(identity_of(&bare, defaults::text("mesh_write.identity_workspace")), None);
     }
 }

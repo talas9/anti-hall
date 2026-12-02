@@ -540,9 +540,9 @@ pub(crate) fn prepare_ex(inv: &Inv, id_in: &str, desc_in: Option<&OVal>, args: &
                 .session
                 .filter(|v| !v.is_empty())
                 .map(str::to_string)
-                .or_else(|| inv.env.get(defaults::text("mesh_write.env_builder_id")).filter(|b| !b.is_empty()).cloned())
+                .or_else(|| hivecontrol::identity_of(&inv.env, defaults::text("mesh_write.identity_workspace")))
                 .unwrap_or_else(|| format!("{}{id}", defaults::text("mesh_write.synthetic_session_prefix")));
-            let repo_id = inv.env.get(defaults::text("devswarm_gates.repo_id_env")).filter(|r| !r.is_empty()).cloned();
+            let repo_id = hivecontrol::identity_of(&inv.env, defaults::text("mesh_write.identity_repo"));
             let mut d = Obj::default();
             d.put(defaults::text("mesh_write.field_id"), s(id))
                 .put(wt_field, s(&ident::resolve_abs(&wt)))
