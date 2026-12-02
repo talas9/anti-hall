@@ -22,6 +22,10 @@ function pgDir(home) { return home + '/' + ah.cfg('devswarm_role.pg_devswarm_dir
 function pgMin() { return ah.cfgNum('devswarm_role.pg_ms_per_min'); }
 function pgExists(p) { return ah.fs.realpath(p) !== null; }
 
+// A path inside a child workspace: the serving harness's markers (none serving: false), else the legacy DevSwarm repos marker.
+function pgInWorkspace(path) {
+  return ah.harness.inWorkspace(path) || path.indexOf(ah.cfg('devswarm_role.pg_repos_root_marker')) >= 0;
+}
 function pgSafeId(id) {
   var extra = ah.cfg('devswarm_role.id_extra_chars');
   return typeof id === 'string' && id !== '' && id !== '.' && id.indexOf('..') < 0 && id.split('').every(function (c) { return /[A-Za-z0-9]/.test(c) || extra.indexOf(c) >= 0; });
@@ -307,8 +311,8 @@ function pgQuestions(home, own, descriptors, selfKey, fx) {
       // the supervisor's active-list cache, for a worktree the DevSwarm app could own
       if (wt.charAt(0) !== '/') ah.unable('devswarm-parent-gate:asker_worktree_relative');
       else {
-        var rp = ah.fs.realpath(wt), marker = ah.cfg('devswarm_role.pg_repos_root_marker');
-        if (ah.path.resolveAbs(rp === null ? wt : rp).indexOf(marker) >= 0 || wt.indexOf(marker) >= 0) ah.unable('devswarm-parent-gate:asker_cache'); // the supervisor's active-list cache is not consulted
+        var rp = ah.fs.realpath(wt);
+        if (pgInWorkspace(ah.path.resolveAbs(rp === null ? wt : rp)) || pgInWorkspace(wt)) ah.unable('devswarm-parent-gate:asker_cache'); // the supervisor's active-list cache is not consulted
       }
     }
     if (!pgSafeId(from)) ah.unable('devswarm-parent-gate:asker_unsafe_id');
@@ -689,8 +693,8 @@ function pgGate(p, root, l) {
     if (app.verdict !== null) e.appArchived = app.verdict;
     else {
       var rp = ah.fs.realpath(d.worktree);
-      if (fresh !== null && ah.path.resolveAbs(rp === null ? d.worktree : rp).indexOf(ah.cfg('devswarm_role.pg_repos_root_marker')) >= 0) ah.unable('devswarm-parent-gate:active_cache'); // the supervisor's active-list cache is not consulted
-      else if (fresh !== null && d.worktree.indexOf(ah.cfg('devswarm_role.pg_repos_root_marker')) >= 0) ah.unable('devswarm-parent-gate:active_cache');
+      if (fresh !== null && pgInWorkspace(ah.path.resolveAbs(rp === null ? d.worktree : rp))) ah.unable('devswarm-parent-gate:active_cache'); // the supervisor's active-list cache is not consulted
+      else if (fresh !== null && pgInWorkspace(d.worktree)) ah.unable('devswarm-parent-gate:active_cache');
       e.appArchived = false;
     }
     e.ignored = pgExists(pgDir(home) + '/' + ah.cfg('devswarm_role.pg_dir_archive_ignore') + '/' + d.id + '.json');
