@@ -47,6 +47,7 @@ mod daemon_guard;
 mod ctx_keep_e2e;
 mod ctxbudget_e2e;
 mod defaults_failover;
+mod defaults_store;
 mod defect_report_ux;
 mod defaults_keys;
 mod dep_budget;
