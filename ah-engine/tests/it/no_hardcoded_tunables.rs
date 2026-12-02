@@ -382,6 +382,7 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("src/script/host_mesh.rs", "static ROSTERS", "a thread-local map of the roster rows this call read, initialised empty and cleared per call: state, not a tunable"),
     ("src/script/host_parentinbox.rs", "static APP_STATES", "a thread-local slot for the app-database states read this call, initialised empty (None): state, not a tunable"),
     ("src/script/host_parentinbox.rs", "static MARKERS", "a thread-local slot for the archived-marker index listed this call, initialised empty (None): state, not a tunable"),
+    ("src/script/host_seat.rs", "static INFO", "a thread-local slot for the harness answer of this call, initialised empty (None) and cleared per call: state, not a tunable"),
     ("src/script/host_childturn.rs", "static PLANNED", "a thread-local slot for the registration the call planned, initialised empty: state, not a tunable"),
     (
         "src/script/host_parentinbox.rs",

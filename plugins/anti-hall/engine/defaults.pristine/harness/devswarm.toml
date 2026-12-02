@@ -34,8 +34,9 @@ source_branch = { env = "DEVSWARM_SOURCE_BRANCH" }
 project_key   = { env = "DEVSWARM_REPO_KEY" }
 
 [role]
-# roles.branch_env: non-empty in a workspace child, empty in a Primary
-child_when_any = [{ env = "DEVSWARM_SOURCE_BRANCH", nonblank = true }]
+# roles.branch_env: NON-EMPTY (not trimmed: a whitespace-only value is still a child, the stricter reading roles.rs has today)
+# in a workspace child, empty in a Primary. `(?s).` matches any one character, so only the empty string fails.
+child_when_any = [{ env = "DEVSWARM_SOURCE_BRANCH", matches = "(?s)." }]
 
 [paths]
 workspace_root_markers = ["/.devswarm/repos/"]
@@ -97,6 +98,7 @@ parse = { format = "json", rows = "[]", map = { count = "count|unread|unreadCoun
 
 [ops."msg.watch"]
 argv = ["workspace", "monitor", "-i", "{interval}", "-t", "{timeout}"]   # devswarm_ingest.monitor_args + flag_interval + flag_timeout
+wait = { arg = "timeout", unit_ms = 1000 }   # -t is seconds; the call timeout covers it plus harness.wait_margin_ms
 
 [ops."probe.capabilities"]
 argv = ["--version"]                                  # devswarm_act.argv_version

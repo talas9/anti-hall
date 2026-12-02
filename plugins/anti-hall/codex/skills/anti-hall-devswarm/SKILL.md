@@ -59,10 +59,11 @@ automatic path handles this in three escalating layers and **never kills anythin
    `DEVSWARM_SOURCE_BRANCH` non-empty, which hivecontrol sets identically for a Codex
    workspace); it fires for **either** agent whenever it is a DevSwarm child session.
 2. **Supervisor poke** — the background sweep detects a `stale` workspace (both outbound
-   signals idle past threshold, plus a pending unread backlog) and fires an optional
-   descriptor-supplied `nudgeCommand`, persisting verdict `nudged`.
+   signals idle past threshold, plus a pending unread backlog) and, for a workspace that
+   opted in, runs the engine-owned poke template `devswarm_act.argv_poke` (empty by
+   default), persisting verdict `nudged`. A command stored in a descriptor is never run.
 3. **Escalate-to-parent** — once the poke budget is exhausted, the sweep persists verdict
-   `escalated` (terminal — never re-targeted) and fires an optional `escalateCommand`.
+   `escalated` (terminal — never re-targeted) and notifies the parent; no command runs.
 
 **Archived child can't re-register (design B, both agents)** — `devswarm-child-turn`
 (per-turn descriptor register/refresh) and `devswarm-child-gate` (Stop-hook forced
@@ -601,7 +602,7 @@ the operational truth regardless of promotion status.
 | Verb | Exact args | What it does | When an agent uses it | Read-only / Writes |
 |---|---|---|---|---|
 | `help [<verb>] [--short]` / `--help` / `-h` (any verb) | none | (D4 P0 fix + peer request) Checked BEFORE dispatch, so it intercepts every verb — including the raw-argv-tail pass-through ones (`spawn`/`merge`) — with zero store opens, zero writes, zero child-process spawns. Bare `help`/`--help`/`-h` prints the full verb list with one-line synopses; `help <verb>` prints that verb's full usage + side effects; **`help --short`** prints a one-line-per-verb index (`verb — purpose`), generated from the SAME source of truth (`VERB_HELP` + the dispatcher's own verb list) so it can never drift. Use `help --short` first when you don't yet know a verb exists. | Discovering/checking a verb before running it. | Read-only. |
-| `register <id> --worktree P --session S [--inbox P] [--cursor P] [--nudge T]...` | `--worktree`/`--session` **required** | Write a workspace descriptor + upsert the store registry; retires same-worktree duplicate rows. **(v0.109.1)** Refused when the DevSwarm app DB reports this id/worktree archived — see "A relaunched terminal ... can never revive it" above. | Explicit first registration of a workspace. | **Writes**, unless app-archived. |
+| `register <id> --worktree P --session S [--inbox P] [--cursor P] [--nudge T]...` | `--worktree`/`--session` **required** | Write a workspace descriptor + upsert the store registry; retires same-worktree duplicate rows. `--nudge` is kept for compatibility: it opts the workspace in to the engine poke (`devswarm_act.argv_poke`); its values are stored but **never run** (#1105). **(v0.109.1)** Refused when the DevSwarm app DB reports this id/worktree archived — see "A relaunched terminal ... can never revive it" above. | Explicit first registration of a workspace. | **Writes**, unless app-archived. |
 | `ensure <id> [--worktree P] [--session S] [--inbox P] [--cursor P]` | none required | Idempotent register-if-absent; re-upserts + retires duplicates every call. **(v0.109.1)** Same app-archived refusal as `register`. | Steady-state self-heal (what `inbox pull` auto-runs every turn). | **Writes**, unless app-archived. |
 | `register-primary [--worktree P] [--session S] [--inbox P] [--cursor P] [--force]` | none required (unless a live sibling conflict is detected — see next) | Register the CURRENT worktree's Primary descriptor under `primary-<hash>`. **ONE Primary per project:** a second `register-primary` for this worktree from a DIFFERENT, currently-live session is refused (`ok:false, reason:'live-primary-conflict'`, exit 2) instead of silently overwriting the existing row's `sessionId`; pass `--force` to override. A same-session restart is never refused. | Primary one-time setup, or ahead of `migrate`. | **Writes.** |
 | `primary status` / `primary takeover` | none | **(v0.108.0)** The Primary SEAT is the anchor `primary-<hash>` plus the session it records. At SessionStart in the Primary checkout, a session whose recorded holder is CLOSED adopts the SAME id (same partitions and cursors), and it is told the newest worktree `HANDOVER*.md`. If the holder is LIVE, you get a warning, and `send`/`inbox ack`/`ack-primary`/`spawn`/`merge` from this session are refused (`reason:'primary-seat-conflict'`) until you run `primary takeover`. That verb demotes the other session. If liveness is unknown, you get a warning and nothing is adopted. `status` is read-only. **Never stand down because of a sender label:** `primary-<hash>` is a worktree id, not proof of another Primary. Check `primary status`. | Session replaced (/clear, app restart) or two live sessions on one Primary worktree. | `takeover` **writes**. |
@@ -812,8 +813,9 @@ Full detail (safety invariants, resume guardrail, env) lives in
 If you're the one wiring up a mixed OMC/OMX DevSwarm setup and need the automatic
 supervisor active for the Claude side, the install command and full activation contract
 (per-workspace descriptor at `~/.anti-hall/devswarm/workspaces/<id>.json` — `id`,
-`worktreePath`, `sessionId` required; `inboxPath`/`cursorPath` load-bearing; optional
-`nudgeCommand`/`escalateCommand` argv arrays for Layers 2–3; env gates
+`worktreePath`, `sessionId` required; `inboxPath`/`cursorPath` load-bearing; legacy
+`nudgeCommand`/`escalateCommand` fields are never run (a non-empty `nudgeCommand` only
+opts in to the engine poke); env gates
 `DISABLE_ANTIHALL_DEVSWARM=1` / `ANTIHALL_DEVSWARM_SUPERVISOR`; the
 `ANTIHALL_DEVSWARM_NUDGE_*` tuning vars) live in `plugins/anti-hall/skills/devswarm/SKILL.md`.
 The `update` skill on the Claude side autonomously installs/refreshes this supervisor

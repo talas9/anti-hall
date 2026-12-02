@@ -4,8 +4,8 @@
 //
 //   1. pokeOrEscalate() — the AUTOMATIC path (called by devswarm-supervisor.js's
 //      sweep on a `stale` verdict). NEVER kills, NEVER resolves a pid. Its tools
-//      are a soft nudge (an optional descriptor-supplied nudgeCommand) and an
-//      escalate signal (a recovery.log line, an optional escalateCommand, AND — on
+//      are a soft nudge (only when the caller injects one; a descriptor's own
+//      nudgeCommand is never run) and an escalate signal (a recovery.log line, AND — on
 //      the transition into escalated — a mechanically-appended notice in the
 //      PARENT/Primary's store via notifyParentEscalation, so an idle parent learns
 //      without taking a turn; see notifyParentEscalation below for the dedupe
@@ -419,17 +419,12 @@ function persistNudgeVerdict(descriptor, home, F, status, extra) {
   return v;
 }
 
-// defaultFireCommand(argv) -> void. Fires a descriptor-supplied argv verbatim,
-// detached + unref'd, best-effort (no output captured — this is a one-way poke/
-// escalate signal, not a probe). A missing/empty argv is a silent no-op.
-function defaultFireCommand(argv) {
-  const a = Array.isArray(argv) ? argv : [];
-  if (!a.length) return;
-  try {
-    const child = spawn(a[0], a.slice(1), { detached: true, stdio: 'ignore' });
-    child.unref();
-  } catch (_) {}
-}
+// A workspace descriptor is data any agent can write, so its nudgeCommand /
+// escalateCommand argv arrays are NEVER executed (#1105). There is no default
+// poke executor: a poke happens only when the caller injects one (io.nudge),
+// and the escalation runs no command at all — it is the verdict, the
+// recovery.log line and the parent notice. Old descriptors keep loading; the
+// fields are ignored for execution and noted once per call in recovery.log.
 
 function defaultOpenParentStore(opts) { return devswarmStore.openStore(opts); }
 
@@ -640,11 +635,11 @@ function parkedEscalationSegment(home, parentId, cliPath, F) {
 // pokeOrEscalate(descriptor, verdict, opts, io) -> { action: 'nudged'|'escalate'|'error' }.
 // Called by the AUTOMATIC sweep on a `stale` verdict. NEVER kills, NEVER resolves
 // a pid — see the module header. Exactly two outcomes:
-//   - nudge: descriptor has a nudgeCommand, attempts remain, and the per-attempt
-//     cooldown has elapsed -> fire nudgeCommand, persist 'nudged' + bump attempts.
-//   - escalate: attempts exhausted, still cooling down, or no nudgeCommand at
-//     all -> log + persist 'escalated', firing descriptor.escalateCommand once
-//     if present, AND (on the actual transition into escalated) mechanically
+//   - nudge: descriptor opts in (a nudgeCommand field, its content never run),
+//     the caller injected a poke (io.nudge, called with the workspace id),
+//     attempts remain, and the cooldown has elapsed -> persist 'nudged'.
+//   - escalate: otherwise -> log + persist 'escalated' (no command is run),
+//     AND (on the actual transition into escalated) mechanically
 //     notifying the parent's store via notifyParentEscalation above. A human must
 //     look; the sweep will not retry (escalated is terminal — see liveness.js's
 //     short-circuit).
@@ -656,8 +651,7 @@ function pokeOrEscalate(descriptor, verdict, opts, io) {
   const now = Number.isFinite(o.now) ? o.now : Date.now();
   const maxAttempts = Number.isFinite(o.nudgeMaxAttempts) ? o.nudgeMaxAttempts : DEFAULT_NUDGE_MAX_ATTEMPTS;
   const cooldownMs = Number.isFinite(o.nudgeCooldownMs) ? o.nudgeCooldownMs : DEFAULT_NUDGE_COOLDOWN_MS;
-  const nudge = IO.nudge || defaultFireCommand;
-  const escalate = IO.escalate || defaultFireCommand;
+  const nudge = typeof IO.nudge === 'function' ? IO.nudge : null;
   const openParentStore = IO.openParentStore;
 
   try {
@@ -669,7 +663,10 @@ function pokeOrEscalate(descriptor, verdict, opts, io) {
     const nudgedAt = Number.isFinite(verdict && verdict.nudgedAt) ? verdict.nudgedAt : null;
     const cooldownElapsed = nudgedAt === null || (now - nudgedAt) >= cooldownMs;
 
-    if (descriptor.nudgeCommand && attempts < maxAttempts && cooldownElapsed) {
+    const legacy = ['nudgeCommand', 'escalateCommand'].filter((k) => Array.isArray(descriptor[k]) && descriptor[k].length);
+    if (legacy.length) appendLog(home, { id: descriptor.id, action: 'legacy-descriptor-command', fields: legacy }, F);
+
+    if (descriptor.nudgeCommand && nudge && attempts < maxAttempts && cooldownElapsed) {
       // 0.117.1 (item C): capture WHY a poke failed (e.g. ENOTFOUND / the
       // session's channel is unreachable) instead of silently swallowing it —
       // persisted as `lastNudgeError` (mergeVerdict/PRESERVED_VERDICT_FIELDS
@@ -678,7 +675,7 @@ function pokeOrEscalate(descriptor, verdict, opts, io) {
       // instead of just "poke-exhausted" with no cause. A successful fire
       // clears any stale prior error (null = "last attempt raised nothing").
       let nudgeError = null;
-      try { nudge(descriptor.nudgeCommand); } catch (e) { nudgeError = String((e && e.message) || e); }
+      try { nudge(descriptor.id); } catch (e) { nudgeError = String((e && e.message) || e); }
       appendLog(home, { id: descriptor.id, action: 'nudged', attempt: attempts + 1, error: nudgeError || undefined }, F);
       persistNudgeVerdict(descriptor, home, F, 'nudged', { nudgeAttempts: attempts + 1, nudgedAt: now, lastNudgeError: nudgeError });
       return { action: 'nudged', attempt: attempts + 1, nudgeError };
@@ -695,7 +692,6 @@ function pokeOrEscalate(descriptor, verdict, opts, io) {
     const lastNudgeError = (verdict && verdict.lastNudgeError) || null;
     appendLog(home, { id: descriptor.id, action: 'escalate', reason: 'poke-exhausted', lastNudgeError: lastNudgeError || undefined }, F);
     persistNudgeVerdict(descriptor, home, F, 'escalated', {});
-    if (descriptor.escalateCommand) { try { escalate(descriptor.escalateCommand); } catch (_) {} }
     // Only on the TRANSITION into escalated — never re-notify an already-escalated
     // workspace on a repeated call (e.g. a manual `devswarm nudge` re-invoked, or a
     // stray sweep tick before liveness.js's terminal short-circuit takes effect).

@@ -4,8 +4,9 @@
 use super::detect::{self, EnvMap};
 use super::load::{self, Registry};
 use super::safety::{self, Table};
-use crate::defaults;
+use crate::{bootstrap, defaults};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 fn print(json_out: bool, text: &str, value: &Value) {
     if json_out {
@@ -59,6 +60,10 @@ fn trust(reg: &Registry, name: &str, json_out: bool) -> i32 {
         eprintln!("{}", defaults::render("harness.trust_unknown", &[("name", &name)]));
         return defaults::num("harness.usage_exit") as i32;
     };
+    if let Some(why) = safety::trust_refusal(h, load::edited_bytes(name).as_deref()) {
+        eprintln!("{why}");
+        return defaults::num("harness.fail_exit") as i32;
+    }
     match safety::trust(h) {
         Ok(_) => {
             print(json_out, &defaults::render("harness.trust_ok", &[("name", &name), ("hash", &h.sha256)]), &json!({"name": name, "sha256": h.sha256}));
@@ -74,8 +79,12 @@ fn trust(reg: &Registry, name: &str, json_out: bool) -> i32 {
 /// Run `harness` with the words after it.
 pub fn run(rest: &[String], json_out: bool) -> i32 {
     let env: EnvMap = std::env::vars().collect();
-    let reg = load::current();
     let sub = rest.first().map(String::as_str).unwrap_or_default();
+    // `status` and `ops` are read-only: they load the harness files without refreshing the last-known-good copies
+    let reg = match (defaults::root(), sub == defaults::text("harness.sub_trust")) {
+        (Some(root), false) => Arc::new(load::load_readonly(&root, bootstrap::lkg_dir().as_deref())),
+        _ => load::current(),
+    };
     if sub == defaults::text("harness.sub_status") {
         status(&reg, &env, json_out)
     } else if sub == defaults::text("harness.sub_ops") {

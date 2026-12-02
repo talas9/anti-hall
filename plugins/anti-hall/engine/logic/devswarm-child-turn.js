@@ -272,8 +272,8 @@ function decide(p, opts) {
     if (tpRaw && typeof tpRaw !== 'string') { ctUnsure('transcript-path'); tpRaw = String(tpRaw); }
     var tp = typeof tpRaw === 'string' && tpRaw !== '' ? tpRaw : null;
     if (tp !== null && tp.charAt(0) !== '/') { ctUnsure('transcript-path'); tp = hookProc.open(p, tp); }
-    var builder = ah.env.get(ah.cfg('devswarm_prompt.builder_env'));
-    var branch = ah.env.get(ah.cfg('devswarm_prompt.branch_env'));
+    var builder = spawn.ident('harness.field_workspace_id', ah.cfg('devswarm_prompt.builder_env'));
+    var branch = spawn.ident('harness.field_source_branch', ah.cfg('devswarm_prompt.branch_env'));
     // an id shaped like a cut-short UUID makes Node say so on stderr while it registers the descriptor
     if (ctSafeId(builder) && sid !== null && new RegExp(ah.cfg('devswarm_prompt.uuid_truncated_re'), 'i').test(builder) && !new RegExp(ah.cfg('devswarm_prompt.uuid_full_re'), 'i').test(builder)) ctUnsure('truncated-builder-id'); // Node only says so on stderr
     var inCheckout = top !== null;
@@ -317,7 +317,7 @@ function decide(p, opts) {
     var push = inCheckout ? ctPushState(top) : null;
     ah.commit();
     var key = ctHeartbeatKey(builder, branch);
-    var beatObj = { ts: Math.floor(ah.clock.now()), source: ah.cfg('devswarm_prompt.heartbeat_source'), branch: branch, repoId: ah.env.get(ah.cfg('devswarm_prompt.repo_env')) || null,
+    var beatObj = { ts: Math.floor(ah.clock.now()), source: ah.cfg('devswarm_prompt.heartbeat_source'), branch: branch, repoId: spawn.ident('harness.field_repo_id', ah.cfg('devswarm_prompt.repo_env')) || null,
       builderId: builder || null, builderName: ah.env.get(ah.cfg('devswarm_prompt.builder_name_env')) || null, sessionId: sid };
     if (push !== null) { beatObj.noUpstream = push.noUpstream; beatObj.unpushed = push.unpushed; }
     try { ah.state.writeAtomic(ah.cfg('script.write_root') + '/' + ah.cfg('devswarm_prompt.heartbeat_dir') + '/' + key + '.json', JSON.stringify(beatObj)); } catch (e) { /* never stops a turn */ }

@@ -197,23 +197,10 @@ fn nap_for(elapsed: Duration, limit: Duration, poll: Duration, fast: Duration, s
 /// The first `major.minor.patch` in `text`, as numbers (`hivecontrol 2.5.3` -> [2,5,3]); `None` when there is none.
 pub fn parse_version(text: &str) -> Option<Vec<u64>> {
     let need = defaults::num("devswarm_act.version_min_parts") as usize;
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i].is_ascii_digit() {
-            let start = i;
-            while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
-                i += 1;
-            }
-            let parts: Vec<u64> = text[start..i].split('.').filter(|p| !p.is_empty()).filter_map(|p| p.parse().ok()).collect();
-            if parts.len() >= need {
-                return Some(parts);
-            }
-        } else {
-            i += 1;
-        }
-    }
-    None
+    // each run of digits and dots, in order; the first with enough numeric parts is the version
+    text.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .map(|run| run.split('.').filter(|p| !p.is_empty()).filter_map(|p| p.parse().ok()).collect::<Vec<u64>>())
+        .find(|parts| parts.len() >= need)
 }
 
 /// `have >= want`, part by part (missing parts count as 0).
@@ -233,6 +220,16 @@ mod tests {
 
     fn sh(script: &str, timeout_ms: u64) -> RunSpec {
         RunSpec { bin: Some("/bin/sh".into()), args: vec!["-c".into(), script.into()], cwd: None, timeout_ms, cap_bytes: 0, scrub_env: Vec::new(), stdin: None }
+    }
+
+    #[test]
+    fn the_version_is_the_first_run_of_digits_and_dots_with_enough_parts() {
+        crate::defaults::init().unwrap();
+        assert_eq!(parse_version("hivecontrol 2.5.3 (build 9)"), Some(vec![2, 5, 3]));
+        assert_eq!(parse_version("v1 then 10.20.30-beta"), Some(vec![10, 20, 30]));
+        assert_eq!(parse_version("x.1.2.3."), Some(vec![1, 2, 3]));
+        assert_eq!(parse_version("nothing 7"), None);
+        assert_eq!(parse_version(""), None);
     }
 
     #[test]

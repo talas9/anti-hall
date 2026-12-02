@@ -540,7 +540,7 @@ recovery" below) is a third, explicitly-invoked script, not a daemon.
 | Verb | Exact args | What it does | When an agent uses it | Read-only / Writes |
 |---|---|---|---|---|
 | `help [<verb>] [--short]` / `--help` / `-h` (any verb) | none | (D4 P0 fix + peer request) Checked BEFORE dispatch, so it intercepts every verb — including the raw-argv-tail pass-through ones (`spawn`/`merge`) — with zero store opens, zero writes, zero child-process spawns. Bare `help`/`--help`/`-h` prints the full verb list with one-line synopses; `help <verb>` prints that verb's full usage + side effects; **`help --short`** prints a one-line-per-verb index (`verb — purpose`), generated from the SAME source of truth (`VERB_HELP` + the dispatcher's own verb list) so it can never drift. Use `help --short` first when you don't yet know a verb exists — a Primary once spent a day driving raw hivecontrol because it never discovered `ah-engine mesh archive`. | Discovering/checking a verb before running it. | Read-only. |
-| `register <id> --worktree P --session S [--inbox P] [--cursor P] [--nudge T]...` | `--worktree`/`--session` **required** | Write a workspace descriptor + upsert the store registry; retires same-worktree duplicate rows. **(v0.109.1)** Refused (`{ok:false, action:'app-archived-skip', appArchived:true}`) when the DevSwarm app DB reports this id/worktree archived — see "A relaunched terminal ... can never revive it" above. | Explicit first registration of a workspace. | **Writes**, unless app-archived. |
+| `register <id> --worktree P --session S [--inbox P] [--cursor P] [--nudge T]...` | `--worktree`/`--session` **required** | Write a workspace descriptor + upsert the store registry; retires same-worktree duplicate rows. `--nudge` is kept for compatibility: it opts the workspace in to the engine poke (`devswarm_act.argv_poke`); its values are stored but **never run** (#1105). **(v0.109.1)** Refused (`{ok:false, action:'app-archived-skip', appArchived:true}`) when the DevSwarm app DB reports this id/worktree archived — see "A relaunched terminal ... can never revive it" above. | Explicit first registration of a workspace. | **Writes**, unless app-archived. |
 | `ensure <id> [--worktree P] [--session S] [--inbox P] [--cursor P]` | none required | Idempotent register-if-absent — leaves an existing descriptor untouched, still re-upserts the registry + retires duplicates every call. **(v0.109.1)** Same app-archived refusal as `register` above. | Steady-state self-heal (what `inbox pull` auto-runs every turn). | **Writes**, unless app-archived. |
 | `register-primary [--worktree P] [--session S] [--inbox P] [--cursor P] [--force]` | none required (unless a live sibling conflict is detected — see next) | Register the CURRENT worktree's Primary descriptor under its per-worktree id `primary-<hash>` (never a shared `'primary'`). **ONE Primary per project:** a second `register-primary` for this worktree from a DIFFERENT, currently-live session is refused (`ok:false, reason:'live-primary-conflict'`, exit 2) instead of silently overwriting the existing row's `sessionId`; pass `--force` to override. A same-session restart is never refused. | Primary/parent one-time setup, or ahead of `migrate` to fold a legacy Primary inbox. | **Writes.** |
 | `primary status` / `primary takeover` | none | **(v0.108.0)** The Primary SEAT is the anchor `primary-<hash>` plus the session it records. At SessionStart in the Primary checkout, a session whose recorded holder is CLOSED adopts the SAME id (same partitions and cursors), and it is told the newest worktree `HANDOVER*.md`. If the holder is LIVE, you get a warning, and `send`/`inbox ack`/`ack-primary`/`spawn`/`merge` from this session are refused (`reason:'primary-seat-conflict'`) until you run `primary takeover`. That verb demotes the other session. If liveness is unknown, you get a warning and nothing is adopted. `status` is read-only. **Never stand down because of a sender label:** `primary-<hash>` is a worktree id, not proof of another Primary. Check `primary status`. | Session replaced (/clear, app restart) or two live sessions on one Primary worktree. | `takeover` **writes**. |
@@ -1033,24 +1033,26 @@ longer a silent no-op for a Primary session.
 liveness per published workspace descriptor (`liveness`'s
 `computeLiveness`). On a `stale` verdict (both outbound signals — transcript mtime AND
 git activity — idle past threshold, AND a pending unread inbox backlog), it calls
-`pokeOrEscalate()` (`recovery`). If the descriptor carries an optional
-`nudgeCommand` (an argv array) and the attempt budget/cooldown allow it, the sweep fires
-that command (detached, best-effort, no output captured) and persists verdict `nudged`.
+`pokeOrEscalate()` (`recovery`). If the descriptor opts in (a `nudgeCommand` field), the
+engine's own poke template `devswarm_act.argv_poke` is configured (empty by default) and
+the attempt budget/cooldown allow it, the sweep runs that template for the workspace id
+(the configured hivecontrol, through the verb allow-list) and persists verdict `nudged`.
+**A command stored in a descriptor is never run** (#1105): a descriptor is data any agent
+can write.
 The next sweep checks whether the outbound signal advanced past `nudgedAt` — if so, the
 poke worked and the verdict clears to `alive`.
 
 **Layer 3 — escalate-to-parent.** Once the nudge budget is exhausted (or there's no
-`nudgeCommand` at all, or the workspace is still cooling down out of budget),
-`pokeOrEscalate()` persists verdict `escalated` and fires the descriptor's optional
-`escalateCommand` once. `escalated` is a **terminal** verdict — `computeLiveness`
+opt-in or poke template at all, or the workspace is still cooling down out of budget),
+`pokeOrEscalate()` persists verdict `escalated` (no command is run; a descriptor's
+`escalateCommand` is ignored). `escalated` is a **terminal** verdict — `computeLiveness`
 short-circuits it (returns unchanged, never re-stats) so the sweep stops re-targeting a
 workspace a human/parent must now handle. Reset it by deleting
 `~/.anti-hall/devswarm/liveness/<id>.json` after someone has looked.
 
 On the transition into `escalated` (never re-fired on an already-escalated workspace),
 `pokeOrEscalate()` ALSO mechanically notifies the parent's own store via
-`notifyParentEscalation()` — a channel separate from, and unconditional on, the optional
-`escalateCommand` above. **v0.67.1** fixed four stacked defects that had kept this
+`notifyParentEscalation()` — the escalation's only side effect. **v0.67.1** fixed four stacked defects that had kept this
 parent-store notice from ever landing end-to-end (stale post-append projection,
 wrong-bucket store open, parentId resolved from the child's own worktree instead of the
 true main worktree, and two fold/rehome paths skipping their projection refresh); it now
@@ -1197,8 +1199,8 @@ covered machine-wide or for other repos — it proves only that its OWN worktree
   "sessionId": "<the claude session's current uuid>",
   "inboxPath": "<path to the durable inbound-message log>",
   "cursorPath": "<path to the consumer's read-cursor over that log>",
-  "nudgeCommand": ["<optional argv[0]>", "<optional argv[1]>", "..."],
-  "escalateCommand": ["<optional argv[0]>", "<optional argv[1]>", "..."]
+  "nudgeCommand": ["<legacy, optional: any non-empty array opts in to the engine poke>"],
+  "escalateCommand": ["<legacy, optional: ignored>"]
 }
 ```
 
@@ -1209,14 +1211,15 @@ covered machine-wide or for other repos — it proves only that its OWN worktree
   readable inbox+cursor, the supervisor can never establish a pending unread backlog, so
   `pending` is always `false` and the workspace can never be nominated `stale` — Layer 2
   never fires no matter how wedged it is.
-- `nudgeCommand`/`escalateCommand` are **optional argv arrays** the supervisor fires
-  detached/best-effort (no output captured) at Layer 2/Layer 3 respectively — e.g. a
-  script that pages an operator, or one that pings the parent orchestrator directly.
-  Without `nudgeCommand`, a `stale` verdict escalates immediately (no poke attempt is
-  possible); without `escalateCommand`, escalation still happens (verdict + recovery.log
-  entry) — but it is NOT side-effect-free: on the transition into `escalated`,
-  `pokeOrEscalate()` unconditionally also calls `notifyParentEscalation()`, mechanically
-  notifying the parent's own store regardless of whether `escalateCommand` is set. As of
+- `nudgeCommand`/`escalateCommand` are **legacy fields that are never executed** (#1105).
+  A non-empty `nudgeCommand` only opts the workspace in to the engine's poke (the
+  configured `devswarm_act.argv_poke` template, empty by default); `escalateCommand` is
+  ignored. Old descriptors keep loading; the first time a workspace is seen carrying
+  either field, one line naming the fields (never their content) goes to
+  `~/.anti-hall/devswarm/legacy-descriptor-commands.ndjson`. Without an opt-in and a
+  template, a `stale` verdict escalates immediately; on the transition into `escalated`,
+  `pokeOrEscalate()` calls `notifyParentEscalation()`, mechanically notifying the
+  parent's own store. As of
   **v0.67.1** that notice actually lands end-to-end (four prior stacked defects fixed —
   see Layer 3 above), provided the Primary has self-registered from the true main
   worktree; otherwise it lands in `orphans[]`, unseen by the blocking parent-gate hook.
@@ -1275,8 +1278,8 @@ sweep's env — the automatic path no longer carries them at all since it never 
 
 **Automatic path (never kills, no pid targeting):**
 - Never resolves a pid, never sends a signal — its only tools are a soft nudge
-  (an optional descriptor `nudgeCommand`) and an escalate signal (recovery.log line +
-  optional `escalateCommand`).
+  (the engine-owned `devswarm_act.argv_poke`; a descriptor's command is never run) and
+  an escalate signal (recovery.log line + the parent notice).
 - Fail-open end to end: any error is logged and the sweep continues; it never blocks on
   one bad descriptor.
 - Single-flight: a process-wide sweep lock prevents overlapping sweeps from stacking
