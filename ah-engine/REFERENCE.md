@@ -6361,6 +6361,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `roles.refuse_exit` | `77` |  |  | Exit status of the command line when the caller's role may not run the verb. |
 | `roles.script_words` | `eval` |  |  | Commands besides the shells of git.shell_verbs whose quoted argument is itself a script, so an engine call quoted there still counts for the role guard; any other quoted engine name (a commit message, an echo) is text. |
 | `roles.self_flags` | `--id, --workspace, --builder` |  |  | Command-line flags whose value names a workspace; a workspace child may only name itself there. |
+| `roles.self_positional` | `1 entries` |  |  | Per self-only engine verb: the mesh words that take a workspace id as a bare word, and its place among the words after the verb (a flag and its value do not count; 0 is the mesh word itself). A workspace child may only name itself there, as for roles.self_flags. `read` is both the store reader's word and a mesh verb; `inbox`, `plan` and `scope` take a subcommand first, so their id is the third word. |
 | `roles.skill_budget` | `3 entries` |  |  | Size limits of the generated skills, in bytes of SKILL.md: the main skill must stay tiny, a sub-skill bounded. A test fails when a generated skill is over its limit; shrink the area (split it into two) rather than raise the number. |
 | `roles.skill_frontmatter` | `---\nname: {name}\ndescription: "{description}"\n---\n\n` |  |  | Front matter of a generated skill. Placeholders: {name}, {description}. |
 | `roles.skill_host` | `2 entries` |  |  | Per host: where the generated skill files go under the plugin root, the skill folder name prefix, the command that names a skill in prose and the front matter name prefix. Codex skills are folders named anti-hall-<skill>. |
@@ -16079,6 +16080,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_wait_value` | `op {op}: wait argument {name} = {value} is not a whole number` |  |  | The value of a wait op's wait argument is not a whole number. Placeholders: {op}, {name}, {value}. |
 | `harness.events_file` | `harness/events.ndjson` |  |  | One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory. |
 | `harness.fail_exit` | `1` |  |  | Exit status of `harness trust` that could not record. |
+| `harness.field_repo_id` | `repo_id` |  |  | The uniform identity field (ah.harness.identity) that holds the repository id of the caller's session. |
+| `harness.field_source_branch` | `source_branch` |  |  | The uniform identity field (ah.harness.identity) that holds the source branch of the caller's workspace. |
+| `harness.field_workspace_id` | `workspace_id` |  |  | The uniform identity field (ah.harness.identity) that holds the caller's own workspace id: what a child workspace may act on. |
 | `harness.file_ext` | `.toml` |  |  | The extension of a harness mapping file. |
 | `harness.forward_deny` | `8 items` |  |  | Glob patterns (`*` = any run) of environment names the harness seam never adds to the request-environment allowlist, whatever a harness file declares: secret-shaped names. Names in request_env.presence_only are dropped as well. Only a trusted harness file contributes names at all. |
 | `harness.home_prefix` | `~/` |  |  | The prefix that stands for the home directory in a harness file path. |

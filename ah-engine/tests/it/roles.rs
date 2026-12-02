@@ -192,6 +192,27 @@ fn each_role_runs_what_the_matrix_allows_and_is_refused_the_rest_with_who_may() 
     assert!(roles::check("subagent", "no-such-verb", &[], &e).is_ok());
 }
 
+#[test]
+fn a_workspace_child_may_name_only_itself_as_a_bare_workspace_id_too() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let e = env(&[("HOME", "/h"), ("DEVSWARM_BUILDER_ID", "ws-1")]);
+    // the store reader and the id-taking mesh verbs: another id is refused, its own is allowed
+    for other in [&["read", "ws-2"][..], &["read", "--last", "5", "ws-2"], &["read", "--db", "/x.db", "ws-2"], &["done", "ws-2"], &["nudge", "ws-2", "--message", "hi"], &["inbox", "read", "ws-2"], &["plan", "show", "ws-2"]] {
+        let m = roles::check("workspace", "mesh", &args(other), &e).unwrap_err();
+        assert!(m.contains("ws-2") && m.contains("ws-1"), "{other:?}: {m}");
+    }
+    for own in [&["read", "ws-1"][..], &["read", "ws-1", "--last", "5"], &["done", "ws-1"], &["inbox", "read", "ws-1"], &["inbox", "count"], &["done"], &["roster"], &["unread"]] {
+        assert!(roles::check("workspace", "mesh", &args(own), &e).is_ok(), "{own:?}");
+    }
+    // a flag value is not a bare word: a message body naming another workspace is not an id
+    assert!(roles::check("workspace", "mesh", &args(&["done", "ws-1", "--message", "ws-2"]), &e).is_ok());
+    // Primary (main and the Codex main seat) and a subagent are not limited to themselves
+    for role in ["main", "codex", "subagent"] {
+        assert!(roles::check(role, "mesh", &args(&["read", "ws-2"]), &e).is_ok(), "{role}");
+    }
+}
+
 /// A resolved harness for a test: `name` None is "no harness serves", Some serves with `workspace_id` as its uniform field.
 fn served(name: Option<&str>, workspace_id: Option<&str>) -> ah_engine::harness::detect::RequestHarness {
     let mut h = ah_engine::harness::detect::RequestHarness::default();

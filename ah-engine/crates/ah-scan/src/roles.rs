@@ -108,8 +108,48 @@ pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &
                 return Err(defaults::render("roles.msg_refuse_self", &[("verb", &verb), ("target", t), ("self", &me)]));
             }
         }
+        // the same check for a workspace id given as a bare word (`mesh read ws-2`)
+        if let Some(t) = positional_targets(verb, args).into_iter().find(|t| t != me) {
+            return Err(defaults::render("roles.msg_refuse_self", &[("verb", &verb), ("target", &t), ("self", &me)]));
+        }
     }
     Ok(())
+}
+
+/// The words of `args` that are not flags, split as the mesh command line splits them (`mesh_write.value_required_flags` and
+/// `boolean_only_flags`: a flag takes the next word unless that one is itself a flag).
+fn bare_words(args: &[String]) -> Vec<&str> {
+    let required = defaults::list("mesh_write.value_required_flags");
+    let boolean = defaults::list("mesh_write.boolean_only_flags");
+    let (mut words, mut i) = (Vec::new(), 0);
+    while i < args.len() {
+        match args[i].strip_prefix("--") {
+            Some(name) => {
+                if !name.contains('=') && !boolean.contains(&name) && i + 1 < args.len() && (required.contains(&name) || !args[i + 1].starts_with("--")) {
+                    i += 1;
+                }
+            }
+            None => words.push(args[i].as_str()),
+        }
+        i += 1;
+    }
+    words
+}
+
+/// The workspace ids `args` name as a bare word for `verb` (`roles.self_positional`). The store reader's words
+/// (`mesh.store_reader_verbs`) read their id as the second word whatever flags precede it, so both readings are returned.
+fn positional_targets(verb: &str, args: &[String]) -> Vec<String> {
+    let Some(place) = defaults::raw("roles.self_positional").get(verb) else { return Vec::new() };
+    let words = bare_words(args);
+    let Some(word) = words.first().copied() else { return Vec::new() };
+    let Some(at) = place.get(word).and_then(V::as_integer) else { return Vec::new() };
+    let mut found: Vec<String> = words.get(at as usize).map(|w| w.to_string()).into_iter().collect();
+    if defaults::list("mesh.store_reader_verbs").contains(&word)
+        && let Some(w) = args.get(1).filter(|w| !w.starts_with('-'))
+    {
+        found.push(w.clone());
+    }
+    found
 }
 
 /// The command-line gate: `Ok` to run, or the exit status and message to refuse with.
