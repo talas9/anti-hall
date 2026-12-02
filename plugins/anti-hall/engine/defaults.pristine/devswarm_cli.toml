@@ -2694,12 +2694,6 @@ value = "register-primary refused: worktree {worktree} already has a LIVE Primar
 doc = "The variable that names a child's own builder id; register-primary falls back to it for the session."
 value = "DEVSWARM_BUILDER_ID"
 
-[devswarm_cli.regprim_child_env]
-doc = "The variable DevSwarm sets only on a child workspace."
-value = "DEVSWARM_SOURCE_BRANCH"
-
-# ---- diagnose, healthcheck ----------------------------------------------------------------------------------------------
-
 [devswarm_cli.verb_diagnose]
 doc = "The verb that projects the mesh's health (rows, partitions, orphans)."
 value = "diagnose"
@@ -3710,10 +3704,6 @@ value = ["-t", "--title"]
 [devswarm_cli.sp_flag_prompt]
 doc = "The short and long forms of the create option that carries the brief."
 value = ["-p", "--prompt"]
-
-[devswarm_cli.sp_env_repo_id]
-doc = "The variable DevSwarm sets inside a workspace: the create then branches from the caller's current branch when no source is given."
-value = "DEVSWARM_REPO_ID"
 
 [devswarm_cli.sp_env_default_sources]
 doc = "The variables hivecontrol reads, in order, for the source branch outside DevSwarm when no source is given."

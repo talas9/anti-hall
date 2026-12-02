@@ -2457,10 +2457,6 @@ value = "ok:false {error}"
 doc = "The stderr warning of warnIdMismatch: a child workspace addressing an id other than its own builder id; `{id}` is the addressed id, `{env_id}` its builder id."
 value = "⚠️ anti-hall · devswarm: addressing id \"{id}\" but this workspace's real DEVSWARM_BUILDER_ID is \"{env_id}\" — addressing the meshId row counts the wrong partition; use \"{env_id}\" unless you deliberately mean a different workspace"
 
-[mesh_write.child_repos_dir]
-doc = "The DevSwarm worktree layout under the home directory: a cwd below it corroborates a child workspace."
-value = ".devswarm/repos"
-
 [mesh_write.anchor_reason_unknown]
 doc = "The reason a refused anchor refresh reports when the registration named none."
 value = "unknown"

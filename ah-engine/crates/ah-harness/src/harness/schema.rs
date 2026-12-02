@@ -302,9 +302,18 @@ pub struct Op {
     /// A wait op: the placeholder holding how long the host waits, so the call's timeout covers that wait.
     #[serde(default)]
     pub wait: Option<Wait>,
+    /// Most bytes of stdout (and of stderr) the call keeps; absent: the runner's configured default. A destructive read sets it far
+    /// above any real answer and checks [`super::op::Outcome::capped`].
+    #[serde(default)]
+    pub cap_bytes: Option<u64>,
+    /// Environment variables whose NAME starts with one of these are removed from the child (a daemon started inside a workspace
+    /// never hands that workspace's identity to a call that must act as the project).
+    #[serde(default)]
+    pub scrub_env: Vec<String>,
 }
 
-/// `wait = { arg, unit_ms }`: the call's timeout is at least the wait (`arg`'s value x `unit_ms`) plus `harness.wait_margin_ms`.
+/// `wait = { arg, unit_ms, margin_ms }`: the call's timeout is at least the wait (`arg`'s value x `unit_ms`) plus `margin_ms`
+/// (absent: `harness.wait_margin_ms`).
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Wait {
@@ -312,6 +321,9 @@ pub struct Wait {
     pub arg: String,
     /// Milliseconds per unit of that value (1000 for seconds, 1 for milliseconds).
     pub unit_ms: u64,
+    /// How long beyond the host's own wait the call may run before the engine kills its child (absent: `harness.wait_margin_ms`).
+    #[serde(default)]
+    pub margin_ms: Option<u64>,
 }
 
 /// `derive = { op, count_rows }`.
@@ -415,6 +427,10 @@ pub struct ErrorRule {
     /// The exit status.
     #[serde(default)]
     pub exit: Option<i32>,
+    /// Matches a host process that ended on its own without exit 0: a non-zero exit, or a signal the engine did not send (never the
+    /// engine's own kill at the timeout, never a failed spawn).
+    #[serde(default)]
+    pub exit_nonzero: bool,
     /// A regular expression over stderr.
     #[serde(default)]
     pub stderr_re: Option<String>,
@@ -427,6 +443,9 @@ pub struct ErrorRule {
     /// Value at `json_path` -> kind.
     #[serde(default)]
     pub map: BTreeMap<String, ErrorKind>,
+    /// The matcher means SUCCESS (a host whose non-zero exit is still an answer, e.g. a long poll): no kind, no map.
+    #[serde(default)]
+    pub ok: bool,
 }
 
 /// A declarative SQLite source: the engine opens the database read-only and builds a quoted SELECT of the mapped columns.

@@ -984,7 +984,8 @@ fn wake_directive(inv: &Inv, a: &Args) -> R<Answer> {
         Err(refused) => return Ok(refused),
     };
     let id = id.as_str();
-    let child = inv.env.get(defaults::text("devswarm_role.branch_env")).is_some_and(|v| !js_trim(v).is_empty());
+    // the harness role rule (a whitespace-only source branch is a child, as the role guards read it)
+    let child = crate::meshw::ident::caller_is_child(&inv.env);
     let home = home_str(inv);
     let env = crate::reqenv::RequestEnv::capture();
     // `wakeCron` / `rearmOnTickOnly` fall back to their defaults when the settings cannot be read (Node's own `catch`)

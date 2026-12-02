@@ -1,7 +1,7 @@
 // check = "compact-declaration-guard" (PreToolUse). Blocks new work (a spawn, a file edit, a state-changing shell
 // command) in a turn whose assistant text holds an active "SAFE TO COMPACT" declaration. A turn whose text has no "safe" is
 // answered from the host's turn scan; any other is read in full and judged with the phrase rules of hooks/lib/compact-advice.js
-// (lib/76-compact-advice.js: readTurn, and findAdvice limited to the declaration forms, then the last retraction). Mirrors
+// (lib/73-state.js (76-compact-advice): readTurn, and findAdvice limited to the declaration forms, then the last retraction). Mirrors
 // hooks/compact-declaration-guard.js. Patterns, lists and limits are in engine/defaults/small_guards.toml (compact_decl.*), the
 // block texts and the declaration forms in guards_v1.toml (compact_decl_v1.*).
 'use strict';

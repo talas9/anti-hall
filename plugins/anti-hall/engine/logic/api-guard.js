@@ -4,7 +4,7 @@
 // request's PATH, through the bounded host spawn primitive (`ahHost.spawnProbe`; never the plugin's runtime, never a shell). A
 // missing interpreter, a failed or timed-out probe and anything unparsable fail open, as the Node guard does; a timed-out probe
 // says so on stderr. Bash writes go through command-guard's shell parsers (script.includes: command, shell-writes) and Codex
-// patches through the shared parser (lib/77-apply-patch.js). Lists, settings and the tool names are in
+// patches through the shared parser (lib/73-state.js (77-apply-patch)). Lists, settings and the tool names are in
 // engine/defaults/small_guards.toml (api_guard.*); limits, the probe interpreters and every text in guards_v1.toml (api_guard_v1.*).
 'use strict';
 

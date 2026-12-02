@@ -20,30 +20,7 @@ use std::path::{Path, PathBuf};
 /// `isChildWorkspaceCorroborated(env, home, cwd)` of `hooks/lib/devswarm-role.js`: the child marker in the environment AND
 /// on-disk evidence (a registered descriptor of the builder id, or the cwd under the DevSwarm repos layout).
 fn child_corroborated(inv: &Inv) -> bool {
-    if !inv.env.get(defaults::text("mesh_write.env_source_branch")).is_some_and(|v| !crate::checks::guardkit::text::js_trim(v).is_empty()) {
-        return false;
-    }
-    if let Some(bid) = inv.env.get(defaults::text("mesh_write.env_builder_id")).filter(|b| {
-        !crate::checks::guardkit::text::js_trim(b).is_empty()
-            && !b.contains("..")
-            && b.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
-    }) {
-        let desc =
-            devswarm_root(&inv.home).join(defaults::text("mesh_write.dir_workspaces")).join(format!("{bid}{}", defaults::text("mesh_write.json_suffix")));
-        match std::fs::metadata(&desc) {
-            Ok(m) if m.is_file() => return true,
-            // a descriptor this process cannot see may exist: corroborated (fail toward gating)
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return true,
-            _ => {}
-        }
-    }
-    if !std::fs::metadata(&inv.cwd).is_ok_and(|m| m.is_dir()) {
-        return false;
-    }
-    let repos = inv.home.join(defaults::text("mesh_write.child_repos_dir"));
-    let repos_real = ident::realpath(&repos.to_string_lossy()).unwrap_or_else(|| ident::resolve_abs(&repos.to_string_lossy()));
-    let cwd_real = ident::realpath(&inv.cwd).unwrap_or_else(|| ident::resolve_abs(&inv.cwd));
-    format!("{cwd_real}/").starts_with(&format!("{repos_real}/"))
+    ident::child_corroborated(&inv.env, &inv.home, &inv.cwd)
 }
 
 /// `warnIdMismatch(id, ctx)`: a corroborated child workspace addressing an id other than its own builder id gets one stderr
@@ -52,7 +29,7 @@ pub(crate) fn warn_id_mismatch(inv: &Inv, id: &str) -> bool {
     if !child_corroborated(inv) {
         return false;
     }
-    let Some(env_id) = inv.env.get(defaults::text("mesh_write.env_builder_id")).filter(|b| is_safe_id(b)) else { return false };
+    let Some(env_id) = ident::caller_workspace_id(&inv.env).filter(|b| is_safe_id(b)) else { return false };
     if !is_safe_id(id) || id == env_id {
         return false;
     }

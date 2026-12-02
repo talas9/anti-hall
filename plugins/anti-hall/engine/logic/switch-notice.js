@@ -1,6 +1,6 @@
 // check = "switch-notice" (UserPromptSubmit and PreToolUse, engine-only dispatch row). Tells
 // the agent ONE short line when the set of session-wide switches changes: the spawn-usage stop, limit conserve, and a guard skip set
-// or just expired in ~/.anti-hall/skip.json. The line is a state table of the advisory layer (lib/79-advisory.js), so the same state
+// or just expired in ~/.anti-hall/skip.json. The line is a state table of the advisory layer (lib/73-state.js (79-advisory)), so the same state
 // is never told twice and a change (including back to normal) is told once, at whichever of the two events comes first.
 // Keys and texts: session_switches.toml (upfront.*, standdown.*).
 'use strict';

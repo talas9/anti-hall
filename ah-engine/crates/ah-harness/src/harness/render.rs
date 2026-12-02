@@ -88,7 +88,32 @@ pub fn render(table: &Table, name: &str, op: &Op, args: &BTreeMap<String, String
         && let Some(v) = value(&w.arg)?
     {
         let units: u64 = v.trim().parse().map_err(|_| refuse("harness.err_wait_value", &[("name", &w.arg), ("value", &v)]))?;
-        timeout_ms = timeout_ms.max(units.saturating_mul(w.unit_ms).saturating_add(defaults::num("harness.wait_margin_ms")));
+        let margin = w.margin_ms.unwrap_or_else(|| defaults::num("harness.wait_margin_ms"));
+        timeout_ms = timeout_ms.max(units.saturating_mul(w.unit_ms).saturating_add(margin));
     }
     Ok(Rendered { argv, stdin, timeout_ms })
+}
+
+/// The inverse of [`render`] for a caller that already holds an argv (the DevSwarm action decisions): bind `argv` to `op`'s
+/// template. A literal must match; `{x}` takes the next element; `{x?}` takes it when there is one; a literal flag followed by an
+/// absent optional slot is skipped as a pair. What follows the template is the passthrough tail. `None` when `argv` does not fit.
+/// The caller renders the bound values again and runs only what the harness rendered.
+pub fn bind(op: &Op, argv: &[String]) -> Option<(BTreeMap<String, String>, Vec<String>)> {
+    let (t, mut args, mut i, mut j) = (&op.argv, BTreeMap::new(), 0usize, 0usize);
+    while let Some(e) = t.get(j) {
+        match placeholder(e) {
+            None if argv.get(i) == Some(e) => (i, j) = (i + 1, j + 1),
+            None if e.starts_with('-') && t.get(j + 1).and_then(|n| placeholder(n)).is_some_and(|(_, opt)| opt) => j += 2,
+            None => return None,
+            Some((k, optional)) => match argv.get(i) {
+                Some(v) => {
+                    args.insert(k.to_string(), v.clone());
+                    (i, j) = (i + 1, j + 1);
+                }
+                None if optional => j += 1,
+                None => return None,
+            },
+        }
+    }
+    Some((args, argv.get(i..).unwrap_or_default().to_vec()))
 }

@@ -86,7 +86,7 @@ fn gated_call(inv: &Inv, verb: &str, args: &[&str], timeout: std::time::Duration
         let error = defaults::render("devswarm_recon.msg_capability_dormant", &[("name", &name), ("reason", &reason)]);
         return hivecontrol::Call { error, ..hivecontrol::Call::default() };
     }
-    hivecontrol::call_in(args, &inv.env, Some(&inv.cwd), timeout)
+    hivecontrol::call_op(args, &inv.env, Some(&inv.cwd), timeout, crate::harness::safety::Caller::Agent).call
 }
 
 // ---- merge --------------------------------------------------------------------------------------------------------------

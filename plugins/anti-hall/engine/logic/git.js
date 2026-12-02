@@ -6,7 +6,7 @@
 // only the file system, `git` process, settings and Jev primitives (`ah.*`).
 //
 // A script failure (an exception, a stack overflow on a pathological command, the time limit) is the engine's fail-open/fail-closed policy, never a hand-back.
-// What the Node hook read from its own process (its working directory) is answered by lib/78-hook-proc.js; a file over one read is
+// What the Node hook read from its own process (its working directory) is answered by lib/73-state.js (78-hook-proc); a file over one read is
 // scanned at its head and tail; a Jev consult gets the time the request has left.
 'use strict';
 
@@ -3586,7 +3586,7 @@ function decideScan(p, opts, event) {
   if (ah.settings.skipped(ah.cfg('git.guard_name'))) return 'allow';
   const cmd = ti.command;
   if (cmd === '') return 'allow';
-  // `payload.cwd || process.cwd()`: without one, the hook process's own directory (lib/78-hook-proc.js)
+  // `payload.cwd || process.cwd()`: without one, the hook process's own directory (lib/73-state.js (78-hook-proc))
   // a relative payload cwd resolves against the stand-in for the hook process's directory (counted)
   if (typeof p.cwd === 'string' && p.cwd !== '' && p.cwd.charAt(0) !== '/') ah.unable('git:relative_cwd'); // resolved against the stand-in directory (hookProc.cwd)
   const cwdIn = hookProc.cwd(p);

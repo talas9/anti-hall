@@ -32,6 +32,10 @@ pub struct Request<'a> {
     pub env: &'a EnvMap,
     /// The working directory of the call.
     pub cwd: Option<String>,
+    /// Run the runner's OWN configured binary (`RunSpec::bin` = `None`): no CLI resolution and no `min_version` gate here, because
+    /// the caller keeps its own capability gate in front of the op (the DevSwarm action layer and the mesh verbs, whose refusal
+    /// lines are user-visible). Everything else (safety table, trust, rendering, deny-list, parsing, error kinds) still applies.
+    pub own_bin: bool,
 }
 
 /// What an op answered.
@@ -68,6 +72,11 @@ pub struct Outcome {
     pub capped: bool,
     /// The host printed more than the output cap on stderr: `stderr` holds only the start (`raw` is whole unless `capped`).
     pub stderr_capped: bool,
+    /// The engine killed the host process at the call's timeout (`raw` still holds what it printed before; the parse of `wait` ops
+    /// reports an empty wait in [`Outcome::timed_out`], which is not a kill).
+    pub killed: bool,
+    /// The bound the call ran with (0: refused before a process started).
+    pub timeout_ms: u64,
 }
 
 fn err(kind: ErrorKind, detail: String) -> Outcome {
@@ -139,28 +148,38 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
         Ok(r) => r,
         Err((kind, why)) => return err(kind, why),
     };
-    let Some(bin) = detect::resolve_bin(f, req.env) else {
-        return Outcome { argv: rendered.argv, ..err(ErrorKind::Unavailable, defaults::render("harness.err_no_bin", &[("name", &f.harness.bin.name)])) };
+    let bin = if req.own_bin {
+        None
+    } else {
+        let Some(bin) = detect::resolve_bin(f, req.env) else {
+            return Outcome { argv: rendered.argv, ..err(ErrorKind::Unavailable, defaults::render("harness.err_no_bin", &[("name", &f.harness.bin.name)])) };
+        };
+        Some(bin)
     };
-    if let Some(want) = op.min_version.as_deref().and_then(parse_version) {
-        let have = probe::probe(h, &bin, runner).and_then(|p| p.version);
+    if let Some(bin) = &bin
+        && let Some(want) = op.min_version.as_deref().and_then(parse_version)
+    {
+        let have = probe::probe(h, bin, runner).and_then(|p| p.version);
         if let Some(have) = have.filter(|v| !at_least(v, &want)) {
             let (w, hv) = (op.min_version.clone().unwrap_or_default(), have.iter().map(u64::to_string).collect::<Vec<_>>().join("."));
             return Outcome { argv: rendered.argv, ..err(ErrorKind::Unsupported, defaults::render("harness.err_version_low", &[("op", &name), ("want", &w), ("have", &hv)])) };
         }
     }
     let res = runner.run_env(&RunSpec {
-        bin: Some(bin.display().to_string()),
+        bin: bin.map(|b| b.display().to_string()),
         args: rendered.argv.clone(),
         cwd: req.cwd.clone(),
         timeout_ms: rendered.timeout_ms,
         stdin: rendered.stdin.clone(),
-        ..RunSpec::default()
+        cap_bytes: op.cap_bytes.unwrap_or(0),
+        scrub_env: op.scrub_env.clone(),
     }, req.env);
-    let parsed: Option<Result<Parsed, String>> = op.parse.as_ref().filter(|_| !res.missing && !res.timed_out && !res.stdout.trim().is_empty()).map(|p| parse::parse(f, p, &res.stdout));
+    // a killed child's output is parsed too (a destructive read cannot be repeated: what it printed is all there is); the kind
+    // stays the kill's (`timeout` / `in_doubt`), so a parsed partial answer never reads as a success
+    let parsed: Option<Result<Parsed, String>> = op.parse.as_ref().filter(|_| !res.missing && !res.stdout.trim().is_empty()).map(|p| parse::parse(f, p, &res.stdout));
     let doc = parsed.as_ref().and_then(|p| p.as_ref().ok()).and_then(|p| p.doc.clone());
     let mut kind = errors::classify(class, &op.errors, &f.errors, &res, doc.as_ref());
-    let mut out = Outcome { argv: rendered.argv, raw: res.stdout.clone(), stderr: res.stderr.clone(), status: res.status, signal: res.signal, capped: res.truncated, stderr_capped: res.stderr_truncated, ..Outcome::default() };
+    let mut out = Outcome { argv: rendered.argv, raw: res.stdout.clone(), stderr: res.stderr.clone(), status: res.status, signal: res.signal, capped: res.truncated, stderr_capped: res.stderr_truncated, killed: res.timed_out, timeout_ms: rendered.timeout_ms, ..Outcome::default() };
     match parsed {
         Some(Ok(p)) => {
             if kind.is_none() && !p.ok {
@@ -193,7 +212,7 @@ pub fn lookup<'a>(h: &'a Harness, table: &'a Table, env: &'a EnvMap, runner: &'a
             .borrow_mut()
             .entry(op.to_string())
             .or_insert_with(|| {
-                let req = Request { op, args: BTreeMap::new(), passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: None };
+                let req = Request { op, args: BTreeMap::new(), passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: None, own_bin: false };
                 let out = run(h, table, &req, runner, sink);
                 out.ok.then(|| out.rows.into_iter().next()).flatten()
             })

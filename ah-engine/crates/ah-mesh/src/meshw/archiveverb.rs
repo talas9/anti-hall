@@ -141,6 +141,10 @@ fn signal_name(sig: i32) -> String {
 
 /// The `error` `defaultRun` reports for a call that did not succeed.
 fn failure_text(f: &Full, target: &str) -> String {
+    // the harness refused before any process started (an untrusted harness file, a denied flag, no harness): its own reason
+    if f.refused || (f.code.is_none() && f.signal.is_none() && f.spawn_failed.is_none() && !f.overflow && !f.call.timed_out && !f.call.error.is_empty()) {
+        return f.call.error.clone();
+    }
     let bin = text("mesh_write.hivecontrol_bin");
     let spawn = |code: &str| tpl("devswarm_cli.hc_err_spawn", &[("bin", bin), ("code", code)]);
     if let Some(kind) = f.spawn_failed {
@@ -171,7 +175,7 @@ fn archive_call(inv: &Inv, target: &str, cwd: &str) -> Call {
     let once = || -> Call {
         let mut args: Vec<&str> = defaults::list("devswarm_cli.hc_archive_args");
         args.push(target);
-        let f = hivecontrol::call_full(&args, &inv.env, Some(cwd), defaults::millis("devswarm_cli.app_archive_timeout_ms"));
+        let f = hivecontrol::call_op(&args, &inv.env, Some(cwd), defaults::millis("devswarm_cli.app_archive_timeout_ms"), crate::harness::safety::Caller::Agent);
         if f.call.ok {
             let body = OVal::parse(&f.call.raw);
             if matches!(body.as_ref().and_then(|b| b.get("archived")), Some(OVal::Bool(false))) {
@@ -1275,6 +1279,51 @@ fn log_override(inv: &Inv, id: &str, cwd_project: Option<&str>, target: &str) {
 mod tests {
     use super::*;
     use crate::meshw::ident::fifo_kit::*;
+
+    /// A call the harness refused (an untrusted harness file, a denied flag, no harness) carries its reason only in `call.error`:
+    /// the archive failure reports it, not "unknown hivecontrol failure"; a real exit or a spawn error keeps its own text.
+    #[test]
+    fn a_harness_refusal_reports_its_own_reason() {
+        crate::defaults::init().unwrap();
+        let why = "harness devswarm is edited and not trusted: run `ah-engine harness trust devswarm`";
+        let refused = Full { call: hivecontrol::Call { error: why.into(), ..Default::default() }, refused: true, ..Full::default() };
+        assert_eq!(failure_text(&refused, "ws1"), why);
+        // the reason is also kept when only the shape marks it (no code, no signal, no spawn error)
+        let shaped = Full { call: hivecontrol::Call { error: why.into(), ..Default::default() }, ..Full::default() };
+        assert_eq!(failure_text(&shaped, "ws1"), why);
+        let exited = Full { code: Some(3), stderr: "boom".into(), ..Full::default() };
+        assert!(failure_text(&exited, "ws1").contains("exited 3"), "{}", failure_text(&exited, "ws1"));
+        assert_eq!(failure_text(&Full::default(), "ws1"), text("devswarm_cli.hc_err_unknown"));
+    }
+
+    /// P1 end to end: an edited, untrusted harness file refuses the automatic archive before any process starts, and the archive
+    /// failure text carries the trust hold's own reason (it used to read "unknown hivecontrol failure").
+    #[test]
+    fn an_untrusted_harness_hold_reaches_the_archive_failure_text() {
+        use crate::harness::{load, safety};
+        crate::defaults::init().unwrap();
+        let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/anti-hall");
+        let good = std::fs::read_to_string(load::dirs(&shipped).0.join("devswarm.toml")).unwrap();
+        let root = scratch("untrusted-archive");
+        let (e, p) = load::dirs(&root);
+        for (d, t) in [(&e, good.replace("state_subdir = \"devswarm\"", &format!("state_subdir = \"devswarm-hold-{}\"", std::process::id()))), (&p, good.clone())] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("devswarm.toml"), t).unwrap();
+        }
+        let reg = std::sync::Arc::new(load::load_readonly(&root, None));
+        assert!(!safety::trusted(reg.get("devswarm").unwrap()), "edited and unreviewed");
+        let env: crate::meshw::ident::Env = [("HOME".to_string(), root.display().to_string())].into();
+        let f = crate::dsact::runner::with_registry(reg, || {
+            hivecontrol::call_op(&["workspace", "archive", "ws1"], &env, None, std::time::Duration::from_secs(5), safety::Caller::Automatic("auto-archive".into()))
+        });
+        assert!(f.refused && !f.call.ok && (f.code, f.signal, f.spawn_failed) == (None, None, None), "{:?}", f.call);
+        let shown = failure_text(&f, "ws1");
+        assert_eq!(shown, f.call.error);
+        assert!(!shown.is_empty() && shown != text("devswarm_cli.hc_err_unknown"), "{shown}");
+        let want = defaults::render("harness.err_untrusted", &[("op", &"archive"), ("name", &"devswarm")]);
+        let cmd = want.split('`').nth(1).expect("the config text names the trust command");
+        assert!(cmd.contains("harness trust") && shown.contains(cmd), "the hold text names the trust command {cmd:?}: {shown}");
+    }
 
     #[test]
     fn a_fifo_descriptor_is_not_a_regular_file_and_is_never_opened() {

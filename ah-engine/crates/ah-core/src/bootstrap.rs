@@ -87,6 +87,19 @@ pub fn lkg_dir() -> Option<PathBuf> {
     state_dir().map(|d| d.join(LKG_DIR))
 }
 
+/// [`state_dir`] for a request whose home is `home` (the REQUEST environment's HOME, not this process's): the explicit engine dir,
+/// the test scratch dir, else `<home>/.anti-hall/ah-engine`. A mesh verb run for a caller writes the caller's engine state.
+pub fn state_dir_for_home(home: Option<&str>) -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os(STATE_ENV).filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(d));
+    }
+    if crate::testkit::isolated() {
+        return Some(crate::repo::root().join("target").join("test-state"));
+    }
+    let home = home.filter(|h| !h.is_empty())?;
+    Some(STATE_REL.iter().fold(PathBuf::from(home), |p, s| p.join(s)))
+}
+
 /// The snapshot cache path.
 pub fn cache_path() -> Option<PathBuf> {
     state_dir().map(|d| d.join(CACHE_FILE))

@@ -575,6 +575,7 @@ pub fn run_doctor(p: &Parsed) -> i32 {
         crate::metrics::bump_shared("doctor_statusline_skipped", &[]);
     }
     devswarm::section(&mut doc, &ctx, root_path);
+    system::harness_section(&mut doc);
     let absent: Vec<&str> = [detect::omc_section(&mut doc, &ctx), detect::codex_section(&mut doc, &ctx, root_path)].into_iter().flatten().collect();
     if !absent.is_empty() {
         doc.head(defaults::text("doctor_msg.head_integrations"));
@@ -584,6 +585,7 @@ pub fn run_doctor(p: &Parsed) -> i32 {
     }
     detect::omc_text_section(&mut doc, &ctx);
     detect::usage_section(&mut doc, &ctx);
+    detect::stale_lib_overrides_section(&mut doc, &ctx);
     workflows_section(&mut doc, &ctx, &ctx.home, &ctx.cwd);
     detect::foreign_section(&mut doc, &ctx, root_path);
     if p.rest.iter().any(|a| a == defaults::text("doctor.logs_flag")) {
