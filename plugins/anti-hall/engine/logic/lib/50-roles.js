@@ -22,7 +22,8 @@ var roles = {
     var r = roles.row(verb);
     if (r === null) return null;
     var ownerRoles = ah.cfg('roles.owner_roles');
-    var owner = (r.owner_args || []).some(function (o) { return args.indexOf(o) >= 0; });
+    var ownerArgs = r.owner_args || [];
+    var owner = r.owner_first_word === true ? (function () { var w = roles.bareWords(args); return w.length > 0 && ownerArgs.indexOf(w[0]) >= 0; })() : ownerArgs.some(function (o) { return args.indexOf(o) >= 0; });
     if (r.roles.indexOf(role) < 0 || (owner && ownerRoles.indexOf(role) < 0)) {
       var pool = owner ? r.roles.filter(function (x) { return ownerRoles.indexOf(x) >= 0; }) : r.roles;
       return text.render(ah.cfg('roles.msg_refuse'), {
