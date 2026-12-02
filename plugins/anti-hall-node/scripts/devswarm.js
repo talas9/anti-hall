@@ -375,7 +375,7 @@ const VERB_HELP = {
   workspaces: { synopsis: 'list registered workspaces', mutates: 'read-only' },
   gate: { synopsis: 'set/clear merge gates on a workspace (--set/--clear)', mutates: 'writes gate state to the store' },
   done: { synopsis: 'child: report this workspace done (sets the `done` gate on your own id + one [[ANTIHALL_DONE]] message to the Primary; idempotent) [--summary TEXT]', mutates: 'writes the done gate + one mesh-direct message to the Primary' },
-  nudge: { synopsis: 'send a nudge command to a workspace', mutates: 'runs the configured nudge command against the workspace' },
+  nudge: { synopsis: 'poke a stale workspace or escalate it', mutates: 'records the poke/escalation verdict; never runs a command taken from the descriptor' },
   archive: { synopsis: 'archive (tombstone) a workspace registry row', mutates: 'writes an archive tombstone to the store' },
   'reap-orphans': { synopsis: 'clean up orphaned partitions across stores', mutates: 'mutates store partitions; may rehome/heal registry rows' },
   'reconcile-registry': { synopsis: 'reconcile the workspace registry against descriptors on disk', mutates: 'writes registry rows' },

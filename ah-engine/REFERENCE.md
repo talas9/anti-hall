@@ -144,7 +144,7 @@ Every flag in a command's arguments, with the commands that take it. A flag shar
 | `--no-restart` | `engine-update` | Install without restarting the daemon; the next hook call starts the new one (`engine-update`). |
 | `--note` | `devswarm` | Free-text note stored with the entry (`devswarm scope add`). |
 | `--note-file` | `devswarm` | File whose contents are sent as the note (`devswarm relay`). |
-| `--nudge` | `devswarm` | The nudge word a registered workspace answers to (`devswarm register`). |
+| `--nudge` | `devswarm` | Opts a registered workspace in to the engine's poke (`devswarm register`). Its values are stored for compatibility and never run: what runs is devswarm_act.argv_poke. |
 | `--offset` | `query` | Rows to skip before the page starts (`query`). |
 | `--older-than` | `devswarm` | Only items older than this many days (`devswarm plan-prune`). |
 | `--out` | `docs` | Write generated documentation to the named output file. |
@@ -8216,7 +8216,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.field_id` | `id` |  |  | The descriptor field holding the workspace id. |
 | `mesh_write.field_inbox_path` | `inboxPath` |  |  | The descriptor field holding the NDJSON inbox path. |
 | `mesh_write.field_kind` | `kind` |  |  | Field of a triage label that holds its kind. |
-| `mesh_write.field_nudge_command` | `nudgeCommand` |  |  | The descriptor field that holds the nudge command. |
+| `mesh_write.field_nudge_command` | `nudgeCommand` |  |  | The descriptor field that opts a workspace in to the engine's poke (a legacy argv; never run). |
 | `mesh_write.field_owner_key` | `ownerKey` |  |  | A descriptor's owner store key (a re-home candidate when it is the legacy hash bucket). |
 | `mesh_write.field_repo_id` | `repoId` |  |  | The descriptor field that holds the DevSwarm repository id (DEVSWARM_REPO_ID). |
 | `mesh_write.field_repo_key` | `repoKey` |  |  | A descriptor's persisted project key. |
@@ -9213,6 +9213,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `script.module_entry` | `typeof {entry} === 'function' ? {entry} : undefined` |  |  | What the check of a shared include's own name evaluates through that include's evaluator: the include's entry function (placeholder {entry}, script.entry). |
+| `script.module_parts` | `1 entries` |  |  | Further scripts of the logic directory appended to the source of a shared include (`script.shared_includes`), by the include's name, in order: one module split over several files, all in the same scope. A listed script that does not exist makes the include's checks unavailable. |
 | `script.module_scope` | `(function () {\n{source}\n;return function (__src) { return eval(__src); };\n...` |  |  | How a shared include (`script.shared_includes`) is compiled into a worker interpreter: its source as the body of a function that returns an evaluator, so its declarations stay private to the module and a check's body evaluated through the evaluator sees them. Placeholder: {source}. |
 | `script.modules_global` | `__ah_modules` |  |  | Global object in which each worker interpreter keeps the evaluators of its shared includes, by script name. |
 | `script.msg_config_regex_invalid` | `settings pattern {key} does not compile: {error}` |  |  | Event-log note when a regular expression read from the settings does not compile (the call that used it takes its safe answer). Placeholders: {key} (the settings key, or the pattern text), {error}. |
@@ -11037,6 +11038,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_act.argv_create` | `workspace, create` |  |  | Fixed head of a create; the owner's own arguments follow unchanged, except the anti-hall flag in devswarm_act.create_strip. |
 | `devswarm_act.argv_delete` | `workspace, delete, {id}` |  |  | Argv of a delete (Node: ['workspace','delete',id]). |
 | `devswarm_act.argv_merge` | `workspace, merge-into-source` |  |  | Fixed head of a merge; the owner's own arguments follow unchanged. |
+| `devswarm_act.argv_poke` | `` |  |  | Argv of the engine's poke of a stale workspace that asked for one, run as the configured hivecontrol; `{id}` (devswarm_act.poke_id_slot, exactly once) is the workspace id. Its verb must be in devswarm_act.verbs. Empty (the default) = no poke: a stale workspace escalates at once. A workspace descriptor's own command fields are never executed. |
 | `devswarm_act.argv_title` | `workspace, update-title, -b, {branch}, {title}` |  |  | Argv of the best-effort title follow-up of a create; `{branch}` and `{title}` are the request's. |
 | `devswarm_act.argv_version` | `--version` |  |  | Argv of the capability probe. |
 | `devswarm_act.audit_default_days` | `7` |  |  | The default window of the audit in days (`--since 7d` or a day count overrides it). |
@@ -11072,6 +11074,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_act.id_verbs` | `archive, delete` |  |  | Verbs that default to the CURRENT workspace when no id is given, so an explicit non-empty id (never starting with `-`) is mandatory. |
 | `devswarm_act.interactive_caller` | `interactive` |  |  | The only value of ANTIHALL_CALLER (besides unset) under which a delete may run (Node: assertInteractiveCaller). |
 | `devswarm_act.ledger_file` | `dsact.ledger` |  |  | The action ledger (NDJSON, append-only) in the engine state directory: one `started` line before a spawn, one `finished` line after. A key that is started or done is never run again. |
+| `devswarm_act.legacy_command_event` | `legacy-descriptor-command` |  |  | The kind of the record written to devswarm_act.legacy_command_log (the workspace id is in its details). |
+| `devswarm_act.legacy_command_log` | `legacy-descriptor-commands.ndjson` |  |  | NDJSON file under the DevSwarm state root that records, once per workspace, a descriptor still carrying the retired command fields (nudgeCommand / escalateCommand). Field names only, never their content. |
 | `devswarm_act.log_file` | `dsact.log` |  |  | NDJSON log of every action decision and result (state directory). |
 | `devswarm_act.max_attempts` | `3` |  |  | Most times one idempotency key is attempted after failures; a done or in-doubt key is never repeated (bounds a retry storm; Node had no bound and retried every sweep). |
 | `devswarm_act.mistake_activity` | `activity-after-archive` |  |  | Mistake signal: new commits or activity appeared in an auto-archived workspace. |
@@ -11096,6 +11100,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_act.msg_plan_unknown` | `unknown plan nonce {nonce}` |  |  | Delete refused: no stored plan has this nonce. Placeholder: {nonce}. |
 | `devswarm_act.msg_plan_used` | `plan {nonce} was already used` |  |  | Delete refused: the plan was already used. Placeholder: {nonce}. |
 | `devswarm_act.msg_plan_write` | `could not mark the plan used: {why}` |  |  | Delete refused: the plan could not be marked used. Placeholder: {why}. |
+| `devswarm_act.msg_poke_argv` | `refused: a poke runs only the configured devswarm_act.argv_poke for its works...` |  |  | Why a poke was refused before any process started: its argv is not the engine's own devswarm_act.argv_poke for that workspace (a descriptor's command is never run). |
 | `devswarm_act.msg_stale` | `preconditions changed between the decision and the action` |  |  | Why an action was refused: the preconditions changed between the decision and the action. |
 | `devswarm_act.msg_timeout` | `the call did not finish within {ms} ms; only its own process was stopped` |  |  | Error recorded when a call hit its bound. Placeholder: {ms}. |
 | `devswarm_act.msg_unverified` | `the app database does not show the workspace archived` |  |  | Why an archive that exited 0 still counts as failed: the app database does not list the workspace as archived. |
@@ -11123,6 +11128,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_act.plan_nonce_len` | `16` |  |  | Length of a plan nonce in hex digits (Node: 16). |
 | `devswarm_act.plan_ttl_ms` | `900000` |  |  | How long a delete plan stays valid (Node: lifecycle.js PLAN_TTL_MS, 15 min). |
 | `devswarm_act.plans_dir` | `dsact-plans` |  |  | Directory (under the state directory) of stored delete plans, one file per nonce. |
+| `devswarm_act.poke_id_slot` | `{id}` |  |  | The element of devswarm_act.argv_poke replaced by the workspace id. |
 | `devswarm_act.poll_fast_ms` | `500` |  | ms | How long a call is checked every devswarm_act.poll_ms; a call that runs longer is a long poll and is checked every devswarm_act.poll_slow_ms. |
 | `devswarm_act.poll_ms` | `10` |  |  | How often the runner checks whether its child has exited while waiting for the timeout. |
 | `devswarm_act.poll_slow_ms` | `250` |  | ms | How often the runner checks a call that has run longer than devswarm_act.poll_fast_ms. The longest a finished long poll waits to be noticed; a hundred checks a second per running drain was most of an idle daemon's wake-ups. |
@@ -11162,8 +11168,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `devswarm_rt.act.auto_archive.executor` | `engine` |  |  | Who runs the automatic archive of finished workspaces: engine \| node \| off. The engine honours the Node setting devswarm.autoArchive.{mode,idleMin,maxPerSweep,ignorePings} unchanged. With `engine` the Node supervisor's autoArchive must be switched off for the same machine (ANTIHALL_DEVSWARM_AUTO_ARCHIVE_MODE=off in the supervisor job's environment); the durable auto-archived.json still stops either side from repeating an archive at one HEAD. |
-| `devswarm_rt.act.escalate.executor` | `auto` |  |  | Who escalates a stale workspace once its pokes are used up (its descriptor's escalateCommand, once, and the one-time notice to the parent): auto \| engine \| node \| off. Same default and guard as poke. |
-| `devswarm_rt.act.poke.executor` | `auto` |  |  | Who pokes a stale workspace (its descriptor's nudgeCommand): auto \| engine \| node \| off. Default auto: the engine once devswarm_sup.mode is `engine` (the engine owns every supervisor duty and the Node supervisor job is off), otherwise node. An explicit `engine` while the Node supervisor still runs is held back by the double-run guard (devswarm_sup.guard_ms). |
+| `devswarm_rt.act.escalate.executor` | `auto` |  |  | Who escalates a stale workspace once its pokes are used up (the verdict and the one-time notice to the parent; no command is run, a descriptor's escalateCommand never): auto \| engine \| node \| off. Same default and guard as poke. |
+| `devswarm_rt.act.poke.executor` | `auto` |  |  | Who pokes a stale workspace that opted in (its descriptor's nudgeCommand, never run: the poke is devswarm_act.argv_poke): auto \| engine \| node \| off. Default auto: the engine once devswarm_sup.mode is `engine` (the engine owns every supervisor duty and the Node supervisor job is off), otherwise node. An explicit `engine` while the Node supervisor still runs is held back by the double-run guard (devswarm_sup.guard_ms). |
 
 ### devswarm_wire.toml / devswarm_wire
 
@@ -11858,7 +11864,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_cli.act_prefix_min` | `6` |  |  | The shortest id prefix the app-only archive accepts. |
 | `devswarm_cli.act_proto_key` | `__proto__` |  |  | The one key JavaScript assigns through a prototype setter instead of storing: a number assigned to it is ignored, an object replaces the prototype. |
 | `devswarm_cli.act_proto_names` | `12 items` |  |  | The property names every JavaScript object inherits: a `--min-level` named like one ranks as a function or object that no log level compares `>=` to, so every entry drops. |
-| `devswarm_cli.act_reap_thread` | `nudge-reap` |  |  | The name of the thread that waits for a fired poke command to exit. |
 | `devswarm_cli.act_reason_already_archived_app` | `already archived in the DevSwarm app` |  |  | The reason on an archive of a workspace already archived in the app too. |
 | `devswarm_cli.act_reason_ambiguous_receipt` | `ambiguous-receipt` |  |  | The reason of a relay whose receipt covers several messages. |
 | `devswarm_cli.act_reason_became_live` | `became-live` |  |  | The reason an archive-request's direct archive is skipped: the target became live. |

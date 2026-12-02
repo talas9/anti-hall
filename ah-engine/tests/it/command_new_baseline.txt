@@ -15,7 +15,6 @@ crates/ah-mesh/src/dssup/retention/gz.rs	1
 crates/ah-mesh/src/ghrt/api.rs	2
 crates/ah-mesh/src/ghrt/poll.rs	1
 crates/ah-mesh/src/ghrt/repos.rs	1
-crates/ah-mesh/src/meshw/actverbs.rs	1
 crates/ah-mesh/src/meshw/cursors.rs	1
 crates/ah-mesh/src/meshw/dsbverbs.rs	1
 crates/ah-mesh/src/meshw/hivecontrol.rs	1

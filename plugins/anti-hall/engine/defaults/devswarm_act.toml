@@ -117,6 +117,22 @@ value = ["workspace", "archive", "{id}"]
 doc = "Argv of a delete (Node: ['workspace','delete',id])."
 value = ["workspace", "delete", "{id}"]
 
+[devswarm_act.argv_poke]
+doc = "Argv of the engine's poke of a stale workspace that asked for one, run as the configured hivecontrol; `{id}` (devswarm_act.poke_id_slot, exactly once) is the workspace id. Its verb must be in devswarm_act.verbs. Empty (the default) = no poke: a stale workspace escalates at once. A workspace descriptor's own command fields are never executed."
+value = []
+
+[devswarm_act.poke_id_slot]
+doc = "The element of devswarm_act.argv_poke replaced by the workspace id."
+value = "{id}"
+
+[devswarm_act.legacy_command_log]
+doc = "NDJSON file under the DevSwarm state root that records, once per workspace, a descriptor still carrying the retired command fields (nudgeCommand / escalateCommand). Field names only, never their content."
+value = "legacy-descriptor-commands.ndjson"
+
+[devswarm_act.legacy_command_event]
+doc = "The kind of the record written to devswarm_act.legacy_command_log (the workspace id is in its details)."
+value = "legacy-descriptor-command"
+
 [devswarm_act.argv_create]
 doc = "Fixed head of a create; the owner's own arguments follow unchanged, except the anti-hall flag in devswarm_act.create_strip."
 value = ["workspace", "create"]
@@ -318,6 +334,10 @@ value = "workspace {verb} needs a known DevSwarm version and `--version` gave no
 [devswarm_act.msg_verb]
 doc = "Why an argv was refused before any process started. Placeholder: {argv}."
 value = "refused: {argv} is not an allowed hivecontrol invocation"
+
+[devswarm_act.msg_poke_argv]
+doc = "Why a poke was refused before any process started: its argv is not the engine's own devswarm_act.argv_poke for that workspace (a descriptor's command is never run)."
+value = "refused: a poke runs only the configured devswarm_act.argv_poke for its workspace"
 
 [devswarm_act.msg_origin]
 doc = "Why a kind was refused for its origin. Placeholders: {kind}, {origin}."
