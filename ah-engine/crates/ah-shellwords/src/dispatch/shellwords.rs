@@ -2168,6 +2168,7 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
         for seg in starts.map(|s| &group[s..]) {
             let commands = command_at(seg, cfg, more);
             for (cmd, at) in commands {
+                let (_, rest) = seg.split_at(at + 1);
                 merge(&mut more.cmds, vec![cmd.to_string()]);
                 // a command name no list knows: what a shell alias or function defined earlier in the session is called
                 if !cfg.unknown_known.is_empty() && plain_name(cmd) && !cfg.unknown_known.iter().any(|k| k == cmd) {
@@ -2175,7 +2176,7 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
                 }
                 // the directory the later commands run in
                 if cfg.cd_cmds.iter().any(|c| c == cmd) {
-                    let to = seg[at + 1..].iter().map(|(w, ..)| w.as_str()).find(|w| !w.is_empty() && !w.starts_with('-') && !is_redir(w));
+                    let to = rest.iter().map(|(w, ..)| w.as_str()).find(|w| !w.is_empty() && !w.starts_with('-') && !is_redir(w));
                     if let Some(d) = to.filter(|d| !d.contains(['$', '`'])) {
                         more.cds.push(d.to_string());
                     }
@@ -2184,7 +2185,6 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
                 // command word itself
                 // #969: the code a shell runs is a command line of the call's own (its commands count for engine-unlisted)
                 if cfg.ro_shells.iter().any(|sh| sh == base(cmd)) {
-                    let rest = &seg[at + 1..];
                     let code = if cfg.script_inline_flags.is_empty() || base(cmd) == "eval" {
                         Some(rest.iter().map(|(_, _, r)| r.as_str()).collect::<Vec<_>>().join(" "))
                     } else {
@@ -2202,7 +2202,6 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
                     }
                 }
                 if cfg.script_interps.iter().any(|i| i == base(cmd)) {
-                    let rest = &seg[at + 1..];
                     let flag = rest.iter().position(|(w, ..)| cfg.script_inline_flags.iter().any(|f| f == w));
                     let inline = flag.is_some();
                     // the code of a one-liner is read as a command too (a word with no space is not re-read otherwise: `sh -c ./d.sh`)
