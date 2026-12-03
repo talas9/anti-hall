@@ -15,6 +15,41 @@ fn plugin() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall")
 }
 
+/// Orca ships inactive, so a test that needs it active takes the opt-in path a user takes: the owner's EDITED `harness/orca.toml`
+/// (`active = true`) in a scratch copy of the plugin, trusted by the owner's record (what `harness trust` writes). Returns the plugin
+/// root and the state directory that holds the record. The in-process record is written to this process's isolated state directory.
+fn orca_activated_by_owner() -> &'static (PathBuf, PathBuf) {
+    static ROOT: std::sync::OnceLock<(PathBuf, PathBuf)> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        ah_engine::init();
+        ah_engine::defaults::init().unwrap();
+        let root = crate::common::testtmp::path(format!("roles-orca-owner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(Command::new("cp").arg("-R").arg(format!("{}/.", plugin().display())).arg(&root).status().unwrap().success());
+        let (edited, _) = ah_engine::harness::load::dirs(&root);
+        let file = edited.join("orca.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\nactive = false\n"), "the shipped orca.toml is inactive");
+        std::fs::write(&file, text.replacen("\nactive = false\n", "\nactive = true\n", 1)).unwrap();
+        let registry = ah_engine::harness::load::load_from(&root, None);
+        let orca = registry.get("orca").unwrap();
+        assert!(orca.file.harness.active && orca.rejected.is_none(), "{:?}", orca.rejected);
+        ah_engine::harness::safety::trust(orca).unwrap();
+        let state = root.join("state");
+        let record_file = state.join(ah_engine::defaults::text("harness.trust_file"));
+        std::fs::create_dir_all(record_file.parent().unwrap()).unwrap();
+        std::fs::write(record_file, serde_json::json!({ "orca": orca.sha256 }).to_string()).unwrap();
+        (root, state)
+    })
+}
+
+/// The environment that points a command-line run at the owner-activated Orca (setup only: the plugin root and its state directory).
+fn orca_owner_env() -> [(&'static str, String); 2] {
+    let (root, state) = orca_activated_by_owner();
+    [("AH_ENGINE_PLUGIN_ROOT", root.display().to_string()), ("AH_ENGINE_DIR", state.display().to_string())]
+}
+
 fn args(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| s.to_string()).collect()
 }
@@ -709,7 +744,7 @@ fn an_orca_role_lookup_timeout_refuses_owner_operations_and_devswarm_primary_can
             RunResult { timed_out: true, ..RunResult::default() }
         }
     }
-    let registry = ah_engine::harness::load::load_from(&plugin(), None);
+    let registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None); // activates orca through the owner's trusted override
     let executable = std::env::current_exe().unwrap();
     let e = env(&[("ORCA_AGENT_SESSION_ID", "child-chat"), ("ORCA_CLI_COMMAND", executable.to_str().unwrap()), ("HOME", "/nonexistent-home"), ("ANTIHALL_ROLE", "main")]);
     let sink = MemSink::default();
@@ -742,6 +777,8 @@ fn an_orca_role_lookup_timeout_refuses_owner_operations_and_devswarm_primary_can
 #[cfg(unix)]
 #[test]
 fn the_command_line_refuses_orca_dump_after_a_lookup_failure_even_with_the_role_guard_off() {
+    let owner = orca_owner_env(); // activates orca through the owner's trusted override
+    let owner: Vec<(&str, &str)> = owner.iter().map(|(k, v)| (*k, v.as_str())).collect();
     use std::os::unix::fs::PermissionsExt;
     let dir = crate::common::testtmp::path(format!("roles-orca-timeout-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -749,10 +786,10 @@ fn the_command_line_refuses_orca_dump_after_a_lookup_failure_even_with_the_role_
     std::fs::write(&stub, "#!/bin/sh\nprintf '%s\\n' '{\"ok\":false,\"error\":\"timeout\"}'\nexit 1\n").unwrap();
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
     for guard in ["1", "0"] {
-        let (code, _, message) = run(&["mesh", "dump", "--db", "/nonexistent/orca-role.db"], &[("ORCA_AGENT_SESSION_ID", "child-chat"), ("ORCA_CLI_COMMAND", stub.to_str().unwrap()), ("ANTIHALL_ROLE_GUARD", guard)], "");
+        let (code, _, message) = run(&["mesh", "dump", "--db", "/nonexistent/orca-role.db"], &[&owner[..], &[("ORCA_AGENT_SESSION_ID", "child-chat"), ("ORCA_CLI_COMMAND", stub.to_str().unwrap()), ("ANTIHALL_ROLE_GUARD", guard)]].concat(), "");
         assert_eq!(code, 77, "guard={guard}: {message}");
         assert!(message.contains("unresolved"), "{message}");
-        let (code, _, message) = run(&["restore", "/nonexistent/orca-role.db"], &[("ORCA_AGENT_SESSION_ID", "child-chat"), ("ORCA_CLI_COMMAND", stub.to_str().unwrap()), ("ANTIHALL_ROLE_GUARD", guard)], "");
+        let (code, _, message) = run(&["restore", "/nonexistent/orca-role.db"], &[&owner[..], &[("ORCA_AGENT_SESSION_ID", "child-chat"), ("ORCA_CLI_COMMAND", stub.to_str().unwrap()), ("ANTIHALL_ROLE_GUARD", guard)]].concat(), "");
         assert_eq!(code, 77, "owner-only verb, guard={guard}: {message}");
         assert!(message.contains("unresolved"), "{message}");
     }
@@ -781,7 +818,7 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
             RunResult { ok: true, status: Some(0), stdout, ..RunResult::default() }
         }
     }
-    let registry = ah_engine::harness::load::load_from(&plugin(), None);
+    let registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None); // activates orca through the owner's trusted override
     let executable = std::env::current_exe().unwrap();
     let e = env(&[("ORCA_AGENT_SESSION_ID", "main-chat"), ("ORCA_CLI_COMMAND", executable.to_str().unwrap()), ("HOME", "/nonexistent-home")]);
     let h = for_request_with(&registry, &e.to_map(), &Primary, &MemSink::default());
@@ -820,6 +857,8 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
 #[cfg(unix)]
 #[test]
 fn the_command_line_refuses_an_orca_agent_dump_whatever_its_own_cli_override_claims() {
+    let owner = orca_owner_env(); // activates orca through the owner's trusted override
+    let owner: Vec<(&str, &str)> = owner.iter().map(|(k, v)| (*k, v.as_str())).collect();
     use std::os::unix::fs::PermissionsExt;
     let dir = crate::common::testtmp::path(format!("roles-orca-agent-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -831,7 +870,7 @@ fn the_command_line_refuses_an_orca_agent_dump_whatever_its_own_cli_override_cla
             let argv: Vec<&str> = verb.iter().copied().filter(|a| !a.is_empty()).collect();
             let (code, _, message) = run(
                 &argv,
-                &[("ORCA_AGENT_SESSION_ID", "agent-chat"), ("CLAUDECODE", "1"), ("ORCA_CLI_COMMAND", stub.to_str().unwrap()), ("ORCA_WORKTREE_ID", "repo::/main"), ("ANTIHALL_ROLE_GUARD", guard)],
+                &[&owner[..], &[("ORCA_AGENT_SESSION_ID", "agent-chat"), ("CLAUDECODE", "1"), ("ORCA_CLI_COMMAND", stub.to_str().unwrap()), ("ORCA_WORKTREE_ID", "repo::/main"), ("ANTIHALL_ROLE_GUARD", guard)]].concat(),
                 extra,
             );
             assert_eq!(code, 77, "{argv:?} guard={guard}: {message}");
