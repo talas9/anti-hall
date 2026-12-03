@@ -16082,6 +16082,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.code_field` | `code` |  |  | The field of a warning object that holds its code (a warning may be a plain string or an object). |
 | `harness.count_field` | `count` |  |  | The row field of a derived count op (derive = { op, count_rows = true }). |
 | `harness.default_timeout_ms` | `15000` |  | ms | Timeout of an op whose harness file names none. |
+| `harness.derive_in_record` | `record` |  |  | The derive script's input field that holds the row mapped by the harness's [record] table. |
+| `harness.derive_in_row` | `row` |  |  | The derive script's input field that holds the host row as read (only the fields the host had). |
+| `harness.derive_in_words` | `words` |  |  | The derive script's input field that holds the harness's [record_words] table. |
 | `harness.dir` | `harness` |  |  | The subdirectory of engine/defaults/ (and of engine/defaults.pristine/) that holds one mapping file per host. |
 | `harness.err_argv_empty` | `{file}: op {op}: argv is empty` |  |  | An op with no argv (and neither unavailable nor derived). Placeholders: {file}, {op}. |
 | `harness.err_auto_kind` | `op {op}: the automatic kind {kind} may not reach it` |  |  | An op an automatic kind may not reach. Placeholders: {op}, {kind}. |
@@ -16150,7 +16153,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.field_source_branch` | `source_branch` |  |  | The uniform identity field (ah.harness.identity) that holds the source branch of the caller's workspace. |
 | `harness.field_workspace_id` | `workspace_id` |  |  | The uniform identity field (ah.harness.identity) that holds the caller's own workspace id: what a child workspace may act on. |
 | `harness.file_ext` | `.toml` |  |  | The extension of a harness mapping file. |
-| `harness.fill_sections` | `sources, record` |  |  | The top-level harness-file sections whose missing keys an edited or last-known-good harness file takes from its pristine twin on load (purely additive data, so a pre-upgrade edited file still gets the new entries). Every other section (ops, guards, detect, legacy, ...) is the owner's as written: a key the owner deleted there stays deleted. The trust hash of a filled file covers the filled values too. |
+| `harness.fill_sections` | `sources, record, record_words` |  |  | The top-level harness-file sections whose missing keys an edited or last-known-good harness file takes from its pristine twin on load (purely additive data, so a pre-upgrade edited file still gets the new entries). Every other section (ops, guards, detect, legacy, ...) is the owner's as written: a key the owner deleted there stays deleted. The trust hash of a filled file covers the filled values too. |
 | `harness.forward_deny` | `8 items` |  |  | Glob patterns (`*` = any run) of environment names the harness seam never adds to the request-environment allowlist, whatever a harness file declares: secret-shaped names. Names in request_env.presence_only are dropped as well. Only a trusted harness file contributes names at all. |
 | `harness.guard_cli_key` | `cli_verbs` |  |  | The [guards] key that names the CLI verbs a guarded command starts with. |
 | `harness.guard_flag_keys` | `consuming_read_safe_flags, value_flags` |  |  | The [guards] keys whose entries must be flags (a word starting with a dash): the safe flags of a consuming read and the flags that take a separate value. |
@@ -16176,12 +16179,15 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.path_env` | `PATH` |  |  | The search-path variable a harness CLI name is looked up on. |
 | `harness.probe_cache_file` | `harness/probe-cache.json` |  |  | The capability-probe cache (keyed on the resolved CLI path, its mtime and size), relative to the engine state directory. |
 | `harness.probe_timeout_ms` | `5000` |  | ms | Timeout of a capability probe. |
+| `harness.record_derive_fn` | `deriveRecord` |  |  | The entry function of a harness derive script: it takes {record, row, words} and answers the uniform fields the mapping alone cannot (lifecycle, is_primary, ...). |
 | `harness.record_derive_key` | `lifecycle_derive` |  |  | The [record] entry that names a derive script instead of a host field. |
 | `harness.record_map_name` | `record` |  |  | The parse map name that means: use this harness's [record] table. |
+| `harness.record_role_key` | `is_primary` |  |  | The record field that carries the role answer: the derive script's output key, and the mapped key a derive script overrides. |
 | `harness.role_child` | `child` |  |  | The role name a caller inside a child workspace reports (ah.harness.role). |
 | `harness.role_primary` | `primary` |  |  | The role name the Primary (and any caller no harness serves) reports (ah.harness.role). |
 | `harness.role_unresolved` | `unresolved` |  |  | The role name when a harness requires lookup evidence that is unavailable. |
 | `harness.schema_version` | `1` |  |  | The harness file format version this engine reads; a file declaring another version is rejected (and falls back to its twin). |
+| `harness.script_dir` | `harness/` |  |  | The script-name prefix of a harness derive script (engine/logic/harness/<stem>.js is the script `harness/<stem>`). |
 | `harness.shell_bins` | `36 items` |  |  | Program names never accepted as a harness CLI, compared case-insensitively: shells and interpreters run their arguments as code, so a harness file naming one (or an override / saved path resolving to one) could run anything. A harness file whose [harness.bin].name is one of these is rejected; a resolved CLI path with one of these names is skipped. |
 | `harness.state_loaded` | `loaded` |  |  | The state word of a harness that loaded. |
 | `harness.state_off` | `off` |  |  | The state word of a harness that is off. |
