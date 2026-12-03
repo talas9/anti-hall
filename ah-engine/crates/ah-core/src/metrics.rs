@@ -462,17 +462,17 @@ impl Metrics {
     }
 
     fn export_with(&self, hdr: bool) -> Value {
-        let hists: Map<String, Value> =
-            self.hists
-                .iter()
-                .map(|(k, h)| {
-                    let mut v = json!({"buckets": h.buckets, "count": h.count, "sum": h.sum, "max": h.max});
-                    if let (Some(p), Some(o)) = (h.hdr_pairs().filter(|_| hdr), v.as_object_mut()) {
-                        o.insert("hdr".to_string(), p);
-                    }
-                    (k.clone(), v)
-                })
-                .collect();
+        let hists: Map<String, Value> = self
+            .hists
+            .iter()
+            .map(|(k, h)| {
+                let mut v = json!({"buckets": h.buckets, "count": h.count, "sum": h.sum, "max": h.max});
+                if let (Some(p), Some(o)) = (h.hdr_pairs().filter(|_| hdr), v.as_object_mut()) {
+                    o.insert("hdr".to_string(), p);
+                }
+                (k.clone(), v)
+            })
+            .collect();
         json!({"counters": self.counters, "histograms": hists})
     }
 

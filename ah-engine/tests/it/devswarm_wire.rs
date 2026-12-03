@@ -306,7 +306,9 @@ fn an_untrusted_harness_holds_the_auto_archive_and_it_runs_once_trusted() {
     let root = w.dir.join("plugin");
     let (edited, pristine) = load::dirs(&root);
     // the edit is unique per run: a trust record persists in the test state directory
-    for (d, text) in [(&edited, good.replace("state_subdir = \"devswarm\"", &format!("state_subdir = \"devswarm-mine-{}\"", std::process::id()))), (&pristine, good.clone())] {
+    for (d, text) in
+        [(&edited, good.replace("state_subdir = \"devswarm\"", &format!("state_subdir = \"devswarm-mine-{}\"", std::process::id()))), (&pristine, good.clone())]
+    {
         std::fs::create_dir_all(d).unwrap();
         std::fs::write(d.join("devswarm.toml"), text).unwrap();
     }

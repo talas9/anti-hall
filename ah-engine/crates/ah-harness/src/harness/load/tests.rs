@@ -444,9 +444,8 @@ fn the_fill_covers_only_the_additive_sections_so_a_deleted_guard_op_or_unavailab
     let ds_edit = format!("{}{}", &ds_edit[..op_start], &ds_edit[op_end..]);
     assert!(!ds_edit.contains("workspace.delete") && !ds_edit.contains("[sources.app_builders]"), "the test edit applied");
     let orca = shipped_text("orca");
-    let orca_edit = orca
-        .replace("consuming_read_safe_flags = [\"--peek\", \"--all\"]\n", "")
-        .replace("[ops.\"workspace.merge_check\"]\nunavailable = true\n", "");
+    let orca_edit =
+        orca.replace("consuming_read_safe_flags = [\"--peek\", \"--all\"]\n", "").replace("[ops.\"workspace.merge_check\"]\nunavailable = true\n", "");
     assert_ne!(orca_edit, orca);
     let r = root("fillscope", &[("devswarm", &ds_edit), ("orca", &orca_edit)], &[("devswarm", &ds), ("orca", &orca)]);
     let reg = load_readonly(&r, None);
@@ -467,7 +466,10 @@ fn a_fill_that_breaks_a_valid_owner_file_keeps_the_owner_file_unfilled_with_a_no
     // brings in an op whose declared source the owner's file lacks, which the merged validation rejects
     let name = format!("fillfail{}", std::process::id());
     let owner = minimal(&name, "# the owner's edit\n");
-    let twin = minimal(&name, "[ops.\"t.read\"]\nargv = [\"x\"]\nparse = { format = \"sqlite\", source = \"app_y\" }\n[sources.app_y]\ntable = \"t\"\ncolumns = { id = \"id\" }\n");
+    let twin = minimal(
+        &name,
+        "[ops.\"t.read\"]\nargv = [\"x\"]\nparse = { format = \"sqlite\", source = \"app_y\" }\n[sources.app_y]\ntable = \"t\"\ncolumns = { id = \"id\" }\n",
+    );
     assert!(read_text(&name, &owner).is_ok() && read_text(&name, &twin).is_ok(), "each file is valid alone");
     let r = root("fillfail", &[(&name, &owner)], &[]);
     ship(&r, &name, &twin);
@@ -480,7 +482,11 @@ fn a_fill_that_breaks_a_valid_owner_file_keeps_the_owner_file_unfilled_with_a_no
     assert_eq!(h.sha256, sha256_hex(owner.as_bytes()));
     assert!(reg.notices.iter().any(|n| n.contains("pristine fill was rejected") && n.contains("app_y")), "{:?}", reg.notices);
     assert!(!reg.notices.iter().any(|n| n.contains("filled missing sections")), "{:?}", reg.notices);
-    assert_eq!(std::fs::read(lkg_dir(&lkg_base, &r).join(format!("{name}.toml"))).unwrap(), owner.as_bytes(), "the raw owner bytes are the last-known-good copy");
+    assert_eq!(
+        std::fs::read(lkg_dir(&lkg_base, &r).join(format!("{name}.toml"))).unwrap(),
+        owner.as_bytes(),
+        "the raw owner bytes are the last-known-good copy"
+    );
 }
 
 #[test]

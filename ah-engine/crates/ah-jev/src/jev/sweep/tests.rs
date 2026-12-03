@@ -277,4 +277,3 @@ fn the_same_error_again_and_again_on_a_step_is_a_loop_fact_and_a_loop_candidate(
     *TEST_MODEL.lock().unwrap() = None;
     assert_eq!((no.phase.as_str(), no.reason.as_deref()), ("rule", Some("no-candidate")));
 }
-

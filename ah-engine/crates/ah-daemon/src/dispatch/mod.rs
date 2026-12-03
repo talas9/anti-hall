@@ -38,8 +38,8 @@ pub mod recorders;
 pub use ah_shellwords::dispatch::shellwords;
 pub mod shrink;
 pub mod spill;
-pub mod stopmemo;
 pub mod stopchan;
+pub mod stopmemo;
 
 pub use crate::client::stoploop;
 use crate::client::{Outcome, guarded, log_unanswered};
@@ -551,7 +551,10 @@ fn deliver_load_notices(mut outcome: Outcome, notices: Vec<String>) -> Outcome {
                 if object.get(key).and_then(Value::as_str).is_some_and(|message| message.contains(&text)) {
                     continue;
                 }
-                let message = object.get(key).and_then(Value::as_str).filter(|m| !m.is_empty())
+                let message = object
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .filter(|m| !m.is_empty())
                     .map_or_else(|| text.clone(), |message| format!("{message}{}{text}", defaults::text("dispatch.message_joiner")));
                 object.insert(key.to_string(), Value::String(message));
                 outcome.out = format!("{}\n", Value::Object(object));
@@ -802,8 +805,11 @@ fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele
         }
     }
     // a guard entry's shadowed check runs beside the Node hook of the same id that decides: it is only measured
-    let sibling: Vec<bool> =
-        entries.iter().enumerate().map(|(i, e)| slot_flag(&shadow, i) && entries.iter().enumerate().any(|(j, r)| j != i && !slot_flag(&shadow, j) && r.id == e.id)).collect();
+    let sibling: Vec<bool> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| slot_flag(&shadow, i) && entries.iter().enumerate().any(|(j, r)| j != i && !slot_flag(&shadow, j) && r.id == e.id))
+        .collect();
     // the Node hooks start first, so they run while the built-in checks are answered; once the event's budget has passed no
     // further entry starts (a guard event then fails closed after the ones already running have finished)
     let mut started: Vec<(usize, node::Running)> = Vec::new();
@@ -895,7 +901,8 @@ fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele
     };
     // a closed guard of a risk-weighted kind (`script.failure_risk_weighted`) lets a read-only call through when it gave no answer,
     // whatever `guards.failOpenNonSafety` says: only an irreversible or shared-remote action is held
-    let fails_open = |e: &table::Entry| fails_open(e) || e.check.as_deref().is_some_and(|c| crate::script::read_only_call_of(c, &p, &crate::reqenv::RequestEnv::capture()));
+    let fails_open =
+        |e: &table::Entry| fails_open(e) || e.check.as_deref().is_some_and(|c| crate::script::read_only_call_of(c, &p, &crate::reqenv::RequestEnv::capture()));
     let mut blocking: Vec<usize> = Vec::new();
     let mut results: Vec<Option<combine::HookResult>> = vec![None; entries.len()];
     let mut shadow_results: Vec<Option<combine::HookResult>> = vec![None; entries.len()];
@@ -905,7 +912,9 @@ fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele
             Some((_, Answer::Decided(r, _))) => put(&mut results, i, r.clone()),
             _ if slot_flag(&sibling, i) => {} // the Node hook of the same id decides; the shadowed check just goes unmeasured
             // a skipped guard the daemon gave no answer for passes, as its script would have (the skip file is the user's command)
-            _ if !slot_flag(&shadow, i) && e.check.as_deref().is_some_and(|c| skipped_check(&req_env, c)) => put(&mut results, i, combine::HookResult::quiet(&e.id)),
+            _ if !slot_flag(&shadow, i) && e.check.as_deref().is_some_and(|c| skipped_check(&req_env, c)) => {
+                put(&mut results, i, combine::HookResult::quiet(&e.id))
+            }
             // a non-safety guard entry that gave no answer (a late or missing daemon reply, a spent budget) is let through, counted per
             // check and told once per session (guards.failOpenNonSafety); a safety guard (script.failure_mode_by_check) keeps failing closed
             _ if guard && fails_open(e) && (budget.exceeded() || (!table::runnable(&e.command) && !defers_to_blocking(&answers, e, &blocking_checks))) => {
@@ -1005,7 +1014,11 @@ fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele
     }
     // a shadowed check is compared with the Node hook of the same id that decided; nothing shadowed is combined
     for (i, e) in entries.iter().enumerate().filter(|(i, _)| slot_flag(&sibling, *i)) {
-        let node_result = entries.iter().enumerate().find(|(j, r)| *j != i && !slot_flag(&shadow, *j) && r.id == e.id).and_then(|(j, _)| results.get(j).and_then(Option::as_ref));
+        let node_result = entries
+            .iter()
+            .enumerate()
+            .find(|(j, r)| *j != i && !slot_flag(&shadow, *j) && r.id == e.id)
+            .and_then(|(j, _)| results.get(j).and_then(Option::as_ref));
         if let (Some(a), Some(b)) = (shadow_results[i].as_ref(), node_result) {
             let agree = a.code == b.code && a.out == b.out;
             let (engine, node) = (a.code.map_or(-1, i64::from), b.code.map_or(-1, i64::from));
@@ -1204,7 +1217,9 @@ mod tests {
     fn load_notices_survive_a_sibling_block_in_either_order_without_repeating_on_success() {
         let text = "shared library failed: run doctor";
         let advisory = combine::HookResult {
-            id: "script".into(), code: Some(0), err: String::new(),
+            id: "script".into(),
+            code: Some(0),
+            err: String::new(),
             out: serde_json::json!({ defaults::text("script.notice_key"): text, defaults::text("script.load_notice_key"): true }).to_string(),
         };
         let blocker = combine::HookResult { id: "native".into(), code: Some(2), out: String::new(), err: "held".into() };

@@ -52,24 +52,26 @@ fn a_daemon_over_the_global_hard_limit_for_too_long_restarts_cleanly_and_says_wh
     lower(&plugin, "defaults.pristine");
     let (home, state) = (root.join("home"), root.join("state"));
     std::fs::create_dir_all(&home).unwrap();
-    let mut child = crate::common::Daemon::new(Command::new(env!("CARGO_BIN_EXE_ah-engine"))
-        .arg("serve")
-        .env_clear()
-        .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("HOME", &home)
-        .env("AH_ENGINE_DIR", &state)
-        .env("AH_ENGINE_VERSION", "mem-restart-e2e")
-        .env("CLAUDE_PLUGIN_ROOT", &plugin)
-        .env("AH_ENGINE_PLUGIN_ROOT", &plugin)
-        .env("ANTIHALL_INGEST_DRY_RUN", "1")
-        .env("AH_ENGINE_RSS_CHECK_MS", "200")
-        .env("AH_ENGINE_RSS_CAP_KB", "0")
-        .current_dir(&root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap());
+    let mut child = crate::common::Daemon::new(
+        Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+            .arg("serve")
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", &home)
+            .env("AH_ENGINE_DIR", &state)
+            .env("AH_ENGINE_VERSION", "mem-restart-e2e")
+            .env("CLAUDE_PLUGIN_ROOT", &plugin)
+            .env("AH_ENGINE_PLUGIN_ROOT", &plugin)
+            .env("ANTIHALL_INGEST_DRY_RUN", "1")
+            .env("AH_ENGINE_RSS_CHECK_MS", "200")
+            .env("AH_ENGINE_RSS_CAP_KB", "0")
+            .current_dir(&root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
     let start = Instant::now();
     let exited = loop {
         if let Some(s) = child.try_wait().unwrap() {

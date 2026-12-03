@@ -33,10 +33,14 @@ fn scratch_root(workspace_lookup: bool) -> &'static std::path::PathBuf {
         if workspace_lookup {
             use std::os::unix::fs::PermissionsExt;
             let bin = scratch.join("orca");
-            std::fs::write(&bin, r#"#!/bin/sh
+            std::fs::write(
+                &bin,
+                r#"#!/bin/sh
 [ "$*" = "worktree current --json" ] && [ -z "${ORCA_WORKTREE_ID+x}" ] || exit 1
 printf '{"ok":true,"result":{"worktree":{"id":"repo::%s","parentWorktreeId":"parent"}}}\n' "$(pwd -P)"
-"#).unwrap();
+"#,
+            )
+            .unwrap();
             std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
             let known = "/Applications/Orca.app/Contents/Resources/bin/orca";
             assert!(text.contains(known));
@@ -105,7 +109,8 @@ mod tests {
         let registry = crate::harness::load::load_from(&shipped, None);
         let orca = registry.get("orca").expect("orca ships");
         assert!(!orca.file.harness.active, "orca.toml ships inactive");
-        let env: crate::harness::detect::EnvMap = [("ORCA_AGENT_SESSION_ID".to_string(), "s".to_string()), ("ORCA_TERMINAL_HANDLE".to_string(), "t".to_string())].into();
+        let env: crate::harness::detect::EnvMap =
+            [("ORCA_AGENT_SESSION_ID".to_string(), "s".to_string()), ("ORCA_TERMINAL_HANDLE".to_string(), "t".to_string())].into();
         assert!(!matches!(crate::harness::detect::resolve(&registry, &env), crate::harness::detect::Resolution::Use(n) if n == "orca"));
     }
 }

@@ -488,7 +488,10 @@ fn lib_fingerprint(ds: &[PathBuf], ext: &str, ttl: std::time::Duration) -> Finge
         libs.extend(listing);
     }
     if !stale.is_empty() {
-        crate::discard::note("script_stale_lib_override", &defaults::render("script.msg_stale_lib", &[("files", &stale.join(", ")), ("shipped", &shipped_lib_names())]));
+        crate::discard::note(
+            "script_stale_lib_override",
+            &defaults::render("script.msg_stale_lib", &[("files", &stale.join(", ")), ("shipped", &shipped_lib_names())]),
+        );
     }
     libs.into_values().collect()
 }
@@ -549,7 +552,15 @@ pub fn stale_lib_overrides(home: &str) -> Vec<(String, PathBuf)> {
 pub fn shipped_lib_names() -> String {
     let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
     shipped_logic_dir()
-        .map(|d| lib_listing(&d, defaults::text("script.ext"), ttl).into_iter().map(|(n, _)| n).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", "))
+        .map(|d| {
+            lib_listing(&d, defaults::text("script.ext"), ttl)
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
         .unwrap_or_default()
 }
 
@@ -809,8 +820,7 @@ fn load_failed(name: &str, event: &str, payload: &Value, env: &RequestEnv, why: 
         && !load_repair_call(name, payload, env)
         && !read_only_call_of(name, payload, env);
     let session = session();
-    let first = session.is_empty()
-        || crate::health::first_in_session(&session, &format!("{}|{why}", defaults::text("script.load_failure_tag")));
+    let first = session.is_empty() || crate::health::first_in_session(&session, &format!("{}|{why}", defaults::text("script.load_failure_tag")));
     if first && (!session.is_empty() || CALL_LOAD_FAILURE_RECORDED.with(|recorded| !recorded.replace(true))) {
         let counter = defaults::text("script.load_error_counter");
         crate::health::log_event(defaults::text("script.load_error_kind"), counter, why);
@@ -871,7 +881,9 @@ pub fn unanswered(name: &str, event: &str) -> Verdict {
 /// A call in a hold class of `dispatch.capacity_hold` (a push, merge, delete, deploy) on a guard event is held, never let through
 /// unchecked: [`failed`], the check's own failure policy.
 pub fn starved_verdict(name: &str, event: &str, payload: &Value, why: &str) -> Verdict {
-    if !crate::capcore::capacity_open() || (defaults::list("dispatch.guard_events").contains(&event) && CALL_ENV.with(|e| crate::capcore::capacity_hold(payload, &e.borrow()).is_some())) {
+    if !crate::capcore::capacity_open()
+        || (defaults::list("dispatch.guard_events").contains(&event) && CALL_ENV.with(|e| crate::capcore::capacity_hold(payload, &e.borrow()).is_some()))
+    {
         return failed(name, event, why);
     }
     crate::discard::note("script_error", &format!("{name}: {why}"));
@@ -1606,7 +1618,9 @@ mod stat_cache_tests {
                 assert_eq!(count(), before + attempt);
                 assert_eq!(crate::telemetry::emit::take_queued().len(), 1, "one telemetry event per call");
             }
-        }).join().unwrap();
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]
@@ -1630,13 +1644,19 @@ mod stat_cache_tests {
                     *cell.borrow_mut() = Some(pool);
                 });
                 set_call(&payload);
-                let result = call("compact-declaration-guard", &Vec::new(), &own, &payload, &Value::Null, "PreToolUse", &RequestEnv::from_pairs([("HOME", "/tmp")]));
-                assert!(matches!(result, Some(Verdict::Block(ref text)) if text.contains("memory") && !text.contains("guard scripts failed to load")), "{result:?}");
+                let result =
+                    call("compact-declaration-guard", &Vec::new(), &own, &payload, &Value::Null, "PreToolUse", &RequestEnv::from_pairs([("HOME", "/tmp")]));
+                assert!(
+                    matches!(result, Some(Verdict::Block(ref text)) if text.contains("memory") && !text.contains("guard scripts failed to load")),
+                    "{result:?}"
+                );
             }
             let after = crate::health::events().iter().filter(|e| e.kind == defaults::text("script.load_error_kind")).count();
             assert_eq!(after, before, "a memory trip emits no load-failure event");
             POOL.with(|cell| *cell.borrow_mut() = None);
-        }).join().unwrap();
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

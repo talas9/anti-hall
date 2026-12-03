@@ -26,14 +26,20 @@ fn run(home: &Path, args: &[&str]) -> String {
 }
 
 fn names(dir: &Path) -> Vec<String> {
-    let mut v: Vec<String> = std::fs::read_dir(dir).map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    let mut v: Vec<String> =
+        std::fs::read_dir(dir).map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
     v.sort();
     v
 }
 
 #[test]
 fn install_adds_the_agents_keeps_the_rest_and_is_idempotent_then_uninstall_removes_only_ours() {
-    let tmp = common::TempDir::at(std::env::var_os("AH_ENGINE_IT_ROOT").map(std::path::PathBuf::from).unwrap_or_else(|| "/tmp".into()).join(format!("ah-icagents-{}", std::process::id())));
+    let tmp = common::TempDir::at(
+        std::env::var_os("AH_ENGINE_IT_ROOT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| "/tmp".into())
+            .join(format!("ah-icagents-{}", std::process::id())),
+    );
     let home = tmp.path().to_path_buf();
     let codex = home.join(".codex");
     std::fs::create_dir_all(codex.join("agents")).unwrap();
@@ -44,13 +50,36 @@ fn install_adds_the_agents_keeps_the_rest_and_is_idempotent_then_uninstall_remov
     let cfg = std::fs::read_to_string(codex.join("config.toml")).unwrap();
     let doc: toml::Table = toml::from_str(&cfg).unwrap();
     let agents = doc["agents"].as_table().unwrap();
-    for k in ["reviewer", "AH-reviewer", "AH-critic", "AH-auditor", "AH-worker", "AH-mechanic", "AH-pr-babysitter", "AH-investigator", "AH-deployer", "AH-verifier", "AH-shipper"] {
+    for k in [
+        "reviewer",
+        "AH-reviewer",
+        "AH-critic",
+        "AH-auditor",
+        "AH-worker",
+        "AH-mechanic",
+        "AH-pr-babysitter",
+        "AH-investigator",
+        "AH-deployer",
+        "AH-verifier",
+        "AH-shipper",
+    ] {
         assert!(agents.contains_key(k), "missing agents.{k}");
     }
     assert_eq!(agents["max_threads"].as_integer(), Some(3));
     assert_eq!(agents["AH-critic"]["config_file"].as_str(), Some("agents/ah-critic.toml"));
     assert!(agents["AH-critic"]["description"].as_str().unwrap().starts_with("Read-only design critic"));
-    for a in ["ah-reviewer", "ah-critic", "ah-auditor", "ah-worker", "ah-mechanic", "ah-pr-babysitter", "ah-investigator", "ah-deployer", "ah-verifier", "ah-shipper"] {
+    for a in [
+        "ah-reviewer",
+        "ah-critic",
+        "ah-auditor",
+        "ah-worker",
+        "ah-mechanic",
+        "ah-pr-babysitter",
+        "ah-investigator",
+        "ah-deployer",
+        "ah-verifier",
+        "ah-shipper",
+    ] {
         let shipped = std::fs::read(common::plugin_root().join(format!("codex/agents/{a}.toml"))).unwrap();
         assert_eq!(std::fs::read(codex.join(format!("agents/{a}.toml"))).unwrap(), shipped, "{a} is a byte copy");
     }

@@ -163,7 +163,9 @@ fn serve_without_the_malloc_env_applies_the_decay_settings() {
     for var in ["_RJEM_MALLOC_CONF", "MALLOC_CONF"] {
         cmd.env_remove(var);
     }
-    let child = crate::common::Daemon::new(cmd.env("AH_ENGINE_ALLOCATOR", "jemalloc").arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    let child = crate::common::Daemon::new(
+        cmd.env("AH_ENGINE_ALLOCATOR", "jemalloc").arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(),
+    );
     let serve = Serve { root, state, child };
     wait_for("daemon ping", || engine(&serve.root, &serve.state, &["ctl", "ping"], "").0 == 0);
     let (code, stdout, stderr) = engine(&serve.root, &serve.state, &["status", "--memory", "--json"], "");

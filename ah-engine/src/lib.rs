@@ -57,18 +57,32 @@ static ENGINE_INIT_BEFORE_MAIN: extern "C" fn() = {
     run
 };
 
+// rustfmt would reorder these re-exports, which makes some globs "unused" to rustc; keep the order
+#[rustfmt::skip]
 pub use ah_loadscale::*;
+#[rustfmt::skip]
 pub use ah_core::*;
+#[rustfmt::skip]
 pub use ah_store::*;
+#[rustfmt::skip]
 pub use ah_scan::*;
+#[rustfmt::skip]
 pub use ah_ipc::*;
+#[rustfmt::skip]
 pub use ah_jev::*;
+#[rustfmt::skip]
 pub use ah_mesh::*;
+#[rustfmt::skip]
 pub use ah_ops::*;
+#[rustfmt::skip]
 pub use ah_checks::checks;
+#[rustfmt::skip]
 pub use ah_daemon::dispatch;
+#[rustfmt::skip]
 pub use ah_ops::setup;
+#[rustfmt::skip]
 pub use ah_ops::web;
+#[rustfmt::skip]
 pub use ah_daemon::*;
 // every crate defines its own `install_layer`; the facade names the top one explicitly so the glob re-exports do not clash
 pub use ah_daemon::install_layer;

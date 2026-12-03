@@ -260,7 +260,11 @@ fn ah_worker_with_a_review_brief_is_blocked_toward_the_reviewer() {
     typed(&mut p, "anti-hall:AH-worker");
     let (code, out) = run_out("model-routing", &[], &p);
     assert_eq!(code, 2, "a review brief on the worker (sonnet) is blocked");
-    let details = std::fs::read_dir(dir().join("home/.anti-hall/block-details")).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect::<String>();
+    let details = std::fs::read_dir(dir().join("home/.anti-hall/block-details"))
+        .unwrap()
+        .flatten()
+        .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
+        .collect::<String>();
     assert!(out.contains("anti-hall:AH-reviewer") || details.contains("anti-hall:AH-reviewer"), "advice names the reviewer: {out} / {details}");
 }
 
@@ -298,7 +302,8 @@ fn agents_never_pin_a_model_version() {
     for e in std::fs::read_dir(plugin().join("agents")).unwrap().flatten() {
         let text = std::fs::read_to_string(e.path()).unwrap();
         let front = text.split("---").nth(1).unwrap_or("");
-        let model = front.lines().find_map(|l| l.strip_prefix("model:")).map(|v| v.trim().to_string()).unwrap_or_else(|| panic!("{}: no model:", e.path().display()));
+        let model =
+            front.lines().find_map(|l| l.strip_prefix("model:")).map(|v| v.trim().to_string()).unwrap_or_else(|| panic!("{}: no model:", e.path().display()));
         assert!(aliases.contains(&model.as_str()), "{}: model {model} is not an alias", e.path().display());
         seen += 1;
     }
@@ -316,7 +321,11 @@ fn routing_texts_name_the_ah_agents() {
     let (code, out) = run_out("model-routing", &[], &g);
     assert_eq!(code, 2);
     // the block message is spilled to a details file the verdict points at
-    let details = std::fs::read_dir(dir().join("home/.anti-hall/block-details")).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect::<String>();
+    let details = std::fs::read_dir(dir().join("home/.anti-hall/block-details"))
+        .unwrap()
+        .flatten()
+        .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
+        .collect::<String>();
     assert!(
         (out.contains("AH-mechanic") && out.contains("AH-worker")) || (details.contains("anti-hall:AH-mechanic") && details.contains("anti-hall:AH-worker")),
         "block text names the agents: {out} / {details}"
@@ -1674,7 +1683,11 @@ fn each_role_brief_is_steered_to_exactly_one_agent() {
 #[test]
 fn overlapping_briefs_resolve_to_one_agent_by_row_order() {
     assert_eq!(steer_target("Diagnose why the parser test fails", None).as_deref(), Some("AH-investigator"), "a diagnosis: the investigator");
-    assert_eq!(steer_target("Diagnose why the parser test fails, then fix it", None), None, "root cause and fix: the implementation verb keeps it on the worker");
+    assert_eq!(
+        steer_target("Diagnose why the parser test fails, then fix it", None),
+        None,
+        "root cause and fix: the implementation verb keeps it on the worker"
+    );
     assert_eq!(steer_target("Deploy to staging and run the test suite after", None).as_deref(), Some("AH-deployer"), "deploy and verify: the deployer");
     assert_eq!(steer_target("Run the tests, then push the branch", None).as_deref(), Some("AH-verifier"), "check before push: the verifier");
 }
@@ -1693,13 +1706,21 @@ fn a_review_negated_or_editing_brief_is_not_steered() {
     assert_eq!(steer_target("Review PR 12 and run the tests", None), None, "a test run inside a review brief is not the verifier's job");
     assert_eq!(steer_target("audit the deploy script, do not deploy", None), None, "a forbidden deploy does not steer to the deployer");
     assert_eq!(steer_target("Never release this; just read the changelog", None), None, "a negated release does not steer");
-    assert_eq!(steer_target("do not push yet, run the tests and report counts", None).as_deref(), Some("AH-verifier"), "the negated push is dropped, the test run steers");
+    assert_eq!(
+        steer_target("do not push yet, run the tests and report counts", None).as_deref(),
+        Some("AH-verifier"),
+        "the negated push is dropped, the test run steers"
+    );
     assert_eq!(steer_target("make X accept tabs, then run the tests", None), None, "a change request keeps the brief on the worker");
     assert_eq!(steer_target("Rename the helper and run the tests", None), None, "a rename keeps the brief on the worker");
     assert_eq!(steer_target("Search the repo and tag the release notes", None), None, "tagging a release is no deploy");
     assert_eq!(steer_target("Search and tag the release", None), None, "the bare noun release does not steer to the deployer");
     assert_eq!(steer_target("Release the build to staging", None).as_deref(), Some("AH-deployer"), "an action phrase still steers");
-    assert_eq!(steer_target("Bump version, add CHANGELOG entry, tag", None).as_deref(), Some("AH-deployer"), "a release brief with a changelog entry is the deployer's");
+    assert_eq!(
+        steer_target("Bump version, add CHANGELOG entry, tag", None).as_deref(),
+        Some("AH-deployer"),
+        "a release brief with a changelog entry is the deployer's"
+    );
     assert_eq!(steer_target("Release the lock held by the stale job", None), None, "bare release is no trigger");
     assert_eq!(steer_target("Run a check; test before release", None), None, "bare release is no trigger");
 }
@@ -1784,7 +1805,9 @@ fn a_read_only_command_from_the_verifier_is_allowed_and_every_role_agent_is_barr
     w["agent_id"] = json!("a1");
     w["agent_type"] = json!("anti-hall:AH-worker");
     assert_ne!(run("command", &[], &w), 2, "the worker is not fenced by the read-only fence");
-    for a in ["anti-hall:AH-investigator", "anti-hall:AH-verifier", "anti-hall:AH-reviewer", "anti-hall:AH-critic", "anti-hall:AH-auditor", "anti-hall:AH-worker"] {
+    for a in
+        ["anti-hall:AH-investigator", "anti-hall:AH-verifier", "anti-hall:AH-reviewer", "anti-hall:AH-critic", "anti-hall:AH-auditor", "anti-hall:AH-worker"]
+    {
         let mut s = spawn("ro-spawn", &tp, "Fix the parser bug", Some("sonnet"), json!({"agent_id": "a1", "agent_type": a}));
         s["tool_input"]["subagent_type"] = json!("general-purpose");
         assert_eq!(run("swarm-guard", &[], &s), 2, "an Agent spawn from {a} is blocked (nested spawn)");
@@ -1813,9 +1836,13 @@ fn plan_scenarios_advises_once_on_a_plan_without_the_section() {
 #[test]
 fn plan_scenarios_silent_with_the_section_a_short_plan_or_off() {
     let tp = transcript("scen2", &[USER, WORK]);
-    let with = format!("{PLAN_BODY}\n## Scenarios and error handling\n- two writers cross: the second waits; on timeout it fails closed and the caller sees a retry message.\n");
+    let with = format!(
+        "{PLAN_BODY}\n## Scenarios and error handling\n- two writers cross: the second waits; on timeout it fails closed and the caller sees a retry message.\n"
+    );
     assert_eq!(run_out("advisor-guard", &[], &tool("scen2", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": with}))).1, "", "section present");
-    let phase = format!("{PLAN_BODY}\n- edge_cases: empty store, max size.\n- error handling: a failed read falls back to the store; state recovers on the next read.\n");
+    let phase = format!(
+        "{PLAN_BODY}\n- edge_cases: empty store, max size.\n- error handling: a failed read falls back to the store; state recovers on the next read.\n"
+    );
     assert_eq!(run_out("advisor-guard", &[], &tool("scen2", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": phase}))).1, "", "phase fields count");
     assert_eq!(run_out("advisor-guard", &[], &tool("scen2", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": "Fix the typo."}))).1, "", "a tiny plan");
     let exit = tool("scen2", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": format!("{PLAN_BODY} off")}));
@@ -1835,7 +1862,9 @@ fn plan_scenarios_never_masks_the_advisor_plan_block() {
 #[test]
 fn plan_scenarios_accepts_risk_headings_and_ignores_negated_lines() {
     let tp = transcript("scen2", &[USER, WORK]);
-    let ok = format!("{PLAN_BODY}\n## Risks and mitigations\n- stale cache: bounded TTL.\n## Failure modes and recovery\n- store down: fall back to the old path.\n");
+    let ok = format!(
+        "{PLAN_BODY}\n## Risks and mitigations\n- stale cache: bounded TTL.\n## Failure modes and recovery\n- store down: fall back to the old path.\n"
+    );
     let exit = tool("scen2", &tp, "PreToolUse", "ExitPlanMode", json!({"plan": ok}));
     assert_eq!(run_out("advisor-guard", &[], &exit).1, "", "risk and recovery headings satisfy both parts");
     let tp = transcript("scen3", &[USER, WORK]);

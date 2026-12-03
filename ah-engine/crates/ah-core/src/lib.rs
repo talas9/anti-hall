@@ -5,7 +5,10 @@
 #![allow(clippy::indexing_slicing)]
 #![recursion_limit = "256"]
 #![allow(rustdoc::broken_intra_doc_links, rustdoc::private_intra_doc_links, rustdoc::invalid_html_tags, rustdoc::redundant_explicit_links)]
+// rustfmt would reorder these re-exports, which makes some globs "unused" to rustc; keep the order
+#[rustfmt::skip]
 pub use ah_shellwords::*;
+#[rustfmt::skip]
 pub use ah_loadscale::*;
 pub mod atomic;
 pub mod bootstrap;
@@ -49,8 +52,8 @@ pub mod threads;
 pub mod tier;
 pub mod tmpsweep;
 pub mod verparse;
-pub mod watch;
 pub mod version;
+pub mod watch;
 pub mod web;
 pub mod wire;
 pub use version::{build_version, component_cmp, crate_version, install_package_version, legacy_scheme, set_build_version, version, version_cmp};

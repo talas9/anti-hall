@@ -18,10 +18,7 @@ const ALLOW: &[(&str, &str)] = &[
         "src/daemonenv.rs",
         "the daemon's start-up sanitising (`sanitize`): it lists the process environment once, before any thread exists, only to REMOVE every variable that is not on `daemon.spawn_env_allow`, so no request is ever answered from the starting session's values",
     ),
-    (
-        "src/agents/repo.rs",
-        "pre-existing D76 gap: daemon-tick scratch() reads the daemon TMPDIR; follow-up",
-    ),
+    ("src/agents/repo.rs", "pre-existing D76 gap: daemon-tick scratch() reads the daemon TMPDIR; follow-up"),
     ("src/memdiag.rs", "the daemon's own environment, once at start: whether the allocator already got its tuning from the variables a starter set"),
     (
         "src/setup/supervise.rs",
@@ -160,7 +157,10 @@ fn reads_env(l: &str) -> bool {
             // `env::var` is a prefix of `env::var_os` / `env::vars`: whole identifiers only (not `env::variant_x`)
             !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
         })
-    }) || (l.contains("env::{") && l.split("env::{").nth(1).is_some_and(|r| r.split('}').next().is_some_and(|g| g.split(',').any(|w| matches!(w.trim(), "var" | "var_os" | "vars" | "vars_os")))))
+    }) || (l.contains("env::{")
+        && l.split("env::{")
+            .nth(1)
+            .is_some_and(|r| r.split('}').next().is_some_and(|g| g.split(',').any(|w| matches!(w.trim(), "var" | "var_os" | "vars" | "vars_os")))))
 }
 
 #[test]
@@ -180,10 +180,7 @@ fn only_justified_files_read_the_process_environment() {
     for (rel, f) in crate::common::srcroots::rs_files() {
         let text = fs::read_to_string(&f).unwrap();
         let code = text.split("#[cfg(test)]").next().unwrap_or("");
-        let reads = code
-            .lines()
-            .filter(|l| !l.trim_start().starts_with("//"))
-            .any(reads_env);
+        let reads = code.lines().filter(|l| !l.trim_start().starts_with("//")).any(reads_env);
         if reads && !ALLOW.iter().any(|(s, _)| rel.ends_with(s)) {
             bad.push(rel);
         }

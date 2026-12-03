@@ -7,9 +7,9 @@
 //! transcript is the source of truth, so a lost or stale snapshot costs one cold build and nothing else.
 //!
 //! The format is JSON (`serde_json` is already a dependency; a binary format would be a new one).
+use super::agent_state::AgentState;
 use super::facts::{AgentRow, Fact, FifoMap, TaskRow};
 use super::store::Session;
-use super::agent_state::AgentState;
 use crate::defaults;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;

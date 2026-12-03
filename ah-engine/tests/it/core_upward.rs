@@ -17,7 +17,6 @@ fn a_shared_count_carries_its_labels_in_the_registered_order() {
     assert_eq!(m.counter("delivery_funnel", &[("check", "c"), ("model", "m"), ("project", "p"), ("stage", "sent")]), 1);
 }
 
-
 #[test]
 fn the_sender_pid_comes_from_the_daemon_never_from_the_client() {
     let key = defaults::text("request_env.peer_pid_key");
@@ -29,4 +28,3 @@ fn the_sender_pid_comes_from_the_daemon_never_from_the_client() {
     let st = ah_engine::checks::git::util::Settings::from_env(&sent.with_peer_pid(Some(77)));
     assert_eq!(st.env.get(key).map(String::as_str), Some("77"));
 }
-

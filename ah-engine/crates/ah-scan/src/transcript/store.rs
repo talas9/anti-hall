@@ -16,11 +16,11 @@
 //!   still matches and parses only what was appended since. The transcript stays the source of truth.
 //!
 //! Every limit is a key of `defaults/transcript.toml`; nothing here is a number of its own.
+use super::agent_state::AgentState;
 use super::facts::{AgentRow, Cut, Fact, FactKind, FifoMap, TaskRow};
 use super::persist;
 use super::reader::{LineReader, ReadCfg};
 use super::record::{Notification, Prompt, TaskEvent, ToolUse, cap_text, js_trim, parse_line};
-use super::agent_state::AgentState;
 use crate::defaults;
 use regex::Regex;
 use serde_json::Value;

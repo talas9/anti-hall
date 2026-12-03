@@ -11,11 +11,11 @@
 //! listed. The pending-message bookkeeping and the safety-net passes of the Node scan feed other callers and are not
 //! reproduced. A transcript line that holds a relevant marker but that neither JSON parser reads, or a timestamp that is
 //! not the strict ISO form, is [`Defer`]: JavaScript might read it and decide differently.
-use crate::transcript::dedupe_tail::Defer;
 use crate::checks::guardkit::jsre;
 use crate::checks::guardkit::jsval::{DateParse, date_parse, parse_line};
 use crate::checks::guardkit::text::{is_js_space, js_trim};
 use crate::defaults;
+use crate::transcript::dedupe_tail::Defer;
 use regex::Regex;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -348,7 +348,9 @@ impl LineFacts {
                             Op::Stop { id, tuid, .. } => id.len() + tuid.as_ref().map_or(0, String::len),
                             Op::Idle { name, reason, .. } => name.len() + reason.len(),
                             Op::Ended { name, .. } => name.len(),
-                            Op::Spawn { tuid, name, agent_id, stop_id, .. } => tuid.as_ref().map_or(0, String::len) + name.len() + agent_id.len() + stop_id.len(),
+                            Op::Spawn { tuid, name, agent_id, stop_id, .. } => {
+                                tuid.as_ref().map_or(0, String::len) + name.len() + agent_id.len() + stop_id.len()
+                            }
                             Op::LaunchedIf { tuid, id } => tuid.as_ref().map_or(0, String::len) + id.len(),
                             Op::Text { tuid, inbox, .. } => tuid.as_ref().map_or(0, String::len) + inbox.as_ref().map_or(0, String::len),
                         }

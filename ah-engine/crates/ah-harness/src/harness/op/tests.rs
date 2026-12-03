@@ -63,13 +63,30 @@ fn setup(tag: &str, identical: bool) -> (Harness, EnvMap) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("tcli"), "").unwrap();
     let file = read_text("t", FILE).unwrap();
-    let h = Harness { name: format!("t-{tag}-{}", std::process::id()), file, layer: Layer::Edited, sha256: format!("sha-{tag}"), fill: String::new(), pristine_identical: identical, rejected: None };
+    let h = Harness {
+        name: format!("t-{tag}-{}", std::process::id()),
+        file,
+        layer: Layer::Edited,
+        sha256: format!("sha-{tag}"),
+        fill: String::new(),
+        pristine_identical: identical,
+        rejected: None,
+    };
     let env: EnvMap = [("PATH".to_string(), dir.display().to_string())].into();
     (h, env)
 }
 
 fn req<'a>(op: &'a str, args: &[(&str, &str)], caller: Caller, env: &'a EnvMap) -> Request<'a> {
-    Request { op, args: args.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), passthrough: vec![], caller, env, cwd: None, own_bin: false, known_bin_only: false }
+    Request {
+        op,
+        args: args.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        passthrough: vec![],
+        caller,
+        env,
+        cwd: None,
+        own_bin: false,
+        known_bin_only: false,
+    }
 }
 
 #[test]
@@ -110,7 +127,13 @@ fn the_stdout_cap_flag_is_not_set_by_a_capped_stderr_alone() {
 fn a_send_goes_through_stdin_drops_an_absent_optional_flag_and_reads_held_as_ok() {
     let (h, env) = setup("send", true);
     let r = scripted(true, r#"{"ok":true,"result":{"warnings":[{"code":"recipient_delivery_held"}]}}"#);
-    let out = run(&h, &Table::current(), &req("msg.send", &[("to", "agent-b"), ("body", "--looks like a flag but is a body")], Caller::Owner, &env), &r, &MemSink::default());
+    let out = run(
+        &h,
+        &Table::current(),
+        &req("msg.send", &[("to", "agent-b"), ("body", "--looks like a flag but is a body")], Caller::Owner, &env),
+        &r,
+        &MemSink::default(),
+    );
     assert!(out.ok && out.held && out.kind.is_none(), "{out:?}");
     let spec = r.seen.lock().unwrap()[0].clone();
     assert_eq!(spec.args, vec!["send", "--to", "agent-b", "--body-file", "-", "--json"], "the absent --type pair is dropped");
@@ -315,7 +338,8 @@ fn a_wait_op_runs_with_its_own_cap_scrub_and_margin() {
 #[test]
 fn a_killed_wait_keeps_and_parses_its_output_but_stays_in_doubt() {
     let (h, env) = watch("watch-kill");
-    let killed = RunResult { timed_out: true, signal: Some(9), stdout: "{\"id\":\"m1\"}\n{\"id\":\"m2\"}\n".into(), error: Some("late".into()), ..RunResult::default() };
+    let killed =
+        RunResult { timed_out: true, signal: Some(9), stdout: "{\"id\":\"m1\"}\n{\"id\":\"m2\"}\n".into(), error: Some("late".into()), ..RunResult::default() };
     let r = Scripted { reply: killed, seen: Mutex::new(Vec::new()) };
     let out = run(&h, &Table::current(), &req("msg.watch", &[("timeout", "3")], Caller::Automatic("ingest".into()), &env), &r, &MemSink::default());
     assert!(!out.ok && out.kind == Some(ErrorKind::InDoubt) && out.killed, "{out:?}");
@@ -330,7 +354,10 @@ fn a_killed_wait_keeps_and_parses_its_output_but_stays_in_doubt() {
 #[test]
 fn a_non_zero_exit_declared_as_an_answer_is_ok_with_its_rows() {
     let (h, env) = watch("watch-exit");
-    let r = Scripted { reply: RunResult { status: Some(3), stdout: "{\"id\":\"m1\"}\n".into(), stderr: "warn".into(), ..RunResult::default() }, seen: Mutex::new(Vec::new()) };
+    let r = Scripted {
+        reply: RunResult { status: Some(3), stdout: "{\"id\":\"m1\"}\n".into(), stderr: "warn".into(), ..RunResult::default() },
+        seen: Mutex::new(Vec::new()),
+    };
     let out = run(&h, &Table::current(), &req("msg.watch", &[("timeout", "3")], Caller::Automatic("ingest".into()), &env), &r, &MemSink::default());
     assert!(out.ok && !out.killed && out.status == Some(3) && out.rows.len() == 1, "{out:?}");
 }

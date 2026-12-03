@@ -254,8 +254,8 @@ pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use crate::script::host_ts::evidence;
     use super::*;
+    use crate::script::host_ts::evidence;
     use serde_json::{Value, json};
 
     fn path(tag: &str) -> String {

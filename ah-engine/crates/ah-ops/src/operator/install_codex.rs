@@ -220,7 +220,10 @@ fn go(p: &Parsed) -> Result<(), String> {
     text.push_str(&defaults::render("codex_install.line_config", &[("path", &config_path.display()), ("state", &state(config_changed))]));
     if agent_count > 0 {
         let dir = target.join(t("codex_install.agents_dir"));
-        text.push_str(&defaults::render("codex_install.line_agents", &[("dir", &dir.display()), ("count", &agent_count), ("state", &state(agent_files_changed))]));
+        text.push_str(&defaults::render(
+            "codex_install.line_agents",
+            &[("dir", &dir.display()), ("count", &agent_count), ("state", &state(agent_files_changed))],
+        ));
     }
     for n in defaults::list("codex_install.notes") {
         text.push_str(n);

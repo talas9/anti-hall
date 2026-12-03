@@ -59,5 +59,3 @@ fn no_shipped_key_is_a_path_the_node_settings_store_owns() {
     let from_settings: Vec<&str> = r.iter().filter(|(_, x)| x.source == Source::Settings).map(|(k, _)| k).collect();
     assert!(from_settings.is_empty(), "read from settings.json: {from_settings:?}");
 }
-
-

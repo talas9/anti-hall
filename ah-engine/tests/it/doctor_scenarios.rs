@@ -1956,7 +1956,11 @@ fn broken_shared_library_keeps_repair_and_reads_available_once_per_session() {
             let mut child = c.spawn().unwrap();
             child.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
             let out = child.wait_with_output().unwrap();
-            Out { code: out.status.code().unwrap_or(-1), text: String::from_utf8_lossy(&out.stdout).into_owned(), err: String::from_utf8_lossy(&out.stderr).into_owned() }
+            Out {
+                code: out.status.code().unwrap_or(-1),
+                text: String::from_utf8_lossy(&out.stdout).into_owned(),
+                err: String::from_utf8_lossy(&out.stderr).into_owned(),
+            }
         };
         let first = hook("Grep", serde_json::json!({"file_path": sc.cwd.join("AGENTS.md")}), "broken-lib");
         assert_eq!(first.code, 0, "{host}: {} {}", first.text, first.err);
@@ -1976,11 +1980,17 @@ fn broken_shared_library_keeps_repair_and_reads_available_once_per_session() {
         sc.env(&mut check);
         check.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = check.spawn().unwrap();
-        let payload = serde_json::json!({"session_id": "broken-lib", "cwd": sc.cwd, "tool_name": "Read", "tool_input": {"file_path": sc.cwd.join("AGENTS.md")}});
+        let payload =
+            serde_json::json!({"session_id": "broken-lib", "cwd": sc.cwd, "tool_name": "Read", "tool_input": {"file_path": sc.cwd.join("AGENTS.md")}});
         child.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
         let guarded_read = child.wait_with_output().unwrap();
-        assert_eq!(guarded_read.status.code(), Some(2), "{host} fixture: the read guard stays closed: {} {}",
-            String::from_utf8_lossy(&guarded_read.stdout), String::from_utf8_lossy(&guarded_read.stderr));
+        assert_eq!(
+            guarded_read.status.code(),
+            Some(2),
+            "{host} fixture: the read guard stays closed: {} {}",
+            String::from_utf8_lossy(&guarded_read.stdout),
+            String::from_utf8_lossy(&guarded_read.stderr)
+        );
         assert!(!format!("{}{}", read.text, read.err).contains("guard scripts failed to load"));
         for (tool, input) in [
             ("Grep", serde_json::json!({"pattern": "guard"})),
@@ -2019,15 +2029,20 @@ fn broken_shared_library_keeps_repair_and_reads_available_once_per_session() {
         // the dispatcher's blocked-output combination, which normally drops ordinary advisories.
         let config = sc.plugin.join("engine/defaults/script.toml");
         let original = fs::read_to_string(&config).unwrap();
-        let open_first = original.replace("git = \"closed\"", "git = \"open\"")
-            .replace("compact-declaration-guard = \"closed\"", "compact-declaration-guard = \"open\"");
+        let open_first =
+            original.replace("git = \"closed\"", "git = \"open\"").replace("compact-declaration-guard = \"closed\"", "compact-declaration-guard = \"open\"");
         assert_ne!(open_first, original);
         fs::write(config, open_first).unwrap();
         for (attempt, expected_notices) in [(0, 1), (1, 0)] {
             let out = hook("Bash", serde_json::json!({"command": "git push --force origin dev"}), "open-first-session");
             assert_eq!(out.code, 2, "{host}, attempt {attempt}: {} {}", out.text, out.err);
-            assert_eq!(format!("{}{}", out.text, out.err).matches("guard scripts failed to load").count(), expected_notices,
-                "{host}, attempt {attempt}: {} {}", out.text, out.err);
+            assert_eq!(
+                format!("{}{}", out.text, out.err).matches("guard scripts failed to load").count(),
+                expected_notices,
+                "{host}, attempt {attempt}: {} {}",
+                out.text,
+                out.err
+            );
         }
         // A sessionless call keeps its visible notice, but each dispatch records the shared failure once.
         let before = fs::read_to_string(sc.state().join(ah_engine::defaults::text("files.log"))).unwrap();
@@ -2037,8 +2052,11 @@ fn broken_shared_library_keeps_repair_and_reads_available_once_per_session() {
             assert_eq!(out.code, 0, "{host}: {} {}", out.text, out.err);
             assert!(format!("{}{}", out.text, out.err).contains("guard scripts failed to load"));
             let events = fs::read_to_string(sc.state().join(ah_engine::defaults::text("files.log"))).unwrap();
-            assert_eq!(events.lines().filter(|line| line.contains("\tscript_load_error\t")).count(), before + attempt,
-                "{host}: each sessionless dispatch logs once across its failing checks: {events}");
+            assert_eq!(
+                events.lines().filter(|line| line.contains("\tscript_load_error\t")).count(),
+                before + attempt,
+                "{host}: each sessionless dispatch logs once across its failing checks: {events}"
+            );
         }
         fs::write(&core, original_core).unwrap();
         let repaired = hook("Grep", serde_json::json!({"pattern": "guard"}), "repaired-session");

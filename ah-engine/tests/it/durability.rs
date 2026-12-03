@@ -30,19 +30,21 @@ const PUTS: usize = 60;
 const KEYS: usize = 4;
 
 fn spawn(dir: &Path) -> crate::common::Daemon {
-    crate::common::Daemon::new(Command::new(BIN)
-        .arg("serve")
-        .env("HOME", dir.join("home"))
-        .env("AH_ENGINE_DIR", dir.join("eng"))
-        .env("AH_ENGINE_RULES", dir.join("rules.json"))
-        .env("AH_ENGINE_VERSION", "0.1.0")
-        .env("AH_ENGINE_SESSION_RPS", "0")
-        .env("AH_ENGINE_PROJECT_RPS", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap())
+    crate::common::Daemon::new(
+        Command::new(BIN)
+            .arg("serve")
+            .env("HOME", dir.join("home"))
+            .env("AH_ENGINE_DIR", dir.join("eng"))
+            .env("AH_ENGINE_RULES", dir.join("rules.json"))
+            .env("AH_ENGINE_VERSION", "0.1.0")
+            .env("AH_ENGINE_SESSION_RPS", "0")
+            .env("AH_ENGINE_PROJECT_RPS", "0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    )
 }
 
 /// The running daemon and its directory; dropping it (also on a failed assertion) stops and reaps the daemon and

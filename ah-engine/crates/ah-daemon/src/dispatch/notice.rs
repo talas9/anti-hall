@@ -160,7 +160,10 @@ mod tests {
         assert_eq!(v("notice_turn_skipped", &[("kind", "peer"), ("check", "procwatch-advisory")]), 1);
         assert_eq!(v("notice_turn_skipped", &[("kind", "peer"), ("check", "task-tracker")]), 1, "a variant suffix is ignored");
         assert_eq!(v("notice_turn_skipped", &[("kind", "peer"), ("check", "idle-agent-sweep")]), 0, "a check outside the list is not counted");
-        assert_eq!(v("notice_turn_matched", &[("kind", "not-a-kind")]) + v("notice_turn_skipped", &[("kind", "not-a-kind"), ("check", "procwatch-advisory")]), 0);
+        assert_eq!(
+            v("notice_turn_matched", &[("kind", "not-a-kind")]) + v("notice_turn_skipped", &[("kind", "not-a-kind"), ("check", "procwatch-advisory")]),
+            0
+        );
     }
 
     #[test]

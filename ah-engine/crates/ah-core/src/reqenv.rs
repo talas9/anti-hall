@@ -25,7 +25,9 @@ fn harness_names() -> Vec<String> {
 }
 
 fn allowed_with(name: &str, extra: &[String]) -> bool {
-    presence_only(name) || extra.iter().any(|n| n == name) || defaults::list("request_env.allow").into_iter().any(|a| a.strip_suffix('*').map_or(a == name, |prefix| name.starts_with(prefix)))
+    presence_only(name)
+        || extra.iter().any(|n| n == name)
+        || defaults::list("request_env.allow").into_iter().any(|a| a.strip_suffix('*').map_or(a == name, |prefix| name.starts_with(prefix)))
 }
 
 /// Whether `name` is on the forwarding allowlist: `request_env.allow` (a trailing `*` matches a prefix) plus the names every
@@ -283,7 +285,10 @@ mod tests {
         use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
         crate::metrics::reset_this_thread();
-        let e = RequestEnv::capture_from([(OsString::from("HOME"), OsString::from("/h")), (OsString::from("AH_NOT_ON_ANY_ALLOWLIST_X"), OsString::from_vec(vec![0xff]))]);
+        let e = RequestEnv::capture_from([
+            (OsString::from("HOME"), OsString::from("/h")),
+            (OsString::from("AH_NOT_ON_ANY_ALLOWLIST_X"), OsString::from_vec(vec![0xff])),
+        ]);
         assert!(!e.is_incomplete());
         assert_eq!(e.get("HOME"), Some("/h"));
         assert_eq!(crate::metrics::bumped_on_this_thread("request_env_non_utf8", &[]), 0);

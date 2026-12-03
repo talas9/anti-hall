@@ -32,9 +32,9 @@ pub(crate) mod settings;
 pub mod slcfg;
 pub(crate) mod statusline;
 
-pub(crate) use crate::envsnap::{env_snapshot, plugin_root};
 use crate::clidata::Parsed;
 use crate::defaults;
+pub(crate) use crate::envsnap::{env_snapshot, plugin_root};
 use std::collections::BTreeMap;
 use std::io::Write;
 

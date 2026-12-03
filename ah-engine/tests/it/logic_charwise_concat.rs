@@ -55,12 +55,7 @@ fn logical_lines(text: &str) -> Vec<(usize, String)> {
 
 /// The section a line of a merged lib file belongs to: the name in the nearest `// ==== <name> ====` marker above it, or "" before the first.
 fn section_at(text: &str, line_no: usize) -> String {
-    text.lines()
-        .take(line_no)
-        .filter_map(|l| l.strip_prefix("// ==== ").and_then(|r| r.strip_suffix(" ====")))
-        .last()
-        .unwrap_or("")
-        .to_string()
+    text.lines().take(line_no).filter_map(|l| l.strip_prefix("// ==== ").and_then(|r| r.strip_suffix(" ===="))).last().unwrap_or("").to_string()
 }
 
 /// Whether allow entry `entry` ("file:substring" or "file#section:substring") covers `line` of `file` in `section`.

@@ -922,12 +922,7 @@ mod tests {
             .env("AH_ENGINE_DIR", &dir.0)
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "the racing-init child failed:\n{}\n{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "the racing-init child failed:\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     }
 
     /// The child of [`racing_full_inits_bump_the_generation_exactly_once`]; ignored so a plain run never reaches it.

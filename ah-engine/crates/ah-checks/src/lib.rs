@@ -5,14 +5,24 @@
 #![allow(clippy::indexing_slicing)]
 #![recursion_limit = "256"]
 #![allow(rustdoc::broken_intra_doc_links, rustdoc::private_intra_doc_links, rustdoc::invalid_html_tags, rustdoc::redundant_explicit_links)]
+// rustfmt would reorder these re-exports, which makes some globs "unused" to rustc; keep the order
+#[rustfmt::skip]
 pub use ah_shellwords::*;
+#[rustfmt::skip]
 pub use ah_loadscale::*;
+#[rustfmt::skip]
 pub use ah_core::*;
+#[rustfmt::skip]
 pub use ah_store::*;
+#[rustfmt::skip]
 pub use ah_scan::*;
+#[rustfmt::skip]
 pub use ah_ipc::*;
+#[rustfmt::skip]
 pub use ah_jev::*;
+#[rustfmt::skip]
 pub use ah_mesh::*;
+#[rustfmt::skip]
 pub use ah_agents::*;
 pub mod checks;
 pub mod script;
@@ -49,10 +59,16 @@ pub fn install_layer() {
         script::host::register_host(script::host_parentinbox::install);
         script::host::register_host(script::host_seat::install);
         script::host::register_host(script::host_port::install);
-        script::host::register_call_hooks(script::host::CallHooks { reset: Some(script::host_mesh::reset_call), end: Some(script::host_mesh::drop_store_cache) });
+        script::host::register_call_hooks(script::host::CallHooks {
+            reset: Some(script::host_mesh::reset_call),
+            end: Some(script::host_mesh::drop_store_cache),
+        });
         script::host::register_call_hooks(script::host::CallHooks { reset: Some(script::host_seat::reset_call), end: None });
         script::host::register_call_hooks(script::host::CallHooks { reset: Some(script::host_childturn::reset_call), end: None });
-        script::host::register_call_hooks(script::host::CallHooks { reset: Some(script::host_parentinbox::reset_call), end: Some(script::host_parentinbox::end_call) });
+        script::host::register_call_hooks(script::host::CallHooks {
+            reset: Some(script::host_parentinbox::reset_call),
+            end: Some(script::host_parentinbox::end_call),
+        });
         checks::taskstate::store::install_guard_open(script::host_d::guard_open_tasks);
     });
 }

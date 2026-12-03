@@ -273,7 +273,13 @@ pub fn non_live_serve_processes(host: &mut dyn Host) -> Vec<(u32, PathBuf)> {
 }
 
 /// The first ping reply, or, when none came but a daemon holds the lock, the first answer within `budget` asking every `step`.
-fn settle(first: Option<String>, held: bool, budget: std::time::Duration, step: std::time::Duration, mut ask: impl FnMut() -> Option<String>) -> Option<String> {
+fn settle(
+    first: Option<String>,
+    held: bool,
+    budget: std::time::Duration,
+    step: std::time::Duration,
+    mut ask: impl FnMut() -> Option<String>,
+) -> Option<String> {
     if first.is_some() || !held {
         return first;
     }
@@ -364,7 +370,9 @@ pub fn daemon_section(doc: &mut Doc, home: &str, root: Option<&Path>) {
         doc.warnl(defaults::render("doctor_msg.daemon_non_live_serve", &[("pid", &pid), ("sock", &socket.display())]));
     }
     doc.infol(health::starts::doctor_line());
-    if root.is_some() && let Err(why) = crate::script::check_loads(home) {
+    if root.is_some()
+        && let Err(why) = crate::script::check_loads(home)
+    {
         let shown: String = why.lines().next().unwrap_or_default().chars().take(defaults::num("script.load_error_max_chars") as usize).collect();
         doc.warnl(defaults::render("script.msg_load_doctor", &[("why", &shown)]));
     }
@@ -412,7 +420,13 @@ mod tests {
         });
         assert_eq!((got.as_deref(), calls), (Some("pong 1 7"), 3), "a daemon that answers on the third ask is up");
         let mut asked = false;
-        assert_eq!(super::settle(None, false, ms(2000), ms(10), || { asked = true; None }), None);
+        assert_eq!(
+            super::settle(None, false, ms(2000), ms(10), || {
+                asked = true;
+                None
+            }),
+            None
+        );
         assert!(!asked, "no lock holder: nothing to wait for");
         assert_eq!(super::settle(None, true, ms(30), ms(10), || None), None, "a daemon that never answers is still hung");
         assert_eq!(super::settle(Some("pong".into()), true, ms(30), ms(10), || None).as_deref(), Some("pong"));

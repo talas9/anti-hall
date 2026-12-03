@@ -485,7 +485,9 @@ pub fn records(file: &str) -> R<Option<Vec<crate::harness::record::WorkspaceReco
     }
     let Some(conn) = open(file) else { return Ok(None) };
     let mut missing = Vec::new();
-    let Some(rows) = table_rows(&conn, "mesh_write.app_src_builders", Some(bsrc), &defaults::list("mesh_write.app_cols_builders"), &mut missing)? else { return Ok(None) };
+    let Some(rows) = table_rows(&conn, "mesh_write.app_src_builders", Some(bsrc), &defaults::list("mesh_write.app_cols_builders"), &mut missing)? else {
+        return Ok(None);
+    };
     let func = defaults::text("harness.record_derive_fn");
     let derive = |script: &str, input: &serde_json::Value| crate::scriptrun::call_fn(script, func, input);
     Ok(Some(
