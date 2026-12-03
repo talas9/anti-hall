@@ -22,7 +22,7 @@ function gitBuildTables() {
   const set = (a) => new Set(a);
   const words = (s) => set(s.split(/\s+/).filter(Boolean));
   const t = {};
-  t.wrappers = set(c('wrappers'));
+  t.wrappers = c('wrappers');
   t.shellVerbs = set(c('shell_verbs'));
   t.findExec = set(c('find_exec_flags')); t.parallelSep = set(c('parallel_separators'));
   t.copyVerbs = set(c('copy_verbs')); t.gitBuiltins = set(c('git_builtins')); t.gitOptsWithValue = set(c('git_opts_with_value'));
@@ -151,13 +151,13 @@ function skipCmd(k) {
 const CMDSUBST_SENTINEL = '\x00CMDSUBST\x00';
 
 // tokenize and splitSegments are pure in their argument and the scan asks for the same segments again and again (aliases, backstops,
-// runners, shell definitions): the answers are kept for the call (decide clears them) and a copy is handed out, because a caller
-// replaces elements of what it gets.
-var TOK_MEMO = new Map(), SEG_MEMO = new Map();
+// runners, shell definitions): the answers are kept for the call (decide clears them) and token arrays are shared with the wrapper parser.
+// Callers that replace tokens must copy the array first.
+var TOK_MEMO = new Map(), SEG_MEMO = new Map(), WRAPPER_MEMO = new Map();
 function tokenize(segment) {
   let r = TOK_MEMO.get(segment);
   if (r === undefined) { r = tokenizeUncached(segment); TOK_MEMO.set(segment, r); }
-  return r.slice();
+  return r;
 }
 function tokenizeUncached(segment) {
   const tokens = [];
@@ -354,10 +354,19 @@ function splitSegmentsUncached(cmd) {
   return segments;
 }
 
-function effectiveVerbs(tokens) {
-  const parsed = wrapperCommands(tokens.map((t) => t.text), 0, Array.from(TB.wrappers), null,
-    tokens.map((t) => typeof t.raw === 'string' ? t.raw : t.text), true);
+function wrapperReadings(tokens) {
+  let parsed = WRAPPER_MEMO.get(tokens);
+  if (parsed === undefined) {
+    parsed = wrapperCommands(tokens.map((t) => t.text), 0, TB.wrappers, null,
+      tokens.map((t) => typeof t.raw === 'string' ? t.raw : t.text), true);
+    WRAPPER_MEMO.set(tokens, parsed);
+  }
   if (parsed.overflow && S) S.wrapperUnsure = true;
+  return parsed;
+}
+
+function effectiveVerbs(tokens) {
+  const parsed = wrapperReadings(tokens);
   const out = [];
   for (const cand of parsed.cands) {
     const splits = cand.splits;
@@ -841,12 +850,10 @@ function shellPayloadOf(ev) {
 
 function extractEnvSPayload(segment) {
   const tokens = tokenize(segment);
-  const parsed = wrapperCommands(tokens.map((t) => t.text), 0, Array.from(TB.wrappers), null,
-    tokens.map((t) => typeof t.raw === 'string' ? t.raw : t.text), true);
-  if (parsed.overflow && S) S.wrapperUnsure = true;
+  const parsed = wrapperReadings(tokens);
   const payloads = [];
   for (const cand of parsed.cands) {
-    if (wgGrammar().splitAppend.indexOf(cand.chain[cand.chain.length - 1]) < 0) continue;
+    if (!cand.splits.length || wgGrammar().splitAppend.indexOf(cand.chain[cand.chain.length - 1]) < 0) continue;
     const tail = tokens.slice(cand.idx).map((t) => typeof t.raw === 'string' ? t.raw : t.text).join(' ');
     for (const split of cand.splits) {
       const words = tokenize(split);
@@ -3268,10 +3275,13 @@ function backstopPieces(cmd) {
 }
 
 function backstopVerbs(text0) {
-  const tokens = tokenize(text0.replace(/^(?:\s*[{}!](?=\s|$))+/, ''));
+  let tokens = tokenize(text0.replace(/^(?:\s*[{}!](?=\s|$))+/, ''));
   let idx = 0;
   while (idx < tokens.length && !tokens[idx].quotedOnly && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx].text)) idx++;
-  if (idx < tokens.length && tokens[idx].quotedOnly) tokens[idx] = { text: tokens[idx].text, quotedOnly: false };
+  if (idx < tokens.length && tokens[idx].quotedOnly) {
+    tokens = tokens.slice();
+    tokens[idx] = { text: tokens[idx].text, quotedOnly: false };
+  }
   return effectiveVerbs(tokens);
 }
 
@@ -3469,7 +3479,7 @@ function badExpansionAdvisory(session, bad) {
 }
 
 function decide(p, opts, event) {
-  try { return decideScan(p, opts, event); } finally { TOK_MEMO.clear(); SEG_MEMO.clear(); }
+  try { return decideScan(p, opts, event); } finally { TOK_MEMO.clear(); SEG_MEMO.clear(); WRAPPER_MEMO.clear(); }
 }
 function decideScan(p, opts, event) {
   if (event !== 'PreToolUse' || !p || p.tool_name !== 'Bash') return null;
