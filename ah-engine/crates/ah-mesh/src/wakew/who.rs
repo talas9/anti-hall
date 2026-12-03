@@ -352,6 +352,9 @@ mod tests {
 
     #[test]
     fn an_unresolved_orca_role_arms_no_watcher_and_resolves_no_primary_even_beside_a_primary_descriptor() {
+        if !crate::testorca::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
         crate::defaults::init().unwrap();
         let home = crate::testtmp::path(format!("ah-who-orca-unresolved-{}", std::process::id()));
         let cwd = crate::repo::root().display().to_string();

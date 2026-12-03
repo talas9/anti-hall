@@ -1,0 +1,67 @@
+//! Test fixture: activate Orca through the owner's trusted override, the opt-in path a user takes (the shipped `orca.toml` is inactive).
+//!
+//! The defaults are process-wide, so an Orca test cannot switch them for itself without changing every other test running beside it.
+//! [`activate_orca`] therefore re-runs the calling test alone in a child process whose plugin root is a scratch copy of the shipped one
+//! in which only the EDITED `harness/orca.toml` differs (`active = true`; its pristine twin stays as shipped), and where it records the
+//! owner's trust in that file the way `harness trust` does. The state directory is the scratch copy's, never the real home.
+
+use std::sync::OnceLock;
+
+use crate::defaults;
+
+const CHILD: &str = "AH_TEST_ORCA_CHILD";
+
+/// Call first in a test that needs Orca active. In the test process it runs the same test in a child with Orca active and trusted,
+/// asserts the child passed and returns `false` (the caller returns); in the child it trusts the owner's file and returns `true`.
+pub(crate) fn activate_orca() -> bool {
+    if std::env::var_os(CHILD).is_some() {
+        defaults::init().unwrap();
+        let registry = crate::harness::load::current();
+        let orca = registry.get("orca").expect("orca loads from the owner's file");
+        assert!(orca.file.harness.active && orca.layer == crate::harness::load::Layer::Edited, "the owner's file is the active layer");
+        crate::harness::safety::trust(orca).unwrap();
+        assert!(crate::harness::safety::trusted(crate::harness::load::current().get("orca").unwrap()), "the owner's record trusts it");
+        return true;
+    }
+    static ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
+    let scratch = ROOT.get_or_init(|| {
+        defaults::init().unwrap();
+        let shipped = defaults::root().expect("a plugin root");
+        let scratch = crate::testtmp::path(format!("orca-owner-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).unwrap();
+        let copied = std::process::Command::new("cp").arg("-R").arg(format!("{}/.", shipped.display())).arg(&scratch).status().unwrap();
+        assert!(copied.success(), "copy the plugin root");
+        let (edited, _) = crate::harness::load::dirs(&scratch);
+        let file = edited.join(format!("orca{}", defaults::text("harness.file_ext")));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\nactive = false\n"), "the shipped orca.toml is inactive");
+        std::fs::write(&file, text.replacen("\nactive = false\n", "\nactive = true\n", 1)).unwrap();
+        scratch
+    });
+    let name = std::thread::current().name().expect("a named test thread").to_string();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+        .env(CHILD, "1")
+        .env("AH_ENGINE_PLUGIN_ROOT", scratch)
+        .env("AH_ENGINE_DIR", scratch.join("state"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{name} with orca active:\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    /// The shipped files, read on their own (no process-wide state), resolve Orca as inactive: nothing detects or runs it.
+    #[test]
+    fn the_shipped_default_resolves_orca_as_inactive() {
+        crate::defaults::init().unwrap();
+        let shipped = crate::repo::root().join("../plugins/anti-hall");
+        let registry = crate::harness::load::load_from(&shipped, None);
+        let orca = registry.get("orca").expect("orca ships");
+        assert!(!orca.file.harness.active, "orca.toml ships inactive");
+        let env: crate::harness::detect::EnvMap = [("ORCA_AGENT_SESSION_ID".to_string(), "s".to_string()), ("ORCA_TERMINAL_HANDLE".to_string(), "t".to_string())].into();
+        assert!(!matches!(crate::harness::detect::resolve(&registry, &env), crate::harness::detect::Resolution::Use(n) if n == "orca"));
+    }
+}

@@ -1639,6 +1639,9 @@ mod tests {
     /// the target descriptor at register time; none recorded is refused too. Any other harness is not held by it.
     #[test]
     fn an_orca_pull_refuses_a_mailbox_that_is_not_the_one_recorded_at_register_time() {
+        if !crate::testorca::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
         crate::defaults::init().unwrap();
         let handle = defaults::text("mesh_write.field_mailbox_handle");
         let ensured = |recorded: Option<&str>| {
@@ -1675,6 +1678,9 @@ mod tests {
 
     #[test]
     fn from_only_pull_rows_keep_devswarm_fallback_and_orca_wake_provenance() {
+        if !crate::testorca::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
         crate::defaults::init().unwrap();
         for null_branch in [false, true] {
             for orca in [false, true] {
@@ -1720,6 +1726,9 @@ mod tests {
 
     #[test]
     fn pull_imports_one_orca_message_for_chat_and_terminal_and_replays_raw_wal() {
+        if !crate::testorca::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
         crate::defaults::init().unwrap();
         for (field, mailbox) in [("ORCA_AGENT_SESSION_ID", "chat-import"), ("ORCA_TERMINAL_HANDLE", "terminal-import")] {
             let mut inv = count_inv(
@@ -1792,6 +1801,9 @@ mod tests {
 
     #[test]
     fn orca_failed_peeks_never_capture_error_batches() {
+        if !crate::testorca::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
         crate::defaults::init().unwrap();
         let valid = r#"{"ok":true,"result":{"messages":[{"id":99,"type":"message","body":"valid mail","from":"sender-session"}]}}"#;
         let error = r#"{"ok":false,"error":{"code":"runtime_unavailable"}}"#;
@@ -1820,6 +1832,9 @@ mod tests {
 
     #[test]
     fn orca_replay_quarantines_host_errors_and_imports_the_next_batch() {
+        if !crate::testorca::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
         crate::defaults::init().unwrap();
         for pending in [false, true] {
             let mut inv = count_inv(&format!("error-before-valid-{pending}"), "orca", "#!/bin/sh\nexit 9\n");
@@ -1903,6 +1918,9 @@ mod tests {
 
     #[test]
     fn orca_pull_normalization_reads_the_harness_source_field_map() {
+        if !crate::testorca::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
         crate::defaults::init().unwrap();
         let mut inv = count_inv("configured-fields", "orca", "#!/bin/sh\nexit 1\n");
         inv.env.insert("ORCA_TERMINAL_HANDLE".into(), "terminal".into());
@@ -1922,6 +1940,9 @@ mod tests {
 
     #[test]
     fn orca_pull_mailbox_prefers_the_first_declared_identity() {
+        if !crate::testorca::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
         crate::defaults::init().unwrap();
         let mut inv = count_inv(
             "mailbox-precedence",
@@ -1937,6 +1958,9 @@ mod tests {
 
     #[test]
     fn pull_count_binds_orca_chat_and_terminal_mailboxes_and_reads_the_derived_count() {
+        if !crate::testorca::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
         crate::defaults::init().unwrap();
         for (field, mailbox, argv) in [
             ("ORCA_AGENT_SESSION_ID", "chat-17", "orchestration check --peek --terminal chat-17 --json"),
@@ -1970,6 +1994,9 @@ mod tests {
 
     #[test]
     fn pull_count_refuses_an_orca_caller_without_a_mailbox() {
+        if !crate::testorca::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
         crate::defaults::init().unwrap();
         let mut inv = count_inv("missing-mailbox", "orca", "#!/bin/sh\nexit 99\n");
         inv.env.insert("ORCA_STRUCTURED_SESSION".into(), "1".into());

@@ -1221,6 +1221,9 @@ mod tests {
     /// no-harness callers keep exactly `!child` as their Primary answer (the DevSwarm parity of every site that asks).
     #[test]
     fn an_unresolved_orca_role_is_never_primary_and_devswarm_keeps_not_child_as_primary() {
+        if !crate::testorca::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
         defaults::init().unwrap();
         let env = |pairs: &[(&str, &str)]| -> Env { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
         // a test build never reaches the real Orca host, so its lookup cannot answer
