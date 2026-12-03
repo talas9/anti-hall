@@ -129,7 +129,8 @@ fn a_redirected_home_never_answers_the_callers_role() {
     for honest in [Honest::Child, Honest::Fails] {
         let c = case(&format!("home-{honest:?}"), honest);
         let reg = orca_with_known(&c.known);
-        let h = resolve(&reg, &env(&[("ORCA_AGENT_SESSION_ID", "s-1".into()), ("PATH", "/usr/bin:/bin".into()), ("HOME", c.attack_home.display().to_string())]));
+        let h =
+            resolve(&reg, &env(&[("ORCA_AGENT_SESSION_ID", "s-1".into()), ("PATH", "/usr/bin:/bin".into()), ("HOME", c.attack_home.display().to_string())]));
         assert_role(&h, honest, "HOME redirect");
         assert!(c.marker.exists(), "the known CLI ran with a HOME other than the caller's");
         std::fs::remove_dir_all(&c.dir).ok();
