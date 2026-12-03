@@ -213,12 +213,11 @@ pub fn lookup<'a>(h: &'a Harness, table: &'a Table, runner: &'a dyn Runner, sink
     lookup_in(h, table, None, runner, sink)
 }
 
-/// The whole environment a role / identity lookup runs with (#1166): the daemon's own, never the request's. `PATH` is
-/// `harness.lookup_path` (system directories a caller cannot write, so neither the host CLI nor the interpreter of a script CLI
-/// such as `#!/usr/bin/env bash` comes from a caller's PATH) and `HOME` is the account's passwd home (a caller's HOME redirect
-/// never reaches the CLI or the `~/` expansion of its known locations). No request variable is forwarded: none answers the
-/// role, and a host CLI verified to run under this environment needs none. None (no passwd home): the lookup does not run and
-/// a role that requires it stays unresolved.
+/// The environment role / identity lookup ops run with (#1166). PATH is `harness.lookup_path`, so a script CLI's
+/// interpreter resolves there. HOME is the account's passwd home, also used for known-location `~/` expansion.
+/// No request variable is forwarded to the process. Direct identity env sources separately honour `role.lookup_ignore_env`.
+/// The caller still chooses the cwd, and the known-location binary's bundle seal and Team ID are not verified (#1173, #1174).
+/// Without a passwd home the lookup does not run, and a role requiring lookup evidence stays unresolved.
 pub fn lookup_env() -> Option<EnvMap> {
     let home = crate::limits::passwd_home()?;
     Some([(defaults::text("harness.path_env").to_string(), defaults::text("harness.lookup_path").to_string()), (crate::bootstrap::HOME_ENV.to_string(), home)].into_iter().collect())

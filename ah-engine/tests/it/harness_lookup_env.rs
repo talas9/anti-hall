@@ -155,6 +155,18 @@ fn a_missing_known_host_cli_leaves_the_role_unresolved() {
     std::fs::remove_dir_all(&c.dir).ok();
 }
 
+/// The caller's worktree variable is denied as an identity source, including the mesh digest.
+#[test]
+fn a_forged_worktree_env_never_answers_identity() {
+    let c = case("worktree-id", Honest::Child);
+    let reg = orca_with_known(&c.known);
+    let h = resolve(&reg, &env(&[("ORCA_AGENT_SESSION_ID", "s-1".into()), ("ORCA_WORKTREE_ID", "OTHER_WORKTREE".into())]));
+    assert_role(&h, Honest::Child, "forged worktree id");
+    assert_eq!(h.identity["mesh_workspace_id"].as_deref(), Some(ah_engine::harness::load::sha256_hex(b"repo::/child").as_str()));
+    assert_eq!(h.identity["worktree_id"].as_deref(), Some("repo::/child"));
+    assert!(c.marker.exists(), "the pinned lookup answered identity");
+}
+
 /// DevSwarm answers its role from the request environment alone: no lookup runs, whatever sits on the caller's PATH, and its
 /// child / Primary answers are unchanged.
 #[test]

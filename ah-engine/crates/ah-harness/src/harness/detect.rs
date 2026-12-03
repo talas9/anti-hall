@@ -174,9 +174,9 @@ fn value_text(v: &Value) -> Option<String> {
     }
 }
 
-fn source_value(s: &Source, env: &EnvMap, lookup: Lookup<'_>) -> Option<String> {
+fn source_value(s: &Source, env: &EnvMap, ignored_env: &[String], lookup: Lookup<'_>) -> Option<String> {
     if let Some(k) = &s.env {
-        match env.get(k) {
+        match env.get(k).filter(|_| !ignored_env.contains(k)) {
             Some(v) if !v.trim().is_empty() => return Some(v.clone()),
             Some(_) if s.empty_means.is_some() => return s.empty_means.clone(),
             _ => {}
@@ -197,7 +197,7 @@ pub fn identity(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> std::collections:
     f.identity
         .iter()
         .map(|(k, s)| {
-            let value = source_value(s, env, lookup).map(|value| match s.encoding {
+            let value = source_value(s, env, &f.role.lookup_ignore_env, lookup).map(|value| match s.encoding {
                 Some(super::schema::IdentityEncoding::Sha256) => super::load::sha256_hex(value.as_bytes()),
                 None => value,
             });
