@@ -545,7 +545,7 @@ fn settings_tunables_lists_every_shipped_default_key() {
     let bin = env!("CARGO_BIN_EXE_ah-engine");
     // hermetic: a clean environment with an isolated HOME and state dir, so the result never depends on the real ~/.anti-hall
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-tunables-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir); // this test owns the directory: start from a fresh one, never a PID-reused leftover
+    std::fs::remove_dir_all(&dir).ok(); // this test owns the directory: start from a fresh one, never a PID-reused leftover
     std::fs::create_dir_all(dir.join("home")).unwrap();
     let go = |a: &[&str]| {
         let o = Command::new(bin).args(a).env_clear().env("PATH", std::env::var("PATH").unwrap_or_default()).env("HOME", dir.join("home")).env("AH_ENGINE_DIR", dir.join("state")).env("AH_ENGINE_NOSPAWN", "1").env("AH_ENGINE_PLUGIN_ROOT", plugin()).current_dir(&dir).output().unwrap();
