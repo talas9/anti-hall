@@ -1183,3 +1183,22 @@ fn child_gate_path_search_skips_a_relative_component_even_when_it_holds_the_cli(
     let out = w.child_stop_path(&format!("{rel}:{dir}"), &[]);
     assert_eq!(native_verdict(&w, &out), "unread", "the absolute entry after it still serves: {out}");
 }
+
+/// A candidate on the PATH that is no regular file (a directory, a dangling link) is skipped and the search goes on to a runnable CLI
+/// after it, as the engine's own search does: the count comes from the CLI, never an unknown count without running it.
+#[test]
+fn child_gate_path_search_goes_past_a_directory_and_a_dangling_link_to_a_runnable_cli() {
+    let w = World::new("native-path-nonfile");
+    let isdir = w.home.join("stub-isdir");
+    std::fs::create_dir_all(isdir.join("hivecontrol")).unwrap();
+    let dangling = w.home.join("stub-dangling");
+    std::fs::create_dir_all(&dangling).unwrap();
+    std::os::unix::fs::symlink(w.home.join("no-such-target"), dangling.join("hivecontrol")).unwrap();
+    let good = w.stub_dir("nonfile-good", "printf '{\"count\":3}'");
+    let path = format!("{}:{}:{good}", isdir.display(), dangling.display());
+    let out = w.child_stop_path(&path, &[]);
+    assert_eq!(native_verdict(&w, &out), "unread", "the CLI after the non-files runs and its count decides: {out}");
+    // with no runnable CLI after them the answer is absent (nothing native to wait for), as for any PATH without one
+    let out = w.child_stop_path(&format!("{}:{}", isdir.display(), dangling.display()), &[]);
+    assert_eq!(native_verdict(&w, &out), "none", "only non-files on the PATH: absent: {out}");
+}

@@ -412,8 +412,8 @@ function cgNative(ctx) {
   return cgNativeCount(ctx, r.status, r.raw);
 }
 
-// The PATH search for the probe program, as Node's spawn does it: undefined when a candidate is found (go on and run the probe), else the
-// answer ('absent', or null for a candidate that is no regular file; a PATH the engine cannot search exactly is counted).
+// The PATH search for the probe program, as the engine's own search does it: undefined when a candidate is found (go on and run the probe), else the
+// answer ('absent' when no entry holds a regular file of that name).
 function cgNativePath(ctx) {
   var path = ah.env.get(ah.cfg('devswarm_gates.cg_path_env')), prog = ah.cfg('devswarm_gates.cg_probe_program');
   if (path === null || path === '') { ah.unable('devswarm-child-gate:no_path'); ctx.native = 'absent'; return ctx.native; } // nothing to search: no hivecontrol
@@ -422,11 +422,9 @@ function cgNativePath(ctx) {
   var dirs = path.split(':').filter(function (d) { if (d === '') return false; if (d.charAt(0) === '/') return true; ah.unable('devswarm-child-gate:path_entry'); return false; });
   var found = false;
   for (var i = 0; i < dirs.length && !found; i++) {
-    var c = dirs[i] + '/' + prog;
-    if (ah.fs.lstat(c) === null) continue;
-    // a candidate that is there but no regular file (a directory, a dangling link): Node's spawn reads it as EACCES, an unknown count
-    if (!ah.fs.isFile(c)) { ah.unable('devswarm-child-gate:probe_not_file'); ctx.native = null; return null; }
-    found = true;
+    // a candidate that is no regular file (a directory, a dangling link, an unreadable entry) is skipped and the search goes on, as the
+    // engine's own search does (it takes the first regular file); isFile follows links like that search's metadata check
+    if (ah.fs.isFile(dirs[i] + '/' + prog)) found = true;
   }
   if (!found) { ctx.native = 'absent'; return ctx.native; }
   return undefined;
