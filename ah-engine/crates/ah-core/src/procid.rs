@@ -3,7 +3,7 @@
 //! [`signal_verified`] delivers a signal only to the generation a caller's check accepted.
 //!
 //! Linux: `/proc/<pid>/stat` field 22 (start time in clock ticks since boot), `/proc/<pid>/exe`, and a pidfd (`pidfd_open` +
-//! `pidfd_send_signal`) so the process checked is the process signalled. macOS: `proc_pidinfo(PROC_PIDTBSDINFO)` start time in
+//! `pidfd_send_signal`) so the process checked is the process signalled. macOS: `sysctl(KERN_PROC_PID)` start time in
 //! microseconds, `proc_pidpath`; there is no process handle, so the check runs immediately before `kill(2)`. The window between the
 //! two is not bounded in time (the thread can be descheduled in it), but a wrong signal also needs the verified daemon to exit AND
 //! its pid to be handed out again inside that window.
@@ -73,30 +73,56 @@ pub fn exe(_pid: u32) -> Option<PathBuf> {
     None
 }
 
-/// The parent and start time of `pid` from ONE system read, so both name the same process generation. `None` when the process is
-/// gone or the system will not say.
-#[cfg(target_os = "linux")]
-pub fn bsd(pid: u32) -> Option<Hop> {
-    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    crate::procwatch::table::parse_proc_stat(&text).map(|f| Hop { ppid: f.1, start: f.4 })
-}
-
-/// The parent and start time of `pid` from ONE `proc_pidinfo(PROC_PIDTBSDINFO)` call, so both name the same process generation.
+/// The parent and start time of `pid` from one system read. Both fields name the same generation.
 /// `None` when the process is gone or the system will not say.
-#[cfg(target_os = "macos")]
 pub fn bsd(pid: u32) -> Option<Hop> {
-    // SAFETY: a zeroed proc_bsdinfo is a valid value of the plain C struct.
-    let mut bsd: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-    // SAFETY: `bsd` is a live, writable struct of the flavour and size passed.
-    let rc = unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&mut bsd as *mut libc::proc_bsdinfo).cast(), size) };
-    (rc == size).then(|| Hop { ppid: bsd.pbi_ppid, start: bsd.pbi_start_tvsec.saturating_mul(1_000_000).saturating_add(bsd.pbi_start_tvusec) })
+    read_hop(pid).ok()
 }
 
-/// No process information on other systems.
+#[cfg(target_os = "linux")]
+fn read_hop(pid: u32) -> Result<Hop, UnknownReason> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).map_err(|e| match e.raw_os_error() {
+        Some(libc::ENOENT | libc::ESRCH) => UnknownReason::Vanished,
+        _ => UnknownReason::Unreadable,
+    })?;
+    crate::procwatch::table::parse_proc_stat(&text).map(|f| Hop { ppid: f.1, start: f.4 }).ok_or(UnknownReason::Unreadable)
+}
+
+/// KERN_PROC_PID is readable across user boundaries, including Terminal's root-owned login hop.
+/// The SDK-backed shim extracts kinfo_proc fields without duplicating its platform-dependent layout.
+#[cfg(target_os = "macos")]
+fn read_hop(pid: u32) -> Result<Hop, UnknownReason> {
+    unsafe extern "C" {
+        fn ah_proc_hop(mib: *mut libc::c_int, count: libc::c_uint, ppid: *mut libc::pid_t, sec: *mut i64, usec: *mut i64) -> libc::c_int;
+    }
+    let pid = libc::pid_t::try_from(pid).map_err(|_| UnknownReason::Unreadable)?;
+    let mut mib = [
+        crate::defaults::num("mesh_identity.agent_ancestor_ctl_kern") as libc::c_int,
+        crate::defaults::num("mesh_identity.agent_ancestor_kern_proc") as libc::c_int,
+        crate::defaults::num("mesh_identity.agent_ancestor_kern_proc_pid") as libc::c_int,
+        pid,
+    ];
+    let (mut ppid, mut sec, mut usec) = (0, 0, 0);
+    // SAFETY: the MIB and all output pointers are live and writable with the C signature's types.
+    let rc = unsafe { ah_proc_hop(mib.as_mut_ptr(), mib.len() as libc::c_uint, &mut ppid, &mut sec, &mut usec) };
+    if rc != 0 {
+        return Err(hop_error(rc));
+    }
+    let ppid = u32::try_from(ppid).map_err(|_| UnknownReason::Unreadable)?;
+    let sec = u64::try_from(sec).map_err(|_| UnknownReason::Unreadable)?;
+    let usec = u64::try_from(usec).map_err(|_| UnknownReason::Unreadable)?;
+    let start = sec.checked_mul(1_000_000).and_then(|s| s.checked_add(usec)).ok_or(UnknownReason::Unreadable)?;
+    Ok(Hop { ppid, start })
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn hop_error(errno: libc::c_int) -> UnknownReason {
+    if errno == libc::ESRCH { UnknownReason::Vanished } else { UnknownReason::Unreadable }
+}
+
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub fn bsd(_pid: u32) -> Option<Hop> {
-    None
+fn read_hop(_pid: u32) -> Result<Hop, UnknownReason> {
+    Err(UnknownReason::Unreadable)
 }
 
 /// One hop of an ancestry walk: a process's parent and its start time (the generation, as [`start`] gives it), read together.
@@ -140,7 +166,7 @@ pub enum AgentEvidence {
 pub enum UnknownReason {
     /// The configured hop limit was reached before init/launchd.
     Depth,
-    /// An existing ancestor's executable and arguments could not be read.
+    /// An existing ancestor's process information or executable and arguments could not be read.
     Unreadable,
     /// A generation changed or the parent started after its child.
     Reused,
@@ -168,11 +194,16 @@ impl Classification {
 
 /// Classify one process by executable paths, signing identity, and program/script arguments.
 pub fn classify_process(p: &Probe) -> Classification {
+    classify_process_with_case(p, crate::defaults::raw("mesh_identity.agent_ancestor_names_case_insensitive").as_bool() == Some(true))
+}
+
+fn classify_process_with_case(p: &Probe, case_insensitive: bool) -> Classification {
     let names = crate::defaults::list("mesh_identity.agent_ancestor_names");
     let patterns = crate::defaults::list("mesh_identity.agent_ancestor_path_patterns");
     let base = |s: &str| std::path::Path::new(s).file_name().map(|n| n.to_string_lossy().into_owned());
     let path_matches = |s: &str| patterns.iter().any(|pat| s.contains(pat));
-    let marks = |s: &str| base(s).is_some_and(|b| names.contains(&b.as_str())) || path_matches(s);
+    let marks =
+        |s: &str| base(s).is_some_and(|b| names.iter().any(|name| if case_insensitive { b.eq_ignore_ascii_case(name) } else { b == *name })) || path_matches(s);
     let signed =
         p.team.as_deref().zip(p.signing_id.as_deref()).is_some_and(|(team, id)| {
             crate::defaults::raw("mesh_identity.agent_ancestor_signing_ids").get(team).is_some_and(|ids| ids.strings().contains(&id))
@@ -293,12 +324,16 @@ pub fn agent_ancestor() -> bool {
 
 /// The real ancestry walk of this process, whatever the isolation (the live opt-in test asks it directly).
 fn live_agent_ancestor() -> bool {
-    walk_ancestry(std::process::id(), &bsd, &probe)
+    classify_ancestry_read(std::process::id(), &read_hop, &probe).is_agent()
 }
 
 /// Walk the caller's ancestry and count each incomplete result by its reason. Reaching pid 1 is legitimate for a terminal or
 /// daemon launched by init/launchd. A detached or reparented process also reaches it: the V15 residual is tracked in #1141.
 pub fn classify_ancestry(start: u32, info: &dyn Fn(u32) -> Option<Hop>, probe: &dyn Fn(u32) -> Option<Probe>) -> Classification {
+    classify_ancestry_read(start, &|pid| info(pid).ok_or(UnknownReason::Vanished), probe)
+}
+
+fn classify_ancestry_read(start: u32, info: &dyn Fn(u32) -> Result<Hop, UnknownReason>, probe: &dyn Fn(u32) -> Option<Probe>) -> Classification {
     let verdict = walk_classified(start, info, probe);
     if let Classification::Unknown(reason) = verdict {
         let label = match reason {
@@ -312,8 +347,11 @@ pub fn classify_ancestry(start: u32, info: &dyn Fn(u32) -> Option<Hop>, probe: &
     verdict
 }
 
-fn walk_classified(start: u32, info: &dyn Fn(u32) -> Option<Hop>, probe: &dyn Fn(u32) -> Option<Probe>) -> Classification {
-    let Some(mut child) = info(start) else { return Classification::Unknown(UnknownReason::Vanished) };
+fn walk_classified(start: u32, info: &dyn Fn(u32) -> Result<Hop, UnknownReason>, probe: &dyn Fn(u32) -> Option<Probe>) -> Classification {
+    let mut child = match info(start) {
+        Ok(hop) => hop,
+        Err(reason) => return Classification::Unknown(reason),
+    };
     for _ in 0..crate::defaults::num("mesh_identity.agent_ancestor_depth") {
         let next = child.ppid;
         if next == 1 {
@@ -322,12 +360,18 @@ fn walk_classified(start: u32, info: &dyn Fn(u32) -> Option<Hop>, probe: &dyn Fn
         if next == 0 {
             return Classification::Unknown(UnknownReason::Vanished);
         }
-        let Some(before) = info(next) else { return Classification::Unknown(UnknownReason::Vanished) };
+        let before = match info(next) {
+            Ok(hop) => hop,
+            Err(reason) => return Classification::Unknown(reason),
+        };
         if before.start > child.start {
             return Classification::Unknown(UnknownReason::Reused);
         }
         let seen = probe(next);
-        let Some(after) = info(next) else { return Classification::Unknown(UnknownReason::Vanished) };
+        let after = match info(next) {
+            Ok(hop) => hop,
+            Err(reason) => return Classification::Unknown(reason),
+        };
         if after.start != before.start {
             return Classification::Unknown(UnknownReason::Reused);
         }
@@ -498,7 +542,7 @@ mod tests {
     #[test]
     fn signing_requires_both_team_and_cli_identifier() {
         crate::defaults::init().unwrap();
-        for (team, id) in [("Q6L2SF6YDW", "com.anthropic.claude-code"), ("2DC432GLL2", "codex")] {
+        for (team, id) in [("Q6L2SF6YDW", "com.anthropic.claude-code"), ("2DC432GLL2", "codex"), ("2DC432GLL2", "com.openai.codex")] {
             let signed = Probe { team: Some(team.into()), signing_id: Some(id.into()), ..at("/renamed/program") };
             assert_eq!(classify_process(&signed), Classification::Agent(AgentEvidence::Signed));
         }
@@ -511,6 +555,69 @@ mod tests {
             let other = Probe { team: Some(team.into()), signing_id: id.map(str::to_string), ..at("/renamed/program") };
             assert_eq!(classify_process(&other), Classification::NotAgent, "{team} {id:?}");
         }
+    }
+
+    #[test]
+    fn configured_basename_case_matching() {
+        crate::defaults::init().unwrap();
+        assert_eq!(crate::defaults::raw("mesh_identity.agent_ancestor_names_case_insensitive").as_bool(), Some(true));
+        let desktop = at("/Applications/Codex.app/Contents/MacOS/Codex");
+        assert_eq!(classify_process(&desktop), Classification::Agent(AgentEvidence::Path));
+        assert_eq!(classify_process_with_case(&desktop, false), Classification::NotAgent);
+        assert_eq!(classify_process_with_case(&at("/usr/bin/codex"), false), Classification::Agent(AgentEvidence::Path));
+        assert_eq!(classify_process(&at("/x/CLAUDE/versions/2.1.335")), Classification::NotAgent);
+        let signing_case = Probe { team: Some("2DC432GLL2".into()), signing_id: Some("COM.OPENAI.CODEX".into()), ..at("/renamed/program") };
+        assert_eq!(classify_process(&signing_case), Classification::NotAgent);
+    }
+
+    #[test]
+    fn alive_but_unreadable_hop_is_unreadable() {
+        crate::defaults::init().unwrap();
+        assert_eq!(hop_error(libc::EPERM), UnknownReason::Unreadable);
+        assert_eq!(hop_error(libc::EACCES), UnknownReason::Unreadable);
+        assert_eq!(hop_error(libc::ESRCH), UnknownReason::Vanished);
+        let clean = |_: u32| Some(at("/bin/zsh"));
+        let unreadable = |pid: u32| if pid == 100 { Ok(Hop { ppid: 90, start: 5 }) } else { Err(hop_error(libc::EPERM)) };
+        assert_eq!(classify_ancestry_read(100, &unreadable, &clean), Classification::Unknown(UnknownReason::Unreadable));
+        let after = std::cell::Cell::new(false);
+        let unreadable_after = |pid: u32| match pid {
+            100 => Ok(Hop { ppid: 90, start: 5 }),
+            90 if !after.replace(true) => Ok(Hop { ppid: 1, start: 4 }),
+            _ => Err(hop_error(libc::EPERM)),
+        };
+        assert_eq!(classify_ancestry_read(100, &unreadable_after, &clean), Classification::Unknown(UnknownReason::Unreadable));
+        assert_eq!(classify_ancestry_read(100, &|_| Err(hop_error(libc::EPERM)), &clean), Classification::Unknown(UnknownReason::Unreadable));
+    }
+
+    /// Reads root-owned processes through the same probe used by the live ancestry walk.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_root_hops_are_readable() {
+        crate::defaults::init().unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as u64;
+        let launchd = bsd(1).expect("root launchd must be readable");
+        assert_eq!(launchd.ppid, 0);
+        assert!((1..=now).contains(&launchd.start));
+        assert_eq!(read_hop(i32::MAX as u32), Err(UnknownReason::Vanished), "zero-length sysctl result is a vanished pid");
+        let out = std::process::Command::new("/bin/ps").args(["-axo", "pid=,uid=,comm="]).output().unwrap();
+        assert!(out.status.success());
+        for row in String::from_utf8_lossy(&out.stdout).lines() {
+            let mut fields = row.split_whitespace();
+            let (Some(pid), Some("0"), Some("/usr/bin/login")) = (fields.next(), fields.next(), fields.next()) else { continue };
+            let pid = pid.parse().unwrap();
+            let login = bsd(pid).expect("live root login must be readable");
+            assert!(login.ppid > 0 && login.ppid != pid);
+            assert!((launchd.start..=now).contains(&login.start));
+        }
+    }
+
+    /// Opt-in owner proof: run the test binary directly from a plain owner Terminal shell.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "live: run directly from an owner Terminal shell, outside an agent harness"]
+    fn live_owner_terminal_chain_is_not_agent() {
+        crate::defaults::init().unwrap();
+        assert_eq!(classify_ancestry_read(std::process::id(), &read_hop, &probe), Classification::NotAgent);
     }
 
     #[test]

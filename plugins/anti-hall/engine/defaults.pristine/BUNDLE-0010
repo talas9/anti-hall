@@ -2193,7 +2193,7 @@ doc = "Sends stored as an explicit ack (chat_kind = ack)."
 value = { kind = "counter", unit = "messages", labels = [] }
 |AH-END
 |AH-ENTRY-0
-mesh_identity.toml	9833	7671d17a522a5f047f0ae17393ad5477caddc739eb71e2957c343673c0d58006
+mesh_identity.toml	10635	46f5d8f23becffb1998cba5e195a53a7fe7c051cc54b351df0c0db53d2903549
 # ah-engine shipped defaults for mesh sender identities (GH #845, owner 2026-11-28). Format: see the header of engine.toml.
 #
 # The owner writes to the mesh as `admin` (a human) and anti-hall's own messages go out as `ah-engine` (a proxy acting on the
@@ -2224,13 +2224,29 @@ value = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAU
 doc = "Executable names of an agent harness (Claude Code, Codex), matched against the basename of an ancestor's resolved path, its exec path (the path it was started through, before symlinks) and argv[0]. A caller with an agent ancestor (by name, `agent_ancestor_path_patterns` or `agent_ancestor_signing_ids`) is an agent, whatever its environment says (`env -i` strips the markers, not the parentage): it is refused when it declares an identity, and the owner-verb lock holds. A name alone misses a native Claude install, whose resolved executable is named after its version (#1165)."
 value = ["claude", "codex"]
 
+[mesh_identity.agent_ancestor_names_case_insensitive]
+doc = "Match agent_ancestor_names against executable basenames using ASCII case-insensitive comparison (Codex matches codex). Set false for exact case. Path substrings and signing identities retain exact case."
+value = true
+
+[mesh_identity.agent_ancestor_ctl_kern]
+doc = "macOS sysctl CTL_KERN selector from sys/sysctl.h, used to read process ancestry across user boundaries."
+value = 1
+
+[mesh_identity.agent_ancestor_kern_proc]
+doc = "macOS sysctl KERN_PROC selector from sys/sysctl.h, returning kinfo_proc records."
+value = 14
+
+[mesh_identity.agent_ancestor_kern_proc_pid]
+doc = "macOS sysctl KERN_PROC_PID selector from sys/sysctl.h, returning the specified pid's kinfo_proc (parent and start time)."
+value = 1
+
 [mesh_identity.agent_ancestor_path_patterns]
 doc = "Substrings of an agent harness's install path, matched against an ancestor's resolved path, exec path and first `agent_ancestor_argv_count` arguments: the native Claude install's versions directory (`~/.local/share/claude/versions/<version>`), and the npm packages of Claude Code and Codex (run as `node <package>/...`, so only the script argument names them)."
 value = ["/claude/versions/", "/@anthropic-ai/claude-code/", "/@openai/codex/"]
 
 [mesh_identity.agent_ancestor_signing_ids]
-doc = "Allowed signing identifiers per Team ID, both read from the running process with csops. Claude Desktop shares Anthropic's team but has a different identifier and does not match. Codex verified live with codesign -dv on the Homebrew 0.172.0 binary."
-value = { Q6L2SF6YDW = ["com.anthropic.claude-code"], "2DC432GLL2" = ["codex"] }
+doc = "Allowed signing identifiers per Team ID, both read from the running process with csops. Claude Desktop shares Anthropic's team but has a different identifier and does not match. Codex CLI uses codex and Codex desktop uses com.openai.codex with team 2DC432GLL2."
+value = { Q6L2SF6YDW = ["com.anthropic.claude-code"], "2DC432GLL2" = ["codex", "com.openai.codex"] }
 
 [mesh_identity.agent_ancestor_cs_op_identity]
 doc = "CS_OPS_IDENTITY from Apple's xnu bsd/sys/codesign.h (11, get codesign identity). Current Xcode SDK omits codesign.h; verified against apple-oss-distributions/xnu."
