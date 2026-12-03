@@ -158,10 +158,10 @@ pub fn parse(f: &File, p: &Parse, stdout: &str) -> Result<Parsed, String> {
     match p.format {
         Format::Json => {
             let doc: Value = serde_json::from_str(stdout.trim()).map_err(|e| e.to_string())?;
-            if let (true, Some(k)) = (p.strict_rows, p.ok_when.as_deref()) {
-                if !matches!(first(&doc, k), Some(Value::Bool(_))) {
-                    return Err(defaults::render("harness.err_ok_not_bool", &[("path", &k)]));
-                }
+            if let (true, Some(k)) = (p.strict_rows, p.ok_when.as_deref())
+                && !matches!(first(&doc, k), Some(Value::Bool(_)))
+            {
+                return Err(defaults::render("harness.err_ok_not_bool", &[("path", &k)]));
             }
             let rows = match p.rows.as_deref() {
                 Some(r) if p.strict_rows => at_checked(&doc, r)?,
