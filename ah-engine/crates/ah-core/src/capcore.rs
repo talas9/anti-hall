@@ -475,9 +475,6 @@ pub fn capacity_script(
                         return held(name);
                     }
                 }
-                if norm.as_ref().is_some_and(|nb| nb.wrapper_unsure || nb.wrapper_reads.iter().any(|command| !capacity_read_only(cfg, command))) {
-                    return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
-                }
                 // #969 review: an engine call in the script is held as one at the top level is (engine-unlisted): unless the whole body
                 // is a list the parsed read exemption passes (`ah-engine status` and plain reads); only a command word counts
                 let unlisted = cfg.get("parsed").and_then(|p| p.get("unlisted_rule")).and_then(|v| v.as_str()).unwrap_or_default();
@@ -487,6 +484,9 @@ pub fn capacity_script(
                     && !capacity_parsed_read(cfg, &body, ncfg, env)
                 {
                     return held(unlisted);
+                }
+                if norm.as_ref().is_some_and(|nb| nb.wrapper_unsure || nb.wrapper_reads.iter().any(|command| !capacity_read_only(cfg, command))) {
+                    return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
                 }
                 // the scripts this one runs (`source ./lib.sh`, `sh other.sh`), read from the same directories the shell reads them from
                 if depth < int("depth") {

@@ -994,11 +994,6 @@ impl L {
                             return held(name);
                         }
                     }
-                    if norm.as_ref().is_some_and(|nb| {
-                        nb.wrapper_unsure || nb.wrapper_reads.iter().any(|command| !self.capacity_read_only(cfg, command))
-                    }) {
-                        return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
-                    }
                     // #969 review: an engine call in the script is held as one at the top level is (engine-unlisted), unless the
                     // whole body is a list the parsed read exemption passes; only a command word counts
                     let unlisted = cfg
@@ -1016,6 +1011,11 @@ impl L {
                         && !self.capacity_parsed_read(cfg, &body, ncfg)
                     {
                         return held(unlisted);
+                    }
+                    if norm.as_ref().is_some_and(|nb| {
+                        nb.wrapper_unsure || nb.wrapper_reads.iter().any(|command| !self.capacity_read_only(cfg, command))
+                    }) {
+                        return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
                     }
                     // the scripts this one runs (`source ./lib.sh`, `sh other.sh`)
                     if depth < int("depth") {
