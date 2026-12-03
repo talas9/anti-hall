@@ -3,7 +3,7 @@
 //! `tasksProjectNative(home, session, storePath, planJson)` archives exact native records and maintains the backlog index.
 //! The caller ranks tasks and persists the backlog first. This primitive checks that persistence, takes the native list and
 //! per-task locks, and preserves complete JSON records by moving them into the project's archive. Native ID allocation uses
-//! the list's high-water mark, raised before any move, so later creates cannot reuse an archived task's ID.
+//! the list's high-water mark, raised before any move. Native allocator behavior is unverified, so restores also check collisions.
 use super::host::{lift_deadline, with_settings};
 use crate::defaults;
 use rquickjs::{Ctx, Function, Object};
@@ -204,7 +204,11 @@ fn archive(dir: &Path, target: &Path, raw: &str) -> Result<()> {
         return Err(native_message("archive_differs").into());
     }
     // Rename preserves every field and byte, including descriptions, dependencies and metadata absent from the window store.
+    let state = safe_join(out.parent().ok_or(native_message("archive_directory"))?, &[defaults::text("task_window.native_archive_state_file")], false)?;
+    // Invalidate old snapshots first. A failed cross-filesystem move keeps the native source intact and cannot expose a stale snapshot.
+    crate::atomic::write(&state, "").map_err(|e| e.to_string())?;
     std::fs::rename(target, &out).map_err(|e| e.to_string())?;
+    crate::atomic::write(&state, name).map_err(|e| e.to_string())?;
     std::fs::File::open(out.parent().ok_or(native_message("archive_directory"))?).and_then(|f| f.sync_all()).map_err(|e| e.to_string())
 }
 
@@ -223,7 +227,26 @@ fn check_index_owner(rec: &Value, owner: &str) -> Result<()> {
     Ok(())
 }
 
-fn archive_index(dir: &Path, archive_dir: &Path, id: &str, backlog_re: &regex::Regex, owner: &str) -> Result<()> {
+fn check_unowned_pending(rec: &Value) -> Result<()> {
+    if rec.get("status").and_then(Value::as_str) != Some(defaults::text("task_guard.pending_status"))
+        || rec.get("owner").is_some_and(|owner| !owner.is_string() || !owner.as_str().unwrap_or("").trim().is_empty())
+    {
+        return Err(native_message("task_not_owned").into());
+    }
+    Ok(())
+}
+
+fn check_index_session(rec: &Value, owner: &str, session: &str) -> Result<()> {
+    check_index_owner(rec, owner)?;
+    if rec.get("metadata").and_then(|m| m.get(defaults::text("task_window.native_store_owner_field"))).and_then(Value::as_str) != Some(owner)
+        || rec.get("metadata").and_then(|m| m.get("createdBy")).and_then(Value::as_str) != Some(session)
+    {
+        return Err(native_message("task_not_owned").into());
+    }
+    check_unowned_pending(rec)
+}
+
+fn archive_index(dir: &Path, archive_dir: &Path, id: &str, backlog_re: &regex::Regex, owner: &str, session: &str) -> Result<()> {
     let name = format!("{id}{}", defaults::text("taskstate.store_file_suffix"));
     let path = safe_join(dir, &[&name], false)?;
     let lock = task_lock(dir, &name)?;
@@ -232,7 +255,7 @@ fn archive_index(dir: &Path, archive_dir: &Path, id: &str, backlog_re: &regex::R
     if !rec.get("subject").and_then(Value::as_str).is_some_and(|s| backlog_re.is_match(s)) {
         return Err(native_message("index_changed").into());
     }
-    check_index_owner(&rec, owner)?;
+    check_index_session(&rec, owner, session)?;
     lock.refresh()?;
     archive(archive_dir, &path, &raw)
 }
@@ -248,7 +271,7 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
     }
     let store_path = Path::new(store_path);
     let store_parts = defaults::list("task_window.store_dir");
-    let filename = format!("{store_key}.json");
+    let filename = format!("{store_key}{}", defaults::text("taskstate.store_file_suffix"));
     let mut root = store_path;
     for _ in 0..=store_parts.len() {
         root = root.parent().ok_or(native_message("store_scope"))?;
@@ -277,7 +300,9 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
     for row in &plan.remove {
         numeric_id(&row.id)?;
         if !tasks.iter().any(|t| {
-            t.get("id").and_then(Value::as_str) == Some(row.id.as_str()) && t.get("state").and_then(Value::as_str) == Some(states.str_field("backlog"))
+            t.get("id").and_then(Value::as_str) == Some(row.id.as_str())
+                && t.get("state").and_then(Value::as_str) == Some(states.str_field("backlog"))
+                && t.get("createdBy").and_then(Value::as_str) == Some(session)
         }) {
             return Err(native_message("backlog_missing").into());
         }
@@ -289,11 +314,16 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
     let lock_name = format!("{}{}", defaults::text("task_window.native_lock_anchor"), defaults::text("task_window.native_lock_suffix"));
     let list_lock = Lock::acquire(&anchor, &safe_join(&dir, &[&lock_name], false)?)?;
     let owner = std::fs::canonicalize(store_path).map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+    let owner_file = safe_join(&dir, &[defaults::text("task_window.native_owner_file")], false)?;
+    if owner_file.exists() && read(&owner_file, defaults::num("task_window.store_max_bytes"))? != owner {
+        return Err("foreign_store".into());
+    }
     let suffix = defaults::text("taskstate.store_file_suffix");
     let backlog_re = regex::Regex::new(defaults::text("task_window.backlog_re")).map_err(|e| e.to_string())?;
     let mark = safe_join(&dir, &[defaults::text("task_window.native_highwatermark")], false)?;
     let mut high = if mark.exists() { numeric_id(read(&mark, defaults::num("taskstate.store_file_max_bytes"))?.trim())? } else { 0 };
     let mut index = None;
+    let mut index_mutable = true;
     let mut work_high = 0;
     let mut count = 0;
     for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
@@ -312,21 +342,36 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
         let rec: Value = serde_json::from_str(&read(&entry.path(), defaults::num("taskstate.store_file_max_bytes"))?).map_err(|e| e.to_string())?;
         if rec.get("subject").and_then(Value::as_str).is_some_and(|s| backlog_re.is_match(s)) {
             check_index_owner(&rec, &owner)?;
+            index_mutable = check_index_session(&rec, &owner, session).is_ok();
             if index.replace(name.to_string()).is_some() {
                 return Err(native_message("duplicate_index").into());
             }
-        } else if !plan.remove.iter().any(|row| row.id == name) {
-            work_high = work_high.max(numeric_id(name)?);
+        } else {
+            if !owner_file.exists()
+                && !tasks
+                    .iter()
+                    .any(|t| t.get("id").and_then(Value::as_str) == Some(name) && t.get("createdBy").and_then(Value::as_str).is_some_and(|v| !v.is_empty()))
+            {
+                return Err("foreign_store".into());
+            }
+            if plan.remove.iter().any(|row| row.id == name) {
+                check_unowned_pending(&rec)?;
+            } else {
+                work_high = work_high.max(numeric_id(name)?);
+            }
         }
     }
     let mut archive_parts = defaults::list("task_window.native_archive_dir");
     archive_parts.push(&store_key);
     // Add a sentinel component so safe_join creates all archive directories, without creating a sentinel file.
     archive_parts.push(defaults::text("task_window.native_lock_anchor"));
-    let archive_file = safe_join(&dir, &archive_parts, true)?;
+    let archive_file = safe_join(root, &archive_parts, true)?;
+    let legacy_archive_file = safe_join(&dir, &archive_parts, false)?;
     let archive_dir = archive_file.parent().ok_or(native_message("archive_scope"))?;
     list_lock.refresh()?;
-    // Reserve IDs before archiving files. The next native create takes max(files, highwatermark)+1.
+    // Claim the list before any native mutation, including when no backlog index exists yet.
+    crate::atomic::write(&owner_file, &owner).map_err(|e| e.to_string())?;
+    // Preserve the observed high-water mark. Native ID allocation remains unverified.
     crate::atomic::write(&mark, high.to_string()).map_err(|e| e.to_string())?;
     let mut removed = Vec::new();
     for row in &plan.remove {
@@ -339,6 +384,7 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
         let task_lock = task_lock(&dir, &name)?;
         let raw = read(&path, defaults::num("taskstate.store_file_max_bytes"))?;
         let rec: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        check_unowned_pending(&rec)?;
         let owner = rec.get("owner");
         let native_blockers: Option<Vec<String>> = match rec.get("blockedBy") {
             None => Some(Vec::new()),
@@ -361,13 +407,17 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
         removed.push(row.id.clone());
     }
     let mut restored = Vec::new();
+    let mut unavailable = Vec::new();
     for row in &plan.restore {
         list_lock.refresh()?;
         let saved = tasks
             .iter()
             .find(|t| t.get("n").and_then(Value::as_u64) == Some(row.n) && t.get("state").and_then(Value::as_str) == Some(states.str_field("window")))
             .ok_or(native_message("window_missing"))?;
-        if saved.get("id").and_then(Value::as_str).unwrap_or("") != row.id {
+        if row.id.is_empty()
+            || saved.get("createdBy").and_then(Value::as_str) != Some(session)
+            || saved.get("id").and_then(Value::as_str).unwrap_or("") != row.id
+        {
             return Err(native_message("restore_id").into());
         }
         let priority = saved.get("p").and_then(Value::as_u64).ok_or(native_message("priority_missing"))?;
@@ -375,14 +425,13 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
         if defaults::fill(defaults::text("task_window.subject_form"), &[("n", &row.n), ("p", &priority), ("title", &title)]) != row.subject {
             return Err(native_message("restore_subject").into());
         }
-        let id = if row.id.is_empty() {
-            high = high.checked_add(1).ok_or(native_message("id_exhausted"))?;
+        numeric_id(&row.id)?;
+        let id = row.id.clone();
+        let observed_high = high.max(numeric_id(&id)?);
+        if observed_high != high {
+            high = observed_high;
             crate::atomic::write(&mark, high.to_string()).map_err(|e| e.to_string())?;
-            high.to_string()
-        } else {
-            numeric_id(&row.id)?;
-            row.id.clone()
-        };
+        }
         let name = format!("{id}{suffix}");
         let path = safe_join(&dir, &[&name], false)?;
         let lock = task_lock(&dir, &name)?;
@@ -391,18 +440,52 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
             if live.get("subject").and_then(Value::as_str) != Some(row.subject.as_str()) {
                 return Err(native_message("id_occupied").into());
             }
+            let state = safe_join(archive_dir, &[&row.id, defaults::text("task_window.native_archive_state_file")], true)?;
+            crate::atomic::write(&state, "").map_err(|e| e.to_string())?;
             restored.push(json!({"n":row.n,"id":id}));
             continue;
         }
-        let original_dir = if row.id.is_empty() { None } else { Some(safe_join(archive_dir, &[&row.id], false)?) };
+        let original_dir = safe_join(archive_dir, &[&row.id], false)?;
+        let legacy_dir = safe_join(legacy_archive_file.parent().ok_or(native_message("archive_scope"))?, &[&row.id], false)?;
+        let active_dir = if original_dir.is_dir() { &original_dir } else { &legacy_dir };
+        let state = safe_join(active_dir, &[defaults::text("task_window.native_archive_state_file")], false)?;
+        let active = if state.exists() { Some(read(&state, defaults::num("taskstate.store_file_max_bytes"))?) } else { None };
+        if active.as_deref().is_none_or(str::is_empty) {
+            unavailable.push(row.id.clone());
+            continue;
+        }
+        let stage_name = format!("{id}{}", defaults::text("task_window.native_restore_stage_suffix"));
+        let stage = safe_join(&dir, &[&stage_name], false)?;
+        if let Some(transaction) = active.as_deref().and_then(|raw| serde_json::from_str::<Value>(raw).ok()) {
+            if transaction.get("stage").and_then(Value::as_str) != Some(stage_name.as_str()) || !stage.exists() {
+                unavailable.push(row.id.clone());
+                continue;
+            }
+            let rec: Value = serde_json::from_str(&read(&stage, defaults::num("taskstate.store_file_max_bytes"))?).map_err(|e| e.to_string())?;
+            if rec.get("id").and_then(Value::as_str) != Some(id.as_str()) || rec.get("subject").and_then(Value::as_str) != Some(row.subject.as_str()) {
+                return Err(native_message("restore_subject").into());
+            }
+            check_unowned_pending(&rec)?;
+            lock.refresh()?;
+            std::fs::rename(&stage, &path).map_err(|e| e.to_string())?;
+            crate::atomic::write(&state, "").map_err(|e| e.to_string())?;
+            work_high = work_high.max(numeric_id(&id)?);
+            restored.push(json!({"n":row.n,"id":id}));
+            continue;
+        }
+        let original_dir = if original_dir.is_dir() { original_dir } else { legacy_dir };
         let mut original = None;
         let mut newest = None;
         let mut archive_count = 0;
-        let originals = original_dir.filter(|p| p.is_dir()).map(std::fs::read_dir).transpose().map_err(|e| e.to_string())?;
+        let originals = original_dir.is_dir().then(|| std::fs::read_dir(&original_dir)).transpose().map_err(|e| e.to_string())?;
         for entry in originals.into_iter().flatten() {
             list_lock.refresh()?;
             lock.refresh()?;
             let entry = entry.map_err(|e| e.to_string())?;
+            let name = entry.file_name();
+            if !name.to_string_lossy().ends_with(suffix) || active.as_ref().is_some_and(|v| name.to_str() != Some(v.as_str())) {
+                continue;
+            }
             archive_count += 1;
             if archive_count > defaults::num("taskstate.store_max_files") {
                 return Err(native_message("archive_bound").into());
@@ -418,26 +501,35 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
                 }
             }
         }
-        let from_archive = original.is_some();
-        let mut rec = original.unwrap_or_else(|| json!({"id":id,"subject":row.subject,"description":saved.get("description").and_then(Value::as_str).unwrap_or(""),"status":"pending","blocks":[],"blockedBy":[]}));
-        rec["id"] = json!(id);
-        rec["subject"] = json!(row.subject);
-        if !from_archive && let Some(owner) = saved.get("owner").and_then(Value::as_str) {
-            rec["owner"] = json!(owner);
-        }
-        if !from_archive && let Some(reason) = saved.get("blockedOn").and_then(Value::as_str).filter(|reason| !reason.is_empty()) {
-            rec["metadata"] = json!({"blockedOn":reason});
+        let Some(rec) = original else {
+            unavailable.push(row.id.clone());
+            continue;
+        };
+        check_unowned_pending(&rec)?;
+        if rec.get("subject").and_then(Value::as_str) != Some(row.subject.as_str()) {
+            unavailable.push(row.id.clone());
+            continue;
         }
         lock.refresh()?;
-        crate::atomic::write(&path, rec.to_string()).map_err(|e| e.to_string())?;
+        // The staged file and destination share a filesystem. A pending marker can retry the rename while a missing stage
+        // proves publication already occurred, preventing a later deletion from resurrecting an old archive snapshot.
+        let state = safe_join(archive_dir, &[&row.id, defaults::text("task_window.native_archive_state_file")], true)?;
+        crate::atomic::write(&stage, rec.to_string()).map_err(|e| e.to_string())?;
+        crate::atomic::write(&state, json!({"stage":stage_name}).to_string()).map_err(|e| e.to_string())?;
+        lock.refresh()?;
+        std::fs::rename(&stage, &path).map_err(|e| e.to_string())?;
+        crate::atomic::write(&state, "").map_err(|e| e.to_string())?;
         work_high = work_high.max(numeric_id(&id)?);
         restored.push(json!({"n":row.n,"id":id}));
     }
     list_lock.refresh()?;
+    if !index_mutable {
+        return Ok(json!({"ok":true,"removed":removed,"restored":restored,"unavailable":unavailable,"backlogId":index}));
+    }
     if let Some(subject) = plan.backlog {
         // TaskList sorts by native ID. Move an older index behind a newly promoted work row without renumbering task subjects.
         if index.as_deref().map(numeric_id).transpose()?.is_some_and(|id| id < work_high) {
-            archive_index(&dir, archive_dir, index.as_deref().ok_or(native_message("index_missing"))?, &backlog_re, &owner)?;
+            archive_index(&dir, archive_dir, index.as_deref().ok_or(native_message("index_missing"))?, &backlog_re, &owner, session)?;
             index = None;
         }
         let id = match index {
@@ -454,26 +546,29 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
         let mut rec = if path.exists() {
             serde_json::from_str(&read(&path, defaults::num("taskstate.store_file_max_bytes"))?).map_err(|e| e.to_string())?
         } else {
-            json!({"id":id,"subject":subject,"description":defaults::text("task_window.native_summary_description"),"status":"pending","blocks":[],"blockedBy":[]})
+            json!({"id":id,"subject":subject,"description":defaults::text("task_window.native_summary_description"),"status":defaults::text("task_guard.pending_status"),"blocks":[],"blockedBy":[],"metadata":{"createdBy":session}})
         };
         if !rec.get("subject").and_then(Value::as_str).is_some_and(|s| backlog_re.is_match(s)) {
             return Err(native_message("index_changed").into());
         }
-        check_index_owner(&rec, &owner)?;
+        if path.exists() {
+            check_index_session(&rec, &owner, session)?;
+        }
         rec["subject"] = json!(subject);
         if rec.get("metadata").is_none() {
             rec["metadata"] = json!({});
         }
         let metadata = rec.get_mut("metadata").and_then(Value::as_object_mut).ok_or(native_message("index_metadata"))?;
         metadata.insert(defaults::text("task_window.native_store_owner_field").into(), json!(owner));
+        metadata.insert("createdBy".into(), json!(session));
         task_lock.refresh()?;
         crate::atomic::write(&path, rec.to_string()).map_err(|e| e.to_string())?;
-        Ok(json!({"ok":true,"removed":removed,"restored":restored,"backlogId":id}))
+        Ok(json!({"ok":true,"removed":removed,"restored":restored,"unavailable":unavailable,"backlogId":id}))
     } else {
         if let Some(id) = index {
-            archive_index(&dir, archive_dir, &id, &backlog_re, &owner)?;
+            archive_index(&dir, archive_dir, &id, &backlog_re, &owner, session)?;
         }
-        Ok(json!({"ok":true,"removed":removed,"restored":restored,"backlogId":null}))
+        Ok(json!({"ok":true,"removed":removed,"restored":restored,"unavailable":unavailable,"backlogId":null}))
     }
 }
 
@@ -533,7 +628,7 @@ mod tests {
             std::fs::create_dir_all(&native).unwrap();
             std::fs::create_dir_all(store.parent().unwrap()).unwrap();
             std::fs::create_dir_all(root.join("proj/.git")).unwrap();
-            std::fs::write(&store, json!({"session":"s1","tasks":[{"id":"6","state":"backlog"}]}).to_string()).unwrap();
+            std::fs::write(&store, json!({"session":"s1","tasks":[{"id":"6","state":"backlog","createdBy":"s1"}]}).to_string()).unwrap();
             Self { root, home, native, store }
         }
 
@@ -553,6 +648,11 @@ mod tests {
         fn native(&self, id: &str, subject: &str) -> String {
             let raw = json!({"id":id,"subject":subject,"description":"keep all details","status":"pending","metadata":{"custom":"keep"},"blocks":["9"],"blockedBy":["2"]}).to_string();
             std::fs::write(self.native.join(format!("{id}.json")), &raw).unwrap();
+            let mut store: Value = serde_json::from_str(&std::fs::read_to_string(&self.store).unwrap()).unwrap();
+            if !store["tasks"].as_array().unwrap().iter().any(|t| t["id"] == id) {
+                store["tasks"].as_array_mut().unwrap().push(json!({"id":id,"state":"window","createdBy":"s1"}));
+                std::fs::write(&self.store, store.to_string()).unwrap();
+            }
             raw
         }
     }
@@ -567,7 +667,11 @@ mod tests {
         assert_eq!(result["backlogId"], "7");
         assert!(!f.native.join("6.json").exists());
         assert!(f.native.join("1.json").exists());
-        let archived: Vec<_> = std::fs::read_dir(f.native.join(".anti-hall/tasks/native/s1/6")).unwrap().map(|r| r.unwrap().path()).collect();
+        let archived: Vec<_> = std::fs::read_dir(f.root.join("proj/.anti-hall/tasks/native/s1/6"))
+            .unwrap()
+            .map(|r| r.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+            .collect();
         assert_eq!(archived.len(), 1);
         assert_eq!(std::fs::read_to_string(&archived[0]).unwrap(), raw);
         assert_eq!(std::fs::read_to_string(f.native.join(".highwatermark")).unwrap(), "7");
@@ -592,6 +696,11 @@ mod tests {
     fn native_window_projection_updates_one_index_then_archives_it_when_empty() {
         let f = Fixture::new("index");
         f.native("8", "T-∞ Backlog: 3 tasks");
+        let index_path = f.native.join("8.json");
+        let mut index: Value = serde_json::from_str(&std::fs::read_to_string(&index_path).unwrap()).unwrap();
+        index["metadata"][defaults::text("task_window.native_store_owner_field")] = json!(std::fs::canonicalize(&f.store).unwrap());
+        index["metadata"]["createdBy"] = json!("s1");
+        std::fs::write(index_path, index.to_string()).unwrap();
         let result = f.run(json!({"remove":[],"backlog":"T-∞ Backlog: 1 task"})).unwrap();
         assert_eq!(result["backlogId"], "8");
         assert_eq!(std::fs::read_dir(&f.native).unwrap().filter_map(|e| e.ok()).filter(|e| e.path().extension().is_some_and(|x| x == "json")).count(), 1);
@@ -619,11 +728,15 @@ mod tests {
     fn native_window_projection_restores_archived_p0_and_keeps_index_last() {
         let f = Fixture::new("restore-p0");
         let mut source: Value = serde_json::from_str(&f.native("6", "T-6 [P0] first")).unwrap();
-        source["owner"] = json!("worker-1");
+        source["metadata"]["original"] = json!("worker-1");
         let raw = source.to_string();
         std::fs::write(f.native.join("6.json"), &raw).unwrap();
-        f.run(json!({"remove":[{"id":"6","subject":"T-6 [P0] first","owner":"worker-1"}],"backlog":"T-∞ Backlog: 1 task"})).unwrap();
-        std::fs::write(&f.store, json!({"session":"s1","tasks":[{"n":6,"p":0,"title":"first","id":"6","state":"window","owner":""}]}).to_string()).unwrap();
+        f.run(json!({"remove":[{"id":"6","subject":"T-6 [P0] first"}],"backlog":"T-∞ Backlog: 1 task"})).unwrap();
+        std::fs::write(
+            &f.store,
+            json!({"session":"s1","tasks":[{"n":6,"p":0,"title":"first","id":"6","state":"window","owner":"","createdBy":"s1"}]}).to_string(),
+        )
+        .unwrap();
         f.native("9", "T-9 [P1] later");
         let result = f.run(json!({"remove":[],"restore":[{"n":6,"id":"6","subject":"T-6 [P0] first"}],"backlog":"T-∞ Backlog: 1 task"})).unwrap();
         let restored: Value = serde_json::from_str(&std::fs::read_to_string(f.native.join("6.json")).unwrap()).unwrap();
@@ -667,7 +780,7 @@ mod tests {
         std::fs::rename(f.native.join("6.json"), shared.join("6.json")).unwrap();
         std::fs::write(alias.join("1.json"), &raw).unwrap();
         let store = f.store.parent().unwrap().join("shared.json");
-        std::fs::write(&store, json!({"session":"shared","tasks":[{"id":"6","state":"backlog"}]}).to_string()).unwrap();
+        std::fs::write(&store, json!({"session":"shared","tasks":[{"id":"6","state":"backlog","createdBy":"s1"}]}).to_string()).unwrap();
         let plan = json!({"remove":[{"id":"6","subject":"T-6 [P1] later","status":"pending","owner":"","ownerUnknown":false,"blockedBy":["2"]}],"backlog":"T-∞ Backlog: 1 task"});
         let result = project(f.home.to_str().unwrap(), "s1", store.to_str().unwrap(), &plan.to_string(), None).unwrap();
         assert_eq!(result["ok"], true);
@@ -698,5 +811,102 @@ mod tests {
         assert_eq!(std::fs::read_to_string(f.native.join("7.json")).unwrap(), summary_before);
         assert_eq!(std::fs::read_to_string(f.native.join(".highwatermark")).unwrap(), "7");
         assert!(!f.native.join(".lock.lock").exists());
+    }
+    #[test]
+    fn native_window_no_index_declines_unproven_shared_tasks_before_removal() {
+        let f = Fixture::new("no-index-owner");
+        let raw = f.native("6", "T-6 [P1] foreign");
+        std::fs::write(&f.store, json!({"session":"s1","tasks":[{"id":"6","state":"backlog"}]}).to_string()).unwrap();
+        assert!(f.run(json!({"remove":[{"id":"6","subject":"T-6 [P1] foreign"}],"backlog":"T-∞ Backlog: 1 task"})).is_err());
+        assert_eq!(std::fs::read_to_string(f.native.join("6.json")).unwrap(), raw);
+        assert!(!f.native.join(defaults::text("task_window.native_owner_file")).exists());
+    }
+
+    #[test]
+    fn native_window_preserves_owned_and_in_progress_even_when_plan_matches() {
+        for (tag, status, owner) in [("owned", "pending", "main"), ("running", "in_progress", "")] {
+            let f = Fixture::new(tag);
+            let mut rec: Value = serde_json::from_str(&f.native("6", "T-6 [P1] protected")).unwrap();
+            rec["status"] = json!(status);
+            rec["owner"] = json!(owner);
+            let raw = rec.to_string();
+            std::fs::write(f.native.join("6.json"), &raw).unwrap();
+            assert!(f.run(json!({"remove":[{"id":"6","subject":"T-6 [P1] protected","status":status,"owner":owner}],"backlog":null})).is_err());
+            assert_eq!(std::fs::read_to_string(f.native.join("6.json")).unwrap(), raw);
+        }
+    }
+
+    #[test]
+    fn native_window_refused_and_deleted_tasks_have_no_restore_record() {
+        for (tag, id) in [("refused", ""), ("deleted", "6")] {
+            let f = Fixture::new(tag);
+            std::fs::write(&f.store, json!({"session":"s1","tasks":[{"n":6,"p":1,"title":"absent","id":id,"state":"window","createdBy":"s1"}]}).to_string())
+                .unwrap();
+            let result = f.run(json!({"remove":[],"restore":[{"n":6,"id":id,"subject":"T-6 [P1] absent"}],"backlog":null}));
+            if id.is_empty() {
+                assert!(result.is_err());
+            } else {
+                assert_eq!(result.unwrap()["unavailable"], json!([id]));
+            }
+            assert!(!f.native.join("6.json").exists());
+        }
+    }
+
+    #[test]
+    fn native_window_restore_consumption_survives_missed_delete_and_retries_staged_publish() {
+        let f = Fixture::new("restore-consumption");
+        let raw = f.native("6", "T-6 [P1] later");
+        f.run(json!({"remove":[{"id":"6","subject":"T-6 [P1] later"}],"backlog":null})).unwrap();
+        std::fs::write(&f.store, json!({"session":"s1","tasks":[{"n":6,"p":1,"title":"later","id":"6","state":"window","createdBy":"s1"}]}).to_string())
+            .unwrap();
+        let stage_name = format!("6{}", defaults::text("task_window.native_restore_stage_suffix"));
+        std::fs::write(f.native.join(&stage_name), &raw).unwrap();
+        let archive = f.root.join("proj/.anti-hall/tasks/native/s1/6");
+        std::fs::write(archive.join(defaults::text("task_window.native_archive_state_file")), json!({"stage":stage_name}).to_string()).unwrap();
+        let plan = json!({"remove":[],"restore":[{"n":6,"id":"6","subject":"T-6 [P1] later"}],"backlog":null});
+        assert_eq!(f.run(plan.clone()).unwrap()["restored"][0]["id"], "6");
+        std::fs::rename(f.native.join("6.json"), f.root.join("user-deleted.json")).unwrap();
+        assert_eq!(f.run(plan).unwrap()["unavailable"], json!(["6"]));
+        assert!(!f.native.join("6.json").exists());
+        assert!(std::fs::read_dir(archive).unwrap().filter_map(|e| e.ok()).any(|e| e.path().extension().is_some_and(|v| v == "json")));
+    }
+    #[test]
+    fn native_window_restores_owner_task_while_preserving_another_sessions_index() {
+        let f = Fixture::new("immutable-index");
+        f.native("6", "T-6 [P1] later");
+        f.run(json!({"remove":[{"id":"6","subject":"T-6 [P1] later"}],"backlog":"T-∞ Backlog: 1 task"})).unwrap();
+        let index_path = f.native.join("7.json");
+        let mut index: Value = serde_json::from_str(&std::fs::read_to_string(&index_path).unwrap()).unwrap();
+        index["metadata"]["createdBy"] = json!("other-session");
+        let before = index.to_string();
+        std::fs::write(&index_path, &before).unwrap();
+        std::fs::write(&f.store, json!({"session":"s1","tasks":[{"n":6,"p":1,"title":"later","id":"6","state":"window","createdBy":"s1"}]}).to_string())
+            .unwrap();
+        let result = f.run(json!({"remove":[],"restore":[{"n":6,"id":"6","subject":"T-6 [P1] later"}],"backlog":null})).unwrap();
+        assert_eq!(result["restored"][0]["id"], "6");
+        assert_eq!(std::fs::read_to_string(index_path).unwrap(), before);
+    }
+
+    #[test]
+    fn native_window_skips_unmarked_snapshots_without_blocking_other_restores() {
+        let f = Fixture::new("unmarked-snapshot");
+        f.native("6", "T-6 [P1] later");
+        f.native("8", "T-8 [P0] urgent");
+        std::fs::write(
+            &f.store,
+            json!({"session":"s1","tasks":[{"id":"6","state":"backlog","createdBy":"s1"},{"id":"8","state":"backlog","createdBy":"s1"}]}).to_string(),
+        )
+        .unwrap();
+        f.run(json!({"remove":[{"id":"6","subject":"T-6 [P1] later"},{"id":"8","subject":"T-8 [P0] urgent"}],"backlog":null})).unwrap();
+        let marker = f.root.join("proj/.anti-hall/tasks/native/s1/6").join(defaults::text("task_window.native_archive_state_file"));
+        std::fs::rename(marker, f.root.join("old-marker")).unwrap();
+        std::fs::write(&f.store, json!({"session":"s1","tasks":[{"n":6,"p":1,"title":"later","id":"6","state":"window","createdBy":"s1"},{"n":8,"p":0,"title":"urgent","id":"8","state":"window","createdBy":"s1"}]}).to_string()).unwrap();
+        let result = f
+            .run(json!({"remove":[],"restore":[{"n":6,"id":"6","subject":"T-6 [P1] later"},{"n":8,"id":"8","subject":"T-8 [P0] urgent"}],"backlog":null}))
+            .unwrap();
+        assert_eq!(result["unavailable"], json!(["6"]));
+        assert_eq!(result["restored"][0]["id"], "8");
+        assert!(!f.native.join("6.json").exists());
+        assert!(f.native.join("8.json").exists());
     }
 }

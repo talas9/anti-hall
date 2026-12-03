@@ -38,14 +38,45 @@ impl Scratch {
         self.dir.join("t.jsonl")
     }
 
-    /// The live list: one harness task file per (id, subject, status, owner).
+    /// Native tasks created by this session, with durable creation provenance.
     fn live(&self, tasks: &[(&str, &str, &str, &str)]) {
+        self.foreign_live(tasks);
+        self.claim_live();
+    }
+
+    /// Native records without evidence that this session created them.
+    fn foreign_live(&self, tasks: &[(&str, &str, &str, &str)]) {
         let store = self.home().join(".claude/tasks/session-0a1b2c3d");
         std::fs::create_dir_all(&store).unwrap();
         for (id, subject, status, owner) in tasks {
             let rec = json!({"id": id, "subject": subject, "description": "d", "status": status, "owner": owner, "blocks": [], "blockedBy": []});
             std::fs::write(store.join(format!("{id}.json")), rec.to_string()).unwrap();
         }
+    }
+
+    fn claim_live(&self) {
+        let mut store =
+            if self.store_path(SID).exists() { self.store() } else { json!({"format": 1, "session": SID, "from": "", "resumed": false, "tasks": []}) };
+        for native in self.native_tasks() {
+            let subject = native["subject"].as_str().unwrap_or("");
+            let Some((number, rest)) = subject.strip_prefix("T-").and_then(|s| s.split_once(" [P")) else { continue };
+            let Some((priority, title)) = rest.split_once("] ") else { continue };
+            let (Ok(number), Ok(priority)) = (number.parse::<u64>(), priority.parse::<u64>()) else { continue };
+            let rows = store["tasks"].as_array_mut().unwrap();
+            if rows.iter().any(|row| row["id"] == native["id"] && row["n"] != number && row["archived"] != true) {
+                continue;
+            }
+            if let Some(row) = rows.iter_mut().find(|row| row["n"] == number && row["archived"] != true) {
+                if row["title"] == title || row["id"] == native["id"] {
+                    row["createdBy"] = json!(SID);
+                    row["id"] = native["id"].clone();
+                }
+            } else {
+                rows.push(json!({"n":number,"p":priority,"title":title,"state":"window","id":native["id"],"owner":native["owner"],"blockedOn":"","at":1,"createdBy":SID}));
+            }
+        }
+        std::fs::create_dir_all(self.store_path(SID).parent().unwrap()).unwrap();
+        std::fs::write(self.store_path(SID), store.to_string()).unwrap();
     }
 
     /// Everything the guard saved as block details (the visible line is cut; the rest is kept here).
@@ -59,9 +90,12 @@ impl Scratch {
     }
 
     fn native_tasks(&self) -> Vec<Value> {
-        std::fs::read_dir(self.home().join(".claude/tasks/session-0a1b2c3d")).unwrap().flatten()
+        std::fs::read_dir(self.home().join(".claude/tasks/session-0a1b2c3d"))
+            .unwrap()
+            .flatten()
             .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-            .map(|e| serde_json::from_str::<Value>(&std::fs::read_to_string(e.path()).unwrap()).unwrap()).collect()
+            .map(|e| serde_json::from_str::<Value>(&std::fs::read_to_string(e.path()).unwrap()).unwrap())
+            .collect()
     }
 
     fn store_path(&self, sid: &str) -> PathBuf {
@@ -74,10 +108,31 @@ impl Scratch {
 
     /// A store file for session `sid` with (n, p, title, state) items.
     fn seed_store(&self, sid: &str, items: &[(u32, u32, &str, &str)]) {
-        let tasks: Vec<Value> = items.iter().map(|(n, p, t, st)| json!({"n": n, "p": p, "title": t, "state": st, "id": "", "owner": "", "blockedOn": "", "at": 1})).collect();
+        let tasks: Vec<Value> = items
+            .iter()
+            .map(|(n, p, t, st)| json!({"n": n, "p": p, "title": t, "state": st, "id": "", "owner": "", "blockedOn": "", "at": 1, "createdBy": sid}))
+            .collect();
         let v = json!({"format": 1, "session": sid, "from": "", "resumed": false, "tasks": tasks});
         std::fs::create_dir_all(self.store_path(sid).parent().unwrap()).unwrap();
         std::fs::write(self.store_path(sid), v.to_string()).unwrap();
+        if sid == SID && self.home().join(".claude/tasks/session-0a1b2c3d").exists() {
+            self.claim_live();
+        }
+    }
+
+    /// A recoverable backlog fixture contains an actual native record and a confirmed native ID.
+    fn archive_backlog(&self, n: u64) {
+        let mut store = self.store();
+        let row = store["tasks"].as_array_mut().unwrap().iter_mut().find(|row| row["n"] == n).unwrap();
+        let id = (n * 10).to_string();
+        row["id"] = json!(id);
+        row["createdBy"] = json!(SID);
+        let record = json!({"id":id,"subject":format!("T-{n} [P{}] {}", row["p"], row["title"].as_str().unwrap()),"description":"recoverable details","status":"pending","owner":"","blocks":[],"blockedBy":[]});
+        let directory = self.proj().join(format!(".anti-hall/tasks/native/{SID}/{id}"));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("record.json"), record.to_string()).unwrap();
+        std::fs::write(directory.join(".active"), "record.json").unwrap();
+        std::fs::write(self.store_path(SID), store.to_string()).unwrap();
     }
 
     /// The SessionStart resume marker of this session, pointing at the predecessor's handover.
@@ -126,6 +181,12 @@ impl Scratch {
         self.run(&self.payload("PreToolUse", "TaskCreate", json!({"subject": subject, "description": "d"})), &[])
     }
 
+    fn post_create(&self, subject: &str, id: &str, env: &[(&str, &str)]) -> String {
+        let mut payload = self.payload("PostToolUse", "TaskCreate", json!({"subject": subject}));
+        payload["tool_response"] = json!({"task":{"id":id,"subject":subject}});
+        self.run(&payload, env)
+    }
+
     fn update(&self, input: Value) -> String {
         self.run(&self.payload("PreToolUse", "TaskUpdate", input), &[])
     }
@@ -148,7 +209,9 @@ impl Scratch {
         let mut t = std::fs::read_to_string(self.transcript()).unwrap();
         for (i, n) in names.iter().enumerate() {
             let launch = json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": format!("toolu_ag{i}"), "name": "Agent", "input": {"description": format!("{n} work"), "name": n, "prompt": "p", "run_in_background": true}}]}, "timestamp": ts});
-            let text = format!("Async agent launched successfully. (internal metadata)\nagentId: a00000000000000{i} (internal ID)\nThe agent is working in the background.\noutput_file: /tmp/x/a00000000000000{i}.output\n");
+            let text = format!(
+                "Async agent launched successfully. (internal metadata)\nagentId: a00000000000000{i} (internal ID)\nThe agent is working in the background.\noutput_file: /tmp/x/a00000000000000{i}.output\n"
+            );
             let res = json!({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": format!("toolu_ag{i}"), "type": "tool_result", "content": [{"type": "text", "text": text}]}]}, "timestamp": ts});
             t.push_str(&format!("{launch}\n{res}\n"));
         }
@@ -164,7 +227,8 @@ impl Scratch {
             let id = format!("a00000000000000{i}");
             let rel = format!(".claude/projects/p/{SID}/subagents/agent-{id}.jsonl");
             std::fs::create_dir_all(home.join(&rel).parent().unwrap()).unwrap();
-            std::fs::write(home.join(&rel), format!("{}\n", json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "working"}]}}))).unwrap();
+            std::fs::write(home.join(&rel), format!("{}\n", json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "working"}]}})))
+                .unwrap();
             let a = ah_engine::agents::Agent {
                 id: id.clone(),
                 kind: "subagent".into(),
@@ -261,7 +325,11 @@ fn a_teammate_idle_past_the_cover_bound_is_still_named_by_the_idle_sweep() {
     ];
     std::fs::write(s.transcript(), lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
     s.track_idle_teammate("mate-a", 50);
-    let out = s.run_check("idle-agent-sweep", &json!({"hook_event_name": "UserPromptSubmit", "session_id": SID, "cwd": s.proj(), "transcript_path": s.transcript(), "prompt": "go"}), &[]);
+    let out = s.run_check(
+        "idle-agent-sweep",
+        &json!({"hook_event_name": "UserPromptSubmit", "session_id": SID, "cwd": s.proj(), "transcript_path": s.transcript(), "prompt": "go"}),
+        &[],
+    );
     assert!(out.contains("mate-a"), "the sweep names the long-idle teammate: {out}");
 }
 
@@ -309,7 +377,10 @@ fn a_resumed_markdown_snapshot_blocks_creates_until_reconciled() {
     let dir = s.resumed_from(OLD);
     std::fs::write(dir.join("state.md"), "# State\n\n## Task list snapshot\n| id | subject | status | priority | blocked-by |\n|---|---|---|---|---|\n| 1 | Ship it | pending | P0 | |\n\n## Commands\n").unwrap();
     let out = s.create("T-1 [P0] Ship it");
-    assert!(blocked(&out) && out.contains("tasks-reconcile") && out.contains("TaskCreate its window tasks yourself"), "import ordered, with a path that needs no skill: {out}");
+    assert!(
+        blocked(&out) && out.contains("tasks-reconcile") && out.contains("TaskCreate its window tasks yourself"),
+        "import ordered, with a path that needs no skill: {out}"
+    );
     let d = s.details();
     assert!(d.contains("TaskCreate each window task") && d.contains("state.md"), "the details name the snapshot and the by-hand path: {d}");
     assert!(!s.store_path(SID).exists(), "nothing written before the import");
@@ -329,10 +400,14 @@ fn a_full_window_saves_the_task_to_the_backlog_without_refusing() {
     assert!(!blocked(&s.create("T-20 [P2] Later thing")));
     let n = s.store()["tasks"].as_array().unwrap().iter().filter(|t| t["n"] == 20).count();
     assert_eq!(n, 1, "idempotent save");
-    // The guard creates the index automatically; its subject can still be updated without taking an active slot.
+    // PostToolUse projects the saved backlog after a confirmed tool event.
+    s.post_update(json!({"taskId":"2","status":"pending"}));
+    // The index subject can still be updated without taking an active slot.
     let native = s.native_tasks();
     let index = native.iter().find(|t| t["subject"].as_str().unwrap_or("").starts_with("T-∞ Backlog:")).unwrap();
-    assert!(!blocked(&s.update(json!({"taskId":index["id"],"subject":"T-∞ Backlog: 1 more (1 P2) · next: T-20 [P2] Later thing · run /anti-hall:tasks-reconcile"}))));
+    assert!(!blocked(
+        &s.update(json!({"taskId":index["id"],"subject":"T-∞ Backlog: 1 more (1 P2) · next: T-20 [P2] Later thing · run /anti-hall:tasks-reconcile"}))
+    ));
 }
 
 /// GH #1155: every create succeeds, with five active rows and five saved backlog rows and a numbered notice.
@@ -367,9 +442,11 @@ fn ten_native_creates_keep_five_active_and_one_current_backlog_index() {
         let subject = format!("T-{n} [P1] Task {n}");
         let out = s.create(&subject);
         assert!(!blocked(&out), "{out}");
-        if n > 5 { assert!(out.contains(&format!("saved to backlog as T-{n} ({} in backlog)", n - 5)), "{out}"); }
-        s.live(&[(&(n * 10).to_string(), &subject, "pending", "")]);
-        s.run(&s.payload("PostToolUse", "TaskCreate", json!({"subject": subject})), &[]);
+        if n > 5 {
+            assert!(out.contains(&format!("saved to backlog as T-{n} ({} in backlog)", n - 5)), "{out}");
+        }
+        s.foreign_live(&[(&(n * 10).to_string(), &subject, "pending", "")]);
+        s.post_create(&subject, &(n * 10).to_string(), &[]);
     }
     let tasks = s.native_tasks();
     assert_eq!(tasks.len(), 6, "five active tasks and one index: {tasks:?}");
@@ -381,8 +458,8 @@ fn ten_native_creates_keep_five_active_and_one_current_backlog_index() {
     assert_eq!(st["tasks"].as_array().unwrap().iter().filter(|t| t["state"] == "backlog").count(), 5);
     let subject = "T-11 [P0] Urgent request";
     assert!(!blocked(&s.create(subject)));
-    s.live(&[("110", subject, "pending", "")]);
-    s.run(&s.payload("PostToolUse", "TaskCreate", json!({"subject": subject})), &[]);
+    s.foreign_live(&[("110", subject, "pending", "")]);
+    s.post_create(subject, "110", &[]);
     let tasks = s.native_tasks();
     assert_eq!(tasks.len(), 6, "priority displacement keeps the native cap: {tasks:?}");
     assert!(tasks.iter().any(|t| t["subject"] == subject), "the P0 is visible: {tasks:?}");
@@ -395,35 +472,62 @@ fn ten_native_creates_keep_five_active_and_one_current_backlog_index() {
 
 /// Sessions sharing a native task list share its durable store and window lock as well.
 #[test]
-fn shared_native_sessions_keep_one_ranked_store_and_backlog_index() {
+fn shared_native_sessions_keep_one_store_without_mutating_another_sessions_index() {
     let s = Scratch::new("shared-window");
     five_live(&s);
     let shared = s.home().join(".claude/tasks/shared-team");
     std::fs::rename(s.home().join(".claude/tasks/session-0a1b2c3d"), &shared).unwrap();
+    let mut initial = s.store();
+    initial["session"] = json!("shared-team");
+    std::fs::write(s.store_path("shared-team"), initial.to_string()).unwrap();
     let env = [("CLAUDE_CODE_TASK_LIST_ID", "shared-team")];
     let create = |sid: &str, subject: &str, id: &str| {
         let mut payload = s.payload("PreToolUse", "TaskCreate", json!({"subject":subject}));
         payload["session_id"] = json!(sid);
         let out = s.run(&payload, &env);
         assert!(!blocked(&out), "{out}");
-        std::fs::write(shared.join(format!("{id}.json")), json!({"id":id,"subject":subject,"status":"pending","description":"preserve","blocks":[],"blockedBy":[]}).to_string()).unwrap();
+        std::fs::write(
+            shared.join(format!("{id}.json")),
+            json!({"id":id,"subject":subject,"status":"pending","description":"preserve","blocks":[],"blockedBy":[]}).to_string(),
+        )
+        .unwrap();
         payload["hook_event_name"] = json!("PostToolUse");
+        payload["tool_response"] = json!({"task":{"id":id,"subject":subject}});
         s.run(&payload, &env);
         out
     };
     assert!(create(SID, "T-20 [P2] Later", "60").contains("saved to backlog as T-20"));
+    let first_index: Value = std::fs::read_dir(&shared)
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+        .map(|entry| serde_json::from_str::<Value>(&std::fs::read_to_string(entry.path()).unwrap()).unwrap())
+        .find(|record| record["subject"].as_str().unwrap_or("").starts_with("T-∞ Backlog:"))
+        .unwrap();
     create(OLD, "T-21 [P0] Urgent", "210");
     let st: Value = serde_json::from_str(&std::fs::read_to_string(s.store_path("shared-team")).unwrap()).unwrap();
     assert_eq!(item(&st, 20)["state"], "backlog", "session B preserves session A's backlog: {st}");
-    assert_eq!(item(&st, 21)["state"], "window", "{st}");
+    assert_eq!(item(&st, 21)["state"], "backlog", "another session cannot displace the first session's native work: {st}");
     assert_eq!(st["tasks"].as_array().unwrap().len(), 7);
-    assert!(!s.store_path(SID).exists() && !s.store_path(OLD).exists());
-    let records: Vec<Value> = std::fs::read_dir(shared).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .map(|e| serde_json::from_str(&std::fs::read_to_string(e.path()).unwrap()).unwrap()).collect();
-    assert_eq!(records.len(), 6, "{records:?}");
+    assert!(s.store_path(SID).exists(), "the joining session's legacy source is preserved");
+    assert!(!s.store_path(OLD).exists());
+    let records: Vec<Value> = std::fs::read_dir(shared)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .map(|e| serde_json::from_str(&std::fs::read_to_string(e.path()).unwrap()).unwrap())
+        .collect();
+    assert_eq!(records.len(), 6, "the second session archives its own overflow while preserving the first session's tasks: {records:?}");
     let indexes: Vec<_> = records.iter().filter(|t| t["subject"].as_str().unwrap_or("").starts_with("T-∞ Backlog:")).collect();
     assert_eq!(indexes.len(), 1);
-    assert!(indexes[0]["subject"].as_str().unwrap().contains("2 more"), "{indexes:?}");
+    assert_eq!(indexes[0], &first_index, "another session's index is immutable");
+    assert!(
+        s.proj().join(".anti-hall/tasks/native/shared-team/210/.active").exists(),
+        "the second session's displaced task remains recoverable from its own archive"
+    );
+    for id in 1..=5 {
+        assert!(records.iter().any(|record| record["id"] == id.to_string()), "session A's native task {id} is preserved");
+    }
 }
 
 #[test]
@@ -434,10 +538,11 @@ fn shared_native_store_adopts_and_preserves_the_sessions_legacy_store() {
     std::fs::rename(s.home().join(".claude/tasks/session-0a1b2c3d"), shared).unwrap();
     s.seed_store(SID, &[(9, 0, "Previous coordinator", "backlog")]);
     let previous = std::fs::read_to_string(s.store_path(SID)).unwrap();
-    let out = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject":"T-20 [P2] Later"})), &[("CLAUDE_CODE_TASK_LIST_ID","shared-team")]);
+    let out = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject":"T-20 [P2] Later"})), &[("CLAUDE_CODE_TASK_LIST_ID", "shared-team")]);
     assert!(!blocked(&out), "{out}");
     let st: Value = serde_json::from_str(&std::fs::read_to_string(s.store_path("shared-team")).unwrap()).unwrap();
-    assert_eq!(item(&st, 9)["state"], "window", "the adopted P0 outranks live P1/P2 rows: {st}");
+    assert_eq!(item(&st, 9)["state"], "backlog", "a legacy row without confirmed native identity stays recoverable without claiming live tasks: {st}");
+    assert_eq!(item(&st, 9)["recoveryStore"], s.store_path(SID).to_string_lossy().as_ref());
     assert_eq!(std::fs::read_to_string(s.store_path(SID)).unwrap(), previous, "legacy source remains intact");
 }
 
@@ -445,22 +550,23 @@ fn shared_native_store_adopts_and_preserves_the_sessions_legacy_store() {
 fn priority_displacement_and_restoration_preserve_current_native_task_details() {
     let s = Scratch::new("native-restore");
     let env = [("ANTIHALL_TASK_WINDOW_SIZE", "1")];
-    s.live(&[("1", "T-1 [P1] Original", "pending", "old-owner")]);
+    s.live(&[("1", "T-1 [P1] Original", "pending", "")]);
     s.run(&s.payload("PostToolUse", "TaskUpdate", json!({"taskId":"1","status":"pending"})), &env);
     let path = s.home().join(".claude/tasks/session-0a1b2c3d/1.json");
-    let original = json!({"id":"1","subject":"T-1 [P1] Original","description":"complete details","status":"pending","owner":"new-owner","metadata":{"custom":"preserve"},"blocks":["99"],"blockedBy":[]});
+    let original = json!({"id":"1","subject":"T-1 [P1] Original","description":"complete details","status":"pending","owner":"","metadata":{"custom":"preserve"},"blocks":["99"],"blockedBy":[]});
     std::fs::write(&path, original.to_string()).unwrap();
     let urgent = "T-2 [P0] Urgent";
     let out = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject":urgent})), &env);
     assert!(!blocked(&out), "{out}");
-    assert!(!path.exists(), "the lower-priority task is archived");
-    s.live(&[("3", urgent, "pending", "")]);
-    s.run(&s.payload("PostToolUse", "TaskCreate", json!({"subject":urgent})), &env);
+    assert!(path.exists(), "an unconfirmed create must not displace a native task");
+    s.foreign_live(&[("3", urgent, "pending", "")]);
+    s.post_create(urgent, "3", &env);
+    assert!(!path.exists(), "the confirmed P0 displaces the lower-priority task");
     s.live(&[("3", urgent, "completed", "")]);
     s.run(&s.payload("PostToolUse", "TaskUpdate", json!({"taskId":"3","status":"completed"})), &env);
     let restored: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(restored, original, "the complete current native record survives displacement and restoration");
-    assert_eq!(item(&s.store(), 1)["owner"], "new-owner");
+    assert_eq!(item(&s.store(), 1)["owner"], "");
     assert_eq!(item(&s.store(), 1)["state"], "window");
 }
 
@@ -502,11 +608,11 @@ fn a_new_p0_displaces_the_lowest_priority_window_task() {
     let out = s.create("T-9 [P0] Urgent request");
     assert!(!blocked(&out), "{out}");
     let st = s.store();
-    assert_eq!(item(&st, 9)["state"], "window", "{st}");
-    assert_eq!(item(&st, 5)["state"], "backlog", "{st}");
+    assert_eq!(item(&st, 9)["state"], "backlog", "an unconfirmed create cannot displace native work: {st}");
+    assert_eq!(item(&st, 5)["state"], "window", "{st}");
     assert_eq!(item(&st, 1)["state"], "window", "the P0 coordinator stays active: {st}");
-    s.live(&[("9", "T-9 [P0] Urgent request", "pending", "")]);
-    s.run(&s.payload("PostToolUse", "TaskCreate", json!({"subject": "T-9 [P0] Urgent request"})), &[]);
+    s.foreign_live(&[("9", "T-9 [P0] Urgent request", "pending", "")]);
+    s.post_create("T-9 [P0] Urgent request", "9", &[]);
     let st = s.store();
     assert_eq!(item(&st, 9)["state"], "window");
     assert_eq!(item(&st, 5)["state"], "backlog");
@@ -517,7 +623,14 @@ fn a_new_p0_displaces_the_lowest_priority_window_task() {
 #[test]
 fn an_existing_p0_coordinator_outranks_lower_priority_live_tasks() {
     let s = Scratch::new("p0-existing");
-    s.live(&[("1", "T-1 [P1] First", "pending", ""), ("2", "T-2 [P1] Second", "pending", ""), ("3", "T-3 [P1] Third", "pending", ""), ("4", "T-4 [P1] Fourth", "pending", ""), ("5", "T-5 [P1] Fifth", "pending", ""), ("9", "T-9 [P0] Coordinate", "in_progress", "main")]);
+    s.live(&[
+        ("1", "T-1 [P1] First", "pending", ""),
+        ("2", "T-2 [P1] Second", "pending", ""),
+        ("3", "T-3 [P1] Third", "pending", ""),
+        ("4", "T-4 [P1] Fourth", "pending", ""),
+        ("5", "T-5 [P1] Fifth", "pending", ""),
+        ("9", "T-9 [P0] Coordinate", "in_progress", "main"),
+    ]);
     let out = s.create("T-10 [P2] Later");
     assert!(!blocked(&out) && out.contains("saved to backlog as T-10"), "{out}");
     let st = s.store();
@@ -528,10 +641,18 @@ fn an_existing_p0_coordinator_outranks_lower_priority_live_tasks() {
 #[test]
 fn an_existing_p0_backlog_task_replaces_a_lower_priority_native_task() {
     let s = Scratch::new("stored-p0");
-    s.live(&[("1", "T-1 [P1] First", "pending", ""), ("2", "T-2 [P1] Second", "pending", ""), ("3", "T-3 [P1] Third", "pending", ""), ("4", "T-4 [P1] Fourth", "pending", ""), ("5", "T-5 [P1] Fifth", "pending", "")]);
+    s.live(&[
+        ("1", "T-1 [P1] First", "pending", ""),
+        ("2", "T-2 [P1] Second", "pending", ""),
+        ("3", "T-3 [P1] Third", "pending", ""),
+        ("4", "T-4 [P1] Fourth", "pending", ""),
+        ("5", "T-5 [P1] Fifth", "pending", ""),
+    ]);
     s.seed_store(SID, &[(9, 0, "Coordinate", "backlog")]);
+    s.archive_backlog(9);
     let out = s.create("T-10 [P2] Later");
     assert!(!blocked(&out) && out.contains("saved to backlog as T-10"), "{out}");
+    s.post_update(json!({"taskId":"1","status":"pending"}));
     let st = s.store();
     assert_eq!(item(&st, 9)["state"], "window", "{st}");
     assert_eq!(item(&st, 5)["state"], "backlog", "{st}");
@@ -558,7 +679,12 @@ fn priority_ranking_and_window_size_follow_configuration() {
 fn parallel_creates_cannot_overfill_the_window() {
     let s = Scratch::new("race");
     let outs: Vec<String> = std::thread::scope(|sc| {
-        let hs: Vec<_> = (1..=7).map(|n| { let s = &s; sc.spawn(move || s.create(&format!("T-{n} [P1] Task {n}"))) }).collect();
+        let hs: Vec<_> = (1..=7)
+            .map(|n| {
+                let s = &s;
+                sc.spawn(move || s.create(&format!("T-{n} [P1] Task {n}")))
+            })
+            .collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
     let refused = outs.iter().filter(|o| blocked(o)).count();
@@ -589,11 +715,13 @@ fn a_backlog_task_of_higher_priority_is_pulled_first() {
     let s = Scratch::new("order");
     s.live(&[("1", "T-1 [P1] One", "pending", "")]);
     s.seed_store(SID, &[(1, 1, "One", "window"), (7, 0, "Urgent ask", "backlog")]);
+    s.archive_backlog(7);
     let out = s.create("T-30 [P2] Nice to have");
     assert!(!blocked(&out), "{out}");
+    s.post_update(json!({"taskId":"1","status":"pending"}));
     assert_eq!(item(&s.store(), 7)["state"], "window", "the stored P0 takes an active slot automatically");
     assert!(s.native_tasks().iter().any(|t| t["subject"] == "T-7 [P0] Urgent ask"), "the P0 is restored to the native list");
-    assert!(blocked(&s.create("T-7 [P0] Urgent ask")), "the automatically restored number is already occupied");
+    assert!(!blocked(&s.create("T-7 [P0] Urgent ask")), "replaying the restored task is idempotent");
     assert_eq!(s.native_tasks().iter().filter(|t| t["subject"] == "T-7 [P0] Urgent ask").count(), 1);
 }
 
@@ -607,7 +735,7 @@ fn an_in_progress_task_needs_an_owner() {
 }
 
 #[test]
-fn a_blocked_task_stays_visible_up_to_the_cap_and_is_ordered_out_past_it() {
+fn blocked_updates_keep_native_records_visible_even_past_the_configured_threshold() {
     let s = Scratch::new("blocked");
     s.live(&[("1", "T-1 [P1] One", "pending", ""), ("2", "T-2 [P0] Two", "pending", ""), ("3", "T-3 [P2] Three", "pending", "")]);
     // within the cap (guards.taskWindowBlockedKeep = 1): saved as blocked and left in the window, no delete order
@@ -618,17 +746,28 @@ fn a_blocked_task_stays_visible_up_to_the_cap_and_is_ordered_out_past_it() {
     let it = item(&s.store(), 1);
     assert_eq!(it["state"], "blocked");
     assert_eq!(it["blockedOn"], "owner decision on the API");
-    // past the cap: saved, and ordered out of the window
+    // Past the threshold, the store retains the blocked task while its full native record stays visible.
+    let path = s.home().join(".claude/tasks/session-0a1b2c3d/2.json");
+    let original = json!({"id":"2","subject":"T-2 [P0] Two","description":"complete blocked details","status":"pending","owner":"","metadata":{"custom":"preserve"},"blocks":["99"],"blockedBy":[]}).to_string();
+    std::fs::write(&path, &original).unwrap();
     let out = upd(&s, "2", "waiting on the vendor");
-    assert!(blocked(&out) && out.contains("taskId=2 status=deleted"), "{out}");
+    assert!(!blocked(&out) && !out.contains("status=deleted"), "{out}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original, "overflow preserves the complete native record byte-for-byte");
     assert_eq!(item(&s.store(), 2)["state"], "blocked");
-    // the delete it orders is never refused, and keeps the saved task in the backlog
+    // An explicit user deletion is allowed and retires the saved row while retaining its history.
     assert!(!blocked(&s.update(json!({"taskId": "2", "status": "deleted"}))));
+    std::fs::remove_file(&path).unwrap();
     s.post_update(json!({"taskId": "2", "status": "deleted"}));
-    assert_eq!(item(&s.store(), 2)["state"], "blocked");
-    // cap 0 restores the old answer for every blocked task
-    let out = s.run(&s.payload("PreToolUse", "TaskUpdate", json!({"taskId": "3", "metadata": {"blockedOn": "waiting on legal"}})), &[("ANTIHALL_TASK_WINDOW_BLOCKED_KEEP", "0")]);
-    assert!(blocked(&out) && out.contains("taskId=3 status=deleted"), "{out}");
+    assert_eq!(item(&s.store(), 2)["state"], "dropped");
+    s.post_update(json!({"taskId":"1","status":"pending"}));
+    assert!(!path.exists(), "the explicitly deleted blocked task never reappears");
+    // A zero threshold also preserves the native task and allows the requested blocked update.
+    let out = s.run(
+        &s.payload("PreToolUse", "TaskUpdate", json!({"taskId": "3", "metadata": {"blockedOn": "waiting on legal"}})),
+        &[("ANTIHALL_TASK_WINDOW_BLOCKED_KEEP", "0")],
+    );
+    assert!(!blocked(&out) && !out.contains("status=deleted"), "{out}");
+    assert!(s.home().join(".claude/tasks/session-0a1b2c3d/3.json").exists());
 }
 
 /// The live non-archived rows of a number in the store.
@@ -641,20 +780,29 @@ fn titles(store: &Value) -> Vec<String> {
 }
 
 /// T-100 (P0 task loss): a blocked task renamed in the same call is saved under its NEW number, and another task renamed to its old number
-/// in the same batch never overwrites it. Both tasks survive in the store with the right titles; the delete order comes only with the saved row.
+/// in the same batch never overwrites it. Both tasks survive in native records and the store with their full details.
 #[test]
 fn a_renamed_blocked_task_and_a_task_renamed_into_its_old_number_both_survive() {
     let s = Scratch::new("lossless");
-    s.live(&[("86", "T-10 [P1] Rotate VIN fails", "pending", "rotate-rereview"), ("108", "T-9 [P2] Android online mode", "pending", "")]);
+    s.live(&[("86", "T-10 [P1] Rotate VIN fails", "pending", ""), ("108", "T-9 [P2] Android online mode", "pending", "")]);
     let keep0 = [("ANTIHALL_TASK_WINDOW_BLOCKED_KEEP", "0")];
     let call = json!({"taskId": "86", "subject": "T-8 [P1] Rotate VIN fails", "status": "pending", "metadata": {"blockedOn": "needs field verification"}});
+    let native = s.home().join(".claude/tasks/session-0a1b2c3d/86.json");
+    let before = std::fs::read_to_string(&native).unwrap();
     let out = s.run(&s.payload("PreToolUse", "TaskUpdate", call), &keep0);
-    assert!(blocked(&out) && out.contains("taskId=86 status=deleted") && out.contains("T-8"), "{out}");
+    assert!(!blocked(&out) && !out.contains("status=deleted") && out.contains("T-8"), "{out}");
+    assert_eq!(std::fs::read_to_string(&native).unwrap(), before, "the guard preserves native details before the harness applies the rename");
     let st = s.store();
     let row = rows(&st, 8);
     assert_eq!(row.len(), 1, "saved under the NEW number: {st}");
     assert_eq!((row[0]["title"].as_str(), row[0]["state"].as_str(), row[0]["id"].as_str()), (Some("Rotate VIN fails"), Some("blocked"), Some("86")));
-    // the intermediate sync: #108 renamed to T-10 while #86 is still live as T-10 (both live at once): both survive, Rotate stays blocked
+    // The harness applies the accepted rename while preserving the native record's other fields.
+    let mut renamed: Value = serde_json::from_str(&before).unwrap();
+    renamed["subject"] = json!("T-8 [P1] Rotate VIN fails");
+    renamed["metadata"] = json!({"blockedOn":"needs field verification"});
+    std::fs::write(&native, renamed.to_string()).unwrap();
+    s.post_update(json!({"taskId":"86","subject":"T-8 [P1] Rotate VIN fails"}));
+    // #108 now takes the free T-10 number. Both native tasks and their durable rows survive.
     s.live(&[("108", "T-10 [P2] Android online mode", "pending", "")]);
     s.post_update(json!({"taskId": "108", "subject": "T-10 [P2] Android online mode"}));
     let mid = s.store();
@@ -662,11 +810,10 @@ fn a_renamed_blocked_task_and_a_task_renamed_into_its_old_number_both_survive() 
     assert!(mt.iter().any(|t| t == "Rotate VIN fails") && mt.iter().any(|t| t == "Android online mode"), "both survive while both are live: {mid}");
     let rot_mid = rows(&mid, 8);
     assert_eq!((rot_mid.len(), rot_mid[0]["title"].as_str(), rot_mid[0]["state"].as_str()), (1, Some("Rotate VIN fails"), Some("blocked")), "{mid}");
-    // the same batch: #108 takes T-10 and the ordered delete of #86 lands
+    // Replaying the new number preserves both tasks and the saved blocked state.
     s.live(&[("108", "T-10 [P2] Android online mode", "pending", "")]);
-    std::fs::remove_file(s.home().join(".claude/tasks/session-0a1b2c3d/86.json")).unwrap();
     s.post_update(json!({"taskId": "108", "subject": "T-10 [P2] Android online mode"}));
-    s.post_update(json!({"taskId": "86", "status": "deleted"}));
+    assert_eq!(serde_json::from_str::<Value>(&std::fs::read_to_string(&native).unwrap()).unwrap(), renamed);
     let st = s.store();
     let all = titles(&st);
     assert!(all.iter().any(|t| t == "Rotate VIN fails") && all.iter().any(|t| t == "Android online mode"), "both survive: {st}");
@@ -709,7 +856,13 @@ fn a_save_onto_a_done_rows_number_archives_it_and_writes_a_new_row() {
     let old: Vec<Value> = st["tasks"].as_array().unwrap().iter().filter(|t| t["title"] == "Groups re-formation").cloned().collect();
     assert_eq!((old.len(), old[0]["state"].as_str(), old[0]["archived"].as_bool()), (1, Some("done"), Some(true)), "kept, archived: {st}");
     // the freed slot names the NEW task, never the archived P0 one
-    s.live(&[("1", "T-1 [P0] Ship the release", "in_progress", "main"), ("2", "T-2 [P0] Fix the deploy", "pending", ""), ("3", "T-3 [P1] Review the plan", "pending", ""), ("4", "T-4 [P1] Docs sweep", "pending", ""), ("5", "T-5 [P2] CPU profile", "completed", "")]);
+    s.live(&[
+        ("1", "T-1 [P0] Ship the release", "in_progress", "main"),
+        ("2", "T-2 [P0] Fix the deploy", "pending", ""),
+        ("3", "T-3 [P1] Review the plan", "pending", ""),
+        ("4", "T-4 [P1] Docs sweep", "pending", ""),
+        ("5", "T-5 [P2] CPU profile", "completed", ""),
+    ]);
     let out = s.post_update(json!({"taskId": "5", "status": "deleted"}));
     assert!(!out.contains("Groups re-formation"), "{out}");
 }
@@ -722,7 +875,9 @@ fn a_backlog_row_pulled_live_and_retitled_is_not_stranded() {
     s.seed_store(SID, &[(10, 1, "Rotate VIN fails", "backlog")]);
     let out = s.create("T-10 [P1] Rotate VIN fails");
     assert!(!blocked(&out), "{out}");
-    s.live(&[("108", "T-10 [P1] Rotate VIN fails (field check)", "pending", "")]);
+    s.foreign_live(&[("108", "T-10 [P1] Rotate VIN fails", "pending", "")]);
+    s.post_create("T-10 [P1] Rotate VIN fails", "108", &[]);
+    s.foreign_live(&[("108", "T-10 [P1] Rotate VIN fails (field check)", "pending", "")]);
     s.post_update(json!({"taskId": "108", "subject": "T-10 [P1] Rotate VIN fails (field check)"}));
     let st = s.store();
     let r10 = rows(&st, 10);
@@ -756,8 +911,8 @@ fn a_taken_number_orders_renaming_the_live_holder() {
 }
 
 /// A task a LIVE agent works (in progress, its owner names a running agent) is covered, not parked: its blockedOn is never refused or
-/// ordered deleted, and it does not count against the cap. A pending blocked task past the cap, and an in-progress task whose owner is
-/// a dead/unknown agent or the coordinator, are still ordered out (the true positives).
+/// ordered deleted, and it does not count against the cap. Overflow blocked tasks and tasks owned by unknown agents or the coordinator
+/// remain visible with their native details intact.
 /// Slice B3: the pair rule orders one task per live agent, so with six live agents (more than the window size) the window must not
 /// count the agents' own tasks, or the pairing TaskCreate deadlocks. A task no live agent owns still counts, and the switch off restores
 /// the old count.
@@ -765,14 +920,18 @@ fn a_taken_number_orders_renaming_the_live_holder() {
 fn tasks_owned_by_live_agents_take_no_window_slot() {
     let s = Scratch::new("agents6");
     let names = ["lane-a", "lane-b", "lane-c", "lane-d", "lane-e", "lane-f"];
-    let tasks: Vec<(String, String, String, String)> = names.iter().enumerate().map(|(i, n)| ((i + 1).to_string(), format!("T-{} [P1] Work {n}", i + 1), "in_progress".to_string(), n.to_string())).collect();
+    let tasks: Vec<(String, String, String, String)> =
+        names.iter().enumerate().map(|(i, n)| ((i + 1).to_string(), format!("T-{} [P1] Work {n}", i + 1), "in_progress".to_string(), n.to_string())).collect();
     let refs: Vec<(&str, &str, &str, &str)> = tasks.iter().map(|(a, b, c, d)| (a.as_str(), b.as_str(), c.as_str(), d.as_str())).collect();
     s.live(&refs);
     s.launch(&names);
     s.track(&names);
     let out = s.create("T-7 [P1] Pairing task");
     assert!(!blocked(&out), "six live agents own six tasks: the seventh create is not refused: {out}");
-    let off = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject": "T-8 [P1] Another", "description": "d"})), &[("ANTIHALL_TASK_WINDOW_AGENT_OWNED_FREE", "0")]);
+    let off = s.run(
+        &s.payload("PreToolUse", "TaskCreate", json!({"subject": "T-8 [P1] Another", "description": "d"})),
+        &[("ANTIHALL_TASK_WINDOW_AGENT_OWNED_FREE", "0")],
+    );
     assert!(!blocked(&off) && off.contains("saved to backlog as T-8"), "switch off: the old count: {off}");
 }
 
@@ -792,9 +951,18 @@ fn one_owner_frees_one_task_and_unknown_liveness_frees_none() {
     s.launch(&["lane-a"]);
     s.track(&["lane-a"]);
     let out = s.create("T-7 [P1] More");
-    assert!(!blocked(&out) && out.contains("saved to backlog as T-7") && out.contains("active window 5/5"), "four tasks of one live owner free exactly one: {out}");
+    assert!(
+        !blocked(&out) && out.contains("saved to backlog as T-7") && out.contains("active window 5/5"),
+        "four tasks of one live owner free exactly one: {out}"
+    );
     let s2 = Scratch::new("unknownlive");
-    s2.live(&[("1", "T-1 [P1] A one", "in_progress", "lane-a"), ("2", "T-2 [P1] B", "pending", ""), ("3", "T-3 [P1] C", "pending", ""), ("4", "T-4 [P1] D", "pending", ""), ("5", "T-5 [P1] E", "pending", "")]);
+    s2.live(&[
+        ("1", "T-1 [P1] A one", "in_progress", "lane-a"),
+        ("2", "T-2 [P1] B", "pending", ""),
+        ("3", "T-3 [P1] C", "pending", ""),
+        ("4", "T-4 [P1] D", "pending", ""),
+        ("5", "T-5 [P1] E", "pending", ""),
+    ]);
     s2.launch(&["lane-a"]);
     let out2 = s2.create("T-6 [P1] More");
     assert!(!blocked(&out2) && out2.contains("saved to backlog as T-6"), "a transcript-only owner frees nothing: {out2}");
@@ -823,11 +991,13 @@ fn a_running_agents_task_may_always_set_blocked_on() {
     let out = upd("2", "waiting on lane-a");
     assert!(!blocked(&out), "an in-progress task owned by a live agent is never refused: {out}");
     let out = upd("3", "waiting on legal");
-    assert!(blocked(&out) && out.contains("taskId=3 status=deleted"), "a pending unowned task past the cap is still ordered out: {out}");
+    assert!(!blocked(&out) && !out.contains("status=deleted"), "an overflow blocked task stays visible: {out}");
+    assert_eq!(item(&s.store(), 3)["state"], "blocked");
+    assert!(s.home().join(".claude/tasks/session-0a1b2c3d/3.json").exists());
     let out = upd("4", "waiting on lane-dead");
-    assert!(blocked(&out) && out.contains("taskId=4 status=deleted"), "a dead/unknown owner still counts against the cap: {out}");
+    assert!(!blocked(&out) && !out.contains("status=deleted"), "an owned task remains visible even when its owner is unknown: {out}");
     let out = upd("5", "waiting on me");
-    assert!(blocked(&out) && out.contains("taskId=5 status=deleted"), "the coordinator as owner earns no exemption: {out}");
+    assert!(!blocked(&out) && !out.contains("status=deleted"), "the coordinator's owned task remains visible: {out}");
 }
 
 #[test]
@@ -866,6 +1036,7 @@ fn a_free_slot_restores_the_highest_priority_backlog_task_automatically() {
     let s = Scratch::new("slot");
     s.live(&[("1", "T-1 [P1] One", "pending", "")]);
     s.seed_store(SID, &[(9, 0, "Next up", "backlog")]);
+    s.archive_backlog(9);
     s.post_update(json!({"taskId": "1", "status": "pending"})); // syncs T-1 into the store with its id
     std::fs::remove_file(s.home().join(".claude/tasks/session-0a1b2c3d/1.json")).unwrap();
     let out = s.post_update(json!({"taskId": "1", "status": "deleted"}));
@@ -888,7 +1059,12 @@ fn the_skills_hold_the_configured_rules_text() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
     let cfg: toml::Value = toml::from_str(&std::fs::read_to_string(root.join("engine/defaults/task_guards.toml")).unwrap()).unwrap();
     let rules = cfg["task_window"]["skill_rules"]["value"].as_str().unwrap();
-    for f in ["skills/tasks-reconcile/SKILL.md", "skills/handover/SKILL.md", "codex/skills/anti-hall-tasks-reconcile/SKILL.md", "codex/skills/anti-hall-handover/SKILL.md"] {
+    for f in [
+        "skills/tasks-reconcile/SKILL.md",
+        "skills/handover/SKILL.md",
+        "codex/skills/anti-hall-tasks-reconcile/SKILL.md",
+        "codex/skills/anti-hall-handover/SKILL.md",
+    ] {
         let body = std::fs::read_to_string(root.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
         assert!(body.contains(rules), "{f} must hold task_window.skill_rules verbatim");
     }
@@ -937,22 +1113,17 @@ fn the_dup_holder_line_offers_both_options_rename_first() {
     assert!(s.details().contains("TaskCreate subject=\"T-4 [P1] Something else with a rather long subject"), "details hold the exact subject: {}", s.details());
 }
 
-/// A stable number identifies one task; a second task with the same title needs its own number.
+/// A replay of the same create retains the existing row and native ID.
 #[test]
-fn live_number_replays_use_the_existing_collision_repair_without_merging_tasks() {
+fn identical_live_create_replays_do_not_direct_the_agent_to_duplicate_the_task() {
     let s = Scratch::new("live-replay");
     s.live(&[("10", "T-1 [P1] Identical title", "pending", "")]);
     let replay = s.create("T-1 [P1] Identical title");
-    assert!(blocked(&replay), "{replay}");
-    assert!(s.details().contains("T-2 [P1] Identical title"));
-    assert!(!blocked(&s.create("T-2 [P1] Identical title")));
-    s.live(&[("20", "T-2 [P1] Identical title", "pending", "")]);
-    s.post_update(json!({"taskId":"20"}));
-    let st = s.store();
-    assert_eq!(st["tasks"].as_array().unwrap().len(), 2);
-    assert_eq!(item(&st, 1)["id"], "10");
-    assert_eq!(item(&st, 2)["id"], "20");
-    assert_eq!(s.native_tasks().len(), 2);
+    assert!(!blocked(&replay), "{replay}");
+    assert!(!s.details().contains("T-2 [P1] Identical title"));
+    assert_eq!(s.store()["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(item(&s.store(), 1)["id"], "10");
+    assert_eq!(s.native_tasks().len(), 1);
 }
 
 /// A foreign project's shared backlog index is never rewritten by this project's projection.
@@ -964,10 +1135,207 @@ fn foreign_project_native_index_is_preserved_and_local_save_is_reported() {
     let foreign = json!({"id":"100","subject":"T-∞ Backlog: 1 more (1 P0, 0 P1) · next: T-99 [P0] Foreign","status":"pending","metadata":{"antiHallTaskStore":"/other/project/.anti-hall/tasks/store/shared.json"}}).to_string();
     std::fs::write(dir.join("100.json"), &foreign).unwrap();
     let before: Vec<_> = s.native_tasks();
-    let out = s.create("T-20 [P2] Local overflow");
-    assert!(!blocked(&out), "{out}");
-    assert!(out.contains("saved to backlog as T-20") && out.contains("belongs to another project store"), "{out}");
+    let pre = s.create("T-20 [P2] Local overflow");
+    assert!(!blocked(&pre), "{pre}");
+    let post = s.post_update(json!({"taskId":"2","status":"pending"}));
+    assert!(pre.contains("saved to backlog as T-20") && post.contains("belongs to another project store"), "{pre}{post}");
     assert_eq!(item(&s.store(), 20)["state"], "backlog");
     assert_eq!(s.native_tasks(), before);
     assert_eq!(std::fs::read_to_string(dir.join("100.json")).unwrap(), foreign);
+}
+
+#[test]
+fn a_shared_list_without_an_index_preserves_another_projects_native_tasks() {
+    let s = Scratch::new("foreign-no-index");
+    s.foreign_live(&[("1", "T-1 [P2] Another project", "pending", "")]);
+    let native = s.home().join(".claude/tasks/session-0a1b2c3d");
+    let shared = s.home().join(".claude/tasks/shared-team");
+    std::fs::rename(native, &shared).unwrap();
+    let before = std::fs::read_to_string(shared.join("1.json")).unwrap();
+    let env = [("CLAUDE_CODE_TASK_LIST_ID", "shared-team"), ("ANTIHALL_TASK_WINDOW_SIZE", "1")];
+    let out = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject":"T-2 [P0] Local urgent"})), &env);
+    assert_eq!(std::fs::read_to_string(shared.join("1.json")).unwrap(), before, "{out}");
+    assert_eq!(
+        std::fs::read_dir(&shared).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|ext| ext == "json")).count(),
+        1,
+        "projection must refuse to claim a foreign list: {out}"
+    );
+    let st: Value = serde_json::from_str(&std::fs::read_to_string(s.store_path("shared-team")).unwrap()).unwrap();
+    assert_eq!(item(&st, 1)["state"], "window", "the foreign task must remain visible: {st}");
+}
+
+#[test]
+fn ranking_keeps_another_sessions_task_visible_in_the_same_project() {
+    let s = Scratch::new("other-session");
+    s.live(&[("1", "T-1 [P2] Session A work", "pending", "")]);
+    let path = s.store_path(SID);
+    let mut st = s.store();
+    st["tasks"][0]["createdBy"] = json!(OLD);
+    std::fs::write(path, st.to_string()).unwrap();
+    let before = std::fs::read_to_string(s.home().join(".claude/tasks/session-0a1b2c3d/1.json")).unwrap();
+    let out = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject":"T-2 [P0] Urgent"})), &[("ANTIHALL_TASK_WINDOW_SIZE", "1")]);
+    assert_eq!(std::fs::read_to_string(s.home().join(".claude/tasks/session-0a1b2c3d/1.json")).unwrap(), before, "{out}");
+    assert_eq!(item(&s.store(), 1)["state"], "window");
+    assert_eq!(item(&s.store(), 2)["state"], "backlog");
+}
+
+#[test]
+fn ranking_never_displaces_an_owned_or_in_progress_native_task() {
+    for (tag, status, owner) in [("owned", "pending", "unknown-owner"), ("working", "in_progress", ""), ("main", "in_progress", "main")] {
+        let s = Scratch::new(tag);
+        s.live(&[("1", "T-1 [P2] Protected work", status, owner)]);
+        let before = std::fs::read_to_string(s.home().join(".claude/tasks/session-0a1b2c3d/1.json")).unwrap();
+        let out = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject":"T-2 [P0] Urgent"})), &[("ANTIHALL_TASK_WINDOW_SIZE", "1")]);
+        assert_eq!(std::fs::read_to_string(s.home().join(".claude/tasks/session-0a1b2c3d/1.json")).unwrap(), before, "{tag}: {out}");
+        assert_eq!(item(&s.store(), 1)["state"], "window", "{tag}");
+        assert_eq!(item(&s.store(), 2)["state"], "backlog", "{tag}");
+    }
+}
+
+#[test]
+fn expired_unconfirmed_reservations_free_the_slot_without_creating_a_native_task() {
+    let s = Scratch::new("expired-reservation");
+    s.foreign_live(&[]);
+    s.seed_store(SID, &[(1, 0, "Refused create", "window")]);
+    let mut store = s.store();
+    store["tasks"][0]["reservedAt"] = json!(1);
+    std::fs::write(s.store_path(SID), store.to_string()).unwrap();
+    let out = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject":"T-2 [P1] Confirmable"})), &[("ANTIHALL_TASK_WINDOW_SIZE", "1")]);
+    assert!(!blocked(&out), "{out}");
+    assert_eq!(item(&s.store(), 2)["state"], "window", "expired reservation cannot consume capacity");
+    assert!(s.native_tasks().iter().all(|task| task["subject"] != "T-1 [P0] Refused create"));
+}
+
+#[test]
+fn a_missing_native_task_without_an_archive_is_never_recreated() {
+    let s = Scratch::new("missed-delete");
+    s.live(&[("1", "T-1 [P1] Deleted task", "pending", "")]);
+    std::fs::remove_file(s.home().join(".claude/tasks/session-0a1b2c3d/1.json")).unwrap();
+    s.post_update(json!({"taskId":"999","status":"pending"}));
+    assert!(!s.native_tasks().iter().any(|task| task["id"] == "1"), "a missing task is not evidence of an archived task");
+}
+
+#[test]
+fn a_deleted_previously_restored_task_does_not_reappear_from_a_stale_archive() {
+    let s = Scratch::new("restored-then-deleted");
+    let env = [("ANTIHALL_TASK_WINDOW_SIZE", "1")];
+    s.live(&[("1", "T-1 [P2] Original", "pending", "")]);
+    let path = s.home().join(".claude/tasks/session-0a1b2c3d/1.json");
+    let original = json!({"id":"1","subject":"T-1 [P2] Original","description":"complete description","status":"pending","owner":"","metadata":{"custom":"value"},"blocks":["99"],"blockedBy":[]});
+    std::fs::write(&path, original.to_string()).unwrap();
+    s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject":"T-2 [P0] Urgent"})), &env);
+    assert!(path.exists(), "a refused or unconfirmed create cannot displace the original");
+    s.foreign_live(&[("3", "T-2 [P0] Urgent", "pending", "")]);
+    s.post_create("T-2 [P0] Urgent", "3", &env);
+    assert!(!path.exists(), "the confirmed P0 must first displace the original");
+    s.foreign_live(&[("3", "T-2 [P0] Urgent", "completed", "")]);
+    s.run(&s.payload("PostToolUse", "TaskUpdate", json!({"taskId":"3","status":"completed"})), &env);
+    assert_eq!(serde_json::from_str::<Value>(&std::fs::read_to_string(&path).unwrap()).unwrap(), original);
+    std::fs::remove_file(&path).unwrap(); // the harness deleted it, but its PostToolUse hook was missed
+    s.run(&s.payload("PostToolUse", "TaskUpdate", json!({"taskId":"999","status":"pending"})), &env);
+    assert!(!path.exists(), "a consumed archive cannot resurrect a user-deleted task");
+}
+
+#[test]
+fn a_joining_shared_session_merges_its_legacy_backlog_without_losing_collisions() {
+    let s = Scratch::new("shared-join");
+    s.foreign_live(&[]);
+    std::fs::rename(s.home().join(".claude/tasks/session-0a1b2c3d"), s.home().join(".claude/tasks/shared-team")).unwrap();
+    s.seed_store("shared-team", &[(9, 1, "Existing backlog", "backlog")]);
+    s.seed_store(SID, &[(9, 2, "Joining backlog", "backlog"), (10, 2, "Another joining task", "backlog")]);
+    let legacy = std::fs::read_to_string(s.store_path(SID)).unwrap();
+    let env = [("CLAUDE_CODE_TASK_LIST_ID", "shared-team")];
+    s.run(&s.payload("PostToolUse", "TaskUpdate", json!({"taskId":"999","status":"pending"})), &env);
+    s.run(&s.payload("PostToolUse", "TaskUpdate", json!({"taskId":"999","status":"pending"})), &env);
+    let st: Value = serde_json::from_str(&std::fs::read_to_string(s.store_path("shared-team")).unwrap()).unwrap();
+    for title in ["Existing backlog", "Joining backlog", "Another joining task"] {
+        assert_eq!(st["tasks"].as_array().unwrap().iter().filter(|row| row["title"] == title).count(), 1, "{st}");
+    }
+    let numbers: std::collections::HashSet<_> = st["tasks"].as_array().unwrap().iter().map(|row| row["n"].as_u64().unwrap()).collect();
+    assert_eq!(numbers.len(), 3, "colliding numbers are assigned distinct durable rows: {st}");
+    assert_eq!(std::fs::read_to_string(s.store_path(SID)).unwrap(), legacy);
+}
+
+#[test]
+fn shared_list_ranking_is_stable_when_sessions_see_different_live_agents() {
+    let s = Scratch::new("shared-agents");
+    s.live(&[("1", "T-1 [P2] Working", "in_progress", "lane-a"), ("2", "T-2 [P1] Waiting", "pending", "")]);
+    s.launch(&["lane-a"]);
+    s.track(&["lane-a"]);
+    let shared = s.home().join(".claude/tasks/shared-team");
+    std::fs::rename(s.home().join(".claude/tasks/session-0a1b2c3d"), shared).unwrap();
+    let mut initial = s.store();
+    initial["session"] = json!("shared-team");
+    std::fs::write(s.store_path("shared-team"), initial.to_string()).unwrap();
+    let env = [("CLAUDE_CODE_TASK_LIST_ID", "shared-team"), ("ANTIHALL_TASK_WINDOW_SIZE", "2")];
+    let mut payload = s.payload("PreToolUse", "TaskCreate", json!({"subject":"T-3 [P0] Urgent"}));
+    s.run(&payload, &env);
+    let first: Value = serde_json::from_str(&std::fs::read_to_string(s.store_path("shared-team")).unwrap()).unwrap();
+    payload["session_id"] = json!(OLD);
+    payload["hook_event_name"] = json!("PostToolUse");
+    payload["tool_name"] = json!("TaskUpdate");
+    payload["tool_input"] = json!({"taskId":"1","status":"in_progress"});
+    payload["transcript_path"] = json!(s.dir.join("other.jsonl"));
+    std::fs::write(s.dir.join("other.jsonl"), "").unwrap();
+    s.run(&payload, &env);
+    let second: Value = serde_json::from_str(&std::fs::read_to_string(s.store_path("shared-team")).unwrap()).unwrap();
+    for n in 1..=3 {
+        assert_eq!(item(&first, n)["state"], item(&second, n)["state"], "session-local liveness cannot change the shared window");
+    }
+    assert_eq!(item(&second, 1)["state"], "window");
+    assert_eq!(item(&second, 3)["state"], "backlog");
+}
+
+#[test]
+fn a_subject_length_refusal_also_applies_to_a_backlog_advisory() {
+    let s = Scratch::new("long-overflow");
+    five_live(&s);
+    std::fs::write(s.home().join(".anti-hall/settings.json"), json!({"handover":{"taskListEnforce":"block","taskSubjectMax":20}}).to_string()).unwrap();
+    let subject = "T-20 [P2] This subject is longer than the configured limit";
+    let out = s.create(subject);
+    assert!(blocked(&out), "the ranked advisory cannot bypass the subject-length block: {out}");
+    assert!(!s.native_tasks().iter().any(|task| task["subject"] == subject));
+}
+
+#[test]
+fn syncing_a_matching_reservation_never_claims_another_sessions_native_task() {
+    let s = Scratch::new("reservation-provenance");
+    s.foreign_live(&[]);
+    let env = [("ANTIHALL_TASK_WINDOW_SIZE", "1")];
+    s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject":"T-1 [P2] Shared subject"})), &env);
+    s.foreign_live(&[("10", "T-1 [P2] Shared subject", "pending", "")]);
+    s.run(&s.payload("PostToolUse", "TaskCreate", json!({"subject":"T-1 [P2] Shared subject"})), &env);
+    assert!(item(&s.store(), 1)["createdBy"].is_null(), "matching subject and reservation cannot establish creation ownership");
+    let native = s.home().join(".claude/tasks/session-0a1b2c3d/10.json");
+    let before = std::fs::read_to_string(&native).unwrap();
+    s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject":"T-2 [P0] Urgent"})), &env);
+    s.foreign_live(&[("20", "T-2 [P0] Urgent", "pending", "")]);
+    s.post_create("T-2 [P0] Urgent", "20", &env);
+    assert_eq!(std::fs::read_to_string(native).unwrap(), before);
+    assert_eq!(item(&s.store(), 1)["state"], "window");
+    assert_eq!(item(&s.store(), 2)["state"], "backlog");
+}
+
+#[test]
+fn an_explicitly_deleted_backlog_task_never_restores_its_active_archive() {
+    let s = Scratch::new("delete-backlog");
+    s.foreign_live(&[]);
+    s.seed_store(SID, &[(9, 0, "Deleted backlog", "backlog")]);
+    s.archive_backlog(9);
+    let mut store = s.store();
+    store["tasks"][0]["reservedAt"] = json!(1);
+    store["tasks"].as_array_mut().unwrap().push(json!({"n":10,"p":1,"title":"Imported recovery","state":"backlog","id":"90","owner":"","blockedOn":"","at":1,"recoveryStore":"/original/project/.anti-hall/tasks/store/old.json"}));
+    store["tasks"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"n":11,"p":1,"title":"Archived history","state":"blocked","id":"90","owner":"","blockedOn":"history","at":1,"archived":true}));
+    std::fs::write(s.store_path(SID), store.to_string()).unwrap();
+    s.post_update(json!({"taskId":"90","status":"deleted"}));
+    assert_eq!(item(&s.store(), 10)["state"], "backlog", "an unrelated recovery row with the same native ID is preserved");
+    let history = s.store()["tasks"].as_array().unwrap().iter().find(|row| row["title"] == "Archived history").unwrap().clone();
+    assert_eq!(history["state"], "blocked", "historical rows are immutable");
+    assert_eq!(item(&s.store(), 9)["state"], "dropped");
+    s.post_update(json!({"taskId":"999","status":"pending"}));
+    assert!(!s.native_tasks().iter().any(|record| record["id"] == "90"));
+    assert!(s.proj().join(format!(".anti-hall/tasks/native/{SID}/90/record.json")).exists(), "the archived bytes remain available as history");
 }

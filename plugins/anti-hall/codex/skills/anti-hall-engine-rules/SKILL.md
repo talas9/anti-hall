@@ -139,7 +139,7 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `task_window.full` (skill, switch `guards.taskWindow`): saved to backlog as T-... (... in backlog); active window .../.... Instead: T-... is saved. Do not retry it.
 - `task_window.order` (skill, switch `guards.taskWindow`): T-... [P...] in the backlog outranks T-... [P...]. Instead: The higher-priority task enters the window automatically.
 - `task_window.owner` (skill, switch `guards.taskWindow`): task ... goes in progress with no owner. Instead: TaskUpdate taskId=... status=in_progress owner="..."
-- `task_window.blocked` (skill, switch `guards.taskWindow`): ... blocked tasks are already visible in the window: T-... saved to the backlog store as blocked and leaves it. Instead: TaskUpdate taskId=... status=deleted
+- `task_window.blocked` (skill, switch `guards.taskWindow`): ... blocked tasks are already visible: T-... is saved as blocked and remains visible to preserve its full record. Instead: Keep task ... live and apply the requested blocked update.
 - `task_window.save_failed` (skill, switch `guards.taskWindow`): T-... could not be saved to the backlog store. Instead: keep task ... live and do not delete it; retry the blocked update later.
 - `task_window.drift` (skill, switch `guards.taskWindow`): resumed list: ... saved window task(s) not loaded yet. Instead: TaskCreate subject="..." (load the saved window first)
 - `task_window.import` (skill, switch `guards.taskWindow`): resumed list not imported from .... Instead: TaskCreate its window tasks yourself, or run ... if loaded

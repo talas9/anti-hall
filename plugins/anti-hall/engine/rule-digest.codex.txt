@@ -130,7 +130,7 @@ task_window.setting	- task_window.dup: T-... is already "...".
 task_window.setting	- task_window.full: saved to backlog as T-... (... in backlog); active window .../....
 task_window.setting	- task_window.order: T-... [P...] in the backlog outranks T-... [P...].
 task_window.setting	- task_window.owner: task ... goes in progress with no owner.
-task_window.setting	- task_window.blocked: ... blocked tasks are already visible in the window: T-... saved to the backlog store as blocked and leaves it.
+task_window.setting	- task_window.blocked: ... blocked tasks are already visible: T-... is saved as blocked and remains visible to preserve its full record.
 task_window.setting	- task_window.save_failed: T-... could not be saved to the backlog store.
 task_window.setting	- task_window.drift: resumed list: ... saved window task(s) not loaded yet.
 task_window.setting	- task_window.import: resumed list not imported from ....

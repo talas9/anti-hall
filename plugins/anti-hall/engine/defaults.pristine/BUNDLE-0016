@@ -1223,7 +1223,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	137310	c0a591bdaf72b614c08f652df2f0fd3caa2cdfc1165456616c464d8e314b8ada
+task_guards.toml	139062	f8dfdecc4c902cc6800c0264085ce2a018e8e8b8ee272d9ea33b272afe0d4d4b
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2764,7 +2764,7 @@ value = "verify the handover and record the result."
 
 [tasklist_hygiene.summary]
 doc = "One-line description of the tasklist-hygiene check in the generated reference."
-value = "Task window at TaskCreate/TaskUpdate (guards.taskWindow): at most guards.taskWindowSize active tasks plus one `T-∞ Backlog:` line, subjects `T-<n> [P<0-3>] title`, top priorities only, an owner on in-progress tasks, blocked tasks moved to the backlog store, resumed lists rebuilt from the saved store; each refusal names the form to use and /anti-hall:tasks-reconcile keeps the store. Claude only (Codex has no task tools). After a task is marked completed, orders the agent in one line (Do now: ...) to log the outcome in the named history ledger path and then delete the task (own task entries are not user data; the progress percentage comes from the progress file, not from kept tasks); a completed task that stays in the list past guards.doneOrderAfterMin is ordered deleted again at UserPromptSubmit (task-tracker) on the done_order.steps_min schedule, and at Stop (task-guard) only with handover.taskListEnforce = block, each counted as completed_lingering, order_emitted and followed (guards.doneOrder switches it); when a task subject is over handover.taskSubjectMax or the open tasks are over handover.taskListBudget, one advisory line with the numbers (handover.taskListEnforce = block refuses the call instead). Switches handover.taskDoneNote and handover.taskListEnforce."
+value = "Task window at TaskCreate/TaskUpdate (guards.taskWindow): target guards.taskWindowSize eligible active tasks plus one `T-∞ Backlog:` line, subjects `T-<n> [P<0-3>] title`, priority-ranked pending unowned tasks created by this session, an owner on in-progress tasks, blocked state saved to the backlog store while full native records remain visible, resumed lists rebuilt from the saved store; each refusal names the form to use and /anti-hall:tasks-reconcile keeps the store. Claude only (Codex has no task tools). After a task is marked completed, orders the agent in one line (Do now: ...) to log the outcome in the named history ledger path and then delete the task (own task entries are not user data; the progress percentage comes from the progress file, not from kept tasks); a completed task that stays in the list past guards.doneOrderAfterMin is ordered deleted again at UserPromptSubmit (task-tracker) on the done_order.steps_min schedule, and at Stop (task-guard) only with handover.taskListEnforce = block, each counted as completed_lingering, order_emitted and followed (guards.doneOrder switches it); when a task subject is over handover.taskSubjectMax or the open tasks are over handover.taskListBudget, one advisory line with the numbers (handover.taskListEnforce = block refuses the call instead). Switches handover.taskDoneNote and handover.taskListEnforce."
 
 [tasklist_hygiene.skip_subagent]
 doc = "true: a subagent's task call (its payload carries a coordinator_work.agent_markers field) marked done gets no delete order and no done tip: a subagent's list is the spawner's, and its order to delete a task it may not edit was ignored by design (ignored-rules audit 2026-11-20). Only those two are skipped: the taskListEnforce = block refusal, the budget line and the deleted count still apply."
@@ -3283,11 +3283,11 @@ doc = "Switch guards.taskWindowOwner (default on): a task set to in progress mus
 value = { section = "guards", key = "taskWindowOwner", env = "ANTIHALL_TASK_WINDOW_OWNER", aliases = [], default = true }
 
 [task_window.blocked_setting]
-doc = "Switch guards.taskWindowBlocked (default on): a task update that marks a pending, unowned task blocked (metadata.blockedOn with a reason, or addBlockedBy) saves it to the backlog and, past guards.taskWindowBlockedKeep, is refused with the order to delete it from the window. A task in progress with an owner (a running agent works it) is never refused: only unowned blocked tasks count against the cap."
+doc = "Switch guards.taskWindowBlocked (default on): a blocked update to this session's pending, unowned task saves its blocked state to the backlog store. Past guards.taskWindowBlockedKeep an advisory accompanies the allowed update and the full native record remains visible. Owned, in-progress and other sessions' tasks stay protected."
 value = { section = "guards", key = "taskWindowBlocked", env = "ANTIHALL_TASK_WINDOW_BLOCKED", aliases = [], default = true }
 
 [task_window.blocked_keep_setting]
-doc = "guards.taskWindowBlockedKeep: most blocked tasks (metadata.blockedOn with a reason, or blockedBy) that stay visible in the live list. They are saved to the backlog store as blocked and counted in the backlog line, and they do not take an active slot of guards.taskWindowSize. A blocked task past this count is refused with the order to delete it from the window (it stays saved). 0: every blocked task is ordered out."
+doc = "guards.taskWindowBlockedKeep: visible blocked-task advisory threshold. Blocked tasks are saved to the backlog store and counted in the backlog line without taking an active slot of guards.taskWindowSize. Above this threshold the update still proceeds and the full native task stays visible, preserving its description and dependency metadata. 0: advise on every blocked task."
 value = { section = "guards", key = "taskWindowBlockedKeep", env = "ANTIHALL_TASK_WINDOW_BLOCKED_KEEP", aliases = [], min = 0, default = 2 }
 
 [task_window.resume_setting]
@@ -3425,8 +3425,20 @@ doc = "Native highest-used task ID file basename."
 value = ".highwatermark"
 
 [task_window.native_archive_dir]
-doc = "Directory parts under the native task list preserving complete records moved out of the visible window."
+doc = "Directory parts under the project root preserving complete native records moved out of the visible window."
 value = [".anti-hall", "tasks", "native"]
+
+[task_window.native_owner_file]
+doc = "Native-list project ownership claim checked before any native projection, including when no backlog index exists."
+value = ".anti-hall-owner"
+
+[task_window.native_archive_state_file]
+doc = "Per-store active archive map distinguishing displaced records from historical records already restored."
+value = ".active"
+
+[task_window.native_restore_stage_suffix]
+doc = "Suffix for an unpublished native restore stage. Active archive state points to the stage until native publication is confirmed."
+value = ".restore-stage"
 
 [task_window.native_summary_description]
 doc = "Description of the native backlog summary task."
@@ -3502,8 +3514,16 @@ value = "T-{n} is saved. Do not retry it."
 doc = "Advisory when a higher-priority create takes a window slot and another task moves to backlog; `{n}` the new task, `{k}` the backlog count."
 value = "T-{n} is active; {k} task(s) saved in backlog after priority ranking."
 
+[task_window.what_existing]
+doc = "Refusal when a confirmed saved task is retried while its native record is archived or missing."
+value = "T-{n} already has a saved native task record."
+
+[task_window.instead_existing]
+doc = "Recover the saved task through reconciliation instead of replacing its confirmed native identity."
+value = "Run {skill} to recover the existing task."
+
 [task_window.what_projection_failed]
-doc = "Advisory when the durable task store is saved but the native task-list projection could not be completed. `{skill}` is the reconciliation skill."
+doc = "Advisory fallback when projection fails or protected native tasks exceed the cap. All native records remain recoverable and the native list may exceed taskWindowSize until reconciliation succeeds. `{skill}` is the reconciliation skill."
 value = "Task store saved; native window update is pending. Run {skill} to retry."
 
 [task_window.what_full_unsaved]
@@ -3531,12 +3551,12 @@ doc = "Do instead; `{id}` the task id, `{owner}` task_window.owner_hint."
 value = "TaskUpdate taskId={id} status=in_progress owner=\"{owner}\""
 
 [task_window.what_blocked]
-doc = "Block: a blocked task past the visible cap leaves the window; `{n}` its number, `{keep}` the cap (task_window.blocked_keep_setting). It is already saved in the backlog store as blocked."
-value = "{keep} blocked tasks are already visible in the window: T-{n} saved to the backlog store as blocked and leaves it."
+doc = "Advisory when a blocked task exceeds the visibility threshold; `{n}` its number, `{keep}` the threshold. Its blocked state is saved while the native record remains intact."
+value = "{keep} blocked tasks are already visible: T-{n} is saved as blocked and remains visible to preserve its full record."
 
 [task_window.instead_blocked]
-doc = "Do now when a blocked task was saved; `{id}` the task id."
-value = "TaskUpdate taskId={id} status=deleted"
+doc = "Keep the complete native record when a blocked update exceeds the advisory threshold; `{id}` the task id."
+value = "Keep task {id} live and apply the requested blocked update."
 
 [task_window.what_drift]
 doc = "Block: a resumed session creates a task before loading the saved window; `{missing}` how many saved window tasks are not live yet."
@@ -3584,7 +3604,7 @@ value = " Then run {skill}: a window slot is free (next: {next})."
 
 [task_window.skill_rules]
 doc = "The task-list rules as the skills state them (tasks-reconcile and handover, Claude and Codex). A test checks that each of those skills holds this text exactly, so the guard and the skills cannot drift. `{size}` is not filled: the skills name the setting."
-value = "Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene): at most `guards.taskWindowSize` (default 5) active tasks, all top priority, plus one backlog line `T-∞ Backlog: …` as the last slot; subjects are `T-<n> [P<0-3>] title` with `n` a stable task number (never renumbered); an in-progress task names its owner; blocked tasks and tasks waiting on the owner are saved in the backlog store, and up to `guards.taskWindowBlockedKeep` (default 2) of them stay visible in the window without taking an active slot, the rest leave it; the full list lives in `.anti-hall/tasks/store/<session>.json`; a TaskCreate that does not fit the window is saved there as backlog by the guard and answered `saved to backlog as T-<n> (<k> in backlog)` without refusing the create; rank the window by priority then stable task number when `guards.taskWindowPriority` is on, including the coordinator task, and move displaced tasks to backlog."
+value = "Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene on Claude, maintained manually on Codex): rank eligible tasks by priority then stable task number when `guards.taskWindowPriority` is on, targeting `guards.taskWindowSize` (default 5) active tasks plus one `T-∞ Backlog: …` index. Subjects use `T-<n> [P<0-3>] title` and in-progress tasks name an owner. Ranking may displace only pending, unowned native tasks whose creation is confirmed for this session. Preserve every other session's tasks and every owned or in-progress task in place. Save displaced tasks in the project task store before archiving their full native records, and keep them recoverable by their creator. Restore only confirmed native IDs with archived records. Empty-ID reservations expire under `task_window.reserve_ttl_ms`. Blocked updates save the blocked state and keep the complete native task visible. `guards.taskWindowBlockedKeep` (default 2) is an advisory threshold. Exceeding it allows the requested update and preserves the native record. Shared native lists use one project-scoped store and lock, merge joining sessions' legacy rows without deleting their files, and disable session-local live-agent slot exemptions. Refuse cross-project native projection. A projection failure preserves native records, reports a reconciliation notice, and may leave the live list over the configured window target. Codex and OMX apply the same ownership and preservation rules through the task plan and store."
 
 [metric.task_window]
 doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full_unsaved, block_owner, block_blocked, blocked_kept, block_drift, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, save_unverified, projection_failed, lock_busy)."
@@ -3626,6 +3646,8 @@ store_session = "task store session differs"
 store_tasks = "task store lacks tasks"
 index_bound = "native backlog index exceeds bound"
 backlog_missing = "native task has no saved backlog row"
+task_not_owned = "native task is not owned by this session"
+archive_missing = "native restore lacks an active archived record"
 unsafe_entry = "unsafe native task entry"
 list_bound = "native task list exceeds bound"
 duplicate_index = "multiple native backlog indexes"

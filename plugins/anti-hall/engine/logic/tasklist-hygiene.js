@@ -81,12 +81,31 @@ function twReadAbs(abs, sid) {
   return { absent: false, v: r.v };
 }
 
-// A named/shared list adopts this session's existing store once, preserving the legacy file.
+// Each joining session merges its legacy store once. The source file remains intact.
 function twReadStore(sp, p, sid) {
   var rd = twReadAbs(sp.root + '/' + sp.rel, sid), own = typeof p.session_id === 'string' ? p.session_id : '';
-  if (rd === null || !rd.absent || own === sid || own === '') return rd;
+  if (rd === null || own === sid || own === '') return rd;
+  var joined = Array.isArray(rd.v.joinedSessions) ? rd.v.joinedSessions : [];
+  if (joined.indexOf(own) >= 0) return rd;
   var legacy = twReadAbs(sp.root + '/' + twC('store_dir').join('/') + '/' + own + '.json', own);
-  if (legacy !== null && !legacy.absent) { legacy.v.session = sid; legacy.adopted = true; return legacy; }
+  if (legacy === null || legacy.absent) return rd;
+  legacy.v.tasks.forEach(function (it) {
+    if (!jx.isObj(it)) return;
+    var same = rd.v.tasks.some(function (r) { return r.n === it.n && twNorm(r.title) === twNorm(it.title) && String(r.id || '') === String(it.id || ''); });
+    if (same) return;
+    var copy = {};
+    Object.keys(it).forEach(function (k) { copy[k] = it[k]; });
+    // A legacy store may describe a different native list. Preserve its recovery path, never transfer mutation authority.
+    copy.recoveryStore = sp.root + '/' + twC('store_dir').join('/') + '/' + own + '.json';
+    delete copy.createdBy;
+    delete copy.reservedBy;
+    delete copy.reservedIds;
+    if (twFind(rd.v, copy.n) !== null) copy.n = twNextN(rd.v, []);
+    rd.v.tasks.push(copy);
+  });
+  joined.push(own);
+  rd.v.joinedSessions = joined;
+  rd.adopted = true;
   return rd;
 }
 
@@ -147,30 +166,22 @@ function twSync(st, live, now) {
   (live || []).forEach(function (t) {
     var pr = twParse(t.content);
     if (pr === null) return;
-    var it = twFind(st, pr.n), done = tk.isDone(t), id = String(t.id);
-    // the number belongs to ANOTHER waiting task (backlog or blocked): never retitle or re-id it. The incoming task keeps its own row
-    // under a free number (found again by its id, so the sync is stable), and both survive.
-    if (it !== null && it.id !== id && twWaiting(it) && twNorm(it.title) !== twNorm(pr.title)) {
-      var own = null;
-      st.tasks.forEach(function (r) { if (r !== it && r.archived !== true && r.id === id) own = r; });
-      if (own === null) {
-        own = { n: twNextN(st, live), p: pr.p, title: pr.title, state: done ? S.done : S.window, id: id, owner: t.owner || '', blockedOn: '', at: now };
-        st.tasks.push(own);
-        twMetric('renumbered');
-        changed = true;
-      }
-      it = own;
-    }
+    var it = null, done = tk.isDone(t), id = String(t.id), numbered = twFind(st, pr.n);
+    st.tasks.forEach(function (r) { if (r.archived !== true && !r.recoveryStore && r.id === id) it = r; });
+    if (it === null && numbered !== null && !numbered.id && twNorm(numbered.title) === twNorm(pr.title)) it = numbered;
     if (it === null) {
-      st.tasks.push({ n: pr.n, p: pr.p, title: pr.title, state: done ? S.done : S.window, id: id, owner: t.owner || '', blockedOn: '', at: now });
+      var n = numbered === null ? pr.n : twNextN(st, live);
+      st.tasks.push({ n: n, p: pr.p, title: pr.title, state: done ? S.done : S.window, id: id, owner: t.owner || '', blockedOn: '', at: now });
+      if (n !== pr.n) twMetric('renumbered');
       return (changed = true);
     }
+    if (it.n !== pr.n && !twWaiting(it) && numbered === null) { it.n = pr.n; changed = true; }
+    if (it.id !== id || it.title !== pr.title || it.p !== pr.p) { delete it.createdBy; changed = true; }
     if (it.id !== id) { it.id = id; changed = true; }
     if (!t.ownerUnknown && it.owner !== String(t.owner || '')) { it.owner = String(t.owner || ''); changed = true; }
     if (it.title !== pr.title || it.p !== pr.p) { it.title = pr.title; it.p = pr.p; changed = true; }
     if (done && it.state !== S.done) { it.state = S.done; changed = true; }
     else if (!done && (it.state === S.done || it.state === S.dropped)) { it.state = S.window; changed = true; } // reopened
-    if (typeof it.reservedAt === 'number') { delete it.reservedAt; changed = true; }
   });
   return changed;
 }
@@ -207,29 +218,49 @@ function twFreeNs(st, open, rows) {
   return out;
 }
 
-// Rank every saved unblocked task, including backlog work that predates this session.
-// Priority is compared before the stable task number, including for the coordinator's in-progress task.
-function twRank(st, open, rows) {
-  var S = twStates(), free = twFreeNs(st, open, rows), size = ah.settings.num('task_window.size_setting');
-  var priority = ah.settings.bool('task_window.priority_setting');
-  var candidates = st.tasks.filter(function (it) {
-    return it.archived !== true && [S.window, S.backlog].indexOf(it.state) >= 0;
+// A reservation without a confirmed native task holds capacity only until its TTL.
+function twExpired(it, now) {
+  return !it.id && typeof it.reservedAt === 'number' && now - it.reservedAt >= ah.cfgNum('task_window.reserve_ttl_ms');
+}
+
+function twProtected(it, open, session) {
+  if (it.createdBy !== session && !(String(it.id || '') === '' && typeof it.reservedBy === 'string')) return true;
+  return open.some(function (t) {
+    return String(t.id) === String(it.id) && (t.ownerUnknown || String(t.owner || '').trim() !== '' || ah.cfg('taskstate.in_progress_statuses').indexOf(tk.statusLc(t)) >= 0);
   });
-  candidates.sort(function (a, b) { return priority ? a.p - b.p || a.n - b.n : 0; });
-  var used = open.filter(function (t) { return twParse(t.content) === null; }).length, changed = false;
+}
+
+// Protected live tasks retain their slots. Only this session's unowned pending tasks can be displaced.
+function twRank(st, open, rows, session, shared) {
+  var S = twStates(), free = shared ? {} : twFreeNs(st, open, rows), size = ah.settings.num('task_window.size_setting'), now = ah.clock.now();
+  var priority = ah.settings.bool('task_window.priority_setting'), changed = false;
+  var used = open.filter(function (t) {
+    var it = null;
+    st.tasks.forEach(function (r) { if (r.archived !== true && !r.recoveryStore && r.id === String(t.id)) it = r; });
+    return it === null || (twProtected(it, open, session) && free[it.n] !== true);
+  }).length;
+  var candidates = st.tasks.filter(function (it) {
+    if (it.archived === true || twExpired(it, now) || [S.window, S.backlog].indexOf(it.state) < 0) return false;
+    if (!twProtected(it, open, session)) return true;
+    if (!it.recoveryStore && open.some(function (t) { return String(t.id) === String(it.id); }) && it.state !== S.window) { it.state = S.window; changed = true; }
+    return false;
+  });
+  candidates.sort(function (a, b) {
+    var reservationOrder = Number(!a.id) - Number(!b.id);
+    return reservationOrder || (priority ? a.p - b.p || a.n - b.n : 0);
+  });
   candidates.forEach(function (it) {
     var state = free[it.n] === true || used < size ? S.window : S.backlog;
     if (state === S.window && free[it.n] !== true) used++;
     if (it.state !== state) { it.state = state; changed = true; }
-    if (state === S.backlog && typeof it.reservedAt === 'number') { delete it.reservedAt; changed = true; }
   });
   return changed;
 }
 
-function twWindowCount(st, open, rows) {
-  var S = twStates(), free = twFreeNs(st, open, rows);
+function twWindowCount(st, open, rows, shared) {
+  var S = twStates(), free = shared ? {} : twFreeNs(st, open, rows), now = ah.clock.now();
   return open.filter(function (t) { return twParse(t.content) === null; }).length +
-    st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && free[it.n] !== true; }).length;
+    st.tasks.filter(function (it) { return it.archived !== true && !twExpired(it, now) && it.state === S.window && free[it.n] !== true; }).length;
 }
 
 // A finished (done or dropped) row whose number is reused by a different task is archived: kept, never deleted, out of ranking, lookup
@@ -249,7 +280,7 @@ function twSaveRow(st, pr, state, extra, now, live) {
   var changed = twRetire(st, pr.n, pr.title), it = twFind(st, pr.n), xid = extra && extra.id ? String(extra.id) : '';
   if (it !== null && twNorm(it.title) !== twNorm(pr.title) && !(xid !== '' && it.id === xid)) {
     var same = null;
-    st.tasks.forEach(function (r) { if (r !== it && r.archived !== true && twWaiting(r) && twNorm(r.title) === twNorm(pr.title)) same = r; });
+    st.tasks.forEach(function (r) { if (r !== it && r.archived !== true && !r.id && twWaiting(r) && twNorm(r.title) === twNorm(pr.title)) same = r; });
     if (same !== null) it = same;
     else { it = null; pr = { n: twNextN(st, live), p: pr.p, title: pr.title }; twMetric('renumbered'); }
   }
@@ -374,8 +405,7 @@ function twPre(p, tool, inp) {
       var tpr = newSub !== null ? newSub : twParse(target.content), tt = twTitleOf(typeof inp.subject === 'string' && inp.subject !== '' ? inp.subject : target.content);
       if (tpr === null) tpr = { n: twNextN(st, live), p: tt.p === null ? ah.cfgNum('task_guard.priority_default_rank') : tt.p, title: tt.title };
       var reason = bo !== '' ? bo : inp.addBlockedBy.join(' ');
-      // a task a LIVE agent works (in progress, its owner names a running or unknown-liveness agent, never the coordinator) is covered, not
-      // parked: setting its blockedOn is never refused or ordered deleted. A dead, mistyped or coordinator owner earns no exemption.
+      // Preserve every owned or in-progress native task and every task without this session's creation proof.
       var agentRows = null;
       try {
         var tpath = p && typeof p.transcript_path === 'string' ? p.transcript_path : '', scan = null;
@@ -383,8 +413,10 @@ function twPre(p, tool, inp) {
         agentRows = tk.coverRows(scan, ah.transcript.trackedAgents(p));
       } catch (e) { agentRows = null; }
       var running = function (st2, ow) { return ah.cfg('taskstate.in_progress_statuses').indexOf(st2) >= 0 && String(ow || '').trim() !== '' && agentRows !== null && tk.attendedOwner(String(ow).trim(), agentRows); };
+      var sourceRow = null;
+      st.tasks.forEach(function (it) { if (it.archived !== true && !it.recoveryStore && it.id === id) sourceRow = it; });
       var tOwner = typeof inp.owner === 'string' && inp.owner.trim() !== '' ? inp.owner : target.owner;
-      if (running(status !== '' ? status : tk.statusLc(target), tOwner)) { twMetric('blocked_running'); return null; }
+      if (String(tOwner || '').trim() !== '' || target.ownerUnknown || ah.cfg('taskstate.in_progress_statuses').indexOf(status !== '' ? status : tk.statusLc(target)) >= 0 || twProtected(sourceRow || {}, [target], p.session_id)) { twMetric('blocked_running'); return null; }
       var keep = ah.settings.num('task_window.blocked_keep_setting');
       // the blocked tasks already visible in the live list (not this one): the cap keeps the window readable
       var shown = live.filter(function (t) { var q = twParse(t.content), it = q === null ? null : twFind(st, q.n); return it !== null && it.state === S.blocked && q.n !== tpr.n && !tk.isDone(t) && !running(tk.statusLc(t), t.owner); }).length;
@@ -392,14 +424,15 @@ function twPre(p, tool, inp) {
       // a rename leaves the task's old row behind in the window: archive it (kept), the blocked row is the task now
       st.tasks.forEach(function (it) { if (it !== saved.row && it.id === id && it.state === S.window && it.n !== saved.row.n) { it.state = S.dropped; it.archived = true; } });
       var failed = function () { return twBlock('save_failed', twR('what_save_failed', { n: String(saved.row.n) }), twR('instead_save_failed', { id: id })); };
-      if (!twWrite(sp, st)) { twMetric('save_unverified'); return failed(); } // never ordered deleted unless saved; the agent is told
-      // ... and never ordered deleted unless the saved row reads back: same task id, same title, same state
+      if (!twWrite(sp, st)) { twMetric('save_unverified'); return failed(); }
+      // Verify the saved row while retaining the full native record, including its description and dependency metadata.
       var back = twReadAbs(sp.root + '/' + sp.rel, sid), ok = false;
       if (back !== null && !back.absent) back.v.tasks.forEach(function (it) { if (it.n === saved.row.n && it.archived !== true && it.id === id && it.title === saved.row.title && it.state === S.blocked) ok = true; });
       if (!ok) { twMetric('save_unverified'); return failed(); }
       tpr = { n: saved.row.n, p: saved.row.p, title: saved.row.title };
       if (shown < keep) { twMetric('blocked_kept'); return null; } // saved, and it stays visible
-      return twBlock('block_blocked', twR('what_blocked', { n: String(tpr.n), keep: String(keep) }), twR('instead_blocked', { id: id }));
+      twMetric('blocked_kept');
+      return { notice: twR('what_blocked', { n: String(tpr.n), keep: String(keep) }) + ' ' + twR('instead_blocked', { id: id }) };
     }
     var pr = twParse(subject), open = live.filter(tk.isOpen), liveN = twLiveNs(open), mine = twFind(st, pr.n);
     var write = function () { if (dirty) twWrite(sp, st); };
@@ -409,12 +442,17 @@ function twPre(p, tool, inp) {
     var taken = null, holder = '';
     live.forEach(function (t) { var q = twParse(t.content); if (q && q.n === pr.n && !tk.isDone(t)) { taken = q.title; holder = String(t.id); } });
     if (taken === null && mine !== null && twNorm(mine.title) !== twNorm(pr.title) && [S.done, S.dropped].indexOf(mine.state) < 0) taken = mine.title;
+    if (taken !== null && twNorm(taken) === twNorm(pr.title) && holder !== '') { write(); return null; }
     if (taken !== null) {
       write();
       // a LIVE holder is renamed (or the whole list rewritten once); a store-only holder keeps the free-number step
       var dupWhat = twR('what_dup', { n: String(pr.n), other: tk.oneLine(taken, ah.cfgNum('task_window.title_max')) });
       var nextSub = twSubject(twNextN(st, live), pr.p, pr.title);
       return holder !== '' ? twBlock('block_dup', dupWhat, twR('instead_dup_holder', { holder: holder }), [twR('dup_holder_detail', { next: nextSub })]) : twBlock('block_dup', dupWhat, twR('instead_create', { subject: nextSub }));
+    }
+    if (mine !== null && mine.id && holder === '' && twNorm(mine.title) === twNorm(pr.title)) {
+      write();
+      return twBlock('block_dup', twR('what_existing', { n: String(mine.n) }), twR('instead_existing', { skill: twC('reconcile_skill') }));
     }
     // a resumed session loads its saved window first
     if (st.resumed === true) {
@@ -430,14 +468,14 @@ function twPre(p, tool, inp) {
     var size = ah.settings.num('task_window.size_setting'), agents = twAgentRows(p);
     var priorTop = ah.settings.bool('task_window.priority_setting') ? twTop(st, pr.n) : null;
     var priorityNote = priorTop !== null && priorTop.p < pr.p ? twR('what_order', { n: String(pr.n), p: String(pr.p), bn: String(priorTop.n), bp: String(priorTop.p) }) + ' ' + twR('instead_order') : '';
-    if (twRank(st, open, agents)) dirty = true;
-    var count = twWindowCount(st, open, agents);
+    if (twRank(st, open, agents, p.session_id, sid !== p.session_id)) dirty = true;
+    var count = twWindowCount(st, open, agents, sid !== p.session_id);
     var waitingBlocked = mine !== null && mine.state === S.blocked;
-    var saved = twSaveRow(st, pr, waitingBlocked ? S.blocked : S.window, { reservedAt: now, id: '' }, now, live);
-    twRank(st, open, agents);
+    var saved = twSaveRow(st, pr, waitingBlocked ? S.blocked : S.window, { reservedAt: now, id: '', reservedBy: p.session_id, reservedIds: live.map(function (t) { return String(t.id); }) }, now, live);
+    twRank(st, open, agents, p.session_id, sid !== p.session_id);
     // A successful backlog save is an advisory: the harness accepts the task and PostToolUse keeps its backlog state.
     if (!twWrite(sp, st)) return twBlock('block_full_unsaved', twR('what_full_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_full_unsaved', { n: String(pr.n) }));
-    var projectionNotice = twProject(p, sp, st, live);
+    var projectionNotice = ''; // Native displacement waits for a confirmed PostToolUse create.
     if (saved.row.state !== S.window) {
       var back = twReadAbs(sp.root + '/' + sp.rel, sid), kept = false;
       if (back !== null && !back.absent) back.v.tasks.forEach(function (it) { if (it.n === saved.row.n && it.archived !== true && it.title === pr.title && twWaiting(it)) kept = true; });
@@ -458,10 +496,10 @@ function twProject(p, sp, st, live) {
   var S = twStates(), remove = [];
   live.forEach(function (t) {
     var pr = twParse(t.content), it = pr === null ? null : twFind(st, pr.n);
-    if (it !== null && it.state === S.backlog && it.id === String(t.id) && twNorm(it.title) === twNorm(pr.title)) remove.push({ id: String(t.id), subject: t.content, status: t.status, owner: t.owner || '', ownerUnknown: !!t.ownerUnknown, blockedBy: t.blockedBy || [], blockedOn: t.blockedOn });
+    if (it !== null && !twProtected(it, [t], p.session_id) && it.state === S.backlog && it.id === String(t.id) && twNorm(it.title) === twNorm(pr.title)) remove.push({ id: String(t.id), subject: t.content, status: t.status, owner: t.owner || '', ownerUnknown: !!t.ownerUnknown, blockedBy: t.blockedBy || [], blockedOn: t.blockedOn });
   });
   var ns = twLiveNs(live.filter(tk.isOpen)), now = ah.clock.now(), ttl = ah.cfgNum('task_window.reserve_ttl_ms');
-  var restore = st.tasks.filter(function (it) { return it.archived !== true && it.state === S.window && ns[it.n] !== true && !(typeof it.reservedAt === 'number' && now - it.reservedAt < ttl); }).map(function (it) { return { n: it.n, id: String(it.id || ''), subject: twSubject(it.n, it.p, it.title) }; });
+  var restore = st.tasks.filter(function (it) { return it.archived !== true && it.createdBy === p.session_id && !!it.id && it.state === S.window && ns[it.n] !== true && !(typeof it.reservedAt === 'number' && now - it.reservedAt < ttl); }).map(function (it) { return { n: it.n, id: String(it.id || ''), subject: twSubject(it.n, it.p, it.title) }; });
   var request = { remove: remove, restore: restore, backlog: st.tasks.some(twWaiting) ? twBacklogLine(st) : null };
   try {
     var result = JSON.parse(ahHost.tasksProjectNative(ah.home(), p.session_id, sp.root + '/' + sp.rel, JSON.stringify(request)));
@@ -471,6 +509,24 @@ function twProject(p, sp, st, live) {
     return !changed || twWrite(sp, st) ? '' : twR('what_projection_failed', { skill: twC('reconcile_skill') });
   }
   catch (e) { twMetric('projection_failed'); return twR('what_projection_failed', { skill: twC('reconcile_skill') }); }
+}
+
+// Creation proof comes only from this session's successful tool response and the exact live native record.
+function twConfirmCreate(st, p, tool, inp, live) {
+  if (tool !== ah.cfg('tasklist_hygiene.create_tool')) return false;
+  var response = jx.isObj(p.tool_response) ? p.tool_response : null;
+  var task = response !== null && jx.isObj(response.task) ? response.task : null;
+  if (task === null || task.id === undefined || task.id === null || task.subject !== inp.subject) return false;
+  var id = String(task.id), confirmed = live.some(function (t) { return String(t.id) === id && t.content === task.subject; });
+  var pr = twParse(task.subject), it = pr === null ? null : twFind(st, pr.n);
+  if (!confirmed || id === '' || it === null || it.id !== id || twNorm(it.title) !== twNorm(pr.title)) return false;
+  if (it.reservedBy !== p.session_id || typeof it.reservedAt !== 'number' || ah.clock.now() - it.reservedAt >= ah.cfgNum('task_window.reserve_ttl_ms') || !Array.isArray(it.reservedIds) || it.reservedIds.indexOf(id) >= 0) return false;
+  if (it.createdBy === p.session_id) return false;
+  it.createdBy = p.session_id;
+  delete it.reservedAt;
+  delete it.reservedBy;
+  delete it.reservedIds;
+  return true;
 }
 
 // The PostToolUse side: mirror the call into the store; the slot-free order text when a window task was finished or deleted while the
@@ -489,6 +545,7 @@ function twPost(p, tool, inp, notices) {
     var st = rd.v, prior = {};
     st.tasks.forEach(function (it) { if (it.id) prior[it.id] = it.state; });
     var dirty = twSync(st, live, now) || rd.adopted === true, freed = false;
+    if (twConfirmCreate(st, p, tool, inp, live)) dirty = true;
     if (tool === ah.cfg('tasklist_hygiene.update_tool') && id !== '') {
       // a kept blocked task that is worked again (in progress, or its blockedOn cleared) is a window task once more
       var cleared = jx.isObj(inp.metadata) && typeof inp.metadata.blockedOn === 'string' && inp.metadata.blockedOn.trim() === '';
@@ -496,10 +553,15 @@ function twPost(p, tool, inp, notices) {
         st.tasks.forEach(function (it) { if (it.id === id && it.state === S.blocked) { it.state = S.window; it.blockedOn = ''; dirty = true; } });
       }
       if (ah.cfg('tasklist_hygiene.delete_trigger').indexOf(status) >= 0) {
-        st.tasks.forEach(function (it) { if (it.id === id && it.state === S.window) { it.state = S.dropped; dirty = true; freed = true; } });
+        st.tasks.forEach(function (it) {
+          if (it.archived === true || it.recoveryStore || it.id !== id || [S.window, S.backlog, S.blocked].indexOf(it.state) < 0) return;
+          freed = freed || it.state === S.window;
+          it.state = S.dropped;
+          dirty = true;
+        });
       } else if (ah.cfg('taskstate.done_statuses').indexOf(status) >= 0) freed = prior[id] === S.window;
     }
-    if (twRank(st, live.filter(tk.isOpen), twAgentRows(p))) dirty = true;
+    if (twRank(st, live.filter(tk.isOpen), twAgentRows(p), p.session_id, sid !== p.session_id)) dirty = true;
     if (rd.absent && st.tasks.length === 0) return ''; // nothing to keep yet
     ah.commit();
     if (dirty && !twWrite(sp, st)) { notices.push(twR('what_projection_failed', { skill: twC('reconcile_skill') })); return ''; }
@@ -560,17 +622,18 @@ function decide(p, opts, event) {
   var inp = jx.isObj(p.tool_input) ? p.tool_input : {};
   var sid = typeof p.session_id === 'string' ? p.session_id : '';
   if (event === 'PreToolUse') {
+    var bp = mode === 'block' ? thCompose(thBreach(p, tool, true)) : '';
+    if (bp !== '') {
+      var reason = text.message('block', guard, { what: bp, instead: ah.cfg('tasklist_hygiene.instead_block') }, sid);
+      return { exact: { code: 2, out: text.blockJson(reason), err: '' } };
+    }
     var tw = twPre(p, tool, inp);
     if (tw !== null && tw.notice) return { advisory: text.advisoryJson('PreToolUse', tw.notice) };
     if (tw !== null) {
       var twReason = text.message('block', guard, { what: tw.what, instead: tw.instead, extra: tw.extra, details: tw.extra.length > 0, detailsKey: ah.sha1(JSON.stringify(tw)).slice(0, ah.cfgNum('task_window.details_hash_chars')) }, sid);
       return { exact: { code: 2, out: text.blockJson(twReason), err: '' } };
     }
-    if (mode !== 'block') return 'allow';
-    var bp = thCompose(thBreach(p, tool, true));
-    if (bp === '') return 'allow';
-    var reason = text.message('block', guard, { what: bp, instead: ah.cfg('tasklist_hygiene.instead_block') }, sid);
-    return { exact: { code: 2, out: text.blockJson(reason), err: '' } };
+    return 'allow';
   }
   var whats = [], instead = '', doneNote = false, mk = ah.cfg('metric.tasklist_hygiene').advisory_kind;
   var orderOn = dord.on(), orderLine = '', taskId = inp.taskId === undefined || inp.taskId === null ? '' : String(inp.taskId);
