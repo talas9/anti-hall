@@ -17,11 +17,16 @@
 #   ah-engine/Cargo.toml|Cargo.lock, rust-toolchain*, .cargo/**, .config/**
 #                                        the root package's tests and `it` (the whole graph or the profile itself changed)
 #   everything else under ah-engine/     the root package's non-`it` tests and `it`
-#   this workflow and this script       the same (the root package's tests and `it`) (a change to the gate is tested by the gate)
+#   this workflow and this script       the same (the root package's tests and `it`)
+#   more than MAX_CRATES crates, or a crate change together with anything that needs `it`: the same (never more than the root set) (a change to the gate is tested by the gate)
 #   plugins/**, ah-launcher/**, docs/AH-ENGINE.md, docs/DEVELOPMENT.md
 #                                        `it` (its tests read the shipped plugin files, the thin client and these two docs)
 #   anything else (docs, workflows, ...) nothing beyond fmt and clippy
 set -eu
+
+# The cap: a pull request that changes more than this many workspace crates, or that needs `it` at all, runs the root package's set
+# (what quick ran before, 2257 tests) and no per-crate tests, so no pull request ever runs more than that set.
+MAX_CRATES="${AH_QS_MAX_CRATES:-3}"
 
 in="${1:--}"
 manifest="${AH_QS_MANIFEST:-ah-engine/Cargo.toml}"
@@ -57,10 +62,11 @@ while IFS= read -r f; do
   esac
 done < "$files"
 
+nsel=$(printf '%s\n' $sel | grep -c . || true)
 filter=""
-if [ "$all" = true ]; then
+if [ "$all" = true ] || [ "$nsel" -gt "$MAX_CRATES" ] || { [ "$it" = true ] && [ -n "$sel" ]; }; then
   # what the quick tier ran before: the root package (its lib, its stand-alone test binaries and `it`), not every crate's own tests
-  filter="package($root_pkg)"; note="workspace-wide change (Cargo files, toolchain, nextest config or this gate): the root package's tests"
+  filter="package($root_pkg)"; note="the root package's tests (workspace-wide change, more than $MAX_CRATES crates, or a crate change that also needs it)"; it=true
 else
   for p in $sel; do filter="${filter:+$filter | }package($p)"; done
   if [ "$root" = true ]; then
