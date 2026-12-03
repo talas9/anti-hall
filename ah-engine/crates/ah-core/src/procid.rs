@@ -135,11 +135,20 @@ pub fn is_agent_process(p: &Probe) -> bool {
     p.path.iter().chain(p.exec_path.iter()).chain(p.argv.iter()).any(|s| marks(s)) || p.team.as_deref().is_some_and(|t| teams.contains(&t))
 }
 
-/// The live [`Probe`] of `pid`. `None` when even its executable path cannot be read (the walk then counts it as an agent).
+/// The live [`Probe`] of `pid`. `None` (the walk then counts it as an agent) when nothing about it can be read: on macOS when its
+/// executable path cannot be (the system gives any process's path, so a miss is uncertainty); on Linux, where another user's
+/// `/proc/<pid>/exe` needs ptrace access (a root `sshd`, `sudo` or `login` hop of a human's shell), when its arguments cannot be
+/// read either.
 pub fn probe(pid: u32) -> Option<Probe> {
-    let path = exe(pid)?.to_string_lossy().into_owned();
+    let path = exe(pid).map(|p| p.to_string_lossy().into_owned());
+    if path.is_none() && cfg!(target_os = "macos") {
+        return None;
+    }
     let (exec_path, argv) = args(pid);
-    Some(Probe { path: Some(path), exec_path, argv, team: team_id(pid) })
+    if path.is_none() && exec_path.is_none() && argv.is_empty() {
+        return None;
+    }
+    Some(Probe { path, exec_path, argv, team: team_id(pid) })
 }
 
 /// The exec path and first `mesh_identity.agent_ancestor_argv_count` arguments of `pid` (`KERN_PROCARGS2`); empty when the system
@@ -360,6 +369,9 @@ mod tests {
         assert!(!walk_ancestry(100, &hop, &clean), "a terminal chain is human");
         let unreadable = |p: u32| if p == 80 { None } else { Some(at("/bin/zsh")) };
         assert!(walk_ancestry(100, &hop, &unreadable), "an unreadable live ancestor counts as an agent");
+        // Linux: a root hop's executable is unreadable to the user, its arguments are not
+        let root_hop = |p: u32| Some(if p == 80 { Probe { argv: vec!["sshd: u [priv]".into()], ..Probe::default() } } else { at("/bin/bash") });
+        assert!(!walk_ancestry(100, &hop, &root_hop), "a root sshd hop read by its arguments only is human");
         let flips = std::cell::Cell::new(0u64);
         let reused = |p: u32| {
             if p == 80 {
