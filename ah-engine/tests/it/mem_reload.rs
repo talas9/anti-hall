@@ -187,6 +187,7 @@ fn fifty_defaults_reloads_do_not_keep_a_copy_of_the_defaults_each() {
 const SEED_BYTES: usize = 10 * 1024;
 
 #[test]
+#[cfg_attr(debug_assertions, ignore = "the heap cap is a release-build figure; run with --release")]
 fn real_idle_free_cannot_hide_a_seeded_reload_leak() {
     measure_daemon(true);
 }
@@ -250,7 +251,9 @@ fn measure_daemon(seed: bool) {
     wait_for("daemon ping", || run(&root, &state, &plugin, &["ctl", "ping"]).0 == 0);
 
     let mut v = 2000;
-    for _ in 0..if seed { 0 } else { warmup } {
+    // Start the seeded baseline while the prewarmed pools are still live.
+    let warmup = if seed { 0 } else { warmup };
+    for _ in 0..warmup {
         v += 1;
         edited_and_reloaded(&root, &state, &plugin, v, false);
     }
