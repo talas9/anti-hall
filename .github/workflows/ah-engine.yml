@@ -6,11 +6,12 @@ name: ah-engine
 # entries so they can return. Non-product plumbing (`changes`, `nightly-report`, `supply-chain`, `plugin-validate`, `tests-passed`)
 # stays on ubuntu runners: it builds and tests nothing of the product's platform behaviour.
 # The one CI workflow of the repository (the old test.yml stub and no-node.yml are folded in). Two tiers:
-# - the QUICK gate (a push to engine-proto, a pull request into dev): `fmt`, `lint` (clippy) and `quick` (the `quick` nextest
+# MINIMUM TEST SET (owner decision 2026-12-03): no nightly or weekly schedule, no engine-proto trigger, and no run on a push to dev (the pull request already ran the quick tier). The schedule-guarded conditions below are kept but can never be true now (harmless).
+# - the QUICK gate (a pull request into dev): `fmt`, `lint` (clippy) and `quick` (the `quick` nextest
 #   profile of ah-engine/.config/nextest.toml on one macOS job, built with the ci-test profile). Target: a few minutes, with a warm cache;
-# - the FULL pack (a pull request into main, a push to main or dev, or a version tag, the nightly schedule, a manual dispatch, or a pull
+# - the FULL pack (a pull request into main, a push to main, a version tag, a manual dispatch, or a pull
 #   request into dev carrying the label `full-ci`): fmt, the thin client, the `ci` profile gate on macOS Apple silicon (Linux: dispatch or tag only; the
-#   `nightly` profile on the schedule, a dispatch and a tag), the no-Node harness, doc-check, and the supply-chain audit.
+#   `nightly` profile on a dispatch and a tag), the no-Node harness, doc-check, and the supply-chain audit.
 # A pull request that changes only docs (`docs/**` and `*.md` outside ah-engine/, plugins/ and .github/, except docs/AH-ENGINE.md and
 # docs/DEVELOPMENT.md, which tests read) skips every Rust job. Because the paths are decided by the `changes` job and not by a
 # workflow-level `paths:` filter, the workflow always starts and `tests-passed` (the required check of the dev and main rulesets)
@@ -19,13 +20,10 @@ name: ah-engine
 # succeeded: a job skipped by mistake does not count as a pass.
 on:
   push:
-    branches: [engine-proto, dev, main]
+    branches: [main]
     tags: ['v*']
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  schedule:
-    - cron: '17 3 * * *' # nightly: the full suite (macOS Apple silicon)
-    - cron: '47 4 * * 1' # weekly: the full doc-check (macOS Apple silicon)
   workflow_dispatch:
 
 permissions:
@@ -66,8 +64,8 @@ jobs:
           set -eu
           code=true; full=false; devdocs=false
           case "$EVENT" in
-            schedule|workflow_dispatch) full=true ;;
-            push) case "$REF" in refs/heads/main|refs/heads/dev|refs/tags/*) full=true ;; esac ;;
+            workflow_dispatch) full=true ;;
+            push) case "$REF" in refs/heads/main|refs/tags/*) full=true ;; esac ;;
             pull_request)
               [ "$BASE" = main ] && full=true
               # current labels, not the event payload: a re-run after adding `full-ci` sees it
