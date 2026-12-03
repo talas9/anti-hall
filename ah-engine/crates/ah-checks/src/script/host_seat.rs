@@ -297,4 +297,355 @@ mod tests {
         let skipped = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": ["hivecontrol workspace message-parent --body x"], "rules": guards})).expect("answered");
         assert!(skipped[0].is_null(), "{}", skipped[0]);
     }
+
+    // ---- wrapper-option grammar conformance (T-162 PR A): the Rust and the JS parser read the same rows --------------------------
+
+    /// A command line as `(dequoted, raw)` words, split on unquoted spaces (a test-only reader: both parsers get the same words).
+    fn wg_words(cmd: &str) -> Vec<(String, String)> {
+        let (mut out, mut text, mut raw, mut q, mut live) = (Vec::new(), String::new(), String::new(), None::<char>, false);
+        let mut chars = cmd.chars();
+        while let Some(c) = chars.next() {
+            match (q, c) {
+                (None, ' ') => {
+                    if live {
+                        out.push((std::mem::take(&mut text), std::mem::take(&mut raw)));
+                        live = false;
+                    }
+                    continue;
+                }
+                (None, '\\') => {
+                    // an escape keeps the backslash in the raw form and the next character in the text
+                    raw.push(c);
+                    if let Some(n) = chars.next() {
+                        text.push(n);
+                        raw.push(n);
+                    }
+                    live = true;
+                    continue;
+                }
+                (None, '\'' | '"') => (q, live) = (Some(c), true),
+                (Some(open), _) if c == open => q = None,
+                _ => {
+                    text.push(c);
+                    live = true;
+                }
+            }
+            raw.push(c);
+        }
+        if live {
+            out.push((text, raw));
+        }
+        out
+    }
+
+    fn wg_json(p: &crate::dispatch::shellwords::Parsed) -> Value {
+        let cands: Vec<Value> = p
+            .cands
+            .iter()
+            .map(|c| {
+                let opts: Vec<Value> = c.opts.iter().map(|o| json!({"name": o.name, "valIdx": o.val_idx, "attached": o.attached})).collect();
+                json!({"idx": c.idx, "wrapper": c.wrapper, "chain": c.chain, "opts": opts, "assigns": c.assigns, "pos": c.pos, "splits": c.splits, "repls": c.repls})
+            })
+            .collect();
+        json!({"cands": cands, "overflow": p.overflow})
+    }
+
+    /// One short line per reading: `idx o=opts p=positionals a=assigns s=splits r=repls c=chain` (a part only when it has something),
+    /// readings joined by ` ; `, `!` after an overflow. An option reads `name`, `name@valueIdx` or `name=attached`.
+    fn wg_sum(v: &Value) -> String {
+        let list = |c: &Value, k: &str, f: &dyn Fn(&Value) -> String, sep: &str| -> Option<String> {
+            let a = c[k].as_array().filter(|a| !a.is_empty())?;
+            Some(a.iter().map(f).collect::<Vec<_>>().join(sep))
+        };
+        let cands: Vec<String> = v["cands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                let opt = |o: &Value| match (o["valIdx"].as_u64(), o["attached"].as_str()) {
+                    (Some(i), _) => format!("{}@{i}", o["name"].as_str().unwrap()),
+                    (None, Some(a)) => format!("{}={a}", o["name"].as_str().unwrap()),
+                    _ => o["name"].as_str().unwrap().to_string(),
+                };
+                let (num, txt) = (|x: &Value| x.to_string(), |x: &Value| x.as_str().unwrap().to_string());
+                let chain = c["chain"].as_array().filter(|a| a.len() > 1).map(|_| list(c, "chain", &txt, ">").unwrap());
+                let parts = [
+                    list(c, "opts", &opt, ",").map(|s| format!(" o={s}")),
+                    list(c, "pos", &num, ",").map(|s| format!(" p={s}")),
+                    list(c, "assigns", &num, ",").map(|s| format!(" a={s}")),
+                    list(c, "splits", &txt, "|").map(|s| format!(" s={s}")),
+                    list(c, "repls", &txt, "|").map(|s| format!(" r={s}")),
+                    chain.map(|s| format!(" c={s}")),
+                ];
+                format!("{}{}", c["idx"], parts.into_iter().flatten().collect::<String>())
+            })
+            .collect();
+        format!("{}{}", cands.join(" ; "), if v["overflow"].as_bool().unwrap() { " !" } else { "" })
+    }
+
+    /// Expected values are written from the plan's rules (not copied from a run): indexes are words of the command line, counted from 0.
+    /// The cap is 4 (`shell.wrapper_grammar_max_cands`).
+    #[test]
+    fn the_wrapper_option_grammar_reads_every_row_family_the_same_in_rust_and_in_the_script() {
+        use crate::dispatch::shellwords::{Word, wrapper_option_end};
+        crate::defaults::init().unwrap();
+        // (command line, index of the wrapper word, the readings)
+        let rows: &[(&str, usize, &str)] = &[
+            // bundles, `=`, `--`, a separate value, quoted options, redirections (a bare operator takes its target along)
+            ("sudo -u bob rm f", 0, "3 o=-u@2"),
+            ("sudo -Eu bob rm f", 0, "3 o=-E,-u@2"),
+            ("sudo -ubob rm f", 0, "2 o=-u=bob"),
+            ("sudo --user=bob rm f", 0, "2 o=--user=bob"),
+            ("sudo --user bob rm f", 0, "3 o=--user@2"),
+            ("sudo -- rm -rf x", 0, "2"),
+            ("sudo --preserve-env rm x", 0, "2 o=--preserve-env"),
+            ("sudo --preserve-env=PATH rm x", 0, "2 o=--preserve-env=PATH"),
+            ("sudo '-u' bob rm f", 0, "3 o=-u@2"),
+            ("sudo > /tmp/x -u bob rm f", 0, "5 o=-u@4"),
+            ("sudo 2>&1 -u bob rm f", 0, "4 o=-u@3"),
+            ("sudo >/dev/null rm f", 0, "2"),
+            ("/usr/bin/SUDO -u bob rm f", 0, "3 o=-u@2"),
+            ("sudo FOO=1 rm f", 0, "2 a=1"),
+            // nice -NUM, a separate value
+            ("nice -10 rm x", 0, "2 o=-10"),
+            ("nice -n 10 rm x", 0, "3 o=-n@2"),
+            ("nice --adjustment=5 rm x", 0, "2 o=--adjustment=5"),
+            ("nice --adjustment 5 rm x", 0, "2 o=--adjustment ; 3 o=--adjustment@2"),
+            // timeout: DURATION positional, abbreviations, -f and -p (the v1 gaps)
+            ("timeout 5 pkill x", 0, "2 p=1"),
+            ("timeout -s KILL 5 pkill x", 0, "4 o=-s@2 p=3"),
+            ("timeout --signal=KILL 5 pkill x", 0, "3 o=--signal=KILL p=2"),
+            ("timeout --sig KILL 5 pkill x", 0, "4 o=--signal@2 p=3"),
+            ("timeout --kill-a 3 5 cmd", 0, "4 o=--kill-after@2 p=3"),
+            ("timeout -f 5 pkill x", 0, "3 o=-f p=2"),
+            ("timeout -p 5 pkill x", 0, "3 o=-p p=2"),
+            ("timeout 5 >/dev/null cmd", 0, "3 p=1"),
+            // an unsure option forks: read as a flag, then as one that takes a word
+            ("timeout --x 5 cmd", 0, "3 o=--x p=2 ; 4 o=--x@2 p=3"),
+            ("timeout --x", 0, "2 o=--x"),
+            ("timeout --a --b cmd x", 0, "4 o=--a,--b p=3 ; 5 o=--a,--b@3 p=4 ; 4 o=--a@2 p=3"),
+            ("sudo -r admin rm x", 0, "2 o=-r ; 3 o=-r@2"),
+            ("sudo -radmin rm x", 0, "2 o=-r=admin"),
+            ("sudo -Z rm x", 0, "2 o=-Z ; 3 o=-Z@2"),
+            ("sudo --role admin rm x", 0, "2 o=--role ; 3 o=--role@2"),
+            ("time -f x cmd", 0, "2 o=-f ; 3 o=-f@2"),
+            ("time -p cmd", 0, "2 o=-p"),
+            // a missing final value: no command
+            ("sudo -u", 0, "2 o=-u"),
+            ("sudo", 0, ""),
+            // the cap: four readings are in range, the fifth fork sets overflow
+            ("timeout --a --b --c cmd", 0, "5 o=--a,--b,--c p=4 ; 5 o=--a,--b,--c@4 ; 5 o=--a,--b@3 p=4 ; 5 o=--a@2,--c p=4 !"),
+            // env: a bare `-` and every long option are unsure; -i, -u and -S are known
+            ("env - git push", 0, "2 o=- ; 3 o=-@2"),
+            ("env -i A=1 git push", 0, "3 o=-i a=2"),
+            ("env -u X git push -f", 0, "3 o=-u@2"),
+            ("env \"-u\" X git push -f", 0, "3 o=-u@2"),
+            ("env -S 'git push'", 0, "3 o=-S@2 s='git push'"),
+            ("env -S'git push -f'", 0, "2 o=-S=git push -f s=git push -f"),
+            ("env --unset X git", 0, "2 o=--unset ; 3 o=--unset@2"),
+            ("env -- A=1 cmd", 0, "3 a=2"),
+            // flock: -c, -nc, --command, --command=, --comm, and the split options after the file
+            ("flock /tmp/l -c 'git push'", 0, "4 o=-c@3 p=1 s='git push'"),
+            ("flock -n /tmp/l -c 'git push'", 0, "5 o=-n,-c@4 p=2 s='git push'"),
+            ("flock -nc 'git push' /tmp/l", 0, "4 o=-n,-c@2 p=3 s='git push'"),
+            ("flock --command 'git push' /tmp/l", 0, "4 o=--command@2 p=3 s='git push'"),
+            ("flock --command=true /tmp/l", 0, "3 o=--command=true p=2 s=true"),
+            ("flock --comm 'git push' /tmp/l", 0, "4 o=--command@2 p=3 s='git push'"),
+            ("flock /tmp/l --command 'git push'", 0, "4 o=--command@3 p=1 s='git push'"),
+            ("flock /tmp/l --command=true", 0, "3 o=--command=true p=1 s=true"),
+            ("flock /tmp/l --comm 'git push'", 0, "4 o=--command@3 p=1 s='git push'"),
+            ("flock -w 5 /tmp/l git push", 0, "4 o=-w@2 p=3"),
+            ("flock -F /tmp/l git push", 0, "3 o=-F p=2 ; 4 o=-F@2 p=3"),
+            // xargs replacement options, lockf, exec, command, taskpolicy
+            ("xargs -I{} rm {}", 0, "2 o=-I={} r={}"),
+            ("xargs -I X rm X", 0, "3 o=-I@2 r=X"),
+            ("xargs -n1 -t rm", 0, "3 o=-n=1,-t"),
+            ("xargs --max-args 1 rm", 0, "3 o=--max-args@2"),
+            ("xargs -i rm {}", 0, "2 o=-i ; 3 o=-i@2"),
+            ("lockf -t 5 /tmp/f cmd", 0, "4 o=-t@2 p=3"),
+            ("exec -a name cmd", 0, "3 o=-a@2"),
+            ("command -v git", 0, "2 o=-v"),
+            ("taskpolicy -c utility cmd", 0, "3 o=-c@2"),
+            ("nohup -- git push", 0, "2"),
+            // nested wrappers chain, a wrapper with no row skips dash words, a wrapper in the middle of the words
+            ("sudo env -u X nice -n 5 rm x", 0, "7 o=-u@3,-n@6 c=sudo>env>nice"),
+            ("timeout 5 sudo -u x rm", 0, "5 o=-u@4 p=1 c=timeout>sudo"),
+            ("foo -x bar baz", 0, "2"),
+            ("git push; sudo -u bob rm", 2, "5 o=-u@4"),
+            // a redirection between an option and its value: the value is the next real word (original indexes kept)
+            ("sudo -u > /tmp/x bob rm f", 0, "5 o=-u@4"),
+            ("sudo -u 2>&1 bob rm f", 0, "4 o=-u@3"),
+            ("sudo --user > /tmp/x bob rm f", 0, "5 o=--user@4"),
+            ("sudo -r > /tmp/x admin rm x", 0, "4 o=-r ; 5 o=-r@4"),
+            ("sudo -u > /tmp/x", 0, "4 o=-u"),
+            ("timeout -s > /tmp/x KILL 5 cmd", 0, "6 o=-s@4 p=5"),
+            // a quoted or escaped `>` is a literal word, not a redirection
+            ("sudo '>' rm x", 0, "1"),
+            ("sudo \">/tmp/x\" rm x", 0, "1"),
+            ("sudo \\> rm x", 0, "1"),
+            ("sudo -u '>' rm f", 0, "3 o=-u@2"),
+            ("timeout 5 '>' x", 0, "2 p=1"),
+            ("timeout 5 \\> x", 0, "2 p=1"),
+            // env --split-string keeps its payload in `splits`, attached or separate (and abbreviated); the -S forms too
+            ("env --split-string 'git push'", 0, "3 o=--split-string@2 s='git push'"),
+            ("env --split-string='git push -f'", 0, "2 o=--split-string=git push -f s=git push -f"),
+            ("env --split 'git push'", 0, "3 o=--split-string@2 s='git push'"),
+            ("env -iS 'git push'", 0, "3 o=-i,-S@2 s='git push'"),
+            // names fold ASCII only: a Kelvin sign (U+212A) is not a K, for the outer and for a nested wrapper
+            ("loc\u{212A}f lockfile echo", 0, "1"),
+            ("sudo loc\u{212A}f lockfile echo", 0, "1"),
+            // pending forks are bounded before they are explored: the fifth nested fork (cap 4) overflows with no reading
+            ("timeout --a --b --c --d --e cmd", 0, " !"),
+        ];
+        let grammar = crate::capcore::wrapper_grammar();
+        assert_eq!(grammar.max_cands, 4);
+        let parse = |g: &crate::dispatch::shellwords::Grammar, cmd: &str, i: usize| {
+            let w = wg_words(cmd);
+            let ws: Vec<Word> = w.iter().map(|(t, r)| Word { text: t, raw: r }).collect();
+            wg_json(&wrapper_option_end(&ws, i, g))
+        };
+        let rust: Vec<Value> = rows.iter().map(|(c, i, _)| parse(&grammar, c, *i)).collect();
+        let js_rows: Vec<Value> = rows
+            .iter()
+            .map(|(c, i, _)| {
+                let w = wg_words(c);
+                json!({"words": w.iter().map(|x| &x.0).collect::<Vec<_>>(), "raws": w.iter().map(|x| &x.1).collect::<Vec<_>>(), "i": i})
+            })
+            .collect();
+        let js = crate::script::call_fn("command", "wrapperGrammarCases", &json!({"rows": js_rows})).expect("wrapperGrammarCases answered");
+        for (n, (cmd, _, want)) in rows.iter().enumerate() {
+            assert_eq!(wg_sum(&rust[n]), *want, "rust: {cmd}");
+            assert_eq!(js[n], rust[n], "the script and Rust read `{cmd}` differently");
+        }
+    }
+
+    /// An exact name beats a prefix, an ambiguous prefix is unsure, a prefix shorter than `abbrev_min` is unknown, the cap is the
+    /// table's: all on a table of the test's own, given to both parsers.
+    #[test]
+    fn the_wrapper_option_grammar_prefers_an_exact_name_and_forks_on_an_ambiguous_prefix() {
+        use crate::dispatch::shellwords::{Grammar, WrapperRow, Word, wrapper_option_end};
+        crate::defaults::init().unwrap();
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let row = WrapperRow {
+            long_flag: names(&["v", "verbose", "version"]),
+            long_req: names(&["value"]),
+            abbrev: true,
+            abbrev_min: 2,
+            ..WrapperRow::default()
+        };
+        let g = Grammar { rows: [("tool".to_string(), row)].into(), max_cands: 2, max_depth: 8 };
+        let table = json!({"tool": {
+            "short_flag": "", "short_req": "", "short_opt": "", "short_split": "", "short_amb": "",
+            "long_flag": ["v", "verbose", "version"], "long_req": ["value"], "long_opt": [], "long_split": [], "long_amb": [],
+            "positional": 0, "assign": false, "num_opt": false, "abbrev": true, "abbrev_min": 2, "post_split": [], "repl": [], "repl_default": "", "dash_alone": ""
+        }});
+        // (command line, readings)
+        let rows: &[(&str, &str)] = &[
+            ("tool --v x", "2 o=--v"),
+            ("tool --verb x", "2 o=--verbose"),
+            ("tool --val x", "3 o=--value@2"),
+            ("tool --ver x", "2 o=--ver ; 3 o=--ver@2"),
+            ("tool --va=1 x", "2 o=--value=1"),
+            ("tool --ve --ver x", "3 o=--ve,--ver ; 4 o=--ve,--ver@3 !"),
+        ];
+        let rust: Vec<Value> = rows
+            .iter()
+            .map(|(c, _)| {
+                let w = wg_words(c);
+                let ws: Vec<Word> = w.iter().map(|(t, r)| Word { text: t, raw: r }).collect();
+                wg_json(&wrapper_option_end(&ws, 0, &g))
+            })
+            .collect();
+        let js_rows: Vec<Value> = rows
+            .iter()
+            .map(|(c, _)| {
+                let w = wg_words(c);
+                json!({"words": w.iter().map(|x| &x.0).collect::<Vec<_>>(), "raws": w.iter().map(|x| &x.1).collect::<Vec<_>>(), "i": 0})
+            })
+            .collect();
+        let js = crate::script::call_fn("command", "wrapperGrammarCases", &json!({"rows": js_rows, "grammar": table, "max": 2, "maxDepth": 8})).expect("answered");
+        for (n, (cmd, want)) in rows.iter().enumerate() {
+            assert_eq!(wg_sum(&rust[n]), *want, "rust: {cmd}");
+            assert_eq!(js[n], rust[n], "the script and Rust read `{cmd}` differently");
+        }
+    }
+
+    /// An overlay table of the test's own, given to both parsers: colliding post-operand prefixes are neither absent nor one option
+    /// (overflow), the replacement fallback is the row's `repl_default`, a chain deeper than `max_depth` overflows, and the pending
+    /// forks are bounded by the cap before they are explored.
+    #[test]
+    fn the_wrapper_option_grammar_follows_an_overlay_table_for_post_operand_prefixes_the_replacement_fallback_and_the_bounds() {
+        use crate::dispatch::shellwords::{Grammar, WrapperRow, Word, wrapper_option_end};
+        crate::defaults::init().unwrap();
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let tool = WrapperRow {
+            long_split: names(&["command", "commit"]),
+            long_req: names(&["rep"]),
+            long_flag: names(&["éclair"]),
+            positional: 1,
+            abbrev: true,
+            abbrev_min: 2,
+            post_split: names(&["command", "commit"]),
+            repl: names(&["rep"]),
+            repl_default: "@@".to_string(),
+            ..WrapperRow::default()
+        };
+        let w = WrapperRow { ..WrapperRow::default() };
+        let g = Grammar { rows: [("tool".to_string(), tool), ("w".to_string(), w)].into(), max_cands: 2, max_depth: 2 };
+        let empty = |extra: Value| {
+            let mut r = json!({
+                "short_flag": "", "short_req": "", "short_opt": "", "short_split": "", "short_amb": "",
+                "long_flag": [], "long_req": [], "long_opt": [], "long_split": [], "long_amb": [],
+                "positional": 0, "assign": false, "num_opt": false, "abbrev": false, "abbrev_min": 0, "post_split": [], "repl": [], "repl_default": "", "dash_alone": ""
+            });
+            for (k, v) in extra.as_object().unwrap() {
+                r[k] = v.clone();
+            }
+            r
+        };
+        let table = json!({
+            "tool": empty(json!({"long_split": ["command", "commit"], "long_req": ["rep"], "long_flag": ["éclair"], "positional": 1, "abbrev": true, "abbrev_min": 2, "post_split": ["command", "commit"], "repl": ["rep"], "repl_default": "@@"})),
+            "w": empty(json!({}))
+        });
+        // (command line, readings)
+        let rows: &[(&str, &str)] = &[
+            // `--com` is a prefix of both split options: not absent (the word is not the command) and not one option
+            ("tool f --com x", " !"),
+            ("tool f --zzz x", "2 p=1"),
+            ("tool f --comma x", "4 o=--command@3 p=1 s=x"),
+            ("tool f --commi=x y", "3 o=--commit=x p=1 s=x"),
+            // abbrev_min counts code points in both parsers: `é` is one letter (two UTF-8 bytes, one UTF-16 unit), so it is under 2; `éc` is two
+            ("tool --é x", "3 o=--é p=2 ; 3 o=--é@2"),
+            ("tool --éc x", "3 o=--éclair p=2"),
+            // the replacement fallback comes from the row
+            ("tool --rep= x", "3 o=--rep= p=2 r=@@"),
+            ("tool --rep v x", "4 o=--rep@2 p=3 r=v"),
+            // a chain past max_depth (2) overflows; a chain of two is in range
+            ("w w x", "2 c=w>w"),
+            ("w w w x", " !"),
+            // the third unsure option would be a third pending fork under the cap of 2: the parse stops before exploring it
+            ("tool --a --b --c x", " !"),
+            ("tool --a --b x", "4 o=--a,--b p=3 ; 4 o=--a,--b@3 !"),
+        ];
+        let rust: Vec<Value> = rows
+            .iter()
+            .map(|(c, _)| {
+                let ws = wg_words(c);
+                let ws: Vec<Word> = ws.iter().map(|(t, r)| Word { text: t, raw: r }).collect();
+                wg_json(&wrapper_option_end(&ws, 0, &g))
+            })
+            .collect();
+        let js_rows: Vec<Value> = rows
+            .iter()
+            .map(|(c, _)| {
+                let w = wg_words(c);
+                json!({"words": w.iter().map(|x| &x.0).collect::<Vec<_>>(), "raws": w.iter().map(|x| &x.1).collect::<Vec<_>>(), "i": 0})
+            })
+            .collect();
+        let js = crate::script::call_fn("command", "wrapperGrammarCases", &json!({"rows": js_rows, "grammar": table, "max": 2, "maxDepth": 2})).expect("answered");
+        for (n, (cmd, want)) in rows.iter().enumerate() {
+            assert_eq!(wg_sum(&rust[n]), *want, "rust: {cmd}");
+            assert_eq!(js[n], rust[n], "the script and Rust read `{cmd}` differently");
+        }
+    }
 }

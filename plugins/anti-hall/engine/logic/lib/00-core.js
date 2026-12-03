@@ -2049,6 +2049,223 @@ function xargsOptionEnd(words, m) {
   }
   return { idx: i, repls: repls };
 }
+// The shared wrapper-option grammar (`shell.wrapper_grammar`, cap `shell.wrapper_grammar_max_cands`): the twin of ah-shellwords'
+// `wrapper_option_end`, which reads the same table. `words` are the caller's dequoted words, `raws` the same words as written
+// (default: the same), `i` the index of a wrapper word. Returns {cands, overflow}; every index points into `words`. See the
+// Rust fn for the rules; the conformance rows in host_seat.rs hold the two equal. No site calls this yet.
+var wgCache = { gen: -1, g: null };
+// ASCII-only lower case, as the Rust twin folds (toLowerCase would read U+212A as `k`).
+function wgFold(s) { return s.replace(/[A-Z]/g, function (c) { return c.toLowerCase(); }); }
+function wgGrammar() {
+  const gen = ah.cfgGen();
+  if (wgCache.gen === gen && wgCache.g !== null) return wgCache.g;
+  const rows = ah.cfg('shell.wrapper_grammar'), g = { rows: new Map(), max: ah.cfgNum('shell.wrapper_grammar_max_cands'), maxDepth: ah.cfgNum('shell.wrapper_grammar_max_depth') };
+  Object.keys(rows).forEach(function (n) { g.rows.set(wgFold(n), rows[n]); });
+  wgCache = { gen: gen, g: g };
+  return g;
+}
+function wgBase(w) { const k = w.lastIndexOf('/'); return k < 0 ? w : w.slice(k + 1); }
+// A redirection is read from the word as written: a quoted or escaped `>` is a plain word.
+function wgIsRedir(word) {
+  let w = word.replace(/^[0-9]+/, '');
+  if (w.startsWith('&>')) w = w.slice(1);
+  return (w.startsWith('<') || w.startsWith('>')) && w.charAt(1) !== '(';
+}
+// The target of a redirection written in its own word, '' when it is the next word (`> /tmp/x`).
+function wgRedirTarget(word) {
+  const digits = word.length - word.replace(/^[0-9]+/, '').length;
+  let at = digits + (word.startsWith('&>', digits) ? 1 : 0);
+  while (at < word.length && (word.charAt(at) === '<' || word.charAt(at) === '>')) at++;
+  if (word.charAt(at) === '&' || word.charAt(at) === '|') at++;
+  return word.slice(at);
+}
+// The index of the next word that is not a redirection, from `i` (`rw` are the words as written).
+function wgSkipRedirs(rw, i) {
+  while (i < rw.length && wgIsRedir(rw[i])) i += 1 + (wgRedirTarget(rw[i]) === '' ? 1 : 0);
+  return i;
+}
+function wgIsAssign(w) { return /^[A-Za-z_][A-Za-z0-9_]*=/.test(w); }
+function wgLetterClass(r, c) {
+  if (r.short_flag.indexOf(c) >= 0) return 'flag';
+  if (r.short_req.indexOf(c) >= 0) return 'req';
+  if (r.short_opt.indexOf(c) >= 0) return 'opt';
+  if (r.short_split.indexOf(c) >= 0) return 'split';
+  if (r.short_amb.indexOf(c) >= 0) return 'amb';
+  return null;
+}
+// An exact long name first, then a unique prefix (abbrev, at least abbrev_min letters) among `names` ([[class, [names]], ...]):
+// {cls, full}, {amb: true} for a prefix of two or more, null for none.
+function wgLong(r, names, name) {
+  if (name === '') return null;
+  let k, j;
+  for (k = 0; k < names.length; k++) { j = names[k][1].indexOf(name); if (j >= 0) return { cls: names[k][0], full: name }; }
+  if (!r.abbrev || Array.from(name).length < r.abbrev_min) return null;
+  const hits = [];
+  for (k = 0; k < names.length; k++) {
+    for (j = 0; j < names[k][1].length; j++) {
+      const x = names[k][1][j];
+      if (x.startsWith(name) && !hits.some(function (h) { return h.full === x; })) hits.push({ cls: names[k][0], full: x });
+    }
+  }
+  return hits.length === 0 ? null : hits.length === 1 ? hits[0] : { amb: true };
+}
+function wgLongNames(r) { return [['flag', r.long_flag], ['req', r.long_req], ['opt', r.long_opt], ['split', r.long_split], ['amb', r.long_amb]]; }
+function wgClone(st) {
+  const a = st.acc;
+  return { i: st.i, optsDone: st.optsDone, posLeft: st.posLeft, name: st.name, acc: { idx: a.idx, wrapper: a.wrapper, chain: a.chain.slice(), opts: a.opts.map(function (o) { return { name: o.name, valIdx: o.valIdx, attached: o.attached }; }), assigns: a.assigns.slice(), pos: a.pos.slice(), splits: a.splits.slice(), repls: a.repls.slice() } };
+}
+function wrapperOptionEnd(words, i, raws) {
+  const g = wgGrammar(), ws = words, rw = raws || words, out = { cands: [], overflow: false };
+  let pending = 0;
+  if (i < 0 || i >= ws.length || i + 1 >= ws.length) return out;
+  const emit = function (st, idx) {
+    if (out.cands.length >= g.max) { out.overflow = true; return; }
+    const c = wgClone(st).acc; c.idx = idx; out.cands.push(c);
+  };
+  // The command word is at `idx`: a wrapper with a row is walked through too, in place, up to maxDepth wrappers (deeper: overflow).
+  // 'entered' (state moved into the nested wrapper), 'stop' (overflow) or 'no'.
+  const nest = function (st, idx) {
+    if (!(idx < ws.length && idx + 1 < ws.length)) return 'no';
+    const n = wgFold(wgBase(ws[idx]));
+    if (!g.rows.has(n)) return 'no';
+    if (st.acc.chain.length >= g.maxDepth) { out.overflow = true; return 'stop'; }
+    st.acc.chain.push(n);
+    st.posLeft = g.rows.get(n).positional;
+    st.name = n;
+    st.i = idx + 1;
+    st.optsDone = false;
+    return 'entered';
+  };
+  // The value of option `name` (class `k`) ended at word `at`: the rest attached, else the next word that is not a redirection; an option in `repl` declares it as a replacement.
+  const take = function (st, row, key, name, k, rest, at) {
+    if (rest === '') rest = null;
+    let valIdx = null, attached = null, next = at + 1, value = null;
+    if (rest !== null && (k === 'flag' || k === 'opt' || k === 'amb')) { attached = rest; value = rest; }
+    else if (rest !== null) { attached = rest; value = rest; if (k === 'split') st.acc.splits.push(rest); }
+    else if (k === 'req' || k === 'split') {
+      const vi = wgSkipRedirs(rw, at + 1);
+      if (vi < ws.length) { valIdx = vi; value = ws[vi]; if (k === 'split') st.acc.splits.push(rw[vi]); next = vi + 1; }
+      else next = Math.max(vi, at + 2);
+    }
+    if (row.repl.indexOf(key) >= 0) st.acc.repls.push(value !== null && value !== '' ? value : row.repl_default);
+    st.acc.opts.push({ name: name, valIdx: valIdx, attached: attached });
+    st.i = next;
+  };
+  // 'done' (state advanced), 'notopt', or an unsure option's name (letters before it are already recorded).
+  const option = function (st, row) {
+    const w = ws[st.i];
+    if (w === '-') {
+      if (row.dash_alone === 'flag') { st.acc.opts.push({ name: '-', valIdx: null, attached: null }); st.i++; return { r: 'done' }; }
+      return row.dash_alone === 'amb' ? { r: 'unsure', name: '-' } : { r: 'notopt' };
+    }
+    if (w.charAt(0) !== '-') return { r: 'notopt' };
+    if (w.startsWith('--')) {
+      const body = w.slice(2), q = body.indexOf('='), name = q < 0 ? body : body.slice(0, q), eq = q < 0 ? null : body.slice(q + 1);
+      const f = wgLong(row, wgLongNames(row), name);
+      if (f === null || f.amb) return { r: 'unsure', name: '--' + name };
+      const opt = '--' + f.full;
+      if (eq === null && f.cls === 'amb') return { r: 'unsure', name: opt };
+      if (eq !== null) {
+        if (f.cls === 'split') st.acc.splits.push(eq);
+        if (row.repl.indexOf(f.full) >= 0) st.acc.repls.push(eq === '' ? row.repl_default : eq);
+        st.acc.opts.push({ name: opt, valIdx: null, attached: eq });
+        st.i++;
+      } else take(st, row, f.full, opt, f.cls, null, st.i);
+      return { r: 'done' };
+    }
+    if (row.num_opt && w.length > 1 && /^[0-9]+$/.test(w.slice(1))) { st.acc.opts.push({ name: w, valIdx: null, attached: null }); st.i++; return { r: 'done' }; }
+    const cs = Array.from(w);
+    for (let k = 1; k < cs.length; k++) {
+      const c = cs[k], rest = cs.slice(k + 1).join(''), opt = '-' + c, cls = wgLetterClass(row, c);
+      if (cls === null) return { r: 'unsure', name: opt };
+      if (cls === 'flag') { st.acc.opts.push({ name: opt, valIdx: null, attached: null }); continue; }
+      if (cls === 'amb' && rest === '') return { r: 'unsure', name: opt };
+      take(st, row, c, opt, cls, rest, st.i);
+      return { r: 'done' };
+    }
+    st.i++;
+    return { r: 'done' };
+  };
+  // The split options still read after an operand (`flock /tmp/l -c cmd`, `--command=cmd`, `--comm cmd`). true when the parse must stop:
+  // a long word that is an ambiguous prefix of two split options is neither absent (the word is the command) nor one option: overflow.
+  const postSplit = function (st, row) {
+    const longs = row.post_split.filter(function (s) { return Array.from(s).length !== 1; });
+    const shorts = row.post_split.filter(function (s) { return Array.from(s).length === 1; }).join('');
+    for (;;) {
+      st.i = wgSkipRedirs(rw, st.i);
+      if (st.i >= ws.length) return false;
+      const w = ws[st.i];
+      if (w.startsWith('--')) {
+        const body = w.slice(2), q = body.indexOf('='), name = q < 0 ? body : body.slice(0, q);
+        const f = wgLong(row, [['split', longs]], name);
+        if (f === null) return false;
+        if (f.amb) { out.overflow = true; return true; }
+        if (q >= 0) { st.acc.splits.push(body.slice(q + 1)); st.acc.opts.push({ name: '--' + f.full, valIdx: null, attached: body.slice(q + 1) }); st.i++; }
+        else take(st, row, f.full, '--' + f.full, 'split', null, st.i);
+        continue;
+      }
+      if (w.charAt(0) !== '-' || w.length < 2) return false;
+      const cs = Array.from(w);
+      let k, found = -1;
+      for (k = 1; k < cs.length; k++) {
+        if (shorts.indexOf(cs[k]) >= 0) { found = k; break; }
+        if (row.short_flag.indexOf(cs[k]) < 0) return false;
+      }
+      if (found < 0) return false;
+      for (k = 1; k < found; k++) st.acc.opts.push({ name: '-' + cs[k], valIdx: null, attached: null });
+      take(st, row, cs[found], '-' + cs[found], 'split', cs.slice(found + 1).join(''), st.i);
+    }
+  };
+  // The command word is at `at`: nest or emit. true = the walk is over, false = go on in the nested wrapper.
+  const finish = function (st, at) {
+    const n = nest(st, at);
+    if (n === 'entered') return false;
+    if (n === 'no') emit(st, at);
+    return true;
+  };
+  const walk = function (st) {
+    for (;;) {
+      if (out.overflow) return;
+      const row = g.rows.has(st.name) ? g.rows.get(st.name) : null;
+      st.i = wgSkipRedirs(rw, st.i);
+      if (st.i >= ws.length) { if (finish(st, ws.length)) return; continue; }
+      const w = ws[st.i];
+      if (!st.optsDone) {
+        if (w === '--') { st.optsDone = true; st.i++; continue; }
+        if (row === null) {
+          // a wrapper with no row: a dash word is skipped and takes no value
+          if (w.charAt(0) === '-' && w.length > 1) { st.i++; continue; }
+          if (finish(st, st.i)) return;
+          continue;
+        }
+        const s = option(st, row);
+        if (s.r === 'done') continue;
+        if (s.r === 'unsure') {
+          const at = st.i;
+          // the pending forks are bounded before this one descends: the readings already out plus the suspended parents plus this one must fit the cap
+          if (out.cands.length + pending + 1 > g.max) { out.overflow = true; return; }
+          const a = wgClone(st);
+          a.acc.opts.push({ name: s.name, valIdx: null, attached: null });
+          a.i = at + 1;
+          const vi = wgSkipRedirs(rw, at + 1);
+          pending++;
+          walk(a);
+          pending--;
+          if (vi < ws.length) { st.acc.opts.push({ name: s.name, valIdx: vi, attached: null }); st.i = vi + 1; continue; }
+          return;
+        }
+      }
+      if (row === null) { if (finish(st, st.i)) return; continue; }
+      st.optsDone = true;
+      if (row.assign && wgIsAssign(w)) { st.acc.assigns.push(st.i); st.i++; if (postSplit(st, row)) return; continue; }
+      if (st.posLeft > 0) { st.posLeft--; st.acc.pos.push(st.i); st.i++; if (postSplit(st, row)) return; continue; }
+      if (finish(st, st.i)) return;
+    }
+  };
+  const name = wgFold(wgBase(ws[i]));
+  walk({ i: i + 1, optsDone: false, posLeft: g.rows.has(name) ? g.rows.get(name).positional : 0, name: name, acc: { idx: 0, wrapper: name, chain: [name], opts: [], assigns: [], pos: [], splits: [], repls: [] } });
+  return out;
+}
 function xargsModel() {
   return { shortReq: ah.cfg('git.xargs_short_req'), shortOpt: ah.cfg('git.xargs_short_opt'), longReq: ah.cfg('git.xargs_long_req'), longOther: ah.cfg('git.xargs_long_other') };
 }
