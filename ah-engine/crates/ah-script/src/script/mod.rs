@@ -489,7 +489,10 @@ fn lib_fingerprint(ds: &[PathBuf], ext: &str) -> Fingerprint {
         libs.extend(listing);
     }
     if !stale.is_empty() {
-        crate::discard::note("script_stale_lib_override", &defaults::render("script.msg_stale_lib", &[("files", &stale.join(", ")), ("shipped", &shipped_lib_names())]));
+        crate::discard::note(
+            "script_stale_lib_override",
+            &defaults::render("script.msg_stale_lib", &[("files", &stale.join(", ")), ("shipped", &shipped_lib_names())]),
+        );
     }
     libs.into_values().collect()
 }
@@ -550,7 +553,15 @@ pub fn stale_lib_overrides(home: &str) -> Vec<(String, PathBuf)> {
 pub fn shipped_lib_names() -> String {
     let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
     shipped_logic_dir()
-        .map(|d| lib_listing(&d, defaults::text("script.ext"), ttl).into_iter().map(|(n, _)| n).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", "))
+        .map(|d| {
+            lib_listing(&d, defaults::text("script.ext"), ttl)
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
         .unwrap_or_default()
 }
 
@@ -794,7 +805,9 @@ pub fn unanswered(name: &str, event: &str) -> Verdict {
 /// A call in a hold class of `dispatch.capacity_hold` (a push, merge, delete, deploy) on a guard event is held, never let through
 /// unchecked: [`failed`], the check's own failure policy.
 pub fn starved_verdict(name: &str, event: &str, payload: &Value, why: &str) -> Verdict {
-    if !crate::capcore::capacity_open() || (defaults::list("dispatch.guard_events").contains(&event) && CALL_ENV.with(|e| crate::capcore::capacity_hold(payload, &e.borrow()).is_some())) {
+    if !crate::capcore::capacity_open()
+        || (defaults::list("dispatch.guard_events").contains(&event) && CALL_ENV.with(|e| crate::capcore::capacity_hold(payload, &e.borrow()).is_some()))
+    {
         return failed(name, event, why);
     }
     crate::discard::note("script_error", &format!("{name}: {why}"));

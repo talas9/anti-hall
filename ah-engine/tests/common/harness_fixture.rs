@@ -80,7 +80,8 @@ mod tests {
         let registry = crate::harness::load::load_from(&shipped, None);
         let orca = registry.get("orca").expect("orca ships");
         assert!(!orca.file.harness.active, "orca.toml ships inactive");
-        let env: crate::harness::detect::EnvMap = [("ORCA_AGENT_SESSION_ID".to_string(), "s".to_string()), ("ORCA_TERMINAL_HANDLE".to_string(), "t".to_string())].into();
+        let env: crate::harness::detect::EnvMap =
+            [("ORCA_AGENT_SESSION_ID".to_string(), "s".to_string()), ("ORCA_TERMINAL_HANDLE".to_string(), "t".to_string())].into();
         assert!(!matches!(crate::harness::detect::resolve(&registry, &env), crate::harness::detect::Resolution::Use(n) if n == "orca"));
     }
 }

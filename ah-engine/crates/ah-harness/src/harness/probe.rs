@@ -40,7 +40,12 @@ pub fn key(h: &Harness, bin: &Path) -> Option<String> {
 }
 
 fn run(runner: &dyn Runner, bin: &Path, argv: &[String]) -> Option<String> {
-    let r = runner.run(&RunSpec { bin: Some(bin.display().to_string()), args: argv.to_vec(), timeout_ms: defaults::num("harness.probe_timeout_ms"), ..RunSpec::default() });
+    let r = runner.run(&RunSpec {
+        bin: Some(bin.display().to_string()),
+        args: argv.to_vec(),
+        timeout_ms: defaults::num("harness.probe_timeout_ms"),
+        ..RunSpec::default()
+    });
     r.ok.then_some(r.stdout)
 }
 
@@ -87,8 +92,18 @@ mod tests {
     }
 
     fn harness(name: &str, extra: &str) -> Harness {
-        let text = format!("[harness]\nname = \"{name}\"\nschema_version = 1\n[harness.bin]\nname = \"tcli\"\n[capabilities]\n{extra}cache_key = [\"bin_path\", \"bin_mtime\", \"bin_size\"]\n");
-        Harness { name: name.into(), file: read_text(name, &text).unwrap(), layer: Layer::Edited, sha256: String::new(), fill: String::new(), pristine_identical: true, rejected: None }
+        let text = format!(
+            "[harness]\nname = \"{name}\"\nschema_version = 1\n[harness.bin]\nname = \"tcli\"\n[capabilities]\n{extra}cache_key = [\"bin_path\", \"bin_mtime\", \"bin_size\"]\n"
+        );
+        Harness {
+            name: name.into(),
+            file: read_text(name, &text).unwrap(),
+            layer: Layer::Edited,
+            sha256: String::new(),
+            fill: String::new(),
+            pristine_identical: true,
+            rejected: None,
+        }
     }
 
     #[test]
@@ -108,7 +123,10 @@ mod tests {
         std::fs::write(&bin, "a larger v2").unwrap();
         assert!(!probe(&h, &bin, &r).unwrap().cached, "a changed CLI is probed again");
         // a separate version argv is used when the probe itself prints no version
-        let h2 = harness(&format!("q{}", std::process::id()), "probe_argv = [\"agent-context\", \"--json\"]\nformat = \"agent_context\"\nversion_argv = [\"--version\"]\n");
+        let h2 = harness(
+            &format!("q{}", std::process::id()),
+            "probe_argv = [\"agent-context\", \"--json\"]\nformat = \"agent_context\"\nversion_argv = [\"--version\"]\n",
+        );
         let p = probe(&h2, &bin, &r).unwrap();
         assert_eq!(p.version, Some(vec![2, 5, 7]));
         assert!(r.0.lock().unwrap().iter().any(|a| a == &["agent-context", "--json"]));

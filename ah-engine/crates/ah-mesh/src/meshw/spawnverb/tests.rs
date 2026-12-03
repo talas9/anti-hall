@@ -72,15 +72,7 @@ fn source_note_matches_app_columns_case_insensitively() {
     conn.execute("INSERT INTO builders VALUES('feature', 'repo', NULL)", []).unwrap();
     drop(conn);
     let env = [(defaults::text("mesh_write.env_app_db").to_string(), db.to_string_lossy().into_owned())].into();
-    let inv = Inv {
-        home: home.clone(),
-        write_home: home.clone(),
-        env,
-        cwd: home.to_string_lossy().into_owned(),
-        now: 1,
-        stdin: None,
-        store_override: None,
-    };
+    let inv = Inv { home: home.clone(), write_home: home.clone(), env, cwd: home.to_string_lossy().into_owned(), now: 1, stdin: None, store_override: None };
     let runner = repo(vec!["feature"], 0);
     assert_eq!(source_note(&inv, &runner, &["-s", "feature"]), Some(tpl("devswarm_cli.sp_source_note", &[("source", "feature")])));
     assert_eq!(source_note(&inv, &runner, &["-s", "other"]), None);
@@ -291,6 +283,9 @@ fn a_prose_scope_brief_keeps_only_its_path_globs() {
     assert_eq!(re_scope("scope: Cargo.toml and src", w), vec!["Cargo.toml".to_string(), "src/**".to_string()]);
     assert!(re_scope("scope: nothing matching here", w).is_empty());
     // a planned NEW root file (not on disk yet) is kept as a literal path; a parenthetical aside and an abbreviation are not
-    assert_eq!(re_scope("scope: NEWDOC.md, `notes.txt` and src (Next.js 16, e.g. later)", w), vec!["NEWDOC.md".to_string(), "notes.txt".to_string(), "src/**".to_string()]);
+    assert_eq!(
+        re_scope("scope: NEWDOC.md, `notes.txt` and src (Next.js 16, e.g. later)", w),
+        vec!["NEWDOC.md".to_string(), "notes.txt".to_string(), "src/**".to_string()]
+    );
     crate::discard::harmless(std::fs::remove_dir_all(&wt)); // keep: cleanup
 }

@@ -14,11 +14,11 @@
 //! Cost while off: one relaxed atomic load per call site, and the arguments of `debug_log!` / `invariant!` are not evaluated.
 // Discard triage (E3): every `.ok()` / `unwrap_or_default()` in this module is a deliberate keep, for these reasons:
 // - a debug log that cannot be written is dropped: debug output never changes what the engine does
-use crate::defaults;
-pub use crate::dbglog::{enabled, log, log_data, violated};
-use crate::dbglog::{LINES, ON, VIOLATIONS};
 #[cfg(test)]
 use crate::dbglog::listed;
+use crate::dbglog::{LINES, ON, VIOLATIONS};
+pub use crate::dbglog::{enabled, log, log_data, violated};
+use crate::defaults;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Instant;

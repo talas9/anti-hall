@@ -319,7 +319,16 @@ pub fn call_full(args: &[&str], env: &Env, cwd: Option<&str>, timeout: std::time
     let stderr = String::from_utf8_lossy(&ebytes).into_owned();
     let (code, signal) = (st.code(), st.signal());
     if st.success() {
-        return Full { call: Call { ok: true, raw, timed_out: false, error: String::new() }, stderr, code, signal, spawn_failed: None, overflow: false, refused: false, rows: Vec::new() };
+        return Full {
+            call: Call { ok: true, raw, timed_out: false, error: String::new() },
+            stderr,
+            code,
+            signal,
+            spawn_failed: None,
+            overflow: false,
+            refused: false,
+            rows: Vec::new(),
+        };
     }
     let trimmed = js_trim(&stderr);
     let detail = if trimmed.is_empty() { String::new() } else { format!(": {trimmed}") };
@@ -523,14 +532,7 @@ fn loose_twin(root: &Path, name: &str) -> Option<crate::harness::schema::File> {
     crate::harness::load::read_text(name, &std::fs::read_to_string(file).ok()?).ok()
 }
 
-fn identity_differs(
-    reg: &crate::harness::Registry,
-    manifest: Option<&defaults::Manifest>,
-    root: Option<&Path>,
-    env: &Env,
-    field: &str,
-    asked: &str,
-) -> bool {
+fn identity_differs(reg: &crate::harness::Registry, manifest: Option<&defaults::Manifest>, root: Option<&Path>, env: &Env, field: &str, asked: &str) -> bool {
     let none = |_: &str, _: &str| None;
     let other = |f: &crate::harness::schema::File| {
         crate::harness::detect::identity(f, env, &none).remove(field).flatten().is_some_and(|v| !v.trim().is_empty() && v != asked)
@@ -605,26 +607,40 @@ pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, ca
         }
         // refused before any process started (the safety table, an untrusted harness file, a host too old): the seam's own line,
         // so the owner sees why (an edited harness file needs `ah-engine harness trust`) instead of a missing binary
-        Some(ErrorKind::Refused | ErrorKind::Unsupported) if out.status.is_none() && out.signal.is_none() => Full { call: Call { error: out.detail, ..Call::default() }, refused: true, ..Full::default() },
+        Some(ErrorKind::Refused | ErrorKind::Unsupported) if out.status.is_none() && out.signal.is_none() => {
+            Full { call: Call { error: out.detail, ..Call::default() }, refused: true, ..Full::default() }
+        }
         // stopped at its timeout: no stdout, as Node reports it
-        Some(ErrorKind::Timeout | ErrorKind::InDoubt) if out.status.is_none() => Full {
-            call: Call { timed_out: true, error: spawn(defaults::text("devswarm_cli.errno_etimedout")), ..Call::default() },
-            ..Full::default()
-        },
-        _ if out.capped || out.stderr_capped => Full { call: Call { error: spawn(defaults::text("devswarm_cli.errno_enobufs")), ..Call::default() }, overflow: true, ..Full::default() },
+        Some(ErrorKind::Timeout | ErrorKind::InDoubt) if out.status.is_none() => {
+            Full { call: Call { timed_out: true, error: spawn(defaults::text("devswarm_cli.errno_etimedout")), ..Call::default() }, ..Full::default() }
+        }
+        _ if out.capped || out.stderr_capped => {
+            Full { call: Call { error: spawn(defaults::text("devswarm_cli.errno_enobufs")), ..Call::default() }, overflow: true, ..Full::default() }
+        }
         // the host answered and exited 0 with text the op's parse does not read (a `msg.count` that prints a bare number): the raw
         // text is the answer, and the caller's own reading (`parse_count`) decides, as before the seam
         // (Orca's `--json` output that does not decode is NOT that: it stays an error, so no caller ever treats it as an answer)
-        Some(ErrorKind::Parse) if out.status == Some(0) && h.name != defaults::text("mesh_write.native_harness") => Full { call: Call { ok: true, raw: out.raw, ..Call::default() }, stderr: out.stderr, code: out.status, ..Full::default() },
+        Some(ErrorKind::Parse) if out.status == Some(0) && h.name != defaults::text("mesh_write.native_harness") => {
+            Full { call: Call { ok: true, raw: out.raw, ..Call::default() }, stderr: out.stderr, code: out.status, ..Full::default() }
+        }
         _ => {
             let trimmed = js_trim(&out.stderr);
             let detail = if trimmed.is_empty() { String::new() } else { format!(": {trimmed}") };
             let argv = out.argv.join(" ");
             let error = match out.signal {
                 Some(sig) => defaults::render("devswarm_cli.hc_killed", &[("bin", &bin), ("args", &argv), ("signal", &signal_name(sig)), ("detail", &detail)]),
-                None => defaults::render("devswarm_cli.hc_exited", &[("bin", &bin), ("args", &out.argv.join(" ")), ("status", &out.status.unwrap_or(0)), ("detail", &detail)]),
+                None => defaults::render(
+                    "devswarm_cli.hc_exited",
+                    &[("bin", &bin), ("args", &out.argv.join(" ")), ("status", &out.status.unwrap_or(0)), ("detail", &detail)],
+                ),
             };
-            Full { call: Call { ok: false, raw: out.raw, timed_out: false, error }, stderr: out.stderr, code: out.status, signal: out.signal, ..Full::default() }
+            Full {
+                call: Call { ok: false, raw: out.raw, timed_out: false, error },
+                stderr: out.stderr,
+                code: out.status,
+                signal: out.signal,
+                ..Full::default()
+            }
         }
     }
 }
@@ -713,10 +729,16 @@ mod op_tests {
         let (dir, env) = stub("cap");
         let f = dir.join("bin").join("hivecontrol");
         let big = defaults::num("devswarm_act.output_cap_bytes") + 1024;
-        std::fs::write(&f, format!("#!/bin/sh
+        std::fs::write(
+            &f,
+            format!(
+                "#!/bin/sh
 head -c {big} /dev/zero | tr '\\0' x
 exit 0
-")).unwrap();
+"
+            ),
+        )
+        .unwrap();
         let r = op_full(defaults::text("mesh_write.op_msg_peek"), &[], &env, None, Caller::Agent);
         assert_eq!((r.call.ok, r.overflow, r.call.raw.is_empty()), (false, true, true), "{}", r.call.error);
         assert_eq!(r.call.error, "spawnSync hivecontrol ENOBUFS");

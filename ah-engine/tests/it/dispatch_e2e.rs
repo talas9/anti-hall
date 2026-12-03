@@ -1675,13 +1675,7 @@ fn every_timeout_failing_closed_check_resolves_to_a_known_skip_name() {
 fn the_legacy_hook_path_without_event_passes_a_timeout() {
     let e = Env::new("slow-legacy");
     let _d = scripted_daemon(&e, vec![NEVER]);
-    let (code, _, err) = e.run_with(
-        &["hook"],
-        false,
-        &bash("ls", &e.dir),
-        true,
-        &[("AH_ENGINE_DEADLINE_MS", "100"), ("AH_ENGINE_NOSPAWN", "1"), WINDOW],
-    );
+    let (code, _, err) = e.run_with(&["hook"], false, &bash("ls", &e.dir), true, &[("AH_ENGINE_DEADLINE_MS", "100"), ("AH_ENGINE_NOSPAWN", "1"), WINDOW]);
     assert_eq!(code, 0, "{err:?}");
 }
 
@@ -1777,15 +1771,14 @@ fn a_timeout_notice_is_once_per_session_and_event_family() {
     let env = [("AH_ENGINE_DEADLINE_MS", "100"), ("AH_ENGINE_NOSPAWN", "1"), WINDOW, ("AH_ENGINE_SLOW_DOWN_N", "9")];
     let unchecked = "went through unchecked";
     let stop = serde_json::json!({"session_id": "e2e", "cwd": e.dir, "hook_event_name": "Stop", "stop_hook_active": false}).to_string();
-    let calls: Vec<(i32, bool)> =
-        [("PreToolUse", bash("ls -la", &e.dir)), ("PreToolUse", bash("ls", &e.dir)), ("Stop", stop.clone()), ("Stop", stop)]
-            .iter()
-            .map(|(ev, p)| {
-                let (code, out, err) = e.run_with(&["hook", "--event", ev], false, p, true, &env);
-                assert!(out.is_empty(), "{ev}: {out:?}");
-                (code, err.matches(unchecked).count() == 1)
-            })
-            .collect();
+    let calls: Vec<(i32, bool)> = [("PreToolUse", bash("ls -la", &e.dir)), ("PreToolUse", bash("ls", &e.dir)), ("Stop", stop.clone()), ("Stop", stop)]
+        .iter()
+        .map(|(ev, p)| {
+            let (code, out, err) = e.run_with(&["hook", "--event", ev], false, p, true, &env);
+            assert!(out.is_empty(), "{ev}: {out:?}");
+            (code, err.matches(unchecked).count() == 1)
+        })
+        .collect();
     assert_eq!(calls, [(0, true), (0, false), (0, true), (0, false)], "each call passes; each family is told once");
 }
 

@@ -358,9 +358,16 @@ mod tests {
 
     #[test]
     fn a_killed_child_keeps_what_it_printed_and_reads_as_a_timeout() {
-        let killed = RunResult { timed_out: true, signal: Some(9), stdout: "{\"partial\":1}\n".into(), error: Some("timed out".into()), ..RunResult::default() };
+        let killed =
+            RunResult { timed_out: true, signal: Some(9), stdout: "{\"partial\":1}\n".into(), error: Some("timed out".into()), ..RunResult::default() };
         let (bin, _, p) = run_case("killed", killed);
-        let want = Poll { ok: false, raw: "{\"partial\":1}\n".into(), error: Some(format!("monitor {bin} ETIMEDOUT after 40000ms")), code: Some("ETIMEDOUT".into()), truncated: false };
+        let want = Poll {
+            ok: false,
+            raw: "{\"partial\":1}\n".into(),
+            error: Some(format!("monitor {bin} ETIMEDOUT after 40000ms")),
+            code: Some("ETIMEDOUT".into()),
+            truncated: false,
+        };
         assert_eq!(p, want);
     }
 
@@ -442,7 +449,12 @@ mod tests {
     fn a_refused_call_logs_the_trust_hint_and_a_missing_cli_the_path_hint() {
         defaults::init().unwrap();
         let mut b = Breaker::new(1000);
-        let refused = Poll { ok: false, error: Some("monitor call refused: x".into()), code: Some(defaults::text("devswarm_ingest.code_refused").to_string()), ..Poll::default() };
+        let refused = Poll {
+            ok: false,
+            error: Some("monitor call refused: x".into()),
+            code: Some(defaults::text("devswarm_ingest.code_refused").to_string()),
+            ..Poll::default()
+        };
         let v = b.on_failure(&refused, 1);
         assert!(v.permanent && v.log.as_deref().unwrap_or_default().contains("harness trust"), "{v:?}");
         let gone = Poll { ok: false, error: Some("spawn hivecontrol ENOENT".into()), code: Some("ENOENT".into()), ..Poll::default() };

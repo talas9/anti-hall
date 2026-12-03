@@ -240,11 +240,37 @@ mod tests {
             70 => Some(1),
             _ => None,
         };
-        let forged = |p: u32| Some(match p { 90 => "bash", 80 => "claude", _ => "launchd-child" }.to_string());
+        let forged = |p: u32| {
+            Some(
+                match p {
+                    90 => "bash",
+                    80 => "claude",
+                    _ => "launchd-child",
+                }
+                .to_string(),
+            )
+        };
         assert!(has_agent_ancestor(100, &parent, &forged), "claude two levels up marks the caller an agent");
-        let codex = |p: u32| Some(match p { 80 => "codex", _ => "zsh" }.to_string());
+        let codex = |p: u32| {
+            Some(
+                match p {
+                    80 => "codex",
+                    _ => "zsh",
+                }
+                .to_string(),
+            )
+        };
         assert!(has_agent_ancestor(100, &parent, &codex));
-        let clean = |p: u32| Some(match p { 90 => "python3", 80 => "zsh", _ => "Terminal" }.to_string());
+        let clean = |p: u32| {
+            Some(
+                match p {
+                    90 => "python3",
+                    80 => "zsh",
+                    _ => "Terminal",
+                }
+                .to_string(),
+            )
+        };
         assert!(!has_agent_ancestor(100, &parent, &clean), "a plain python process under a terminal is not an agent");
         let too_far = |p: u32| Some(if p == 70 { "claude" } else { "zsh" }.to_string());
         let deep = |p: u32| Some(p + 1);
@@ -267,13 +293,23 @@ mod tests {
         assert!(append_as_engine(&st, Some("child-1"), &prompt, "normal", 1_000).unwrap().inserted);
         assert!(append_as_engine(&st, None, "engine notice", "normal", 1_001).unwrap().inserted);
         let mut rows = Vec::new();
-        st.reader().for_each_message("child-1", 0, |m| { rows.push(m); true }).unwrap();
+        st.reader()
+            .for_each_message("child-1", 0, |m| {
+                rows.push(m);
+                true
+            })
+            .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["sender"], me.id);
         assert_eq!(rows[0][defaults::text("mesh_identity.row_kind_field")], me.kind);
         assert!(crate::meshw::union::is_wake_row(&rows[0]), "the engine's prompt is not mail");
         let mut b = Vec::new();
-        st.reader().for_each_message(defaults::text("mesh_write.broadcast_partition"), 0, |m| { b.push(m); true }).unwrap();
+        st.reader()
+            .for_each_message(defaults::text("mesh_write.broadcast_partition"), 0, |m| {
+                b.push(m);
+                true
+            })
+            .unwrap();
         assert_eq!((b.len(), b[0]["sender"].as_str()), (1, Some("ah-engine")));
         assert_eq!(rank_of(b[0]["sender"].as_str(), b[0][defaults::text("mesh_identity.row_kind_field")].as_str()), me.rank);
     }

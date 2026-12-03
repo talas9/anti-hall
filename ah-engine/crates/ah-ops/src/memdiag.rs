@@ -18,7 +18,7 @@ use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 pub use crate::memstat::{Alloc, allocator_stats, je, note_check_mem};
-use crate::memstat::{NOTE, ON, Note};
+use crate::memstat::{NOTE, Note, ON};
 
 /// The C library's allocator totals (what jemalloc's figures leave out: bundled SQLite and anything else that calls `malloc`).
 #[derive(Debug, Clone, Copy, Default)]

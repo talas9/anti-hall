@@ -4,10 +4,10 @@
 //! table and trust gate admit it, the harness file renders its argv (target slots, no dash values, deny-list), the caller's
 //! runner runs it, and one telemetry event is written. The caller keeps its own capability gate in front (its refusal lines are
 //! user-visible), so the op runs the runner's own configured binary ([`op::Request::own_bin`]).
-pub use crate::harness::runner::*;
 use crate::defaults;
 use crate::harness::detect::{self, EnvMap, Resolution};
 use crate::harness::op::{self, Outcome};
+pub use crate::harness::runner::*;
 use crate::harness::safety::{self, Caller, Table};
 use crate::harness::{ErrorKind, Harness, load, render, tele};
 use std::cell::RefCell;
@@ -23,7 +23,8 @@ pub fn harness_for(env: &EnvMap, state_dir: Option<&std::path::Path>) -> Result<
         Resolution::Use(n) => n,
         Resolution::Tie(_, why) => return Err(defaults::render("harness.err_none", &[("why", &why)])),
         Resolution::None => {
-            let chosen = env.get(defaults::text("harness.active_env")).map(String::as_str).filter(|v| !v.trim().is_empty()).unwrap_or(defaults::text("harness.active"));
+            let chosen =
+                env.get(defaults::text("harness.active_env")).map(String::as_str).filter(|v| !v.trim().is_empty()).unwrap_or(defaults::text("harness.active"));
             let fallback = defaults::text("harness.fallback");
             if chosen != defaults::text("harness.word_auto") || fallback.is_empty() {
                 return Err(defaults::render("harness.err_none", &[("why", &chosen)]));
@@ -90,7 +91,8 @@ impl HostCall {
     pub fn bound(h: &Harness, op: &str, argv: &[String], caller: Caller, cwd: Option<String>) -> Result<HostCall, (ErrorKind, String)> {
         let unavailable = || (ErrorKind::Unavailable, defaults::render("harness.err_undeclared", &[("op", &op), ("name", &h.name)]));
         let decl = h.file.ops.get(op).filter(|d| d.derive.is_none() && !d.unavailable).ok_or_else(unavailable)?;
-        let (args, passthrough) = render::bind(decl, argv).ok_or_else(|| (ErrorKind::Refused, defaults::render("harness.err_bind", &[("op", &op), ("argv", &argv.join(" "))])))?;
+        let (args, passthrough) =
+            render::bind(decl, argv).ok_or_else(|| (ErrorKind::Refused, defaults::render("harness.err_bind", &[("op", &op), ("argv", &argv.join(" "))])))?;
         let call = HostCall { op: op.to_string(), args, passthrough, caller, cwd };
         let rendered = call.admit(h)?;
         if rendered != argv {
@@ -104,14 +106,26 @@ impl HostCall {
     pub fn admit(&self, h: &Harness) -> Result<Vec<String>, (ErrorKind, String)> {
         let table = Table::current();
         safety::admit(&table, h, &self.op, &self.caller)?;
-        let decl = h.file.ops.get(&self.op).ok_or_else(|| (ErrorKind::Unavailable, defaults::render("harness.err_undeclared", &[("op", &self.op), ("name", &h.name)])))?;
+        let decl = h
+            .file
+            .ops
+            .get(&self.op)
+            .ok_or_else(|| (ErrorKind::Unavailable, defaults::render("harness.err_undeclared", &[("op", &self.op), ("name", &h.name)])))?;
         render::render(&table, &self.op, decl, &self.args, &self.passthrough).map(|r| r.argv)
     }
 }
 
 /// Run `call` against harness `h` with `runner` (its own configured binary), writing one telemetry event to `sink`.
 pub fn host_op(h: &Harness, env: &EnvMap, call: &HostCall, runner: &dyn Runner, sink: &dyn tele::Sink) -> Outcome {
-    let req = op::Request { op: &call.op, args: call.args.clone(), passthrough: call.passthrough.clone(), caller: call.caller.clone(), env, cwd: call.cwd.clone(), own_bin: true };
+    let req = op::Request {
+        op: &call.op,
+        args: call.args.clone(),
+        passthrough: call.passthrough.clone(),
+        caller: call.caller.clone(),
+        env,
+        cwd: call.cwd.clone(),
+        own_bin: true,
+    };
     op::run(h, &Table::current(), &req, runner, sink)
 }
 

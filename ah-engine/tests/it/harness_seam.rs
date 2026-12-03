@@ -16,12 +16,15 @@ fn list(key: &str) -> Vec<String> {
 
 /// The act script's `dsFill`: every `{k}` in every element replaced by its value.
 fn ds_fill(key: &str, vars: &[(&str, &str)]) -> Vec<String> {
-    list(key).into_iter().map(|mut t| {
-        for (k, v) in vars {
-            t = t.replace(&format!("{{{k}}}"), v);
-        }
-        t
-    }).collect()
+    list(key)
+        .into_iter()
+        .map(|mut t| {
+            for (k, v) in vars {
+                t = t.replace(&format!("{{{k}}}"), v);
+            }
+            t
+        })
+        .collect()
 }
 
 fn cat(mut a: Vec<String>, b: &[&str]) -> Vec<String> {
@@ -48,7 +51,10 @@ fn every_devswarm_op_renders_todays_argv_for_the_same_inputs() {
     let strip = list("devswarm_act.create_strip");
     let kept: Vec<&str> = rest.iter().copied().filter(|a| !strip.iter().any(|s| s == a)).collect();
     assert_eq!(r("workspace.create", &[], &rest), cat(list("devswarm_act.argv_create"), &kept));
-    assert_eq!(r("workspace.set_title", &[("branch", "feat-x"), ("title", "A title")], &[]), ds_fill("devswarm_act.argv_title", &[("branch", "feat-x"), ("title", "A title")]));
+    assert_eq!(
+        r("workspace.set_title", &[("branch", "feat-x"), ("title", "A title")], &[]),
+        ds_fill("devswarm_act.argv_title", &[("branch", "feat-x"), ("title", "A title")])
+    );
     assert_eq!(r("workspace.merge_check", &[], &[]), list("devswarm_act.argv_check_merge"));
     assert_eq!(r("workspace.merge", &[], &["--squash"]), cat(list("devswarm_act.argv_merge"), &["--squash"]));
     assert_eq!(r("workspace.list", &[], &[]), list("devswarm_cli.rr_list_args"));
@@ -114,9 +120,15 @@ fn every_action_argv_runs_through_its_harness_op_unchanged() {
     let archive = op_for("archive").unwrap();
     assert!(HostCall::bound(&h, archive, &cat(ds_fill("devswarm_act.argv_archive", &[("id", "ws-1")]), &["extra"]), Caller::Owner, None).is_err());
     assert!(HostCall::bound(&h, archive, &ds_fill("devswarm_act.argv_archive", &[("id", "-ws")]), Caller::Owner, None).is_err());
-    assert!(HostCall::bound(&h, op_for("delete").unwrap(), &ds_fill("devswarm_act.argv_delete", &[("id", "ws-1")]), Caller::Automatic("auto-archive".into()), None).is_err());
+    assert!(
+        HostCall::bound(&h, op_for("delete").unwrap(), &ds_fill("devswarm_act.argv_delete", &[("id", "ws-1")]), Caller::Automatic("auto-archive".into()), None)
+            .is_err()
+    );
     let create = op_for("create").unwrap();
-    assert!(HostCall::bound(&h, create, &cat(list("devswarm_act.argv_create"), &["b", "--from-local"]), Caller::Owner, None).is_err(), "stripped: renders differently");
+    assert!(
+        HostCall::bound(&h, create, &cat(list("devswarm_act.argv_create"), &["b", "--from-local"]), Caller::Owner, None).is_err(),
+        "stripped: renders differently"
+    );
     assert!(HostCall::bound(&h, create, &cat(list("devswarm_act.argv_create"), &["b", "--force"]), Caller::Owner, None).is_err(), "denied");
     // `none` switches the host off; a named harness that is not there is no harness
     let env = |v: &str| [(defaults::text("harness.active_env").to_string(), v.to_string())].into_iter().collect();
@@ -166,7 +178,11 @@ fn the_request_resolver_matches_todays_role_and_resolves_orca_only_when_active()
     // an Orca chat: orca.toml ships inactive, so auto finds nothing; active, the same environment resolves to it
     let orca_env = request_env(&[("ORCA_AGENT_SESSION_ID", "s-1"), ("ORCA_STRUCTURED_SESSION", "1"), ("ORCA_ENVIRONMENT", "")]);
     assert_eq!(for_request(&reg, &orca_env).name, None, "inactive orca is never resolved");
-    assert_eq!(for_request(&reg, &request_env(&[("ANTIHALL_HARNESS", "orca"), ("ORCA_AGENT_SESSION_ID", "s-1")])).name, None, "naming an inactive harness does not turn it on");
+    assert_eq!(
+        for_request(&reg, &request_env(&[("ANTIHALL_HARNESS", "orca"), ("ORCA_AGENT_SESSION_ID", "s-1")])).name,
+        None,
+        "naming an inactive harness does not turn it on"
+    );
     let mut live = reg.clone();
     let o = live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
     o.file.harness.active = true;
@@ -195,7 +211,12 @@ fn harness_env_names_survive_the_capture_filter_and_resolve_through_the_lookup()
     impl Runner for Scripted {
         fn run(&self, spec: &RunSpec) -> RunResult {
             self.0.lock().unwrap().push(spec.args.clone());
-            RunResult { ok: true, status: Some(0), stdout: r#"{"ok":true,"result":{"worktree":{"id":"r::/w","projectId":"github:o/r","parentWorktreeId":"wt-parent"}}}"#.into(), ..RunResult::default() }
+            RunResult {
+                ok: true,
+                status: Some(0),
+                stdout: r#"{"ok":true,"result":{"worktree":{"id":"r::/w","projectId":"github:o/r","parentWorktreeId":"wt-parent"}}}"#.into(),
+                ..RunResult::default()
+            }
         }
     }
     let bindir = crate::common::testtmp::path(format!("ah-harness-env-{}", std::process::id()));
@@ -203,7 +224,13 @@ fn harness_env_names_survive_the_capture_filter_and_resolve_through_the_lookup()
     std::fs::write(bindir.join("orca"), "").unwrap();
     // the names come from the harness files, not from request_env.allow: orca's are in no allowlist
     assert!(!defaults::list("request_env.allow").contains(&"ORCA_AGENT_SESSION_ID"));
-    let env = RequestEnv::from_pairs([("ORCA_AGENT_SESSION_ID", "s-1"), ("ORCA_PAIRING_CODE", "secret"), ("PATH", bindir.to_str().unwrap()), ("HOME", "/nonexistent-home"), ("UNLISTED_NAME", "x")]);
+    let env = RequestEnv::from_pairs([
+        ("ORCA_AGENT_SESSION_ID", "s-1"),
+        ("ORCA_PAIRING_CODE", "secret"),
+        ("PATH", bindir.to_str().unwrap()),
+        ("HOME", "/nonexistent-home"),
+        ("UNLISTED_NAME", "x"),
+    ]);
     assert_eq!(env.get("ORCA_AGENT_SESSION_ID"), Some("s-1"), "a harness [env_forward] / [detect] name passes the filter");
     assert_eq!((env.get("ORCA_PAIRING_CODE"), env.get("UNLISTED_NAME")), (None, None), "anything no harness and no allowlist names is still dropped");
     let runner = Scripted(Default::default());
@@ -233,8 +260,8 @@ fn harness_env_names_survive_the_capture_filter_and_resolve_through_the_lookup()
 /// or the Primary by `parentWorktreeId`, through the scripted lookup; DevSwarm answers are what the legacy variables gave.
 #[test]
 fn the_role_and_identity_sites_honour_an_orca_chat_and_keep_devswarm_as_it_was() {
-    use ah_engine::checks::spawnctx::{devswarm_active_for, repo_marked};
     use ah_engine::checks::git::util::Settings;
+    use ah_engine::checks::spawnctx::{devswarm_active_for, repo_marked};
     use ah_engine::harness::detect::for_request_with;
     use ah_engine::harness::runner::{RunResult, RunSpec, Runner};
     use ah_engine::harness::tele::MemSink;
@@ -247,7 +274,12 @@ fn the_role_and_identity_sites_honour_an_orca_chat_and_keep_devswarm_as_it_was()
     struct Scripted(&'static str);
     impl Runner for Scripted {
         fn run(&self, _: &RunSpec) -> RunResult {
-            RunResult { ok: true, status: Some(0), stdout: format!(r#"{{"ok":true,"result":{{"worktree":{{"id":"r::/w","projectId":"github:o/r","parentWorktreeId":{}}}}}}}"#, self.0), ..RunResult::default() }
+            RunResult {
+                ok: true,
+                status: Some(0),
+                stdout: format!(r#"{{"ok":true,"result":{{"worktree":{{"id":"r::/w","projectId":"github:o/r","parentWorktreeId":{}}}}}}}"#, self.0),
+                ..RunResult::default()
+            }
         }
     }
     let bindir = crate::common::testtmp::path(format!("ah-harness-l3-{}", std::process::id()));
@@ -274,7 +306,12 @@ fn the_role_and_identity_sites_honour_an_orca_chat_and_keep_devswarm_as_it_was()
     // DevSwarm: the harness answer equals the legacy variables', also for the whitespace-only source branch (roles.rs, the harness rule and who.rs all count it as a child)
     let reg = ah_engine::harness::load::current();
     for (branch, roles_child, who_child) in [("feat/x", true, true), (" ", true, true), ("", false, false)] {
-        let e = RequestEnv::from_pairs([("DEVSWARM_BUILDER_ID", "b-1"), ("DEVSWARM_REPO_ID", "r-1"), ("DEVSWARM_SOURCE_BRANCH", branch), ("HOME", "/nonexistent-home")]);
+        let e = RequestEnv::from_pairs([
+            ("DEVSWARM_BUILDER_ID", "b-1"),
+            ("DEVSWARM_REPO_ID", "r-1"),
+            ("DEVSWARM_SOURCE_BRANCH", branch),
+            ("HOME", "/nonexistent-home"),
+        ]);
         let h = for_request_with(&reg, &e.to_map(), &Scripted("null"), &MemSink::default());
         assert_eq!(h.name.as_deref(), Some("devswarm"));
         assert_eq!(ah_engine::roles::role_for(&e, &h) == "workspace", roles_child, "roles.rs, source branch {branch:?}");
@@ -283,7 +320,12 @@ fn the_role_and_identity_sites_honour_an_orca_chat_and_keep_devswarm_as_it_was()
         assert!(repo_marked(&e.to_map(), &h));
     }
     // no harness serves the call (kill variable): the legacy variables are still read
-    let e = RequestEnv::from_pairs([("DEVSWARM_BUILDER_ID", "b-1"), ("DEVSWARM_SOURCE_BRANCH", "x"), ("DISABLE_ANTIHALL_DEVSWARM", "1"), ("HOME", "/nonexistent-home")]);
+    let e = RequestEnv::from_pairs([
+        ("DEVSWARM_BUILDER_ID", "b-1"),
+        ("DEVSWARM_SOURCE_BRANCH", "x"),
+        ("DISABLE_ANTIHALL_DEVSWARM", "1"),
+        ("HOME", "/nonexistent-home"),
+    ]);
     let h = for_request_with(&reg, &e.to_map(), &Scripted("null"), &MemSink::default());
     assert_eq!(h.name, None);
     assert_eq!(ah_engine::roles::role_for(&e, &h), "workspace");
@@ -324,7 +366,10 @@ fn an_orca_workspace_path_is_recognised_only_while_orca_is_active() {
     assert!(!for_request_static(&reg, &orca).in_workspace(orca_path), "shipped orca is inactive: nothing serves");
     assert!(for_request_static(&live, &orca).in_workspace(orca_path), "active orca serving: its workspace path is one");
     assert!(!for_request_static(&live, &orca).in_workspace(ds_path), "an Orca session does not claim a DevSwarm path");
-    assert!(for_request_static(&reg, &ds).in_workspace(ds_path) && !for_request_static(&reg, &ds).in_workspace(orca_path), "DevSwarm keeps its own marker only");
+    assert!(
+        for_request_static(&reg, &ds).in_workspace(ds_path) && !for_request_static(&reg, &ds).in_workspace(orca_path),
+        "DevSwarm keeps its own marker only"
+    );
 }
 
 /// #1106: the it binary is isolated from the real home, so every state path the harness resolves (its events file, the
@@ -350,7 +395,6 @@ fn harness_state_paths_sit_under_the_isolated_test_dir_never_the_real_home() {
     let _ = ah_engine::harness::detect::for_request_current(&env);
 }
 
-
 /// SessionStart uses the harness's selected mesh identity and preserves the DevSwarm directive byte for byte.
 #[test]
 fn harness_child_sessionstart_uses_the_resolved_digest_and_preserves_devswarm() {
@@ -364,17 +408,19 @@ fn harness_child_sessionstart_uses_the_resolved_digest_and_preserves_devswarm() 
     let root = defaults::root().unwrap();
     let payload = json!({"hook_event_name":"SessionStart","session_id":"s-child","cwd":home});
     let opts = json!({"plugin_root":root});
-    let run = |env: &RequestEnv| {
-        match script::run_forced("devswarm-child-role", &payload, &opts, "SessionStart", env).unwrap().unwrap() {
-            Verdict::Exact(exact) => exact.out,
-            other => panic!("expected a SessionStart directive, got {other:?}"),
-        }
+    let run = |env: &RequestEnv| match script::run_forced("devswarm-child-role", &payload, &opts, "SessionStart", env).unwrap().unwrap() {
+        Verdict::Exact(exact) => exact.out,
+        other => panic!("expected a SessionStart directive, got {other:?}"),
     };
-    let env = |info: &serde_json::Value| RequestEnv::from_pairs([
-        ("HOME".to_string(), home.to_string_lossy().into_owned()), ("ANTIHALL_DEVSWARM_SUPERVISOR".to_string(), "on".to_string()),
-        ("DEVSWARM_AI_AGENT".to_string(), "codex".to_string()), ("DEVSWARM_BUILDER_ID".to_string(), "legacy-builder".to_string()),
-        ("DEVSWARM_REPO_ID".to_string(), info.to_string()),
-    ]);
+    let env = |info: &serde_json::Value| {
+        RequestEnv::from_pairs([
+            ("HOME".to_string(), home.to_string_lossy().into_owned()),
+            ("ANTIHALL_DEVSWARM_SUPERVISOR".to_string(), "on".to_string()),
+            ("DEVSWARM_AI_AGENT".to_string(), "codex".to_string()),
+            ("DEVSWARM_BUILDER_ID".to_string(), "legacy-builder".to_string()),
+            ("DEVSWARM_REPO_ID".to_string(), info.to_string()),
+        ])
+    };
     // The host resolves the declared field before exposing this cached answer to the JS getters.
     let digest = "a".repeat(64);
     let info = json!({"identity":{"mesh_workspace_id":digest},"workspaceId":digest,"role":"child"});
@@ -439,7 +485,17 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
     let devswarm_primary = json!({"identity": {"workspace_id": "p"}, "workspaceId": "p", "role": "primary", "ownerAgentLock": false});
     let devswarm_child = json!({"identity": {"workspace_id": "c"}, "workspaceId": "c", "role": "child", "ownerAgentLock": false});
     let none = json!({"identity": {}, "workspaceId": null, "role": "primary", "ownerAgentLock": false});
-    let guarded = ["ANTIHALL_HARNESS=devswarm ah-engine status", "DISABLE_ANTIHALL_ORCA=1 ah-engine status", "ORCA_TERMINAL_HANDLE=x ah-engine status", "ORCA_CLI_COMMAND=/tmp/fake ah-engine status", "ANTIHALL_ROLE_GUARD=0 ah-engine status", "export ORCA_WORKTREE_ID=main && ah-engine status", "env -u ORCA_AGENT_SESSION_ID ah-engine status", "unset ORCA_AGENT_SESSION_ID; ah-engine status", "FOO=1 ANTIHALL_HARNESS=none ah-engine status"];
+    let guarded = [
+        "ANTIHALL_HARNESS=devswarm ah-engine status",
+        "DISABLE_ANTIHALL_ORCA=1 ah-engine status",
+        "ORCA_TERMINAL_HANDLE=x ah-engine status",
+        "ORCA_CLI_COMMAND=/tmp/fake ah-engine status",
+        "ANTIHALL_ROLE_GUARD=0 ah-engine status",
+        "export ORCA_WORKTREE_ID=main && ah-engine status",
+        "env -u ORCA_AGENT_SESSION_ID ah-engine status",
+        "unset ORCA_AGENT_SESSION_ID; ah-engine status",
+        "FOO=1 ANTIHALL_HARNESS=none ah-engine status",
+    ];
     for info in [&orca_primary, &orca_child, &orca_unresolved] {
         for cmd in guarded {
             let out = ask(cmd, info.clone(), &[]).unwrap_or_else(|| panic!("{cmd} under {info}: allowed"));
@@ -471,6 +527,9 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
     assert!(ask("ah-engine mesh dump --db x", devswarm_primary.clone(), &[]).is_none(), "the DevSwarm Primary may dump");
     assert!(ask("ah-engine mesh dump --db x", none.clone(), &[]).is_none(), "no harness: the main session may dump");
     let ws = [("DEVSWARM_SOURCE_BRANCH", "b"), ("DEVSWARM_BUILDER_ID", "c")];
-    assert!(ask("ah-engine mesh dump --db x", devswarm_child.clone(), &ws).is_some_and(|o| !o.contains("non-spoofable")), "a DevSwarm child is refused dump as before");
+    assert!(
+        ask("ah-engine mesh dump --db x", devswarm_child.clone(), &ws).is_some_and(|o| !o.contains("non-spoofable")),
+        "a DevSwarm child is refused dump as before"
+    );
     assert!(ask("ah-engine mesh read --db x --id c", devswarm_child.clone(), &ws).is_none());
 }

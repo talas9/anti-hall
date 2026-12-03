@@ -57,7 +57,9 @@ fn rx(what: &str, pat: &str) -> Option<regex::Regex> {
     let cache = RX.get_or_init(Default::default);
     let mut m = cache.lock().unwrap_or_else(|e| e.into_inner());
     m.entry(pat.to_string())
-        .or_insert_with(|| regex::RegexBuilder::new(pat).case_insensitive(true).build().map_err(|e| crate::discard::note("prefilter_pattern", &format!("{what}: {e}"))).ok())
+        .or_insert_with(|| {
+            regex::RegexBuilder::new(pat).case_insensitive(true).build().map_err(|e| crate::discard::note("prefilter_pattern", &format!("{what}: {e}"))).ok()
+        })
         .clone()
 }
 
@@ -169,7 +171,9 @@ pub fn why_not(check: &str, command: &str, env: &crate::reqenv::RequestEnv) -> O
     let leads = parts.iter().all(|p| match p {
         super::shellwords::Part::Read(t) => t.split('|').all(|el| element_ok(check, &el.split_whitespace().collect::<Vec<_>>(), &listed)),
         // an engine-local verb with its pipe tail: the tail's elements must pass like a read's
-        super::shellwords::Part::Local(tail, _) => engine_ok && (tail.trim().is_empty() || tail.split('|').all(|el| element_ok(check, &el.split_whitespace().collect::<Vec<_>>(), &listed))),
+        super::shellwords::Part::Local(tail, _) => {
+            engine_ok && (tail.trim().is_empty() || tail.split('|').all(|el| element_ok(check, &el.split_whitespace().collect::<Vec<_>>(), &listed)))
+        }
     });
     if !leads {
         return Some("lead");
@@ -177,7 +181,12 @@ pub fn why_not(check: &str, command: &str, env: &crate::reqenv::RequestEnv) -> O
     // a word the check acts on (`git`) stands in the raw text only where it leads an element: one inside a quoted string or an
     // argument can be read by the check's quote-blind backstop as a command of its own
     let lead_count = |w: &str| {
-        parts.iter().filter_map(part_text_any).flat_map(|t| t.split('|').map(str::to_string).collect::<Vec<_>>()).filter(|el| el.split_whitespace().next() == Some(w)).count()
+        parts
+            .iter()
+            .filter_map(part_text_any)
+            .flat_map(|t| t.split('|').map(str::to_string).collect::<Vec<_>>())
+            .filter(|el| el.split_whitespace().next() == Some(w))
+            .count()
     };
     let word_chars = defaults::text("prefilter.word_chars");
     let raw_count = |w: &str| command.split(|c: char| !(c.is_ascii_alphanumeric() || word_chars.contains(c))).filter(|t| *t == w).count();
@@ -215,7 +224,9 @@ pub fn decide(check: &str, event: &str, p: &Value, env: &crate::reqenv::RequestE
 
 /// Whether the prefilter is on for `check` on `event` (it has a positive list): the calls it leaves to the full check are counted.
 pub fn applies(check: &str, event: &str) -> bool {
-    defaults::num("prefilter.enabled") == 1 && defaults::list("prefilter.events").contains(&event) && defaults::raw("prefilter.safe_cmds_by_check").get(check).is_some()
+    defaults::num("prefilter.enabled") == 1
+        && defaults::list("prefilter.events").contains(&event)
+        && defaults::raw("prefilter.safe_cmds_by_check").get(check).is_some()
 }
 
 /// Count one outcome (`prefilter.outcome_*`) for `check`.
@@ -232,7 +243,11 @@ pub fn shadow_result(check: &str, said: bool, command: &str) {
     }
     count(check, "prefilter.outcome_disagree");
     let shown: String = command.chars().take(defaults::num("prefilter.log_command_chars") as usize).collect();
-    crate::health::log_event(defaults::text("prefilter.log_kind"), check, &defaults::render("prefilter.msg_disagree", &[("check", &check), ("command", &shown)]));
+    crate::health::log_event(
+        defaults::text("prefilter.log_kind"),
+        check,
+        &defaults::render("prefilter.msg_disagree", &[("check", &check), ("command", &shown)]),
+    );
     if defaults::num("prefilter.auto_disable") == 1 {
         LATCH.store(2, SeqCst);
         let path = latch_path();

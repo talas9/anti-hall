@@ -44,7 +44,10 @@ fn only_a_listed_recorder_behind_a_barrier_is_deferred() {
     begin(true);
     assert!(!defer(&entry("git-guard:audit", "git-audit"), "git-audit", &m, &p), "git-audit can block on PostToolUse: not listed");
     assert!(!defer(&entry("codex-quota-detect", "codex-quota-detect"), "codex-quota-detect", &m, &p), "it can advise: not listed");
-    assert!(!defer(&entry("merge-side-pick", "merge-side-pick"), "merge-side-pick", &meta("PreToolUse"), &p), "its PreToolUse half advises: only PostToolUse is listed");
+    assert!(
+        !defer(&entry("merge-side-pick", "merge-side-pick"), "merge-side-pick", &meta("PreToolUse"), &p),
+        "its PreToolUse half advises: only PostToolUse is listed"
+    );
     assert!(defer(&entry("merge-side-pick:post", "merge-side-pick"), "merge-side-pick", &m, &p));
     assert_eq!(queued(), vec!["merge-side-pick:post".to_string()]);
     begin(false);
@@ -67,7 +70,9 @@ fn the_reply_does_not_wait_for_a_slow_recorder_and_runs_keep_their_order() {
     assert!(listed("PostToolUse", "dispatch-tier")); // the first read loads the defaults: not part of the reply
     begin(true);
     let reply_started = std::time::Instant::now();
-    for (id, check) in [("merge-side-pick:post", "merge-side-pick"), ("devswarm-parent-reply-tracker", "devswarm-parent-reply-tracker"), ("dispatch-tier", "dispatch-tier")] {
+    for (id, check) in
+        [("merge-side-pick:post", "merge-side-pick"), ("devswarm-parent-reply-tracker", "devswarm-parent-reply-tracker"), ("dispatch-tier", "dispatch-tier")]
+    {
         assert!(defer(&entry(id, check), check, &m, &p));
     }
     settle(true);

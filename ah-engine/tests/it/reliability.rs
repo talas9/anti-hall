@@ -2164,7 +2164,10 @@ fn a_stopped_daemon_costs_at_most_one_slow_call() {
     let (_, code, dt) = e.wrapper_hook(DENY_IN);
     println!("TIMING hung-daemon call 0 wall_ms={:.1} rc={code}", dt.as_secs_f64() * 1000.0);
     assert_eq!(code, 2, "#905: a force push against a stopped (present) daemon is held, never passed: {}", e.health_log());
-    assert!(dt <= common::scaled(Duration::from_millis(max_ms)), "the one slow call is bounded by client.progress_stale_ms / heartbeat_stale_ms + slack = {max_ms} ms: {dt:?}");
+    assert!(
+        dt <= common::scaled(Duration::from_millis(max_ms)),
+        "the one slow call is bounded by client.progress_stale_ms / heartbeat_stale_ms + slack = {max_ms} ms: {dt:?}"
+    );
     assert!(e.fresh_slow_marker() && !e.fresh_down_marker(), "#905: a stopped daemon's process exists: slow marker, never down{}", e.diag());
     let (_, read, _) = e.wrapper_hook(READ_IN);
     assert_eq!(read, 0, "#905: a read still passes on the slow marker{}", e.diag());

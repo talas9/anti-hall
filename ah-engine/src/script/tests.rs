@@ -670,7 +670,8 @@ fn ship_it_guard_script_matches_the_compiled_port() {
 #[test]
 fn cache_ttl_wait_guard_script_matches_its_corpus() {
     golden_report("cache-ttl-wait-guard", 12);
-    let kinds: std::collections::BTreeSet<String> = golden::load("cache-ttl-wait-guard").iter().filter_map(|c| c["expect"]["v"].as_str().map(str::to_string)).collect();
+    let kinds: std::collections::BTreeSet<String> =
+        golden::load("cache-ttl-wait-guard").iter().filter_map(|c| c["expect"]["v"].as_str().map(str::to_string)).collect();
     assert!(kinds.contains("advisory") && kinds.contains("allow") && !kinds.contains("block"), "an order is never a block: {kinds:?}");
 }
 
@@ -2000,8 +2001,7 @@ mod sibling {
 
     #[test]
     fn the_matcher_keeps_its_precision_and_recall_over_the_message_corpus() {
-        let text = std::fs::read_to_string(crate::repo::root().join("tests/golden/sibling-sweep-corpus.ndjson"))
-            .expect("the corpus file is readable");
+        let text = std::fs::read_to_string(crate::repo::root().join("tests/golden/sibling-sweep-corpus.ndjson")).expect("the corpus file is readable");
         let d = h("sw-corpus");
         let (mut n, mut wrong) = (0, Vec::new());
         for l in text.lines() {
@@ -3428,7 +3428,10 @@ fn the_parent_gate_counts_children_the_roster_flagged() {
     let ws = json!([{"id": "c-1", "label": "L5 Login", "reasons": ["straying (burn)", "no progress report for 21 min"]}]);
     assert!(gate(None).is_empty(), "no record: nothing to count");
     let o = gate(Some(json!({"at": now, "ws": ws})));
-    assert!(o.contains("\"decision\":\"block\"") && o.contains("1 workspace(s) flagged in the roster: L5 Login (straying (burn), no progress report for 21 min)"), "{o}");
+    assert!(
+        o.contains("\"decision\":\"block\"") && o.contains("1 workspace(s) flagged in the roster: L5 Login (straying (burn), no progress report for 21 min)"),
+        "{o}"
+    );
     assert!(gate(Some(json!({"at": now - 3_600_000.0, "ws": ws}))).is_empty(), "a stale record counts nothing");
     assert!(gate(Some(json!({"at": now, "ws": []}))).is_empty(), "nothing flagged");
     // the same flagged set again in the same session (asking the child does not clear it at once): a notice, not a block loop
@@ -3665,7 +3668,9 @@ mod claim_evidence_guard {
         {
             assert!(!held(&format!("ce-mention-{i}"), reply), "a mention is no claim: {reply}");
         }
-        for (i, reply) in ["CI is \"green\".", "\"All tests pass.\"", "I checked, and \"tests pass\".", "The phrase \"tests pass\" holds now."].iter().enumerate() {
+        for (i, reply) in
+            ["CI is \"green\".", "\"All tests pass.\"", "I checked, and \"tests pass\".", "The phrase \"tests pass\" holds now."].iter().enumerate()
+        {
             assert!(held(&format!("ce-quoted-claim-{i}"), reply), "a quoted claim is still held: {reply}");
         }
     }
@@ -4202,8 +4207,7 @@ mod claim_evidence_guard {
     /// expected verdict. A suppressor covers a claim only when it is local to it (claim_evidence.suppress reach).
     #[test]
     fn every_row_of_the_claim_corpus_gets_its_expected_verdict() {
-        let corpus = std::fs::read_to_string(crate::repo::root().join("tests/fixtures/claim_evidence_corpus.ndjson"))
-            .expect("the corpus file is readable");
+        let corpus = std::fs::read_to_string(crate::repo::root().join("tests/fixtures/claim_evidence_corpus.ndjson")).expect("the corpus file is readable");
         let mut wrong: Vec<String> = Vec::new();
         let mut n = 0;
         for (i, line) in corpus.lines().filter(|l| !l.trim().is_empty()).enumerate() {
@@ -4621,7 +4625,15 @@ mod afk_mode {
         let mut st = crate::agents::State::default();
         st.agents.insert(
             id.into(),
-            crate::agents::Agent { id: id.into(), kind: "subagent".into(), parent: "s1".into(), name: "integrate the train".into(), cwd: h.into(), path: rel, ..Default::default() },
+            crate::agents::Agent {
+                id: id.into(),
+                kind: "subagent".into(),
+                parent: "s1".into(),
+                name: "integrate the train".into(),
+                cwd: h.into(),
+                path: rel,
+                ..Default::default()
+            },
         );
         std::fs::create_dir_all(format!("{h}/.anti-hall/agent-tracker")).unwrap();
         std::fs::write(format!("{h}/.anti-hall/agent-tracker/state.json"), serde_json::to_string(&st).unwrap()).unwrap();
@@ -4687,7 +4699,12 @@ mod afk_mode {
     fn the_idle_sweep_does_not_name_a_removed_or_stopped_teammate() {
         let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
         // (tracker row name, row finished) -> whether "integ-0331" is named
-        for (tag, row, finished, named) in [("norows", "", false, true), ("alive", "integ-0331", false, true), ("stopped", "integ-0331", true, false), ("removed", "someone-else", false, false)] {
+        for (tag, row, finished, named) in [
+            ("norows", "", false, true),
+            ("alive", "integ-0331", false, true),
+            ("stopped", "integ-0331", true, false),
+            ("removed", "someone-else", false, false),
+        ] {
             let h = home(&format!("sweep-b6-{tag}"));
             if !row.is_empty() {
                 idle_teammate(&h, row, finished);
@@ -4697,7 +4714,8 @@ mod afk_mode {
             let res = json!({"type": "user", "timestamp": t("2026-09-21T13:00:01.000Z"), "toolUseResult": {"agent_id": "ainteg-0331-4e73c1cee12244e6", "name": "integ-0331", "status": "teammate_spawned", "teammate_id": "integ-0331@team"}, "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_sp1", "content": "Spawned"}]}});
             let idle = json!({"type": "user", "timestamp": t("2026-09-21T13:53:20.500Z"), "message": {"content": "Another Claude session sent a message:\n<teammate-message teammate_id=\"integ-0331\" color=\"blue\">\n{\"from\":\"integ-0331\",\"idleReason\":\"available\",\"timestamp\":\"2026-09-21T13:53:20.000Z\",\"type\":\"idle_notification\"}\n</teammate-message>"}});
             std::fs::write(format!("{h}/t.jsonl"), format!("{spawn}\n{res}\n{idle}\n")).unwrap();
-            let p = json!({"cwd": h, "hook_event_name": "UserPromptSubmit", "prompt": "continue", "session_id": "s1", "transcript_path": format!("{h}/t.jsonl")});
+            let p =
+                json!({"cwd": h, "hook_event_name": "UserPromptSubmit", "prompt": "continue", "session_id": "s1", "transcript_path": format!("{h}/t.jsonl")});
             let pairs = ["HOME", "ANTIHALL_TEST_ISOLATION", "ANTIHALL_TEST_NOW_MS", "ANTIHALL_INGEST_DRY_RUN", "ANTIHALL_IDLE_ORDER"]
                 .iter()
                 .zip([h.as_str(), "1", "1790000000000", "1", "0"])
@@ -4727,7 +4745,8 @@ mod afk_mode {
             let res = json!({"type": "user", "timestamp": "2026-09-21T13:00:01.000Z", "toolUseResult": {"agent_id": "ainteg-0331-4e73c1cee12244e6", "name": "integ-0331", "status": "teammate_spawned", "teammate_id": "integ-0331@team"}, "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_sp1", "content": "Spawned"}]}});
             let idle = json!({"type": "user", "timestamp": "2026-09-21T13:33:20.500Z", "message": {"content": "Another Claude session sent a message:\n<teammate-message teammate_id=\"integ-0331\" color=\"blue\">\n{\"from\":\"integ-0331\",\"timestamp\":\"2026-09-21T13:33:20.000Z\",\"type\":\"idle_notification\"}\n</teammate-message>"}});
             std::fs::write(format!("{h}/t.jsonl"), format!("{spawn}\n{res}\n{idle}\n")).unwrap();
-            let p = json!({"cwd": h, "hook_event_name": "UserPromptSubmit", "prompt": "continue", "session_id": "s1", "transcript_path": format!("{h}/t.jsonl")});
+            let p =
+                json!({"cwd": h, "hook_event_name": "UserPromptSubmit", "prompt": "continue", "session_id": "s1", "transcript_path": format!("{h}/t.jsonl")});
             let pairs = ["HOME", "ANTIHALL_TEST_ISOLATION", "ANTIHALL_TEST_NOW_MS", "ANTIHALL_INGEST_DRY_RUN"]
                 .iter()
                 .zip([h.as_str(), "1", "1790000000000", "1"])
@@ -4853,7 +4872,13 @@ mod afk_mode {
         std::fs::write(format!("{h}/.anti-hall/settings.json"), json!({"autoHandover": {"pct": 85}}).to_string()).unwrap();
         let ups = || {
             let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": h, "transcript_path": tr, "prompt": "go on"});
-            out(&crate::script::run_forced("auto-handover", &p, &Value::Null, "UserPromptSubmit", &RequestEnv::from_pairs([("HOME", h.as_str()), ("ANTIHALL_CONTEXT_WINDOW_TOKENS", "200000")])))
+            out(&crate::script::run_forced(
+                "auto-handover",
+                &p,
+                &Value::Null,
+                "UserPromptSubmit",
+                &RequestEnv::from_pairs([("HOME", h.as_str()), ("ANTIHALL_CONTEXT_WINDOW_TOKENS", "200000")]),
+            ))
         };
         let o = ups();
         assert!(!o.contains("stopping point") && !o.contains("/compact") && !o.contains("/clear"), "{o}");
@@ -5806,7 +5831,10 @@ mod inline_rule_counters {
         let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
         let at = defaults::raw("coordinator_work.block_setting").get("default").and_then(|v| v.as_integer()).unwrap() as usize;
         let reads = [
-            ("A=/x/ah-engine; $A mesh inbox read-primary ws-1 2>/dev/null | python3 -I -c 'import subprocess\nsubprocess.run([\"'$A'\",\"mesh\"],capture_output=True)'", "read-primary"),
+            (
+                "A=/x/ah-engine; $A mesh inbox read-primary ws-1 2>/dev/null | python3 -I -c 'import subprocess\nsubprocess.run([\"'$A'\",\"mesh\"],capture_output=True)'",
+                "read-primary",
+            ),
             ("ah-engine mesh inbox peek-primary ws-1 | python3 -I -c \"import os,sys; print(os.environ.get('HOME'), '$X')\"", "peek-primary"),
             ("ah-engine mesh inbox ack-primary ws-1 --receipt r-1", "ack-primary"),
         ];
@@ -5941,7 +5969,8 @@ mod idle_rule_counters {
     fn n959_the_stop_check_classes_an_owner_word_anywhere_as_owner_held_with_the_trackers_matcher() {
         let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
         let ts = "2026-11-01T00:00:00.000Z";
-        let reasons = ["NEEDS OWNER: the release ruleset", "owner: deferred until the release", "owner", "waiting on the CI run of the PR", "ownership of the lane"];
+        let reasons =
+            ["NEEDS OWNER: the release ruleset", "owner: deferred until the release", "owner", "waiting on the CI run of the PR", "ownership of the lane"];
         let mut body = String::new();
         for (i, r) in reasons.iter().enumerate() {
             let n = i + 1;
@@ -5990,8 +6019,11 @@ mod idle_rule_counters {
         let max = defaults::raw("nudges.hold").get("hold_max_ms").and_then(crate::defaults::V::as_integer).unwrap() as u64;
         let age = || {
             let saved = std::fs::read_to_string(&file).expect("the hold clocks are saved");
-            let aged: serde_json::Map<String, Value> =
-                serde_json::from_str::<serde_json::Map<String, Value>>(&saved).unwrap().into_iter().map(|(k, v)| (k, json!(v.as_u64().unwrap() - max - 1000))).collect();
+            let aged: serde_json::Map<String, Value> = serde_json::from_str::<serde_json::Map<String, Value>>(&saved)
+                .unwrap()
+                .into_iter()
+                .map(|(k, v)| (k, json!(v.as_u64().unwrap() - max - 1000)))
+                .collect();
             std::fs::write(&file, Value::Object(aged).to_string()).unwrap();
             for f in std::fs::read_dir(format!("{h}/.anti-hall")).unwrap().flatten() {
                 if f.file_name().to_string_lossy().starts_with(&defaults::text("task_guard.state_prefix").to_string()) {

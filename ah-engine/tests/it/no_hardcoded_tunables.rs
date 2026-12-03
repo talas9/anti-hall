@@ -57,11 +57,7 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "static GIT_OVERRIDE",
         "the thread-local test override of the git program and its timeout, empty at start: test state, not a tunable",
     ),
-    (
-        "src/discard.rs",
-        "static CAPTURED",
-        "the thread-local list of logged discards a test process captures, empty at start: test state, not a tunable",
-    ),
+    ("src/discard.rs", "static CAPTURED", "the thread-local list of logged discards a test process captures, empty at start: test state, not a tunable"),
     (
         "src/meshw/stages.rs",
         "static STAGES",
@@ -304,7 +300,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("src/memdiag.rs", "static ARRIVED", "a condition variable the snapshot waits on: a language construct, not a value"),
     ("src/memdiag.rs", "static REPORTED", "a thread-local marker initialised to zero (which snapshot this worker already answered): state, not a tunable"),
     ("src/script/tasks_cache.rs", "let mut b = [0u8; 1]", "a one-byte read buffer for the byte before a window start: structural, not a tunable"),
-    ("src/transcript/jsonl.rs", "static DIGEST_READ", "a test-only thread-local byte counter initialised to zero (the verification reads a measurement test counts): state, not a tunable"),
+    (
+        "src/transcript/jsonl.rs",
+        "static DIGEST_READ",
+        "a test-only thread-local byte counter initialised to zero (the verification reads a measurement test counts): state, not a tunable",
+    ),
     ("src/script/evidence_walk.rs", "static MINE", "a thread-local handle initialised to zero (the walk this worker made last): state, not a tunable"),
     ("src/load.rs", "static SCAN_BYTES", "a thread-local counter initialised to zero: state, not a tunable"),
     ("src/load.rs", "static CHECK_SCAN_BYTES", "a thread-local counter initialised to zero: state, not a tunable"),
@@ -337,7 +337,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("src/script/mod.rs", "static POOL", "a thread-local slot for the worker's interpreter, initialised empty: state, not a tunable"),
     ("src/script/mod.rs", "static CALL", "a thread-local slot for the tool call being decided, initialised empty: state, not a tunable"),
     ("src/script/mod.rs", "static POLLS", "a thread-local count of the interpreter's interrupt polls, starting at the type's default: state, not a tunable"),
-    ("src/script/host.rs", "static INSTALLERS", "the host-function installer registry (the HOST_INSTALLERS slot), initialised empty and filled once by init(): state, not a tunable"),
+    (
+        "src/script/host.rs",
+        "static INSTALLERS",
+        "the host-function installer registry (the HOST_INSTALLERS slot), initialised empty and filled once by init(): state, not a tunable",
+    ),
     ("src/script/host.rs", "static CLOCK", "a thread-local clock override slot initialised empty (tests inject time): state, not a tunable"),
     (
         "src/script/host.rs",
@@ -383,11 +387,31 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("src/script/host_mesh.rs", "static OWED", "a thread-local list of the app-cache writes the call's lookups owe, initialised empty: state, not a tunable"),
     ("src/script/host_mesh.rs", "static IDENT", "a thread-local cache of the resolved mesh identity of this call, initialised empty: state, not a tunable"),
     ("src/script/host_mesh.rs", "static APP", "a thread-local slot initialised empty (the app database read this call made): state, not a tunable"),
-    ("src/script/host_mesh.rs", "static STORES", "a thread-local map of the store handles this call opened, initialised empty and cleared per call: state, not a tunable"),
-    ("src/script/host_mesh.rs", "static ROSTERS", "a thread-local map of the roster rows this call read, initialised empty and cleared per call: state, not a tunable"),
-    ("src/script/host_parentinbox.rs", "static APP_STATES", "a thread-local slot for the app-database states read this call, initialised empty (None): state, not a tunable"),
-    ("src/script/host_parentinbox.rs", "static MARKERS", "a thread-local slot for the archived-marker index listed this call, initialised empty (None): state, not a tunable"),
-    ("src/script/host_seat.rs", "static INFO", "a thread-local slot for the harness answer of this call, initialised empty (None) and cleared per call: state, not a tunable"),
+    (
+        "src/script/host_mesh.rs",
+        "static STORES",
+        "a thread-local map of the store handles this call opened, initialised empty and cleared per call: state, not a tunable",
+    ),
+    (
+        "src/script/host_mesh.rs",
+        "static ROSTERS",
+        "a thread-local map of the roster rows this call read, initialised empty and cleared per call: state, not a tunable",
+    ),
+    (
+        "src/script/host_parentinbox.rs",
+        "static APP_STATES",
+        "a thread-local slot for the app-database states read this call, initialised empty (None): state, not a tunable",
+    ),
+    (
+        "src/script/host_parentinbox.rs",
+        "static MARKERS",
+        "a thread-local slot for the archived-marker index listed this call, initialised empty (None): state, not a tunable",
+    ),
+    (
+        "src/script/host_seat.rs",
+        "static INFO",
+        "a thread-local slot for the harness answer of this call, initialised empty (None) and cleared per call: state, not a tunable",
+    ),
     ("src/script/host_childturn.rs", "static PLANNED", "a thread-local slot for the registration the call planned, initialised empty: state, not a tunable"),
     (
         "src/script/host_parentinbox.rs",
@@ -420,8 +444,16 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("src/deadline.rs", "static EVENT", "a thread-local slot initialised empty (the hook event of the request being served): state, not a tunable"),
     ("src/deadline.rs", "static STAGED", "a thread-local list initialised empty (the state writes a request staged): state, not a tunable"),
     ("src/dispatch/recorders.rs", "static BARRIER", "a thread-local flag initialised off (#857 R7: the request holds a session barrier): state, not a tunable"),
-    ("src/dispatch/recorders.rs", "static PENDING", "a thread-local list initialised empty (#857 R7: the recorder runs a request left behind its reply): state, not a tunable"),
-    ("src/dispatch/recorders.rs", "static READY", "a thread-local list initialised empty (#857 R7: the recorder runs of a delivered reply): state, not a tunable"),
+    (
+        "src/dispatch/recorders.rs",
+        "static PENDING",
+        "a thread-local list initialised empty (#857 R7: the recorder runs a request left behind its reply): state, not a tunable",
+    ),
+    (
+        "src/dispatch/recorders.rs",
+        "static READY",
+        "a thread-local list initialised empty (#857 R7: the recorder runs of a delivered reply): state, not a tunable",
+    ),
     ("src/deadline.rs", "static PEER", "a thread-local slot initialised empty (the connection of the request being served): state, not a tunable"),
     ("src/deadline.rs", "static CHECK_CAP", "a thread-local slot initialised empty (when the running check must end): state, not a tunable"),
     ("src/deadline.rs", "static CAP_CUT", "a thread-local flag initialised false (whether the running check was cut at its cap): state, not a tunable"),
@@ -1101,14 +1133,19 @@ fn ratchet_per_file(baseline: &str, now: std::collections::BTreeMap<String, usiz
         fs::write(&path, now.iter().map(|(f, n)| format!("{f}\t{n}\n")).collect::<String>()).unwrap();
         return;
     }
-    let known: std::collections::BTreeMap<String, usize> = fs::read_to_string(&path)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| l.split_once('\t').map(|(f, n)| (f.to_string(), n.parse().unwrap())))
+    let known: std::collections::BTreeMap<String, usize> =
+        fs::read_to_string(&path).unwrap_or_default().lines().filter_map(|l| l.split_once('\t').map(|(f, n)| (f.to_string(), n.parse().unwrap()))).collect();
+    let grew: Vec<String> = now
+        .iter()
+        .filter(|(f, n)| known.get(*f).is_none_or(|k| *n > k))
+        .map(|(f, n)| format!("{f}: {n} (baseline {})", known.get(f).copied().unwrap_or(0)))
         .collect();
-    let grew: Vec<String> = now.iter().filter(|(f, n)| known.get(*f).is_none_or(|k| *n > k)).map(|(f, n)| format!("{f}: {n} (baseline {})", known.get(f).copied().unwrap_or(0))).collect();
     assert!(grew.is_empty(), "{what} grew (route it through the harness seam instead):\n{}", grew.join("\n"));
-    let shrank: Vec<String> = known.iter().filter(|(f, k)| now.get(*f).copied().unwrap_or(0) < **k).map(|(f, k)| format!("{f}: {} (baseline {k})", now.get(f).copied().unwrap_or(0))).collect();
+    let shrank: Vec<String> = known
+        .iter()
+        .filter(|(f, k)| now.get(*f).copied().unwrap_or(0) < **k)
+        .map(|(f, k)| format!("{f}: {} (baseline {k})", now.get(f).copied().unwrap_or(0)))
+        .collect();
     assert!(shrank.is_empty(), "{what} went down: lower tests/it/{baseline} (good):\n{}", shrank.join("\n"));
 }
 
@@ -1121,7 +1158,9 @@ fn host_literal_ratchet() {
 #[test]
 fn non_git_spawn_ratchet() {
     let now = per_file_counts(|l| {
-        l.match_indices("Command::new(").filter(|(i, _)| !l[i + "Command::new(".len()..].split(')').next().unwrap_or("").to_ascii_lowercase().contains("git")).count()
+        l.match_indices("Command::new(")
+            .filter(|(i, _)| !l[i + "Command::new(".len()..].split(')').next().unwrap_or("").to_ascii_lowercase().contains("git"))
+            .count()
     });
     ratchet_per_file("command_new_baseline.txt", now, "non-git Command::new sites in engine code");
 }

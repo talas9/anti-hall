@@ -10,7 +10,13 @@ use ah_engine::reqenv::RequestEnv;
 use serde_json::{Value as Json, json};
 use std::path::Path;
 
-fn eval_with(w: &When, payload: &Json, env: &RequestEnv, facts: &dyn ah_engine::hookcfg::when::Facts, sessions: Option<&ah_engine::hookcfg::session::SessionStore>) -> Option<bool> {
+fn eval_with(
+    w: &When,
+    payload: &Json,
+    env: &RequestEnv,
+    facts: &dyn ah_engine::hookcfg::when::Facts,
+    sessions: Option<&ah_engine::hookcfg::session::SessionStore>,
+) -> Option<bool> {
     w.eval(&Ctx { payload, tool: None, env, session_id: "s1", sessions, facts })
 }
 
@@ -53,23 +59,17 @@ fn shipped_mesh_stop_predicates_keep_active_sessions_on_both_hosts() {
             let request = RequestEnv::from_pairs(pairs);
             assert_eq!(eval_with(predicate, &payload, &request, &facts, None), Some(true), "{host}: real Primary");
         }
-        let request =
-            RequestEnv::from_pairs([("HOME", "/nonexistent-ah-predicate-home"), ("DEVSWARM_REPO_ID", "r1"), ("DEVSWARM_SOURCE_BRANCH", "feature")]);
+        let request = RequestEnv::from_pairs([("HOME", "/nonexistent-ah-predicate-home"), ("DEVSWARM_REPO_ID", "r1"), ("DEVSWARM_SOURCE_BRANCH", "feature")]);
         assert_eq!(eval_with(predicate, &payload, &request, &facts, None), Some(false), "{host}: a child does not run the parent gate");
-        assert_ne!(
-            eval_with(predicate, &payload, &RequestEnv::incomplete(), &facts, None),
-            Some(false),
-            "{host}: incomplete requests are never proved inert"
-        );
+        assert_ne!(eval_with(predicate, &payload, &RequestEnv::incomplete(), &facts, None), Some(false), "{host}: incomplete requests are never proved inert");
     }
 }
-
 
 /// The mesh verbs' caller identity follows the same DevSwarm submodule layout as the jsport resolver (its twin test lives in ah-scan):
 /// a child's submodule cwd never resolves as the Primary checkout.
 #[test]
 fn a_child_submodule_worktree_never_resolves_as_the_primary_checkout_for_the_mesh_verbs() {
-        use std::process::Command;
+    use std::process::Command;
     let git = |cwd: &Path, args: &[&str]| {
         let o = Command::new("git")
             .current_dir(cwd)

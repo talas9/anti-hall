@@ -289,4 +289,3 @@ fn apply_with(event: &str, p: &Value, env: &RequestEnv, results: &mut [HookResul
 
 #[cfg(test)]
 mod tests;
-

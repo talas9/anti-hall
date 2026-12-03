@@ -162,10 +162,10 @@ pub fn ws_of(id: Option<&str>, wt: Option<&str>, now: f64) -> R<Value> {
 // the archive state of a row
 // ---------------------------------------------------------------------------------------------------------------------
 
-pub(super) use crate::seatverdict::js_text;
-pub(super) use crate::seatverdict::pattern;
 #[cfg(test)]
 use crate::seatverdict::head_cwd;
+pub(super) use crate::seatverdict::js_text;
+pub(super) use crate::seatverdict::pattern;
 pub(super) use crate::seatverdict::{project_dir, sessions_for};
 
 /// `realSid(v)`: the session id as text; `None` for absent, null or empty.
@@ -452,7 +452,12 @@ pub fn created_ms(wt: &str) -> Value {
     let Some(dir) = crate::dswire::facts::git_dir(wt) else { return Value::Null };
     let Ok(text) = std::fs::read_to_string(dir.join(defaults::text("devswarm_parent.reflog_head_rel"))) else { return Value::Null };
     let Some(first) = text.lines().next() else { return Value::Null };
-    let secs = first.split('\t').next().and_then(|head| head.rsplit_once("> ")).and_then(|(_, tail)| tail.split_whitespace().next()).and_then(|t| t.parse::<u64>().ok());
+    let secs = first
+        .split('\t')
+        .next()
+        .and_then(|head| head.rsplit_once("> "))
+        .and_then(|(_, tail)| tail.split_whitespace().next())
+        .and_then(|t| t.parse::<u64>().ok());
     match secs {
         Some(s) if s > 0 => json!((s as f64) * defaults::num("devswarm_sup.lv_ms_per_sec") as f64),
         _ => Value::Null,

@@ -61,7 +61,8 @@ fn a_stop_by_the_teammate_id_ends_the_teammate() {
 #[test]
 fn a_teammate_that_approved_shutdown_or_terminated_is_not_listed() {
     let msg = |ts: f64, blocks: &[(&str, serde_json::Value)]| {
-        let body: String = blocks.iter().map(|(id, b)| format!("<teammate-message teammate_id=\"{id}\" color=\"blue\">\n{b}\n</teammate-message>\n\n")).collect();
+        let body: String =
+            blocks.iter().map(|(id, b)| format!("<teammate-message teammate_id=\"{id}\" color=\"blue\">\n{b}\n</teammate-message>\n\n")).collect();
         json!({"type":"user","timestamp":iso(ts),"message":{"role":"user","content":format!("Another Claude session sent a message:\n{body}")}}).to_string()
     };
     let approved = |name: &str| json!({"type":"shutdown_approved","requestId":format!("shutdown-1@{name}"),"from":name,"timestamp":iso(T0 - 900_000.0),"backendType":"in-process"});
@@ -179,7 +180,8 @@ fn the_teammate_scan_through_the_view_equals_the_whole_window_read() {
             return r#"{"unsure":true}"#.into();
         }
         match found {
-            Ok(v) => json!({"teammates": v.iter().map(|f| json!({"name": f.name, "idleSinceMs": f.idle_since_ms, "stopId": f.stop_id})).collect::<Vec<_>>()}).to_string(),
+            Ok(v) => json!({"teammates": v.iter().map(|f| json!({"name": f.name, "idleSinceMs": f.idle_since_ms, "stopId": f.stop_id})).collect::<Vec<_>>()})
+                .to_string(),
             Err(_) => r#"{"unsure":true}"#.into(),
         }
     };
@@ -190,9 +192,14 @@ fn the_teammate_scan_through_the_view_equals_the_whole_window_read() {
         }
     };
     let stop = |id: &str, ts: f64| {
-        json!({"type":"assistant","timestamp":iso(ts),"message":{"content":[{"type":"tool_use","id":"ts7","name":"TaskStop","input":{"task_id":id}}]}}).to_string()
+        json!({"type":"assistant","timestamp":iso(ts),"message":{"content":[{"type":"tool_use","id":"ts7","name":"TaskStop","input":{"task_id":id}}]}})
+            .to_string()
     };
-    let noise = |n: usize| (0..n).map(|i| json!({"type":"user","timestamp":iso(T0 + i as f64),"message":{"content":format!("noise {i} {}", "z".repeat(90))}}).to_string()).collect::<Vec<_>>();
+    let noise = |n: usize| {
+        (0..n)
+            .map(|i| json!({"type":"user","timestamp":iso(T0 + i as f64),"message":{"content":format!("noise {i} {}", "z".repeat(90))}}).to_string())
+            .collect::<Vec<_>>()
+    };
     let check = |tag: &str| {
         for w in [300u64, 2_000, 9_000, 40_000, 100_000_000] {
             assert_eq!(crate::script::host_ts::teammates(&p, w as f64), old(w), "{tag}: window {w}");
@@ -223,19 +230,22 @@ fn the_teammate_scan_through_the_view_equals_the_whole_window_read() {
 #[test]
 fn the_digest_and_apply_scan_equals_the_scan_as_it_was() {
     let stop = |id: &str, ts: f64, tuid: &str| {
-        json!({"type":"assistant","timestamp":iso(ts),"message":{"content":[{"type":"tool_use","id":tuid,"name":"TaskStop","input":{"task_id":id}}]}}).to_string()
+        json!({"type":"assistant","timestamp":iso(ts),"message":{"content":[{"type":"tool_use","id":tuid,"name":"TaskStop","input":{"task_id":id}}]}})
+            .to_string()
     };
     let result = |tuid: &str, text: &str, err: bool, ts: f64| {
         json!({"type":"user","timestamp":iso(ts),"message":{"content":[{"type":"tool_result","tool_use_id":tuid,"is_error":err,"content":text}]}}).to_string()
     };
     let launch = |tuid: &str, ts: f64| {
-        let call = json!({"type":"assistant","timestamp":iso(ts - 5.0),"message":{"content":[{"type":"tool_use","id":tuid,"name":"Agent","input":{}}]}}).to_string();
+        let call =
+            json!({"type":"assistant","timestamp":iso(ts - 5.0),"message":{"content":[{"type":"tool_use","id":tuid,"name":"Agent","input":{}}]}}).to_string();
         let res = json!({"type":"user","timestamp":iso(ts),"toolUseResult":{"agentId":"a0123456789abcdef"},"message":{"content":[{"type":"tool_result","tool_use_id":tuid,"content":"Async agent launched successfully. agentId: a0123456789abcdef"}]}}).to_string();
         vec![call, res]
     };
     let send = |tuid: &str, name: &str, ts: f64| {
         vec![
-            json!({"type":"assistant","timestamp":iso(ts - 1.0),"message":{"content":[{"type":"tool_use","id":tuid,"name":"SendMessage","input":{}}]}}).to_string(),
+            json!({"type":"assistant","timestamp":iso(ts - 1.0),"message":{"content":[{"type":"tool_use","id":tuid,"name":"SendMessage","input":{}}]}})
+                .to_string(),
             result(tuid, &json!({"success":true,"message":format!("Message sent to {name}'s inbox")}).to_string(), false, ts),
         ]
     };
@@ -311,11 +321,17 @@ fn the_waiting_scan_in_the_engine_equals_the_script_it_replaced() {
         }
         json!({"type":"user","timestamp":iso(ts + 100.0),"message":{"content":format!("Another Claude session sent a message:\n<teammate-message teammate_id=\"{name}\">\n{body}\n</teammate-message>")}}).to_string()
     };
-    let tool_call = |name: &str, input: Value| json!({"type":"assistant","timestamp":iso(T0),"message":{"content":[{"type":"tool_use","id":"x1","name":name,"input":input}]}}).to_string();
+    let tool_call = |name: &str, input: Value| {
+        json!({"type":"assistant","timestamp":iso(T0),"message":{"content":[{"type":"tool_use","id":"x1","name":name,"input":input}]}}).to_string()
+    };
     let spawn_line = |name: &str| {
         json!({"type":"user","timestamp":iso(T0 - 5_000_000.0),"toolUseResult":{"status":"teammate_spawned","name":name,"teammate_id":format!("{name}@sess-1")},"message":{"content":"x"}}).to_string()
     };
-    let noise = |n: usize| (0..n).map(|i| json!({"type":"user","timestamp":iso(T0 + i as f64),"message":{"content":format!("noise {i} {}", "z".repeat(60))}}).to_string()).collect::<Vec<_>>();
+    let noise = |n: usize| {
+        (0..n)
+            .map(|i| json!({"type":"user","timestamp":iso(T0 + i as f64),"message":{"content":format!("noise {i} {}", "z".repeat(60))}}).to_string())
+            .collect::<Vec<_>>()
+    };
     let add = |ls: &[String]| {
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&p).unwrap();
         for l in ls {
@@ -326,7 +342,13 @@ fn the_waiting_scan_in_the_engine_equals_the_script_it_replaced() {
         for w in [400.0, 3_000.0, 20_000.0, 1e8] {
             let _ = w; // the window is the script's own idle_sweep.scan_bytes: the cut windows are covered by the view's parity tests
         }
-        let got = crate::script::run_forced("idle-agent-sweep", &json!({"session_id":"s","transcript_path":p,"cwd":"/x","prompt":"hi"}), &Value::Null, "UserPromptSubmit", &env);
+        let got = crate::script::run_forced(
+            "idle-agent-sweep",
+            &json!({"session_id":"s","transcript_path":p,"cwd":"/x","prompt":"hi"}),
+            &Value::Null,
+            "UserPromptSubmit",
+            &env,
+        );
         let Some(Some(crate::checks::Verdict::Advisory(j))) = got else { panic!("{tag}: the harness answered {got:?}") };
         let v: Value = serde_json::from_str(&j).unwrap();
         let ctx = v.pointer("/hookSpecificOutput/additionalContext").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -339,7 +361,12 @@ fn the_waiting_scan_in_the_engine_equals_the_script_it_replaced() {
     for n in ["amy", "bob", "cy", "dee"] {
         add(&[spawn_line(n)]);
     }
-    add(&[idle("amy", old_enough, None), idle("bob", old_enough + 10.0, None), idle("cy", old_enough + 20.0, Some("available")), idle("dee", old_enough + 30.0, None)]);
+    add(&[
+        idle("amy", old_enough, None),
+        idle("bob", old_enough + 10.0, None),
+        idle("cy", old_enough + 20.0, Some("available")),
+        idle("dee", old_enough + 30.0, None),
+    ]);
     let first = compare("four idle");
     assert!(first.contains("amy") && first.contains("bob"), "the fixture holds waiting teammates, so the parity is not vacuous: {first}");
     add(&noise(15));

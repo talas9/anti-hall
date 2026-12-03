@@ -62,8 +62,9 @@ pub fn detection(f: &File, env: &EnvMap) -> Option<Strength> {
     // an `env_set_unless` hit marks an installed harness (a path to its app database, like a file marker), not the calling
     // session's own environment: it counts as file strength so a session-env harness (Orca's terminal handle) wins over it
     (d.env_set_unless.iter().any(|e| nonblank(env, &e.var).is_some_and(|v| !v.trim().eq_ignore_ascii_case(&e.value)))
-        || d.file_exists.iter().filter_map(|p| expand(env, p)).any(|p| p.exists()) || d.glob_exists.iter().filter_map(|p| expand(env, p)).any(|p| glob_exists(&p)))
-        .then_some(Strength::File)
+        || d.file_exists.iter().filter_map(|p| expand(env, p)).any(|p| p.exists())
+        || d.glob_exists.iter().filter_map(|p| expand(env, p)).any(|p| glob_exists(&p)))
+    .then_some(Strength::File)
 }
 
 /// Whether harness `f` is present for a call with `env` (at any strength).
@@ -225,7 +226,8 @@ pub fn in_workspace(f: &File, path: &str) -> bool {
 }
 
 fn paths_contain(p: &Paths, path: &str) -> bool {
-    p.workspace_root_markers.iter().any(|m| path.contains(m.as_str())) || p.workspace_root_regex.iter().any(|re| regex::Regex::new(re).is_ok_and(|re| re.is_match(path)))
+    p.workspace_root_markers.iter().any(|m| path.contains(m.as_str()))
+        || p.workspace_root_regex.iter().any(|re| regex::Regex::new(re).is_ok_and(|re| re.is_match(path)))
 }
 
 /// The union of the environment names every loaded harness needs forwarded (detect, identity, role, bin override,
@@ -245,7 +247,9 @@ pub fn forward_names(reg: &Registry) -> Vec<String> {
         out.extend(f.role.child_when_any.iter().filter_map(|c| c.env.clone()));
     }
     let deny = defaults::list("harness.forward_deny");
-    out.retain(|n| !deny.iter().any(|g| ah_shellwords::dispatch::shellwords::glob_match(g, n)) && !defaults::list("request_env.presence_only").contains(&n.as_str()));
+    out.retain(|n| {
+        !deny.iter().any(|g| ah_shellwords::dispatch::shellwords::glob_match(g, n)) && !defaults::list("request_env.presence_only").contains(&n.as_str())
+    });
     out.sort();
     out.dedup();
     out
@@ -289,7 +293,13 @@ impl RequestHarness {
 
     /// The child, primary or unresolved role name configured for the seam.
     pub fn role(&self) -> &'static str {
-        if self.role_unresolved { defaults::text("harness.role_unresolved") } else if self.is_child { defaults::text("harness.role_child") } else { defaults::text("harness.role_primary") }
+        if self.role_unresolved {
+            defaults::text("harness.role_unresolved")
+        } else if self.is_child {
+            defaults::text("harness.role_child")
+        } else {
+            defaults::text("harness.role_primary")
+        }
     }
 
     /// Whether `path` lies inside a child workspace of the serving harness (false with none).
@@ -313,7 +323,13 @@ pub fn for_request_with(reg: &Registry, env: &EnvMap, runner: &dyn super::runner
 }
 
 /// [`for_request_with`] with the caller's working directory for identity and role lookup ops.
-pub fn for_request_with_cwd(reg: &Registry, env: &EnvMap, cwd: Option<&str>, runner: &dyn super::runner::Runner, sink: &dyn super::tele::Sink) -> RequestHarness {
+pub fn for_request_with_cwd(
+    reg: &Registry,
+    env: &EnvMap,
+    cwd: Option<&str>,
+    runner: &dyn super::runner::Runner,
+    sink: &dyn super::tele::Sink,
+) -> RequestHarness {
     let mut r = for_request_static(reg, env);
     let Some(h) = r.name.as_deref().and_then(|n| reg.get(n)) else { return r };
     let table = super::safety::Table::current();
@@ -344,7 +360,16 @@ pub fn for_request_static(reg: &Registry, env: &EnvMap) -> RequestHarness {
         let locked = tie.iter().any(|n| reg.get(n).is_some_and(|t| t.file.role.owner_agent_lock));
         return RequestHarness { tie, role_unresolved: unresolved, require_resolved_lookup: unresolved, owner_agent_lock: locked, ..RequestHarness::default() };
     };
-    RequestHarness { name: Some(h.name.clone()), tie, role_unresolved: h.file.role.require_resolved_lookup, require_resolved_lookup: h.file.role.require_resolved_lookup, owner_agent_lock: h.file.role.owner_agent_lock, guards: h.file.guards.clone(), paths: h.file.paths.clone(), ..RequestHarness::default() }
+    RequestHarness {
+        name: Some(h.name.clone()),
+        tie,
+        role_unresolved: h.file.role.require_resolved_lookup,
+        require_resolved_lookup: h.file.role.require_resolved_lookup,
+        owner_agent_lock: h.file.role.owner_agent_lock,
+        guards: h.file.guards.clone(),
+        paths: h.file.paths.clone(),
+        ..RequestHarness::default()
+    }
 }
 
 /// [`for_request`] on the running plugin's harnesses.
@@ -393,7 +418,15 @@ field = "id""#,
         crate::defaults::init().unwrap();
         let toml = "[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n[env_forward]\nnames = [\"T_SESSION\", \"ORCA_PAIRING_CODE\", \"X_TOKEN\", \"MY_API_KEY\", \"ANTHROPIC_API_KEY\"]\n";
         let mk = |pristine_identical| Registry {
-            harnesses: vec![Harness { name: "t".into(), file: toml::from_str(toml).unwrap(), layer: Layer::Edited, sha256: "unrecorded".into(), fill: String::new(), pristine_identical, rejected: None }],
+            harnesses: vec![Harness {
+                name: "t".into(),
+                file: toml::from_str(toml).unwrap(),
+                layer: Layer::Edited,
+                sha256: "unrecorded".into(),
+                fill: String::new(),
+                pristine_identical,
+                rejected: None,
+            }],
             ..Registry::default()
         };
         assert_eq!(forward_names(&mk(false)), Vec::<String>::new(), "an untrusted (edited, unreviewed) file forwards nothing");
@@ -409,7 +442,8 @@ field = "id""#,
         let mut checked = 0;
         for h in &reg.harnesses {
             let f = &h.file;
-            let names = f.env_forward.names.iter().cloned().chain(f.identity.values().filter_map(|s| s.env.clone())).chain(f.detect.env_nonblank.iter().cloned());
+            let names =
+                f.env_forward.names.iter().cloned().chain(f.identity.values().filter_map(|s| s.env.clone())).chain(f.detect.env_nonblank.iter().cloned());
             for n in names {
                 assert!(!deny.iter().any(|g| ah_shellwords::dispatch::shellwords::glob_match(g, &n)), "{}: {n} matches the deny-list", h.name);
                 assert!(kept.contains(&n), "{}: {n} is not forwarded", h.name);
@@ -425,12 +459,16 @@ field = "id""#,
         let home = crate::testtmp::path(format!("harness-detect-{}", std::process::id()));
         std::fs::create_dir_all(home.join("app")).unwrap();
         std::fs::write(home.join("app/state-42.db"), "").unwrap();
-        let f: File = toml::from_str("[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n[detect]\nglob_exists = [\"~/app/state-*.db\"]\n").unwrap();
+        let f: File =
+            toml::from_str("[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n[detect]\nglob_exists = [\"~/app/state-*.db\"]\n")
+                .unwrap();
         let env: EnvMap = [(bootstrap::HOME_ENV.to_string(), home.display().to_string())].into();
         assert!(detected(&f, &env));
         let other: EnvMap = [(bootstrap::HOME_ENV.to_string(), home.join("app").display().to_string())].into();
         assert!(!detected(&f, &other), "HOME comes from the request, not the process");
-        let g: File = toml::from_str("[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n[detect]\nfile_exists = [\"~/app/state-42.db\"]\n").unwrap();
+        let g: File =
+            toml::from_str("[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n[detect]\nfile_exists = [\"~/app/state-42.db\"]\n")
+                .unwrap();
         assert!(detected(&g, &env) && !detected(&g, &EnvMap::new()));
     }
 
@@ -441,11 +479,29 @@ field = "id""#,
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join("installed.db"), "").unwrap();
         let file = |name: &str, detect: &str| -> crate::harness::Harness {
-            let f: File = toml::from_str(&format!("[harness]\nname = \"{name}\"\nschema_version = 1\n[harness.bin]\nname = \"{name}\"\n[detect]\n{detect}\n")).unwrap();
-            crate::harness::Harness { name: name.into(), file: f, layer: crate::harness::Layer::Pristine, sha256: String::new(), fill: String::new(), pristine_identical: true, rejected: None }
+            let f: File =
+                toml::from_str(&format!("[harness]\nname = \"{name}\"\nschema_version = 1\n[harness.bin]\nname = \"{name}\"\n[detect]\n{detect}\n")).unwrap();
+            crate::harness::Harness {
+                name: name.into(),
+                file: f,
+                layer: crate::harness::Layer::Pristine,
+                sha256: String::new(),
+                fill: String::new(),
+                pristine_identical: true,
+                rejected: None,
+            }
         };
-        let reg = Registry { harnesses: vec![file("disk", "file_exists = [\"~/installed.db\"]"), file("live", "env_nonblank = [\"LIVE_ID\"]"), file("also", "env_nonblank = [\"ALSO_ID\"]")], ..Registry::default() };
-        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(bootstrap::HOME_ENV.to_string(), home.display().to_string())]).collect() };
+        let reg = Registry {
+            harnesses: vec![
+                file("disk", "file_exists = [\"~/installed.db\"]"),
+                file("live", "env_nonblank = [\"LIVE_ID\"]"),
+                file("also", "env_nonblank = [\"ALSO_ID\"]"),
+            ],
+            ..Registry::default()
+        };
+        let env = |pairs: &[(&str, &str)]| -> EnvMap {
+            pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(bootstrap::HOME_ENV.to_string(), home.display().to_string())]).collect()
+        };
         assert_eq!(resolve(&reg, &env(&[("LIVE_ID", "1")])), Resolution::Use("live".into()), "env beats a file marker");
         assert_eq!(resolve(&reg, &env(&[])), Resolution::Use("disk".into()), "a file marker alone still detects");
         assert!(matches!(resolve(&reg, &env(&[("LIVE_ID", "1"), ("ALSO_ID", "1")])), Resolution::Tie(..)), "equal strengths tie");
@@ -458,13 +514,30 @@ field = "id""#,
         let mut ds = reg.get("devswarm").unwrap().clone();
         ds.file.harness.active = true;
         let orca = {
-            let f: File = toml::from_str("[harness]\nname = \"orca\"\nschema_version = 1\n[harness.bin]\nname = \"orca\"\n[detect]\nenv_nonblank = [\"ORCA_TERMINAL_HANDLE\"]\n").unwrap();
-            crate::harness::Harness { name: "orca".into(), file: f, layer: crate::harness::Layer::Pristine, sha256: String::new(), fill: String::new(), pristine_identical: true, rejected: None }
+            let f: File = toml::from_str(
+                "[harness]\nname = \"orca\"\nschema_version = 1\n[harness.bin]\nname = \"orca\"\n[detect]\nenv_nonblank = [\"ORCA_TERMINAL_HANDLE\"]\n",
+            )
+            .unwrap();
+            crate::harness::Harness {
+                name: "orca".into(),
+                file: f,
+                layer: crate::harness::Layer::Pristine,
+                sha256: String::new(),
+                fill: String::new(),
+                pristine_identical: true,
+                rejected: None,
+            }
         };
         let both = Registry { harnesses: vec![ds, orca], ..Registry::default() };
-        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(bootstrap::HOME_ENV.to_string(), "/nonexistent-home".to_string())]).collect() };
+        let env = |pairs: &[(&str, &str)]| -> EnvMap {
+            pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(bootstrap::HOME_ENV.to_string(), "/nonexistent-home".to_string())]).collect()
+        };
         let path = ("ANTIHALL_DEVSWARM_APP_DB", "/some/app.db");
-        assert_eq!(resolve(&both, &env(&[("ORCA_TERMINAL_HANDLE", "t-1"), path])), Resolution::Use("orca".into()), "Orca's terminal env beats an exported APP_DB path");
+        assert_eq!(
+            resolve(&both, &env(&[("ORCA_TERMINAL_HANDLE", "t-1"), path])),
+            Resolution::Use("orca".into()),
+            "Orca's terminal env beats an exported APP_DB path"
+        );
         assert_eq!(resolve(&both, &env(&[path])), Resolution::Use("devswarm".into()), "APP_DB alone still resolves DevSwarm");
         assert_eq!(detection(&both.get("devswarm").unwrap().file, &env(&[path])), Some(Strength::File));
     }
@@ -481,7 +554,8 @@ field = "id""#,
         std::fs::create_dir_all(db.parent().unwrap()).unwrap();
         std::fs::write(&db, "").unwrap();
         let (h, rest) = (bootstrap::HOME_ENV, home.display().to_string());
-        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(h.to_string(), rest.clone())]).collect() };
+        let env =
+            |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(h.to_string(), rest.clone())]).collect() };
         let mut active = reg.clone();
         for x in &mut active.harnesses {
             x.file.harness.active = true;
@@ -537,10 +611,11 @@ field = "id""#,
     fn the_role_lookup_never_sees_a_callers_cli_path_or_worktree_id_outside_an_isolated_test() {
         crate::defaults::init().unwrap();
         let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
-        let e: EnvMap = [("ORCA_AGENT_SESSION_ID", "c"), ("ORCA_CLI_COMMAND", "/tmp/fake-orca"), ("ORCA_WORKTREE_ID", "main-id"), ("ORCA_ENVIRONMENT", "local")]
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
+        let e: EnvMap =
+            [("ORCA_AGENT_SESSION_ID", "c"), ("ORCA_CLI_COMMAND", "/tmp/fake-orca"), ("ORCA_WORKTREE_ID", "main-id"), ("ORCA_ENVIRONMENT", "local")]
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
         let orca = reg.get("orca").unwrap();
         let scrubbed = super::super::op::scrubbed_lookup_env(orca, &e, false).expect("production: the caller's overrides are dropped");
         assert!(!scrubbed.contains_key("ORCA_CLI_COMMAND") && !scrubbed.contains_key("ORCA_WORKTREE_ID"));

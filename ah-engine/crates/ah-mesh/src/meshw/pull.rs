@@ -259,9 +259,13 @@ fn mailbox_mismatch(inv: &Inv, id: &str, ensured: &OVal) -> Option<OVal> {
     }
     let recorded = field_str(ensured, defaults::text("mesh_write.field_mailbox_handle"));
     let harness = hivecontrol::harness_for(&inv.env);
-    let mine = harness.as_ref().map(|h| h.file.mailbox_identity.iter().filter_map(|field| hivecontrol::identity_of(&inv.env, field)).collect::<Vec<_>>()).unwrap_or_default();
+    let mine = harness
+        .as_ref()
+        .map(|h| h.file.mailbox_identity.iter().filter_map(|field| hivecontrol::identity_of(&inv.env, field)).collect::<Vec<_>>())
+        .unwrap_or_default();
     // the caller's workspace id: the harness's configured mesh identity field, else the uniform workspace field
-    let workspace_field = harness.as_ref().and_then(|h| h.file.role.child_identity_field.clone()).unwrap_or_else(|| defaults::text("harness.field_workspace_id").to_string());
+    let workspace_field =
+        harness.as_ref().and_then(|h| h.file.role.child_identity_field.clone()).unwrap_or_else(|| defaults::text("harness.field_workspace_id").to_string());
     let workspace = hivecontrol::identity_of(&inv.env, &workspace_field);
     if recorded.as_ref().is_some_and(|r| mine.contains(r) || workspace.as_ref() == Some(r)) {
         return None;
@@ -1738,7 +1742,10 @@ mod tests {
         by_workspace.env.insert("ORCA_WORKTREE_ID".into(), "repo::/w".into());
         let digest = crate::harness::load::sha256_hex(b"repo::/w");
         assert!(mailbox_mismatch(&by_workspace, "w-1", &ensured(Some(&digest))).is_none(), "the workspace id may match the recorded handle");
-        assert!(mailbox_mismatch(&by_workspace, "w-1", &ensured(Some("repo::/w"))).is_some(), "only the mesh digest of the id counts, never the raw worktree id");
+        assert!(
+            mailbox_mismatch(&by_workspace, "w-1", &ensured(Some("repo::/w"))).is_some(),
+            "only the mesh digest of the id counts, never the raw worktree id"
+        );
         // DevSwarm is not held by it, recorded or not
         let mut ds = count_inv("mailbox-devswarm", "hivecontrol", "#!/bin/sh\nexit 1\n");
         ds.env.insert(defaults::text("mesh_write.env_builder_id").into(), "child-1".into());
@@ -1881,9 +1888,7 @@ mod tests {
             let mut inv = count_inv(
                 &format!("failed-peek-{status}"),
                 "orca",
-                &format!(
-                    "#!/bin/sh\nif [ -f \"$0.called\" ]; then\nprintf '%s' '{raw}'\nexit {status}\nfi\ntouch \"$0.called\"\nprintf '%s' '{valid}'\n"
-                ),
+                &format!("#!/bin/sh\nif [ -f \"$0.called\" ]; then\nprintf '%s' '{raw}'\nexit {status}\nfi\ntouch \"$0.called\"\nprintf '%s' '{valid}'\n"),
             );
             inv.env.insert("ORCA_TERMINAL_HANDLE".into(), "error-reader".into());
             let mut p = message_plan(&inv);
@@ -1909,8 +1914,20 @@ mod tests {
         }
         crate::defaults::init().unwrap();
         let valid = r#"{"ok":true,"result":{"messages":[{"id":99,"type":"message","body":"valid mail","from":"sender-session"}]}}"#;
-        let wrong_type = [r#"{"ok":true,"result":{"messages":{"id":1}}}"#, r#"{"ok":true,"result":{"messages":"none"}}"#, r#"{"ok":true,"result":{"messages":null}}"#];
-        let raws = ["this is not json", "{\"ok\":true,\"result\":{\"messages\":[", "<html>oops</html>", "   ", wrong_type[0], wrong_type[1], wrong_type[2], r#"{"ok":"false","result":{"messages":[{"id":7,"type":"message","body":"spoof","from":"x"}]}}"#, r#"{"ok":1,"result":{"messages":[{"id":7,"type":"message","body":"spoof","from":"x"}]}}"#, r#"{"ok":null,"result":{"messages":[{"id":7,"type":"message","body":"spoof","from":"x"}]}}"#];
+        let wrong_type =
+            [r#"{"ok":true,"result":{"messages":{"id":1}}}"#, r#"{"ok":true,"result":{"messages":"none"}}"#, r#"{"ok":true,"result":{"messages":null}}"#];
+        let raws = [
+            "this is not json",
+            "{\"ok\":true,\"result\":{\"messages\":[",
+            "<html>oops</html>",
+            "   ",
+            wrong_type[0],
+            wrong_type[1],
+            wrong_type[2],
+            r#"{"ok":"false","result":{"messages":[{"id":7,"type":"message","body":"spoof","from":"x"}]}}"#,
+            r#"{"ok":1,"result":{"messages":[{"id":7,"type":"message","body":"spoof","from":"x"}]}}"#,
+            r#"{"ok":null,"result":{"messages":[{"id":7,"type":"message","body":"spoof","from":"x"}]}}"#,
+        ];
         for (n, raw) in raws.into_iter().enumerate() {
             let mut inv = count_inv(
                 &format!("malformed-peek-{n}"),
@@ -2047,7 +2064,10 @@ mod tests {
             }
             assert!(wal::pending(&p.wal).unwrap().is_empty());
             let wal = std::fs::read_to_string(&p.wal).unwrap();
-            let quarantined = wal.lines().filter(|l| l.contains(defaults::text("mesh_write.wal_quarantine")) && l.contains(defaults::text("mesh_write.wal_reason_unparseable"))).count();
+            let quarantined = wal
+                .lines()
+                .filter(|l| l.contains(defaults::text("mesh_write.wal_quarantine")) && l.contains(defaults::text("mesh_write.wal_reason_unparseable")))
+                .count();
             assert_eq!(quarantined, malformed.len(), "{wal}");
             for raw in malformed {
                 assert!(wal.contains(&format!("\"raw\":{}", OVal::Str(raw.to_string()).stringify())), "the quarantined entry stays in the WAL in full: {raw}");
@@ -2083,7 +2103,10 @@ mod tests {
             }
             assert!(wal::pending(&p.wal).unwrap().is_empty());
             let wal = std::fs::read_to_string(&p.wal).unwrap();
-            let quarantined = wal.lines().filter(|l| l.contains(defaults::text("mesh_write.wal_quarantine")) && l.contains(defaults::text("mesh_write.wal_reason_unparseable"))).count();
+            let quarantined = wal
+                .lines()
+                .filter(|l| l.contains(defaults::text("mesh_write.wal_quarantine")) && l.contains(defaults::text("mesh_write.wal_reason_unparseable")))
+                .count();
             assert_eq!(quarantined, blanks.len(), "{wal}");
             assert!(!wal.lines().any(|l| l.contains(defaults::text("mesh_write.wal_done"))), "none closed as done: {wal}");
             for raw in blanks {
@@ -2101,7 +2124,8 @@ mod tests {
         }
         crate::defaults::init().unwrap();
         let valid = r#"{"ok":true,"result":{"messages":[{"id":99,"type":"message","body":"valid mail","from":"sender-session"}]}}"#;
-        let mut inv = count_inv("zero-byte-peek", "orca", &format!("#!/bin/sh\nif [ -f \"$0.called\" ]; then\nexit 0\nfi\ntouch \"$0.called\"\nprintf '%s' '{valid}'\n"));
+        let mut inv =
+            count_inv("zero-byte-peek", "orca", &format!("#!/bin/sh\nif [ -f \"$0.called\" ]; then\nexit 0\nfi\ntouch \"$0.called\"\nprintf '%s' '{valid}'\n"));
         inv.env.insert("ORCA_TERMINAL_HANDLE".into(), "zero-byte-reader".into());
         let mut p = message_plan(&inv);
         let fresh = capture_fresh(&inv, &p, &inv.cwd, &|_| {});
@@ -2260,7 +2284,8 @@ mod tests {
         let Some(crate::harness::schema::MapSpec::Inline(map)) = parse.map.as_mut() else { panic!("inline message map") };
         map.insert("message".into(), "configured_text".into());
         map.insert("kind".into(), "configured_kind".into());
-        let raw = r#"{"ok":true,"result":{"messages":[{"body":"ignored body","type":"ignored kind","configured_text":"configured mail","configured_kind":"task"}]}}"#;
+        let raw =
+            r#"{"ok":true,"result":{"messages":[{"body":"ignored body","type":"ignored kind","configured_text":"configured mail","configured_kind":"task"}]}}"#;
         let normalized = normalized_pull_raw(&p, raw).unwrap();
         let batch = import::parse_batch(&normalized);
         let row = batch.messages.first().unwrap();

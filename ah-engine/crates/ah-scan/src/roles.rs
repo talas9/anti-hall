@@ -28,7 +28,13 @@ pub struct Row {
 pub fn row(verb: &str) -> Option<Row> {
     let r = defaults::raw("roles.matrix").get(verb)?;
     let list = |k: &str| r.get(k).map(V::strings).unwrap_or_default();
-    Some(Row { group: r.str_field("group"), roles: list("roles"), self_only: list("self_only"), owner_args: list("owner_args"), owner_first_word: r.get("owner_first_word").and_then(V::as_bool).unwrap_or(false) })
+    Some(Row {
+        group: r.str_field("group"),
+        roles: list("roles"),
+        self_only: list("self_only"),
+        owner_args: list("owner_args"),
+        owner_first_word: r.get("owner_first_word").and_then(V::as_bool).unwrap_or(false),
+    })
 }
 
 /// Every verb the matrix names, in file order.

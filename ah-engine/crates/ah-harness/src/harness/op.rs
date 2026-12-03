@@ -139,7 +139,11 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
     if let Some(p) = op.parse.as_ref().filter(|p| p.format == Format::Sqlite) {
         let src = p.source.clone().unwrap_or_default();
         return match f.sources.get(&src).map(|s| sql::read(&src, s, req.env)) {
-            Some(Ok(rows)) => Outcome { ok: true, rows: rows.iter().map(|r| parse::map_row(r, &p.map.as_ref().map(|m| parse::map_of(f, m)).unwrap_or_default())).collect(), ..Outcome::default() },
+            Some(Ok(rows)) => Outcome {
+                ok: true,
+                rows: rows.iter().map(|r| parse::map_row(r, &p.map.as_ref().map(|m| parse::map_of(f, m)).unwrap_or_default())).collect(),
+                ..Outcome::default()
+            },
             Some(Err(e)) => err(ErrorKind::Unavailable, e),
             None => err(ErrorKind::Parse, src),
         };
@@ -162,24 +166,42 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
         let have = probe::probe(h, bin, runner).and_then(|p| p.version);
         if let Some(have) = have.filter(|v| !at_least(v, &want)) {
             let (w, hv) = (op.min_version.clone().unwrap_or_default(), have.iter().map(u64::to_string).collect::<Vec<_>>().join("."));
-            return Outcome { argv: rendered.argv, ..err(ErrorKind::Unsupported, defaults::render("harness.err_version_low", &[("op", &name), ("want", &w), ("have", &hv)])) };
+            return Outcome {
+                argv: rendered.argv,
+                ..err(ErrorKind::Unsupported, defaults::render("harness.err_version_low", &[("op", &name), ("want", &w), ("have", &hv)]))
+            };
         }
     }
-    let res = runner.run_env(&RunSpec {
-        bin: bin.map(|b| b.display().to_string()),
-        args: rendered.argv.clone(),
-        cwd: req.cwd.clone(),
-        timeout_ms: rendered.timeout_ms,
-        stdin: rendered.stdin.clone(),
-        cap_bytes: op.cap_bytes.unwrap_or(0),
-        scrub_env: op.scrub_env.clone(),
-    }, req.env);
+    let res = runner.run_env(
+        &RunSpec {
+            bin: bin.map(|b| b.display().to_string()),
+            args: rendered.argv.clone(),
+            cwd: req.cwd.clone(),
+            timeout_ms: rendered.timeout_ms,
+            stdin: rendered.stdin.clone(),
+            cap_bytes: op.cap_bytes.unwrap_or(0),
+            scrub_env: op.scrub_env.clone(),
+        },
+        req.env,
+    );
     // a killed child's output is parsed too (a destructive read cannot be repeated: what it printed is all there is); the kind
     // stays the kill's (`timeout` / `in_doubt`), so a parsed partial answer never reads as a success
-    let parsed: Option<Result<Parsed, String>> = op.parse.as_ref().filter(|_| !res.missing && !res.stdout.trim().is_empty()).map(|p| parse::parse(f, p, &res.stdout));
+    let parsed: Option<Result<Parsed, String>> =
+        op.parse.as_ref().filter(|_| !res.missing && !res.stdout.trim().is_empty()).map(|p| parse::parse(f, p, &res.stdout));
     let doc = parsed.as_ref().and_then(|p| p.as_ref().ok()).and_then(|p| p.doc.clone());
     let mut kind = errors::classify(class, &op.errors, &f.errors, &res, doc.as_ref());
-    let mut out = Outcome { argv: rendered.argv, raw: res.stdout.clone(), stderr: res.stderr.clone(), status: res.status, signal: res.signal, capped: res.truncated, stderr_capped: res.stderr_truncated, killed: res.timed_out, timeout_ms: rendered.timeout_ms, ..Outcome::default() };
+    let mut out = Outcome {
+        argv: rendered.argv,
+        raw: res.stdout.clone(),
+        stderr: res.stderr.clone(),
+        status: res.status,
+        signal: res.signal,
+        capped: res.truncated,
+        stderr_capped: res.stderr_truncated,
+        killed: res.timed_out,
+        timeout_ms: rendered.timeout_ms,
+        ..Outcome::default()
+    };
     match parsed {
         Some(Ok(p)) => {
             if kind.is_none() && !p.ok {
@@ -197,7 +219,9 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
         _ => {}
     }
     if kind.is_some() && out.detail.is_empty() {
-        out.detail = res.error.clone().unwrap_or_else(|| defaults::render("harness.err_failed", &[("status", &res.status.map_or_else(String::new, |s| s.to_string())), ("stderr", &res.stderr.trim())]));
+        out.detail = res.error.clone().unwrap_or_else(|| {
+            defaults::render("harness.err_failed", &[("status", &res.status.map_or_else(String::new, |s| s.to_string())), ("stderr", &res.stderr.trim())])
+        });
     }
     Outcome { ok: kind.is_none(), kind, ..out }
 }
@@ -218,7 +242,14 @@ pub(crate) fn scrubbed_lookup_env(h: &Harness, env: &EnvMap, isolated: bool) -> 
 }
 
 /// [`lookup`] in the request's working directory, inherited by every identity and role op.
-pub fn lookup_in<'a>(h: &'a Harness, table: &'a Table, env: &'a EnvMap, cwd: Option<&str>, runner: &'a dyn Runner, sink: &'a dyn Sink) -> impl Fn(&str, &str) -> Option<Value> + 'a {
+pub fn lookup_in<'a>(
+    h: &'a Harness,
+    table: &'a Table,
+    env: &'a EnvMap,
+    cwd: Option<&str>,
+    runner: &'a dyn Runner,
+    sink: &'a dyn Sink,
+) -> impl Fn(&str, &str) -> Option<Value> + 'a {
     let cwd = cwd.map(str::to_string);
     let scrubbed = scrubbed_lookup_env(h, env, crate::testkit::isolated());
     let rows: RefCell<BTreeMap<String, Option<Value>>> = RefCell::new(BTreeMap::new());

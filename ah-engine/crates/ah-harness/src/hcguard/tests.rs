@@ -74,7 +74,11 @@ fn every_declared_harness_cli_is_guarded_by_its_resolved_path() {
     std::fs::create_dir_all(&edited).unwrap();
     std::fs::create_dir_all(&pristine).unwrap();
     // the edited file is broken for the full schema (an unknown field), the guard reads it anyway
-    std::fs::write(edited.join("x.toml"), format!("[harness]\nname = \"x\"\nschema_version = 1\nbogus = true\n[harness.bin]\nname = \"xcli\"\nknown_locations = [\"{}\"]\n", cli.display())).unwrap();
+    std::fs::write(
+        edited.join("x.toml"),
+        format!("[harness]\nname = \"x\"\nschema_version = 1\nbogus = true\n[harness.bin]\nname = \"xcli\"\nknown_locations = [\"{}\"]\n", cli.display()),
+    )
+    .unwrap();
     let env = crate::harness::detect::EnvMap::new();
     let (names, paths) = declared_in(&base.join("plugin"), &env);
     assert!(names.iter().any(|n| n == "xcli") && names.iter().any(|n| n == "hivecontrol"), "{names:?}");

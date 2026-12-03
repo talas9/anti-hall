@@ -62,7 +62,9 @@ impl Env {
         self.start_with(&[]);
     }
     fn start_with(&mut self, env: &[(&str, &str)]) {
-        let child = crate::common::Daemon::new(self.cmd().envs(env.iter().copied()).arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+        let child = crate::common::Daemon::new(
+            self.cmd().envs(env.iter().copied()).arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(),
+        );
         self.daemon = Some(child);
         let t = Instant::now();
         while t.elapsed() < Duration::from_secs(5) && ah_engine::client::ping(&self.sock()).is_none() {

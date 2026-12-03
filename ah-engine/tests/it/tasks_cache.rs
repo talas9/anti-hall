@@ -2,8 +2,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report
 #![allow(clippy::panic, clippy::unreachable)] // integration tests: a panic is the failure report; production crates deny these in Cargo.toml
 
-use ah_engine::script::host_d::{transcript_tasks, transcript_tasks_uncached};
 use ah_engine::defaults;
+use ah_engine::script::host_d::{transcript_tasks, transcript_tasks_uncached};
 use serde_json::json;
 use std::io::Write;
 

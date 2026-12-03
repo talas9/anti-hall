@@ -15,11 +15,13 @@ fn scratch(name: &str) -> std::path::PathBuf {
 
 fn usage_row(h1: u64, m5: u64) -> String {
     json!({"type":"assistant","message":{"role":"assistant","model":"claude-opus-4","content":[{"type":"text","text":"ok"}],
-        "usage":{"cache_creation_input_tokens": h1 + m5, "cache_creation":{"ephemeral_1h_input_tokens":h1,"ephemeral_5m_input_tokens":m5}}}}).to_string()
+        "usage":{"cache_creation_input_tokens": h1 + m5, "cache_creation":{"ephemeral_1h_input_tokens":h1,"ephemeral_5m_input_tokens":m5}}}})
+    .to_string()
 }
 
 fn monitor(tp: Option<&std::path::Path>) -> String {
-    let mut p = json!({"session_id":"s1","cwd":"/tmp","hook_event_name":"PreToolUse","tool_name":"Monitor","tool_input":{"command":"tail -f x","timeout_ms":600_000}});
+    let mut p =
+        json!({"session_id":"s1","cwd":"/tmp","hook_event_name":"PreToolUse","tool_name":"Monitor","tool_input":{"command":"tail -f x","timeout_ms":600_000}});
     if let Some(t) = tp {
         p["transcript_path"] = json!(t);
     }
@@ -40,7 +42,10 @@ fn the_cache_wait_limit_follows_the_sessions_real_cache_window() {
     std::fs::write(&mixed, format!("{}\n", usage_row(5000, 10))).unwrap();
     assert!(monitor(Some(&mixed)).contains("240s or less"), "a row with 5-minute entries is not a 1-hour session");
     let long = json!({"session_id":"s1","cwd":"/tmp","hook_event_name":"PreToolUse","tool_name":"Monitor","transcript_path":one,"tool_input":{"command":"tail -f x","timeout_ms":4_000_000}});
-    assert!(run(&["check", "cache-ttl-wait-guard"], &[], &long.to_string()).1.contains("3000s or less"), "above the 1-hour limit the order names the 1-hour part length");
+    assert!(
+        run(&["check", "cache-ttl-wait-guard"], &[], &long.to_string()).1.contains("3000s or less"),
+        "above the 1-hour limit the order names the 1-hour part length"
+    );
     std::fs::remove_dir_all(d).unwrap(); // keep: scratch test directory only
 }
 
@@ -122,7 +127,15 @@ fn helper_evidence_needs_the_runner_line_in_the_helpers_own_bash_result() {
     let d = scratch("helper-off");
     let own2 = helper_transcript_with(&d, "done", Some("=== 3101 passed in 41.2s ==="), "3101 passed");
     let off = RequestEnv::from_pairs([("HOME", d.to_str().unwrap()), ("ANTIHALL_CLAIM_EVIDENCE_HELPER_EVIDENCE", "0")]);
-    let got = script::run_forced("claim-evidence-guard", &json!({"session_id":"gc","last_assistant_message":"3101 passed","transcript_path":own2}), &json!({}), "Stop", &off).expect("shipped script").expect("script verdict");
+    let got = script::run_forced(
+        "claim-evidence-guard",
+        &json!({"session_id":"gc","last_assistant_message":"3101 passed","transcript_path":own2}),
+        &json!({}),
+        "Stop",
+        &off,
+    )
+    .expect("shipped script")
+    .expect("script verdict");
     assert!(matches!(&got, Verdict::Block(_)) || matches!(&got, Verdict::Exact(e) if e.out.contains("block")), "the switch off: a helper never backs a figure");
     std::fs::remove_dir_all(d).unwrap(); // keep: scratch test directory only
 }
@@ -132,14 +145,34 @@ fn a_helper_cannot_borrow_a_siblings_transcript_by_naming_its_id_in_prose() {
     let d = scratch("helper-spoof");
     // the sibling's transcript holds a passing runner line; the spoofer's own has none and its prose names the sibling
     let sib = helper_transcript_with(&d, "done", Some("=== 4242 passed in 1.0s ==="), "x");
-    let sib_id = std::fs::read_dir(d.join(sib.file_stem().unwrap()).join("subagents")).unwrap().next().unwrap().unwrap().file_name().to_string_lossy().trim_start_matches("agent-").trim_end_matches(".jsonl").to_string();
+    let sib_id = std::fs::read_dir(d.join(sib.file_stem().unwrap()).join("subagents"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .trim_start_matches("agent-")
+        .trim_end_matches(".jsonl")
+        .to_string();
     let spoof = helper_transcript_with(&d, &format!("agentId: {sib_id}"), Some("compiling..."), "4242 passed");
     // put the sibling's transcript where the spoofer's session would find it
     let sdir = d.join(spoof.file_stem().unwrap()).join("subagents");
-    std::fs::copy(d.join(sib.file_stem().unwrap()).join("subagents").join(format!("agent-{sib_id}.jsonl")), sdir.join(format!("agent-{sib_id}.jsonl"))).unwrap();
+    std::fs::copy(d.join(sib.file_stem().unwrap()).join("subagents").join(format!("agent-{sib_id}.jsonl")), sdir.join(format!("agent-{sib_id}.jsonl")))
+        .unwrap();
     assert!(stop("claim-evidence-guard", &d, &spoof, "4242 passed"), "an agentId named in the helper's prose is not the host's: held");
     // no host field at all: held even though the prose names a readable id
-    let text = std::fs::read_to_string(&spoof).unwrap().lines().map(|l| { let mut v: Value = serde_json::from_str(l).unwrap(); v.as_object_mut().unwrap().remove("toolUseResult"); v.to_string() }).collect::<Vec<_>>().join("\n") + "\n";
+    let text = std::fs::read_to_string(&spoof)
+        .unwrap()
+        .lines()
+        .map(|l| {
+            let mut v: Value = serde_json::from_str(l).unwrap();
+            v.as_object_mut().unwrap().remove("toolUseResult");
+            v.to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
     std::fs::write(&spoof, text).unwrap();
     // a different reply text: the same reply is held once (state dedupe), so the repeat would be allowed for that reason alone
     assert!(stop("claim-evidence-guard", &d, &spoof, "4242 passed."), "no toolUseResult.agentId: held, no prose fallback");
@@ -161,9 +194,15 @@ fn a_helper_result_backs_a_figure_only_through_a_strict_runner_line() {
 
 fn sweep_reminds(d: &std::path::Path, tp: &std::path::Path, reply: &str) -> bool {
     let env = RequestEnv::from_pairs([("HOME", d.to_str().unwrap())]);
-    let got = script::run_forced("sibling-sweep", &json!({"session_id":"gc","hook_event_name":"Stop","last_assistant_message":reply,"transcript_path":tp}), &json!({}), "Stop", &env)
-        .expect("shipped script")
-        .expect("script verdict");
+    let got = script::run_forced(
+        "sibling-sweep",
+        &json!({"session_id":"gc","hook_event_name":"Stop","last_assistant_message":reply,"transcript_path":tp}),
+        &json!({}),
+        "Stop",
+        &env,
+    )
+    .expect("shipped script")
+    .expect("script verdict");
     !matches!(got, Verdict::Allow)
 }
 
@@ -171,7 +210,9 @@ fn turn_transcript(d: &std::path::Path, edit: bool, reply: &str) -> std::path::P
     let tp = d.join("t.jsonl");
     let mut rows = vec![json!({"type":"user","message":{"role":"user","content":"why does it crash?"}})];
     if edit {
-        rows.push(json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"/x/a.rs"}}]}}));
+        rows.push(
+            json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"/x/a.rs"}}]}}),
+        );
         rows.push(json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}));
     }
     rows.push(json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}]}}));

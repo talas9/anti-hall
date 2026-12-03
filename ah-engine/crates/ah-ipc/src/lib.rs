@@ -5,10 +5,16 @@
 #![allow(clippy::indexing_slicing)]
 #![recursion_limit = "256"]
 #![allow(rustdoc::broken_intra_doc_links, rustdoc::private_intra_doc_links, rustdoc::invalid_html_tags, rustdoc::redundant_explicit_links)]
+// rustfmt would reorder these re-exports, which makes some globs "unused" to rustc; keep the order
+#[rustfmt::skip]
 pub use ah_shellwords::*;
+#[rustfmt::skip]
 pub use ah_loadscale::*;
+#[rustfmt::skip]
 pub use ah_core::*;
+#[rustfmt::skip]
 pub use ah_store::*;
+#[rustfmt::skip]
 pub use ah_scan::*;
 pub mod client;
 

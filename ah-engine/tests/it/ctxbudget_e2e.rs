@@ -116,10 +116,13 @@ fn a_quiet_prompt_has_no_stray_newlines_whichever_checks_answer_natively() {
     let map = e.map("UserPromptSubmit", &[], "true");
     let mut lines = std::collections::BTreeSet::new();
     let mut spoke = 0;
-    for (i, (tokens, conserve)) in [(50_000u64, "off"), (50_000, "on"), (170_000, "off"), (170_000, "on"), (180_000, "off"), (180_000, "on")].into_iter().enumerate() {
+    for (i, (tokens, conserve)) in
+        [(50_000u64, "off"), (50_000, "on"), (170_000, "off"), (170_000, "on"), (180_000, "off"), (180_000, "on")].into_iter().enumerate()
+    {
         let tr = e.transcript(tokens);
         let p = serde_json::json!({"session_id": format!("nl{i}"), "hook_event_name": "UserPromptSubmit", "prompt": format!("p{i}"), "cwd": "/tmp", "transcript_path": tr}).to_string();
-        let (code, out, err) = e.run("UserPromptSubmit", &map, &p, &[WINDOW, ("ANTIHALL_LIMIT_CONSERVE", conserve), ("CLAUDE_PLUGIN_OPTION_CONTEXT_TASK_TRACKER", "false")]);
+        let (code, out, err) =
+            e.run("UserPromptSubmit", &map, &p, &[WINDOW, ("ANTIHALL_LIMIT_CONSERVE", conserve), ("CLAUDE_PLUGIN_OPTION_CONTEXT_TASK_TRACKER", "false")]);
         assert_eq!((code, err.as_str()), (0, ""), "case {i}: {out:?}");
         if out.is_empty() {
             continue; // every check was quiet: no output at all, never a bare joiner

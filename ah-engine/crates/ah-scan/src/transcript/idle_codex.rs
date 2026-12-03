@@ -7,10 +7,10 @@
 // - an absent field is the empty value
 // A failure that must be seen goes through `crate::discard` instead.
 
-use crate::transcript::dedupe_tail::Defer;
 use crate::checks::guardkit::jsre;
 use crate::checks::guardkit::jsval::{DateParse, date_parse, js_to_string, parse_line};
 use crate::defaults;
+use crate::transcript::dedupe_tail::Defer;
 use regex::Regex;
 use serde_json::Value;
 use std::collections::HashMap;

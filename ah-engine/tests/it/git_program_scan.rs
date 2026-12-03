@@ -28,8 +28,12 @@ fn git_check_cpu_per_command() {
     std::fs::create_dir_all(&home).unwrap();
     let home = home.to_string_lossy().into_owned();
     let env = RequestEnv::from_pairs(vec![("HOME".to_string(), home.clone()), ("PATH".to_string(), std::env::var("PATH").unwrap_or_default())]);
-    let cmds: Vec<String> =
-        std::fs::read_to_string(corpus).unwrap().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter_map(|v| v["command"].as_str().map(String::from)).collect();
+    let cmds: Vec<String> = std::fs::read_to_string(corpus)
+        .unwrap()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|v| v["command"].as_str().map(String::from))
+        .collect();
     let payload = |c: &str| json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": c}, "cwd": cwd, "session_id": "prof"});
     // warm the interpreter and the check's module once
     let _ = ah_engine::script::run_forced(&check, &payload("true"), &Value::Null, "PreToolUse", &env);
@@ -46,7 +50,15 @@ fn git_check_cpu_per_command() {
     cpu.sort_unstable();
     let pct = |p: usize| cpu[(cpu.len() * p / 100).min(cpu.len() - 1)];
     let total: u64 = cpu.iter().sum();
-    println!("check {check}: {} calls, cpu p50 {} us, p95 {} us, max {} us, mean {} us, total {} ms", cpu.len(), pct(50), pct(95), cpu[cpu.len() - 1], total / cpu.len() as u64, total / 1000);
+    println!(
+        "check {check}: {} calls, cpu p50 {} us, p95 {} us, max {} us, mean {} us, total {} ms",
+        cpu.len(),
+        pct(50),
+        pct(95),
+        cpu[cpu.len() - 1],
+        total / cpu.len() as u64,
+        total / 1000
+    );
     rows.sort_by_key(|r| std::cmp::Reverse(r.0));
     for (c, w, cmd) in rows.iter().take(15) {
         println!("{c:>8} us cpu {w:>8} us wall  {}", cmd.replace('\n', "\\n").chars().take(160).collect::<String>());
