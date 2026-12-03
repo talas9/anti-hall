@@ -1185,7 +1185,8 @@ fn child_gate_path_search_skips_a_relative_component_even_when_it_holds_the_cli(
 }
 
 /// A candidate on the PATH that is no regular file (a directory, a dangling link) is skipped and the search goes on to a runnable CLI
-/// after it, as the engine's own search does: the count comes from the CLI, never an unknown count without running it.
+/// after it, as the engine's own search does: the count comes from the CLI, never an unknown count without running it; with none after
+/// them the count is unknown, never absent.
 #[test]
 fn child_gate_path_search_goes_past_a_directory_and_a_dangling_link_to_a_runnable_cli() {
     let w = World::new("native-path-nonfile");
@@ -1198,7 +1199,17 @@ fn child_gate_path_search_goes_past_a_directory_and_a_dangling_link_to_a_runnabl
     let path = format!("{}:{}:{good}", isdir.display(), dangling.display());
     let out = w.child_stop_path(&path, &[]);
     assert_eq!(native_verdict(&w, &out), "unread", "the CLI after the non-files runs and its count decides: {out}");
-    // with no runnable CLI after them the answer is absent (nothing native to wait for), as for any PATH without one
+    // with no runnable CLI after them the count is UNKNOWN (an entry was skipped: the CLI may be there but unusable), never absent
     let out = w.child_stop_path(&format!("{}:{}", isdir.display(), dangling.display()), &[]);
-    assert_eq!(native_verdict(&w, &out), "none", "only non-files on the PATH: absent: {out}");
+    assert_eq!(native_verdict(&w, &out), "unknown", "only non-files on the PATH: unknown, never absent: {out}");
+}
+
+/// A PATH holding no entry named hivecontrol at all stays plain absence (nothing native to wait for), unlike one whose entries were all skipped.
+#[test]
+fn child_gate_path_search_with_no_entry_at_all_is_absent() {
+    let w = World::new("native-path-none");
+    let empty = w.home.join("stub-none");
+    std::fs::create_dir_all(&empty).unwrap();
+    let out = w.child_stop_path(&empty.display().to_string(), &[]);
+    assert_eq!(native_verdict(&w, &out), "none", "no entry at all: absent: {out}");
 }

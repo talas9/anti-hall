@@ -418,19 +418,23 @@ function cgPathVar() {
 }
 
 // The PATH search for the probe program, as the engine's own search does it: undefined when a candidate is found (go on and run the probe), else the
-// answer ('absent' when no entry holds a regular file of that name).
+// answer ('absent' when no entry holds that name at all; null (unknown) when entries were there but none was a runnable file).
 function cgNativePath(ctx) {
   var path = ah.env.get(cgPathVar()), prog = ah.cfg('devswarm_gates.cg_probe_program');
   if (path === null || path === '') { ah.unable('devswarm-child-gate:no_path'); ctx.native = 'absent'; return ctx.native; } // nothing to search: no hivecontrol
   // an EMPTY or RELATIVE component is skipped, never read as the current directory or anchored to the hook's (the harness path's PATH search
   // skips both too: the file checked here is the one the engine runs, not one the daemon's directory would read differently)
   var dirs = path.split(':').filter(function (d) { if (d === '') return false; if (d.charAt(0) === '/') return true; ah.unable('devswarm-child-gate:path_entry'); return false; });
-  var found = false;
+  var found = false, skipped = false;
   for (var i = 0; i < dirs.length && !found; i++) {
-    // a candidate that is no regular file (a directory, a dangling link, an unreadable entry) is skipped and the search goes on, as the
+    // a candidate that is there but no regular file (a directory, a dangling link, an unreadable entry) is skipped and the search goes on, as the
     // engine's own search does (it takes the first regular file); isFile follows links like that search's metadata check
-    if (ah.fs.isFile(dirs[i] + '/' + prog)) found = true;
+    var c = dirs[i] + '/' + prog;
+    if (ah.fs.isFile(c)) found = true;
+    else if (ah.fs.lstat(c) !== null) skipped = true;
   }
+  // nothing runnable after a skipped entry: the CLI may be there but unusable, so the count is UNKNOWN (never 'absent'); no entry at all is plain absence
+  if (!found && skipped) { ah.unable('devswarm-child-gate:probe_not_file'); ctx.native = null; return null; }
   if (!found) { ctx.native = 'absent'; return ctx.native; }
   return undefined;
 }
