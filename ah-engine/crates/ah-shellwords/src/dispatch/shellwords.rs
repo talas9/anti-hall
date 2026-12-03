@@ -1867,7 +1867,8 @@ fn command_at<'a>(group: &'a [(String, bool, String)], cfg: &Cfg, more: &mut Fou
                 String::new()
             };
             let codes = cand.splits.into_iter().map(|code| if tail.is_empty() { code } else { format!("{code} {tail}") }).collect::<Vec<_>>();
-            if multi {
+            // a payload joined with the argv that trails it (`env -S 'sudo' -u bob touch x`) is no clean reading of one command either
+            if multi || !tail.is_empty() {
                 more.wrapper_split_amb.extend(codes.iter().cloned());
             }
             more.wrapper_splits.extend(codes);
@@ -2112,9 +2113,9 @@ pub fn normalise(cmd: &str, cfg: &Cfg) -> Option<Normalised> {
                 Some((m, _)) => {
                     n.wrapper_unsure |= m.wrapper_unsure;
                     n.wrapper_forks += m.wrapper_forks;
-                    // #969: only a split that is ambiguous (its own parse forked, or the wrapper that made it) must pass its commands as
-                    // plain reads; one clean reading takes the verdict of the command it wraps, as the bare form does
-                    let ambiguous = n.wrapper_split_amb.contains(&code) || m.wrapper_forks > 0;
+                    // #969: only a split that is ambiguous (its own parse forked, or the wrapper that made it) or runs several commands
+                    // (`env -S 'x.sh; touch y'`) must pass its commands as plain reads; one clean reading takes the verdict of the command it wraps, as the bare form does
+                    let ambiguous = n.wrapper_split_amb.contains(&code) || m.wrapper_forks > 0 || m.command_reads.len() > 1;
                     if m.command_reads.is_empty() && m.wrapper_splits.is_empty() {
                         n.wrapper_reads.push(m.text);
                     } else if ambiguous {
@@ -2804,7 +2805,7 @@ mod tests {
         for bad in ["timeout banana cargo test", "timeout 30x cargo test"] {
             assert!(normalise(bad, &cfg).unwrap().wrapper_unsure, "{bad}");
         }
-        assert!(normalise("nice -n", &cfg).map_or(true, |n| n.wrapper_unsure), "nice -n with no value");
+        assert!(normalise("nice -n", &cfg).is_none_or(|n| n.wrapper_unsure), "nice -n with no value");
     }
 
     #[test]
