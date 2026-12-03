@@ -405,6 +405,7 @@ fn shipped(file: &str) -> toml::Table {
 fn value<'a>(docs: &'a [(&str, toml::Table)], key: &str) -> Option<&'a toml::Value> {
     let first = key.split('.').next().unwrap();
     let file = match first {
+        _ if matches!(key, "env.config" | "env.settings" | "config.user_file" | "config.settings_file") => "config.toml",
         "dispatch" => "dispatch.toml",
         "msg" => "messages.toml",
         "nodeback" => "nodeback.toml",
@@ -422,6 +423,7 @@ fn value<'a>(docs: &'a [(&str, toml::Table)], key: &str) -> Option<&'a toml::Val
 #[test]
 fn builtin_equals_shipped_defaults() {
     let docs = [
+        ("config.toml", shipped("config.toml")),
         ("engine.toml", shipped("engine.toml")),
         ("dispatch.toml", shipped("dispatch.toml")),
         ("messages.toml", shipped("messages.toml")),

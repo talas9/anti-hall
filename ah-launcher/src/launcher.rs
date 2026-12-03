@@ -548,6 +548,10 @@ impl L {
 
     /// The hold decision of [`Self::capacity_held`]; `peek` answers it without the hold's counters, log line and output.
     fn capacity_decide(&self, peek: bool) -> bool {
+        self.capacity_decide_with_wrappers(peek, true)
+    }
+
+    fn capacity_decide_with_wrappers(&self, peek: bool, owner: bool) -> bool {
         let open = self
             .s
             .shipped("dispatch.failure_mode")
@@ -582,14 +586,18 @@ impl L {
         ) else {
             return false;
         };
+        if owner && listed && self.s.wrapper_user_uncertain()
+            && limits::muted(|| self.capacity_decide_with_wrappers(true, false)) {
+            return self.capacity_decide_with_wrappers(peek, false);
+        }
         // #907: the command read the way the shell reads it (in-word quotes and backslashes gone, only an unquoted separator splits,
         // the free text of a gh pr/issue/release command blanked), as dispatch::capacity_decide; a command it can not balance is held
         // under `unreadable` (#918 review: the quote-blind raw text alone would let any such tail switch the reading off)
-        let ncfg = self.capacity_norm_cfg(cfg);
+        let ncfg = self.capacity_norm_cfg(cfg, owner);
         let mut norm = ncfg
             .as_ref()
             .and_then(|c| shellwords::normalise(command, c));
-        let wrappers_read = norm.as_ref().is_none_or(|n| {
+        let wrappers_read = self.s.wrapper_error().is_none() && norm.as_ref().is_none_or(|n| {
             !n.wrapper_unsure
                 && n.wrapper_reads.iter().all(|text| self.capacity_read_only(cfg, text))
         });
@@ -1059,12 +1067,12 @@ impl L {
             .then(|| (rule.to_string(), Ctr::CapacityScriptUnread))
     }
 
-    // Read the same grammar schema as the engine from the launcher's shipped settings.
-    fn wrapper_grammar(&self) -> shellwords::Grammar {
+    // Read the same owner-merged grammar and caps as the engine. An unreadable layer disables read exemptions.
+    fn wrapper_grammar(&self, owner: bool) -> shellwords::Grammar {
         let strs = |v: Option<&toml::Value>| -> Vec<String> {
             v.and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).map(str::to_string).collect()).unwrap_or_default()
         };
-        let rows = self.s.shipped("shell.wrapper_grammar")
+        let rows = self.s.wrapper_value("shell.wrapper_grammar", owner)
             .and_then(|v| v.as_table())
             .map(|t| {
                 t.iter()
@@ -1098,7 +1106,7 @@ impl L {
                     .collect()
             })
             .unwrap_or_default();
-        let cap = |key: &str| usize::try_from(self.s.num(key)).unwrap_or(usize::MAX);
+        let cap = |key: &str| usize::try_from(self.s.wrapper_num(key, owner)).unwrap_or(usize::MAX);
         let grammar = shellwords::Grammar { rows, max_cands: cap("shell.wrapper_grammar_max_cands"), max_depth: cap("shell.wrapper_grammar_max_depth") };
         if let Some(error) = self.s.wrapper_error() {
             self.log_line(&format!("capacity_hold_rule wrapper_grammar: {error}"));
@@ -1108,7 +1116,7 @@ impl L {
 
     /// #907: the word lists of the shell-word normaliser from `dispatch.capacity_hold` (`normalise` 0 switches it off: the raw text
     /// alone is matched), as the engine's dispatch::capacity_norm_cfg.
-    fn capacity_norm_cfg(&self, cfg: &toml::Value) -> Option<shellwords::Cfg> {
+    fn capacity_norm_cfg(&self, cfg: &toml::Value, owner: bool) -> Option<shellwords::Cfg> {
         if cfg.get("normalise").and_then(|v| v.as_integer()) == Some(0) {
             return None;
         }
@@ -1158,8 +1166,8 @@ impl L {
             cd_cmds: strs(cfg.get("script").and_then(|s| s.get("cd_commands"))),
             local_dirs: strs(cfg.get("unknown").and_then(|u| u.get("local_dirs"))),
             repo_marker: one(cfg.get("unknown").and_then(|u| u.get("repo_marker"))),
-            wrapper_grammar: Some(std::sync::Arc::new(self.wrapper_grammar())),
-            wrapper_split_append: strs(self.s.shipped("shell.wrapper_split_append")),
+            wrapper_grammar: Some(std::sync::Arc::new(self.wrapper_grammar(owner))),
+            wrapper_split_append: strs(self.s.wrapper_value("shell.wrapper_split_append", owner)),
             wrapper_opts: Vec::new(),
             wrapper_split_opts: Vec::new(),
             ro_seps: strs(cfg.get("parsed").and_then(|p| p.get("seps"))),
