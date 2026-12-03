@@ -175,12 +175,14 @@ fn source_value(s: &Source, env: &EnvMap, lookup: Lookup<'_>) -> Option<String> 
             _ => {}
         }
         if let (Some(op), Some(field)) = (&s.fallback_op, &s.fallback_field) {
-            return lookup(op, field).as_ref().and_then(value_text);
+            return lookup(op, field)
+                .as_ref()
+                .and_then(|v| if s.encoding.is_some() { v.as_str().filter(|v| !v.trim().is_empty()).map(str::to_string) } else { value_text(v) });
         }
         s.op.as_ref()?;
     }
     let (op, field) = (s.op.as_deref()?, s.field.as_deref()?);
-    lookup(op, field).as_ref().and_then(value_text)
+    lookup(op, field).as_ref().and_then(|v| if s.encoding.is_some() { v.as_str().filter(|v| !v.trim().is_empty()).map(str::to_string) } else { value_text(v) })
 }
 
 /// One uniform identity field that comes from the request environment alone (its source names a variable): its non-blank value, `None`
@@ -191,7 +193,16 @@ pub fn env_identity(f: &File, env: &EnvMap, field: &str) -> Option<String> {
 
 /// The uniform identity fields of the caller.
 pub fn identity(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> std::collections::BTreeMap<String, Option<String>> {
-    f.identity.iter().map(|(k, s)| (k.clone(), source_value(s, env, lookup))).collect()
+    f.identity
+        .iter()
+        .map(|(k, s)| {
+            let value = source_value(s, env, lookup).map(|value| match s.encoding {
+                Some(super::schema::IdentityEncoding::Sha256) => super::load::sha256_hex(value.as_bytes()),
+                None => value,
+            });
+            (k.clone(), value)
+        })
+        .collect()
 }
 
 fn cond_holds(c: &Cond, env: &EnvMap, lookup: Lookup<'_>) -> bool {
@@ -209,7 +220,7 @@ fn cond_holds(c: &Cond, env: &EnvMap, lookup: Lookup<'_>) -> bool {
 }
 
 /// Whether the caller is a child workspace. The fixed engine rule for every harness: when no condition holds (or none can be
-/// evaluated) the caller is the Primary, never archived or deleted on a guess.
+/// evaluated) this predicate alone supplies no positive Primary evidence.
 pub fn is_child(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> bool {
     f.role.child_when_any.iter().any(|c| cond_holds(c, env, lookup))
 }
@@ -253,8 +264,16 @@ pub struct RequestHarness {
     pub name: Option<String>,
     /// More than one harness matched equally and no setting names one (empty otherwise).
     pub tie: Vec<String>,
-    /// Whether the caller is a child workspace (false when no harness serves the call: the Primary).
+    /// Whether the caller is a child workspace (also false when the role is unresolved).
     pub is_child: bool,
+    /// A serving harness requires role evidence that its lookup could not provide.
+    pub role_unresolved: bool,
+    /// The serving harness requires positive role lookup evidence for owner operations.
+    pub require_resolved_lookup: bool,
+    /// Owner-level verbs are refused to agent callers of the serving harness (also set when any tied harness locks them).
+    pub owner_agent_lock: bool,
+    /// The configured mapped mesh identity field required before child descriptor fallback.
+    pub child_identity_field: Option<String>,
     /// The identity fields the harness file declares (a field only an op can answer comes from the seam's read-only lookup, None where it cannot run).
     pub identity: std::collections::BTreeMap<String, Option<String>>,
     /// The host verb lists of the harness's `[guards]`.
@@ -263,9 +282,20 @@ pub struct RequestHarness {
 }
 
 impl RequestHarness {
-    /// `child` or `primary` (the role names of the seam: an unknown role is the Primary).
+    /// The configured mesh identity, or the legacy uniform workspace id.
+    pub fn workspace_id(&self) -> Option<&str> {
+        let field = self.child_identity_field.as_deref().unwrap_or_else(|| defaults::text("harness.field_workspace_id"));
+        self.identity.get(field).and_then(|value| value.as_deref())
+    }
+
+    /// Whether the harness positively resolved the caller as Primary.
+    pub fn is_primary(&self) -> bool {
+        !self.is_child && !self.role_unresolved
+    }
+
+    /// The child, primary or unresolved role name configured for the seam.
     pub fn role(&self) -> &'static str {
-        if self.is_child { defaults::text("harness.role_child") } else { defaults::text("harness.role_primary") }
+        if self.role_unresolved { defaults::text("harness.role_unresolved") } else if self.is_child { defaults::text("harness.role_child") } else { defaults::text("harness.role_primary") }
     }
 
     /// Whether `path` lies inside a child workspace of the serving harness (false with none).
@@ -277,7 +307,7 @@ impl RequestHarness {
 /// The harness of one request: `harness.active` (auto | none | a name) and each harness's kill variable decide which serves it
 /// ([`resolve`]), then role, identity and guards are read from its file. A field or condition only an op can answer is asked of
 /// the seam's read-only `Caller::Lookup` path (trust-gated, one host call per op per request); where that op cannot run it is
-/// absent / false (the Primary, per the fixed role rule). The default runner is the real one, which the test guard
+/// absent. Harnesses requiring lookup evidence remain unresolved when it is missing. The default runner is the real one, which the test guard
 /// ([`crate::hcguard`]) keeps off a real host in a test build; [`for_request_with`] takes a runner of its own.
 pub fn for_request(reg: &Registry, env: &EnvMap) -> RequestHarness {
     for_request_with(reg, env, &super::runner::System::configured(), &super::tele::FileSink)
@@ -285,30 +315,52 @@ pub fn for_request(reg: &Registry, env: &EnvMap) -> RequestHarness {
 
 /// [`for_request`] with an explicit runner and telemetry sink.
 pub fn for_request_with(reg: &Registry, env: &EnvMap, runner: &dyn super::runner::Runner, sink: &dyn super::tele::Sink) -> RequestHarness {
+    for_request_with_cwd(reg, env, None, runner, sink)
+}
+
+/// [`for_request_with`] with the caller's working directory for identity and role lookup ops.
+pub fn for_request_with_cwd(reg: &Registry, env: &EnvMap, cwd: Option<&str>, runner: &dyn super::runner::Runner, sink: &dyn super::tele::Sink) -> RequestHarness {
     let mut r = for_request_static(reg, env);
     let Some(h) = r.name.as_deref().and_then(|n| reg.get(n)) else { return r };
     let table = super::safety::Table::current();
-    let lookup = super::op::lookup(h, &table, env, runner, sink);
+    let lookup = super::op::lookup_in(h, &table, env, cwd, runner, sink);
     r.is_child = is_child(&h.file, env, &lookup);
+    r.role_unresolved = h.file.role.require_resolved_lookup
+        && !r.is_child
+        && h.file.role.child_when_any.iter().any(|c| match (&c.op, &c.field) {
+            (Some(op), Some(field)) => lookup(op, field).is_none(),
+            _ => false,
+        });
+    r.child_identity_field = h.file.role.child_identity_field.clone();
     r.identity = identity(&h.file, env, &lookup);
     r
 }
 
 /// [`for_request`] without the op lookup: which harness serves the call, its `[guards]` and its workspace paths. Role and identity
-/// stay at their no-answer values (Primary, empty): they are what an op may answer, so only [`for_request_with`] fills them.
+/// stay at their no-answer values (unresolved when required, empty): only [`for_request_with`] fills them.
 pub fn for_request_static(reg: &Registry, env: &EnvMap) -> RequestHarness {
     let (name, tie) = match resolve(reg, env) {
         Resolution::Use(n) => (Some(n), Vec::new()),
         Resolution::None => (None, Vec::new()),
         Resolution::Tie(names, _) => (None, names),
     };
-    let Some(h) = name.as_deref().and_then(|n| reg.get(n)) else { return RequestHarness { tie, ..RequestHarness::default() } };
-    RequestHarness { name: Some(h.name.clone()), tie, guards: h.file.guards.clone(), paths: h.file.paths.clone(), ..RequestHarness::default() }
+    let Some(h) = name.as_deref().and_then(|n| reg.get(n)) else {
+        // a detection tie never clears the role evidence to the Primary: when any tied harness requires resolved role evidence the role stays unresolved
+        let unresolved = tie.iter().any(|n| reg.get(n).is_some_and(|t| t.file.role.require_resolved_lookup));
+        let locked = tie.iter().any(|n| reg.get(n).is_some_and(|t| t.file.role.owner_agent_lock));
+        return RequestHarness { tie, role_unresolved: unresolved, require_resolved_lookup: unresolved, owner_agent_lock: locked, ..RequestHarness::default() };
+    };
+    RequestHarness { name: Some(h.name.clone()), tie, role_unresolved: h.file.role.require_resolved_lookup, require_resolved_lookup: h.file.role.require_resolved_lookup, owner_agent_lock: h.file.role.owner_agent_lock, guards: h.file.guards.clone(), paths: h.file.paths.clone(), ..RequestHarness::default() }
 }
 
 /// [`for_request`] on the running plugin's harnesses.
 pub fn for_request_current(env: &EnvMap) -> RequestHarness {
     for_request(&super::load::current_readonly(), env)
+}
+
+/// [`for_request_current`] with the request's working directory for lookup ops.
+pub fn for_request_current_in(env: &EnvMap, cwd: Option<&str>) -> RequestHarness {
+    for_request_with_cwd(&super::load::current_readonly(), env, cwd, &super::runner::System::configured(), &super::tele::FileSink)
 }
 
 /// [`for_request_static`] on the running plugin's harnesses.
@@ -330,6 +382,27 @@ mod tests {
         assert_eq!(env_identity(&f, &EnvMap::new(), "handle"), None);
         assert_eq!(env_identity(&f, &env("term_1"), "project"), None, "an op-backed field is never resolved here");
         assert_eq!(env_identity(&f, &env("term_1"), "absent"), None);
+    }
+
+    #[test]
+    fn orca_lookup_requires_a_nonblank_string_before_hashing_and_devswarm_keeps_legacy_values() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let orca = &reg.get("orca").unwrap().file;
+        for value in [Value::String(String::new()), Value::String(" \t".into()), Value::Null, Value::Bool(true), serde_json::json!(42)] {
+            let fields = identity(orca, &EnvMap::new(), &|_, _| Some(value.clone()));
+            assert_eq!(fields.get("mesh_workspace_id"), Some(&None));
+        }
+        let fields = identity(orca, &EnvMap::new(), &|_, _| Some(Value::String("repo::child".into())));
+        assert_eq!(fields.get("mesh_workspace_id").and_then(|v| v.as_deref()), Some(super::super::load::sha256_hex(b"repo::child").as_str()));
+        let source: Source = toml::from_str(
+            r#"op = "self.workspace"
+field = "id""#,
+        )
+        .unwrap();
+        for value in [Value::String(String::new()), Value::String(" \t".into()), Value::Bool(true), serde_json::json!(42)] {
+            assert_eq!(source_value(&source, &EnvMap::new(), &|_, _| Some(value.clone())), value_text(&value));
+        }
     }
 
     #[test]
@@ -437,6 +510,61 @@ mod tests {
         assert_eq!(resolve(&active, &env(&[("ORCA_AGENT_SESSION_ID", "c-1")])), Resolution::Use("orca".into()));
         assert!(matches!(resolve(&active, &env(&[orca[0], ("DEVSWARM_REPO_ID", "r1")])), Resolution::Tie(..)), "both env marker sets: a real tie");
         assert_eq!(resolve(&reg, &env(&orca)), Resolution::Use("devswarm".into()), "Orca ships inactive: the installed DevSwarm serves, no tie");
+    }
+
+    /// A detection tie never clears the role evidence to the Primary: Orca beside DevSwarm's env markers stays unresolved and locks
+    /// owner verbs for agents, while a DevSwarm-only caller keeps its Primary / child answers unchanged.
+    #[test]
+    fn a_detection_tie_with_orca_stays_unresolved_and_devswarm_alone_keeps_its_roles() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::harness_fixture::owner_activated_root(), None); // activates orca through the owner's trusted override
+        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        let tied = env(&[("ORCA_TERMINAL_HANDLE", "t-1"), ("DEVSWARM_REPO_ID", "r1")]);
+        assert!(matches!(resolve(&reg, &tied), Resolution::Tie(..)));
+        let t = for_request_static(&reg, &tied);
+        assert!(t.name.is_none() && !t.tie.is_empty());
+        assert!(t.role_unresolved && t.require_resolved_lookup && t.owner_agent_lock && !t.is_primary() && !t.is_child);
+        assert_eq!(t.role(), "unresolved");
+        let none = |_: &str, _: &str| None;
+        for branch in ["", "feat/child"] {
+            let ds = env(&[("DEVSWARM_REPO_ID", "r1"), ("DEVSWARM_BUILDER_ID", "b"), ("DEVSWARM_SOURCE_BRANCH", branch)]);
+            let h = for_request_static(&reg, &ds);
+            assert_eq!(h.name.as_deref(), Some("devswarm"));
+            assert!(!h.role_unresolved && !h.owner_agent_lock && !h.require_resolved_lookup, "DevSwarm never requires lookup evidence or locks owner verbs");
+            assert_eq!(is_child(&reg.get("devswarm").unwrap().file, &ds, &none), !branch.is_empty());
+        }
+    }
+
+    #[test]
+    fn orca_treats_any_terminal_handle_as_a_child_and_locks_owner_verbs_for_agents() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let orca = &reg.get("orca").unwrap().file;
+        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        let none = |_: &str, _: &str| None;
+        assert!(orca.role.owner_agent_lock && orca.role.require_resolved_lookup);
+        assert_eq!(orca.role.lookup_ignore_env, vec!["ORCA_CLI_COMMAND".to_string(), "ORCA_WORKTREE_ID".to_string()]);
+        for handle in ["term_abc", "t-1", "anything-at-all"] {
+            assert!(is_child(orca, &env(&[("ORCA_TERMINAL_HANDLE", handle)]), &none), "handle {handle}: fail closed until the real pattern is verified live");
+        }
+        assert!(!is_child(orca, &env(&[("ORCA_TERMINAL_HANDLE", " ")]), &none));
+        assert!(!is_child(orca, &env(&[]), &none));
+    }
+
+    #[test]
+    fn the_role_lookup_never_sees_a_callers_cli_path_or_worktree_id_outside_an_isolated_test() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let e: EnvMap = [("ORCA_AGENT_SESSION_ID", "c"), ("ORCA_CLI_COMMAND", "/tmp/fake-orca"), ("ORCA_WORKTREE_ID", "main-id"), ("ORCA_ENVIRONMENT", "local")]
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let orca = reg.get("orca").unwrap();
+        let scrubbed = super::super::op::scrubbed_lookup_env(orca, &e, false).expect("production: the caller's overrides are dropped");
+        assert!(!scrubbed.contains_key("ORCA_CLI_COMMAND") && !scrubbed.contains_key("ORCA_WORKTREE_ID"));
+        assert!(scrubbed.contains_key("ORCA_AGENT_SESSION_ID") && scrubbed.contains_key("ORCA_ENVIRONMENT"));
+        assert!(super::super::op::scrubbed_lookup_env(orca, &e, true).is_none(), "an isolated test keeps its injected CLI");
+        assert!(super::super::op::scrubbed_lookup_env(reg.get("devswarm").unwrap(), &e, false).is_none(), "DevSwarm's lookup environment is untouched");
     }
 
     #[test]

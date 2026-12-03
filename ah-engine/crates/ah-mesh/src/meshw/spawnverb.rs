@@ -1134,7 +1134,7 @@ fn source_note(inv: &Inv, runner: &dyn Runner, rest: &[&str]) -> Option<String> 
 
 /// The wake-path warning after a spawn (`noWakePathLine(wakeCoverage(...))`): only a Claude Primary with no recent mailbox tick.
 fn wake_warning(inv: &Inv, now: i64) -> Option<String> {
-    if ident::caller_is_child(&inv.env) {
+    if !ident::caller_is_primary(&inv.env) {
         return None;
     }
     let agent = inv.env.get(defaults::text("devswarm_role.agent_env")).map(|v| js_trim(v).to_lowercase()).unwrap_or_default();

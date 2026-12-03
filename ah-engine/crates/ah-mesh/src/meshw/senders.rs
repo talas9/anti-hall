@@ -78,30 +78,16 @@ fn is_agent(env: &crate::meshw::ident::Env, asked: &str) -> bool {
         || crate::meshw::hivecontrol::identity_other_than(env, defaults::text("mesh_write.identity_workspace"), asked)
 }
 
-/// Whether an ancestor process of this one is an agent harness (`mesh_identity.agent_ancestor_names`, at most
-/// `mesh_identity.agent_ancestor_depth` parents up). The environment can be stripped (`env -i`); the parentage cannot. Unit tests of
-/// the crate run under whatever started them, so they never read the real ancestry (they go through [`has_agent_ancestor`]).
+/// Whether an ancestor process of this one is an agent harness (the one walk, `ah_core::procid::agent_ancestor`, the role gate
+/// shares).
 fn agent_ancestor() -> bool {
-    !crate::testkit::isolated()
-        && has_agent_ancestor(std::process::id(), &crate::procid::parent, &|pid| {
-            crate::procid::exe(pid).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        })
+    crate::procid::agent_ancestor()
 }
 
 /// The ancestry walk of [`agent_ancestor`] from `start`, over the given parent and executable-name lookups.
+#[cfg(test)]
 fn has_agent_ancestor(start: u32, parent: &dyn Fn(u32) -> Option<u32>, name: &dyn Fn(u32) -> Option<String>) -> bool {
-    let names = defaults::list("mesh_identity.agent_ancestor_names");
-    let mut cur = start;
-    for _ in 0..defaults::num("mesh_identity.agent_ancestor_depth") {
-        match parent(cur).filter(|p| *p > 1) {
-            Some(p) => cur = p,
-            None => return false,
-        }
-        if name(cur).is_some_and(|n| names.contains(&n.as_str())) {
-            return true;
-        }
-    }
-    false
+    crate::procid::has_agent_ancestor(start, parent, name)
 }
 
 /// The identity a CLI send declares: `--as <id>`, else the `mesh_identity.sender_env` variable. `Ok(None)` when neither is set;

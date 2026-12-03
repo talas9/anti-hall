@@ -985,7 +985,8 @@ fn wake_directive(inv: &Inv, a: &Args) -> R<Answer> {
     };
     let id = id.as_str();
     // the harness role rule (a whitespace-only source branch is a child, as the role guards read it)
-    let child = crate::meshw::ident::caller_is_child(&inv.env);
+    // the Primary's wording only on positive Primary evidence: a child AND an unresolved role get the child's
+    let child = !crate::meshw::ident::caller_is_primary(&inv.env);
     let home = home_str(inv);
     let env = crate::reqenv::RequestEnv::capture();
     // `wakeCron` / `rearmOnTickOnly` fall back to their defaults when the settings cannot be read (Node's own `catch`)

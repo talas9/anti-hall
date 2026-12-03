@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-devswarm_cli.toml	216372	2abaeaea8b102c7cd4d5eab0332602200a2778b6e90d15ed0444ec62a2417519
+devswarm_cli.toml	216841	202714293948da46c3240132fbe92ff666d2938be2cd15075a99b1b8b4c5883a
 # ah-engine shipped defaults for the DevSwarm CLI verbs (lane l8): `help` (and the unknown-verb
 # answer), `skip`, `archive-ignore`, `archive-unignore`, `gate-intent` and `notice --list`. Format: see the header of engine.toml.
 # They run as `ah-engine mesh <mesh verb argv>` (the launcher's route) or `ah-engine devswarm <verb> <args>` (under the role
@@ -4999,6 +4999,14 @@ value = "refused to archive {id}: {wt} holds {what}. Have it commit and push (an
 doc = "What an archive-request answer says it still needs: the request only posts a message, it archives nothing. Placeholder: {id} the workspace."
 value = "NOT archived yet: the child must confirm with its user and run `archive {id}`. A merged, idle child with nothing unpushed can be archived at once with `archive {id}`; the Primary is re-ordered about it until it is archived."
 
+
+[devswarm_cli.msg_regprim_unresolved]
+doc = "The refusal of register-primary when the serving harness could not resolve the caller's role (never a Primary on a guess)."
+value = "register-primary refused: the caller's role could not be resolved by its harness, so it is not proven to be the Primary. Retry once the harness answers."
+
+[devswarm_cli.reason_role_unresolved]
+doc = "The reason register-primary is refused for an unresolved role."
+value = "role-unresolved"
 |AH-END
 |AH-ENTRY-0
 devswarm_gates.toml	26621	a8236e7a681320c819857f5af794212ab8df9de6e3722c3fb89a642162a16bab

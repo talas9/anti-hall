@@ -594,15 +594,26 @@ pub fn caller_field(env: &Env, field: &str) -> Option<String> {
     harness_of(env).identity.get(defaults::text(field)).cloned().flatten().filter(|v| !crate::checks::guardkit::text::js_trim(v).is_empty())
 }
 
-/// The caller's own workspace id (the serving harness's `workspace_id` field, non-blank).
+/// The caller's own mesh workspace id selected by the serving harness, non-blank.
 pub fn caller_workspace_id(env: &Env) -> Option<String> {
-    caller_field(env, "harness.field_workspace_id")
+    harness_of(env).workspace_id().map(str::to_string).filter(|id| !crate::checks::guardkit::text::js_trim(id).is_empty())
 }
 
 /// Whether the caller is a child workspace: the serving harness's role rule (as the role guards read it; a source branch of only
 /// whitespace counts as a child there too).
 pub fn caller_is_child(env: &Env) -> bool {
     harness_of(env).is_child
+}
+
+/// Whether the serving harness positively resolved the caller as the Primary (`main` only on positive evidence): false for a child
+/// AND for an unresolved role. With no harness, or DevSwarm, this is exactly `!caller_is_child`.
+pub fn caller_is_primary(env: &Env) -> bool {
+    harness_of(env).is_primary()
+}
+
+/// Whether the serving harness requires role evidence it could not read (the caller is neither Primary nor child).
+pub fn caller_role_unresolved(env: &Env) -> bool {
+    harness_of(env).role_unresolved
 }
 
 /// `isChildWorkspaceCorroborated(env, home, cwd)`: the harness says child AND the disk agrees, a registered descriptor of the
@@ -613,7 +624,7 @@ pub fn child_corroborated(env: &Env, home: &Path, cwd: &str) -> bool {
     if !h.is_child {
         return false;
     }
-    let id = h.identity.get(defaults::text("harness.field_workspace_id")).cloned().flatten().filter(|b| crate::meshw::idlock::is_safe_id(b));
+    let id = h.workspace_id().map(str::to_string).filter(|b| crate::meshw::idlock::is_safe_id(b));
     if let Some(id) = id {
         let desc = crate::meshw::idlock::devswarm_root(home)
             .join(defaults::text("mesh_write.dir_workspaces"))
@@ -1205,6 +1216,30 @@ pub mod fifo_kit {
 mod tests {
     use super::fifo_kit::*;
     use super::*;
+
+    /// `main` only on positive evidence: an Orca caller whose role lookup cannot answer is neither Primary nor child, and DevSwarm /
+    /// no-harness callers keep exactly `!child` as their Primary answer (the DevSwarm parity of every site that asks).
+    #[test]
+    fn an_unresolved_orca_role_is_never_primary_and_devswarm_keeps_not_child_as_primary() {
+        if !crate::harness_fixture::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
+        defaults::init().unwrap();
+        let env = |pairs: &[(&str, &str)]| -> Env { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        // a test build never reaches the real Orca host, so its lookup cannot answer
+        let orca = env(&[("ORCA_AGENT_SESSION_ID", "chat-1")]);
+        assert!(caller_role_unresolved(&orca) && !caller_is_primary(&orca) && !caller_is_child(&orca));
+        let tied = env(&[("ORCA_TERMINAL_HANDLE", "t-1"), ("DEVSWARM_REPO_ID", "r1")]);
+        assert!(caller_role_unresolved(&tied) && !caller_is_primary(&tied), "a detection tie stays unresolved");
+        for branch in ["", " ", "feat/child"] {
+            let e = env(&[("DEVSWARM_REPO_ID", "r"), ("DEVSWARM_BUILDER_ID", "b"), ("DEVSWARM_SOURCE_BRANCH", branch)]);
+            assert!(!caller_role_unresolved(&e), "DevSwarm never leaves a role unresolved");
+            assert_eq!(caller_is_primary(&e), !caller_is_child(&e), "DevSwarm branch {branch:?}");
+            assert_eq!(caller_is_primary(&e), branch.is_empty());
+        }
+        let none = env(&[]);
+        assert!(caller_is_primary(&none) && !caller_is_child(&none) && !caller_role_unresolved(&none), "no harness: the legacy Primary answer");
+    }
 
     /// The kernel lookups that replaced `ps` answer as `ps` does: the parent of this process, and its start to the second.
     #[test]

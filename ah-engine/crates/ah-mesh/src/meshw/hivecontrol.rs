@@ -614,7 +614,8 @@ pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, ca
         _ if out.capped || out.stderr_capped => Full { call: Call { error: spawn(defaults::text("devswarm_cli.errno_enobufs")), ..Call::default() }, overflow: true, ..Full::default() },
         // the host answered and exited 0 with text the op's parse does not read (a `msg.count` that prints a bare number): the raw
         // text is the answer, and the caller's own reading (`parse_count`) decides, as before the seam
-        Some(ErrorKind::Parse) if out.status == Some(0) => Full { call: Call { ok: true, raw: out.raw, ..Call::default() }, stderr: out.stderr, code: out.status, ..Full::default() },
+        // (Orca's `--json` output that does not decode is NOT that: it stays an error, so no caller ever treats it as an answer)
+        Some(ErrorKind::Parse) if out.status == Some(0) && h.name != defaults::text("mesh_write.native_harness") => Full { call: Call { ok: true, raw: out.raw, ..Call::default() }, stderr: out.stderr, code: out.status, ..Full::default() },
         _ => {
             let trimmed = js_trim(&out.stderr);
             let detail = if trimmed.is_empty() { String::new() } else { format!(": {trimmed}") };

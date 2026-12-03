@@ -696,8 +696,8 @@ mod tests {
         }
     }
 
-    fn cursor_of(key_part: &str) -> usize {
-        cache().values().iter().map(|k| k.cursor).max().unwrap_or_else(|| panic!("no view kept for {key_part}"))
+    fn kept_view(path: &str, window: u64) -> Kept {
+        cache().get(&format!("{path}\0{window}\0tfalse0")).unwrap_or_else(|| panic!("no view kept for {path}"))
     }
 
     /// A budget below two blocks used to leave the rotation where it was for ever; it must advance a record a call, and a deep
@@ -716,11 +716,11 @@ mod tests {
         assert_eq!(budget, block, "the setting cannot go below one block");
         parity(&p, 10_000_000, false, 0);
         parity(&p, 10_000_000, false, 0);
-        let first = cursor_of("a");
+        let first = kept_view(&p, 10_000_000).cursor;
         parity(&p, 10_000_000, false, 0);
-        assert_ne!(cursor_of("a"), first, "the rotation advanced although the budget holds only the mandatory last record");
+        assert_ne!(kept_view(&p, 10_000_000).cursor, first, "the rotation advanced although the budget holds only the mandatory last record");
         let at = big.find("line 01000").unwrap() + 11; // far from the read boundary
-        assert!(cache().values().iter().any(|k| k.recs.len() > 8), "sealed in many records");
+        assert!(kept_view(&p, 10_000_000).recs.len() > 8, "sealed in many records");
         std::fs::OpenOptions::new().write(true).open(&p).unwrap().write_all_at(b"NEEDLE", at as u64).unwrap();
         let bound = (big.len() as u64).div_ceil(block.max(budget.saturating_sub(block))) + 1;
         let mut calls = 0u64;
@@ -796,14 +796,14 @@ mod tests {
         for _ in 0..3 {
             parity(&p, window, false, 0);
         }
-        let old = cache().values().into_iter().next().unwrap();
+        let old = kept_view(&p, window);
         let (c, old_recs) = (old.cursor, old.recs.iter().copied().collect::<Vec<_>>());
         assert!(c >= 1 && old_recs.len() > 4, "the rotation is under way over several records: cursor {c} of {}", old_recs.len());
         // about 0.5 MB appended: the window moves on and records leave the front
         let more: String = (20_000..25_300).map(line).collect();
         append(&p, &more);
         parity(&p, window, false, 0);
-        let k = cache().values().into_iter().next().unwrap();
+        let k = kept_view(&p, window);
         let gone = old_recs.iter().filter(|r| r.start + r.len <= k.base).count();
         assert!(gone > 0, "records left the front");
         let next = (c + 1) % (old_recs.len() - 1); // where the call that slid the window left the rotation

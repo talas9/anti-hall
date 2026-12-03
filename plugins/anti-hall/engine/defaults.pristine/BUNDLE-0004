@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-devswarm_ingest.toml	30408	431024191dff2d979b4d851d51781d1fcafb72387918093304015309ff650310
+devswarm_ingest.toml	30546	ed081842237dcd6b8881fb3c32ff3751e6c4f5cc9310b3a651dfc42e71c3c96f
 # ah-engine shipped defaults for the native ingest drain (lane l7b, `src/dssup/ingest`): what the old Node ingest daemon
 # (one launchd / systemd unit per project) did - the single-consumer drain of `hivecontrol workspace
 # monitor` into the per-repo store - taken over by the engine so those units can be uninstalled. Format: see the header of
@@ -431,6 +431,10 @@ value = ["fromBranch", "toBranch", "message", "status", "createdAt"]
 [devswarm_ingest.hash_prefix]
 doc = "The start of a native message's dedupe hash."
 value = "native:"
+
+[devswarm_ingest.direct_sender_key]
+doc = "The normalized harness message field that carries a sender identity directly."
+value = "from"
 
 [devswarm_ingest.from_branch_key]
 doc = "The message field that names the branch it was sent from."

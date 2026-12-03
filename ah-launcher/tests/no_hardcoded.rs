@@ -34,6 +34,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ),
     (
         "src/limits.rs",
+        "static MUTED",
+        "the initial state of a per-thread mute flag (not a tunable): a language construct for peeking at a decision without counting it",
+    ),
+    (
+        "src/limits.rs",
         "const NCTR",
         "the length of the counter table: the number of variants of the Ctr enum",
     ),
