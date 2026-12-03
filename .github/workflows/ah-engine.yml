@@ -6,9 +6,8 @@ name: ah-engine
 # entries so they can return. Non-product plumbing (`changes`, `nightly-report`, `supply-chain`, `plugin-validate`, `tests-passed`)
 # stays on ubuntu runners: it builds and tests nothing of the product's platform behaviour.
 # The one CI workflow of the repository (the old test.yml stub and no-node.yml are folded in). Two tiers:
-# MINIMUM TEST SET (owner decision 2026-12-03): no nightly or weekly schedule, no engine-proto trigger, and a push to dev runs the quick
-# tier only. The schedule-guarded conditions below are kept but can never be true now (harmless).
-# - the QUICK gate (a push to dev, a pull request into dev): `fmt`, `lint` (clippy) and `quick` (the `quick` nextest
+# MINIMUM TEST SET (owner decision 2026-12-03): no nightly or weekly schedule, no engine-proto trigger, and no run on a push to dev (the pull request already ran the quick tier). The schedule-guarded conditions below are kept but can never be true now (harmless).
+# - the QUICK gate (a pull request into dev): `fmt`, `lint` (clippy) and `quick` (the `quick` nextest
 #   profile of ah-engine/.config/nextest.toml on one macOS job, built with the ci-test profile). Target: a few minutes, with a warm cache;
 # - the FULL pack (a pull request into main, a push to main, a version tag, a manual dispatch, or a pull
 #   request into dev carrying the label `full-ci`): fmt, the thin client, the `ci` profile gate on macOS Apple silicon (Linux: dispatch or tag only; the
@@ -21,7 +20,7 @@ name: ah-engine
 # succeeded: a job skipped by mistake does not count as a pass.
 on:
   push:
-    branches: [dev, main]
+    branches: [main]
     tags: ['v*']
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
