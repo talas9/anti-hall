@@ -417,7 +417,8 @@ function cgNative(ctx) {
 function cgNativePath(ctx) {
   var path = ah.env.get(ah.cfg('devswarm_gates.cg_path_env')), prog = ah.cfg('devswarm_gates.cg_probe_program');
   if (path === null || path === '') { ah.unable('devswarm-child-gate:no_path'); ctx.native = 'absent'; return ctx.native; } // nothing to search: no hivecontrol
-  var dirs = path.split(':').map(function (d) { if (d !== '' && d.charAt(0) === '/') return d; ah.unable('devswarm-child-gate:path_entry'); return hookProc.base() + (d === '' ? '' : '/' + d); });
+  // an EMPTY component is skipped, never read as the current directory (the harness path's PATH search skips it too: one executable on both)
+  var dirs = path.split(':').filter(function (d) { return d !== ''; }).map(function (d) { if (d.charAt(0) === '/') return d; ah.unable('devswarm-child-gate:path_entry'); return hookProc.base() + '/' + d; });
   var found = false;
   for (var i = 0; i < dirs.length && !found; i++) {
     var c = dirs[i] + '/' + prog;

@@ -1155,3 +1155,16 @@ fn child_gate_harness_run_maps_timeout_ms_absent_vs_zero_consistently() {
     }
 }
 
+/// H: an empty PATH component is skipped by the child gate's own PATH search (never the current directory), as the harness path does.
+#[test]
+fn child_gate_path_search_skips_an_empty_component_never_the_current_directory() {
+    let w = World::new("native-empty-path");
+    // a hivecontrol in the hook's own directory must not be found through an empty component
+    let f = w.home.join("hivecontrol");
+    std::fs::write(&f, "#!/bin/sh\nprintf '{\"count\":3}'\n").unwrap();
+    std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let empty = w.home.join("stub-empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let out = w.child_stop_path(&format!(":{}", empty.display()), &[]);
+    assert_eq!(native_verdict(&w, &out), "none", "no hivecontrol on a PATH of an empty component and an empty directory: absent: {out}");
+}
