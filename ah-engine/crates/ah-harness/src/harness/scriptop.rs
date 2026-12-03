@@ -190,6 +190,11 @@ pub fn run(reg: &Registry, env: &EnvMap, call: &Call<'_>, runner: &dyn Runner, s
     if bin.is_some_and(|b| b != h.file.harness.bin.name) {
         return answer(true, defaults::render("harness.err_script_bin", &[("op", &op_name), ("name", &h.name)]));
     }
+    // `timeout_ms` rule, the same on both sides (`ah.harness.run` in 60-guards.js, `harnessRun`): ABSENT means the op's own bound; an
+    // explicit 0, a negative or a non-finite ask means no time at all, so nothing starts
+    if timeout_ms == Some(0) {
+        return answer(true, defaults::text("harness.err_script_deadline").to_string());
+    }
     let table = Table::current();
     // ONE deadline for the whole call, scaled like `ah.exec`'s; a SQLite-backed read bypasses the runner (no deadline, no byte cap)
     let budget = match budget_ms(h, op_name, timeout_ms, defaults::num("harness.script_timeout_max_ms")) {

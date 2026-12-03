@@ -579,7 +579,9 @@ ah.harness = {
   // process ended cleanly or was stopped at the deadline; its output is raw/status/truncated/killed; output cut short is NOT a run),
   // ok=false with ran=false (refused, not startable or unread: an UNKNOWN answer, never a zero).
   run: function (op, args, opts) {
-    var t = opts && typeof opts.timeoutMs === 'number' ? opts.timeoutMs : -1;
+    // timeoutMs rule (same in harnessRun / scriptop::run): ABSENT (not a number) = the op's own bound, sent as -1; any number that is not
+    // a positive finite one (0, negative, NaN, Infinity) is an explicit ask for no time: sent as 0, nothing starts
+    var t = opts && typeof opts.timeoutMs === 'number' ? (isFinite(opts.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : 0) : -1;
     var b = opts && typeof opts.bin === 'string' ? opts.bin : '';
     return JSON.parse(ahHost.harnessRun(String(op), JSON.stringify(args || {}), t, b));
   },

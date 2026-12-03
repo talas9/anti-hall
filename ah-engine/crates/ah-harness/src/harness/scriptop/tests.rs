@@ -520,3 +520,16 @@ fn an_unavailable_parent_never_reaches_the_version_probe_of_its_gated_base() {
     assert!(r.seen.lock().unwrap().is_empty(), "no probe, no version check, no run: {:?}", r.seen.lock().unwrap());
 }
 
+/// E: an explicit `timeout_ms` of 0 asks for no time: nothing starts (only an absent ask takes the op's own bound).
+#[test]
+fn an_explicit_zero_timeout_starts_nothing_and_an_absent_one_takes_the_ops_bound() {
+    let reg = registry();
+    let e = env("zero-timeout", &["hivecontrol"], &CHILD);
+    let r = says(0, r#"{"count":2}"#);
+    let zero = go(&reg, &e, "msg.count", "{}", Some(0), &r);
+    assert_eq!((zero["ok"].as_bool(), zero["ran"].as_bool()), (Some(false), Some(false)), "{zero}");
+    assert!(r.seen.lock().unwrap().is_empty(), "an explicit 0 starts no process: {:?}", r.seen.lock().unwrap());
+    let absent = go(&reg, &e, "msg.count", "{}", None, &r);
+    assert_eq!(absent["ok"].as_bool(), Some(true), "an absent ask runs on the op's bound: {absent}");
+}
+

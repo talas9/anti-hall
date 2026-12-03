@@ -1140,3 +1140,18 @@ fn child_gate_native_count_honours_a_non_default_configured_probe() {
     let out = w.child_stop_path(&dir, &[]);
     assert_eq!(native_verdict(&w, &out), "none", "{out}");
 }
+
+/// E (JS side): `ah.harness.run` sends -1 only when no `timeoutMs` number was given; 0, negative, NaN and Infinity all go as 0 (no time:
+/// nothing starts), a positive number as itself. The host stub answers a count of 0 for t === 0, 3 for the absent ask and 5 for others.
+#[test]
+fn child_gate_harness_run_maps_timeout_ms_absent_vs_zero_consistently() {
+    for (i, (ask, want)) in [("undefined", "unread"), ("0", "none"), ("-5", "none"), ("NaN", "none"), ("Infinity", "none"), ("250", "unread")].into_iter().enumerate() {
+        let w = World::new(&format!("native-timeout-{i}"));
+        let fx = format!(
+            "ah.harness.name = function () {{ return 'other'; }};\nvar realRun = ah.harness.run;\nah.harness.run = function (op, args, opts) {{ return realRun(op, args, {ask} === undefined ? {{}} : {{ timeoutMs: {ask} }}); }};\nahHost.harnessRun = function (op, args, t, b) {{ var n = t === 0 ? 0 : t === -1 ? 3 : 5; return JSON.stringify({{ served: true, ok: true, rows: [{{ count: n }}], error: '', absent: false, ran: true, raw: '', status: 0, truncated: false, killed: false, harness: 'other' }}); }};\n"
+        );
+        let out = w.child_stop_with(&fx, Some((r#"{"count":9}"#, 0)));
+        assert_eq!(native_verdict(&w, &out), want, "timeoutMs {ask}: {out}");
+    }
+}
+

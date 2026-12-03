@@ -160,14 +160,15 @@ fn harness_op_is(op: String, program: String, args_json: String) -> rquickjs::Re
 }
 
 /// `harnessRun`: run one read op of the serving harness for a script (see `harness::scriptop::run`). Spends one of the call's
-/// `script.exec_max_calls` host runs; past it, or with a negative / non-finite `timeout_ms`, the op's own bound applies. `bin` (empty:
-/// none) names the declared CLI the script has already chosen.
+/// `script.exec_max_calls` host runs. `timeout_ms`: a NEGATIVE value is the script's "no ask" (the op's own bound applies); 0 or a
+/// non-finite value is an explicit ask for no time, so nothing starts (`scriptop::run`). `bin` (empty: none) names the declared CLI
+/// the script has already chosen.
 fn harness_run(op: String, args: String, timeout_ms: f64, bin: String) -> rquickjs::Result<String> {
     if !super::host::take_exec_budget() {
         return Ok(json!({"served": true, "ok": false, "rows": [], "error": defaults::text("harness.err_script_budget"), "absent": false, "ran": false, "raw": "", "status": null, "truncated": false, "killed": false, "harness": null}).to_string());
     }
     let started = std::time::Instant::now();
-    let asked = (timeout_ms.is_finite() && timeout_ms > 0.0).then_some(timeout_ms as u64);
+    let asked = (timeout_ms >= 0.0 || timeout_ms.is_nan()).then(|| if timeout_ms.is_finite() { timeout_ms as u64 } else { 0 });
     let out = with_settings(|st| {
         let runner = crate::harness::scriptop::ScriptRunner { env: &st.env };
         let call = crate::harness::scriptop::Call { op: &op, args: &args, timeout_ms: asked, bin: Some(bin.as_str()).filter(|b| !b.is_empty()) };
