@@ -2085,6 +2085,7 @@ Registered metric identifiers: `lane_test_block`, `lane_test_lockfree_allowed`, 
 
 **Further registered metrics (each described in full in its `[metric.<name>]` entry in `plugins/anti-hall/engine/defaults/`):**
 
+- `request_env_non_utf8` (counter, labels none, `telemetry.toml`) counts allowlisted environment variables (`request_env.allow`) whose values cannot be forwarded as UTF-8. The capture is flagged incomplete and checks take their failure policy instead of reading the variable as unset.
 - `afk_nostop` (counter; labels `action`; `afk.toml`): No-stop state events (GH #958), by action: set, cleared (owner stop phrase), done (no open work left), held (a Stop held), capped (let through after afk.nostop_max_holds), escalated (the hold after afk.nostop_burst_max in its window), quiet (let through during afk.nostop_quiet_ms).
 - `agent_nudge_snooze_refused` (counter; labels `why`; `agent_nudge.toml`): Snoozes or `other` holds refused (#862), by why: no_progress (no outcome and no commit since the nudge or the last snooze) or capped (the agent already used agent_nudge.budget.snooze_max snoozes).
 - `native_wake_skipped` (counter; labels `reason`; `agent_tracker.toml`): Native wakes not attempted because the target cannot be woken that way (#900), by reason (primary-seat: a send to a Primary seat).
