@@ -93,6 +93,7 @@ mod launcher_parity;
 mod mcp_reaper_job;
 mod mcp_reaper_parity;
 mod harness_seam;
+mod harness_lookup_env;
 mod mem_guard;
 mod mem_restart_e2e;
 mod memory_soak;
