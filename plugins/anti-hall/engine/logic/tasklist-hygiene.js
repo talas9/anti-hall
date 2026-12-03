@@ -274,7 +274,7 @@ function twResume(sp, sid, now) {
   return null;
 }
 
-function twBlock(action, what, instead, extra) { twMetric(action); return { what: what, instead: instead, extra: extra || [] }; }
+function twBlock(action, what, instead, extra) { twMetric(action); return { action: action, what: what, instead: instead, extra: extra || [] }; }
 
 // The PreToolUse rules: a refusal {what, instead, extra} or null (allow).
 function twPre(p, tool, inp) {
@@ -404,9 +404,17 @@ function twPre(p, tool, inp) {
     var size = ah.settings.num('task_window.size_setting'), count = twWindowCount(st, open, now, twAgentRows(p));
     if (liveN[pr.n] === true) { write(); return null; } // already live: the harness answers a duplicate itself
     if (count >= size) {
+      // the harness cannot partly accept a TaskCreate: the task is written to the store as backlog, read back, and only then is the call
+      // denied with the answer that says it IS SAVED. A save that cannot be read back says so instead (nothing is claimed saved).
       if (mine === null || mine.state !== S.blocked) dirty = twSave(st, pr, S.backlog, null, now, live) || dirty;
-      write();
-      return twBlock('block_full', twR('what_full', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_full', { skill: twC('reconcile_skill') }), [twBacklogLine(st)]);
+      var kept = dirty ? twWrite(sp, st) : true;
+      if (kept) {
+        var back = twReadAbs(sp.root + '/' + sp.rel, sid);
+        kept = false;
+        if (back !== null && !back.absent) back.v.tasks.forEach(function (it) { if (it.n === pr.n && it.archived !== true && it.title === pr.title && twWaiting(it)) kept = true; });
+      }
+      if (!kept) { twMetric('save_unverified'); return twBlock('block_full_unsaved', twR('what_full_unsaved', { n: String(pr.n), open: String(count), max: String(size) }), twR('instead_full_unsaved', { n: String(pr.n) })); }
+      return twBlock('block_full', twR('what_full', { n: String(pr.n), k: String(st.tasks.filter(twWaiting).length), open: String(count), max: String(size) }), twR('instead_full', { n: String(pr.n) }), [twBacklogLine(st)]);
     }
     if (ah.settings.bool('task_window.priority_setting')) {
       var top = twTop(st, pr.n);
@@ -511,7 +519,7 @@ function decide(p, opts, event) {
   if (event === 'PreToolUse') {
     var tw = twPre(p, tool, inp);
     if (tw !== null) {
-      var twReason = text.message('block', guard, { what: tw.what, instead: tw.instead, extra: tw.extra, details: tw.extra.length > 0 }, sid);
+      var twReason = text.message('block', guard, { what: tw.what, instead: tw.instead, extra: tw.extra, details: tw.extra.length > 0, detailsKey: tw.action }, sid);
       return { exact: { code: 2, out: text.blockJson(twReason), err: '' } };
     }
     if (mode !== 'block') return 'allow';

@@ -164,7 +164,7 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `task_guard.generic` (skill): open tasks remain unfinished. Why: Open tasks should not be left behind when the session stops. Instead: finish the pending tasks before stopping.
 - `task_window.format` (skill, switch `guards.taskWindow`): task subject "..." is not `T-<n> [P<0-3>] title`. Instead: give the task a subject of the form `T-<n> [P<0-3>] title` (TaskCreate or TaskUpdate subject).
 - `task_window.dup` (skill, switch `guards.taskWindow`): T-... is already "...". Instead: use a free T-<n> number, or update the task that already has this one.
-- `task_window.full` (skill, switch `guards.taskWindow`): window full (.../...): T-... saved to the backlog store. Instead: finish or move a window task first; rewriting the whole list? run ... once.
+- `task_window.full` (skill, switch `guards.taskWindow`): window full (.../...): saved to backlog as T-... (... in backlog). Instead: nothing more: T-... is saved, not lost. Do not retry it.
 - `task_window.order` (skill, switch `guards.taskWindow`): T-... [P...] in the backlog outranks T-... [P...]. Instead: TaskCreate subject="..." first.
 - `task_window.owner` (skill, switch `guards.taskWindow`): task ... goes in progress with no owner. Instead: TaskUpdate taskId=... status=in_progress owner="..."
 - `task_window.blocked` (skill, switch `guards.taskWindow`): ... blocked tasks are already visible in the window: T-... saved to the backlog store as blocked and leaves it. Instead: TaskUpdate taskId=... status=deleted

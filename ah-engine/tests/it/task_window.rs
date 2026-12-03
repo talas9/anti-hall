@@ -325,6 +325,60 @@ fn a_full_window_saves_the_task_to_the_backlog_and_blocks() {
     assert!(!blocked(&s.create("T-∞ Backlog: 1 more (1 P2) · next: T-20 [P2] Later thing · run /anti-hall:tasks-reconcile")));
 }
 
+/// GH #1155: ten creates against a 5-slot window put five in the window and five in the store as backlog; each refusal says the task IS
+/// SAVED (number and backlog count), the store really holds it, and the details file belongs to that refusal.
+#[test]
+fn ten_creates_fill_the_window_and_save_the_rest_to_the_backlog() {
+    let s = Scratch::new("ten");
+    let outs: Vec<String> = (1..=10).map(|n| s.create(&format!("T-{n} [P1] Task {n}"))).collect();
+    for (i, o) in outs.iter().enumerate().take(5) {
+        assert!(!blocked(o), "create {} fits the window: {o}", i + 1);
+    }
+    for (i, o) in outs.iter().enumerate().skip(5) {
+        let n = i + 1;
+        let k = n - 5;
+        assert!(blocked(o) && o.contains(&format!("saved to backlog as T-{n} ({k} in backlog)")), "create {n} answers that it is saved: {o}");
+        assert!(o.contains("not lost"), "{o}");
+    }
+    let st = s.store();
+    let count = |state: &str| st["tasks"].as_array().unwrap().iter().filter(|t| t["state"] == state).count();
+    assert_eq!((count("window"), count("backlog")), (5, 5), "{st}");
+    for n in 6..=10u64 {
+        assert_eq!(item(&st, n)["state"], "backlog");
+        assert_eq!(item(&st, n)["title"], format!("Task {n}"));
+    }
+    // the details file describes this refusal: the backlog line, the saved answer, nothing about blocked tasks or deleting
+    let d = s.details();
+    assert!(d.contains("saved to backlog as T-10 (5 in backlog)") && d.contains("Backlog:"), "{d}");
+    assert!(!d.contains("blocked") && !d.contains("delete"), "no text of another refusal: {d}");
+}
+
+/// GH #1155: one refusal's details file is never overwritten by another refusal of the same guard and session.
+#[test]
+fn a_refusal_keeps_its_own_details_file() {
+    let s = Scratch::new("own-details");
+    five_live(&s);
+    assert!(blocked(&s.create("T-20 [P2] Later thing")));
+    assert!(blocked(&s.create("Fix the login bug")), "a malformed subject is still refused");
+    let dir = s.home().join(".anti-hall/block-details");
+    let files: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
+    assert!(files.iter().any(|f| f.contains("block_full")), "{files:?}");
+    let full = files.iter().find(|f| f.contains("block_full")).unwrap();
+    let body = std::fs::read_to_string(s.home().join(".anti-hall/block-details").join(full)).unwrap();
+    assert!(body.contains("saved to backlog as T-20"), "{body}");
+}
+
+/// GH #1155: the priority rule holds: a new P0 takes a free window slot, a new P2 waits behind a higher-priority backlog task.
+#[test]
+fn a_higher_priority_new_task_still_takes_the_free_slot() {
+    let s = Scratch::new("prio-1155");
+    s.live(&[("1", "T-1 [P1] a", "pending", ""), ("2", "T-2 [P1] b", "pending", ""), ("3", "T-3 [P1] c", "pending", ""), ("4", "T-4 [P1] d", "pending", "")]);
+    s.seed_store(SID, &[(9, 1, "waiting", "backlog")]);
+    assert!(!blocked(&s.create("T-10 [P0] urgent")), "a higher-priority new task is let in");
+    let out = s.create("T-11 [P2] low");
+    assert!(blocked(&out), "{out}");
+}
+
 #[test]
 fn parallel_creates_cannot_overfill_the_window() {
     let s = Scratch::new("race");
@@ -469,7 +523,7 @@ fn a_save_onto_a_done_rows_number_archives_it_and_writes_a_new_row() {
     five_live(&s);
     s.seed_store(SID, &[(20, 0, "Groups re-formation", "done")]);
     let out = s.create("T-20 [P2] Tier system");
-    assert!(blocked(&out) && out.contains("window full (5/5)") && out.contains("rewriting the whole list"), "{out}");
+    assert!(blocked(&out) && out.contains("window full (5/5)") && out.contains("saved to backlog as T-20 (1 in backlog)"), "{out}");
     let st = s.store();
     let live_rows = rows(&st, 20);
     assert_eq!((live_rows.len(), live_rows[0]["title"].as_str(), live_rows[0]["state"].as_str()), (1, Some("Tier system"), Some("backlog")), "{st}");
@@ -625,7 +679,7 @@ fn a_legacy_list_over_the_window_never_deadlocks() {
     assert!(!blocked(&s.update(json!({"taskId": "2", "status": "deleted"}))));
     assert!(!blocked(&s.update(json!({"taskId": "3", "status": "pending"}))));
     let out = s.create("T-16 [P1] New ask");
-    assert!(blocked(&out) && out.contains("tasks-reconcile"), "{out}");
+    assert!(blocked(&out) && out.contains("saved to backlog as T-16"), "{out}");
 }
 
 #[test]

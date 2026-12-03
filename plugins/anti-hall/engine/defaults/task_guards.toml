@@ -2223,12 +2223,20 @@ doc = "The step that clears the number-taken block, as the generated rules refer
 value = "use a free T-<n> number, or update the task that already has this one."
 
 [task_window.what_full]
-doc = "Block: the window is full; `{n}` the task, `{open}` the live window count, `{max}` the window size. The task is already saved in the backlog store."
-value = "window full ({open}/{max}): T-{n} saved to the backlog store."
+doc = "Answer to a create that does not fit the full window (the harness cannot partly accept a TaskCreate, so the call is denied after the task is written to the store and read back); `{n}` the task, `{k}` the backlog count after the save, `{open}` the live window count, `{max}` the window size. The task is saved, not lost."
+value = "window full ({open}/{max}): saved to backlog as T-{n} ({k} in backlog)."
 
 [task_window.instead_full]
-doc = "Do instead when the window is full; `{skill}` the reconcile skill."
-value = "finish or move a window task first; rewriting the whole list? run {skill} once."
+doc = "Do instead when the window is full: nothing, the task is saved (kept under 115 characters so the visible line shows it whole). `{n}` the task."
+value = "nothing more: T-{n} is saved, not lost. Do not retry it."
+
+[task_window.what_full_unsaved]
+doc = "Block: the window is full and the task could NOT be saved to the backlog store (write failed, or the saved row does not read back); `{n}` the task, `{open}` the live window count, `{max}` the window size."
+value = "window full ({open}/{max}): T-{n} could not be saved to the backlog."
+
+[task_window.instead_full_unsaved]
+doc = "Do instead when the full-window save failed; `{n}` the task."
+value = "keep T-{n} in your own notes and create it again when a window slot frees."
 
 [task_window.what_order]
 doc = "Block: a backlog task outranks the new one; `{n}`/`{p}` the new task, `{bn}`/`{bp}` the backlog one."
@@ -2300,7 +2308,7 @@ value = " Then run {skill}: a window slot is free (next: {next})."
 
 [task_window.skill_rules]
 doc = "The task-list rules as the skills state them (tasks-reconcile and handover, Claude and Codex). A test checks that each of those skills holds this text exactly, so the guard and the skills cannot drift. `{size}` is not filled: the skills name the setting."
-value = "Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene): at most `guards.taskWindowSize` (default 5) active tasks, all top priority, plus one backlog line `T-∞ Backlog: …` as the last slot; subjects are `T-<n> [P<0-3>] title` with `n` a stable task number (never renumbered); an in-progress task names its owner; blocked tasks and tasks waiting on the owner are saved in the backlog store, and up to `guards.taskWindowBlockedKeep` (default 2) of them stay visible in the window without taking an active slot, the rest leave it; the full list lives in `.anti-hall/tasks/store/<session>.json`."
+value = "Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene): at most `guards.taskWindowSize` (default 5) active tasks, all top priority, plus one backlog line `T-∞ Backlog: …` as the last slot; subjects are `T-<n> [P<0-3>] title` with `n` a stable task number (never renumbered); an in-progress task names its owner; blocked tasks and tasks waiting on the owner are saved in the backlog store, and up to `guards.taskWindowBlockedKeep` (default 2) of them stay visible in the window without taking an active slot, the rest leave it; the full list lives in `.anti-hall/tasks/store/<session>.json`; a TaskCreate that does not fit the window is saved there as backlog by the guard and answered `saved to backlog as T-<n> (<k> in backlog)` (the call is then denied only because the harness cannot partly accept it; the task is not lost, so do not retry it or edit the store)."
 
 [metric.task_window]
 doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full, block_order, block_owner, block_blocked, blocked_kept, block_drift, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, lock_busy)."
