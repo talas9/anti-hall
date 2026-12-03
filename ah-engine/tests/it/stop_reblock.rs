@@ -10,6 +10,10 @@ impl World {
     fn new(tag: &str) -> Self {
         let home = ah_engine::tmpsweep::scratch("ah-reblock-", tag); // removed when the test process exits
         std::fs::create_dir_all(home.join(".anti-hall/agent-tracker")).unwrap();
+        std::fs::write(
+            home.join(".anti-hall/settings.json"),
+            json!({"script":{"owner_lib_files":["99-live-fixture.js", "99-runtime-fixture.js"]}}).to_string(),
+        ).unwrap();
         Self { home }
     }
     fn write(&self, rel: &str, v: Value) {
@@ -188,6 +192,7 @@ fn refreshed_live_tracker_evidence_overrides_stale_persisted_completion() {
     let lib = w.home.join(".anti-hall/logic/lib");
     std::fs::create_dir_all(&lib).unwrap();
     std::fs::write(lib.join("99-live-fixture.js"), "ah.transcript.trackedAgents = function () { return [{id:'child',state:'running',known:true}]; };").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(ah_engine::defaults::num("script.fingerprint_ttl_ms") + 50));
     assert!(w.stop().contains("decision\\\":\\\"block"));
 }
 #[test]

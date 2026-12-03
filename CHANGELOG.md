@@ -6,6 +6,10 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## Unreleased
+
+- Release libraries load from the release inventory. Existing extra owner modules in `~/.anti-hall/logic/lib/` migrate once into an `owner_lib_files` snapshot in `~/.anti-hall/owner-lib-files.json`, with explicit `script.owner_lib_files` configuration taking precedence. Doctor reports missing listed libraries and modules that are skipped. This applies to Claude/OMC and Codex/OMX installs.
+
 ## 0.308.0
 
 Ships engine 0.3.41. Highlights:

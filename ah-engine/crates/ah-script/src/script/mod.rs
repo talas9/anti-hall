@@ -5,7 +5,7 @@
 //! # Where scripts come from
 //!
 //! `<plugin root>/<script.logic_dir>/<check>.js`, overridden file by file by `<home>/<script.override_dir>/<check>.js`; the
-//! shared helpers named by `script.lib_files` in the `<script.lib_dir>` sub-directory of both (override wins per file name)
+//! shared helpers named by the release inventory and `script.owner_lib_files` in the `<script.lib_dir>` sub-directory (override wins per file name)
 //! are evaluated first, in file-name order. Nothing is compiled in: every call stats the files it would load, and a changed fingerprint (path, size,
 //! modification time) reloads them, so an edit, a plugin update (a new root) or an owner override takes effect on the next
 //! call without a restart.
@@ -40,6 +40,10 @@
 // Discard triage (E3): every `.ok()` / `unwrap_or_default()` in this file is a deliberate keep, for these reasons:
 // - an unreadable optional file or directory is the same as an absent one
 // A failure that must be seen goes through `crate::discard` instead.
+
+mod install_check;
+mod owner_libs;
+pub use install_check::install_check;
 
 pub mod evidence_cache;
 pub mod evidence_walk;
@@ -423,7 +427,7 @@ fn dirs(home: &str) -> Vec<PathBuf> {
         out.push(Path::new(home).join(defaults::text("script.override_dir")));
     }
     if let Some(root) = defaults::root() {
-        out.push(root.join(defaults::text("script.logic_dir")));
+        out.push(root.join(defaults::shipped("script.logic_dir").as_str().unwrap_or_default()));
     }
     out
 }
@@ -443,7 +447,10 @@ fn lib_listing(d: &Path, ext: &str, ttl: std::time::Duration) -> LibListing {
         return l.clone();
     }
     let mut out: LibListing = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(d.join(defaults::text("script.lib_dir"))) {
+    let shipped = shipped_logic_dir().as_deref() == Some(d);
+    let lib_dir = if shipped { defaults::shipped("script.lib_dir").as_str().unwrap_or_default() } else { defaults::text("script.lib_dir") };
+    let ext = if shipped { defaults::shipped("script.ext").as_str().unwrap_or_default() } else { ext };
+    if let Ok(rd) = std::fs::read_dir(d.join(lib_dir)) {
         for e in rd.flatten() {
             let fname = e.file_name().to_string_lossy().to_string();
             if fname.ends_with(ext)
@@ -465,10 +472,19 @@ fn lib_listing(d: &Path, ext: &str, ttl: std::time::Duration) -> LibListing {
 /// call used to list the library directory and stat every lib file (about 40 file operations per check, 15 checks per tool call). An
 /// edited or added lib file is seen within the interval; 0 lists on every call.
 fn lib_fingerprint(ds: &[PathBuf], ext: &str) -> Fingerprint {
+    lib_fingerprint_with_owner(ds, ext, owner_libs::files(ds, ext))
+}
+
+fn lib_fingerprint_read_only(ds: &[PathBuf], ext: &str) -> Fingerprint {
+    lib_fingerprint_with_owner(ds, ext, owner_libs::inspect(ds, ext))
+}
+
+fn lib_fingerprint_with_owner(ds: &[PathBuf], ext: &str, mut owner: std::collections::BTreeSet<String>) -> Fingerprint {
     let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
     let mut libs: std::collections::BTreeMap<String, (PathBuf, u64, u128)> = std::collections::BTreeMap::new();
     let shipped = shipped_logic_dir();
-    let allowed = defaults::list("script.lib_files");
+    let allowed = release_lib_files();
+    owner.extend(allowed.iter().cloned());
     let mut stale: Vec<String> = Vec::new();
     // the shipped directory last, so an override of the same file name wins
     for d in ds.iter().rev() {
@@ -479,7 +495,7 @@ fn lib_fingerprint(ds: &[PathBuf], ext: &str) -> Fingerprint {
             if !listing.is_empty() {
                 let retired = retired_lib_names(ext, ttl);
                 listing.retain(|(n, _)| {
-                    let stale_name = retired.contains(n) && !allowed.contains(&n.as_str());
+                    let stale_name = retired.contains(n) && !owner.contains(n);
                     if stale_name {
                         stale.push(n.clone());
                     }
@@ -487,7 +503,8 @@ fn lib_fingerprint(ds: &[PathBuf], ext: &str) -> Fingerprint {
                 });
             }
         }
-        listing.retain(|(name, _)| allowed.contains(&name.as_str()));
+        let names = if shipped.as_deref() == Some(d.as_path()) { &allowed } else { &owner };
+        listing.retain(|(name, _)| names.contains(name));
         libs.extend(listing);
     }
     if !stale.is_empty() {
@@ -501,7 +518,7 @@ fn lib_fingerprint(ds: &[PathBuf], ext: &str) -> Fingerprint {
 
 /// The shipped logic directory (`script.logic_dir` under the plugin root), when the plugin root is known.
 fn shipped_logic_dir() -> Option<PathBuf> {
-    defaults::root().map(|r| r.join(defaults::text("script.logic_dir")))
+    defaults::root().map(|r| r.join(defaults::shipped("script.logic_dir").as_str().unwrap_or_default()))
 }
 
 /// File names of lib modules the plugin merged into its shipped lib files: the names in their `script.lib_section_marker` lines, as
@@ -511,8 +528,8 @@ fn retired_lib_names(ext: &str, ttl: std::time::Duration) -> std::collections::B
     type Memo = Option<(Vec<(String, (PathBuf, u64, u128))>, std::collections::BTreeSet<String>)>;
     static MEMO: std::sync::Mutex<Memo> = std::sync::Mutex::new(None);
     let Some(shipped) = shipped_logic_dir() else { return Default::default() };
-    let allowed = defaults::list("script.lib_files");
-    let listing: LibListing = lib_listing(&shipped, ext, ttl).into_iter().filter(|(name, _)| allowed.contains(&name.as_str())).collect();
+    let allowed = release_lib_files();
+    let listing: LibListing = lib_listing(&shipped, ext, ttl).into_iter().filter(|(name, _)| allowed.contains(name)).collect();
     if let Some((fp, names)) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
         && *fp == listing
     {
@@ -543,30 +560,109 @@ pub fn stale_lib_overrides(home: &str) -> Vec<(String, PathBuf)> {
     let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
     let retired = retired_lib_names(ext, ttl);
     let shipped = shipped_logic_dir();
-    dirs(home)
-        .into_iter()
+    let ds = dirs(home);
+    let mut allowed = owner_libs::inspect(&ds, ext);
+    allowed.extend(release_lib_files());
+    ds.into_iter()
         .filter(|d| shipped.as_deref() != Some(d.as_path()))
         .flat_map(|d| lib_listing(&d, ext, ttl))
-        .filter(|(n, _)| retired.contains(n) && !defaults::list("script.lib_files").contains(&n.as_str()))
+        .filter(|(n, _)| retired.contains(n) && !allowed.contains(n))
         .map(|(n, (p, ..))| (n, p))
         .collect()
 }
 
-/// Lib files absent from the configured allowlist, in both shipped and owner directories.
-/// Doctor reads a fresh listing so a just-added stray is visible immediately.
-pub fn unlisted_lib_files(home: &str) -> Vec<(String, PathBuf)> {
-    let allowed = defaults::list("script.lib_files");
-    dirs(home)
+/// Names of shipped libraries committed by the release inventory, independent of editable defaults.
+pub fn release_lib_files() -> std::collections::BTreeSet<String> {
+    use crate::mem::{BoundedCache, Spec};
+    static CACHE: std::sync::OnceLock<BoundedCache<PathBuf, std::collections::BTreeSet<String>>> = std::sync::OnceLock::new();
+    let Some(root) = defaults::root() else { return Default::default() };
+    let cache = CACHE.get_or_init(|| {
+        BoundedCache::new(
+            crate::mem::global(),
+            Spec::new("script_release_libs", "script.lib_inventory_cache_soft_bytes", "script.lib_inventory_cache_hard_bytes", "script.lib_inventory_cache_low_water_pct")
+                .with_entries("script.lib_inventory_cache_max_entries"),
+        )
+    });
+    if let Some(files) = cache.get(&root) {
+        return files;
+    }
+    let files = release_lib_files_at(&root);
+    let ttl = defaults::num("script.fingerprint_ttl_ms");
+    if ttl > 0 {
+        cache.insert_with_ttl(root.clone(), files.clone(), library_set_bytes(&root, &files), Some(crate::health::now_ms().saturating_add(ttl)));
+    }
+    files
+}
+
+fn library_set_bytes(path: &Path, files: &std::collections::BTreeSet<String>) -> usize {
+    path.as_os_str().len()
+        + std::mem::size_of_val(files)
+        + files.iter().map(|name| name.capacity() + std::mem::size_of::<(String, PathBuf)>()).sum::<usize>()
+}
+
+fn release_lib_files_at(root: &Path) -> std::collections::BTreeSet<String> {
+    let prefix =
+        Path::new(defaults::shipped("script.logic_dir").as_str().unwrap_or_default()).join(defaults::shipped("script.lib_dir").as_str().unwrap_or_default());
+    crate::release_inventory::read(root)
+        .unwrap_or_else(|error| {
+            crate::discard::note("script_release_inventory", &error.to_string());
+            Vec::new()
+        })
         .into_iter()
-        .flat_map(|dir| lib_listing(&dir, defaults::text("script.ext"), std::time::Duration::ZERO))
-        .filter(|(name, _)| !allowed.contains(&name.as_str()))
+        .filter_map(|path| {
+            let relative = Path::new(&path).strip_prefix(&prefix).ok()?;
+            (relative.components().count() == 1 && path.ends_with(defaults::shipped("script.ext").as_str().unwrap_or_default()))
+                .then(|| relative.to_string_lossy().into_owned())
+        })
+        .collect()
+}
+
+/// Library files absent from their release or owner inventory. Doctor reads a fresh listing.
+pub fn unlisted_lib_files(home: &str) -> Vec<(String, PathBuf)> {
+    let ds = dirs(home);
+    let shipped = shipped_logic_dir();
+    let release = release_lib_files();
+    let mut owner = owner_libs::inspect(&ds, defaults::text("script.ext"));
+    owner.extend(release.iter().cloned());
+    ds.into_iter()
+        .flat_map(|dir| {
+            let allowed = if shipped.as_deref() == Some(dir.as_path()) { &release } else { &owner };
+            lib_listing(&dir, defaults::text("script.ext"), std::time::Duration::ZERO)
+                .into_iter()
+                .filter(|(name, _)| !allowed.contains(name))
+                .collect::<Vec<_>>()
+        })
         .map(|(name, (path, ..))| (name, path))
         .collect()
 }
 
-/// The configured lib file names, comma-joined (what a stale override should be merged into).
+/// Listed release and owner libraries absent from their respective directories.
+pub fn missing_lib_files(home: &str) -> Vec<(String, PathBuf)> {
+    let ds = dirs(home);
+    let shipped = shipped_logic_dir();
+    let release = release_lib_files();
+    let owner = owner_libs::inspect(&ds, defaults::text("script.ext"));
+    let mut missing = Vec::new();
+    for dir in ds {
+        let names = if shipped.as_deref() == Some(dir.as_path()) { &release } else { &owner };
+        for name in names {
+            let lib_dir = if shipped.as_deref() == Some(dir.as_path()) {
+                defaults::shipped("script.lib_dir").as_str().unwrap_or_default()
+            } else {
+                defaults::text("script.lib_dir")
+            };
+            let path = dir.join(lib_dir).join(name);
+            if !path.is_file() {
+                missing.push((name.clone(), path));
+            }
+        }
+    }
+    missing
+}
+
+/// Shipped library names for diagnostics.
 pub fn shipped_lib_names() -> String {
-    defaults::list("script.lib_files").join(", ")
+    release_lib_files().into_iter().collect::<Vec<_>>().join(", ")
 }
 
 /// `file_id` of `path` in logic directory `d`. The shipped directory (the plugin's own files, replaced only by a plugin update) is
@@ -602,10 +698,15 @@ fn cached_file_id(cache: &std::sync::Mutex<Option<IdCache>>, path: &Path, ttl: s
 /// The files a check runs from: the lib files (by name), then its own files (its includes, then its script); `None` when no
 /// script exists for `name`.
 fn resolve(name: &str, home: &str) -> Option<(Fingerprint, Fingerprint)> {
+    let own = resolve_own(name, home)?;
+    Some((lib_fingerprint(&dirs(home), defaults::text("script.ext")), own))
+}
+
+/// Resolve only a check's sources; install verification reuses one read-only library fingerprint.
+fn resolve_own(name: &str, home: &str) -> Option<Fingerprint> {
     let ext = defaults::text("script.ext");
     let ds = dirs(home);
     let script = ds.iter().find_map(|d| script_id(d, &d.join(format!("{name}{ext}"))))?;
-    let libs = lib_fingerprint(&ds, ext);
     let mut fp: Fingerprint = Vec::new();
     // scripts the owner's configuration says this check builds on (`script.includes`: check name to script names), loaded as
     // libraries after the shared helpers and before the check's own script, which may then redefine the entry
@@ -616,7 +717,7 @@ fn resolve(name: &str, home: &str) -> Option<(Fingerprint, Fingerprint)> {
     }
     fp.push(script);
     push_module_parts(&ds, ext, name, &mut fp)?;
-    Some((libs, fp))
+    Some(fp)
 }
 
 /// The extra scripts of shared include `module` (`script.module_parts`), which the engine appends to the module's source: pushed right after
@@ -1523,17 +1624,21 @@ mod stat_cache_tests {
 
     #[test]
     fn the_lib_allowlist_matches_the_release_and_filters_strays_in_any_directory() {
-        let allowed = defaults::list("script.lib_files");
+        let allowed = release_lib_files();
         let shipped = shipped_logic_dir().unwrap();
         let actual: std::collections::BTreeSet<_> =
             lib_listing(&shipped, defaults::text("script.ext"), Duration::ZERO).into_iter().map(|(name, _)| name).collect();
-        assert_eq!(actual, allowed.iter().map(|name| name.to_string()).collect());
-        let logic = crate::tmpsweep::scratch("ah-listed-libs-", "shipped");
+        assert_eq!(actual, allowed);
+        let home = crate::tmpsweep::scratch("ah-listed-libs-", "shipped");
+        let logic = home.join(defaults::text("script.override_dir"));
         let lib = logic.join(defaults::text("script.lib_dir"));
         std::fs::create_dir_all(&lib).unwrap();
-        let listed = lib.join(allowed[0]);
+        let name = allowed.first().unwrap();
+        let listed = lib.join(name);
         std::fs::write(&listed, "var declared = true;").unwrap();
         std::fs::write(lib.join("99-dropped.js"), "throw new Error('stray loaded');").unwrap();
+        let settings = home.join(defaults::text("paths.base_dir")).join(defaults::text("config.settings_file"));
+        std::fs::write(settings, serde_json::json!({"script":{"owner_lib_files":[]}}).to_string()).unwrap();
         let fingerprint = lib_fingerprint(&[logic], defaults::text("script.ext"));
         assert_eq!(fingerprint.iter().map(|(path, ..)| path).collect::<Vec<_>>(), vec![&listed]);
     }
