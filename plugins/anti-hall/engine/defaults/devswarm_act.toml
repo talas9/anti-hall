@@ -40,7 +40,7 @@ doc = "The variable a test harness sets (a colon-separated list of directories) 
 value = "AH_HC_STUB_DIR"
 
 [devswarm_act.hc_guard_path_env]
-doc = "The variable whose directories a bare program name is looked up in: the one setting for the hivecontrol guard, the harness op resolver, the child gate's native probe search and the script host's direct exec (it replaces devswarm_gates.cg_path_env)."
+doc = "The variable whose directories a bare hivecontrol name is looked up in when the guard resolves it."
 value = "PATH"
 
 [devswarm_act.hc_guard_roots]
