@@ -109,6 +109,7 @@ function appendBatch(F, file, raw, now, meta, entryId) {
   const e = entryId || newEntryId(now);
   const rec = { t: 'batch', e, ts: now, raw: String(raw == null ? '' : raw) };
   if (meta && meta.worktree) rec.worktree = String(meta.worktree);
+  if (meta && meta.harness) rec.harness = String(meta.harness); // the producer that decodes this batch on replay
   fsyncAppend(F, file, JSON.stringify(rec) + '\n');
   return e;
 }
@@ -142,7 +143,7 @@ function spill(F, file, raw, now, meta) {
   const out = path.join(dir, e + '.json');
   const fd = F.openSync(out, 'wx');
   try {
-    F.writeSync(fd, JSON.stringify({ e, ts: now, raw: String(raw == null ? '' : raw), worktree: (meta && meta.worktree) || null }));
+    F.writeSync(fd, JSON.stringify({ e, ts: now, raw: String(raw == null ? '' : raw), worktree: (meta && meta.worktree) || null, harness: (meta && meta.harness) || null }));
     F.fsyncSync(fd);
   } finally { F.closeSync(fd); }
   return out;
@@ -205,7 +206,7 @@ function captureRaw(F, file, raw, now, meta, stderrWrite) {
     const out = path.join(os.tmpdir(), lastResortPrefix(file) + e + '.json');
     const fd = F.openSync(out, 'wx');
     try {
-      F.writeSync(fd, JSON.stringify({ e, ts: now, raw: rawStr, worktree: (meta && meta.worktree) || null, wal: path.resolve(file) }));
+      F.writeSync(fd, JSON.stringify({ e, ts: now, raw: rawStr, worktree: (meta && meta.worktree) || null, harness: (meta && meta.harness) || null, wal: path.resolve(file) }));
       F.fsyncSync(fd);
     } finally { F.closeSync(fd); }
     lastResortPath = out;
@@ -222,7 +223,7 @@ function absorbSpill(F, file, now) {
     try {
       const rec = JSON.parse(String(F.readFileSync(p, 'utf8')));
       const already = new Set(allBatchIds(F, file));
-      if (!already.has(rec.e)) appendBatch(F, file, rec.raw, Number.isFinite(rec.ts) ? rec.ts : now, { worktree: rec.worktree }, rec.e);
+      if (!already.has(rec.e)) appendBatch(F, file, rec.raw, Number.isFinite(rec.ts) ? rec.ts : now, { worktree: rec.worktree, harness: rec.harness }, rec.e);
       F.renameSync(p, p + '.absorbed');
       absorbed += 1;
     } catch (e) {
@@ -267,7 +268,7 @@ function pending(F, file) {
   }
   const out = [];
   for (const [e, rec] of batches) {
-    if (!closed.has(e)) out.push({ e, raw: rec.raw, ts: rec.ts, worktree: rec.worktree || null, bytes: rec.raw.length });
+    if (!closed.has(e)) out.push({ e, raw: rec.raw, ts: rec.ts, worktree: rec.worktree || null, bytes: rec.raw.length, harness: typeof rec.harness === 'string' && rec.harness ? rec.harness : null });
   }
   return out;
 }
@@ -294,6 +295,10 @@ function adoptForWorktree(F, home, kind, worktree, selfFile, lockFor) {
     let open;
     try { open = pending(F, file); } catch (_) { continue; }
     if (!open.length || !open.every((b) => b.worktree && b.worktree === String(worktree))) continue;
+    // A harness-tagged open entry belongs to the Rust engine, which reads only
+    // adopted/<its own stem>/. Claiming (renaming) the file would strand it, so
+    // leave the whole file in place for Rust.
+    if (open.some((b) => b.harness)) continue;
     const release = lockFor ? lockFor(path.basename(n, '.ndjson')) : () => {};
     if (!release) continue;
     try {
@@ -309,7 +314,7 @@ function adoptForWorktree(F, home, kind, worktree, selfFile, lockFor) {
     const file = path.join(adoptedDir, c);
     let open;
     try { open = pending(F, file); } catch (_) { continue; }
-    for (const b of open) out.push({ file, e: b.e, raw: b.raw });
+    for (const b of open) out.push({ file, e: b.e, raw: b.raw, harness: b.harness });
   }
   return out;
 }
@@ -327,9 +332,19 @@ function health(F, home, now) {
   let tmpNames = [];
   try { tmpNames = F.readdirSync(os.tmpdir()).filter((n) => n.startsWith('anti-hall-wal-lastresort-')); } catch (_) { tmpNames = []; }
   const out = [];
-  for (const n of names.sort()) {
-    if (!n.endsWith('.ndjson')) continue;
-    const file = path.join(dir, n);
+  // wal/*.ndjson plus claimed files in wal/adopted/<stem>/*.ndjson (a tagged entry
+  // can sit pending there until the Rust engine pulls as that reader).
+  const files = [];
+  for (const n of names.sort()) if (n.endsWith('.ndjson')) files.push(path.join(dir, n));
+  try {
+    const adoptedRoot = path.join(dir, 'adopted');
+    for (const stem of F.readdirSync(adoptedRoot).sort()) {
+      let inner = [];
+      try { inner = F.readdirSync(path.join(adoptedRoot, stem)); } catch (_) { inner = []; }
+      for (const n of inner.sort()) if (n.endsWith('.ndjson')) files.push(path.join(adoptedRoot, stem, n));
+    }
+  } catch (_) { /* no adopted dir */ }
+  for (const file of files) {
     let open;
     try { open = pending(F, file); } catch (e) {
       out.push({ file, pending: null, oldestTs: null, pendingBytes: null, spilled: spillPending(F, file, tmpNames).length, alert: true, reason: 'unreadable (' + ((e && e.code) || e) + ')' });

@@ -16,7 +16,7 @@ Every command accepts `--json`. Read-only commands never change state.
 | `briefing` | `[--root <plugin dir>]` | yes | implemented | A derived inventory of a plugin tree: every registered hook by event with the purpose from its own header comment, the skills, the DevSwarm substrate and the docs map. |
 | `capability-scan` | `[--root <plugin dir>]` | yes | implemented | A read-only gap report: for each opt-in capability of a plugin tree, whether it is shipped and whether it is active on this machine, and how to enable it; prints the JSON report, then one line per capability. |
 | `capacity-hashes` | `[<path>...] [--json]` | yes | implemented | Read-only: print the current sha256 of each file on the capacity-hold trusted-scripts list (dispatch.capacity_hold script.trusted) with its state (trusted, changed, missing), found from the repo root of the current directory; any path given is hashed too, with the entry to paste into the list. The list is never refreshed by itself. |
-| `check` | `<name>` | yes | implemented | Run one built-in check in-process on a hook payload from stdin (used by the parity harness). |
+| `check` | `<name>` | no | implemented | Run one built-in check in-process on a hook payload from stdin, the way the hook path runs it (used by the parity harness). Not read-only: a stateful check keeps its own state and counters in the state directory. |
 | `config` | `[validate <file>\|heal\|set <key> <value> [--check] [--confirmed]\|reset <key> [--confirmed]\|undo <id> [--confirmed]\|apply\|history [--limit <n>] [--key <k>] [--verb <v>]]` | no | implemented | Show the effective config and where each value comes from, validate a config file, or `heal` the plugin's edited defaults (add the settings they lack from the pristine copy, also in a version-controlled checkout); `set` / `reset` write one validated key into the settings.json layer (a registry setting through the settings store, any other shipped key checked against its default's type and bounds; locked keys refused; `set --check` validates only), `undo <id>` restores the value before a history row, `apply` makes a running daemon reload now, and `history` lists the config-history log (every write: ts, who, key, old, new, verb, result); the shipped defaults and the pristine copy are never written. Versions and export are planned (D18, they need the config database). |
 | `coordinator-work-baseline` | `<transcript.jsonl> [--from-line <n>] [--cwd <dir>] [--json]` | yes | implemented | Replay a session transcript's main-thread Bash calls through the coordinator-work classifier and window and print what the guard would have done: calls, work, share as recorded, attempted share with enforcement, would-nudge and would-block counts. |
 | `ctl` | `<ping\|reload\|stop\|status\|profile on [sample\|full] [--for <dur>]\|profile off\|profile status>` | no | implemented | Send a control verb (with its arguments) to the daemon: ping, reload, stop, status, or profile (switch per-check CPU and allocation profiling on for a limited time, off, or report it). |
@@ -16084,6 +16084,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.code_field` | `code` |  |  | The field of a warning object that holds its code (a warning may be a plain string or an object). |
 | `harness.count_field` | `count` |  |  | The row field of a derived count op (derive = { op, count_rows = true }). |
 | `harness.default_timeout_ms` | `15000` |  | ms | Timeout of an op whose harness file names none. |
+| `harness.derive_in_record` | `record` |  |  | The derive script's input field that holds the row mapped by the harness's [record] table. |
+| `harness.derive_in_row` | `row` |  |  | The derive script's input field that holds the host row as read (only the fields the host had). |
+| `harness.derive_in_words` | `words` |  |  | The derive script's input field that holds the harness's [record_words] table. |
 | `harness.dir` | `harness` |  |  | The subdirectory of engine/defaults/ (and of engine/defaults.pristine/) that holds one mapping file per host. |
 | `harness.err_argv_empty` | `{file}: op {op}: argv is empty` |  |  | An op with no argv (and neither unavailable nor derived). Placeholders: {file}, {op}. |
 | `harness.err_auto_kind` | `op {op}: the automatic kind {kind} may not reach it` |  |  | An op an automatic kind may not reach. Placeholders: {op}, {kind}. |
@@ -16126,6 +16129,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_passthrough` | `op {op}: passthrough arguments are not allowed for this op` |  |  | Passthrough arguments for an op the safety table does not allow them on. Placeholder: {op}. |
 | `harness.err_placeholder` | `{file}: op {op}: argv element {elem} mixes a placeholder with text (a placeho...` |  |  | An argv element that mixes a placeholder with text. Placeholders: {file}, {op}, {elem}. |
 | `harness.err_regex` | `{file}: {at}: bad regular expression: {detail}` |  |  | A regular expression that does not compile. Placeholders: {file}, {at}, {detail}. |
+| `harness.err_row_not_object` | ``{path}`: every row must be an object` |  |  | A strict mapping whose rows list holds an element that is not an object (null, a number, a string, a list). Placeholders: {path}. |
 | `harness.err_rows_not_list` | ``{path}`: `{key}` is present but is not a list` |  |  | A rows path whose field is present but is not a list. Placeholders: {path}, {key}. |
 | `harness.err_source` | `{file}: op {op}: parse source {source} is not a declared [sources] entry` |  |  | A sqlite parse that names no declared source. Placeholders: {file}, {op}, {source}. |
 | `harness.err_sql` | `source {source}: {detail}` |  |  | A source read that failed. Placeholders: {source}, {detail}. |
@@ -16151,7 +16155,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.field_source_branch` | `source_branch` |  |  | The uniform identity field (ah.harness.identity) that holds the source branch of the caller's workspace. |
 | `harness.field_workspace_id` | `workspace_id` |  |  | The uniform identity field (ah.harness.identity) that holds the caller's own workspace id: what a child workspace may act on. |
 | `harness.file_ext` | `.toml` |  |  | The extension of a harness mapping file. |
-| `harness.fill_sections` | `sources, record` |  |  | The top-level harness-file sections whose missing keys an edited or last-known-good harness file takes from its pristine twin on load (purely additive data, so a pre-upgrade edited file still gets the new entries). Every other section (ops, guards, detect, legacy, ...) is the owner's as written: a key the owner deleted there stays deleted. The trust hash of a filled file covers the filled values too. |
+| `harness.fill_sections` | `sources, record, record_words` |  |  | The top-level harness-file sections whose missing keys an edited or last-known-good harness file takes from its pristine twin on load (purely additive data, so a pre-upgrade edited file still gets the new entries). Every other section (ops, guards, detect, legacy, ...) is the owner's as written: a key the owner deleted there stays deleted. The trust hash of a filled file covers the filled values too. |
 | `harness.forward_deny` | `8 items` |  |  | Glob patterns (`*` = any run) of environment names the harness seam never adds to the request-environment allowlist, whatever a harness file declares: secret-shaped names. Names in request_env.presence_only are dropped as well. Only a trusted harness file contributes names at all. |
 | `harness.guard_cli_key` | `cli_verbs` |  |  | The [guards] key that names the CLI verbs a guarded command starts with. |
 | `harness.guard_flag_keys` | `consuming_read_safe_flags, value_flags` |  |  | The [guards] keys whose entries must be flags (a word starting with a dash): the safe flags of a consuming read and the flags that take a separate value. |
@@ -16177,12 +16181,15 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.path_env` | `PATH` |  |  | The search-path variable a harness CLI name is looked up on. |
 | `harness.probe_cache_file` | `harness/probe-cache.json` |  |  | The capability-probe cache (keyed on the resolved CLI path, its mtime and size), relative to the engine state directory. |
 | `harness.probe_timeout_ms` | `5000` |  | ms | Timeout of a capability probe. |
+| `harness.record_derive_fn` | `deriveRecord` |  |  | The entry function of a harness derive script: it takes {record, row, words} and answers the uniform fields the mapping alone cannot (lifecycle, is_primary, ...). |
 | `harness.record_derive_key` | `lifecycle_derive` |  |  | The [record] entry that names a derive script instead of a host field. |
 | `harness.record_map_name` | `record` |  |  | The parse map name that means: use this harness's [record] table. |
+| `harness.record_role_key` | `is_primary` |  |  | The record field that carries the role answer: the derive script's output key, and the mapped key a derive script overrides. |
 | `harness.role_child` | `child` |  |  | The role name a caller inside a child workspace reports (ah.harness.role). |
 | `harness.role_primary` | `primary` |  |  | The role name the Primary (and any caller no harness serves) reports (ah.harness.role). |
 | `harness.role_unresolved` | `unresolved` |  |  | The role name when a harness requires lookup evidence that is unavailable. |
 | `harness.schema_version` | `1` |  |  | The harness file format version this engine reads; a file declaring another version is rejected (and falls back to its twin). |
+| `harness.script_dir` | `harness/` |  |  | The script-name prefix of a harness derive script (engine/logic/harness/<stem>.js is the script `harness/<stem>`). |
 | `harness.shell_bins` | `36 items` |  |  | Program names never accepted as a harness CLI, compared case-insensitively: shells and interpreters run their arguments as code, so a harness file naming one (or an override / saved path resolving to one) could run anything. A harness file whose [harness.bin].name is one of these is rejected; a resolved CLI path with one of these names is skipped. |
 | `harness.state_loaded` | `loaded` |  |  | The state word of a harness that loaded. |
 | `harness.state_off` | `off` |  |  | The state word of a harness that is off. |
@@ -16876,6 +16883,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `regex_scratch_trim_freed_bytes` | counter | bytes |  | Accounting bytes the regex cache stopped reporting because of trims: the reported weight of the trimmed patterns before minus after (a trimmed pattern reports the estimate until its searches are measured). |
 | `regex_scratch_trims` | counter | patterns |  | Cached `ah.re.*` patterns whose lazy-DFA scratch was dropped on a memory shrink or recycle (mem.regex_trim_scratch) instead of evicting the pattern. |
 | `rejected_peers` | counter | connections |  | Connections dropped because the peer uid was not ours. |
+| `request_env_non_utf8` | counter | variables |  | Captures where an allowlisted environment variable (request_env.allow) held a value that is not UTF-8: it cannot be forwarded, so the capture is flagged incomplete and the checks take their failure policy instead of reading it as unset. |
 | `requests` | counter | requests |  | Requests the daemon handled, any type. |
 | `rss_kb` | gauge | KB |  | Resident set of the daemon, sampled when status or metrics is read. |
 | `rule_hits` | counter | matches | action | Regex rule matches, by action (deny, warn, context). |

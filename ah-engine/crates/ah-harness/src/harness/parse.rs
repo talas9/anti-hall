@@ -164,7 +164,14 @@ pub fn parse(f: &File, p: &Parse, stdout: &str) -> Result<Parsed, String> {
                 return Err(defaults::render("harness.err_ok_not_bool", &[("path", &k)]));
             }
             let rows = match p.rows.as_deref() {
-                Some(r) if p.strict_rows => at_checked(&doc, r)?,
+                Some(r) if p.strict_rows => {
+                    let rows = at_checked(&doc, r)?;
+                    // a strict row is an object: `[null]` or a scalar is a malformed answer, never an all-null message
+                    if rows.iter().any(|row| !row.is_object()) {
+                        return Err(defaults::render("harness.err_row_not_object", &[("path", &r)]));
+                    }
+                    rows
+                }
                 Some(r) => at(&doc, r),
                 None => Vec::new(),
             };
@@ -224,6 +231,17 @@ mod tests {
             assert!(parse(&file(), &json, empty).unwrap().rows.is_empty(), "{empty}");
         }
         assert_eq!(parse(&file(), &json, r#"{"result":{"messages":[{"id":1}]}}"#).unwrap().rows.len(), 1);
+    }
+
+    #[test]
+    fn a_strict_mapping_refuses_a_non_object_row_while_lenient_keeps_it() {
+        crate::defaults::init().unwrap();
+        let strict: Parse = toml::from_str("format = \"json\"\nstrict_rows = true\nrows = \"result.messages[]\"").unwrap();
+        for bad in [r#"{"result":{"messages":[null]}}"#, r#"{"result":{"messages":[1]}}"#, r#"{"result":{"messages":["x"]}}"#, r#"{"result":{"messages":[{"id":1},null]}}"#, r#"{"result":{"messages":[[]]}}"#] {
+            assert!(parse(&file(), &strict, bad).is_err(), "{bad}");
+        }
+        let lenient: Parse = toml::from_str("format = \"json\"\nrows = \"result.messages[]\"").unwrap();
+        assert_eq!(parse(&file(), &lenient, r#"{"result":{"messages":[null]}}"#).unwrap().rows.len(), 1);
     }
 
     #[test]

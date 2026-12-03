@@ -7,7 +7,6 @@ use std::fs;
 
 /// (file suffix, why the process environment is the right one there).
 const ALLOW: &[(&str, &str)] = &[
-    ("src/meshw/orphan.rs", "the one-shot mesh orphan classifier snapshots its CLI invocation environment, not a hook request"),
     ("src/web/manage.rs", "the CLI configuration writer records the actor of its own process in history"),
     ("src/refresh/devswarm_compat.rs", "the refresh command probes the installed DevSwarm from its own CLI environment"),
     ("src/operator/sweep.rs", "the installer sweep is a one-shot operator command; its child commands inherit the caller environment"),
@@ -45,10 +44,6 @@ const ALLOW: &[(&str, &str)] = &[
         "src/meshw/mod.rs",
         "the `ah-engine mesh` command-line process (D45 stage 2): it stands in for `node devswarm.js`, whose context is its own process environment, home and cwd; the daemon is not involved",
     ),
-    (
-        "src/meshw/verify.rs",
-        "the detached background checker (`ah-engine mesh --verify`, its own process): its environment is the home it was launched with, handed to the Node check it compares against (D45)",
-    ),
     ("src/cfgstore.rs", "integer `AH_ENGINE_*` engine tunables only (test `only_engine_tunables_read_the_process_environment`)"),
     (
         "src/checks/jsport/date.rs",
@@ -65,10 +60,6 @@ const ALLOW: &[(&str, &str)] = &[
     (
         "src/envsnap.rs",
         "`env_snapshot`, moved down from `ops` (#848): the operator command-line tools' one-shot processes, whose own environment IS the caller's, snapshotted once at the command line (the daemon is not involved, D76)",
-    ),
-    (
-        "src/meshw/simple.rs",
-        "the detached `ah-engine mesh --verify` checker (same process as meshw/verify.rs): the real home it hands to the Node check it compares against",
     ),
     (
         "src/checks/agent_scan/tests.rs",
@@ -119,20 +110,12 @@ const ALLOW: &[(&str, &str)] = &[
         "`ah-engine devswarm wake-watch`, the idle-wake Monitor's own command-line process (run by `dswire/cli.rs`): the settings chain reads the Monitor's environment, as the Node watcher reads `process.env`; the daemon is not involved (D76)",
     ),
     (
-        "src/wakew/stale.rs",
-        "`stale_line`, run by the `ah-engine devswarm wake-watch` Monitor process (see `wakew/mod.rs`): the home variable of that process locates the version-independent watcher shim named in the stale-version line; the daemon is not involved",
-    ),
-    (
         "src/script/tests.rs",
         "the scripted-check unit tests (`#[cfg(test)] mod tests` in script/mod.rs, a file of its own so the scan's `#[cfg(test)]` cut does not apply): the test process's wall-clock headroom `AH_TEST_TIME_SCALE`, which CI sets",
     ),
     (
         "src/ghrt/ready.rs",
         "`workspace_owns`, the GitHub poller (daemon background duty, no request): locates the DevSwarm app database from the engine process's own environment, like the DevSwarm layer's startup in `dswire/mod.rs`; `github_rt.ready_app_db` overrides it",
-    ),
-    (
-        "src/meshw/union.rs",
-        "`provenance_of_process`, for the engine's own mesh reads that no request drives (reconcile, live and wake probes): the settings file under the home plus this process's own environment are that read's settings; every request-driven read takes the request's `Settings` through `provenance_of` instead (GH #429)",
     ),
     (
         "src/capcore.rs",
