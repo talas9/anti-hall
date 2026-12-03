@@ -7,7 +7,6 @@ use std::fs;
 
 /// (file suffix, why the process environment is the right one there).
 const ALLOW: &[(&str, &str)] = &[
-    ("src/meshw/orphan.rs", "the one-shot mesh orphan classifier snapshots its CLI invocation environment, not a hook request"),
     ("src/web/manage.rs", "the CLI configuration writer records the actor of its own process in history"),
     ("src/refresh/devswarm_compat.rs", "the refresh command probes the installed DevSwarm from its own CLI environment"),
     ("src/operator/sweep.rs", "the installer sweep is a one-shot operator command; its child commands inherit the caller environment"),
