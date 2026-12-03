@@ -72,7 +72,8 @@ fn resolve_in(prog: &str, path: Option<&str>, shims: &[&str], candidates: &[&str
     candidates.iter().find(|c| is_exec(c)).map_or_else(|| prog.to_string(), |c| (*c).to_string())
 }
 
-fn is_exec(path: &str) -> bool {
+/// Whether `path` is a regular file with an execute bit.
+pub fn is_exec(path: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
@@ -96,15 +97,38 @@ pub fn apply_git_env(cmd: &mut Command) {
 }
 
 /// The process groups of the helpers running now, so a daemon that exits takes them down instead of orphaning them.
-static RUNNING: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+/// Each entry is `(group id, registration token)`: the token is unique per registration, so the cleanup that follows a reap can
+/// remove only its OWN entry, never a newer helper that was registered under the same (reused) group id.
+static RUNNING: std::sync::Mutex<Vec<(u32, u64)>> = std::sync::Mutex::new(Vec::new());
 
-fn running() -> std::sync::MutexGuard<'static, Vec<u32>> {
+/// The next registration token (never repeats within a process).
+static NEXT_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn running() -> std::sync::MutexGuard<'static, Vec<(u32, u64)>> {
     RUNNING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Register `pid` as a running helper group; the returned token is what [`release`] removes.
+fn register(pid: u32) -> u64 {
+    let token = NEXT_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    running().push((pid, token));
+    token
+}
+
+/// Remove the registration `token` made, and nothing else: after a reap the pid may already belong to a newer helper's entry.
+fn release(token: u64) {
+    running().retain(|(_, t)| *t != token);
+}
+
+/// Drop `pid` from the registry. Called BEFORE the leader is reaped: [`kill_all`] signals under the same lock, so after this returns
+/// it can never signal a group whose id the reap has freed for reuse.
+fn unregister(pid: u32) {
+    running().retain(|(p, _)| *p != pid);
 }
 
 /// Kill the process group of every helper still running (the daemon is exiting: nobody will wait for them).
 pub fn kill_all() {
-    for pid in running().drain(..) {
+    for (pid, _) in running().drain(..) {
         // SAFETY: killpg only sends a signal; each id is a group we spawned as its own leader and have not reaped.
         unsafe {
             libc::killpg(pid as libc::pid_t, libc::SIGKILL);
@@ -114,12 +138,18 @@ pub fn kill_all() {
 
 /// Collect a helper's output: at most `mem.proc_output_max_bytes` are kept (the cut is marked with `mem.proc_output_marker`); the
 /// rest is read and dropped so the helper never blocks on a full pipe and the daemon never holds an unbounded buffer.
-fn drain(r: impl Read + Send + 'static) -> mpsc::Receiver<(Vec<u8>, bool)> {
-    drain_capped(r, defaults::num("mem.proc_output_max_bytes") as usize, defaults::text("mem.proc_output_marker").as_bytes().to_vec())
+fn drain(r: impl Read + Send + 'static) -> mpsc::Receiver<Drained> {
+    let (tx, rx) = mpsc::channel();
+    drain_core(r, defaults::num("mem.proc_output_max_bytes") as usize, defaults::text("mem.proc_output_marker").as_bytes().to_vec(), move |b, clean, cut| {
+        crate::discard::harmless(tx.send((b, clean, cut))); // keep: the receiver is gone; nobody is waiting for the result
+    });
+    rx
 }
 
-fn drain_capped(mut r: impl Read + Send + 'static, cap: usize, marker: Vec<u8>) -> mpsc::Receiver<(Vec<u8>, bool)> {
-    let (tx, rx) = mpsc::channel();
+/// What a drain thread hands back: the kept bytes (marker included when cut), whether the pipe read cleanly, whether output was cut.
+type Drained = (Vec<u8>, bool, bool);
+
+fn drain_core(mut r: impl Read + Send + 'static, cap: usize, marker: Vec<u8>, send: impl FnOnce(Vec<u8>, bool, bool) + Send + 'static) {
     let chunk_len = defaults::num("io.chunk_bytes") as usize;
     std::thread::spawn(move || {
         let (mut b, mut chunk, mut cut, mut clean) = (Vec::new(), vec![0u8; chunk_len], false, true);
@@ -141,9 +171,8 @@ fn drain_capped(mut r: impl Read + Send + 'static, cap: usize, marker: Vec<u8>) 
         if cut {
             b.extend_from_slice(&marker);
         }
-        crate::discard::harmless(tx.send((b, clean))); // keep: the receiver is gone; nobody is waiting for the result
+        send(b, clean, cut);
     });
-    rx
 }
 
 /// True once the child has exited, without reaping it (it stays a zombie until `wait`, so its pid cannot be reused yet).
@@ -173,6 +202,7 @@ fn kill_group(child: &mut std::process::Child) {
     unsafe {
         libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
     }
+    unregister(child.id()); // before the reap: the registry never names a reaped group
     crate::discard::harmless(child.kill()); // keep: reaping or draining a child or thread that already ended
     crate::discard::harmless(child.wait()); // keep: reaping or draining a child or thread that already ended
 }
@@ -191,7 +221,56 @@ pub fn run(cmd: Command, what: &str, timeout: Duration, poll: Duration) -> Resul
 ///
 /// # Errors
 /// See [`Error`].
-pub fn run_with_stdin(mut cmd: Command, stdin: Stdio, what: &str, timeout: Duration, poll: Duration) -> Result<Output, Error> {
+pub fn run_with_stdin(cmd: Command, stdin: Stdio, what: &str, timeout: Duration, poll: Duration) -> Result<Output, Error> {
+    run_inner(cmd, stdin, what, Limit::After(timeout), poll).map(|c| c.output)
+}
+
+/// [`run`] against ONE absolute `deadline`: nothing that finishes after it is accepted. The wait never sleeps past it, expiry is
+/// checked before the exit (a child that ends after the deadline is a timeout, its group killed), and the output is read only
+/// until the deadline (no grace past it), so a run that completes late is [`Error::Timeout`] and a pipe still open at the deadline
+/// is [`Error::Unread`], never a short answer.
+///
+/// # Errors
+/// See [`Error`].
+pub fn run_by(cmd: Command, what: &str, deadline: Instant, poll: Duration) -> Result<Output, Error> {
+    run_by_flagged(cmd, what, deadline, poll).map(|c| c.output)
+}
+
+/// [`run_by`] that also reports whether either stream was cut at the process cap.
+///
+/// # Errors
+/// See [`Error`].
+pub fn run_by_flagged(cmd: Command, what: &str, deadline: Instant, poll: Duration) -> Result<Captured, Error> {
+    // a deadline already spent starts nothing; the same Instant then rules spawn, wait and output collection
+    if Instant::now() >= deadline {
+        return Err(Error::Timeout);
+    }
+    run_inner(cmd, Stdio::null(), what, Limit::By(deadline), poll)
+}
+
+/// A finished run with the truncation flags its drains kept: the cut is marked in-band, but a marker that fits under a caller's own
+/// cap must not be mistaken for complete output.
+pub struct Captured {
+    /// The run's status and (possibly marker-ended) streams.
+    pub output: Output,
+    /// Stdout was cut at the process cap.
+    pub stdout_cut: bool,
+    /// Stderr was cut at the process cap.
+    pub stderr_cut: bool,
+}
+
+/// How long a run may take: a duration counted from the start of its wait, or an absolute deadline that nothing may pass.
+#[derive(Clone, Copy)]
+enum Limit {
+    After(Duration),
+    By(Instant),
+}
+
+fn run_inner(mut cmd: Command, stdin: Stdio, what: &str, limit: Limit, poll: Duration) -> Result<Captured, Error> {
+    // a duration too long to be added to an Instant has no deadline that could be kept: refused before anything starts, never a panic
+    if matches!(limit, Limit::After(t) if Instant::now().checked_add(t).is_none()) {
+        return Err(Error::Timeout);
+    }
     apply_git_env(&mut cmd);
     cmd.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
     let mut child = match cmd.spawn() {
@@ -208,33 +287,58 @@ pub fn run_with_stdin(mut cmd: Command, stdin: Stdio, what: &str, timeout: Durat
     };
     let (out, err) = (drain(out), drain(err));
     let pid = child.id();
-    running().push(pid);
-    let r = wait_out(&mut child, out, err, what, timeout, poll);
-    running().retain(|p| *p != pid);
+    let token = register(pid);
+    // a panic in the wait must not leave the group running and registered: it is killed, reaped and unregistered, then the panic goes on
+    let waited = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wait_out(&mut child, out, err, what, limit, poll)));
+    let r = match waited {
+        Ok(r) => r,
+        Err(payload) => {
+            kill_group(&mut child);
+            release(token);
+            std::panic::resume_unwind(payload);
+        }
+    };
+    release(token); // by token: the reap above may have freed `pid` for a newer helper that registered under it
     r
 }
 
 fn wait_out(
     child: &mut std::process::Child,
-    out: mpsc::Receiver<(Vec<u8>, bool)>,
-    err: mpsc::Receiver<(Vec<u8>, bool)>,
+    out: mpsc::Receiver<Drained>,
+    err: mpsc::Receiver<Drained>,
     what: &str,
-    timeout: Duration,
+    limit: Limit,
     poll: Duration,
-) -> Result<Output, Error> {
-    let start = Instant::now();
+) -> Result<Captured, Error> {
+    let (end, strict) = match limit {
+        Limit::After(t) => match Instant::now().checked_add(t) {
+            Some(at) => (at, false),
+            None => {
+                // refused up front in `run_inner`; only a clock that moved since then lands here: the child is not left running
+                kill_group(child);
+                return Err(Error::Timeout);
+            }
+        },
+        Limit::By(at) => (at, true),
+    };
+    let timeout = end.saturating_duration_since(Instant::now());
     crate::deadline::beat_for(timeout); // a bounded run: the daemon is working on its request until it ends or is killed
+    let expired = |child: &mut std::process::Child| {
+        kill_group(child);
+        crate::discard::note("proc_timeout", &defaults::render("msg.log_proc_timeout", &[("what", &what), ("ms", &timeout.as_millis())]));
+        Err(Error::Timeout)
+    };
     // The exit is observed WITHOUT reaping (waitid + WNOWAIT): until the child is reaped its pid, and so its group id, stays
     // reserved, so every killpg below hits our group or nothing, never an unrelated group that reused the number (P2-5).
     loop {
+        // a strict run is over at its deadline whether or not the child has ended by now: a late finish is not accepted
+        if strict && Instant::now() >= end {
+            return expired(child);
+        }
         match exited(child.id()) {
             Ok(true) => break,
-            Ok(false) if start.elapsed() < timeout => std::thread::sleep(poll),
-            Ok(false) => {
-                kill_group(child);
-                crate::discard::note("proc_timeout", &defaults::render("msg.log_proc_timeout", &[("what", &what), ("ms", &timeout.as_millis())]));
-                return Err(Error::Timeout);
-            }
+            Ok(false) if Instant::now() < end => std::thread::sleep(if strict { poll.min(end.saturating_duration_since(Instant::now())) } else { poll }),
+            Ok(false) => return expired(child),
             Err(e) => {
                 kill_group(child);
                 return Err(Error::Wait(e));
@@ -243,14 +347,22 @@ fn wait_out(
     }
     // the output is collected until the pipe closes within what is left of the timeout (never less than the grace), as Node's
     // spawnSync bounds the whole run by its timeout: a pipe a helper of the command closes late must not turn a finished
-    // command's output into an unread one (live2 684f526, ported onto this runner)
-    let until = Instant::now() + timeout.saturating_sub(start.elapsed()).max(defaults::millis("proc.read_grace_ms"));
-    let collect = |rx: &mpsc::Receiver<(Vec<u8>, bool)>| rx.recv_timeout(until.saturating_duration_since(Instant::now())).ok().filter(|(_, clean)| *clean);
+    // command's output into an unread one (live2 684f526, ported onto this runner). A strict run gets no grace past its deadline.
+    let until = if strict { end } else { end.max(Instant::now() + defaults::millis("proc.read_grace_ms")) };
+    let collect = |rx: &mpsc::Receiver<Drained>| rx.recv_timeout(until.saturating_duration_since(Instant::now())).ok().filter(|(_, clean, _)| *clean);
     match (collect(&out), collect(&err)) {
-        (Some((stdout, _)), Some((stderr, _))) => match child.wait() {
-            Ok(status) => Ok(Output { status, stdout, stderr }),
-            Err(e) => Err(Error::Wait(e)),
-        },
+        (Some((stdout, _, stdout_cut)), Some((stderr, _, stderr_cut))) => {
+            // expiry is decided, and the group signalled, while the leader is still UNREAPED (its pid and group id are reserved);
+            // the reap comes last
+            if strict && Instant::now() >= end {
+                return expired(child);
+            }
+            unregister(child.id()); // before the reap, as in kill_group
+            match child.wait() {
+                Ok(status) => Ok(Captured { output: Output { status, stdout, stderr }, stdout_cut, stderr_cut }),
+                Err(e) => Err(Error::Wait(e)),
+            }
+        }
         _ => {
             // a process the child left behind holds a pipe: take the group down so it cannot outlive the call
             kill_group(child);
@@ -263,6 +375,34 @@ fn wait_out(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn drain_capped(r: impl Read + Send + 'static, cap: usize, marker: Vec<u8>) -> mpsc::Receiver<(Vec<u8>, bool)> {
+        let (tx, rx) = mpsc::channel();
+        drain_core(r, cap, marker, move |b, clean, _cut| {
+            crate::discard::harmless(tx.send((b, clean))); // keep: the receiver is gone; nobody is waiting for the result
+        });
+        rx
+    }
+
+    #[test]
+    fn the_cleanup_after_a_reap_removes_only_its_own_registration_never_a_newer_one_under_the_reused_pid() {
+        let pid = u32::MAX - 7; // not a real group: nothing here ever signals it
+        let old = register(pid);
+        unregister(pid); // the pre-reap removal
+        let newer = register(pid); // the pid was reused by a newer helper
+        release(old); // the first run's post-reap cleanup
+        assert!(running().contains(&(pid, newer)), "the newer helper stays registered");
+        release(newer);
+        assert!(!running().iter().any(|(p, _)| *p == pid));
+    }
+
+    #[test]
+    fn a_duration_too_long_for_an_instant_is_refused_before_anything_starts_never_a_panic() {
+        let f = crate::testtmp::path(format!("ah-proc-overflow-{}", std::process::id()));
+        let r = run(sh(&format!("touch {}", f.display())), "test", Duration::MAX, Duration::from_millis(5));
+        assert!(matches!(r, Err(Error::Timeout)), "{r:?}");
+        assert!(!f.exists(), "nothing was spawned");
+    }
 
     fn sh(script: &str) -> Command {
         let mut c = Command::new("/bin/sh");
@@ -390,6 +530,53 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(1500));
         assert!(!marker.exists(), "the grandchild survived the timeout");
+    }
+
+    #[test]
+    fn a_run_by_deadline_accepts_nothing_that_finishes_after_it_and_kills_the_group() {
+        // finding 1: one absolute deadline; a late finish is a timeout (never an answer), a held pipe is unread with no grace past it
+        let marker = crate::testtmp::path(format!("ah-proc-by-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_file(&marker));
+        let poll = Duration::from_millis(5);
+        let t = Instant::now();
+        let late = run_by(sh(&format!("(sleep 1; touch '{}') & sleep 0.4; echo late", marker.display())), "test", t + Duration::from_millis(150), poll);
+        assert!(matches!(late, Err(Error::Timeout)), "{late:?}");
+        assert!(t.elapsed() < Duration::from_millis(900), "{:?}", t.elapsed());
+        std::thread::sleep(Duration::from_millis(1300));
+        assert!(!marker.exists(), "the group was killed at the deadline");
+        let ok = run_by(sh("echo fine"), "test", Instant::now() + Duration::from_secs(10), poll).unwrap();
+        assert_eq!(String::from_utf8_lossy(&ok.stdout).trim(), "fine");
+        let t = Instant::now();
+        let held = run_by(sh("(exec sleep 30) & echo partial"), "test", t + Duration::from_millis(400), poll);
+        assert!(matches!(held, Err(Error::Unread)), "{held:?}");
+        assert!(t.elapsed() < Duration::from_millis(1500), "no read grace past the deadline: {:?}", t.elapsed());
+        let spent = run_by(sh("echo never"), "test", Instant::now(), poll);
+        assert!(matches!(spent, Err(Error::Timeout)), "an already-passed deadline accepts no run: {spent:?}");
+    }
+
+    #[test]
+    fn the_registry_entry_is_gone_before_the_leader_is_reaped() {
+        // the registry lock is held, so kill_group can reach neither its reap nor its return until it is released: while it blocks
+        // the child is still an unreaped zombie (waitid sees it), and once it ends the entry is gone and the child is reaped
+        let mut c = sh("sleep 30");
+        c.process_group(0);
+        let child = c.spawn().unwrap();
+        let pid = child.id();
+        let guard = {
+            let mut g = running();
+            g.push((pid, 0)); // token 0 is never issued
+            g
+        };
+        let t = std::thread::spawn(move || {
+            let mut child = child;
+            kill_group(&mut child);
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(matches!(exited(pid), Ok(true)), "still unreaped while the registry removal waits");
+        drop(guard);
+        t.join().unwrap();
+        assert!(!running().iter().any(|(p, _)| *p == pid), "entry removed");
+        assert!(exited(pid).is_err(), "reaped after the removal");
     }
 
     #[test]
