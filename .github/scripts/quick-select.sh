@@ -1,85 +1,56 @@
 #!/usr/bin/env bash
-# Decides what the pull-request quick tier (ah-engine.yml, jobs `select` and `quick`) must run, from the list of changed files.
+# Decides whether the pull-request quick tier (ah-engine.yml, jobs `select` and `quick`) runs its tests, from the changed files.
 #
 # Usage: quick-select.sh <changed-files>   (one path per line, repo-relative; renames list both names; "-" reads stdin)
 # Output (key=value lines, appended to $GITHUB_OUTPUT when it is set, always printed):
-#   crates=true|false   run the unit / lib / per-crate integration tests of the selected packages
-#   filter=<expr>       the nextest filterset for those packages (empty when crates=false)
-#   it=true|false       run the `it` integration binary (split over three partitions by the workflow)
-#   reason=<text>       one line saying why
+#   run=true|false   run the quick tests at all
+#   filter=<expr>    the nextest filterset: the root package (its lib, its test binaries and `it`), from `cargo metadata`; empty when run=false
+#   reason=<text>    one line saying why
 #
-# Package names come from `cargo metadata`, never from a list kept here. The filterset is ANDed by nextest with the profile's
-# own default-filter, so the quick profile's exclusions still apply. The workflow runs it with `--workspace`: without it nextest
-# sees only the root package, and package(<crate>) would select nothing.
-#
-# What a change selects:
-#   ah-engine/crates/<dir>/**            the package living in that dir (its own tests); a crate's Cargo.toml also runs `it`
-#   ah-engine/Cargo.toml|Cargo.lock, rust-toolchain*, .cargo/**, .config/**
-#                                        the root package's tests and `it` (the whole graph or the profile itself changed)
-#   everything else under ah-engine/     the root package's non-`it` tests and `it`
-#   this workflow and this script       the same (the root package's tests and `it`)
-#   more than MAX_CRATES crates, or a crate change together with anything that needs `it`: the same (never more than the root set) (a change to the gate is tested by the gate)
-#   plugins/**, ah-launcher/**, docs/AH-ENGINE.md, docs/DEVELOPMENT.md
-#                                        `it` (its tests read the shipped plugin files, the thin client and these two docs)
-#   anything else (docs, workflows, ...) nothing beyond fmt and clippy
-set -eu
-
-# The cap: a pull request that changes more than this many workspace crates, or that needs `it` at all, runs the root package's set
-# (what quick ran before, 2257 tests) and no per-crate tests, so no pull request ever runs more than that set.
-MAX_CRATES="${AH_QS_MAX_CRATES:-3}"
+# Rule: a pull request that changes only docs or workflow files runs no test job (fmt and clippy still run). Anything else runs the
+# root package's quick set, which the workflow splits over three hash partitions. "Docs or workflow" means:
+#   *.md outside plugins/, ah-engine/ and ah-launcher/ (tests read those), docs/** except docs/AH-ENGINE.md and docs/DEVELOPMENT.md
+#   (tests read those two), and .github/** except .github/workflows/ah-engine.yml and this script (the gate is tested by the gate).
+# Any failure (unreadable input, cargo or jq failing, no root package, an empty filter with run=true) exits non-zero.
+set -euo pipefail
 
 in="${1:--}"
 manifest="${AH_QS_MANIFEST:-ah-engine/Cargo.toml}"
 files=$(mktemp); trap 'rm -f "$files"' EXIT
 if [ "$in" = "-" ]; then cat > "$files"; else cat "$in" > "$files"; fi
 
-# run inside the engine directory so rustup picks the toolchain pinned there
-mdir=$(cd "$(dirname "$manifest")" && pwd)
-meta=$(cd "$mdir" && cargo metadata --no-deps --format-version 1)
-repo=$(cd "$mdir/.." && pwd)
-# "<package name>\t<dir relative to the repo root>" for every workspace package
-pkgs=$(printf '%s' "$meta" | jq -r --arg repo "$repo/" '.packages[] | [.name, (.manifest_path | sub("/Cargo.toml$"; "") | sub("^" + $repo; ""))] | @tsv')
-root_pkg=$(printf '%s\n' "$pkgs" | awk -F'\t' '$2 == "ah-engine" { print $1 }')
-
-all=false; it=false; root=false; sel=""
-note=""
-add() { case " $sel " in *" $1 "*) ;; *) sel="$sel $1" ;; esac; }
-
+run=false; n=0
 while IFS= read -r f; do
   [ -n "$f" ] || continue
+  n=$((n + 1))
   case "$f" in
-    .github/workflows/ah-engine.yml|.github/scripts/quick-select.sh) all=true; it=true ;;
-    ah-engine/crates/*/Cargo.toml)
-      d=${f%/Cargo.toml}; p=$(printf '%s\n' "$pkgs" | awk -F'\t' -v d="$d" '$2 == d { print $1 }')
-      it=true; if [ -n "$p" ]; then add "$p"; else root=true; fi ;;
-    ah-engine/crates/*)
-      d=$(printf '%s' "$f" | cut -d/ -f1-3); p=$(printf '%s\n' "$pkgs" | awk -F'\t' -v d="$d" '$2 == d { print $1 }')
-      if [ -n "$p" ]; then add "$p"; else root=true; it=true; fi ;;
-    ah-engine/Cargo.toml|ah-engine/Cargo.lock|ah-engine/rust-toolchain*|ah-engine/.cargo/*|ah-engine/.config/*)
-      all=true; it=true ;;
-    ah-engine/*) root=true; it=true ;;
-    plugins/*|ah-launcher/*|docs/AH-ENGINE.md|docs/DEVELOPMENT.md) it=true ;;
+    .github/workflows/ah-engine.yml|.github/scripts/quick-select.sh) run=true ;;
+    .github/*) ;;
+    docs/AH-ENGINE.md|docs/DEVELOPMENT.md) run=true ;;
+    docs/*) ;;
+    plugins/*|ah-engine/*|ah-launcher/*) run=true ;;
+    *.md) ;;
+    *) run=true ;;
   esac
 done < "$files"
+# no changed files listed: nothing proves the change is harmless, so run
+[ "$n" -gt 0 ] || run=true
 
-nsel=$(printf '%s\n' $sel | grep -c . || true)
 filter=""
-if [ "$all" = true ] || [ "$nsel" -gt "$MAX_CRATES" ] || { [ "$it" = true ] && [ -n "$sel" ]; }; then
-  # what the quick tier ran before: the root package (its lib, its stand-alone test binaries and `it`), not every crate's own tests
-  filter="package($root_pkg)"; note="the root package's tests (workspace-wide change, more than $MAX_CRATES crates, or a crate change that also needs it)"; it=true
+if [ "$run" = true ]; then
+  # package name from `cargo metadata`, never a list kept here; run inside the engine directory so rustup picks the pinned toolchain
+  mdir=$(cd "$(dirname "$manifest")" && pwd)
+  meta=$(cd "$mdir" && cargo metadata --no-deps --format-version 1)
+  root_pkg=$(printf '%s' "$meta" | jq -er --arg m "$mdir/Cargo.toml" '.packages[] | select(.manifest_path == $m) | .name')
+  [ -n "$root_pkg" ] || { echo "quick-select: no root package in $manifest" >&2; exit 1; }
+  filter="package($root_pkg)"
+  note="the root package's quick set (something tests read, or code, changed)"
 else
-  for p in $sel; do filter="${filter:+$filter | }package($p)"; done
-  if [ "$root" = true ]; then
-    # the root package's unit tests and its stand-alone test binaries; its `it` binary is the partitioned job
-    filter="${filter:+$filter | }(package($root_pkg) & not binary(it))"
-  fi
+  note="only docs or workflow files changed: fmt and clippy only"
 fi
-crates=false; [ -n "$filter" ] && crates=true
-if [ "$crates" = false ] && [ "$it" = false ]; then note="nothing that tests read changed: fmt and clippy only"; fi
-[ -n "$note" ] || note="selected by changed paths"
+if [ "$run" = true ] && [ -z "$filter" ]; then echo "quick-select: run=true with an empty filter" >&2; exit 1; fi
 
 out() { printf '%s=%s\n' "$1" "$2"; [ -z "${GITHUB_OUTPUT:-}" ] || printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
-out crates "$crates"
+out run "$run"
 out filter "$filter"
-out it "$it"
 out reason "$note"
