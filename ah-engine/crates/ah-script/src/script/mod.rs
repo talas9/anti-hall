@@ -593,8 +593,13 @@ fn release_lib_files_with_source() -> (std::collections::BTreeSet<String>, bool)
     let cache = CACHE.get_or_init(|| {
         BoundedCache::new(
             crate::mem::global(),
-            Spec::new("script_release_libs", "script.lib_inventory_cache_soft_bytes", "script.lib_inventory_cache_hard_bytes", "script.lib_inventory_cache_low_water_pct")
-                .with_entries("script.lib_inventory_cache_max_entries"),
+            Spec::new(
+                "script_release_libs",
+                "script.lib_inventory_cache_soft_bytes",
+                "script.lib_inventory_cache_hard_bytes",
+                "script.lib_inventory_cache_low_water_pct",
+            )
+            .with_entries("script.lib_inventory_cache_max_entries"),
         )
     });
     if let Some(files) = cache.get(&root) {
@@ -609,9 +614,7 @@ fn release_lib_files_with_source() -> (std::collections::BTreeSet<String>, bool)
 }
 
 fn library_set_bytes(path: &Path, files: &std::collections::BTreeSet<String>) -> usize {
-    path.as_os_str().len()
-        + std::mem::size_of_val(files)
-        + files.iter().map(|name| name.capacity() + std::mem::size_of::<(String, PathBuf)>()).sum::<usize>()
+    path.as_os_str().len() + std::mem::size_of_val(files) + files.iter().map(|name| name.capacity() + std::mem::size_of::<(String, PathBuf)>()).sum::<usize>()
 }
 
 fn inventory_lib_files(root: &Path) -> std::io::Result<std::collections::BTreeSet<String>> {
@@ -1863,8 +1866,7 @@ mod stat_cache_tests {
     #[test]
     fn bad_release_inventories_use_uncached_shipped_libraries_and_recover_immediately() {
         let root = crate::tmpsweep::scratch("ah-inventory-fallback-", "release");
-        let prefix = Path::new(defaults::shipped("script.logic_dir").as_str().unwrap())
-            .join(defaults::shipped("script.lib_dir").as_str().unwrap());
+        let prefix = Path::new(defaults::shipped("script.logic_dir").as_str().unwrap()).join(defaults::shipped("script.lib_dir").as_str().unwrap());
         let lib = root.join(&prefix);
         std::fs::create_dir_all(&lib).unwrap();
         std::fs::write(lib.join("fallback.js"), "var fallbackLoaded = true;").unwrap();
@@ -1892,8 +1894,7 @@ mod stat_cache_tests {
     fn replacing_every_cached_release_library_refreshes_the_inventory_and_listing() {
         let root = crate::tmpsweep::scratch("ah-inventory-replaced-", "release");
         let logic = root.join(defaults::shipped("script.logic_dir").as_str().unwrap());
-        let prefix =
-            Path::new(defaults::shipped("script.logic_dir").as_str().unwrap()).join(defaults::shipped("script.lib_dir").as_str().unwrap());
+        let prefix = Path::new(defaults::shipped("script.logic_dir").as_str().unwrap()).join(defaults::shipped("script.lib_dir").as_str().unwrap());
         let lib = root.join(&prefix);
         std::fs::create_dir_all(&lib).unwrap();
         std::fs::write(lib.join("old.js"), "var oldRelease = true;").unwrap();

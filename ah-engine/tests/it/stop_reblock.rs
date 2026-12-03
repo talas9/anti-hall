@@ -13,7 +13,8 @@ impl World {
         std::fs::write(
             home.join(".anti-hall/settings.json"),
             json!({"script":{"owner_lib_files":["99-live-fixture.js", "99-runtime-fixture.js"]}}).to_string(),
-        ).unwrap();
+        )
+        .unwrap();
         Self { home }
     }
     fn write(&self, rel: &str, v: Value) {

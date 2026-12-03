@@ -562,7 +562,11 @@ pub fn run_doctor(p: &Parsed) -> i32 {
     runtime::daemon_section(&mut doc, &ctx.home, root_path);
     let engine_usable = install::section(&mut doc, &mut fixes, &ctx, root_path, &host) || path_engine(&mut doc, &ctx);
     runtime::state_section(&mut doc, &mut fixes, uid);
-    let state = ctx.env.get(defaults::env_name("dir")).filter(|dir| !dir.is_empty()).map(PathBuf::from)
+    let state = ctx
+        .env
+        .get(defaults::env_name("dir"))
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(&ctx.home).join(defaults::text("paths.base_dir")).join(defaults::text("paths.state_dir")));
     doc.head(defaults::text("doctor_msg.head_retired"));
     doc.infol(crate::operator::sweep::retained_summary(&state));

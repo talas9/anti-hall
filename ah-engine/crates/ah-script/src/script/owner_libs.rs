@@ -29,11 +29,7 @@ fn legacy_files(layers: &crate::cfgstore::Layers) -> BTreeSet<String> {
     let fallback = defaults::list("script.lib_files").into_iter().map(String::from).collect();
     let Some(entry) = defaults::all().iter().copied().find(|entry| entry.key == "script.lib_files") else { return fallback };
     let resolved = crate::cfgstore::resolve_one(entry, layers, &|_| None);
-    if resolved.source == crate::cfgstore::Source::Default {
-        fallback
-    } else {
-        names(&resolved.value).unwrap_or(fallback)
-    }
+    if resolved.source == crate::cfgstore::Source::Default { fallback } else { names(&resolved.value).unwrap_or(fallback) }
 }
 
 fn saved(path: &Path) -> std::io::Result<Option<BTreeSet<String>>> {
