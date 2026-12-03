@@ -533,3 +533,17 @@ fn an_explicit_zero_timeout_starts_nothing_and_an_absent_one_takes_the_ops_bound
     assert_eq!(absent["ok"].as_bool(), Some(true), "an absent ask runs on the op's bound: {absent}");
 }
 
+/// G: a probe whose args are shaped like placeholders is not the op: the op would render (replace or drop) them, so the configured
+/// probe keeps its own direct run. The literal argv of the declared op still is.
+#[test]
+fn a_probe_with_placeholder_shaped_args_is_not_the_op() {
+    let mut reg = registry();
+    let e = env("opis-placeholder", &["hivecontrol"], &CHILD);
+    let argv: Vec<String> = reg.get("devswarm").unwrap().file.ops.get("msg.count").unwrap().argv.clone();
+    assert!(op_runs(&reg, &e, "msg.count", "hivecontrol", &argv), "the declared literal argv is the op");
+    let ds = reg.harnesses.iter_mut().find(|h| h.name == "devswarm").unwrap();
+    let mut with = argv.clone();
+    with.push("{mailbox?}".into());
+    ds.file.ops.get_mut("msg.count").unwrap().argv = with.clone();
+    assert!(!op_runs(&reg, &e, "msg.count", "hivecontrol", &with), "a placeholder in the probe args is rendered by the op: not the same command");
+}

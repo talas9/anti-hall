@@ -10,6 +10,7 @@ use super::runner::{RunResult, RunSpec, Runner};
 use super::safety::{Caller, Table};
 use super::schema::{ErrorKind, Format};
 use super::tele::Sink;
+use super::validate::placeholder;
 use crate::defaults;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -150,10 +151,11 @@ impl Runner for ScriptRunner<'_> {
     }
 }
 
-/// Whether the serving harness's declared op IS this probe: its argv is exactly `args` (literals, no placeholder) and its CLI is
-/// `program`. A script whose configured probe differs keeps its own direct run; static, no process.
+/// Whether the serving harness's declared op IS this probe: its argv is exactly `args` and its CLI is `program`. `args` must be
+/// literals: an element shaped like a placeholder (`{x}`, `{x?}`) is rendered by the op (replaced, or dropped), so the op would run
+/// a different command than the configured probe; such a probe keeps its own direct run. A script whose configured probe differs keeps its own direct run; static, no process.
 pub fn op_runs(reg: &Registry, env: &EnvMap, op_name: &str, program: &str, args: &[String]) -> bool {
-    detect::for_request_static(reg, env).name.and_then(|n| reg.get(&n)).is_some_and(|h| h.file.harness.bin.name == program && h.file.ops.get(op_name).is_some_and(|o| o.derive.is_none() && o.argv == args))
+    detect::for_request_static(reg, env).name.and_then(|n| reg.get(&n)).is_some_and(|h| h.file.harness.bin.name == program && h.file.ops.get(op_name).is_some_and(|o| o.derive.is_none() && o.argv == args && !args.iter().any(|a| placeholder(a).is_some())))
 }
 
 /// One script op call: the op, its arguments (a JSON object of text values), the script's own time bound and the CLI it chose.
