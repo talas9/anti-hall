@@ -1,14 +1,16 @@
-//! Verified shipped defaults and their pristine twins: a twin is a fallback only while its SHA-256 matches the manifest. Reads
+//! Verified shipped defaults and their pristine twins: a loose or bundled twin is a fallback only while its SHA-256 matches the manifest. Reads
 //! never write state.
 use crate::bootstrap;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 
 /// SHA-256 commitments for every shipped defaults file and the released pinned fallback files.
 pub struct Manifest {
     root: PathBuf,
     shipped: BTreeMap<String, String>,
     pinned: BTreeMap<String, String>,
+    bundles: OnceLock<BTreeMap<String, Vec<u8>>>,
 }
 
 fn safe_path(path: &str) -> bool {
@@ -58,7 +60,7 @@ impl Manifest {
     /// Read a complete manifest. Malformed or duplicate entries reject the manifest in full.
     pub fn load(root: &Path) -> Option<Self> {
         let text = std::fs::read_to_string(Self::path(root)).ok()?;
-        let mut manifest = Self { root: root.to_path_buf(), shipped: BTreeMap::new(), pinned: BTreeMap::new() };
+        let mut manifest = Self { root: root.to_path_buf(), shipped: BTreeMap::new(), pinned: BTreeMap::new(), bundles: OnceLock::new() };
         for line in text.lines() {
             let (sha, path) = line.split_once("  ")?;
             if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) || !safe_path(path) {
@@ -112,10 +114,14 @@ impl Manifest {
     }
 
     /// The pristine twin of a file, only when its bytes are the ones this manifest commits to: the pinned SHA for a pinned file,
-    /// the shipped SHA for any other. A twin an overlay sync left behind from another release fails the check and is ignored.
+    /// the shipped SHA for any other. Verified loose twins take precedence over bundle entries. The bundle index is read once
+    /// for this manifest, on its first bundle lookup. A twin from another release fails the check and is ignored.
     pub fn verified_twin(&self, relative: &str) -> Option<Vec<u8>> {
         let sha = self.pinned.get(relative).or_else(|| self.shipped.get(relative))?;
-        self.read_verified(bootstrap::PRISTINE_DIR, relative, sha)
+        self.read_verified(bootstrap::PRISTINE_DIR, relative, sha).or_else(|| {
+            let bytes = self.bundles.get_or_init(|| super::bundle::read(&self.root)).get(relative)?;
+            (crate::hex::sha256_hex(bytes) == *sha).then(|| bytes.clone())
+        })
     }
 
     /// Verified shipped bytes, otherwise the verified pristine twin.

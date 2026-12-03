@@ -202,6 +202,13 @@ fn twin_and_manifest_changes_invalidate_the_harness_cache() {
     let manifest = defaults::Manifest::path(&r);
     std::fs::write(manifest, "invalid").unwrap();
     assert_ne!(fingerprint(&r), before, "the manifest is part of the cache key");
+    let before = fingerprint(&r);
+    let bundle = r.join(bootstrap::PRISTINE_DIR).join(format!("{}1", bootstrap::PRISTINE_BUNDLE_PREFIX));
+    std::fs::write(&bundle, bootstrap::PRISTINE_BUNDLE_MAGIC).unwrap();
+    assert_ne!(fingerprint(&r), before, "a new pristine bundle is part of the cache key");
+    let before = fingerprint(&r);
+    std::fs::write(bundle, "broken bundle").unwrap();
+    assert_ne!(fingerprint(&r), before, "a changed pristine bundle invalidates the cache");
 }
 
 fn op_file(op: &str, body: &str) -> String {

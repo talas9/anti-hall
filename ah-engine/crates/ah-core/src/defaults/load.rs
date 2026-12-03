@@ -1014,6 +1014,7 @@ pub fn write_cache(data: &Data, path: &Path) -> std::io::Result<()> {
 pub fn files_print(root: &Path) -> String {
     let mut fp = fingerprint(root);
     let mut items = vec![super::Manifest::path(root)];
+    items.extend(super::bundle::paths(root));
     if let Some(manifest) = super::Manifest::load(root) {
         // every twin the manifest can vouch for feeds a fallback, so a changed twin changes what a load may return
         items.extend(manifest.shipped_files().chain(manifest.pinned_files()).map(|name| root.join(bootstrap::PRISTINE_DIR).join(name)));

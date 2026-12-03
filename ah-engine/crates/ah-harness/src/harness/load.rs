@@ -300,6 +300,7 @@ type Key = (u64, PathBuf, Option<PathBuf>, Vec<(u8, String, u128, u64)>);
 fn fingerprint(root: &Path) -> Vec<(u8, String, u128, u64)> {
     let edited = dirs(root).0;
     let mut paths: Vec<(u8, PathBuf)> = std::fs::read_dir(&edited).into_iter().flatten().flatten().map(|e| (0, e.path())).collect();
+    paths.extend(defaults::bundle::paths(root).into_iter().map(|path| (1, path)));
     if let Some(manifest) = defaults::Manifest::load(root) {
         let sub = Path::new(defaults::text("harness.dir"));
         // every verifiable twin can answer a broken edit, so a changed twin changes what a load may return
