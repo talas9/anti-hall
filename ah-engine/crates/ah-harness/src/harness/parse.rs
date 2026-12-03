@@ -58,6 +58,40 @@ fn at_one(v: &Value, path: &str) -> Vec<Value> {
     cur
 }
 
+/// [`at`] that refuses a field which is present but not the list its `[]` iterates (an object, a string, a number, `null`): that
+/// is a malformed answer, never zero rows. A missing field, or an empty list, is an empty answer. Alternatives (`a|b`) are tried in
+/// order as in [`at`]; the first wrong-typed field is the error only when no alternative yields rows.
+pub fn at_checked(v: &Value, path: &str) -> Result<Vec<Value>, String> {
+    let mut wrong = None;
+    for alt in path.split('|') {
+        let alt = alt.trim();
+        let mut cur = vec![v.clone()];
+        for seg in alt.split('.').filter(|s| !s.is_empty()) {
+            let (key, iterate) = match seg.strip_suffix("[]") {
+                Some(k) => (k, true),
+                None => (seg, false),
+            };
+            let mut next = Vec::new();
+            for c in cur {
+                let item = if key.is_empty() { Some(c) } else { c.get(key).cloned() };
+                match (item, iterate) {
+                    (Some(Value::Array(a)), true) => next.extend(a),
+                    (Some(_), true) if !key.is_empty() => {
+                        wrong.get_or_insert_with(|| format!("`{alt}`: `{key}` is present but is not a list"));
+                    }
+                    (Some(x), false) if !x.is_null() || !key.is_empty() => next.push(x),
+                    _ => {}
+                }
+            }
+            cur = next;
+        }
+        if !cur.is_empty() {
+            return Ok(cur);
+        }
+    }
+    wrong.map_or(Ok(Vec::new()), Err)
+}
+
 /// The first value at `path`.
 pub fn first(v: &Value, path: &str) -> Option<Value> {
     at(v, path).into_iter().next()
@@ -124,7 +158,7 @@ pub fn parse(f: &File, p: &Parse, stdout: &str) -> Result<Parsed, String> {
     match p.format {
         Format::Json => {
             let doc: Value = serde_json::from_str(stdout.trim()).map_err(|e| e.to_string())?;
-            let rows = p.rows.as_deref().map(|r| at(&doc, r)).unwrap_or_default();
+            let rows = p.rows.as_deref().map(|r| at_checked(&doc, r)).transpose()?.unwrap_or_default();
             Ok(finish(f, p, doc, rows))
         }
         Format::Jsonl => {
@@ -168,6 +202,19 @@ mod tests {
 
     fn file() -> File {
         toml::from_str("[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n").unwrap()
+    }
+
+    #[test]
+    fn a_present_non_list_rows_field_is_malformed_while_missing_or_empty_is_an_empty_answer() {
+        crate::defaults::init().unwrap();
+        let json: Parse = toml::from_str("format = \"json\"\nrows = \"result.messages[]\"").unwrap();
+        for bad in [r#"{"result":{"messages":{"id":1}}}"#, r#"{"result":{"messages":"x"}}"#, r#"{"result":{"messages":3}}"#, r#"{"result":{"messages":null}}"#] {
+            assert!(parse(&file(), &json, bad).is_err(), "{bad}");
+        }
+        for empty in [r#"{"result":{"messages":[]}}"#, r#"{"result":{}}"#, r#"{}"#] {
+            assert!(parse(&file(), &json, empty).unwrap().rows.is_empty(), "{empty}");
+        }
+        assert_eq!(parse(&file(), &json, r#"{"result":{"messages":[{"id":1}]}}"#).unwrap().rows.len(), 1);
     }
 
     #[test]
