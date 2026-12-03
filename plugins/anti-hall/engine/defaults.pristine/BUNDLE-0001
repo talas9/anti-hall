@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-broad_kill.toml	7024	286a11491e56bfd83d6c6b4b0ffe1a3c740c16ad768087223d77eeec5100c0d6
+broad_kill.toml	7978	443d03dc5031d0fc77e97392eda64fc7c90566eb703b8e626b977267d47506c4
 # broad-kill-guard (issue #38): PreToolUse on Bash for EVERY agent (main session, workspace child, subagent, Codex). It blocks
 # the kill commands that match processes by name, pattern, port or "everything" (pkill, killall, `kill -9 -1`, `xargs kill`
 # fed by a lookup) because they take down processes the agent does not own (the user's dev servers, other agents' test runs).
@@ -202,6 +202,10 @@ value = ["pgrep", "pidof", "pstree", "lsof", "fuser", "netstat", "ss", "ps"]
 doc = "Commands that run another command with arguments read from standard input."
 value = ["xargs"]
 
+[broad_kill.xargs_value_flags]
+doc = "Flags of xargs that take the next word as their value (so it is not the command it runs)."
+value = ["-I", "-i", "-n", "-L", "-l", "-P", "-d", "-E", "-e", "-s", "-a", "-R", "-S"]
+
 [broad_kill.flag_kill_commands]
 doc = "Commands that kill through a flag: per command, a regular expression (Rust syntax) for the flag word that makes it kill by file, port or image name (fuser -k, taskkill /IM). Blocked."
 value = { fuser = '^-[A-Za-z]*k[A-Za-z]*$', taskkill = '^/[Ii][Mm]$' }
@@ -209,6 +213,14 @@ value = { fuser = '^-[A-Za-z]*k[A-Za-z]*$', taskkill = '^/[Ii][Mm]$' }
 [broad_kill.wrapper_words]
 doc = "Wrapper names recognized by this guard. Their option grammar is shell.wrapper_grammar."
 value = ["sudo", "doas", "env", "nohup", "command", "builtin", "exec", "time", "nice", "ionice", "timeout", "stdbuf", "setsid", "caffeinate"]
+
+[broad_kill.wrappers]
+doc = "Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (sudo pkill, env X=1 killall, nohup pkill)."
+value = { sudo = ["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"], doas = ["-u", "-C"], env = ["-u", "-C", "-S"], nohup = [], command = [], builtin = [], exec = ["-a"], time = ["-f", "-o"], nice = ["-n"], ionice = ["-c", "-n", "-p"], timeout = ["-s", "-k"], stdbuf = ["-i", "-o", "-e"], setsid = [], caffeinate = ["-t", "-w"] }
+
+[broad_kill.wrapper_positional]
+doc = "Per wrapper, how many plain words follow its flags before the command (timeout takes a duration)."
+value = { timeout = 1, caffeinate = 0 }
 
 [broad_kill.prefix_words]
 doc = "Shell keywords and punctuation that can stand before a command in the same simple command (a group, a negation, a loop or branch)."
@@ -2055,7 +2067,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	55713	a1151f55dc6c9b4acdec30c9e64404d006cea11e1c6d4b89f6b02c335a4de445
+command.toml	56417	0b45ff9b3a3f3438f125779f47f931f3bbee4053c393d160fc7d57cecff36854
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -2090,6 +2102,29 @@ value = [
   "command", "builtin", "exec", "sudo", "env", "nice", "nohup", "time", "timeout", "taskpolicy", "xargs", "then",
   "do", "else", "if", "while", "until", "!",
 ]
+
+[command.sudo_value_flags]
+doc = "sudo options that take a value."
+value = [
+  "-u", "-g", "-p", "-C", "-r", "-t", "-U", "-h", "--user", "--group", "--prompt", "--close-from", "--role", "--type",
+  "--other-user", "--host",
+]
+
+[command.env_value_flags]
+doc = "env options that take a separate value."
+value = ["-u", "-C", "-S", "-P", "--unset", "--chdir", "--split-string"]
+
+[command.timeout_value_flags]
+doc = "timeout options that take a value."
+value = ["-s", "--signal", "-k", "--kill-after"]
+
+[command.nice_value_flags]
+doc = "nice options that take a value."
+value = ["-n", "--adjustment"]
+
+[command.taskpolicy_value_flags]
+doc = "taskpolicy options that take a value."
+value = ["-c", "-t", "-p"]
 
 [command.shell_verbs]
 doc = "Shell programs whose `-c` argument or heredoc body is itself a script."
