@@ -1577,7 +1577,7 @@ var tp = {
   },
   // the command word (past leading NAME=value words and wrappers) and its non-option words, of one command part
   parts: function (seg) {
-    var ws = wd.words(seg).words, parsed = wrapperCommands(ws, 0, ah.cfg('workdetect.bash_wrappers'));
+    var rw = wd.words(seg), ws = rw.words, parsed = wrapperCommands(ws, 0, ah.cfg('workdetect.bash_wrappers'), null, rw.raws);
     return { overflow: parsed.overflow, cands: parsed.cands.filter(function (c) { return c.idx < ws.length; }).map(function (c) {
       var args = ws.slice(c.idx + 1);
       return { verb: wd.base(ws[c.idx]), args: args, plain: args.filter(function (a) { return a !== '' && a !== '--' && a.charAt(0) !== '-'; }) };
@@ -2151,11 +2151,11 @@ var wd = {
     out.push(cmd.slice(from));
     return out;
   },
-  // One simple command read as words and redirect targets: {words: [text], redirects: [text]}. Quotes are removed, a backslash escapes
+  // One simple command read as words with aligned raw spellings and redirect targets: {words: [text], raws: [text], redirects: [text]}. Quotes are removed, a backslash escapes
   // the next character, fd redirects (`2>&1`, `>&2`) and input redirects (`< f`, `<<EOF`) name no written file.
   words: function (seg) {
-    var words = [], redirects = [], cur = [], has = false, i = 0, len = seg.length;
-    function flush() { if (has) words.push(cur.join('')); cur = []; has = false; }
+    var words = [], raws = [], redirects = [], cur = [], has = false, from = 0, i = 0, len = seg.length;
+    function flush() { if (has) { words.push(cur.join('')); raws.push(seg.slice(from, i)); } cur = []; has = false; }
     function readWord() {
       while (i < len && /\s/.test(seg.charAt(i))) i++;
       var w = [], any = false;
@@ -2188,11 +2188,12 @@ var wd = {
         readWord();
         continue;
       }
-      if (ch === "'" || ch === '"' || ch === '\\') { var q = readWord(); if (q !== null) { cur.push(q); has = true; } continue; }
+      if (ch === "'" || ch === '"' || ch === '\\') { if (!has) from = i; var q = readWord(); if (q !== null) { cur.push(q); has = true; } continue; }
+      if (!has) from = i;
       cur.push(ch); has = true; i++;
     }
     flush();
-    return { words: words, redirects: redirects };
+    return { words: words, raws: raws, redirects: redirects };
   },
   // The file arguments of a git command that changes working-tree files by name (workdetect.git_write_subcommands): `rm`/`mv`/`restore` name
   // their files; `checkout` names them after `--`, or, with no `--`, as the arguments that are existing files (a branch or ref is not one).
@@ -2277,29 +2278,29 @@ var wd = {
   // argument list (up to workdetect.indirect_end_words): a write verb of workdetect.bash_write_verbs (`sed` only with an in-place flag among
   // ITS arguments), else the same tests as a command typed on its own (`xargs perl -pi`, `find -exec tar xzf`). `find -delete` writes files it
   // does not name. Returns what `unknownWrite` returns.
-  indirectWrite: function (verb, rest) {
+  indirectWrite: function (verb, rest, raws) {
     var verbs = ah.cfg('workdetect.bash_write_verbs'), execs = ah.cfg('workdetect.indirect_exec_words'), flags = ah.cfg('workdetect.indirect_write_flags');
     var ends = ah.cfg('workdetect.indirect_end_words'), skip = ah.cfg('workdetect.indirect_skip_words'), starts = [], found = false, unknown = false, targets = [], i;
     if (wd.has(flags, verb) && rest.some(function (a) { return flags[verb].indexOf(a) >= 0; })) return { targets: [] };
     if (wd.has(execs, verb)) {
       for (i = 0; i + 1 < rest.length; i++) if (execs[verb].indexOf(rest[i]) >= 0) starts.push(i + 1);
     } else {
-      var parsed = wrapperOptionEnd([verb].concat(rest), 0, null, ah.cfg('workdetect.bash_wrappers'));
+      var parsed = wrapperOptionEnd([verb].concat(rest), 0, raws ? [verb].concat(raws) : null, ah.cfg('workdetect.bash_wrappers'));
       if (parsed.overflow) return { targets: [] };
       parsed.cands.forEach(function (c) { if (c.idx > 0 && c.idx <= rest.length) starts.push(c.idx - 1); });
     }
     for (var s = 0; s < starts.length; s++) {
       var end = starts[s];
       while (end < rest.length && ends.indexOf(rest[end]) < 0) end++;
-      var sub = rest.slice(starts[s], end);
-      var commands = wrapperCommands(sub, 0, ah.cfg('workdetect.bash_wrappers'));
+      var sub = rest.slice(starts[s], end), subRaws = raws ? raws.slice(starts[s], end) : null;
+      var commands = wrapperCommands(sub, 0, ah.cfg('workdetect.bash_wrappers'), null, subRaws);
       if (commands.overflow) return { targets: [] };
       for (var c = 0; c < commands.cands.length; c++) {
         var cw = sub.slice(commands.cands[c].idx);
         if (cw.length === 0) continue;
         var v = wd.base(cw[0]);
         if (!wd.has(verbs, v)) {
-          var inner = wd.unknownWrite(cw);
+          var inner = wd.unknownWrite(cw, subRaws ? subRaws.slice(commands.cands[c].idx) : null);
           if (inner !== null) { found = true; if (inner.targets.length === 0) unknown = true; targets = targets.concat(inner.targets); }
           continue;
         }
@@ -2323,10 +2324,10 @@ var wd = {
   // command does name (workdetect.unknown_write_targets, or the first matching rule of workdetect.unknown_write_targets_when; `[]` when it names
   // none, so the write counts as one unknown file), judged like any other write target (a device file, a path outside the project). A
   // destination on another machine (workdetect.remote_target_res) writes nothing here: null.
-  unknownWrite: function (cw) {
+  unknownWrite: function (cw, raws) {
     var verb = wd.base(cw[0]), rest = cw.slice(1);
     if (verb === 'git') return wd.gitUnknown(rest) ? { targets: [] } : null;
-    if (ah.cfg('workdetect.indirect_verbs').indexOf(verb) >= 0) return wd.indirectWrite(verb, rest);
+    if (ah.cfg('workdetect.indirect_verbs').indexOf(verb) >= 0) return wd.indirectWrite(verb, rest, raws ? raws.slice(1) : null);
     if (ah.cfg('workdetect.old_style_option_verbs').indexOf(verb) >= 0 && rest.length > 0 && /^[A-Za-z]+$/.test(rest[0])) {
       cw = [cw[0], '-' + rest[0]].concat(rest.slice(1));
       rest = cw.slice(1);
@@ -2382,7 +2383,7 @@ var wd = {
         } else if (at < words.length && builtins.indexOf(words[at]) >= 0) at++;
         else break;
       }
-      var parsed = wrapperCommands(words, at, wrappers), beforeCd = dir, cdDirs = [];
+      var parsed = wrapperCommands(words, at, wrappers, null, rw.raws), beforeCd = dir, cdDirs = [];
       parsed.cands.forEach(function (c) {
         if (c.idx >= words.length || wd.base(words[c.idx]) !== 'cd') { cdDirs.push(beforeCd); return; }
         var cdArg = words.slice(c.idx + 1).filter(function (a) { return a.charAt(0) !== '-' || a === '-'; })[0];
@@ -2445,7 +2446,7 @@ var wd = {
           }
           else if (verb === 'git') wd.gitWrites(args, dir, vars).forEach(function (a) { targets.push({ t: a, kind: 'verb' }); });
           else if (nested === null && mode === '') {
-            var uw = wd.unknownWrite(words.slice(at));
+            var uw = wd.unknownWrite(words.slice(at), rw.raws.slice(at));
             if (uw !== null) {
               // an extraction that names no destination lands in the working directory: one that is scratch or temp space is no project work
               // (only when no destination option is present in a form the target parse did not read, e.g. `--directory=DIR` or `-CDIR`)

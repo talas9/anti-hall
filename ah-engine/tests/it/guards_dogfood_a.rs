@@ -300,6 +300,35 @@ fn workdetect_wrapper_candidates_count_writes_and_hold_unknown_directories() {
     }
 }
 
+// A quoted or escaped redirection character is a wrapper operand. Preserve its raw spelling when an
+// indirect runner or nested wrapper is read, while actual redirects still name their output files.
+#[test]
+fn workdetect_wrapper_operands_keep_quoted_redirection_characters() {
+    for (row, blocks) in [
+        ("xargs -I '>' rm src/f{i}.js", true),
+        ("xargs -I \\> rm src/f{i}.js", true),
+        ("xargs -I '<' touch src/f{i}.js", true),
+        ("xargs -I '2>&1' rm src/f{i}.js", true),
+        ("parallel -a '>' rm src/f{i}.js", true),
+        ("parallel --arg-file '>' rm src/f{i}.js", true),
+        ("A=1 > /dev/null xargs -I '>' rm src/f{i}.js", true),
+        ("A=1 2>&1 sudo -u '>' rm src/f{i}.js", true),
+        ("xargs -I '>' xargs -I '<' rm src/f{i}.js", true),
+        ("find . -exec xargs -I '>' rm src/f{i}.js \\;", true),
+        ("xargs -I '{}' cat src/in.js > src/f{i}.js", true),
+        ("xargs -I '>' cat src/f{i}.js", false),
+        ("parallel -a '>' cat src/f{i}.js", false),
+        ("A=1 > /dev/null sudo -u '>' cat src/f{i}.js", false),
+        ("xargs -I '{}' cat src/f{i}.js > /dev/null", false),
+    ] {
+        let h = home("tl-wrapper-raw-operands");
+        let proj = project(&h);
+        let lines: Vec<String> = (0..3).map(|i| bash_use(i, &row.replace("{i}", &i.to_string()))).collect();
+        let (out, blocked) = text_of(stop(&h, &proj, &lines, &[]));
+        assert_eq!(blocked, blocks, "{row}: {out}");
+    }
+}
+
 #[test]
 fn command_wrapper_grammar_checks_every_candidate_and_split_tail() {
     let h = home("command-wrapper-grammar");
