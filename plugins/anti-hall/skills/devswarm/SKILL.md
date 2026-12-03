@@ -1437,9 +1437,9 @@ No Rust, no rebuild. A derive script, when a field is not a table lookup, lives 
 
 CLI `hivecontrol` (override `ANTIHALL_DEVSWARM_HIVECONTROL`). Detected by `DEVSWARM_REPO_ID`, `DEVSWARM_BUILDER_ID` or `DEVSWARM_SOURCE_BRANCH`, or the DevSwarm app database. Child workspace when `DEVSWARM_SOURCE_BRANCH` is set. Archive and delete go through `workspace archive|delete` (min version 2.5.3). `workspace.merge_check` / `merge` exist; `msg.take` is not mapped. See `engine-devswarm` for the mesh verbs.
 
-### Orca (active after the live run)
+### Orca (inactive by default)
 
-Active after the Orca 1.4.287 live run on 2026-12-03 (`active = true`). The file encodes:
+Ships inactive (`active = false`); an owner opts in through the trusted override. Verified by the Orca 1.4.287 live run on 2026-12-03. The file encodes:
 
 - **Detect:** any of `ORCA_AGENT_SESSION_ID`, `ORCA_TERMINAL_HANDLE`, `ORCA_STRUCTURED_SESSION=1`. Not `ORCA_CLI_COMMAND` (deleted in macOS terminals).
 - **Ingest is peek-only:** `msg.peek` = `orchestration check --peek --terminal <mailbox>`. **A plain `orchestration check` consumes the mailbox; `--ack` is a legacy no-op. Never use either from a watcher.** Guard lists `consuming_read` for this.
