@@ -185,6 +185,8 @@ fn build_wrapper_grammar() -> shellwords::Grammar {
                         repl_default: one("repl_default"),
                         dash_alone: one("dash_alone"),
                         operand: one("operand"),
+                        operand_optional: strs(r.get("operand_optional")),
+                        operand_required: strs(r.get("operand_required")),
                     };
                     (name.to_ascii_lowercase(), row)
                 })

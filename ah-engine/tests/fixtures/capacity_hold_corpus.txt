@@ -316,7 +316,12 @@ P stdbuf -oL cargo test
 P time -v cargo test
 P sudo -t x cargo test
 P xargs -a f cargo test
+H chrt -o git push -f
+H chrt --other git push -f
+H chrt -b rm -rf x
 P chrt -f 10 cargo build
+P chrt -o 0 cargo test
+H chrt -o timeout banana cargo test
 P env -S 'cargo test'
 P flock /tmp/l -c 'cargo build'
 P timeout "$T" cargo test

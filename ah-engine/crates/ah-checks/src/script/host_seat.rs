@@ -344,7 +344,7 @@ mod tests {
             .iter()
             .map(|c| {
                 let opts: Vec<Value> = c.opts.iter().map(|o| json!({"name": o.name, "valIdx": o.val_idx, "attached": o.attached})).collect();
-                json!({"idx": c.idx, "wrapper": c.wrapper, "chain": c.chain, "opts": opts, "assigns": c.assigns, "pos": c.pos, "splits": c.splits, "repls": c.repls})
+                json!({"idx": c.idx, "wrapper": c.wrapper, "chain": c.chain, "opts": opts, "assigns": c.assigns, "pos": c.pos, "invalidOperand": c.invalid_operand, "splits": c.splits, "repls": c.repls})
             })
             .collect();
         json!({"cands": cands, "overflow": p.overflow})
@@ -406,6 +406,14 @@ mod tests {
             ("sudo >/dev/null rm f", 0, "2"),
             ("/usr/bin/SUDO -u bob rm f", 0, "3 o=-u@2"),
             ("sudo FOO=1 rm f", 0, "2 a=1"),
+            ("chrt -o git push -f", 0, "2 o=-o"),
+            ("chrt --other git push -f", 0, "2 o=--other"),
+            ("chrt -b rm -rf x", 0, "2 o=-b"),
+            ("chrt -f 10 cargo build", 0, "3 o=-f p=2"),
+            ("chrt -o 0 cargo test", 0, "3 o=-o p=2"),
+            ("chrt -of 10 cargo test", 0, "3 o=-o,-f p=2"),
+            ("chrt -fo cargo test", 0, "2 o=-f,-o"),
+            ("chrt -o timeout banana cargo test", 0, "4 o=-o p=3 c=chrt>timeout"),
             // nice -NUM, a separate value
             ("nice -10 rm x", 0, "2 o=-10"),
             ("nice -n 10 rm x", 0, "3 o=-n@2"),
@@ -523,7 +531,7 @@ mod tests {
     /// table's: all on a table of the test's own, given to both parsers.
     #[test]
     fn the_wrapper_option_grammar_prefers_an_exact_name_and_forks_on_an_ambiguous_prefix() {
-        use crate::dispatch::shellwords::{Grammar, WrapperRow, Word, wrapper_option_end};
+        use crate::dispatch::shellwords::{Grammar, Word, WrapperRow, wrapper_option_end};
         crate::defaults::init().unwrap();
         let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let row = WrapperRow {
@@ -724,7 +732,7 @@ mod tests {
     /// forks are bounded by the cap before they are explored.
     #[test]
     fn the_wrapper_option_grammar_follows_an_overlay_table_for_post_operand_prefixes_the_replacement_fallback_and_the_bounds() {
-        use crate::dispatch::shellwords::{Grammar, WrapperRow, Word, wrapper_option_end};
+        use crate::dispatch::shellwords::{Grammar, Word, WrapperRow, wrapper_option_end};
         crate::defaults::init().unwrap();
         let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let tool = WrapperRow {

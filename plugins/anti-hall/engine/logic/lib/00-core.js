@@ -2097,7 +2097,7 @@ function wgLong(r, names, name) {
 function wgLongNames(r) { return [['flag', r.long_flag], ['req', r.long_req], ['opt', r.long_opt], ['split', r.long_split], ['amb', r.long_amb]]; }
 function wgClone(st) {
   const a = st.acc;
-  return { i: st.i, optsDone: st.optsDone, posLeft: st.posLeft, name: st.name, acc: { idx: a.idx, wrapper: a.wrapper, chain: a.chain.slice(), opts: a.opts.map(function (o) { return { name: o.name, valIdx: o.valIdx, attached: o.attached }; }), assigns: a.assigns.slice(), pos: a.pos.slice(), splits: a.splits.slice(), repls: a.repls.slice() } };
+  return { i: st.i, optsDone: st.optsDone, posLeft: st.posLeft, name: st.name, optStart: st.optStart, acc: { idx: a.idx, wrapper: a.wrapper, chain: a.chain.slice(), opts: a.opts.map(function (o) { return { name: o.name, valIdx: o.valIdx, attached: o.attached }; }), assigns: a.assigns.slice(), pos: a.pos.slice(), invalidOperand: a.invalidOperand, splits: a.splits.slice(), repls: a.repls.slice() } };
 }
 function wrapperOptionEnd(words, i, raws, wrapperNames, prefixes, stopAtSplit) {
   const g = wgGrammar(), ws = words, rw = raws || words, out = { cands: [], overflow: false };
@@ -2116,6 +2116,7 @@ function wrapperOptionEnd(words, i, raws, wrapperNames, prefixes, stopAtSplit) {
     if (wrapperNames ? wrapperNames.indexOf(n) < 0 : !g.rows.has(n)) return 'no';
     if (st.acc.chain.length >= g.maxDepth) { out.overflow = true; return 'stop'; }
     st.acc.chain.push(n);
+    st.optStart = st.acc.opts.length;
     st.posLeft = g.rows.has(n) ? g.rows.get(n).positional : 0;
     st.name = n;
     st.i = idx + 1;
@@ -2258,12 +2259,23 @@ function wrapperOptionEnd(words, i, raws, wrapperNames, prefixes, stopAtSplit) {
       if (row === null) { if (finish(st, st.i)) return; continue; }
       st.optsDone = true;
       if (row.assign && wgIsAssign(w)) { st.acc.assigns.push(st.i); st.i++; if (postSplit(st, row)) return; continue; }
-      if (st.posLeft > 0) { st.posLeft--; st.acc.pos.push(st.i); st.i++; if (postSplit(st, row)) return; continue; }
+      if (st.posLeft > 0 && row.operand === 'priority' && !/^[0-9]+$/.test(w)) {
+        let optional = false;
+        for (let oi = st.acc.opts.length - 1; oi >= st.optStart; oi--) {
+          const name = st.acc.opts[oi].name;
+          if ((row.operand_optional || []).indexOf(name) >= 0) { optional = true; break; }
+          if ((row.operand_required || []).indexOf(name) >= 0) break;
+        }
+        if (optional) st.posLeft = 0;
+      }
+      if (st.posLeft > 0) {
+        if (row.operand === 'duration' && !/^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[smhd]?$/.test(w) && w.charAt(0) !== '$') st.acc.invalidOperand = true;
+        st.posLeft--; st.acc.pos.push(st.i); st.i++; if (postSplit(st, row)) return; continue; }
       if (finish(st, st.i)) return;
     }
   };
   const name = wgFold(wgBase(ws[i]));
-  walk({ i: i + 1, optsDone: false, posLeft: g.rows.has(name) ? g.rows.get(name).positional : 0, name: name, acc: { idx: 0, wrapper: name, chain: [name], opts: [], assigns: [], pos: [], splits: [], repls: [] } });
+  walk({ i: i + 1, optsDone: false, optStart: 0, posLeft: g.rows.has(name) ? g.rows.get(name).positional : 0, name: name, acc: { idx: 0, wrapper: name, chain: [name], opts: [], assigns: [], pos: [], invalidOperand: false, splits: [], repls: [] } });
   return out;
 }
 // Resolve only the wrapper names owned by the caller, retaining all unsure candidates.
@@ -2276,7 +2288,7 @@ function wrapperCommands(words, from, names, prefixes, raws, stopAtSplit) {
   }
   if (i >= words.length) return { cands: [], overflow: false };
   if (names.indexOf(wgFold(wgBase(words[i]))) >= 0) return wrapperOptionEnd(words, i, raws, names, kw, stopAtSplit);
-  return { cands: [{ idx: i, wrapper: '', chain: [], opts: [], assigns: [], pos: [], splits: [], repls: [] }], overflow: false };
+  return { cands: [{ idx: i, wrapper: '', chain: [], opts: [], assigns: [], pos: [], invalidOperand: false, splits: [], repls: [] }], overflow: false };
 }
 function cmdSet(k) { return new Set(ah.cfg(k)); }
 

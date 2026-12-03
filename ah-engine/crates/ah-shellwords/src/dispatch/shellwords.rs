@@ -1243,6 +1243,10 @@ pub struct WrapperRow {
     /// What the plain words before the command must be: empty = anything, `duration` = a number with an optional s, m, h or d
     /// (`timeout 30s`). A word that is not one makes the wrapper unparsable.
     pub operand: String,
+    /// Options selecting an optional priority. The last policy selector wins.
+    pub operand_optional: Vec<String>,
+    /// Options selecting a required priority, also the default when no selector occurs.
+    pub operand_required: Vec<String>,
 }
 
 /// The whole `shell.wrapper_grammar` table plus `shell.wrapper_grammar_max_cands`: built once per config generation by the caller.
@@ -1291,6 +1295,8 @@ pub struct Cand {
     pub assigns: Vec<usize>,
     /// The indexes of the plain words before the command.
     pub pos: Vec<usize>,
+    /// A typed operand failed validation, so capacity checks must hold the command.
+    pub invalid_operand: bool,
     /// The values that are command lines.
     pub splits: Vec<String>,
     /// The replacement strings declared.
@@ -1328,6 +1334,7 @@ struct St {
     pos_left: usize,
     name: String,
     acc: Cand,
+    opt_start: usize,
 }
 
 enum Step {
@@ -1423,12 +1430,17 @@ impl Walk<'_> {
         if self.stop_at_split && !st.acc.splits.is_empty() {
             return Nest::No;
         }
-        let Some(n) = self.ws.get(idx).map(|w| fold(base(w.text))).filter(|n| idx + 1 < self.ws.len() && self.wrappers.map_or_else(|| self.g.rows.contains_key(n), |names| names.iter().any(|name| name.eq_ignore_ascii_case(n)))) else { return Nest::No };
+        let Some(n) = self.ws.get(idx).map(|w| fold(base(w.text))).filter(|n| {
+            idx + 1 < self.ws.len() && self.wrappers.map_or_else(|| self.g.rows.contains_key(n), |names| names.iter().any(|name| name.eq_ignore_ascii_case(n)))
+        }) else {
+            return Nest::No;
+        };
         if st.acc.chain.len() >= self.g.max_depth {
             self.overflow = true;
             return Nest::Stop;
         }
         st.acc.chain.push(n.clone());
+        st.opt_start = st.acc.opts.len();
         st.pos_left = self.g.rows.get(&n).map_or(0, |r| r.positional);
         st.name = n;
         st.i = idx + 1;
@@ -1695,7 +1707,28 @@ impl Walk<'_> {
                 }
                 continue;
             }
+            if st.pos_left > 0 && row.operand == "priority" && (w.is_empty() || !w.bytes().all(|b| b.is_ascii_digit())) {
+                let optional = st.acc.opts[st.opt_start..]
+                    .iter()
+                    .rev()
+                    .find_map(|opt| {
+                        if row.operand_optional.contains(&opt.name) {
+                            Some(true)
+                        } else if row.operand_required.contains(&opt.name) {
+                            Some(false)
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(false);
+                if optional {
+                    st.pos_left = 0;
+                }
+            }
             if st.pos_left > 0 {
+                if row.operand == "duration" && !is_duration(w) && !w.starts_with('$') {
+                    st.acc.invalid_operand = true;
+                }
                 st.pos_left -= 1;
                 st.acc.pos.push(st.i);
                 st.i += 1;
@@ -1738,7 +1771,7 @@ pub fn wrapper_option_end_in(ws: &[Word], i: usize, g: &Grammar, wrappers: Optio
     let pos_left = g.rows.get(&name).map_or(0, |r| r.positional);
     let acc = Cand { wrapper: name.clone(), chain: vec![name.clone()], ..Cand::default() };
     let mut w = Walk { g, wrappers, stop_at_split, split_append, ws, out: Vec::new(), overflow: false, pending: 0 };
-    w.walk(St { i: i + 1, opts_done: false, pos_left, name, acc });
+    w.walk(St { i: i + 1, opts_done: false, pos_left, name, acc, opt_start: 0 });
     Parsed { cands: w.out, overflow: w.overflow }
 }
 
@@ -1845,18 +1878,7 @@ fn command_at<'a>(group: &'a [(String, bool, String)], cfg: &Cfg, more: &mut Fou
     let mut commands = Vec::new();
     for cand in parsed.cands {
         more.opt_skips += cand.opts.iter().filter(|o| o.val_idx.is_some()).count();
-        // #969: a plain word the row types (`timeout banana ..`) that is not of that type is no well-formed wrapper
-        let mut taken = 0;
-        for name in &cand.chain {
-            let Some(row) = grammar.rows.get(name) else { continue };
-            for at in cand.pos.iter().skip(taken).take(row.positional) {
-                // a `$`-word (`timeout "$T" ..`) is a value only the shell knows: unknown type, not unsure (0.3.31 dropped the dynamic-command hold)
-                if row.operand == "duration" && !group.get(*at).is_some_and(|(w, ..)| is_duration(w) || w.starts_with('$')) {
-                    more.wrapper_unsure = true;
-                }
-            }
-            taken += row.positional;
-        }
+        more.wrapper_unsure |= cand.invalid_operand;
         if cand.idx >= group.len() && cand.splits.is_empty() {
             more.wrapper_unsure = true;
         }
