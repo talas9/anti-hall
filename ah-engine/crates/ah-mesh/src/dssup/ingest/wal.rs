@@ -363,7 +363,7 @@ mod tests {
         let file = root.join("wal/pull-reader.ndjson");
         std::fs::create_dir_all(&file).unwrap();
         let raw = r#"{"ok":true,"result":{"messages":[{"body":"spilled"}]}}"#;
-        let producer = defaults::text("mesh_write.orca_harness");
+        let producer = defaults::text("mesh_write.native_harness");
         let Capture::Spilled(spill, _) = capture_raw_for_harness(&file, raw, 1, Some("worktree"), Some(producer)) else {
             panic!("expected spill after WAL append fails");
         };

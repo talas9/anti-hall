@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-mesh_write.toml	129221	d8b617b5d32bdabc47fac8c44cfcf57273ff56614c79192d45a95469d4cbc6ba
+mesh_write.toml	129092	9711d5608a8c64d4a12e28a7d1aaefb61f83ffec082769a1ce436afde7b6f452
 # ah-engine shipped mesh-writer defaults (D45, stage 2): the mesh CLI verbs that WRITE the per-repo DevSwarm store
 # (`ah-engine mesh <mesh verb argv>`), with Node's schema, statements, locking and output. Format: see the header of
 # engine.toml. Every name, path, text and limit the mesh write verbs
@@ -3187,10 +3187,6 @@ value = "mm-warn-"
 [metric.mesh_read_peek_mismatch]
 doc = "Reads or peeks that returned no message while reporting a non-zero unread count (the #615 disagreement), by reason."
 value = { kind = "counter", unit = "reads", labels = ["reason"] }
-
-[mesh_write.orca_harness]
-doc = "The harness whose normalized message envelopes carry direct sender identities."
-value = "orca"
 
 [mesh_write.roles_msg_agent_owner_lock]
 doc = "The refusal of an owner-level engine verb to an agent caller of a harness that locks owner verbs against agents (`[role] owner_agent_lock`, Orca) until a non-spoofable Primary proof exists; {verb} is filled in. The owner runs it from a plain terminal."

@@ -3184,10 +3184,6 @@ value = "mm-warn-"
 doc = "Reads or peeks that returned no message while reporting a non-zero unread count (the #615 disagreement), by reason."
 value = { kind = "counter", unit = "reads", labels = ["reason"] }
 
-[mesh_write.orca_harness]
-doc = "The harness whose normalized message envelopes carry direct sender identities."
-value = "orca"
-
 [mesh_write.roles_msg_agent_owner_lock]
 doc = "The refusal of an owner-level engine verb to an agent caller of a harness that locks owner verbs against agents (`[role] owner_agent_lock`, Orca) until a non-spoofable Primary proof exists; {verb} is filled in. The owner runs it from a plain terminal."
 value = "{verb} is an owner-level verb: under this harness every agent caller is refused it until a non-spoofable Primary proof exists. Run it yourself from a plain terminal."

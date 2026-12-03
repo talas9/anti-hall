@@ -1795,7 +1795,7 @@ mod tests {
             assert_eq!(native, 1.0);
             assert!(ok && !wal_error);
             assert!(raw.contains("\"result\""), "WAL retains the host envelope");
-            assert_eq!(wal::pending(&p.wal).unwrap().first().unwrap().harness.as_deref(), Some(defaults::text("mesh_write.orca_harness")));
+            assert_eq!(wal::pending(&p.wal).unwrap().first().unwrap().harness.as_deref(), Some(defaults::text("mesh_write.native_harness")));
             assert_eq!(preview(&p, &[&raw]), (0, 1, 1));
             replay_entries(&inv, &p, &wal::pending(&p.wal).unwrap().into_iter().map(|b| (p.wal.clone(), b)).collect::<Vec<_>>()).unwrap();
             assert_eq!(p.store.reader().last_messages(&p.id, 10).unwrap().len(), 1);
@@ -1811,12 +1811,12 @@ mod tests {
         let foreign = wal::wal_path(&devswarm_root(&inv.home), "pull", "prior-orca-reader");
         let raw = r#"{"ok":true,"result":{"messages":[{"id":99,"type":"message","body":"captured by Orca","from":"orca-sender"}]}}"#;
         assert!(matches!(
-            wal::capture_raw_for_harness(&foreign, raw, 1, Some(&inv.cwd), Some(defaults::text("mesh_write.orca_harness"))),
+            wal::capture_raw_for_harness(&foreign, raw, 1, Some(&inv.cwd), Some(defaults::text("mesh_write.native_harness"))),
             wal::Capture::Wal(_)
         ));
         let entries = adopt_foreign(&inv, &p, &inv.cwd);
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries.first().unwrap().1.harness.as_deref(), Some(defaults::text("mesh_write.orca_harness")));
+        assert_eq!(entries.first().unwrap().1.harness.as_deref(), Some(defaults::text("mesh_write.native_harness")));
         replay_entries(&inv, &p, &entries).unwrap();
         let adopted = &entries.first().unwrap().0;
         assert!(wal::pending(adopted).unwrap().is_empty());
