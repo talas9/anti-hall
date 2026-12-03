@@ -1935,3 +1935,16 @@ fn foreign_observer_hooks_are_info_and_a_blocking_gate_still_warns() {
     d.has("warn", &["foreign PreToolUse hook on Bash", "codex", "stop-review-gate-hook.mjs"]);
     assert!(!d.text.lines().any(|l| l.starts_with("  ⚠️ ") && l.contains("emit-event.cjs")), "the observer is never a warning\n{}", d.text);
 }
+
+/// A dropped release module is diagnosed while its throwing body is excluded from guard self-tests.
+#[test]
+fn unlisted_installed_lib_is_reported_and_never_evaluated() {
+    let mut sc = Sc::new();
+    let plugin = sc.own_plugin().to_path_buf();
+    let stray = plugin.join("engine/logic/lib/99-dropped.js");
+    fs::write(&stray, "throw new Error('dropped module was loaded');").unwrap();
+    let out = sc.doctor(&[]);
+    out.has("warn", &["99-dropped.js", "unlisted lib file", "skipped"]);
+    out.lacks("dropped module was loaded");
+    assert!(stray.is_file(), "doctor preserves the installed file for review");
+}

@@ -223,13 +223,19 @@ pub fn usage_section(doc: &mut Doc, ctx: &Ctx) {
 /// no longer take effect. One warning per file with the fix.
 pub fn stale_lib_overrides_section(doc: &mut Doc, ctx: &Ctx) {
     let stale = crate::script::stale_lib_overrides(&ctx.home);
-    if stale.is_empty() {
+    let unlisted = crate::script::unlisted_lib_files(&ctx.home);
+    if stale.is_empty() && unlisted.is_empty() {
         return;
     }
     let shipped = crate::script::shipped_lib_names();
     doc.head(defaults::text("doctor_msg.head_stale_lib"));
-    for (_, path) in stale {
+    for (_, path) in &stale {
         doc.warnl(defaults::render("doctor_msg.stale_lib", &[("path", &path.to_string_lossy()), ("shipped", &shipped)]));
+    }
+    for (_, path) in unlisted {
+        if !stale.iter().any(|(_, retired)| retired == &path) {
+            doc.warnl(defaults::render("doctor_msg.unlisted_lib", &[("path", &path.to_string_lossy())]));
+        }
     }
 }
 
@@ -414,7 +420,9 @@ pub fn foreign_section(doc: &mut Doc, ctx: &Ctx, root: Option<&Path>) {
             let hooks_json = read_bounded(&Path::new(&install).join(defaults::text("doctor.hooks_dir")).join(defaults::text("doctor.hooks_json")), max);
             for (event, matcher, base) in hook_entries(hooks_json.as_ref()) {
                 let shown = matcher.clone().unwrap_or_else(|| "*".into());
-                if (event == defaults::text("doctor.foreign_pre") || event == defaults::text("doctor.foreign_stop")) && defaults::list("doctor.foreign_observers").contains(&base.as_str()) {
+                if (event == defaults::text("doctor.foreign_pre") || event == defaults::text("doctor.foreign_stop"))
+                    && defaults::list("doctor.foreign_observers").contains(&base.as_str())
+                {
                     results.push((false, defaults::render("doctor_msg.foreign_observer", &[("event", &event), ("plugin", &name), ("script", &base)])));
                 } else if event == defaults::text("doctor.foreign_stop") && defaults::list("doctor.foreign_stop_gated").contains(&base.as_str()) {
                     results.push((false, defaults::render("doctor_msg.foreign_stop_gated", &[("event", &event), ("plugin", &name), ("script", &base)])));
@@ -537,12 +545,13 @@ mod tests {
         std::fs::create_dir_all(&lib).unwrap();
         let ctx = Ctx::new(home.to_string_lossy().into_owned(), String::new(), BTreeMap::new(), true, None, None);
         std::fs::write(lib.join("00-core.js"), "").unwrap(); // a current name: replaces, not stale
-        std::fs::write(lib.join("99-extra.js"), "").unwrap(); // an owner's own extra lib: loads, not stale
+        std::fs::write(lib.join("99-extra.js"), "").unwrap(); // an unlisted owner lib: skipped and reported
         std::fs::write(lib.join("55-command-parts.js"), "").unwrap();
         let mut doc = Doc::default();
         stale_lib_overrides_section(&mut doc, &ctx);
-        assert_eq!(doc.warn, 1, "{doc:?}");
+        assert_eq!(doc.warn, 2, "{doc:?}");
         let body = format!("{doc:?}");
+        assert!(body.contains("99-extra.js") && body.contains("unlisted lib file"), "{body}");
         assert!(body.contains("55-command-parts.js") && body.contains("delete it or merge it into") && body.contains("00-core.js"), "{body}");
     }
 }

@@ -17,6 +17,17 @@ fn put_override(h: &str, name: &str, body: &str) {
     std::fs::write(format!("{h}/.anti-hall/logic/{name}.js"), body).unwrap();
 }
 
+/// Append test helpers to a declared owner override, preserving its shipped declarations.
+pub(super) fn put_lib_override(home: &str, body: &str) -> PathBuf {
+    let name = defaults::list("script.lib_files").last().copied().expect("a declared lib");
+    let relative = Path::new(defaults::text("script.logic_dir")).join(defaults::text("script.lib_dir")).join(name);
+    let shipped = std::fs::read_to_string(defaults::root().unwrap().join(relative)).unwrap();
+    let file = Path::new(home).join(defaults::text("script.override_dir")).join(defaults::text("script.lib_dir")).join(name);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, format!("{shipped}\n{body}")).unwrap();
+    file
+}
+
 /// `run_forced` for a payload with no options, as a PreToolUse call.
 fn run_forced(name: &str, p: &Value, e: &RequestEnv) -> Option<Option<Verdict>> {
     super::run_forced(name, p, &Value::Null, "PreToolUse", e)
@@ -55,10 +66,11 @@ fn checks_share_one_context_but_not_their_declarations() {
     let e = env(&h);
     let lib = format!("{h}/.anti-hall/logic/{}", defaults::text("script.lib_dir"));
     std::fs::create_dir_all(&lib).unwrap();
-    std::fs::write(format!("{lib}/zz-count.js"), "var zzLoads = (typeof zzLoads === 'number' ? zzLoads : 0) + 1;").unwrap();
+    let counter = put_lib_override(&h, "var zzLoads = (typeof zzLoads === 'number' ? zzLoads : 0) + 1;");
     put_override(&h, "zz-a", "var helper = 'a'; function decide() { return {block: helper + zzLoads}; }");
     put_override(&h, "zz-b", "function decide() { return {block: (typeof helper) + zzLoads}; }");
     put_override(&h, "zz-none", "function notTheEntry() { return 'allow'; }");
+    let thread_home = h.clone();
     std::thread::spawn(move || {
         assert_eq!(run_forced("zz-a", &json!({}), &e), Some(Some(Verdict::Block("a1".into()))));
         assert_eq!(run_forced("zz-b", &json!({}), &e), Some(Some(Verdict::Block("undefined1".into()))), "zz-a's helper leaked");
@@ -66,8 +78,8 @@ fn checks_share_one_context_but_not_their_declarations() {
         assert_eq!(run_forced("zz-none", &json!({}), &e), Some(Some(Verdict::Allow)), "no entry: a failure, the failure policy decides (open)");
         assert_eq!(super::pool_usage().map(|u| u.0), Some(2), "two checks loaded");
         // a lib edit rebuilds the shared context: the counter starts over
-        std::fs::write(format!("{lib}/zz-count.js"), "var zzLoads = 10;").unwrap();
-        let f = std::fs::File::options().write(true).open(format!("{lib}/zz-count.js")).unwrap();
+        put_lib_override(&thread_home, "var zzLoads = 10;");
+        let f = std::fs::File::options().write(true).open(&counter).unwrap();
         f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
         // Library fingerprints are cached between calls; an edit is visible after that interval.
         std::thread::sleep(std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms") + 1));
@@ -935,12 +947,7 @@ mod swarm {
 
     fn call(h: &str, p: &Value, now: u64, avail: Option<f64>, total: f64) -> Option<Option<Verdict>> {
         let a = avail.map_or("null".to_string(), |v| format!("{v}"));
-        std::fs::create_dir_all(format!("{h}/.anti-hall/logic/lib")).unwrap();
-        std::fs::write(
-            format!("{h}/.anti-hall/logic/lib/99-test.js"),
-            format!("ah.sys.memory = function(){{ return {{available: {a}, total: {total}}}; }}; Date.now = function(){{ return {now}; }};"),
-        )
-        .unwrap();
+        put_lib_override(h, &format!("ah.sys.memory = function(){{ return {{available: {a}, total: {total}}}; }}; Date.now = function(){{ return {now}; }};"));
         // Owner edits are discovered on the configured fingerprint cadence.
         std::thread::sleep(std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms") + 1));
         run_forced("swarm-guard", p, &env(h))
@@ -7529,5 +7536,20 @@ fn a_current_named_lib_override_still_replaces_the_shipped_file() {
     let p = json!({"tool_name": "Write", "tool_input": {}, "cwd": "/x"});
     assert_eq!(run_forced("zz-lib", &p, &e), Some(Some(Verdict::Block("owner-lib".into()))));
     assert!(super::stale_lib_overrides(&h).is_empty());
+    crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
+}
+
+/// HOME-isolated owner directories can carry stale or accidental files without poisoning the shared interpreter.
+#[test]
+fn an_unlisted_lib_is_not_loaded_and_is_reported() {
+    let h = home("unlisted-lib");
+    let lib = Path::new(&h).join(defaults::text("script.override_dir")).join(defaults::text("script.lib_dir"));
+    std::fs::create_dir_all(&lib).unwrap();
+    let stray = lib.join("99-stray.js");
+    std::fs::write(&stray, "throw new Error('an unlisted lib ran');").unwrap();
+    put_override(&h, "zz-unlisted", "function decide() { return {block: 'check ran'}; }");
+    assert_eq!(run_forced("zz-unlisted", &json!({}), &env(&h)), Some(Some(Verdict::Block("check ran".into()))));
+    assert!(super::unlisted_lib_files(&h).iter().any(|(_, path)| path == &stray));
+    assert!(stray.is_file(), "owner data is retained");
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
 }

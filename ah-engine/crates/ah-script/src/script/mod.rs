@@ -5,8 +5,8 @@
 //! # Where scripts come from
 //!
 //! `<plugin root>/<script.logic_dir>/<check>.js`, overridden file by file by `<home>/<script.override_dir>/<check>.js`; the
-//! shared helpers in the `<script.lib_dir>` sub-directory of both (override wins per file name) are evaluated first, in file
-//! name order. Nothing is compiled in: every call stats the files it would load, and a changed fingerprint (path, size,
+//! shared helpers named by `script.lib_files` in the `<script.lib_dir>` sub-directory of both (override wins per file name)
+//! are evaluated first, in file-name order. Nothing is compiled in: every call stats the files it would load, and a changed fingerprint (path, size,
 //! modification time) reloads them, so an edit, a plugin update (a new root) or an owner override takes effect on the next
 //! call without a restart.
 //!
@@ -468,6 +468,7 @@ fn lib_fingerprint(ds: &[PathBuf], ext: &str) -> Fingerprint {
     let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
     let mut libs: std::collections::BTreeMap<String, (PathBuf, u64, u128)> = std::collections::BTreeMap::new();
     let shipped = shipped_logic_dir();
+    let allowed = defaults::list("script.lib_files");
     let mut stale: Vec<String> = Vec::new();
     // the shipped directory last, so an override of the same file name wins
     for d in ds.iter().rev() {
@@ -478,7 +479,7 @@ fn lib_fingerprint(ds: &[PathBuf], ext: &str) -> Fingerprint {
             if !listing.is_empty() {
                 let retired = retired_lib_names(ext, ttl);
                 listing.retain(|(n, _)| {
-                    let stale_name = retired.contains(n);
+                    let stale_name = retired.contains(n) && !allowed.contains(&n.as_str());
                     if stale_name {
                         stale.push(n.clone());
                     }
@@ -486,10 +487,14 @@ fn lib_fingerprint(ds: &[PathBuf], ext: &str) -> Fingerprint {
                 });
             }
         }
+        listing.retain(|(name, _)| allowed.contains(&name.as_str()));
         libs.extend(listing);
     }
     if !stale.is_empty() {
-        crate::discard::note("script_stale_lib_override", &defaults::render("script.msg_stale_lib", &[("files", &stale.join(", ")), ("shipped", &shipped_lib_names())]));
+        crate::discard::note(
+            "script_stale_lib_override",
+            &defaults::render("script.msg_stale_lib", &[("files", &stale.join(", ")), ("shipped", &shipped_lib_names())]),
+        );
     }
     libs.into_values().collect()
 }
@@ -506,7 +511,8 @@ fn retired_lib_names(ext: &str, ttl: std::time::Duration) -> std::collections::B
     type Memo = Option<(Vec<(String, (PathBuf, u64, u128))>, std::collections::BTreeSet<String>)>;
     static MEMO: std::sync::Mutex<Memo> = std::sync::Mutex::new(None);
     let Some(shipped) = shipped_logic_dir() else { return Default::default() };
-    let listing = lib_listing(&shipped, ext, ttl);
+    let allowed = defaults::list("script.lib_files");
+    let listing: LibListing = lib_listing(&shipped, ext, ttl).into_iter().filter(|(name, _)| allowed.contains(&name.as_str())).collect();
     if let Some((fp, names)) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
         && *fp == listing
     {
@@ -541,17 +547,26 @@ pub fn stale_lib_overrides(home: &str) -> Vec<(String, PathBuf)> {
         .into_iter()
         .filter(|d| shipped.as_deref() != Some(d.as_path()))
         .flat_map(|d| lib_listing(&d, ext, ttl))
-        .filter(|(n, _)| retired.contains(n))
+        .filter(|(n, _)| retired.contains(n) && !defaults::list("script.lib_files").contains(&n.as_str()))
         .map(|(n, (p, ..))| (n, p))
         .collect()
 }
 
-/// The shipped lib file names, comma-joined (what a stale override should be merged into).
+/// Lib files absent from the configured allowlist, in both shipped and owner directories.
+/// Doctor reads a fresh listing so a just-added stray is visible immediately.
+pub fn unlisted_lib_files(home: &str) -> Vec<(String, PathBuf)> {
+    let allowed = defaults::list("script.lib_files");
+    dirs(home)
+        .into_iter()
+        .flat_map(|dir| lib_listing(&dir, defaults::text("script.ext"), std::time::Duration::ZERO))
+        .filter(|(name, _)| !allowed.contains(&name.as_str()))
+        .map(|(name, (path, ..))| (name, path))
+        .collect()
+}
+
+/// The configured lib file names, comma-joined (what a stale override should be merged into).
 pub fn shipped_lib_names() -> String {
-    let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
-    shipped_logic_dir()
-        .map(|d| lib_listing(&d, defaults::text("script.ext"), ttl).into_iter().map(|(n, _)| n).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", "))
-        .unwrap_or_default()
+    defaults::list("script.lib_files").join(", ")
 }
 
 /// `file_id` of `path` in logic directory `d`. The shipped directory (the plugin's own files, replaced only by a plugin update) is
@@ -1504,6 +1519,23 @@ mod stat_cache_tests {
         std::fs::remove_file(&f).unwrap();
         assert!(cached_file_id(&cache, &f, ttl).is_none() || cached_file_id(&cache, &f, Duration::ZERO).is_none());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_lib_allowlist_matches_the_release_and_filters_strays_in_any_directory() {
+        let allowed = defaults::list("script.lib_files");
+        let shipped = shipped_logic_dir().unwrap();
+        let actual: std::collections::BTreeSet<_> =
+            lib_listing(&shipped, defaults::text("script.ext"), Duration::ZERO).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(actual, allowed.iter().map(|name| name.to_string()).collect());
+        let logic = crate::tmpsweep::scratch("ah-listed-libs-", "shipped");
+        let lib = logic.join(defaults::text("script.lib_dir"));
+        std::fs::create_dir_all(&lib).unwrap();
+        let listed = lib.join(allowed[0]);
+        std::fs::write(&listed, "var declared = true;").unwrap();
+        std::fs::write(lib.join("99-dropped.js"), "throw new Error('stray loaded');").unwrap();
+        let fingerprint = lib_fingerprint(&[logic], defaults::text("script.ext"));
+        assert_eq!(fingerprint.iter().map(|(path, ..)| path).collect::<Vec<_>>(), vec![&listed]);
     }
 
     #[test]
