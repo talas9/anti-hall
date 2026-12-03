@@ -1,0 +1,166 @@
+//! Public install entrypoint transactions, using a private HOME, plugin roots, binaries and daemon.
+use crate::common;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const BIN: &str = env!("CARGO_BIN_EXE_ah-engine");
+const OLD_BINARY: &str = "#!/bin/sh\necho 0.0.1\n";
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+struct Lab {
+    top: PathBuf,
+    home: PathBuf,
+    state: PathBuf,
+    root: PathBuf,
+    source: PathBuf,
+}
+
+impl Lab {
+    fn new(tag: &str, doctor: &[&str]) -> Self {
+        let top = common::testtmp::path(format!("ah-public-deploy-{}-{tag}", std::process::id()));
+        let home = top.join("home");
+        let state = home.join(".anti-hall/ah-engine");
+        let root = top.join("live");
+        let source = top.join("source");
+        let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
+        copy_tree(&shipped, &root);
+        copy_tree(&shipped, &source);
+        std::fs::create_dir_all(state.join("bin")).unwrap();
+        for (name, body) in [("ah-engine", OLD_BINARY), ("ah-hook", "#!/bin/sh\ncase \"$1\" in PreToolUse) exit 2;; --version) echo 0.0.1;; esac\nexit 0\n")] {
+            let path = state.join("bin").join(name);
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::write(root.join("engine/logic/lib/dropped-by-release.js"), "const stale = true;\n").unwrap();
+        let config = root.join("engine/defaults/routine.toml");
+        let mut section = String::new();
+        let text = std::fs::read_to_string(&config)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                if line.starts_with('[') {
+                    section = line.to_string();
+                }
+                if line.starts_with("value = ") {
+                    let value = match section.as_str() {
+                        "[routine.settle_s]" => Some("0".to_string()),
+                        "[routine.start_wait_s]" | "[routine.stop_wait_s]" => Some("5".to_string()),
+                        "[routine.doctor_args]" => Some(serde_json::to_string(doctor).unwrap()),
+                        // Isolate installation verification from the source entry-path audit.
+                        "[routine.audit_args]" => Some("[\"version\"]".to_string()),
+                        _ => None,
+                    };
+                    if let Some(value) = value {
+                        return format!("value = {value}");
+                    }
+                }
+                line.to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(config, text).unwrap();
+        Self { top, home, state, root, source }
+    }
+
+    fn command(&self) -> Command {
+        let mut cmd = Command::new(BIN);
+        cmd.current_dir(&self.top)
+            .env("HOME", &self.home)
+            .env("AH_ENGINE_DIR", &self.state)
+            .env("AH_ENGINE_PLUGIN_ROOT", &self.root)
+            .env("AH_DEPLOY_ROOTS", &self.root)
+            .env("AH_ENGINE_SCRATCH_IDLE_EXIT_S", "30")
+            .env_remove("AH_ENGINE_NOSPAWN");
+        cmd
+    }
+
+    fn install(&self) -> (i32, serde_json::Value, String) {
+        let output = self
+            .command()
+            .args(["update", "--from-local"])
+            .arg(&self.top)
+            .args(["--engine-bin", BIN, "--tree"])
+            .arg(&self.source)
+            .arg("--deploy-dir")
+            .arg(self.top.join("transaction"))
+            .args(["--yes", "--force", "--json"])
+            .output()
+            .unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        let report = String::from_utf8_lossy(&output.stdout).lines().rev().find_map(|line| serde_json::from_str(line).ok()).unwrap_or_default();
+        (output.status.code().unwrap_or(-1), report, text)
+    }
+}
+
+impl Drop for Lab {
+    fn drop(&mut self) {
+        common::reap(&self.state, || {
+            let _ = self.command().args(["ctl", "stop"]).output();
+        });
+    }
+}
+
+#[test]
+fn explicitly_identified_rollback_before_prepare_is_a_noop() {
+    let lab = Lab::new("unprepared", &["version"]);
+    let dir = lab.top.join("transaction");
+    for prepared in [false, true] {
+        if prepared {
+            std::fs::create_dir(&dir).unwrap();
+            let routine: toml::Value = toml::from_str(&std::fs::read_to_string(lab.root.join("engine/defaults/routine.toml")).unwrap()).unwrap();
+            let name = routine["routine"]["manifest_file"]["value"].as_str().unwrap();
+            std::fs::write(dir.join(name), r#"{"prepared":false,"entries":[],"bins":[]}"#).unwrap();
+        }
+        let output = lab.command().args(["update", "--rollback", "--deploy-dir"]).arg(&dir).args(["--yes", "--json"]).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["no_mutation"], true);
+        assert_eq!(std::fs::read_to_string(lab.state.join("bin/ah-engine")).unwrap(), OLD_BINARY);
+        assert!(lab.root.join("engine/logic/lib/dropped-by-release.js").exists());
+    }
+}
+
+#[test]
+fn public_install_removes_a_dropped_lib_before_starting_the_new_engine() {
+    // A configured passing verification command keeps this fixture focused on the successful install transaction.
+    let lab = Lab::new("success", &["version"]);
+    let (code, report, text) = lab.install();
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(report["ok"], true, "{text}");
+    assert_eq!(report["installed"]["deploy"].as_str().unwrap(), std::fs::canonicalize(lab.top.join("transaction")).unwrap().to_str().unwrap());
+    let routine: toml::Value = toml::from_str(&std::fs::read_to_string(lab.root.join("engine/defaults/routine.toml")).unwrap()).unwrap();
+    let name = routine["routine"]["manifest_file"]["value"].as_str().unwrap();
+    let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(lab.top.join("transaction").join(name)).unwrap()).unwrap();
+    assert_eq!(manifest["prepared"], true);
+    assert!(!lab.root.join("engine/logic/lib/dropped-by-release.js").exists(), "{text}");
+    assert_eq!(std::fs::read(lab.state.join("bin/ah-engine")).unwrap(), std::fs::read(BIN).unwrap());
+}
+
+#[test]
+fn public_install_restores_old_tree_and_binary_when_the_post_install_doctor_fails() {
+    let lab = Lab::new("doctor-failure", &["doctor", "--check", "--plugin-root", "{root}"]);
+    // A malformed shipped hook registry produces an actual doctor BAD row after the candidate tree is installed.
+    std::fs::write(lab.source.join("hooks/hooks.registry.json"), "invalid candidate registry").unwrap();
+    let before_registry = std::fs::read(lab.root.join("hooks/hooks.registry.json")).unwrap();
+    let (code, report, text) = lab.install();
+    assert_ne!(code, 0, "{text}");
+    assert_eq!(report["rolled_back"], true, "{text}");
+    assert!(text.contains("post-install doctor failed"), "{text}");
+    assert_eq!(std::fs::read_to_string(lab.state.join("bin/ah-engine")).unwrap(), OLD_BINARY);
+    assert_eq!(std::fs::read(lab.root.join("hooks/hooks.registry.json")).unwrap(), before_registry);
+    assert_eq!(std::fs::read_to_string(lab.root.join("engine/logic/lib/dropped-by-release.js")).unwrap(), "const stale = true;\n");
+    assert!(report["problems"].as_array().unwrap().iter().any(|p| p.as_str().is_some_and(|s| s.contains("post-install doctor failed"))));
+}

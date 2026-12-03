@@ -22,6 +22,7 @@ mod funnel_delivery;
 mod scan_upward;
 mod defaults_schema_keys;
 mod deploy_defaults_gate;
+mod deploy_install_e2e;
 mod event_budgets;
 mod fw1_command;
 mod invisible_channel;

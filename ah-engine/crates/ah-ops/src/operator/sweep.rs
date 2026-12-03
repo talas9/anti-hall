@@ -90,7 +90,9 @@ fn walk(base: &Path, dir: &Path, out: &mut Vec<String>) {
 }
 
 fn kept(rel: &str) -> bool {
-    defaults::list("routine.sweep_keep").iter().any(|k| rel == *k || rel.starts_with(&format!("{k}/")))
+    !defaults::list("routine.release_owned_trees").iter().any(|k| Path::new(rel).starts_with(k))
+        || defaults::list("updater.owner_paths").iter().any(|k| Path::new(rel).starts_with(k))
+        || defaults::list("routine.sweep_keep").iter().any(|k| rel == *k || rel.starts_with(&format!("{k}/")))
         || defaults::list("routine.tree_skip_substrings").iter().any(|s| rel.contains(s))
 }
 
