@@ -95,40 +95,11 @@ fn budget_ms(h: &super::load::Harness, op_name: &str, ask: Option<u64>, ceiling:
     Ok(budget)
 }
 
-/// What the PATH search for a CLI found (the child gate's own search gives the same three answers, in the same order).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PathLookup {
-    /// The first entry holding the name is a file this process may execute.
-    Found(std::path::PathBuf),
-    /// No entry holds the name at all (or there is no PATH): nothing to run, nothing to wait for.
-    Absent,
-    /// An entry holds the name but it cannot be run (a directory, a dangling link, a file without the execute bit), or an EMPTY or RELATIVE
-    /// entry holds it: the CLI may be there but unusable, so the answer is unknown, never absence. Like Node's spawn the search stops at
-    /// the first such entry: a runnable one after it never clears it.
-    Unknown,
-}
-
-/// Search `path` (a `PATH` value) for `name`, entry by entry in order. An empty or RELATIVE entry (read against `cwd`, only to see whether
-/// it holds the name) is never run: when it holds the name the answer is [`PathLookup::Unknown`] (fail closed), else it is skipped.
-pub fn lookup_on_path(name: &str, path: &str, cwd: &std::path::Path) -> PathLookup {
-    if path.is_empty() {
-        return PathLookup::Absent;
-    }
-    for d in path.split(':') {
-        let anchored = d.starts_with('/');
-        let cand = if anchored { std::path::Path::new(d).join(name) } else { cwd.join(d).join(name) };
-        if std::fs::symlink_metadata(&cand).is_err() {
-            continue;
-        }
-        return if anchored && ah_core::proc::is_exec_file(&cand) { PathLookup::Found(cand) } else { PathLookup::Unknown };
-    }
-    PathLookup::Absent
-}
-
-/// The lookup for a request: its `PATH` variable (none: absent), relative entries read against the daemon's directory.
-fn find_on_path(name: &str, env: &EnvMap) -> PathLookup {
-    let Some(path) = env.get(defaults::text("devswarm_act.hc_guard_path_env")) else { return PathLookup::Absent };
-    lookup_on_path(name, path, &std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/")))
+/// Whether `bin`, the CLI a script names, is an ABSOLUTE path to an executable regular file whose name is `declared` (the harness's own
+/// CLI name). The script has already found it; it is run as is, never searched for again.
+fn named_bin_ok(bin: &str, declared: &str) -> bool {
+    let p = std::path::Path::new(bin);
+    p.is_absolute() && p.file_name().is_some_and(|n| n == declared) && ah_core::proc::is_exec(bin)
 }
 
 /// Whether the rows of a derived count are a real answer: the base op's `rows` path must resolve to an actual array in the host's
@@ -193,16 +164,16 @@ pub struct Call<'a> {
     pub args: &'a str,
     /// The script's own bound in ms (`None`: the op's).
     pub timeout_ms: Option<u64>,
-    /// The harness's declared CLI by name (`None`: the harness resolver's own choice).
+    /// The absolute path of the harness's declared CLI the script found (`None`: the harness resolver's own choice).
     pub bin: Option<&'a str>,
 }
 
 /// Run `op_name` of the harness serving a call with `env`, on `runner` (the engine's own is [`ScriptRunner`]). `timeout_ms` is the
 /// script's own bound (`None`: the op's). ONE deadline covers the whole call, derived ops and capability probes included: the
 /// least of the script's ask, `harness.script_timeout_max_ms` and every `timeout_ms` the op chain names, times
-/// `script.exec_timeout_scale` like `ah.exec`; each process runs for at most what is left. `bin` names the harness CLI to run by
-/// its declared name, resolved through the request PATH exactly as a direct `ah.exec` of it would (a script that has already chosen
-/// its CLI; any other name is refused).
+/// `script.exec_timeout_scale` like `ah.exec`; each process runs for at most what is left. `bin` is the ABSOLUTE path of the harness
+/// CLI the script has already found (an executable regular file named like the declared CLI; anything else is refused): the version
+/// check and the run use that file, with no PATH search of their own.
 ///
 /// Returns `{served, ok, rows, error, absent, ran, raw, status, truncated, killed, harness}`:
 /// * `served` false: no harness serves the call (nothing ran; the script keeps its own fallback);
@@ -215,7 +186,7 @@ pub fn run(reg: &Registry, env: &EnvMap, call: &Call<'_>, runner: &dyn Runner, s
     let Call { op: op_name, args, timeout_ms, bin } = *call;
     let Some(h) = detect::for_request_static(reg, env).name.and_then(|n| reg.get(&n)) else { return answer(false, defaults::text("harness.err_script_none").to_string()) };
     let Some(args) = parse_args(args) else { return answer(true, defaults::render("harness.err_script_args", &[("op", &op_name)])) };
-    if bin.is_some_and(|b| b != h.file.harness.bin.name) {
+    if bin.is_some_and(|b| !named_bin_ok(b, &h.file.harness.bin.name)) {
         return answer(true, defaults::render("harness.err_script_bin", &[("op", &op_name), ("name", &h.name)]));
     }
     // `timeout_ms` rule, the same on both sides (`ah.harness.run` in 60-guards.js, `harnessRun`): ABSENT means the op's own bound; an
@@ -238,21 +209,12 @@ pub fn run(reg: &Registry, env: &EnvMap, call: &Call<'_>, runner: &dyn Runner, s
         scale,
     };
     // every process this call starts answers to the one absolute deadline (`Bounded::deadline`), whatever its preparation costs
-    // the CLI the script named: the first one the request PATH finds, handed to the seam as the harness's own override, so the
-    // version check, the capability probe and the run all use that one executable
+    // the CLI the script named (checked above): handed to the seam as the harness's own override, so the version check, the
+    // capability probe and the run all use that one file
     let mut env = env.clone();
-    if bin.is_some() {
+    if let Some(found) = bin {
         let Some(var) = h.file.harness.bin.env_override.clone() else { return answer(true, defaults::render("harness.err_script_bin", &[("op", &op_name), ("name", &h.name)])) };
-        let found = match find_on_path(&h.file.harness.bin.name, &env) {
-            PathLookup::Found(f) => f,
-            // the PATH search is the one that establishes 'absent' for a script that named its CLI
-            PathLookup::Absent => {
-                return json!({"served": true, "ok": false, "rows": [], "error": defaults::render("harness.err_no_bin", &[("name", &h.file.harness.bin.name)]), "absent": true, "ran": false, "raw": "", "status": null, "truncated": false, "killed": false, "harness": null});
-            }
-            // an entry holds the name but nothing runnable was found first: an unknown answer (not absent, nothing ran)
-            PathLookup::Unknown => return answer(true, defaults::render("harness.err_bin_unusable", &[("name", &h.file.harness.bin.name)])),
-        };
-        env.insert(var, found.display().to_string());
+        env.insert(var, found.to_string());
     }
     let env = &env;
     // a version-gated read needs a SUCCESSFUL version check of this executable: an unknown version is refused, never assumed
@@ -291,8 +253,8 @@ pub fn run(reg: &Registry, env: &EnvMap, call: &Call<'_>, runner: &dyn Runner, s
         out.ok = false;
         out.rows.clear();
     }
-    // only the no-CLI path of a declared op answers Unavailable with its argv rendered; a script that named its CLI has already had
-    // the PATH search decide, so a later failure to start it is an unknown answer, never "absent"
+    // only the no-CLI path of a declared op answers Unavailable with its argv rendered; a script that named its CLI has already found
+    // it, so a later failure to start it is an unknown answer, never "absent"
     let absent = bin.is_none() && out.kind == Some(ErrorKind::Unavailable) && !out.argv.is_empty() && detect::resolve_bin(&h.file, env).is_none();
     let ran = out.status.is_some() || out.signal.is_some() || out.killed;
     json!({

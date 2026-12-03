@@ -1341,7 +1341,8 @@ pub fn take_exec_budget() -> bool {
     })
 }
 
-/// `exec(prog, args, cwd, envPairs, timeoutMs)`: run one allow-listed program (`script.exec_programs`, a bare name) with the
+/// `exec(prog, args, cwd, envPairs, timeoutMs)`: run one allow-listed program (`script.exec_programs`, a bare name, or the absolute
+/// path of the native probe, see the admission below) with the
 /// request's environment (never the daemon's) plus `envPairs` (`[k, v, k, v, ...]`) on top, in `cwd` when given, through the
 /// engine's bounded runner (own process group, killed at the timeout, output drained while it runs, no stdin). The timeout is
 /// clamped to `script.exec_timeout_max_ms`, at most `script.exec_max_calls` runs per script call, each stream is cut at
@@ -1349,33 +1350,32 @@ pub fn take_exec_budget() -> bool {
 /// `null` when the program is not allowed, the budget is spent, or it could not be started, ran past its timeout or its output
 /// could not be collected (no answer is better than a partial one).
 pub fn exec(prog: &str, args: &[String], cwd: Option<&str>, env_pairs: &[String], timeout_ms: f64) -> rquickjs::Result<String> {
-    if !defaults::list("script.exec_programs").contains(&prog) {
+    // an ABSOLUTE program is the native probe the child gate's own PATH search found: admitted only when it is named like
+    // `devswarm_gates.cg_probe_program` (itself allow-listed) and is an executable regular file; it runs as is, never searched again
+    let absolute = prog.starts_with('/');
+    let allowed = if absolute {
+        let probe = defaults::text("devswarm_gates.cg_probe_program");
+        defaults::list("script.exec_programs").contains(&probe) && std::path::Path::new(prog).file_name().is_some_and(|n| n == probe) && crate::proc::is_exec(prog)
+    } else {
+        defaults::list("script.exec_programs").contains(&prog)
+    };
+    if !allowed {
         return Ok("null".into());
     }
     if !take_exec_budget() {
         return Ok("null".into());
     }
     let base = with_settings(|st| st.env.clone())?;
-    // ONLY the hivecontrol probe reads the one PATH setting (devswarm_act.hc_guard_path_env) and resolves to the absolute file that search chose; every
-    // other program (git above all) is looked up on PATH exactly as before, so an owner's hivecontrol-only override never hides it
-    let probe = prog == defaults::text("devswarm_gates.cg_probe_program");
-    let path_var = if probe { defaults::text("devswarm_act.hc_guard_path_env") } else { "PATH" };
     let path = env_pairs
         .as_chunks::<2>()
         .0
         .iter()
         .rev()
-        .find(|kv| kv.first().is_some_and(|k| k == path_var))
+        .find(|kv| kv.first().is_some_and(|k| k == "PATH"))
         .and_then(|kv| kv.get(1))
         .map(String::as_str)
-        .or(base.get(path_var).map(String::as_str));
-    let program = if probe {
-        // the ABSOLUTE file the PATH search chose (an empty or relative entry skipped), never the bare name: the child's own search could pick another one
-        let Some(p) = crate::proc::resolve_program(prog, path) else { return Ok("null".into()) };
-        p
-    } else {
-        crate::proc::resolve_git(prog, path)
-    };
+        .or(base.get("PATH").map(String::as_str));
+    let program = if absolute { prog.to_string() } else { crate::proc::resolve_git(prog, path) };
     let mut cmd = std::process::Command::new(program);
     cmd.args(args).env_clear();
     if let Some(c) = cwd {

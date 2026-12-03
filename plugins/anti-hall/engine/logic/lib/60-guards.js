@@ -573,8 +573,8 @@ ah.harness = {
   envIdentity: function (field) { var v = JSON.parse(ahHost.harnessEnvIdentity(String(field))); return typeof v === 'string' && v !== '' ? v : null; },
   // Run one READ op of the serving harness (the engine's safety table refuses every other class; the caller is a lookup, so an edited,
   // unreviewed harness file is held; a SQLite-backed op is refused). `args` maps placeholder -> text. ONE deadline covers the whole
-  // call: `opts.timeoutMs` can only lower the op's own bound. `opts.bin` names the harness's declared CLI the script has already chosen
-  // (run by name through the request PATH, as ah.exec would); any other name is refused. Returns {served, ok, rows, error, absent, ran,
+  // call: `opts.timeoutMs` can only lower the op's own bound. `opts.bin` is the ABSOLUTE path of the harness's declared CLI the script has
+  // already found (an executable regular file with the declared name; anything else is refused): it runs as is, never searched again. Returns {served, ok, rows, error, absent, ran,
   // raw, status, truncated, killed, harness}: served=false (no harness: nothing ran), absent (the host CLI is not installed), ran (a
   // process ended cleanly or was stopped at the deadline; its output is raw/status/truncated/killed; output cut short is NOT a run),
   // ok=false with ran=false (refused, not startable or unread: an UNKNOWN answer, never a zero).

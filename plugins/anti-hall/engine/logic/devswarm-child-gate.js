@@ -373,87 +373,38 @@ function cgDurable(ctx) {
   return ctx.durable;
 }
 
-// `probeNativeMessageCount`: a count, 'absent' (no hivecontrol on the PATH) or null (it failed: unknown). The count comes from the serving
-// harness's msg.count op (ah.harness.run). For a harness in devswarm_gates.cg_probe_harnesses the gate keeps its own reading of the host's
-// output (below); for any other harness (Orca) the op's normalized count is taken and a CLI that is missing or an op that cannot run (no
-// mailbox bound) is an unknown count: never 0, never 'absent'. When no harness serves the call the gate runs the CLI itself, as before.
+// `probeNativeMessageCount`: a count, 'absent' (no hivecontrol on the PATH) or null (it failed: unknown). A PATH the engine cannot
+// search exactly as Node's spawn does, and a probe that does not finish, give an unknown count (counted).
+// The probe runs by the ABSOLUTE file this search found, never by name (no second PATH search): through the serving harness's msg.count
+// op (ah.harness.run, opts.bin) when that op IS the configured probe, else by the allowlisted direct ah.exec. A harness the gate does
+// not own (devswarm_gates.cg_probe_harnesses) answers with its op's normalized count instead (cgNativeOther).
 function cgNative(ctx) {
   if (ctx.native !== undefined) return ctx.native;
   var hn = ah.harness.name();
-  if (hn === null) return cgNativeExec(ctx);
-  var own = ah.cfg('devswarm_gates.cg_probe_harnesses').indexOf(hn) >= 0;
-  // a CONFIGURED probe (another program or args than the harness's own msg.count op) keeps the allowlisted direct probe, as before
-  if (own && !ah.harness.opIs(ah.cfg('mesh_write.op_msg_count'), ah.cfg('devswarm_gates.cg_probe_program'), ah.cfg('devswarm_gates.cg_probe_args'))) return cgNativeExec(ctx);
-  if (own) {
-    var pre = cgNativePath(ctx);
-    if (pre !== undefined) return pre;
-  }
-  // the CLI the PATH search chose is the one that runs (by name through the same PATH, as the direct probe did); another harness's count
-  // names the mailbox of the serving terminal when it has one (an op that needs a mailbox and gets none is refused: unknown, never 0)
-  var args = {}, opts = { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') };
-  if (own) opts.bin = ah.cfg('devswarm_gates.cg_probe_program');
-  else {
-    var mb = ah.harness.envIdentity(ah.cfg('harness.field_terminal_handle')); // the env-backed handle only: no other identity field is resolved
-    if (mb !== null) args[ah.cfg('devswarm_gates.cg_probe_mailbox_arg')] = mb;
-  }
-  var r = ah.harness.run(ah.cfg('mesh_write.op_msg_count'), args, opts);
-  // only the PATH search above establishes 'absent' for a harness the gate owns; a CLI that is missing or cannot start now is an unknown count
-  if (r.absent) { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; return null; }
-  if (!own) {
-    var row = r.ok && !r.truncated && r.rows.length > 0 ? r.rows[0] : null;
-    var c = row !== null && typeof row === 'object' ? row[ah.cfg('harness.count_field')] : null;
-    var cn = typeof c === 'string' && /^\d+$/.test(c) ? parseInt(c, 10) : c;
-    if (typeof cn === 'number' && isFinite(cn) && cn >= 0 && Math.floor(cn) === cn) ctx.native = cn;
-    else { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; }
-    return ctx.native;
-  }
-  // it did not finish (refused, not startable, killed at the timeout, output past the cap): an unknown count
-  if (!r.ran || r.killed || r.truncated) { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; return null; }
-  return cgNativeCount(ctx, r.status, r.raw);
-}
-
-// The variable every PATH lookup reads (the harness op's and the direct exec's too): the ONE setting, through the owner's layers.
-function cgPathVar() {
-  try { return ah.cfgLive('devswarm_act.hc_guard_path_env'); } catch (e) { return ah.cfg('devswarm_act.hc_guard_path_env'); }
-}
-
-// The PATH search for the probe program, in dev's order and with dev's verdicts: undefined when a runnable candidate is found (go on and run the
-// probe), else the answer. Entry by entry: no candidate there is skipped; the first candidate that is no regular file (a directory, a dangling
-// link, an unreadable entry) ends the search UNKNOWN (null), so a runnable probe after it never clears the gate; nothing at all is 'absent'.
-// An EMPTY or RELATIVE entry is never RUN (the engine would read it against another directory): it is only looked at, and when it holds the
-// name the answer is UNKNOWN too (fail closed), never absent. The harness path (scriptop.rs lookup_on_path) gives the same answers.
-function cgNativePath(ctx) {
-  var path = ah.env.get(cgPathVar()), prog = ah.cfg('devswarm_gates.cg_probe_program');
+  if (hn !== null && ah.cfg('devswarm_gates.cg_probe_harnesses').indexOf(hn) < 0) return cgNativeOther(ctx);
+  var path = ah.env.get(ah.cfg('devswarm_gates.cg_path_env')), prog = ah.cfg('devswarm_gates.cg_probe_program');
   if (path === null || path === '') { ah.unable('devswarm-child-gate:no_path'); ctx.native = 'absent'; return ctx.native; } // nothing to search: no hivecontrol
-  var dirs = path.split(':');
-  for (var i = 0; i < dirs.length; i++) {
-    var d = dirs[i], anchored = d.charAt(0) === '/';
-    if (!anchored) ah.unable('devswarm-child-gate:path_entry');
-    var c = (anchored ? d : hookProc.base() + (d === '' ? '' : '/' + d)) + '/' + prog;
+  var dirs = path.split(':').map(function (d) { if (d !== '' && d.charAt(0) === '/') return d; ah.unable('devswarm-child-gate:path_entry'); return hookProc.base() + (d === '' ? '' : '/' + d); });
+  var found = false;
+  for (var i = 0; i < dirs.length && !found; i++) {
+    var c = dirs[i] + '/' + prog;
     if (ah.fs.lstat(c) === null) continue;
-    if (anchored && ah.fs.isFile(c)) return undefined; // a runnable candidate: the probe runs
-    ah.unable('devswarm-child-gate:probe_not_file');
-    ctx.native = null;
-    return null;
+    // a candidate that is there but no regular file (a directory, a dangling link): Node's spawn reads it as EACCES, an unknown count
+    if (!ah.fs.isFile(c)) { ah.unable('devswarm-child-gate:probe_not_file'); ctx.native = null; return null; }
+    found = c;
   }
-  ctx.native = 'absent';
-  return ctx.native;
-}
-
-// No harness serves the call: the gate runs the probe itself (the legacy path, unchanged).
-function cgNativeExec(ctx) {
-  var pre = cgNativePath(ctx);
-  if (pre !== undefined) return pre;
-  var r = ah.exec(ah.cfg('devswarm_gates.cg_probe_program'), ah.cfg('devswarm_gates.cg_probe_args'), { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
+  if (!found) { ctx.native = 'absent'; return ctx.native; }
+  var args = ah.cfg('devswarm_gates.cg_probe_args'), opts = { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') }, r;
+  if (hn !== null && ah.harness.opIs(ah.cfg('mesh_write.op_msg_count'), prog, args)) {
+    opts.bin = found;
+    var h = ah.harness.run(ah.cfg('mesh_write.op_msg_count'), {}, opts);
+    // refused, not startable or killed at the timeout: no finished run (an output past the cap is truncated below)
+    r = h.ran && !h.killed ? { status: h.status, stdout: h.raw, truncated: h.truncated } : null;
+  } else r = ah.exec(found, args, opts);
   if (r === null || r.truncated) { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; return null; } // it did not finish: an unknown count
-  return cgNativeCount(ctx, r.status, r.stdout);
-}
-
-// The count in a finished probe's output: the first number (cg_probe_count_re) of a zero exit, less the wake prompts the child's last pull counted.
-function cgNativeCount(ctx, status, stdout) {
   var n = null;
-  if (status === 0) {
-    var m = String(stdout || '').trim().match(new RegExp(ah.cfg('devswarm_gates.cg_probe_count_re')));
+  if (r.status === 0) {
+    var m = String(r.stdout || '').trim().match(new RegExp(ah.cfg('devswarm_gates.cg_probe_count_re')));
     if (m) {
       var v = parseInt(m[0], 10);
       n = isFinite(v) && v >= 0 ? v : null;
@@ -463,6 +414,21 @@ function cgNativeCount(ctx, status, stdout) {
   if (n !== null && n > 0) n = Math.max(0, n - cgNativeWake(ctx));
   ctx.native = n;
   return n;
+}
+
+// A harness the gate does not own (Orca): the count is its msg.count op's normalized count, the mailbox bound to the serving terminal's
+// env-backed handle when it has one. A CLI that is missing or an op that cannot run (no mailbox bound) is an unknown count: never 0,
+// never 'absent'.
+function cgNativeOther(ctx) {
+  var args = {}, mb = ah.harness.envIdentity(ah.cfg('harness.field_terminal_handle')); // the env-backed handle only: no other identity field is resolved
+  if (mb !== null) args[ah.cfg('devswarm_gates.cg_probe_mailbox_arg')] = mb;
+  var r = ah.harness.run(ah.cfg('mesh_write.op_msg_count'), args, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
+  var row = r.ok && !r.truncated && r.rows.length > 0 ? r.rows[0] : null;
+  var c = row !== null && typeof row === 'object' ? row[ah.cfg('harness.count_field')] : null;
+  var cn = typeof c === 'string' && /^\d+$/.test(c) ? parseInt(c, 10) : c;
+  if (typeof cn === 'number' && isFinite(cn) && cn >= 0 && Math.floor(cn) === cn) ctx.native = cn;
+  else { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; }
+  return ctx.native;
 }
 
 // How many of the native queue's pending messages the child's last pull found to be wake prompts: the wake-tick marker's field while
