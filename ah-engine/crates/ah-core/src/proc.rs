@@ -480,19 +480,31 @@ mod tests {
         assert!(!is_exec_file(&root));
     }
 
+    const NOCWD_CHILD: &str = "AH_PROC_NOCWD_CHILD_BIN";
+
     #[test]
     fn an_absolute_path_entry_needs_no_directory_and_a_relative_git_candidate_is_ignored() {
+        if let Some(bin) = std::env::var_os(NOCWD_CHILD) {
+            let gone = std::path::Path::new(&bin).with_file_name("gone");
+            std::fs::create_dir_all(&gone).unwrap();
+            std::env::set_current_dir(&gone).unwrap();
+            std::fs::remove_dir(&gone).unwrap();
+            let got = resolve_program("ah-nocwd-prog", bin.to_str());
+            assert_eq!(got.as_deref(), std::path::Path::new(&bin).join("ah-nocwd-prog").to_str(), "found with the process directory gone");
+            return;
+        }
         let root = crate::testtmp::path(format!("ah-proc-nocwd-{}", std::process::id()));
-        let f = mkexe(&root.join("bin"), "ah-nocwd-prog", 0o755);
-        // the process directory removed: the search never reads it
-        let gone = root.join("gone");
-        std::fs::create_dir_all(&gone).unwrap();
-        let before = std::env::current_dir().unwrap();
-        std::env::set_current_dir(&gone).unwrap();
-        std::fs::remove_dir(&gone).unwrap();
-        let got = resolve_program("ah-nocwd-prog", Some(root.join("bin").to_str().unwrap()));
-        std::env::set_current_dir(before).unwrap();
-        assert_eq!(got.as_deref(), f.to_str());
+        mkexe(&root.join("bin"), "ah-nocwd-prog", 0o755);
+        // the process directory removed: the search never reads it. Run in a child process (its own directory): deleting the
+        // directory of THIS process would break any other test of the binary that reads `current_dir()` meanwhile
+        let exe = std::env::current_exe().unwrap();
+        let out = std::process::Command::new(exe)
+            .args(["--exact", "proc::tests::an_absolute_path_entry_needs_no_directory_and_a_relative_git_candidate_is_ignored", "--test-threads=1"])
+            .env(NOCWD_CHILD, root.join("bin"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "the deleted-directory search in a child process: {}", String::from_utf8_lossy(&out.stdout));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"), "the child ran the test: {}", String::from_utf8_lossy(&out.stdout));
         // a relative candidate is never chosen, though it names a runnable file from the process directory
         let shim = mkexe(&root.join("shimdir"), "git", 0o755);
         let real = mkexe(&root.join("cand"), "realgit", 0o755);
