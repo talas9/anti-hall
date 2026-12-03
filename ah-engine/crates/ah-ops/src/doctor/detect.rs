@@ -224,11 +224,15 @@ pub fn usage_section(doc: &mut Doc, ctx: &Ctx) {
 pub fn stale_lib_overrides_section(doc: &mut Doc, ctx: &Ctx) {
     let stale = crate::script::stale_lib_overrides(&ctx.home);
     let unlisted = crate::script::unlisted_lib_files(&ctx.home);
-    if stale.is_empty() && unlisted.is_empty() {
+    let missing = crate::script::missing_lib_files(&ctx.home);
+    if stale.is_empty() && unlisted.is_empty() && missing.is_empty() {
         return;
     }
     let shipped = crate::script::shipped_lib_names();
     doc.head(defaults::text("doctor_msg.head_stale_lib"));
+    for (_, path) in missing {
+        doc.bad(defaults::render("doctor_msg.missing_lib", &[("path", &path.to_string_lossy())]));
+    }
     for (_, path) in &stale {
         doc.warnl(defaults::render("doctor_msg.stale_lib", &[("path", &path.to_string_lossy()), ("shipped", &shipped)]));
     }
@@ -546,6 +550,8 @@ mod tests {
         let ctx = Ctx::new(home.to_string_lossy().into_owned(), String::new(), BTreeMap::new(), true, None, None);
         std::fs::write(lib.join("00-core.js"), "").unwrap(); // a current name: replaces, not stale
         std::fs::write(lib.join("99-extra.js"), "").unwrap(); // an unlisted owner lib: skipped and reported
+        // An explicit empty owner list keeps this fixture unlisted after first-run owner migration was added.
+        std::fs::write(home.join(".anti-hall/settings.json"), r#"{"script":{"owner_lib_files":[]}}"#).unwrap();
         std::fs::write(lib.join("55-command-parts.js"), "").unwrap();
         let mut doc = Doc::default();
         stale_lib_overrides_section(&mut doc, &ctx);

@@ -42,12 +42,12 @@ impl Outcome {
     }
 }
 
-fn retired_root(state: &Path, ts: u64, label: &str) -> PathBuf {
+pub(super) fn retired_root(state: &Path, ts: u64, label: &str) -> PathBuf {
     state.join(t("routine.retired_dir")).join(defaults::fill(t("routine.retired_name"), &[("ts", &ts), ("label", &label)]))
 }
 
 /// A readable, filesystem-safe label of a plugin root: its last two path components.
-fn root_label(root: &Path) -> String {
+pub(super) fn root_label(root: &Path) -> String {
     let parts: Vec<String> = root.components().rev().take(2).map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     let mut p = parts;
     p.reverse();
@@ -55,7 +55,7 @@ fn root_label(root: &Path) -> String {
 }
 
 /// Move `from` to `to` (creating the parents). A rename when it can be one, else a copy followed by removing the source.
-fn move_aside(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(super) fn move_aside(from: &Path, to: &Path) -> std::io::Result<()> {
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -68,7 +68,15 @@ fn move_aside(from: &Path, to: &Path) -> std::io::Result<()> {
     if std::fs::rename(from, &dst).is_ok() {
         return Ok(());
     }
-    std::fs::copy(from, &dst)?;
+    if std::fs::symlink_metadata(from)?.file_type().is_symlink() {
+        std::os::unix::fs::symlink(std::fs::read_link(from)?, &dst)?;
+    } else {
+        let mut source = std::fs::File::open(from)?;
+        let mut target = std::fs::OpenOptions::new().write(true).create_new(true).open(&dst)?;
+        std::io::copy(&mut source, &mut target)?;
+        target.set_permissions(source.metadata()?.permissions())?;
+        target.sync_all()?;
+    }
     std::fs::remove_file(from)
 }
 
@@ -291,6 +299,26 @@ pub fn for_doctor(dry: bool, say: &mut dyn FnMut(String)) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retirement_keeps_colliding_copies_links_and_sources_after_a_failed_move() {
+        let dir = crate::testtmp::path(format!("ah-retire-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let from = dir.join("user.js");
+        let to = dir.join("retired/user.js");
+        std::fs::write(&from, "first owner copy").unwrap();
+        move_aside(&from, &to).unwrap();
+        std::fs::write(&from, "second owner copy").unwrap();
+        move_aside(&from, &to).unwrap();
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "first owner copy");
+        assert_eq!(std::fs::read_to_string(to.with_file_name("user.js.1")).unwrap(), "second owner copy");
+        std::os::unix::fs::symlink("missing-owner-target", &from).unwrap();
+        move_aside(&from, &dir.join("retired/link.js")).unwrap();
+        assert_eq!(std::fs::read_link(dir.join("retired/link.js")).unwrap(), PathBuf::from("missing-owner-target"));
+        std::fs::write(&from, "must survive failure").unwrap();
+        assert!(move_aside(&from, &to.join("cannot-create-under-file")).is_err());
+        assert_eq!(std::fs::read_to_string(&from).unwrap(), "must survive failure");
+    }
 
     #[test]
     fn a_cron_block_is_a_marker_and_the_line_after_it() {

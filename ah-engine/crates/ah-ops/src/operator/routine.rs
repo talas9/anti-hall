@@ -462,8 +462,13 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
 
 // ---- file sync with a journal ---------------------------------------------------------------------------------------------
 
+enum Stage {
+    Replace(PathBuf),
+    Retire(PathBuf),
+}
+
 struct Staged {
-    tmp: Option<PathBuf>,
+    action: Stage,
     dst: PathBuf,
 }
 
@@ -549,51 +554,23 @@ pub(super) fn owner_data(root: &Path, rel: &Path) -> bool {
 
 /// Inventory the release-owned trees strictly: a failed read is a failed verification, never an empty inventory.
 fn release_files(root: &Path) -> std::io::Result<Vec<PathBuf>> {
-    fn walk(root: &Path, path: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-        let rel = path.strip_prefix(root).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
-        if defaults::list("routine.tree_skip_substrings").iter().any(|s| rel.to_string_lossy().contains(s))
-            || defaults::list("routine.sweep_keep").iter().any(|p| rel.starts_with(p))
-            || path.file_name().is_some_and(|name| defaults::list("routine.tree_skip_dirs").iter().any(|skip| name == *skip))
-        {
-            return Ok(());
-        }
-        let meta = match std::fs::symlink_metadata(path) {
-            Ok(meta) => meta,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e),
-        };
-        if meta.is_dir() {
-            for e in std::fs::read_dir(path)? {
-                walk(root, &e?.path(), out)?;
-            }
-        } else if let Ok(rel) = path.strip_prefix(root)
-            && !preserve_owner(root, rel)
-        {
-            out.push(rel.to_path_buf());
-        }
-        Ok(())
-    }
-    let mut out = Vec::new();
-    for rel in defaults::list("routine.release_owned_trees") {
-        walk(root, &root.join(rel), &mut out)?;
-    }
-    out.sort();
-    out.dedup();
-    Ok(out)
+    ah_core::release_inventory::scan_paths(root)
 }
 
 fn extra_files(src: &Path, root: &Path) -> std::io::Result<Vec<PathBuf>> {
     let shipped: std::collections::HashSet<_> = release_files(src)?.into_iter().collect();
-    Ok(release_files(root)?.into_iter().filter(|p| !shipped.contains(p)).collect())
+    Ok(release_files(root)?.into_iter().filter(|p| !shipped.contains(p) && !preserve_owner(root, p)).collect())
 }
 
-/// Dropped files are journaled before removal, alongside replacements and binaries, so any failed check restores them.
-fn stage_extras(src: &Path, root: &Path, journal: &mut Journal, staged: &mut Vec<Staged>) -> Result<usize, String> {
+/// Dropped files are journaled and moved outside the live tree. Retired copies survive deploy pruning.
+fn stage_extras(src: &Path, root: &Path, state: &Path, journal: &mut Journal, staged: &mut Vec<Staged>) -> Result<usize, String> {
     let extras = extra_files(src, root).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &root.display()), ("why", &e)]))?;
+    let retired_root = sweep::retired_root(state, now_s(), &sweep::root_label(root));
     for rel in &extras {
         let dst = root.join(rel);
         journal.save_file(&dst).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &dst.display()), ("why", &e)]))?;
-        staged.push(Staged { tmp: None, dst });
+        let retired = retired_root.join(rel);
+        staged.push(Staged { action: Stage::Retire(retired), dst });
     }
     Ok(extras.len())
 }
@@ -624,7 +601,26 @@ fn verify_installed(tg: &Target, tree: Option<&Path>, scratch: &Path, home: &str
         if let Some(tree) = tree {
             problems.extend(verify_tree(tree, root));
         }
-        let args: Vec<String> = defaults::list("routine.doctor_args").iter().map(|a| a.replace(t("routine.root_token"), &root.display().to_string())).collect();
+        let release_args = std::fs::read_to_string(root.join(ah_core::bootstrap::INSTALL_CHECK_FILE))
+            .map_err(|e| e.to_string())
+            .and_then(|text| text.parse::<toml::Table>().map_err(|e| e.to_string()))
+            .and_then(|config| {
+                config
+                    .get("routine")
+                    .and_then(|value| value.get("doctor_args"))
+                    .and_then(|value| value.get("value"))
+                    .and_then(toml::Value::as_array)
+                    .and_then(|args| args.iter().map(|value| value.as_str().map(str::to_string)).collect::<Option<Vec<_>>>())
+                    .filter(|args| !args.is_empty())
+                    .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData).to_string())
+            });
+        let args: Vec<String> = match release_args {
+            Ok(args) => args.into_iter().map(|a| a.replace(t("routine.root_token"), &root.display().to_string())).collect(),
+            Err(out) => {
+                problems.push(defaults::render("routine.problem_doctor", &[("root", &root.display()), ("out", &out)]));
+                continue;
+            }
+        };
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let envs = vec![
             (defaults::env_name("home").to_string(), home.to_string()),
@@ -727,7 +723,7 @@ fn stage_tree(src: &Path, dst_root: &Path, files: &[PathBuf], j: &mut Journal, o
         }
         j.save_file(&to).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &to.display()), ("why", &e)]))?;
         let tmp = stage_copy(&from, &to).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &to.display()), ("why", &e)]))?;
-        out.push(Staged { tmp: Some(tmp), dst: to });
+        out.push(Staged { action: Stage::Replace(tmp), dst: to });
         n += 1;
     }
     Ok(n)
@@ -735,9 +731,9 @@ fn stage_tree(src: &Path, dst_root: &Path, files: &[PathBuf], j: &mut Journal, o
 
 fn commit(staged: &[Staged]) -> Result<(), String> {
     for s in staged {
-        let result = match &s.tmp {
-            Some(tmp) => std::fs::rename(tmp, &s.dst),
-            None => std::fs::remove_file(&s.dst),
+        let result = match &s.action {
+            Stage::Replace(tmp) => std::fs::rename(tmp, &s.dst),
+            Stage::Retire(retired) => sweep::move_aside(&s.dst, retired),
         };
         result.map_err(|e| defaults::render("routine.msg_commit_failed", &[("path", &s.dst.display()), ("why", &e)]))?;
     }
@@ -746,7 +742,7 @@ fn commit(staged: &[Staged]) -> Result<(), String> {
 
 fn unstage(staged: &[Staged]) {
     for s in staged {
-        if let Some(tmp) = &s.tmp {
+        if let Stage::Replace(tmp) = &s.action {
             crate::discard::harmless(std::fs::remove_file(tmp)); // keep: our own temp file; absent is fine
         }
     }
@@ -1173,6 +1169,10 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
         log.say(defaults::render("routine.msg_no_deploy", &[("dir", &tg.state.join(t("routine.deploys_dir")).display())]));
         return (Done::Failed, json!({"action": "rollback"}));
     };
+    if !dir.is_dir() {
+        log.say(defaults::render("routine.msg_no_deploy", &[("dir", &dir.display())]));
+        return (Done::Failed, json!({"action": "rollback", "deploy": dir.display().to_string()}));
+    }
     log.say(defaults::render("routine.line_rollback_plan", &[("dir", &dir.display())]));
     if !o.yes {
         log.say(t("routine.line_dry").to_string());
@@ -1182,7 +1182,7 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
     if o.deploy.is_some() {
         let manifest = dir.join(t("routine.manifest_file"));
         let unprepared = match std::fs::read_to_string(&manifest) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => dir.is_dir(),
             Ok(text) => serde_json::from_str::<Value>(&text).is_ok_and(|m| m["prepared"] == false),
             _ => false,
         };
@@ -1376,7 +1376,7 @@ fn do_install(
             let mut files = defaults_files(tree);
             let rest: Vec<PathBuf> = tree_files(tree).into_iter().filter(|r| !files.contains(r)).collect();
             files.extend(rest);
-            let retired = match stage_extras(tree, root, &mut j, &mut staged) {
+            let retired = match stage_extras(tree, root, &tg.state, &mut j, &mut staged) {
                 Ok(n) => n,
                 Err(e) => {
                     unstage(&staged);
@@ -1404,7 +1404,7 @@ fn do_install(
         let tmp = stage_copy(from, to).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &to.display()), ("why", &e)]))?;
         std::fs::set_permissions(&tmp, PermissionsExt::from_mode(0o755)).map_err(|e| e.to_string())?;
         bins.push(json!({"dst": to.display().to_string(), "backup": had.then(|| backup.display().to_string())}));
-        staged.push(Staged { tmp: Some(tmp), dst: to.to_path_buf() });
+        staged.push(Staged { action: Stage::Replace(tmp), dst: to.to_path_buf() });
         Ok(())
     };
     if let Err(e) = std::fs::create_dir_all(&tg.bin_dir).map_err(|e| e.to_string()).and_then(|()| {
@@ -1599,11 +1599,14 @@ mod tests {
     }
 
     #[test]
-    fn installing_a_release_removes_dropped_files_and_keeps_owner_configuration() {
+    fn installing_a_release_retires_dropped_files_and_keeps_owner_configuration() {
         let lab = crate::testtmp::path(format!("ah-routine-stale-{}", std::process::id()));
-        let (src, root, backup) = (lab.join("source"), lab.join("live"), lab.join("backup"));
+        let (src, root, backup) = (lab.join("source"), lab.join("live"), lab.join("state").join(t("routine.deploys_dir")).join("a-old"));
         write(&src.join("engine/logic/lib/merged.js"), "const merged = true;");
         write(&root.join("engine/logic/lib/dropped.js"), "const merged = false;");
+        write(&root.join("skills/my-skill/SKILL.md"), "user skill");
+        write(&root.join("agents/mine.md"), "user agent");
+        write(&root.join("engine/logic/lib/80-wip.js"), "user lib");
         write(&root.join("engine/defaults/owner.toml"), "owner edit");
         write(&src.join("engine/defaults/owner.toml"), "release default");
         write(&src.join("engine/defaults/local-link.toml"), "release config");
@@ -1616,16 +1619,43 @@ mod tests {
         write(&root.join("engine/node_modules/owner.js"), "owner dependencies");
         write(&root.join("engine/defaults.pristine/obsolete.toml"), "old shipped defaults");
         let extras = extra_files(&src, &root).unwrap();
-        assert_eq!(extras.len(), 2);
+        assert_eq!(extras.len(), 5);
         assert!(verify_tree(&src, &root).iter().any(|line| line.contains("dropped.js")), "verification names extra installed files");
         let mut journal = Journal { dir: backup, entries: Vec::new() };
         let mut staged = Vec::new();
-        assert_eq!(stage_extras(&src, &root, &mut journal, &mut staged).unwrap(), 2);
+        assert_eq!(stage_extras(&src, &root, &lab.join("state"), &mut journal, &mut staged).unwrap(), 5);
         stage_tree(&src, &root, &tree_files(&src), &mut journal, &mut staged).unwrap();
         journal.write(&json!({})).unwrap();
         commit(&staged).unwrap();
         assert!(!root.join("engine/logic/lib/dropped.js").exists());
         assert!(!root.join("engine/defaults.pristine/obsolete.toml").exists());
+        let retired = staged
+            .iter()
+            .find_map(|s| match &s.action {
+                Stage::Retire(path) => path.ends_with("engine/logic/lib/dropped.js").then(|| path.ancestors().nth(4).unwrap().to_path_buf()),
+                Stage::Replace(_) => None,
+            })
+            .unwrap();
+        let tg = Target {
+            state: lab.join("state"),
+            bin_dir: lab.join("bin"),
+            engine: lab.join("bin/ah-engine"),
+            hook: lab.join("bin/ah-hook"),
+            roots: vec![root.clone()],
+            unresolved: Vec::new(),
+        };
+        let current = tg.state.join(t("routine.deploys_dir")).join("z-current-0");
+        let keep = defaults::num("routine.keep_deploys").max(1) as usize;
+        for i in 0..keep {
+            write(&tg.state.join(t("routine.deploys_dir")).join(format!("z-current-{i}")).join(t("routine.manifest_file")), "{}");
+        }
+        assert_eq!(prune_deploys(&tg, &current), keep);
+        assert!(!journal.dir.exists(), "the original deploy journal was pruned");
+        for (rel, body) in [("skills/my-skill/SKILL.md", "user skill"), ("agents/mine.md", "user agent"), ("engine/logic/lib/80-wip.js", "user lib")] {
+            assert!(!root.join(rel).exists());
+            assert_eq!(std::fs::read_to_string(retired.join(rel)).unwrap(), body);
+        }
+        assert_eq!(std::fs::read_to_string(retired.join("engine/logic/lib/dropped.js")).unwrap(), "const merged = false;");
         assert_eq!(std::fs::read_to_string(root.join("engine/defaults/owner.toml")).unwrap(), "owner edit");
         assert_eq!(std::fs::read_to_string(root.join("engine/defaults/local.toml")).unwrap(), "owner addition");
         assert_eq!(std::fs::read_to_string(root.join("web.toml")).unwrap(), "owner web");
@@ -1658,7 +1688,7 @@ mod tests {
         write(&defaults::Manifest::path(&src), &defaults::Manifest::render(&src, &[]).unwrap());
         let mut journal = Journal { dir: lab.join("backup"), entries: Vec::new() };
         let mut staged = Vec::new();
-        stage_extras(&src, &root, &mut journal, &mut staged).unwrap();
+        stage_extras(&src, &root, &lab.join("state"), &mut journal, &mut staged).unwrap();
         stage_tree(&src, &root, &tree_files(&src), &mut journal, &mut staged).unwrap();
         journal.write(&json!({})).unwrap();
         commit(&staged).unwrap();
@@ -1738,11 +1768,13 @@ mod tests {
         write(&changed, "old current module");
         write(&src.join("engine/logic/lib/current.js"), "new current module");
         write(&src.join("engine/logic/lib/added.js"), "new added module");
+        let check = ah_core::bootstrap::INSTALL_CHECK_FILE;
+        write(&src.join(check), &std::fs::read_to_string(defaults::root().unwrap().join(check)).unwrap());
         let engine = lab.join("bin/ah-engine");
         write(&engine, "old engine binary");
         let mut journal = Journal { dir: backup.clone(), entries: Vec::new() };
         let mut staged = Vec::new();
-        stage_extras(&src, &root, &mut journal, &mut staged).unwrap();
+        stage_extras(&src, &root, &lab.join("state"), &mut journal, &mut staged).unwrap();
         stage_tree(&src, &root, &tree_files(&src), &mut journal, &mut staged).unwrap();
         journal.save_file(&engine).unwrap();
         journal.write(&json!({})).unwrap();
