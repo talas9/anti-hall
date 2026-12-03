@@ -51,6 +51,11 @@ impl Bounded<'_> {
         Some(RunSpec { timeout_ms: spec.timeout_ms.saturating_mul(self.scale).min(left_ms), cap_bytes: cap, ..spec.clone() })
     }
 
+    /// The call's one absolute deadline.
+    fn deadline(&self) -> Instant {
+        self.started + self.budget
+    }
+
     fn bound(&self, spec: &RunSpec) -> Option<RunSpec> {
         self.bound_at(spec, self.started.elapsed())
     }
@@ -62,10 +67,10 @@ impl Bounded<'_> {
 
 impl Runner for Bounded<'_> {
     fn run(&self, spec: &RunSpec) -> RunResult {
-        self.bound(spec).map_or_else(Self::spent, |s| self.inner.run(&s))
+        self.bound(spec).map_or_else(Self::spent, |s| self.inner.run_by(&s, self.deadline()))
     }
     fn run_env(&self, spec: &RunSpec, env: &EnvMap) -> RunResult {
-        self.bound(spec).map_or_else(Self::spent, |s| self.inner.run_env(&s, env))
+        self.bound(spec).map_or_else(Self::spent, |s| self.inner.run_env_by(&s, env, self.deadline()))
     }
 }
 
@@ -137,6 +142,12 @@ impl Runner for ScriptRunner<'_> {
     fn run_env(&self, spec: &RunSpec, _env: &EnvMap) -> RunResult {
         super::runner::System::configured().run_script(spec, self.env)
     }
+    fn run_by(&self, spec: &RunSpec, deadline: Instant) -> RunResult {
+        super::runner::System::configured().run_script_by(deadline, spec, self.env)
+    }
+    fn run_env_by(&self, spec: &RunSpec, _env: &EnvMap, deadline: Instant) -> RunResult {
+        super::runner::System::configured().run_script_by(deadline, spec, self.env)
+    }
 }
 
 /// Whether the serving harness's declared op IS this probe: its argv is exactly `args` (literals, no placeholder) and its CLI is
@@ -193,8 +204,7 @@ pub fn run(reg: &Registry, env: &EnvMap, call: &Call<'_>, runner: &dyn Runner, s
         out_cap: defaults::num("script.exec_output_max_bytes"),
         scale,
     };
-    // every process this call starts answers to the one absolute deadline, whatever its preparation costs
-    let _deadline = super::runner::CallDeadline::set(bounded.started + bounded.budget);
+    // every process this call starts answers to the one absolute deadline (`Bounded::deadline`), whatever its preparation costs
     // the CLI the script named: the first one the request PATH finds, handed to the seam as the harness's own override, so the
     // version check, the capability probe and the run all use that one executable
     let mut env = env.clone();

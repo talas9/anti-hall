@@ -477,10 +477,8 @@ fn the_calls_absolute_deadline_rules_every_run_it_starts() {
     let env: EnvMap = [("PATH".to_string(), "/bin:/usr/bin".to_string())].into();
     let runner = ScriptRunner { env: &env };
     let spec = RunSpec { bin: Some("/bin/sh".into()), args: vec!["-c".into(), "echo late".into()], timeout_ms: 60_000, cap_bytes: 1000, ..RunSpec::default() };
-    let _past = crate::harness::runner::CallDeadline::set(Instant::now());
-    let r = runner.run(&spec);
+    let r = runner.run_by(&spec, Instant::now());
     assert!(r.timed_out && !r.ok && r.stdout.is_empty(), "a spent call deadline accepts nothing: {r:?}");
-    drop(_past);
     let r = runner.run(&spec);
     assert_eq!((r.ok, r.stdout.trim()), (true, "late"), "without a call deadline the run's own bound applies: {r:?}");
 }

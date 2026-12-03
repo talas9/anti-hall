@@ -64,27 +64,15 @@ pub trait Runner {
         let _unused = env; // keep: a runner that starts no process has no environment to give
         self.run(spec)
     }
-}
-
-thread_local! {
-    /// The absolute deadline of the script op call running on this thread (see [`CallDeadline`]).
-    static CALL_DEADLINE: std::cell::Cell<Option<Instant>> = std::cell::Cell::default();
-}
-
-/// While alive, every [`System::run_script`] on this thread answers to this one absolute deadline (never later than its own
-/// `timeout_ms` from its start), so the time command preparation takes cannot extend a script op call.
-pub struct CallDeadline(Option<Instant>);
-
-impl CallDeadline {
-    /// Make `at` the deadline of this thread's script op call until the guard drops.
-    pub fn set(at: Instant) -> Self {
-        Self(CALL_DEADLINE.with(|c| c.replace(Some(at))))
+    /// [`Runner::run`] answering to the absolute `deadline` of the call it belongs to (a runner that starts no process ignores it).
+    fn run_by(&self, spec: &RunSpec, deadline: Instant) -> RunResult {
+        let _unused = deadline;
+        self.run(spec)
     }
-}
-
-impl Drop for CallDeadline {
-    fn drop(&mut self) {
-        CALL_DEADLINE.with(|c| c.set(self.0));
+    /// [`Runner::run_env`] answering to the absolute `deadline` of the call it belongs to.
+    fn run_env_by(&self, spec: &RunSpec, env: &std::collections::HashMap<String, String>, deadline: Instant) -> RunResult {
+        let _unused = deadline;
+        self.run_env(spec, env)
     }
 }
 
@@ -184,9 +172,14 @@ impl System {
     /// child is its own process group, killed whole at the deadline and when its output is not complete (a helper that keeps stdout
     /// open makes the run UNREAD: no stdout, no status, never a short answer). `env` is the child's whole environment; no stdin.
     pub fn run_script(&self, spec: &RunSpec, env: &std::collections::HashMap<String, String>) -> RunResult {
+        self.run_script_by(Instant::now() + Duration::from_millis(spec.timeout_ms), spec, env)
+    }
+
+    /// [`System::run_script`] under the absolute `call_deadline` of the op call it belongs to (never later than the run's own
+    /// `timeout_ms` from now), so the time command preparation takes cannot extend the call.
+    pub fn run_script_by(&self, call_deadline: Instant, spec: &RunSpec, env: &std::collections::HashMap<String, String>) -> RunResult {
         // the deadline is fixed before anything is prepared: command preparation, spawn, wait and output all answer to this one Instant
-        let own = Instant::now() + Duration::from_millis(spec.timeout_ms);
-        let deadline = CALL_DEADLINE.with(std::cell::Cell::get).map_or(own, |d| d.min(own));
+        let deadline = call_deadline.min(Instant::now() + Duration::from_millis(spec.timeout_ms));
         let bin = spec.bin.clone().unwrap_or_else(|| self.hc.clone());
         if spec.stdin.is_some() {
             return RunResult { error: Some(defaults::render("harness.err_script_stdin", &[("bin", &bin)])), ..RunResult::default() };
