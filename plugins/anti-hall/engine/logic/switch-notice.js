@@ -39,14 +39,19 @@ function decide(p, opts, event) {
   if (conserve !== null) lines.push(text.render(ah.cfg('upfront.msg_conserve'), { reason: conserve.reason }));
   if (skips.live.length) lines.push(text.render(ah.cfg('upfront.msg_skip_set'), { guards: skips.live.join(join) }));
   if (skips.expired.length) lines.push(text.render(ah.cfg('upfront.msg_skip_expired'), { guards: skips.expired.join(join) }));
-  ah.cfgRetired().forEach(function (line) { lines.push(line); });
-  var kind = ah.cfg('upfront.kind'), content = lines.join(ah.cfg('upfront.join'));
+  var retired = ah.cfgRetired(), switches = lines.join(ah.cfg('upfront.join'));
+  var kind = ah.cfg('upfront.kind'), content = lines.concat(retired).join(ah.cfg('upfront.join'));
   var d = adv.decide(kind, sid, content);
   // nothing active and nothing was ever told: silent; nothing active after a told state: the all-clear line, once
   if (content === '' && d.e.n === 0) return 'allow';
   if (!d.emit) return 'allow';
   ah.commit();
   adv.commit(d);
-  var line = text.message('tip', ah.cfg('upfront.guard_name'), { what: content === '' ? ah.cfg('upfront.msg_clear') : content });
+  // Retired values must remain complete; the compact switch formatter truncates long claims.
+  var line = retired.join('\n');
+  if (switches !== '' || retired.length === 0) {
+    var brief = text.message('tip', ah.cfg('upfront.guard_name'), { what: switches === '' ? ah.cfg('upfront.msg_clear') : switches });
+    line = brief + (line === '' ? '' : '\n' + line);
+  }
   return { advisory: text.advisoryJson(event, line) };
 }
