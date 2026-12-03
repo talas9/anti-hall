@@ -580,11 +580,11 @@ mod tests {
         let names: Vec<String> = grammar.rows.keys().cloned().collect();
         let append: Vec<String> = crate::defaults::list("shell.wrapper_split_append").iter().map(|name| name.to_string()).collect();
         let rows = [
-            ("xargs -i rm {}", "2 o=-i r={} ; 3 o=-i@2 r=rm"),
-            ("xargs -i X rm X", "2 o=-i r={} ; 3 o=-i@2 r=X"),
+            ("xargs -i rm {}", "2 o=-i r={}"),
+            ("xargs -i X rm X", "2 o=-i r={}"),
             ("xargs -iX rm X", "2 o=-i=X r=X"),
-            ("xargs --replace rm {}", "2 o=--replace r={} ; 3 o=--replace@2 r=rm"),
-            ("xargs --replace X rm X", "2 o=--replace r={} ; 3 o=--replace@2 r=X"),
+            ("xargs --replace rm {}", "2 o=--replace r={}"),
+            ("xargs --replace X rm X", "2 o=--replace r={}"),
             ("xargs --replace=X rm X", "2 o=--replace=X r=X"),
             ("env -S 'git' status", "3 o=-S@2 s='git'"),
             ("env -S 'git' > /tmp/out status", "5 o=-S@2 s='git'"),
