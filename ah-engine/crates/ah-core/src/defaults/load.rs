@@ -720,8 +720,12 @@ fn block_of(text: &str, key: &str) -> Option<String> {
 /// never overwritten. The new text must parse and give each added setting exactly its pristine value, or nothing is
 /// written. Before a file's first heal its text is backed up beside it. Idempotent: a second run finds nothing to add.
 pub fn heal_file(root: &Path, file: &str, keys: &[String]) -> Result<Option<Added>, String> {
+    heal_file_with(root, file, keys, super::Manifest::load(root).as_ref())
+}
+
+fn heal_file_with(root: &Path, file: &str, keys: &[String], manifest: Option<&super::Manifest>) -> Result<Option<Added>, String> {
     let path = root.join(bootstrap::DEFAULTS_DIR).join(file);
-    let pristine_text = super::Manifest::load(root)
+    let pristine_text = manifest
         .and_then(|m| m.read_fallback(file))
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .ok_or_else(|| DefaultsError::new("io", file, "", std::io::Error::from(std::io::ErrorKind::NotFound)).to_string())?;
@@ -844,6 +848,7 @@ pub fn heal(root: &Path, report: &Report, force: bool) -> Vec<Healed> {
 /// syncing the root; a heal from the binary that is being replaced would write into the half-synced files).
 pub fn heal_with(root: &Path, report: &Report, force: bool, held: bool) -> Vec<Healed> {
     let skip = !force && (held || in_checkout(root));
+    let manifest = std::cell::OnceCell::new();
     report
         .missing
         .iter()
@@ -851,7 +856,7 @@ pub fn heal_with(root: &Path, report: &Report, force: bool, held: bool) -> Vec<H
             if skip {
                 return Healed::Skipped { file: file.clone(), keys: keys.clone(), held };
             }
-            match heal_file(root, file, keys) {
+            match heal_file_with(root, file, keys, manifest.get_or_init(|| super::Manifest::load(root)).as_ref()) {
                 Ok(Some((keys, backup))) => Healed::Added { file: file.clone(), keys, backup },
                 Ok(None) => Healed::Added { file: file.clone(), keys: Vec::new(), backup: None },
                 Err(err) => Healed::Failed { file: file.clone(), keys: keys.clone(), err },
@@ -1392,6 +1397,22 @@ mod tests {
     }
 
     // ---- healing missing settings ----------------------------------------------------------------------------------------
+
+    #[test]
+    fn multi_file_heal_loads_one_manifest() {
+        let root = plugin_with_pristine("one-heal-manifest");
+        let mut report = Report::default();
+        for (file, key) in [("engine.toml", "daemon.queue"), ("doctor.toml", "doctor.pristine_pinned")] {
+            replace_table(&root, file, key, "");
+            report.missing.insert(file.into(), vec![key.into()]);
+        }
+        crate::defaults::init().unwrap();
+        let before = super::super::manifest::LOADS.get();
+        let done = heal_with(&root, &report, true, false);
+        assert_eq!(done.len(), 2);
+        assert!(done.iter().all(|h| matches!(h, Healed::Added { .. })), "{done:?}");
+        assert_eq!(super::super::manifest::LOADS.get() - before, 1);
+    }
 
     #[test]
     fn a_missing_setting_is_healed_into_the_edited_file_keeping_its_text_and_idempotently() {

@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 spawn_guards.toml	40011	9ea9fd0aba0808328480cebef961c1789623bf476bfbe0ec25b4f94aed5ace4f
 # ah-engine shipped defaults for the spawn and comms guards ported from Node: swarm-guard and
 # devswarm-comms-guard. Format: see the header of engine.toml. Regex sources use
@@ -780,6 +782,8 @@ value = "Nested agents hide their cost from the coordinator."
 [nested_spawn.msg_instead]
 doc = "What to do instead of a nested spawn."
 value = "report back to the coordinator if more agents are needed."
+|AH-END
+|AH-ENTRY-0
 stop_channel.toml	9618	eebf2a4ca08214528d3b323da498dad1896b66d5f96e965e1545db833a11a834
 # ah-engine shipped defaults for the Stop channel (src/dispatch/stopchan.rs, GH #540, plan v2 C1). A Stop note sent as
 # `systemMessage` is a warning for the user; the model does not act on it (lab: 0/10 followed, the same as silence). The same note
@@ -877,6 +881,8 @@ unit = "bytes"
 [stop_channel.counters]
 doc = "The outcomes of the metric stop_channel, in the order the telemetry summary lists them (detail.stop_channel); one count per moved note. emitted: the note was sent as Stop additionalContext. over_k: the chain already took stop_channel.num_k of this channel's own continuations since the last human prompt. over_total: the chain's continuations of both shapes together reached stop_channel.num_total. limit_clamped: a configured limit was above its maximum and was lowered to it (counted besides the note's own outcome). no_background_field: the payload has no background-tasks array, so pending work is unknown. background_pending: background tasks are running. transcript_unreadable: the transcript is absent, unreadable, not UTF-8 JSON lines of a known shape, or the last human prompt is further back than stop_channel.tail_max_bytes. over_length: the combined context would pass stop_channel.context_max_chars. blocked_kept: the answer is a hard block; the notes stay where they are and the block is untouched. Every outcome but emitted leaves the answer exactly as it is without the Stop channel."
 value = ["emitted", "over_k", "over_total", "limit_clamped", "no_background_field", "background_pending", "transcript_unreadable", "over_length", "blocked_kept"]
+|AH-END
+|AH-ENTRY-0
 stopmemo.toml	2789	f2be8606181516cc00500ec2b9ab340044690d72570dbec0f53cc88ff071471d
 # #857 R5/R6: the Stop memo (src/dispatch/stopmemo.rs). A Stop dispatch whose every check answered quiet (allow, no output) is
 # remembered per session by a key of the request and the state it read; a repeated Stop with an unchanged key returns that answer
@@ -934,6 +940,8 @@ value = "stored"
 [metric.stopmemo]
 doc = "Stop memo outcomes (#857 R5/R6, defaults/stopmemo.toml), by event and outcome (hit, miss, stored)."
 value = { kind = "counter", unit = "calls", labels = ["event", "outcome"] }
+|AH-END
+|AH-ENTRY-0
 storage.toml	10360	c4d932688ea42693031494ff76f5a9faf52eb6339b4e6efc92940893e52e9d47
 # ah-engine shipped storage defaults (D19-D27, D73): file names, SQLite durability settings, the writer queue, the
 # in-memory tier, the spool, retention and backups. Format: see the header of engine.toml.
@@ -1213,6 +1221,8 @@ max = 1
 [metric.sqlite_alloc_routing]
 doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_global_allocator on), by result: routed (SQLite now allocates through the engine's allocator) or failed (SQLite had already started; it stays on the C library's)."
 value = { kind = "counter", unit = "starts", labels = ["result"] }
+|AH-END
+|AH-ENTRY-0
 task_guards.toml	131702	1b62d37509ad29d79bb79d38a26a29ba5547ec975f44bb358d8fa8b27a65662d
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
@@ -3521,6 +3531,8 @@ value = "Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene)
 [metric.task_window]
 doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full, block_order, block_owner, block_blocked, blocked_kept, block_drift, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, lock_busy)."
 value = { kind = "counter", unit = "events", labels = ["action"] }
+|AH-END
+|AH-ENTRY-0
 task_tracker.toml	24834	66f49d4107fd6bcc2171f21f99aa76a42e9387811c5f9fcb04c737f100bbc344
 # ah-engine shipped defaults for the `task-tracker` check: the UserPromptSubmit task-list discipline
 # reminder. Format: see the header of engine.toml.
@@ -4007,6 +4019,8 @@ value = { section = "context", key = "taskTrackerSkipScheduled", env = "ANTIHALL
 [task_tracker.skip_scheduled_source]
 doc = "The `source` label of the waste counters when the tracker is skipped on an unchanged scheduled turn."
 value = "tracker_scheduled"
+|AH-END
+|AH-ENTRY-0
 tool_advisory.toml	6673	8cc9c86e17fa114e8fa30f127fa205c8fa8eed4574e3b3f68e3339e43e5b90f4
 # State fingerprints for tool-hook advisory text only (#709). Blocks never enter this store.
 # New file keeps SHA-pinned pristine defaults unchanged.
@@ -4074,3 +4088,4 @@ value = { section = "guards", key = "usageAdvisoryBucketPct", env = "ANTIHALL_US
 [tool_advisory.pair_authoritative_store]
 doc = "Use authoritative tasks for post-tool pairing. Switch guards.pairPostAuthoritativeTasks: PostToolUse owner checks read the named task list first, as spawn-by-task-id does; avoids warning from a stale transcript after its owner was set."
 value = { section = "guards", key = "pairPostAuthoritativeTasks", env = "ANTIHALL_PAIR_POST_AUTHORITATIVE_TASKS", default = true }
+|AH-END

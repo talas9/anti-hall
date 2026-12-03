@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 pair_rule.toml	16872	47cb4fbc1fb7dae70514a53124495b9e700c33851fb1a680769d811e9155d7c0
 # R-pair (plan v3 L11, GH #589; task-id pairing: task #401, issue #595): every task is paired with the agent working on it. Check `task-pair-guard`
 # (PreToolUse and PostToolUse on Agent and Task, Stop; Claude, engine-only, no Node twin). Logic: engine/logic/task-pair-guard.js. Every
@@ -214,6 +216,8 @@ value = { kind = "counter", unit = "calls", labels = ["event", "kind"] }
 [metric.pair_rule_suppressed]
 doc = "Calls R-pair stepped aside on, by reason (subagent, codex, plan_mode, stop_hook_active, omc, no_rows = tasks or agents unreadable, liveness_unknown = an agent whose liveness no source tells; counted per agent)."
 value = { kind = "counter", unit = "calls", labels = ["reason"] }
+|AH-END
+|AH-ENTRY-0
 post_update.toml	9687	897b0bcb092bfce7f5881bbf685fed9e4668114431e9617b087e3d922701ef5d
 # ah-engine shipped defaults for `ah-engine post-update-check` (src/operator/post_update.rs): the step every update path ends with. It
 # verifies the live daemon, stops stray anti-hall processes by verified pid, and cleans old artifacts. Format: see the header of engine.toml.
@@ -488,6 +492,8 @@ value = "  {kind} pid {pid}: {reason}; to renew it run: {next}"
 [post_update.line_cleaned]
 doc = "An artifact was cleaned. {path}, {reason}, {state}."
 value = "  {path}: {reason} -> {state}"
+|AH-END
+|AH-ENTRY-0
 prefilter.toml	9199	940d1342ef2f2f43429f99e58b2f187578ea34285296d8b53fba781817e9c02b
 # #969 R1: the PreToolUse prefilter (src/dispatch/prefilter.rs). A Bash command the shell-word reader vouches for as a list of plain
 # reads, every command word of which is on a check's positive list, is answered allow for that check without running its script. It
@@ -616,6 +622,8 @@ value = "disagree"
 [metric.prefilter]
 doc = "PreToolUse prefilter outcomes (#969 R1, defaults/prefilter.toml), by check and outcome (skip, run, agree, disagree)."
 value = { kind = "counter", unit = "calls", labels = ["check", "outcome"] }
+|AH-END
+|AH-ENTRY-0
 procwatch.toml	18769	7fdb71a1623e5bf965f11a00d384f90d2f0684e82d097b4850761f3b3688a1f4
 # ah-engine shipped defaults for the process watch: orphan reaper and stuck-agent warning (docs/AH-ENGINE.md, "Process watch").
 # Format: see the header of engine.toml. The resource watch and the disk watch have their own files (resource_watch.toml,
@@ -981,6 +989,8 @@ value = "check that no Codex job runs in that workspace, then run the listed sto
 [procwatch.msg_broker_cut]
 doc = "Appended to a stop command whose pid list was cut at the bound."
 value = " (list cut at {max} pids; run again for the rest)"
+|AH-END
+|AH-ENTRY-0
 prompt_emit.toml	39715	8f5111e2890e900f1c31f453feec7eefc5c2b6caf994cbc6f9b90405be15f616
 # ah-engine shipped defaults for the prompt-emission checks ported from Node: verify-first, idle-agent-sweep and
 # emit-dedupe-reset, and the per-session emit-dedupe store they share.
@@ -1749,6 +1759,8 @@ value = { kind = "counter", unit = "archives", labels = ["verb"] }
 [metric.archive_refused_unsafe]
 doc = "Archives refused because the workspace's worktree held uncommitted changes, unpushed commits or a state git could not read (#876, devswarm_cli.archive_work_guard), by verb."
 value = { kind = "counter", unit = "archives", labels = ["verb"] }
+|AH-END
+|AH-ENTRY-0
 realtime.toml	6262	d96294e5fbfd9df9c26b8984cf9c6e598cffbb737807b4341dc6d0808075fbb8
 # ah-engine shipped defaults for the realtime layer's watch facility (the `watch` module). Format: see the header of engine.toml.
 #
@@ -1846,6 +1858,8 @@ value = "/proc/self/mounts"
 [realtime.msg_too_many_files]
 doc = "Why a directory is polled instead of watched with events when more files than the cap match; {cap} is `realtime.max_entries`."
 value = "more than {cap} matching files"
+|AH-END
+|AH-ENTRY-0
 recorders.toml	3231	dfc1d83f237d101f69b09aae7da9ec867feccd16618830b3e5f4191f684516dd
 # #857 R7: asynchronous PostToolUse recorders (src/dispatch/recorders.rs). A recorder is a check that only records state and never
 # returns a verdict (verified per check: every return of its PostToolUse path is allow). The daemon answers the hook as soon as the
@@ -1896,6 +1910,8 @@ value = { kind = "histogram", unit = "us", labels = ["check"] }
 [metric.recorder_queue_depth]
 doc = "Recorder runs waiting behind a reply or running, in the whole daemon, when status or metrics is read."
 value = { kind = "gauge", unit = "runs", labels = [] }
+|AH-END
+|AH-ENTRY-0
 refresh.toml	15857	c8f6c794341d8e84dd6e6b2abb4a334a30eb8b214a8955054913dabf365ad13a
 # ah-engine shipped defaults for the native session-cache refresh (v1.0 lane L06): `ah-engine refresh` and the `refresh`
 # scheduler job. It replaces the detached Node refresh scripts (hooks/version-alert-refresh.js, devswarm-version-refresh.js,
@@ -2203,6 +2219,8 @@ value = "--help"
 [devswarm_compat.forwarding]
 doc = "Caller-supplied argv is deliberately open-ended; this is the engine transformation contract, not a claim to certify arbitrary supplied options."
 value = ["workspace create: caller argv forwarded; strip anti-hall --from-local; source/title/prompt parsed as -s/--source,-t/--title,-p/--prompt", "workspace merge-into-source: caller argv forwarded unchanged", "workspace archive/delete: workspace id positional", "workspace update-title: -b branch then title positional", "workspace info: workspace id positional"]
+|AH-END
+|AH-ENTRY-0
 reply_length.toml	11994	15f1be1ad3633df5133d3422302cfe8ebb56c76b48b6565809de2e4cff4372ee
 # R-style (plan v3 L10, GH #488 #489): the reply-length guard behind guards.styleRule (off by default), Stop, Claude and Codex.
 # Replies are short by default and long only when the user asked for detail: a final reply over the size limits is held (form block)
@@ -2387,6 +2405,8 @@ value = { kind = "counter", unit = "replies", labels = ["form", "again"] }
 [metric.reply_style_suppressed]
 doc = "Replies the R-style guard let pass with the switch on, by reason (asked, short, plan_mode, subagent, stop_hook_active, no_reply_text)."
 value = { kind = "counter", unit = "replies", labels = ["reason"] }
+|AH-END
+|AH-ENTRY-0
 resource_watch.toml	9680	c309c5da28c51662a76b4ef88be31e38445a191e262a4037fb1dd5b4d3617f34
 # ah-engine shipped defaults for the resource watch: a soft warning when processes of a LIVE Claude session use too much CPU or
 # memory (docs/AH-ENGINE.md, "Process watch"). Format: see the header of engine.toml. It shares the process scan with the orphan
@@ -2572,6 +2592,8 @@ value = 1048576
 [resource_watch.percent_base]
 doc = "The whole in a percentage."
 value = 100
+|AH-END
+|AH-ENTRY-0
 response_guards.toml	31635	db4644d47085164226482febef299626fb284874ed1d961fa47cd0953749fbd6
 # ah-engine shipped defaults for the response-correctness checks ported from Node: speculation-guard, speculation-judge,
 # claim-ledger and output-verify-guard, and the helpers they share (checks::replykit). Format: see the header of
@@ -3222,6 +3244,8 @@ value = "A mixed summary is not a clean pass."
 [output_verify.msg_instead]
 doc = "Advisory advice."
 value = "read the full output before reporting the result."
+|AH-END
+|AH-ENTRY-0
 routine.toml	28656	8706be346ba04daa418a851137b0782d81c2d5fa8cd1180513ebbc80fda6feea
 # ah-engine shipped defaults for the install routine (`ah-engine update --from-local <dir> | --rollback`, src/operator/routine.rs): the ONE
 # install used by the GitHub-release path (the thin client downloads and verifies, then calls it), the local-build path and
@@ -3906,6 +3930,8 @@ value = 2
 [routine.problem_live_root]
 doc = "A live hook runs from a plugin directory the check cannot validate. {root}."
 value = "a live hook runs from {root}, which cannot be validated (unresolved path, missing directory, or no plugin tree there) - Fix: re-register the hooks from the deployed plugin (codex-install)"
+|AH-END
+|AH-ENTRY-0
 schedules.toml	10528	66a23c8838fb2ffe0c156eae4402af47c06580ab14ae5f42916d21117885f82d
 # ah-engine shipped schedules and scheduler settings (D33, D44, D51, D24, D26, D27). Format: see the header of engine.toml.
 #
@@ -4060,6 +4086,8 @@ value = 50
 doc = "Longest result detail kept with a run in the history (longer text is cut)."
 value = 2000
 unit = "chars"
+|AH-END
+|AH-ENTRY-0
 script_shared.toml	5576	49593d6ba92b9339c1be323f2417336c896e012ad43cda65e2fbcb417fd05d73
 # Shared-include settings (a script compiled once per worker interpreter instead of once per check) and their metrics.
 # Kept in its own file so the pinned pristine script.toml / telemetry.toml stay at their released bytes; this file is
@@ -4128,6 +4156,8 @@ value = "{path} is skipped: the plugin merged that module into its shipped lib f
 [script.msg_stale_lib]
 doc = "Event-log detail (code script_stale_lib_override) when the owner's override directory holds lib files named after a module the plugin merged into its shipped lib files: the engine skips them, because evaluated beside the merged shipped lib files they would redeclare their top-level names and make every scripted check defer. Placeholders: {files}, {shipped}."
 value = "override lib file(s) {files} skipped: the plugin merged those modules into its shipped lib files. Delete them or merge them into one of: {shipped}"
+|AH-END
+|AH-ENTRY-0
 session.toml	19216	c064af95a9b8551cf8a0c39e3e518fc0ec0844e301109ba5a7a88c3eaf46061e
 # ah-engine shipped defaults for the session-maintenance checks ported from Node (version-alert, devswarm-version,
 # claude-cli-version, repo-self-drift, defect-nudge, progress-prune) and the helpers they share (D17, D30).
@@ -4613,3 +4643,4 @@ value = "Session notes must never be committed."
 [session.gitignore_instead]
 doc = "Advice of the gitignore reminder."
 value = "add `.anti-hall/` to .gitignore (or run /anti-hall:doctor --repair)."
+|AH-END

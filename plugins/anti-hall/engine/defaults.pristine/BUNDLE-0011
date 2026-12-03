@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 mesh_write.toml	127065	aa344bdbd3afb1c0af4ec3fb2b7b8396fb74ba4b8b7507cad77eedc6d01f0dbc
 # ah-engine shipped mesh-writer defaults (D45, stage 2): the mesh CLI verbs that WRITE the per-repo DevSwarm store
 # (`ah-engine mesh <mesh verb argv>`), with Node's schema, statements, locking and output. Format: see the header of
@@ -3185,6 +3187,8 @@ value = "mm-warn-"
 [metric.mesh_read_peek_mismatch]
 doc = "Reads or peeks that returned no message while reporting a non-zero unread count (the #615 disagreement), by reason."
 value = { kind = "counter", unit = "reads", labels = ["reason"] }
+|AH-END
+|AH-ENTRY-0
 messages.toml	92368	63ea4ebd6fc56c6f46077fbf52413b0fe173b7d14704439cbd75e2dcd5b77b9f
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
@@ -4793,6 +4797,8 @@ value = "started by the service manager"
 [msg.log_sqlite_alloc_failed]
 doc = "Event-log detail when SQLite could not be routed through the engine's allocator (it had already started); it stays on the C library's allocator."
 value = "sqlite already initialised: staying on the C library allocator"
+|AH-END
+|AH-ENTRY-0
 migrate.toml	23179	42c0f97120671a2251b7bf18e59454664410cb71fd9c6b2a2c37ed833e5b757c
 # ah-engine shipped defaults for `ah-engine migrate` and the repair pass of `ah-engine doctor --repair` (D81): the persisted-state
 # migrations and sweeps the Node doctor ran, as the engine runs them. Names and numbers here are the Node plugin's own (the
@@ -5311,3 +5317,4 @@ value = { code = "EIO", text = "i/o error" }
 [migrate_msg.node_error]
 doc = "A file call's error as Node prints it. Placeholders: {code}, {text}, {syscall}, {path}."
 value = "{code}: {text}, {syscall} '{path}'"
+|AH-END

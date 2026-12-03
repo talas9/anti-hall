@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 sibling_sweep.toml	20326	a8205bd5682a0071e72d7d5651f4d6b9f35ba3b0e2406425c406a50eae97a726
 # ah-engine shipped defaults for the sibling-sweep check (Stop and SubagentStop). Format: see the header of engine.toml.
 # Regex sources use JavaScript syntax (translated by `checks::guardkit::jsre`; no lookaround) and are TOML literal strings so no
@@ -373,6 +375,8 @@ value = "sibling-sweep: cannot write {what}: {error}"
 [sibling_sweep.msg_bad_setting]
 doc = "Daemon log line, written once per process, when a settings file holds an invalid value for a sibling_sweep setting (a pattern that does not compile, a rejected config file); the shipped value is used instead. Placeholder: {setting}."
 value = "sibling-sweep: ignoring an invalid value ({setting}), using the shipped one"
+|AH-END
+|AH-ENTRY-0
 slcfg.toml	25787	60e671525be323cadae7515b25c63fd3be2475c4d3adbe57f00e1bd9d5ef2a67
 # ah-engine shipped defaults for the statusline helper commands (L9a): `phase`, `install-statusline` and
 # `uninstall-statusline` (the `src/ops/phase.rs` and `src/ops/slcfg.rs` modules). Format: see the header of engine.toml.
@@ -1065,6 +1069,8 @@ value = "\uFFFD"
 [statusline.date_max_ms]
 doc = "The largest distance from the epoch a JavaScript date can hold (TimeClip); a session start number beyond it is not a date."
 value = "8.64e15"
+|AH-END
+|AH-ENTRY-0
 small_guards.toml	153548	e8ff1488bedec99693a6305dca9ac2f2a3226f88d75444b69da7f363252a1a67
 # ah-engine shipped defaults for the small Bash guards ported from Node (merge-side-pick, ship-it-guard,
 # scan-throttle, coordinator-work-guard, compact-declaration-guard) and the helpers they share (D17, D30).
@@ -3506,6 +3512,8 @@ max = 100
 [guardkit.never_match_re]
 doc = "A regex that matches no text at all. A settings pattern that does not compile is replaced by it, so the call that used it finds nothing instead of the daemon stopping."
 value = '\b\B'
+|AH-END
+|AH-ENTRY-0
 spawn_context.toml	15125	7caeb80470f4b50f1c2b8524df0b5474431b42bcb0e567320dec8c56333e1034
 # ah-engine shipped defaults for the spawn/path context checks ported from Node: inbox-read-guard, phase-tracker,
 # orch-on-spawn and verify-first-orch (port batch 3). Every name, path, switch, message and limit of those checks lives
@@ -3804,3 +3812,4 @@ value = [
   "  C. Workers do not re-delegate; read-only research -> a read-only sub-agent; 3+ parallel spawns -> one flat spawn_agent fan-out. Set the model per seat (planning/review: frontier tier, build: workhorse tier, mechanical: fast tier); never all-frontier.",
 ]
 
+|AH-END

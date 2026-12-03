@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 harness.toml	25326	979c1b2e7e33fa9393a3a9fe3b991717e181480dd9f1e4899f56678bcae36314
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
@@ -532,6 +534,8 @@ value = 64
 [harness.fail_exit]
 doc = "Exit status of `harness trust` that could not record."
 value = 1
+|AH-END
+|AH-ENTRY-0
 harness/devswarm.toml	9962	fc679599bb83c02941924e706c333cccd70abe4884477f1342169f0cce22faaa
 # DevSwarm harness (T-119 #1106, plan .anti-hall/plans/harness-adapter.md §3). P2a SKELETON: every value is COPIED from today's
 # engine config (devswarm_act / devswarm_cli / devswarm_recon / devswarm_ingest / devswarm_gates / mesh_write /
@@ -691,6 +695,8 @@ cli_verbs = ["hivecontrol", "devswarm"]
 
 [legacy]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
+|AH-END
+|AH-ENTRY-0
 harness/orca.toml	12547	9348efd608d0feea81b8ef06770fbf72f0a75286b3bcf1c043c2a837ca01e80e
 # orca.toml DRAFT v2 (T-119 #1106), aligned to harness-adapter.md v2. INACTIVE (`active = false`): the engine loads and
 # validates this file (so the format provably carries Orca) but never detects or runs it until P3 activates it.
@@ -901,6 +907,8 @@ cli_verbs = ["orca"]
 # derive_state = "logic/harness/orca-derive.js"   # lifecycle join with agent list (see [record])
 
 [legacy]
+|AH-END
+|AH-ENTRY-0
 harness_ops.toml	3041	a28ecf9202644b50e305e6656aa88e7d68b38bfdf8af97220b428380a8a4f992
 # ah-engine shipped defaults: the ENGINE-OWNED safety table of the harness seam (T-119 #1106, plan §2.2). A harness file
 # (engine/defaults/harness/<name>.toml) supplies argv, parsing and error mapping only; whether an op reads or writes, which
@@ -914,6 +922,8 @@ value = { "self.workspace" = { class = "read" }, "workspace.list" = { class = "r
 [harness_ops.deny_argv]
 doc = "Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet)."
 value = ["--force", "--delete-branch", "--allow-failed-archive-hook", "--run-hooks", "--activate", "--interrupt"]
+|AH-END
+|AH-ENTRY-0
 hooks.toml	15293	40daeb91d328443f997a06bbdb140911f5220783b2f97b07cc1436cc9ecf29ae
 # ah-engine hook configuration defaults (D87): how the dispatcher uses each event and each table entry. Format: see the header
 # of engine.toml.
@@ -1137,6 +1147,8 @@ value = { guard_mode = "mode off or shadow, or enabled = false", guard_max_rules
 [hooks.cfg_default_label]
 doc = "The `cfg` label of the dispatch_entries metric when the hook configuration is the shipped default."
 value = "default"
+|AH-END
+|AH-ENTRY-0
 host_proc.toml	5594	c36b619b1a6d91e9e0710c714dc41a0cd9449e4f2633584d53ee55306ed87348
 # ah-engine defaults of the generic process primitives a check script calls (`ah.proc.*`, D88 batch 7): the bounded process
 # listing, the age and service-manager probes, the bounded signal and the bounded sleep. Format: see the header of engine.toml.
@@ -1276,6 +1288,8 @@ doc = "The most time all `ah.sleep` calls of one script call may wait in total; 
 value = 10000
 min = 1
 unit = "ms"
+|AH-END
+|AH-ENTRY-0
 idle_gate.toml	4779	0a13ad26109d63733ad8ad3899a586f544af60c3ae06d62fbf00e7083fd3c79e
 # Quiet scheduled maintenance turns (#709 PR-C). Shared logic for Claude/OMC and Codex/OMX; no synthetic Codex scheduling.
 
@@ -1370,6 +1384,8 @@ value = true
 [idle_gate.tick_output_pattern]
 doc = "Complete authoritative quiet-tick output of a transcript tool result, captured as mailbox id, unread count, known and mesh gap. Only a bound tick command with zero, true, false can remain eligible."
 value = '^tick ([A-Za-z0-9_.-]+): unread ([0-9]+), known (true|false), meshGap (true|false), watcherArmed (?:true|false|[^\s]+)\s*$'
+|AH-END
+|AH-ENTRY-0
 inference.toml	8166	f52c3495fcfc61a9888d7d5fe2184e578c0a189729af85fcd07dd94a2dffebf2
 # ah-engine shipped defaults for the unsupported-inference scan of the speculation guard (guards.inferenceCheck, default off): a
 # confident causal claim in a reply that no tool evidence in the transcript tail mentions. Rules and word lists live here; the scan
@@ -1521,6 +1537,8 @@ value = "inference"
 [inference.msg_what]
 doc = "Block headline of an unsupported inference; {sentence} is the reply's own sentence."
 value = "your reply states a cause as fact ('{sentence}') but no tool output in this session mentions it."
+|AH-END
+|AH-ENTRY-0
 inject_gate.toml	10431	94363327cd652adc35cfea060c5dc883cebd2cd1b6de506d184bef6d52c424af
 # ah-engine shipped defaults for the injection gate (src/gate.rs, src/dispatch/inject.rs): the engine-side cut of repeated
 # hook context. The Node hooks keep running unchanged; the dispatcher reads what they printed and, per session, passes it on
@@ -1731,6 +1749,8 @@ value = " (full text: {path})"
 [inject_gate.digest_file]
 doc = "File name of one digest's full text, in the dispatch.spill_dir folder. Placeholders: {ts} (milliseconds), {pid}."
 value = "digest-{ts}-{pid}.txt"
+|AH-END
+|AH-ENTRY-0
 inline_rule.toml	4198	3adddc1c744e05ea20a4aa9f5f270bc5eeee113a613a5f7e2a97e6c64038173a
 # ---- R-inline (plan v3 L04, GH #336 #341 #485): the heavy-work-on-the-main-thread rule behind guards.inlineRule (off by default) ----
 # The rule itself already exists and is on: command-guard (`command`) stops heavy commands and Bash file writes on the main thread,
@@ -1790,6 +1810,8 @@ value = { kind = "counter", unit = "blocks", labels = ["guard", "kind"] }
 [metric.inline_rule_standdown]
 doc = "R-inline stand-downs (guards.inlineRule on): calls a block would have stopped but that were allowed because spawning is stopped and there is nobody to hand the work to, by guard (command-edit-parity: the Bash write-parity block of command-guard)."
 value = { kind = "counter", unit = "calls", labels = ["guard"] }
+|AH-END
+|AH-ENTRY-0
 io.toml	8978	9f25c5830539843dcd0f12cfcc4db05f74e70da71ec87f67e01d2e86ed2437a5
 # ah-engine shipped defaults for the I/O and connection registry (`CTL io`, src/web/io.rs) and the dashboard's engine action verbs
 # (`agents send`, `proc`, src/web/actions.rs, src/agents/ctl.rs). Format: see the header of engine.toml.
@@ -2053,6 +2075,8 @@ min = 1
 doc = "Most rows one `CTL decisions` call returns."
 value = 500
 min = 1
+|AH-END
+|AH-ENTRY-0
 jev.toml	31410	40a81dfadae756184affd3bdec82a06754c83ffb397556aeea09cdc8e6462e66
 # ah-engine shipped Jev defaults (D34-D38): the optional Jev lane (the `src/jev/` module). Format: see the header of engine.toml.
 #
@@ -2641,6 +2665,8 @@ value = [
 [jev.scrub_failed_text]
 doc = "What the scrubber returns instead of the text when one of jev.scrub_rules does not compile: nothing unscrubbed ever leaves."
 value = "[REDACTED_UNSCRUBBED]"
+|AH-END
+|AH-ENTRY-0
 jev_arrival.toml	5918	82cbc0ba860b222e0d5175c7b477e134790c5feadf7a8b341ff1b10f2e55a6ca
 # ah-engine shipped defaults for Jev arrival labelling (the `jev::arrival` module, `ah-engine jev arrival`, the scheduled job
 # `jev_arrival`). Format: see the header of engine.toml. A freshly sent direct message is queued here; the job drains the queue
@@ -2753,6 +2779,8 @@ value = { kind = "counter", unit = "events", labels = ["outcome"] }
 [msg.jev_arrival_done]
 doc = "The one line `ah-engine jev arrival` prints: the outcome word of the run and its counts."
 value = "jev arrival: {outcome} (batches {batches}, labelled {labelled}, no label {no_label}, skipped {skipped})"
+|AH-END
+|AH-ENTRY-0
 jev_evidence.toml	15067	bd69ce87a03cfeed2334655a3f93df402ef22c57ddf21a080571887e58f5f14a
 # ah-engine shipped defaults for the Jev / Haiku evidence gate (the `jev::evidence` module, `ah-engine jev evidence`). Format:
 # see the header of engine.toml. Owner rule J1: a model (Jev, or Haiku through the cascade) is asked only when the concrete
@@ -2886,6 +2914,8 @@ value = "usage: ah-engine jev evidence < pack.json  (one JSON object per line: i
 [evidence.date_chars]
 doc = "Characters of an ISO timestamp that make its UTC date, which the per-day Haiku cap counts by."
 value = 10
+|AH-END
+|AH-ENTRY-0
 jev_report.toml	21611	9be493abff02711050c4ec5858da7e974239bbcdb82a0d7e9dee3c10797c2762
 # ah-engine shipped defaults for `ah-engine jev-report`: the report's thresholds, texts and file
 # names. The rules that use them are the plugin script engine/logic/rules/jev-report.js. Format: see the header of engine.toml.
@@ -3465,6 +3495,8 @@ value = "1"
 [jevrep.weekly_argv]
 doc = "The arguments the weekly scorecard check hands to the report (the 7-day scorecard as JSON), so a script reads the verdicts without printing a report."
 value = ["--weekly", "--json"]
+|AH-END
+|AH-ENTRY-0
 jev_sweep.toml	10790	9652cf77f4131837eacaf6ab9657e054b6e6a9e81a9cb80f7cdb1270e71e94d7
 # ah-engine shipped defaults for the Jev evidence sweep (the `jev::sweep` module, `ah-engine jev sweep`, the scheduled job `jev_sweep`).
 # Format: see the header of engine.toml. The sweep is where the facts of the three supervisor integrations that ask a model about a
@@ -3534,6 +3566,8 @@ value = { stray_dir = "devswarm/stray", min_confidence_pct = { devswarmLoop = 90
 [sweep.act_words]
 doc = "The words an answer is shown with on a warning. wait_true and wait_false: the verdict of a WaitKind answer (stuck, or waiting for something outside); loop_true and loop_false: the verdict of a Loop answer; loop_reason: the reason of the advisory loop warning ({dur} is how long the step has been running). Event types written to the supervision log (meshw owns the file): ev_jev (an answer acted on, once per subject), ev_warn (an advisory warning issued); mode_on: the mode word the event carries; rt_pr_name and rt_pr_unnamed: how the linked PR is named in the CI lines taken from the realtime layer ({n} its number)."
 value = { wait_true = "stuck", wait_false = "waiting on CI/owner/peer, not stuck", loop_true = "looping", loop_false = "not looping", loop_reason = "Jev thinks it is looping on the step ({dur})", ev_jev = "jev", ev_warn = "warn", mode_on = "on", rt_pr_name = "PR #{n}", rt_pr_unnamed = "PR" }
+|AH-END
+|AH-ENTRY-0
 judge.toml	26305	6ec7987952f61390c12d17e66fb72f29fa8cf70abadc102d217176b1c804a49c
 # ah-engine shipped defaults for the LLM judge calls the engine makes itself (the `judge` module): the local Claude CLI
 # client, the speculation-judge Stop check and the
@@ -4027,3 +4061,4 @@ value = "verify the claim or label it unverified."
 [judge.dispatch_blocking_checks]
 doc = "The checks the dispatcher process runs itself, once, when the daemon deferred them: their answer needs a model call of seconds, which the daemon's exchange deadline cannot wait for, but the dispatcher is a one-shot process under the hook's own timeout (the Stop hook allows 30 s; the CLI judge is cut at speculation_judge.timeout_ms). The speculation-judge script never defers in that process (a call it cannot make there is counted and allowed), so no Node hook is started for it."
 value = ["speculation-judge"]
+|AH-END

@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 lane_waste.toml	44029	9750a083b784bf89ba936fad5660984cd72bab8359c7bffa0fde2c7717a9c3d2
 # Token-waste guards for subagents (GH #270), PreToolUse on Bash, Claude and Codex, engine-only (no Node twin): lane-test-guard keeps
 # a subagent from running suite-scale tests, queued-wait-guard keeps it from queueing heavy commands in the background and from
@@ -623,6 +625,8 @@ value = "an unbounded time"
 [cache_wait.msg_instead]
 doc = "The action of the order. Placeholders: {max} the part length (cache_wait.split_s). Kept under 115 characters so it stays inline."
 value = "Split it into waits of {max}s or less and re-issue until done."
+|AH-END
+|AH-ENTRY-0
 layers.toml	9864	cca67a5a975aec2b095777632170338c5ef7f2208bfd98b72fe43fa06e52069d
 # ah-engine rule and settings layers (shipped < user < project). Same format as engine.toml.
 #
@@ -848,6 +852,8 @@ value = "duplicate rule id in this layer"
 [msg.layer_why_incomplete]
 doc = "Reason: a rule with a new id has no action (only a rule that changes a lower layer's rule may leave fields out). Placeholder: {id}."
 value = "rule {id}: a new rule needs an action"
+|AH-END
+|AH-ENTRY-0
 limits.toml	9835	ab9621223cc73d49ccbe957e456158c5ddb88c601a2268d31252a5d965a40def
 # Limits, sizes, phrases and short texts that were literals in the engine's source (D17 amendment: nothing is compiled in).
 # Each entry sits next to the section it belongs to by name; the file is only a place to keep the late additions together.
@@ -1109,6 +1115,8 @@ value = ["reason", "error"]
 doc = "How many times devswarm_parent.drift_cache_keys_max the per-file cwd cache may hold before it is emptied."
 value = 64
 min = 1
+|AH-END
+|AH-ENTRY-0
 mcp_reaper.toml	15677	0041ae621b5c3da4b1f8a8f81c2ae11471bd3865647bffe16faced7a368a325d
 # ah-engine shipped defaults for the `session-end-mcp-reaper` check:
 # the SessionEnd sweep that terminates orphaned MCP server processes a crashed earlier session left behind. Format: see the
@@ -1406,6 +1414,8 @@ value = "usage: ah-engine mcp-reaper run [--dry-run] [--json]"
 [mcp_reaper.job_msg_failed]
 doc = "Printed (stderr) when the reaper script gave no answer (missing, switched off, or it failed; the reason is in the engine log). Nothing was signalled after the failure point."
 value = "anti-hall mcp-reaper: the reaper script gave no answer (see the engine log)"
+|AH-END
+|AH-ENTRY-0
 mem.toml	30007	18a2c99505080dc4e4bbb927c795e315356234d1291865afb1f7de42c17d2926
 # ah-engine shipped defaults for the memory module (issues #21 and #158). Format: see the header of engine.toml.
 #
@@ -2069,6 +2079,8 @@ doc = "Percent of mem.transcript_store_soft_bytes the stores are evicted down to
 value = 75
 min = 1
 max = 100
+|AH-END
+|AH-ENTRY-0
 mesh.toml	3601	add8e84c26507485b94a391c20fbb2c7d2ffd7878e9ed6720644934295326067
 # ah-engine shipped mesh defaults (D45, stage S0): the read-only reader of the per-repo DevSwarm stores Node writes
 # (`~/.anti-hall/devswarm/store/<repoKey>/devswarm.db`). Format: see the header of engine.toml.
@@ -2144,6 +2156,8 @@ value = "--db"
 [mesh.store_reader_verbs]
 doc = "The words of the read-only store reader (`ah-engine mesh unread|read|dump [--db <file>]`). Without `--db` the reader opens the store of the project the working directory is in (and, for `read <id>`, the one store that holds the id when this project does not). `roster` is not here: it is the mesh verb of that name."
 value = ["unread", "read", "dump"]
+|AH-END
+|AH-ENTRY-0
 mesh_chat.toml	1502	16333c62655fb38ba127cdd8328fe9e293dadae18c1d6789483996744a67e85d
 # ah-engine shipped defaults for mesh chat kinds (GH #845 phase 1, contract MESH-P1-CONTRACT.md §7). Format: see the header of
 # engine.toml.
@@ -2177,6 +2191,8 @@ max = 1
 [metric.mesh_chat_ack]
 doc = "Sends stored as an explicit ack (chat_kind = ack)."
 value = { kind = "counter", unit = "messages", labels = [] }
+|AH-END
+|AH-ENTRY-0
 mesh_identity.toml	7266	fa87ce25401552ad67e3e68582f6ebaba492dedfd3892bfe25c989a771eab5cb
 # ah-engine shipped defaults for mesh sender identities (GH #845, owner 2026-11-28). Format: see the header of engine.toml.
 #
@@ -2293,6 +2309,8 @@ value = "reply-unknown"
 [mesh_identity.suppressed_mailbox]
 doc = "The `reason` label of metric mesh_wake_suppressed for a send to a mailbox identity (admin): it wakes nobody."
 value = "mailbox"
+|AH-END
+|AH-ENTRY-0
 mesh_report.toml	14810	b3a34834a7585d45684ce0a45d907661eb73ca1a80ecf80abe083b21ea3d27d2
 # Settings and texts of the mesh verbs that answer natively where they once handed a case to Node: heartbeat, summary projection,
 # diagnose/healthcheck, the central log's test guard and the unknown `mesh` subcommand. One table per setting.
@@ -2614,6 +2632,8 @@ value = "write"
 [mesh_write.hb_store_error_prefixes]
 doc = "The starts of a union reader's failure reasons that mean the STORE could not be read (a heartbeat then reports the mailbox as pending, toward the alarm); any other reason is a form the engine does not convert and reads the NDJSON inbox alone."
 value = ["store-read:", "cursor-rows:"]
+|AH-END
+|AH-ENTRY-0
 mesh_room.toml	5804	9432a046170ab0665b171ae1d4d79c2916c4e6f3b82f32f9d27604bfd313c16a
 # ah-engine shipped defaults for mesh rooms (GH #845 phase 2a). Format: see the header of engine.toml.
 #
@@ -2754,6 +2774,8 @@ value = "unchanged"
 [mesh_room.outcome_refused]
 doc = "`outcome` label of metric mesh_room_ops: refused."
 value = "refused"
+|AH-END
+|AH-ENTRY-0
 mesh_wake.toml	14215	291d48910cc1e2849712b3ee666572eaae347866d56b8b61e78459107da7be58
 # ah-engine shipped defaults for the mesh wake policy and send-path timing (GH #845, phases 0 and 1). Format: see the header of
 # engine.toml.
@@ -3017,3 +3039,4 @@ value = "ackedNothing"
 [mesh_wake.msg_ack_no_read]
 doc = "The note under `key_ack_no_read`."
 value = "no inbox read on record for this workspace: nothing was acked. Run `inbox read` first, then `inbox ack` (it acks exactly what that read showed)."
+|AH-END

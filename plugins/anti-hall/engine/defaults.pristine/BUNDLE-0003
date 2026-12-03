@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 devswarm_cli.toml	216372	2abaeaea8b102c7cd4d5eab0332602200a2778b6e90d15ed0444ec62a2417519
 # ah-engine shipped defaults for the DevSwarm CLI verbs (lane l8): `help` (and the unknown-verb
 # answer), `skip`, `archive-ignore`, `archive-unignore`, `gate-intent` and `notice --list`. Format: see the header of engine.toml.
@@ -4997,6 +4999,8 @@ value = "refused to archive {id}: {wt} holds {what}. Have it commit and push (an
 doc = "What an archive-request answer says it still needs: the request only posts a message, it archives nothing. Placeholder: {id} the workspace."
 value = "NOT archived yet: the child must confirm with its user and run `archive {id}`. A merged, idle child with nothing unpushed can be archived at once with `archive {id}`; the Primary is re-ordered about it until it is archived."
 
+|AH-END
+|AH-ENTRY-0
 devswarm_gates.toml	25845	2da2be19f642d26e66812b1616ac9fa460ec095a3cb4c1db9f7d5fdfea02c5ee
 # ah-engine shipped defaults for the DevSwarm gate checks (devswarm-child-gate, devswarm-parent-reply-tracker,
 # devswarm-child-drain). Format: see the header of engine.toml. The checks decide natively what the Node hooks decide (the role and
@@ -5450,3 +5454,4 @@ value = "Mailbox cron missing: this session has no `inbox tick` cron (none of it
 [devswarm_gates.cg_cron_present_metric]
 doc = "The `source` label of waste_events_total (category forced_turn) for a Stop whose payload cron list holds the mailbox tick job although the tick marker is stale: the age-based check would have warned and sent the model to CronList."
 value = "cron_listed"
+|AH-END

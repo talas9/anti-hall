@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 context_size.toml	5233	7682e147538765eee13c825db87873b3484efe39f001652face9178b224ada03
 # ah-engine shipped defaults for the per-hook inline caps (src/dispatch/shrink.rs): the token cut for events that re-send context at
 # every start, resume and compaction. A hook's additionalContext over its cap is replaced by a one-line summary and the path of a
@@ -74,6 +76,8 @@ value = "low"
 [metric.context_shrunk]
 doc = "Hook contexts replaced by a summary line and a file at an event in context_size.events, by class (context_size.label_pinned, context_size.label_low). A pinned one is shrunk only by an explicit context_size.hook_caps row while context_size.sw_keep_pinned is on."
 value = { kind = "counter", unit = "contexts", labels = ["class"] }
+|AH-END
+|AH-ENTRY-0
 ctx_keep.toml	2814	83ced2631355c9d8e6a85ab449a106e415e135572beaa60a5ab138d567c15388
 # ah-engine shipped defaults for the per-event context budget (src/dispatch/ctxkeep.rs, plan v3 L12 / C2). Model-facing
 # additionalContext that would otherwise be moved into a spill file (the prompt digest, the SessionStart shrink, the over-cap join
@@ -109,6 +113,8 @@ value = { kind = "counter", unit = "chars", labels = ["event"] }
 [metric.ctx_keep_pinned_over]
 doc = "Events whose pinned contexts alone (priority at or above dispatch.context_pin_priority) are over the budget while ctx_keep.sw_main is on: they are kept whole and the host's cap behaviour applies, by event."
 value = { kind = "counter", unit = "events", labels = ["event"] }
+|AH-END
+|AH-ENTRY-0
 ctxbudget.toml	43845	5a7e6cad2c092da239b629424488e6f34e25fa3e69f62c709a4f1107e909fc99
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
@@ -919,6 +925,8 @@ value = "update the handover with what changed since it was saved {min} min ago;
 [ctxbudget.refresh_instead_none]
 doc = "The refresh nudge's action when the session has no saved handover yet."
 value = "write the handover with the work so far; keep working, compaction runs on its own."
+|AH-END
+|AH-ENTRY-0
 devswarm_act.toml	29810	7b62281c0ef4dec4b54acd0f91c3f8a283e0b1b44941ff11e820b134bab5cdbc
 # ah-engine shipped defaults for the DevSwarm action layer (src/dsact): the engine runs the hivecontrol actions Node used to run
 # (auto-archive, poke/escalate, on-demand archive/create/merge, owner-approved delete). Format: see the header of engine.toml.
@@ -1540,3 +1548,4 @@ max = 86400000
 [devswarm_act.git_pushed_args]
 doc = "Git arguments (the HEAD is appended) that list the remote branches containing a commit: a non-empty answer means the workspace's HEAD is pushed."
 value = ["branch", "-r", "--contains"]
+|AH-END

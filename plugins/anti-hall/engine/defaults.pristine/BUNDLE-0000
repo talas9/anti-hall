@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 actions.toml	3101	2b37b819bcd69a0b54e94e6b37d1e9c18761ee9eb1f7c7b9240827cbec8fbf8e
 # ah-engine shipped defaults for the action log and its report (src/actlog): every ACTING feature (the stall nudges and
 # escalations, the merge-readiness notice and the optional auto-merge) records each action it takes or refuses, and the mistake
@@ -61,6 +63,8 @@ value = "-_:#@./"
 doc = "The most characters of one telemetry field of an action or mistake event."
 value = 120
 min = 8
+|AH-END
+|AH-ENTRY-0
 advisor.toml	31980	9e73b87d55e3391469c91ed4c048db6a11428d5b07899c0f67c3f58148b9080e
 # Advisor mode (GH #404, phase 1): keeps the hard decisions on the advisor model when the session has an `advisor` tool.
 # Three rules, each with its own switch (guards.advisorReview, guards.advisorPlan, guards.advisorRetry), each silent unless the
@@ -574,6 +578,8 @@ value = "Plans that skip failure paths ship broken."
 [advisor.msg_scen_instead]
 doc = "What to do instead for the plan-scenarios rule (the advisory's order, the owner-approved wording)."
 value = "Do now: before finalizing, simulate what could break the plan: concurrency and ordering, boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy), failure mid-way (crash, timeout, half-written state), interaction with other rules and agents. For each, give the expected outcome AND its error handling: detection, what the code does (retry, fail closed or open, roll back), what the user or agent sees, how state recovers. Scale depth with blast radius. Name what you skipped and why."
+|AH-END
+|AH-ENTRY-0
 advisory.toml	5589	ae28564f1f5fc09d6e637255082534e0696d039203b49f4a945003523e0146a9
 # ah-engine shipped defaults for the advisory layer (GitHub #225): how often an advisory may reach the model.
 # Format: see the header of engine.toml.
@@ -681,6 +687,8 @@ value = "tasklist_plan_mode"
 [advisory.kind_tasklist_budget]
 doc = "The advisory kind name of the task-list hygiene line (a subject over handover.taskSubjectMax or open tasks over handover.taskListBudget)."
 value = "tasklist_budget"
+|AH-END
+|AH-ENTRY-0
 afk.toml	34036	b6538cbcd30352cab39f80f309f5c4e474fcae504f6c635ae356b5a0bd6e6e69
 # AFK mode (GH #425): silent work with a bullet digest while the owner is away. One check, `afk-mode` (engine-only, no Node twin),
 # runs on UserPromptSubmit, PreToolUse, PostToolUse and Stop (Claude) and on SessionStart, UserPromptSubmit, PostToolUse and Stop
@@ -1292,6 +1300,8 @@ doc = "Most characters of an owner prompt read for the no-stop phrases (afk.nost
 value = 4000
 min = 100
 max = 100000
+|AH-END
+|AH-ENTRY-0
 agent_controls.toml	44676	760bdb3d89a8615a65da5446263ba0648d220183fa05ce691b3963bb0e0b8522
 # ah-engine shipped defaults for the agent and transcript controls ported from Node: ask-guard, silent-agent-nudge and
 # stale-agent-stop-note, and the transcript agent scan they share. Every pattern, message, setting
@@ -2191,6 +2201,8 @@ unit = "bytes"
 [silent_nudge.rt_first_seen]
 doc = "Bounded plugin-owned publisher observation clocks under the tracker directory, keyed by session and child, shared by Claude/OMC and Codex/OMX. The kernel flock uses stop_reblock.lock timings and suffix, on this independent file; locked authoritative publisher re-reads prevent stale snapshots pruning or rolling back newer anchors. Keep at most max_rows and max_bytes UTF-8 bytes; prune absent rows and replace anchors after ttl_ms or a reminder counter or block-tier change. Ordinary dur_ms tick changes preserve the generation. The publisher exposes no nudge identity, so an unobserved disappearance cannot be distinguished. Anchors beyond now plus future_allowance_ms are invalid and re-anchor at now rather than preserving a future maximum; valid anchors never roll back. Overflow, unavailable locks or failed writes cannot release a block. Answers must be at least first_seen; legacy skew_ms and initial_window_ms are ignored because clock tolerance must never admit older answers. A new generation (first sight or a reminder/send newer than the previous anchor) anchors at the tracker's last_sent for that child only when readable and the tracker's reminder count equals the row's (a stale tracker save is another generation; otherwise it anchors at now), never earlier than the previous anchor or now minus backdate_max_ms, so an answer given between the escalation and the Stop's first sight counts while an answer from before it never does (#751). Otherwise an unseen row starts now, never at zero. Stop/acted answers expire at their timestamp plus the smaller of rt_repair.ttl_ms and agent_nudge.limits.window_ms; evaluation never renews them."
 value = { file = "runtime-stop-first-seen.json", max_bytes = 32768, max_rows = 256, ttl_ms = 86400000, skew_ms = 2000, initial_window_ms = 5000, future_allowance_ms = 2000, backdate_max_ms = 60000 }
+|AH-END
+|AH-ENTRY-0
 agent_nudge.toml	31356	d084381e4b822ca8576c3999cf4bb98d67ebca3f8eefcdc33ad05d5ac756d125
 # ah-engine shipped defaults for the nudge loop (`src/agents/nudge.rs`, task #207). Format: see the header of engine.toml.
 # When a child agent (subagent, teammate, DevSwarm workspace, one-shot Codex run) looks unhealthy, its DIRECT parent is asked in
@@ -2494,6 +2506,8 @@ value = "⛔ snooze refused for {kind} '{name}': already snoozed {max} times. Yo
 [metric.agent_nudge_snooze_refused]
 doc = "Snoozes or `other` holds refused (#862), by why: no_progress (no outcome and no commit since the nudge or the last snooze) or capped (the agent already used agent_nudge.budget.snooze_max snoozes)."
 value = { kind = "counter", unit = "snoozes", labels = ["why"] }
+|AH-END
+|AH-ENTRY-0
 agent_tracker.toml	87108	fc96c8d416315676f998f35cd2a79a6ece6792c0cc19fea0294b3e1ee3348b09
 # ah-engine shipped defaults for the agent tracker (`src/agents`, `ah-engine agents`, the scheduled job `agent_tick`, the scripted check
 # `agent-reminders`). Format: see the header of engine.toml. The tracker follows every agent it can find (the main sessions, their
@@ -3175,3 +3189,4 @@ value = "agent tracker: Do now: arm the wake Monitor ({missing} without one): ca
 doc = "Reminder of the watcher_missing signal once earlier reminders were ignored (order). Placeholders: {command}, {timeout}, {missing}, {sent}."
 value = "agent tracker: Do now, {sent} reminders unanswered, no wake Monitor for {missing}: call `Monitor` with command `{command}` and timeout_ms {timeout} before any other work."
 
+|AH-END

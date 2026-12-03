@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 devswarm_sup.toml	88572	8ad678d38377afed4e9653128adef4a3ef383598375826664a6970b83f4065c9
 # ah-engine shipped defaults for the DevSwarm supervisor duties (lane l7, `src/dssup`): everything the old Node liveness supervisor
 # (run by launchd / systemd / cron every 60-120 s) did besides auto-archive, so the engine's
@@ -2087,6 +2089,8 @@ value = "gaps.repos.reduce is not a function"
 [devswarm_sup.as_err_read_gap_null]
 doc = "The error of the gap total when a kept repos row is null."
 value = "Cannot read properties of null (reading 'gap')"
+|AH-END
+|AH-ENTRY-0
 devswarm_wire.toml	30094	9072354b7767c8a66382e5ec3ace61f6d281761ba7efbed045410ec72e417927
 # ah-engine shipped defaults for the DevSwarm wiring (lane dswire, `src/dswire`): the daemon thread that keeps the realtime state
 # live from file events, the triggers of the DevSwarm actions, the consumers (advisory, statusline line, Jev dirty flags), the
@@ -2647,6 +2651,8 @@ value = "act"
 [devswarm_wire.advisory_pending_key]
 doc = "The key of the per-session advisory marker that holds, per workspace, the net activity change (from, to, at_ms, count) the hysteresis held back: it is told once the dwell since the last telling has passed, even if no later change arrives."
 value = "pend"
+|AH-END
+|AH-ENTRY-0
 diagnostics.toml	60206	bc270d7e691c6b475b3881ec3ea5dc3d0543258893cf9eed17149c3f28f2ff45
 # ah-engine shipped defaults for memory diagnostics (issue #21). Format: see the header of engine.toml.
 #
@@ -3594,6 +3600,8 @@ value = "ignored"
 [delivery.jev_outcome_source]
 doc = "The `source` of the Jev outcome rows the delivery ledger writes."
 value = "delivery"
+|AH-END
+|AH-ENTRY-0
 disk_watch.toml	10302	6357aa57f624f7796c696a4cae8a86cfdf09d578bce9a1ed8a44dded8544e290
 # ah-engine shipped defaults for the disk watch: a soft warning when the volumes Claude sessions write to run low on free space
 # (docs/AH-ENGINE.md, "Process watch"). Format: see the header of engine.toml. It never deletes anything. At the critical floor a
@@ -3775,3 +3783,4 @@ min = 0
 [disk_watch.tmp_sweep_prefixes]
 doc = "Name prefixes of the engine's own temp-directory entries (its test scratch directories and the status verb's scratch) that the start-up sweep may remove once older than disk_watch.tmp_sweep_max_age_s. An entry that matches none is never touched."
 value = ["ah-script-", "ah-reblock-", "ah-golden-", "ah-arrival-", "ah-jev-shared-", "ahd-", "ah-ingest-status-", "antihall-judge-", "ah-hostd-"]
+|AH-END

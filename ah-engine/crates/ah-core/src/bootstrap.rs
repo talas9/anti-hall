@@ -28,7 +28,11 @@ pub const DEFAULTS_DIR: &str = "engine/defaults";
 /// byte-identical to it as shipped (a test keeps them equal), the last layer the loader falls back to before Node.
 pub const PRISTINE_DIR: &str = "engine/defaults.pristine";
 /// Versioned wire header of a pristine defaults bundle, needed before defaults can load.
-pub const PRISTINE_BUNDLE_MAGIC: &str = "AH-PRISTINE\t1\n";
+pub const PRISTINE_BUNDLE_MAGIC: &str = "AH-PRISTINE\t2\n";
+/// A record delimiter starts with this prefix, then a decimal discriminator and newline.
+pub const PRISTINE_BUNDLE_ENTRY_PREFIX: &str = "|AH-ENTRY-";
+/// A record ends with this marker immediately after its declared payload.
+pub const PRISTINE_BUNDLE_ENTRY_END: &str = "|AH-END\n";
 /// Prefix of the numbered pristine bundle files inside [`PRISTINE_DIR`].
 pub const PRISTINE_BUNDLE_PREFIX: &str = "BUNDLE-";
 /// Decimal ordinal width in generated bundle filenames (part of the on-disk layout).

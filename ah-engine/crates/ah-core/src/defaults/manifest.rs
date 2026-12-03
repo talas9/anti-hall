@@ -3,20 +3,25 @@
 use crate::bootstrap;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// SHA-256 commitments for every shipped defaults file and the released pinned fallback files.
 pub struct Manifest {
     root: PathBuf,
     shipped: BTreeMap<String, String>,
     pinned: BTreeMap<String, String>,
-    bundles: OnceLock<BTreeMap<String, Vec<u8>>>,
+    bundles: OnceLock<Arc<super::bundle::Index>>,
 }
 
 fn safe_path(path: &str) -> bool {
     !path.is_empty()
         && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
         && Path::new(path).components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl Manifest {
@@ -59,6 +64,8 @@ impl Manifest {
 
     /// Read a complete manifest. Malformed or duplicate entries reject the manifest in full.
     pub fn load(root: &Path) -> Option<Self> {
+        #[cfg(test)]
+        LOADS.update(|n| n + 1);
         let text = std::fs::read_to_string(Self::path(root)).ok()?;
         let mut manifest = Self { root: root.to_path_buf(), shipped: BTreeMap::new(), pinned: BTreeMap::new(), bundles: OnceLock::new() };
         for line in text.lines() {
@@ -119,8 +126,7 @@ impl Manifest {
     pub fn verified_twin(&self, relative: &str) -> Option<Vec<u8>> {
         let sha = self.pinned.get(relative).or_else(|| self.shipped.get(relative))?;
         self.read_verified(bootstrap::PRISTINE_DIR, relative, sha).or_else(|| {
-            let bytes = self.bundles.get_or_init(|| super::bundle::read(&self.root)).get(relative)?;
-            (crate::hex::sha256_hex(bytes) == *sha).then(|| bytes.clone())
+            self.bundles.get_or_init(|| super::bundle::cached(&self.root)).verified(relative, sha).map(<[u8]>::to_vec)
         })
     }
 
@@ -161,6 +167,30 @@ mod tests {
     }
 
     #[test]
+    fn fresh_manifests_share_one_bundle_index_per_fingerprint() {
+        let temp = crate::testkit::TempDir::new("shared-bundle-index");
+        let edited = temp.0.join(bootstrap::DEFAULTS_DIR);
+        let pristine = temp.0.join(bootstrap::PRISTINE_DIR);
+        std::fs::create_dir_all(&edited).unwrap();
+        std::fs::create_dir_all(&pristine).unwrap();
+        std::fs::write(edited.join("engine.toml"), b"payload").unwrap();
+        let sha = crate::hex::sha256_hex(b"payload");
+        std::fs::write(Manifest::path(&temp.0), format!("{sha}  engine.toml\n")).unwrap();
+        let bundles = super::super::bundle::render(&temp.0, &[], 1024).unwrap();
+        let (name, bytes) = bundles.into_iter().next().unwrap();
+        let path = pristine.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let before = super::super::bundle::INDEX_BUILDS.get();
+        for _ in 0..3 {
+            assert_eq!(Manifest::load(&temp.0).unwrap().verified_twin("engine.toml").as_deref(), Some(&b"payload"[..]));
+        }
+        assert_eq!(super::super::bundle::INDEX_BUILDS.get() - before, 1);
+        std::fs::write(path, "incomplete").unwrap();
+        assert!(Manifest::load(&temp.0).unwrap().verified_twin("engine.toml").is_none());
+        assert_eq!(super::super::bundle::INDEX_BUILDS.get() - before, 2);
+    }
+
+    #[test]
     fn bundled_entries_are_indexed_once_per_manifest_load() {
         let temp = crate::testkit::TempDir::new("defaults-manifest-bundle-cache");
         let pristine = temp.0.join(bootstrap::PRISTINE_DIR);
@@ -169,8 +199,10 @@ mod tests {
         let sha = crate::hex::sha256_hex(bytes);
         std::fs::write(Manifest::path(&temp.0), format!("{sha}  engine.toml\n")).unwrap();
         let path = pristine.join(format!("{}0001", bootstrap::PRISTINE_BUNDLE_PREFIX));
-        let mut bundle = format!("{}engine.toml\t{}\t{sha}\n", bootstrap::PRISTINE_BUNDLE_MAGIC, bytes.len()).into_bytes();
+        let marker = format!("{}0\n", bootstrap::PRISTINE_BUNDLE_ENTRY_PREFIX);
+        let mut bundle = format!("{}{marker}{marker}engine.toml\t{}\t{sha}\n", bootstrap::PRISTINE_BUNDLE_MAGIC, bytes.len()).into_bytes();
         bundle.extend_from_slice(bytes);
+        bundle.extend_from_slice(bootstrap::PRISTINE_BUNDLE_ENTRY_END.as_bytes());
         std::fs::write(&path, bundle).unwrap();
         let manifest = Manifest::load(&temp.0).unwrap();
         assert_eq!(manifest.verified_twin("engine.toml"), Some(bytes.to_vec()));

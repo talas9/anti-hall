@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 devswarm_ingest.toml	30408	431024191dff2d979b4d851d51781d1fcafb72387918093304015309ff650310
 # ah-engine shipped defaults for the native ingest drain (lane l7b, `src/dssup/ingest`): what the old Node ingest daemon
 # (one launchd / systemd unit per project) did - the single-consumer drain of `hivecontrol workspace
@@ -678,6 +680,8 @@ min = 1
 [metric.ingest_drops]
 doc = "Paths found as ingest projects that were not drained, counted when the reason is first seen or changes, by reason."
 value = { kind = "counter", unit = "paths", labels = ["reason"] }
+|AH-END
+|AH-ENTRY-0
 devswarm_parent.toml	51942	95c5090359d0b19ede1e361594a47b7d3163a2d4e4bc0c1babf864afe0d786da
 # ah-engine shipped defaults for the DevSwarm Primary prompt hook (`ah-engine check devswarm-parent-inbox`, script
 # `logic/devswarm-parent-inbox.js`), the engine's port of `hooks/devswarm-parent-inbox.js` for a Primary that runs inside a git
@@ -1633,6 +1637,8 @@ value = { section = "devswarm", key = "skipClosedEnrichment", env = "ANTIHALL_DE
 [metric.devswarm_inbox_advisory_suppressed]
 doc = "Unread-inbox advisories not repeated, by kind (child, own): the unread set was unchanged within the cooldown (#709)."
 value = { kind = "counter", unit = "advisories", labels = ["kind"] }
+|AH-END
+|AH-ENTRY-0
 devswarm_recon.toml	49739	02b1f366cafac5c181d1f878e698d55e03271164f6e24576ccb52ccf13f51615
 # ah-engine shipped defaults for the native port of DevSwarm `reconcile` and the sweep tail (src/dssup/recon). Format: see the header of
 # engine.toml. Nothing here is compiled into the binary. Every decision the engine takes over from Node here is witnessed first: Node's
@@ -2869,6 +2875,8 @@ value = "retire-failed: {why}"
 [devswarm_recon.pull_primary_reason]
 doc = "The pull skip reason for a Primary mesh partition: it has no hivecontrol workspace queue. Must be in pull_skip_reasons."
 value = "primary-label"
+|AH-END
+|AH-ENTRY-0
 devswarm_role.toml	61323	69b124ac731c2b8ddd4c7e1ec74d015aa582ac065bf454e0c8e404ecc188b396
 # ah-engine shipped defaults for the DevSwarm role checks ported from Node: devswarm-child-role (SessionStart) and
 # devswarm-parent-gate (Stop). Every name, switch, pattern and message text of those two checks lives here (D17). Format: see the
@@ -3797,6 +3805,8 @@ value = "Use CronList; if no inbox tick job exists for this workspace, create sc
 [devswarm_role.wake_child_flag]
 doc = "The child-mode suffix of the inbox tick command in live-watcher SessionStart instructions."
 value = " --child"
+|AH-END
+|AH-ENTRY-0
 devswarm_rt.toml	13901	5e8d1d8e9cd8d9564f0de044f493b10afbcaf644bbae44339f6de4f32a77d397
 # ah-engine shipped DevSwarm realtime defaults (lane B1: workspace state and reconcile). Format: see the header of engine.toml.
 # DevSwarm realtime is inert unless DevSwarm is detected (the app database exists or a workspace descriptor exists).
@@ -4110,3 +4120,4 @@ value = "suppressed_flip"
 [metric.devswarm_rt_activity_line]
 doc = "Workspace-activity changes seen by the DevSwarm advisory, by result (emitted: told to the session; suppressed_flip: a flip back within the dwell, or a change inside the dwell of the last one told)."
 value = { kind = "counter", unit = "changes", labels = ["result"] }
+|AH-END

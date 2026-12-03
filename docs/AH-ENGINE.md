@@ -1519,13 +1519,16 @@ Each fallback is logged (`defaults_fallback` with a reason code) and marks the e
 
 `ah-regen` generates the pristine bundles from `engine/defaults/` in sorted path order, packing entries greedily within the
 configured `doctor.pristine_bundle_bytes` budget. Files are named `BUNDLE-0000`, `BUNDLE-0001` and so on.
-The `AH-PRISTINE` header carries the format version. Each entry has a tab-separated relative path, byte length and SHA-256
-header followed by its exact bytes. Bundle format version and naming are bootstrap constants. `flags.toml`, `roles.toml`, `script.toml`, `telemetry.toml` and
-`index.toml` stay loose beside `index.sha256`. The manifest pins those pristine bytes separately from the shipped defaults.
-The loader accepts a SHA-verified loose twin for compatibility and otherwise reads the bundle entry. It indexes bundles
-once per manifest load and verifies each fallback against the manifest's pinned or shipped SHA. Stale or corrupt entries
-are ignored. `ah-regen --check` checks generated bundles and the manifest for staleness without writing. Doctor and other
-read-only verbs also leave the pristine tree and state untouched.
+The `AH-PRISTINE` preamble declares the format version and an opening delimiter absent from every payload. Each entry has
+its own opening delimiter, a tab-separated relative path, byte length and SHA-256, the exact payload bytes, and a closing
+delimiter. Independent framing preserves the neighboring entries when a header, length or delimiter is damaged. Bootstrap constants define the format version and file naming.
+`flags.toml`, `roles.toml`, `script.toml`, `telemetry.toml` and `index.toml` stay loose beside `index.sha256`. The manifest
+pins those pristine bytes separately from the shipped defaults.
+
+The loader accepts a SHA-verified loose twin for compatibility. For bundled fallbacks it selects the entry matching the
+manifest's pinned or shipped SHA, including when an overlay update leaves an older numbered bundle behind. The process reuses
+the bundle index while the plugin root and bundle metadata match. `ah-regen --check` checks the generated bundles and manifest
+for staleness without writing. Doctor and other read-only verbs also leave the pristine tree and state untouched.
 
 **Self-heal.** A setting the edited files lack (an older file after an engine update, or a deleted table) is taken from the pristine
 copy for that run and reported. The automatic heal then appends the missing table to the edited file, keeping the existing text

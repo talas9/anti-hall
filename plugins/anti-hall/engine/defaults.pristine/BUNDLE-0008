@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 git.toml	90456	647fcf38568dc6e2ab83c0b8c539b6b536da636d2988f5fb872210ec48cb6c62
 # ah-engine shipped defaults for the built-in `git` check (a port of the git-guard hook), D17 and D30.
 #
@@ -1264,6 +1266,8 @@ value = "other"
 [git_audit.event]
 doc = "The hook event name in the audit's output."
 value = "PostToolUse"
+|AH-END
+|AH-ENTRY-0
 gitcache.toml	6462	23a37a8cdd8d2095f54ed2bd78ab3e029083cd7b306d6e4875ef271ba48a5962
 # ah-engine per-repo git cache defaults (X3, D61). Format: see the header of engine.toml.
 #
@@ -1440,6 +1444,8 @@ value = "Could not run git {args}: {err}."
 [gitcache.msg_gitfile]
 doc = "Printed when a `.git` file does not name a git directory; {path} is filled in."
 value = "{path} is not a valid gitdir file."
+|AH-END
+|AH-ENTRY-0
 github_rt.toml	21556	9a468b53d2d2b77d860bb672e805939a33cab82adf1e885df6028235edd66a78
 # ah-engine shipped defaults for GitHub realtime (feature #20, the `ghrt` module, `ah-engine gh`, the scheduled job `gh_poll`).
 # Format: see the header of engine.toml. It is INDEPENDENT of DevSwarm: the repos watched are the git repos of the working
@@ -1793,6 +1799,8 @@ value = { wait_ms = 900000, retry_ms = 300000, give_up_ms = 3600000, revert_wind
 [github_rt.ready_actions]
 doc = "How merge readiness names itself in the action log: the feature, its two actions and its two mistake signals (with the text logged for each)."
 value = { feature = "merge_ready", notify = "notify", merge = "merge", mistake_reverted = "merged_then_reverted", detail_reverted = "a commit on the base branch reverts the merged pull request", mistake_ci = "base_ci_red_after_merge", detail_ci = "checks of the merge commit failed on the base branch", out_of_scope = "not a DevSwarm workspace pull request (github_rt.ready_auto_merge_scope = workspaces)", live_recheck_failed = "a ready condition no longer held at the live re-check", head_moved = "the head commit changed since the ready edge" }
+|AH-END
+|AH-ENTRY-0
 guard_rules.toml	40589	75464fd18d9418cf9925516a8b8660a2b47db29805bc8256d3633d0aabdd4819
 [guard_rules.rules]
 doc = "Every rule the engine enforces, one row each: id, setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test."
@@ -2345,6 +2353,8 @@ value = "SessionStart: one user-visible line with the plugin version, the rules 
 [guard_rules.summary_session]
 doc = "One-line description of the session-summary check in the generated reference."
 value = "SessionEnd: one user-visible line with this session's blocks and the rules that fired most; ui.sessionSummary = off turns it off."
+|AH-END
+|AH-ENTRY-0
 guards_l12.toml	13207	6e5a8792c12322daffce64d0597594df969a658bb5ca066a87c19661e5a38bda
 # Lane L12 (v1.0): the keys the main-thread half of edit-guard and the pending-marker half of orch-on-spawn read beyond small_guards.toml
 # (edit_guard.*), spawn_context.toml (orch_on_spawn.*, orch_state.*) and command.toml (command.eg_*, command.msg_edit_*), whose texts and
@@ -2629,6 +2639,8 @@ value = "Usage is near its limit: small edits only."
 [edit_guard.msg_cap_instead]
 doc = "What to do instead ({max} the limit, {resets} the reset text). It never points at starting an agent."
 value = "split the change into edits of {max} lines or fewer, or wait for the reset ({resets})."
+|AH-END
+|AH-ENTRY-0
 guards_v1.toml	14060	ba7ca63a7f6868c28a2dddfe3b14467670269a6f3b74acce20f0d840de9fdfc1
 # ah-engine defaults of the v1.0 lane L07 (PreToolUse guards answered without the Node hook): the bounded host spawn primitive,
 # api-guard's interpreter probes and texts, the shell-write parser's limits, and the stand-ins for what only the Node hook
@@ -2921,6 +2933,8 @@ value = "read through the mesh inbox CLI."
 [output_verify_v1.key_order]
 doc = "The order in which the host writes the keys of a tool output object (Claude Code's Bash tool_response, seen in recorded payloads), so the scanned text is built in the order the Node hook saw. The engine receives the payload with its keys sorted; keys not listed here follow the listed ones, sorted."
 value = ["stdout", "stderr", "interrupted", "isImage", "noOutputExpected", "backgroundTaskId", "timedOutAfterMs", "backgroundCwdHint", "bashEditDiff"]
+|AH-END
+|AH-ENTRY-0
 handovers.toml	24771	965acabd43341ccd28c5e557a03b2051288895ec9cc278009d08029868b24ba9
 # ah-engine shipped defaults for handover hygiene (`ah-engine handovers`, the `handover-hygiene` SessionStart check and the
 # `handovers` scheduled job). Format: see the header of engine.toml.
@@ -3470,6 +3484,8 @@ min = 1
 doc = "Most registered projects one scheduled run walks."
 value = 16
 min = 1
+|AH-END
+|AH-ENTRY-0
 hardening.toml	13993	b6e0133ff361958af33671b9a2b03ba0967ec42eb60a6a30f398052649895534
 # The engine hardening bar (v1.0 "solid engine"): every threshold, rate, count and report text of the hardening harness
 # (`ah-engine/tests/hardening_bar.rs`, driven by `ah-engine/scripts/soak.sh`). Tuning the bar is editing this file, never
@@ -3843,3 +3859,4 @@ value = "daemon busy_by_reason"
 [common.log_tail_lines]
 doc = "Lines of the daemon's event log a failing bar copies into the report (why a daemon went away)."
 value = 20
+|AH-END

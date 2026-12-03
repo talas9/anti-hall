@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 agent_waste.toml	17760	a2b79de78b84c5e39682d9331adc3586b5e2b2f8c9c780f2497c9e66b2323572
 # ah-engine shipped defaults for the agent waste sensor (`src/agents/waste`, GH #270). Format: see the header of engine.toml.
 # The sensor watches every agent kind the tracker follows (main session, subagent, teammate, DevSwarm Primary and workspace,
@@ -143,6 +145,8 @@ value = { kind = "counter", unit = "tokens", labels = ["sender"] }
 [agent_waste.status_words]
 doc = "The words of the waste block of `ah-engine status`: key (the block's name), events and tokens (the two fields of each category), total (the sum over every category)."
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
+|AH-END
+|AH-ENTRY-0
 broad_kill.toml	7150	30364cbd83e80cc5823d5ed8841bf157b159b3a68ccc026619ed67f0cfa97142
 # broad-kill-guard (issue #38): PreToolUse on Bash for EVERY agent (main session, workspace child, subagent, Codex). It blocks
 # the kill commands that match processes by name, pattern, port or "everything" (pkill, killall, `kill -9 -1`, `xargs kill`
@@ -261,6 +265,8 @@ doc = "Characters of the offending command shown in a block message (longer is c
 value = 120
 min = 20
 max = 1000
+|AH-END
+|AH-ENTRY-0
 burn.toml	25205	bd95f04b8a7a80bde620c35a5b8ee9fc0265fcba1c692c0bda8fe431fcb7e5f9
 # Burn breaker (GH #270): tokens spent versus outcome. The agent tracker (src/agents/signals.rs) counts the tokens an agent spent since its
 # last outcome (a commit, a finished step, a passing check, a new file) inside the waste window. Soft line: warn the agent through its
@@ -498,6 +504,8 @@ value = '''[;&|`<>]|\$\('''
 [burn.send_heredoc_opener_re]
 doc = "A heredoc opener with a QUOTED delimiter at the end of a send line. Regular expression (Rust syntax)."
 value = '''\s*<<-?\s*(["'])[A-Za-z_][A-Za-z0-9_]*\1\s*$'''
+|AH-END
+|AH-ENTRY-0
 channel_ratchet.toml	7013	d0e7e555882d43327ac0310ba25bdf2b34087b5efe1c58e86468f7bbc95d2dc5
 # The invisible-channel ratchet (GH #530, plan v2 B3; test: ah-engine/tests/it/invisible_channel.rs). A model-facing advisory that leaves
 # on a channel the model cannot read is lost: the model never acts on it. The test replays every output path the dispatcher has
@@ -601,6 +609,8 @@ value = [
   { check = "uncommitted-guard", event = "PreToolUse" },
   { check = "wide-search-guard", event = "PreToolUse" },
 ]
+|AH-END
+|AH-ENTRY-0
 claim_evidence.toml	48725	7cb953cef6eb90547c4e437a077cf23d201c92c33b4e12687af74e0d7ac165f3
 # Claim-evidence guard (GH #313, part of #307), Stop, Claude, engine-only (no Node twin). One check, two rules, each with its own switch:
 #   1. claim needs evidence: a reply that asserts a completed check or outcome ("tests pass", "verified", "deployed", "is fixed") must be
@@ -1129,6 +1139,8 @@ value = '^\s*([^\s.!;]+(\s+[^\s.!;]+){0,3})?\s*$'
 [claim_evidence.table_pipe]
 doc = "The cell separator a table header row must contain."
 value = "|"
+|AH-END
+|AH-ENTRY-0
 codex_handover.toml	36024	eed98a8710be5d82c92514d6050eb5facf728a1959f3e136ce1bba9bdce6d155
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
@@ -1998,6 +2010,8 @@ value = "TZ"
 [codex_handover.utc_zone_names]
 doc = "Values of the TZ variable that name UTC itself (no offset, no daylight saving): a request that sets one of these has its local date computed from the UTC clock; any other value of TZ hands the hook to Node."
 value = ["UTC", "GMT", "Etc/UTC", "Etc/GMT", "UCT", "Etc/UCT", "Zulu", "Etc/Zulu", "Universal", "Etc/Universal", "Greenwich", "Etc/Greenwich"]
+|AH-END
+|AH-ENTRY-0
 codex_scripts.toml	2324	78b7962625cc184e087fbc529e63459c44c41703ae0c3df950609804619ebb1e
 # ah-engine shipped defaults for the two Codex-only helper scripts as engine verbs (v1.0 lane L16): `codex-limit-status` and `codex-activate`. Format: see
 # the header of engine.toml. The logic is the plugin script `engine/logic/rules/codex-scripts.js`; the bucket fields, the usage
@@ -2035,6 +2049,8 @@ value = "codex-activate: cannot write {path}"
 [codex_scripts.activated_line]
 doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
+|AH-END
+|AH-ENTRY-0
 command.toml	56240	0b76fbf52eeff660e469da503557622fef03a0d173dd400b235667e199600719
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
@@ -3163,6 +3179,8 @@ value = " Heavy: {seg}. The other {n} are fine alone."
 [metric.command_heavy_segment_named]
 doc = "Heavy-command blocks of a chain that named the heavy segment and said the other segments are fine to run on their own."
 value = { kind = "counter", unit = "blocks", labels = ["kind"] }
+|AH-END
+|AH-ENTRY-0
 commands.toml	34193	2b39737844ef3e4bce0d7f5c0d48bd39f30a834e734d72feeb69eca9a3e2f2f5
 # ah-engine shipped command registry data (D50, D53). Format: see the header of engine.toml.
 #
@@ -3398,6 +3416,8 @@ value = { args = "[<source>] [--limit <n>] [--offset <n>] [--where <field=value,
 [cmd.audit]
 doc = "The entry-path audit: `audit entry-paths` inventories every js/sh/wrong-entry leftover in four sections (files of the plugin tree, command strings of hooks.json / defaults / skills / docs, files the engine itself generates into launcher directories, and a read-only look at the running machine: processes, LaunchAgents, crontab, installed hooks.json) against the allowlist in entry_audit.toml. Exit 0 = clean, 1 = findings. `--no-live` skips the machine section (the deploy gate), `--root` names the repository or plugin root, `--home` the home directory."
 value = { args = "entry-paths [--json] [--root <dir>] [--home <dir>] [--no-live]", read_only = true, status = "implemented" }
+|AH-END
+|AH-ENTRY-0
 config.toml	6403	ddba08a000d8d3fdb64697dc4f71aa8706b1c027a2d67da327e4bf5b797690f9
 # ah-engine config layering and hot-swap (D18, file part). Same format as engine.toml.
 
@@ -3560,3 +3580,4 @@ value = "  pending restart: {keys}"
 [msg.cfg_show_setting]
 doc = "One setting line of `config` output."
 value = "{key} = {value}  ({source})"
+|AH-END

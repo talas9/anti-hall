@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 dispatch.toml	95434	1713a2ba04bbdbbd7764382cbb0b39839432774bb25f5148492c75ff07ecd761
 # ah-engine shipped defaults for the per-event dispatcher (D58, D87): `ah-engine hook --event <Event>` runs every hook
 # entry of the table below that applies to the event and payload, built-in checks in the engine and the rest as their Node
@@ -837,6 +839,8 @@ value = ["git", "command"]
 [script.risk_open_counter]
 doc = "The status counter group (status.advisory.<group>.<check>) that counts a read-only call a risk-weighted closed guard (script.failure_risk_weighted) let through because it could not answer."
 value = "risk_open"
+|AH-END
+|AH-ENTRY-0
 doctor.toml	120405	62115100aa6d82fcc1bbf63b5522cf65d63a094c5659118938c98bcf81349b98
 # ah-engine shipped defaults for `ah-engine doctor` (D81): the health check and repair of anti-hall as the engine runs it. The
 # finding texts are the Node doctor's, byte for byte, for every check the engine also makes, so the two
@@ -3556,3 +3560,4 @@ value = "bundle entry {path}: size overflow"
 [doctor_msg.pristine_bundle_too_large]
 doc = "The regeneration error for a pristine entry larger than the configured bundle ceiling, including its header."
 value = "bundle entry {path}: exceeds {bytes} bytes"
+|AH-END

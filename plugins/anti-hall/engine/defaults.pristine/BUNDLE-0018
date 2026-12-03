@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 web.toml	44002	eb00977c58d08a785966b4c2974bd9168b811031359ddc3f37d0fa3f23fe12d1
 # ah-engine shipped defaults for the Command Center web dashboard (`ah-engine web`, binary ah-web; GH #266). Format: see the
 # header of engine.toml. The dashboard is a local page: it binds to the loopback address only, on a random free port, behind a
@@ -842,6 +844,8 @@ value = 4000
 min = 500
 max = 60000
 unit = "ms"
+|AH-END
+|AH-ENTRY-0
 web_graph.toml	30737	8ef88e236525d56242716104f59de6e2d1896ba09f32a6f96be3e9519c009506
 # ah-engine shipped defaults for the shared node-graph component of the Command Center (ah-web-graph: agent graph, system
 # topology, rules/hooks editor). Format: see the header of engine.toml. `ah-web` serves these keys to the page as JSON: every
@@ -1835,6 +1839,8 @@ value = "oklch(0.52 0.09 135)"
 [web.graph.fx.colors_light.hook_other]
 doc = "Live effect colour 'hook_other' on a light page (same meaning as web.graph.fx.colors.hook_other)."
 value = "oklch(0.55 0.02 250)"
+|AH-END
+|AH-ENTRY-0
 web_manage.toml	6380	5138a2a0c10aac09a77d960e3fe1f81e50e419861bb8ff3e3108bcaf87287b8a
 # ah-engine shipped defaults for the Command Center's Settings screens (settings, config files, checks and guards, Jev, history).
 # Format: see the header of engine.toml. `ah-web` reads this file next to web.toml on every request of these screens and sends the
@@ -1931,6 +1937,8 @@ value = "The engine gave no usable answer."
 [web.manage.ui]
 doc = "The texts of the Settings screens, by key. {n}, {key}, {old}, {new}, {when} and {who} are filled in by the page."
 value = { title = "Settings", hint = "Every option comes with its description, default and limits from the engine. A change is validated by the engine first, written to your settings and kept in the history, where it can be undone.", tab_settings = "Settings", tab_config = "Config", tab_checks = "Checks and guards", tab_jev = "Jev", tab_history = "History", tabs_label = "Settings sections", loading = "Loading", load_failed = "The engine did not answer. Is it running?", retry = "Try again", filter = "Filter by name or description", filter_label = "Filter", all = "All", categories = "Categories", empty = "Nothing matches", default = "default", current = "now", changed = "changed", safety = "safety", locked = "needs confirmation", range = "range", min = "min", max = "max", values = "values", unit = "unit", env = "env var", restart_only = "takes effect at the next engine start", source = "value from", src_default = "shipped defaults", src_file = "your settings", src_env = "environment", advanced = "advanced", show_advanced = "Show advanced", save = "Save", check = "Check only", reset = "Reset to default", reset_confirm = "Reset {key} to its shipped value?", running = "Working", done = "Done", failed = "Failed", checked_ok = "Valid: would be saved as {new}", checked_bad = "Not valid", saved = "Saved. Was {old}.", reset_done = "Reset to the shipped value", undone = "Restored", on = "on", off = "off", shadow = "shadow", mode_on = "Acts on its decision", mode_shadow = "Decides and records, changes nothing", mode_off = "Not asked", confirm_title = "Confirm this change", confirm_yes = "Yes, change it", confirm_no = "Cancel", confirm_generic = "This is a safety setting", confirm_consequence = "If you change it: {note}", config_files = "Config files", config_keys = "keys", config_changed = "changed", config_pick = "Pick a file to see its keys", config_doc = "What it does", config_pristine = "The shipped copy is never edited. A change is written to your settings and wins over the shipped value.", config_table = "This is a table: edit its file instead", config_locked = "Locked: it always uses the shipped value", config_list_hint = "A JSON list of texts, for example [\"a\",\"b\"]", checks_title = "Checks", checks_guards = "Guards", checks_all = "Other checks", checks_events = "Runs on", checks_fires = "fires", checks_block = "blocked", checks_no_switch = "No switch: always on", checks_switch = "Switch", checks_off_note = "{key} is switched off", checks_p50 = "typical", checks_none = "No checks", checks_fire_none = "no fires recorded", jev_title = "Jev integrations", jev_hint = "Pick what each Jev integration does. Shadow lets it decide and records the result without changing anything.", jev_log = "Log", history_title = "Recent changes", history_empty = "No changes yet", history_who = "who", history_what = "what", history_when = "when", history_undo = "Undo", history_undone = "undone", history_force = "Undo anyway", history_failed = "failed", history_undo_row = "Undo this change", history_none_old = "(shipped value)", history_set = "set", history_reset = "reset", history_undo_verb = "undo", refresh = "Refresh", ago = "ago", just_now = "just now" }
+|AH-END
+|AH-ENTRY-0
 web_ops.toml	14930	6d1510a09260d69c51ce442523fd2a3fc1a41873e696ecf1663bde8680e41bd7
 # ah-engine shipped defaults for the Command Center's Accounts & usage, Updates and Logs screens (ah-web, GH #266). Format: see the
 # header of engine.toml. `ah-web` reads this file itself (named by web.ops_cfg_rel) at start-up and whenever web.toml changes; the
@@ -2158,6 +2166,8 @@ value = "shell"
 [web.ops.text]
 doc = "Texts of the Accounts, Updates and Logs screens, merged into the page's ui labels."
 value = { nav_accounts = "Accounts", ops_accounts_title = "Accounts and usage", ops_accounts_hint = "What the engine can see of the logged-in accounts. No token or key is ever read or shown.", ops_claude = "Claude", ops_codex = "Codex", ops_signed_in = "logged in", ops_signed_out = "not logged in", ops_plan = "Plan", ops_fingerprint = "Account id", ops_billing = "Billing", ops_rate_tier = "Limit tier", ops_extra_usage = "Extra usage", ops_yes = "yes", ops_no = "no", ops_codex_signed_in = "login file present", ops_codex_signed_out = "no login file", ops_codex_changed = "login changed", ops_codex_usage = "Codex usage is not reported by the engine", ops_codex_no_details = "Account details not available: the login file keeps only a token, which is never read.", ops_raw_tip = "stored as", ops_email = "Account", ops_name = "Name", ops_usage_title = "Usage", ops_bucket_five_hour = "5-hour", ops_bucket_weekly = "Weekly", ops_resets_in = "resets in", ops_reset_passed = "reset time passed", ops_reset_unknown = "reset time unknown", ops_near_limit = "approaching its limit", ops_at_limit = "at its limit", ops_usage_stale = "stale", ops_usage_age = "read", ops_usage_none = "No usage reading yet", ops_usage_error = "The usage reading failed", ops_cost_title = "Cost per agent", ops_cost_none = "No agent cost recorded yet", ops_cost_agent = "Agent", ops_cost_kind = "Kind", ops_cost_tokens = "Tokens", ops_cost_outcomes = "Outcomes", ops_cost_per = "Tokens per outcome", ops_cost_total = "Total", ops_swap_title = "Switch account", ops_swap_later = "later (#268)", ops_swap_hint = "Hot-swapping the logged-in account is planned. It will not touch credentials from this page.", ops_loading = "Loading", ops_unavailable = "not available", ops_failed = "Could not load this", ops_updates_title = "Updates", ops_updates_hint = "The versions in use and a read-only check for a newer one. Checking never applies an update.", ops_ver_plugin = "Plugin", ops_ver_engine = "Engine", ops_ver_engine_plugin = "Plugin the engine loaded", ops_ver_web = "Dashboard (ah-web)", ops_ver_build = "Engine build", ops_ver_hook = "Hook client", ops_ver_unknown = "not reported", ops_check_button = "Check for updates", ops_checking = "Checking", ops_checking_note = "Reading the installed and the latest version. This takes a few seconds.", ops_check_title = "Last check", ops_check_never = "Not checked in this session", ops_check_installed = "Plugin installed", ops_check_latest = "Plugin latest", ops_check_result = "Result", ops_check_at = "Checked", ops_check_readonly = "Read only: nothing was changed", ops_check_available = "A newer version is available", ops_check_current = "Up to date", ops_check_channel = "Channel", ops_check_unknown = "Cannot tell: no source version to compare with", ops_check_lagging = "Current, but the harness registry and cache disagree (see the note).", ops_check_failed = "The check failed", ops_check_changelog = "What changed", ops_check_changelog_none = "The check does not list what changed. The update command shows the changelog when it applies an update.", ops_check_apply = "To update: run the anti-hall update command in a terminal", ops_skew = "The dashboard and the engine loaded different plugin versions", ops_compat_ok = "Component versions are compatible", ops_logs_title = "Logs", ops_logs_hint = "The tail of the engine's own logs, read through the engine and scrubbed. Newest at the bottom.", ops_src_engine = "Engine log", ops_src_debug = "Debug log", ops_src_actions = "Action log", ops_log_source = "Log", ops_log_level = "Level", ops_log_component = "Component", ops_log_all = "all", ops_log_search = "Filter text", ops_log_pause = "Pause", ops_log_resume = "Resume", ops_log_follow = "Follow", ops_log_lines = "lines", ops_log_shown = "shown", ops_log_empty = "No lines match", ops_log_paused = "paused", ops_log_truncated = "Older lines are cut off; showing the newest", ops_log_clear_filters = "Clear filters", ops_idle_shell = "idle · shell running", ops_idle_shell_tip = "The agent finished its turn; a shell command it started is still running.", ops_check_local_ahead = "You are on a local build newer than the latest published release ({release}). Nothing to update.", ops_check_build = "Engine build", ops_check_source = "Installed from", ops_check_release = "Latest release", ops_source_release = "a GitHub release", ops_source_local = "a local build", ops_source_manual = "by hand (no install record)" }
+|AH-END
+|AH-ENTRY-0
 web_tel.toml	23163	bd539cbf7242a60d528cebf0a4e4f28b146633d061804ab93bbc945a84eaebd1
 # ah-engine shipped defaults for the Command Center's Telemetry and Impact screens (ah-web). Format: see the header of engine.toml.
 # `ah-web` reads this file next to web.toml (start-up, and again when it changes); the compiled server and page carry none of these
@@ -2408,6 +2418,8 @@ value = "/api/telemetry"
 [webtel.impact_path]
 doc = "The route the Impact screen reads."
 value = "/api/impact"
+|AH-END
+|AH-ENTRY-0
 webapi.toml	8503	81d5baa8833c01bca8e92844fc1fa874977252083dc3c48fb925e7059e4004f8
 # ah-engine shipped defaults for the web data API (`describe`, `query`, `manage`): the engine's self-description, the read-only
 # paginated query over the existing stores, and the historyed setting writes the dashboard and agents use. Format: see the header
@@ -2573,6 +2585,8 @@ value = "takes effect at the next daemon start"
 [webapi.history_actor_env]
 doc = "The environment variable naming who asked for a write (the web server sets it to the screen and user); the history row records its value."
 value = "AH_WEB_ACTOR"
+|AH-END
+|AH-ENTRY-0
 wire.toml	11703	f75f628a8d379291b42b6a8e115824447151f5e9caa040af3a680d9ee8e7a5c3
 # The ack protocol between the hook client (the process the launcher starts) and the daemon, and the phase telemetry it carries.
 # A request that opts in sends its byte length in the head line's pre-release suffix (old daemons ignore everything after the first `-`
@@ -2840,3 +2854,4 @@ value = "busy_shed"
 [busy_reason.log_detail]
 doc = "Detail of that log line. Placeholder: {count} (sheds of this reason so far)."
 value = "shed so far: {count}"
+|AH-END

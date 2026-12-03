@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 session_gates.toml	15729	4325b399fae534374cd6f8726a874466d8c0f8ff0c2b816038d81a80857d17ec
 # ah-engine shipped defaults for the session-start and prompt-time gates ported from Node: jev-weekly-scorecard,
 # jev-review-reminder and repair-on-reload. Each check answers "nothing to say" itself when the Node hook would print and
@@ -329,6 +331,8 @@ value = [
 [repair_reload.version_re]
 doc = "A plain three-part version (JavaScript regex)."
 value = '^\d+\.\d+\.\d+$'
+|AH-END
+|AH-ENTRY-0
 session_switches.toml	9828	1c1cf74c854be54cdf62e141de7c3d82aee23e68684fd4228b3f4eb6eb6f8f1c
 # Session-wide switches and the guard learner (owner 2026-10-24). Three parts:
 #   standdown.*  the delegate-only guards stand down while spawning is unavailable, so the work has a path;
@@ -501,6 +505,8 @@ value = {}
 [repeat.guard_names]
 doc = "Checks whose public guard names differ, for per-guard threshold overrides and allowed-form hints. All other checks use their own names."
 value = { command = "command-guard", git = "git-guard", model-routing = "model-routing-guard" }
+|AH-END
+|AH-ENTRY-0
 settings_cli.toml	171381	d9bcfe76d8e5084624ec5f93f3b651cbaaf3818c01cf53d268014cae44dfecb0
 # The settings schema as `ah-engine settings` shows it (the shipped schema). One JSON object per item.
 
@@ -1045,6 +1051,8 @@ value = [
   "{\"name\":\"agent-watchdog\",\"reason\":\"a manual helper script, not a registered hook; it only runs when you call it.\"}",
   "{\"name\":\"command-guard data-safety sub-guards\",\"reason\":\"DevSwarm read/send/subagent-mailbox guards prevent inbox cursor loss; they keep their own per-guard skip.json names. The stash guard is armed by guards.stashGuard.\"}",
 ]
+|AH-END
+|AH-ENTRY-0
 setup.toml	42181	b381674ec06967f25752e6d6a7cf82fb08376bf41bb6a00634cce49882aa54c3
 # ah-engine shipped defaults for the operator helper commands (D81): `jev-setup`, `capability-scan`, `harvest` and `briefing`
 # (the `src/setup/` module). Format: see the header of engine.toml.
@@ -2224,3 +2232,4 @@ value = "0"
 [setup.fmt_what]
 doc = "How an action and its target read together in an error. Placeholders: action, path."
 value = "{action} {path}"
+|AH-END

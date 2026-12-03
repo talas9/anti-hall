@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 engine.toml	158455	3048207e6ebc6709ca436f2b799796801fd2a8cf877b562feb19d43b484a8db4
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
@@ -3018,6 +3020,8 @@ value = { kind = "counter", unit = "exits", labels = ["kind"] }
 [metric.deadline_load_scaled]
 doc = "#969: guard requests whose deadlines a loaded machine stretched (daemon.load_scale_max_permille), by hook event."
 value = { kind = "counter", unit = "requests", labels = ["event"] }
+|AH-END
+|AH-ENTRY-0
 engine_currency.toml	7726	4bcd240c5ad34c568f7df7b97d69b4e48473a8e6f09dcf632651367e3b85540b
 # ah-engine shipped defaults for the `engine_currency` scheduler job (issue #541): the engine reports when it lags the source checkout.
 #
@@ -3172,6 +3176,8 @@ value = { kind = "counter", unit = "checks", labels = ["result"] }
 [job.engine_currency]
 doc = "Engine currency: compare the running engine's commit and plugin files with the branch tip of the checkout named by diagnostics.engineCurrencyCheckout and report the difference. Report only: never fetches, deploys or rebuilds. Does nothing until the checkout is set."
 value = { kind = "engine", action = "engine_currency", every_key = "engine_currency.every_ms", jitter_ms = 60000, timeout_ms = 60000, retries = 0, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 600000, catch_up = "skip", persist = false }
+|AH-END
+|AH-ENTRY-0
 engine_update.toml	2500	df00dd194b76c68415da764067f9ce775698746cb8b823997b9dc25800599678
 # ah-engine shipped defaults for `ah-engine engine-update` and the `engine_update` scheduler job (issue #140). Format: see the header of engine.toml.
 #
@@ -3201,6 +3207,8 @@ value = "engine-update: the thin client is not installed: {path}\n  state: nothi
 [engine_update.msg_spawn_failed]
 doc = "Printed when the thin client cannot be started. Placeholders: {path}, {why}."
 value = "engine-update: cannot start the thin client {path}: {why}\n  state: nothing changed - the installed engine is still active\n  next: run it by hand to see why: {path} update --help"
+|AH-END
+|AH-ENTRY-0
 entry_audit.toml	20871	d13a41141954ed6064a633fc96fcb311d871feb774c0cde7cb53b051a8fa833f
 # ah-engine shipped defaults for `ah-engine audit entry-paths`: the mechanical inspection that no js/sh/wrong-entry leftover ships.
 # Owner design rule: no js and no sh in the plugin except the installer hooks/install.sh; `ah-hook` is only the hook trigger (hooks.json
@@ -3502,3 +3510,4 @@ value = "no js/sh/wrong-entry leftovers (ah-engine audit entry-paths)"
 [entry_audit_msg.doctor_found]
 doc = "The doctor line when the audit has findings. {n} {files} {commands} {generated} {live}."
 value = "{n} entry-path leftover(s): files {files}, commands {commands}, generated {generated}, live {live}; run `ah-engine audit entry-paths` for the table"
+|AH-END

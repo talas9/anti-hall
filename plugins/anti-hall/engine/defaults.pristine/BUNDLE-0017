@@ -1,4 +1,6 @@
-AH-PRISTINE	1
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
 transcript.toml	21345	a9a8546ac4957bd00980252889a321ee83faddbb38186332f5db0a2375269c43
 # ah-engine transcript index defaults (X1, D22). Format: see the header of engine.toml.
 #
@@ -483,6 +485,8 @@ unit = "bytes"
 [transcript.agent_stamp_prefix]
 doc = "Settings prefix whose values the agent-scan digests depend on: a change of any of them rebuilds the digests (and a snapshot made under other values starts them again at its offset)."
 value = "agent_scan."
+|AH-END
+|AH-ENTRY-0
 transcript_protect.toml	17737	33aac82a1980c60861cf55118c0371b53ee07dffb53f6c0ee8651236074ff388
 # ---- Transcript protection (GH #802): no agent writes a session transcript ----
 # Every guard that trusts "the latest human prompt" reads the session transcript. An agent that can append a forged
@@ -653,6 +657,8 @@ value = "keep notes in the session's progress file, not in the transcript."
 [metric.transcript_write_blocked]
 doc = "Writes to a protected transcript path stopped (guards.transcriptProtect on), by kind: bash_write, bash_remove, bash_unnamed, bash_inline (command-guard), edit (edit-guard)."
 value = { kind = "counter", unit = "blocks", labels = ["kind"] }
+|AH-END
+|AH-ENTRY-0
 uncommitted_guard.toml	6411	94e5c1b3a1519cde72c25794eed4418270aa1e4958d92fbb99ac4b279d6616c5
 # Uncommitted-work guard (GH #270): a subagent's worktree may hold only so many uncommitted lines. Past the soft line the agent is warned
 # (at most once per git.soft_warn_every_ms); past the hard line git.max_uncommitted_lines its Edit, Write, MultiEdit and apply_patch calls
@@ -790,6 +796,8 @@ value = "Bash"
 [uncommitted.argv_toplevel]
 doc = "Git arguments ({dir} is the directory) that print the repository top level; edited files outside it are not counted."
 value = ["-C", "{dir}", "rev-parse", "--show-toplevel"]
+|AH-END
+|AH-ENTRY-0
 units.toml	30006	2bd145700abff37016fb9ee67448e15cc028c0be1bf411d512f2c797d154a22b
 # ah-engine shipped defaults for the engine's own service units (`ah-engine units`, `src/setup/units.rs`): the one launchd /
 # systemd user unit that keeps the engine daemon (`ah-engine serve`) running, and the retirement of the units the Node installers
@@ -1438,6 +1446,8 @@ value = "<key>KeepAlive</key>"
 [units.supervise_marker_systemd]
 doc = "The text that marks a systemd service as supervised (doctor looks for it in the unit on disk)."
 value = "Restart=always"
+|AH-END
+|AH-ENTRY-0
 update_cli.toml	25292	e87ec270ade2be104e316da37793844b66cf5ef4f0f6918baa3ef2bbb925f20a
 # ah-engine shipped defaults for the operator commands `update` and `install-codex` (D81, lane L9b): the native update and Codex install. Format: see the header of engine.toml.
 #
@@ -2134,6 +2144,8 @@ value = "latest version unknown — the {channel} marketplace has no readable so
 [update_msg.lag_head]
 doc = "`--check` action head when the version is current but the harness registry and cache disagree (never worded as up to date)."
 value = "version is current but the harness registry and cache disagree"
+|AH-END
+|AH-ENTRY-0
 update_post.toml	35821	467f19749c49af9bc08a566aefda7bb8bc3c76dfa5491462cdf7368f977b2237
 # ah-engine shipped defaults for the native post-pull stages of `update` (the stages update.js runs after the pull).
 # Format: see the header of engine.toml. Every text and shape here is update.js's own, word for word; tests/it/update_parity.rs
@@ -2552,6 +2564,8 @@ value = "MERGE-STATE.json"
 [update_post.legacy_json]
 doc = "The answer of a store stage when every DevSwarm store is on the legacy journal backend (Node older than 22.5), which the engine does not read: the stage is disabled. {name} is the stage."
 value = '{"attempted":false,"disabled":true,"detail":"{name} skipped: every DevSwarm store is on the legacy journal backend, which the engine does not read (see the doctor)"}'
+|AH-END
+|AH-ENTRY-0
 verify_first.toml	43246	d59b9abe38690edcd2da0306548c57772d86b7ebde20092175045b0c072f88ed
 # ah-engine shipped defaults for the verify-first context checks ported from Node (verify-first-subagent, verify-first-full)
 # and the fable-availability SessionStart check. The protocol texts are copied byte for byte from
@@ -2729,6 +2743,8 @@ value = "Fable routing is enabled per MODEL-POLICY.md."
 [fable_availability.msg_instead]
 doc = "Do-instead line of the availability message."
 value = "pass args.fableAvailable=true to the review workflow."
+|AH-END
+|AH-ENTRY-0
 wake_watch.toml	25225	f8f3d0a0fa1fc5f4b4be6e287893b9b47617796b0fa56489da69ae74dc466839
 # ah-engine shipped defaults for the DevSwarm idle-wake Monitor (`ah-engine devswarm wake-watch [--auto]`, `src/wakew/`), the
 # engine's port of `companion/lib/devswarm-wake-watch.js`. Format: see the header of engine.toml.
@@ -3211,3 +3227,4 @@ value = "[wake-watch] cannot restart from the replaced binary {path}: {why}; re-
 [wake_watch.env_rebin]
 doc = "Environment variable a watcher sets (to the time, seconds since the epoch) on the successor it starts after its engine binary was replaced; the post-update check reads it to tell a watcher that already re-executed from one still on the old image."
 value = "AH_WAKE_WATCH_REBIN"
+|AH-END
