@@ -65,7 +65,7 @@ pub fn resolve_git(prog: &str, path: Option<&str>) -> String {
 /// the current directory) and a relative entry taken from `base`: the first regular executable file. `None`: not on the path (or no
 /// path to search). A git the path finds at a shim is replaced by the configured candidate ([`resolve_git`]). A spawn of this result
 /// runs exactly the file the search chose, whatever the child's own PATH says.
-pub fn resolve_program(prog: &str, path: Option<&str>, base: &std::path::Path) -> Option<String> {
+pub fn resolve_git_aware(prog: &str, path: Option<&str>, base: &std::path::Path) -> Option<String> {
     let git = resolve_git(prog, path);
     if git != prog {
         return Some(git);
@@ -400,12 +400,12 @@ mod tests {
         }
         // an empty entry comes BEFORE the later entry: a search that read it as the current directory would run cwd's file
         let path = format!(":{}", later.display());
-        assert_eq!(resolve_program("ah-resolve-prog", Some(&path), &cwd).as_deref(), Some(later.join("ah-resolve-prog").to_str().unwrap()));
+        assert_eq!(resolve_git_aware("ah-resolve-prog", Some(&path), &cwd).as_deref(), Some(later.join("ah-resolve-prog").to_str().unwrap()));
         let path = format!("{}::{}", root.join("nothing").display(), later.display());
-        assert_eq!(resolve_program("ah-resolve-prog", Some(&path), &cwd).as_deref(), Some(later.join("ah-resolve-prog").to_str().unwrap()));
+        assert_eq!(resolve_git_aware("ah-resolve-prog", Some(&path), &cwd).as_deref(), Some(later.join("ah-resolve-prog").to_str().unwrap()));
         // a relative entry is read against the base, an empty-only path finds nothing, no path finds nothing
-        assert_eq!(resolve_program("ah-resolve-prog", Some("later"), &root).as_deref(), Some(root.join("later").join("ah-resolve-prog").to_str().unwrap()));
-        assert_eq!((resolve_program("ah-resolve-prog", Some(":"), &cwd), resolve_program("ah-resolve-prog", None, &cwd)), (None, None));
+        assert_eq!(resolve_git_aware("ah-resolve-prog", Some("later"), &root).as_deref(), Some(root.join("later").join("ah-resolve-prog").to_str().unwrap()));
+        assert_eq!((resolve_git_aware("ah-resolve-prog", Some(":"), &cwd), resolve_git_aware("ah-resolve-prog", None, &cwd)), (None, None));
     }
 
     #[test]
