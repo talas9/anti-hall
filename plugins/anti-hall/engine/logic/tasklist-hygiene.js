@@ -90,7 +90,7 @@ function twReadStore(sp, p, sid) {
   var legacy = twReadAbs(sp.root + '/' + twC('store_dir').join('/') + '/' + own + '.json', own);
   if (legacy === null || legacy.absent) return rd;
   legacy.v.tasks.forEach(function (it) {
-    if (!jx.isObj(it)) return;
+    if (!jx.isObj(it) || twUnconfirmed(it)) return;
     var same = rd.v.tasks.some(function (r) { return r.n === it.n && twNorm(r.title) === twNorm(it.title) && String(r.id || '') === String(it.id || ''); });
     if (same) return;
     var copy = {};
@@ -176,7 +176,8 @@ function twSync(st, live, now) {
       return (changed = true);
     }
     if (it.n !== pr.n && !twWaiting(it) && numbered === null) { it.n = pr.n; changed = true; }
-    if (it.id !== id || it.title !== pr.title || it.p !== pr.p) { delete it.createdBy; changed = true; }
+    // A native ID can be reused after deletion, even with the same subject.
+    if (it.state === S.dropped || it.id !== id || it.title !== pr.title || it.p !== pr.p) { delete it.createdBy; changed = true; }
     if (it.id !== id) { it.id = id; changed = true; }
     if (!t.ownerUnknown && it.owner !== String(t.owner || '')) { it.owner = String(t.owner || ''); changed = true; }
     if (it.title !== pr.title || it.p !== pr.p) { it.title = pr.title; it.p = pr.p; changed = true; }
@@ -219,8 +220,10 @@ function twFreeNs(st, open, rows) {
 }
 
 // A reservation without a confirmed native task holds capacity only until its TTL.
+function twUnconfirmed(it) { return !it.id && typeof it.reservedAt === 'number'; }
+
 function twExpired(it, now) {
-  return !it.id && typeof it.reservedAt === 'number' && now - it.reservedAt >= ah.cfgNum('task_window.reserve_ttl_ms');
+  return twUnconfirmed(it) && now - it.reservedAt >= ah.cfgNum('task_window.reserve_ttl_ms');
 }
 
 function twProtected(it, open, session) {
@@ -315,7 +318,7 @@ function twResume(sp, sid, now) {
     var S = twStates(), st = twNew(sid);
     st.from = old; st.resumed = true;
     prev.v.tasks.forEach(function (it) {
-      if (!jx.isObj(it) || typeof it.n !== 'number' || [S.window, S.backlog, S.blocked].indexOf(it.state) < 0) return;
+      if (!jx.isObj(it) || twUnconfirmed(it) || typeof it.n !== 'number' || [S.window, S.backlog, S.blocked].indexOf(it.state) < 0) return;
       st.tasks.push({ n: it.n, p: it.p, title: it.title, state: it.state, id: '', owner: it.owner || '', blockedOn: it.blockedOn || '', at: typeof it.at === 'number' ? it.at : now });
     });
     return { adopt: st };

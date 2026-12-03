@@ -1339,3 +1339,46 @@ fn an_explicitly_deleted_backlog_task_never_restores_its_active_archive() {
     assert!(!s.native_tasks().iter().any(|record| record["id"] == "90"));
     assert!(s.proj().join(format!(".anti-hall/tasks/native/{SID}/90/record.json")).exists(), "the archived bytes remain available as history");
 }
+
+#[test]
+fn reused_native_id_after_deletion_cannot_authorize_displacing_another_sessions_task() {
+    let s = Scratch::new("reused-deleted-id");
+    let original = ("1", "T-1 [P2] Shared subject", "pending", "");
+    s.live(&[original]);
+    let path = s.home().join(".claude/tasks/session-0a1b2c3d/1.json");
+    std::fs::remove_file(&path).unwrap();
+    s.post_update(json!({"taskId":"1","status":"deleted"}));
+    assert_eq!(item(&s.store(), 1)["state"], "dropped");
+
+    s.foreign_live(&[original]);
+    let before = std::fs::read(&path).unwrap();
+    let env = [("ANTIHALL_TASK_WINDOW_SIZE", "1")];
+    let urgent = "T-2 [P0] Urgent";
+    s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject":urgent})), &env);
+    s.foreign_live(&[("2", urgent, "pending", "")]);
+    s.post_create(urgent, "2", &env);
+    assert_eq!(std::fs::read(path).unwrap(), before);
+    assert!(item(&s.store(), 1)["createdBy"].is_null());
+    assert_eq!(item(&s.store(), 2)["state"], "backlog");
+}
+
+#[test]
+fn handover_never_requests_recreation_of_an_unconfirmed_create() {
+    let s = Scratch::new("resume-unconfirmed");
+    let subject = "T-1 [P1] Refused task";
+    s.foreign_live(&[]);
+    std::fs::create_dir_all(s.home().join(".claude/tasks/session-9f8e7d6c")).unwrap();
+    let mut pre = s.payload("PreToolUse", "TaskCreate", json!({"subject":subject}));
+    pre["session_id"] = json!(OLD);
+    assert!(!blocked(&s.run(&pre, &[])));
+    let predecessor: Value = serde_json::from_slice(&std::fs::read(s.store_path(OLD)).unwrap()).unwrap();
+    assert!(item(&predecessor, 1)["reservedAt"].is_number());
+    // No successful PostToolUse. The next session resumes from this store.
+    s.resumed_from(OLD);
+    let out = s.create("T-2 [P1] New task");
+    assert!(!blocked(&out), "{out}");
+    let store = s.store();
+    assert_eq!(store["from"], OLD);
+    assert!(item(&store, 1).is_null());
+    assert_eq!(item(&store, 2)["state"], "window");
+}
