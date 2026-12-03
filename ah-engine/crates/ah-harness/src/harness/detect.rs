@@ -390,7 +390,7 @@ field = "id""#,
         )
         .unwrap();
         for value in [Value::String(String::new()), Value::String(" \t".into()), Value::Bool(true), serde_json::json!(42)] {
-            assert_eq!(source_value(&source, &EnvMap::new(), &|_, _| Some(value.clone())), value_text(&value));
+            assert_eq!(source_value(&source, &EnvMap::new(), &[], &|_, _| Some(value.clone())), value_text(&value));
         }
     }
 
