@@ -599,7 +599,7 @@ fn release_lib_files_with_source() -> (std::collections::BTreeSet<String>, bool)
         )
     });
     if let Some(files) = cache.get(&root) {
-        return (files, true);
+        return cached_release_lib_files_at(&root, files);
     }
     let (files, from_inventory) = release_lib_files_at(&root);
     let ttl = defaults::num("script.fingerprint_ttl_ms");
@@ -626,10 +626,24 @@ fn inventory_lib_files(root: &Path) -> std::io::Result<std::collections::BTreeSe
                 .then(|| relative.to_string_lossy().into_owned())
         })
         .collect();
-    if files.is_empty() || !files.iter().any(|name| root.join(&prefix).join(name).is_file()) {
+    if !has_shipped_lib(root, &files) {
         return Err(std::io::ErrorKind::InvalidData.into());
     }
     Ok(files)
+}
+
+fn has_shipped_lib(root: &Path, files: &std::collections::BTreeSet<String>) -> bool {
+    let lib =
+        root.join(defaults::shipped("script.logic_dir").as_str().unwrap_or_default()).join(defaults::shipped("script.lib_dir").as_str().unwrap_or_default());
+    files.iter().any(|name| lib.join(name).is_file())
+}
+
+fn cached_release_lib_files_at(root: &Path, files: std::collections::BTreeSet<String>) -> (std::collections::BTreeSet<String>, bool) {
+    if has_shipped_lib(root, &files) {
+        return (files, true);
+    }
+    // A live update can replace every cached name. Refresh both the inventory and the caller's directory listing.
+    (release_lib_files_at(root).0, false)
 }
 
 /// Fresh inventory failure for the doctor, even when the loader has a cached successful read.
@@ -1704,6 +1718,34 @@ mod stat_cache_tests {
         let relative = prefix.join("fallback.js").to_string_lossy().into_owned();
         std::fs::write(&inventory, serde_json::to_vec(&[relative]).unwrap()).unwrap();
         assert_eq!(release_lib_files_at(&root), (expected, true), "a repaired inventory can be cached immediately");
+    }
+
+    #[test]
+    fn replacing_every_cached_release_library_refreshes_the_inventory_and_listing() {
+        let root = crate::tmpsweep::scratch("ah-inventory-replaced-", "release");
+        let logic = root.join(defaults::shipped("script.logic_dir").as_str().unwrap());
+        let prefix =
+            Path::new(defaults::shipped("script.logic_dir").as_str().unwrap()).join(defaults::shipped("script.lib_dir").as_str().unwrap());
+        let lib = root.join(&prefix);
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("old.js"), "var oldRelease = true;").unwrap();
+        let inventory = root.join(crate::release_inventory::relative_path());
+        std::fs::write(&inventory, serde_json::to_vec(&[prefix.join("old.js")]).unwrap()).unwrap();
+        let (cached, from_inventory) = release_lib_files_at(&root);
+        assert!(from_inventory);
+        let ttl = Duration::from_secs(60);
+        let old_listing = lib_listing(&logic, defaults::text("script.ext"), ttl);
+        std::fs::rename(lib.join("old.js"), lib.join("new.js")).unwrap();
+        std::fs::write(&inventory, serde_json::to_vec(&[prefix.join("new.js")]).unwrap()).unwrap();
+        assert_eq!(lib_listing(&logic, defaults::text("script.ext"), ttl), old_listing, "the listing is still warm");
+        let (allowed, from_inventory) = cached_release_lib_files_at(&root, cached.clone());
+        assert!(!from_inventory, "the loader must bypass its old directory listing");
+        assert_eq!(allowed, std::collections::BTreeSet::from(["new.js".to_string()]));
+        let fresh = lib_listing(&logic, defaults::text("script.ext"), Duration::ZERO);
+        assert_eq!(fresh.iter().map(|(name, _)| name).collect::<Vec<_>>(), allowed.iter().collect::<Vec<_>>());
+        // The replacement can also arrive before its inventory does.
+        std::fs::write(&inventory, serde_json::to_vec(&[prefix.join("old.js")]).unwrap()).unwrap();
+        assert_eq!(cached_release_lib_files_at(&root, cached), (allowed, false));
     }
 
     #[test]

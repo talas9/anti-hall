@@ -153,6 +153,12 @@ fn asks_for_help(args: &[String]) -> bool {
     args.iter().take_while(|a| *a != "--").any(|a| flags.contains(&a.as_str()))
 }
 
+fn read_only_form(info: &CommandInfo, args: &[String]) -> bool {
+    // Some commands list reporting options as read-only forms. Their values are not subcommands.
+    let first = args.first().filter(|a| info.read_only_args.contains(a)).or_else(|| args.iter().find(|a| !a.starts_with("--"))).map_or("", String::as_str);
+    info.read_only || info.read_only_args.iter().any(|a| a == first) || info.read_only_flags.iter().any(|f| args.contains(f))
+}
+
 /// Run the command line (arguments after the program name); returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
     let mut p = parse(args);
@@ -256,8 +262,7 @@ pub fn run(args: &[String]) -> i32 {
         return code;
     }
     // a read-only command (or form) writes nothing, not even the telemetry its in-process checks would leave in the state directory
-    let first = p.rest.iter().find(|a| !a.starts_with("--")).map_or("", String::as_str);
-    if info.read_only || info.read_only_args.iter().any(|a| a == first) || info.read_only_flags.iter().any(|f| p.rest.iter().any(|a| a == f)) {
+    if read_only_form(info, &p.rest) {
         crate::telemetry::emit::set_read_only();
     }
     match handlers().iter().find(|(n, _)| *n == p.command) {
@@ -887,6 +892,25 @@ mod tests {
         }
         for n in ["check", "serve", "hook", "stop", "reset", "proj", "ctl", "maintain", "backup", "restore", "schedule"] {
             assert!(!ro.contains(&n.to_string()), "{n} changes state");
+        }
+    }
+
+    #[test]
+    fn read_only_options_do_not_turn_write_subcommands_or_their_values_into_readers() {
+        let infos = commands();
+        for (line, expected) in [
+            ("jev-report --days 7", true),
+            ("jev-report --window 7d", true),
+            ("jev-report --by label", true),
+            ("jev-report label example tp --days 7", false),
+            ("jev-report label --days tp", false),
+            ("jev-report prune-audit --days 7", false),
+            ("config set key --days", false),
+            ("mesh roster --db state.db", true),
+        ] {
+            let p = parse(&a(line));
+            let info = infos.iter().find(|info| info.name == p.command).unwrap();
+            assert_eq!(read_only_form(info, &p.rest), expected, "{line}");
         }
     }
 
