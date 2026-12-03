@@ -793,7 +793,7 @@ pub fn retired_notices(paths: &Paths) -> Vec<String> {
         }
     }
     let mut notices = Vec::new();
-    let user = read_text(&paths.user).ok().flatten().and_then(|s| s.parse::<toml::Value>().ok()).and_then(|v| serde_json::to_value(v).ok());
+    let user = read_text(&paths.user).ok().flatten().and_then(|s| toml::from_str::<toml::Value>(&s).ok()).and_then(|v| serde_json::to_value(v).ok());
     let settings = load_settings(paths).ok();
     for (path, values) in std::iter::once((&paths.user, user.as_ref())).chain(paths.settings.as_ref().map(|p| (p, settings.as_ref()))) {
         if let Some(values) = values {
