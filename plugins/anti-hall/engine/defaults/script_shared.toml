@@ -67,9 +67,56 @@ doc = "Event-log detail (code script_stale_lib_override) when the owner's overri
 value = "override lib file(s) {files} skipped: the plugin merged those modules into its shipped lib files. Delete them or merge them into one of: {shipped}"
 
 [script.lib_files]
-doc = "Shared lib file names allowed to load, in file-name order, from the shipped and owner override lib directories. Add an owner module here to enable it. Unlisted JavaScript files are ignored and reported by doctor, including modules a release dropped. Overrides of a listed name still take precedence."
+doc = "Legacy library list retained to migrate existing owner modules, including explicitly enabled modules merged out of the release. Shipped libraries come from the release inventory. Extra owner libraries use script.owner_lib_files."
 value = ["00-core.js", "60-guards.js", "73-state.js"]
 
+[script.owner_lib_files]
+doc = "Additional library names enabled only in the owner's override directory. Current shipped names remain valid overrides. On the first run without an explicit owner list, existing non-retired owner modules are saved as owner_lib_files in the migration snapshot. Explicit config or settings take precedence. An explicit empty list disables extra owner modules."
+value = []
+
+[script.owner_lib_migration_lock]
+doc = "Cross-process lock file in the state directory for the one-time owner library migration."
+value = "owner-lib-migration.lock"
+
+[script.msg_owner_lib_migration]
+doc = "Logged when existing owner library names could not be persisted. Extra owner modules are skipped and the next call retries. Placeholder: {error}."
+value = "Could not save script.owner_lib_files: {error}"
+
 [doctor_msg.unlisted_lib]
-doc = "A lib file absent from script.lib_files is skipped. Placeholders: {path}."
-value = "{path} is an unlisted lib file and is skipped. Review it and add its name to script.lib_files if it is an intended owner module."
+doc = "A library absent from its release inventory or owner allowlist is skipped. Placeholder: {path}."
+value = "{path} is an unlisted lib file and is skipped. For an intended owner module, add its name to script.owner_lib_files."
+
+[doctor_msg.missing_lib]
+doc = "A listed release or owner library is missing. Placeholder: {path}."
+value = "{path} is a listed lib file but is missing and is not loaded."
+
+[script.release_inventory_file]
+doc = "Plugin-relative path to the generated release file inventory used by the installer and script loader."
+value = "engine/release-inventory.json"
+
+[script.owner_lib_migration_file]
+doc = "State-relative JSON snapshot recording owner_lib_files on the first inventory-aware start, including an empty list when no owner modules exist. Explicit script.owner_lib_files in owner configuration takes precedence."
+value = "owner-lib-files.json"
+
+[script.lib_inventory_cache_soft_bytes]
+doc = "Retained bytes per release/owner library inventory cache before least-recently-used eviction. Both caches register with the process memory registry."
+value = 65536
+min = 1024
+unit = "bytes"
+
+[script.lib_inventory_cache_hard_bytes]
+doc = "Retained bytes per library inventory cache above which an insert is refused. The loader still uses the uncached inventory."
+value = 262144
+min = 1024
+unit = "bytes"
+
+[script.lib_inventory_cache_low_water_pct]
+doc = "Percent of the library inventory cache soft limit retained after an eviction."
+value = 75
+min = 1
+max = 100
+
+[script.lib_inventory_cache_max_entries]
+doc = "Most directory/root inventories kept by each library inventory cache. Expired entries are not returned."
+value = 128
+min = 1

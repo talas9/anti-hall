@@ -41,6 +41,7 @@ pub mod procid;
 pub mod procwatch;
 pub mod qos;
 pub mod registry;
+pub mod release_inventory;
 pub mod repo;
 pub mod reqenv;
 pub mod rotate;

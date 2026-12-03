@@ -3019,7 +3019,7 @@ value = { kind = "counter", unit = "requests", labels = ["event"] }
 
 [install.doctor_args]
 doc = "Post-install verification arguments for the installed engine. A nonzero result restores the saved binaries and plugin tree."
-value = ["doctor", "--check"]
+value = ["doctor", "--install-check"]
 
 [updater.owner_paths]
 doc = "Owner-edited paths preserved while replacing a release plugin tree. Other unknown paths outside release-owned trees are retained by the install routine."
@@ -3056,3 +3056,15 @@ value = "engine/defaults.pristine"
 [updater.live_deploy_prefix]
 doc = "Prefix for an exclusive native deployment journal established before the live transaction starts."
 value = "launcher-deploy."
+
+[install.check_flag]
+doc = "Scoped install verification flag used by the shell bootstrap."
+value = "--install-check"
+
+[updater.retired_label]
+doc = "Label for files moved out of release-owned plugin trees by bootstrap updaters."
+value = "plugin-update"
+
+[updater.missing_engine_warning]
+doc = "Warning when Node cache synchronization cannot run the native scoped install check."
+value = "native install check skipped: engine binary is absent"

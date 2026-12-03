@@ -412,3 +412,20 @@ value = [
   { key = "sibling_sweep.cause_cues", flags = "i" },
   { key = "sibling_sweep.sweep_statement_re", flags = "i" },
 ]
+
+[script.install_lib_label]
+doc = "The install check label for the shared script libraries."
+value = "shared libraries"
+
+[script.msg_install_runtime]
+doc = "Install check failure when a script interpreter could not be created."
+value = "cannot create script runtime"
+
+[script.install_load_limit_ms]
+doc = "CPU-time allowance in milliseconds for loading the libraries or one scripted guard in the install check. Handler functions are never called."
+value = 10000
+min = 1
+
+[script.install_shipped_lib_label]
+doc = "The install check label for release libraries loaded independently of owner overrides."
+value = "shipped libraries"

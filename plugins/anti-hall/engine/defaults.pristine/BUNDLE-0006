@@ -841,7 +841,7 @@ doc = "The status counter group (status.advisory.<group>.<check>) that counts a 
 value = "risk_open"
 |AH-END
 |AH-ENTRY-0
-doctor.toml	120405	62115100aa6d82fcc1bbf63b5522cf65d63a094c5659118938c98bcf81349b98
+doctor.toml	121774	b9531f6b8964efc2466e0086b2be3ce735ebffe898fac848789828f40d5aa9c8
 # ah-engine shipped defaults for `ah-engine doctor` (D81): the health check and repair of anti-hall as the engine runs it. The
 # finding texts are the Node doctor's, byte for byte, for every check the engine also makes, so the two
 # reports can be read side by side (tests/doctor_parity.rs compares them). Format: see the header of engine.toml.
@@ -3560,4 +3560,44 @@ value = "bundle entry {path}: size overflow"
 [doctor_msg.pristine_bundle_too_large]
 doc = "The regeneration error for a pristine entry larger than the configured bundle ceiling, including its header."
 value = "bundle entry {path}: exceeds {bytes} bytes"
+
+[doctor.install_check_flag]
+doc = "Run only the release inventory, defaults, library and scripted guard load checks that gate installation."
+value = "--install-check"
+
+[doctor_msg.head_install_scope]
+doc = "Heading for the scoped install check."
+value = "Install integrity"
+
+[doctor_msg.install_inventory_bad]
+doc = "The install check cannot read the release or installed inventory."
+value = "Cannot inventory {root}: {why}"
+
+[doctor_msg.install_missing]
+doc = "A promised release file is absent from the installed tree."
+value = "Missing release file: {path}"
+
+[doctor_msg.install_extra]
+doc = "An owned live tree still contains an unshipped file."
+value = "Unshipped live file: {path}"
+
+[doctor_msg.install_inventory_ok]
+doc = "The installed file inventory matches the release."
+value = "Release inventory matches ({count} files)"
+
+[doctor_msg.install_defaults_ok]
+doc = "The plugin defaults load in the scoped install check."
+value = "Plugin defaults load"
+
+[doctor_msg.install_defaults_bad]
+doc = "The plugin defaults fail to load in the scoped install check."
+value = "Plugin defaults cannot load: {why}"
+
+[doctor_msg.install_script_ok]
+doc = "A library set or scripted guard loaded without invoking its handler."
+value = "Loaded {name}"
+
+[doctor_msg.install_script_bad]
+doc = "A library set or scripted guard failed to load."
+value = "Cannot load {name}: {why}"
 |AH-END

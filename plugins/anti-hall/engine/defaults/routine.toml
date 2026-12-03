@@ -687,8 +687,8 @@ doc = "Release-owned plugin trees and root files inventoried and reconciled befo
 value = [".claude-plugin", ".codex-plugin", "agents", "assets", "codex", "engine", "hooks", "monitors", "output-styles", "skills", "web", ".codexignore", "LICENSE", "PROTOCOL.md", "README.md", "SECURITY.md", "ah-engine.lock"]
 
 [routine.doctor_args]
-doc = "Read-only post-install doctor command on each installed plugin root. A failure rolls back the plugin files and binaries."
-value = ["doctor", "--check", "--plugin-root", "{root}"]
+doc = "Scoped post-install verification command on each installed plugin root. A failure rolls back the plugin files and binaries."
+value = ["doctor", "--install-check", "--plugin-root", "{root}"]
 
 [routine.doctor_timeout_s]
 doc = "Longest the installed binary's post-install doctor may run per root."
@@ -710,3 +710,7 @@ value = "cannot inventory {root}: {why}"
 [routine.problem_doctor]
 doc = "The installed binary's doctor failed after installation."
 value = "post-install doctor failed for {root}: {out}"
+
+[routine.install_check_sections]
+doc = "Settings copied by ah-regen into the release-owned bootstrap file used to verify an installation."
+value = ["install.doctor_args", "install.check_flag", "launcher.cli_doctor_verb", "routine.doctor_args", "routine.flag_force", "doctor.install_check_flag"]

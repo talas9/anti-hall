@@ -1,0 +1,23 @@
+[install.doctor_args]
+doc = "Post-install verification arguments for the installed engine. A nonzero result restores the saved binaries and plugin tree."
+value = ["doctor", "--install-check"]
+
+[install.check_flag]
+doc = "Scoped install verification flag used by the shell bootstrap."
+value = "--install-check"
+
+[launcher.cli_doctor_verb]
+doc = "The ah-hook command-line verb of the built-in doctor (`ah-hook doctor [--builtin] [--check] [--repair [--dry-run]]`); it hands over to the engine's doctor when the engine runs."
+value = "doctor"
+
+[routine.doctor_args]
+doc = "Scoped post-install verification command on each installed plugin root. A failure rolls back the plugin files and binaries."
+value = ["doctor", "--install-check", "--plugin-root", "{root}"]
+
+[routine.flag_force]
+doc = "Allow installing a lower version than the one running (a downgrade). An automatic rollback never needs it."
+value = "--force"
+
+[doctor.install_check_flag]
+doc = "Run only the release inventory, defaults, library and scripted guard load checks that gate installation."
+value = "--install-check"
