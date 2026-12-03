@@ -415,7 +415,7 @@ mod tests {
         unregister(pid); // the pre-reap removal
         let newer = register(pid); // the pid was reused by a newer helper
         release(old); // the first run's post-reap cleanup
-        assert!(running().iter().any(|e| *e == (pid, newer)), "the newer helper stays registered");
+        assert!(running().contains(&(pid, newer)), "the newer helper stays registered");
         release(newer);
         assert!(!running().iter().any(|(p, _)| *p == pid));
     }
