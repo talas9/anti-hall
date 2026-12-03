@@ -468,3 +468,37 @@ fn a_cli_that_outlives_the_one_deadline_is_killed_and_is_no_answer() {
     assert_eq!((out["ok"].as_bool(), out["killed"].as_bool(), out["raw"].as_str()), (Some(false), Some(true), Some("")), "{out}");
     assert!(t.elapsed() < Duration::from_millis(ask * scale + 3000), "stopped at the scaled deadline, not the sleep: {:?}", t.elapsed());
 }
+
+/// H1: the call's one absolute deadline rules a run whatever its preparation took: with it already passed, a run asking for a long
+/// timeout of its own is no answer and nothing it prints is kept.
+#[test]
+fn the_calls_absolute_deadline_rules_every_run_it_starts() {
+    crate::defaults::init().unwrap();
+    let env: EnvMap = [("PATH".to_string(), "/bin:/usr/bin".to_string())].into();
+    let runner = ScriptRunner { env: &env };
+    let spec = RunSpec { bin: Some("/bin/sh".into()), args: vec!["-c".into(), "echo late".into()], timeout_ms: 60_000, cap_bytes: 1000, ..RunSpec::default() };
+    let _past = crate::harness::runner::CallDeadline::set(Instant::now());
+    let r = runner.run(&spec);
+    assert!(r.timed_out && !r.ok && r.stdout.is_empty(), "a spent call deadline accepts nothing: {r:?}");
+    drop(_past);
+    let r = runner.run(&spec);
+    assert_eq!((r.ok, r.stdout.trim()), (true, "late"), "without a call deadline the run's own bound applies: {r:?}");
+}
+
+/// M1: a version check never continues past a refused hop: a gated base behind a refused parent starts no process.
+#[test]
+fn a_refused_parent_never_reaches_the_version_check_of_its_gated_base() {
+    let mut reg = registry();
+    {
+        let ds = reg.harnesses.iter_mut().find(|h| h.name == "devswarm").unwrap();
+        ds.file.ops.get_mut("msg.count").unwrap().min_version = Some("2.5.3".into());
+        let mut parent = ds.file.ops.get("msg.count").unwrap().clone();
+        parent.derive = Some(crate::harness::schema::Derive { op: "msg.count".into(), count_rows: false });
+        ds.file.ops.insert("zz.parent".into(), parent);
+    }
+    let e = env("refused-parent", &["hivecontrol"], &CHILD);
+    let r = ByArgs { version: Some((0, "hivecontrol 2.6.0")), count: RunResult { ok: true, status: Some(0), stdout: "{}".into(), ..RunResult::default() }, seen: Mutex::new(Vec::new()) };
+    let out = run(&reg, &e, &Call { op: "zz.parent", args: "{}", timeout_ms: Some(5000), bin: Some("hivecontrol") }, &r, &MemSink::default());
+    assert_eq!((out["ok"].as_bool(), out["ran"].as_bool()), (Some(false), Some(false)), "{out}");
+    assert!(r.seen.lock().unwrap().is_empty(), "no probe, no version check, no run: {:?}", r.seen.lock().unwrap());
+}

@@ -66,6 +66,28 @@ pub trait Runner {
     }
 }
 
+thread_local! {
+    /// The absolute deadline of the script op call running on this thread (see [`CallDeadline`]).
+    static CALL_DEADLINE: std::cell::Cell<Option<Instant>> = std::cell::Cell::default();
+}
+
+/// While alive, every [`System::run_script`] on this thread answers to this one absolute deadline (never later than its own
+/// `timeout_ms` from its start), so the time command preparation takes cannot extend a script op call.
+pub struct CallDeadline(Option<Instant>);
+
+impl CallDeadline {
+    /// Make `at` the deadline of this thread's script op call until the guard drops.
+    pub fn set(at: Instant) -> Self {
+        Self(CALL_DEADLINE.with(|c| c.replace(Some(at))))
+    }
+}
+
+impl Drop for CallDeadline {
+    fn drop(&mut self) {
+        CALL_DEADLINE.with(|c| c.set(self.0));
+    }
+}
+
 /// The real runner.
 pub struct System {
     /// The hivecontrol executable (the configured name, or an absolute path in tests).
@@ -162,6 +184,9 @@ impl System {
     /// child is its own process group, killed whole at the deadline and when its output is not complete (a helper that keeps stdout
     /// open makes the run UNREAD: no stdout, no status, never a short answer). `env` is the child's whole environment; no stdin.
     pub fn run_script(&self, spec: &RunSpec, env: &std::collections::HashMap<String, String>) -> RunResult {
+        // the deadline is fixed before anything is prepared: command preparation, spawn, wait and output all answer to this one Instant
+        let own = Instant::now() + Duration::from_millis(spec.timeout_ms);
+        let deadline = CALL_DEADLINE.with(std::cell::Cell::get).map_or(own, |d| d.min(own));
         let bin = spec.bin.clone().unwrap_or_else(|| self.hc.clone());
         if spec.stdin.is_some() {
             return RunResult { error: Some(defaults::render("harness.err_script_stdin", &[("bin", &bin)])), ..RunResult::default() };
@@ -171,7 +196,7 @@ impl System {
             Err(refused) => return refused,
         };
         let cap = if spec.cap_bytes > 0 { spec.cap_bytes as usize } else { defaults::num("script.exec_output_max_bytes") as usize };
-        match crate::proc::run_by(cmd, &bin, Instant::now() + Duration::from_millis(spec.timeout_ms), defaults::millis("script.exec_poll_ms")) {
+        match crate::proc::run_by(cmd, &bin, deadline, defaults::millis("script.exec_poll_ms")) {
             Ok(o) => {
                 let cut = |b: &[u8]| String::from_utf8_lossy(b.get(..b.len().min(cap)).unwrap_or_default()).into_owned();
                 RunResult {

@@ -139,6 +139,12 @@ impl Runner for ScriptRunner<'_> {
     }
 }
 
+/// Whether the serving harness's declared op IS this probe: its argv is exactly `args` (literals, no placeholder) and its CLI is
+/// `program`. A script whose configured probe differs keeps its own direct run; static, no process.
+pub fn op_runs(reg: &Registry, env: &EnvMap, op_name: &str, program: &str, args: &[String]) -> bool {
+    detect::for_request_static(reg, env).name.and_then(|n| reg.get(&n)).is_some_and(|h| h.file.harness.bin.name == program && h.file.ops.get(op_name).is_some_and(|o| o.derive.is_none() && o.argv == args))
+}
+
 /// One script op call: the op, its arguments (a JSON object of text values), the script's own time bound and the CLI it chose.
 #[derive(Debug, Clone, Copy)]
 pub struct Call<'a> {
@@ -187,6 +193,8 @@ pub fn run(reg: &Registry, env: &EnvMap, call: &Call<'_>, runner: &dyn Runner, s
         out_cap: defaults::num("script.exec_output_max_bytes"),
         scale,
     };
+    // every process this call starts answers to the one absolute deadline, whatever its preparation costs
+    let _deadline = super::runner::CallDeadline::set(bounded.started + bounded.budget);
     // the CLI the script named: the first one the request PATH finds, handed to the seam as the harness's own override, so the
     // version check, the capability probe and the run all use that one executable
     let mut env = env.clone();
@@ -194,9 +202,7 @@ pub fn run(reg: &Registry, env: &EnvMap, call: &Call<'_>, runner: &dyn Runner, s
         let Some(var) = h.file.harness.bin.env_override.clone() else { return answer(true, defaults::render("harness.err_script_bin", &[("op", &op_name), ("name", &h.name)])) };
         let Some(found) = find_on_path(&h.file.harness.bin.name, &env) else {
             // the PATH search is the one that establishes 'absent' for a script that named its CLI
-            let mut none = answer(true, defaults::render("harness.err_no_bin", &[("name", &h.file.harness.bin.name)]));
-            none["absent"] = json!(true);
-            return none;
+            return json!({"served": true, "ok": false, "rows": [], "error": defaults::render("harness.err_no_bin", &[("name", &h.file.harness.bin.name)]), "absent": true, "ran": false, "raw": "", "status": null, "truncated": false, "killed": false, "harness": null});
         };
         env.insert(var, found.display().to_string());
     }
@@ -205,9 +211,13 @@ pub fn run(reg: &Registry, env: &EnvMap, call: &Call<'_>, runner: &dyn Runner, s
     let mut name = op_name.to_string();
     for _ in 0..=h.file.ops.len() {
         let Some(o) = h.file.ops.get(&name) else { break };
-        // only an op the table admits for a script reaches a process, the version check included; no CLI is the op's own 'absent'
+        // only an op the table admits for a script reaches a process, the version check included: a hop that is refused ends the chain
+        // here (the run refuses it), so a gated base behind a refused parent is never probed
+        if super::safety::admit(&table, h, &name, &Caller::Lookup).is_err() {
+            break;
+        }
+        // no CLI is the op's own 'absent'; the executable is the one the run uses (same env, same resolver)
         if let Some(want) = o.min_version.as_deref().and_then(super::runner::parse_version)
-            && super::safety::admit(&table, h, &name, &Caller::Lookup).is_ok()
             && let Some(bin_path) = detect::resolve_bin(&h.file, env)
         {
             let have = super::probe::probe(h, &bin_path, &bounded).and_then(|p| p.version);
