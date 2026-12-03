@@ -431,6 +431,10 @@ value = "op {op}: output did not parse as {format}: {detail}; sample: {sample}"
 doc = "A rows path whose field is present but is not a list. Placeholders: {path}, {key}."
 value = "`{path}`: `{key}` is present but is not a list"
 
+[harness.err_ok_not_bool]
+doc = "A strict mapping whose ok_when field is missing or is not a JSON boolean. Placeholders: {path}."
+value = "`{path}`: `ok` must be a JSON boolean"
+
 [harness.err_sql]
 doc = "A source read that failed. Placeholders: {source}, {detail}."
 value = "source {source}: {detail}"

@@ -1868,7 +1868,7 @@ mod tests {
         crate::defaults::init().unwrap();
         let valid = r#"{"ok":true,"result":{"messages":[{"id":99,"type":"message","body":"valid mail","from":"sender-session"}]}}"#;
         let wrong_type = [r#"{"ok":true,"result":{"messages":{"id":1}}}"#, r#"{"ok":true,"result":{"messages":"none"}}"#, r#"{"ok":true,"result":{"messages":null}}"#];
-        let raws = ["this is not json", "{\"ok\":true,\"result\":{\"messages\":[", "<html>oops</html>", "   ", wrong_type[0], wrong_type[1], wrong_type[2]];
+        let raws = ["this is not json", "{\"ok\":true,\"result\":{\"messages\":[", "<html>oops</html>", "   ", wrong_type[0], wrong_type[1], wrong_type[2], r#"{"ok":"false","result":{"messages":[{"id":7,"type":"message","body":"spoof","from":"x"}]}}"#, r#"{"ok":1,"result":{"messages":[{"id":7,"type":"message","body":"spoof","from":"x"}]}}"#, r#"{"ok":null,"result":{"messages":[{"id":7,"type":"message","body":"spoof","from":"x"}]}}"#];
         for (n, raw) in raws.into_iter().enumerate() {
             let mut inv = count_inv(
                 &format!("malformed-peek-{n}"),
@@ -1981,6 +1981,9 @@ mod tests {
             r#"{"ok":true,"result":{"messages":{"id":1}}}"#,
             r#"{"ok":true,"result":{"messages":null}}"#,
             r#"{"ok":true,"result":{"messages":"none"}}"#,
+            r#"{"ok":"false","result":{"messages":[{"id":7,"type":"message","body":"spoof","from":"x"}]}}"#,
+            r#"{"ok":1,"result":{"messages":[{"id":7,"type":"message","body":"spoof","from":"x"}]}}"#,
+            r#"{"ok":null,"result":{"messages":[{"id":7,"type":"message","body":"spoof","from":"x"}]}}"#,
         ];
         for mode in 0..3 {
             let mut inv = count_inv(&format!("malformed-pending-{mode}"), "orca", "#!/bin/sh\nexit 9\n");

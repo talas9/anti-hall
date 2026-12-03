@@ -158,6 +158,11 @@ pub fn parse(f: &File, p: &Parse, stdout: &str) -> Result<Parsed, String> {
     match p.format {
         Format::Json => {
             let doc: Value = serde_json::from_str(stdout.trim()).map_err(|e| e.to_string())?;
+            if let (true, Some(k)) = (p.strict_rows, p.ok_when.as_deref()) {
+                if !matches!(first(&doc, k), Some(Value::Bool(_))) {
+                    return Err(defaults::render("harness.err_ok_not_bool", &[("path", &k)]));
+                }
+            }
             let rows = match p.rows.as_deref() {
                 Some(r) if p.strict_rows => at_checked(&doc, r)?,
                 Some(r) => at(&doc, r),
@@ -219,6 +224,27 @@ mod tests {
             assert!(parse(&file(), &json, empty).unwrap().rows.is_empty(), "{empty}");
         }
         assert_eq!(parse(&file(), &json, r#"{"result":{"messages":[{"id":1}]}}"#).unwrap().rows.len(), 1);
+    }
+
+    #[test]
+    fn a_strict_mapping_needs_ok_to_be_a_real_json_boolean() {
+        crate::defaults::init().unwrap();
+        let strict: Parse = toml::from_str("format = \"json\"\nok_when = \"ok\"\nstrict_rows = true\nrows = \"result.messages[]\"").unwrap();
+        for bad in [r#"{"ok":"false","result":{"messages":[{"id":1}]}}"#, r#"{"ok":"true","result":{"messages":[{"id":1}]}}"#, r#"{"ok":1,"result":{"messages":[{"id":1}]}}"#, r#"{"ok":null,"result":{"messages":[{"id":1}]}}"#, r#"{"result":{"messages":[{"id":1}]}}"#] {
+            assert!(parse(&file(), &strict, bad).is_err(), "{bad}");
+        }
+        let t = parse(&file(), &strict, r#"{"ok":true,"result":{"messages":[{"id":1}]}}"#).unwrap();
+        assert!(t.ok && t.rows.len() == 1);
+        assert!(!parse(&file(), &strict, r#"{"ok":false,"result":{"messages":[]}}"#).unwrap().ok);
+    }
+
+    #[test]
+    fn a_lenient_ok_when_mapping_still_reads_ok_by_truthiness_as_devswarm_does() {
+        crate::defaults::init().unwrap();
+        let lenient: Parse = toml::from_str("format = \"json\"\nok_when = \"ok\"\nrows = \"workspaces[]\"").unwrap();
+        for (doc, ok) in [(r#"{"ok":"x"}"#, true), (r#"{"ok":1}"#, true), (r#"{"ok":null}"#, false), (r#"{}"#, false), (r#"{"ok":false}"#, false)] {
+            assert_eq!(parse(&file(), &lenient, doc).unwrap().ok, ok, "{doc}");
+        }
     }
 
     #[test]

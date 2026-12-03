@@ -16118,6 +16118,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_no_row` | `op {op}: not in the engine safety table (harness_ops.ops); it never runs` |  |  | An op without a row in the engine safety table: never runnable. Placeholder: {op}. |
 | `harness.err_none` | `no harness serves this call ({why})` |  |  | Why a host call did not run: no harness serves it ({why}: none / a tie). |
 | `harness.err_nonscalar` | `op {op}: default of {name} is not a scalar` |  |  | A placeholder whose default is not a scalar. Placeholders: {op}, {name}. |
+| `harness.err_ok_not_bool` | ``{path}`: `ok` must be a JSON boolean` |  |  | A strict mapping whose ok_when field is missing or is not a JSON boolean. Placeholders: {path}. |
 | `harness.err_output` | `op {op}: output did not parse as {format}: {detail}; sample: {sample}` |  |  | An output that does not read as declared. Placeholders: {op}, {format}, {detail}, {sample}. |
 | `harness.err_owner_destructive` | `op {op}: owner-destructive, the owner's own request only (caller: {kind})` |  |  | An owner-destructive op called by anyone but the owner (an agent, a lookup or an automatic kind). Placeholders: {op}, {kind} (the caller). |
 | `harness.err_parse` | `{file}: not a valid harness file: {detail}` |  |  | A harness file that is not valid TOML or not the schema. Placeholders: {file}, {detail}. |

@@ -405,7 +405,8 @@ pub struct Parse {
     #[serde(default)]
     pub ok_when: Option<String>,
     /// A rows path whose `[]` field, when present, must be a list: an object, string, number or `null` there is a malformed answer
-    /// (a parse error), not zero rows. Off by default, so a mapping keeps the lenient reading unless it opts in.
+    /// (a parse error), not zero rows. The same opt-in also requires `ok_when` to be a real JSON boolean (a string, number, `null` or a missing
+    /// field is a malformed envelope, never success). Off by default, so a mapping keeps the lenient reading unless it opts in.
     #[serde(default)]
     pub strict_rows: bool,
     /// A dotted path of warnings (strings or objects with a `code`).
