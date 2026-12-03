@@ -67,7 +67,9 @@ pub fn arm_risky_call(event: Option<&str>, raw: &str) {
         && daemon_slow_marked()
         && event.is_some_and(guarded)
         && crate::capcore::capacity_open()
-        && serde_json::from_str::<serde_json::Value>(raw).ok().is_some_and(|p| crate::capcore::capacity_hold(&p, &crate::reqenv::RequestEnv::capture()).is_some());
+        && serde_json::from_str::<serde_json::Value>(raw)
+            .ok()
+            .is_some_and(|p| crate::capcore::capacity_hold(&p, &crate::reqenv::RequestEnv::capture()).is_some());
     set_risky_call(on);
 }
 

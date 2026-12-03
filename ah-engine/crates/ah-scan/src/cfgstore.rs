@@ -570,7 +570,13 @@ pub fn explain_descriptor(key: &str, env: &crate::reqenv::RequestEnv) -> Option<
             json!({"layer": layer, "state": state, "value": v})
         })
         .collect();
-    let source = rows.iter().find(|r| r.get("state") == Some(&json!(state_name(0)))).and_then(|r| r.get("layer")).and_then(Json::as_str).unwrap_or(defaults::text("layers.descriptor_source_other")).to_string();
+    let source = rows
+        .iter()
+        .find(|r| r.get("state") == Some(&json!(state_name(0))))
+        .and_then(|r| r.get("layer"))
+        .and_then(Json::as_str)
+        .unwrap_or(defaults::text("layers.descriptor_source_other"))
+        .to_string();
     Some(json!({"key": key, "value": eff, "source": source, "descriptor": e.key, "layers": rows, "refused": Json::Null}))
 }
 

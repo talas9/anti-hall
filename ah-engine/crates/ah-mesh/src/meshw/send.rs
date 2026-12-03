@@ -927,7 +927,9 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
         None => None,
     };
     let partition = target.as_ref().map(|t| t.id.clone()).or_else(|| mailbox_to.map(str::to_string));
-    let no_reader = !broadcast && mailbox_to.is_none() && target.as_ref().is_some_and(|t| label_without_reader(t, st.reader().reader_cursors(&t.id).map_or(1, |r| r.len())));
+    let no_reader = !broadcast
+        && mailbox_to.is_none()
+        && target.as_ref().is_some_and(|t| label_without_reader(t, st.reader().reader_cursors(&t.id).map_or(1, |r| r.len())));
     crate::meshw::stages::since("resolve", t_resolve);
     // the summary refresh after the write must be one the engine can do (else Node runs the whole verb)
     crate::meshw::summary::check(&st, inv, partition.as_deref())?;

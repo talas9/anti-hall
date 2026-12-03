@@ -1332,7 +1332,17 @@ pub fn deadline_left_ms() -> Option<f64> {
     crate::deadline::remaining().map(|d| d.as_millis() as f64)
 }
 
-/// `exec(prog, args, cwd, envPairs, timeoutMs)`: run one allow-listed program (`script.exec_programs`, a bare name) with the
+/// Take one of the `script.exec_max_calls` host runs this script call may start (`ah.exec` and `ah.harness.run` share it): false when spent.
+pub fn take_exec_budget() -> bool {
+    EXECS.with(|c| {
+        let mut c = c.borrow_mut();
+        *c += 1;
+        *c <= defaults::num("script.exec_max_calls")
+    })
+}
+
+/// `exec(prog, args, cwd, envPairs, timeoutMs)`: run one allow-listed program (`script.exec_programs`, a bare name, or the absolute
+/// path of the native probe, see the admission below) with the
 /// request's environment (never the daemon's) plus `envPairs` (`[k, v, k, v, ...]`) on top, in `cwd` when given, through the
 /// engine's bounded runner (own process group, killed at the timeout, output drained while it runs, no stdin). The timeout is
 /// clamped to `script.exec_timeout_max_ms`, at most `script.exec_max_calls` runs per script call, each stream is cut at
@@ -1340,15 +1350,21 @@ pub fn deadline_left_ms() -> Option<f64> {
 /// `null` when the program is not allowed, the budget is spent, or it could not be started, ran past its timeout or its output
 /// could not be collected (no answer is better than a partial one).
 pub fn exec(prog: &str, args: &[String], cwd: Option<&str>, env_pairs: &[String], timeout_ms: f64) -> rquickjs::Result<String> {
-    if !defaults::list("script.exec_programs").contains(&prog) {
+    // an ABSOLUTE program is the native probe the child gate's own PATH search found: admitted only when it is named like
+    // `devswarm_gates.cg_probe_program` (itself allow-listed) and is an executable regular file; it runs as is, never searched again
+    let absolute = prog.starts_with('/');
+    let allowed = if absolute {
+        let probe = defaults::text("devswarm_gates.cg_probe_program");
+        defaults::list("script.exec_programs").contains(&probe)
+            && std::path::Path::new(prog).file_name().is_some_and(|n| n == probe)
+            && crate::proc::is_exec(prog)
+    } else {
+        defaults::list("script.exec_programs").contains(&prog)
+    };
+    if !allowed {
         return Ok("null".into());
     }
-    let spent = EXECS.with(|c| {
-        let mut c = c.borrow_mut();
-        *c += 1;
-        *c > defaults::num("script.exec_max_calls")
-    });
-    if spent {
+    if !take_exec_budget() {
         return Ok("null".into());
     }
     let base = with_settings(|st| st.env.clone())?;
@@ -1361,7 +1377,8 @@ pub fn exec(prog: &str, args: &[String], cwd: Option<&str>, env_pairs: &[String]
         .and_then(|kv| kv.get(1))
         .map(String::as_str)
         .or(base.get("PATH").map(String::as_str));
-    let mut cmd = std::process::Command::new(crate::proc::resolve_git(prog, path));
+    let program = if absolute { prog.to_string() } else { crate::proc::resolve_git(prog, path) };
+    let mut cmd = std::process::Command::new(program);
     cmd.args(args).env_clear();
     if let Some(c) = cwd {
         cmd.current_dir(c);

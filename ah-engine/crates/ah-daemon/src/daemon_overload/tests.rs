@@ -108,10 +108,12 @@ fn start(tag: &str, queue: usize) -> (std::path::PathBuf, Arc<Shared>, std::path
     let warm_by = Instant::now() + Duration::from_secs(60);
     while Instant::now() < warm_by {
         let t = Instant::now();
-        let calls: Vec<_> = (0..4).map(|_| {
-            let sock = sock.clone();
-            std::thread::spawn(move || exchange(&sock, b"CTL ping"))
-        }).collect();
+        let calls: Vec<_> = (0..4)
+            .map(|_| {
+                let sock = sock.clone();
+                std::thread::spawn(move || exchange(&sock, b"CTL ping"))
+            })
+            .collect();
         let got: Vec<_> = calls.into_iter().map(|c| c.join().ok().flatten()).collect();
         let ok = got.iter().all(|g| *g == Some(true));
         if ok && t.elapsed() < Duration::from_millis(110) {
@@ -222,10 +224,8 @@ fn under_an_advisory_flood_pre_tool_use_p99_stays_inside_the_deadline_and_advice
 
 /// One dispatch request for the entry `check` (its table id) alone on PreToolUse with tool `tool`, served on this thread with shed mode `shed`: the answer rows.
 fn dispatch_one(sh: &Shared, check: &str, tool: &str, input: &str, shed: bool) -> Vec<serde_json::Value> {
-    let payload = format!(
-        r#"{{"session_id":"s-ovl-{}","cwd":"/","hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{input}}}"#,
-        std::process::id()
-    );
+    let payload =
+        format!(r#"{{"session_id":"s-ovl-{}","cwd":"/","hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{input}}}"#, std::process::id());
     let meta = crate::dispatch::native::Meta {
         host: "claude".into(),
         event: "PreToolUse".into(),
@@ -415,7 +415,8 @@ fn every_must_block_shape_answers_the_same_in_shed_mode() {
 
 /// Every PreToolUse entry for `tool` answered on this thread with shed mode `shed`: the answer rows.
 fn all_entries(sh: &Shared, tool: &str, input: &str, shed: bool, home: &std::path::Path) -> Vec<serde_json::Value> {
-    let payload = format!(r#"{{"session_id":"s-t14-{}","cwd":"/","hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{input}}}"#, std::process::id());
+    let payload =
+        format!(r#"{{"session_id":"s-t14-{}","cwd":"/","hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{input}}}"#, std::process::id());
     let meta = serde_json::json!({ "host": "claude", "event": "PreToolUse", "tool": tool, "env": { "HOME": home.to_string_lossy() } });
     let d = format!("D 0.1.0\n{meta}\n{payload}");
     crate::overload::set_request_shed(shed);
@@ -463,7 +464,8 @@ fn recorder_ack_latency() {
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&repo).unwrap();
     for args in [&["init", "-q"][..], &["commit", "-q", "--allow-empty", "-m", "x"][..]] {
-        let ok = std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&repo).status().unwrap().success();
+        let ok =
+            std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&repo).status().unwrap().success();
         assert!(ok);
     }
     let sock = dir.join("d.sock");
@@ -505,9 +507,21 @@ fn recorder_ack_latency() {
         h
     };
     run(0, 20, 0); // warm-up
-    for (name, on, base) in [("recorders before the reply (enabled=0)", 0, 1000), ("recorders after the reply  (enabled=1)", 1, 2000), ("recorders before the reply (enabled=0)", 0, 3000), ("recorders after the reply  (enabled=1)", 1, 4000)] {
+    for (name, on, base) in [
+        ("recorders before the reply (enabled=0)", 0, 1000),
+        ("recorders after the reply  (enabled=1)", 1, 2000),
+        ("recorders before the reply (enabled=0)", 0, 3000),
+        ("recorders after the reply  (enabled=1)", 1, 4000),
+    ] {
         let h = run(on, 400, base);
-        eprintln!("R7 {name}: n={} p50={} us p95={} us p99={} us max={} us", h.len(), h.value_at_quantile(0.5), h.value_at_quantile(0.95), h.value_at_quantile(0.99), h.max());
+        eprintln!(
+            "R7 {name}: n={} p50={} us p95={} us p99={} us max={} us",
+            h.len(),
+            h.value_at_quantile(0.5),
+            h.value_at_quantile(0.95),
+            h.value_at_quantile(0.99),
+            h.max()
+        );
     }
     crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: cleanup; an absent directory is the goal state
 }

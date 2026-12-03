@@ -54,7 +54,10 @@ fn jev_env() -> rquickjs::Result<(String, crate::jev::Env)> {
 /// the state cannot be worked on (an entry that is not an object), so the script defers and Node does exactly what it did.
 fn jev_review_due(after: f64, min: f64) -> rquickjs::Result<Option<String>> {
     let (home, env) = jev_env()?;
-    match match review_slot() { Some(r) => (r.due)(Path::new(&home), &env, after, min), None => return Ok(None) } {
+    match match review_slot() {
+        Some(r) => (r.due)(Path::new(&home), &env, after, min),
+        None => return Ok(None),
+    } {
         Ok(due) => Ok(Some(Value::Array(due.into_iter().map(|(id, days, n)| json!([id, days, n])).collect()).to_string())),
         Err(why) => {
             crate::health::log_event("jev_review_state", "SessionStart", &why);

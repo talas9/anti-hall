@@ -2275,7 +2275,11 @@ fn snooze_scenario(tag: &str, extra: &[(&str, &str)], cycles: u64, snooze_min: u
         tick_at(&mut st, b + 19 * MIN);
     }
     let sig = defaults::raw("agent_nudge.words").str_field("signal");
-    let rows: Vec<Value> = queue(&h, "parent").into_iter().chain(wake_rows(&h, "parent")).filter(|r| r["signal"] == sig && !r["text"].as_str().is_some_and(|t| t.contains("snooze refused"))).collect();
+    let rows: Vec<Value> = queue(&h, "parent")
+        .into_iter()
+        .chain(wake_rows(&h, "parent"))
+        .filter(|r| r["signal"] == sig && !r["text"].as_str().is_some_and(|t| t.contains("snooze refused")))
+        .collect();
     let ids: std::collections::BTreeSet<String> = rows.iter().map(|r| r["id"].as_str().unwrap_or("").to_string()).collect();
     let opened = st.nudges.len() + st.nudge_log.iter().filter(|n| n.trigger != "dead").count();
     let most = st.nudges.values().chain(st.nudge_log.iter()).map(|n| n.snoozes).max().unwrap_or(0);
@@ -3708,7 +3712,11 @@ fn the_backlog_line_of_the_task_window_is_never_a_task_the_nudges_count() {
     let h = home("backlog-line");
     let e = env(&h, now0());
     task_file(&h, SID, json!({"id": "1", "subject": "T-1 [P0] Real work", "status": "pending", "owner": "", "blockedBy": []}));
-    task_file(&h, SID, json!({"id": "2", "subject": "T-∞ Backlog: 3 more (1 P0, 2 P1) · next: T-7 [P0] x · run /anti-hall:tasks-reconcile", "status": "pending", "owner": "", "blockedBy": []}));
+    task_file(
+        &h,
+        SID,
+        json!({"id": "2", "subject": "T-∞ Backlog: 3 more (1 P0, 2 P1) · next: T-7 [P0] x · run /anti-hall:tasks-reconcile", "status": "pending", "owner": "", "blockedBy": []}),
+    );
     let ts = compliance::session_tasks(&e, SID);
     assert_eq!(ts.len(), 1, "only the real task is read");
     assert_eq!(ts[0].subject, "T-1 [P0] Real work");
@@ -5165,7 +5173,11 @@ fn n972_a_snooze_on_another_trigger_holds_the_health_reminder() {
     }
     assert_eq!(st.nudges.get("abc").map_or(0, |x| x.reminders), before, "no reminder inside the snooze");
     tick_at(&mut st, n + 65 * MIN);
-    assert!(st.nudges.get("abc").map_or(0, |x| x.reminders) > before, "the snooze ran out: the reminder fires again: {:?}", st.nudges.get("abc").map(|x| (x.reminders, x.last_sent, x.answer_class.clone(), x.snooze_until)));
+    assert!(
+        st.nudges.get("abc").map_or(0, |x| x.reminders) > before,
+        "the snooze ran out: the reminder fires again: {:?}",
+        st.nudges.get("abc").map(|x| (x.reminders, x.last_sent, x.answer_class.clone(), x.snooze_until))
+    );
 }
 
 /// #972: a parent that answered by snoozing another trigger is not counted as ignoring: the first reminder after that snooze runs out
@@ -5769,7 +5781,8 @@ fn a_rewritten_blocked_on_resets_the_unanswered_count_per_task() {
     let n = now0();
     let h = home("hold-rewrite");
     let max = defaults::raw("nudges.hold").get("hold_max_ms").and_then(V::as_integer).unwrap() as u64;
-    let task = |id: &str, m: &str| json!({"id": id, "subject": format!("Task {id}"), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": m}});
+    let task =
+        |id: &str, m: &str| json!({"id": id, "subject": format!("Task {id}"), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": m}});
     task_file(&h, SID, task("1", "waiting on the CI run one"));
     main_session(&h, SID, n, 15, "waiting");
     let mut st = State::default();
@@ -5946,7 +5959,10 @@ fn every_signal_about_a_workspace_reaches_its_own_wake_feed_when_armed() {
     let h = home("ws-own-feed");
     let n = now0();
     devswarm(&h, n, Some(n));
-    write(&h.join(".claude/projects/p/sessW.jsonl"), &[prompt(n - 60 * MIN, "/wt/x"), asst(n - 40 * MIN, "w1", 5, 5, json!([{"type": "text", "text": "working"}]), None)]);
+    write(
+        &h.join(".claude/projects/p/sessW.jsonl"),
+        &[prompt(n - 60 * MIN, "/wt/x"), asst(n - 40 * MIN, "w1", 5, 5, json!([{"type": "text", "text": "working"}]), None)],
+    );
     let mut st = State::default();
     ticks_nudge(&h, &mut st, &["sessW"], &[n, n + MIN, n + 2 * MIN]);
     let a = agent(&st, "sessW");
@@ -5970,7 +5986,8 @@ fn n959_another_tasks_reminders_never_leak_into_a_fresh_tasks_unanswered_count()
     let n = now0();
     let h = home("n959-leak");
     let max = hold_max();
-    let task = |id: &str, m: &str| json!({"id": id, "subject": format!("Task {id}"), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": m}});
+    let task =
+        |id: &str, m: &str| json!({"id": id, "subject": format!("Task {id}"), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": m}});
     task_file(&h, SID, task("1", "NEEDS OWNER: the release ruleset"));
     task_file(&h, SID, task("2", "waiting on the CI run of the disk report"));
     main_session(&h, SID, n, 15, "waiting");
@@ -6012,7 +6029,8 @@ fn n959_tasks_named_together_each_show_their_own_unanswered_count() {
     let n = now0();
     let h = home("n959-together");
     let max = hold_max();
-    let task = |id: &str, m: &str| json!({"id": id, "subject": format!("Task {id}"), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": m}});
+    let task =
+        |id: &str, m: &str| json!({"id": id, "subject": format!("Task {id}"), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": m}});
     task_file(&h, SID, task("1", "waiting on the CI run one"));
     main_session(&h, SID, n, 15, "waiting");
     let mut st = State::default();
@@ -6041,7 +6059,11 @@ fn n959_only_the_tasks_a_reminder_names_are_counted_and_the_rest_rotate_in() {
     let shown = defaults::raw("nudges.compliance_cfg").get("tasks_shown").and_then(V::as_integer).unwrap() as usize;
     let total = shown + 2;
     for i in 1..=total {
-        task_file(&h, SID, json!({"id": i.to_string(), "subject": format!("Task {i}"), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": format!("waiting on CI run {i}")}}));
+        task_file(
+            &h,
+            SID,
+            json!({"id": i.to_string(), "subject": format!("Task {i}"), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": format!("waiting on CI run {i}")}}),
+        );
     }
     main_session(&h, SID, n, 15, "waiting");
     let mut st = State::default();
@@ -6070,7 +6092,11 @@ fn n959_idle_open_task_stays_silent_inside_a_live_hold_and_speaks_after_it() {
             asst(n - 30 * MIN, "s2", 5, 5, json!([{"type": "text", "text": "done for now"}]), Some("end_turn")),
         ],
     );
-    task_file(&h, "sessW", json!({"id": "1", "subject": "Port the gauge", "status": "in_progress", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on the CI run of the gauge PR"}}));
+    task_file(
+        &h,
+        "sessW",
+        json!({"id": "1", "subject": "Port the gauge", "status": "in_progress", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on the CI run of the gauge PR"}}),
+    );
     let mut st = State::default();
     ticks_nudge(&h, &mut st, &["sessW"], &[n, n + MIN, n + 2 * MIN]);
     let a = agent(&st, "sessW");
@@ -6091,7 +6117,11 @@ fn n959_a_subagent_owning_a_held_task_is_still_idle_open_its_finished_hold_holds
     let h = home("n959-child-hold");
     let n = now0();
     idle_subagent(&h, n, 30);
-    task_file(&h, "parent", json!({"id": "7", "subject": "Port the gauge", "status": "in_progress", "owner": "w1", "blockedBy": [], "metadata": {"blockedOn": "waiting on the CI run of the gauge PR"}}));
+    task_file(
+        &h,
+        "parent",
+        json!({"id": "7", "subject": "Port the gauge", "status": "in_progress", "owner": "w1", "blockedBy": [], "metadata": {"blockedOn": "waiting on the CI run of the gauge PR"}}),
+    );
     let mut st = State::default();
     ticks(&h, &mut st, &[n, n + MIN]);
     assert!(agent(&st, "w1").flags.contains_key("idle_open_task"));
@@ -6103,7 +6133,16 @@ fn n959_the_owner_matcher_takes_an_owner_word_anywhere_and_nothing_else() {
     for yes in ["owner", "NEEDS OWNER: the ruleset", "owner: deferred until the release", "waiting on the user to log in", "human review"] {
         assert!(super::owner_named(yes), "{yes}");
     }
-    for no in ["", "waiting on the CI run", "ownership of the lane", "co-owners table", "the users table migration", "waiting on user-facing release build", "owner_tools refactor", "the human-readable log"] {
+    for no in [
+        "",
+        "waiting on the CI run",
+        "ownership of the lane",
+        "co-owners table",
+        "the users table migration",
+        "waiting on user-facing release build",
+        "owner_tools refactor",
+        "the human-readable log",
+    ] {
         assert!(!super::owner_named(no), "{no}");
     }
 }
@@ -6167,7 +6206,11 @@ fn n959_with_compliance_off_the_idle_exemption_still_ends_at_hold_max() {
             asst(n - 30 * MIN, "s2", 5, 5, json!([{"type": "text", "text": "done for now"}]), Some("end_turn")),
         ],
     );
-    task_file(&h, "sessW", json!({"id": "1", "subject": "Port the gauge", "status": "in_progress", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on the CI run of the gauge PR"}}));
+    task_file(
+        &h,
+        "sessW",
+        json!({"id": "1", "subject": "Port the gauge", "status": "in_progress", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on the CI run of the gauge PR"}}),
+    );
     let mut st = State::default();
     let off = |t: u64, st: &mut State| {
         let e = nudge_env(&h, t, &[("ANTIHALL_NUDGES_COMPLIANCE", "false"), ("ANTIHALL_NUDGES_IDLE_WAKE", "true")]);
@@ -6185,7 +6228,6 @@ fn n959_with_compliance_off_the_idle_exemption_still_ends_at_hold_max() {
     assert!(agent(&st, "sessW").flags.contains_key("idle_open_task"), "{:?}", agent(&st, "sessW").flags.keys().collect::<Vec<_>>());
 }
 
-
 /// #959 (Codex 2a, review round 2): the reminder text is capped (agent_tracker.spam.max_text). The renderer lists tasks one by one,
 /// shortening the one that does not fit whole, and stops before the cap: exactly the listed tasks are counted, the text it returns is
 /// the text delivered (the cap leaves it unchanged), and a task left out is not counted.
@@ -6198,7 +6240,11 @@ fn n959_a_task_the_text_cap_cut_is_not_counted() {
     let cap = spam_cap();
     let long = |i: usize| format!("Task {i} {}", "x".repeat(cap * 2 / 5));
     for i in 1..=3 {
-        task_file(&h, SID, json!({"id": i.to_string(), "subject": long(i), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": format!("waiting on CI run {i}")}}));
+        task_file(
+            &h,
+            SID,
+            json!({"id": i.to_string(), "subject": long(i), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": format!("waiting on CI run {i}")}}),
+        );
     }
     main_session(&h, SID, n, 15, "waiting");
     let mut st = State::default();
@@ -6228,7 +6274,11 @@ fn n959_an_owner_fallback_only_delivery_does_not_count_for_the_session() {
     let n = now0();
     let h = home("n959-fallback");
     let max = hold_max();
-    task_file(&h, SID, json!({"id": "1", "subject": "T", "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on the CI run"}}));
+    task_file(
+        &h,
+        SID,
+        json!({"id": "1", "subject": "T", "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on the CI run"}}),
+    );
     main_session(&h, SID, n, 15, "waiting");
     // the session's own channels (its queue and its wake feed) cannot be written
     let dirs: Vec<PathBuf> = ["reminders", "wake"].iter().map(|k| env(&h, n).dir().join(defaults::raw("agent_tracker.paths").str_field(k))).collect();
@@ -6246,7 +6296,14 @@ fn n959_an_owner_fallback_only_delivery_does_not_count_for_the_session() {
         std::fs::set_permissions(q, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     let d = env(&h, n).dir().join(defaults::raw("agent_tracker.paths").str_field("notices"));
-    assert!(std::fs::read_to_string(&d).unwrap_or_default().contains("hold_expired"), "the owner fallback got it: notices={:?} queue={:?} wake={:?} flags={:?}", std::fs::read_to_string(&d).ok(), queue(&h, SID), wake_rows(&h, SID), agent(&st, SID).flags.keys().collect::<Vec<_>>());
+    assert!(
+        std::fs::read_to_string(&d).unwrap_or_default().contains("hold_expired"),
+        "the owner fallback got it: notices={:?} queue={:?} wake={:?} flags={:?}",
+        std::fs::read_to_string(&d).ok(),
+        queue(&h, SID),
+        wake_rows(&h, SID),
+        agent(&st, SID).flags.keys().collect::<Vec<_>>()
+    );
     assert!(agent(&st, SID).hold_n.values().all(|c| *c == 0), "the session was told nothing: {:?}", agent(&st, SID).hold_n);
 }
 
@@ -6281,7 +6338,11 @@ fn n959_switching_a_reader_back_on_grants_no_fresh_hold() {
     let n = now0();
     let h = home("n959-readers-off");
     let max = hold_max();
-    task_file(&h, SID, json!({"id": "1", "subject": "T", "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on the CI run"}}));
+    task_file(
+        &h,
+        SID,
+        json!({"id": "1", "subject": "T", "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on the CI run"}}),
+    );
     main_session(&h, SID, n, 15, "waiting");
     let mut st = State::default();
     let run = |t: u64, on: &str, st: &mut State| {
@@ -6343,7 +6404,11 @@ fn n959_a_cut_subject_is_not_counted_because_a_longer_shown_subject_contains_it(
     let max = hold_max();
     let filler = format!("Filler {}", "y".repeat(spam_cap()));
     for (id, subject) in [("1", "Deploy API".to_string()), ("2", filler), ("3", "API".to_string())] {
-        task_file(&h, SID, json!({"id": id, "subject": subject, "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": format!("waiting on CI run {id}")}}));
+        task_file(
+            &h,
+            SID,
+            json!({"id": id, "subject": subject, "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": format!("waiting on CI run {id}")}}),
+        );
     }
     main_session(&h, SID, n, 15, "waiting");
     let mut st = State::default();
@@ -6366,9 +6431,17 @@ fn n959_a_subject_longer_than_the_cap_is_listed_shortened_and_counted() {
     let max = hold_max();
     let cap = spam_cap();
     let long = format!("Huge {}", "z".repeat(cap * 2));
-    task_file(&h, SID, json!({"id": "1", "subject": long, "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on CI run 1"}}));
+    task_file(
+        &h,
+        SID,
+        json!({"id": "1", "subject": long, "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on CI run 1"}}),
+    );
     for id in ["2", "3"] {
-        task_file(&h, SID, json!({"id": id, "subject": format!("Task {id}"), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": format!("waiting on CI run {id}")}}));
+        task_file(
+            &h,
+            SID,
+            json!({"id": id, "subject": format!("Task {id}"), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": format!("waiting on CI run {id}")}}),
+        );
     }
     main_session(&h, SID, n, 15, "waiting");
     let mut st = State::default();
@@ -6395,7 +6468,11 @@ fn n959_a_subject_with_runs_of_whitespace_is_counted() {
     let n = now0();
     let h = home("n959-whitespace");
     let max = hold_max();
-    task_file(&h, SID, json!({"id": "1", "subject": "Fix  the\tgauge", "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on CI run 1"}}));
+    task_file(
+        &h,
+        SID,
+        json!({"id": "1", "subject": "Fix  the\tgauge", "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on CI run 1"}}),
+    );
     main_session(&h, SID, n, 15, "waiting");
     let mut st = State::default();
     ticks(&h, &mut st, &[n, n + max + MIN]);
@@ -6414,7 +6491,11 @@ fn n959_equal_counts_rotate_by_the_oldest_last_reminder_not_by_id() {
     let max = hold_max();
     let shown = defaults::raw("nudges.compliance_cfg").get("tasks_shown").and_then(V::as_integer).unwrap() as usize;
     for i in 1..=shown + 1 {
-        task_file(&h, SID, json!({"id": i.to_string(), "subject": format!("Task {i}"), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": format!("waiting on CI run {i}")}}));
+        task_file(
+            &h,
+            SID,
+            json!({"id": i.to_string(), "subject": format!("Task {i}"), "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": format!("waiting on CI run {i}")}}),
+        );
     }
     main_session(&h, SID, n, 15, "waiting");
     let mut st = State::default();
@@ -6558,8 +6639,16 @@ fn n959_an_empty_or_placeholder_subject_is_shown_visibly_and_literally() {
     let n = now0();
     let h = home("n959-subject-shapes");
     let max = hold_max();
-    task_file(&h, SID, json!({"id": "1", "subject": "   ", "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on CI run 1"}}));
-    task_file(&h, SID, json!({"id": "2", "subject": "{held} later {tasks}", "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on CI run 2"}}));
+    task_file(
+        &h,
+        SID,
+        json!({"id": "1", "subject": "   ", "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on CI run 1"}}),
+    );
+    task_file(
+        &h,
+        SID,
+        json!({"id": "2", "subject": "{held} later {tasks}", "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on CI run 2"}}),
+    );
     main_session(&h, SID, n, 15, "waiting");
     let mut st = State::default();
     ticks(&h, &mut st, &[n, n + max + MIN]);
@@ -6706,11 +6795,8 @@ fn n962r_a_child_with_a_legacy_primary_id_still_stalls() {
 /// idle 30 minutes; its DevSwarm plan has no open step, so the declared step comes from the task list calls only.
 fn ws_step_then(h: &Path, n: u64, then: &[String]) {
     devswarm(h, n, Some(n));
-    std::fs::write(
-        h.join(".anti-hall/devswarm/plans/primary-1.json"),
-        r#"{"worktreePath":"/wt/x","steps":[{"n":1,"text":"Add the gauge","status":"done"}]}"#,
-    )
-    .unwrap();
+    std::fs::write(h.join(".anti-hall/devswarm/plans/primary-1.json"), r#"{"worktreePath":"/wt/x","steps":[{"n":1,"text":"Add the gauge","status":"done"}]}"#)
+        .unwrap();
     let start = json!({"taskId": "30", "subject": "UA ladder for the gauge", "status": "in_progress"});
     let mut lines = vec![prompt(n - 80 * MIN, "/wt/x"), tool(n - 70 * MIN, "s1", 5, "t1", "TaskUpdate", start), result(n - 70 * MIN + 1000, "t1", "ok", false)];
     lines.extend_from_slice(then);
@@ -6729,7 +6815,9 @@ fn idle_rows(h: &Path, sid: &str) -> Vec<Value> {
 fn n964_a_deleted_declared_step_is_never_reported_open_a_live_step_still_is() {
     let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
     let n = now0();
-    let del = |id: &str| [tool(n - 60 * MIN, "s2", 5, "t2", "TaskUpdate", json!({"taskId": id, "status": "deleted"})), result(n - 60 * MIN + 1000, "t2", "ok", false)];
+    let del = |id: &str| {
+        [tool(n - 60 * MIN, "s2", 5, "t2", "TaskUpdate", json!({"taskId": id, "status": "deleted"})), result(n - 60 * MIN + 1000, "t2", "ok", false)]
+    };
     let h = home("n964-deleted-step");
     ws_step_then(&h, n, &del("30"));
     let mut st = State::default();
@@ -6755,14 +6843,18 @@ fn n964_completing_the_step_counts_and_ends_it_even_with_closed_statuses_emptied
     let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
     let n = now0();
     let h = home("n964-closed-empty");
-    let done = [tool(n - 60 * MIN, "s2", 5, "t2", "TaskUpdate", json!({"taskId": "30", "status": "completed"})), result(n - 60 * MIN + 1000, "t2", "ok", false)];
+    let done =
+        [tool(n - 60 * MIN, "s2", 5, "t2", "TaskUpdate", json!({"taskId": "30", "status": "completed"})), result(n - 60 * MIN + 1000, "t2", "ok", false)];
     ws_step_then(&h, n, &done);
     let mut iw = defaults::raw("nudges.idle_wake").to_json();
     iw["closed_statuses"] = json!([]);
     defaults::set_overlay(&[("nudges.idle_wake", iw)]);
     let mut st = State::default();
     ticks_nudge(&h, &mut st, &["sessW"], &[n, n + MIN]);
-    let (steps, open, step) = { let a = agent(&st, "sessW"); (a.steps_done, a.open, a.step.clone()) };
+    let (steps, open, step) = {
+        let a = agent(&st, "sessW");
+        (a.steps_done, a.open, a.step.clone())
+    };
     defaults::set_overlay(&[]);
     assert_eq!(steps, 1, "the completion counted");
     assert!(!open && step.is_empty(), "the completed step ended: open={open} step={step:?}");
@@ -6890,7 +6982,10 @@ fn n972_drift_skips_a_step_task_another_agent_owns_and_quotes_the_current_subjec
     let own = signals::drift_for_tests(&a, &st, &[task("")]).expect("its own step still drifts");
     assert_eq!(own.1, "T-53 tracker guard misfires on waits");
     // the reported case: a live lane owns the task, so the coordinator's work elsewhere is no drift from it
-    st.agents.insert("lane962".into(), Agent { id: "lane962".into(), name: "lane-962".into(), kind: "teammate".into(), parent: "lead972".into(), ..Agent::default() });
+    st.agents.insert(
+        "lane962".into(),
+        Agent { id: "lane962".into(), name: "lane-962".into(), kind: "teammate".into(), parent: "lead972".into(), ..Agent::default() },
+    );
     assert!(signals::drift_for_tests(&a, &st, &[task("lane-962")]).is_none());
     // an owner nobody tracks (a stale name) decides nothing
     assert!(signals::drift_for_tests(&a, &st, &[task("ghost")]).is_some());
@@ -6946,7 +7041,8 @@ fn n972_a_hold_saved_again_after_its_reminder_is_confirmed_and_silent_for_confir
     let n = now0();
     let h = home("n972-confirm");
     let (max, conf) = (hold_max(), confirm_ms());
-    let task = json!({"id": "28", "subject": "Task 28", "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on the store review"}});
+    let task =
+        json!({"id": "28", "subject": "Task 28", "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on the store review"}});
     task_file_at(&h, SID, task.clone(), n - MIN);
     main_session(&h, SID, n, 15, "waiting");
     let mut st = State::default();
@@ -7004,7 +7100,10 @@ fn stopped_child(h: &Path, n: u64) {
     );
     write(
         &h.join(".claude/projects/p/parent/subagents/agent-abc.jsonl"),
-        &[prompt(n - 70 * MIN, "/w"), asst(n - 65 * MIN, "s1", 5, 5, json!([{"type": "text", "text": "The gate is still running in the background, I will report."}]), None)],
+        &[
+            prompt(n - 70 * MIN, "/w"),
+            asst(n - 65 * MIN, "s1", 5, 5, json!([{"type": "text", "text": "The gate is still running in the background, I will report."}]), None),
+        ],
     );
     register(h, std::process::id(), "parent", "busy", n);
 }
@@ -7018,7 +7117,8 @@ fn n972_a_stop_outlives_the_launching_transcripts_tail_window() {
     ticks(&h, &mut st, &[n, n + MIN]);
     assert_eq!(signals::state_of(agent(&st, "abc")), "done", "the answered stop ends it");
     // the parent keeps working: its transcript grows far past the scan's tail window, so the stop is no longer visible there
-    let filler: Vec<String> = (0..400).map(|i| asst(n + 2 * MIN + i, &format!("f{i}"), 5, 5, json!([{"type": "text", "text": "x".repeat(2000)}]), None)).collect();
+    let filler: Vec<String> =
+        (0..400).map(|i| asst(n + 2 * MIN + i, &format!("f{i}"), 5, 5, json!([{"type": "text", "text": "x".repeat(2000)}]), None)).collect();
     let mut tb = defaults::raw("agent_scan.tail_bytes").to_json();
     tb = json!(tb.as_u64().unwrap().min(200_000));
     defaults::set_overlay(&[("agent_scan.tail_bytes", tb)]);
@@ -7027,7 +7127,10 @@ fn n972_a_stop_outlives_the_launching_transcripts_tail_window() {
     let (state, flags) = (signals::state_of(agent(&st, "abc")), agent(&st, "abc").flags.keys().cloned().collect::<Vec<_>>());
     defaults::set_overlay(&[]);
     assert_eq!(state, "done", "the stop is kept after it left the window");
-    assert!(flags.iter().all(|f| !["hung", "false_claim", "idle_open_task", "stalled"].contains(&f.as_str())), "no live-agent row about a stopped child: {flags:?}");
+    assert!(
+        flags.iter().all(|f| !["hung", "false_claim", "idle_open_task", "stalled"].contains(&f.as_str())),
+        "no live-agent row about a stopped child: {flags:?}"
+    );
 }
 
 #[test]
@@ -7038,7 +7141,10 @@ fn n972_a_stopped_child_that_writes_again_is_tracked_again() {
     let mut st = State::default();
     ticks(&h, &mut st, &[n, n + MIN]);
     assert!(agent(&st, "abc").stopped_at > 0);
-    append(&h.join(".claude/projects/p/parent/subagents/agent-abc.jsonl"), &[asst(n + 5 * MIN, "s2", 5, 5, json!([{"type": "text", "text": "resumed"}]), None)]);
+    append(
+        &h.join(".claude/projects/p/parent/subagents/agent-abc.jsonl"),
+        &[asst(n + 5 * MIN, "s2", 5, 5, json!([{"type": "text", "text": "resumed"}]), None)],
+    );
     ticks(&h, &mut st, &[n + 6 * MIN]);
     assert_eq!(agent(&st, "abc").stopped_at, 0, "output written well after the stop resumes it");
 }
@@ -7084,7 +7190,11 @@ fn sub_with_calls(h: &Path, n: u64, calls: &[(&str, Value)]) {
 fn n972_a_merge_after_a_cd_is_an_outcome() {
     let n = now0();
     let h = home("n972-merge");
-    sub_with_calls(&h, n, &[("Bash", json!({"command": "cd /w/repo && gh pr merge 840 --squash"})), ("Bash", json!({"command": "cd /w/repo && echo gh pr merge 841"}))]);
+    sub_with_calls(
+        &h,
+        n,
+        &[("Bash", json!({"command": "cd /w/repo && gh pr merge 840 --squash"})), ("Bash", json!({"command": "cd /w/repo && echo gh pr merge 841"}))],
+    );
     let mut st = State::default();
     ticks(&h, &mut st, &[n]);
     let a = agent(&st, "w1");
@@ -7223,14 +7333,26 @@ fn n972r_an_unrelated_task_write_does_not_confirm_the_hold() {
     let task = |subj: &str| json!({"id": "75", "subject": subj, "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on the store review"}});
     task_file_at(&h, SID, task("Task 75"), n - MIN);
     main_session(&h, SID, n, 15, "waiting");
-    append(&sess(&h, SID), &[tool(n - MIN, "m0", 5, "tu0", "TaskUpdate", json!({"taskId": "75", "metadata": {"blockedOn": "waiting on the store review"}})), result(n - MIN + 500, "tu0", "Updated task", false)]);
+    append(
+        &sess(&h, SID),
+        &[
+            tool(n - MIN, "m0", 5, "tu0", "TaskUpdate", json!({"taskId": "75", "metadata": {"blockedOn": "waiting on the store review"}})),
+            result(n - MIN + 500, "tu0", "Updated task", false),
+        ],
+    );
     let mut st = State::default();
     ticks(&h, &mut st, &[n, n + max + MIN]);
     assert_eq!(n972_hold_rows(&h).len(), 1);
     // a subject fix after the reminder: the file changes, the blocker does not
     task_file(&h, SID, task("Task 75 (renamed)"));
     touch_task_at(&h, SID, "75", n + max + 5 * MIN);
-    append(&sess(&h, SID), &[tool(n + max + 5 * MIN, "m1", 5, "tu1", "TaskUpdate", json!({"taskId": "75", "subject": "Task 75 (renamed)"})), result(n + max + 5 * MIN + 500, "tu1", "Updated task", false)]);
+    append(
+        &sess(&h, SID),
+        &[
+            tool(n + max + 5 * MIN, "m1", 5, "tu1", "TaskUpdate", json!({"taskId": "75", "subject": "Task 75 (renamed)"})),
+            result(n + max + 5 * MIN + 500, "tu1", "Updated task", false),
+        ],
+    );
     ticks(&h, &mut st, &[n + max + 6 * MIN, n + max + 32 * MIN]);
     assert!(!agent(&st, SID).hold_confirmed.contains_key("75"), "no blocker field was written");
     assert_eq!(n972_hold_rows(&h).len(), 2, "unanswered: reminded again after the cooldown");
@@ -7244,10 +7366,21 @@ fn n972r_a_renamed_step_is_a_new_step_for_the_drift_dedupe() {
     let h = home("n972r-drift-rename");
     let task = |subj: &str| json!({"id": "53", "subject": subj, "status": "in_progress", "owner": "", "blockedBy": []});
     task_file(&h, SID, task("T-53 stall on scheduled wait"));
-    let mut lines = vec![prompt(n - 60 * MIN, "/w"), tool(n - 50 * MIN, "u0", 5, "tu", "TaskUpdate", json!({"taskId": "53", "status": "in_progress", "subject": "T-53 stall on scheduled wait"})), result(n - 50 * MIN + 500, "tu", "Updated task", false)];
+    let mut lines = vec![
+        prompt(n - 60 * MIN, "/w"),
+        tool(n - 50 * MIN, "u0", 5, "tu", "TaskUpdate", json!({"taskId": "53", "status": "in_progress", "subject": "T-53 stall on scheduled wait"})),
+        result(n - 50 * MIN + 500, "tu", "Updated task", false),
+    ];
     for i in 0..12u64 {
         let id = format!("b{i}");
-        lines.push(tool(n - 40 * MIN + i * 1000, &format!("c{i}"), 5, &id, "Bash", json!({"command": format!("du -sh /cache/derived/data{i} && rm -rf /cache/derived/data{i}")})));
+        lines.push(tool(
+            n - 40 * MIN + i * 1000,
+            &format!("c{i}"),
+            5,
+            &id,
+            "Bash",
+            json!({"command": format!("du -sh /cache/derived/data{i} && rm -rf /cache/derived/data{i}")}),
+        ));
         lines.push(result(n - 40 * MIN + i * 1000 + 500, &id, "ok", false));
     }
     lines.push(asst(n - 30 * MIN, "e", 5, 5, json!([{"type": "text", "text": "cleaned"}]), Some("end_turn")));
@@ -7267,12 +7400,16 @@ fn n972r_a_renamed_step_is_a_new_step_for_the_drift_dedupe() {
 /// A teammate stopped by name (answered TaskStop at n-50, still in the parent's tail) with `extra` appended to its transcript.
 fn stopped_mate(h: &Path, n: u64, extra: &[String]) {
     write(&sess(h, "parent"), &[prompt(n - 80 * MIN, "/w")]);
-    append(&sess(h, "parent"), &[
-        json!({"type": "user", "timestamp": iso(n - 60 * MIN), "toolUseResult": {"status": "teammate_spawned", "name": "ax", "agent_id": "ax-1"},
-               "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_a", "content": "Spawned successfully."}]}}).to_string(),
-        tool(n - 50 * MIN, "p3", 5, "toolu_s", "TaskStop", json!({"task_id": "ax"})),
-        result(n - 50 * MIN + 1000, "toolu_s", "{\"message\":\"Successfully stopped task: t1 (x)\",\"task_id\":\"t1\"}", false),
-    ]);
+    append(
+        &sess(h, "parent"),
+        &[
+            json!({"type": "user", "timestamp": iso(n - 60 * MIN), "toolUseResult": {"status": "teammate_spawned", "name": "ax", "agent_id": "ax-1"},
+               "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_a", "content": "Spawned successfully."}]}})
+            .to_string(),
+            tool(n - 50 * MIN, "p3", 5, "toolu_s", "TaskStop", json!({"task_id": "ax"})),
+            result(n - 50 * MIN + 1000, "toolu_s", "{\"message\":\"Successfully stopped task: t1 (x)\",\"task_id\":\"t1\"}", false),
+        ],
+    );
     let mut lines = vec![prompt(n - 70 * MIN, "/w"), asst(n - 46 * MIN, "s1", 5, 5, json!([{"type": "text", "text": "working"}]), None)];
     lines.extend_from_slice(extra);
     mate(h, "ax-1", "ax", "team-e", &lines);
@@ -7294,7 +7431,12 @@ fn n972r3_a_teammate_resumed_by_a_new_message_after_its_stop_is_running_again() 
     for t in [n, n + MIN, n + 2 * MIN] {
         ticks(&h, &mut st, &[t]);
         let a = agent(&st, "ax-1");
-        assert!(!a.finished && signals::state_of(a) == "running", "resumed by the lead's message after the stop: {} finished={}", signals::state_of(a), a.finished);
+        assert!(
+            !a.finished && signals::state_of(a) == "running",
+            "resumed by the lead's message after the stop: {} finished={}",
+            signals::state_of(a),
+            a.finished
+        );
     }
     // the killed turn's tail (no inbound message after the stop) stays done
     let h2 = home("n972r3-mate-tail");
@@ -7311,16 +7453,23 @@ fn n972r3_a_failed_blocker_update_does_not_confirm_the_hold() {
     let n = now0();
     let h = home("n972r3-failed-update");
     let max = hold_max();
-    task_file(&h, SID, json!({"id": "81", "subject": "Task 81", "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on the store review"}}));
+    task_file(
+        &h,
+        SID,
+        json!({"id": "81", "subject": "Task 81", "status": "pending", "owner": "", "blockedBy": [], "metadata": {"blockedOn": "waiting on the store review"}}),
+    );
     main_session(&h, SID, n, 15, "waiting");
     let mut st = State::default();
     ticks(&h, &mut st, &[n, n + max + MIN]);
     assert_eq!(n972_hold_rows(&h).len(), 1);
     let at = n + max + 5 * MIN;
-    append(&sess(&h, SID), &[
-        tool(at, "mf", 5, "tuf", "TaskUpdate", json!({"taskId": "81", "metadata": {"blockedOn": "waiting on the store review"}})),
-        result(at + 500, "tuf", "Error: task list is locked", true),
-    ]);
+    append(
+        &sess(&h, SID),
+        &[
+            tool(at, "mf", 5, "tuf", "TaskUpdate", json!({"taskId": "81", "metadata": {"blockedOn": "waiting on the store review"}})),
+            result(at + 500, "tuf", "Error: task list is locked", true),
+        ],
+    );
     ticks(&h, &mut st, &[n + max + 6 * MIN, n + max + 32 * MIN]);
     assert!(!agent(&st, SID).hold_confirmed.contains_key("81"), "an errored update confirms nothing");
     assert_eq!(n972_hold_rows(&h).len(), 2, "still unanswered: reminded again after the cooldown");
@@ -7481,10 +7630,7 @@ fn a_lock_queued_call_is_not_a_stalled_call_and_adds_no_wait_to_the_waste_score(
         let mut a = waiting_call(label, class, n, age);
         let (why, level) = waste::stall_check_for_tests(&e, &mut a);
         assert!(why.is_empty() && level == 0, "{label}: {why}");
-        a.samples = vec![
-            Sample { t: n - lim("waste_window_ms"), ..Sample::default() },
-            Sample { t: n, tin: 2_000_000, ..Sample::default() },
-        ];
+        a.samples = vec![Sample { t: n - lim("waste_window_ms"), ..Sample::default() }, Sample { t: n, tin: 2_000_000, ..Sample::default() }];
         let w = waste::input_of(&a, n).map(|i| i.wait).unwrap_or(0.0);
         assert_eq!(w, 0.0, "{label}: the queued wait adds nothing to the wait share");
     }

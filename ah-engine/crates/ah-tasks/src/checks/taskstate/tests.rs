@@ -612,8 +612,8 @@ mod blob_rows {
 }
 
 mod backfill_parity {
-    use crate::checks::taskstate::backfill::{Need, Rec, scan_back, scan_back_reference};
     use crate::checks::taskkit::jsval::R;
+    use crate::checks::taskstate::backfill::{Need, Rec, scan_back, scan_back_reference};
     use serde_json::{Value, json};
     use std::collections::HashMap;
     use std::io::Write;
@@ -625,7 +625,9 @@ mod backfill_parity {
                 let mut v: Vec<_> = m.iter().collect();
                 v.sort_by_key(|(k, _)| **k);
                 v.iter()
-                    .map(|(k, r)| format!("{k}:{}{}{}|{:?}|{}|{:?}|{:?}|{:?}|{}", r.done as u8, r.ab as u8, r.cr as u8, r.st, r.own, r.bo, r.bb, r.adds, r.subject))
+                    .map(|(k, r)| {
+                        format!("{k}:{}{}{}|{:?}|{}|{:?}|{:?}|{:?}|{}", r.done as u8, r.ab as u8, r.cr as u8, r.st, r.own, r.bo, r.bb, r.adds, r.subject)
+                    })
                     .collect::<Vec<_>>()
                     .join(";")
             }
@@ -647,7 +649,9 @@ mod backfill_parity {
         let d = crate::tmpsweep::scratch("ah-backfill-", "parity");
         let p = d.join("t.jsonl").to_string_lossy().to_string();
         let mut f = std::fs::File::create(&p).unwrap();
-        let filler = |n: usize| json!({"type":"assistant","message":{"id":format!("f{n}"),"role":"assistant","content":[{"type":"text","text":"x".repeat(2000)}]}}).to_string();
+        let filler = |n: usize| {
+            json!({"type":"assistant","message":{"id":format!("f{n}"),"role":"assistant","content":[{"type":"text","text":"x".repeat(2000)}]}}).to_string()
+        };
         let mut n = 0usize;
         let add = |f: &mut std::fs::File, lines: Vec<String>| {
             for l in lines {
@@ -656,12 +660,21 @@ mod backfill_parity {
         };
         // old tasks 1..=6 created and updated far before the end, with filler between
         for t in 1..=6u32 {
-            add(&mut f, vec![call(&format!("c{t}"), "TaskCreate", json!({"subject": format!("subject {t}"), "status": "pending"}), &format!("m{t}")), result(&format!("c{t}"), &format!("Task #{t} created successfully: subject {t}"))]);
+            add(
+                &mut f,
+                vec![
+                    call(&format!("c{t}"), "TaskCreate", json!({"subject": format!("subject {t}"), "status": "pending"}), &format!("m{t}")),
+                    result(&format!("c{t}"), &format!("Task #{t} created successfully: subject {t}")),
+                ],
+            );
             for _ in 0..400 {
                 n += 1;
                 add(&mut f, vec![filler(n)]);
             }
-            add(&mut f, vec![call(&format!("u{t}"), "TaskUpdate", json!({"taskId": t.to_string(), "status": "in_progress", "owner": "me"}), &format!("mu{t}"))]);
+            add(
+                &mut f,
+                vec![call(&format!("u{t}"), "TaskUpdate", json!({"taskId": t.to_string(), "status": "in_progress", "owner": "me"}), &format!("mu{t}"))],
+            );
         }
         let want = |ids: &[&str]| -> Vec<(String, Need)> {
             ids.iter().map(|i| (i.to_string(), Need { subject: true, status: true, owner: true, blocked_by: true, blocked_on: true })).collect()
@@ -683,7 +696,10 @@ mod backfill_parity {
         let windows: Vec<u64> = (1..8).map(|i| size0 * i / 8).chain([300, 5_000]).collect();
         check("first", &windows);
         for round in 0..4 {
-            add(&mut f, vec![filler(1000 + round), call(&format!("z{round}"), "TaskUpdate", json!({"taskId": "2", "status": "completed"}), &format!("mz{round}"))]);
+            add(
+                &mut f,
+                vec![filler(1000 + round), call(&format!("z{round}"), "TaskUpdate", json!({"taskId": "2", "status": "completed"}), &format!("mz{round}"))],
+            );
             check(&format!("appended {round}"), &windows);
         }
         add(&mut f, vec![call("td", "TodoWrite", json!({"todos": [{"id": "a", "content": "x"}]}), "mtd")]);
@@ -693,7 +709,10 @@ mod backfill_parity {
         drop(f);
         std::fs::write(&p, "").unwrap();
         let mut f = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
-        add(&mut f, vec![call("c9", "TaskCreate", json!({"subject": "s9"}), "m9"), result("c9", "Task #9 created successfully: s9"), filler(1), filler(2), filler(3)]);
+        add(
+            &mut f,
+            vec![call("c9", "TaskCreate", json!({"subject": "s9"}), "m9"), result("c9", "Task #9 created successfully: s9"), filler(1), filler(2), filler(3)],
+        );
         let size = std::fs::metadata(&p).unwrap().len();
         let wanted = want(&["9"]);
         assert_eq!(show(&scan_back(&p, size, 3000, &wanted, 99.0)), show(&scan_back_reference(&p, size, 3000, &wanted, 99.0)), "rewritten");

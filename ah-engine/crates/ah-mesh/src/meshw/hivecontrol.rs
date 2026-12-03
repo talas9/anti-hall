@@ -319,7 +319,16 @@ pub fn call_full(args: &[&str], env: &Env, cwd: Option<&str>, timeout: std::time
     let stderr = String::from_utf8_lossy(&ebytes).into_owned();
     let (code, signal) = (st.code(), st.signal());
     if st.success() {
-        return Full { call: Call { ok: true, raw, timed_out: false, error: String::new() }, stderr, code, signal, spawn_failed: None, overflow: false, refused: false, rows: Vec::new() };
+        return Full {
+            call: Call { ok: true, raw, timed_out: false, error: String::new() },
+            stderr,
+            code,
+            signal,
+            spawn_failed: None,
+            overflow: false,
+            refused: false,
+            rows: Vec::new(),
+        };
     }
     let trimmed = js_trim(&stderr);
     let detail = if trimmed.is_empty() { String::new() } else { format!(": {trimmed}") };
@@ -353,6 +362,7 @@ impl crate::dsact::runner::Runner for FullRunner<'_> {
             missing: f.spawn_failed.is_some(),
             truncated: f.overflow,
             stderr_truncated: false,
+            unterminated: false,
             signal: f.signal,
             error: Some(f.call.error.clone()).filter(|e| !e.is_empty()),
         };
@@ -497,13 +507,9 @@ fn serving(env: &Env) -> Result<crate::harness::Harness, String> {
     }
 }
 
-/// A uniform identity field (`[identity]` of the harness file: `workspace_id`, `repo_id`, ...) of the caller with request
-/// environment `env`, from the environment alone (no host CLI is run for it); `None` when no harness serves the call, the field is
-/// not mapped, or its value is blank (T-119 #1106 B7: the engine no longer reads a host's variables by name).
-pub fn identity_of(env: &Env, field: &str) -> Option<String> {
-    let h = harness_for(env)?;
-    let none = |_: &str, _: &str| None;
-    crate::harness::detect::identity(&h.file, env, &none).remove(field).flatten().filter(|v| !v.trim().is_empty())
+/// A nonblank identity field from the caller's resolved harness.
+pub fn identity_of<'a>(caller: &'a crate::harness::detect::RequestHarness, field: &str) -> Option<&'a str> {
+    caller.identity.get(field)?.as_deref().filter(|v| !v.trim().is_empty())
 }
 
 /// Whether any harness identity differs from `asked`, or a shipped harness has no verified identity source.
@@ -523,14 +529,7 @@ fn loose_twin(root: &Path, name: &str) -> Option<crate::harness::schema::File> {
     crate::harness::load::read_text(name, &std::fs::read_to_string(file).ok()?).ok()
 }
 
-fn identity_differs(
-    reg: &crate::harness::Registry,
-    manifest: Option<&defaults::Manifest>,
-    root: Option<&Path>,
-    env: &Env,
-    field: &str,
-    asked: &str,
-) -> bool {
+fn identity_differs(reg: &crate::harness::Registry, manifest: Option<&defaults::Manifest>, root: Option<&Path>, env: &Env, field: &str, asked: &str) -> bool {
     let none = |_: &str, _: &str| None;
     let other = |f: &crate::harness::schema::File| {
         crate::harness::detect::identity(f, env, &none).remove(field).flatten().is_some_and(|v| !v.trim().is_empty() && v != asked)
@@ -589,6 +588,7 @@ pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, ca
         env,
         cwd: cwd.filter(|d| !d.is_empty()).map(str::to_string),
         own_bin: false,
+        known_bin_only: false,
     };
     let out = op::run(&h, &Table::current(), &req, &System::configured(), &FileSink);
     // more than the cap was printed: what was kept is a cut-off document, never a success (Node's `ENOBUFS`, no stdout)
@@ -605,26 +605,40 @@ pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, ca
         }
         // refused before any process started (the safety table, an untrusted harness file, a host too old): the seam's own line,
         // so the owner sees why (an edited harness file needs `ah-engine harness trust`) instead of a missing binary
-        Some(ErrorKind::Refused | ErrorKind::Unsupported) if out.status.is_none() && out.signal.is_none() => Full { call: Call { error: out.detail, ..Call::default() }, refused: true, ..Full::default() },
+        Some(ErrorKind::Refused | ErrorKind::Unsupported) if out.status.is_none() && out.signal.is_none() => {
+            Full { call: Call { error: out.detail, ..Call::default() }, refused: true, ..Full::default() }
+        }
         // stopped at its timeout: no stdout, as Node reports it
-        Some(ErrorKind::Timeout | ErrorKind::InDoubt) if out.status.is_none() => Full {
-            call: Call { timed_out: true, error: spawn(defaults::text("devswarm_cli.errno_etimedout")), ..Call::default() },
-            ..Full::default()
-        },
-        _ if out.capped || out.stderr_capped => Full { call: Call { error: spawn(defaults::text("devswarm_cli.errno_enobufs")), ..Call::default() }, overflow: true, ..Full::default() },
+        Some(ErrorKind::Timeout | ErrorKind::InDoubt) if out.status.is_none() => {
+            Full { call: Call { timed_out: true, error: spawn(defaults::text("devswarm_cli.errno_etimedout")), ..Call::default() }, ..Full::default() }
+        }
+        _ if out.capped || out.stderr_capped => {
+            Full { call: Call { error: spawn(defaults::text("devswarm_cli.errno_enobufs")), ..Call::default() }, overflow: true, ..Full::default() }
+        }
         // the host answered and exited 0 with text the op's parse does not read (a `msg.count` that prints a bare number): the raw
         // text is the answer, and the caller's own reading (`parse_count`) decides, as before the seam
         // (Orca's `--json` output that does not decode is NOT that: it stays an error, so no caller ever treats it as an answer)
-        Some(ErrorKind::Parse) if out.status == Some(0) && h.name != defaults::text("mesh_write.native_harness") => Full { call: Call { ok: true, raw: out.raw, ..Call::default() }, stderr: out.stderr, code: out.status, ..Full::default() },
+        Some(ErrorKind::Parse) if out.status == Some(0) && h.name != defaults::text("mesh_write.native_harness") => {
+            Full { call: Call { ok: true, raw: out.raw, ..Call::default() }, stderr: out.stderr, code: out.status, ..Full::default() }
+        }
         _ => {
             let trimmed = js_trim(&out.stderr);
             let detail = if trimmed.is_empty() { String::new() } else { format!(": {trimmed}") };
             let argv = out.argv.join(" ");
             let error = match out.signal {
                 Some(sig) => defaults::render("devswarm_cli.hc_killed", &[("bin", &bin), ("args", &argv), ("signal", &signal_name(sig)), ("detail", &detail)]),
-                None => defaults::render("devswarm_cli.hc_exited", &[("bin", &bin), ("args", &out.argv.join(" ")), ("status", &out.status.unwrap_or(0)), ("detail", &detail)]),
+                None => defaults::render(
+                    "devswarm_cli.hc_exited",
+                    &[("bin", &bin), ("args", &out.argv.join(" ")), ("status", &out.status.unwrap_or(0)), ("detail", &detail)],
+                ),
             };
-            Full { call: Call { ok: false, raw: out.raw, timed_out: false, error }, stderr: out.stderr, code: out.status, signal: out.signal, ..Full::default() }
+            Full {
+                call: Call { ok: false, raw: out.raw, timed_out: false, error },
+                stderr: out.stderr,
+                code: out.status,
+                signal: out.signal,
+                ..Full::default()
+            }
         }
     }
 }
@@ -697,12 +711,13 @@ mod op_tests {
     #[test]
     fn identity_comes_from_the_harness_file() {
         crate::defaults::init().unwrap();
-        let (_dir, mut env) = stub("ident");
+        let (dir, mut env) = stub("ident");
         env.insert(defaults::text("mesh_write.env_builder_id").to_string(), "child-1".into());
-        assert_eq!(identity_of(&env, defaults::text("mesh_write.identity_workspace")).as_deref(), Some("child-1"));
-        assert_eq!(identity_of(&env, defaults::text("mesh_write.identity_repo")).as_deref(), Some("repo9"));
+        let caller = crate::harness::detect::for_request_current_in(&env, dir.to_str());
+        assert_eq!(identity_of(&caller, defaults::text("mesh_write.identity_workspace")), Some("child-1"));
+        assert_eq!(identity_of(&caller, defaults::text("mesh_write.identity_repo")), Some("repo9"));
         let bare: Env = env.iter().filter(|(k, _)| !k.starts_with("DEVSWARM_")).map(|(k, v)| (k.clone(), v.clone())).collect();
-        assert_eq!(identity_of(&bare, defaults::text("mesh_write.identity_workspace")), None);
+        assert_eq!(identity_of(&crate::harness::detect::for_request_current_in(&bare, dir.to_str()), defaults::text("mesh_write.identity_workspace")), None);
     }
 
     /// A read that prints past the output cap is never a success (its raw bytes are a cut-off document), and an op the safety
@@ -713,10 +728,16 @@ mod op_tests {
         let (dir, env) = stub("cap");
         let f = dir.join("bin").join("hivecontrol");
         let big = defaults::num("devswarm_act.output_cap_bytes") + 1024;
-        std::fs::write(&f, format!("#!/bin/sh
+        std::fs::write(
+            &f,
+            format!(
+                "#!/bin/sh
 head -c {big} /dev/zero | tr '\\0' x
 exit 0
-")).unwrap();
+"
+            ),
+        )
+        .unwrap();
         let r = op_full(defaults::text("mesh_write.op_msg_peek"), &[], &env, None, Caller::Agent);
         assert_eq!((r.call.ok, r.overflow, r.call.raw.is_empty()), (false, true, true), "{}", r.call.error);
         assert_eq!(r.call.error, "spawnSync hivecontrol ENOBUFS");
@@ -755,11 +776,11 @@ exit 0
     #[test]
     fn the_any_harness_identity_ignores_the_harness_choice() {
         crate::defaults::init().unwrap();
-        let (_dir, mut env) = stub("any");
+        let (dir, mut env) = stub("any");
         env.insert(defaults::text("mesh_write.env_builder_id").to_string(), "child-1".into());
         env.insert(defaults::text("harness.active_env").to_string(), defaults::text("harness.word_none").to_string());
         let field = defaults::text("mesh_write.identity_workspace");
-        assert_eq!(identity_of(&env, field), None, "no harness serves the call");
+        assert_eq!(identity_of(&crate::harness::detect::for_request_current_in(&env, dir.to_str()), field), None, "no harness serves the call");
         assert!(identity_other_than(&env, field, "admin"));
         assert!(!identity_other_than(&env, field, "child-1"), "the caller's own declared id is not another identity");
     }
@@ -881,6 +902,18 @@ exit 0
         let r = op_full(count, &[], &env, None, Caller::Agent);
         assert_eq!((r.call.ok, r.overflow), (false, true));
         assert_eq!(r.call.error, "spawnSync hivecontrol ENOBUFS");
+    }
+
+    /// A host that answers and exits 0 while a helper it left behind keeps stderr open past the drain grace: the answer is a success
+    /// with its stdout intact, never an overflow (a retried send would be a duplicate).
+    #[test]
+    fn an_op_whose_child_exits_zero_with_a_pipe_left_open_is_a_success_with_its_stdout() {
+        crate::defaults::init().unwrap();
+        let (dir, env) = stub("open");
+        let f = dir.join("bin").join("hivecontrol");
+        std::fs::write(&f, "#!/bin/sh\necho 3\nsleep 2 >/dev/null &\n").unwrap();
+        let r = op_full(defaults::text("mesh_write.op_msg_count"), &[], &env, None, Caller::Agent);
+        assert_eq!((r.call.ok, r.overflow, r.call.raw.as_str(), r.code), (true, false, "3\n", Some(0)), "{}", r.call.error);
     }
 
     /// No harness (or a tie) reads as the resolver's notice, never a fake missing binary.

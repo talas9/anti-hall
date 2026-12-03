@@ -208,7 +208,11 @@ fn devswarm(env: &Env, st: &mut State) {
             st.agents
                 .iter()
                 .find(|(k, a)| {
-                    !bound.contains(*k) && !super::is_child(a) && (a.kind == kind_name("main") || a.kind == kind_name("workspace")) && !wt.is_empty() && a.cwd == wt
+                    !bound.contains(*k)
+                        && !super::is_child(a)
+                        && (a.kind == kind_name("main") || a.kind == kind_name("workspace"))
+                        && !wt.is_empty()
+                        && a.cwd == wt
                 })
                 .map(|(k, _)| k.clone())
         };

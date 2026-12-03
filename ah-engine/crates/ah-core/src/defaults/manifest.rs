@@ -125,9 +125,8 @@ impl Manifest {
     /// for this manifest, on its first bundle lookup. A twin from another release fails the check and is ignored.
     pub fn verified_twin(&self, relative: &str) -> Option<Vec<u8>> {
         let sha = self.pinned.get(relative).or_else(|| self.shipped.get(relative))?;
-        self.read_verified(bootstrap::PRISTINE_DIR, relative, sha).or_else(|| {
-            self.bundles.get_or_init(|| super::bundle::cached(&self.root)).verified(relative, sha).map(<[u8]>::to_vec)
-        })
+        self.read_verified(bootstrap::PRISTINE_DIR, relative, sha)
+            .or_else(|| self.bundles.get_or_init(|| super::bundle::cached(&self.root)).verified(relative, sha).map(<[u8]>::to_vec))
     }
 
     /// Verified shipped bytes, otherwise the verified pristine twin.
@@ -173,7 +172,11 @@ mod tests {
             .output()
             .unwrap();
         assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-        assert!(String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"), "the cache-count child did not run:\n{}", String::from_utf8_lossy(&output.stdout));
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+            "the cache-count child did not run:\n{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
     }
 
     // Other tests replace the process-wide single-root cache, so measure it in a fresh process.

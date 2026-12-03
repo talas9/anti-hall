@@ -61,10 +61,13 @@ fn the_pristine_copy_preserves_the_released_defaults() {
             logical.insert(name, bytes);
         }
     }
-    let b: Vec<_> = logical.into_iter().map(|(name, bytes)| {
-        assert_eq!(manifest.verified_twin(&name), Some(bytes.clone()), "{name}: pristine bytes must be SHA-verified");
-        (name, bytes)
-    }).collect();
+    let b: Vec<_> = logical
+        .into_iter()
+        .map(|(name, bytes)| {
+            assert_eq!(manifest.verified_twin(&name), Some(bytes.clone()), "{name}: pristine bytes must be SHA-verified");
+            (name, bytes)
+        })
+        .collect();
     let names = |v: &[(String, Vec<u8>)]| v.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
     assert_eq!(names(&a), names(&b), "the two defaults trees must have the same relative paths, excluding the SHA manifest");
     let mut pinned_here: Vec<String> = Vec::new();
@@ -336,10 +339,13 @@ fn bundles_answer_a_broken_edit_without_loose_twins_or_last_known_good() {
 }
 
 fn engine_bundle(root: &Path) -> (PathBuf, String) {
-    ah_engine::defaults::bundle::paths(root).into_iter().find_map(|path| {
-        let text = std::fs::read_to_string(&path).unwrap();
-        text.contains("\nengine.toml\t").then_some((path, text))
-    }).expect("engine.toml is bundled")
+    ah_engine::defaults::bundle::paths(root)
+        .into_iter()
+        .find_map(|path| {
+            let text = std::fs::read_to_string(&path).unwrap();
+            text.contains("\nengine.toml\t").then_some((path, text))
+        })
+        .expect("engine.toml is bundled")
 }
 
 #[test]
@@ -353,7 +359,10 @@ fn a_stale_bundle_entry_is_ignored_and_the_hook_fails_closed() {
     let (path, text) = engine_bundle(&e.plugin());
     let text = text.replacen(&original, &stale, 1).replacen(&digest(&original), &digest(&stale), 1);
     std::fs::write(path, text).unwrap();
-    assert!(ah_engine::defaults::Manifest::load(&e.plugin()).unwrap().verified_twin("engine.toml").is_none(), "the entry's own SHA cannot override the shipped SHA");
+    assert!(
+        ah_engine::defaults::Manifest::load(&e.plugin()).unwrap().verified_twin("engine.toml").is_none(),
+        "the entry's own SHA cannot override the shipped SHA"
+    );
     e.corrupt(&e.plugin().join("engine/defaults/engine.toml"));
     let (code, err) = e.hook();
     assert_eq!(code, 75, "a stale bundled entry is ignored: {err}");

@@ -262,7 +262,13 @@ pub fn count_for(st: &Settings, key: Option<&str>, id: &str, inbox: Option<&str>
 
 /// `positions(store, { reader, partition, cursorPath, home })` as `(store base, nd base)`: the floor view, overlaid by `reader`'s
 /// own rows where it holds any (`reader` None: the floor view alone).
-pub fn floor_positions(store: &crate::mesh::MeshReader, home: &str, partition: &str, cursor_path: Option<&str>, reader: Option<&str>) -> Result<(f64, f64), No> {
+pub fn floor_positions(
+    store: &crate::mesh::MeshReader,
+    home: &str,
+    partition: &str,
+    cursor_path: Option<&str>,
+    reader: Option<&str>,
+) -> Result<(f64, f64), No> {
     let rows = store.reader_cursors(partition).map_err(|_| No)?;
     let floor = defaults::text("mesh_write.floor_reader");
     let own_of = |ns: &str| reader.and_then(|r| rows.iter().find(|x| x["ns"] == ns && x["reader"] == r)).and_then(|x| x["value"].as_f64());

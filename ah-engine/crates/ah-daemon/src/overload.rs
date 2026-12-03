@@ -351,7 +351,8 @@ impl Aimd {
     /// Record one finished request that took `took` (queue wait plus serving) against `target`.
     pub fn update(&mut self, took: Duration, target: Duration, workers: usize) {
         let permille = |k: &str| defaults::num(k) as f64 / 1000.0;
-        let next = if took > target { self.limit * permille("overload.aimd_backoff_permille") } else { self.limit + permille("overload.aimd_increase_permille") };
+        let next =
+            if took > target { self.limit * permille("overload.aimd_backoff_permille") } else { self.limit + permille("overload.aimd_increase_permille") };
         self.limit = next.clamp(Self::min() as f64, Self::max(workers) as f64);
     }
 }

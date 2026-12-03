@@ -17,6 +17,45 @@ pub fn uid() -> u32 {
     unsafe { libc::getuid() }
 }
 
+/// The home directory of this process's account in the password database (`getpwuid_r` of the real uid).
+/// An unknown sysconf size uses the configured fallback. ERANGE retries grow the buffer up to the configured cap.
+/// Missing entries and errors fail closed. The caller's HOME is never read.
+pub fn passwd_home() -> Option<String> {
+    // SAFETY: `sysconf` has no preconditions. An unknown size is handled by the configured fallback.
+    let size = unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) };
+    passwd_home_with(size, |buf| {
+        // SAFETY: `passwd` is a plain C struct and zeroed storage is valid for this out-parameter.
+        let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut out: *mut libc::passwd = std::ptr::null_mut();
+        // SAFETY: record, buffer and result slot are valid for the thread-safe call.
+        let rc = unsafe { libc::getpwuid_r(uid(), &mut pwd, buf.as_mut_ptr().cast(), buf.len(), &mut out) };
+        if rc != 0 {
+            return Err(rc);
+        }
+        if out.is_null() || pwd.pw_dir.is_null() {
+            return Ok(None);
+        }
+        // SAFETY: on success pw_dir is NUL-terminated inside buf, which is still alive.
+        let dir = unsafe { std::ffi::CStr::from_ptr(pwd.pw_dir) }.to_string_lossy().into_owned();
+        Ok((!dir.is_empty()).then_some(dir))
+    })
+}
+
+fn passwd_home_with(size: libc::c_long, mut lookup: impl FnMut(&mut [u8]) -> Result<Option<String>, i32>) -> Option<String> {
+    let cap = crate::defaults::num("limits.passwd_buf_cap_bytes") as usize;
+    let size = usize::try_from(size).ok().filter(|n| *n > 0).unwrap_or_else(|| crate::defaults::num("limits.passwd_buf_bytes") as usize).min(cap);
+    if size == 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; size];
+    loop {
+        match lookup(&mut buf) {
+            Err(libc::ERANGE) if buf.len() < cap => buf.resize(buf.len().saturating_add(buf.len()).min(cap), 0),
+            result => return result.ok().flatten(),
+        }
+    }
+}
+
 /// Token bucket per key. Bounded: when the map grows past `cap`, idle (full) buckets are dropped.
 pub struct Buckets {
     core: Arc<BucketCore>,
@@ -585,6 +624,38 @@ pub fn ensure_private_dir(dir: &Path) -> Result<(), DirError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn passwd_lookup_uses_fallback_and_grows_on_erange() {
+        crate::defaults::init().unwrap();
+        let initial = crate::defaults::num("limits.passwd_buf_bytes") as usize;
+        let cap = crate::defaults::num("limits.passwd_buf_cap_bytes") as usize;
+        assert!(initial < cap);
+        let mut sizes = Vec::new();
+        let home = super::passwd_home_with(-1, |buf| {
+            sizes.push(buf.len());
+            if sizes.len() == 1 { Err(libc::ERANGE) } else { Ok(Some("/account/home".into())) }
+        });
+        assert_eq!(home.as_deref(), Some("/account/home"));
+        assert_eq!(sizes, vec![initial, initial.saturating_add(initial).min(cap)]);
+    }
+
+    #[test]
+    fn passwd_lookup_stops_at_the_configured_cap() {
+        crate::defaults::init().unwrap();
+        let cap = crate::defaults::num("limits.passwd_buf_cap_bytes") as usize;
+        let mut sizes = Vec::new();
+        assert_eq!(
+            super::passwd_home_with((cap - 1) as libc::c_long, |buf| {
+                sizes.push(buf.len());
+                Err(libc::ERANGE)
+            }),
+            None
+        );
+        assert_eq!(sizes, vec![cap - 1, cap]);
+        assert_eq!(super::passwd_home_with(-1, |_| Err(libc::EIO)), None);
+        assert_eq!(super::passwd_home_with(-1, |_| Ok(None)), None);
+    }
+
     #[test]
     fn status_field_parses_and_recycle_threshold_is_exact() {
         let st = "Name:\tah\nVmData:\t  409600 kB\nVmSize:\t 900000 kB\n";

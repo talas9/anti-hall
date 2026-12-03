@@ -1636,7 +1636,8 @@ pub fn create_with(inv: &Inv, rest: &[&str], branch: &str, runner: &dyn Runner) 
         };
         let target = mesh_id.clone().unwrap_or_else(|| branch.to_string());
         let mesh = mesh_id.clone().unwrap_or_else(|| t("devswarm_cli.sp_launch_mesh_placeholder").to_string());
-        launch_hint = Some(tpl("devswarm_cli.sp_launch_hint", &[("target", &target), ("waited", &launch.waited.to_string()), ("mesh", &mesh), ("note", &note)]));
+        launch_hint =
+            Some(tpl("devswarm_cli.sp_launch_hint", &[("target", &target), ("waited", &launch.waited.to_string()), ("mesh", &mesh), ("note", &note)]));
     }
     // the human-readable hint also carries the unparsed-scope note
     if let Some(n) = &scope_note {

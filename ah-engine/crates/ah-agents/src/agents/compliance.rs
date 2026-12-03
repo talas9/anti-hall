@@ -310,7 +310,10 @@ pub fn update_held(env: &Env, a: &mut Agent, tasks: &[Task], now: u64) {
     a.owner_noticed.retain(|id, _| ids.contains(&id.as_str()));
     owner_notice(env, a, tasks, now);
     // the holds the next hold_expired reminder may name, in rank order: at most tasks_shown ([`hold_render`] lists as many as fit)
-    a.hold_due = named_holds(a, tasks, now).into_iter().map(|t| HoldDue { key: t.held_key.clone(), id: t.id.clone(), subject: t.subject.clone(), owner: t.owner_held }).collect();
+    a.hold_due = named_holds(a, tasks, now)
+        .into_iter()
+        .map(|t| HoldDue { key: t.held_key.clone(), id: t.id.clone(), subject: t.subject.clone(), owner: t.owner_held })
+        .collect();
 }
 
 /// A hold_expired reminder reached the session itself: each hold [`hold_render`] listed in it (never another task's, never one the cap
@@ -460,7 +463,8 @@ pub fn idle_work_held(a: &Agent, st: &State, tasks: &[Task], now: u64) -> bool {
     let open: Vec<&Task> = tasks.iter().filter(|t| !closed.contains(&t.status.as_str())).collect();
     let step: Vec<&Task> = open.iter().copied().filter(|t| !a.step_task.is_empty() && t.id == a.step_task).collect();
     let work = if step.is_empty() { open } else { step };
-    !work.is_empty() && work.iter().all(|t| held_now(t, st, a) && (a.held_since.get(&t.held_key).is_some_and(|s| now.saturating_sub(*s) < max) || confirmed(a, t, now)))
+    !work.is_empty()
+        && work.iter().all(|t| held_now(t, st, a) && (a.held_since.get(&t.held_key).is_some_and(|s| now.saturating_sub(*s) < max) || confirmed(a, t, now)))
 }
 
 /// The session confirmed this exact hold (it wrote the task after a reminder named it) within `nudges.hold.confirm_ms` (#972, #961).

@@ -37,11 +37,7 @@ pub fn pristine_bytes(root: &std::path::Path, file: &str) -> Vec<u8> {
 
 /// Read one of the two defaults copies, including bundled pristine entries.
 pub fn defaults_text(root: &std::path::Path, dir: &str, file: &str) -> String {
-    let bytes = if dir.ends_with("defaults.pristine") {
-        pristine_bytes(root, file)
-    } else {
-        std::fs::read(root.join("engine/defaults").join(file)).unwrap()
-    };
+    let bytes = if dir.ends_with("defaults.pristine") { pristine_bytes(root, file) } else { std::fs::read(root.join("engine/defaults").join(file)).unwrap() };
     String::from_utf8(bytes).unwrap()
 }
 

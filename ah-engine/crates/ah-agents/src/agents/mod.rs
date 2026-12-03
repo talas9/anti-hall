@@ -751,11 +751,7 @@ pub fn load_state(env: &Env) -> State {
 /// ladder's fact check. The agent id is the subject a reminder names (`Reminder::agent`), so a fact is checked per agent, never over
 /// the union of them. `None`: the file is absent, over its size cap or not valid state, so nothing can be said (the ladder then
 /// blocks nothing on a signal it cannot verify).
-pub fn live_flags(
-    home: &std::path::Path,
-    session: &str,
-    transcript: &str,
-) -> Option<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>> {
+pub fn live_flags(home: &std::path::Path, session: &str, transcript: &str) -> Option<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>> {
     let p = home.join(pth("base")).join(pth("dir")).join(pth("state"));
     if std::fs::metadata(&p).ok()?.len() > lim("state_max_bytes") {
         return None;

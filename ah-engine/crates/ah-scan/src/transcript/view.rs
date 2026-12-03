@@ -843,10 +843,7 @@ mod tests {
     #[test]
     fn the_verify_budget_cannot_be_set_below_one_block() {
         let toml: toml::Table =
-            std::fs::read_to_string(crate::repo::root().join("../plugins/anti-hall/engine/defaults/transcript.toml"))
-                .unwrap()
-                .parse()
-                .unwrap();
+            std::fs::read_to_string(crate::repo::root().join("../plugins/anti-hall/engine/defaults/transcript.toml")).unwrap().parse().unwrap();
         let get = |k: &str, f: &str| toml["transcript"][k][f].as_integer().unwrap();
         assert!(get("view_verify_bytes", "min") >= get("read_block_bytes", "value"));
         assert!(get("view_verify_bytes", "value") >= get("view_verify_bytes", "min"));

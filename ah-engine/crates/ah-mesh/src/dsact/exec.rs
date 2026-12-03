@@ -3,13 +3,13 @@ use super::decide::decide;
 use super::ledger::{Begin, KeyState, Ledger, Word};
 use super::live::LiveState;
 use super::runner::{self, HostCall, RunResult, RunSpec, Runner, at_least, parse_version};
-use crate::harness::{ErrorKind, Harness};
-use crate::harness::safety::Caller;
 use super::settings::ActSettings;
 use super::tele::{Attempt, gate_values};
 use crate::checks::git::util::Settings;
 use crate::checks::taskkit::time::iso;
 use crate::defaults;
+use crate::harness::safety::Caller;
+use crate::harness::{ErrorKind, Harness};
 use crate::reqenv::RequestEnv;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -225,7 +225,9 @@ impl<'a> Act<'a> {
     /// verb (else the kind), bound to the harness file's template and admitted. `Err` is the line the report carries.
     fn host_call(&self, kind: &str, verb: &str, argv: &[String], cwd: Option<String>) -> Result<(Harness, HostCall), (ErrorKind, String)> {
         let unavailable = |why: String| (ErrorKind::Unavailable, why);
-        let op = runner::op_for(verb).or_else(|| runner::op_for(kind)).ok_or_else(|| unavailable(defaults::render("devswarm_act.msg_verb", &[("argv", &argv.join(" "))])))?;
+        let op = runner::op_for(verb)
+            .or_else(|| runner::op_for(kind))
+            .ok_or_else(|| unavailable(defaults::render("devswarm_act.msg_verb", &[("argv", &argv.join(" "))])))?;
         let h = runner::harness_for(&self.env.to_map(), Some(&self.state_dir)).map_err(unavailable)?;
         let call = HostCall::bound(&h, op, argv, self.caller(kind), cwd)?;
         Ok((h, call))

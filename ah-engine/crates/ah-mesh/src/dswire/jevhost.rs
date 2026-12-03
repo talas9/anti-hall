@@ -2,7 +2,7 @@
 //! sweep, and the [`jev::sweep::Host`](crate::jev::sweep::Host) `init()` installs (mesh store reads, supervision-log events, the
 //! plan's `inferred_step`).
 use crate::checks::guardkit::ojson::OVal;
-use crate::devswarm_rt::state::{Ci, Cfg, Lifecycle, Paused, Snapshot};
+use crate::devswarm_rt::state::{Cfg, Ci, Lifecycle, Paused, Snapshot};
 use crate::jev::sweep::{Host, Rt};
 use crate::meshw::common::Inv;
 use std::collections::HashMap;

@@ -117,7 +117,6 @@ pub fn weekly_settings(real_home: &Path, given: Option<&Path>) -> JevSettings {
     st
 }
 
-
 /// `String(v)` of a JSON value inside an array's `join`: null is empty, a nested array joins with commas.
 pub fn js_join_text(v: &Value) -> String {
     match v {

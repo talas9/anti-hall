@@ -69,4 +69,3 @@ fn a_wrong_type_or_out_of_range_value_is_rejected_not_read() {
         ah_engine::discard::harmless(std::fs::remove_dir_all(&root));
     }
 }
-

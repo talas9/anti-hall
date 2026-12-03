@@ -262,9 +262,9 @@ pub fn usage() -> (usize, u64) {
 
 #[cfg(test)]
 mod tests {
-    use crate::script::host_ts::{evidence, evidence_uncached};
     use super::usage;
     use crate::defaults;
+    use crate::script::host_ts::{evidence, evidence_uncached};
     use serde_json::json;
     use std::io::Write;
 

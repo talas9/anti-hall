@@ -30,8 +30,7 @@ pub fn select_present(s: &SqlSource, present: Option<&[String]>) -> (String, Vec
     let q = quote;
     // SQLite column names are case-insensitive: `prurl` in the table is `prUrl` in the map
     let has = |col: &str| present.is_none_or(|p| p.iter().any(|c| c.eq_ignore_ascii_case(col)));
-    let cols: Vec<String> =
-        s.columns.iter().map(|(field, col)| if has(col) { projection(s, field, col) } else { format!("NULL AS {}", q(field)) }).collect();
+    let cols: Vec<String> = s.columns.iter().map(|(field, col)| if has(col) { projection(s, field, col) } else { format!("NULL AS {}", q(field)) }).collect();
     let mut sql = format!("SELECT {} FROM {}", cols.join(", "), q(&s.table));
     let binds: Vec<String> = s.where_eq.values().cloned().collect();
     if !s.where_eq.is_empty() {
@@ -201,7 +200,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("app.db");
         let c = rusqlite::Connection::open(&db).unwrap();
-        c.execute_batch("CREATE TABLE builders(id TEXT, label TEXT, isHidden TEXT, rank INT); INSERT INTO builders VALUES('b','B','0',2),('a','A','0',1),('h','H','1',0);").unwrap();
+        c.execute_batch(
+            "CREATE TABLE builders(id TEXT, label TEXT, isHidden TEXT, rank INT); INSERT INTO builders VALUES('b','B','0',2),('a','A','0',1),('h','H','1',0);",
+        )
+        .unwrap();
         drop(c);
         let env: EnvMap = [("HARNESS_TEST_DB".to_string(), db.display().to_string())].into();
         let rows = read("ws", &s, &env).unwrap();
@@ -213,9 +215,21 @@ mod tests {
         let c = rusqlite::Connection::open(&db).unwrap();
         c.execute_batch("CREATE TABLE cased(id TEXT, prurl TEXT); INSERT INTO cased VALUES('a','http://x'); CREATE TABLE \"we\"\"ird\"(id TEXT); INSERT INTO \"we\"\"ird\" VALUES('q');").unwrap();
         drop(c);
-        let cased = SqlSource { table: "cased".into(), columns: BTreeMap::from([("id".into(), "id".into()), ("pr".into(), "prUrl".into())]), where_eq: BTreeMap::new(), order_by: None, ..s.clone() };
+        let cased = SqlSource {
+            table: "cased".into(),
+            columns: BTreeMap::from([("id".into(), "id".into()), ("pr".into(), "prUrl".into())]),
+            where_eq: BTreeMap::new(),
+            order_by: None,
+            ..s.clone()
+        };
         assert_eq!(read("ws", &cased, &env).unwrap(), vec![serde_json::json!({"id": "a", "pr": "http://x"})]);
-        let odd = SqlSource { table: "we\"ird".into(), columns: BTreeMap::from([("id".into(), "id".into())]), where_eq: BTreeMap::new(), order_by: None, ..s.clone() };
+        let odd = SqlSource {
+            table: "we\"ird".into(),
+            columns: BTreeMap::from([("id".into(), "id".into())]),
+            where_eq: BTreeMap::new(),
+            order_by: None,
+            ..s.clone()
+        };
         assert_eq!(read("ws", &odd, &env).unwrap(), vec![serde_json::json!({"id": "q"})]);
         let gone = SqlSource { table: "nosuch".into(), ..s.clone() };
         assert!(read("ws", &gone, &env).is_err(), "a missing table is an error");
@@ -241,7 +255,10 @@ mod tests {
         let have: Vec<String> = ["builderId", "initialPrompt", "id", "kind"].map(String::from).to_vec();
         let p = pick(&s, &["prompt", "unmapped", "id", "owner"], &have, &[("owner", Cmp::Eq), ("id", Cmp::Ge), ("id", Cmp::Lt)]).unwrap();
         assert_eq!(p.fields, ["prompt", "id", "owner"]);
-        assert_eq!(p.sql, r#"SELECT length("initialPrompt") AS "prompt", "id" AS "id", "builderId" AS "owner" FROM "terminals" WHERE "kind" = ?1 AND "builderId" = ?2 AND "id" >= ?3 AND "id" < ?4"#);
+        assert_eq!(
+            p.sql,
+            r#"SELECT length("initialPrompt") AS "prompt", "id" AS "id", "builderId" AS "owner" FROM "terminals" WHERE "kind" = ?1 AND "builderId" = ?2 AND "id" >= ?3 AND "id" < ?4"#
+        );
         assert_eq!(p.binds, ["ai"]);
         let cased: Vec<String> = ["ID".to_string()].to_vec();
         assert_eq!(pick(&s, &["id"], &cased, &[]), None, "another spelling is a missing column");

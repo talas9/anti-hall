@@ -64,7 +64,8 @@ impl Rig {
         }
         let defaults = root.join("engine/defaults");
         std::fs::create_dir_all(&defaults).unwrap();
-        for e in std::fs::read_dir(src.join("engine/defaults")).unwrap().flatten().filter(|e| e.path().is_file()) { // the harness/ subdirectory is not a defaults file
+        for e in std::fs::read_dir(src.join("engine/defaults")).unwrap().flatten().filter(|e| e.path().is_file()) {
+            // the harness/ subdirectory is not a defaults file
             std::fs::copy(e.path(), defaults.join(e.file_name())).unwrap();
         }
         let edit = |file: &str, from: &str, to: &str| {

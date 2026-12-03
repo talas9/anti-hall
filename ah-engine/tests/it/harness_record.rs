@@ -4,9 +4,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report
 
 use ah_engine::defaults;
+use ah_engine::devswarm_rt::sources::AppBuilder;
 use ah_engine::dssup::appsync::snap;
 use ah_engine::harness::record::{self, Lifecycle, Role, WorkspaceRecord};
-use ah_engine::devswarm_rt::sources::AppBuilder;
 use serde_json::{Value, json};
 
 fn derive(script: &str, input: &Value) -> Option<Value> {
@@ -36,9 +36,17 @@ fn db(name: &str, with_hidden: bool) -> std::path::PathBuf {
         ("space-primary", Some(" primary"), Some(1), Some(0)),
     ];
     for (id, ty, active, hid) in rows {
-        let cols = if with_hidden { "id, repositoryId, branchName, worktreePath, label, sourceBranch, builderType, isActive, isHidden" } else { "id, repositoryId, branchName, worktreePath, label, sourceBranch, builderType, isActive" };
+        let cols = if with_hidden {
+            "id, repositoryId, branchName, worktreePath, label, sourceBranch, builderType, isActive, isHidden"
+        } else {
+            "id, repositoryId, branchName, worktreePath, label, sourceBranch, builderType, isActive"
+        };
         let tail = if with_hidden { format!(", {}", hid.map_or("NULL".into(), |h| h.to_string())) } else { String::new() };
-        conn.execute(&format!("INSERT INTO builders({cols}) VALUES (?1, 'r1', 'feat/{id}', '/work/{id}', 'Title {id}', 'main', ?2, ?3{tail})"), rusqlite::params![id, ty, active]).unwrap();
+        conn.execute(
+            &format!("INSERT INTO builders({cols}) VALUES (?1, 'r1', 'feat/{id}', '/work/{id}', 'Title {id}', 'main', ?2, ?3{tail})"),
+            rusqlite::params![id, ty, active],
+        )
+        .unwrap();
     }
     path
 }
@@ -59,7 +67,13 @@ fn devswarm_records_agree_with_the_snapshot_readers_with_and_without_the_hidden_
         assert_eq!(recs.len(), snapshot.workspaces.len());
         for w in &snapshot.workspaces {
             let r = by_id(&recs, &w.id);
-            let want = if w.active { Lifecycle::Active } else if w.archived { Lifecycle::Archived } else { Lifecycle::Idle };
+            let want = if w.active {
+                Lifecycle::Active
+            } else if w.archived {
+                Lifecycle::Archived
+            } else {
+                Lifecycle::Idle
+            };
             // the reader's own answer (dswire live): an unresolved type reads there as a Primary; the record is stricter and says not-Primary
             let reader = ah_engine::dswire::live::is_primary(&AppBuilder { builder_type: w.builder_type.clone(), ..Default::default() });
             let unresolved = w.builder_type.as_deref().is_none_or(|t| t.trim().is_empty());
@@ -69,8 +83,16 @@ fn devswarm_records_agree_with_the_snapshot_readers_with_and_without_the_hidden_
                 assert_eq!(r.is_primary, reader, "{} (hidden column {with_hidden}): role", w.id);
             }
             // an unresolved role is never archived: the fixed rule, not the snapshot's, decides it
-            assert_eq!(r.lifecycle, if unresolved && want == Lifecycle::Archived { Lifecycle::Active } else { want }, "{} (hidden column {with_hidden}): lifecycle", w.id);
-            assert_eq!((r.path.as_deref(), r.branch.as_deref(), r.title.as_deref(), r.parent.as_deref()), (w.worktree_path_raw.as_deref(), w.branch_name.as_deref(), w.label.as_deref(), Some("main")));
+            assert_eq!(
+                r.lifecycle,
+                if unresolved && want == Lifecycle::Archived { Lifecycle::Active } else { want },
+                "{} (hidden column {with_hidden}): lifecycle",
+                w.id
+            );
+            assert_eq!(
+                (r.path.as_deref(), r.branch.as_deref(), r.title.as_deref(), r.parent.as_deref()),
+                (w.worktree_path_raw.as_deref(), w.branch_name.as_deref(), w.label.as_deref(), Some("main"))
+            );
         }
     }
 }
@@ -80,7 +102,19 @@ fn devswarm_records_pin_the_documented_cases() {
     ah_engine::init();
     defaults::init().unwrap();
     let recs = snap::records(db("pinned", true).to_str().unwrap()).unwrap().unwrap();
-    let want = [("open", Lifecycle::Active, false), ("hidden", Lifecycle::Archived, false), ("closed-visible", Lifecycle::Idle, false), ("null-hidden", Lifecycle::Idle, false), ("null-active", Lifecycle::Archived, false), ("primary", Lifecycle::Active, true), ("no-type", Lifecycle::Active, false), ("empty-type", Lifecycle::Idle, false), ("blank-type", Lifecycle::Idle, false), ("cap-primary", Lifecycle::Active, true), ("space-primary", Lifecycle::Active, true)];
+    let want = [
+        ("open", Lifecycle::Active, false),
+        ("hidden", Lifecycle::Archived, false),
+        ("closed-visible", Lifecycle::Idle, false),
+        ("null-hidden", Lifecycle::Idle, false),
+        ("null-active", Lifecycle::Archived, false),
+        ("primary", Lifecycle::Active, true),
+        ("no-type", Lifecycle::Active, false),
+        ("empty-type", Lifecycle::Idle, false),
+        ("blank-type", Lifecycle::Idle, false),
+        ("cap-primary", Lifecycle::Active, true),
+        ("space-primary", Lifecycle::Active, true),
+    ];
     for (id, lc, prim) in want {
         let r = by_id(&recs, id);
         assert_eq!((r.lifecycle, r.is_primary), (lc, prim), "{id}");
@@ -102,7 +136,10 @@ fn an_empty_type_devswarm_row_is_unresolved_and_differs_from_a_closed_visible_ch
 }
 
 fn orca_rows() -> Vec<Value> {
-    let doc: Value = serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/harness/orca-worktree-list.json")).unwrap()).unwrap();
+    let doc: Value = serde_json::from_str(
+        &std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/harness/orca-worktree-list.json")).unwrap(),
+    )
+    .unwrap();
     doc["result"]["worktrees"].as_array().unwrap().clone()
 }
 
@@ -150,10 +187,16 @@ fn devswarm_cli_rows_of_list_info_and_create_map_title_and_pr() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/defaults/harness/devswarm.toml");
     let f: ah_engine::harness::schema::File = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let row = r#"{"id": "b1", "branch": "feat/x", "label": "Title x", "pullRequestId": "pr-9"}"#;
-    for (op, stdout) in [("workspace.list", format!("[{row}]")), ("workspace.info", row.to_string()), ("workspace.create", format!("{{\"workspace\": {row}}}"))] {
+    for (op, stdout) in [("workspace.list", format!("[{row}]")), ("workspace.info", row.to_string()), ("workspace.create", format!("{{\"workspace\": {row}}}"))]
+    {
         let p = f.ops[op].parse.as_ref().unwrap();
         let rows = ah_engine::harness::parse::parse(&f, p, &stdout).unwrap().rows;
         assert_eq!(rows.len(), 1, "{op}");
-        assert_eq!((rows[0]["id"].as_str(), rows[0]["title"].as_str(), rows[0]["pr"].as_str()), (Some("b1"), Some("Title x"), Some("pr-9")), "{op}: {:?}", rows[0]);
+        assert_eq!(
+            (rows[0]["id"].as_str(), rows[0]["title"].as_str(), rows[0]["pr"].as_str()),
+            (Some("b1"), Some("Title x"), Some("pr-9")),
+            "{op}: {:?}",
+            rows[0]
+        );
     }
 }

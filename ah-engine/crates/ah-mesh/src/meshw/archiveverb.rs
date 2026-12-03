@@ -175,7 +175,8 @@ fn archive_call(inv: &Inv, target: &str, cwd: &str) -> Call {
     let once = || -> Call {
         let mut args: Vec<&str> = defaults::list("devswarm_cli.hc_archive_args");
         args.push(target);
-        let f = hivecontrol::call_op(&args, &inv.env, Some(cwd), defaults::millis("devswarm_cli.app_archive_timeout_ms"), crate::harness::safety::Caller::Agent);
+        let f =
+            hivecontrol::call_op(&args, &inv.env, Some(cwd), defaults::millis("devswarm_cli.app_archive_timeout_ms"), crate::harness::safety::Caller::Agent);
         if f.call.ok {
             let body = OVal::parse(&f.call.raw);
             if matches!(body.as_ref().and_then(|b| b.get("archived")), Some(OVal::Bool(false))) {
@@ -1306,7 +1307,9 @@ mod tests {
         let good = std::fs::read_to_string(load::dirs(&shipped).0.join("devswarm.toml")).unwrap();
         let root = scratch("untrusted-archive");
         let (e, p) = load::dirs(&root);
-        for (d, t) in [(&e, good.replace("state_subdir = \"devswarm\"", &format!("state_subdir = \"devswarm-hold-{}\"", std::process::id()))), (&p, good.clone())] {
+        for (d, t) in
+            [(&e, good.replace("state_subdir = \"devswarm\"", &format!("state_subdir = \"devswarm-hold-{}\"", std::process::id()))), (&p, good.clone())]
+        {
             std::fs::create_dir_all(d).unwrap();
             std::fs::write(d.join("devswarm.toml"), t).unwrap();
         }
@@ -1314,7 +1317,13 @@ mod tests {
         assert!(!safety::trusted(reg.get("devswarm").unwrap()), "edited and unreviewed");
         let env: crate::meshw::ident::Env = [("HOME".to_string(), root.display().to_string())].into();
         let f = crate::dsact::runner::with_registry(reg, || {
-            hivecontrol::call_op(&["workspace", "archive", "ws1"], &env, None, std::time::Duration::from_secs(5), safety::Caller::Automatic("auto-archive".into()))
+            hivecontrol::call_op(
+                &["workspace", "archive", "ws1"],
+                &env,
+                None,
+                std::time::Duration::from_secs(5),
+                safety::Caller::Automatic("auto-archive".into()),
+            )
         });
         assert!(f.refused && !f.call.ok && (f.code, f.signal, f.spawn_failed) == (None, None, None), "{:?}", f.call);
         let shown = failure_text(&f, "ws1");
