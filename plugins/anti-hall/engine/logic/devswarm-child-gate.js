@@ -382,6 +382,8 @@ function cgNative(ctx) {
   var hn = ah.harness.name();
   if (hn === null) return cgNativeExec(ctx);
   var own = ah.cfg('devswarm_gates.cg_probe_harnesses').indexOf(hn) >= 0;
+  // a CONFIGURED probe (another program or args than the harness's own msg.count op) keeps the allowlisted direct probe, as before
+  if (own && !ah.harness.opIs(ah.cfg('mesh_write.op_msg_count'), ah.cfg('devswarm_gates.cg_probe_program'), ah.cfg('devswarm_gates.cg_probe_args'))) return cgNativeExec(ctx);
   if (own) {
     var pre = cgNativePath(ctx);
     if (pre !== undefined) return pre;

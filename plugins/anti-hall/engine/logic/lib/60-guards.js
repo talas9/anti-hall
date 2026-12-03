@@ -568,6 +568,8 @@ ah.harness = {
   name: function () { var n = JSON.parse(ahHost.harnessName()); return typeof n === 'string' && n !== '' ? n : null; },
   // One identity field the serving harness's file takes from the request environment (null when none serves, the field has no environment
   // source or the variable is blank). No lookup op runs and the other fields stay unresolved (identity() resolves them all).
+  // Whether the serving harness's op IS this CLI run with exactly these literal args (static, no process): false when a configured probe differs.
+  opIs: function (op, program, args) { return JSON.parse(ahHost.harnessOpIs(String(op), String(program), JSON.stringify(args))) === true; },
   envIdentity: function (field) { var v = JSON.parse(ahHost.harnessEnvIdentity(String(field))); return typeof v === 'string' && v !== '' ? v : null; },
   // Run one READ op of the serving harness (the engine's safety table refuses every other class; the caller is a lookup, so an edited,
   // unreviewed harness file is held; a SQLite-backed op is refused). `args` maps placeholder -> text. ONE deadline covers the whole

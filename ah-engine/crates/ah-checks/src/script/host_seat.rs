@@ -13,6 +13,7 @@
 //! | `harnessName()` | the serving harness's name (JSON text, `null` when none): static detection only, no process |
 //! | `harnessEnvIdentity(field)` | one identity field the serving harness's file takes from the request environment (JSON text, `null` when none): no lookup op, no process |
 //! | `harnessRun(op, argsJson, timeoutMs, bin)` | one READ op of the serving harness through the seam as a lookup caller (the safety table refuses anything else), bounded by the script's timeout, the op's and a config ceiling: `{served, ok, rows, error, absent, ran, raw, status, truncated, killed, harness}`; shares `ah.exec`'s per-call budget |
+//! | `harnessOpIs(op, program, argsJson)` | whether the serving harness's op `op` is exactly the CLI `program` run with those literal args (JSON text `true`/`false`): static, no process |
 //! | `harnessInWorkspace(path)` | whether `path` lies inside a child workspace of the serving harness: no op lookup |
 use super::host::with_settings;
 use crate::checks::guardkit::ojson::OVal;
@@ -152,6 +153,12 @@ fn harness_env_identity(field: String) -> rquickjs::Result<String> {
     })
 }
 
+/// `harnessOpIs`: whether the serving harness's `op` runs exactly `program` with the literal `args` (see `scriptop::op_runs`).
+fn harness_op_is(op: String, program: String, args_json: String) -> rquickjs::Result<String> {
+    let args: Vec<String> = serde_json::from_str(&args_json).unwrap_or_default();
+    with_settings(|st| json!(!args.is_empty() && crate::harness::scriptop::op_runs(&crate::harness::load::current_readonly(), &st.env, &op, &program, &args)).to_string())
+}
+
 /// `harnessRun`: run one read op of the serving harness for a script (see `harness::scriptop::run`). Spends one of the call's
 /// `script.exec_max_calls` host runs; past it, or with a negative / non-finite `timeout_ms`, the op's own bound applies. `bin` (empty:
 /// none) names the declared CLI the script has already chosen.
@@ -194,6 +201,7 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set("harnessGuards", Function::new(c.clone(), harness_guards)?)?;
     h.set("harnessName", Function::new(c.clone(), harness_name)?)?;
     h.set("harnessEnvIdentity", Function::new(c.clone(), harness_env_identity)?)?;
+    h.set("harnessOpIs", Function::new(c.clone(), harness_op_is)?)?;
     h.set("harnessRun", Function::new(c.clone(), harness_run)?)?;
     h.set(
         "harnessInWorkspace",

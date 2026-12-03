@@ -1123,3 +1123,20 @@ fn child_gate_native_count_truncated_or_unstartable_is_unknown_not_zero_or_absen
     let out = w.child_stop_path(&dir, &[]);
     assert_eq!(native_verdict(&w, &out), "unknown", "found on the PATH, then failed to start: unknown, never absent: {out}");
 }
+
+/// M2 parity: a CONFIGURED probe (here other args than the harness's own `msg.count` op) keeps the direct allowlisted run, so the CLI
+/// is asked with the configured args, as on dev. The stub answers 3 only to `--json`; the op's fixed argv would read 0.
+#[test]
+fn child_gate_native_count_honours_a_non_default_configured_probe() {
+    let cfg = "var cfg0 = ah.cfg;\nah.cfg = function (k) { return k === 'devswarm_gates.cg_probe_args' ? ['workspace', 'message-count', '--json'] : cfg0(k); };\n";
+    let w = World::new("native-configured");
+    let dir = w.stub_dir("configured", "if [ \"$3\" = \"--json\" ]; then printf '{\"count\":3}'; else printf '{\"count\":0}'; fi");
+    w.fixture(cfg);
+    let out = w.child_stop_path(&dir, &[]);
+    assert_eq!(native_verdict(&w, &out), "unread", "the configured args ran: {out}");
+    // the shipped config still goes through the op (same stub, default args: the op's own argv)
+    let w = World::new("native-default");
+    let dir = w.stub_dir("default", "if [ \"$3\" = \"--json\" ]; then printf '{\"count\":3}'; else printf '{\"count\":0}'; fi");
+    let out = w.child_stop_path(&dir, &[]);
+    assert_eq!(native_verdict(&w, &out), "none", "{out}");
+}
