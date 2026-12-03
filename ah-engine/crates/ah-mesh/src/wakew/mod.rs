@@ -614,7 +614,8 @@ impl Run<'_> {
 pub fn run(rest: &[String]) -> i32 {
     // SAFETY: getppid(2) takes no arguments and cannot fail.
     let start_ppid = unsafe { libc::getppid() };
-    let env: crate::meshw::ident::Env = std::env::vars().collect();
+    // `vars_os` + UTF-8 filter: a non-UTF-8 entry is skipped, never a panic
+    let env: crate::meshw::ident::Env = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect();
     // the settings chain reads the whole environment (the Monitor's, not an allowlisted copy)
     let home = env.get(defaults::env_name("home")).or_else(|| env.get(defaults::env_name("home_alt"))).cloned().unwrap_or_default();
     let st = Settings { home, env: env.clone() };
