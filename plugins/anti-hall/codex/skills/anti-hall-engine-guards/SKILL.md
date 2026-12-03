@@ -11,7 +11,7 @@ What the automatic guards check and how to read a block.
 
 | Verb | What it does | Roles |
 |---|---|---|
-| `ah-engine check` | `<name>` Run one built-in check in-process on a hook payload from stdin (used by the parity harness) | main, codex, workspace, subagent |
+| `ah-engine check` | `<name>` Run one built-in check in-process on a hook payload from stdin, the way the hook path runs it... | main, codex, workspace, subagent |
 | `ah-engine gen-hooks` | `--host claude\|codex [--kind hooks\|registry\|list\|map]` Print a file generated from the dispatch table (D87): the thin hooks.json (one trigger per... | main, codex, workspace, subagent |
 | `ah-engine hook` | `[--fallback <hook.js>] \| --event <Event> [--tool <Tool>] [--host claude\|codex] [--fallback-map <file>]` The hook client: read one hook payload from stdin, ask the daemon, print the answer; falls back... | main, codex, workspace, subagent |
 
