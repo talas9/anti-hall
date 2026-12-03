@@ -10,12 +10,16 @@ function fixture(t) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-cache-sync-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const paths = { cacheRoot: path.join(home, 'cache'), pluginSrcDir: path.join(home, 'source') };
+  const previousState = process.env.AH_CACHE_TEST_STATE;
+  process.env.AH_CACHE_TEST_STATE = path.join(home, 'state');
+  t.after(() => { if (previousState === undefined) delete process.env.AH_CACHE_TEST_STATE; else process.env.AH_CACHE_TEST_STATE = previousState; });
   fs.mkdirSync(paths.cacheRoot);
   fs.mkdirSync(path.join(paths.pluginSrcDir, 'engine/defaults'), { recursive: true });
   fs.mkdirSync(path.join(paths.pluginSrcDir, 'engine/logic/lib'), { recursive: true });
-  fs.writeFileSync(path.join(paths.pluginSrcDir, 'engine/defaults/engine.toml'), '[updater.owner_paths]\nvalue = ["engine/defaults", "web.toml"]\n[updater.defaults_path]\nvalue = "engine/defaults"\n[updater.defaults_manifest]\nvalue = "engine/defaults.pristine/index.sha256"\n');
-  fs.writeFileSync(path.join(paths.pluginSrcDir, 'engine/defaults/routine.toml'), '[routine.release_owned_trees]\nvalue = ["engine/logic", "engine/defaults.pristine"]\n');
+  fs.writeFileSync(path.join(paths.pluginSrcDir, 'engine/defaults/engine.toml'), '[env.dir]\nvalue = \"AH_CACHE_TEST_STATE\"\n[rollback.bin_dir]\nvalue = \"bin\"\n[install.member_engine]\nvalue = \"ah-engine\"\n[updater.retired_label]\nvalue = \"plugin-update\"\n[updater.missing_engine_warning]\nvalue = \"native install check skipped: engine binary is absent\"\n[updater.owner_paths]\nvalue = ["engine/defaults", "web.toml"]\n[updater.defaults_path]\nvalue = "engine/defaults"\n[updater.defaults_manifest]\nvalue = "engine/defaults.pristine/index.sha256"\n');
+  fs.writeFileSync(path.join(paths.pluginSrcDir, 'engine/defaults/routine.toml'), '[routine.retired_dir]\nvalue = \"retired\"\n[routine.release_owned_trees]\nvalue = ["engine/logic", "engine/defaults.pristine"]\n');
   fs.writeFileSync(path.join(paths.pluginSrcDir, 'engine/logic/lib/current.js'), 'current');
+  fs.writeFileSync(path.join(paths.pluginSrcDir, 'engine/install-check.toml'), '[install.doctor_args]\nvalue = [\"doctor\", \"--install-check\"]\n');
   return paths;
 }
 
@@ -32,7 +36,8 @@ test('same-version cache repair removes dropped release files and retains owner 
   assert.equal(fs.existsSync(path.join(installed, 'engine/logic/lib/dropped.js')), false);
   assert.equal(fs.readFileSync(path.join(installed, 'engine/defaults/local.toml'), 'utf8'), 'owner edits');
   assert.equal(fs.readFileSync(path.join(installed, 'web.toml'), 'utf8'), 'owner web');
-  assert.equal(fs.existsSync(path.join(result.previous, 'engine/logic/lib/dropped.js')), true);
+  assert.equal(fs.existsSync(path.join(result.retired, 'engine/logic/lib/dropped.js')), true);
+  assert.equal(fs.readdirSync(paths.cacheRoot).some((name) => name.endsWith('.previous')), false);
 });
 
 test('copy failure leaves the previous cache tree available', (t) => {
@@ -116,4 +121,56 @@ test('pristine-identical defaults upgrade while new files and owner edits surviv
   assert.equal(fs.readFileSync(path.join(installed, 'engine/defaults/released.toml'), 'utf8'), 'new release');
   assert.equal(fs.readFileSync(path.join(installed, 'engine/defaults/new.toml'), 'utf8'), 'new file');
   assert.equal(fs.readFileSync(path.join(installed, 'engine/defaults/edited.toml'), 'utf8'), 'owner edit');
+});
+
+
+test('cache update with no native engine succeeds and reports the skipped install check', (t) => {
+  const paths = fixture(t);
+  const result = syncCache(paths, '1.0.0');
+  assert.equal(result.synced, true, result.reason);
+  assert.deepEqual(result.warnings, ['native install check skipped: engine binary is absent']);
+});
+
+test('a user skill under an owned tree is kept in retired after replacement', (t) => {
+  const paths = fixture(t);
+  const routine = path.join(paths.pluginSrcDir, 'engine/defaults/routine.toml');
+  fs.writeFileSync(routine, fs.readFileSync(routine, 'utf8').replace('"engine/logic",', '"skills", "engine/logic",'));
+  const installed = path.join(paths.cacheRoot, '1.0.0');
+  fs.cpSync(paths.pluginSrcDir, installed, { recursive: true });
+  fs.mkdirSync(path.join(installed, 'skills/my-skill'), { recursive: true });
+  fs.writeFileSync(path.join(installed, 'skills/my-skill/SKILL.md'), 'user skill');
+  const result = syncCache(paths, '1.0.0', undefined, () => {});
+  assert.equal(result.synced, true, result.reason);
+  assert.equal(fs.existsSync(path.join(installed, 'skills/my-skill/SKILL.md')), false);
+  assert.equal(fs.readFileSync(path.join(result.retired, 'skills/my-skill/SKILL.md'), 'utf8'), 'user skill');
+});
+
+
+test('retirement copy failure leaves the live tree unchanged', (t) => {
+  const paths = fixture(t);
+  const installed = path.join(paths.cacheRoot, '1.0.0');
+  fs.cpSync(paths.pluginSrcDir, installed, { recursive: true });
+  fs.writeFileSync(path.join(installed, 'engine/logic/lib/current.js'), 'previous');
+  fs.writeFileSync(path.join(installed, 'engine/logic/lib/dropped.js'), 'user work');
+  const broken = Object.create(fs);
+  broken.cpSync = (from, to, options) => {
+    if (to.includes(path.join('state', 'retired'))) throw new Error('retirement unavailable');
+    return fs.cpSync(from, to, options);
+  };
+  const result = syncCache(paths, '1.0.0', broken, () => {});
+  assert.equal(result.synced, false);
+  assert.match(result.reason, /retirement unavailable/);
+  assert.equal(fs.readFileSync(path.join(installed, 'engine/logic/lib/current.js'), 'utf8'), 'previous');
+  assert.equal(fs.readFileSync(path.join(installed, 'engine/logic/lib/dropped.js'), 'utf8'), 'user work');
+});
+
+
+test('cache verification uses release arguments despite preserved old defaults', (t) => {
+  const paths = fixture(t);
+  fs.appendFileSync(path.join(paths.pluginSrcDir, 'engine/defaults/engine.toml'), '[install.doctor_args]\nvalue = ["doctor", "--check"]\n[env.plugin_root]\nvalue = "AH_ENGINE_PLUGIN_ROOT"\n[updater.run_timeout_s]\nvalue = 10\n');
+  const bin = path.join(process.env.AH_CACHE_TEST_STATE, 'bin/ah-engine');
+  fs.mkdirSync(path.dirname(bin), { recursive: true });
+  fs.writeFileSync(bin, '#!/bin/sh\n[ "$1 $2" = "doctor --install-check" ]\n', { mode: 0o755 });
+  const result = syncCache(paths, '1.0.0');
+  assert.equal(result.synced, true, result.reason);
 });

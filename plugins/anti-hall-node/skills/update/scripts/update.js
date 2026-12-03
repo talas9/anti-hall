@@ -358,7 +358,8 @@ function syncCache(paths, newVersion, fsImpl, verify) {
     catch (e) { if (e.code !== 'ENOENT') throw e; }
     // The release declares which paths users edit and which directories it owns.
     const configValue = (file, key) => {
-      const text = f.readFileSync(path.join(paths.pluginSrcDir, 'engine', 'defaults', file), 'utf8');
+      const relative = key === 'install.doctor_args' ? ['engine', 'install-check.toml'] : ['engine', 'defaults', file];
+      const text = f.readFileSync(path.join(paths.pluginSrcDir, ...relative), 'utf8');
       const section = text.split('[' + key + ']')[1];
       if (!section) throw new Error('missing release ownership setting ' + key);
       const value = section.match(/^value\s*=\s*(.+)$/m);
@@ -379,10 +380,17 @@ function syncCache(paths, newVersion, fsImpl, verify) {
       const pristine = path.join(target, path.dirname(defaultsManifest), relative);
       try { return f.readFileSync(pristine).equals(f.readFileSync(path.join(target, name))); } catch (e) { if (e.code !== 'ENOENT') throw e; return false; }
     };
+    const value = (key) => configValue('engine.toml', key);
+    const state = process.env[value('env.dir')] || path.join(os.homedir(), value('paths.base_dir'), value('paths.state_dir'));
+    const warnings = [];
     const doctor = verify || ((root) => {
-      const value = (key) => configValue('engine.toml', key);
-      const state = process.env[value('env.dir')] || path.join(os.homedir(), value('paths.base_dir'), value('paths.state_dir'));
       const engine = path.join(state, value('rollback.bin_dir'), value('install.member_engine'));
+      try { f.statSync(engine); }
+      catch (e) {
+        if (e.code !== 'ENOENT') throw e;
+        warnings.push(value('updater.missing_engine_warning'));
+        return;
+      }
       const result = spawnSync(engine, value('install.doctor_args'), {
         env: { ...process.env, [value('env.plugin_root')]: root },
         encoding: 'utf8', timeout: value('updater.run_timeout_s') * 1000,
@@ -418,7 +426,7 @@ function syncCache(paths, newVersion, fsImpl, verify) {
     const changed = shipped.filter((name) => (!under(name, owner) || !installed.includes(name) || unchangedDefault(name)) && (!installed.includes(name) || !same(paths.pluginSrcDir, target, name)));
     if (installed.length && !extra.length && !changed.length) {
       doctor(target);
-      return { synced: false, reason: 'cache already has verified ' + newVersion, extraFiles: [] };
+      return { synced: false, reason: 'cache already has verified ' + newVersion, extraFiles: [], warnings };
     }
     stage = f.mkdtempSync(target + '.');
     f.cpSync(paths.pluginSrcDir, stage, { recursive: true, verbatimSymlinks: true });
@@ -434,13 +442,26 @@ function syncCache(paths, newVersion, fsImpl, verify) {
       throw new Error('staged plugin verification failed, extra files: ' + stagedExtra.join(', '));
     }
     doctor(stage);
+    let retired;
+    if (extra.length) {
+      const retiredBase = path.join(state, configValue('routine.toml', 'routine.retired_dir'));
+      f.mkdirSync(retiredBase, { recursive: true });
+      retired = f.mkdtempSync(path.join(retiredBase, value('updater.retired_label') + '.'));
+      for (const name of extra) {
+        const destination = path.join(retired, name);
+        f.mkdirSync(path.dirname(destination), { recursive: true });
+        // Keep the live copy intact until activation, including across filesystems.
+        f.cpSync(path.join(target, name), destination, { verbatimSymlinks: true });
+      }
+    }
     if (installed.length) {
       previous = stage + '.previous';
       f.renameSync(target, previous);
     }
     try { f.renameSync(stage, target); }
     catch (e) { if (previous) f.renameSync(previous, target); throw e; }
-    return { synced: true, reason: 'verified ' + newVersion, extraFiles: extra, previous };
+    if (previous) f.rmSync(previous, { recursive: true });
+    return { synced: true, reason: 'verified ' + newVersion, extraFiles: extra, retired, warnings };
   } catch (e) {
     return { synced: false, reason: 'copy failed: ' + (e && e.message), staging: stage };
   }
@@ -3460,6 +3481,7 @@ function runUpdate(opts) {
         cacheSynced: cache.synced,
         cacheExtraFiles: cache.extraFiles || [],
         cacheVerification: cache.reason,
+        cacheWarnings: cache.warnings || [],
         ingestHeal,
         reconcile,
         fold,
@@ -3518,6 +3540,7 @@ function runUpdate(opts) {
       cacheSynced: cache.synced,
       cacheExtraFiles: cache.extraFiles || [],
       cacheVerification: cache.reason,
+        cacheWarnings: cache.warnings || [],
       ingestHeal,
       reconcile,
       fold,
@@ -3701,6 +3724,7 @@ function renderHuman(status, changelog) {
   lines.push('  latest:    ' + (status.latest || '(unknown)'));
   lines.push('  updated:   ' + status.updated + (status.cacheSynced ? ' (cache synced)' : ''));
   if (status.cacheVerification) lines.push('  cache verification: ' + status.cacheVerification);
+  for (const warning of status.cacheWarnings || []) lines.push('  ' + warning);
   if (status.cacheExtraFiles && status.cacheExtraFiles.length) lines.push('  extra installed files: ' + status.cacheExtraFiles.join(', '));
   lines.push('  action:    ' + status.action);
   if (status.reconcile && status.reconcile.attempted) {

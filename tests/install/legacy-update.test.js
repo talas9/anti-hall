@@ -98,3 +98,44 @@ test('legacy owner overlay keeps new files and upgrades pristine-identical defau
   assert.equal(fs.readFileSync(path.join(candidate, 'engine/defaults/edited.toml'), 'utf8'), 'owner edit');
   assert.equal(fs.readFileSync(path.join(candidate, 'engine/defaults/new.toml'), 'utf8'), 'new file');
 });
+
+
+function liveKit(f) {
+  const kit = path.join(f.home, '.anti-hall/ah-engine-live');
+  fs.mkdirSync(path.join(kit, 'state'), { recursive: true });
+  fs.mkdirSync(path.join(kit, 'bundle/plugin/engine/defaults'), { recursive: true });
+  fs.writeFileSync(path.join(kit, 'state/live.json'), '{}');
+  fs.writeFileSync(path.join(kit, 'bundle/ah-engine'), f.old, { mode: 0o755 });
+  fs.writeFileSync(path.join(kit, 'go-live.sh'), '#!/bin/sh\nkit=$(dirname "$0")\ncp "$kit/bundle/ah-engine" "$HOME/.anti-hall/ah-engine/bin/ah-engine"\n');
+  return kit;
+}
+
+test('legacy forward live update invokes the native tree transaction', (t) => {
+  const f = fixture(t);
+  liveKit(f);
+  const result = f.run('#!/bin/sh\ncase "$1" in version) echo 2.0.0 ;; update) printf "%s\\n" "$*" >> "$HOME/native.calls" ;; doctor) [ "$2" = --install-check ] ;; esac\n');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const calls = fs.readFileSync(path.join(f.home, 'native.calls'), 'utf8');
+  assert.match(calls, /update --from-local .* --tree .* --yes/);
+});
+
+test('legacy live rollback permits a downgrade in its native tree transaction', (t) => {
+  const f = fixture(t);
+  const kit = liveKit(f);
+  const previous = path.join(kit, 'bundle.pre-update-1');
+  fs.cpSync(path.join(kit, 'bundle'), previous, { recursive: true });
+  fs.writeFileSync(path.join(previous, 'ah-engine'), '#!/bin/sh\ncase "$1" in version) echo 0.9.0 ;; update) printf "%s\\n" "$*" >> "$HOME/native.calls"; case " $* " in *" --force "*) exit 0 ;; *) exit 1 ;; esac ;; doctor) [ "$2" = --install-check ] ;; esac\n', { mode: 0o755 });
+  const result = spawnSync('sh', [script, '--config', config, '--rollback', '--yes', '--no-restart'], {
+    env: { ...process.env, HOME: f.home, AH_WRAPPER_TEST: '1' }, encoding: 'utf8', timeout: 30000,
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(fs.readFileSync(path.join(f.home, 'native.calls'), 'utf8'), /--yes --force/);
+});
+
+
+test('legacy plain update gates on the scoped install check', (t) => {
+  const f = fixture(t);
+  const result = f.run('#!/bin/sh\ncase "$1" in version) echo 2.0.0 ;; doctor) printf "%s\\n" "$*" > "$HOME/doctor.call"; [ "$2" = --install-check ] ;; esac\n');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(fs.readFileSync(path.join(f.home, 'doctor.call'), 'utf8').trim(), 'doctor --install-check');
+});

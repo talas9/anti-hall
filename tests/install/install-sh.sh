@@ -19,9 +19,10 @@ AH_ENGINE_PLUGIN_ROOT=$plug; export AH_ENGINE_PLUGIN_ROOT
 mkdir -p "$plug/hooks" "$plug/engine"
 cp "$src/hooks/install.sh" "$plug/hooks/"
 cp -R "$src/engine/defaults" "$plug/engine/"
+cp "$src/engine/install-check.toml" "$plug/engine/"
 ver=9.8.7; triple=x86_64-unknown-linux-gnu; name=ah-engine-v$ver-$triple
 mkdir -p "$tmp/pkg/$name" "$tmp/www/ah-engine-v$ver"
-printf '#!/bin/sh\necho %s\n' "$ver" >"$tmp/pkg/$name/ah-engine"
+printf '#!/bin/sh\nif [ "${1:-}" = doctor ]; then printf "%%s\\n" "$*" >>"$HOME/engine-checks"; [ "${2:-}" = --install-check ]; exit $?; fi\necho %s\n' "$ver" >"$tmp/pkg/$name/ah-engine"
 printf '#!/bin/sh\necho "$@" >>"$HOME/hook-calls"\n' >"$tmp/pkg/$name/ah-hook"
 chmod 755 "$tmp/pkg/$name/ah-engine" "$tmp/pkg/$name/ah-hook"
 tar -czf "$tmp/www/ah-engine-v$ver/$name.tar.gz" -C "$tmp/pkg" "$name"
@@ -71,11 +72,16 @@ t_hook_mode_hands_the_call_to_an_installed_client() {
 }
 t_download_installs_both_binaries() {
   newhome dl; write_lock "$good"
+  # Reproduce an owner-preserved engine.toml predating the new install flag.
+  cp "$plug/engine/defaults/engine.toml" "$tmp/release-engine.toml"
+  awk '$0 == "[install.check_flag]" { skip = 1; next } skip && /^\[/ { skip = 0 } !skip { print }' "$tmp/release-engine.toml" >"$plug/engine/defaults/engine.toml"
   out=$(env_t sh "$plug/hooks/install.sh" --download 2>&1); rc=$?
   [ "$rc" = 0 ] && printf '%s' "$out" | grep -q "installed ah-engine $ver" || return 1
   [ "$("$st/bin/ah-engine")" = "$ver" ] && [ -x "$st/bin/ah-hook" ] || return 1
   set -- $(cat "$st/bootstrap.installed")
   [ "$1 $2" = "$ver $good" ] && [ "$3" = "$(sha "$st/bin/ah-engine")" ] && [ "$4" = "$(sha "$st/bin/ah-hook")" ] || return 1
+  cp "$tmp/release-engine.toml" "$plug/engine/defaults/engine.toml"
+  grep -q '^doctor --install-check$' "$HOME/engine-checks" || return 1
   grep -q 'integrity record' "$HOME/hook-calls"   # the new client was asked to record the expected sha256
 }
 t_download_restores_binaries_and_marker_when_doctor_fails() {

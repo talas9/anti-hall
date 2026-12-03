@@ -72,8 +72,13 @@ per_page=$(num list_per_page 30); t_conn=$(num connect_timeout_s 10); t_dl=$(num
 t_git=$(num git_timeout_s 240); t_live=$(num go_live_timeout_s 600); max_bytes=$(num max_download_bytes 134217728)
 auto_interval=$(num auto_interval_s 86400)
 launcher_bin=$(cfg launcher_bin); selftest_s=$(num launcher_selftest_timeout_s 20)
-doctor_args=$(cfg doctor_args); owner_paths=$(cfg owner_paths)
-native_deploy_args=$(cfg native_deploy_args); native_rollback_args=$(cfg native_rollback_args)
+# The release bootstrap stays current even when owner defaults retain older doctor arguments.
+release_check=$proot/engine/install-check.toml
+[ -f "$release_check" ] || release_check=$proot/../anti-hall/engine/install-check.toml
+release_value() { awk -v want="[$1]" '$0 == want { active = 1; next } active && /^\[/ { exit } active && /^value[[:space:]]*=/ { sub(/^[^=]*= */, ""); gsub(/[][",]/, ""); print; exit }' "$release_check" 2>/dev/null; }
+doctor_args=$(release_value install.doctor_args)
+owner_paths=$(cfg owner_paths)
+native_deploy_args=$(cfg native_deploy_args); native_rollback_args=$(cfg native_rollback_args); native_restore_args=$(release_value routine.flag_force)
 defaults_path=$(cfg defaults_path); defaults_manifest=$(cfg defaults_manifest)
 case "$selftest_s" in 0) selftest_s=20 ;; esac
 if [ "$test_mode" -eq 1 ]; then
@@ -293,7 +298,7 @@ if [ "$do_rollback" -eq 1 ]; then
     mv "$kit/bundle" "$kit/bundle.pre-rollback-$ts" || fail "cannot move the current bundle aside ($kit/bundle)" "$(unchanged)" "check that you can write in $kit, then run ah-update.sh --rollback again"
     mv "$prev" "$kit/bundle" || { mv "$kit/bundle.pre-rollback-$ts" "$kit/bundle"; fail "cannot restore $prev as the live bundle" "rolled back: the bundle that was current is back in place at $kit/bundle" "check that you can write in $kit, then run ah-update.sh --rollback again"; }
     native_installed=0
-  if [ -n "$native_deploy_args" ] && AH_ENGINE_PLUGIN_ROOT=$kit/bundle/plugin blim "$tmp/native-deploy.out" "$t_live" "$kit/bundle/ah-engine" $native_deploy_args "$kit/bundle" --engine-bin "$kit/bundle/ah-engine" --tree "$kit/bundle/plugin" --yes; then native_installed=1; fi
+  if [ -n "$native_deploy_args" ] && AH_ENGINE_PLUGIN_ROOT=$kit/bundle/plugin blim "$tmp/native-deploy.out" "$t_live" "$kit/bundle/ah-engine" $native_deploy_args "$kit/bundle" --engine-bin "$kit/bundle/ah-engine" --tree "$kit/bundle/plugin" --yes $native_restore_args; then native_installed=1; fi
   if [ "$native_installed" -ne 1 ] || ! blim "$tmp/golive.out" "$t_live" sh "$kit/go-live.sh" "$live_select" || ! AH_ENGINE_PLUGIN_ROOT=$kit/bundle/plugin blim "$tmp/doctor.out" "$run_s" "$bin" $doctor_args; then
     if [ "$native_installed" -eq 1 ]; then
       AH_ENGINE_PLUGIN_ROOT=$kit/bundle/plugin blim "$tmp/native-restore.out" "$t_live" "$kit/bundle/ah-engine" $native_rollback_args || say "native install rollback failed: $(tail -3 "$tmp/native-restore.out")"
@@ -560,7 +565,12 @@ if [ "$live" -eq 1 ]; then
   fi
   mv "$kit/bundle" "$kit/bundle.pre-update-$ts" || fail "cannot move the current bundle ($kit/bundle) aside" "$(unchanged)" "check that you can write in $kit, then run again"
   mv "$stage" "$kit/bundle" || { mv "$kit/bundle.pre-update-$ts" "$kit/bundle"; fail "cannot put the new bundle ($stage) in place" "rolled back: the bundle that was current is back in place at $kit/bundle" "check that you can write in $kit, then run again"; }
-  if ! blim "$tmp/golive.out" "$t_live" sh "$kit/go-live.sh" "$live_select" || ! AH_ENGINE_PLUGIN_ROOT=$kit/bundle/plugin blim "$tmp/doctor.out" "$run_s" "$bin" $doctor_args; then
+  native_installed=0
+  if [ -n "$native_deploy_args" ] && AH_ENGINE_PLUGIN_ROOT=$kit/bundle/plugin blim "$tmp/native-deploy.out" "$t_live" "$kit/bundle/ah-engine" $native_deploy_args "$kit/bundle" --engine-bin "$kit/bundle/ah-engine" --tree "$kit/bundle/plugin" --yes; then native_installed=1; fi
+  if [ "$native_installed" -ne 1 ] || ! blim "$tmp/golive.out" "$t_live" sh "$kit/go-live.sh" "$live_select" || ! AH_ENGINE_PLUGIN_ROOT=$kit/bundle/plugin blim "$tmp/doctor.out" "$run_s" "$bin" $doctor_args; then
+    if [ "$native_installed" -eq 1 ]; then
+      AH_ENGINE_PLUGIN_ROOT=$kit/bundle/plugin blim "$tmp/native-restore.out" "$t_live" "$kit/bundle/ah-engine" $native_rollback_args || say "native install rollback failed: $(tail -3 "$tmp/native-restore.out")"
+    fi
     tail -8 "$tmp/golive.out" >&2
     mv "$kit/bundle" "$kit/bundle.failed-$ts"; mv "$kit/bundle.pre-update-$ts" "$kit/bundle"
     # Reapply the previous bundle so the external live-kit installer restores its managed roots too.

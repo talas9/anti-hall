@@ -41,6 +41,8 @@ toml_value() { # toml_value FILE KEY
   ' "$1"
 }
 c() { toml_value "$cfg" "$1"; }
+# Release-owned bootstrap configuration is regenerated from the shipped defaults.
+v() { toml_value "$root/engine/install-check.toml" "$1"; }
 m() { toml_value "$msgs" "$1"; }
 
 base=$HOME/$(c paths.base_dir)
@@ -321,7 +323,7 @@ rollback_install() {
   published_engine=0; published_hook=0; published_marker=0
 }
 verify_install() {
-  env "$(c env.plugin_root)=$root" "$bindir/$engine_name" "$(c launcher.cli_doctor_verb)" --check >>"$log" 2>&1
+  env "$(c env.plugin_root)=$root" "$bindir/$engine_name" "$(v launcher.cli_doctor_verb)" "$(v install.check_flag)" >>"$log" 2>&1
 }
 
 # the thin client owns install and update once it is installed
