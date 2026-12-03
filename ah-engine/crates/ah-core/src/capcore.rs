@@ -165,6 +165,7 @@ fn build_wrapper_grammar() -> shellwords::Grammar {
                     let count = |k: &str| r.get(k).and_then(|v| v.as_integer()).and_then(|v| usize::try_from(v).ok()).unwrap_or_default();
                     let flag = |k: &str| r.get(k).and_then(|v| v.as_bool()).unwrap_or_default();
                     let row = shellwords::WrapperRow {
+                        privileged: flag("privileged"),
                         short_flag: one("short_flag"),
                         short_req: one("short_req"),
                         short_opt: one("short_opt"),

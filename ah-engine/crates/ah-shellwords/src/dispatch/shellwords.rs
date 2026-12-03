@@ -1202,6 +1202,8 @@ enum OptClass {
 /// One row of `shell.wrapper_grammar`: the option grammar of one command that runs another command.
 #[derive(Default, Clone, Debug)]
 pub struct WrapperRow {
+    /// Whether this wrapper changes the inner command's privilege.
+    pub privileged: bool,
     /// Letters of the short options without a value.
     pub short_flag: String,
     /// Letters of the short options that take the attached rest or else the next word.
@@ -1844,6 +1846,7 @@ fn command_at<'a>(group: &'a [(String, bool, String)], cfg: &Cfg, more: &mut Fou
     let multi = parsed.cands.len() > 1;
     let mut commands = Vec::new();
     for cand in parsed.cands {
+        let privileged = cand.chain.iter().any(|name| grammar.rows.get(name).is_some_and(|row| row.privileged));
         more.opt_skips += cand.opts.iter().filter(|o| o.val_idx.is_some()).count();
         // #969: a plain word the row types (`timeout banana ..`) that is not of that type is no well-formed wrapper
         let mut taken = 0;
@@ -1868,7 +1871,7 @@ fn command_at<'a>(group: &'a [(String, bool, String)], cfg: &Cfg, more: &mut Fou
             };
             let codes = cand.splits.into_iter().map(|code| if tail.is_empty() { code } else { format!("{code} {tail}") }).collect::<Vec<_>>();
             // a payload joined with the argv that trails it (`env -S 'sudo' -u bob touch x`) is no clean reading of one command either
-            if multi || !tail.is_empty() {
+            if privileged || multi || !tail.is_empty() {
                 more.wrapper_split_amb.extend(codes.iter().cloned());
             }
             more.wrapper_splits.extend(codes);
@@ -1884,8 +1887,8 @@ fn command_at<'a>(group: &'a [(String, bool, String)], cfg: &Cfg, more: &mut Fou
         let read = group.iter().skip(cand.idx).map(|(w, ..)| w.as_str()).collect::<Vec<_>>().join(" ");
         more.command_reads.push(read.clone());
         // #969: a wrapper that parses to ONE candidate runs exactly that command, which takes the verdict it would get on its own;
-        // only a real ambiguity (several candidates) makes each reading one that must pass as a plain read
-        if multi {
+        // privileged wrappers and real ambiguity require each reading to pass as a plain read
+        if privileged || multi {
             more.wrapper_reads.push(read);
         }
         if !commands.contains(&(word, cand.idx)) {
@@ -2112,6 +2115,7 @@ pub fn normalise(cmd: &str, cfg: &Cfg) -> Option<Normalised> {
             match once(&code, cfg, 1) {
                 Some((m, _)) => {
                     n.wrapper_unsure |= m.wrapper_unsure;
+                    n.wrapper_reads.extend(m.wrapper_reads);
                     n.wrapper_forks += m.wrapper_forks;
                     // #969: only a split that is ambiguous (its own parse forked, or the wrapper that made it) or runs several commands
                     // (`env -S 'x.sh; touch y'`) must pass its commands as plain reads; one clean reading takes the verdict of the command it wraps, as the bare form does
@@ -2786,6 +2790,29 @@ mod tests {
         assert!(id("ah-engine/test.sh", &repo, 0).is_none(), "off");
         assert!(script_identity("ah-engine/test.sh", std::slice::from_ref(&repo), None, 100, "").is_none(), "off without the marker");
         std::fs::remove_dir_all(&root).unwrap(); // keep: this test's own scratch dir
+    }
+
+    #[test]
+    fn privilege_is_a_row_property_and_survives_chains_and_split_payloads() {
+        let mut cfg = cfg();
+        cfg.cmd_wrappers = vec!["priv".into(), "plain".into(), "split".into()];
+        cfg.wrapper_split_append = vec!["split".into()];
+        cfg.wrapper_grammar = Some(std::sync::Arc::new(Grammar {
+            rows: [
+                ("priv".into(), WrapperRow { privileged: true, ..WrapperRow::default() }),
+                ("plain".into(), WrapperRow::default()),
+                ("split".into(), WrapperRow { short_split: "S".into(), ..WrapperRow::default() }),
+            ].into(),
+            max_cands: 4,
+            max_depth: 8,
+        }));
+        for command in ["priv touch x", "plain priv touch x", "priv split -S 'touch x'", "split -S 'priv touch x'"] {
+            let parsed = normalise(command, &cfg).expect(command);
+            assert!(parsed.wrapper_reads.iter().any(|read| read == "touch x"), "{command}");
+        }
+        for command in ["plain touch x", "split -S 'touch x'"] {
+            assert!(normalise(command, &cfg).expect(command).wrapper_reads.is_empty(), "{command}");
+        }
     }
 
     #[test]
