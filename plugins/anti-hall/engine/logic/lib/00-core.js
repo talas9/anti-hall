@@ -2188,6 +2188,7 @@ function wrapperOptionEnd(words, i, raws, wrapperNames, prefixes, stopAtSplit) {
       if (out.overflow) return;
       const row = g.rows.has(st.name) ? g.rows.get(st.name) : null;
       st.i = wgSkipRedirs(rw, st.i);
+      if (stopAtSplit && g.splitAppend.indexOf(st.name) >= 0 && st.acc.splits.length) { emit(st, st.i); return; }
       if (st.i >= ws.length) { if (finish(st, ws.length)) return; continue; }
       const w = ws[st.i];
       if (!st.optsDone) {
@@ -2200,7 +2201,6 @@ function wrapperOptionEnd(words, i, raws, wrapperNames, prefixes, stopAtSplit) {
         }
         const s = option(st, row);
         if (s.r === 'done') {
-          if (stopAtSplit && g.splitAppend.indexOf(st.name) >= 0 && st.acc.splits.length) { emit(st, Math.min(st.i, ws.length)); return; }
           continue;
         }
         if (s.r === 'unsure') {
