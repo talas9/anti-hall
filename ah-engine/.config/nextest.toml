@@ -70,8 +70,6 @@ not (test(/parity/) | test(/matches_node|match_node|_node_answer|node_silence|wh
 | test(session_end_mcp_reaper_script_matches_the_compiled_port)
 | test(=e2e::concurrent_cold_starts_spawn_one_daemon) | test(=e2e::stale_socket_and_dead_lock_are_recovered)
 | test(=e2e::cold_start_denies_and_stays_resident) | test(=e2e::older_client_does_not_restart_newer_daemon)
-| test(=gitcheck::a_block_is_exit_2_with_the_reason_on_stderr) | test(=gitcheck::gh_text_values_are_data_not_commands)
-| test(=gitcheck::the_override_hint_names_the_configured_plugin_root)
 | test(/^transcript_scan_peak::/) | test(/^lane_waste::a_depth_limited_whole_disk_search/)
 | test(=task_reader_open_set::the_consumers_of_the_task_reader_never_decide_less_than_the_base))
 '''
