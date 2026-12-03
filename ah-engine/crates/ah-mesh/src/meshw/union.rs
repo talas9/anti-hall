@@ -78,7 +78,8 @@ pub fn provenance_of(st: &crate::checks::git::util::Settings) -> bool {
 /// [`provenance_of`] for a read no request drives (the engine's own reconcile, live and wake probes): the settings file under `home`
 /// and this process's environment, which are that read's own settings.
 pub fn provenance_of_process(home: &Path) -> bool {
-    let env: HashMap<String, String> = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect();
+    // the allowlisted environment (the setting's own variable `ANTIHALL_DEVSWARM_NOISE_PROVENANCE` and the plugin root are on `request_env.allow`)
+    let env = crate::reqenv::RequestEnv::capture().to_map();
     provenance_of(&crate::checks::git::util::Settings { home: home.to_string_lossy().into_owned(), env })
 }
 
@@ -586,6 +587,15 @@ mod tests {
         let c = std::ffi::CString::new(p.to_string_lossy().as_bytes()).unwrap();
         // SAFETY: `c` is a NUL-terminated path that outlives the call; mkfifo only creates the node.
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0, "mkfifo");
+    }
+
+    #[test]
+    fn the_process_provenance_reads_the_settings_file_under_the_home() {
+        let dir = scratch("prov");
+        assert!(provenance_of_process(&dir), "no settings file: the default is on");
+        std::fs::create_dir_all(dir.join(".anti-hall")).unwrap();
+        std::fs::write(dir.join(".anti-hall/settings.json"), r#"{"devswarm":{"noiseProvenance":false}}"#).unwrap();
+        assert!(!provenance_of_process(&dir), "the file's off reads as off");
     }
 
     #[test]

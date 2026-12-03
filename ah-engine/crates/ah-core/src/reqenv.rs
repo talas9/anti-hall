@@ -96,7 +96,8 @@ impl RequestEnv {
     /// A process with no usable `HOME` (unset or empty) is incomplete too: Node falls back to the account's home
     /// directory there, which the engine does not read, so the checks must not evaluate against "no home".
     pub fn capture() -> RequestEnv {
-        RequestEnv::from_process_vars(std::env::vars().collect())
+        // `vars_os` + UTF-8 filter: a variable that is not UTF-8 is skipped, never a panic in a process that has none of the checks' use for it
+        RequestEnv::from_process_vars(std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect())
     }
 
     /// Whether this process's own environment sets `name`, unfiltered: the command line gate asks the markers of its own caller, which
