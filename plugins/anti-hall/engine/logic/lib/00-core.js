@@ -2165,7 +2165,7 @@ function wrapperOptionEnd(words, i, raws, wrapperNames, prefixes, stopAtSplit, d
       const c = cs[k], rest = cs.slice(k + 1).join(''), opt = '-' + c, cls = wgLetterClass(row, c);
       if (cls === null) return { r: 'unsure', name: opt };
       if (cls === 'flag') { st.acc.opts.push({ name: opt, valIdx: null, attached: null }); continue; }
-      if ((cls === 'amb' || (denyOptional && cls === 'req' && (row.repl_optional || '').indexOf(c) >= 0)) && rest === '') return { r: 'unsure', name: opt };
+      if ((cls === 'amb' || (denyOptional && (cls === 'opt' || cls === 'req') && (row.repl_optional || '').indexOf(c) >= 0)) && rest === '') return { r: 'unsure', name: opt };
       take(st, row, c, opt, cls, rest, st.i);
       return { r: 'done' };
     }

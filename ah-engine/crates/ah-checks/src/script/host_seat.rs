@@ -401,7 +401,7 @@ mod tests {
     /// The cap is 4 (`shell.wrapper_grammar_max_cands`).
     #[test]
     fn the_wrapper_option_grammar_reads_every_row_family_the_same_in_rust_and_in_the_script() {
-        use crate::dispatch::shellwords::{Word, wrapper_option_end};
+        use crate::dispatch::shellwords::{Word, wrapper_option_end_with};
         crate::defaults::init().unwrap();
         // (command line, index of the wrapper word, the readings)
         let rows: &[(&str, usize, &str)] = &[
@@ -475,7 +475,7 @@ mod tests {
             ("xargs -I X rm X", 0, "3 o=-I@2 r=X"),
             ("xargs -n1 -t rm", 0, "3 o=-n=1,-t"),
             ("xargs --max-args 1 rm", 0, "3 o=--max-args@2"),
-            ("xargs -i rm {}", 0, "3 o=-i@2 r=rm"),
+            ("xargs -i rm {}", 0, "2 o=-i ; 3 o=-i@2"),
             ("lockf -t 5 /tmp/f cmd", 0, "4 o=-t@2 p=3"),
             ("exec -a name cmd", 0, "3 o=-a@2"),
             ("command -v git", 0, "2 o=-v"),
@@ -516,14 +516,14 @@ mod tests {
         let parse = |g: &crate::dispatch::shellwords::Grammar, cmd: &str, i: usize| {
             let w = wg_words(cmd);
             let ws: Vec<Word> = w.iter().map(|(t, r)| Word { text: t, raw: r }).collect();
-            wg_json(&wrapper_option_end(&ws, i, g))
+            wg_json(&wrapper_option_end_with(&ws, i, g, None, false, &[], true))
         };
         let rust: Vec<Value> = rows.iter().map(|(c, i, _)| parse(&grammar, c, *i)).collect();
         let js_rows: Vec<Value> = rows
             .iter()
             .map(|(c, i, _)| {
                 let w = wg_words(c);
-                json!({"words": w.iter().map(|x| &x.0).collect::<Vec<_>>(), "raws": w.iter().map(|x| &x.1).collect::<Vec<_>>(), "i": i})
+                json!({"words": w.iter().map(|x| &x.0).collect::<Vec<_>>(), "raws": w.iter().map(|x| &x.1).collect::<Vec<_>>(), "i": i, "denyOptional": true})
             })
             .collect();
         let js = crate::script::call_fn("command", "wrapperGrammarCases", &json!({"rows": js_rows})).expect("wrapperGrammarCases answered");
@@ -595,8 +595,8 @@ mod tests {
         let names: Vec<String> = grammar.rows.keys().cloned().collect();
         let append: Vec<String> = crate::defaults::list("shell.wrapper_split_append").iter().map(|name| name.to_string()).collect();
         let rows = [
-            ("xargs -i rm {}", "3 o=-i@2 r=rm"),
-            ("xargs -i X rm X", "3 o=-i@2 r=X"),
+            ("xargs -i rm {}", "2 o=-i r={}"),
+            ("xargs -i X rm X", "2 o=-i r={}"),
             ("xargs -iX rm X", "2 o=-i=X r=X"),
             ("xargs --replace rm {}", "2 o=--replace r={}"),
             ("xargs --replace X rm X", "2 o=--replace r={}"),

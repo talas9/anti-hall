@@ -284,6 +284,7 @@ fn workdetect_wrapper_candidates_count_writes_and_hold_unknown_directories() {
         ("command -p nice -n 3 rm src/f{i}.js", true),
         ("sudo --mystery rm src/f{i}.js", true),
         ("sudo --x --y --z --q echo f{i}", true),
+        ("xargs -i sed -i s/a/b/ {}", true),
         ("xargs -n 1 sed -i s/a/b/", true),
         ("xargs --mystery sed -i s/a/b/", true),
         ("parallel -j 2 sed -i s/a/b/", true),

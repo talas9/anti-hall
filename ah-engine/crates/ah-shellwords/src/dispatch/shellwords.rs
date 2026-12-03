@@ -1305,7 +1305,7 @@ pub struct WrapperRow {
     pub post_split: Vec<String>,
     /// Options whose value is a replacement string.
     pub repl: Vec<String>,
-    /// Short replacement options whose no-value reading deny guards additionally retain.
+    /// Short replacement options for which deny guards retain both the no-value and next-word readings.
     pub repl_optional: String,
     /// The replacement string an option of `repl` declares when its value is empty or missing (xargs: `{}`).
     pub repl_default: String,
@@ -1617,7 +1617,7 @@ impl Walk<'_> {
             match k {
                 OptClass::Flag => st.acc.opts.push(WOpt { name: opt, val_idx: None, attached: None }),
                 OptClass::Amb if rest.is_empty() => return Step::Unsure(opt),
-                OptClass::Req if self.deny_optional && row.repl_optional.contains(c) && rest.is_empty() => return Step::Unsure(opt),
+                OptClass::Req | OptClass::Opt if self.deny_optional && row.repl_optional.contains(c) && rest.is_empty() => return Step::Unsure(opt),
                 _ => {
                     let i = st.i;
                     self.take(st, row, opt, k, Some(rest), i);
@@ -1816,8 +1816,8 @@ pub fn wrapper_option_end_in(ws: &[Word], i: usize, g: &Grammar, wrappers: Optio
     wrapper_option_end_with(ws, i, g, wrappers, stop_at_split, split_append, false)
 }
 
-// Deny scanners retain configured no-value replacement readings; the public option parser stays canonical.
-fn wrapper_option_end_with(
+/// Deny scanners may request both readings of a configured bare replacement option.
+pub fn wrapper_option_end_with(
     ws: &[Word],
     i: usize,
     g: &Grammar,

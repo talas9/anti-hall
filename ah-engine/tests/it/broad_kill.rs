@@ -89,6 +89,8 @@ fn table() -> Vec<(&'static str, Option<&'static str>)> {
         ("eval \"pkill node\"", Some(PATTERN)),
         ("echo $(pkill node)", Some(PATTERN)),
         ("sh <<'EOF'\npkill node\nEOF", Some(PATTERN)),
+        ("pgrep node | xargs -i kill {}", Some(LOOKUP)),
+        ("xargs -i pkill {}", Some(PATTERN)),
         ("echo node | xargs pkill", Some(PATTERN)),
         ("pkill -P 1 node", Some(PATTERN)),
         ("pkill -P", Some(PATTERN)),

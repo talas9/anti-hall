@@ -1963,6 +1963,8 @@ fn git_wrapper_grammar_checks_every_candidate_and_split_tail() {
         format!("sudo -u bob env -S 'git' {P} --force"),
         format!("env --split-string='git' {P} --force"),
         format!("xargs -I{{}} sudo -u bob git {P} --force"),
+        format!("echo b | xargs -i git {P} origin {{}}"),
+        format!(r#"xargs -i sh -c "git {P} --force origin main""#),
         "xargs -i git {} --force".to_string(),
         "xargs --replace git {} -f".to_string(),
         "xargs -iXX git XX --force".to_string(),

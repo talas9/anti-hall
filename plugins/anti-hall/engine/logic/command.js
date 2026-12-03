@@ -1254,7 +1254,7 @@ function detectHostCommandGuard(command, rules, depth) {
 // Test entry (engine conformance rows, host_seat.rs): wrapperOptionEnd on each row; `grammar`/`max`/`maxDepth` replace the shipped table for the call. No guard calls it.
 function wrapperGrammarCases(args) {
   if (args.grammar) wgCache = { gen: ah.cfgGen(), g: { splitAppend: args.splitAppend || ah.cfg('shell.wrapper_split_append'), rows: new Map(Object.keys(args.grammar).map((n) => [n, args.grammar[n]])), max: args.max, maxDepth: args.maxDepth } };
-  try { return args.rows.map((r) => wrapperOptionEnd(r.words, r.i, r.raws, r.wrappers, r.prefixes, r.stopAtSplit)); } finally { wgCache = { gen: -1, g: null }; }
+  try { return args.rows.map((r) => wrapperOptionEnd(r.words, r.i, r.raws, r.wrappers, r.prefixes, r.stopAtSplit, r.denyOptional)); } finally { wgCache = { gen: -1, g: null }; }
 }
 function hostGuardCases(args) { cmdTables(); return args.cmds.map((c) => detectHostCommandGuard(c, args.rules)); }
 
