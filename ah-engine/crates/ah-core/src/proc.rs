@@ -258,6 +258,10 @@ enum Limit {
 }
 
 fn run_inner(mut cmd: Command, stdin: Stdio, what: &str, limit: Limit, poll: Duration) -> Result<Captured, Error> {
+    // a duration too long to be added to an Instant has no deadline that could be kept: refused before anything starts, never a panic
+    if matches!(limit, Limit::After(t) if Instant::now().checked_add(t).is_none()) {
+        return Err(Error::Timeout);
+    }
     apply_git_env(&mut cmd);
     cmd.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
     let mut child = match cmd.spawn() {
@@ -289,7 +293,14 @@ fn wait_out(
     poll: Duration,
 ) -> Result<Captured, Error> {
     let (end, strict) = match limit {
-        Limit::After(t) => (Instant::now() + t, false),
+        Limit::After(t) => match Instant::now().checked_add(t) {
+            Some(at) => (at, false),
+            None => {
+                // refused up front in `run_inner`; only a clock that moved since then lands here: the child is not left running
+                kill_group(child);
+                return Err(Error::Timeout);
+            }
+        },
         Limit::By(at) => (at, true),
     };
     let timeout = end.saturating_duration_since(Instant::now());
@@ -346,6 +357,14 @@ fn wait_out(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_duration_too_long_for_an_instant_is_refused_before_anything_starts_never_a_panic() {
+        let f = crate::testtmp::path(format!("ah-proc-overflow-{}", std::process::id()));
+        let r = run(sh(&format!("touch {}", f.display())), "test", Duration::MAX, Duration::from_millis(5));
+        assert!(matches!(r, Err(Error::Timeout)), "{r:?}");
+        assert!(!f.exists(), "nothing was spawned");
+    }
 
     fn sh(script: &str) -> Command {
         let mut c = Command::new("/bin/sh");
