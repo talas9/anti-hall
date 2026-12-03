@@ -175,9 +175,14 @@ pub fn stage(ctx: &Ctx, id: &str, cwd: &str, at: &dyn Fn(&str)) -> Stage {
                 release(held);
                 return node(why);
             }
-            let mut raws: Vec<&str> = plan.pending().iter().map(|b| b.raw.as_str()).collect();
-            raws.push(&raw);
-            let (imported, duplicate, _) = pull::preview(&plan, &raws);
+            // each open batch is read by the producer that captured it; the new read by the plan's own
+            let mut batches: Vec<(&str, Option<&str>)> = plan.pending().iter().map(|b| (b.raw.as_str(), b.harness.as_deref())).collect();
+            batches.push((&raw, plan.native_producer()));
+            let Ok((imported, duplicate, _)) = pull::preview_batches(&plan, &batches) else {
+                // a producer replay cannot deliver: the batches stay pending for the owner that can
+                release(held);
+                return node("unavailable-producer");
+            };
             if ((imported + duplicate) as f64) < native {
                 release(held);
                 return node("shortfall");
