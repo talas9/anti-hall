@@ -226,11 +226,354 @@ fn a_dry_automatic_update_names_its_decision_and_a_real_one_stays_silent() {
             .args(extra)
             .output()
             .unwrap();
-        (o.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+        (
+            o.status.code().unwrap_or(-1),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            ),
+        )
     };
     let (code, out) = run(&["--dry-run"]);
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("automatic update is off"), "the dry run names the decision\n{out}");
+    assert!(
+        out.contains("automatic update is off"),
+        "the dry run names the decision\n{out}"
+    );
     let (code, out) = run(&[]);
-    assert_eq!((code, out.trim()), (0, ""), "a real automatic run is silent");
+    assert_eq!(
+        (code, out.trim()),
+        (0, ""),
+        "a real automatic run is silent"
+    );
+}
+
+#[test]
+fn failed_post_install_doctor_restores_both_binaries() {
+    let (e, engine, hook, real) = setup("uh-doctor-fail");
+    let previous_engine = std::fs::read(&engine).unwrap();
+    let mut newhook = real.clone();
+    newhook.extend_from_slice(b"\n");
+    let (tgz, _) = archive(&e, &newhook);
+    let pkg_engine = e.path("pkg/ah-engine-v3.0.0-x86_64-unknown-linux-gnu/ah-engine");
+    exe(&pkg_engine, b"#!/bin/sh\n[ \"$1\" = doctor ] && { echo 'broken plugin tree'; exit 1; }\n[ \"$1\" = version ] && echo 3.0.0\nexit 0\n");
+    assert!(
+        Command::new("tar")
+            .arg("-czf")
+            .arg(&tgz)
+            .arg("-C")
+            .arg(e.path("pkg"))
+            .arg("ah-engine-v3.0.0-x86_64-unknown-linux-gnu")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (code, out) = update(
+        &e,
+        &["--from", tgz.to_str().unwrap(), "--yes", "--no-restart"],
+    );
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("broken plugin tree"), "{out}");
+    assert_eq!(std::fs::read(engine).unwrap(), previous_engine);
+    assert_eq!(std::fs::read(hook).unwrap(), real);
+    assert!(!e.state.join("update.installed").exists());
+}
+
+fn live_transaction(e: &Env, actual: &Path, engine: &Path) -> PathBuf {
+    let journal = e.path("native-journal");
+    let script = e.script(
+        "native-install",
+        &format!(
+            r#"
+set -e
+journal='{}'
+actual='{}'
+engine='{}'
+if [ "$1" = install ]; then
+  journal="$4"
+  mkdir -p "$journal"
+  cp "$engine" "$journal/engine"
+  mv "$actual" "$journal/plugin"
+  cp -RP "$3" "$actual"
+  cp "$2/ah-engine" "$engine"
+  printf 'native installer warning\n' >&2
+  printf '{{"installed":{{"deploy":"%s"}}}}' "$journal"
+else
+  journal="$2"
+  [ -f "$journal/engine" ] || exit 0
+  mv "$actual" "$journal/failed"
+  mv "$journal/plugin" "$actual"
+  cp "$journal/engine" "$engine"
+fi
+"#,
+            journal.display(),
+            actual.display(),
+            engine.display()
+        ),
+    );
+    e.set(
+        "updater.live_install_cmd",
+        &format!(
+            "[\"{}\", \"install\", \"{{stage}}\", \"{{tree}}\", \"{{deploy}}\"]",
+            script.display()
+        ),
+    );
+    e.set(
+        "updater.live_rollback_cmd",
+        &format!("[\"{}\", \"rollback\", \"{{deploy}}\"]", script.display()),
+    );
+    script
+}
+
+fn tree_bytes(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    fn collect(root: &Path, path: &Path, out: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in std::fs::read_dir(path).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect(root, &path, out);
+            } else {
+                out.insert(
+                    path.strip_prefix(root).unwrap().to_path_buf(),
+                    std::fs::read(&path).unwrap(),
+                );
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    collect(root, root, &mut out);
+    out
+}
+
+#[test]
+fn failed_live_activation_restores_bundle_and_binaries() {
+    for mode in [0, 1, 2, 3] {
+        let exit_code = i32::from(mode == 1);
+        let (e, engine, hook, real) = setup("uh-live-fail");
+        let previous_engine = std::fs::read(&engine).unwrap();
+        let kit = e.home.join(".anti-hall/ah-engine-live");
+        std::fs::create_dir_all(kit.join("state")).unwrap();
+        std::fs::write(kit.join("state/live.json"), "{}").unwrap();
+        std::fs::create_dir_all(kit.join("bundle/plugin")).unwrap();
+        exe(&kit.join("bundle/ah-engine"), &previous_engine);
+        std::fs::write(kit.join("bundle/plugin/owner"), "retained").unwrap();
+        exe(
+        &kit.join("go-live.sh"),
+        format!(
+            "#!/bin/sh\nif [ '{mode}' = 2 ]; then printf 'changed owner' > '{}/bundle/plugin/owner'; else\nprintf 'changed' > '{}'\nprintf 'changed' > '{}'\nprintf 'corrupt backup' > '{}.prev'\nprintf 'corrupt backup' > '{}.prev'\nprintf 'extra' > '{}/bundle/plugin/extra.js'\nfi\nexit {exit_code}\n",
+            kit.display(),
+            engine.display(),
+            hook.display(),
+            engine.display(),
+            hook.display(),
+            kit.display()
+        )
+        .as_bytes(),
+    );
+        let actual = e.path("actual-live-plugin");
+        std::fs::create_dir_all(&actual).unwrap();
+        std::fs::write(actual.join("prior-file"), "prior tree").unwrap();
+        let previous_actual = tree_bytes(&actual);
+        let native = live_transaction(&e, &actual, &engine);
+        if mode == 3 {
+            let script = std::fs::read_to_string(&native).unwrap();
+            std::fs::write(
+                &native,
+                script.replace(
+                    "printf '{\"installed\":{\"deploy\":\"%s\"}}'",
+                    "printf 'malformed response %s'",
+                ),
+            )
+            .unwrap();
+        }
+        let previous_tree = tree_bytes(&kit.join("bundle"));
+        let (tgz, sha) = archive(&e, &real);
+        let (code, out) = update(
+            &e,
+            &[
+                "--from",
+                tgz.to_str().unwrap(),
+                "--sha256",
+                &sha,
+                "--no-restart",
+            ],
+        );
+        assert_eq!(code, 1, "{out}");
+        if mode == 2 {
+            assert!(out.contains("changed installed file: owner"), "{out}");
+        } else if mode < 2 {
+            assert!(out.contains("extra installed file: extra.js"), "{out}");
+        } else {
+            assert!(out.contains("malformed response"), "{out}");
+        }
+        assert_eq!(std::fs::read(engine).unwrap(), previous_engine);
+        assert_eq!(std::fs::read(hook).unwrap(), real);
+        assert_eq!(tree_bytes(&kit.join("bundle")), previous_tree);
+        assert_eq!(tree_bytes(&actual), previous_actual);
+        assert_eq!(
+            std::fs::read_to_string(kit.join("bundle/plugin/owner")).unwrap(),
+            "retained"
+        );
+    }
+}
+
+#[test]
+fn live_release_drops_old_files_and_preserves_owner_edits() {
+    for symlink_ancestor in [false, true] {
+        let (e, engine, _, real) = setup("uh-live-tree");
+        let kit = e.home.join(".anti-hall/ah-engine-live");
+        std::fs::create_dir_all(kit.join("state")).unwrap();
+        std::fs::write(kit.join("state/live.json"), "{}").unwrap();
+        let old = kit.join("bundle/plugin");
+        std::fs::create_dir_all(old.join("engine/logic/lib")).unwrap();
+        std::fs::create_dir_all(old.join("engine/defaults")).unwrap();
+        std::fs::write(old.join("engine/logic/lib/dropped.js"), "old").unwrap();
+        std::fs::write(old.join("engine/defaults/owner.toml"), "owner edit").unwrap();
+        std::fs::write(old.join("web.toml"), "owner web").unwrap();
+        std::fs::create_dir_all(old.join("engine/defaults.pristine")).unwrap();
+        std::fs::write(
+            old.join("engine/defaults.pristine/unchanged.toml"),
+            "previous",
+        )
+        .unwrap();
+        std::fs::write(old.join("engine/defaults/unchanged.toml"), "previous").unwrap();
+        std::fs::write(old.join("local-notes.txt"), "owner notes").unwrap();
+        std::fs::write(old.join("engine/logic/local.bak"), "owner backup").unwrap();
+        std::fs::copy(&engine, kit.join("bundle/ah-engine")).unwrap();
+        let actual = e.path("actual-live-plugin");
+        std::fs::create_dir_all(actual.join("engine/logic/lib")).unwrap();
+        std::fs::write(actual.join("engine/logic/lib/dropped.js"), "old actual").unwrap();
+        live_transaction(&e, &actual, &engine);
+        std::os::unix::fs::symlink("owner.toml", old.join("engine/defaults/owner-link.toml"))
+            .unwrap();
+
+        exe(
+            &kit.join("go-live.sh"),
+            format!(
+                "#!/bin/sh\ncp '{}/bundle/ah-engine' '{}'\n",
+                kit.display(),
+                engine.display()
+            )
+            .as_bytes(),
+        );
+
+        // The release and Git commands use local fixtures, under the scratch HOME's test settings.
+        let (tgz, sha) = archive(&e, &real);
+        let files = e.path("downloads");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::copy(&tgz, files.join("release.tar.gz")).unwrap();
+        std::fs::write(
+            files.join("releases"),
+            r#"[{"tag_name":"ah-engine-dev-abc12345"}]"#,
+        )
+        .unwrap();
+        std::fs::write(files.join("SHA256SUMS"), format!("{sha}  release.tar.gz\n")).unwrap();
+        std::fs::write(files.join("COMMIT"), "a".repeat(40)).unwrap();
+        let fetch = e.script("fetch", &format!("cp '{}/'\"$1\" \"$2\"", files.display()));
+        e.set(
+            "updater.curl_cmd_test",
+            &format!("[\"{}\", \"{{url}}\", \"{{out}}\"]", fetch.display()),
+        );
+        e.set("updater.releases_url", "\"releases\"");
+        e.set("updater.download_url", "\"{name}\"");
+        e.set("updater.asset_name", "\"release.tar.gz\"");
+        e.set("updater.attest_cmd", "[\"true\"]");
+        e.set("updater.git_init_cmd", "[\"true\"]");
+        e.set("updater.git_fetch_cmd", "[\"true\"]");
+        let src = e.path("release-source/plugins/anti-hall");
+        std::fs::create_dir_all(src.join("engine/defaults")).unwrap();
+        std::fs::create_dir_all(src.join("engine/logic/lib")).unwrap();
+        std::fs::write(src.join("engine/defaults/index.toml"), "release index").unwrap();
+        std::fs::write(src.join("engine/defaults/unchanged.toml"), "new release").unwrap();
+        std::fs::write(src.join("engine/logic/lib/current.js"), "current").unwrap();
+        std::fs::write(src.join("web.toml"), "release web").unwrap();
+        std::fs::write(src.join("local-notes.txt"), "release placeholder").unwrap();
+        std::fs::write(src.join("engine/logic/local.bak"), "release backup").unwrap();
+        let outside = e.path("outside-owner");
+        if symlink_ancestor {
+            std::fs::rename(src.join("engine"), &outside).unwrap();
+            std::os::unix::fs::symlink(&outside, src.join("engine")).unwrap();
+        }
+        let source_tar = e.path("source.tar");
+        assert!(
+            Command::new("tar")
+                .arg("-cf")
+                .arg(&source_tar)
+                .arg("-C")
+                .arg(e.path("release-source"))
+                .arg("plugins")
+                .status()
+                .unwrap()
+                .success()
+        );
+        e.set(
+            "updater.git_archive_cmd",
+            &format!("[\"cp\", \"{}\", \"{{out}}\"]", source_tar.display()),
+        );
+        let (code, out) = update(&e, &["--channel", "dev", "--no-restart"]);
+        if symlink_ancestor {
+            assert_eq!(code, 1, "{out}");
+            assert_eq!(
+                std::fs::read_to_string(outside.join("defaults/index.toml")).unwrap(),
+                "release index"
+            );
+            assert!(!outside.join("defaults/owner.toml").exists());
+            assert!(actual.join("engine/logic/lib/dropped.js").exists());
+            continue;
+        }
+        assert_eq!(code, 0, "{out}");
+        assert!(!old.join("engine/logic/lib/dropped.js").exists());
+        assert_eq!(
+            std::fs::read_to_string(old.join("engine/logic/lib/current.js")).unwrap(),
+            "current"
+        );
+        assert_eq!(
+            std::fs::read_to_string(old.join("engine/defaults/owner.toml")).unwrap(),
+            "owner edit"
+        );
+        assert_eq!(
+            std::fs::read_to_string(old.join("web.toml")).unwrap(),
+            "owner web"
+        );
+        assert_eq!(
+            std::fs::read_link(old.join("engine/defaults/owner-link.toml")).unwrap(),
+            PathBuf::from("owner.toml")
+        );
+        assert_eq!(
+            std::fs::read_to_string(old.join("engine/defaults/index.toml")).unwrap(),
+            "release index"
+        );
+        assert_eq!(
+            std::fs::read_to_string(old.join("local-notes.txt")).unwrap(),
+            "owner notes"
+        );
+        assert_eq!(
+            std::fs::read_to_string(old.join("engine/logic/local.bak")).unwrap(),
+            "owner backup"
+        );
+        assert_eq!(
+            std::fs::read_to_string(old.join("engine/defaults/unchanged.toml")).unwrap(),
+            "new release"
+        );
+        assert!(!actual.join("engine/logic/lib/dropped.js").exists());
+        assert_eq!(
+            std::fs::read_to_string(actual.join("engine/logic/lib/current.js")).unwrap(),
+            "current"
+        );
+        assert_eq!(std::fs::read_to_string(&engine).unwrap(), ENGINE);
+        // A same-version bundle still has to reconcile an independently stale live root.
+        std::fs::write(actual.join("engine/logic/lib/dropped-again.js"), "stray").unwrap();
+        let (code, out) = update(
+            &e,
+            &[
+                "--from",
+                tgz.to_str().unwrap(),
+                "--sha256",
+                &sha,
+                "--no-restart",
+            ],
+        );
+        assert_eq!(code, 0, "{out}");
+        assert!(!actual.join("engine/logic/lib/dropped-again.js").exists());
+    }
 }

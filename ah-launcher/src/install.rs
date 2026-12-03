@@ -176,6 +176,28 @@ pub fn run_limited(
     grace: Duration,
     poll: Duration,
 ) -> Ran {
+    run_limited_output(argv, envs, out.map(|p| (p, None)), limit, grace, poll)
+}
+
+pub fn run_limited_split(
+    argv: &[String],
+    envs: &[(&str, &Path)],
+    out: (&Path, &Path),
+    limit: Duration,
+    grace: Duration,
+    poll: Duration,
+) -> Ran {
+    run_limited_output(argv, envs, Some((out.0, Some(out.1))), limit, grace, poll)
+}
+
+fn run_limited_output(
+    argv: &[String],
+    envs: &[(&str, &Path)],
+    out: Option<(&Path, Option<&Path>)>,
+    limit: Duration,
+    grace: Duration,
+    poll: Duration,
+) -> Ran {
     let Some((prog, rest)) = argv.split_first() else {
         return Ran::CannotStart;
     };
@@ -184,9 +206,9 @@ pub fn run_limited(
     for (k, v) in envs {
         cmd.env(k, v);
     }
-    match out.map(fs::File::create) {
-        Some(Ok(f)) => {
-            let Ok(g) = f.try_clone() else {
+    match out.map(|(stdout, stderr)| fs::File::create(stdout).map(|f| (f, stderr))) {
+        Some(Ok((f, stderr))) => {
+            let Ok(g) = stderr.map_or_else(|| f.try_clone(), fs::File::create) else {
                 return Ran::CannotStart;
             };
             cmd.stdout(f).stderr(g);
@@ -209,7 +231,7 @@ pub fn run_limited(
                 }));
             }
             Ok(None) => {}
-            Err(_) => return Ran::CannotStart,
+            Err(_) => break,
         }
         if t0.elapsed() >= limit {
             break;
@@ -799,15 +821,18 @@ pub fn run(
         );
         return r.failed("changed_meanwhile");
     }
+    let engine_existed = engine_bin.exists();
+    let hook_existed = hook_bin.exists();
+    if (engine_free && !keep_prev(&engine_bin, &c.prev_suffix))
+        || (have_hook && hook_free && !keep_prev(&hook_bin, &c.prev_suffix))
+    {
+        return fail("cannot_backup", "");
+    }
     let mut hook_sha = String::new();
-    if engine_free {
-        keep_prev(&engine_bin, &c.prev_suffix);
-        if fs::rename(&new_engine, &engine_bin).is_err() {
-            return fail("cannot_install", &engine_bin.display().to_string());
-        }
+    if engine_free && fs::rename(&new_engine, &engine_bin).is_err() {
+        return fail("cannot_install", &engine_bin.display().to_string());
     }
     if have_hook && hook_free {
-        keep_prev(&hook_bin, &c.prev_suffix);
         hook_sha = sha256_file(&new_hook).unwrap_or_default();
         if fs::rename(&new_hook, &hook_bin).is_err() {
             r.rec(
@@ -816,6 +841,36 @@ pub fn run(
             );
             hook_sha.clear();
         }
+    }
+    if (engine_free || !hook_sha.is_empty())
+        && !verify_install(
+            s,
+            &engine_bin,
+            plugin_root.unwrap_or(Path::new("")),
+            state,
+            &vout,
+        )
+    {
+        let mut restored = true;
+        if engine_free {
+            restored =
+                restore_binary(&engine_bin, engine_existed, &c.prev_suffix, &new_engine).is_ok();
+        }
+        if !hook_sha.is_empty() {
+            restored = restore_binary(&hook_bin, hook_existed, &c.prev_suffix, &new_hook).is_ok()
+                && restored;
+        }
+        if let Ok(report) = fs::read_to_string(&vout) {
+            crate::util::say(&report);
+        }
+        return fail(
+            if restored {
+                "doctor_failed"
+            } else {
+                "restore_failed"
+            },
+            "",
+        );
     }
     let engine_sha = sha256_file(&engine_bin).unwrap_or_default();
     let nothing_replaced = !engine_free && hook_sha.is_empty();
@@ -869,18 +924,59 @@ fn skip(r: &Run, why: &str, kv: &[(&str, &str)]) -> i32 {
     r.failed(why)
 }
 
-fn keep_prev(bin: &Path, sfx: &str) {
+fn keep_prev(bin: &Path, sfx: &str) -> bool {
     if bin.exists() {
         let mut o = bin.as_os_str().to_os_string();
         o.push(sfx);
         let prev = PathBuf::from(o);
         let tmp = bin.with_extension(format!("prev.{}", std::process::id()));
-        if fs::copy(bin, &tmp).is_ok() {
-            let _ = fs::rename(&tmp, prev);
-        } else {
+        if fs::copy(bin, &tmp).is_err() || fs::rename(&tmp, prev).is_err() {
             let _ = fs::remove_file(&tmp);
+            return false;
         }
     }
+    true
+}
+
+/// Run the installed engine's read-only doctor. The process exit code is the health verdict.
+pub fn verify_install(s: &Settings, engine: &Path, root: &Path, state: &Path, out: &Path) -> bool {
+    let mut argv = vec![engine.display().to_string()];
+    argv.extend(s.list("install.doctor_args"));
+    let root_env = s.text("env.plugin_root");
+    let state_env = s.text("env.dir");
+    matches!(
+        run_limited(
+            &argv,
+            &[(root_env.as_str(), root), (state_env.as_str(), state)],
+            Some(out),
+            Duration::from_secs(s.num("install.run_s").max(1)),
+            Duration::from_secs(s.num("install.kill_grace_s")),
+            Duration::from_millis(s.num("install.poll_ms").max(1)),
+        ),
+        Ran::Done(0)
+    )
+}
+
+/// Restore a binary saved by `keep_prev`; a first installation is moved aside on failure.
+pub fn restore_binary(bin: &Path, existed: bool, sfx: &str, failed: &Path) -> std::io::Result<()> {
+    let mut prev = bin.as_os_str().to_os_string();
+    prev.push(sfx);
+    restore_saved_binary(bin, existed, &PathBuf::from(prev), failed)
+}
+
+pub fn restore_saved_binary(
+    bin: &Path,
+    existed: bool,
+    backup: &Path,
+    failed: &Path,
+) -> std::io::Result<()> {
+    if bin.exists() {
+        fs::rename(bin, failed)?;
+    }
+    if existed {
+        fs::copy(backup, bin)?;
+    }
+    Ok(())
 }
 
 /// Removes the scratch directory and the installer lock on every way out.

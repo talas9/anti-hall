@@ -20,7 +20,10 @@
 //! `engine/defaults`; a file that lacks one makes the command exit 1 with the missing key named.
 
 use crate::cfg::Settings;
-use crate::install::{Ran, make_exec, run_limited, sha256_file, subst};
+use crate::install::{
+    Ran, make_exec, restore_binary, restore_saved_binary, run_limited, run_limited_split,
+    sha256_file, subst, verify_install,
+};
 use crate::integrity::Integ;
 use crate::rec::{self, epoch_s};
 use crate::util::{env_nonempty, fill};
@@ -301,7 +304,13 @@ fn sums_entry(t: &str, name: &str) -> Option<String> {
 }
 
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
-    if from.is_dir() {
+    let source = fs::symlink_metadata(from)?;
+    if fs::symlink_metadata(to).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    if source.file_type().is_symlink() {
+        std::os::unix::fs::symlink(fs::read_link(from)?, to)
+    } else if source.is_dir() {
         fs::create_dir_all(to)?;
         for e in fs::read_dir(from)? {
             let e = e?;
@@ -313,23 +322,59 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-fn same_tree(a: &Path, b: &Path) -> bool {
-    let names = |d: &Path| -> Option<Vec<std::ffi::OsString>> {
-        let mut v: Vec<_> = fs::read_dir(d)
-            .ok()?
-            .flatten()
-            .map(|e| e.file_name())
-            .collect();
-        v.sort();
-        Some(v)
-    };
-    if a.is_dir() && b.is_dir() {
-        let (Some(x), Some(y)) = (names(a), names(b)) else {
-            return false;
-        };
-        return x == y && x.iter().all(|n| same_tree(&a.join(n), &b.join(n)));
+fn safe_parents(root: &Path, rel: &Path) -> bool {
+    if fs::symlink_metadata(root).is_ok_and(|m| m.file_type().is_symlink())
+        || rel
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return false;
     }
-    a.is_file() && b.is_file() && fs::read(a).ok() == fs::read(b).ok()
+    let mut path = root.to_path_buf();
+    let Some(parent) = rel.parent() else {
+        return rel.as_os_str().is_empty();
+    };
+    for component in parent.components() {
+        if !matches!(component, std::path::Component::Normal(_)) {
+            return false;
+        }
+        path.push(component);
+        if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+            return false;
+        }
+    }
+    true
+}
+
+#[derive(PartialEq, Eq)]
+enum TreeEntry {
+    File(String),
+    Link(PathBuf),
+}
+
+fn tree_inventory(
+    root: &Path,
+    dir: &Path,
+) -> std::io::Result<std::collections::BTreeMap<PathBuf, TreeEntry>> {
+    let mut files = std::collections::BTreeMap::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        let metadata = fs::symlink_metadata(&path)?;
+        if metadata.is_dir() {
+            files.extend(tree_inventory(root, &path)?);
+        } else if let Ok(relative) = path.strip_prefix(root) {
+            let entry = if metadata.file_type().is_symlink() {
+                TreeEntry::Link(fs::read_link(&path)?)
+            } else {
+                TreeEntry::File(
+                    sha256_file(&path)
+                        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData))?,
+                )
+            };
+            files.insert(relative.to_path_buf(), entry);
+        }
+    }
+    Ok(files)
 }
 
 fn stamp_dash(t: u64) -> String {
@@ -358,13 +403,14 @@ struct U<'a> {
     itok: String,
     ilocked: bool,
     smoke_version: String,
+    keep_scratch: bool,
     limit: Duration,
 }
 
 impl Drop for U<'_> {
     fn drop(&mut self) {
         self.install_unlock();
-        if !self.tmp.as_os_str().is_empty() {
+        if !self.keep_scratch && !self.tmp.as_os_str().is_empty() {
             let _ = fs::remove_dir_all(&self.tmp); // keep: the updater's own scratch directory
         }
         if self.have_lock {
@@ -443,6 +489,9 @@ impl U<'_> {
 
     /// A failure: what failed, what is installed now, one next step. Returns the exit code.
     fn fail(&mut self, key: &str, subs: &[(&str, &str)]) -> i32 {
+        if key == "msg.updater_restore_failed" {
+            self.keep_scratch = true;
+        }
         let body = self.m(key, subs);
         let mut parts = body.splitn(3, '\n').map(str::to_string);
         let (what, state, next) = (
@@ -843,6 +892,7 @@ pub fn run(
         itok: format!("{} {}", std::process::id(), epoch_s()),
         ilocked: false,
         smoke_version: String::new(),
+        keep_scratch: false,
         limit,
         c,
         o,
@@ -876,7 +926,11 @@ impl U<'_> {
             } else {
                 // a real automatic run stays silent (the session start runs it); a dry run says what it decided
                 if self.o.dry {
-                    let shown = if setting.is_empty() { "unset".to_string() } else { setting.clone() };
+                    let shown = if setting.is_empty() {
+                        "unset".to_string()
+                    } else {
+                        setting.clone()
+                    };
                     self.say(&self.m("msg.updater_dry_auto_off", &[("setting", &shown)]));
                 }
                 return 0;
@@ -892,7 +946,13 @@ impl U<'_> {
                 }
                 // a dry run checks anyway (it changes nothing, and it must show the decision), and leaves the timestamp alone
                 let age = now.saturating_sub(last).to_string();
-                self.say(&self.m("msg.updater_dry_auto_interval", &[("age", &age), ("limit", &self.c.auto_interval_s.to_string())]));
+                self.say(&self.m(
+                    "msg.updater_dry_auto_interval",
+                    &[
+                        ("age", &age),
+                        ("limit", &self.c.auto_interval_s.to_string()),
+                    ],
+                ));
             } else if !self.o.dry {
                 let _ = fs::write(self.dir.join(&self.c.checked_file), format!("{now}\n"));
             }
@@ -979,6 +1039,297 @@ impl U<'_> {
             .unwrap_or_else(|| self.s.text("updater.live_select_default"))
     }
 
+    fn install_live_roots(
+        &self,
+        engine: &Path,
+        bundle: &Path,
+        out: &Path,
+        restoring: bool,
+    ) -> Result<PathBuf, PathBuf> {
+        let deploy = loop {
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let path = self
+                .dir
+                .join(self.s.text("routine.deploys_dir"))
+                .join(format!(
+                    "{}{}-{}",
+                    self.s.text("updater.live_deploy_prefix"),
+                    nonce,
+                    std::process::id()
+                ));
+            if fs::symlink_metadata(&path).is_err() {
+                break path;
+            }
+        };
+        if let Some(parent) = deploy.parent()
+            && fs::create_dir_all(parent).is_err()
+        {
+            return Err(deploy);
+        }
+        let tree = bundle.join(&self.c.kit_plugin);
+        let argv = subst(
+            &self.s.list(if restoring {
+                "updater.live_restore_cmd"
+            } else {
+                "updater.live_install_cmd"
+            }),
+            &[
+                ("engine", &engine.display().to_string()),
+                ("stage", &bundle.display().to_string()),
+                ("tree", &tree.display().to_string()),
+                ("deploy", &deploy.display().to_string()),
+            ],
+        );
+        let root_env = self.s.text("env.plugin_root");
+        let state_env = self.s.text("env.dir");
+        let stderr = out.with_extension("stderr");
+        let result = run_limited_split(
+            &argv,
+            &[
+                (root_env.as_str(), tree.as_path()),
+                (state_env.as_str(), self.dir.as_path()),
+            ],
+            (out, &stderr),
+            Duration::from_secs(self.c.live_s),
+            self.c.kill_grace,
+            self.c.poll,
+        );
+        self.tail_to_stderr(&stderr, self.c.excerpt_chars);
+        if !matches!(result, Ran::Done(0)) {
+            return Err(deploy);
+        }
+        let reported = fs::read_to_string(out)
+            .ok()
+            .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+            .and_then(|report| {
+                report
+                    .get("installed")?
+                    .get("deploy")?
+                    .as_str()
+                    .map(PathBuf::from)
+            });
+        let expected = fs::canonicalize(&deploy).ok();
+        let actual = reported
+            .as_ref()
+            .and_then(|path| fs::canonicalize(path).ok());
+        if expected.is_some() && actual == expected {
+            Ok(deploy)
+        } else {
+            Err(deploy)
+        }
+    }
+
+    fn rollback_live_roots(&self, engine: &Path, deploy: &Path, out: &Path) -> bool {
+        let argv = subst(
+            &self.s.list("updater.live_rollback_cmd"),
+            &[
+                ("engine", &engine.display().to_string()),
+                ("deploy", &deploy.display().to_string()),
+            ],
+        );
+        let root_env = self.s.text("env.plugin_root");
+        let state_env = self.s.text("env.dir");
+        let tree = self.kit_plugin_root();
+        matches!(
+            self.run_in(
+                &argv,
+                &[
+                    (root_env.as_str(), tree.as_path()),
+                    (state_env.as_str(), self.dir.as_path())
+                ],
+                Some(out),
+                Duration::from_secs(self.c.live_s)
+            ),
+            Ran::Done(0)
+        )
+    }
+
+    fn preserve_owner_paths(
+        &self,
+        installed: &Path,
+        candidate: &Path,
+        displaced: &Path,
+    ) -> std::io::Result<()> {
+        let manifest = fs::read_to_string(installed.join(self.s.text("updater.defaults_manifest")))
+            .unwrap_or_default();
+        for rel in self.s.list("updater.owner_paths") {
+            self.preserve_owner_entry(installed, candidate, displaced, Path::new(&rel), &manifest)?;
+        }
+        self.preserve_unowned(installed, candidate, displaced, Path::new(""))
+    }
+
+    fn preserve_unowned(
+        &self,
+        installed: &Path,
+        candidate: &Path,
+        displaced: &Path,
+        rel: &Path,
+    ) -> std::io::Result<()> {
+        if !safe_parents(installed, rel) || !safe_parents(candidate, rel) {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+        }
+        if self
+            .s
+            .list("updater.owner_paths")
+            .iter()
+            .any(|p| rel.starts_with(p))
+        {
+            return Ok(());
+        }
+        let old = installed.join(rel);
+        let meta = fs::symlink_metadata(&old)?;
+        let excluded = self
+            .s
+            .list("routine.tree_skip_substrings")
+            .iter()
+            .any(|s| rel.to_string_lossy().contains(s))
+            || self
+                .s
+                .list("routine.sweep_keep")
+                .iter()
+                .any(|p| rel.starts_with(p))
+            || rel.components().any(|c| {
+                self.s
+                    .list("routine.tree_skip_dirs")
+                    .iter()
+                    .any(|p| c.as_os_str() == p.as_str())
+            });
+        let owned = !excluded
+            && self
+                .s
+                .list("routine.release_owned_trees")
+                .iter()
+                .any(|p| rel.starts_with(p));
+        let new = candidate.join(rel);
+        if !owned && (!meta.is_dir() || fs::symlink_metadata(&new).is_err()) {
+            return self.preserve_owner_entry(installed, candidate, displaced, rel, "");
+        }
+        if meta.is_dir() && fs::symlink_metadata(&new).is_ok_and(|m| m.is_dir()) {
+            for entry in fs::read_dir(old)? {
+                self.preserve_unowned(
+                    installed,
+                    candidate,
+                    displaced,
+                    &rel.join(entry?.file_name()),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn preserve_owner_entry(
+        &self,
+        installed: &Path,
+        candidate: &Path,
+        displaced: &Path,
+        rel: &Path,
+        manifest: &str,
+    ) -> std::io::Result<()> {
+        if !safe_parents(installed, rel) || !safe_parents(candidate, rel) {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+        }
+        let old = installed.join(rel);
+        let source = match fs::symlink_metadata(&old) {
+            Ok(source) => source,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let new = candidate.join(rel);
+        if source.is_file()
+            && let Ok(relative) = rel.strip_prefix(self.s.text("updater.defaults_path"))
+        {
+            let expected = sums_entry(manifest, &relative.to_string_lossy()).or_else(|| {
+                if !manifest.is_empty() {
+                    return None;
+                }
+                let twin = installed
+                    .join(self.s.text("updater.pristine_path"))
+                    .join(relative);
+                fs::symlink_metadata(&twin)
+                    .ok()
+                    .filter(|m| m.is_file())
+                    .and_then(|_| sha256_file(&twin))
+            });
+            if expected.is_some() && expected == sha256_file(&old) {
+                return Ok(());
+            }
+        }
+        let destination = fs::symlink_metadata(&new).ok();
+        if source.is_dir() && destination.as_ref().is_none_or(|m| m.is_dir()) {
+            fs::create_dir_all(&new)?;
+            for entry in fs::read_dir(&old)? {
+                self.preserve_owner_entry(
+                    installed,
+                    candidate,
+                    displaced,
+                    &rel.join(entry?.file_name()),
+                    manifest,
+                )?;
+            }
+            return Ok(());
+        }
+        if destination.is_some() {
+            let saved = displaced.join(rel);
+            if let Some(parent) = saved.parent() {
+                fs::create_dir_all(parent)?
+            }
+            fs::rename(&new, saved)?;
+        }
+        if let Some(parent) = new.parent() {
+            fs::create_dir_all(parent)?
+        }
+        copy_tree(&old, &new)
+    }
+
+    fn verify_live_tree(&self, expected: &std::collections::BTreeMap<PathBuf, TreeEntry>) -> bool {
+        let installed = self.kit.join(&self.c.kit_bundle).join(&self.c.kit_plugin);
+        let Ok(actual) = tree_inventory(&installed, &installed) else {
+            return false;
+        };
+        for extra in actual.keys().filter(|path| !expected.contains_key(*path)) {
+            self.say(&self.m(
+                "msg.updater_extra_installed",
+                &[("path", &extra.display().to_string())],
+            ));
+        }
+        for (path, wanted) in expected {
+            if actual.get(path) != Some(wanted) {
+                self.say(&self.m(
+                    "msg.updater_changed_installed",
+                    &[("path", &path.display().to_string())],
+                ));
+            }
+        }
+        actual == *expected
+    }
+
+    fn save_live_binaries(&self) -> bool {
+        [&self.bin, &self.hook_bin].into_iter().all(|bin| {
+            !bin.exists()
+                || fs::copy(
+                    bin,
+                    self.tmp
+                        .join(self.prev_of(bin).file_name().unwrap_or_default()),
+                )
+                .is_ok()
+        })
+    }
+
+    fn restore_live_binaries(&self, engine_existed: bool, hook_existed: bool) -> bool {
+        let mut restored = true;
+        for (bin, existed) in [(&self.bin, engine_existed), (&self.hook_bin, hook_existed)] {
+            let backup = self
+                .tmp
+                .join(self.prev_of(bin).file_name().unwrap_or_default());
+            let failed = self.tmp.join(bin.file_name().unwrap_or_default());
+            restored = restore_saved_binary(bin, existed, &backup, &failed).is_ok() && restored;
+        }
+        restored
+    }
+
     /// Run the kit's go-live script.
     fn go_live(&self, out: &Path) -> bool {
         let script = self.kit.join(&self.c.kit_script).display().to_string();
@@ -1047,11 +1398,45 @@ impl U<'_> {
                     0
                 };
             }
-            let ts = stamp_dash(epoch_s());
+            let ts = format!("{}-{}", stamp_dash(epoch_s()), std::process::id());
+            let engine_existed = bin.exists();
+            let hook_existed = self.hook_bin.exists();
             if !self.install_lock() {
                 return 1;
             }
+            if !self.keep_prev(&bin)
+                || !self.keep_prev(&self.hook_bin)
+                || !self.save_live_binaries()
+            {
+                return self.fail(
+                    "msg.updater_cannot_keep_prev",
+                    &[
+                        ("bin", &bin.display().to_string()),
+                        ("bindir", &self.dir.display().to_string()),
+                    ],
+                );
+            }
             let bundle = self.kit.join(&self.c.kit_bundle);
+            if self
+                .preserve_owner_paths(
+                    &bundle.join(&self.c.kit_plugin),
+                    &prev.join(&self.c.kit_plugin),
+                    &self.tmp.join(self.s.text("updater.owner_displaced_dir")),
+                )
+                .is_err()
+            {
+                return self.fail(
+                    "msg.updater_live_cannot_copy_cur_plugin",
+                    &[("stage", &prev.display().to_string())],
+                );
+            }
+            let candidate = prev.join(&self.c.kit_plugin);
+            let Ok(expected_files) = tree_inventory(&candidate, &candidate) else {
+                return self.fail(
+                    "msg.updater_live_cannot_copy_plugin",
+                    &[("stage", &prev.display().to_string())],
+                );
+            };
             let aside = self.kit.join(format!(
                 "{}{}{ts}",
                 self.c.kit_bundle,
@@ -1064,7 +1449,9 @@ impl U<'_> {
                 );
             }
             if fs::rename(&prev, &bundle).is_err() {
-                let _ = fs::rename(&aside, &bundle);
+                if fs::rename(&aside, &bundle).is_err() {
+                    return self.fail("msg.updater_restore_failed", &[]);
+                }
                 return self.fail(
                     "msg.updater_rb_live_cannot_restore",
                     &[
@@ -1075,15 +1462,52 @@ impl U<'_> {
                 );
             }
             let out = self.tmp.join("golive.out");
-            if !self.go_live(&out) {
-                self.tail_to_stderr(&out, 5);
+            let runner = self
+                .tmp
+                .join(self.prev_of(&bin).file_name().unwrap_or_default());
+            let routine_out = self.tmp.join("transaction.out");
+            let deploy = self.install_live_roots(&runner, &bundle, &routine_out, true);
+            if deploy.is_err() {
+                self.tail_to_stderr(&routine_out, self.c.excerpt_chars);
+            }
+            let applied = deploy.is_ok() && self.go_live(&out);
+
+            let doctor_out = self.tmp.join("doctor.out");
+            if !applied
+                || !self.verify_live_tree(&expected_files)
+                || !verify_install(
+                    self.s,
+                    &bin,
+                    &self.kit_plugin_root(),
+                    &self.dir,
+                    &doctor_out,
+                )
+            {
+                self.tail_to_stderr(&out, self.c.excerpt_chars);
+                self.tail_to_stderr(&doctor_out, self.c.excerpt_chars);
+                let rollback_out = self.tmp.join("undo.out");
+                let roots_restored = self.rollback_live_roots(
+                    &runner,
+                    deploy.as_ref().unwrap_or_else(|journal| journal),
+                    &rollback_out,
+                );
+                if !roots_restored {
+                    self.tail_to_stderr(&rollback_out, self.c.excerpt_chars);
+                }
                 let failed = self.kit.join(format!(
                     "{}{}{ts}",
                     self.c.kit_bundle,
                     self.s.text("updater.kit_failed")
                 ));
-                let _ = fs::rename(&bundle, &failed);
-                let _ = fs::rename(&aside, &bundle);
+                let tree_restored = fs::rename(&bundle, &failed)
+                    .and_then(|()| fs::rename(&aside, &bundle))
+                    .is_ok();
+                if !self.restore_live_binaries(engine_existed, hook_existed)
+                    || !tree_restored
+                    || !roots_restored
+                {
+                    return self.fail("msg.updater_restore_failed", &[]);
+                }
                 return self.fail(
                     "msg.updater_rb_live_golive",
                     &[
@@ -1878,6 +2302,8 @@ impl U<'_> {
         ) {
             return code;
         }
+        let engine_existed = bin.exists();
+        let hook_existed = self.hook_bin.exists();
         let staged = bin.with_extension(format!("new.{}", std::process::id()));
         if fs::copy(&new_engine, &staged).is_err() {
             return self.fail(
@@ -1913,14 +2339,36 @@ impl U<'_> {
                 ],
             );
         }
-        let _ = fs::write(
-            dir.join(&self.c.installed_file),
-            format!("{} {} {}\n", epoch_s(), src_label, newsha),
-        );
         // the thin client, when the archive ships one: swapped atomically, kept as .prev, put back at once if it fails its self-test
         if have_hook {
             self.swap_hook(&new_hook, &bin);
         }
+        let out = self.tmp.join("doctor.out");
+        if !verify_install(self.s, &bin, &self.kit_plugin_root(), &dir, &out) {
+            self.tail_to_stderr(&out, self.c.excerpt_chars);
+            let engine_failed = self.tmp.join(&self.c.member_engine);
+            let mut restored =
+                restore_binary(&bin, engine_existed, &self.c.prev_suffix, &engine_failed).is_ok();
+            if have_hook {
+                let hook_failed = self.tmp.join(&self.c.member_hook);
+                restored = restore_binary(
+                    &self.hook_bin,
+                    hook_existed,
+                    &self.c.prev_suffix,
+                    &hook_failed,
+                )
+                .is_ok()
+                    && restored;
+            }
+            if !restored {
+                return self.fail("msg.updater_restore_failed", &[]);
+            }
+            return self.fail("msg.updater_verification_failed", &[]);
+        }
+        let _ = fs::write(
+            dir.join(&self.c.installed_file),
+            format!("{} {} {}\n", epoch_s(), src_label, newsha),
+        );
         self.record(); // under this update's hold: no check can run between the swap and the record
         self.install_unlock();
         let prev_note = if cursha.is_empty() {
@@ -2241,41 +2689,15 @@ impl U<'_> {
         );
         let kit_s = kit.display().to_string();
         let log_s = self.log.display().to_string();
-        let kb_engine = bundle.join(&self.c.member_engine);
-        if sha256_file(new_engine).as_deref() == sha256_file(&kb_engine).as_deref()
-            && kb_engine.exists()
-        {
-            let same = match &newplug {
-                None => true,
-                Some(np) => {
-                    let cmp = self.tmp.join("cmp/plugin");
-                    let _ = fs::create_dir_all(cmp.parent().unwrap_or(&self.tmp));
-                    copy_tree(np, &cmp).is_ok() && {
-                        let _ = fs::remove_file(cmp.join(&self.c.lock_file));
-                        same_tree(&cmp, &bundle.join(&self.c.kit_plugin))
-                    }
-                }
-            };
-            if same {
-                let plug_note = if newplug.is_some() {
-                    self.s.text("updater.and_plugin")
-                } else {
-                    String::new()
-                };
-                self.say(&self.m(
-                    "msg.updater_live_current",
-                    &[("plugin", &plug_note), ("sha", newsha)],
-                ));
-                return 0;
-            }
-        }
-        let ts = stamp_dash(epoch_s());
+        // An unchanged bundle does not prove the registered live roots match it.
+        // Reconcile and verify them through the same transaction on every live update.
+        let ts = format!("{}-{}", stamp_dash(epoch_s()), std::process::id());
         let stage = kit.join(format!(
             "{}{}{ts}",
             self.c.kit_bundle,
             self.s.text("updater.kit_new")
         ));
-        if fs::create_dir_all(&stage).is_err() {
+        if fs::create_dir(&stage).is_err() {
             return self.fail(
                 "msg.updater_live_cannot_stage",
                 &[("stage", &stage.display().to_string()), ("kit", &kit_s)],
@@ -2297,6 +2719,20 @@ impl U<'_> {
                 "msg.updater_live_cannot_copy_cur_plugin"
             };
             return self.fail(key, &[("stage", &stage.display().to_string())]);
+        }
+        if newplug.is_some()
+            && self
+                .preserve_owner_paths(
+                    &bundle.join(&self.c.kit_plugin),
+                    &stage.join(&self.c.kit_plugin),
+                    &stage.join(self.s.text("updater.owner_displaced_dir")),
+                )
+                .is_err()
+        {
+            return self.fail(
+                "msg.updater_live_cannot_copy_cur_plugin",
+                &[("stage", &stage.display().to_string())],
+            );
         }
         // a plugin-shipped lock would make the installer replace the bundled engine (go-live refuses it)
         let shipped = stage.join(&self.c.kit_plugin).join(&self.c.lock_file);
@@ -2324,6 +2760,13 @@ impl U<'_> {
                 ],
             ),
         );
+        let candidate = stage.join(&self.c.kit_plugin);
+        let Ok(expected_files) = tree_inventory(&candidate, &candidate) else {
+            return self.fail(
+                "msg.updater_live_cannot_copy_plugin",
+                &[("stage", &stage.display().to_string())],
+            );
+        };
         if !self.install_lock() {
             return 1;
         }
@@ -2333,6 +2776,17 @@ impl U<'_> {
                 &[
                     ("bin", &bin.display().to_string()),
                     ("bindir", &dir.join("bin").display().to_string()),
+                ],
+            );
+        }
+        let engine_existed = bin.exists();
+        let hook_existed = self.hook_bin.exists();
+        if !self.keep_prev(&self.hook_bin) || !self.save_live_binaries() {
+            return self.fail(
+                "msg.updater_cannot_keep_prev",
+                &[
+                    ("bin", &self.hook_bin.display().to_string()),
+                    ("bindir", &dir.display().to_string()),
                 ],
             );
         }
@@ -2348,7 +2802,9 @@ impl U<'_> {
             );
         }
         if fs::rename(&stage, &bundle).is_err() {
-            let _ = fs::rename(&aside, &bundle);
+            if fs::rename(&aside, &bundle).is_err() {
+                return self.fail("msg.updater_restore_failed", &[]);
+            }
             return self.fail(
                 "msg.updater_live_cannot_put",
                 &[
@@ -2359,15 +2815,44 @@ impl U<'_> {
             );
         }
         let out = self.tmp.join("golive.out");
-        if !self.go_live(&out) {
-            self.tail_to_stderr(&out, 8);
+        let routine_out = self.tmp.join("transaction.out");
+        let deploy = self.install_live_roots(new_engine, &bundle, &routine_out, false);
+        if deploy.is_err() {
+            self.tail_to_stderr(&routine_out, self.c.excerpt_chars);
+        }
+        let applied = deploy.is_ok() && self.go_live(&out);
+
+        let exact_files = self.verify_live_tree(&expected_files);
+        let doctor_out = self.tmp.join("doctor.out");
+        let doctor_ok =
+            applied && verify_install(self.s, &bin, &self.kit_plugin_root(), &dir, &doctor_out);
+        let verified = exact_files && doctor_ok;
+        if !verified {
+            self.tail_to_stderr(&out, self.c.excerpt_chars);
+            self.tail_to_stderr(&doctor_out, self.c.excerpt_chars);
+            let rollback_out = self.tmp.join("undo.out");
+            let roots_restored = self.rollback_live_roots(
+                new_engine,
+                deploy.as_ref().unwrap_or_else(|journal| journal),
+                &rollback_out,
+            );
+            if !roots_restored {
+                self.tail_to_stderr(&rollback_out, self.c.excerpt_chars);
+            }
             let failed = kit.join(format!(
                 "{}{}{ts}",
                 self.c.kit_bundle,
                 self.s.text("updater.kit_failed")
             ));
-            let _ = fs::rename(&bundle, &failed);
-            let _ = fs::rename(&aside, &bundle);
+            let tree_restored = fs::rename(&bundle, &failed)
+                .and_then(|()| fs::rename(&aside, &bundle))
+                .is_ok();
+            if !self.restore_live_binaries(engine_existed, hook_existed)
+                || !roots_restored
+                || !tree_restored
+            {
+                return self.fail("msg.updater_restore_failed", &[]);
+            }
             return self.fail(
                 "msg.updater_live_golive",
                 &[
