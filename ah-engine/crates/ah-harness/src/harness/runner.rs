@@ -47,6 +47,9 @@ pub struct RunResult {
     pub truncated: bool,
     /// More stderr was written than the cap kept.
     pub stderr_truncated: bool,
+    /// A stream did not reach its end in time (a holder of the pipe is still alive, or the read failed): what was read is a prefix of
+    /// the whole, and the child's own verdict stands. Only a caller that must see the WHOLE output (the version probe) reads it.
+    pub unterminated: bool,
     /// The signal that ended the process (none: it exited, or never ran).
     pub signal: Option<i32>,
     /// The error.
@@ -97,13 +100,12 @@ struct Drained {
 }
 
 impl Drained {
-    /// Wait up to `grace` for the end of the stream, then take what was read (and whether more than the cap was dropped).
-    fn finish(self, grace: Duration) -> (Vec<u8>, bool) {
-        // a stream that did not reach its end in time (a holder of the pipe is still alive) is an INCOMPLETE read: what was read so far is
-        // taken but marked cut, so a parseable prefix is never taken for the whole answer (and never cached as one)
+    /// Wait up to `grace` for the end of the stream, then take what was read, whether more than the cap was dropped, and whether the
+    /// stream reached its end (a holder of the pipe still alive, or a failed read, is not an end).
+    fn finish(self, grace: Duration) -> (Vec<u8>, bool, bool) {
         let ended = self.done.recv_timeout(grace).is_ok();
         let (bytes, cut) = self.buf.lock().map(|g| g.clone()).unwrap_or_default();
-        (bytes, cut || !ended)
+        (bytes, cut, ended)
     }
 }
 
@@ -116,13 +118,8 @@ fn drain(mut r: impl Read + Send + 'static, cap: usize) -> Drained {
         loop {
             match r.read(&mut chunk) {
                 Ok(0) => break,
-                // a read ERROR is not the end of the stream: what was read is a prefix, so it is marked cut (never cached as the whole answer)
-                Err(_) => {
-                    if let Ok(mut g) = shared.lock() {
-                        g.1 = true;
-                    }
-                    break;
-                }
+                // a read ERROR is not the end of the stream: it leaves without the end signal, so the caller sees the stream unended
+                Err(_) => return,
                 Ok(n) => {
                     // keep reading past the cap so the child never blocks on a full pipe
                     if let Ok(mut g) = shared.lock() {
@@ -269,8 +266,10 @@ impl System {
         };
         // a grandchild may hold the pipe open: wait a bounded while for what was written
         let grace = poll.saturating_mul(defaults::num("devswarm_act.poll_ms").max(1) as u32);
-        let text = |rx: Option<Drained>| rx.map(|r| r.finish(grace)).map(|(b, d)| (String::from_utf8_lossy(&b).into_owned(), d)).unwrap_or_default();
-        let ((stdout, truncated), (stderr, stderr_truncated)) = (text(out_rx), text(err_rx));
+        let text = |rx: Option<Drained>| {
+            rx.map(|r| r.finish(grace)).map(|(b, d, e)| (String::from_utf8_lossy(&b).into_owned(), d, e)).unwrap_or((String::new(), false, true))
+        };
+        let ((stdout, truncated, out_ended), (stderr, stderr_truncated, err_ended)) = (text(out_rx), text(err_rx));
         let code = status.and_then(|s| s.code());
         let signal = status.and_then(|s| std::os::unix::process::ExitStatusExt::signal(&s));
         RunResult {
@@ -282,6 +281,7 @@ impl System {
             missing: false,
             truncated,
             stderr_truncated,
+            unterminated: !(out_ended && err_ended),
             signal,
             error: timed_out.then(|| defaults::render("devswarm_act.msg_timeout", &[("ms", &spec.timeout_ms)])),
         }
@@ -346,23 +346,23 @@ mod tests {
                 Ok(5)
             }
         }
-        let (bytes, cut) = drain(Fails(false), 1024).finish(Duration::from_secs(5));
+        let (bytes, cut, ended) = drain(Fails(false), 1024).finish(Duration::from_secs(5));
         assert_eq!(bytes, b"1.2.3", "the prefix read before the error is kept");
-        assert!(cut, "a read error is an incomplete read, so it is never cached as the whole output");
+        assert!(!cut && !ended, "a read error is an unended stream (never a clean end), not a cap cut");
         // control: a clean end of stream is not cut
-        let (bytes, cut) = drain(&b"1.2.3"[..], 1024).finish(Duration::from_secs(5));
-        assert_eq!((bytes.as_slice(), cut), (&b"1.2.3"[..], false));
+        let (bytes, cut, ended) = drain(&b"1.2.3"[..], 1024).finish(Duration::from_secs(5));
+        assert_eq!((bytes.as_slice(), cut, ended), (&b"1.2.3"[..], false, true));
     }
 
     #[test]
-    fn a_pipe_drain_timeout_marks_the_output_truncated() {
+    fn a_pipe_drain_timeout_marks_the_run_unterminated_never_truncated() {
         crate::defaults::init().unwrap();
         // the child exits at once but a background helper keeps stdout open: the read never reaches the end of the stream
         let r = System::configured().run(&sh("echo 1.2.3; sleep 3 &", 10_000));
         assert!(r.ok && r.stdout.starts_with("1.2.3"), "{r:?}");
-        assert!(r.truncated, "an unfinished drain is an incomplete read: {r:?}");
+        assert!(r.unterminated && !r.truncated, "an unfinished drain is unterminated, and only the cap sets truncated: {r:?}");
         let r = System::configured().run(&sh("echo 1.2.3", 10_000));
-        assert!(r.ok && !r.truncated && !r.stderr_truncated, "a finished drain is whole: {r:?}");
+        assert!(r.ok && !r.truncated && !r.stderr_truncated && !r.unterminated, "a finished drain is whole: {r:?}");
     }
 
     #[test]

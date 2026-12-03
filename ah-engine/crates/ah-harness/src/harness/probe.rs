@@ -42,7 +42,7 @@ pub fn key(h: &Harness, bin: &Path) -> Option<String> {
 fn run(runner: &dyn Runner, bin: &Path, argv: &[String]) -> Option<String> {
     let r = runner.run(&RunSpec { bin: Some(bin.display().to_string()), args: argv.to_vec(), timeout_ms: defaults::num("harness.probe_timeout_ms"), ..RunSpec::default() });
     // output cut at the cap is not a complete answer: a prefix of it never authorizes or gets cached
-    (r.ok && !r.truncated).then_some(r.stdout)
+    (r.ok && !r.truncated && !r.unterminated).then_some(r.stdout)
 }
 
 /// A cache entry as a probe answer, only when it passes the rules a write follows (marked complete, a parseable version where one is
@@ -191,6 +191,30 @@ mod tests {
             assert!(second.as_ref().is_none_or(|p| p.version.is_none() && !p.cached), "{tag}: asked again, never cached: {second:?}");
             assert_eq!(*r.0.lock().unwrap(), 4, "{tag}: both calls ran the probe and the version command");
         }
+    }
+
+    /// A probe whose child ended but whose output stream did not (a holder of the pipe is alive) is unknown: not cached, no version.
+    #[test]
+    fn an_unterminated_probe_is_unknown_not_cached_and_names_no_version() {
+        crate::defaults::init().unwrap();
+        struct Open(Mutex<usize>);
+        impl Runner for Open {
+            fn run(&self, _spec: &RunSpec) -> RunResult {
+                *self.0.lock().unwrap() += 1;
+                RunResult { ok: true, status: Some(0), stdout: "tcli 2.5.7".into(), unterminated: true, ..RunResult::default() }
+            }
+        }
+        let dir = crate::testtmp::path(format!("harness-probe-open-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("tcli");
+        std::fs::write(&bin, "v1").unwrap();
+        let h = harness(&format!("open{}", std::process::id()), "probe_argv = [\"agent-context\", \"--json\"]\nformat = \"agent_context\"\nversion_argv = [\"--version\"]\n");
+        let r = Open(Mutex::new(0));
+        for _ in 0..2 {
+            let p = probe(&h, &bin, &r);
+            assert!(p.is_none(), "an unterminated probe output is unknown: {p:?}");
+        }
+        assert_eq!(*r.0.lock().unwrap(), 2, "never cached: each call ran the probe again");
     }
 
     /// An entry written before completeness was checked (no completeness marker, or a version that does not parse) is a miss, never an answer.

@@ -383,4 +383,21 @@ mod tests {
         let (out, _) = check_log(&diff, Some("admin-next/app/x.tsx\n\nfirebase/functions/x.py\n"), &["ready-check", "abc", "--allow", "admin-next/"]);
         assert!(out.contains("\"outside_allowed\":[\"firebase/functions/x.py\"]"), "{out}");
     }
+
+    /// A real child that answers and exits 0 while a helper it left behind keeps its stdout and stderr open longer than the drain grace
+    /// (what an inherited pipe looks like): the answer stands, the run only reports the streams did not end.
+    struct OpenPipe(&'static str);
+    impl Runner for OpenPipe {
+        fn run(&self, spec: &RunSpec) -> RunResult {
+            let script = format!("{}; sleep 2 &", self.0);
+            System::configured().run(&RunSpec { bin: Some("/bin/sh".into()), args: vec!["-c".into(), script], ..spec.clone() })
+        }
+    }
+
+    #[test]
+    fn a_git_call_whose_child_exited_ok_but_left_its_pipes_open_returns_the_output() {
+        crate::defaults::init().unwrap();
+        let p = git(&OpenPipe("echo abc123"), "/", &["rev-parse", "HEAD"]).expect("the child's own verdict stands");
+        assert_eq!((p.status, p.stdout.as_str()), (0, "abc123\n"));
+    }
 }
