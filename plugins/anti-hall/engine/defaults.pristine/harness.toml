@@ -429,6 +429,26 @@ value = "op {op}: arguments must be an object of text values"
 doc = "A check script spent its script.exec_max_calls host runs (ah.exec and ah.harness.run share them)."
 value = "no host runs left in this script call"
 
+[harness.err_script_deadline]
+doc = "The deadline of a script's op call was spent before a process could start."
+value = "the call's deadline is spent"
+
+[harness.err_script_stdin]
+doc = "A script's op call carries a body for stdin, which no script run takes. Placeholder: {bin}."
+value = "a script run of {bin} takes no stdin body"
+
+[harness.err_script_bin]
+doc = "A script named a CLI that is not the serving harness's declared one. Placeholders: {op}, {name}."
+value = "op {op}: only the declared CLI of harness {name} may be named"
+
+[harness.err_script_sqlite]
+doc = "A script asked for an op that reads a SQLite source (no deadline, no byte cap): refused. Placeholder: {op}."
+value = "op {op}: a SQLite-backed op cannot run for a script"
+
+[harness.field_terminal_handle]
+doc = "The uniform identity field (ah.harness.identity) that holds the terminal handle of the caller's mailbox (the Orca terminal a count is read from)."
+value = "terminal_handle"
+
 [harness.err_inactive]
 doc = "A call to an inactive harness. Placeholder: {name}."
 value = "harness {name} is inactive"

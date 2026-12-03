@@ -386,7 +386,15 @@ function cgNative(ctx) {
     var pre = cgNativePath(ctx);
     if (pre !== undefined) return pre;
   }
-  var r = ah.harness.run(ah.cfg('mesh_write.op_msg_count'), {}, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
+  // the CLI the PATH search chose is the one that runs (by name through the same PATH, as the direct probe did); another harness's count
+  // names the mailbox of the serving terminal when it has one (an op that needs a mailbox and gets none is refused: unknown, never 0)
+  var args = {}, opts = { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') };
+  if (own) opts.bin = ah.cfg('devswarm_gates.cg_probe_program');
+  else {
+    var mb = ah.harness.identity()[ah.cfg('harness.field_terminal_handle')];
+    if (typeof mb === 'string' && mb.trim() !== '') args[ah.cfg('devswarm_gates.cg_probe_mailbox_arg')] = mb;
+  }
+  var r = ah.harness.run(ah.cfg('mesh_write.op_msg_count'), args, opts);
   if (r.absent) { ctx.native = own ? 'absent' : null; if (!own) ah.unable('devswarm-child-gate:probe_unfinished'); return ctx.native; }
   if (!own) {
     var row = r.ok && r.rows.length > 0 ? r.rows[0] : null;

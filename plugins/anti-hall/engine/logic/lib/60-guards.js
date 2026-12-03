@@ -564,16 +564,19 @@ ah.harness = {
   role: function () { return JSON.parse(ahHost.harnessInfo()).role; },
   guards: function () { return JSON.parse(ahHost.harnessGuards()); },
   inWorkspace: function (path) { return ahHost.harnessInWorkspace(String(path)); },
-  // The serving harness's name, null when none serves (shares the per-call resolve of identity() and role()).
-  name: function () { var n = JSON.parse(ahHost.harnessInfo()).name; return typeof n === 'string' && n !== '' ? n : null; },
+  // The serving harness's name, null when none serves: static detection only (no op lookup, no process).
+  name: function () { var n = JSON.parse(ahHost.harnessName()); return typeof n === 'string' && n !== '' ? n : null; },
   // Run one READ op of the serving harness (the engine's safety table refuses every other class; the caller is a lookup, so an edited,
-  // unreviewed harness file is held). `args` maps placeholder -> text; `opts.timeoutMs` can only lower the op's own bound. Returns
-  // {served, ok, rows, error, absent, ran, raw, status, truncated, killed, harness}: served=false (no harness: nothing ran), absent (the
-  // host CLI is not installed), ran (a host process started; raw/status/truncated/killed describe it), ok=false with ran=false (refused
-  // or not startable: an UNKNOWN answer, never a zero).
+  // unreviewed harness file is held; a SQLite-backed op is refused). `args` maps placeholder -> text. ONE deadline covers the whole
+  // call: `opts.timeoutMs` can only lower the op's own bound. `opts.bin` names the harness's declared CLI the script has already chosen
+  // (run by name through the request PATH, as ah.exec would); any other name is refused. Returns {served, ok, rows, error, absent, ran,
+  // raw, status, truncated, killed, harness}: served=false (no harness: nothing ran), absent (the host CLI is not installed), ran (a
+  // process ended cleanly or was stopped at the deadline; its output is raw/status/truncated/killed; output cut short is NOT a run),
+  // ok=false with ran=false (refused, not startable or unread: an UNKNOWN answer, never a zero).
   run: function (op, args, opts) {
     var t = opts && typeof opts.timeoutMs === 'number' ? opts.timeoutMs : -1;
-    return JSON.parse(ahHost.harnessRun(String(op), JSON.stringify(args || {}), t));
+    var b = opts && typeof opts.bin === 'string' ? opts.bin : '';
+    return JSON.parse(ahHost.harnessRun(String(op), JSON.stringify(args || {}), t, b));
   },
 };
 // Whether the setting described by defaults entry `key` has a value anywhere in its chain (environment, plugin option, settings file).

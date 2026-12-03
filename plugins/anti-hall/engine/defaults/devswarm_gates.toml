@@ -231,6 +231,10 @@ value = 5000
 doc = "Harnesses whose message-count output the child Stop gate reads itself: the first number of the probe's stdout (cg_probe_count_re), the PATH search for cg_probe_program, 'absent' when the CLI is missing, and the wake-prompt subtraction. For any other harness the gate takes the op's normalized count, and a missing CLI or an op that cannot run (an Orca chat with no mailbox) is an unknown count (null), never 0."
 value = ["devswarm"]
 
+[devswarm_gates.cg_probe_mailbox_arg]
+doc = "The placeholder of the message-count op that names the mailbox to count (a harness whose count needs one: Orca). The gate binds it to the serving terminal's handle (harness.field_terminal_handle); with no handle the count is unknown."
+value = "mailbox"
+
 [devswarm_gates.cg_probe_count_re]
 doc = "JavaScript regex source of the count in the probe output (the first match is parsed as a base-10 integer)."
 value = "-?\\d+"

@@ -1045,3 +1045,66 @@ fn child_gate_native_count_for_another_harness_is_the_ops_count_or_unknown_never
     let out = w.child_stop_with(refused, Some((r#"{"count":5}"#, 0)));
     assert_eq!(native_verdict(&w, &out), "unknown", "an op the table refuses (no mailbox to bind) is unknown, never 0: {out}");
 }
+
+impl World {
+    /// The child gate's Stop with `PATH` and extra variables given as they are (the stubs are the caller's).
+    fn child_stop_path(&self, path: &str, extra: &[(&str, &str)]) -> String {
+        self.write(".anti-hall/devswarm/workspaces/b-1.json", json!({}));
+        let p = json!({"hook_event_name":"Stop","session_id":"parent","cwd":self.home});
+        let mut env = vec![("DEVSWARM_REPO_ID", "r1"), ("DEVSWARM_SOURCE_BRANCH", "feat/x"), ("DEVSWARM_BUILDER_ID", "b-1"), ("DEVSWARM_AI_AGENT", "claude"), ("PATH", path)];
+        env.extend_from_slice(extra);
+        self.check("devswarm-child-gate", p, &env)
+    }
+
+    /// A `hivecontrol` script (its body is the shell `body`) in a fresh directory `tag` of this world; returns the directory.
+    fn stub_dir(&self, tag: &str, body: &str) -> String {
+        let dir = self.home.join(format!("stub-{tag}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("hivecontrol");
+        std::fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        dir.to_string_lossy().into_owned()
+    }
+}
+
+/// A short "0" printed before a helper that keeps stdout open must not read as a count of 0: the output is incomplete, the count is
+/// unknown (the old runner returned Unread and killed the process group; so does this one).
+#[test]
+fn child_gate_native_count_is_unknown_when_a_helper_keeps_stdout_open() {
+    let w = World::new("native-unread");
+    let dir = w.stub_dir("unread", "printf 0; /bin/sleep 25 &\nexit 0");
+    let out = w.child_stop_path(&dir, &[]);
+    assert_eq!(native_verdict(&w, &out), "unknown", "{out}");
+}
+
+/// The CLI the gate's PATH search chose runs, whatever an override or a saved path would give the harness resolver: with two
+/// hivecontrols on the PATH and the override naming the second, the first PATH entry's count decides (as the direct probe did).
+#[test]
+fn child_gate_native_count_runs_the_path_cli_not_the_override_or_saved_binary() {
+    let w = World::new("native-conflict");
+    let first = w.stub_dir("first", "printf '{\"count\":3}'");
+    let second = w.stub_dir("second", "printf '{\"count\":0}'");
+    std::fs::create_dir_all(w.home.join(".anti-hall/devswarm")).unwrap();
+    std::fs::write(w.home.join(".anti-hall/devswarm/hivecontrol-path.json"), json!({"hivecontrol": format!("{second}/hivecontrol")}).to_string()).unwrap();
+    let override_bin = format!("{second}/hivecontrol");
+    let out = w.child_stop_path(&format!("{first}:{second}"), &[("ANTIHALL_DEVSWARM_HIVECONTROL", override_bin.as_str())]);
+    assert_eq!(native_verdict(&w, &out), "unread", "the first PATH entry's CLI (count 3) decides: {out}");
+}
+
+/// A harness whose count needs a mailbox (Orca): the gate binds the serving terminal's handle; with none the count is unknown, never 0.
+#[test]
+fn child_gate_native_count_binds_the_terminal_mailbox_and_is_unknown_without_one() {
+    let counts_for_mailbox = |identity: &str| {
+        format!(
+            "ah.harness.name = function () {{ return 'other'; }};\nah.harness.identity = function () {{ return {identity}; }};\nah.harness.run = function (op, args, opts) {{\n  var ok = args.mailbox === 'term_9';\n  return {{ served: true, ok: ok, rows: ok ? [{{ count: 2 }}] : [], error: ok ? '' : 'refused', absent: false, ran: ok, raw: '', status: ok ? 0 : null, truncated: false, killed: false, harness: 'other' }};\n}};\n"
+        )
+    };
+    let w = World::new("native-mailbox");
+    let out = w.child_stop_with(&counts_for_mailbox("{ terminal_handle: 'term_9' }"), None);
+    assert_eq!(native_verdict(&w, &out), "unread", "the terminal handle is bound as the mailbox: {out}");
+    for (i, identity) in ["{}", "{ terminal_handle: null }", "{ terminal_handle: '  ' }"].into_iter().enumerate() {
+        let w = World::new(&format!("native-nomailbox-{i}"));
+        let out = w.child_stop_with(&counts_for_mailbox(identity), None);
+        assert_eq!(native_verdict(&w, &out), "unknown", "no terminal handle: no mailbox, so unknown and never 0 ({identity}): {out}");
+    }
+}

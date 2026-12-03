@@ -6858,6 +6858,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_gates.cg_probe_args` | `workspace, message-count` |  |  | Arguments of the non-destructive native message-count probe. |
 | `devswarm_gates.cg_probe_count_re` | `-?\d+` |  |  | JavaScript regex source of the count in the probe output (the first match is parsed as a base-10 integer). |
 | `devswarm_gates.cg_probe_harnesses` | `devswarm` |  |  | Harnesses whose message-count output the child Stop gate reads itself: the first number of the probe's stdout (cg_probe_count_re), the PATH search for cg_probe_program, 'absent' when the CLI is missing, and the wake-prompt subtraction. For any other harness the gate takes the op's normalized count, and a missing CLI or an op that cannot run (an Orca chat with no mailbox) is an unknown count (null), never 0. |
+| `devswarm_gates.cg_probe_mailbox_arg` | `mailbox` |  |  | The placeholder of the message-count op that names the mailbox to count (a harness whose count needs one: Orca). The gate binds it to the serving terminal's handle (harness.field_terminal_handle); with no handle the count is unknown. |
 | `devswarm_gates.cg_probe_program` | `hivecontrol` |  |  | The native message-count probe program (bare name, also listed in script.exec_programs). |
 | `devswarm_gates.cg_probe_timeout_ms` | `5000` |  |  | Time limit of the native probe; a probe that runs past it is unknown in Node, so the engine defers. |
 | `devswarm_gates.cg_report_fresh_ms` | `900000` |  |  | How recent this child's latest heartbeat (`mesh heartbeat`, with or without --summary) or summary row must be to satisfy the report duty at a Stop, on top of a report sent this stop episode (#844: a heartbeat from the previous turn is not "no heartbeat"). 0 = only this episode's report counts. |
@@ -16104,8 +16105,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_placeholder` | `{file}: op {op}: argv element {elem} mixes a placeholder with text (a placeho...` |  |  | An argv element that mixes a placeholder with text. Placeholders: {file}, {op}, {elem}. |
 | `harness.err_regex` | `{file}: {at}: bad regular expression: {detail}` |  |  | A regular expression that does not compile. Placeholders: {file}, {at}, {detail}. |
 | `harness.err_script_args` | `op {op}: arguments must be an object of text values` |  |  | A check script's op arguments were not an object of text values. Placeholder: {op}. |
+| `harness.err_script_bin` | `op {op}: only the declared CLI of harness {name} may be named` |  |  | A script named a CLI that is not the serving harness's declared one. Placeholders: {op}, {name}. |
 | `harness.err_script_budget` | `no host runs left in this script call` |  |  | A check script spent its script.exec_max_calls host runs (ah.exec and ah.harness.run share them). |
+| `harness.err_script_deadline` | `the call's deadline is spent` |  |  | The deadline of a script's op call was spent before a process could start. |
 | `harness.err_script_none` | `no harness serves this call` |  |  | A check script asked to run an op while no harness serves the call (nothing ran). |
+| `harness.err_script_sqlite` | `op {op}: a SQLite-backed op cannot run for a script` |  |  | A script asked for an op that reads a SQLite source (no deadline, no byte cap): refused. Placeholder: {op}. |
+| `harness.err_script_stdin` | `a script run of {bin} takes no stdin body` |  |  | A script's op call carries a body for stdin, which no script run takes. Placeholder: {bin}. |
 | `harness.err_source` | `{file}: op {op}: parse source {source} is not a declared [sources] entry` |  |  | A sqlite parse that names no declared source. Placeholders: {file}, {op}, {source}. |
 | `harness.err_sql` | `source {source}: {detail}` |  |  | A source read that failed. Placeholders: {source}, {detail}. |
 | `harness.err_target_absent` | `{file}: op {op}: target {target} does not appear in argv` |  |  | A target that does not appear in argv. Placeholders: {file}, {op}, {target}. |
@@ -16128,6 +16133,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.fallback` | `devswarm` |  |  | The harness a call uses when harness.active is auto and detection finds none (no host marker in the request environment, e.g. a daemon duty): today's DevSwarm behaviour. TODO(#1106): the per-project record of plan §5 replaces this fallback. Empty: no fallback (core anti-hall only). |
 | `harness.field_repo_id` | `repo_id` |  |  | The uniform identity field (ah.harness.identity) that holds the repository id of the caller's session. |
 | `harness.field_source_branch` | `source_branch` |  |  | The uniform identity field (ah.harness.identity) that holds the source branch of the caller's workspace. |
+| `harness.field_terminal_handle` | `terminal_handle` |  |  | The uniform identity field (ah.harness.identity) that holds the terminal handle of the caller's mailbox (the Orca terminal a count is read from). |
 | `harness.field_workspace_id` | `workspace_id` |  |  | The uniform identity field (ah.harness.identity) that holds the caller's own workspace id: what a child workspace may act on. |
 | `harness.file_ext` | `.toml` |  |  | The extension of a harness mapping file. |
 | `harness.fill_sections` | `sources, record` |  |  | The top-level harness-file sections whose missing keys an edited or last-known-good harness file takes from its pristine twin on load (purely additive data, so a pre-upgrade edited file still gets the new entries). Every other section (ops, guards, detect, legacy, ...) is the owner's as written: a key the owner deleted there stays deleted. The trust hash of a filled file covers the filled values too. |

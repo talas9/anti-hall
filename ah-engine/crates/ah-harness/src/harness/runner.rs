@@ -131,11 +131,13 @@ impl Runner for System {
 }
 
 impl System {
-    fn spawn(&self, spec: &RunSpec, env: Option<&std::collections::HashMap<String, String>>) -> RunResult {
+    /// The command `spec` describes (or the result of a call that must not start: the test guard refused the CLI). `guard_path` is
+    /// the PATH a bare CLI name is looked up on for the guard (`None`: the process's own).
+    fn command(&self, spec: &RunSpec, env: Option<&std::collections::HashMap<String, String>>, guard_path: Option<&str>) -> Result<Command, RunResult> {
         let bin = spec.bin.clone().unwrap_or_else(|| self.hc.clone());
         // a test build never reaches the real DevSwarm CLI (src/hcguard.rs): a refused call reads as a missing binary
-        if let Err(why) = crate::hcguard::permit(&bin, None) {
-            return RunResult { missing: true, error: Some(why), ..RunResult::default() };
+        if let Err(why) = crate::hcguard::permit(&bin, guard_path) {
+            return Err(RunResult { missing: true, error: Some(why), ..RunResult::default() });
         }
         let mut cmd = Command::new(&bin);
         let stdin = if spec.stdin.is_some() { Stdio::piped() } else { Stdio::null() };
@@ -153,6 +155,50 @@ impl System {
             cmd.current_dir(c);
         }
         crate::proc::apply_git_env(&mut cmd);
+        Ok(cmd)
+    }
+
+    /// The run a script's op gets: through the engine's own bounded child runner ([`crate::proc::run`], the one `ah.exec` uses). The
+    /// child is its own process group, killed whole at the deadline and when its output is not complete (a helper that keeps stdout
+    /// open makes the run UNREAD: no stdout, no status, never a short answer). `env` is the child's whole environment; no stdin.
+    pub fn run_script(&self, spec: &RunSpec, env: &std::collections::HashMap<String, String>) -> RunResult {
+        let bin = spec.bin.clone().unwrap_or_else(|| self.hc.clone());
+        if spec.stdin.is_some() {
+            return RunResult { error: Some(defaults::render("harness.err_script_stdin", &[("bin", &bin)])), ..RunResult::default() };
+        }
+        let cmd = match self.command(spec, Some(env), env.get(defaults::text("devswarm_act.hc_guard_path_env")).map(String::as_str)) {
+            Ok(c) => c,
+            Err(refused) => return refused,
+        };
+        let cap = if spec.cap_bytes > 0 { spec.cap_bytes as usize } else { defaults::num("script.exec_output_max_bytes") as usize };
+        match crate::proc::run(cmd, &bin, Duration::from_millis(spec.timeout_ms), defaults::millis("script.exec_poll_ms")) {
+            Ok(o) => {
+                let cut = |b: &[u8]| String::from_utf8_lossy(b.get(..b.len().min(cap)).unwrap_or_default()).into_owned();
+                RunResult {
+                    ok: o.status.success(),
+                    status: o.status.code(),
+                    signal: std::os::unix::process::ExitStatusExt::signal(&o.status),
+                    truncated: o.stdout.len() > cap,
+                    stderr_truncated: o.stderr.len() > cap,
+                    stdout: cut(&o.stdout),
+                    stderr: cut(&o.stderr),
+                    ..RunResult::default()
+                }
+            }
+            Err(crate::proc::Error::Timeout) => RunResult { timed_out: true, error: Some(defaults::render("devswarm_act.msg_timeout", &[("ms", &spec.timeout_ms)])), ..RunResult::default() },
+            Err(crate::proc::Error::Spawn(e)) => {
+                RunResult { missing: matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied), error: Some(e.to_string()), ..RunResult::default() }
+            }
+            // its output was not complete (a helper kept a pipe open) or its state could not be read: no answer, never a short one
+            Err(e) => RunResult { error: Some(e.into_io().to_string()), ..RunResult::default() },
+        }
+    }
+
+    fn spawn(&self, spec: &RunSpec, env: Option<&std::collections::HashMap<String, String>>) -> RunResult {
+        let mut cmd = match self.command(spec, env, None) {
+            Ok(c) => c,
+            Err(refused) => return refused,
+        };
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
