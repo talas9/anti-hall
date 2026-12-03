@@ -55,6 +55,7 @@ test(/^(no_hardcoded_tunables|no_compiled_config|compiled_logic_gate|process_env
 # heavy-sweeps tests the lane regexes do not name. All of it still runs in the full pack (a PR into main, a push to main, the nightly,
 # a manual dispatch, or a PR into dev labelled `full-ci`). The policy gates (mem_guard included), the deterministic unit and invariant
 # tests and the script goldens stay in. `cargo nextest list --profile quick` shows the result.
+# #1180: load-sensitive; quarantined from the quick gate, still in the full pack
 [profile.quick]
 inherits = "default"
 slow-timeout = { period = "60s", terminate-after = 5 }
@@ -66,7 +67,13 @@ not (test(/parity/) | test(/matches_node|match_node|_node_answer|node_silence|wh
 | test(/^(reliability|crashloop_drill|fail_closed_matrix|spool|schedule|dispatch_e2e|session_e2e|mem_measure[a-z_]*|mem_restart_e2e|mem_reload|memory_soak)::/)
 | test(the_thread_stays_inside_its_budget_at_scale) | test(every_guard_event_fails_closed) | test(a_seeded_combination_fuzz)
 | test(no_defaults_text_is_embedded) | test(verify_first_through_the_dispatcher)
-| test(session_end_mcp_reaper_script_matches_the_compiled_port))
+| test(session_end_mcp_reaper_script_matches_the_compiled_port)
+| test(=e2e::concurrent_cold_starts_spawn_one_daemon) | test(=e2e::stale_socket_and_dead_lock_are_recovered)
+| test(=e2e::cold_start_denies_and_stays_resident) | test(=e2e::older_client_does_not_restart_newer_daemon)
+| test(=gitcheck::a_block_is_exit_2_with_the_reason_on_stderr) | test(=gitcheck::gh_text_values_are_data_not_commands)
+| test(=gitcheck::the_override_hint_names_the_configured_plugin_root)
+| test(/^transcript_scan_peak::/) | test(/^lane_waste::a_depth_limited_whole_disk_search/)
+| test(=task_reader_open_set::the_consumers_of_the_task_reader_never_decide_less_than_the_base))
 '''
 
 # #723: retry only these observed timing/memory failures; repeatable failures still fail.
