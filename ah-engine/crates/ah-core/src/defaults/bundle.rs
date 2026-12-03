@@ -64,14 +64,12 @@ impl Index {
 fn parse(bytes: &[u8], index: &mut Index) {
     let Some(bytes) = bytes.strip_prefix(bootstrap::PRISTINE_BUNDLE_MAGIC.as_bytes()) else { return };
     let Some(end) = bytes.iter().position(|b| *b == b'\n') else { return };
-    let marker = &bytes[..=end];
-    let Some(id) = bytes[..end].strip_prefix(bootstrap::PRISTINE_BUNDLE_ENTRY_PREFIX.as_bytes()) else { return };
+    let Some((marker, records)) = bytes.split_at_checked(end + 1) else { return };
+    let Some(id) = marker.strip_prefix(bootstrap::PRISTINE_BUNDLE_ENTRY_PREFIX.as_bytes()).and_then(|id| id.strip_suffix(b"\n")) else { return };
     if id.is_empty() || id.len() > usize::MAX.ilog10() as usize + 1 || !id.iter().all(u8::is_ascii_digit) {
         return;
     }
-    let records = &bytes[end + 1..];
-    let Some(first) = find_marker(records, marker) else { return };
-    let mut remaining = &records[first + marker.len()..];
+    let Some(mut remaining) = find_marker(records, marker).and_then(|first| records.get(first..)?.strip_prefix(marker)) else { return };
     while !remaining.is_empty() {
         let next = find_marker(remaining, marker);
         let (frame, rest) = remaining.split_at(next.unwrap_or(remaining.len()));
@@ -83,25 +81,26 @@ fn parse(bytes: &[u8], index: &mut Index) {
 }
 
 fn find_marker(bytes: &[u8], marker: &[u8]) -> Option<usize> {
+    let first = marker.first()?;
     let mut tail = bytes;
-    while let Some(start) = tail.iter().position(|byte| *byte == marker[0]) {
-        tail = &tail[start..];
+    while let Some(start) = tail.iter().position(|byte| byte == first) {
+        tail = tail.get(start..)?;
         if tail.starts_with(marker) {
             return Some(bytes.len() - tail.len());
         }
-        tail = &tail[1..];
+        (_, tail) = tail.split_first()?;
     }
     None
 }
 
 fn verified_frame(frame: &[u8]) -> Option<(&str, &str, &[u8])> {
     let end = frame.iter().position(|byte| *byte == b'\n')?;
-    let mut fields = std::str::from_utf8(&frame[..end]).ok()?.split('\t');
+    let (header, rest) = frame.split_at_checked(end)?;
+    let mut fields = std::str::from_utf8(header).ok()?.split('\t');
     let (path, length, sha) = (fields.next()?, fields.next()?.parse::<usize>().ok()?, fields.next()?);
-    let body = &frame[end + 1..];
-    let payload = body.get(..length)?;
+    let (payload, tail) = rest.strip_prefix(b"\n")?.split_at_checked(length)?;
     // Bytes after the closing marker may belong to a damaged following record.
-    body[length..].strip_prefix(bootstrap::PRISTINE_BUNDLE_ENTRY_END.as_bytes())?;
+    tail.strip_prefix(bootstrap::PRISTINE_BUNDLE_ENTRY_END.as_bytes())?;
     (fields.next().is_none() && safe_path(path) && crate::hex::sha256_hex(payload) == sha).then_some((path, sha, payload))
 }
 
