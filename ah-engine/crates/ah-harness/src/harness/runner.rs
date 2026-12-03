@@ -47,6 +47,9 @@ pub struct RunResult {
     pub truncated: bool,
     /// More stderr was written than the cap kept.
     pub stderr_truncated: bool,
+    /// A stream did not reach its end in time (a holder of the pipe is still alive, or the read failed): what was read is a prefix of
+    /// the whole, and the child's own verdict stands. Only a caller that must see the WHOLE output (the version probe) reads it.
+    pub unterminated: bool,
     /// The signal that ended the process (none: it exited, or never ran).
     pub signal: Option<i32>,
     /// The error.
@@ -63,6 +66,16 @@ pub trait Runner {
     fn run_env(&self, spec: &RunSpec, env: &std::collections::HashMap<String, String>) -> RunResult {
         let _unused = env; // keep: a runner that starts no process has no environment to give
         self.run(spec)
+    }
+    /// [`Runner::run`] answering to the absolute `deadline` of the call it belongs to (a runner that starts no process ignores it).
+    fn run_by(&self, spec: &RunSpec, deadline: Instant) -> RunResult {
+        let _unused = deadline;
+        self.run(spec)
+    }
+    /// [`Runner::run_env`] answering to the absolute `deadline` of the call it belongs to.
+    fn run_env_by(&self, spec: &RunSpec, env: &std::collections::HashMap<String, String>, deadline: Instant) -> RunResult {
+        let _unused = deadline;
+        self.run_env(spec, env)
     }
 }
 
@@ -87,10 +100,12 @@ struct Drained {
 }
 
 impl Drained {
-    /// Wait up to `grace` for the end of the stream, then take what was read (and whether more than the cap was dropped).
-    fn finish(self, grace: Duration) -> (Vec<u8>, bool) {
-        let _wait = self.done.recv_timeout(grace); // keep: a timeout just means a holder of the pipe is still alive; what is read so far is taken
-        self.buf.lock().map(|g| g.clone()).unwrap_or_default()
+    /// Wait up to `grace` for the end of the stream, then take what was read, whether more than the cap was dropped, and whether the
+    /// stream reached its end (a holder of the pipe still alive, or a failed read, is not an end).
+    fn finish(self, grace: Duration) -> (Vec<u8>, bool, bool) {
+        let ended = self.done.recv_timeout(grace).is_ok();
+        let (bytes, cut) = self.buf.lock().map(|g| g.clone()).unwrap_or_default();
+        (bytes, cut, ended)
     }
 }
 
@@ -102,7 +117,9 @@ fn drain(mut r: impl Read + Send + 'static, cap: usize) -> Drained {
         let mut chunk: Vec<u8> = std::iter::repeat_n(0, defaults::num("devswarm_act.read_chunk_bytes") as usize).collect();
         loop {
             match r.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
+                Ok(0) => break,
+                // a read ERROR is not the end of the stream: it leaves without the end signal, so the caller sees the stream unended
+                Err(_) => return,
                 Ok(n) => {
                     // keep reading past the cap so the child never blocks on a full pipe
                     if let Ok(mut g) = shared.lock() {
@@ -131,11 +148,13 @@ impl Runner for System {
 }
 
 impl System {
-    fn spawn(&self, spec: &RunSpec, env: Option<&std::collections::HashMap<String, String>>) -> RunResult {
+    /// The command `spec` describes (or the result of a call that must not start: the test guard refused the CLI). `guard_path` is
+    /// the PATH a bare CLI name is looked up on for the guard (`None`: the process's own).
+    fn command(&self, spec: &RunSpec, env: Option<&std::collections::HashMap<String, String>>, guard_path: Option<&str>) -> Result<Command, RunResult> {
         let bin = spec.bin.clone().unwrap_or_else(|| self.hc.clone());
         // a test build never reaches the real DevSwarm CLI (src/hcguard.rs): a refused call reads as a missing binary
-        if let Err(why) = crate::hcguard::permit(&bin, None) {
-            return RunResult { missing: true, error: Some(why), ..RunResult::default() };
+        if let Err(why) = crate::hcguard::permit(&bin, guard_path) {
+            return Err(RunResult { missing: true, error: Some(why), ..RunResult::default() });
         }
         let mut cmd = Command::new(&bin);
         let stdin = if spec.stdin.is_some() { Stdio::piped() } else { Stdio::null() };
@@ -153,6 +172,63 @@ impl System {
             cmd.current_dir(c);
         }
         crate::proc::apply_git_env(&mut cmd);
+        Ok(cmd)
+    }
+
+    /// The run a script's op gets: through the engine's own bounded child runner ([`crate::proc::run`], the one `ah.exec` uses). The
+    /// child is its own process group, killed whole at the deadline and when its output is not complete (a helper that keeps stdout
+    /// open makes the run UNREAD: no stdout, no status, never a short answer). `env` is the child's whole environment; no stdin.
+    pub fn run_script(&self, spec: &RunSpec, env: &std::collections::HashMap<String, String>) -> RunResult {
+        self.run_script_by(Instant::now() + Duration::from_millis(spec.timeout_ms), spec, env)
+    }
+
+    /// [`System::run_script`] under the absolute `call_deadline` of the op call it belongs to (never later than the run's own
+    /// `timeout_ms` from now), so the time command preparation takes cannot extend the call.
+    pub fn run_script_by(&self, call_deadline: Instant, spec: &RunSpec, env: &std::collections::HashMap<String, String>) -> RunResult {
+        // the deadline is fixed before anything is prepared: command preparation, spawn, wait and output all answer to this one Instant
+        let deadline = call_deadline.min(Instant::now() + Duration::from_millis(spec.timeout_ms));
+        let bin = spec.bin.clone().unwrap_or_else(|| self.hc.clone());
+        if spec.stdin.is_some() {
+            return RunResult { error: Some(defaults::render("harness.err_script_stdin", &[("bin", &bin)])), ..RunResult::default() };
+        }
+        let cmd = match self.command(spec, Some(env), env.get(defaults::text("devswarm_act.hc_guard_path_env")).map(String::as_str)) {
+            Ok(c) => c,
+            Err(refused) => return refused,
+        };
+        let cap = if spec.cap_bytes > 0 { spec.cap_bytes as usize } else { defaults::num("script.exec_output_max_bytes") as usize };
+        match crate::proc::run_by_flagged(cmd, &bin, deadline, defaults::millis("script.exec_poll_ms")) {
+            Ok(c) => {
+                let (o, stdout_cut, stderr_cut) = (c.output, c.stdout_cut, c.stderr_cut);
+                let cut = |b: &[u8]| String::from_utf8_lossy(b.get(..b.len().min(cap)).unwrap_or_default()).into_owned();
+                RunResult {
+                    ok: o.status.success(),
+                    status: o.status.code(),
+                    signal: std::os::unix::process::ExitStatusExt::signal(&o.status),
+                    truncated: stdout_cut || o.stdout.len() > cap,
+                    stderr_truncated: stderr_cut || o.stderr.len() > cap,
+                    stdout: cut(&o.stdout),
+                    stderr: cut(&o.stderr),
+                    ..RunResult::default()
+                }
+            }
+            Err(crate::proc::Error::Timeout) => {
+                RunResult { timed_out: true, error: Some(defaults::render("devswarm_act.msg_timeout", &[("ms", &spec.timeout_ms)])), ..RunResult::default() }
+            }
+            Err(crate::proc::Error::Spawn(e)) => RunResult {
+                missing: matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied),
+                error: Some(e.to_string()),
+                ..RunResult::default()
+            },
+            // its output was not complete (a helper kept a pipe open) or its state could not be read: no answer, never a short one
+            Err(e) => RunResult { error: Some(e.into_io().to_string()), ..RunResult::default() },
+        }
+    }
+
+    fn spawn(&self, spec: &RunSpec, env: Option<&std::collections::HashMap<String, String>>) -> RunResult {
+        let mut cmd = match self.command(spec, env, None) {
+            Ok(c) => c,
+            Err(refused) => return refused,
+        };
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -194,8 +270,10 @@ impl System {
         };
         // a grandchild may hold the pipe open: wait a bounded while for what was written
         let grace = poll.saturating_mul(defaults::num("devswarm_act.poll_ms").max(1) as u32);
-        let text = |rx: Option<Drained>| rx.map(|r| r.finish(grace)).map(|(b, d)| (String::from_utf8_lossy(&b).into_owned(), d)).unwrap_or_default();
-        let ((stdout, truncated), (stderr, stderr_truncated)) = (text(out_rx), text(err_rx));
+        let text = |rx: Option<Drained>| {
+            rx.map(|r| r.finish(grace)).map(|(b, d, e)| (String::from_utf8_lossy(&b).into_owned(), d, e)).unwrap_or((String::new(), false, true))
+        };
+        let ((stdout, truncated, out_ended), (stderr, stderr_truncated, err_ended)) = (text(out_rx), text(err_rx));
         let code = status.and_then(|s| s.code());
         let signal = status.and_then(|s| std::os::unix::process::ExitStatusExt::signal(&s));
         RunResult {
@@ -207,6 +285,7 @@ impl System {
             missing: false,
             truncated,
             stderr_truncated,
+            unterminated: !(out_ended && err_ended),
             signal,
             error: timed_out.then(|| defaults::render("devswarm_act.msg_timeout", &[("ms", &spec.timeout_ms)])),
         }
@@ -246,6 +325,48 @@ mod tests {
 
     fn sh(script: &str, timeout_ms: u64) -> RunSpec {
         RunSpec { bin: Some("/bin/sh".into()), args: vec!["-c".into(), script.into()], cwd: None, timeout_ms, cap_bytes: 0, scrub_env: Vec::new(), stdin: None }
+    }
+
+    #[test]
+    fn a_script_run_cut_at_the_process_cap_is_truncated_even_when_the_marker_fits_under_the_script_cap() {
+        crate::defaults::init().unwrap();
+        let proc_cap = defaults::num("mem.proc_output_max_bytes");
+        let spec = RunSpec { cap_bytes: proc_cap * 2, ..sh(&format!("head -c {} /dev/zero", proc_cap + 10), 20_000) };
+        let r = System::configured().run_script(&spec, &std::collections::HashMap::new());
+        assert!(r.ok && (r.stdout.len() as u64) < spec.cap_bytes, "the cut text, marker included, fits under the script cap");
+        assert!(r.truncated, "the process-cap cut is carried to the result");
+    }
+
+    #[test]
+    fn a_pipe_read_error_marks_the_drained_output_truncated_never_a_clean_end() {
+        crate::defaults::init().unwrap();
+        struct Fails(bool);
+        impl Read for Fails {
+            fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+                if std::mem::replace(&mut self.0, true) {
+                    return Err(std::io::Error::other("pipe broke"));
+                }
+                b[..5].copy_from_slice(b"1.2.3");
+                Ok(5)
+            }
+        }
+        let (bytes, cut, ended) = drain(Fails(false), 1024).finish(Duration::from_secs(5));
+        assert_eq!(bytes, b"1.2.3", "the prefix read before the error is kept");
+        assert!(!cut && !ended, "a read error is an unended stream (never a clean end), not a cap cut");
+        // control: a clean end of stream is not cut
+        let (bytes, cut, ended) = drain(&b"1.2.3"[..], 1024).finish(Duration::from_secs(5));
+        assert_eq!((bytes.as_slice(), cut, ended), (&b"1.2.3"[..], false, true));
+    }
+
+    #[test]
+    fn a_pipe_drain_timeout_marks_the_run_unterminated_never_truncated() {
+        crate::defaults::init().unwrap();
+        // the child exits at once but a background helper keeps stdout open: the read never reaches the end of the stream
+        let r = System::configured().run(&sh("echo 1.2.3; sleep 3 &", 10_000));
+        assert!(r.ok && r.stdout.starts_with("1.2.3"), "{r:?}");
+        assert!(r.unterminated && !r.truncated, "an unfinished drain is unterminated, and only the cap sets truncated: {r:?}");
+        let r = System::configured().run(&sh("echo 1.2.3", 10_000));
+        assert!(r.ok && !r.truncated && !r.stderr_truncated && !r.unterminated, "a finished drain is whole: {r:?}");
     }
 
     #[test]

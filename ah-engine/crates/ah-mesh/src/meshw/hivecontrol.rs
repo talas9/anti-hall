@@ -353,6 +353,7 @@ impl crate::dsact::runner::Runner for FullRunner<'_> {
             missing: f.spawn_failed.is_some(),
             truncated: f.overflow,
             stderr_truncated: false,
+            unterminated: false,
             signal: f.signal,
             error: Some(f.call.error.clone()).filter(|e| !e.is_empty()),
         };
@@ -879,6 +880,18 @@ exit 0
         let r = op_full(count, &[], &env, None, Caller::Agent);
         assert_eq!((r.call.ok, r.overflow), (false, true));
         assert_eq!(r.call.error, "spawnSync hivecontrol ENOBUFS");
+    }
+
+    /// A host that answers and exits 0 while a helper it left behind keeps stderr open past the drain grace: the answer is a success
+    /// with its stdout intact, never an overflow (a retried send would be a duplicate).
+    #[test]
+    fn an_op_whose_child_exits_zero_with_a_pipe_left_open_is_a_success_with_its_stdout() {
+        crate::defaults::init().unwrap();
+        let (dir, env) = stub("open");
+        let f = dir.join("bin").join("hivecontrol");
+        std::fs::write(&f, "#!/bin/sh\necho 3\nsleep 2 >/dev/null &\n").unwrap();
+        let r = op_full(defaults::text("mesh_write.op_msg_count"), &[], &env, None, Caller::Agent);
+        assert_eq!((r.call.ok, r.overflow, r.call.raw.as_str(), r.code), (true, false, "3\n", Some(0)), "{}", r.call.error);
     }
 
     /// No harness (or a tie) reads as the resolver's notice, never a fake missing binary.
