@@ -126,6 +126,10 @@ value = "none"
 doc = "The search-path variable a harness CLI name is looked up on."
 value = "PATH"
 
+[harness.lookup_path]
+doc = "The PATH a role / identity lookup runs the host CLI with (#1166): system directories a same-uid caller cannot write, never the request's PATH, so a script CLI's interpreter (`#!/usr/bin/env bash`) comes from here. The lookup's HOME is the account's passwd home and no other variable is set."
+value = "/usr/bin:/bin"
+
 [harness.role_child]
 doc = "The role name a caller inside a child workspace reports (ah.harness.role)."
 value = "child"

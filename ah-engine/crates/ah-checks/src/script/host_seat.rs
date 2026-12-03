@@ -188,7 +188,9 @@ mod tests {
         std::fs::create_dir_all(&bindir).unwrap();
         std::fs::write(bindir.join("orca"), "").unwrap();
         let mut live = (*crate::harness::load::current()).clone();
-        live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.active = true;
+        let orca = live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
+        orca.file.harness.active = true;
+        orca.file.harness.bin.known_locations = vec![bindir.join("orca").display().to_string()]; // the lookup's CLI (#1166)
         let env: std::collections::HashMap<String, String> =
             [("ORCA_AGENT_SESSION_ID", "s-1"), ("PATH", bindir.to_str().unwrap()), ("HOME", "/nonexistent-home")].map(|(k, v)| (k.to_string(), v.to_string())).into();
         let runner = Scripted(Default::default());

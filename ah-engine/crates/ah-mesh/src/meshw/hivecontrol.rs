@@ -589,6 +589,7 @@ pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, ca
         env,
         cwd: cwd.filter(|d| !d.is_empty()).map(str::to_string),
         own_bin: false,
+        known_bin_only: false,
     };
     let out = op::run(&h, &Table::current(), &req, &System::configured(), &FileSink);
     // more than the cap was printed: what was kept is a cut-off document, never a success (Node's `ENOBUFS`, no stdout)

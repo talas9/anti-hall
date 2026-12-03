@@ -52,7 +52,10 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller until a non-spoofable Primary proof exists (a human in a plain terminal keeps them).
 owner_agent_lock = true
-# The role and identity lookups run the trusted resolved CLI against the host: a caller's own CLI path or worktree id never answers its role.
+# The role and identity lookups run the CLI at [harness.bin] known_locations only (never ORCA_CLI_COMMAND, a saved path or PATH), with
+# the engine's own environment (PATH = harness.lookup_path, HOME = passwd home) and no request variable (#1166): a caller's CLI path,
+# PATH, HOME or worktree id never answers its role. Verified live (Orca 1.4.287, 2026-12-03): `worktree current --json` and
+# `status --json` answer under exactly that environment. This list is therefore already covered; it stays as the declared deny-list.
 lookup_ignore_env = ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID"]
 child_identity_field = "mesh_workspace_id"
 child_when_any = [

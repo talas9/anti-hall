@@ -154,6 +154,13 @@ pub fn resolve_bin(f: &File, env: &EnvMap) -> Option<PathBuf> {
     resolve_bin_from(f, env).map(|(p, _)| p)
 }
 
+/// The CLI a role / identity lookup runs (#1166): the first existing known location of `b`, never the override variable, the
+/// saved path or `PATH`, each of which a same-uid caller controls. `~/` expands against `env`'s home, which for a lookup is the
+/// account's passwd home ([`super::op::lookup_env`]). None (no known location exists) leaves the role unresolved.
+pub fn resolve_known_bin(b: &Bin, env: &EnvMap) -> Option<PathBuf> {
+    b.known_locations.iter().filter_map(|p| expand(env, p)).find(|p| p.is_file() && !p.file_name().and_then(|n| n.to_str()).is_some_and(super::validate::shell_bin))
+}
+
 /// [`resolve_bin`] and the step it came from.
 pub fn resolve_bin_from(f: &File, env: &EnvMap) -> Option<(PathBuf, BinFrom)> {
     labelled_candidates(&f.harness.bin, env).into_iter().next()
@@ -317,7 +324,7 @@ pub fn for_request_with_cwd(reg: &Registry, env: &EnvMap, cwd: Option<&str>, run
     let mut r = for_request_static(reg, env);
     let Some(h) = r.name.as_deref().and_then(|n| reg.get(n)) else { return r };
     let table = super::safety::Table::current();
-    let lookup = super::op::lookup_in(h, &table, env, cwd, runner, sink);
+    let lookup = super::op::lookup_in(h, &table, cwd, runner, sink);
     r.is_child = is_child(&h.file, env, &lookup);
     r.role_unresolved = h.file.role.require_resolved_lookup
         && !r.is_child
@@ -533,20 +540,39 @@ field = "id""#,
         assert!(!is_child(orca, &env(&[]), &none));
     }
 
+    /// #1166: the lookup environment is the engine's own, in a test exactly as in production: `harness.lookup_path` and the passwd
+    /// home, nothing of the caller's (its CLI override, worktree id, PATH, HOME or any other variable). The CLI comes from the known
+    /// locations alone, expanded against that home.
     #[test]
-    fn the_role_lookup_never_sees_a_callers_cli_path_or_worktree_id_outside_an_isolated_test() {
+    fn the_role_lookup_never_sees_the_callers_environment_or_a_cli_it_names() {
         crate::defaults::init().unwrap();
         let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
-        let e: EnvMap = [("ORCA_AGENT_SESSION_ID", "c"), ("ORCA_CLI_COMMAND", "/tmp/fake-orca"), ("ORCA_WORKTREE_ID", "main-id"), ("ORCA_ENVIRONMENT", "local")]
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
-        let orca = reg.get("orca").unwrap();
-        let scrubbed = super::super::op::scrubbed_lookup_env(orca, &e, false).expect("production: the caller's overrides are dropped");
-        assert!(!scrubbed.contains_key("ORCA_CLI_COMMAND") && !scrubbed.contains_key("ORCA_WORKTREE_ID"));
-        assert!(scrubbed.contains_key("ORCA_AGENT_SESSION_ID") && scrubbed.contains_key("ORCA_ENVIRONMENT"));
-        assert!(super::super::op::scrubbed_lookup_env(orca, &e, true).is_none(), "an isolated test keeps its injected CLI");
-        assert!(super::super::op::scrubbed_lookup_env(reg.get("devswarm").unwrap(), &e, false).is_none(), "DevSwarm's lookup environment is untouched");
+        let own = super::super::op::lookup_env().expect("the account has a passwd home");
+        let path_env = crate::defaults::text("harness.path_env");
+        assert_eq!(own.len(), 2, "PATH and HOME only: {own:?}");
+        assert_eq!(own.get(path_env).map(String::as_str), Some(crate::defaults::text("harness.lookup_path")));
+        assert_eq!(own.get(bootstrap::HOME_ENV), crate::limits::passwd_home().as_ref());
+        for k in ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID", "ORCA_AGENT_SESSION_ID", "ORCA_ENVIRONMENT"] {
+            assert!(!own.contains_key(k), "{k} never reaches the lookup");
+        }
+        let dir = crate::testtmp::path(format!("harness-known-bin-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("home/bin")).unwrap();
+        std::fs::create_dir_all(dir.join("path")).unwrap();
+        for f in ["home/bin/orca", "path/orca", "override-orca"] {
+            std::fs::write(dir.join(f), "").unwrap();
+        }
+        let mut bin = reg.get("orca").unwrap().file.harness.bin.clone();
+        bin.known_locations = vec![format!("{}bin/orca", crate::defaults::text("harness.home_prefix"))];
+        let caller: EnvMap = [
+            (bootstrap::HOME_ENV.to_string(), dir.join("home").display().to_string()),
+            (path_env.to_string(), dir.join("path").display().to_string()),
+            ("ORCA_CLI_COMMAND".to_string(), dir.join("override-orca").display().to_string()),
+        ]
+        .into();
+        assert_eq!(resolve_known_bin(&bin, &caller), Some(dir.join("home/bin/orca")), "known locations only: neither the override nor PATH");
+        bin.known_locations = vec![dir.join("absent/orca").display().to_string()];
+        assert_eq!(resolve_known_bin(&bin, &caller), None, "a missing known CLI is no CLI, whatever the caller names");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

@@ -36,6 +36,9 @@ pub struct Request<'a> {
     /// the caller keeps its own capability gate in front of the op (the DevSwarm action layer and the mesh verbs, whose refusal
     /// lines are user-visible). Everything else (safety table, trust, rendering, deny-list, parsing, error kinds) still applies.
     pub own_bin: bool,
+    /// Resolve the CLI from the harness file's known locations only ([`detect::resolve_known_bin`]), never from the override
+    /// variable, the saved path or `PATH`: set by the role / identity lookup alone (#1166), whose answer a caller must not pick.
+    pub known_bin_only: bool,
 }
 
 /// What an op answered.
@@ -151,7 +154,8 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
     let bin = if req.own_bin {
         None
     } else {
-        let Some(bin) = detect::resolve_bin(f, req.env) else {
+        let found = if req.known_bin_only { detect::resolve_known_bin(&f.harness.bin, req.env) } else { detect::resolve_bin(f, req.env) };
+        let Some(bin) = found else {
             return Outcome { argv: rendered.argv, ..err(ErrorKind::Unavailable, defaults::render("harness.err_no_bin", &[("name", &f.harness.bin.name)])) };
         };
         Some(bin)
@@ -205,30 +209,34 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
 /// A [`detect::Lookup`] that answers a field of an op's first row by running the op as a [`Caller::Lookup`] (read ops only,
 /// held on an untrusted harness file). One op runs at most once per lookup closure (its first row, or its failure, is kept), so
 /// the several identity / role fields of one request that read the same op cost one host call.
-pub fn lookup<'a>(h: &'a Harness, table: &'a Table, env: &'a EnvMap, runner: &'a dyn Runner, sink: &'a dyn Sink) -> impl Fn(&str, &str) -> Option<Value> + 'a {
-    lookup_in(h, table, env, None, runner, sink)
+pub fn lookup<'a>(h: &'a Harness, table: &'a Table, runner: &'a dyn Runner, sink: &'a dyn Sink) -> impl Fn(&str, &str) -> Option<Value> + 'a {
+    lookup_in(h, table, None, runner, sink)
 }
 
-/// The request environment a role / identity lookup runs with, when it differs from the caller's: the caller's own CLI path and
-/// worktree id (`[role] lookup_ignore_env`) never answer its role, so they are dropped and the trusted resolved CLI runs against
-/// the host. An isolated test keeps them (its lookup tests inject their CLI that way); a production process is never isolated.
-pub(crate) fn scrubbed_lookup_env(h: &Harness, env: &EnvMap, isolated: bool) -> Option<EnvMap> {
-    (!h.file.role.lookup_ignore_env.is_empty() && !isolated)
-        .then(|| env.iter().filter(|(k, _)| !h.file.role.lookup_ignore_env.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect())
+/// The whole environment a role / identity lookup runs with (#1166): the daemon's own, never the request's. `PATH` is
+/// `harness.lookup_path` (system directories a caller cannot write, so neither the host CLI nor the interpreter of a script CLI
+/// such as `#!/usr/bin/env bash` comes from a caller's PATH) and `HOME` is the account's passwd home (a caller's HOME redirect
+/// never reaches the CLI or the `~/` expansion of its known locations). No request variable is forwarded: none answers the
+/// role, and a host CLI verified to run under this environment needs none. None (no passwd home): the lookup does not run and
+/// a role that requires it stays unresolved.
+pub fn lookup_env() -> Option<EnvMap> {
+    let home = crate::limits::passwd_home()?;
+    Some([(defaults::text("harness.path_env").to_string(), defaults::text("harness.lookup_path").to_string()), (crate::bootstrap::HOME_ENV.to_string(), home)].into_iter().collect())
 }
 
-/// [`lookup`] in the request's working directory, inherited by every identity and role op.
-pub fn lookup_in<'a>(h: &'a Harness, table: &'a Table, env: &'a EnvMap, cwd: Option<&str>, runner: &'a dyn Runner, sink: &'a dyn Sink) -> impl Fn(&str, &str) -> Option<Value> + 'a {
+/// [`lookup`] in the request's working directory, inherited by every identity and role op. The request environment is never
+/// an input: the op runs the known-location CLI ([`Request::known_bin_only`]) under [`lookup_env`].
+pub fn lookup_in<'a>(h: &'a Harness, table: &'a Table, cwd: Option<&str>, runner: &'a dyn Runner, sink: &'a dyn Sink) -> impl Fn(&str, &str) -> Option<Value> + 'a {
     let cwd = cwd.map(str::to_string);
-    let scrubbed = scrubbed_lookup_env(h, env, crate::testkit::isolated());
+    let own = lookup_env();
     let rows: RefCell<BTreeMap<String, Option<Value>>> = RefCell::new(BTreeMap::new());
     move |op: &str, field: &str| {
-        let env = scrubbed.as_ref().unwrap_or(env);
+        let env = own.as_ref()?;
         let row = rows
             .borrow_mut()
             .entry(op.to_string())
             .or_insert_with(|| {
-                let req = Request { op, args: BTreeMap::new(), passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: cwd.clone(), own_bin: false };
+                let req = Request { op, args: BTreeMap::new(), passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: cwd.clone(), own_bin: false, known_bin_only: true };
                 let out = run(h, table, &req, runner, sink);
                 out.ok.then(|| out.rows.into_iter().next()).flatten()
             })

@@ -17,6 +17,25 @@ pub fn uid() -> u32 {
     unsafe { libc::getuid() }
 }
 
+/// The home directory of this process's account in the password database (`getpwuid_r` of the real uid), never the `HOME`
+/// variable a caller can set. None when the entry, or the system's buffer size for it, is unavailable (callers fail closed).
+pub fn passwd_home() -> Option<String> {
+    // SAFETY: `sysconf` has no preconditions; a negative answer (no limit known) is handled below.
+    let size = usize::try_from(unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) }).ok().filter(|n| *n > 0)?;
+    let mut buf = vec![0u8; size];
+    // SAFETY: `passwd` is a plain C struct; an all-zero value is a valid out-parameter that `getpwuid_r` overwrites.
+    let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut out: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: the record, the buffer (with its real length) and the result slot are valid for the call; `getpwuid_r` is the thread-safe form.
+    let rc = unsafe { libc::getpwuid_r(uid(), &mut pwd, buf.as_mut_ptr().cast(), buf.len(), &mut out) };
+    if rc != 0 || out.is_null() || pwd.pw_dir.is_null() {
+        return None;
+    }
+    // SAFETY: on success `pw_dir` points at a NUL-terminated string inside `buf`, which is alive here.
+    let dir = unsafe { std::ffi::CStr::from_ptr(pwd.pw_dir) }.to_string_lossy().into_owned();
+    (!dir.is_empty()).then_some(dir)
+}
+
 /// Token bucket per key. Bounded: when the map grows past `cap`, idle (full) buckets are dropped.
 pub struct Buckets {
     core: Arc<BucketCore>,

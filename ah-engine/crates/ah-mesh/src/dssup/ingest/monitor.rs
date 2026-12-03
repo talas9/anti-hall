@@ -92,6 +92,7 @@ pub fn poll(runner: &dyn Runner, call: &Call<'_>, cwd: &str, interval_sec: u64, 
         env: call.env,
         cwd: Some(cwd.to_string()),
         own_bin: false,
+        known_bin_only: false,
     };
     let out = op::run(call.harness, &Table::current(), &req, runner, call.sink);
     of_outcome(&out, &call.hc.bin)
