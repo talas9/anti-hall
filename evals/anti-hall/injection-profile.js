@@ -44,7 +44,21 @@ function pathForms(p) {
   const out = new Set();
   if (!p) return [];
   out.add(p);
-  try { out.add(fs.realpathSync.native(p)); } catch (_) { /* absent */ }
+  // Resolve the deepest existing parent so uncreated fixture paths keep the same
+  // placeholder when a temp directory (or any other ancestor) is a symlink.
+  let parent = path.resolve(p);
+  const suffix = [];
+  while (true) {
+    try {
+      out.add(path.join(fs.realpathSync.native(parent), ...suffix));
+      break;
+    } catch (_) {
+      const next = path.dirname(parent);
+      if (next === parent) break;
+      suffix.unshift(path.basename(parent));
+      parent = next;
+    }
+  }
   for (const x of [...out]) {
     if (x.startsWith('/private/var/')) out.add(x.slice('/private'.length));
     else if (x.startsWith('/var/')) out.add('/private' + x);
