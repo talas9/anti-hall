@@ -171,6 +171,10 @@ fn descriptor_at(descriptors: &[J], cwd: &str) -> Option<J> {
 pub fn gate(p: &Proc) -> R<bool> {
     // the harness is resolved once for the whole gate
     let h = harness_of(p);
+    // an unresolved role (a harness that requires role evidence it could not read) never arms: no Primary evidence, no watcher
+    if h.role_unresolved {
+        return Ok(false);
+    }
     // (a) the explicit opt-in / feature-detect
     if crate::checks::spawnctx::devswarm_active_for(&p.st, &h) {
         return Ok(true);
@@ -220,6 +224,10 @@ pub fn resolve_identity(p: &Proc) -> R<Option<Identity>> {
 }
 
 fn resolve_identity_for(p: &Proc, h: &RequestHarness) -> R<Option<Identity>> {
+    // `main` only on positive evidence: an unresolved role resolves to no identity, never to a Primary or a descriptor's child
+    if h.role_unresolved {
+        return Ok(None);
+    }
     if child_workspace_for(p, h)
         && let Some(bid) = workspace_id_for(p, h)
     {
@@ -340,6 +348,35 @@ mod tests {
         assert!(resolve_identity_for(&p, &h).unwrap().is_none());
         h.child_identity_field = None;
         assert!(resolve_identity_for(&p, &h).unwrap().is_some(), "legacy descriptor recovery remains available");
+    }
+
+    #[test]
+    fn an_unresolved_orca_role_arms_no_watcher_and_resolves_no_primary_even_beside_a_primary_descriptor() {
+        crate::defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("ah-who-orca-unresolved-{}", std::process::id()));
+        let cwd = crate::repo::root().display().to_string();
+        let dir = devswarm_root(&home).join(defaults::text("mesh_write.dir_workspaces"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let primary_id = ident::primary_workspace_id(&main_worktree(&cwd).unwrap().unwrap()).unwrap();
+        std::fs::write(dir.join(format!("{primary_id}.json")), serde_json::json!({
+            "id": primary_id, "worktreePath": cwd, "sessionId": "primary-session"
+        }).to_string()).unwrap();
+        let proc_of = |pairs: &[(&str, &str)]| {
+            let env: Env = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            Proc { home: home.clone(), cwd: cwd.clone(), env: env.clone(), st: Settings { home: home.display().to_string(), env }, root: String::new() }
+        };
+        // a test build never reaches the real Orca host: the lookup cannot answer, so the role is unresolved
+        let orca = proc_of(&[("ORCA_AGENT_SESSION_ID", "chat-1")]);
+        assert!(harness_of(&orca).role_unresolved);
+        assert!(!gate(&orca).unwrap(), "no Primary evidence: no watcher arms");
+        assert!(resolve_identity(&orca).unwrap().is_none(), "no Primary identity from a descriptor or the project");
+        let tied = proc_of(&[("ORCA_TERMINAL_HANDLE", "t-1"), ("DEVSWARM_REPO_ID", "r1")]);
+        assert!(!gate(&tied).unwrap() && resolve_identity(&tied).unwrap().is_none(), "a detection tie stays unresolved");
+        // DevSwarm over the very same descriptor: armed and the Primary, as before
+        let ds = proc_of(&[("DEVSWARM_REPO_ID", "r"), ("DEVSWARM_BUILDER_ID", "b"), ("DEVSWARM_SOURCE_BRANCH", "")]);
+        assert!(gate(&ds).unwrap());
+        let identity = resolve_identity(&ds).unwrap().unwrap();
+        assert!(identity.primary && identity.id == primary_id);
     }
 
     #[test]

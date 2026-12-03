@@ -239,12 +239,41 @@ fn parse_count(raw: &str) -> f64 {
     0.0
 }
 
+/// The mailbox handle an Orca caller's environment names (the first declared mailbox identity), `None` for any other harness.
+pub(crate) fn env_mailbox(inv: &Inv) -> Option<String> {
+    hivecontrol::harness_for(&inv.env)
+        .filter(|h| h.name == defaults::text("mesh_write.native_harness"))
+        .and_then(|h| h.file.mailbox_identity.iter().find_map(|field| hivecontrol::identity_of(&inv.env, field)))
+}
+
+/// Whether the caller is served by the Orca harness.
+fn is_orca_caller(inv: &Inv) -> bool {
+    hivecontrol::harness_for(&inv.env).is_some_and(|h| h.name == defaults::text("mesh_write.native_harness"))
+}
+
+/// An Orca pull is refused unless the caller's environment mailbox or workspace id equals the mailbox handle recorded in the target's
+/// descriptor at register time (none recorded: refused). `None` for any other harness, and when it matches.
+fn mailbox_mismatch(inv: &Inv, id: &str, ensured: &OVal) -> Option<OVal> {
+    if !is_orca_caller(inv) {
+        return None;
+    }
+    let recorded = field_str(ensured, defaults::text("mesh_write.field_mailbox_handle"));
+    let harness = hivecontrol::harness_for(&inv.env);
+    let mine = harness.as_ref().map(|h| h.file.mailbox_identity.iter().filter_map(|field| hivecontrol::identity_of(&inv.env, field)).collect::<Vec<_>>()).unwrap_or_default();
+    // the caller's workspace id: the harness's configured mesh identity field, else the uniform workspace field
+    let workspace_field = harness.as_ref().and_then(|h| h.file.role.child_identity_field.clone()).unwrap_or_else(|| defaults::text("harness.field_workspace_id").to_string());
+    let workspace = hivecontrol::identity_of(&inv.env, &workspace_field);
+    if recorded.as_ref().is_some_and(|r| mine.contains(r) || workspace.as_ref() == Some(r)) {
+        return None;
+    }
+    let mut o = Obj::default();
+    o.put("ok", OVal::Bool(false)).put("error", s(&defaults::render("mesh_write.msg_pull_mailbox_mismatch", &[("id", &quoted(id))])));
+    Some(pull_refusal(id, o))
+}
+
 /// Bind both native message operations to the caller's mailbox.
 fn native_message_op(inv: &Inv, op: &str) -> hivecontrol::Full {
-    let mailbox = hivecontrol::harness_for(&inv.env)
-        .filter(|h| h.name == defaults::text("mesh_write.orca_harness"))
-        .and_then(|h| h.file.mailbox_identity.iter().find_map(|field| hivecontrol::identity_of(&inv.env, field)))
-        .unwrap_or_default();
+    let mailbox = env_mailbox(inv).unwrap_or_default();
     hivecontrol::op_full(op, &[("mailbox", &mailbox)], &inv.env, Some(&inv.cwd), Caller::Agent)
 }
 
@@ -580,6 +609,10 @@ pub(crate) fn prepare_ex(inv: &Inv, id_in: &str, desc_in: Option<&OVal>, args: &
             if repo_id.is_none() {
                 d.put(defaults::text("mesh_write.field_repo_id"), OVal::Null);
             }
+            // an Orca registration records the mailbox handle of the caller that makes it
+            if let Some(handle) = env_mailbox(inv) {
+                d.put(defaults::text("mesh_write.field_mailbox_handle"), s(&handle));
+            }
             let mut built = d.done();
             // the cross-project guard, then the project keys
             let worktree_key = fresh(&built)?;
@@ -603,6 +636,9 @@ pub(crate) fn prepare_ex(inv: &Inv, id_in: &str, desc_in: Option<&OVal>, args: &
             (built, true)
         }
     };
+    if let Some(refused) = mailbox_mismatch(inv, id, &ensured) {
+        return Ok(Prepared::Refused(refused));
+    }
     let desc_wt = union::path_field(&ensured, wt_field)?;
     let nudge = match ensured.get(defaults::text("mesh_write.field_nudge_command")) {
         None | Some(OVal::Null) => None,
@@ -1013,7 +1049,7 @@ fn normalized_pull_raw_for(h: Option<&crate::harness::Harness>, raw: &str) -> Op
         return None;
     }
     let h = h?;
-    if h.name != defaults::text("mesh_write.orca_harness") {
+    if h.name != defaults::text("mesh_write.native_harness") {
         return None;
     }
     let parse = h.file.ops.get(defaults::text("mesh_write.op_msg_peek"))?.parse.as_ref()?;
@@ -1208,7 +1244,7 @@ fn ingest_pending(inv: &Inv, p: &Plan, entry: &wal::Open, at: &dyn Fn(&str)) -> 
             let registry = crate::harness::load::current_readonly();
             let harness = registry.get(name).ok_or_else(|| name.to_string())?;
             let parse = harness.file.ops.get(defaults::text("mesh_write.op_msg_peek")).and_then(|op| op.parse.as_ref()).ok_or_else(|| name.to_string())?;
-            if name == defaults::text("mesh_write.orca_harness")
+            if name == defaults::text("mesh_write.native_harness")
                 && crate::harness::parse::parse(&harness.file, parse, &entry.raw).is_ok_and(|parsed| {
                     parse.ok_when.as_deref().and_then(|path| parsed.doc.as_ref().and_then(|doc| crate::harness::parse::first(doc, path)))
                         == Some(serde_json::Value::Bool(false))
@@ -1228,7 +1264,7 @@ fn ingest_pending(inv: &Inv, p: &Plan, entry: &wal::Open, at: &dyn Fn(&str)) -> 
 }
 
 fn capture_native(p: &Plan, raw: &str, now: i64, worktree: &str) -> wal::Capture {
-    let producer = p.native_harness.as_ref().filter(|h| h.name == defaults::text("mesh_write.orca_harness")).map(|h| h.name.as_str());
+    let producer = p.native_harness.as_ref().filter(|h| h.name == defaults::text("mesh_write.native_harness")).map(|h| h.name.as_str());
     wal::capture_raw_for_harness(&p.wal, raw, now, Some(worktree), producer)
 }
 
@@ -1297,7 +1333,7 @@ pub(crate) fn capture_fresh(inv: &Inv, p: &Plan, worktree: &str, at: &dyn Fn(&st
     let r = native_message_op(inv, defaults::text("mesh_write.op_msg_peek")).call;
     at("read:after");
     let (mut entry, mut wal_error) = (None, false);
-    let capture_failed = p.native_harness.as_ref().is_none_or(|h| h.name != defaults::text("mesh_write.orca_harness"));
+    let capture_failed = p.native_harness.as_ref().is_none_or(|h| h.name != defaults::text("mesh_write.native_harness"));
     if !r.raw.is_empty() && (r.ok || capture_failed) {
         match capture_native(p, &r.raw, inv.now, worktree) {
             wal::Capture::Wal(e) => entry = Some(e),
@@ -1449,7 +1485,7 @@ fn pull_locked(inv: &Inv, p: &Plan) -> Outcome {
     // ONE bounded read-messages (finite timeout, never monitor)
     let r = native_message_op(inv, defaults::text("mesh_write.op_msg_peek")).call;
     // Orca peeks are non-destructive and a failed host response must never become a pending batch.
-    if !r.ok && p.native_harness.as_ref().is_some_and(|h| h.name == defaults::text("mesh_write.orca_harness")) {
+    if !r.ok && p.native_harness.as_ref().is_some_and(|h| h.name == defaults::text("mesh_write.native_harness")) {
         let error = if r.error.is_empty() { defaults::text("mesh_write.msg_pull_read_failed").to_string() } else { r.error.clone() };
         return Outcome { res: PullRes::failed(true, error), ..Outcome::default() };
     }
@@ -1597,6 +1633,44 @@ mod tests {
             create: false,
             rehome: false,
         }
+    }
+
+    /// An Orca pull is refused unless the caller's mailbox (terminal handle or chat session) or workspace id is the handle recorded in
+    /// the target descriptor at register time; none recorded is refused too. Any other harness is not held by it.
+    #[test]
+    fn an_orca_pull_refuses_a_mailbox_that_is_not_the_one_recorded_at_register_time() {
+        crate::defaults::init().unwrap();
+        let handle = defaults::text("mesh_write.field_mailbox_handle");
+        let ensured = |recorded: Option<&str>| {
+            let mut o = serde_json::json!({"worktreePath": "/w", "sessionId": "s"});
+            if let Some(r) = recorded {
+                o[handle] = serde_json::json!(r);
+            }
+            OVal::parse(&o.to_string()).unwrap()
+        };
+        let mut terminal = count_inv("mailbox-terminal", "orca", "#!/bin/sh\nexit 1\n");
+        terminal.env.insert("ORCA_TERMINAL_HANDLE".into(), "term-1".into());
+        assert!(mailbox_mismatch(&terminal, "w-1", &ensured(Some("term-1"))).is_none(), "the recorded terminal handle matches");
+        let refused = mailbox_mismatch(&terminal, "w-1", &ensured(Some("term-2"))).expect("a mismatch is refused");
+        assert_eq!(refused.get("ok"), Some(&OVal::Bool(false)));
+        assert!(matches!(refused.get("error"), Some(OVal::Str(e)) if e.contains("mailbox") && e.contains("w-1")), "{refused:?}");
+        assert_eq!(refused.get("action"), Some(&s(defaults::text("mesh_write.action_pull"))));
+        assert!(mailbox_mismatch(&terminal, "w-1", &ensured(None)).is_some(), "no recorded handle: nothing to match, refused");
+        let mut chat = count_inv("mailbox-chat", "orca", "#!/bin/sh\nexit 1\n");
+        chat.env.insert("ORCA_AGENT_SESSION_ID".into(), "chat-1".into());
+        assert!(mailbox_mismatch(&chat, "w-1", &ensured(Some("chat-1"))).is_none());
+        assert!(mailbox_mismatch(&chat, "w-1", &ensured(Some("chat-2"))).is_some());
+        let mut by_workspace = count_inv("mailbox-workspace", "orca", "#!/bin/sh\nexit 1\n");
+        by_workspace.env.insert("ORCA_TERMINAL_HANDLE".into(), "term-9".into());
+        by_workspace.env.insert("ORCA_WORKTREE_ID".into(), "repo::/w".into());
+        let digest = crate::harness::load::sha256_hex(b"repo::/w");
+        assert!(mailbox_mismatch(&by_workspace, "w-1", &ensured(Some(&digest))).is_none(), "the workspace id may match the recorded handle");
+        assert!(mailbox_mismatch(&by_workspace, "w-1", &ensured(Some("repo::/w"))).is_some(), "only the mesh digest of the id counts, never the raw worktree id");
+        // DevSwarm is not held by it, recorded or not
+        let mut ds = count_inv("mailbox-devswarm", "hivecontrol", "#!/bin/sh\nexit 1\n");
+        ds.env.insert(defaults::text("mesh_write.env_builder_id").into(), "child-1".into());
+        assert!(mailbox_mismatch(&ds, "w-1", &ensured(None)).is_none() && mailbox_mismatch(&ds, "w-1", &ensured(Some("other"))).is_none());
+        assert!(env_mailbox(&ds).is_none() && env_mailbox(&terminal).as_deref() == Some("term-1"));
     }
 
     #[test]

@@ -181,17 +181,46 @@ fn positional_targets(verb: &str, args: &[String]) -> Vec<String> {
     found
 }
 
+/// Whether the caller is an agent: an environment marker (`mesh_identity.agent_env_markers`, asked of `has`) or an agent harness among
+/// its ancestor processes (`mesh_identity.agent_ancestor_names`), the checks a declared mesh sender is held to. A human at a plain
+/// terminal is neither.
+pub fn caller_is_agent_with(has: &dyn Fn(&str) -> bool) -> bool {
+    defaults::list("mesh_identity.agent_env_markers").iter().any(|k| has(k)) || crate::procid::agent_ancestor()
+}
+
+/// [`caller_is_agent_with`] over a request environment (which carries only the allowlisted names: the command line asks the process
+/// environment itself, see [`gate`]).
+pub fn caller_is_agent(env: &RequestEnv) -> bool {
+    caller_is_agent_with(&|k| env.get(k).is_some())
+}
+
+/// Whether `verb` with `args` is owner-level and the serving harness refuses owner-level verbs to agents (`[role] owner_agent_lock`).
+fn agent_owner_locked(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> bool {
+    h.owner_agent_lock && agent && row(verb).is_some_and(|r| owner_level(&r, args))
+}
+
+/// Refuses an owner-level verb to an agent caller of a harness that locks them until a non-spoofable Primary proof exists. A human
+/// operator (`agent` false) keeps them.
+pub fn check_agent_owner_lock(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> Result<(), String> {
+    if agent_owner_locked(verb, args, h, agent) { Err(defaults::render("mesh_write.roles_msg_agent_owner_lock", &[("verb", &verb)])) } else { Ok(()) }
+}
+
 /// The command-line gate: `Ok` to run, or the exit status and message to refuse with.
 pub fn gate(verb: &str, args: &[String]) -> Result<(), (i32, String)> {
     let env = RequestEnv::capture();
     let h = resolve(&env);
+    // asked only where the serving harness locks owner verbs (no ancestry walk for anyone else); the process's own environment: the request one drops most markers
+    let agent = h.owner_agent_lock && caller_is_agent_with(&|k| std::env::var_os(k).is_some());
+    let refuse = |m: String| (defaults::num("roles.refuse_exit") as i32, m);
     // the switch is the setting context.roleGuard; the command line reads it from the environment override only
     if let Some(sw) = defaults::get("roles.sw_guard")
         && let Some(name) = sw.value.get("env").and_then(V::as_str)
         && env.get(name) == Some("0")
         && !(h.require_resolved_lookup && !h.is_primary() && row(verb).is_some_and(|r| owner_level(&r, args)))
+        && !agent_owner_locked(verb, args, &h, agent)
     {
         return Ok(());
     }
-    check_for(role_for(&env, &h), verb, args, &env, &h).map_err(|m| (defaults::num("roles.refuse_exit") as i32, m))
+    check_for(role_for(&env, &h), verb, args, &env, &h).map_err(refuse)?;
+    check_agent_owner_lock(verb, args, &h, agent).map_err(refuse)
 }

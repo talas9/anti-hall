@@ -264,6 +264,8 @@ pub struct RequestHarness {
     pub role_unresolved: bool,
     /// The serving harness requires positive role lookup evidence for owner operations.
     pub require_resolved_lookup: bool,
+    /// Owner-level verbs are refused to agent callers of the serving harness (also set when any tied harness locks them).
+    pub owner_agent_lock: bool,
     /// The configured mapped mesh identity field required before child descriptor fallback.
     pub child_identity_field: Option<String>,
     /// The identity fields the harness file declares (a field only an op can answer comes from the seam's read-only lookup, None where it cannot run).
@@ -336,8 +338,13 @@ pub fn for_request_static(reg: &Registry, env: &EnvMap) -> RequestHarness {
         Resolution::None => (None, Vec::new()),
         Resolution::Tie(names, _) => (None, names),
     };
-    let Some(h) = name.as_deref().and_then(|n| reg.get(n)) else { return RequestHarness { tie, ..RequestHarness::default() } };
-    RequestHarness { name: Some(h.name.clone()), tie, role_unresolved: h.file.role.require_resolved_lookup, require_resolved_lookup: h.file.role.require_resolved_lookup, guards: h.file.guards.clone(), paths: h.file.paths.clone(), ..RequestHarness::default() }
+    let Some(h) = name.as_deref().and_then(|n| reg.get(n)) else {
+        // a detection tie never clears the role evidence to the Primary: when any tied harness requires resolved role evidence the role stays unresolved
+        let unresolved = tie.iter().any(|n| reg.get(n).is_some_and(|t| t.file.role.require_resolved_lookup));
+        let locked = tie.iter().any(|n| reg.get(n).is_some_and(|t| t.file.role.owner_agent_lock));
+        return RequestHarness { tie, role_unresolved: unresolved, require_resolved_lookup: unresolved, owner_agent_lock: locked, ..RequestHarness::default() };
+    };
+    RequestHarness { name: Some(h.name.clone()), tie, role_unresolved: h.file.role.require_resolved_lookup, require_resolved_lookup: h.file.role.require_resolved_lookup, owner_agent_lock: h.file.role.owner_agent_lock, guards: h.file.guards.clone(), paths: h.file.paths.clone(), ..RequestHarness::default() }
 }
 
 /// [`for_request`] on the running plugin's harnesses.
@@ -486,6 +493,61 @@ field = "id""#,
         assert_eq!(resolve(&active, &env(&[("ORCA_AGENT_SESSION_ID", "c-1")])), Resolution::Use("orca".into()));
         assert!(matches!(resolve(&active, &env(&[orca[0], ("DEVSWARM_REPO_ID", "r1")])), Resolution::Tie(..)), "both env marker sets: a real tie");
         assert_eq!(resolve(&reg, &env(&orca)), Resolution::Use("devswarm".into()), "Orca ships inactive: the installed DevSwarm serves, no tie");
+    }
+
+    /// A detection tie never clears the role evidence to the Primary: Orca beside DevSwarm's env markers stays unresolved and locks
+    /// owner verbs for agents, while a DevSwarm-only caller keeps its Primary / child answers unchanged.
+    #[test]
+    fn a_detection_tie_with_orca_stays_unresolved_and_devswarm_alone_keeps_its_roles() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        let tied = env(&[("ORCA_TERMINAL_HANDLE", "t-1"), ("DEVSWARM_REPO_ID", "r1")]);
+        assert!(matches!(resolve(&reg, &tied), Resolution::Tie(..)));
+        let t = for_request_static(&reg, &tied);
+        assert!(t.name.is_none() && !t.tie.is_empty());
+        assert!(t.role_unresolved && t.require_resolved_lookup && t.owner_agent_lock && !t.is_primary() && !t.is_child);
+        assert_eq!(t.role(), "unresolved");
+        let none = |_: &str, _: &str| None;
+        for branch in ["", "feat/child"] {
+            let ds = env(&[("DEVSWARM_REPO_ID", "r1"), ("DEVSWARM_BUILDER_ID", "b"), ("DEVSWARM_SOURCE_BRANCH", branch)]);
+            let h = for_request_static(&reg, &ds);
+            assert_eq!(h.name.as_deref(), Some("devswarm"));
+            assert!(!h.role_unresolved && !h.owner_agent_lock && !h.require_resolved_lookup, "DevSwarm never requires lookup evidence or locks owner verbs");
+            assert_eq!(is_child(&reg.get("devswarm").unwrap().file, &ds, &none), !branch.is_empty());
+        }
+    }
+
+    #[test]
+    fn orca_treats_any_terminal_handle_as_a_child_and_locks_owner_verbs_for_agents() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let orca = &reg.get("orca").unwrap().file;
+        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        let none = |_: &str, _: &str| None;
+        assert!(orca.role.owner_agent_lock && orca.role.require_resolved_lookup);
+        assert_eq!(orca.role.lookup_ignore_env, vec!["ORCA_CLI_COMMAND".to_string(), "ORCA_WORKTREE_ID".to_string()]);
+        for handle in ["term_abc", "t-1", "anything-at-all"] {
+            assert!(is_child(orca, &env(&[("ORCA_TERMINAL_HANDLE", handle)]), &none), "handle {handle}: fail closed until the real pattern is verified live");
+        }
+        assert!(!is_child(orca, &env(&[("ORCA_TERMINAL_HANDLE", " ")]), &none));
+        assert!(!is_child(orca, &env(&[]), &none));
+    }
+
+    #[test]
+    fn the_role_lookup_never_sees_a_callers_cli_path_or_worktree_id_outside_an_isolated_test() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let e: EnvMap = [("ORCA_AGENT_SESSION_ID", "c"), ("ORCA_CLI_COMMAND", "/tmp/fake-orca"), ("ORCA_WORKTREE_ID", "main-id"), ("ORCA_ENVIRONMENT", "local")]
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let orca = reg.get("orca").unwrap();
+        let scrubbed = super::super::op::scrubbed_lookup_env(orca, &e, false).expect("production: the caller's overrides are dropped");
+        assert!(!scrubbed.contains_key("ORCA_CLI_COMMAND") && !scrubbed.contains_key("ORCA_WORKTREE_ID"));
+        assert!(scrubbed.contains_key("ORCA_AGENT_SESSION_ID") && scrubbed.contains_key("ORCA_ENVIRONMENT"));
+        assert!(super::super::op::scrubbed_lookup_env(orca, &e, true).is_none(), "an isolated test keeps its injected CLI");
+        assert!(super::super::op::scrubbed_lookup_env(reg.get("devswarm").unwrap(), &e, false).is_none(), "DevSwarm's lookup environment is untouched");
     }
 
     #[test]

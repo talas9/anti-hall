@@ -49,10 +49,15 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 
 [role]
 require_resolved_lookup = true
+# Owner-level verbs are refused to every agent caller until a non-spoofable Primary proof exists (a human in a plain terminal keeps them).
+owner_agent_lock = true
+# The role and identity lookups run the trusted resolved CLI against the host: a caller's own CLI path or worktree id never answers its role.
+lookup_ignore_env = ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID"]
 child_identity_field = "mesh_workspace_id"
 child_when_any = [
   { op = "self.workspace", field = "parentWorktreeId", nonnull = true },  # LIVE field (null on main)
-  { env = "ORCA_TERMINAL_HANDLE", matches = "worker_handle" },            # SRC-only. UNVERIFIED: handle format
+  # TODO(verify live): the real worker terminal-handle pattern is unverified (SRC-only). Until it is, ANY terminal-handle caller is a child (fail closed).
+  { env = "ORCA_TERMINAL_HANDLE", nonblank = true },
 ]
 
 [paths]

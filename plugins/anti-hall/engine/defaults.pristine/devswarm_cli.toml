@@ -4995,3 +4995,11 @@ value = "refused to archive {id}: {wt} holds {what}. Have it commit and push (an
 doc = "What an archive-request answer says it still needs: the request only posts a message, it archives nothing. Placeholder: {id} the workspace."
 value = "NOT archived yet: the child must confirm with its user and run `archive {id}`. A merged, idle child with nothing unpushed can be archived at once with `archive {id}`; the Primary is re-ordered about it until it is archived."
 
+
+[devswarm_cli.msg_regprim_unresolved]
+doc = "The refusal of register-primary when the serving harness could not resolve the caller's role (never a Primary on a guess)."
+value = "register-primary refused: the caller's role could not be resolved by its harness, so it is not proven to be the Primary. Retry once the harness answers."
+
+[devswarm_cli.reason_role_unresolved]
+doc = "The reason register-primary is refused for an unresolved role."
+value = "role-unresolved"

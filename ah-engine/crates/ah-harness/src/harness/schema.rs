@@ -184,6 +184,14 @@ pub struct Role {
     /// Keep the caller unresolved when an op-backed role condition cannot be evaluated.
     #[serde(default)]
     pub require_resolved_lookup: bool,
+    /// Owner-level engine verbs are refused to every agent caller of this harness until a non-spoofable Primary proof exists
+    /// (a human operator in a plain terminal keeps them).
+    #[serde(default)]
+    pub owner_agent_lock: bool,
+    /// Request variables the role and identity lookup ops never see (a caller-chosen CLI path or worktree id would let a caller
+    /// answer its own role); the lookup runs the trusted resolved CLI against the host. Honoured again only in an isolated test.
+    #[serde(default)]
+    pub lookup_ignore_env: Vec<String>,
     /// The mapped mesh identity field a child must resolve before using any descriptor.
     #[serde(default)]
     pub child_identity_field: Option<String>,

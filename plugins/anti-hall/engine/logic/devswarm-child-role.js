@@ -102,6 +102,7 @@ function dwSeatNotices(v, adopted, cli, cur) {
 
 function dwPrimarySeat(p, cli, real) {
   var none = { notices: [], id: null };
+  if (!spawn.primary(ah.cfg('devswarm_role.branch_env'))) return none; // no seat adoption without positive Primary evidence
   var sid = jx.isObj(p) && typeof p.session_id === 'string' ? p.session_id : '';
   if (sid === '') return none;
   var cwd = jx.isObj(p) && typeof p.cwd === 'string' && p.cwd !== '' ? p.cwd : hookProc.cwd(p); // Node's own working directory: the stand-in
@@ -207,7 +208,8 @@ function decide(p, opts, event) {
   var l = dwLaunchersNative(root, true);
   if (l === null) { ah.unable('devswarm-child-role:no_home_or_root', 'abandoned'); return 'allow'; } // no usable home or plugin root: no launcher can be named
   if (!ah.settings.bool('devswarm_role.sw_child_role') || !dwActive()) return 'allow';
-  var child = spawn.childWorkspace(ah.cfg('devswarm_role.branch_env'));
+  // the Primary's seat, inbox and wording only on positive Primary evidence: a child AND an unresolved role take the child's side
+  var child = !spawn.primary(ah.cfg('devswarm_role.branch_env'));
   var seat = child ? { notices: [], id: null } : dwPrimarySeat(p, l.cli, spawn.repoMarked(ah.cfg('devswarm_role.repo_env')));
   var agentRaw = ah.env.get(ah.cfg('devswarm_role.agent_env')) || '';
   if (/[^\x00-\x7f]/.test(agentRaw)) ah.unable('devswarm-child-role:agent_non_ascii'); // only the ASCII letters are lower-cased: the agent name is matched as given

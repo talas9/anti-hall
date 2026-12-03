@@ -8238,6 +8238,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.field_id` | `id` |  |  | The descriptor field holding the workspace id. |
 | `mesh_write.field_inbox_path` | `inboxPath` |  |  | The descriptor field holding the NDJSON inbox path. |
 | `mesh_write.field_kind` | `kind` |  |  | Field of a triage label that holds its kind. |
+| `mesh_write.field_mailbox_handle` | `mailboxHandle` |  |  | A descriptor's recorded mailbox handle (the Orca terminal handle or chat session id of the caller that registered it). |
 | `mesh_write.field_nudge_command` | `nudgeCommand` |  |  | The descriptor field that opts a workspace in to the engine's poke (a legacy argv; never run). |
 | `mesh_write.field_owner_key` | `ownerKey` |  |  | A descriptor's owner store key (a re-home candidate when it is the legacy hash bucket). |
 | `mesh_write.field_repo_id` | `repoId` |  |  | The descriptor field that holds the DevSwarm repository id (DEVSWARM_REPO_ID). |
@@ -8528,6 +8529,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.msg_pull_count_failed` | `message-count failed` |  |  | What `inbox pull` reports when the message count failed without saying why. |
 | `mesh_write.msg_pull_ensure_failed` | `the workspace registration could not be written` |  |  | What `inbox pull` reports when the ensure's writes failed and the pull was skipped. |
 | `mesh_write.msg_pull_lock_held` | `another pull holds the lock` |  |  | What `inbox pull` reports when another pull holds the workspace's pull lock. |
+| `mesh_write.msg_pull_mailbox_mismatch` | `pull refused: the caller's mailbox does not match the mailbox handle recorded...` |  |  | The refusal of an Orca pull whose caller's mailbox or workspace id is not the mailbox handle recorded in the target descriptor at register time; {id} is the target. |
 | `mesh_write.msg_pull_no_descriptor` | `no descriptor for workspace {id}` |  |  | What `inbox pull` reports when the descriptor is gone once the lock is held. Placeholder: {id} (JSON-quoted). |
 | `mesh_write.msg_pull_read_failed` | `read-messages failed` |  |  | What `inbox pull` reports when the native read failed without saying why. |
 | `mesh_write.msg_pull_replay_failed` | `WAL replay failed (batch kept pending, no new native read)` |  |  | What `inbox pull` reports when a pending delivery-log batch could not be replayed (nothing further is read). |
@@ -8575,6 +8577,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.msg_wal_unreadable` | `delivery WAL unreadable ({code}): {wal}` |  |  | The text of a pull whose delivery log cannot be read; `{code}` is the error code and `{wal}` the log. |
 | `mesh_write.mtype_broadcast` | `broadcast` |  |  | The `mtype` of a broadcast (also `send --type broadcast`). |
 | `mesh_write.mtype_direct` | `direct` |  |  | The `mtype` of a direct message. |
+| `mesh_write.native_harness` | `orca` |  |  | The harness whose pulls read a native mailbox bound to the caller (the one `native_message_op` binds and a pull refuses a foreign mailbox for). |
 | `mesh_write.ndjson_created_field` | `createdAt` |  |  | The field of an NDJSON line that carries its creation time (second choice, the native pull shape). |
 | `mesh_write.ndjson_from_field` | `fromBranch` |  |  | The NDJSON line's sender field. |
 | `mesh_write.ndjson_hash_field` | `_h` |  |  | The field of an NDJSON inbox line that carries the content hash of a natively drained message. |
@@ -8716,7 +8719,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.result_refused` | `refused` |  |  | Log result of a call the verb refused itself. |
 | `mesh_write.retire_pin_age_ms` | `60000` |  |  | A foreign reader row must be this old before an ack looks for proof that its process ended (RETIRE_PIN_AGE_MS). |
 | `mesh_write.retired_verbs` | `1 entries` |  |  | Verbs of the old Node CLI that moved, by verb word, with what to run instead. A verb word in this table is refused with `retired-verb` and the text naming its replacement; a word that is in neither this table nor the CLI is refused with `unsupported-verb`. |
+| `mesh_write.roles_guarded_env` | `ANTIHALL_HARNESS, DISABLE_ANTIHALL_*, ORCA_*, ANTIHALL_ROLE_GUARD` |  |  | Variables an engine call under a harness with `owner_agent_lock` may not assign or unset inline (`NAME=x ah-engine ...`, `export`, `env`, `unset`, `env -u`): a name, or a prefix ending in `*`. They steer harness detection, the role lookup and the role guard itself, so an agent that sets them could forge a Primary. |
 | `mesh_write.roles_json_flag` | `--json` |  |  | The output flag the command line strips before the store reader takes its id word; the self-only check strips it the same way. |
+| `mesh_write.roles_msg_agent_owner_lock` | `{verb} is an owner-level verb: under this harness every agent caller is refus...` |  |  | The refusal of an owner-level engine verb to an agent caller of a harness that locks owner verbs against agents (`[role] owner_agent_lock`, Orca) until a non-spoofable Primary proof exists; {verb} is filled in. The owner runs it from a plain terminal. |
+| `mesh_write.roles_msg_env_refused` | `refused: this engine call assigns or unsets {name}, which steers harness dete...` |  |  | The refusal of an engine call that assigns or unsets a guarded variable (`roles_guarded_env`); {name} is the variable. |
 | `mesh_write.roles_self_positional` | `1 entries` |  |  | Per self-only engine verb: the mesh words that take a workspace id as a bare word, and its place among the words after the verb (a flag and its value do not count; 0 is the mesh word itself). A workspace child may only name itself there, as for roles.self_flags. `read` is both the store reader's word and a mesh verb; `inbox`, `plan` and `scope` take a subcommand first, so their id is the third word. |
 | `mesh_write.roster_children_args` | `workspace, list, children` |  |  | The hivecontrol arguments roster uses to list the native children (LIST_CHILDREN). |
 | `mesh_write.roster_children_key` | `children` |  |  | The wrapper key of a `hivecontrol workspace list` answer that is an object rather than a bare array. |
@@ -12306,6 +12312,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_cli.msg_regprim_child` | `register-primary refused: {worktree} is a DevSwarm CHILD workspace, not the p...` |  |  | The refusal to register a child workspace; {worktree} is the path as JSON. |
 | `devswarm_cli.msg_regprim_conflict` | `register-primary refused: worktree {worktree} already has a LIVE Primary row ...` |  |  | The refusal to register over a live Primary session; {worktree}, {id} and {session} are JSON strings. |
 | `devswarm_cli.msg_regprim_no_worktree` | `register-primary must run inside a git worktree (or pass --worktree <path>)` |  |  | The refusal outside a git worktree without --worktree. |
+| `devswarm_cli.msg_regprim_unresolved` | `register-primary refused: the caller's role could not be resolved by its harn...` |  |  | The refusal of register-primary when the serving harness could not resolve the caller's role (never a Primary on a guess). |
 | `devswarm_cli.msg_respawn_not_primary` | `respawn runs only from the session that holds the Primary seat (seat: {seat})` |  |  | The refusal of respawn from a session that does not hold the Primary seat. {seat}. |
 | `devswarm_cli.msg_respawn_usage` | `usage: ah-engine mesh respawn <id> [--dry-run]` |  |  | The refusal of respawn without a safe id. |
 | `devswarm_cli.msg_roster_native_dropped` | `dropped {count} native child(ren) whose repositoryId did not match this repo ...` |  |  | The warning when native children of another repository are dropped from the roster: {count}. |
@@ -12459,6 +12466,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_cli.reason_not_primary_checkout` | `not-primary-checkout` |  |  | The reason a takeover is refused outside the Primary checkout. |
 | `devswarm_cli.reason_primary_unregistered` | `primary-unregistered` |  |  | The reason word of that refusal. |
 | `devswarm_cli.reason_reserved_id` | `reserved-id-token` |  |  | The `reason` of a registration refused because the id carries a reserved token. |
+| `devswarm_cli.reason_role_unresolved` | `role-unresolved` |  |  | The reason register-primary is refused for an unresolved role. |
 | `devswarm_cli.reason_send_no_primary_worktree` | `no-primary-worktree` |  |  | The reason `send --to-primary` refuses when the working directory is in no resolvable git worktree. |
 | `devswarm_cli.reason_unregistered_recipient` | `unregistered-recipient` |  |  | The reason word of that refusal. |
 | `devswarm_cli.recovery_op` | `archive` |  |  | The `op` the recovery marker of an archive names. |

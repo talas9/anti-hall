@@ -557,12 +557,13 @@ ah.mesh = {
   },
   childBusy: function (id, wt, session, now, freshMs) { return meshNeed('child_busy', ahHost.meshChildBusy(id, wt, session, now, freshMs), { none: true, unsure: true }); },
 };
-// The harness (host orchestrator) serving this request, read-only (#1106): identity() -> {field: value | null}, workspaceId() -> the selected mesh id | null, role() -> 'child' | 'primary',
+// The harness (host orchestrator) serving this request, read-only (#1106): identity() -> {field: value | null}, workspaceId() -> the selected mesh id | null, role() -> 'child' | 'primary' | 'unresolved', ownerAgentLock() -> bool (owner verbs refused to agents),
 // guards() -> {list: [verbs]}, inWorkspace(path) -> bool. All empty / 'primary' / false when no harness serves the call. identity() and role() share one resolve per call; guards() and inWorkspace() run no op.
 ah.harness = {
   identity: function () { return JSON.parse(ahHost.harnessInfo()).identity; },
   workspaceId: function () { return JSON.parse(ahHost.harnessInfo()).workspaceId; },
   role: function () { return JSON.parse(ahHost.harnessInfo()).role; },
+  ownerAgentLock: function () { return JSON.parse(ahHost.harnessInfo()).ownerAgentLock === true; },
   guards: function () { return JSON.parse(ahHost.harnessGuards()); },
   inWorkspace: function (path) { return ahHost.harnessInWorkspace(String(path)); },
 };

@@ -605,6 +605,17 @@ pub fn caller_is_child(env: &Env) -> bool {
     harness_of(env).is_child
 }
 
+/// Whether the serving harness positively resolved the caller as the Primary (`main` only on positive evidence): false for a child
+/// AND for an unresolved role. With no harness, or DevSwarm, this is exactly `!caller_is_child`.
+pub fn caller_is_primary(env: &Env) -> bool {
+    harness_of(env).is_primary()
+}
+
+/// Whether the serving harness requires role evidence it could not read (the caller is neither Primary nor child).
+pub fn caller_role_unresolved(env: &Env) -> bool {
+    harness_of(env).role_unresolved
+}
+
 /// `isChildWorkspaceCorroborated(env, home, cwd)`: the harness says child AND the disk agrees, a registered descriptor of the
 /// caller's workspace id (one this process cannot see counts: fail toward gating) or a cwd inside the harness's workspace root
 /// (`[paths]`). Any doubt reads as not corroborated.
@@ -1205,6 +1216,27 @@ pub mod fifo_kit {
 mod tests {
     use super::fifo_kit::*;
     use super::*;
+
+    /// `main` only on positive evidence: an Orca caller whose role lookup cannot answer is neither Primary nor child, and DevSwarm /
+    /// no-harness callers keep exactly `!child` as their Primary answer (the DevSwarm parity of every site that asks).
+    #[test]
+    fn an_unresolved_orca_role_is_never_primary_and_devswarm_keeps_not_child_as_primary() {
+        defaults::init().unwrap();
+        let env = |pairs: &[(&str, &str)]| -> Env { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        // a test build never reaches the real Orca host, so its lookup cannot answer
+        let orca = env(&[("ORCA_AGENT_SESSION_ID", "chat-1")]);
+        assert!(caller_role_unresolved(&orca) && !caller_is_primary(&orca) && !caller_is_child(&orca));
+        let tied = env(&[("ORCA_TERMINAL_HANDLE", "t-1"), ("DEVSWARM_REPO_ID", "r1")]);
+        assert!(caller_role_unresolved(&tied) && !caller_is_primary(&tied), "a detection tie stays unresolved");
+        for branch in ["", " ", "feat/child"] {
+            let e = env(&[("DEVSWARM_REPO_ID", "r"), ("DEVSWARM_BUILDER_ID", "b"), ("DEVSWARM_SOURCE_BRANCH", branch)]);
+            assert!(!caller_role_unresolved(&e), "DevSwarm never leaves a role unresolved");
+            assert_eq!(caller_is_primary(&e), !caller_is_child(&e), "DevSwarm branch {branch:?}");
+            assert_eq!(caller_is_primary(&e), branch.is_empty());
+        }
+        let none = env(&[]);
+        assert!(caller_is_primary(&none) && !caller_is_child(&none) && !caller_role_unresolved(&none), "no harness: the legacy Primary answer");
+    }
 
     /// The kernel lookups that replaced `ps` answer as `ps` does: the parent of this process, and its start to the second.
     #[test]
