@@ -1880,6 +1880,7 @@ mod tests {
 
     #[test]
     fn failed_doctor_restores_dropped_replaced_and_added_files_and_binary() {
+        defaults::init().unwrap();
         let lab = crate::testtmp::path(format!("ah-routine-rollback-{}", std::process::id()));
         let (src, root, backup) = (lab.join("source"), lab.join("live"), lab.join("backup"));
         let home = lab.join("home");
