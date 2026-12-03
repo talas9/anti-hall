@@ -517,6 +517,10 @@ value = { kind = "counter", unit = "dumps", labels = [] }
 doc = "Heap bursts that wanted a dump but got none: past diagnostics.burst_dump_max_per_hour, or the dump directory was not writable."
 value = { kind = "counter", unit = "dumps", labels = [] }
 
+[metric.request_env_non_utf8]
+doc = "Captures where an allowlisted environment variable (request_env.allow) held a value that is not UTF-8: it cannot be forwarded, so the capture is flagged incomplete and the checks take their failure policy instead of reading it as unset."
+value = { kind = "counter", unit = "variables", labels = [] }
+
 [metric.transcript_cache]
 doc = "Lookups of the shared incremental transcript view (idle-teammate scan, `ah.fs.tailLines` with needles, `ah.transcript.grep`): hit (nothing appended), append (only the appended bytes were read) or rebuild (the window was read afresh)."
 value = { kind = "counter", unit = "lookups", labels = ["result"] }
