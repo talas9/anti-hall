@@ -500,3 +500,23 @@ fn a_refused_parent_never_reaches_the_version_check_of_its_gated_base() {
     assert_eq!((out["ok"].as_bool(), out["ran"].as_bool()), (Some(false), Some(false)), "{out}");
     assert!(r.seen.lock().unwrap().is_empty(), "no probe, no version check, no run: {:?}", r.seen.lock().unwrap());
 }
+
+/// D: a parent explicitly marked unavailable is rejected by the run before it reads its base, so a version-gated base behind it is
+/// never probed (the safety table admits both hops, so only the `unavailable` mark stops the chain).
+#[test]
+fn an_unavailable_parent_never_reaches_the_version_probe_of_its_gated_base() {
+    let mut reg = registry();
+    {
+        let ds = reg.harnesses.iter_mut().find(|h| h.name == "devswarm").unwrap();
+        ds.file.ops.get_mut("msg.peek").unwrap().min_version = Some("2.5.3".into());
+        let parent = ds.file.ops.get_mut("msg.count").unwrap();
+        parent.derive = Some(crate::harness::schema::Derive { op: "msg.peek".into(), count_rows: false });
+        parent.unavailable = true;
+    }
+    let e = env("unavailable-parent", &["hivecontrol"], &CHILD);
+    let r = ByArgs { version: Some((0, "hivecontrol 2.6.0")), count: RunResult { ok: true, status: Some(0), stdout: "{}".into(), ..RunResult::default() }, seen: Mutex::new(Vec::new()) };
+    let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some("hivecontrol") }, &r, &MemSink::default());
+    assert_eq!((out["ok"].as_bool(), out["ran"].as_bool()), (Some(false), Some(false)), "{out}");
+    assert!(r.seen.lock().unwrap().is_empty(), "no probe, no version check, no run: {:?}", r.seen.lock().unwrap());
+}
+

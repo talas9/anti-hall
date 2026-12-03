@@ -221,6 +221,10 @@ pub fn run(reg: &Registry, env: &EnvMap, call: &Call<'_>, runner: &dyn Runner, s
     let mut name = op_name.to_string();
     for _ in 0..=h.file.ops.len() {
         let Some(o) = h.file.ops.get(&name) else { break };
+        // a hop marked unavailable is rejected by the run before it looks at its base: no version probe of anything behind it
+        if o.unavailable {
+            break;
+        }
         // only an op the table admits for a script reaches a process, the version check included: a hop that is refused ends the chain
         // here (the run refuses it), so a gated base behind a refused parent is never probed
         if super::safety::admit(&table, h, &name, &Caller::Lookup).is_err() {
