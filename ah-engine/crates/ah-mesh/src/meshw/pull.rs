@@ -1044,7 +1044,13 @@ fn is_wake_message_for(m: &OVal, registry: &[(String, String)], fallback_sender:
 /// blank text an empty, recognised batch, but an Orca peek that followed a positive count and printed nothing is a malformed answer).
 /// Never captured to the WAL. Empty output is not this (nothing to capture).
 fn orca_peek_unreadable(p: &Plan, raw: &str) -> bool {
-    !raw.is_empty() && (raw.trim().is_empty() || (normalized_pull_raw(p, raw).is_none() && !import::parse_batch(raw).recognized))
+    !raw.is_empty() && (raw.trim().is_empty() || normalized_pull_raw(p, raw).is_none())
+}
+
+/// Whether `p` reads its native queue through the Orca harness. Under Orca the envelope's `result.messages` is the only source of
+/// messages: a top-level legacy row is never read, and an envelope the Orca parser rejects imports nothing.
+fn orca_plan(p: &Plan) -> bool {
+    p.native_harness.as_ref().is_some_and(|h| h.name == defaults::text("mesh_write.native_harness"))
 }
 
 fn normalized_pull_raw(p: &Plan, raw: &str) -> Option<String> {
@@ -1052,9 +1058,6 @@ fn normalized_pull_raw(p: &Plan, raw: &str) -> Option<String> {
 }
 
 fn normalized_pull_raw_for(h: Option<&crate::harness::Harness>, raw: &str) -> Option<String> {
-    if import::parse_batch(raw).recognized {
-        return None;
-    }
     let h = h?;
     if h.name != defaults::text("mesh_write.native_harness") {
         return None;
@@ -1074,6 +1077,10 @@ pub(crate) fn preview(p: &Plan, raws: &[&str]) -> (usize, usize, usize) {
     let mut last = (0, 0, 0);
     for raw in raws {
         let normalized = normalized_pull_raw(p, raw);
+        if normalized.is_none() && orca_plan(p) {
+            last = (0, 0, 0);
+            continue;
+        }
         let batch = import::parse_batch(normalized.as_deref().unwrap_or(raw));
         let (_, imported, duplicate) = batch_lines(p, &batch, normalized.is_some(), &mut seen);
         last = (imported, duplicate, batch.messages.len());
@@ -1085,6 +1092,9 @@ pub(crate) fn preview(p: &Plan, raws: &[&str]) -> (usize, usize, usize) {
 /// hash) and fsync it, then the best-effort store feed. `Err` when the durable append fails (the WAL entry then stays pending).
 fn ingest_raw(inv: &Inv, p: &Plan, raw: &str, at: &dyn Fn(&str)) -> Result<Ingested, String> {
     let normalized = normalized_pull_raw(p, raw);
+    if normalized.is_none() && orca_plan(p) {
+        return Ok(Ingested { imported: 0, duplicate: 0, parsed: 0, wake: 0 });
+    }
     ingest_normalized_raw(inv, p, raw, normalized.as_deref(), at)
 }
 
@@ -1250,17 +1260,16 @@ fn ingest_pending(inv: &Inv, p: &Plan, entry: &wal::Open, at: &dyn Fn(&str)) -> 
         Some(name) => {
             let registry = crate::harness::load::current_readonly();
             let harness = registry.get(name).ok_or_else(|| name.to_string())?;
-            let parse = harness.file.ops.get(defaults::text("mesh_write.op_msg_peek")).and_then(|op| op.parse.as_ref()).ok_or_else(|| name.to_string())?;
-            if name == defaults::text("mesh_write.native_harness")
-                && crate::harness::parse::parse(&harness.file, parse, &entry.raw).is_ok_and(|parsed| {
-                    parse.ok_when.as_deref().and_then(|path| parsed.doc.as_ref().and_then(|doc| crate::harness::parse::first(doc, path)))
-                        == Some(serde_json::Value::Bool(false))
-                })
-            {
-                // A recorded host refusal is an empty, unparseable batch to quarantine, not a missing decoder.
-                return Ok(Ingested { imported: 0, duplicate: 0, parsed: 0, wake: 0 });
-            }
-            if import::parse_batch(&entry.raw).recognized {
+            // a harness with no peek decoder is an unavailable producer: the entry stays pending
+            harness.file.ops.get(defaults::text("mesh_write.op_msg_peek")).and_then(|op| op.parse.as_ref()).ok_or_else(|| name.to_string())?;
+            if name == defaults::text("mesh_write.native_harness") {
+                // Under Orca `result.messages` is authoritative. A host refusal, an undecodable or a malformed envelope (one an older
+                // build may have left pending) imports nothing and is quarantined by the caller; it never blocks later batches.
+                match normalized_pull_raw_for(Some(harness), &entry.raw) {
+                    Some(n) => Some(n),
+                    None => return Ok(Ingested { imported: 0, duplicate: 0, parsed: 0, wake: 0 }),
+                }
+            } else if import::parse_batch(&entry.raw).recognized {
                 None
             } else {
                 Some(normalized_pull_raw_for(Some(harness), &entry.raw).ok_or_else(|| name.to_string())?)
@@ -1954,6 +1963,97 @@ mod tests {
             let rows = p.store.reader().last_messages(&p.id, 10).unwrap();
             assert_eq!(rows.len(), 1);
             assert_eq!(rows.first().unwrap().get("body").unwrap().as_str(), Some("after error"));
+        }
+    }
+
+    /// A malformed or undecodable Orca entry an older build left pending is quarantined (kept in the WAL, never deleted) and the
+    /// replay goes on: later valid messages import, on both replay paths and through a whole pull.
+    #[test]
+    fn orca_replay_quarantines_malformed_pending_entries_and_imports_later_messages() {
+        if !crate::harness_fixture::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
+        crate::defaults::init().unwrap();
+        let valid = r#"{"ok":true,"result":{"messages":[{"id":99,"type":"message","body":"after malformed","from":"sender-session"}]}}"#;
+        let malformed = [
+            "this is not json",
+            "{\"ok\":true,\"result\":{\"messages\":[",
+            r#"{"ok":true,"result":{"messages":{"id":1}}}"#,
+            r#"{"ok":true,"result":{"messages":null}}"#,
+            r#"{"ok":true,"result":{"messages":"none"}}"#,
+        ];
+        for mode in 0..3 {
+            let mut inv = count_inv(&format!("malformed-pending-{mode}"), "orca", "#!/bin/sh\nexit 9\n");
+            inv.env.insert("ORCA_TERMINAL_HANDLE".into(), "malformed-pending-reader".into());
+            let mut p = message_plan(&inv);
+            for raw in malformed.iter().copied().chain([valid]) {
+                assert!(matches!(capture_native(&p, raw, 1, &inv.cwd), wal::Capture::Wal(_)), "{raw}");
+            }
+            p.pending = wal::pending(&p.wal).unwrap();
+            assert_eq!(p.pending.len(), malformed.len() + 1);
+            match mode {
+                0 => replay_pending(&inv, &p, &|_| {}).unwrap(),
+                1 => replay_entries(&inv, &p, &p.pending.iter().cloned().map(|b| (p.wal.clone(), b)).collect::<Vec<_>>()).unwrap(),
+                _ => {
+                    write_descriptor(&inv, &p.id, &p.ensured).unwrap();
+                    p.peek = Peek::Count(0.0);
+                    assert!(pull_locked(&inv, &p).res.ok, "a malformed pending entry must not block the pull");
+                }
+            }
+            assert!(wal::pending(&p.wal).unwrap().is_empty());
+            let wal = std::fs::read_to_string(&p.wal).unwrap();
+            let quarantined = wal.lines().filter(|l| l.contains(defaults::text("mesh_write.wal_quarantine")) && l.contains(defaults::text("mesh_write.wal_reason_unparseable"))).count();
+            assert_eq!(quarantined, malformed.len(), "{wal}");
+            for raw in malformed {
+                assert!(wal.contains(&OVal::Str(raw.to_string()).stringify()[1..raw.len().min(8) + 1]), "the quarantined entry stays in the WAL: {raw}");
+            }
+            let rows = p.store.reader().last_messages(&p.id, 10).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows.first().unwrap().get("body").unwrap().as_str(), Some("after malformed"));
+        }
+    }
+
+    /// Under Orca `result.messages` is authoritative: top-level legacy rows are never read, on fresh ingest and on replay, and an
+    /// envelope the Orca parser rejected imports nothing even when it carries legacy rows.
+    #[test]
+    fn orca_result_messages_are_authoritative_over_legacy_top_level_rows() {
+        if !crate::harness_fixture::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
+        crate::defaults::init().unwrap();
+        let legacy = r#""messages":[{"message":"legacy row","fromBranch":"legacy-sender"}]"#;
+        let both = format!(r#"{{"ok":true,"result":{{"messages":[{{"id":7,"type":"message","body":"orca row","from":"sender-session"}}]}},{legacy}}}"#);
+        let rejected = [
+            format!(r#"{{"ok":true,"result":{{"messages":{{"id":1}}}},{legacy}}}"#),
+            format!(r#"{{"ok":true,"result":{{"messages":null}},{legacy}}}"#),
+            format!(r#"{{"ok":false,"error":{{"code":"x"}},{legacy}}}"#),
+        ];
+        for replay in [false, true] {
+            let mut inv = count_inv(&format!("authoritative-{replay}"), "orca", "#!/bin/sh\nexit 9\n");
+            inv.env.insert("ORCA_TERMINAL_HANDLE".into(), "authoritative-reader".into());
+            let mut p = message_plan(&inv);
+            for raw in &rejected {
+                assert!(orca_peek_unreadable(&p, raw), "{raw}: a rejected envelope is an unreadable peek");
+                assert_eq!(preview(&p, &[raw]), (0, 0, 0), "{raw}");
+            }
+            assert_eq!(preview(&p, &[&both]), (1, 0, 1));
+            if replay {
+                for raw in rejected.iter().chain([&both]) {
+                    assert!(matches!(capture_native(&p, raw, 1, &inv.cwd), wal::Capture::Wal(_)));
+                }
+                p.pending = wal::pending(&p.wal).unwrap();
+                replay_entries(&inv, &p, &p.pending.iter().cloned().map(|b| (p.wal.clone(), b)).collect::<Vec<_>>()).unwrap();
+                assert!(wal::pending(&p.wal).unwrap().is_empty());
+            } else {
+                for raw in &rejected {
+                    assert_eq!(ingest_raw(&inv, &p, raw, &|_| {}).unwrap().imported, 0, "{raw}");
+                }
+                assert_eq!(ingest_raw(&inv, &p, &both, &|_| {}).unwrap().imported, 1);
+            }
+            let rows = p.store.reader().last_messages(&p.id, 10).unwrap();
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            assert_eq!(rows.first().unwrap().get("body").unwrap().as_str(), Some("orca row"));
+            assert!(!std::fs::read_to_string(&p.inbox).unwrap().contains("legacy row"));
         }
     }
 
