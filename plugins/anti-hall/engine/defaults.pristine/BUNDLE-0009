@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	27375	9e359e3e14d4f7d43a20e3f24948db6fab5e631dfa038056413c32dc2c298f4d
+harness.toml	27462	f0be759bda75c30d87d4e9a262caeabfdaf447423f8b4dc5c44724944428e0d3
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -155,7 +155,7 @@ doc = "The search-path variable a harness CLI name is looked up on."
 value = "PATH"
 
 [harness.lookup_path]
-doc = "The PATH a role / identity lookup runs the host CLI with (#1166): system directories a same-uid caller cannot write, never the request's PATH, so a script CLI's interpreter (`#!/usr/bin/env bash`) comes from here. The lookup's HOME is the account's passwd home and no other variable is set."
+doc = "The PATH used by role / identity lookup ops (#1166). A script CLI interpreter (`#!/usr/bin/env bash`) resolves here. HOME is the account's passwd home and no request variable is forwarded to the process. The request cwd is caller-chosen and the lookup answers for it (#1173). The pinned binary remains account-writable, and its bundle seal and Team ID are not verified (#1174)."
 value = "/usr/bin:/bin"
 
 [harness.role_child]
@@ -746,7 +746,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	15013	964ab9dd6960c844c161126585c39a2e860e15c43b454cc5c7db130365cd5a56
+harness/orca.toml	14884	69c51f8b3f771440ee033182f8ba684a1dbe2a0286cdd9da7ece66d604255afa
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Experimental: Orca opt-in stays experimental until a non-spoofable Primary proof (#1141) and a hardened envelope decoder (#1144) land; together they gate default-on.
 # Ships INACTIVE (`active = false`); an owner opts in through the trusted override (live harness run: Orca 1.4.287, 2026-12-03).
@@ -801,10 +801,10 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller until a non-spoofable Primary proof exists (a human in a plain terminal keeps them).
 owner_agent_lock = true
-# The role and identity lookups run the CLI at [harness.bin] known_locations only (never ORCA_CLI_COMMAND, a saved path or PATH), with
-# the engine's own environment (PATH = harness.lookup_path, HOME = passwd home) and no request variable (#1166): a caller's CLI path,
-# PATH, HOME or worktree id never answers its role. Verified live (Orca 1.4.287, 2026-12-03): `worktree current --json` and
-# `status --json` answer under exactly that environment. This list is therefore already covered; it stays as the declared deny-list.
+# Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
+# The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
+# The pinned file remains writable by the account. The bundle seal and Team ID are not verified (#1174).
+# The declared deny-list below names request variables excluded from lookup inputs.
 lookup_ignore_env = ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID"]
 child_identity_field = "mesh_workspace_id"
 child_when_any = [

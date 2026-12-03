@@ -151,7 +151,7 @@ doc = "The search-path variable a harness CLI name is looked up on."
 value = "PATH"
 
 [harness.lookup_path]
-doc = "The PATH a role / identity lookup runs the host CLI with (#1166): system directories a same-uid caller cannot write, never the request's PATH, so a script CLI's interpreter (`#!/usr/bin/env bash`) comes from here. The lookup's HOME is the account's passwd home and no other variable is set."
+doc = "The PATH used by role / identity lookup ops (#1166). A script CLI interpreter (`#!/usr/bin/env bash`) resolves here. HOME is the account's passwd home and no request variable is forwarded to the process. The request cwd is caller-chosen and the lookup answers for it (#1173). The pinned binary remains account-writable, and its bundle seal and Team ID are not verified (#1174)."
 value = "/usr/bin:/bin"
 
 [harness.role_child]
