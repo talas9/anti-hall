@@ -226,7 +226,7 @@ doc = "Read-only tools a guard that failed to load permits unless listed in scri
 value = ["Read", "Grep", "Glob"]
 
 [script.load_read_exempt_checks]
-doc = "Checks whose purpose is to gate reads and which keep their closed policy for script.load_read_tools on a load failure. Shared by Claude/OMC and Codex/OMX."
+doc = "Checks whose purpose is to gate reads and which keep their closed policy for script.load_read_tools on a load failure. Shared by Claude/OMC and Codex/OMX. While the shared library fails to load, inbox-read-guard holds every Read even when DevSwarm is inactive. Grep, Glob and shell reads still work for repair."
 value = ["inbox-read-guard"]
 
 [script.load_failure_tag]

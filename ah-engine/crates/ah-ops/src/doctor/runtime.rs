@@ -288,7 +288,7 @@ fn settle(first: Option<String>, held: bool, budget: std::time::Duration, step: 
 }
 
 /// DMN-01..12: the daemon, the pid files, the cooldowns, the recorded failure.
-pub fn daemon_section(doc: &mut Doc, home: &str) {
+pub fn daemon_section(doc: &mut Doc, home: &str, root: Option<&Path>) {
     doc.head(defaults::text("doctor_msg.head_engine"));
     doc.ok(defaults::render("doctor_msg.engine_version", &[("version", &crate::version())]));
     // the engine unit: interval-only (written before the unit supervised the daemon), differing from what this engine writes, or not loaded
@@ -364,7 +364,7 @@ pub fn daemon_section(doc: &mut Doc, home: &str) {
         doc.warnl(defaults::render("doctor_msg.daemon_non_live_serve", &[("pid", &pid), ("sock", &socket.display())]));
     }
     doc.infol(health::starts::doctor_line());
-    if let Err(why) = crate::script::check_loads(home) {
+    if root.is_some() && let Err(why) = crate::script::check_loads(home) {
         let shown: String = why.lines().next().unwrap_or_default().chars().take(defaults::num("script.load_error_max_chars") as usize).collect();
         doc.warnl(defaults::render("script.msg_load_doctor", &[("why", &shown)]));
     }
@@ -420,6 +420,21 @@ mod tests {
 
     use super::*;
     use crate::procwatch::host::{MemInfo, Pressure, ProcRow, Space};
+
+    #[test]
+    fn a_missing_plugin_root_skips_the_script_load_probe() {
+        let home = crate::testtmp::path(format!("ah-doctor-rootless-{}", std::process::id()));
+        let lib = home.join(defaults::text("script.override_dir")).join(defaults::text("script.lib_dir"));
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("00-core.js"), "throw new Error('rootless-probe');").unwrap();
+        let home = home.to_str().unwrap();
+        let mut rootless = Doc::default();
+        daemon_section(&mut rootless, home, None);
+        assert!(!rootless.sections.iter().flat_map(|(_, rows)| rows).any(|(_, text)| text.contains("rootless-probe")));
+        let mut rooted = Doc::default();
+        daemon_section(&mut rooted, home, Some(&defaults::root().unwrap()));
+        assert!(rooted.sections.iter().flat_map(|(_, rows)| rows).any(|(_, text)| text.contains("rootless-probe")));
+    }
 
     #[test]
     fn io_errors_classify() {

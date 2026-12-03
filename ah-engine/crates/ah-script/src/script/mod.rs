@@ -646,7 +646,7 @@ pub fn check_loads(home: &str) -> Result<(), String> {
     pool.disarm();
     let ctx = loaded?;
     for name in defaults::list("script.engine_only_checks") {
-        let (_, own) = resolve(name, home).ok_or_else(|| defaults::text("script.msg_no_script").to_string())?;
+        let (_, own) = resolve(name, home).ok_or_else(|| format!("{name}: {}", defaults::text("script.msg_no_script")))?;
         pool.arm(limit_ms(name, "SessionStart"), None);
         let result = load_check(&ctx, &mut pool.modules, name, &own, defaults::text("script.entry"));
         pool.disarm();
@@ -811,11 +811,13 @@ fn load_failed(name: &str, event: &str, payload: &Value, env: &RequestEnv, why: 
     let session = session();
     let first = session.is_empty()
         || crate::health::first_in_session(&session, &format!("{}|{why}", defaults::text("script.load_failure_tag")));
-    let notice = if first {
+    if first && (!session.is_empty() || CALL_LOAD_FAILURE_RECORDED.with(|recorded| !recorded.replace(true))) {
         let counter = defaults::text("script.load_error_counter");
         crate::health::log_event(defaults::text("script.load_error_kind"), counter, why);
         crate::telemetry::emit::queue(crate::telemetry::emit::script_failure(counter, event));
         crate::obs::counters::advisory(counter, defaults::text("script.load_error_metric"));
+    }
+    let notice = if first {
         let shown: String = why.lines().next().unwrap_or_default().chars().take(defaults::num("script.load_error_max_chars") as usize).collect();
         defaults::render("script.msg_load_failure", &[("why", &shown)])
     } else {
@@ -878,6 +880,8 @@ pub fn starved_verdict(name: &str, event: &str, payload: &Value, why: &str) -> V
 }
 
 thread_local! {
+    /// A sessionless request records load-failure health and telemetry once, across all its failing checks.
+    static CALL_LOAD_FAILURE_RECORDED: std::cell::Cell<bool> = std::cell::Cell::default();
     /// The tool call the request on this thread is deciding (its `tool_name` and `tool_input`), set by [`set_call`]; `None` when the
     /// payload is no tool call. Read by [`read_only_call`] so a closed guard that cannot answer is told what the call was.
     static CALL: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
@@ -891,6 +895,12 @@ thread_local! {
 /// Names the tool call the request on this thread is deciding (a payload without a `tool_name` clears it), so a guard that cannot
 /// answer can tell a read-only call from a risky one ([`read_only_call`]).
 pub fn set_call(payload: &Value) {
+    CALL_LOAD_FAILURE_RECORDED.with(|recorded| recorded.set(false));
+    set_check_call(payload);
+}
+
+/// Refresh the current check's payload without restarting accounting for its dispatch request.
+pub fn set_check_call(payload: &Value) {
     CALL_CWD.with(|c| *c.borrow_mut() = payload.get("cwd").and_then(Value::as_str).map(str::to_string));
     let call = payload.get("tool_name").map(|t| serde_json::json!({"tool_name": t, "tool_input": payload.get("tool_input").cloned().unwrap_or(Value::Null)}));
     CALL.with(|c| *c.borrow_mut() = call);
@@ -1576,8 +1586,33 @@ mod stat_cache_tests {
     use std::time::Duration;
 
     #[test]
+    fn sessionless_load_failure_records_once_per_call_and_keeps_each_notice() {
+        std::thread::spawn(|| {
+            let _turn = crate::health::STATE_TURN.lock().unwrap_or_else(|e| e.into_inner());
+            set_session("");
+            let payload = serde_json::json!({"tool_name": "Grep", "tool_input": {"pattern": "guard"}});
+            let env = RequestEnv::from_pairs([("HOME", "/tmp")]);
+            let counter = defaults::text("script.load_error_counter");
+            let metric = defaults::text("script.load_error_metric");
+            let count = || crate::obs::counters::snapshot()["advisory"][counter][metric].as_u64().unwrap_or(0);
+            let before = count();
+            crate::telemetry::emit::take_queued();
+            for attempt in 1..=2 {
+                set_call(&payload);
+                for name in ["git", "command", "api-guard"] {
+                    let verdict = load_failed(name, "PreToolUse", &payload, &env, "broken shared library");
+                    assert!(matches!(verdict, Verdict::Advisory(ref text) if text.contains(defaults::text("script.notice_key"))), "{verdict:?}");
+                }
+                assert_eq!(count(), before + attempt);
+                assert_eq!(crate::telemetry::emit::take_queued().len(), 1, "one telemetry event per call");
+            }
+        }).join().unwrap();
+    }
+
+    #[test]
     fn context_build_memory_trip_keeps_the_runtime_failure_policy() {
         std::thread::spawn(|| {
+            let _turn = crate::health::STATE_TURN.lock().unwrap_or_else(|e| e.into_inner());
             let path = crate::testtmp::path(format!("ah-build-memory-{}.js", std::process::id()));
             std::fs::write(&path, "function decide() { return 'allow'; }").unwrap();
             let own = vec![file_id(&path).unwrap()];

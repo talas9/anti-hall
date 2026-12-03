@@ -544,7 +544,7 @@ pub fn run_doctor(p: &Parsed) -> i32 {
     } else {
         doc.warnl(defaults::text("doctor_msg.no_plugin_root").to_string());
     }
-    runtime::daemon_section(&mut doc, &ctx.home);
+    runtime::daemon_section(&mut doc, &ctx.home, root_path);
     let engine_usable = install::section(&mut doc, &mut fixes, &ctx, root_path, &host) || path_engine(&mut doc, &ctx);
     runtime::state_section(&mut doc, &mut fixes, uid);
     plugin::config_section(&mut doc, &mut fixes, &ctx);

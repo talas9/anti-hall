@@ -606,7 +606,9 @@ fn a_shared_load_error_preserves_repair_reads_and_risk_holds_and_is_reported_onc
         assert_eq!(events.len(), 1, "one aggregated telemetry event for all checks and calls: {events:?}");
         assert_eq!(events[0].o, crate::telemetry::event::Outcome::Error);
         super::set_session("");
+        super::set_call(&read);
         assert!(matches!(run_forced("compact-declaration-guard", &read, &e), Some(Some(Verdict::Advisory(_)))), "a missing session id still receives a notice");
+        super::set_call(&read);
         assert!(matches!(run_forced("api-guard", &read, &e), Some(Some(Verdict::Advisory(_)))), "each missing-session call receives a notice");
         assert_eq!(crate::telemetry::emit::take_queued().len(), 2);
     })

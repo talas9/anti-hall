@@ -2029,6 +2029,17 @@ fn broken_shared_library_keeps_repair_and_reads_available_once_per_session() {
             assert_eq!(format!("{}{}", out.text, out.err).matches("guard scripts failed to load").count(), expected_notices,
                 "{host}, attempt {attempt}: {} {}", out.text, out.err);
         }
+        // A sessionless call keeps its visible notice, but each dispatch records the shared failure once.
+        let before = fs::read_to_string(sc.state().join(ah_engine::defaults::text("files.log"))).unwrap();
+        let before = before.lines().filter(|line| line.contains("\tscript_load_error\t")).count();
+        for attempt in 1..=2 {
+            let out = hook("Bash", serde_json::json!({"command": "git status --short"}), "");
+            assert_eq!(out.code, 0, "{host}: {} {}", out.text, out.err);
+            assert!(format!("{}{}", out.text, out.err).contains("guard scripts failed to load"));
+            let events = fs::read_to_string(sc.state().join(ah_engine::defaults::text("files.log"))).unwrap();
+            assert_eq!(events.lines().filter(|line| line.contains("\tscript_load_error\t")).count(), before + attempt,
+                "{host}: each sessionless dispatch logs once across its failing checks: {events}");
+        }
         fs::write(&core, original_core).unwrap();
         let repaired = hook("Grep", serde_json::json!({"pattern": "guard"}), "repaired-session");
         assert_eq!(repaired.code, 0, "{} {}", repaired.text, repaired.err);
@@ -2050,4 +2061,15 @@ fn launcher_doctor_check_forwards_the_exact_command_to_the_engine() {
     let output = sc.finish(command);
     assert_eq!(output.code, 0, "{} {}", output.text, output.err);
     assert!(output.text.contains("forwarded<doctor><--check>"), "the launcher dispatched doctor with --check: {} {}", output.text, output.err);
+}
+
+#[test]
+fn doctor_names_a_configured_check_whose_script_is_missing() {
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    let name = ah_engine::defaults::list("script.engine_only_checks")[0];
+    let script = sc.plugin.join(ah_engine::defaults::text("script.logic_dir")).join(format!("{name}{}", ah_engine::defaults::text("script.ext")));
+    fs::rename(&script, script.with_extension("missing")).unwrap();
+    let diagnostic = sc.doctor(&[]);
+    diagnostic.has("warn", &["guard scripts failed to load", &format!("{name}: {}", ah_engine::defaults::text("script.msg_no_script"))]);
 }
