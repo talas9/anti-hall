@@ -611,7 +611,7 @@ fn wait_for<F: FnMut() -> bool>(label: &str, timeout: std::time::Duration, mut f
 fn fast_orphan_checks(sc: &Sc) {
     for dir in ["engine/defaults", "engine/defaults.pristine"] {
         let f = sc.plugin.join(dir).join("engine.toml");
-        let mut text = fs::read_to_string(&f).unwrap();
+        let mut text = crate::common::defaults_text(&sc.plugin, dir, "engine.toml");
         let at = text.find("[daemon.orphan_check_ms]").unwrap();
         let rel = text[at..].find("value = 2000").unwrap();
         text.replace_range(at + rel..at + rel + "value = 2000".len(), "value = 100");
@@ -1092,7 +1092,8 @@ fn cf_05_a_stale_twin_is_ignored_as_the_unknown_settings_reference() {
     fs::write(file, text).unwrap();
     // a twin left from another release (SHA mismatch) is no reference: nothing to compare against, nothing reported
     let twin = sc.plugin.join("engine/defaults.pristine/doctor.toml");
-    let mut stale = fs::read_to_string(&twin).unwrap();
+    let mut stale = String::from_utf8(crate::common::pristine_bytes(&sc.plugin, "doctor.toml")).unwrap();
+    crate::common::remove_pristine_bundles(&sc.plugin);
     stale.push_str("\n# a twin from another release\n");
     fs::write(twin, stale).unwrap();
     let d = sc.doctor(&[]);

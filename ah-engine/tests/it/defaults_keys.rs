@@ -263,12 +263,11 @@ fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
     ]
     .into_iter()
     .collect();
-    let pristine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/defaults.pristine");
-    let pristine_text: String = fs::read_dir(pristine)
-        .unwrap()
-        .flatten()
-        .filter(|f| f.path().extension().is_some_and(|x| x == "toml"))
-        .map(|f| fs::read_to_string(f.path()).unwrap())
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
+    let manifest = ah_engine::defaults::Manifest::load(&root).unwrap();
+    let pristine_text: String = manifest.shipped_files()
+        .filter(|name| !name.contains('/') && name.ends_with(".toml"))
+        .map(|name| String::from_utf8(manifest.verified_twin(name).unwrap()).unwrap())
         .collect();
     for key in &compatibility {
         assert!(pristine_text.contains(&format!("[{key}]")), "compatibility field {key} must belong to the immutable repair schema");
