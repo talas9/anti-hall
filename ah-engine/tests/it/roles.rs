@@ -794,9 +794,11 @@ fn an_orca_lineage_only_caller_is_a_child_refused_owner_verbs_while_main_stays_p
             RunResult { ok: true, status: Some(0), stdout: format!(r#"{{"ok":true,"result":{{"worktree":{}}}}}"#, self.0), ..RunResult::default() }
         }
     }
-    let registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None);
+    let mut registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None);
     let executable = std::env::current_exe().unwrap();
-    let e = env(&[("ORCA_AGENT_SESSION_ID", "chat"), ("ORCA_CLI_COMMAND", executable.to_str().unwrap()), ("HOME", "/nonexistent-home")]);
+    // the lookup runs the CLI at the harness's known location only (#1166): the caller's ORCA_CLI_COMMAND below is ignored
+    registry.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.bin.known_locations = vec![executable.display().to_string()];
+    let e = env(&[("ORCA_AGENT_SESSION_ID", "chat"), ("ORCA_CLI_COMMAND", "/usr/bin/false"), ("HOME", "/nonexistent-home")]);
     let resolve = |row: &'static str| for_request_with(&registry, &e.to_map(), &Row(row), &MemSink::default());
     let refused = |h: &ah_engine::harness::detect::RequestHarness| roles::check_for("main", "mesh", &args(&["dump"]), &e, h).is_err();
 
