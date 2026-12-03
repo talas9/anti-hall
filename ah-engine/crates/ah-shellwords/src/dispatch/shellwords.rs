@@ -1090,6 +1090,13 @@ fn base(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
+/// A duration word of `timeout`: digits with an optional fraction and an optional s, m, h or d.
+fn is_duration(word: &str) -> bool {
+    let num = word.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(word);
+    let (whole, frac) = num.split_once('.').unwrap_or((num, "0"));
+    !whole.is_empty() && whole.bytes().all(|b| b.is_ascii_digit()) && frac.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn is_assign(word: &str) -> bool {
     word.split_once('=')
         .is_some_and(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !k.starts_with(|c: char| c.is_ascii_digit()))
@@ -1226,6 +1233,9 @@ pub struct WrapperRow {
     pub repl_default: String,
     /// What a bare `-` is: empty = no option, `flag` = a flag, `amb` = unsure.
     pub dash_alone: String,
+    /// What the plain words before the command must be: empty = anything, `duration` = a number with an optional s, m, h or d
+    /// (`timeout 30s`). A word that is not one makes the wrapper unparsable.
+    pub operand: String,
 }
 
 /// The whole `shell.wrapper_grammar` table plus `shell.wrapper_grammar_max_cands`: built once per config generation by the caller.
@@ -1824,9 +1834,21 @@ fn command_at<'a>(group: &'a [(String, bool, String)], cfg: &Cfg, more: &mut Fou
     let parsed = wrapper_option_end_in(&words, i, grammar, Some(&cfg.cmd_wrappers), true, &cfg.wrapper_split_append);
     more.wrapper_unsure |= parsed.overflow || parsed.cands.is_empty();
     more.wrapper_forks += parsed.cands.len().saturating_sub(1);
+    let multi = parsed.cands.len() > 1;
     let mut commands = Vec::new();
     for cand in parsed.cands {
         more.opt_skips += cand.opts.iter().filter(|o| o.val_idx.is_some()).count();
+        // #969: a plain word the row types (`timeout banana ..`) that is not of that type is no well-formed wrapper
+        let mut taken = 0;
+        for name in &cand.chain {
+            let Some(row) = grammar.rows.get(name) else { continue };
+            for at in cand.pos.iter().skip(taken).take(row.positional) {
+                if row.operand == "duration" && !group.get(*at).is_some_and(|(w, ..)| is_duration(w)) {
+                    more.wrapper_unsure = true;
+                }
+            }
+            taken += row.positional;
+        }
         if cand.idx >= group.len() && cand.splits.is_empty() {
             more.wrapper_unsure = true;
         }
@@ -1849,7 +1871,11 @@ fn command_at<'a>(group: &'a [(String, bool, String)], cfg: &Cfg, more: &mut Fou
         let word = word.trim_end_matches([')', '`', '}']);
         let read = group.iter().skip(cand.idx).map(|(w, ..)| w.as_str()).collect::<Vec<_>>().join(" ");
         more.command_reads.push(read.clone());
-        more.wrapper_reads.push(read);
+        // #969: a wrapper that parses to ONE candidate runs exactly that command, which takes the verdict it would get on its own;
+        // only a real ambiguity (several candidates) makes each reading one that must pass as a plain read
+        if multi {
+            more.wrapper_reads.push(read);
+        }
         if !commands.contains(&(word, cand.idx)) {
             commands.push((word, cand.idx));
         }
@@ -2725,6 +2751,26 @@ mod tests {
         assert!(id("ah-engine/test.sh", &repo, 0).is_none(), "off");
         assert!(script_identity("ah-engine/test.sh", std::slice::from_ref(&repo), None, 100, "").is_none(), "off without the marker");
         std::fs::remove_dir_all(&root).unwrap(); // keep: this test's own scratch dir
+    }
+
+    #[test]
+    fn a_wrapper_with_one_clean_reading_adds_no_wrapper_read_and_a_bad_duration_is_unsure() {
+        let mut cfg = cfg();
+        let row = |positional, operand: &str| WrapperRow { short_req: "n".to_string(), positional, operand: operand.to_string(), ..WrapperRow::default() };
+        cfg.wrapper_grammar = Some(std::sync::Arc::new(Grammar {
+            rows: [("timeout".to_string(), row(1, "duration")), ("nice".to_string(), row(0, ""))].into(),
+            max_cands: 4,
+            max_depth: 8,
+        }));
+        cfg.cmd_wrappers = vec!["timeout".into(), "nice".into()];
+        for ok in ["timeout 30s cargo test", "timeout 1.5 cargo test", "nice -n 10 cargo build"] {
+            let n = normalise(ok, &cfg).unwrap();
+            assert!(!n.wrapper_unsure && n.wrapper_reads.is_empty(), "{ok}");
+        }
+        for bad in ["timeout banana cargo test", "timeout 30x cargo test"] {
+            assert!(normalise(bad, &cfg).unwrap().wrapper_unsure, "{bad}");
+        }
+        assert!(normalise("nice -n", &cfg).map_or(true, |n| n.wrapper_unsure), "nice -n with no value");
     }
 
     #[test]
