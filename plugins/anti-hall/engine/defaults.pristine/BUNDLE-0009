@@ -746,7 +746,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	14884	69c51f8b3f771440ee033182f8ba684a1dbe2a0286cdd9da7ece66d604255afa
+harness/orca.toml	14878	de64a74dda376c881d3fbd910b9a9ca434681be2c5c77c0e7b22f76edc331562
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Experimental: Orca opt-in stays experimental until a non-spoofable Primary proof (#1141) and a hardened envelope decoder (#1144) land; together they gate default-on.
 # Ships INACTIVE (`active = false`); an owner opts in through the trusted override (live harness run: Orca 1.4.287, 2026-12-03).
@@ -770,7 +770,7 @@ state_subdir = "orca"
 
 [harness.bin]
 name = "orca"
-env_override = "ORCA_CLI_COMMAND"    # set in chats; DELETED in macOS/Linux terminals (SRC assembly.ts:304) -> PATH lookup
+env_override = "ORCA_CLI_COMMAND"    # ordinary ops only; role and identity lookups use known_locations
 known_locations = ["/Applications/Orca.app/Contents/Resources/bin/orca"]
 # The bin is a bash wrapper. hcguard must guard its RESOLVED path (§2.4). UNVERIFIED: real-binary path behind the wrapper.
 # LIVE: the bin works with a stripped env (env -i HOME PATH USER) and from a cwd outside Orca -> usable from the daemon.
@@ -804,7 +804,7 @@ owner_agent_lock = true
 # Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
 # The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
 # The pinned file remains writable by the account. The bundle seal and Team ID are not verified (#1174).
-# The declared deny-list below names request variables excluded from lookup inputs.
+# Ignore these direct identity env sources as well. Worktree identity comes from self.workspace.
 lookup_ignore_env = ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID"]
 child_identity_field = "mesh_workspace_id"
 child_when_any = [

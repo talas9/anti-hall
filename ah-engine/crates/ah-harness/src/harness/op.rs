@@ -219,7 +219,8 @@ pub fn lookup<'a>(h: &'a Harness, table: &'a Table, runner: &'a dyn Runner, sink
 /// The caller still chooses the cwd, and the known-location binary's bundle seal and Team ID are not verified (#1173, #1174).
 /// Without a passwd home the lookup does not run, and a role requiring lookup evidence stays unresolved.
 pub fn lookup_env() -> Option<EnvMap> {
-    let home = crate::limits::passwd_home()?;
+    static HOME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let home = HOME.get_or_init(crate::limits::passwd_home).clone()?;
     Some([(defaults::text("harness.path_env").to_string(), defaults::text("harness.lookup_path").to_string()), (crate::bootstrap::HOME_ENV.to_string(), home)].into_iter().collect())
 }
 
