@@ -534,10 +534,31 @@ fn retain_load_notices(results: &mut [combine::HookResult], notices: &mut Vec<St
 
 /// A sibling block can discard an advisory after its persistent load-error stamp was consumed. Deliver that notice on the
 /// final outcome only if its text did not survive, whatever the check order or the source of the blocking decision.
-fn deliver_load_notices(mut outcome: Outcome, notices: Vec<String>) -> Outcome {
+fn deliver_load_notices(mut outcome: Outcome, notices: Vec<String>, event: &str) -> Outcome {
     for text in notices {
         let escaped = serde_json::to_string(&text).unwrap_or_default();
-        if outcome.out.contains(&text) || outcome.out.contains(escaped.trim_matches('"')) || outcome.err.contains(&text) {
+        if outcome.code != 0 && (outcome.out.contains(&text) || outcome.out.contains(escaped.trim_matches('"')) || outcome.err.contains(&text)) {
+            continue;
+        }
+        if outcome.code == 0 {
+            let key = defaults::text("script.notice_key");
+            let mut object = match serde_json::from_str::<Value>(&outcome.out) {
+                Ok(Value::Object(object)) => object,
+                _ => {
+                    let mut object = serde_json::Map::new();
+                    if !outcome.out.trim().is_empty() {
+                        object.insert(combine::HSO_KEY.to_string(), serde_json::json!({ combine::HSO_EVENT: event, combine::HSO_CTX: outcome.out }));
+                    }
+                    object
+                }
+            };
+            if object.get(key).and_then(Value::as_str).is_some_and(|message| message.contains(&text)) {
+                continue;
+            }
+            let message = object.get(key).and_then(Value::as_str).filter(|m| !m.is_empty())
+                .map_or_else(|| text.clone(), |message| format!("{message}{}{text}", defaults::text("dispatch.message_joiner")));
+            object.insert(key.to_string(), Value::String(message));
+            outcome.out = format!("{}\n", Value::Object(object));
             continue;
         }
         if !outcome.err.is_empty() && !outcome.err.ends_with('\n') {
@@ -644,7 +665,7 @@ fn run_inner(raw: &str, args: &Args, payload: Option<&File>, complete: bool) -> 
     let mut tele = plan::Tele::default();
     OWED_NOTICE.with(|n| n.borrow_mut().take()); // nothing owed by an earlier call of this thread
     let mut load_notices = Vec::new();
-    let o = deliver_load_notices(deliver_notice(run_core(raw, args, payload, complete, &mut tele, &mut load_notices), &args.event), load_notices);
+    let o = deliver_load_notices(deliver_notice(run_core(raw, args, payload, complete, &mut tele, &mut load_notices), &args.event), load_notices, &args.event);
     crate::telemetry::emit::flush(); // the Node hooks' telemetry events of this call, in one append
     if tele.notable() {
         crate::discard::harmless(crate::limits::ensure_private_dir(&crate::paths::dir())); // keep: a failure surfaces at the next create in that directory
@@ -1195,7 +1216,7 @@ mod tests {
             retain_load_notices(&mut results, &mut notices);
             assert!(results.iter().all(|r| !r.out.contains(defaults::text("script.load_notice_key"))));
             let combine::Combined::Answer(outcome) = combine::combine_with(&results, false, false) else { panic!("expected an answer") };
-            let outcome = deliver_load_notices(outcome, notices);
+            let outcome = deliver_load_notices(outcome, notices, "PreToolUse");
             assert_eq!(format!("{}{}", outcome.out, outcome.err).matches(text).count(), 1);
             if results.len() == 1 {
                 assert!(outcome.err.is_empty(), "the successful advisory already carries the notice");
@@ -1203,6 +1224,33 @@ mod tests {
                 assert_eq!(outcome.code, 2);
                 assert!(outcome.err.contains(text));
             }
+        }
+    }
+
+    #[test]
+    fn load_notice_returns_in_stdout_when_a_successful_advisory_was_blanked() {
+        let text = "load failed after advisory suppression";
+        for out in [String::new(), serde_json::json!({combine::HSO_KEY: {combine::HSO_EVENT: "PreToolUse", combine::HSO_CTX: "kept"}, defaults::text("script.notice_key"): "existing"}).to_string()] {
+            let outcome = deliver_load_notices(Outcome { code: 0, out, err: String::new() }, vec![text.into()], "PreToolUse");
+            assert!(outcome.err.is_empty());
+            let value: Value = serde_json::from_str(&outcome.out).unwrap();
+            assert!(value[defaults::text("script.notice_key")].as_str().unwrap().contains(text));
+            if value.get(combine::HSO_KEY).is_some() {
+                assert_eq!(value[combine::HSO_KEY], serde_json::json!({combine::HSO_EVENT: "PreToolUse", combine::HSO_CTX: "kept"}));
+                assert!(value[defaults::text("script.notice_key")].as_str().unwrap().contains("existing"));
+            }
+        }
+    }
+
+    #[test]
+    fn load_notice_preserves_plain_and_nonobject_stdout_on_success() {
+        for original in ["plain advisory", "load failed", "[1,2]", "null", "{}\n{}", "plain\n{\"other\":true}"] {
+            let outcome = deliver_load_notices(Outcome { code: 0, out: original.into(), err: String::new() }, vec!["load failed".into()], "PreToolUse");
+            assert!(outcome.err.is_empty());
+            let notice: Value = serde_json::from_str(&outcome.out).unwrap();
+            assert_eq!(notice[combine::HSO_KEY][combine::HSO_CTX], original);
+            assert_eq!(notice[defaults::text("script.notice_key")], "load failed");
+            assert_eq!(notice[combine::HSO_KEY][combine::HSO_EVENT], "PreToolUse");
         }
     }
 
