@@ -96,7 +96,30 @@ impl RequestEnv {
     /// A process with no usable `HOME` (unset or empty) is incomplete too: Node falls back to the account's home
     /// directory there, which the engine does not read, so the checks must not evaluate against "no home".
     pub fn capture() -> RequestEnv {
-        RequestEnv::from_process_vars(std::env::vars().collect())
+        RequestEnv::capture_from(std::env::vars_os())
+    }
+
+    /// [`RequestEnv::capture`] over explicit entries. A variable that is not UTF-8 and is not on the allowlist is skipped (no check reads
+    /// it). One that IS on the allowlist cannot be forwarded, and reading it as unset would answer as if a switch were off, so the
+    /// capture is incomplete (every check takes its failure policy) and `request_env_non_utf8` counts it.
+    pub fn capture_from(entries: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>) -> RequestEnv {
+        let extra = harness_names();
+        let mut lost = 0u64;
+        let vars: BTreeMap<String, String> = entries
+            .into_iter()
+            .filter_map(|(k, v)| match (k.into_string(), v.into_string()) {
+                (Ok(k), Ok(v)) => Some((k, v)),
+                (Ok(k), Err(_)) => {
+                    lost += u64::from(allowed_with(&k, &extra));
+                    None
+                }
+                (Err(_), _) => None, // a name that is not UTF-8 cannot be on the allowlist
+            })
+            .collect();
+        crate::metrics::bump_by("request_env_non_utf8", &[], lost);
+        let mut e = RequestEnv::from_process_vars(vars);
+        e.incomplete |= lost > 0;
+        e
     }
 
     /// Whether this process's own environment sets `name`, unfiltered: the command line gate asks the markers of its own caller, which
@@ -240,6 +263,30 @@ mod tests {
         assert!(RequestEnv::from_process_vars(vars(None)).is_incomplete());
         assert!(RequestEnv::from_process_vars(vars(Some(""))).is_incomplete());
         assert!(!RequestEnv::from_process_vars(vars(Some("/h"))).is_incomplete());
+    }
+
+    #[test]
+    fn a_non_utf8_allowlisted_variable_makes_the_capture_incomplete_and_is_counted() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let os = |s: &str| OsString::from(s);
+        let bad = || OsString::from_vec(vec![0x66, 0xff, 0x6f]);
+        crate::metrics::reset_this_thread();
+        let e = RequestEnv::capture_from([(os("HOME"), os("/h")), (os("DISABLE_ANTIHALL_DEVSWARM"), bad())]);
+        assert!(e.is_incomplete(), "an allowlisted variable was lost: never read as unset");
+        assert_eq!(e.get("DISABLE_ANTIHALL_DEVSWARM"), None);
+        assert_eq!(crate::metrics::bumped_on_this_thread("request_env_non_utf8", &[]), 1);
+    }
+
+    #[test]
+    fn a_non_utf8_variable_off_the_allowlist_is_skipped_quietly() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        crate::metrics::reset_this_thread();
+        let e = RequestEnv::capture_from([(OsString::from("HOME"), OsString::from("/h")), (OsString::from("AH_NOT_ON_ANY_ALLOWLIST_X"), OsString::from_vec(vec![0xff]))]);
+        assert!(!e.is_incomplete());
+        assert_eq!(e.get("HOME"), Some("/h"));
+        assert_eq!(crate::metrics::bumped_on_this_thread("request_env_non_utf8", &[]), 0);
     }
 
     #[test]

@@ -16124,6 +16124,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_passthrough` | `op {op}: passthrough arguments are not allowed for this op` |  |  | Passthrough arguments for an op the safety table does not allow them on. Placeholder: {op}. |
 | `harness.err_placeholder` | `{file}: op {op}: argv element {elem} mixes a placeholder with text (a placeho...` |  |  | An argv element that mixes a placeholder with text. Placeholders: {file}, {op}, {elem}. |
 | `harness.err_regex` | `{file}: {at}: bad regular expression: {detail}` |  |  | A regular expression that does not compile. Placeholders: {file}, {at}, {detail}. |
+| `harness.err_row_not_object` | ``{path}`: every row must be an object` |  |  | A strict mapping whose rows list holds an element that is not an object (null, a number, a string, a list). Placeholders: {path}. |
 | `harness.err_rows_not_list` | ``{path}`: `{key}` is present but is not a list` |  |  | A rows path whose field is present but is not a list. Placeholders: {path}, {key}. |
 | `harness.err_source` | `{file}: op {op}: parse source {source} is not a declared [sources] entry` |  |  | A sqlite parse that names no declared source. Placeholders: {file}, {op}, {source}. |
 | `harness.err_sql` | `source {source}: {detail}` |  |  | A source read that failed. Placeholders: {source}, {detail}. |
@@ -16875,6 +16876,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `regex_scratch_trim_freed_bytes` | counter | bytes |  | Accounting bytes the regex cache stopped reporting because of trims: the reported weight of the trimmed patterns before minus after (a trimmed pattern reports the estimate until its searches are measured). |
 | `regex_scratch_trims` | counter | patterns |  | Cached `ah.re.*` patterns whose lazy-DFA scratch was dropped on a memory shrink or recycle (mem.regex_trim_scratch) instead of evicting the pattern. |
 | `rejected_peers` | counter | connections |  | Connections dropped because the peer uid was not ours. |
+| `request_env_non_utf8` | counter | variables |  | Captures where an allowlisted environment variable (request_env.allow) held a value that is not UTF-8: it cannot be forwarded, so the capture is flagged incomplete and the checks take their failure policy instead of reading it as unset. |
 | `requests` | counter | requests |  | Requests the daemon handled, any type. |
 | `rss_kb` | gauge | KB |  | Resident set of the daemon, sampled when status or metrics is read. |
 | `rule_hits` | counter | matches | action | Regex rule matches, by action (deny, warn, context). |
