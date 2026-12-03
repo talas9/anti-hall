@@ -1,8 +1,6 @@
 //! One PATH variable: the child gate's own search (script), the harness op's CLI lookup and the script host's direct exec all read the
 //! variable named by `devswarm_act.hc_guard_path_env`, so a configured name is honoured identically by all three (and the shipped
-//! `PATH` is never consulted then). One test binary of its own: the settings overlay is process-global.
-#![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report
-#![allow(clippy::panic, clippy::unreachable)] // integration tests: a panic is the failure report
+//! `PATH` is never consulted then). The settings overlay is process-global: each test sets it up itself, so run them under nextest (one process per test).
 
 use ah_engine::reqenv::RequestEnv;
 use serde_json::json;
@@ -49,15 +47,14 @@ fn verdict(home: &std::path::Path, fixture: &str, vars: &[(&str, &str)]) -> &'st
     }
 }
 
-#[test]
-fn a_configured_path_variable_is_the_one_all_three_lookups_read() {
-    // the owner's config.toml names the variable: the effective value `defaults::*` answers (the harness, the direct exec) and the
-    // layered read a script does (`ah.cfgLive`, the child gate's search) both come from it
+/// The owner's config.toml names the variable: the effective value `defaults::*` answers (the harness, the direct exec) and the layered
+/// read a script does (`ah.cfgLive`, the child gate's search) both come from it.
+fn configure() {
     ah_engine::init();
     let dir = ah_engine::tmpsweep::scratch("ah-pathenv-", "cfg");
     let toml = dir.join("config.toml");
     std::fs::write(&toml, format!("[devswarm_act]\nhc_guard_path_env = \"{VAR}\"\n")).unwrap();
-    // SAFETY: this file holds one test, and these are set before any thread reads them.
+    // SAFETY: nextest runs each test in its own process, and these are set before any thread reads them.
     unsafe {
         std::env::set_var("HOME", &dir);
         std::env::set_var("AH_ENGINE_DIR", dir.join("state"));
@@ -66,6 +63,11 @@ fn a_configured_path_variable_is_the_one_all_three_lookups_read() {
     ah_engine::defaults::init().unwrap();
     ah_engine::cfgstore::install_process_overlay();
     assert_eq!(ah_engine::defaults::text("devswarm_act.hc_guard_path_env"), VAR, "the configured name is the effective value");
+}
+
+#[test]
+fn a_configured_path_variable_is_the_one_all_three_lookups_read() {
+    configure();
     // `harness` is the op path (the script's search, then the harness resolver); `direct` forces the script host's own exec
     for (name, fixture) in [("harness", ""), ("direct", "ah.harness.name = function () { return null; };\n")] {
         let home = world(name);
@@ -75,4 +77,14 @@ fn a_configured_path_variable_is_the_one_all_three_lookups_read() {
         assert_eq!(verdict(&home, fixture, &[("PATH", &empty), (VAR, &with_cli)]), "unread", "{name}: the CLI only the configured variable reaches runs");
         assert_eq!(verdict(&home, fixture, &[("PATH", &with_cli), (VAR, &empty)]), "none", "{name}: PATH is not consulted once another variable is configured");
     }
+}
+
+#[test]
+fn the_override_is_for_the_probe_only_so_another_exec_still_resolves_through_path() {
+    configure();
+    let home = world("nonprobe");
+    let with_cli = stub(&home, "cli", 0);
+    // the probe's own call also runs `git` (not the probe) and reports 3 only when git ran: PATH holds git alone, the override variable holds the probe alone
+    let fx = "ah.harness.name = function () { return null; };\nvar realExec = ah.exec;\nah.exec = function (prog, args, o) { var g = realExec('git', ['--version'], o); return { status: 0, stdout: g !== null && g.status === 0 ? '{\"count\":3}' : '{\"count\":0}', stderr: '', truncated: false }; };\n";
+    assert_eq!(verdict(&home, fx, &[("PATH", "/usr/bin:/bin"), (VAR, &with_cli)]), "unread", "git resolves through PATH, not the hivecontrol-only override");
 }

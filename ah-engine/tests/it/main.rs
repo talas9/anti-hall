@@ -27,6 +27,7 @@ mod fw1_command;
 mod invisible_channel;
 mod guard_conflicts;
 mod lane_waste;
+mod path_env_one_setting;
 mod procwatch_sweep;
 mod replies;
 mod registry;
