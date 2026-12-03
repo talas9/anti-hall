@@ -1356,8 +1356,10 @@ pub fn exec(prog: &str, args: &[String], cwd: Option<&str>, env_pairs: &[String]
         return Ok("null".into());
     }
     let base = with_settings(|st| st.env.clone())?;
-    // the variable the search reads is the one setting every PATH lookup shares (the harness op resolver and the child gate read it too)
-    let path_var = defaults::text("devswarm_act.hc_guard_path_env");
+    // ONLY the hivecontrol probe reads the one PATH setting (devswarm_act.hc_guard_path_env) and resolves to the absolute file that search chose; every
+    // other program (git above all) is looked up on PATH exactly as before, so an owner's hivecontrol-only override never hides it
+    let probe = prog == defaults::text("devswarm_gates.cg_probe_program");
+    let path_var = if probe { defaults::text("devswarm_act.hc_guard_path_env") } else { "PATH" };
     let path = env_pairs
         .as_chunks::<2>()
         .0
@@ -1367,8 +1369,13 @@ pub fn exec(prog: &str, args: &[String], cwd: Option<&str>, env_pairs: &[String]
         .and_then(|kv| kv.get(1))
         .map(String::as_str)
         .or(base.get(path_var).map(String::as_str));
-    // the ABSOLUTE file the PATH search chose (an empty or relative entry skipped), never the bare name: the child's own search could pick another one
-    let Some(program) = crate::proc::resolve_program(prog, path) else { return Ok("null".into()) };
+    let program = if probe {
+        // the ABSOLUTE file the PATH search chose (an empty or relative entry skipped), never the bare name: the child's own search could pick another one
+        let Some(p) = crate::proc::resolve_program(prog, path) else { return Ok("null".into()) };
+        p
+    } else {
+        crate::proc::resolve_git(prog, path)
+    };
     let mut cmd = std::process::Command::new(program);
     cmd.args(args).env_clear();
     if let Some(c) = cwd {
