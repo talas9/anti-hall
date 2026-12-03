@@ -15,6 +15,7 @@ pub mod load;
 pub mod op;
 pub mod parse;
 pub mod probe;
+pub mod record;
 pub mod render;
 pub mod runner;
 pub mod safety;
