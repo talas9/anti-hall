@@ -115,7 +115,14 @@ fn drain(mut r: impl Read + Send + 'static, cap: usize) -> Drained {
         let mut chunk: Vec<u8> = std::iter::repeat_n(0, defaults::num("devswarm_act.read_chunk_bytes") as usize).collect();
         loop {
             match r.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
+                Ok(0) => break,
+                // a read ERROR is not the end of the stream: what was read is a prefix, so it is marked cut (never cached as the whole answer)
+                Err(_) => {
+                    if let Ok(mut g) = shared.lock() {
+                        g.1 = true;
+                    }
+                    break;
+                }
                 Ok(n) => {
                     // keep reading past the cap so the child never blocks on a full pipe
                     if let Ok(mut g) = shared.lock() {
@@ -324,6 +331,27 @@ mod tests {
         let r = System::configured().run_script(&spec, &std::collections::HashMap::new());
         assert!(r.ok && (r.stdout.len() as u64) < spec.cap_bytes, "the cut text, marker included, fits under the script cap");
         assert!(r.truncated, "the process-cap cut is carried to the result");
+    }
+
+    #[test]
+    fn a_pipe_read_error_marks_the_drained_output_truncated_never_a_clean_end() {
+        crate::defaults::init().unwrap();
+        struct Fails(bool);
+        impl Read for Fails {
+            fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+                if std::mem::replace(&mut self.0, true) {
+                    return Err(std::io::Error::other("pipe broke"));
+                }
+                b[..5].copy_from_slice(b"1.2.3");
+                Ok(5)
+            }
+        }
+        let (bytes, cut) = drain(Fails(false), 1024).finish(Duration::from_secs(5));
+        assert_eq!(bytes, b"1.2.3", "the prefix read before the error is kept");
+        assert!(cut, "a read error is an incomplete read, so it is never cached as the whole output");
+        // control: a clean end of stream is not cut
+        let (bytes, cut) = drain(&b"1.2.3"[..], 1024).finish(Duration::from_secs(5));
+        assert_eq!((bytes.as_slice(), cut), (&b"1.2.3"[..], false));
     }
 
     #[test]
