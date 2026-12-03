@@ -149,15 +149,6 @@ fn drain(r: impl Read + Send + 'static) -> mpsc::Receiver<Drained> {
 /// What a drain thread hands back: the kept bytes (marker included when cut), whether the pipe read cleanly, whether output was cut.
 type Drained = (Vec<u8>, bool, bool);
 
-#[cfg(test)]
-fn drain_capped(r: impl Read + Send + 'static, cap: usize, marker: Vec<u8>) -> mpsc::Receiver<(Vec<u8>, bool)> {
-    let (tx, rx) = mpsc::channel();
-    drain_core(r, cap, marker, move |b, clean, _cut| {
-        crate::discard::harmless(tx.send((b, clean))); // keep: the receiver is gone; nobody is waiting for the result
-    });
-    rx
-}
-
 fn drain_core(mut r: impl Read + Send + 'static, cap: usize, marker: Vec<u8>, send: impl FnOnce(Vec<u8>, bool, bool) + Send + 'static) {
     let chunk_len = defaults::num("io.chunk_bytes") as usize;
     std::thread::spawn(move || {
@@ -375,6 +366,14 @@ fn wait_out(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn drain_capped(r: impl Read + Send + 'static, cap: usize, marker: Vec<u8>) -> mpsc::Receiver<(Vec<u8>, bool)> {
+        let (tx, rx) = mpsc::channel();
+        drain_core(r, cap, marker, move |b, clean, _cut| {
+            crate::discard::harmless(tx.send((b, clean))); // keep: the receiver is gone; nobody is waiting for the result
+        });
+        rx
+    }
 
     #[test]
     fn the_cleanup_after_a_reap_removes_only_its_own_registration_never_a_newer_one_under_the_reused_pid() {
