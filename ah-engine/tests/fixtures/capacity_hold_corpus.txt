@@ -679,3 +679,12 @@ P flock -c 'touch x' /tmp/l
 # A clean split payload with trailing argv inherits the unwrapped capacity verdict.
 P env -S 'touch' x
 P env -S 'git log' --output=/tmp/x
+
+# Wrapper commands in compound bodies retain their privilege checks.
+H if true; then sudo touch x; fi
+H while true; do sudo touch x; done
+H for f in a b; do sudo touch x; done
+H case x in x) sudo touch x;; esac
+H case x in a|x)sudo touch x;; esac
+H case x in a) echo a;; x) sudo touch x;; esac
+H case x in x) case y in y) sudo touch x;; esac;; esac

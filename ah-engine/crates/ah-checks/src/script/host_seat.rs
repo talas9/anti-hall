@@ -620,6 +620,19 @@ mod tests {
     }
 
     #[test]
+    fn an_if_body_keeps_the_privileged_command_capacity_hold() {
+        crate::defaults::init().unwrap();
+        let env = crate::reqenv::RequestEnv::from(std::collections::BTreeMap::from([
+            ("HOME".to_string(), "/nonexistent-home".to_string()),
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+        ]));
+        let command = "if true; then sudo touch x; fi";
+        let decision = crate::capcore::capacity_decide_in(&json!({"tool_name": "Bash", "tool_input": {"command": command}}), &env);
+        assert!(decision.rule.is_some(), "{command}");
+        assert_eq!(decision.via, Some("wrapper_unsure"));
+    }
+
+    #[test]
     fn the_wrapper_option_grammar_keeps_control_prefixes_out_of_wrapper_read_checks() {
         crate::defaults::init().unwrap();
         let env = crate::reqenv::RequestEnv::from(std::collections::BTreeMap::from([
@@ -639,6 +652,11 @@ mod tests {
             "if true; then sudo touch x; fi",
             "for f in a b; do sudo touch x; done",
             "while true; do sudo --a --b --c --d ls; done",
+            "while true; do sudo touch x; done",
+            "case x in x) sudo touch x;; esac",
+            "case x in a|x)sudo touch x;; esac",
+            "case x in a) echo a;; x) sudo touch x;; esac",
+            "case x in x) case y in y) sudo touch x;; esac;; esac",
         ] {
             let got = decide(command);
             assert!(got.rule.is_some(), "wrapped command: {command}");

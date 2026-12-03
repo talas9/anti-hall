@@ -834,6 +834,16 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
     let (mut cur, mut raw, mut live, mut in_word, mut brace) = (String::new(), String::new(), false, false, false);
     let mut exp = Exp::Lit;
     let mut pending: Vec<(String, bool, bool)> = Vec::new();
+    #[derive(PartialEq, Eq)]
+    enum CasePhase {
+        Head,
+        Pattern,
+        Body,
+    }
+    let mut cases = Vec::new();
+    let mut command_start = true;
+    let mut pattern_parens = 0usize;
+    let mut pattern_params = 0usize;
     let mut arith = 0usize;
     let mut i = 0;
     macro_rules! put {
@@ -847,6 +857,23 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
         () => {
             if in_word {
                 let (w, r) = (std::mem::take(&mut cur), std::mem::take(&mut raw));
+                // Reserved words are syntax only when written literally at their command boundary.
+                let syntax = cs.get(wstart..i).is_some_and(|written| written.iter().copied().eq(w.chars()));
+                let mut case_pattern_start = false;
+                if syntax {
+                    if command_start && w.trim_start_matches('(') == "case" && cases.last().is_none_or(|phase| *phase == CasePhase::Body) {
+                        cases.push(CasePhase::Head);
+                    } else if cases.last() == Some(&CasePhase::Head) && w == "in" {
+                        if let Some(phase) = cases.last_mut() { *phase = CasePhase::Pattern; }
+                        pattern_parens = 0;
+                        pattern_params = 0;
+                        case_pattern_start = true;
+                    } else if command_start && w == "esac" {
+                        let _ = cases.pop();
+                    }
+                }
+                // A pattern word cannot open a reserved-word command (including an alternative named esac).
+                command_start = case_pattern_start || cases.last() != Some(&CasePhase::Pattern) && syntax && ((command_start && cfg.cmd_keyword_prefixes.contains(&w)) || matches!(w.as_str(), "(" | "{"));
                 if brace && cfg.brace_cap > 0 {
                     for (k, w) in braces(&w, cfg.brace_cap).into_iter().enumerate() {
                         toks.push(Tok::Word(w, live, if k == 0 { r.clone() } else { String::new() }, exp));
@@ -1011,6 +1038,12 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
             ';' | '\n' => {
                 flush!();
                 toks.push(Tok::Sep(if c == ';' { ";" } else { "\n" }));
+                command_start = true;
+                if c == ';' && matches!(next, Some(';' | '&')) && cases.last() == Some(&CasePhase::Body) {
+                    if let Some(phase) = cases.last_mut() { *phase = CasePhase::Pattern; }
+                    pattern_parens = 0;
+                    pattern_params = 0;
+                }
                 i += 1;
                 // the bodies of the heredocs this line opened: data up to each delimiter line
                 if c == '\n' {
@@ -1027,6 +1060,8 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
                     i += 1;
                 } else {
                     flush!();
+                    // A pattern pipe joins alternatives; it does not begin an esac terminator.
+                    command_start = cases.last() != Some(&CasePhase::Pattern);
                     match next {
                         Some('|') => {
                             toks.push(Tok::Sep("||"));
@@ -1047,6 +1082,7 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
                 if next == Some('&') {
                     flush!();
                     toks.push(Tok::Sep("&&"));
+                    command_start = true;
                     i += 2;
                 } else if (i > 0 && matches!(cs[i - 1], '>' | '<') && in_word) || next == Some('>') {
                     in_word = true;
@@ -1056,10 +1092,30 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
                 } else {
                     flush!();
                     toks.push(Tok::Sep("&"));
+                    command_start = true;
                     i += 1;
                 }
             }
+            ')' if cases.last() == Some(&CasePhase::Pattern) && pattern_parens == 0 && pattern_params == 0 => {
+                flush!();
+                toks.push(Tok::Sep(")"));
+                if let Some(phase) = cases.last_mut() { *phase = CasePhase::Body; }
+                command_start = true;
+                i += 1;
+            }
             _ => {
+                if cases.last() == Some(&CasePhase::Pattern) {
+                    if c == '{' && (pattern_params > 0 || i > 0 && cs[i - 1] == '$') {
+                        pattern_params += 1;
+                    } else if c == '}' {
+                        pattern_params = pattern_params.saturating_sub(1);
+                    }
+                    if c == '(' && pattern_params == 0 && in_word {
+                        pattern_parens += 1;
+                    } else if c == ')' && pattern_params == 0 {
+                        pattern_parens = pattern_parens.saturating_sub(1);
+                    }
+                }
                 // arithmetic ($(( )) or (( ))): its << is a shift, not a heredoc
                 if c == '(' && next == Some('(') && (!in_word || cur.ends_with('$')) {
                     arith += 1;
@@ -2790,6 +2846,56 @@ mod tests {
         assert!(id("ah-engine/test.sh", &repo, 0).is_none(), "off");
         assert!(script_identity("ah-engine/test.sh", std::slice::from_ref(&repo), None, 100, "").is_none(), "off without the marker");
         std::fs::remove_dir_all(&root).unwrap(); // keep: this test's own scratch dir
+    }
+
+    #[test]
+    fn wrapper_control_prefixes_keep_command_indices_within_their_segment() {
+        let mut cfg = cfg();
+        cfg.cmd_keyword_prefixes = vec!["if".into(), "then".into(), "do".into(), "fi".into(), "done".into()];
+        cfg = cfg.without_keyword_wrappers();
+        cfg.wrapper_grammar = Some(std::sync::Arc::new(Grammar {
+            rows: [("sudo".to_string(), WrapperRow { short_req: "u".to_string(), ..WrapperRow::default() })].into(),
+            max_cands: 4,
+            max_depth: 8,
+        }));
+        for command in [
+            "if true; then sudo touch x; fi",
+            "while true; do sudo touch x; done",
+            "for f in a b; do sudo touch x; done",
+            "case x in x) sudo touch x;; esac",
+            "case x in a) echo a;; x) sudo touch x;; esac",
+            "case x in a|x) sudo touch x;; esac",
+            "case x in a|case) sudo touch x;; esac",
+            "case x in a|esac ) sudo touch x;; esac",
+            "( case x in x) sudo touch x;; esac )",
+            "(case x in x) sudo touch x;; esac)",
+            "{ case x in x) sudo touch x;; esac; }",
+            "case x in ${x:-a)}) sudo touch x;; esac",
+            "case x in esac; case y in y) sudo touch x;; esac",
+            "case x in x)sudo touch x;; esac",
+            "case x in 'x')sudo touch x;; esac",
+            "case x in (x) sudo touch x;; esac",
+            "case x in x) case y in y) sudo touch x;; esac;; esac",
+            "case x in a) (case y in y) echo y;; esac);; x) sudo touch x;; esac",
+            "if true; then sudo --mystery ignored touch x; fi",
+        ] {
+            let parsed = normalise(command, &cfg).expect(command);
+            assert!(parsed.cmds.iter().any(|name| name == "touch"), "{command}");
+            assert!(!parsed.cmds.iter().any(|name| cfg.cmd_keyword_prefixes.contains(name)), "{command}");
+        }
+        for command in [
+            "if true; then sudo -u; fi",
+            "if true; then sudo >; fi",
+            "if true; then sudo --mystery; fi",
+            "while true; do sudo -u; done",
+            "for f in a; do sudo -u; done",
+            "case x in x) sudo -u;; esac",
+        ] {
+            assert!(normalise(command, &cfg).expect(command).wrapper_unsure, "{command}");
+        }
+        for command in ["echo case x in 'x)' sudo touch x", "echo 'case x in x) sudo touch x;; esac'"] {
+            assert!(!normalise(command, &cfg).expect(command).cmds.iter().any(|name| name == "touch"), "{command}");
+        }
     }
 
     #[test]
