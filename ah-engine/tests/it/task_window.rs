@@ -525,7 +525,7 @@ fn shared_native_sessions_keep_one_store_without_mutating_another_sessions_index
         s.proj().join(".anti-hall/tasks/native/shared-team/210/.active").exists(),
         "the second session's displaced task remains recoverable from its own archive"
     );
-    for id in 1..=5 {
+    for id in ["1", "2", "3", "4", "5"] {
         assert!(records.iter().any(|record| record["id"] == id), "session A's native task {id} is preserved");
     }
 }
