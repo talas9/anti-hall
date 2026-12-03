@@ -239,3 +239,83 @@ fn defaults_are_read_at_run_time_hot_swapped_and_never_defaulted() {
     assert!(root.join("fresh-state-4").join("defaults.cache").is_file(), "a client that had to parse the files leaves the cache for the next call");
     // the guard reaps the daemon, then removes `root` (removing it here first left the daemon running with no marker to find)
 }
+
+#[test]
+fn capacity_config_locked_owner_overrides_match_the_launcher_fallback() {
+    use std::io::Write;
+
+    let root = common::TempDir::at(common::testtmp::path(format!("ah-capacity-locked-{}", std::process::id())));
+    let plugin = root.as_ref().join("plugin");
+    plugin_copy(&plugin);
+    let home = root.as_ref().join("home");
+    let state = home.join(".anti-hall/ah-engine");
+    std::fs::create_dir_all(&state).unwrap();
+    let metadata = plugin.join("engine/defaults/config.toml");
+    let original = std::fs::read_to_string(&metadata).unwrap();
+    let wrappers = plugin.join("engine/defaults/git.toml");
+    let text = std::fs::read_to_string(&wrappers).unwrap();
+    // Give the test fixture a numeric env layer so both override paths are exercised.
+    std::fs::write(&wrappers, text.replace("[shell.wrapper_grammar_max_cands]\n", "[shell.wrapper_grammar_max_cands]\nenv = 'AH_TEST_WRAPPER_CANDS'\n"))
+        .unwrap();
+    let engine_defaults = plugin.join("engine/defaults/engine.toml");
+    let text = std::fs::read_to_string(&engine_defaults).unwrap();
+    std::fs::write(&engine_defaults, set_value(&text, "client.risky_wait_ms", 0)).unwrap();
+    let key = "shell.wrapper_grammar_max_cands";
+    let shipped = ah_engine::defaults::num(key);
+    let payload = br#"{"tool_name":"Bash","tool_input":{"command":"sudo --mystery ls echo"}}"#;
+    let launcher = common::launcher_bin();
+    for (pattern, locked) in [(key, true), ("shell.", true), ("shell.wrapper_grammar_max_*", true), ("unrelated.", false)] {
+        let start = original.find("[config.locked]").unwrap();
+        let insert = start + original[start..].find("value = [").unwrap() + "value = [".len();
+        let config = format!(r#"{}"{pattern}", {}"#, &original[..insert], &original[insert..]);
+        std::fs::write(&metadata, config).unwrap();
+        for env_override in [false, true] {
+            let settings = if env_override { "{}" } else { r#"{"shell":{"wrapper_grammar_max_cands":1}}"# };
+            std::fs::write(home.join(".anti-hall/settings.json"), settings).unwrap();
+            let command = |bin: &Path| {
+                let mut cmd = Command::new(bin);
+                cmd.current_dir(root.as_ref())
+                    .env_clear()
+                    .env("PATH", "/usr/bin:/bin")
+                    .env("HOME", &home)
+                    .env("AH_ENGINE_DIR", &state)
+                    .env("AH_ENGINE_PLUGIN_ROOT", &plugin)
+                    .env("AH_ENGINE_NOSPAWN", "1");
+                if env_override {
+                    cmd.env("AH_TEST_WRAPPER_CANDS", "1");
+                }
+                cmd
+            };
+            let engine = command(Path::new(BIN)).args(["config", "explain", key, "--json"]).output().unwrap();
+            assert!(engine.status.success(), "{pattern}: {}", String::from_utf8_lossy(&engine.stderr));
+            let effective: Value = serde_json::from_slice(&engine.stdout).unwrap();
+            assert_eq!(effective["value"], if locked { shipped } else { 1 }, "{pattern}, env={env_override}: {effective}");
+            assert_eq!(
+                effective["source"],
+                if locked {
+                    "default"
+                } else if env_override {
+                    "env"
+                } else {
+                    "settings"
+                }
+            );
+            let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 600_000;
+            std::fs::write(state.join("daemon.slow.until"), until.to_string()).unwrap();
+            let mut fallback = command(&launcher)
+                .args(["PreToolUse", "--plugin-root"])
+                .arg(&plugin)
+                .env("AH_WRAPPER_TEST", "1")
+                .env("AH_ENGINE_BIN", "/usr/bin/false")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            fallback.stdin.take().unwrap().write_all(payload).unwrap();
+            let out = fallback.wait_with_output().unwrap();
+            assert_eq!(out.status.code(), Some(if locked { 0 } else { 2 }), "{pattern}, env={env_override}: {}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stdout.is_empty(), "the slow-window capacity fallback answers without the engine");
+        }
+    }
+}

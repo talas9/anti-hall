@@ -39,6 +39,22 @@ impl Cfg {
     fn value(&self, key: &str) -> Option<&toml::Value> {
         self.entry(key)?.get("value")
     }
+
+    fn locked(&self, key: &str) -> bool {
+        self.value("config.locked")
+            .and_then(toml::Value::as_array)
+            .is_some_and(|a| {
+                a.iter().filter_map(toml::Value::as_str).any(|name| {
+                    if let Some(prefix) = name.strip_suffix('*') {
+                        key.starts_with(prefix)
+                    } else if name.ends_with('.') {
+                        key.starts_with(name)
+                    } else {
+                        key == name
+                    }
+                })
+            })
+    }
 }
 
 #[derive(Default)]
@@ -286,20 +302,7 @@ impl Settings {
         wrappers: &Cfg,
         meta: &Cfg,
     ) -> Result<Option<owner_schema::Schema>, String> {
-        let locked = meta
-            .value("config.locked")
-            .and_then(toml::Value::as_array)
-            .is_some_and(|a| {
-                a.iter().filter_map(toml::Value::as_str).any(|name| {
-                    if let Some(prefix) = name.strip_suffix('*') {
-                        key.starts_with(prefix)
-                    } else if name.ends_with('.') {
-                        key.starts_with(name)
-                    } else {
-                        key == name
-                    }
-                })
-            });
+        let locked = meta.locked(key);
         let entry = |cfg: &Cfg| {
             cfg.entry(key).and_then(|e| {
                 Some(owner_schema::Schema {
@@ -464,6 +467,10 @@ impl Settings {
             };
             if !valid {
                 return Err(format!("invalid shipped setting {key}"));
+            }
+            // As in cfgstore::resolve_one, a locked key keeps its shipped value through every owner layer.
+            if meta.locked(key) {
+                continue;
             }
             let mut value = default.clone();
             if let Some(raw) = user_values.get(key).filter(|_| owner) {
