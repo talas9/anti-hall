@@ -56,7 +56,7 @@ const { isSafeId, devswarmRoot, resolveSelfId } = require('./liveness.js');
 // drain hashes/normalizes messages IDENTICALLY to the daemon path — a message
 // hashed one way here and another way there would break cross-path dedupe.
 const {
-  normalizeMonitorPayload, parseOrcaEnvelope, ORCA_PRODUCER, messageHash, ingestPayload,
+  normalizeMonitorPayload, messageHash, ingestPayload,
 } = require('../devswarm-ingest.js');
 const store = require('./devswarm-store.js');
 const { resolveBranchSender } = require('./devswarm-branch-sender.js');
@@ -368,10 +368,9 @@ function pullOnce(opts) {
     // batch, append the new rows to the durable inbox NDJSON (idempotent by
     // content hash) and fsync it, then the best-effort store parity feed.
     // THROWS when the durable append fails (the WAL entry then stays pending).
-    // `producer` is the WAL entry's harness tag: an Orca batch is read by the strict envelope reader (never the legacy one, which
-    // would import a top-level `messages` from an `ok:false` envelope); an untagged batch is the DevSwarm payload, as before.
-    const ingestRaw = (raw, producer) => {
-      const messages = producer === ORCA_PRODUCER ? parseOrcaEnvelope(raw).messages : normalizeMonitorPayload(raw);
+    // Only untagged (DevSwarm) batches reach here: the replay loop leaves every harness-tagged entry to the Rust engine.
+    const ingestRaw = (raw) => {
+      const messages = normalizeMonitorPayload(raw);
       const seen = collectExistingHashes(F, inboxPath);
       // SENDER per row. A CHILD's queue is the Primary's outbound (senderId, above). The Primary's OWN queue
       // (its checkout's builder row) carries the children's notices instead (the "DONE: <branch> ..." lines):
@@ -477,18 +476,18 @@ function pullOnce(opts) {
     } catch (e) {
       return { ok: false, locked: true, walBlocked: true, error: 'delivery WAL unreadable (' + String((e && e.code) || e) + '): ' + wal, walPath: wal };
     }
-    for (const entry of pendingEntries) {
+    // A pending entry with a non-null producer tag belongs to the Rust engine (it hashes and decodes harness rows its own way):
+    // Node leaves it pending and untouched - no import, no quarantine, no close - so a later Rust pull still owns it.
+    const nodeEntries = pendingEntries.filter((b) => !b.harness);
+    for (const entry of nodeEntries) {
       let r;
-      try { r = ingestRaw(entry.raw, entry.harness); } catch (e) {
+      try { r = ingestRaw(entry.raw); } catch (e) {
         return {
           ok: false, locked: true, walPath: wal, walPending: pendingEntries.length - replayed,
           error: 'WAL replay failed (batch kept pending, no new native read): ' + String((e && e.message) || e),
         };
       }
-      // an Orca batch has no blank / `[]` exception: only an envelope the strict reader recognises is an empty batch
-      const empty = entry.harness === ORCA_PRODUCER
-        ? r.parsed === 0 && !parseOrcaEnvelope(entry.raw).recognized
-        : r.parsed === 0 && entry.raw.trim() !== '' && entry.raw.trim() !== '[]';
+      const empty = r.parsed === 0 && entry.raw.trim() !== '' && entry.raw.trim() !== '[]';
       readWal.closeBatch(F, entry.file, entry.e, empty
         ? { t: 'quarantine', reason: 'unparseable' }
         : { t: 'done', imported: r.imported, duplicate: r.duplicate, into: id }, now);

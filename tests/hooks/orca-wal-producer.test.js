@@ -1,43 +1,62 @@
 'use strict';
-// #1144 item 3: the optional Node backup keeps a WAL entry's producer and reads an Orca batch only through the strict envelope
-// reader: a top-level `messages` of an `ok:false` envelope is never imported. An untagged (DevSwarm) batch reads as before.
+// #1144: Rust owns every harness-tagged (producer non-null) pull-WAL entry. The optional Node backup must leave such an entry
+// pending and untouched on replay (no import, no quarantine, no close); an untagged DevSwarm entry processes as before.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const comp = '../../plugins/anti-hall-node/companion/';
-const { parseOrcaEnvelope, normalizeMonitorPayload, ORCA_PRODUCER } = require(comp + 'devswarm-ingest.js');
 const readWal = require(comp + 'lib/devswarm-read-wal.js');
+const pull = require(comp + 'lib/devswarm-pull.js');
 
-const top = '"messages":[{"message":"legacy row","fromBranch":"x"}]';
-
-test('an Orca ok:false envelope never imports its top-level messages', () => {
-  const raw = '{"ok":false,"error":{"code":"x"},' + top + '}';
-  assert.deepStrictEqual(parseOrcaEnvelope(raw), { messages: [], recognized: false });
-  // the legacy reader (untagged DevSwarm batches) is unchanged
-  assert.strictEqual(normalizeMonitorPayload(raw).length, 1);
-});
-
-test('an Orca envelope is strict: boolean ok, a list of objects, blank text is unreadable', () => {
-  for (const bad of ['', '  ', '[]', '{"ok":"true","result":{"messages":[]}}', '{"ok":1,"result":{"messages":[]}}',
-    '{"ok":true,"result":{"messages":{"id":1}}}', '{"ok":true,"result":{"messages":null}}', '{"ok":true,"result":{"messages":[null]}}',
-    '{"ok":true,"result":{"messages":[1]}}']) {
-    assert.strictEqual(parseOrcaEnvelope(bad).recognized, false, JSON.stringify(bad));
-  }
-  assert.deepStrictEqual(parseOrcaEnvelope('{"ok":true,"result":{"messages":[]}}'), { messages: [], recognized: true });
-  assert.deepStrictEqual(parseOrcaEnvelope('{"ok":true}'), { messages: [], recognized: true });
-  const one = parseOrcaEnvelope('{"ok":true,"result":{"messages":[{"id":7,"type":"message","body":"hi","from":"s"}]},' + top + '}');
-  assert.strictEqual(one.messages.length, 1);
-  assert.strictEqual(one.messages[0].message, 'hi');
-});
+function mkHome() { return fs.mkdtempSync(path.join(os.tmpdir(), 'ah-orca-wal-')); }
 
 test('the WAL keeps the producer through pending', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-orca-wal-'));
+  const dir = mkHome();
   const file = path.join(dir, 'pull-a.ndjson');
-  readWal.appendBatch(fs, file, '{"ok":true}', 1, { worktree: '/w', harness: ORCA_PRODUCER }, 'e1');
+  readWal.appendBatch(fs, file, '{"ok":true}', 1, { worktree: '/w', harness: 'orca' }, 'e1');
   readWal.appendBatch(fs, file, '[]', 2, { worktree: '/w' }, 'e2');
   const open = readWal.pending(fs, file);
-  assert.strictEqual(open.find((b) => b.e === 'e1').harness, ORCA_PRODUCER);
+  assert.strictEqual(open.find((b) => b.e === 'e1').harness, 'orca');
   assert.strictEqual(open.find((b) => b.e === 'e2').harness, null);
+});
+
+test('absorbSpill keeps the harness tag', () => {
+  const dir = mkHome();
+  const file = path.join(dir, 'pull-s.ndjson');
+  readWal.spill(fs, file, '{"ok":true}', 5, { worktree: '/w', harness: 'orca' });
+  assert.deepStrictEqual(readWal.absorbSpill(fs, file, 6), { absorbed: 1 });
+  const open = readWal.pending(fs, file);
+  assert.strictEqual(open.length, 1);
+  assert.strictEqual(open[0].harness, 'orca');
+});
+
+test('pullOnce replay leaves every tagged entry pending and processes the untagged one', () => {
+  const home = mkHome();
+  const id = 'ws-1';
+  const root = path.join(home, '.anti-hall', 'devswarm');
+  const wal = pull.walPath(home, id);
+  const inbox = path.join(home, 'inbox.ndjson');
+  fs.mkdirSync(path.join(root, 'workspaces'), { recursive: true });
+  fs.mkdirSync(path.dirname(wal), { recursive: true });
+  fs.writeFileSync(path.join(root, 'workspaces', id + '.json'), JSON.stringify({ id, inboxPath: inbox, worktreePath: '/nowhere' }));
+  const valid = '{"ok":true,"result":{"messages":[{"id":7,"type":"message","body":"hi","from":"s"}]}}';
+  const tagged = { t1: '[]', t2: '   ', t3: '{"ok":false,"error":{"code":"x"},"messages":[{"message":"legacy","fromBranch":"x"}]}', t4: valid };
+  for (const [e, raw] of Object.entries(tagged)) readWal.appendBatch(fs, wal, raw, 1, { worktree: '/nowhere', harness: 'orca' }, e);
+  readWal.appendBatch(fs, wal, '{"messages":[{"message":"devswarm row","fromBranch":"b"}]}', 2, { worktree: '/nowhere' }, 'u1');
+  const before = readWal.pending(fs, wal).filter((b) => b.harness);
+  assert.strictEqual(before.length, 4);
+
+  const res = pull.pullOnce({
+    home, id, cwd: os.tmpdir(), now: 10, env: Object.assign({}, process.env, { HOME: home }),
+    io: { run: (a) => ({ ok: true, raw: '0', args: a.args }) },
+  });
+  assert.strictEqual(res.walReplayed, 1, JSON.stringify(res));
+  const after = readWal.pending(fs, wal);
+  assert.deepStrictEqual(after.map((b) => b.e).sort(), ['t1', 't2', 't3', 't4']);
+  for (const b of after) { assert.strictEqual(b.harness, 'orca'); assert.strictEqual(b.raw, tagged[b.e]); }
+  const rows = fs.existsSync(inbox) ? fs.readFileSync(inbox, 'utf8') : '';
+  assert.ok(/devswarm row/.test(rows), 'untagged entry imported');
+  assert.ok(!/legacy|"hi"|\bhi\b/.test(rows), 'no tagged row imported');
 });

@@ -143,7 +143,7 @@ function spill(F, file, raw, now, meta) {
   const out = path.join(dir, e + '.json');
   const fd = F.openSync(out, 'wx');
   try {
-    F.writeSync(fd, JSON.stringify({ e, ts: now, raw: String(raw == null ? '' : raw), worktree: (meta && meta.worktree) || null }));
+    F.writeSync(fd, JSON.stringify({ e, ts: now, raw: String(raw == null ? '' : raw), worktree: (meta && meta.worktree) || null, harness: (meta && meta.harness) || null }));
     F.fsyncSync(fd);
   } finally { F.closeSync(fd); }
   return out;
@@ -206,7 +206,7 @@ function captureRaw(F, file, raw, now, meta, stderrWrite) {
     const out = path.join(os.tmpdir(), lastResortPrefix(file) + e + '.json');
     const fd = F.openSync(out, 'wx');
     try {
-      F.writeSync(fd, JSON.stringify({ e, ts: now, raw: rawStr, worktree: (meta && meta.worktree) || null, wal: path.resolve(file) }));
+      F.writeSync(fd, JSON.stringify({ e, ts: now, raw: rawStr, worktree: (meta && meta.worktree) || null, harness: (meta && meta.harness) || null, wal: path.resolve(file) }));
       F.fsyncSync(fd);
     } finally { F.closeSync(fd); }
     lastResortPath = out;
