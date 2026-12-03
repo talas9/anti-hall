@@ -38,7 +38,7 @@ fn verdict(home: &std::path::Path, fixture: &str, vars: &[(&str, &str)]) -> &'st
     let p = json!({"hook_event_name":"Stop","session_id":"parent","cwd":home});
     let out = format!("{:?}", ah_engine::script::run_forced("devswarm-child-gate", &p, &json!({}), "Stop", &env));
     let full = std::fs::read_to_string(home.join(".anti-hall/block-details/devswarm-child-gate-parent.md")).unwrap_or_default();
-    let _ = std::fs::remove_file(home.join(".anti-hall/block-details/devswarm-child-gate-parent.md"));
+    std::fs::remove_file(home.join(".anti-hall/block-details/devswarm-child-gate-parent.md")).ok();
     if full.contains("unpulled/unread parent message(s)") {
         "unread"
     } else if full.contains("NATIVE unread count is UNKNOWN") {
