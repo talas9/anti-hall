@@ -55,11 +55,21 @@ pub const NUMS: &[(&str, u64)] = &[
 
 pub const STRS: &[(&str, &str)] = &[
     ("routine.retired_dir", "retired"),
-    ("routine.line_retired_usage", "{dir}: {files} retained files, {bytes} bytes"),
-    ("routine.line_retired_usage_failed", "{dir}: retained-file summary unavailable: {why}"),
+    (
+        "routine.line_retired_usage",
+        "{dir}: {files} retained files, {bytes} bytes",
+    ),
+    (
+        "routine.line_retired_usage_failed",
+        "{dir}: retained-file summary unavailable: {why}",
+    ),
     ("routine.retired_name", "{ts}-{label}"),
     ("updater.retired_label", "plugin-update"),
     ("updater.live_deploy_prefix", "launcher-deploy."),
+    (
+        "updater.rollback_native_skipped",
+        "event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_unusable_operator",
+    ),
     ("routine.deploys_dir", "deploys"),
     ("routine.env_primary_root", "AH_DEPLOY_PRIMARY_ROOT"),
     ("updater.pristine_path", "engine/defaults.pristine"),
@@ -499,6 +509,8 @@ pub const LIST_TABLES: &[(&str, ListTable)] = &[(
 pub const CFG_REL_DIR: &str = "engine/defaults";
 /// Generated release verification configuration, matching the engine bootstrap layout.
 pub const INSTALL_CHECK_FILE: &str = "engine/install-check.toml";
+/// Release ownership inventory consulted before classifying an absent contract as legacy.
+pub const RELEASE_INVENTORY_FILE: &str = "engine/release-inventory.json";
 pub const CFG_MARKER_FILE: &str = "index.toml";
 pub const CFG_ENGINE_FILE: &str = "engine.toml";
 pub const CFG_ROUTINE_FILE: &str = "routine.toml";

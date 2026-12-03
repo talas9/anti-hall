@@ -60,6 +60,7 @@ test('legacy live-kit doctor failure restores the previous bundle and binary', (
   fs.mkdirSync(path.join(kit, 'state'), { recursive: true });
   fs.mkdirSync(path.join(kit, 'bundle/plugin/engine/defaults'), { recursive: true });
   fs.writeFileSync(path.join(kit, 'state/live.json'), '{}');
+  fs.writeFileSync(path.join(kit, 'bundle/plugin/engine/defaults/routine.toml'), '[routine.env_primary_root]\nvalue = "AH_DEPLOY_PRIMARY_ROOT"\n');
   fs.writeFileSync(path.join(kit, 'bundle/ah-engine'), f.old, { mode: 0o755 });
   fs.writeFileSync(path.join(kit, 'go-live.sh'), '#!/bin/sh\nkit=$(dirname "$0")\ncp "$kit/bundle/ah-engine" "$HOME/.anti-hall/ah-engine/bin/ah-engine"\n');
   const result = f.run('#!/bin/sh\ncase "$1" in version) echo 2.0.0 ;; doctor) case "$AH_ENGINE_PLUGIN_ROOT" in *.new-*) exit 0 ;; *) exit 1 ;; esac ;; esac\n');
@@ -105,6 +106,7 @@ function liveKit(f) {
   fs.mkdirSync(path.join(kit, 'state'), { recursive: true });
   fs.mkdirSync(path.join(kit, 'bundle/plugin/engine/defaults'), { recursive: true });
   fs.writeFileSync(path.join(kit, 'state/live.json'), '{}');
+  fs.writeFileSync(path.join(kit, 'bundle/plugin/engine/defaults/routine.toml'), '[routine.env_primary_root]\nvalue = "AH_DEPLOY_PRIMARY_ROOT"\n');
   fs.writeFileSync(path.join(kit, 'bundle/ah-engine'), f.old, { mode: 0o755 });
   fs.writeFileSync(path.join(kit, 'go-live.sh'), '#!/bin/sh\nkit=$(dirname "$0")\ncp "$kit/bundle/ah-engine" "$HOME/.anti-hall/ah-engine/bin/ah-engine"\n');
   return kit;
@@ -115,6 +117,7 @@ test('legacy forward live update invokes the native tree transaction', (t) => {
   liveKit(f);
   const result = f.run('#!/bin/sh\ncase "$1" in version) echo 2.0.0 ;; update) printf "%s\\n" "$*" >> "$HOME/native.calls" ;; doctor) [ "$2" = --install-check ] ;; esac\n');
   assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(fs.existsSync(path.join(f.home, 'native.calls')), true, result.stdout + result.stderr);
   const calls = fs.readFileSync(path.join(f.home, 'native.calls'), 'utf8');
   assert.match(calls, /update --from-local .* --tree .* --yes/);
 });
@@ -302,3 +305,139 @@ for (const contract of ['directory', 'dangling-link']) {
     assert.equal(fs.readdirSync(kit).some((name) => name.startsWith('bundle.pre-rollback-')), false);
   });
 }
+
+for (const operator of ['pre-contract', 'broken']) {
+  test(`legacy live rollback uses go-live when current operator is ${operator}`, (t) => {
+    const f = fixture(t);
+    const kit = liveKit(f);
+    if (operator === 'pre-contract') {
+      fs.writeFileSync(path.join(kit, 'bundle/plugin/engine/defaults/routine.toml'), '');
+    } else {
+      fs.writeFileSync(path.join(kit, 'bundle/ah-engine'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    }
+    const current = fs.readFileSync(path.join(kit, 'bundle/ah-engine'));
+    const previous = path.join(kit, 'bundle.pre-update-1');
+    fs.mkdirSync(path.join(previous, 'plugin'), { recursive: true });
+    const restored = '#!/bin/sh\n[ "$1" = version ] && echo 0.9.0\nexit 0\n';
+    fs.writeFileSync(path.join(previous, 'ah-engine'), restored, { mode: 0o755 });
+    const owner = path.join(f.home, 'owner-engine');
+    fs.renameSync(f.bin, owner);
+    fs.symlinkSync(owner, f.bin);
+    const result = spawnSync('sh', [script, '--config', config, '--rollback', '--yes', '--no-restart'], {
+      env: { ...process.env, HOME: f.home, AH_WRAPPER_TEST: '1' }, encoding: 'utf8', timeout: 30000,
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /event=rollback_native_skipped count=1/);
+    assert.match(result.stdout, /owner binary symlink replaced by a regular file/);
+    assert.equal(fs.lstatSync(f.bin).isSymbolicLink(), false);
+    assert.equal(fs.readFileSync(owner, 'utf8'), f.old);
+    assert.equal(fs.readFileSync(f.bin, 'utf8'), restored);
+    assert.equal(fs.existsSync(path.join(f.home, 'native.calls')), false);
+    const aside = fs.readdirSync(kit).find(name => name.startsWith('bundle.pre-rollback-'));
+    assert.deepEqual(fs.readFileSync(path.join(kit, aside, 'ah-engine')), current);
+    assert.match(fs.readFileSync(path.join(f.home, '.anti-hall/ah-engine/update.log'), 'utf8'), /event=rollback_native_skipped count=1/);
+  });
+}
+
+test('legacy plain update reports replacement of an owner binary symlink', (t) => {
+  const f = fixture(t);
+  const owner = path.join(f.home, 'owner-engine');
+  fs.renameSync(f.bin, owner);
+  fs.symlinkSync(owner, f.bin);
+  const result = f.run('#!/bin/sh\ncase "$1" in version) echo 2.0.0 ;; doctor) exit 0 ;; esac\n');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /owner binary symlink replaced by a regular file/);
+  assert.equal(fs.lstatSync(f.bin).isSymbolicLink(), false);
+  assert.equal(fs.readFileSync(owner, 'utf8'), f.old);
+});
+
+for (const listed of [false, true]) {
+  test(`legacy rollback ${listed ? 'rejects' : 'accepts'} absent doctor contract ${listed ? 'listed' : 'unlisted'} in inventory`, (t) => {
+    const f = fixture(t);
+    const kit = liveKit(f);
+    // Exercise the compatibility path with a departing operator lacking the new contract.
+    fs.writeFileSync(path.join(kit, 'bundle/plugin/engine/defaults/routine.toml'), '');
+    const previous = path.join(kit, 'bundle.pre-update-1');
+    fs.mkdirSync(path.join(previous, 'plugin/engine'), { recursive: true });
+    fs.writeFileSync(path.join(previous, 'plugin/engine/release-inventory.json'), JSON.stringify(listed ? ['engine/install-check.toml'] : ['engine/other.toml']));
+    fs.writeFileSync(path.join(previous, 'ah-engine'), '#!/bin/sh\n[ "$1" = version ] && echo 0.9.0\nexit 0\n', { mode: 0o755 });
+    const result = spawnSync('sh', [script, '--config', config, '--rollback', '--yes', '--no-restart'], {
+      env: { ...process.env, HOME: f.home, AH_WRAPPER_TEST: '1' }, encoding: 'utf8', timeout: 30000,
+    });
+    assert.equal(result.status, listed ? 1 : 0, result.stdout + result.stderr);
+    if (listed) {
+      assert.match(result.stdout, /missing its inventoried verification contract/);
+      assert.equal(fs.readFileSync(path.join(kit, 'bundle/ah-engine'), 'utf8'), f.old);
+      assert.equal(fs.existsSync(previous), true);
+      assert.equal(fs.readdirSync(kit).some(name => name.startsWith('bundle.pre-rollback-')), false);
+    } else {
+      assert.match(result.stdout, /1 doctor call skipped/);
+    }
+  });
+}
+
+for (const [name, inventory] of [
+  ['malformed', '{"files": []}'],
+  ['truncated', '["engine/other.toml"'],
+  ['escaped-contract', '["engine\\/install-check.toml"]'],
+  ['trailing-comma', '["engine/other.toml",]'],
+  ['trailing-data', '[] false'],
+  ['wrong-type', '[42]'],
+  ['form-feed-whitespace', '[\f]'],
+  ['vertical-tab-whitespace', '[\v]'],
+  ['read-error', '[]'],
+]) {
+  test(`legacy rollback refuses ${name} inventory before moving bundles`, (t) => {
+    const f = fixture(t);
+    const kit = liveKit(f);
+    const previous = path.join(kit, 'bundle.pre-update-1');
+    fs.mkdirSync(path.join(previous, 'plugin/engine'), { recursive: true });
+    fs.writeFileSync(path.join(previous, 'plugin/engine/release-inventory.json'), inventory);
+    fs.writeFileSync(path.join(previous, 'ah-engine'), '#!/bin/sh\n[ "$1" = version ] && echo 0.9.0\nexit 0\n', { mode: 0o755 });
+    const env = { ...process.env, HOME: f.home, AH_WRAPPER_TEST: '1' };
+    if (name === 'read-error') {
+      const realAwk = spawnSync('sh', ['-c', 'command -v awk'], { encoding: 'utf8' }).stdout.trim();
+      const commands = path.join(f.home, 'commands');
+      fs.mkdirSync(commands);
+      fs.writeFileSync(path.join(commands, 'awk'), '#!/bin/sh\nfor arg do case "$arg" in */release-inventory.json) exit 2 ;; esac; done\nexec "' + realAwk + '" "$@"\n', { mode: 0o755 });
+      env.PATH = commands + path.delimiter + process.env.PATH;
+    }
+    const result = spawnSync('sh', [script, '--config', config, '--rollback', '--yes', '--no-restart'], {
+      env, encoding: 'utf8', timeout: 30000,
+    });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /invalid release inventory/);
+    assert.equal(fs.readFileSync(path.join(kit, 'bundle/ah-engine'), 'utf8'), f.old);
+    assert.equal(fs.existsSync(previous), true);
+    assert.equal(fs.readdirSync(kit).some(name => name.startsWith('bundle.pre-rollback-')), false);
+  });
+}
+
+test('legacy plain rollback logs owner binary symlink replacement', (t) => {
+  const f = fixture(t);
+  const owner = path.join(f.home, 'owner-engine');
+  fs.renameSync(f.bin, owner);
+  fs.symlinkSync(owner, f.bin);
+  fs.writeFileSync(f.bin + '.prev', '#!/bin/sh\n[ "$1" = version ] && echo 0.9.0\nexit 0\n', { mode: 0o755 });
+  const result = spawnSync('sh', [script, '--config', config, '--rollback', '--yes', '--no-restart'], {
+    env: { ...process.env, HOME: f.home, AH_WRAPPER_TEST: '1' }, encoding: 'utf8', timeout: 30000,
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /owner binary symlink replaced by a regular file/);
+  assert.equal(fs.lstatSync(f.bin).isSymbolicLink(), false);
+  assert.equal(fs.readFileSync(owner, 'utf8'), f.old);
+});
+
+
+test('legacy live update logs owner symlink conversion by its native installer', (t) => {
+  const f = fixture(t);
+  liveKit(f);
+  const owner = path.join(f.home, 'owner-engine');
+  fs.renameSync(f.bin, owner);
+  fs.symlinkSync(owner, f.bin);
+  const result = f.run('#!/bin/sh\ncase "$1" in version) echo 2.0.0 ;; update) bin="$HOME/.anti-hall/ah-engine/bin/ah-engine"; cp "$0" "$bin.new" && mv -f "$bin.new" "$bin" ;; doctor) exit 0 ;; esac\n');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /owner binary symlink replaced by a regular file/);
+  assert.equal(fs.lstatSync(f.bin).isSymbolicLink(), false);
+  assert.equal(fs.readFileSync(owner, 'utf8'), f.old);
+});

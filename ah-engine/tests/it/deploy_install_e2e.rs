@@ -308,6 +308,82 @@ fn legacy_live_rollback_installs_a_tree_without_the_release_check_file() {
 }
 
 #[test]
+fn legacy_live_rollback_preserves_the_real_old_operator_bundle() {
+    let lab = Lab::new("legacy-old-operator");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let kit = lab.home.join(".anti-hall/ah-engine-live");
+    let bundle = kit.join("bundle");
+    let previous = kit.join("bundle.pre-update-1");
+    release_tree(&bundle.join("plugin"), &lab.top);
+    release_tree(&previous.join("plugin"), &lab.top);
+    for target in [bundle.join("ah-engine"), previous.join("ah-engine"), lab.state.join("bin/ah-engine")] {
+        std::fs::copy(release_engine(), target).unwrap();
+    }
+    let original_readme = std::fs::read(bundle.join("plugin/README.md")).unwrap();
+    let mut restored_readme = original_readme.clone();
+    restored_readme.extend_from_slice(b"\nRollback target documentation.\n");
+    std::fs::write(previous.join("plugin/README.md"), &restored_readme).unwrap();
+    std::fs::create_dir_all(bundle.join("empty-directory")).unwrap();
+    std::os::unix::fs::symlink("missing-owner-target", bundle.join("owner-link")).unwrap();
+    fn snapshot(root: &Path) -> std::collections::BTreeMap<PathBuf, (u8, Vec<u8>)> {
+        fn collect(root: &Path, dir: &Path, files: &mut std::collections::BTreeMap<PathBuf, (u8, Vec<u8>)>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                let kind = entry.file_type().unwrap();
+                let value = if kind.is_symlink() {
+                    use std::os::unix::ffi::OsStrExt;
+                    (b'l', std::fs::read_link(&path).unwrap().as_os_str().as_bytes().to_vec())
+                } else if kind.is_dir() {
+                    collect(root, &path, files);
+                    (b'd', Vec::new())
+                } else {
+                    (b'f', std::fs::read(&path).unwrap())
+                };
+                files.insert(path.strip_prefix(root).unwrap().to_path_buf(), value);
+            }
+        }
+        let mut files = std::collections::BTreeMap::new();
+        collect(root, root, &mut files);
+        files
+    }
+    let before = snapshot(&bundle);
+    std::fs::create_dir_all(kit.join("state")).unwrap();
+    std::fs::write(kit.join("state/live.json"), "{}").unwrap();
+    std::fs::write(
+        kit.join("go-live.sh"),
+        "#!/bin/sh\nkit=$(dirname \"$0\")\nbin=$HOME/.anti-hall/ah-engine/bin/ah-engine\ncp \"$kit/bundle/ah-engine\" \"$bin.restored\" && chmod +x \"$bin.restored\" && mv \"$bin.restored\" \"$bin\"\n",
+    ).unwrap();
+    let output = Command::new("sh")
+        .arg(repo.join("plugins/anti-hall-node/legacy-sh/ah-update.sh"))
+        .arg("--config")
+        .arg(repo.join("plugins/anti-hall-node/legacy-sh/ah-update.toml"))
+        .args(["--rollback", "--yes", "--no-restart"])
+        .env("HOME", &lab.home)
+        .env("AH_ENGINE_DIR", &lab.state)
+        .env("AH_ENGINE_PLUGIN_ROOT", bundle.join("plugin"))
+        .env_remove("AH_DEPLOY_ROOTS")
+        .env_remove("AH_DEPLOY_PRIMARY_ROOT")
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success(), "{text}");
+    let preserved: Vec<_> = std::fs::read_dir(&kit)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with("bundle.pre-rollback-") && path.is_dir())
+        .collect();
+    assert_eq!(preserved.len(), 1, "{text}");
+    assert_eq!(std::fs::read(bundle.join("plugin/README.md")).unwrap(), restored_readme);
+    assert_eq!(std::fs::read(preserved[0].join("plugin/README.md")).unwrap(), original_readme);
+    assert_eq!(snapshot(&preserved[0]), before, "old operator mutated the departing bundle");
+    assert_eq!(std::fs::read(lab.state.join("bin/ah-engine")).unwrap(), std::fs::read(release_engine()).unwrap());
+    let log = std::fs::read_to_string(lab.state.join("update.log")).unwrap();
+    assert!(text.contains("event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_unusable_operator"), "{text}");
+    assert!(log.contains("event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_unusable_operator"), "{log}");
+}
+
+#[test]
 fn native_rollback_restores_the_real_release_and_validates_without_doctor() {
     let lab = Lab::new("native-release-rollback");
     std::fs::rename(&lab.root, lab.top.join("initial-current-tree")).unwrap();

@@ -1183,6 +1183,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.repo` | `talas9/anti-hall` |  |  | The GitHub repository the releases come from. |
 | `updater.restart_pause_ms` | `1000` |  | ms | Pause between stopping the old daemon, starting the new one and each status probe. |
 | `updater.retired_label` | `plugin-update` |  |  | Label for files moved out of release-owned plugin trees by bootstrap updaters. |
+| `updater.rollback_native_skipped` | `event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_...` |  |  | Counted update-log event when the departing rollback operator lacks the primary-root/journal contract or fails its version probe. The kit go-live contract restores the release. Native deployment is skipped once. |
 | `updater.routine_feature` | `install-routine` |  |  | The feature word an engine build lists in `version --json` (`features`) when it has the install routine. The updater hands the staged build to an engine only when it lists this word; an older build's `update` is a different command. |
 | `updater.run_timeout_s` | `20` |  | s | Hard limit for one command the updater runs (smoke test, extract); a child that ignores TERM is killed updater.kill_grace_s later. |
 | `updater.selftest_engine_flag` | `--engine` |  |  | The launcher argument that names the engine to self-test with. |

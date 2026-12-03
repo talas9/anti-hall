@@ -91,7 +91,34 @@ impl Settings {
         let path = root.join(builtin::INSTALL_CHECK_FILE);
         let entry = match std::fs::symlink_metadata(&path) {
             Ok(entry) => entry,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let inventory = root.join(builtin::RELEASE_INVENTORY_FILE);
+                let entry = match std::fs::symlink_metadata(&inventory) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                    Err(error) => return Err(format!("{}: {error}", inventory.display())),
+                    Ok(entry) => entry,
+                };
+                let regular = entry.is_file()
+                    || entry.file_type().is_symlink()
+                        && std::fs::metadata(&inventory).is_ok_and(|target| target.is_file());
+                if !regular {
+                    return Err(format!(
+                        "{}: {}",
+                        inventory.display(),
+                        std::io::Error::from(std::io::ErrorKind::InvalidData)
+                    ));
+                }
+                let files: Vec<String> = std::fs::read(&inventory)
+                    .map_err(|error| format!("{}: {error}", inventory.display()))
+                    .and_then(|bytes| {
+                        serde_json::from_slice(&bytes)
+                            .map_err(|error| format!("{}: {error}", inventory.display()))
+                    })?;
+                if files.iter().any(|file| file == builtin::INSTALL_CHECK_FILE) {
+                    return Err(format!("{}: {error}", path.display()));
+                }
+                return Ok(None);
+            }
             Err(error) => return Err(format!("{}: {error}", path.display())),
         };
         let regular = entry.is_file()
@@ -346,6 +373,65 @@ mod tests {
             Settings::install_check_args(&root).unwrap().unwrap(),
             vec!["doctor", "--install-check"]
         );
+    }
+
+    #[test]
+    fn missing_install_contract_uses_the_release_inventory() {
+        let root = tempdir("missing-install-contract-inventory");
+        let inventory = root.join(builtin::RELEASE_INVENTORY_FILE);
+        std::fs::create_dir_all(inventory.parent().unwrap()).unwrap();
+        std::fs::write(&inventory, "[\"engine/defaults/index.toml\"]").unwrap();
+        assert!(Settings::install_check_args(&root).unwrap().is_none());
+        std::fs::write(
+            &inventory,
+            serde_json::to_vec(&[builtin::INSTALL_CHECK_FILE]).unwrap(),
+        )
+        .unwrap();
+        assert!(Settings::install_check_args(&root).is_err());
+        std::fs::write(&inventory, "invalid json").unwrap();
+        assert!(Settings::install_check_args(&root).is_err());
+    }
+
+    #[test]
+    fn missing_install_contract_rejects_unreadable_inventory_entries() {
+        for kind in ["directory", "fifo", "dangling", "fifo-link", "regular-link"] {
+            let root = tempdir(&format!("inventory-{kind}"));
+            let file = root.join(builtin::RELEASE_INVENTORY_FILE);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            match kind {
+                "directory" => std::fs::create_dir(&file).unwrap(),
+                "fifo" => assert!(
+                    std::process::Command::new("mkfifo")
+                        .arg(&file)
+                        .status()
+                        .unwrap()
+                        .success()
+                ),
+                "dangling" => {
+                    std::os::unix::fs::symlink("missing-inventory-target", &file).unwrap()
+                }
+                _ => {
+                    let target = root.join("inventory-target");
+                    if kind == "fifo-link" {
+                        assert!(
+                            std::process::Command::new("mkfifo")
+                                .arg(&target)
+                                .status()
+                                .unwrap()
+                                .success()
+                        );
+                    } else {
+                        std::fs::write(&target, "[\"engine/defaults/index.toml\"]").unwrap();
+                    }
+                    std::os::unix::fs::symlink(&target, &file).unwrap();
+                }
+            }
+            if kind == "regular-link" {
+                assert!(Settings::install_check_args(&root).unwrap().is_none());
+            } else {
+                assert!(Settings::install_check_args(&root).is_err(), "{kind}");
+            }
+        }
     }
 
     #[test]

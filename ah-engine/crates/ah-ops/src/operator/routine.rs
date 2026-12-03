@@ -618,7 +618,22 @@ fn verify_installed(tg: &Target, tree: Option<&Path>, scratch: &Path, home: &str
         let contract = (|| -> std::io::Result<Option<String>> {
             let entry = match std::fs::symlink_metadata(&check_file) {
                 Ok(entry) => entry,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    let inventory = root.join(ah_core::release_inventory::relative_path());
+                    let entry = match std::fs::symlink_metadata(&inventory) {
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                        Err(error) => return Err(error),
+                        Ok(entry) => entry,
+                    };
+                    let regular = entry.is_file() || entry.file_type().is_symlink() && std::fs::metadata(&inventory).is_ok_and(|target| target.is_file());
+                    if !regular {
+                        return Err(std::io::ErrorKind::InvalidData.into());
+                    }
+                    if ah_core::release_inventory::read(root)?.iter().any(|file| file == ah_core::bootstrap::INSTALL_CHECK_FILE) {
+                        return Err(error);
+                    }
+                    return Ok(None);
+                }
                 Err(error) => return Err(error),
             };
             let regular = entry.is_file() || entry.file_type().is_symlink() && std::fs::metadata(&check_file).is_ok_and(|target| target.is_file());
@@ -1968,6 +1983,59 @@ mod tests {
             assert!(problems[0].contains(&std::io::Error::from(std::io::ErrorKind::InvalidData).to_string()), "{kind}: {problems:?}");
             assert_eq!(skipped, 0, "{kind}");
             assert!(log.lines.is_empty(), "{kind}");
+        }
+    }
+
+    #[test]
+    fn missing_install_contract_uses_the_release_inventory() {
+        let lab = crate::testtmp::path(format!("ah-routine-missing-contract-inventory-{}", std::process::id()));
+        for (kind, inventory, expected_skips) in [
+            ("legacy", None, 1),
+            ("unlisted", Some("[\"engine/defaults/index.toml\"]".to_string()), 1),
+            ("listed", Some(serde_json::to_string(&[ah_core::bootstrap::INSTALL_CHECK_FILE]).unwrap()), 0),
+            ("malformed", Some("invalid json".to_string()), 0),
+            ("directory", None, 0),
+            ("fifo", None, 0),
+            ("dangling", None, 0),
+            ("fifo-link", None, 0),
+            ("regular-link", None, 1),
+        ] {
+            let root = lab.join(kind);
+            std::fs::create_dir_all(root.join("engine")).unwrap();
+            let file = root.join(ah_core::release_inventory::relative_path());
+            if let Some(inventory) = inventory {
+                write(&file, &inventory);
+            }
+            match kind {
+                "directory" => std::fs::create_dir(&file).unwrap(),
+                "fifo" => assert!(Command::new("mkfifo").arg(&file).status().unwrap().success()),
+                "dangling" => std::os::unix::fs::symlink("missing-inventory-target", &file).unwrap(),
+                "fifo-link" => {
+                    let target = root.join("inventory-target");
+                    assert!(Command::new("mkfifo").arg(&target).status().unwrap().success());
+                    std::os::unix::fs::symlink(&target, &file).unwrap();
+                }
+                "regular-link" => {
+                    let target = root.join("inventory-target");
+                    write(&target, "[\"engine/defaults/index.toml\"]");
+                    std::os::unix::fs::symlink(&target, &file).unwrap();
+                }
+                _ => {}
+            }
+            let tg = Target {
+                state: lab.join("state"),
+                bin_dir: lab.join("bin"),
+                engine: lab.join("missing-engine"),
+                hook: lab.join("missing-hook"),
+                roots: vec![root],
+                unresolved: Vec::new(),
+            };
+            let mut skipped = 0;
+            let mut log = Log { json: true, lines: Vec::new() };
+            let problems = verify_installed(&tg, None, &lab, lab.to_str().unwrap(), &mut skipped, &mut log);
+            assert_eq!(skipped, expected_skips, "{kind}: {problems:?}");
+            assert_eq!(problems.len(), usize::from(expected_skips == 0), "{kind}: {problems:?}");
+            assert_eq!(log.lines.len(), expected_skips, "{kind}");
         }
     }
 

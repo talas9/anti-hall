@@ -3072,3 +3072,7 @@ value = "native install check skipped: engine binary is absent"
 [updater.previous_cleanup_warning]
 doc = "Warning after cache activation succeeds but the previous tree cannot be cleaned up. Placeholder: why."
 value = "previous cache cleanup failed: {why}"
+
+[updater.rollback_native_skipped]
+doc = "Counted update-log event when the departing rollback operator lacks the primary-root/journal contract or fails its version probe. The kit go-live contract restores the release. Native deployment is skipped once."
+value = "event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_unusable_operator"

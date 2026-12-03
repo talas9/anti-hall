@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	161363	1e775feff2a06bc3b1afa693bfdef5d10cf2dbe46c88b8e63fa09b9d66e545d5
+engine.toml	161723	7ea53fb77cf31a177ab8bb7c27a483a49851636a4b3d709311167addb82f771e
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -3076,6 +3076,10 @@ value = "native install check skipped: engine binary is absent"
 [updater.previous_cleanup_warning]
 doc = "Warning after cache activation succeeds but the previous tree cannot be cleaned up. Placeholder: why."
 value = "previous cache cleanup failed: {why}"
+
+[updater.rollback_native_skipped]
+doc = "Counted update-log event when the departing rollback operator lacks the primary-root/journal contract or fails its version probe. The kit go-live contract restores the release. Native deployment is skipped once."
+value = "event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_unusable_operator"
 |AH-END
 |AH-ENTRY-0
 engine_currency.toml	7726	4bcd240c5ad34c568f7df7b97d69b4e48473a8e6f09dcf632651367e3b85540b

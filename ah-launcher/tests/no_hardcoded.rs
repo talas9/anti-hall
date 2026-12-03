@@ -427,6 +427,13 @@ fn value<'a>(docs: &'a [(&str, toml::Table)], key: &str) -> Option<&'a toml::Val
 
 #[test]
 fn builtin_equals_shipped_defaults() {
+    let script = shipped("script_shared.toml");
+    assert_eq!(
+        builtin::RELEASE_INVENTORY_FILE,
+        script["script"]["release_inventory_file"]["value"]
+            .as_str()
+            .unwrap()
+    );
     let release: toml::Table = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../plugins/anti-hall")

@@ -352,6 +352,190 @@ fn tree_bytes(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
+fn real_previous_release_engine(e: &Env) -> PathBuf {
+    if let Some(path) = std::env::var_os("AH_TEST_RELEASE_ENGINE") {
+        let path = PathBuf::from(path);
+        assert!(
+            path.is_file(),
+            "historical engine fixture missing: {}",
+            path.display()
+        );
+        return path;
+    }
+    let build = e.path("release-engine-build");
+    std::fs::create_dir_all(&build).unwrap();
+    let archive = build.join("source.tar");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    assert!(
+        Command::new("git")
+            .current_dir(repo)
+            .args(["archive", "v0.308.0", "--output"])
+            .arg(&archive)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("tar")
+            .arg("-xf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&build)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let target = build.join("target");
+    let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+        .current_dir(build.join("ah-engine"))
+        .env("CARGO_TARGET_DIR", &target)
+        .env("CARGO_INCREMENTAL", "0")
+        .env("AH_ENGINE_PLUGIN_ROOT", build.join("plugins/anti-hall"))
+        .args(["build", "--profile", "test-fast", "--bin", "ah-engine"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "historical engine build failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    target.join("test-fast/ah-engine")
+}
+
+#[test]
+fn live_rollback_preserves_the_real_old_operator_bundle() {
+    let (e, engine, _hook, _) = setup("uh-real-old-operator");
+    // Owners can retain older settings across a kit update. Force this new log
+    // setting through the launcher's built-in mirror while exercising real rollback.
+    let settings_file = e.root.join("engine/defaults/engine.toml");
+    let mut settings = std::fs::read_to_string(&settings_file).unwrap();
+    let section = settings.find("[updater.rollback_native_skipped]").unwrap();
+    let end = settings[section + 1..]
+        .find("\n[")
+        .map_or(settings.len(), |offset| section + 1 + offset);
+    settings.replace_range(section..end, "");
+    let parsed: toml::Table = settings.parse().unwrap();
+    assert!(parsed["updater"].get("rollback_native_skipped").is_none());
+    std::fs::write(&settings_file, settings).unwrap();
+    let kit = e.home.join(".anti-hall/ah-engine-live");
+    let bundle = kit.join("bundle");
+    let previous = kit.join("bundle.pre-update-1");
+    let archive = e.path("old-release.tar");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    assert!(
+        Command::new("git")
+            .current_dir(repo)
+            .args(["archive", "v0.308.0", "plugins/anti-hall", "--output"])
+            .arg(&archive)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let old_engine = real_previous_release_engine(&e);
+    for release in [&bundle, &previous] {
+        std::fs::create_dir_all(release.join("plugin")).unwrap();
+        assert!(
+            Command::new("tar")
+                .arg("-xf")
+                .arg(&archive)
+                .arg("-C")
+                .arg(release.join("plugin"))
+                .arg("--strip-components=2")
+                .status()
+                .unwrap()
+                .success()
+        );
+        std::fs::copy(&old_engine, release.join("ah-engine")).unwrap();
+    }
+    let original_readme = std::fs::read(bundle.join("plugin/README.md")).unwrap();
+    let mut restored_readme = original_readme.clone();
+    restored_readme.extend_from_slice(b"\nRollback target documentation.\n");
+    std::fs::write(previous.join("plugin/README.md"), &restored_readme).unwrap();
+    std::fs::copy(&old_engine, &engine).unwrap();
+    std::fs::create_dir_all(bundle.join("empty-directory")).unwrap();
+    std::os::unix::fs::symlink("missing-owner-target", bundle.join("owner-link")).unwrap();
+    fn snapshot(root: &Path) -> std::collections::BTreeMap<PathBuf, (u8, Vec<u8>)> {
+        fn collect(
+            root: &Path,
+            dir: &Path,
+            files: &mut std::collections::BTreeMap<PathBuf, (u8, Vec<u8>)>,
+        ) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                let kind = entry.file_type().unwrap();
+                let value = if kind.is_symlink() {
+                    use std::os::unix::ffi::OsStrExt;
+                    (
+                        b'l',
+                        std::fs::read_link(&path)
+                            .unwrap()
+                            .as_os_str()
+                            .as_bytes()
+                            .to_vec(),
+                    )
+                } else if kind.is_dir() {
+                    collect(root, &path, files);
+                    (b'd', Vec::new())
+                } else {
+                    (b'f', std::fs::read(&path).unwrap())
+                };
+                files.insert(path.strip_prefix(root).unwrap().to_path_buf(), value);
+            }
+        }
+        let mut files = std::collections::BTreeMap::new();
+        collect(root, root, &mut files);
+        files
+    }
+    let before = snapshot(&bundle);
+    std::fs::create_dir_all(kit.join("state")).unwrap();
+    std::fs::write(kit.join("state/live.json"), "{}").unwrap();
+    exe(&kit.join("go-live.sh"), format!(
+        "#!/bin/sh\n[ \"$AH_ENGINE_PLUGIN_ROOT\" = '{}/bundle/plugin' ] || exit 91\ncp '{}/bundle/ah-engine' '{}.restored' && chmod +x '{}.restored' && mv '{}.restored' '{}'\n",
+        kit.display(), kit.display(), engine.display(), engine.display(), engine.display(), engine.display()
+    ).as_bytes());
+    let (code, out) = update(&e, &["--rollback", "--yes", "--no-restart"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        std::fs::read(&engine).unwrap(),
+        std::fs::read(&old_engine).unwrap()
+    );
+    assert!(
+        out.contains("event=rollback_native_skipped count=1"),
+        "{out}"
+    );
+    let preserved: Vec<_> = std::fs::read_dir(&kit)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("bundle.pre-rollback-")
+                && path.is_dir()
+        })
+        .collect();
+    assert_eq!(preserved.len(), 1, "{out}");
+    assert_eq!(
+        std::fs::read(bundle.join("plugin/README.md")).unwrap(),
+        restored_readme
+    );
+    assert_eq!(
+        std::fs::read(preserved[0].join("plugin/README.md")).unwrap(),
+        original_readme
+    );
+    assert_eq!(
+        snapshot(&preserved[0]),
+        before,
+        "old operator mutated the departing bundle"
+    );
+    let log = std::fs::read_to_string(e.state.join("update.log")).unwrap();
+    assert!(
+        log.contains("event=rollback_native_skipped count=1"),
+        "{log}"
+    );
+}
+
 #[test]
 fn failed_live_activation_restores_bundle_and_binaries() {
     for mode in [0, 1, 2, 3] {
@@ -698,6 +882,23 @@ fn live_rollback_to_the_real_previous_release_skips_the_host_doctor() {
         )
         .as_bytes(),
     );
+    std::fs::create_dir_all(kit.join("bundle/plugin/engine/defaults")).unwrap();
+    std::fs::copy(
+        e.root.join("engine/defaults/routine.toml"),
+        kit.join("bundle/plugin/engine/defaults/routine.toml"),
+    )
+    .unwrap();
+    // The capability file belongs to the current release. Keep its release
+    // manifest so rollback does not mistake these unchanged defaults for owner edits.
+    std::fs::create_dir_all(kit.join("bundle/plugin/engine/defaults.pristine")).unwrap();
+    std::fs::copy(
+        common::repo_defaults()
+            .parent()
+            .unwrap()
+            .join("defaults.pristine/index.sha256"),
+        kit.join("bundle/plugin/engine/defaults.pristine/index.sha256"),
+    )
+    .unwrap();
     let modern_bundle = tree_bytes(&kit.join("bundle"));
     let actual = e.path("actual-live-plugin");
     std::fs::create_dir_all(&actual).unwrap();
@@ -749,6 +950,55 @@ fi
     let log = std::fs::read_to_string(e.state.join("bootstrap.log")).unwrap();
     assert!(
         log.contains("event=install_check_skipped reason=pre_contract_release count=1"),
+        "{log}"
+    );
+}
+
+#[test]
+fn live_rollback_uses_go_live_when_the_departing_operator_is_broken() {
+    let (e, engine, _hook, real) = setup("uh-broken-operator");
+    let kit = e.home.join(".anti-hall/ah-engine-live");
+    let bundle = kit.join("bundle");
+    let previous = kit.join("bundle.pre-update-1");
+    std::fs::create_dir_all(bundle.join("plugin/engine/defaults")).unwrap();
+    std::fs::copy(
+        e.root.join("engine/defaults/routine.toml"),
+        bundle.join("plugin/engine/defaults/routine.toml"),
+    )
+    .unwrap();
+    exe(&engine, b"#!/bin/sh\nexit 1\n");
+    std::fs::copy(&engine, bundle.join("ah-engine")).unwrap();
+    std::fs::create_dir_all(kit.join("state")).unwrap();
+    std::fs::write(kit.join("state/live.json"), "{}").unwrap();
+    std::fs::create_dir_all(previous.join("plugin")).unwrap();
+    exe(&previous.join("ah-engine"), ENGINE.as_bytes());
+    exe(&previous.join("ah-hook"), &real);
+    exe(&kit.join("go-live.sh"), format!(
+        "#!/bin/sh\n[ \"$AH_ENGINE_PLUGIN_ROOT\" = '{}/bundle/plugin' ] || exit 91\ncp '{}/bundle/ah-engine' '{}'\n",
+        kit.display(), kit.display(), engine.display()
+    ).as_bytes());
+    let current = tree_bytes(&bundle);
+    let (code, out) = update(&e, &["--rollback", "--yes", "--no-restart"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(std::fs::read(&engine).unwrap(), ENGINE.as_bytes());
+    assert!(
+        out.contains("event=rollback_native_skipped count=1"),
+        "{out}"
+    );
+    let saved = std::fs::read_dir(&kit)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("bundle.pre-rollback-")
+        })
+        .unwrap();
+    assert_eq!(tree_bytes(&saved), current);
+    let log = std::fs::read_to_string(e.state.join("update.log")).unwrap();
+    assert!(
+        log.contains("event=rollback_native_skipped count=1"),
         "{log}"
     );
 }

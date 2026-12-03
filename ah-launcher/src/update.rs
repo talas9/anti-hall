@@ -1383,8 +1383,15 @@ impl U<'_> {
     fn go_live(&self, out: &Path) -> bool {
         let script = self.kit.join(&self.c.kit_script).display().to_string();
         let argv = vec![self.c.kit_shell.clone(), script, self.live_select()];
+        let root_env = self.s.text("env.plugin_root");
+        let root = self.kit_plugin_root();
         matches!(
-            self.run_in(&argv, &[], Some(out), Duration::from_secs(self.c.live_s)),
+            self.run_in(
+                &argv,
+                &[(root_env.as_str(), root.as_path())],
+                Some(out),
+                Duration::from_secs(self.c.live_s)
+            ),
             Ran::Done(0)
         )
     }
@@ -1486,6 +1493,50 @@ impl U<'_> {
                     &[("stage", &prev.display().to_string())],
                 );
             };
+            // Read the departing release directly. Built-in settings cannot prove an
+            // older operator supports primary-root exclusion and explicit journals.
+            let operator_root = bundle.join(&self.c.kit_plugin);
+            let operator_contract = fs::read_to_string(
+                operator_root
+                    .join(self.s.text("updater.defaults_path"))
+                    .join(crate::builtin::CFG_ROUTINE_FILE),
+            )
+            .ok()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .and_then(|release| {
+                release
+                    .get("routine")?
+                    .get("env_primary_root")?
+                    .get("value")?
+                    .as_str()
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+            });
+            let runner = self
+                .tmp
+                .join(self.prev_of(&bin).file_name().unwrap_or_default());
+            let operator_out = self.tmp.join("operator-version.out");
+            let root_env = self.s.text("env.plugin_root");
+            let state_env = self.s.text("env.dir");
+            let probe_state = self.tmp.join("operator-state");
+            let native_enabled = operator_contract.is_some()
+                && matches!(
+                    self.run_in(
+                        &[runner.display().to_string(), self.c.engine_version.clone()],
+                        &[
+                            (root_env.as_str(), operator_root.as_path()),
+                            (state_env.as_str(), probe_state.as_path())
+                        ],
+                        Some(&operator_out),
+                        self.limit,
+                    ),
+                    Ran::Done(0)
+                )
+                && fs::read_to_string(&operator_out)
+                    .is_ok_and(|output| output.starts_with(|ch: char| ch.is_ascii_digit()));
+            if !native_enabled {
+                self.say(&self.s.text("updater.rollback_native_skipped"));
+            }
             let aside = self.kit.join(format!(
                 "{}{}{ts}",
                 self.c.kit_bundle,
@@ -1511,13 +1562,17 @@ impl U<'_> {
                 );
             }
             let out = self.tmp.join("golive.out");
-            let runner = self
-                .tmp
-                .join(self.prev_of(&bin).file_name().unwrap_or_default());
             let routine_out = self.tmp.join("transaction.out");
-            let runtime_root = aside.join(&self.c.kit_plugin);
-            let deploy =
-                self.install_live_roots(&runner, &bundle, &runtime_root, &routine_out, true);
+            let runtime_root = if native_enabled {
+                aside.join(&self.c.kit_plugin)
+            } else {
+                bundle.join(&self.c.kit_plugin)
+            };
+            let deploy = if native_enabled {
+                self.install_live_roots(&runner, &bundle, &runtime_root, &routine_out, true)
+            } else {
+                Ok(PathBuf::new())
+            };
             if deploy.is_err() {
                 self.tail_to_stderr(&routine_out, self.c.excerpt_chars);
             }
@@ -1537,12 +1592,13 @@ impl U<'_> {
                 self.tail_to_stderr(&out, self.c.excerpt_chars);
                 self.tail_to_stderr(&doctor_out, self.c.excerpt_chars);
                 let rollback_out = self.tmp.join("undo.out");
-                let roots_restored = self.rollback_live_roots(
-                    &runner,
-                    &runtime_root,
-                    deploy.as_ref().unwrap_or_else(|journal| journal),
-                    &rollback_out,
-                );
+                let mut roots_restored = !native_enabled
+                    || self.rollback_live_roots(
+                        &runner,
+                        &runtime_root,
+                        deploy.as_ref().unwrap_or_else(|journal| journal),
+                        &rollback_out,
+                    );
                 if !roots_restored {
                     self.tail_to_stderr(&rollback_out, self.c.excerpt_chars);
                 }
@@ -1554,6 +1610,9 @@ impl U<'_> {
                 let tree_restored = fs::rename(&bundle, &failed)
                     .and_then(|()| fs::rename(&aside, &bundle))
                     .is_ok();
+                if !native_enabled && tree_restored {
+                    roots_restored = self.go_live(&rollback_out);
+                }
                 if !self.restore_live_binaries(engine_existed, hook_existed)
                     || !tree_restored
                     || !roots_restored
