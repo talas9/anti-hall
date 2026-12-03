@@ -601,6 +601,9 @@ pub struct Normalised {
     pub wrapper_reads: Vec<String>,
     /// Composed split commands awaiting read-only validation, including env's trailing arguments.
     pub wrapper_splits: Vec<String>,
+    /// The codes of `wrapper_splits` that came from an ambiguous parse (several candidates): only those make their inner commands
+    /// reads the caller must pass; a split with one clean reading takes the verdict of the command it wraps.
+    pub wrapper_split_amb: Vec<String>,
     /// Every command leaf of this reading, including unwrapped leaves of split payloads.
     pub command_reads: Vec<String>,
     /// Additional candidate branches explored by actual wrapper parses.
@@ -1090,11 +1093,15 @@ fn base(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
-/// A duration word of `timeout`: digits with an optional fraction and an optional s, m, h or d.
+/// A duration word of `timeout`: digits with an optional fraction (`1.5`, `.5`, `1.`) and an optional s, m, h or d. A bare `.` is
+/// no number. Accepted by GNU timeout but rejected here, so held as unparsable: an exponent (`1e3`), `inf`, `nan`.
 fn is_duration(word: &str) -> bool {
     let num = word.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(word);
-    let (whole, frac) = num.split_once('.').unwrap_or((num, "0"));
-    !whole.is_empty() && whole.bytes().all(|b| b.is_ascii_digit()) && frac.bytes().all(|b| b.is_ascii_digit())
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    match num.split_once('.') {
+        Some((whole, frac)) => digits(whole) && digits(frac) && !(whole.is_empty() && frac.is_empty()),
+        None => !num.is_empty() && digits(num),
+    }
 }
 
 fn is_assign(word: &str) -> bool {
@@ -1843,7 +1850,8 @@ fn command_at<'a>(group: &'a [(String, bool, String)], cfg: &Cfg, more: &mut Fou
         for name in &cand.chain {
             let Some(row) = grammar.rows.get(name) else { continue };
             for at in cand.pos.iter().skip(taken).take(row.positional) {
-                if row.operand == "duration" && !group.get(*at).is_some_and(|(w, ..)| is_duration(w)) {
+                // a `$`-word (`timeout "$T" ..`) is a value only the shell knows: unknown type, not unsure (0.3.31 dropped the dynamic-command hold)
+                if row.operand == "duration" && !group.get(*at).is_some_and(|(w, ..)| is_duration(w) || w.starts_with('$')) {
                     more.wrapper_unsure = true;
                 }
             }
@@ -1859,6 +1867,9 @@ fn command_at<'a>(group: &'a [(String, bool, String)], cfg: &Cfg, more: &mut Fou
                 String::new()
             };
             let codes = cand.splits.into_iter().map(|code| if tail.is_empty() { code } else { format!("{code} {tail}") }).collect::<Vec<_>>();
+            if multi {
+                more.wrapper_split_amb.extend(codes.iter().cloned());
+            }
             more.wrapper_splits.extend(codes);
             continue;
         }
@@ -2077,6 +2088,7 @@ pub fn normalise(cmd: &str, cfg: &Cfg) -> Option<Normalised> {
                 n.wrapper_unsure |= m.wrapper_unsure;
                 n.wrapper_reads.extend(m.wrapper_reads);
                 n.wrapper_splits.extend(m.wrapper_splits);
+                n.wrapper_split_amb.extend(m.wrapper_split_amb);
                 n.wrapper_forks += m.wrapper_forks;
                 if cfg.wrapper_grammar.as_ref().is_some_and(|g| n.wrapper_forks > 0 && n.wrapper_forks >= g.max_cands) {
                     n.wrapper_unsure = true;
@@ -2100,10 +2112,18 @@ pub fn normalise(cmd: &str, cfg: &Cfg) -> Option<Normalised> {
                 Some((m, _)) => {
                     n.wrapper_unsure |= m.wrapper_unsure;
                     n.wrapper_forks += m.wrapper_forks;
+                    // #969: only a split that is ambiguous (its own parse forked, or the wrapper that made it) must pass its commands as
+                    // plain reads; one clean reading takes the verdict of the command it wraps, as the bare form does
+                    let ambiguous = n.wrapper_split_amb.contains(&code) || m.wrapper_forks > 0;
                     if m.command_reads.is_empty() && m.wrapper_splits.is_empty() {
                         n.wrapper_reads.push(m.text);
-                    } else {
+                    } else if ambiguous {
                         n.wrapper_reads.extend(m.command_reads.into_iter().filter(|command| !m.script_reads.contains(command)));
+                    }
+                    if ambiguous {
+                        n.wrapper_split_amb.extend(m.wrapper_splits.iter().cloned());
+                    } else {
+                        n.wrapper_split_amb.extend(m.wrapper_split_amb);
                     }
                     merge(&mut n.wrapper_scripts, m.scripts.clone());
                     merge(&mut n.scripts, m.scripts);
@@ -2139,6 +2159,7 @@ struct Found {
     wrapper_unsure: bool,
     wrapper_reads: Vec<String>,
     wrapper_splits: Vec<String>,
+    wrapper_split_amb: Vec<String>,
     command_reads: Vec<String>,
     wrapper_forks: usize,
     script_reads: Vec<String>,
@@ -2287,6 +2308,7 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
                         found.wrapper_unsure |= m.wrapper_unsure;
                         found.wrapper_reads.extend(m.wrapper_reads);
                         found.wrapper_splits.extend(m.wrapper_splits);
+                        found.wrapper_split_amb.extend(m.wrapper_split_amb);
                         found.wrapper_forks += m.wrapper_forks;
                         merge(&mut found.scripts, m.scripts);
                         found.cds.extend(m.cds);
@@ -2310,10 +2332,10 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
         }
     }
     emit(&mut group, &mut text, &mut stripped, &mut git_unknown, &mut nested, &mut found);
-    let Found { cmds, shell_code, gh_unknown, unknown_cmds, scripts, cds, opt_skips, wrapper_unsure, wrapper_reads, wrapper_splits, command_reads, wrapper_forks, script_reads } = found;
+    let Found { cmds, shell_code, gh_unknown, unknown_cmds, scripts, cds, opt_skips, wrapper_unsure, wrapper_reads, wrapper_splits, wrapper_split_amb, command_reads, wrapper_forks, script_reads } = found;
     nested.extend(wrapper_splits.iter().cloned());
     let wrapper_unsure = wrapper_unsure || wrapper_splits.iter().any(|code| split(code, cfg).is_none());
-    Some((Normalised { text, stripped, git_unknown, extra, gh_unknown, unknown_cmds, scripts, cds, opt_skips, cmds, shell_code, wrapper_unsure, wrapper_reads, wrapper_splits, command_reads, wrapper_forks, wrapper_scripts: Vec::new(), script_reads }, nested))
+    Some((Normalised { text, stripped, git_unknown, extra, gh_unknown, unknown_cmds, scripts, cds, opt_skips, cmds, shell_code, wrapper_unsure, wrapper_reads, wrapper_splits, wrapper_split_amb, command_reads, wrapper_forks, wrapper_scripts: Vec::new(), script_reads }, nested))
 }
 
 #[cfg(test)]
@@ -2531,6 +2553,18 @@ mod tests {
 
     fn n(c: &str) -> Normalised {
         normalise(c, &cfg()).unwrap_or_else(|| panic!("balanced: {c}"))
+    }
+
+    /// A `timeout` duration: digits, an optional fraction (also with no integer part), an optional s, m, h or d. An exponent, `inf`
+    /// and `nan` (valid to GNU timeout) stay rejected, so they are held as unparsable.
+    #[test]
+    fn a_duration_word_is_a_number_with_an_optional_unit() {
+        for ok in ["30", "30s", "1.5m", "600", "2h", "1d", ".5", ".5s", "1.", "0.25h"] {
+            assert!(is_duration(ok), "{ok}");
+        }
+        for bad in ["", "s", ".", ".s", "banana", "1e3", "inf", "nan", "-5", "1.2.3", "5x"] {
+            assert!(!is_duration(bad), "{bad}");
+        }
     }
 
     /// #920: a gh subcommand outside the known list is a gh alias; a command name outside the known list is what a shell alias or

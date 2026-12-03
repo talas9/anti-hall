@@ -317,6 +317,12 @@ P time -v cargo test
 P sudo -t x cargo test
 P xargs -a f cargo test
 P chrt -f 10 cargo build
+P env -S 'cargo test'
+P flock /tmp/l -c 'cargo build'
+P timeout "$T" cargo test
+P timeout $TIMEOUT cargo test
+P timeout .5s cargo test
+P timeout .5 cargo test
 # #969: a wrapper whose options do not parse stays held as unreadable
 H timeout banana cargo test
 H nice -n
