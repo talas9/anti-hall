@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	25457	f04d0f1c87134f9d4dddada98f6b28817bd8951d76d4ab6a64d7f40992ee0c19
+harness.toml	25634	79ea8f42f716a6487752987f60e1bcca4b81d40f38451aafe8b1411cb08f0258
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -430,6 +430,10 @@ value = "op {op}: needs host version {want}, found {have}"
 [harness.err_output]
 doc = "An output that does not read as declared. Placeholders: {op}, {format}, {detail}, {sample}."
 value = "op {op}: output did not parse as {format}: {detail}; sample: {sample}"
+
+[harness.err_rows_not_list]
+doc = "A rows path whose field is present but is not a list. Placeholders: {path}, {key}."
+value = "`{path}`: `{key}` is present but is not a list"
 
 [harness.err_sql]
 doc = "A source read that failed. Placeholders: {source}, {detail}."

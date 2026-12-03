@@ -427,6 +427,10 @@ value = "op {op}: needs host version {want}, found {have}"
 doc = "An output that does not read as declared. Placeholders: {op}, {format}, {detail}, {sample}."
 value = "op {op}: output did not parse as {format}: {detail}; sample: {sample}"
 
+[harness.err_rows_not_list]
+doc = "A rows path whose field is present but is not a list. Placeholders: {path}, {key}."
+value = "`{path}`: `{key}` is present but is not a list"
+
 [harness.err_sql]
 doc = "A source read that failed. Placeholders: {source}, {detail}."
 value = "source {source}: {detail}"

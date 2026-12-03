@@ -77,7 +77,7 @@ pub fn at_checked(v: &Value, path: &str) -> Result<Vec<Value>, String> {
                 match (item, iterate) {
                     (Some(Value::Array(a)), true) => next.extend(a),
                     (Some(_), true) if !key.is_empty() => {
-                        wrong.get_or_insert_with(|| format!("`{alt}`: `{key}` is present but is not a list"));
+                        wrong.get_or_insert_with(|| defaults::render("harness.err_rows_not_list", &[("path", &alt), ("key", &key)]));
                     }
                     (Some(x), false) if !x.is_null() || !key.is_empty() => next.push(x),
                     _ => {}
