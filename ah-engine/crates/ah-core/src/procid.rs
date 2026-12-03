@@ -16,20 +16,14 @@ use std::path::PathBuf;
 /// since boot; macOS: microseconds since the epoch). `None` when the process is gone or the system will not say.
 #[cfg(target_os = "linux")]
 pub fn start(pid: u32) -> Option<u64> {
-    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    crate::procwatch::table::parse_proc_stat(&text).map(|f| f.4)
+    bsd(pid).map(|h| h.start)
 }
 
 /// When `pid` started, in an OS-specific unit that only ever compares equal for the same process generation (Linux: clock ticks
 /// since boot; macOS: microseconds since the epoch). `None` when the process is gone or the system will not say.
 #[cfg(target_os = "macos")]
 pub fn start(pid: u32) -> Option<u64> {
-    // SAFETY: a zeroed proc_bsdinfo is a valid value of the plain C struct.
-    let mut bsd: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-    // SAFETY: `bsd` is a live, writable struct of the flavour and size passed.
-    let rc = unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&mut bsd as *mut libc::proc_bsdinfo).cast(), size) };
-    (rc == size).then(|| bsd.pbi_start_tvsec.saturating_mul(1_000_000).saturating_add(bsd.pbi_start_tvusec))
+    bsd(pid).map(|h| h.start)
 }
 
 /// No start time on other systems: generation identity cannot be established, so nothing is signalled.
@@ -41,19 +35,13 @@ pub fn start(_pid: u32) -> Option<u64> {
 /// The parent of `pid`. `None` when the process is gone or the system will not say.
 #[cfg(target_os = "linux")]
 pub fn parent(pid: u32) -> Option<u32> {
-    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    crate::procwatch::table::parse_proc_stat(&text).map(|f| f.1)
+    bsd(pid).map(|h| h.ppid)
 }
 
 /// The parent of `pid`. `None` when the process is gone or the system will not say.
 #[cfg(target_os = "macos")]
 pub fn parent(pid: u32) -> Option<u32> {
-    // SAFETY: a zeroed proc_bsdinfo is a valid value of the plain C struct.
-    let mut bsd: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-    // SAFETY: `bsd` is a live, writable struct of the flavour and size passed.
-    let rc = unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&mut bsd as *mut libc::proc_bsdinfo).cast(), size) };
-    (rc == size).then_some(bsd.pbi_ppid)
+    bsd(pid).map(|h| h.ppid)
 }
 
 /// No parent lookup on other systems.
@@ -85,28 +73,178 @@ pub fn exe(_pid: u32) -> Option<PathBuf> {
     None
 }
 
-/// Whether an ancestor process of this one is an agent harness (`mesh_identity.agent_ancestor_names`, at most
-/// `mesh_identity.agent_ancestor_depth` parents up). The environment can be stripped (`env -i`); the parentage cannot. Unit tests run
-/// under whatever started them, so an isolated process never reads the real ancestry (tests go through [`has_agent_ancestor`]).
-pub fn agent_ancestor() -> bool {
-    !crate::testkit::isolated()
-        && has_agent_ancestor(std::process::id(), &parent, &|pid| exe(pid).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())))
+/// The parent and start time of `pid` from ONE system read, so both name the same process generation. `None` when the process is
+/// gone or the system will not say.
+#[cfg(target_os = "linux")]
+pub fn bsd(pid: u32) -> Option<Hop> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    crate::procwatch::table::parse_proc_stat(&text).map(|f| Hop { ppid: f.1, start: f.4 })
 }
 
-/// The ancestry walk of [`agent_ancestor`] from `start`, over the given parent and executable-name lookups.
-pub fn has_agent_ancestor(start: u32, parent: &dyn Fn(u32) -> Option<u32>, name: &dyn Fn(u32) -> Option<String>) -> bool {
+/// The parent and start time of `pid` from ONE `proc_pidinfo(PROC_PIDTBSDINFO)` call, so both name the same process generation.
+/// `None` when the process is gone or the system will not say.
+#[cfg(target_os = "macos")]
+pub fn bsd(pid: u32) -> Option<Hop> {
+    // SAFETY: a zeroed proc_bsdinfo is a valid value of the plain C struct.
+    let mut bsd: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: `bsd` is a live, writable struct of the flavour and size passed.
+    let rc = unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&mut bsd as *mut libc::proc_bsdinfo).cast(), size) };
+    (rc == size).then(|| Hop { ppid: bsd.pbi_ppid, start: bsd.pbi_start_tvsec.saturating_mul(1_000_000).saturating_add(bsd.pbi_start_tvusec) })
+}
+
+/// No process information on other systems.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn bsd(_pid: u32) -> Option<Hop> {
+    None
+}
+
+/// One hop of an ancestry walk: a process's parent and its start time (the generation, as [`start`] gives it), read together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hop {
+    /// The parent process.
+    pub ppid: u32,
+    /// When the process started (see [`start`]).
+    pub start: u64,
+}
+
+/// What the ancestry walk reads of one process to decide whether it is an agent harness. Every field is as the system reports it;
+/// a field the system will not give is absent (a root-owned hop's arguments, an unsigned binary's team).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Probe {
+    /// The resolved executable (`proc_pidpath` / `/proc/<pid>/exe`): for a native Claude install, its `versions/<version>` file.
+    pub path: Option<String>,
+    /// The path the process was started through (macOS `KERN_PROCARGS2` exec path), before symlinks: e.g. `~/.local/bin/claude`.
+    pub exec_path: Option<String>,
+    /// The first `mesh_identity.agent_ancestor_argv_count` arguments; for an npm install `argv[1]` is the package's script.
+    pub argv: Vec<String>,
+    /// The code-signing Team ID the kernel holds for the running process (macOS only).
+    pub team: Option<String>,
+}
+
+/// Whether one process is an agent harness: any of its path, exec path or first arguments has a basename in
+/// `mesh_identity.agent_ancestor_names` or contains a `mesh_identity.agent_ancestor_path_patterns` entry, or its code-signing Team ID
+/// is in `mesh_identity.agent_ancestor_team_ids`. A basename alone is not enough: a native install's executable is named after its
+/// version (#1165).
+pub fn is_agent_process(p: &Probe) -> bool {
     let names = crate::defaults::list("mesh_identity.agent_ancestor_names");
-    let mut cur = start;
+    let patterns = crate::defaults::list("mesh_identity.agent_ancestor_path_patterns");
+    let teams = crate::defaults::list("mesh_identity.agent_ancestor_team_ids");
+    let base = |s: &str| std::path::Path::new(s).file_name().map(|n| n.to_string_lossy().into_owned());
+    let marks = |s: &str| base(s).is_some_and(|b| names.contains(&b.as_str())) || patterns.iter().any(|pat| s.contains(pat));
+    p.path.iter().chain(p.exec_path.iter()).chain(p.argv.iter()).any(|s| marks(s)) || p.team.as_deref().is_some_and(|t| teams.contains(&t))
+}
+
+/// The live [`Probe`] of `pid`. `None` when even its executable path cannot be read (the walk then counts it as an agent).
+pub fn probe(pid: u32) -> Option<Probe> {
+    let path = exe(pid)?.to_string_lossy().into_owned();
+    let (exec_path, argv) = args(pid);
+    Some(Probe { path: Some(path), exec_path, argv, team: team_id(pid) })
+}
+
+/// The exec path and first `mesh_identity.agent_ancestor_argv_count` arguments of `pid` (`KERN_PROCARGS2`); empty when the system
+/// will not say (another user's process).
+#[cfg(target_os = "macos")]
+fn args(pid: u32) -> (Option<String>, Vec<String>) {
+    let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
+    let mut max: libc::c_int = 0;
+    let mut len = std::mem::size_of::<libc::c_int>();
+    // SAFETY: `mib` names a readable integer oid and `max` / `len` are live, writable and sized for it.
+    let rc = unsafe { libc::sysctl(mib.as_mut_ptr(), 2, (&mut max as *mut libc::c_int).cast(), &mut len, std::ptr::null_mut(), 0) };
+    let Some(cap) = (rc == 0).then_some(max).and_then(|m| usize::try_from(m).ok()).filter(|&m| m > 0) else { return (None, Vec::new()) };
+    let mut buf = vec![0u8; cap];
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
+    let mut len = buf.len();
+    // SAFETY: `buf` is a live, writable buffer of the length passed in `len`.
+    let rc = unsafe { libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) };
+    if rc != 0 {
+        return (None, Vec::new());
+    }
+    parse_procargs2(buf.get(..len).unwrap_or_default())
+}
+
+/// The exec path and first arguments from `/proc/<pid>/cmdline` (Linux has no separate exec path).
+#[cfg(target_os = "linux")]
+fn args(pid: u32) -> (Option<String>, Vec<String>) {
+    let n = crate::defaults::num("mesh_identity.agent_ancestor_argv_count") as usize;
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    (None, raw.split(|b| *b == 0).filter(|a| !a.is_empty()).take(n).map(|a| String::from_utf8_lossy(a).into_owned()).collect())
+}
+
+/// No arguments on other systems.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn args(_pid: u32) -> (Option<String>, Vec<String>) {
+    (None, Vec::new())
+}
+
+/// `KERN_PROCARGS2` layout: a native-endian `int argc`, the exec path, NUL padding, then `argc` NUL-terminated arguments (the
+/// environment follows and is never read).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_procargs2(buf: &[u8]) -> (Option<String>, Vec<String>) {
+    let Some((argc, rest)) = buf.split_first_chunk::<4>() else { return (None, Vec::new()) };
+    let argc = usize::try_from(i32::from_ne_bytes(*argc)).unwrap_or(0);
+    let mut parts = rest.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned());
+    let exec_path = parts.next();
+    let n = argc.min(crate::defaults::num("mesh_identity.agent_ancestor_argv_count") as usize);
+    (exec_path, parts.take(n).collect())
+}
+
+/// The code-signing Team ID of the running process `pid` (`csops`, op `mesh_identity.agent_ancestor_cs_op_teamid`). `None` for an
+/// unsigned or platform binary, or when the system will not say.
+#[cfg(target_os = "macos")]
+fn team_id(pid: u32) -> Option<String> {
+    unsafe extern "C" {
+        fn csops(pid: libc::pid_t, ops: libc::c_uint, useraddr: *mut libc::c_void, usersize: libc::size_t) -> libc::c_int;
+    }
+    let mut buf = vec![0u8; crate::defaults::num("mesh_identity.agent_ancestor_cs_buf") as usize];
+    let op = crate::defaults::num("mesh_identity.agent_ancestor_cs_op_teamid") as libc::c_uint;
+    // SAFETY: `buf` is a live, writable buffer of the length passed; csops writes at most that many bytes.
+    let rc = unsafe { csops(pid as libc::pid_t, op, buf.as_mut_ptr().cast(), buf.len()) };
+    // the kernel writes an 8-byte blob header (type, big-endian length) and then the NUL-terminated Team ID
+    let id = (rc == 0).then(|| buf.get(8..)).flatten()?.split(|b| *b == 0).next()?;
+    (!id.is_empty()).then(|| String::from_utf8_lossy(id).into_owned())
+}
+
+/// No code-signing identity outside macOS.
+#[cfg(not(target_os = "macos"))]
+fn team_id(_pid: u32) -> Option<String> {
+    None
+}
+
+/// Whether an ancestor process of this one is an agent harness ([`is_agent_process`], at most `mesh_identity.agent_ancestor_depth`
+/// parents up). The environment can be stripped (`env -i`); the parentage cannot. Unit tests run under whatever started them, so an
+/// isolated process never reads the real ancestry (tests go through [`walk_ancestry`] / [`has_agent_ancestor`]).
+pub fn agent_ancestor() -> bool {
+    !crate::testkit::isolated() && live_agent_ancestor()
+}
+
+/// The real ancestry walk of this process, whatever the isolation (the live opt-in test asks it directly).
+fn live_agent_ancestor() -> bool {
+    walk_ancestry(std::process::id(), &bsd, &probe)
+}
+
+/// The ancestry walk from `start`: each hop's parent and start time come from one `info` read, its [`Probe`] is taken, and the start
+/// time is read again. Fail-closed: a hop whose probe is unreadable, or that was replaced by another process while it was probed (pid
+/// reuse), counts as an agent. A hop with no information (gone, or pid 1) ends the walk.
+pub fn walk_ancestry(start: u32, info: &dyn Fn(u32) -> Option<Hop>, probe: &dyn Fn(u32) -> Option<Probe>) -> bool {
+    let Some(mut next) = info(start).map(|h| h.ppid) else { return false };
     for _ in 0..crate::defaults::num("mesh_identity.agent_ancestor_depth") {
-        match parent(cur).filter(|p| *p > 1) {
-            Some(p) => cur = p,
-            None => return false,
+        if next <= 1 {
+            return false;
         }
-        if name(cur).is_some_and(|n| names.contains(&n.as_str())) {
+        let Some(before) = info(next) else { return false };
+        let seen = probe(next);
+        if info(next).is_none_or(|after| after.start != before.start) || seen.as_ref().is_none_or(is_agent_process) {
             return true;
         }
+        next = before.ppid;
     }
     false
+}
+
+/// [`walk_ancestry`] over a parent lookup and an executable-path (or name) lookup only.
+pub fn has_agent_ancestor(start: u32, parent: &dyn Fn(u32) -> Option<u32>, name: &dyn Fn(u32) -> Option<String>) -> bool {
+    walk_ancestry(start, &|p| Some(Hop { ppid: parent(p).unwrap_or(0), start: 0 }), &|p| name(p).map(|n| Probe { path: Some(n), ..Probe::default() }))
 }
 
 /// Send `sig` to `pid` only when `verify` (run as late as possible) accepts it; true once delivered. On Linux the process is pinned
@@ -164,5 +302,101 @@ mod tests {
         assert!(child.try_wait().unwrap().is_none(), "the child must still run");
         assert!(signal_verified(pid, libc::SIGKILL, || true));
         crate::discard::harmless(child.wait());
+    }
+
+    fn at(path: &str) -> Probe {
+        Probe { path: Some(path.into()), ..Probe::default() }
+    }
+
+    /// #1165: a native Claude install resolves to `versions/<version>`, so its basename never names it; the versions directory, the
+    /// exec path, an npm script argument, a Codex vendor binary or the signing team still do. A shell or terminal is none of these.
+    #[test]
+    fn agent_harness_installs_are_agents_and_shells_are_not() {
+        crate::defaults::init().unwrap();
+        let native = "/Users/u/.local/share/claude/versions/2.1.335";
+        assert!(is_agent_process(&at(native)), "the native install's versions file");
+        assert!(is_agent_process(&at("/home/u/.local/share/claude/versions/2.1.330")), "Linux native install");
+        assert!(is_agent_process(&at("/opt/homebrew/Caskroom/claude-code/2.1.335/claude")), "Homebrew Claude by name");
+        assert!(is_agent_process(&at("/opt/homebrew/Caskroom/codex/0.172.0/bin/codex")), "Homebrew Codex by name");
+        let vendor = "/usr/local/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/codex/codex";
+        assert!(is_agent_process(&at(vendor)), "npm Codex's vendor binary");
+        let symlinked = Probe { path: Some("/x/versions/2.1.335".into()), exec_path: Some("/Users/u/.local/bin/claude".into()), ..Probe::default() };
+        assert!(is_agent_process(&symlinked), "started through the claude symlink (exec path)");
+        let by_argv0 = Probe { path: Some("/x/2.1.335".into()), argv: vec!["claude".into(), "--resume".into()], ..Probe::default() };
+        assert!(is_agent_process(&by_argv0), "argv[0] names the harness");
+        let npm = Probe {
+            path: Some("/opt/homebrew/Cellar/node/24.1.0/bin/node".into()),
+            argv: vec!["node".into(), "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js".into()],
+            ..Probe::default()
+        };
+        assert!(is_agent_process(&npm), "npm Claude: node running the package's script");
+        let signed = Probe { path: Some("/somewhere/renamed".into()), team: Some("Q6L2SF6YDW".into()), ..Probe::default() };
+        assert!(is_agent_process(&signed), "the Anthropic signing team, whatever the file is called");
+        for human in ["/bin/zsh", "/bin/bash", "/usr/bin/login", "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"] {
+            assert!(!is_agent_process(&Probe { argv: vec![human.into(), "-l".into()], team: None, ..at(human) }), "{human} is not an agent");
+        }
+        let node_script = Probe { path: Some("/usr/bin/node".into()), argv: vec!["node".into(), "server.js".into()], ..Probe::default() };
+        assert!(!is_agent_process(&node_script), "an ordinary node program is not an agent");
+        let other_team = Probe { path: Some("/Applications/X.app/Contents/MacOS/X".into()), team: Some("QNDR7XSFV7".into()), ..Probe::default() };
+        assert!(!is_agent_process(&other_team), "another vendor's signed app is not an agent");
+    }
+
+    /// The walk over hops: a native-install ancestor two levels up is found under an empty environment; a hop replaced while it was
+    /// probed (pid reuse) or whose path cannot be read counts as an agent (fail-closed); a clean chain is human.
+    #[test]
+    fn the_walk_finds_a_versions_dir_ancestor_and_fails_closed() {
+        crate::defaults::init().unwrap();
+        // 100 (env -i engine) <- 90 (zsh) <- 80 (claude, native) <- 70 (Terminal) <- 1
+        let hop = |p: u32| match p {
+            100 => Some(Hop { ppid: 90, start: 5 }),
+            90 => Some(Hop { ppid: 80, start: 4 }),
+            80 => Some(Hop { ppid: 70, start: 3 }),
+            70 => Some(Hop { ppid: 1, start: 2 }),
+            _ => None,
+        };
+        let native = |p: u32| Some(at(if p == 80 { "/Users/u/.local/share/claude/versions/2.1.335" } else if p == 90 { "/bin/zsh" } else { "/bin/launchd-child" }));
+        assert!(walk_ancestry(100, &hop, &native));
+        let clean = |p: u32| Some(at(if p == 80 { "/bin/zsh" } else { "/usr/bin/login" }));
+        assert!(!walk_ancestry(100, &hop, &clean), "a terminal chain is human");
+        let unreadable = |p: u32| if p == 80 { None } else { Some(at("/bin/zsh")) };
+        assert!(walk_ancestry(100, &hop, &unreadable), "an unreadable live ancestor counts as an agent");
+        let flips = std::cell::Cell::new(0u64);
+        let reused = |p: u32| {
+            if p == 80 {
+                flips.set(flips.get() + 1);
+            }
+            hop(p).map(|h| if p == 80 { Hop { start: flips.get(), ..h } } else { h })
+        };
+        assert!(walk_ancestry(100, &reused, &clean), "a hop whose start time changed while probed counts as an agent");
+        assert!(!walk_ancestry(100, &|_| None, &native), "no information about the caller ends the walk");
+    }
+
+    /// Opt-in live proof (#1165): run from an agent session (`cargo test -p ah-core -- --ignored procid::tests::live_env_i`), it
+    /// re-runs this test binary under `env -i` (no agent marker survives) on [`live_env_i_child`], whose real ancestry walk must find
+    /// the agent harness above it.
+    #[test]
+    #[ignore = "live: run from inside a Claude Code or Codex session"]
+    fn live_env_i_caller_under_an_agent_is_an_agent() {
+        let root = crate::repo::root().join("../plugins/anti-hall");
+        let dir = crate::testkit::TempDir::new("procid-live-env-i");
+        let out = std::process::Command::new("/usr/bin/env")
+            .arg("-i")
+            .arg(format!("AH_ENGINE_PLUGIN_ROOT={}", root.display()))
+            .arg(format!("AH_ENGINE_DIR={}", dir.0.display()))
+            .arg(format!("HOME={}", dir.0.display()))
+            .arg(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "procid::tests::live_env_i_child", "--nocapture", "--test-threads=1"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "the env -i child was not detected as an agent:\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// The child of [`live_env_i_caller_under_an_agent_is_an_agent`]; ignored so a plain run never reaches it.
+    #[test]
+    #[ignore = "run only as the child of live_env_i_caller_under_an_agent_is_an_agent"]
+    fn live_env_i_child() {
+        crate::defaults::init().unwrap();
+        assert!(std::env::vars_os().all(|(k, _)| k != "CLAUDECODE" && k != "CODEX_THREAD_ID"), "not an env -i child");
+        assert!(live_agent_ancestor(), "the real ancestry walk found no agent harness");
     }
 }

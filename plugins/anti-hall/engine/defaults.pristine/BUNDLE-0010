@@ -2193,7 +2193,7 @@ doc = "Sends stored as an explicit ack (chat_kind = ack)."
 value = { kind = "counter", unit = "messages", labels = [] }
 |AH-END
 |AH-ENTRY-0
-mesh_identity.toml	7266	fa87ce25401552ad67e3e68582f6ebaba492dedfd3892bfe25c989a771eab5cb
+mesh_identity.toml	9139	3b05c41a54adafc78a004d0da2e18911eea45af10f8dc3fa70574eb0f4773226
 # ah-engine shipped defaults for mesh sender identities (GH #845, owner 2026-11-28). Format: see the header of engine.toml.
 #
 # The owner writes to the mesh as `admin` (a human) and anti-hall's own messages go out as `ah-engine` (a proxy acting on the
@@ -2221,11 +2221,35 @@ doc = "Environment variables whose presence marks the caller as an agent (Claude
 value = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CODEX_COMPANION_SESSION_ID", "CODEX_SANDBOX", "CODEX_THREAD_ID", "CODEX_MANAGED_BY_NPM", "DEVSWARM_AI_AGENT", "AI_AGENT"]
 
 [mesh_identity.agent_ancestor_names]
-doc = "Executable names (the basename of the process path) of an agent harness (Claude Code, Codex). A caller with any of these as an ancestor process is an agent, whatever its environment says (`env -i` strips the markers, not the parentage): it is refused when it declares an identity. The owner's room server is not under one."
+doc = "Executable names of an agent harness (Claude Code, Codex), matched against the basename of an ancestor's resolved path, its exec path (the path it was started through, before symlinks) and its first `agent_ancestor_argv_count` arguments. A caller with an agent ancestor (by name, `agent_ancestor_path_patterns` or `agent_ancestor_team_ids`) is an agent, whatever its environment says (`env -i` strips the markers, not the parentage): it is refused when it declares an identity, and the owner-verb lock holds. The owner's room server is not under one. A name alone misses a native Claude install, whose resolved executable is named after its version (#1165)."
 value = ["claude", "codex"]
 
+[mesh_identity.agent_ancestor_path_patterns]
+doc = "Substrings of an agent harness's install path, matched against an ancestor's resolved path, exec path and first `agent_ancestor_argv_count` arguments: the native Claude install's versions directory (`~/.local/share/claude/versions/<version>`), and the npm packages of Claude Code and Codex (run as `node <package>/...`, so only the script argument names them)."
+value = ["/claude/versions/", "/@anthropic-ai/claude-code/", "/@openai/codex/"]
+
+[mesh_identity.agent_ancestor_team_ids]
+doc = "Code-signing Team IDs of agent harness binaries (macOS: read from the kernel for the running process, so neither a rename nor a symlink changes it): Anthropic (Claude Code) and OpenAI (Codex)."
+value = ["Q6L2SF6YDW", "2DC432GLL2"]
+
+[mesh_identity.agent_ancestor_argv_count]
+doc = "How many of an ancestor's first arguments are matched against `agent_ancestor_names` and `agent_ancestor_path_patterns` (2: the program and, for a `node` or other interpreter, its script)."
+value = 2
+min = 1
+max = 8
+
+[mesh_identity.agent_ancestor_cs_op_teamid]
+doc = "The macOS `csops` operation that returns a process's code-signing Team ID (`CS_OPS_TEAMID` in the kernel's codesign.h). A system ABI value, kept here so no number is compiled in."
+value = 14
+
+[mesh_identity.agent_ancestor_cs_buf]
+doc = "The buffer size, in bytes, for the `csops` Team ID read (an 8-byte header and the NUL-terminated id)."
+value = 256
+min = 32
+max = 4096
+
 [mesh_identity.agent_ancestor_depth]
-doc = "How many parent processes up the caller's ancestry are checked against `agent_ancestor_names`."
+doc = "How many parent processes up the caller's ancestry are checked for an agent harness (`agent_ancestor_names`, `agent_ancestor_path_patterns`, `agent_ancestor_team_ids`)."
 value = 16
 min = 1
 max = 64
