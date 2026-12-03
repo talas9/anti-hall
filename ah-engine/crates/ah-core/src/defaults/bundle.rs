@@ -70,7 +70,7 @@ pub fn render(root: &Path, pinned: &[&str], max_bytes: usize) -> io::Result<BTre
             } else if let Ok(relative) = path.strip_prefix(base) {
                 let name = relative.components().map(|part| part.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
                 if !safe_path(&name) {
-                    return Err(io::Error::other(format!("bundle path {name:?}: invalid")));
+                    return Err(io::Error::other(crate::defaults::render("doctor_msg.pristine_bundle_invalid_path", &[("path", &name)])));
                 }
                 entries.insert(name, std::fs::read(path)?);
             }
@@ -88,9 +88,12 @@ pub fn render(root: &Path, pinned: &[&str], max_bytes: usize) -> io::Result<BTre
             continue;
         }
         let header = format!("{name}\t{}\t{}\n", bytes.len(), crate::hex::sha256_hex(&bytes));
-        let entry_bytes = header.len().checked_add(bytes.len()).ok_or_else(|| io::Error::other(format!("bundle entry {name}: size overflow")))?;
+        let entry_bytes = header
+            .len()
+            .checked_add(bytes.len())
+            .ok_or_else(|| io::Error::other(crate::defaults::render("doctor_msg.pristine_bundle_overflow", &[("path", &name)])))?;
         if magic.len().checked_add(entry_bytes).is_none_or(|size| size > max_bytes) {
-            return Err(io::Error::other(format!("bundle entry {name}: exceeds {max_bytes} bytes")));
+            return Err(io::Error::other(crate::defaults::render("doctor_msg.pristine_bundle_too_large", &[("path", &name), ("bytes", &max_bytes)])));
         }
         if chunk.len().checked_add(entry_bytes).is_none_or(|size| size > max_bytes) {
             bundles.insert(format!("{}{:0width$}", bootstrap::PRISTINE_BUNDLE_PREFIX, bundles.len(), width = bootstrap::PRISTINE_BUNDLE_NUMBER_WIDTH), chunk);

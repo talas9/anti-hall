@@ -7630,6 +7630,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.plugin_registry_behind` | `the plugin registry still says {registered} but {running} is running - Fix: c...` |  |  | PL-06. Placeholders: {registered}, {running}. |
 | `doctor_msg.plugin_reload` | `the plugin registry says {registered} but this session runs {running} - Fix: ...` |  |  | PL-06. Placeholders: {registered}, {running}. |
 | `doctor_msg.plugin_version` | `anti-hall plugin version {version}` |  |  | The plugin version finding. Placeholder: {version}. |
+| `doctor_msg.pristine_bundle_invalid_path` | `bundle path {path}: invalid` |  |  | The regeneration error for a shipped relative path that cannot be represented safely in a pristine bundle. |
+| `doctor_msg.pristine_bundle_overflow` | `bundle entry {path}: size overflow` |  |  | The regeneration error when a pristine entry's header and payload length overflow the addressable size. |
+| `doctor_msg.pristine_bundle_too_large` | `bundle entry {path}: exceeds {bytes} bytes` |  |  | The regeneration error for a pristine entry larger than the configured bundle ceiling, including its header. |
 | `doctor_msg.private_dir_owner` | `private socket directory {dir} is owned by uid {owner}, not you - Fix: remove...` |  |  | ST-08. Placeholders: {dir}, {owner}. |
 | `doctor_msg.repair_failed` | `FAILED [{id}] {msg}` |  |  | A repair row that failed. Placeholders: {id}, {msg}. |
 | `doctor_msg.repair_fixed` | `FIXED [{id}] {msg}` |  |  | A repair row that fixed something. Placeholders: {id}, {msg}. |

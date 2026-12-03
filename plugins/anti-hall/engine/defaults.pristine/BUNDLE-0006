@@ -837,7 +837,7 @@ value = ["git", "command"]
 [script.risk_open_counter]
 doc = "The status counter group (status.advisory.<group>.<check>) that counts a read-only call a risk-weighted closed guard (script.failure_risk_weighted) let through because it could not answer."
 value = "risk_open"
-doctor.toml	119803	4a129d26af587f1f74315253cc6d59613e400cb33e6ae419781367ae18d6f8bd
+doctor.toml	120405	62115100aa6d82fcc1bbf63b5522cf65d63a094c5659118938c98bcf81349b98
 # ah-engine shipped defaults for `ah-engine doctor` (D81): the health check and repair of anti-hall as the engine runs it. The
 # finding texts are the Node doctor's, byte for byte, for every check the engine also makes, so the two
 # reports can be read side by side (tests/doctor_parity.rs compares them). Format: see the header of engine.toml.
@@ -3544,3 +3544,15 @@ doc = "The maximum generated pristine bundle size in bytes, including headers. K
 value = 245760
 min = 1
 unit = "bytes"
+
+[doctor_msg.pristine_bundle_invalid_path]
+doc = "The regeneration error for a shipped relative path that cannot be represented safely in a pristine bundle."
+value = "bundle path {path}: invalid"
+
+[doctor_msg.pristine_bundle_overflow]
+doc = "The regeneration error when a pristine entry's header and payload length overflow the addressable size."
+value = "bundle entry {path}: size overflow"
+
+[doctor_msg.pristine_bundle_too_large]
+doc = "The regeneration error for a pristine entry larger than the configured bundle ceiling, including its header."
+value = "bundle entry {path}: exceeds {bytes} bytes"
