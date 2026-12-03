@@ -343,3 +343,47 @@ fn an_error_rule_names_exactly_one_outcome() {
     assert!(bad("errors = [{ exit_nonzero = true }]").is_err(), "no outcome");
     assert!(bad("errors = [{ exit_nonzero = true, kind = \"transient\" }]").is_ok());
 }
+
+#[test]
+fn identity_and_role_lookup_use_the_request_cwd_and_none_keeps_the_process_cwd() {
+    use crate::harness::detect::for_request_with_cwd;
+    crate::defaults::init().unwrap();
+    let reg = crate::harness::load::load_from(&crate::harness_fixture::owner_activated_root(), None); // activates orca through the owner's trusted override
+    let process_cwd = std::env::current_dir().unwrap();
+    let bin_dir = crate::testtmp::path(format!("harness-identity-bin-{}", std::process::id()));
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    let bin = bin_dir.join("identity-host");
+    // The lookup reports its actual directory and a parent only outside the process checkout.
+    let script = r#"#!/bin/sh
+[ "$1" = worktree ] && [ "$2" = current ] && [ "$3" = --json ] || exit 2
+parent=null
+if [ "$PWD" != "$IDENTITY_PROCESS_CWD" ]; then parent='"request-parent"'; fi
+printf '{"ok":true,"result":{"worktree":{"id":"%s","projectId":"request-project","parentWorktreeId":%s}}}' "$PWD" "$parent"
+"#;
+    std::fs::write(&bin, script).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let env: EnvMap = [
+        ("ORCA_AGENT_SESSION_ID".into(), "request-session".into()),
+        ("ORCA_CLI_COMMAND".into(), bin.to_str().unwrap().into()),
+        ("IDENTITY_PROCESS_CWD".into(), process_cwd.to_str().unwrap().into()),
+    ].into();
+    let request_cwd = crate::testtmp::path(format!("harness-identity-cwd-{}", std::process::id()));
+    std::fs::create_dir_all(&request_cwd).unwrap();
+    let request_cwd = std::fs::canonicalize(request_cwd).unwrap();
+    assert_ne!(process_cwd, request_cwd);
+    let runner = crate::harness::runner::System::configured();
+    let sink = MemSink::default();
+    let resolved = for_request_with_cwd(&reg, &env, request_cwd.to_str(), &runner, &sink);
+    assert_eq!(resolved.identity["worktree_id"].as_deref(), request_cwd.to_str());
+    assert_eq!(resolved.identity["mesh_workspace_id"], Some(crate::harness::load::sha256_hex(request_cwd.to_str().unwrap().as_bytes())));
+    assert_eq!(resolved.identity["project_key"].as_deref(), Some("request-project"));
+    assert!(resolved.is_child, "the role lookup uses the same request directory");
+    let inherited = for_request_with_cwd(&reg, &env, None, &runner, &sink);
+    assert_eq!(inherited.identity["worktree_id"].as_deref(), process_cwd.to_str());
+    assert!(!inherited.is_child, "the process checkout has no parent");
+    let missing_cwd = request_cwd.join("absent-directory");
+    let failed = for_request_with_cwd(&reg, &env, missing_cwd.to_str(), &runner, &sink);
+    assert_eq!(failed.identity["worktree_id"], None, "a failed chdir must not run the lookup in the process checkout");
+    assert_eq!(failed.identity["mesh_workspace_id"], None);
+}

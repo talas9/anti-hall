@@ -206,13 +206,29 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
 /// held on an untrusted harness file). One op runs at most once per lookup closure (its first row, or its failure, is kept), so
 /// the several identity / role fields of one request that read the same op cost one host call.
 pub fn lookup<'a>(h: &'a Harness, table: &'a Table, env: &'a EnvMap, runner: &'a dyn Runner, sink: &'a dyn Sink) -> impl Fn(&str, &str) -> Option<Value> + 'a {
+    lookup_in(h, table, env, None, runner, sink)
+}
+
+/// The request environment a role / identity lookup runs with, when it differs from the caller's: the caller's own CLI path and
+/// worktree id (`[role] lookup_ignore_env`) never answer its role, so they are dropped and the trusted resolved CLI runs against
+/// the host. An isolated test keeps them (its lookup tests inject their CLI that way); a production process is never isolated.
+pub(crate) fn scrubbed_lookup_env(h: &Harness, env: &EnvMap, isolated: bool) -> Option<EnvMap> {
+    (!h.file.role.lookup_ignore_env.is_empty() && !isolated)
+        .then(|| env.iter().filter(|(k, _)| !h.file.role.lookup_ignore_env.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect())
+}
+
+/// [`lookup`] in the request's working directory, inherited by every identity and role op.
+pub fn lookup_in<'a>(h: &'a Harness, table: &'a Table, env: &'a EnvMap, cwd: Option<&str>, runner: &'a dyn Runner, sink: &'a dyn Sink) -> impl Fn(&str, &str) -> Option<Value> + 'a {
+    let cwd = cwd.map(str::to_string);
+    let scrubbed = scrubbed_lookup_env(h, env, crate::testkit::isolated());
     let rows: RefCell<BTreeMap<String, Option<Value>>> = RefCell::new(BTreeMap::new());
     move |op: &str, field: &str| {
+        let env = scrubbed.as_ref().unwrap_or(env);
         let row = rows
             .borrow_mut()
             .entry(op.to_string())
             .or_insert_with(|| {
-                let req = Request { op, args: BTreeMap::new(), passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: None, own_bin: false };
+                let req = Request { op, args: BTreeMap::new(), passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: cwd.clone(), own_bin: false };
                 let out = run(h, table, &req, runner, sink);
                 out.ok.then(|| out.rows.into_iter().next()).flatten()
             })

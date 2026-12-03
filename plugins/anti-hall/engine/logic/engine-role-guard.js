@@ -9,6 +9,12 @@ function decide(p, opts) {
   if (cmd.indexOf(ah.cfg('roles.engine_bin')) < 0) return 'allow';
   var role = roles.detect(p, opts && opts.host);
   var calls = roles.invocations(cmd);
+  // a harness that locks owner verbs against agents also refuses a call that assigns or unsets a variable the lookups read (the hook caller is an agent)
+  var hh = calls.length > 0 ? spawn.harness() : null;
+  if (hh !== null && hh.ownerAgentLock === true) {
+    var used = roles.guardedEnvUse(cmd);
+    if (used !== null) return { exact: { code: 2, out: text.blockJson(text.render(ah.cfg('mesh_write.roles_msg_env_refused'), { name: used })), err: '' } };
+  }
   for (var i = 0; i < calls.length; i++) {
     var why = roles.refusal(role, calls[i].verb, calls[i].args);
     if (why !== null) return { exact: { code: 2, out: text.blockJson(why), err: '' } };

@@ -3183,3 +3183,27 @@ value = "mm-warn-"
 [metric.mesh_read_peek_mismatch]
 doc = "Reads or peeks that returned no message while reporting a non-zero unread count (the #615 disagreement), by reason."
 value = { kind = "counter", unit = "reads", labels = ["reason"] }
+
+[mesh_write.roles_msg_agent_owner_lock]
+doc = "The refusal of an owner-level engine verb to an agent caller of a harness that locks owner verbs against agents (`[role] owner_agent_lock`, Orca) until a non-spoofable Primary proof exists; {verb} is filled in. The owner runs it from a plain terminal."
+value = "{verb} is an owner-level verb: under this harness every agent caller is refused it until a non-spoofable Primary proof exists. Run it yourself from a plain terminal."
+
+[mesh_write.roles_guarded_env]
+doc = "Variables an engine call under a harness with `owner_agent_lock` may not assign or unset inline (`NAME=x ah-engine ...`, `export`, `env`, `unset`, `env -u`): a name, or a prefix ending in `*`. They steer harness detection, the role lookup and the role guard itself, so an agent that sets them could forge a Primary."
+value = ["ANTIHALL_HARNESS", "DISABLE_ANTIHALL_*", "ORCA_*", "ANTIHALL_ROLE_GUARD"]
+
+[mesh_write.roles_msg_env_refused]
+doc = "The refusal of an engine call that assigns or unsets a guarded variable (`roles_guarded_env`); {name} is the variable."
+value = "refused: this engine call assigns or unsets {name}, which steers harness detection and the role guard. Run the engine with the environment you were given."
+
+[mesh_write.field_mailbox_handle]
+doc = "A descriptor's recorded mailbox handle (the Orca terminal handle or chat session id of the caller that registered it)."
+value = "mailboxHandle"
+
+[mesh_write.msg_pull_mailbox_mismatch]
+doc = "The refusal of an Orca pull whose caller's mailbox or workspace id is not the mailbox handle recorded in the target descriptor at register time; {id} is the target."
+value = "pull refused: the caller's mailbox does not match the mailbox handle recorded for {id} at register time (or none was recorded). Re-register the workspace from its own terminal."
+
+[mesh_write.native_harness]
+doc = "The harness whose pulls read a native mailbox bound to the caller (the one `native_message_op` binds and a pull refuses a foreign mailbox for)."
+value = "orca"
