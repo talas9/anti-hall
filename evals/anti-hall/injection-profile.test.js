@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const P = require('./injection-profile.js');
 
 const PLUGIN = path.join(__dirname, '..', '..', 'plugins', 'anti-hall');
@@ -38,6 +39,40 @@ test('normalise: paths, ISO timestamps, dates, epoch-ms', () => {
     assert.match(n, /at <TS> on <DATE> ms <EPOCH>/);
     assert.ok(!n.includes(home) && !n.includes(real));
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('normalise: missing descendants through an arbitrary symlink', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ip-symlink-'));
+  try {
+    const alias = path.join(home, 'alias');
+    fs.symlinkSync(home, alias, 'dir');
+    const cwd = path.join(alias, 'missing', 'work');
+    const root = path.join(alias, 'missing', 'plug');
+    const real = fs.realpathSync.native(home);
+    const n = P.normalise(path.join(real, 'missing', 'work', 'file') + ' ' +
+      path.join(real, 'missing', 'plug', 'file'), { home, cwd, root });
+    assert.equal(n, '<CWD>/file <ROOT>/file');
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('normalise: paths with TMPDIR=/tmp', () => {
+  const result = spawnSync(process.execPath, ['-e', `
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const P = require(${JSON.stringify(require.resolve('./injection-profile.js'))});
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ip-tmpdir-'));
+    try {
+      const cwd = path.join(home, 'missing', 'work');
+      const root = path.join(home, 'missing', 'plug');
+      const real = fs.realpathSync.native(home);
+      assert.equal(P.normalise(path.join(real, 'missing', 'work', 'file') + ' ' +
+        path.join(real, 'missing', 'plug', 'file'), { home, cwd, root }),
+        '<CWD>/file <ROOT>/file');
+    } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  `], { env: { ...process.env, TMPDIR: '/tmp' }, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
 });
 
 test('normalise: /private/var and /var forms of the same dir both collapse', () => {

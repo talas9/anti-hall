@@ -14,7 +14,7 @@ fn derive(script: &str, input: &Value) -> Option<Value> {
 }
 
 fn db(name: &str, with_hidden: bool) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("harness-record-{name}-{}", std::process::id()));
+    let dir = crate::common::testtmp::path(format!("harness-record-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("app.db");
     std::fs::remove_file(&path).ok();
