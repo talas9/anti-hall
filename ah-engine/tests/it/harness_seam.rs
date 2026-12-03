@@ -170,11 +170,13 @@ fn the_request_resolver_matches_todays_role_and_resolves_orca_only_when_active()
     let mut live = reg.clone();
     let o = live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
     o.file.harness.active = true;
+    // no known orca CLI here (#1166: the lookup runs the known location only, never the host's install from a test)
+    o.file.harness.bin.known_locations = vec![crate::common::testtmp::path(format!("ah-harness-no-orca-{}", std::process::id())).join("orca").display().to_string()];
     let r = for_request(&live, &orca_env);
     assert_eq!(r.name.as_deref(), Some("orca"));
     assert!(!r.is_child, "no op answers here (no orca CLI), so the Primary");
     assert_eq!(r.identity["session_id"].as_deref(), Some("s-1"));
-    assert_eq!(r.identity["project_key"], None, "an op-sourced field is absent: the orca CLI is not on this PATH, so the lookup op cannot run");
+    assert_eq!(r.identity["project_key"], None, "an op-sourced field is absent: no known orca CLI exists, so the lookup op cannot run");
     assert_eq!(r.identity["environment"].as_deref(), Some("local"), "set-but-empty means local (a chat), no op needed");
 }
 
@@ -201,6 +203,8 @@ fn harness_env_names_survive_the_capture_filter_and_resolve_through_the_lookup()
     let bindir = crate::common::testtmp::path(format!("ah-harness-env-{}", std::process::id()));
     std::fs::create_dir_all(&bindir).unwrap();
     std::fs::write(bindir.join("orca"), "").unwrap();
+    // the lookup runs the CLI at the harness's known location only (#1166)
+    live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.bin.known_locations = vec![bindir.join("orca").display().to_string()];
     // the names come from the harness files, not from request_env.allow: orca's are in no allowlist
     assert!(!defaults::list("request_env.allow").contains(&"ORCA_AGENT_SESSION_ID"));
     let env = RequestEnv::from_pairs([("ORCA_AGENT_SESSION_ID", "s-1"), ("ORCA_PAIRING_CODE", "secret"), ("PATH", bindir.to_str().unwrap()), ("HOME", "/nonexistent-home"), ("UNLISTED_NAME", "x")]);
@@ -253,6 +257,8 @@ fn the_role_and_identity_sites_honour_an_orca_chat_and_keep_devswarm_as_it_was()
     let bindir = crate::common::testtmp::path(format!("ah-harness-l3-{}", std::process::id()));
     std::fs::create_dir_all(&bindir).unwrap();
     std::fs::write(bindir.join("orca"), "").unwrap();
+    // the lookup runs the CLI at the harness's known location only (#1166)
+    live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.bin.known_locations = vec![bindir.join("orca").display().to_string()];
     let pairs = [("ORCA_AGENT_SESSION_ID", "s-1"), ("PATH", bindir.to_str().unwrap()), ("HOME", "/nonexistent-home")];
     let env = RequestEnv::from_pairs(pairs);
     let proc_of = |e: &RequestEnv| Proc {

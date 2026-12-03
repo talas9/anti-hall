@@ -9104,6 +9104,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `jev.what_read_requests` | `read the requests from stdin` |  |  | What the Jev `ask` command was doing when reading its stdin failed. |
 | `jev.what_read_texts` | `read the texts from stdin` |  |  | What the Jev `scrub` command was doing when reading its stdin failed. |
 
+### limits.toml / limits
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `limits.passwd_buf_bytes` | `16384` |  | bytes | Initial getpwuid_r buffer size when sysconf(_SC_GETPW_R_SIZE_MAX) reports no positive size. ERANGE retries grow the buffer up to limits.passwd_buf_cap_bytes. |
+| `limits.passwd_buf_cap_bytes` | `1048576` |  | bytes | Maximum getpwuid_r buffer allocation. The initial system or fallback size is capped here, and ERANGE retries double the allocation up to this cap before failing closed. |
+
 ### limits.toml / mem
 
 | Key | Default | Env override | Unit | What it is |
@@ -16188,6 +16195,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.layer_pristine` | `pristine` |  |  | The word of the pristine layer (engine/defaults.pristine/harness/). |
 | `harness.lkg_subdir` | `harness` |  |  | The subdirectory of the engine's last-known-good directory that keeps the last edited copy of each harness file that validated in full. |
 | `harness.logic_prefix` | `logic/harness/` |  |  | Where a harness derive script must live (relative to engine/); a [logic] path elsewhere is rejected. |
+| `harness.lookup_path` | `/usr/bin:/bin` |  |  | The PATH used by role / identity lookup ops (#1166). A script CLI interpreter (`#!/usr/bin/env bash`) resolves here. HOME is the account's passwd home and no request variable is forwarded to the process. The request cwd is caller-chosen and the lookup answers for it (#1173). The pinned binary remains account-writable, and its bundle seal and Team ID are not verified (#1174). |
 | `harness.notice_code` | `harness` |  |  | The event-log code of a harness notice. |
 | `harness.notice_disabled` | `harness {name}: off until its file is fixed: {detail}` |  |  | A harness file rejected with no copy to fall back to: that harness is off. Placeholders: {name}, {detail}. |
 | `harness.notice_event` | `harness_notice` |  |  | The event-log kind of a harness notice (a fallback or a disabled harness file). |

@@ -258,3 +258,17 @@ value = ["reason", "error"]
 doc = "How many times devswarm_parent.drift_cache_keys_max the per-file cwd cache may hold before it is emptied."
 value = 64
 min = 1
+
+[limits.passwd_buf_bytes]
+doc = "Initial getpwuid_r buffer size when sysconf(_SC_GETPW_R_SIZE_MAX) reports no positive size. ERANGE retries grow the buffer up to limits.passwd_buf_cap_bytes."
+value = 16384
+unit = "bytes"
+min = 1024
+max = 1048576
+
+[limits.passwd_buf_cap_bytes]
+doc = "Maximum getpwuid_r buffer allocation. The initial system or fallback size is capped here, and ERANGE retries double the allocation up to this cap before failing closed."
+value = 1048576
+unit = "bytes"
+min = 1024
+max = 16777216

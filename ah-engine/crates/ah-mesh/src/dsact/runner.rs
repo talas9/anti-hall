@@ -111,7 +111,7 @@ impl HostCall {
 
 /// Run `call` against harness `h` with `runner` (its own configured binary), writing one telemetry event to `sink`.
 pub fn host_op(h: &Harness, env: &EnvMap, call: &HostCall, runner: &dyn Runner, sink: &dyn tele::Sink) -> Outcome {
-    let req = op::Request { op: &call.op, args: call.args.clone(), passthrough: call.passthrough.clone(), caller: call.caller.clone(), env, cwd: call.cwd.clone(), own_bin: true };
+    let req = op::Request { op: &call.op, args: call.args.clone(), passthrough: call.passthrough.clone(), caller: call.caller.clone(), env, cwd: call.cwd.clone(), own_bin: true, known_bin_only: false };
     op::run(h, &Table::current(), &req, runner, sink)
 }
 

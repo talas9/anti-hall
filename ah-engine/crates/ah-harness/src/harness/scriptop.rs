@@ -251,7 +251,7 @@ pub fn run(reg: &Registry, env: &EnvMap, call: &Call<'_>, runner: &dyn Runner, s
             None => break,
         }
     }
-    let req = Request { op: op_name, args, passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: None, own_bin: false };
+    let req = Request { op: op_name, args, passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: None, own_bin: false, known_bin_only: false };
     let mut out = op::run(h, &table, &req, &bounded, sink);
     let truncated = out.capped || out.stderr_capped;
     // an answer cut short at the output cap, or rows that are not a real array, are no answer: normalized rows are never handed out first

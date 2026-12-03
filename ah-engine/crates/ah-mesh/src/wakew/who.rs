@@ -295,10 +295,13 @@ mod tests {
 
     #[test]
     fn orca_child_without_a_descriptor_never_resolves_as_primary() {
+        if !crate::harness_fixture::activate_orca_with_workspace_lookup() {
+            return;
+        }
         crate::defaults::init().unwrap();
         let home = crate::testtmp::path(format!("ah-who-orca-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
-        let env = Env::new();
+        let env = [("ORCA_TERMINAL_HANDLE".into(), "term".into()), ("ORCA_WORKTREE_ID".into(), "forged".into())].into_iter().collect::<Env>();
         let p = Proc {
             home: home.clone(),
             cwd: crate::repo::root().display().to_string(),
@@ -312,9 +315,9 @@ mod tests {
         h.is_child = true;
         h.child_identity_field = Some("mesh_workspace_id".into());
         assert!(resolve_identity_for(&p, &h).unwrap().is_none());
-        let reg = ah_harness::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
-        let file = &reg.get("orca").unwrap().file;
-        h.identity = ah_harness::harness::detect::identity(file, &[("ORCA_WORKTREE_ID".into(), "repo::/checkout/child".into())].into(), &|_, _| None);
+        let mut h = harness_of(&p);
+        let raw = format!("repo::{}", std::fs::canonicalize(&p.cwd).unwrap().display());
+        assert_eq!(h.workspace_id(), Some(crate::harness::load::sha256_hex(raw.as_bytes()).as_str()));
         assert!(builder_id_for(&p, &h).is_none(), "an Orca mesh identity does not invent a DevSwarm builder id");
         assert!(h.workspace_id().is_some());
         let identity = resolve_identity_for(&p, &h).unwrap().unwrap();

@@ -21,7 +21,7 @@ state_subdir = "orca"
 
 [harness.bin]
 name = "orca"
-env_override = "ORCA_CLI_COMMAND"    # set in chats; DELETED in macOS/Linux terminals (SRC assembly.ts:304) -> PATH lookup
+env_override = "ORCA_CLI_COMMAND"    # ordinary ops only; role and identity lookups use known_locations
 known_locations = ["/Applications/Orca.app/Contents/Resources/bin/orca"]
 # The bin is a bash wrapper. hcguard must guard its RESOLVED path (§2.4). UNVERIFIED: real-binary path behind the wrapper.
 # LIVE: the bin works with a stripped env (env -i HOME PATH USER) and from a cwd outside Orca -> usable from the daemon.
@@ -52,7 +52,10 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller until a non-spoofable Primary proof exists (a human in a plain terminal keeps them).
 owner_agent_lock = true
-# The role and identity lookups run the trusted resolved CLI against the host: a caller's own CLI path or worktree id never answers its role.
+# Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
+# The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
+# The pinned file remains writable by the account. The bundle seal and Team ID are not verified (#1174).
+# Ignore these direct identity env sources as well. Worktree identity comes from self.workspace.
 lookup_ignore_env = ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID"]
 child_identity_field = "mesh_workspace_id"
 child_when_any = [
