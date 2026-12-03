@@ -1118,10 +1118,26 @@ fn host_literal_ratchet() {
     ratchet_per_file("host_literal_baseline.txt", now, "host-orchestrator string literals in engine code");
 }
 
+/// The argument text (up to its first `)`) of every `Command::new(..)` that runs ONLY git: the literal `"git"`, or a setting whose default
+/// value is the literal `git` (checked in `defaults/*.toml`: slcfg, engine_currency, devswarm_recon, defect, statusline,
+/// codex_handover, setup, gitcache). Matched exactly, never by a substring: a generic spawn that merely mentions git (a script's
+/// program resolved through the git shim swap) is a non-git spawn and is counted.
+const GIT_ONLY_SPAWN_ARGS: &[&str] = &[
+    "\"git\"",
+    "&self.lim.git_binary",
+    "defaults::text(\"devswarm_recon.git_bin\"",
+    "defaults::text(\"setup.git_binary\"",
+    "defaults::text(\"engine_currency.git_program\"",
+    "defaults::text(\"defect.git_bin\"",
+    "defaults::text(\"statusline.git_bin\"",
+    "t(\"slcfg.git_program\"",
+    "defaults::text(\"codex_handover.git_binary\"",
+];
+
 #[test]
 fn non_git_spawn_ratchet() {
     let now = per_file_counts(|l| {
-        l.match_indices("Command::new(").filter(|(i, _)| !l[i + "Command::new(".len()..].split(')').next().unwrap_or("").to_ascii_lowercase().contains("git")).count()
+        l.match_indices("Command::new(").filter(|(i, _)| !GIT_ONLY_SPAWN_ARGS.contains(&l[i + "Command::new(".len()..].split(')').next().unwrap_or("").trim())).count()
     });
     ratchet_per_file("command_new_baseline.txt", now, "non-git Command::new sites in engine code");
 }
