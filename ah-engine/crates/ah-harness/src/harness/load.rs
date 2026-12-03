@@ -204,8 +204,15 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
         let rel = Path::new(defaults::text("harness.dir")).join(&file);
         let rel = rel.to_string_lossy();
         let edited_bytes = std::fs::read(edited.join(&file)).ok();
-        // the fill source and the last fallback layer: only a twin whose SHA the manifest commits to (a stale twin: no fill)
-        let twin_bytes = manifest.as_ref().and_then(|m| verified_twin_bytes(m, &rel));
+        // Unpinned shipped bytes are already the exact fill source. Reuse them without decoding every bundle on a healthy
+        // load. Pinned fallbacks retain their independently committed bytes; every edited file still needs a verified twin.
+        let twin_bytes = manifest.as_ref().and_then(|m| {
+            edited_bytes
+                .as_ref()
+                .filter(|bytes| !m.pinned_files().any(|path| path == rel.as_ref()) && m.matches(&rel, bytes))
+                .cloned()
+                .or_else(|| verified_twin_bytes(m, &rel))
+        });
         let twin_text = twin_bytes.as_ref().map(|b| String::from_utf8_lossy(b));
         let valid_twin = twin_text.as_deref().filter(|text| read_text(name, text).is_ok());
         let label = format!("{name}{ext}");

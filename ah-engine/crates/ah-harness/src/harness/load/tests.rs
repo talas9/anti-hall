@@ -168,6 +168,29 @@ fn a_pinned_harness_fallback_requires_the_manifest_sha() {
 }
 
 #[test]
+fn shipped_harness_bytes_still_fill_from_an_independently_pinned_twin() {
+    crate::defaults::init().unwrap();
+    let good = shipped_text("devswarm");
+    let start = good.find("[sources.app_builders]").unwrap();
+    let end = good[start..].find("[guards]").unwrap() + start;
+    let old = format!("{}{}", &good[..start], &good[end..]);
+    let r = root("pinned-shipped-fill", &[("devswarm", &old)], &[("devswarm", &good)]);
+    let path = defaults::Manifest::path(&r);
+    let rel = "harness/devswarm.toml";
+    let manifest = std::fs::read_to_string(&path).unwrap();
+    let mut lines: Vec<String> = manifest.lines().filter(|line| line.split_once("  ").map(|(_, name)| name) != Some(rel)).map(str::to_string).collect();
+    lines.push(format!("{}  {rel}", sha256_hex(old.as_bytes())));
+    lines.push(format!("{}  pristine/{rel}", sha256_hex(good.as_bytes())));
+    std::fs::write(path, lines.join("\n") + "\n").unwrap();
+    let reg = load_readonly(&r, None);
+    let h = reg.get("devswarm").unwrap();
+    assert_eq!(h.layer, Layer::Edited);
+    assert!(h.pristine_identical);
+    assert!(!h.fill.is_empty(), "the pinned twin supplies additive sections even when edited bytes match the shipped SHA");
+    assert!(h.file.sources.contains_key("app_builders"));
+}
+
+#[test]
 fn shipped_hash_trust_survives_missing_twins_and_rejects_matching_edited_twins() {
     crate::defaults::init().unwrap();
     let good = shipped_text("devswarm");
