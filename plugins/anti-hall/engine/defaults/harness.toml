@@ -455,6 +455,10 @@ value = "op {op}: output did not parse as {format}: {detail}; sample: {sample}"
 doc = "A rows path whose field is present but is not a list. Placeholders: {path}, {key}."
 value = "`{path}`: `{key}` is present but is not a list"
 
+[harness.err_row_not_object]
+doc = "A strict mapping whose rows list holds an element that is not an object (null, a number, a string, a list). Placeholders: {path}."
+value = "`{path}`: every row must be an object"
+
 [harness.err_ok_not_bool]
 doc = "A strict mapping whose ok_when field is missing or is not a JSON boolean. Placeholders: {path}."
 value = "`{path}`: `ok` must be a JSON boolean"

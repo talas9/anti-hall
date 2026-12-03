@@ -16127,6 +16127,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_passthrough` | `op {op}: passthrough arguments are not allowed for this op` |  |  | Passthrough arguments for an op the safety table does not allow them on. Placeholder: {op}. |
 | `harness.err_placeholder` | `{file}: op {op}: argv element {elem} mixes a placeholder with text (a placeho...` |  |  | An argv element that mixes a placeholder with text. Placeholders: {file}, {op}, {elem}. |
 | `harness.err_regex` | `{file}: {at}: bad regular expression: {detail}` |  |  | A regular expression that does not compile. Placeholders: {file}, {at}, {detail}. |
+| `harness.err_row_not_object` | ``{path}`: every row must be an object` |  |  | A strict mapping whose rows list holds an element that is not an object (null, a number, a string, a list). Placeholders: {path}. |
 | `harness.err_rows_not_list` | ``{path}`: `{key}` is present but is not a list` |  |  | A rows path whose field is present but is not a list. Placeholders: {path}, {key}. |
 | `harness.err_source` | `{file}: op {op}: parse source {source} is not a declared [sources] entry` |  |  | A sqlite parse that names no declared source. Placeholders: {file}, {op}, {source}. |
 | `harness.err_sql` | `source {source}: {detail}` |  |  | A source read that failed. Placeholders: {source}, {detail}. |
