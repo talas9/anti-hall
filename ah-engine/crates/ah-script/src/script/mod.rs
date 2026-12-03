@@ -460,6 +460,10 @@ fn lib_listing(d: &Path, ext: &str, ttl: std::time::Duration) -> LibListing {
             }
         }
     }
+    // Fresh diagnostic/fallback listings must not flush other directories' cached fingerprints.
+    if ttl.is_zero() {
+        return out;
+    }
     let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let m = g.get_or_insert_with(HashMap::new);
     m.retain(|_, (at, _)| at.elapsed() < ttl); // what outlived the interval is dead weight
@@ -483,12 +487,13 @@ fn lib_fingerprint_with_owner(ds: &[PathBuf], ext: &str, mut owner: std::collect
     let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
     let mut libs: std::collections::BTreeMap<String, (PathBuf, u64, u128)> = std::collections::BTreeMap::new();
     let shipped = shipped_logic_dir();
-    let allowed = release_lib_files();
+    let (allowed, from_inventory) = release_lib_files_with_source();
     owner.extend(allowed.iter().cloned());
     let mut stale: Vec<String> = Vec::new();
     // the shipped directory last, so an override of the same file name wins
     for d in ds.iter().rev() {
-        let mut listing = lib_listing(d, ext, ttl);
+        let listing_ttl = if !from_inventory && shipped.as_deref() == Some(d.as_path()) { std::time::Duration::ZERO } else { ttl };
+        let mut listing = lib_listing(d, ext, listing_ttl);
         if shipped.as_deref() != Some(d.as_path()) {
             // an override named after a module the plugin merged away would be evaluated in the shared context next to the merged files
             // and redeclare their top-level names: every scripted check would defer. Skip it, say so.
@@ -528,7 +533,8 @@ fn retired_lib_names(ext: &str, ttl: std::time::Duration) -> std::collections::B
     type Memo = Option<(Vec<(String, (PathBuf, u64, u128))>, std::collections::BTreeSet<String>)>;
     static MEMO: std::sync::Mutex<Memo> = std::sync::Mutex::new(None);
     let Some(shipped) = shipped_logic_dir() else { return Default::default() };
-    let allowed = release_lib_files();
+    let (allowed, from_inventory) = release_lib_files_with_source();
+    let ttl = if from_inventory { ttl } else { std::time::Duration::ZERO };
     let listing: LibListing = lib_listing(&shipped, ext, ttl).into_iter().filter(|(name, _)| allowed.contains(name)).collect();
     if let Some((fp, names)) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
         && *fp == listing
@@ -573,9 +579,13 @@ pub fn stale_lib_overrides(home: &str) -> Vec<(String, PathBuf)> {
 
 /// Names of shipped libraries committed by the release inventory, independent of editable defaults.
 pub fn release_lib_files() -> std::collections::BTreeSet<String> {
+    release_lib_files_with_source().0
+}
+
+fn release_lib_files_with_source() -> (std::collections::BTreeSet<String>, bool) {
     use crate::mem::{BoundedCache, Spec};
     static CACHE: std::sync::OnceLock<BoundedCache<PathBuf, std::collections::BTreeSet<String>>> = std::sync::OnceLock::new();
-    let Some(root) = defaults::root() else { return Default::default() };
+    let Some(root) = defaults::root() else { return (Default::default(), false) };
     let cache = CACHE.get_or_init(|| {
         BoundedCache::new(
             crate::mem::global(),
@@ -584,14 +594,14 @@ pub fn release_lib_files() -> std::collections::BTreeSet<String> {
         )
     });
     if let Some(files) = cache.get(&root) {
-        return files;
+        return (files, true);
     }
-    let files = release_lib_files_at(&root);
+    let (files, from_inventory) = release_lib_files_at(&root);
     let ttl = defaults::num("script.fingerprint_ttl_ms");
-    if ttl > 0 {
+    if from_inventory && ttl > 0 {
         cache.insert_with_ttl(root.clone(), files.clone(), library_set_bytes(&root, &files), Some(crate::health::now_ms().saturating_add(ttl)));
     }
-    files
+    (files, from_inventory)
 }
 
 fn library_set_bytes(path: &Path, files: &std::collections::BTreeSet<String>) -> usize {
@@ -600,21 +610,40 @@ fn library_set_bytes(path: &Path, files: &std::collections::BTreeSet<String>) ->
         + files.iter().map(|name| name.capacity() + std::mem::size_of::<(String, PathBuf)>()).sum::<usize>()
 }
 
-fn release_lib_files_at(root: &Path) -> std::collections::BTreeSet<String> {
+fn inventory_lib_files(root: &Path) -> std::io::Result<std::collections::BTreeSet<String>> {
     let prefix =
         Path::new(defaults::shipped("script.logic_dir").as_str().unwrap_or_default()).join(defaults::shipped("script.lib_dir").as_str().unwrap_or_default());
-    crate::release_inventory::read(root)
-        .unwrap_or_else(|error| {
-            crate::discard::note("script_release_inventory", &error.to_string());
-            Vec::new()
-        })
+    let files: std::collections::BTreeSet<String> = crate::release_inventory::read(root)?
         .into_iter()
         .filter_map(|path| {
             let relative = Path::new(&path).strip_prefix(&prefix).ok()?;
             (relative.components().count() == 1 && path.ends_with(defaults::shipped("script.ext").as_str().unwrap_or_default()))
                 .then(|| relative.to_string_lossy().into_owned())
         })
-        .collect()
+        .collect();
+    if files.is_empty() {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(files)
+}
+
+/// Fresh inventory failure for the doctor, even when the loader has a cached successful read.
+pub fn release_lib_inventory_problem() -> Option<String> {
+    defaults::root().and_then(|root| inventory_lib_files(&root).err()).map(|error| error.to_string())
+}
+
+fn release_lib_files_at(root: &Path) -> (std::collections::BTreeSet<String>, bool) {
+    match inventory_lib_files(root) {
+        Ok(files) => (files, true),
+        Err(error) => {
+            crate::discard::note("script_release_inventory", &error.to_string());
+            crate::obs::counters::advisory(defaults::text("script.lib_inventory_fallback_counter"), "fallback");
+            let logic = root.join(defaults::shipped("script.logic_dir").as_str().unwrap_or_default());
+            let ext = defaults::shipped("script.ext").as_str().unwrap_or_default();
+            // A fallback is never cached: an inventory repair is visible on the next call.
+            (lib_listing(&logic, ext, std::time::Duration::ZERO).into_iter().map(|(name, _)| name).collect(), false)
+        }
+    }
 }
 
 /// Library files absent from their release or owner inventory. Doctor reads a fresh listing.
@@ -1624,6 +1653,7 @@ mod stat_cache_tests {
 
     #[test]
     fn the_lib_allowlist_matches_the_release_and_filters_strays_in_any_directory() {
+        defaults::init().expect("the shipped plugin defaults initialize before root lookup");
         let allowed = release_lib_files();
         let shipped = shipped_logic_dir().unwrap();
         let actual: std::collections::BTreeSet<_> =
@@ -1644,6 +1674,31 @@ mod stat_cache_tests {
     }
 
     #[test]
+    fn bad_release_inventories_use_uncached_shipped_libraries_and_recover_immediately() {
+        let root = crate::tmpsweep::scratch("ah-inventory-fallback-", "release");
+        let prefix = Path::new(defaults::shipped("script.logic_dir").as_str().unwrap())
+            .join(defaults::shipped("script.lib_dir").as_str().unwrap());
+        let lib = root.join(&prefix);
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("fallback.js"), "var fallbackLoaded = true;").unwrap();
+        std::fs::write(lib.join("ignored.txt"), "not a library").unwrap();
+        let inventory = root.join(crate::release_inventory::relative_path());
+        std::fs::create_dir_all(inventory.parent().unwrap()).unwrap();
+        let expected = std::collections::BTreeSet::from(["fallback.js".to_string()]);
+        assert_eq!(release_lib_files_at(&root), (expected.clone(), false), "missing inventory falls back");
+        std::fs::create_dir(&inventory).unwrap();
+        assert_eq!(release_lib_files_at(&root), (expected.clone(), false), "unreadable inventory falls back");
+        std::fs::remove_dir(&inventory).unwrap();
+        for content in ["invalid json", "[]", r#"["skills/example.md"]"#] {
+            std::fs::write(&inventory, content).unwrap();
+            assert_eq!(release_lib_files_at(&root), (expected.clone(), false), "{content}");
+        }
+        let relative = prefix.join("fallback.js").to_string_lossy().into_owned();
+        std::fs::write(&inventory, serde_json::to_vec(&[relative]).unwrap()).unwrap();
+        assert_eq!(release_lib_files_at(&root), (expected, true), "a repaired inventory can be cached immediately");
+    }
+
+    #[test]
     fn lib_listings_of_two_homes_do_not_evict_each_other() {
         let ext = defaults::text("script.ext");
         let (a, b) = (crate::testtmp::path(format!("ah-liba-{}", std::process::id())), crate::testtmp::path(format!("ah-libb-{}", std::process::id())));
@@ -1657,6 +1712,7 @@ mod stat_cache_tests {
         let lb = lib_listing(&b, ext, ttl);
         // a file added to the first directory is hidden while its listing is fresh: the second directory's call did not replace it
         std::fs::write(a.join(defaults::text("script.lib_dir")).join(format!("added{ext}")), "y").unwrap();
+        assert_eq!(lib_listing(&b, ext, Duration::ZERO), lb, "a fresh listing must preserve other directories' TTLs");
         assert_eq!(lib_listing(&a, ext, ttl), la);
         assert_eq!(lib_listing(&b, ext, ttl), lb);
         assert_eq!(lib_listing(&a, ext, Duration::ZERO).len(), 2, "ttl 0 lists again and sees it");

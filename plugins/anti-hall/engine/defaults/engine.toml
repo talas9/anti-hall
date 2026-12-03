@@ -3068,3 +3068,7 @@ value = "plugin-update"
 [updater.missing_engine_warning]
 doc = "Warning when Node cache synchronization cannot run the native scoped install check."
 value = "native install check skipped: engine binary is absent"
+
+[updater.previous_cleanup_warning]
+doc = "Warning after cache activation succeeds but the previous tree cannot be cleaned up. Placeholder: why."
+value = "previous cache cleanup failed: {why}"

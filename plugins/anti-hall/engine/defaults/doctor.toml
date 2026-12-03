@@ -751,6 +751,10 @@ value = [
 doc = "Section heading."
 value = "Engine install"
 
+[doctor_msg.head_retired]
+doc = "Section heading for the read-only retained-file summary."
+value = "Retired files"
+
 [doctor_msg.head_state]
 doc = "Section heading."
 value = "State directory"
@@ -2718,7 +2722,7 @@ doc = "The regeneration error for a pristine entry larger than the configured bu
 value = "bundle entry {path}: exceeds {bytes} bytes"
 
 [doctor.install_check_flag]
-doc = "Run only the release inventory, defaults, library and scripted guard load checks that gate installation."
+doc = "Run only the release inventory, defaults, library and scripted guard load checks plus a guard handler probe that gate installation."
 value = "--install-check"
 
 [doctor_msg.head_install_scope]

@@ -714,3 +714,11 @@ value = "post-install doctor failed for {root}: {out}"
 [routine.install_check_sections]
 doc = "Settings copied by ah-regen into the release-owned bootstrap file used to verify an installation."
 value = ["install.doctor_args", "install.check_flag", "launcher.cli_doctor_verb", "routine.doctor_args", "routine.flag_force", "doctor.install_check_flag"]
+
+[routine.line_retired_usage]
+doc = "Read-only retained-file count and size in doctor and installation summaries. Placeholders: dir, files, bytes."
+value = "{dir}: {files} retained files, {bytes} bytes"
+
+[routine.line_retired_usage_failed]
+doc = "A retained-file summary could not be read. Placeholders: dir, why."
+value = "{dir}: retained-file summary unavailable: {why}"

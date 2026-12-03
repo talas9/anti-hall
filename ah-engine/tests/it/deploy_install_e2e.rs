@@ -198,3 +198,50 @@ fn public_install_rolls_back_a_broken_release_lib() {
     assert_eq!(std::fs::read(lab.root.join(lib)).unwrap(), before);
     assert_eq!(std::fs::read_to_string(lab.state.join("bin/ah-engine")).unwrap(), OLD_BINARY);
 }
+
+/// Exercise the legacy rollback entry point with the real native installer and a tree from before the scoped gate.
+#[test]
+fn legacy_live_rollback_installs_a_tree_without_the_release_check_file() {
+    let lab = Lab::new("legacy-rollback");
+    let kit = lab.home.join(".anti-hall/ah-engine-live");
+    let previous = kit.join("bundle.pre-update-1");
+    for bundle in [kit.join("bundle"), previous.clone()] {
+        copy_tree(&lab.source, &bundle.join("plugin"));
+        std::fs::copy(BIN, bundle.join("ah-engine")).unwrap();
+        std::fs::set_permissions(bundle.join("ah-engine"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    std::fs::create_dir_all(kit.join("state")).unwrap();
+    std::fs::write(kit.join("state/live.json"), "{}").unwrap();
+    std::fs::write(
+        kit.join("go-live.sh"),
+        "#!/bin/sh\nkit=$(dirname \"$0\")\nbin=$HOME/.anti-hall/ah-engine/bin/ah-engine\ncp \"$kit/bundle/ah-engine\" \"$bin.restored\" && chmod +x \"$bin.restored\" && mv \"$bin.restored\" \"$bin\"\n",
+    ).unwrap();
+    std::fs::rename(previous.join("plugin/engine/install-check.toml"), lab.top.join("new-release-check.toml")).unwrap();
+    // A pre-PR tree declares the full doctor command its binary understands.
+    let routine = previous.join("plugin/engine/defaults/routine.toml");
+    let text = std::fs::read_to_string(&routine)
+        .unwrap()
+        .replace("value = [\"doctor\", \"--install-check\", \"--plugin-root\", \"{root}\"]", "value = [\"doctor\", \"--check\"]");
+    assert!(text.contains("value = [\"doctor\", \"--check\"]"));
+    std::fs::write(routine, text).unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let environment = lab.command();
+    let mut command = Command::new("sh");
+    command
+        .envs(environment.get_envs().filter_map(|(key, value)| value.map(|value| (key, value))))
+        .env_remove("AH_ENGINE_NOSPAWN")
+        .env_remove("ANTIHALL_JEV")
+        .env_remove("CLAUDE_PLUGIN_OPTION_JEV_VERCEL_API_KEY")
+        .current_dir(&lab.top);
+    let output = command
+        .arg(repo.join("plugins/anti-hall-node/legacy-sh/ah-update.sh"))
+        .arg("--config")
+        .arg(repo.join("plugins/anti-hall-node/legacy-sh/ah-update.toml"))
+        .args(["--rollback", "--yes", "--no-restart"])
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success(), "{text}");
+    assert!(!lab.root.join("engine/install-check.toml").exists(), "{text}");
+    assert_eq!(std::fs::read(lab.state.join("bin/ah-engine")).unwrap(), std::fs::read(BIN).unwrap());
+}

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { syncCache } = require('../../plugins/anti-hall-node/skills/update/scripts/update.js');
+const { syncCache, renderHuman } = require('../../plugins/anti-hall-node/skills/update/scripts/update.js');
 
 function fixture(t) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-cache-sync-'));
@@ -18,6 +18,7 @@ function fixture(t) {
   fs.mkdirSync(path.join(paths.pluginSrcDir, 'engine/logic/lib'), { recursive: true });
   fs.writeFileSync(path.join(paths.pluginSrcDir, 'engine/defaults/engine.toml'), '[env.dir]\nvalue = \"AH_CACHE_TEST_STATE\"\n[rollback.bin_dir]\nvalue = \"bin\"\n[install.member_engine]\nvalue = \"ah-engine\"\n[updater.retired_label]\nvalue = \"plugin-update\"\n[updater.missing_engine_warning]\nvalue = \"native install check skipped: engine binary is absent\"\n[updater.owner_paths]\nvalue = ["engine/defaults", "web.toml"]\n[updater.defaults_path]\nvalue = "engine/defaults"\n[updater.defaults_manifest]\nvalue = "engine/defaults.pristine/index.sha256"\n');
   fs.writeFileSync(path.join(paths.pluginSrcDir, 'engine/defaults/routine.toml'), '[routine.retired_dir]\nvalue = \"retired\"\n[routine.release_owned_trees]\nvalue = ["engine/logic", "engine/defaults.pristine"]\n');
+  fs.appendFileSync(path.join(paths.pluginSrcDir, 'engine/defaults/routine.toml'), '[routine.line_retired_usage]\nvalue = "{dir}: {files} retained files, {bytes} bytes"\n[routine.line_retired_usage_failed]\nvalue = "{dir}: retained-file summary unavailable: {why}"\n');
   fs.writeFileSync(path.join(paths.pluginSrcDir, 'engine/logic/lib/current.js'), 'current');
   fs.writeFileSync(path.join(paths.pluginSrcDir, 'engine/install-check.toml'), '[install.doctor_args]\nvalue = [\"doctor\", \"--install-check\"]\n');
   return paths;
@@ -37,6 +38,8 @@ test('same-version cache repair removes dropped release files and retains owner 
   assert.equal(fs.readFileSync(path.join(installed, 'engine/defaults/local.toml'), 'utf8'), 'owner edits');
   assert.equal(fs.readFileSync(path.join(installed, 'web.toml'), 'utf8'), 'owner web');
   assert.equal(fs.existsSync(path.join(result.retired, 'engine/logic/lib/dropped.js')), true);
+  assert.equal(result.retiredUsage.files, 1);
+  assert.equal(result.retiredUsage.bytes, Buffer.byteLength('throw new Error("stale")'));
   assert.equal(fs.readdirSync(paths.cacheRoot).some((name) => name.endsWith('.previous')), false);
 });
 
@@ -173,4 +176,36 @@ test('cache verification uses release arguments despite preserved old defaults',
   fs.writeFileSync(bin, '#!/bin/sh\n[ "$1 $2" = "doctor --install-check" ]\n', { mode: 0o755 });
   const result = syncCache(paths, '1.0.0');
   assert.equal(result.synced, true, result.reason);
+});
+
+
+test('cleanup failure after activation reports a successful sync with a warning', (t) => {
+  const paths = fixture(t);
+  const installed = path.join(paths.cacheRoot, '1.0.0');
+  fs.cpSync(paths.pluginSrcDir, installed, { recursive: true });
+  fs.writeFileSync(path.join(installed, 'engine/logic/lib/current.js'), 'previous');
+  fs.appendFileSync(path.join(paths.pluginSrcDir, 'engine/defaults/engine.toml'), '[updater.previous_cleanup_warning]\nvalue = "previous cache cleanup failed: {why}"\n');
+  const broken = Object.create(fs);
+  broken.rmSync = () => { throw new Error('injected cleanup failure'); };
+  const result = syncCache(paths, '1.0.0', broken, () => {});
+  assert.equal(result.synced, true, result.reason);
+  assert.match(result.warnings.join('\n'), /injected cleanup failure/);
+  assert.equal(fs.readFileSync(path.join(installed, 'engine/logic/lib/current.js'), 'utf8'), 'current');
+  assert.equal(fs.readdirSync(paths.cacheRoot).some((name) => name.endsWith('.previous')), true);
+});
+
+
+test('retired summary uses the release template and counts dangling links without following them', (t) => {
+  const paths = fixture(t);
+  const routine = path.join(paths.pluginSrcDir, 'engine/defaults/routine.toml');
+  fs.writeFileSync(routine, fs.readFileSync(routine, 'utf8').replace('{dir}: {files} retained files, {bytes} bytes', 'kept {files} / {bytes} at {dir}'));
+  const retired = path.join(process.env.AH_CACHE_TEST_STATE, 'retired');
+  fs.mkdirSync(retired, { recursive: true });
+  fs.symlinkSync('missing\n', path.join(retired, 'owner-link'));
+  const result = syncCache(paths, '1.0.0', undefined, () => {});
+  assert.equal(result.synced, true, result.reason);
+  assert.equal(result.retiredUsage.files, 1);
+  assert.equal(result.retiredUsage.bytes, Buffer.byteLength('missing\n'));
+  assert.match(renderHuman({ retiredUsage: result.retiredUsage }, ''), /kept 1 \/ 8 at /);
+  assert.equal(fs.readlinkSync(path.join(retired, 'owner-link')), 'missing\n');
 });

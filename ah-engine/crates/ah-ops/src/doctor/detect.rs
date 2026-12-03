@@ -225,13 +225,25 @@ pub fn stale_lib_overrides_section(doc: &mut Doc, ctx: &Ctx) {
     let stale = crate::script::stale_lib_overrides(&ctx.home);
     let unlisted = crate::script::unlisted_lib_files(&ctx.home);
     let missing = crate::script::missing_lib_files(&ctx.home);
-    if stale.is_empty() && unlisted.is_empty() && missing.is_empty() {
+    let inventory_problem = crate::script::release_lib_inventory_problem();
+    if stale.is_empty() && unlisted.is_empty() && missing.is_empty() && inventory_problem.is_none() {
         return;
     }
     let shipped = crate::script::shipped_lib_names();
     doc.head(defaults::text("doctor_msg.head_stale_lib"));
+    if let Some(error) = inventory_problem {
+        doc.warnl(defaults::render("doctor_msg.lib_inventory_fallback", &[("error", &error)]));
+    }
+    let release_dir = defaults::root().map(|root| {
+        root.join(defaults::shipped("script.logic_dir").as_str().unwrap_or_default()).join(defaults::shipped("script.lib_dir").as_str().unwrap_or_default())
+    });
     for (_, path) in missing {
-        doc.bad(defaults::render("doctor_msg.missing_lib", &[("path", &path.to_string_lossy())]));
+        let message = defaults::render("doctor_msg.missing_lib", &[("path", &path.to_string_lossy())]);
+        if path.parent() == release_dir.as_deref() {
+            doc.bad(message);
+        } else {
+            doc.warnl(message);
+        }
     }
     for (_, path) in &stale {
         doc.warnl(defaults::render("doctor_msg.stale_lib", &[("path", &path.to_string_lossy()), ("shipped", &shipped)]));

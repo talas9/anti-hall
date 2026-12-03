@@ -2094,10 +2094,10 @@ fn missing_configured_owner_lib_is_named_by_both_doctor_modes() {
     sc.own_release();
     sc.put(".anti-hall/settings.json", br#"{"script":{"owner_lib_files":["99-missing-owner.js"]}}"#);
     let scoped = sc.doctor_raw(&["--install-check"]);
-    assert_ne!(scoped.code, 0, "{}\n{}", scoped.text, scoped.err);
-    scoped.has("bad", &["99-missing-owner.js", "missing", "not loaded"]);
+    assert_eq!(scoped.code, 0, "{}\n{}", scoped.text, scoped.err);
+    scoped.has("warn", &["99-missing-owner.js", "missing", "not loaded"]);
     let full = sc.doctor(&[]);
-    full.has("bad", &["99-missing-owner.js", "missing", "not loaded"]);
+    full.has("warn", &["99-missing-owner.js", "missing", "not loaded"]);
 }
 
 #[test]
@@ -2113,4 +2113,108 @@ fn install_check_leaves_state_and_unmigrated_owner_libs_alone() {
     assert_eq!(fs::read(owner).unwrap(), before);
     let entries: Vec<_> = fs::read_dir(sc.home.join(".anti-hall")).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(entries, ["logic"], "scoped verification persisted migration or engine state");
+}
+
+/// Inventory loss keeps shared libraries available to a real guard call and remains visible in doctor.
+#[test]
+fn a_missing_release_inventory_still_loads_libraries_and_decides_a_guard() {
+    let mut sc = Sc::new();
+    sc.own_release();
+    let inventory = sc.plugin.join("engine/release-inventory.json");
+    fs::remove_file(inventory).unwrap();
+    let marker = sc.plugin.join("engine/logic/lib/80-fallback.js");
+    fs::write(marker, "var fallbackReleaseMarker = 'release fallback loaded';").unwrap();
+    fs::write(sc.plugin.join("engine/logic/ship-it-guard.js"), "function decide() { return { block: fallbackReleaseMarker + '; ' + typeof ahNull }; }")
+        .unwrap();
+    let mut command = Command::new(BIN);
+    command.args(["check", "ship-it-guard"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    sc.env(&mut command);
+    command.env("AH_ENGINE_NOSPAWN", "1");
+    let mut child = command.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(
+            serde_json::json!({"hook_event_name":"PreToolUse","tool_name":"Write","session_id":"inventory-fallback","cwd":sc.cwd,"tool_input":{"file_path":"example.rs","content":"example"}})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let text = format!("{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.status.code(), Some(2), "{text}");
+    assert!(text.contains("release fallback loaded; function"), "{text}");
+    let mut command = Command::new(BIN);
+    command.args(["check", "git"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    sc.env(&mut command);
+    command.env("AH_ENGINE_NOSPAWN", "1");
+    let mut child = command.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(
+        serde_json::json!({"hook_event_name":"PreToolUse","tool_name":"Bash","session_id":"inventory-fallback-git","cwd":sc.cwd,"tool_input":{"command":"git push --force origin main"}})
+            .to_string().as_bytes(),
+    ).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{error}");
+    assert!(error.contains("git safety: a force push was stopped."), "{error}");
+    let doctor = sc.doctor(&[]);
+    doctor.has("warn", &["Release library inventory unavailable", "loading every shipped library", "without caching"]);
+}
+
+#[test]
+fn install_check_warns_for_missing_migrated_owner_lib() {
+    let mut sc = Sc::new();
+    sc.own_release();
+    sc.put(".anti-hall/owner-lib-files.json", br#"{"owner_lib_files":["99-missing-migrated.js"]}"#);
+    let scoped = sc.doctor_raw(&["--install-check"]);
+    assert_eq!(scoped.code, 0, "{}\n{}", scoped.text, scoped.err);
+    scoped.has("warn", &["99-missing-migrated.js", "missing", "not loaded"]);
+}
+
+#[test]
+fn install_check_rejects_a_library_that_throws_only_when_a_guard_calls_it() {
+    let mut sc = Sc::new();
+    sc.own_release();
+    let path = sc.plugin.join("engine/logic/lib/60-guards.js");
+    let mut library = fs::read_to_string(&path).unwrap();
+    library.push_str("\nfunction installHandlerFailure() { throw new Error('install handler library failed'); }\n");
+    fs::write(path, library).unwrap();
+    fs::write(sc.plugin.join("engine/logic/git.js"), "function decide() { return installHandlerFailure(); }").unwrap();
+    let out = sc.doctor_raw(&["--install-check"]);
+    assert_ne!(out.code, 0, "{}\n{}", out.text, out.err);
+    out.has("ok", &["Loaded shared libraries"]);
+    out.has("ok", &["Loaded git"]);
+    out.has("bad", &["guard handler probe", "install handler library failed"]);
+}
+
+#[test]
+fn install_handler_probe_accepts_a_quoted_and_backslash_home() {
+    let mut sc = Sc::new();
+    sc.own_release();
+    sc.home = sc.home.join("quoted\"home\\directory");
+    fs::create_dir_all(&sc.home).unwrap();
+    let out = sc.doctor_raw(&["--install-check"]);
+    assert_eq!(out.code, 0, "{}\n{}", out.text, out.err);
+    out.has("ok", &["guard handler probe"]);
+}
+
+#[test]
+fn install_handler_probe_preserves_an_absolute_engine_state_override() {
+    let mut sc = Sc::new();
+    sc.own_release();
+    let state = sc.root.join("absolute-engine-state");
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("sentinel"), "owner state").unwrap();
+    let mut command = Command::new(BIN);
+    command.args(["doctor", "--install-check"]);
+    sc.env(&mut command);
+    command.env("AH_ENGINE_DIR", &state);
+    let out = sc.finish(command);
+    assert_eq!(out.code, 0, "{}\n{}", out.text, out.err);
+    out.has("ok", &["guard handler probe"]);
+    assert!(!sc.home.join(".anti-hall").exists());
+    let entries: Vec<_> = fs::read_dir(&state).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(entries, ["sentinel"]);
+    assert_eq!(fs::read_to_string(state.join("sentinel")).unwrap(), "owner state");
 }

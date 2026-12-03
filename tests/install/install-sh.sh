@@ -72,17 +72,33 @@ t_hook_mode_hands_the_call_to_an_installed_client() {
 }
 t_download_installs_both_binaries() {
   newhome dl; write_lock "$good"
+  mkdir -p "$st/retired/previous"
+  printf 'user work' >"$st/retired/previous/owner.txt"
+  target=$(printf 'missing\n.'); target=${target%.}
+  ln -s "$target" "$st/retired/previous/owner-link"
   # Reproduce an owner-preserved engine.toml predating the new install flag.
   cp "$plug/engine/defaults/engine.toml" "$tmp/release-engine.toml"
   awk '$0 == "[install.check_flag]" { skip = 1; next } skip && /^\[/ { skip = 0 } !skip { print }' "$tmp/release-engine.toml" >"$plug/engine/defaults/engine.toml"
   out=$(env_t sh "$plug/hooks/install.sh" --download 2>&1); rc=$?
   [ "$rc" = 0 ] && printf '%s' "$out" | grep -q "installed ah-engine $ver" || return 1
+  printf '%s' "$out" | grep -q '2 retained files, 17 bytes' || return 1
+  [ "$(cat "$st/retired/previous/owner.txt")" = 'user work' ] || return 1
+  [ -L "$st/retired/previous/owner-link" ] || return 1
   [ "$("$st/bin/ah-engine")" = "$ver" ] && [ -x "$st/bin/ah-hook" ] || return 1
   set -- $(cat "$st/bootstrap.installed")
   [ "$1 $2" = "$ver $good" ] && [ "$3" = "$(sha "$st/bin/ah-engine")" ] && [ "$4" = "$(sha "$st/bin/ah-hook")" ] || return 1
   cp "$tmp/release-engine.toml" "$plug/engine/defaults/engine.toml"
   grep -q '^doctor --install-check$' "$HOME/engine-checks" || return 1
   grep -q 'integrity record' "$HOME/hook-calls"   # the new client was asked to record the expected sha256
+}
+t_download_counts_a_dangling_retired_root_without_following_it() {
+  newhome retiredlink; write_lock "$good"
+  mkdir -p "$st"
+  ln -s absent "$st/retired"
+  out=$(env_t sh "$plug/hooks/install.sh" --download 2>&1); rc=$?
+  [ "$rc" = 0 ] || return 1
+  printf '%s' "$out" | grep -q '1 retained files, 6 bytes' || return 1
+  [ -L "$st/retired" ] && [ "$(readlink "$st/retired")" = absent ]
 }
 t_download_restores_binaries_and_marker_when_doctor_fails() {
   newhome doctorfail; mkdir -p "$st/bin"
@@ -403,6 +419,7 @@ check t_hook_mode_opt_in_installs_on_session_start t_hook_mode_opt_in_installs_o
 check t_hook_mode_setting_opt_in t_hook_mode_setting_opt_in
 check t_hook_mode_hands_the_call_to_an_installed_client t_hook_mode_hands_the_call_to_an_installed_client
 check t_download_installs_both_binaries t_download_installs_both_binaries
+check t_download_counts_a_dangling_retired_root_without_following_it t_download_counts_a_dangling_retired_root_without_following_it
 check t_download_refuses_a_wrong_sha t_download_refuses_a_wrong_sha
 check t_download_restores_binaries_and_marker_when_doctor_fails t_download_restores_binaries_and_marker_when_doctor_fails
 check t_download_leaves_an_unmanaged_engine_alone t_download_leaves_an_unmanaged_engine_alone

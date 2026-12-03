@@ -431,6 +431,7 @@ fn live_release_drops_old_files_and_preserves_owner_edits() {
         std::fs::write(old.join("engine/logic/lib/dropped.js"), "old").unwrap();
         std::fs::create_dir_all(old.join("engine/logic/replaced")).unwrap();
         std::fs::write(old.join("engine/logic/replaced/user.txt"), "user content").unwrap();
+        std::fs::write(old.join("engine/logic/expanded"), "owner file").unwrap();
         std::os::unix::fs::symlink("dropped.js", old.join("engine/logic/lib/user-link.js"))
             .unwrap();
         std::fs::write(old.join("engine/defaults/owner.toml"), "owner edit").unwrap();
@@ -492,6 +493,8 @@ fn live_release_drops_old_files_and_preserves_owner_edits() {
         std::fs::write(src.join("engine/defaults/unchanged.toml"), "new release").unwrap();
         std::fs::write(src.join("engine/logic/lib/current.js"), "current").unwrap();
         std::fs::write(src.join("engine/logic/replaced"), "new release file").unwrap();
+        std::fs::create_dir_all(src.join("engine/logic/expanded")).unwrap();
+        std::fs::write(src.join("engine/logic/expanded/new.js"), "new release child").unwrap();
         std::fs::write(src.join("web.toml"), "release web").unwrap();
         std::fs::write(src.join("local-notes.txt"), "release placeholder").unwrap();
         std::fs::write(src.join("engine/logic/local.bak"), "release backup").unwrap();
@@ -544,6 +547,16 @@ fn live_release_drops_old_files_and_preserves_owner_edits() {
             .find(|path| path.exists())
             .expect("directory replaced by file is retained");
         assert_eq!(std::fs::read_to_string(saved_dir).unwrap(), "user content");
+        let saved_file = std::fs::read_dir(&retired)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("engine/logic/expanded"))
+            .find(|path| path.is_file())
+            .expect("file replaced by directory is retained");
+        assert_eq!(std::fs::read_to_string(saved_file).unwrap(), "owner file");
+        assert_eq!(std::fs::read_to_string(old.join("engine/logic/expanded/new.js")).unwrap(), "new release child");
+        assert_eq!(std::fs::read_dir(&retired).unwrap().count(), 1);
+        assert!(out.contains("retained files,") && out.contains("bytes"), "{out}");
         let saved_link = std::fs::read_dir(&retired)
             .unwrap()
             .filter_map(Result::ok)

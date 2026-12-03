@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-script_shared.toml	8390	58dba6f51d13e50b117c02c6c848045b579273000ed51f3c36c7925966ae269d
+script_shared.toml	10245	1512d57238512f7cf6f9602e3d4db12c71795f67571c17cefe0c2bc8d5bf1e77
 # Shared-include settings (a script compiled once per worker interpreter instead of once per check) and their metrics.
 # Kept in its own file so the pinned pristine script.toml / telemetry.toml stay at their released bytes; this file is
 # mirrored byte for byte in defaults.pristine/, so the failover copy carries the same required keys.
@@ -124,6 +124,47 @@ max = 100
 doc = "Most directory/root inventories kept by each library inventory cache. Expired entries are not returned."
 value = 128
 min = 1
+
+[script.install_lib_label]
+doc = "The install check label for the shared script libraries."
+value = "shared libraries"
+
+[script.msg_install_runtime]
+doc = "Install check failure when a script interpreter could not be created."
+value = "cannot create script runtime"
+
+[script.install_load_limit_ms]
+doc = "CPU-time allowance in milliseconds for loading the libraries or running one scripted guard in the install check."
+value = 10000
+min = 1
+
+[script.install_shipped_lib_label]
+doc = "The install check label for release libraries loaded independently of owner overrides."
+value = "shipped libraries"
+
+[script.lib_inventory_fallback_counter]
+doc = "Advisory counter for uncached shipped-library directory fallback after an unreadable, invalid or empty release library inventory."
+value = "script_release_inventory"
+
+[doctor_msg.lib_inventory_fallback]
+doc = "The release inventory cannot supply shipped libraries, so guards load every shipped library directly until the inventory is repaired. Placeholder: {error}."
+value = "Release library inventory unavailable ({error}); loading every shipped library directly without caching the fallback. Repair the release inventory."
+
+[script.install_probe_check]
+doc = "Scripted guard whose handler must block the routine probe payload during scoped install verification."
+value = "git"
+
+[script.install_probe_label]
+doc = "The scoped install check label for a real guard handler decision."
+value = "guard handler probe"
+
+[script.msg_install_probe]
+doc = "Scoped install verification failure when the guard handler does not block the routine probe."
+value = "guard handler did not block the install probe"
+
+[script.install_probe_home_prefix]
+doc = "Prefix of the private temporary HOME used only for the install handler probe. Its synthetic block details never write into owner state."
+value = "ah-install-probe-"
 |AH-END
 |AH-ENTRY-0
 session.toml	19216	c064af95a9b8551cf8a0c39e3e518fc0ec0844e301109ba5a7a88c3eaf46061e

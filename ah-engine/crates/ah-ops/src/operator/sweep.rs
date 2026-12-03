@@ -296,6 +296,34 @@ pub fn for_doctor(dry: bool, say: &mut dyn FnMut(String)) -> Outcome {
     run(tree.as_deref(), &roots, dry, false, say)
 }
 
+/// Count retained files and their bytes without following symlinks or changing the archive.
+pub fn retained_usage(dir: &Path) -> std::io::Result<(u64, u64)> {
+    let meta = match std::fs::symlink_metadata(dir) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0)),
+        Err(error) => return Err(error),
+    };
+    if !meta.is_dir() {
+        return Ok((1, meta.len()));
+    }
+    let mut total = (0, 0);
+    for entry in std::fs::read_dir(dir)? {
+        let (files, bytes) = retained_usage(&entry?.path())?;
+        total.0 += files;
+        total.1 += bytes;
+    }
+    Ok(total)
+}
+
+/// Read-only summary shared by doctor and the installation routine.
+pub fn retained_summary(state: &Path) -> String {
+    let dir = state.join(defaults::text("routine.retired_dir"));
+    match retained_usage(&dir) {
+        Ok((files, bytes)) => defaults::render("routine.line_retired_usage", &[("dir", &dir.display()), ("files", &files), ("bytes", &bytes)]),
+        Err(error) => defaults::render("routine.line_retired_usage_failed", &[("dir", &dir.display()), ("why", &error)]),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,6 +346,17 @@ mod tests {
         std::fs::write(&from, "must survive failure").unwrap();
         assert!(move_aside(&from, &to.join("cannot-create-under-file")).is_err());
         assert_eq!(std::fs::read_to_string(&from).unwrap(), "must survive failure");
+    }
+
+    #[test]
+    fn retained_usage_counts_files_without_following_links_or_modifying_them() {
+        let dir = crate::testtmp::path(format!("ah-retired-usage-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("nested")).unwrap();
+        std::fs::write(dir.join("nested/user.txt"), "owner work").unwrap();
+        std::os::unix::fs::symlink("nested", dir.join("link")).unwrap();
+        assert_eq!(retained_usage(&dir).unwrap(), (2, 16));
+        assert_eq!(std::fs::read_to_string(dir.join("nested/user.txt")).unwrap(), "owner work");
+        assert_eq!(retained_usage(&dir.join("absent")).unwrap(), (0, 0));
     }
 
     #[test]

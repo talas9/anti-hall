@@ -901,6 +901,9 @@ pub fn run(
         // keeps the automatic form from fetching the archive again at every session
         return r.failed("not_replaceable");
     }
+    if r.verbose {
+        crate::util::say(&crate::util::retained_summary(s, state));
+    }
     r.rec(
         "installed",
         &[

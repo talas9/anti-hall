@@ -39,8 +39,7 @@ auto_interval_s = 86400
 launcher_bin = "hooks/ah-hook"
 launcher_selftest_timeout_s = 20
 
-# Verification arguments and owner paths shared with the native updater's contract.
-doctor_args = "doctor --install-check"
+# Owner paths shared with the native updater's contract.
 owner_paths = "engine/defaults web.toml"
 
 # The native routine inventories and verifies the actual registered plugin roots.

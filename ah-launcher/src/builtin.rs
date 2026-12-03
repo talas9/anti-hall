@@ -55,6 +55,8 @@ pub const NUMS: &[(&str, u64)] = &[
 
 pub const STRS: &[(&str, &str)] = &[
     ("routine.retired_dir", "retired"),
+    ("routine.line_retired_usage", "{dir}: {files} retained files, {bytes} bytes"),
+    ("routine.line_retired_usage_failed", "{dir}: retained-file summary unavailable: {why}"),
     ("routine.retired_name", "{ts}-{label}"),
     ("updater.retired_label", "plugin-update"),
     ("updater.live_deploy_prefix", "launcher-deploy."),

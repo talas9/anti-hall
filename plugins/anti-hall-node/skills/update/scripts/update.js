@@ -383,6 +383,29 @@ function syncCache(paths, newVersion, fsImpl, verify) {
     const value = (key) => configValue('engine.toml', key);
     const state = process.env[value('env.dir')] || path.join(os.homedir(), value('paths.base_dir'), value('paths.state_dir'));
     const warnings = [];
+    const retainedSummary = () => {
+      const directory = path.join(state, configValue('routine.toml', 'routine.retired_dir'));
+      const usage = (entry) => {
+        const meta = f.lstatSync(entry);
+        if (!meta.isDirectory()) return { files: 1, bytes: meta.size };
+        return f.readdirSync(entry).reduce((total, name) => {
+          const item = usage(path.join(entry, name));
+          return { files: total.files + item.files, bytes: total.bytes + item.bytes };
+        }, { files: 0, bytes: 0 });
+      };
+      const summary = (counts) => ({
+        directory,
+        ...counts,
+        summary: configValue('routine.toml', 'routine.line_retired_usage')
+          .replace('{dir}', directory).replace('{files}', counts.files).replace('{bytes}', counts.bytes),
+      });
+      try { return summary(usage(directory)); }
+      catch (e) {
+        if (e.code === 'ENOENT') return summary({ files: 0, bytes: 0 });
+        warnings.push(configValue('routine.toml', 'routine.line_retired_usage_failed').replace('{dir}', directory).replace('{why}', e.message));
+        return { directory, error: e.message };
+      }
+    };
     const doctor = verify || ((root) => {
       const engine = path.join(state, value('rollback.bin_dir'), value('install.member_engine'));
       try { f.statSync(engine); }
@@ -426,7 +449,7 @@ function syncCache(paths, newVersion, fsImpl, verify) {
     const changed = shipped.filter((name) => (!under(name, owner) || !installed.includes(name) || unchangedDefault(name)) && (!installed.includes(name) || !same(paths.pluginSrcDir, target, name)));
     if (installed.length && !extra.length && !changed.length) {
       doctor(target);
-      return { synced: false, reason: 'cache already has verified ' + newVersion, extraFiles: [], warnings };
+      return { synced: false, reason: 'cache already has verified ' + newVersion, extraFiles: [], retiredUsage: retainedSummary(), warnings };
     }
     stage = f.mkdtempSync(target + '.');
     f.cpSync(paths.pluginSrcDir, stage, { recursive: true, verbatimSymlinks: true });
@@ -460,8 +483,11 @@ function syncCache(paths, newVersion, fsImpl, verify) {
     }
     try { f.renameSync(stage, target); }
     catch (e) { if (previous) f.renameSync(previous, target); throw e; }
-    if (previous) f.rmSync(previous, { recursive: true });
-    return { synced: true, reason: 'verified ' + newVersion, extraFiles: extra, retired, warnings };
+    if (previous) {
+      try { f.rmSync(previous, { recursive: true }); }
+      catch (e) { warnings.push(value('updater.previous_cleanup_warning').replace('{why}', e && e.message)); }
+    }
+    return { synced: true, reason: 'verified ' + newVersion, extraFiles: extra, retired, retiredUsage: retainedSummary(), warnings };
   } catch (e) {
     return { synced: false, reason: 'copy failed: ' + (e && e.message), staging: stage };
   }
@@ -3482,6 +3508,7 @@ function runUpdate(opts) {
         cacheExtraFiles: cache.extraFiles || [],
         cacheVerification: cache.reason,
         cacheWarnings: cache.warnings || [],
+        retiredUsage: cache.retiredUsage,
         ingestHeal,
         reconcile,
         fold,
@@ -3541,6 +3568,7 @@ function runUpdate(opts) {
       cacheExtraFiles: cache.extraFiles || [],
       cacheVerification: cache.reason,
         cacheWarnings: cache.warnings || [],
+        retiredUsage: cache.retiredUsage,
       ingestHeal,
       reconcile,
       fold,
@@ -3724,6 +3752,9 @@ function renderHuman(status, changelog) {
   lines.push('  latest:    ' + (status.latest || '(unknown)'));
   lines.push('  updated:   ' + status.updated + (status.cacheSynced ? ' (cache synced)' : ''));
   if (status.cacheVerification) lines.push('  cache verification: ' + status.cacheVerification);
+  if (status.retiredUsage && !status.retiredUsage.error) {
+    lines.push('  ' + status.retiredUsage.summary);
+  }
   for (const warning of status.cacheWarnings || []) lines.push('  ' + warning);
   if (status.cacheExtraFiles && status.cacheExtraFiles.length) lines.push('  extra installed files: ' + status.cacheExtraFiles.join(', '));
   lines.push('  action:    ' + status.action);

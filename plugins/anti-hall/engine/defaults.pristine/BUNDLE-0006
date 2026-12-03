@@ -841,7 +841,7 @@ doc = "The status counter group (status.advisory.<group>.<check>) that counts a 
 value = "risk_open"
 |AH-END
 |AH-ENTRY-0
-doctor.toml	121774	b9531f6b8964efc2466e0086b2be3ce735ebffe898fac848789828f40d5aa9c8
+doctor.toml	121917	20a315e5a78a70f4e9a25fa4adcb149cff3fde6d66138bbe4b0f9a94822f8614
 # ah-engine shipped defaults for `ah-engine doctor` (D81): the health check and repair of anti-hall as the engine runs it. The
 # finding texts are the Node doctor's, byte for byte, for every check the engine also makes, so the two
 # reports can be read side by side (tests/doctor_parity.rs compares them). Format: see the header of engine.toml.
@@ -1594,6 +1594,10 @@ value = [
 [doctor_msg.head_install]
 doc = "Section heading."
 value = "Engine install"
+
+[doctor_msg.head_retired]
+doc = "Section heading for the read-only retained-file summary."
+value = "Retired files"
 
 [doctor_msg.head_state]
 doc = "Section heading."
@@ -3562,7 +3566,7 @@ doc = "The regeneration error for a pristine entry larger than the configured bu
 value = "bundle entry {path}: exceeds {bytes} bytes"
 
 [doctor.install_check_flag]
-doc = "Run only the release inventory, defaults, library and scripted guard load checks that gate installation."
+doc = "Run only the release inventory, defaults, library and scripted guard load checks plus a guard handler probe that gate installation."
 value = "--install-check"
 
 [doctor_msg.head_install_scope]

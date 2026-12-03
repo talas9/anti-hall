@@ -1,6 +1,6 @@
 //! `ah-engine doctor [--check] [--repair|--fix] [--dry-run] [--migrations-only] [--quiet] [--json]` (D81): the health check and
 //! repair of anti-hall, as the Node doctor (`hooks/doctor.js`) does it, from the engine.
-//! `--install-check` verifies only release inventory, loadable defaults, libraries and scripted guards, without handler calls or network probes.
+//! `--install-check` verifies only release inventory, loadable defaults, libraries and scripted guards, with a guard handler probe and no network probes.
 //!
 //! Plain `doctor` and `--check` are read-only. `--repair` (alias `--fix`) runs the safe repairs after the diagnostics and
 //! `--dry-run` previews them (see [`crate::migrate`]); `--migrations-only` with either prints only the machine-readable report
@@ -553,6 +553,10 @@ pub fn run_doctor(p: &Parsed) -> i32 {
     runtime::daemon_section(&mut doc);
     let engine_usable = install::section(&mut doc, &mut fixes, &ctx, root_path, &host) || path_engine(&mut doc, &ctx);
     runtime::state_section(&mut doc, &mut fixes, uid);
+    let state = ctx.env.get(defaults::env_name("dir")).filter(|dir| !dir.is_empty()).map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(&ctx.home).join(defaults::text("paths.base_dir")).join(defaults::text("paths.state_dir")));
+    doc.head(defaults::text("doctor_msg.head_retired"));
+    doc.infol(crate::operator::sweep::retained_summary(&state));
     plugin::config_section(&mut doc, &mut fixes, &ctx);
     detect::stray_submodule_state(&mut doc, &ctx);
     plugin::registry_section(&mut doc, &ctx, root_path, &version);

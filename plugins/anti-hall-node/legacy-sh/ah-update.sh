@@ -75,7 +75,7 @@ launcher_bin=$(cfg launcher_bin); selftest_s=$(num launcher_selftest_timeout_s 2
 # The release bootstrap stays current even when owner defaults retain older doctor arguments.
 release_check=$proot/engine/install-check.toml
 [ -f "$release_check" ] || release_check=$proot/../anti-hall/engine/install-check.toml
-release_value() { awk -v want="[$1]" '$0 == want { active = 1; next } active && /^\[/ { exit } active && /^value[[:space:]]*=/ { sub(/^[^=]*= */, ""); gsub(/[][",]/, ""); print; exit }' "$release_check" 2>/dev/null; }
+release_value() { awk -v want="[$1]" '$0 == want { active = 1; next } active && /^\[/ { exit } active && /^value[[:space:]]*=/ { sub(/^[^=]*= */, ""); gsub(/[][",]/, ""); print; exit }' "${2:-$release_check}" 2>/dev/null; }
 doctor_args=$(release_value install.doctor_args)
 owner_paths=$(cfg owner_paths)
 native_deploy_args=$(cfg native_deploy_args); native_rollback_args=$(cfg native_rollback_args); native_restore_args=$(release_value routine.flag_force)
@@ -285,6 +285,12 @@ restart_daemon() {
   return 0
 }
 
+show_native_summary() {
+  retired_name=$(release_value routine.retired_dir "$proot/$defaults_path/routine.toml")
+  [ -n "$retired_name" ] || retired_name=$(release_value routine.retired_dir "$proot/../anti-hall/$defaults_path/routine.toml")
+  [ -z "$retired_name" ] || awk -v prefix="$dir/$retired_name:" 'index($0, prefix) == 1' "$tmp/native-deploy.out"
+}
+
 # ---- rollback ----------------------------------------------------------------------------------------------------------------
 if [ "$do_rollback" -eq 1 ]; then
   if [ "$live" -eq 1 ]; then
@@ -297,6 +303,17 @@ if [ "$do_rollback" -eq 1 ]; then
     install_lock # go-live puts the restored bundle's engine into bin/: held until the record below
     mv "$kit/bundle" "$kit/bundle.pre-rollback-$ts" || fail "cannot move the current bundle aside ($kit/bundle)" "$(unchanged)" "check that you can write in $kit, then run ah-update.sh --rollback again"
     mv "$prev" "$kit/bundle" || { mv "$kit/bundle.pre-rollback-$ts" "$kit/bundle"; fail "cannot restore $prev as the live bundle" "rolled back: the bundle that was current is back in place at $kit/bundle" "check that you can write in $kit, then run ah-update.sh --rollback again"; }
+    # A restored pre-install-check tree declares its own compatible verification command.
+    if [ ! -f "$kit/bundle/plugin/engine/install-check.toml" ]; then
+      doctor_args=
+      for defaults_file in "$kit/bundle/plugin/$defaults_path/"*.toml; do
+        doctor_args=$(release_value routine.doctor_args "$defaults_file")
+        [ -z "$doctor_args" ] || break
+      done
+    else
+      doctor_args=$(release_value install.doctor_args "$kit/bundle/plugin/engine/install-check.toml")
+    fi
+    [ -n "$doctor_args" ] || fail "restored tree has no verification command" "previous bundle restored" "restore its routine defaults before retrying"
     native_installed=0
   if [ -n "$native_deploy_args" ] && AH_ENGINE_PLUGIN_ROOT=$kit/bundle/plugin blim "$tmp/native-deploy.out" "$t_live" "$kit/bundle/ah-engine" $native_deploy_args "$kit/bundle" --engine-bin "$kit/bundle/ah-engine" --tree "$kit/bundle/plugin" --yes $native_restore_args; then native_installed=1; fi
   if [ "$native_installed" -ne 1 ] || ! blim "$tmp/golive.out" "$t_live" sh "$kit/go-live.sh" "$live_select" || ! AH_ENGINE_PLUGIN_ROOT=$kit/bundle/plugin blim "$tmp/doctor.out" "$run_s" "$bin" $doctor_args; then
@@ -311,6 +328,7 @@ if [ "$do_rollback" -eq 1 ]; then
     fi
     [ ! -x "$integ" ] || integrity record || true
     install_unlock
+    show_native_summary
     say "rolled back: live kit re-applied with the previous bundle (engine $smoke_version); the replaced one is kept as $kit/bundle.pre-rollback-$ts"
     exit 0
   fi
@@ -583,6 +601,7 @@ if [ "$live" -eq 1 ]; then
   printf '%s live %s %s\n' "$(date +%s 2>/dev/null)" "$src_label" "$newsha" >"$dir/update.installed" 2>/dev/null
   [ ! -x "$integ" ] || integrity record || true
   install_unlock
+  show_native_summary
   say "updated through the live kit: engine $smoke_version${commit:+, plugin $commit}; previous bundle kept as $kit/bundle.pre-update-$ts (undo: ah-update.sh --rollback)"
   restart_daemon
   exit 0

@@ -19,5 +19,5 @@ doc = "Allow installing a lower version than the one running (a downgrade). An a
 value = "--force"
 
 [doctor.install_check_flag]
-doc = "Run only the release inventory, defaults, library and scripted guard load checks that gate installation."
+doc = "Run only the release inventory, defaults, library and scripted guard load checks plus a guard handler probe that gate installation."
 value = "--install-check"

@@ -3563,7 +3563,7 @@ doc = "Advisory advice."
 value = "read the full output before reporting the result."
 |AH-END
 |AH-ENTRY-0
-routine.toml	30637	98745f1865235014e60e2b831f697cfadc98f7668ba9ba1d80fcd1222ff11780
+routine.toml	31010	ea215a64ac370a2e6288ff80ab835165a7c388d5f37018edfb33f8f911e52a8d
 # ah-engine shipped defaults for the install routine (`ah-engine update --from-local <dir> | --rollback`, src/operator/routine.rs): the ONE
 # install used by the GitHub-release path (the thin client downloads and verifies, then calls it), the local-build path and
 # scripts/engine-deploy.sh. Format: see the header of engine.toml. Every name, limit and text of the routine is here; nothing is compiled in.
@@ -4280,6 +4280,14 @@ value = "post-install doctor failed for {root}: {out}"
 [routine.install_check_sections]
 doc = "Settings copied by ah-regen into the release-owned bootstrap file used to verify an installation."
 value = ["install.doctor_args", "install.check_flag", "launcher.cli_doctor_verb", "routine.doctor_args", "routine.flag_force", "doctor.install_check_flag"]
+
+[routine.line_retired_usage]
+doc = "Read-only retained-file count and size in doctor and installation summaries. Placeholders: dir, files, bytes."
+value = "{dir}: {files} retained files, {bytes} bytes"
+
+[routine.line_retired_usage_failed]
+doc = "A retained-file summary could not be read. Placeholders: dir, why."
+value = "{dir}: retained-file summary unavailable: {why}"
 |AH-END
 |AH-ENTRY-0
 schedules.toml	10528	66a23c8838fb2ffe0c156eae4402af47c06580ab14ae5f42916d21117885f82d

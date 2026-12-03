@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	161170	0dfa6c0520b61011b03e10f1a30a07a19965964ff19809a96ae75e78c0024420
+engine.toml	161363	1e775feff2a06bc3b1afa693bfdef5d10cf2dbe46c88b8e63fa09b9d66e545d5
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -3072,6 +3072,10 @@ value = "plugin-update"
 [updater.missing_engine_warning]
 doc = "Warning when Node cache synchronization cannot run the native scoped install check."
 value = "native install check skipped: engine binary is absent"
+
+[updater.previous_cleanup_warning]
+doc = "Warning after cache activation succeeds but the previous tree cannot be cleaned up. Placeholder: why."
+value = "previous cache cleanup failed: {why}"
 |AH-END
 |AH-ENTRY-0
 engine_currency.toml	7726	4bcd240c5ad34c568f7df7b97d69b4e48473a8e6f09dcf632651367e3b85540b

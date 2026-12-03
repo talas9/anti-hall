@@ -124,12 +124,15 @@ test('legacy live rollback permits a downgrade in its native tree transaction', 
   const kit = liveKit(f);
   const previous = path.join(kit, 'bundle.pre-update-1');
   fs.cpSync(path.join(kit, 'bundle'), previous, { recursive: true });
-  fs.writeFileSync(path.join(previous, 'ah-engine'), '#!/bin/sh\ncase "$1" in version) echo 0.9.0 ;; update) printf "%s\\n" "$*" >> "$HOME/native.calls"; case " $* " in *" --force "*) exit 0 ;; *) exit 1 ;; esac ;; doctor) [ "$2" = --install-check ] ;; esac\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(previous, 'plugin/engine/defaults/routine.toml'), '[routine.doctor_args]\nvalue = ["doctor", "--check"]\n');
+  assert.equal(fs.existsSync(path.join(previous, 'plugin/engine/install-check.toml')), false);
+  fs.writeFileSync(path.join(previous, 'ah-engine'), '#!/bin/sh\ncase "$1" in version) echo 0.9.0 ;; update) printf "%s\\n" "$*" >> "$HOME/native.calls"; case " $* " in *" --force "*) "$0" doctor --check ;; *) exit 1 ;; esac ;; doctor) printf "%s\\n" "$*" >> "$HOME/doctor.calls"; [ "$2" = --check ] ;; *) exit 1 ;; esac\n', { mode: 0o755 });
   const result = spawnSync('sh', [script, '--config', config, '--rollback', '--yes', '--no-restart'], {
     env: { ...process.env, HOME: f.home, AH_WRAPPER_TEST: '1' }, encoding: 'utf8', timeout: 30000,
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(fs.readFileSync(path.join(f.home, 'native.calls'), 'utf8'), /--yes --force/);
+  assert.deepEqual(fs.readFileSync(path.join(f.home, 'doctor.calls'), 'utf8').trim().split('\n'), ['doctor --check', 'doctor --check']);
 });
 
 

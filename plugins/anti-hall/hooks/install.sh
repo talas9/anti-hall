@@ -427,5 +427,25 @@ verify_install || fail verification_failed
 # remember this engine as the expected one (the thin client owns the integrity record); best effort
 [ ! -x "$bindir/$hook_name" ] || AH_ENGINE_DIR=$state "$bindir/$hook_name" --plugin-root "$root" integrity record </dev/null >/dev/null 2>&1
 say "installed version=$version triple=$triple path=$bindir"
+retired=$state/$(toml_value "$root/engine/defaults/routine.toml" routine.retired_dir)
+if [ ! -e "$retired" ] && [ ! -L "$retired" ]; then retired_sizes=; retired_ok=1
+elif retired_sizes=$(find "$retired" \( -type f -o -type l \) -exec sh -c '
+  for file do
+    if [ -L "$file" ]; then
+      if bytes=$(stat -f %z "$file" 2>/dev/null); then printf "%s\n" "$bytes"
+      else stat -c %s "$file" || exit 1; fi
+    else
+      wc -c <"$file" || exit 1
+    fi
+  done
+' sh {} + 2>"$tmp/retired-error"); then retired_ok=1
+else retired_ok=0; fi
+if [ "$retired_ok" -eq 1 ]; then
+  retired_usage=$(printf '%s\n' "$retired_sizes" | awk 'NF { files += 1; bytes += $1 } END { printf "%.0f %.0f", files, bytes }')
+  set -- $retired_usage
+  printf '%s\n' "$(subst "$(toml_value "$root/engine/defaults/routine.toml" routine.line_retired_usage)" dir "$retired" files "$1" bytes "$2")"
+else
+  printf '%s\n' "$(subst "$(toml_value "$root/engine/defaults/routine.toml" routine.line_retired_usage_failed)" dir "$retired" why "$(cat "$tmp/retired-error")")"
+fi
 printf '%s\n' "$(subst "$(m msg.install_done)" version "$version" triple "$triple" path "$bindir")"
 exit 0

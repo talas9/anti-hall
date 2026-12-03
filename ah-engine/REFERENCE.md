@@ -1176,6 +1176,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.plugin_lock_file` | `ah-engine.lock` |  |  | The plugin's pin of the engine release, relative to the plugin root. |
 | `updater.poll_ms` | `100` |  | ms | How often the updater looks at a running command. |
 | `updater.prev_suffix` | `.prev` |  |  | Suffix of the copy of the replaced binary. |
+| `updater.previous_cleanup_warning` | `previous cache cleanup failed: {why}` |  |  | Warning after cache activation succeeds but the previous tree cannot be cleaned up. Placeholder: why. |
 | `updater.pristine_path` | `engine/defaults.pristine` |  |  | The prior pristine defaults directory, used for legacy loose defaults when the SHA manifest is absent. |
 | `updater.provenance_file` | `PROVENANCE.txt` |  |  | Name of the provenance note written into a staged bundle. |
 | `updater.releases_url` | `{api}/repos/{repo}/releases?per_page={per_page}` |  |  | The release list URL. Placeholders: {api}, {repo}, {per_page}. |
@@ -7187,7 +7188,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor.ingest_label` | `com.anti-hall.devswarm-ingest` |  |  | The launchd label prefix of the DevSwarm ingest daemon. |
 | `doctor.ingest_lock_file` | `ingest-{key}.lock` |  |  | The lock file name of a legacy per-worktree ingest daemon. Placeholder: {key}. |
 | `doctor.ingest_unit` | `anti-hall-devswarm-ingest` |  |  | The systemd unit name prefix of the DevSwarm ingest daemon. |
-| `doctor.install_check_flag` | `--install-check` |  |  | Run only the release inventory, defaults, library and scripted guard load checks that gate installation. |
+| `doctor.install_check_flag` | `--install-check` |  |  | Run only the release inventory, defaults, library and scripted guard load checks plus a guard handler probe that gate installation. |
 | `doctor.installed_max_bytes` | `4194304` |  |  | The largest plugin registry file read when scanning other plugins. |
 | `doctor.installed_plugins_rel` | `.claude/plugins/installed_plugins.json` |  |  | The host's registry of installed plugins, relative to the home directory. |
 | `doctor.intel_name` | `x86_64` |  |  | The architecture name of 64-bit Intel/AMD. |
@@ -7552,6 +7553,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.head_omc` | `OMC (oh-my-claudecode) — detected` |  |  | The heading of the oh-my-claudecode section. |
 | `doctor_msg.head_orphans` | `Orphaned launchd/systemd ingest registrations` |  |  | The heading of the report of orphaned ingest registrations. |
 | `doctor_msg.head_plugin` | `Plugin registration` |  |  | Section heading. |
+| `doctor_msg.head_retired` | `Retired files` |  |  | Section heading for the read-only retained-file summary. |
 | `doctor_msg.head_state` | `State directory` |  |  | Section heading. |
 | `doctor_msg.head_statusline` | `Statusline` |  |  | The heading of the statusline section. |
 | `doctor_msg.head_thin` | `Hooks wiring (thin form)` |  |  | Section heading. |
@@ -9207,9 +9209,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `script.heap_budget_per_check_bytes` | `98304` |  | bytes | Per check script share of the interpreter budget above (DECISIONS.md 1.111). |
 | `script.idle_free_ms` | `60000` |  | ms | A worker whose script interpreter has not been called for this long, and that has nothing queued, frees the interpreter (its heap goes back to the allocator; the next scripted call rebuilds it from the plugin's files, a cold call). Bounds the memory the script pool holds when the load is bursty. 0 = never free. |
 | `script.includes` | `16 entries` |  |  | Scripts a check script builds on: check name to the names of other scripts in the logic directory, loaded as libraries (after the shared helpers, before the check's own script, which then defines the entry). A listed script that does not exist makes the check's script unavailable. |
-| `script.install_lib_label` | `shared libraries` |  |  | The install check label for the shared script libraries. |
-| `script.install_load_limit_ms` | `10000` |  |  | CPU-time allowance in milliseconds for loading the libraries or one scripted guard in the install check. Handler functions are never called. |
-| `script.install_shipped_lib_label` | `shipped libraries` |  |  | The install check label for release libraries loaded independently of owner overrides. |
 | `script.lib_dir` | `lib` |  |  | Sub-directory (of both the shipped and the override directory) whose `*.js` files are evaluated, in file-name order, before a check script. |
 | `script.lock_max_held` | `2` |  |  | Most cross-process locks (`ah.state.lock`) a script may hold at once in one call. A script that nests two takes them in one fixed order and releases the inner one first. |
 | `script.lock_wait_max_ms` | `5000` |  | ms | Longest wait a script may ask `ah.state.lock` for in place of its group's wait. |
@@ -9221,7 +9220,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `script.msg_env_incomplete` | `request environment incomplete` |  |  | Reason logged (then the failure policy applies) when the request's environment is incomplete, so no check can be evaluated. |
 | `script.msg_fail_closed` | `anti-hall {check}: BLOCKED. Its check script failed ({why}) and this guard ha...` |  |  | Block reason of an engine-only check on a guard event whose script could not answer. Placeholders: {check}, {why}. |
 | `script.msg_guard_down` | `anti-hall: the {check} guard could not run ({why}), so this call went through...` |  |  | The notice the user sees, once per session and check, when a check that failed open let a call through unchecked. Placeholders: {check}, {why}. |
-| `script.msg_install_runtime` | `cannot create script runtime` |  |  | Install check failure when a script interpreter could not be created. |
 | `script.msg_invalid_pattern` | `invalid pattern {src}` |  |  | Error a script sees when it hands `ah.re.*` a pattern that does not compile. |
 | `script.msg_no_entry` | `{check}: the script defines no {entry} function` |  |  | Reason logged (then the failure policy applies) when a check's script defines no entry function. Placeholders: {check}, {entry}. |
 | `script.msg_no_request` | `no request state` |  |  | Error a host function raises when it is called outside a check call (no request state). |
@@ -9274,6 +9272,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `doctor_msg.head_stale_lib` | `Script overrides` |  |  | Heading of the doctor section on owner override lib files the engine skips. |
+| `doctor_msg.lib_inventory_fallback` | `Release library inventory unavailable ({error}); loading every shipped librar...` |  |  | The release inventory cannot supply shipped libraries, so guards load every shipped library directly until the inventory is repaired. Placeholder: {error}. |
 | `doctor_msg.missing_lib` | `{path} is a listed lib file but is missing and is not loaded.` |  |  | A listed release or owner library is missing. Placeholder: {path}. |
 | `doctor_msg.stale_lib` | `{path} is skipped: the plugin merged that module into its shipped lib files. ...` |  |  | An owner override lib file is named after a module the plugin merged into its shipped lib files, so the engine skips it. Placeholders: {path}, {shipped}. |
 | `doctor_msg.unlisted_lib` | `{path} is an unlisted lib file and is skipped. For an intended owner module, ...` |  |  | A library absent from its release inventory or owner allowlist is skipped. Placeholder: {path}. |
@@ -9282,11 +9281,18 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `script.install_lib_label` | `shared libraries` |  |  | The install check label for the shared script libraries. |
+| `script.install_load_limit_ms` | `10000` |  |  | CPU-time allowance in milliseconds for loading the libraries or running one scripted guard in the install check. |
+| `script.install_probe_check` | `git` |  |  | Scripted guard whose handler must block the routine probe payload during scoped install verification. |
+| `script.install_probe_home_prefix` | `ah-install-probe-` |  |  | Prefix of the private temporary HOME used only for the install handler probe. Its synthetic block details never write into owner state. |
+| `script.install_probe_label` | `guard handler probe` |  |  | The scoped install check label for a real guard handler decision. |
+| `script.install_shipped_lib_label` | `shipped libraries` |  |  | The install check label for release libraries loaded independently of owner overrides. |
 | `script.lib_files` | `00-core.js, 60-guards.js, 73-state.js` |  |  | Legacy library list retained to migrate existing owner modules, including explicitly enabled modules merged out of the release. Shipped libraries come from the release inventory. Extra owner libraries use script.owner_lib_files. |
 | `script.lib_inventory_cache_hard_bytes` | `262144` |  | bytes | Retained bytes per library inventory cache above which an insert is refused. The loader still uses the uncached inventory. |
 | `script.lib_inventory_cache_low_water_pct` | `75` |  |  | Percent of the library inventory cache soft limit retained after an eviction. |
 | `script.lib_inventory_cache_max_entries` | `128` |  |  | Most directory/root inventories kept by each library inventory cache. Expired entries are not returned. |
 | `script.lib_inventory_cache_soft_bytes` | `65536` |  | bytes | Retained bytes per release/owner library inventory cache before least-recently-used eviction. Both caches register with the process memory registry. |
+| `script.lib_inventory_fallback_counter` | `script_release_inventory` |  |  | Advisory counter for uncached shipped-library directory fallback after an unreadable, invalid or empty release library inventory. |
 | `script.lib_section_close` | ` ====` |  |  | End of the marker line that opens a merged module inside a shipped lib file. |
 | `script.lib_section_open` | `// ==== ` |  |  | Start of the marker line that opens a merged module inside a shipped lib file (`// ==== 55-command-parts ====`); the name after it is the file the module used to be, so an owner override of that name is stale. |
 | `script.module_entry` | `typeof {entry} === 'function' ? {entry} : undefined` |  |  | What the check of a shared include's own name evaluates through that include's evaluator: the include's entry function (placeholder {entry}, script.entry). |
@@ -9294,6 +9300,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `script.module_scope` | `(function () {\n{source}\n;return function (__src) { return eval(__src); };\n...` |  |  | How a shared include (`script.shared_includes`) is compiled into a worker interpreter: its source as the body of a function that returns an evaluator, so its declarations stay private to the module and a check's body evaluated through the evaluator sees them. Placeholder: {source}. |
 | `script.modules_global` | `__ah_modules` |  |  | Global object in which each worker interpreter keeps the evaluators of its shared includes, by script name. |
 | `script.msg_config_regex_invalid` | `settings pattern {key} does not compile: {error}` |  |  | Event-log note when a regular expression read from the settings does not compile (the call that used it takes its safe answer). Placeholders: {key} (the settings key, or the pattern text), {error}. |
+| `script.msg_install_probe` | `guard handler did not block the install probe` |  |  | Scoped install verification failure when the guard handler does not block the routine probe. |
+| `script.msg_install_runtime` | `cannot create script runtime` |  |  | Install check failure when a script interpreter could not be created. |
 | `script.msg_no_evaluator` | `{module}: the shared include defines no evaluator` |  |  | Reason logged when a shared include (script.shared_includes) does not evaluate to its evaluator function. Placeholder: {module}. |
 | `script.msg_owner_lib_migration` | `Could not save script.owner_lib_files: {error}` |  |  | Logged when existing owner library names could not be persisted. Extra owner modules are skipped and the next call retries. Placeholder: {error}. |
 | `script.msg_stale_lib` | `override lib file(s) {files} skipped: the plugin merged those modules into it...` |  |  | Event-log detail (code script_stale_lib_override) when the owner's override directory holds lib files named after a module the plugin merged into its shipped lib files: the engine skips them, because evaluated beside the merged shipped lib files they would redeclare their top-level names and make every scripted check defer. Placeholders: {files}, {shipped}. |
@@ -14284,6 +14292,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.line_retired` | `RETIRED {n} files -> {dir}` |  |  | One root had files that the new plugin tree does not hold; they were moved. {n}, {dir}. |
 | `routine.line_retired_legacy` | `RETIRED {n} legacy items -> {dir}` |  |  | Artefacts of an older install outside the plugin roots were moved or rewritten. {n}, {dir}. |
 | `routine.line_retired_legacy_would` | `WOULD RETIRE {n} legacy items -> {dir}` |  |  | Dry run: legacy artefacts the sweep would move or rewrite. {n}, {dir}. |
+| `routine.line_retired_usage` | `{dir}: {files} retained files, {bytes} bytes` |  |  | Read-only retained-file count and size in doctor and installation summaries. Placeholders: dir, files, bytes. |
+| `routine.line_retired_usage_failed` | `{dir}: retained-file summary unavailable: {why}` |  |  | A retained-file summary could not be read. Placeholders: dir, why. |
 | `routine.line_retired_would` | `WOULD RETIRE {n} files -> {dir}` |  |  | Dry run: what the sweep would move out of one root. {n}, {dir}. |
 | `routine.line_rollback_failed` | `ROLLBACK FAILED: {why}` |  |  | A rollback failed. {why}. |
 | `routine.line_rollback_ok` | `ROLLBACK OK: engine sha {sha} is running and validated` |  |  | A manual rollback validated. {sha}. |

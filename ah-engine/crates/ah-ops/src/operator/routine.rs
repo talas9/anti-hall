@@ -602,6 +602,19 @@ fn verify_installed(tg: &Target, tree: Option<&Path>, scratch: &Path, home: &str
             problems.extend(verify_tree(tree, root));
         }
         let release_args = std::fs::read_to_string(root.join(ah_core::bootstrap::INSTALL_CHECK_FILE))
+            .or_else(|error| {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    return Err(error);
+                }
+                // Older releases carry the verification command in their own routine defaults.
+                // Read that tree's command without validating it against the running build's newer schema.
+                let file = defaults::all()
+                    .iter()
+                    .find(|entry| entry.key == "routine.doctor_args")
+                    .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?
+                    .file;
+                std::fs::read_to_string(root.join(crate::bootstrap::DEFAULTS_DIR).join(file))
+            })
             .map_err(|e| e.to_string())
             .and_then(|text| text.parse::<toml::Table>().map_err(|e| e.to_string()))
             .and_then(|config| {
@@ -1000,8 +1013,18 @@ fn guard_probe(tg: &Target, scratch: &Path) -> Option<String> {
     }
     let root = tg.roots.last()?;
     let payload = scratch.join(t("routine.probe_file"));
-    let body = defaults::fill(t("routine.probe_payload"), &[("cwd", &scratch.display())]);
-    std::fs::write(&payload, body).ok()?;
+    let body = (|| -> Result<Vec<u8>, serde_json::Error> {
+        let mut body: serde_json::Map<String, Value> = serde_json::from_str(t("routine.probe_payload"))?;
+        body.insert("cwd".to_string(), json!(scratch));
+        serde_json::to_vec(&body)
+    })();
+    let body = match body {
+        Ok(body) => body,
+        Err(error) => return Some(error.to_string()),
+    };
+    if let Err(error) = std::fs::write(&payload, body) {
+        return Some(error.to_string());
+    }
     let envs = vec![
         (defaults::env_name("home").to_string(), defaults::env_var("home").unwrap_or_default()),
         (defaults::env_name("dir").to_string(), tg.state.display().to_string()),
@@ -1489,6 +1512,7 @@ fn do_install(
     if let Err(e) = write_atomic(&record_path(tg), &serde_json::to_string_pretty(&record).unwrap_or_default()) {
         log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
     }
+    log.say(sweep::retained_summary(&tg.state));
     log.say(defaults::render(
         "routine.line_summary",
         &[("version", &pre.version), ("sha", &short(&pre.sha)), ("source", &o.source), ("files", &changed), ("kept", &kept), ("deploy", &jdir.display())],
@@ -1800,6 +1824,53 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&engine).unwrap(), "old engine binary");
         assert!(!root.join("engine/logic/lib/added.js").exists());
         assert!(backup.join(t("routine.added_dir")).is_dir());
+    }
+
+    #[test]
+    fn legacy_tree_verification_runs_its_own_doctor_arguments() {
+        let lab = crate::testtmp::path(format!("ah-routine-legacy-doctor-{}", std::process::id()));
+        let root = lab.join("live");
+        write(&root.join("engine/defaults/routine.toml"), "[routine.doctor_args]\nvalue = ['doctor', '--check']\n");
+        let engine = lab.join("bin/ah-engine");
+        write(
+            &engine,
+            "#!/bin/sh\n[ \"$1\" = doctor ] && [ \"$2\" = --check ] && [ \"$#\" = 2 ] || exit 8\nprintf '%s' legacy-doctor-ran > \"$HOME/doctor-ran\"\n",
+        );
+        std::fs::set_permissions(&engine, PermissionsExt::from_mode(0o755)).unwrap();
+        let tg = Target {
+            state: lab.join("state"),
+            bin_dir: lab.join("bin"),
+            engine,
+            hook: lab.join("bin/ah-hook"),
+            roots: vec![root.clone()],
+            unresolved: Vec::new(),
+        };
+        assert!(!root.join(ah_core::bootstrap::INSTALL_CHECK_FILE).exists());
+        let problems = verify_installed(&tg, None, &lab, lab.to_str().unwrap());
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(std::fs::read_to_string(lab.join("doctor-ran")).unwrap(), "legacy-doctor-ran");
+    }
+
+    #[test]
+    fn guard_probe_encodes_quoted_and_backslash_paths_as_json() {
+        let lab = crate::testtmp::path(format!("ah-routine-probe-{}", std::process::id()));
+        let scratch = lab.join("quoted\"path\\directory");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let hook = lab.join("bin/ah-hook");
+        write(&hook, "#!/bin/sh\nexit 2\n");
+        std::fs::set_permissions(&hook, PermissionsExt::from_mode(0o755)).unwrap();
+        let tg = Target {
+            state: lab.join("state"),
+            bin_dir: lab.join("bin"),
+            engine: lab.join("bin/ah-engine"),
+            hook,
+            roots: vec![lab.join("live")],
+            unresolved: Vec::new(),
+        };
+        assert_eq!(guard_probe(&tg, &scratch), None);
+        let payload: Value = serde_json::from_slice(&std::fs::read(scratch.join(t("routine.probe_file"))).unwrap()).unwrap();
+        assert_eq!(payload["cwd"], scratch.to_str().unwrap());
+        assert_eq!(payload["tool_input"]["command"], "git push --force origin main");
     }
 
     /// #481 review: `$HOME` is a whole word; `$HOME_OLD` is another variable and must not become `/h_OLD`.

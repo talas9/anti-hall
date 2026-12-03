@@ -1158,7 +1158,11 @@ impl U<'_> {
         for rel in self.s.list("updater.owner_paths") {
             self.preserve_owner_entry(installed, candidate, displaced, Path::new(&rel), &manifest)?;
         }
-        self.preserve_unowned(installed, candidate, displaced, Path::new(""))
+        let retired = self.dir.join(self.s.text("routine.retired_dir")).join(fill(
+            &self.s.text("routine.retired_name"),
+            &[("ts", &epoch_s().to_string()), ("label", &self.s.text("updater.retired_label"))],
+        ));
+        self.preserve_unowned(installed, candidate, displaced, &retired, Path::new(""))
     }
 
     fn preserve_unowned(
@@ -1166,6 +1170,7 @@ impl U<'_> {
         installed: &Path,
         candidate: &Path,
         displaced: &Path,
+        retired: &Path,
         rel: &Path,
     ) -> std::io::Result<()> {
         if !safe_parents(installed, rel) || !safe_parents(candidate, rel) {
@@ -1211,22 +1216,9 @@ impl U<'_> {
         };
         if owned
             && (destination_meta.is_none()
-                || (meta.is_dir()
-                    && destination_meta
-                        .as_ref()
-                        .is_some_and(|entry| !entry.is_dir())))
+                || destination_meta.as_ref().is_some_and(|entry| meta.is_dir() != entry.is_dir()))
         {
-            let retired = self
-                .dir
-                .join(self.s.text("routine.retired_dir"))
-                .join(fill(
-                    &self.s.text("routine.retired_name"),
-                    &[
-                        ("ts", &epoch_s().to_string()),
-                        ("label", &self.s.text("updater.retired_label")),
-                    ],
-                ))
-                .join(rel);
+            let retired = retired.join(rel);
             // The old tree remains available for rollback until activation succeeds.
             // A unique retired copy also survives later bundle retention cleanup.
             let mut destination = retired.clone();
@@ -1253,6 +1245,7 @@ impl U<'_> {
                     installed,
                     candidate,
                     displaced,
+                    retired,
                     &rel.join(entry?.file_name()),
                 )?;
             }
@@ -2410,6 +2403,7 @@ impl U<'_> {
             format!("{} {} {}\n", epoch_s(), src_label, newsha),
         );
         self.record(); // under this update's hold: no check can run between the swap and the record
+        self.say(&crate::util::retained_summary(self.s, &self.dir));
         self.install_unlock();
         let prev_note = if cursha.is_empty() {
             String::new()
@@ -2929,6 +2923,7 @@ impl U<'_> {
                 ("aside", &aside.display().to_string()),
             ],
         ));
+        self.say(&crate::util::retained_summary(self.s, &self.dir));
         self.restart_daemon();
         0
     }
