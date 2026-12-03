@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-broad_kill.toml	8572	5945634edebd45f1d50b1726dbfc648c7cf54c3c649ce328254527ad5268281a
+broad_kill.toml	7024	286a11491e56bfd83d6c6b4b0ffe1a3c740c16ad768087223d77eeec5100c0d6
 # broad-kill-guard (issue #38): PreToolUse on Bash for EVERY agent (main session, workspace child, subagent, Codex). It blocks
 # the kill commands that match processes by name, pattern, port or "everything" (pkill, killall, `kill -9 -1`, `xargs kill`
 # fed by a lookup) because they take down processes the agent does not own (the user's dev servers, other agents' test runs).
@@ -202,10 +202,6 @@ value = ["pgrep", "pidof", "pstree", "lsof", "fuser", "netstat", "ss", "ps"]
 doc = "Commands that run another command with arguments read from standard input."
 value = ["xargs"]
 
-[broad_kill.xargs_value_flags]
-doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Flags of xargs that take the next word as their value (so it is not the command it runs)."
-value = ["-I", "-i", "-n", "-L", "-l", "-P", "-d", "-E", "-e", "-s", "-a", "-R", "-S"]
-
 [broad_kill.flag_kill_commands]
 doc = "Commands that kill through a flag: per command, a regular expression (Rust syntax) for the flag word that makes it kill by file, port or image name (fuser -k, taskkill /IM). Blocked."
 value = { fuser = '^-[A-Za-z]*k[A-Za-z]*$', taskkill = '^/[Ii][Mm]$' }
@@ -213,14 +209,6 @@ value = { fuser = '^-[A-Za-z]*k[A-Za-z]*$', taskkill = '^/[Ii][Mm]$' }
 [broad_kill.wrapper_words]
 doc = "Wrapper names recognized by this guard. Their option grammar is shell.wrapper_grammar."
 value = ["sudo", "doas", "env", "nohup", "command", "builtin", "exec", "time", "nice", "ionice", "timeout", "stdbuf", "setsid", "caffeinate"]
-
-[broad_kill.wrappers]
-doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (sudo pkill, env X=1 killall, nohup pkill)."
-value = { sudo = ["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"], doas = ["-u", "-C"], env = ["-u", "-C", "-S"], nohup = [], command = [], builtin = [], exec = ["-a"], time = ["-f", "-o"], nice = ["-n"], ionice = ["-c", "-n", "-p"], timeout = ["-s", "-k"], stdbuf = ["-i", "-o", "-e"], setsid = [], caffeinate = ["-t", "-w"] }
-
-[broad_kill.wrapper_positional]
-doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Per wrapper, how many plain words follow its flags before the command (timeout takes a duration)."
-value = { timeout = 1, caffeinate = 0 }
 
 [broad_kill.prefix_words]
 doc = "Shell keywords and punctuation that can stand before a command in the same simple command (a group, a negation, a loop or branch)."
@@ -2067,7 +2055,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	57407	10cf5ba9f7a6f4928b7760324140a5d18d9bced3cfc2ce8fcc4120d25266cee5
+command.toml	55713	a1151f55dc6c9b4acdec30c9e64404d006cea11e1c6d4b89f6b02c335a4de445
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -2102,29 +2090,6 @@ value = [
   "command", "builtin", "exec", "sudo", "env", "nice", "nohup", "time", "timeout", "taskpolicy", "xargs", "then",
   "do", "else", "if", "while", "until", "!",
 ]
-
-[command.sudo_value_flags]
-doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: sudo options that take a value."
-value = [
-  "-u", "-g", "-p", "-C", "-r", "-t", "-U", "-h", "--user", "--group", "--prompt", "--close-from", "--role", "--type",
-  "--other-user", "--host",
-]
-
-[command.env_value_flags]
-doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: env options that take a separate value."
-value = ["-u", "-C", "-S", "-P", "--unset", "--chdir", "--split-string"]
-
-[command.timeout_value_flags]
-doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: timeout options that take a value."
-value = ["-s", "--signal", "-k", "--kill-after"]
-
-[command.nice_value_flags]
-doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: nice options that take a value."
-value = ["-n", "--adjustment"]
-
-[command.taskpolicy_value_flags]
-doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: taskpolicy options that take a value."
-value = ["-c", "-t", "-p"]
 
 [command.shell_verbs]
 doc = "Shell programs whose `-c` argument or heredoc body is itself a script."
@@ -3438,7 +3403,7 @@ doc = "The entry-path audit: `audit entry-paths` inventories every js/sh/wrong-e
 value = { args = "entry-paths [--json] [--root <dir>] [--home <dir>] [--no-live]", read_only = true, status = "implemented" }
 |AH-END
 |AH-ENTRY-0
-config.toml	6403	ddba08a000d8d3fdb64697dc4f71aa8706b1c027a2d67da327e4bf5b797690f9
+config.toml	8334	bdfeb62e10173dab42ef26335de754afeca6aa40893df5f5afc2db71089e4df9
 # ah-engine config layering and hot-swap (D18, file part). Same format as engine.toml.
 
 [env.config]
@@ -3491,7 +3456,37 @@ value = ["env.", "config.user_file", "config.settings_file", "config.restart_onl
 
 [config.retired_keys]
 doc = "Settings that earlier versions shipped and later retired (no longer read). A user config.toml that still names one loads as before: the key is ignored instead of making the whole file invalid. Add a key here when a release removes it from the defaults."
-value = ["devswarm_role.engine_cli", "devswarm_role.engine_watcher"]
+value = ["devswarm_role.engine_cli", "devswarm_role.engine_watcher",
+    "broad_kill.xargs_value_flags",
+    "broad_kill.wrappers",
+    "broad_kill.wrapper_positional",
+    "command.sudo_value_flags",
+    "command.env_value_flags",
+    "command.timeout_value_flags",
+    "command.nice_value_flags",
+    "command.taskpolicy_value_flags",
+    "git.wrapper_value_opts",
+    "git.opt_wrappers",
+    "git.xargs_short_req",
+    "git.xargs_short_opt",
+    "git.xargs_long_req",
+    "git.xargs_long_other",
+    "lane_waste.wrappers",
+    "lane_waste.wrapper_positional",
+    "workdetect.indirect_option_args",
+]
+
+[config.retired_replacements]
+doc = "Replacement setting for retired keys whose owner values are reported as ignored."
+value = { "broad_kill.xargs_value_flags" = "shell.wrapper_grammar", "broad_kill.wrappers" = "shell.wrapper_grammar", "broad_kill.wrapper_positional" = "shell.wrapper_grammar", "command.sudo_value_flags" = "shell.wrapper_grammar", "command.env_value_flags" = "shell.wrapper_grammar", "command.timeout_value_flags" = "shell.wrapper_grammar", "command.nice_value_flags" = "shell.wrapper_grammar", "command.taskpolicy_value_flags" = "shell.wrapper_grammar", "git.wrapper_value_opts" = "shell.wrapper_grammar", "git.opt_wrappers" = "shell.wrapper_grammar", "git.xargs_short_req" = "shell.wrapper_grammar", "git.xargs_short_opt" = "shell.wrapper_grammar", "git.xargs_long_req" = "shell.wrapper_grammar", "git.xargs_long_other" = "shell.wrapper_grammar", "lane_waste.wrappers" = "shell.wrapper_grammar", "lane_waste.wrapper_positional" = "shell.wrapper_grammar", "workdetect.indirect_option_args" = "shell.wrapper_grammar" }
+
+[msg.cfg_retired]
+doc = "An owner value under a retired setting, including its source and value."
+value = "{key} is retired; your value is ignored ({path}: {value})"
+
+[msg.cfg_retired_replaced]
+doc = "An ignored owner value under a retired setting with a replacement."
+value = "{key} is retired (now {replacement}); your value is ignored ({path}: {value})"
 
 [msg.cfg_err_io]
 doc = "A config file could not be read."

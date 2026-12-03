@@ -51,31 +51,37 @@ fn kind(value: &toml::Value) -> Kind {
     }
 }
 
-fn supported(key: &str, value: &toml::Value) -> Result<(), Error> {
+fn supported(key: &str, value: &toml::Value, retired: &[&str]) -> Result<(), Error> {
+    if retired.contains(&key) {
+        return Ok(());
+    }
     match value {
         toml::Value::Datetime(_) => Err(Error::Unsupported(key.to_string())),
         toml::Value::Float(n) if !n.is_finite() => Err(Error::Unsupported(key.to_string())),
-        toml::Value::Array(a) => a.iter().try_for_each(|v| supported(key, v)),
-        toml::Value::Table(t) => t.iter().try_for_each(|(name, v)| supported(&format!("{key}.{name}"), v)),
+        toml::Value::Array(a) => a.iter().try_for_each(|v| supported(key, v, retired)),
+        toml::Value::Table(t) => t.iter().try_for_each(|(name, v)| supported(&format!("{key}.{name}"), v, retired)),
         _ => Ok(()),
     }
 }
 
-pub(super) fn shape(key: &str, default: &toml::Value, value: &toml::Value) -> Result<(), Error> {
+pub(super) fn shape(key: &str, default: &toml::Value, value: &toml::Value, retired: &[&str]) -> Result<(), Error> {
     let bad = || Error::Type { key: key.to_string(), expected: kind(default), found: kind(value) };
     match (default, value) {
         (toml::Value::Table(d), toml::Value::Table(v)) => {
             for (name, value) in v {
                 let path = format!("{key}.{name}");
+                if retired.contains(&path.as_str()) {
+                    continue;
+                }
                 let base = d.get(name).ok_or_else(|| Error::Unknown(path.clone()))?;
-                shape(&path, base, value)?;
+                shape(&path, base, value, retired)?;
             }
             Ok(())
         }
         (toml::Value::Array(d), toml::Value::Array(v)) => {
             for value in v {
                 match d.first() {
-                    Some(base) => shape(key, base, value)?,
+                    Some(base) => shape(key, base, value, retired)?,
                     None if value.is_str() => {}
                     None => {
                         return Err(Error::Type { key: key.to_string(), expected: Kind::String, found: kind(value) });
@@ -101,12 +107,15 @@ pub(super) fn flatten(
 ) -> Result<(), Error> {
     for (name, value) in table {
         let key = if prefix.is_empty() { name.clone() } else { format!("{prefix}.{name}") };
+        if retired.contains(&key.as_str()) {
+            continue;
+        }
         if let Some(entry) = schema(&key).map_err(Error::Schema)? {
             if entry.locked {
                 return Err(Error::Locked(key));
             }
-            supported(&key, value)?;
-            shape(&key, &entry.value, value)?;
+            supported(&key, value, retired)?;
+            shape(&key, &entry.value, value, retired)?;
             if let Some(value) = value.as_integer() {
                 let min = entry.min.unwrap_or(i64::MIN);
                 let max = entry.max.unwrap_or(i64::MAX);
@@ -114,7 +123,7 @@ pub(super) fn flatten(
                     return Err(Error::Range { key, value, min, max });
                 }
             }
-            out.insert(key, value.clone());
+            out.insert(key.clone(), without_retired(&key, value, retired));
         } else if let Some(nested) = value.as_table() {
             flatten(&key, nested, out, schema, retired)?;
         } else if !retired.contains(&key.as_str()) {
@@ -122,4 +131,19 @@ pub(super) fn flatten(
         }
     }
     Ok(())
+}
+
+/// Keep retired sub-paths out of the effective owner table after shape validation.
+fn without_retired(key: &str, value: &toml::Value, retired: &[&str]) -> toml::Value {
+    match value {
+        toml::Value::Table(table) => toml::Value::Table(
+            table
+                .iter()
+                .filter(|(name, _)| !retired.contains(&format!("{key}.{name}").as_str()))
+                .map(|(name, value)| (name.clone(), without_retired(&format!("{key}.{name}"), value, retired)))
+                .collect(),
+        ),
+        toml::Value::Array(values) => toml::Value::Array(values.iter().map(|value| without_retired(key, value, retired)).collect()),
+        _ => value.clone(),
+    }
 }

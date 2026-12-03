@@ -40,6 +40,7 @@
 //! | `memory()` | JSON `{available, total}` bytes of the machine: see [`memory`] |
 //! | `agents(path)` | the running agents of a transcript (id, description, launching input): see [`agents`] |
 //! | `repoContext(dir)` | JSON `{unsure, toplevel, root}` of the checkout around `dir`: see [`repo_context`] |
+//! | `cfgRetired()` | ignored retired owner values, with source and value |
 //! | `cfgLive(key)` | the effective value of a defaults key through the owner's editable layers (`settings.json`, `config.toml`, shipped): see [`cfg_live`] |
 //! | `sha1(text)` | lowercase hex SHA-1 of the UTF-8 text |
 //! | `ownerNamed(text)` | whether a `blockedOn` reason names the owner or a human (a word of `dispatch_tier.owner_values`): the one matcher the tracker uses too (the agents tracker's matcher, reached through [`install_up`]) |
@@ -1600,6 +1601,21 @@ pub fn install(c: &Ctx<'_>) -> rquickjs::Result<()> {
     h.set("agentsWindow", Function::new(c.clone(), |p: String| agents_window(&p))?)?;
     h.set("repoContext", Function::new(c.clone(), |d: String, anc: Option<bool>| -> rquickjs::Result<String> { repo_context(&d, anc.unwrap_or(true)) })?)?;
     h.set("scrubSecrets", Function::new(c.clone(), |t: String| crate::jev::scrub::scrub_secrets(&t))?)?;
+    h.set(
+        "cfgRetired",
+        Function::new(c.clone(), || -> rquickjs::Result<String> {
+            let home = with_settings(|st| st.home.clone())?;
+            let paths = crate::cfgstore::Paths {
+                user: crate::cfgstore::Paths::from_env().user,
+                settings: Some(
+                    defaults::env_var("settings")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| Path::new(&home).join(defaults::text("paths.base_dir")).join(defaults::text("config.settings_file"))),
+                ),
+            };
+            Ok(serde_json::json!(crate::cfgstore::retired_notices(&paths)).to_string())
+        })?,
+    )?;
     h.set("cfgLive", Function::new(c.clone(), |k: String| -> rquickjs::Result<String> { cfg_live(&k) })?)?;
     h.set("now", Function::new(c.clone(), now_ms)?)?; // documented (`ah.clock.now()`) but not installed by the host API commit
     h.set("sha1", Function::new(c.clone(), |t: String| crate::checks::replykit::io::sha1_hex(&t))?)?;

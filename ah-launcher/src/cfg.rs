@@ -94,7 +94,7 @@ fn json_lookup<'a>(object: &'a serde_json::Value, key: &str) -> Option<&'a serde
 /// The engine's cfgstore shape rule: tables contain only shipped keys, lists follow their first item's type
 /// (an empty shipped list takes strings), and partial tables retain the other shipped fields.
 fn same_shape(default: &toml::Value, value: &toml::Value) -> bool {
-    owner_schema::shape("", default, value).is_ok()
+    owner_schema::shape("", default, value, &[]).is_ok()
 }
 
 fn merge_value(default: &mut toml::Value, value: &toml::Value) {

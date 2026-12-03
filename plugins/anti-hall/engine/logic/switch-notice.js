@@ -39,6 +39,7 @@ function decide(p, opts, event) {
   if (conserve !== null) lines.push(text.render(ah.cfg('upfront.msg_conserve'), { reason: conserve.reason }));
   if (skips.live.length) lines.push(text.render(ah.cfg('upfront.msg_skip_set'), { guards: skips.live.join(join) }));
   if (skips.expired.length) lines.push(text.render(ah.cfg('upfront.msg_skip_expired'), { guards: skips.expired.join(join) }));
+  ah.cfgRetired().forEach(function (line) { lines.push(line); });
   var kind = ah.cfg('upfront.kind'), content = lines.join(ah.cfg('upfront.join'));
   var d = adv.decide(kind, sid, content);
   // nothing active and nothing was ever told: silent; nothing active after a told state: the all-clear line, once

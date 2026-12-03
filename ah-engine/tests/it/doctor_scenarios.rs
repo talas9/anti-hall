@@ -1935,3 +1935,27 @@ fn foreign_observer_hooks_are_info_and_a_blocking_gate_still_warns() {
     d.has("warn", &["foreign PreToolUse hook on Bash", "codex", "stop-review-gate-hook.mjs"]);
     assert!(!d.text.lines().any(|l| l.starts_with("  ⚠️ ") && l.contains("emit-event.cjs")), "the observer is never a warning\n{}", d.text);
 }
+
+#[test]
+fn doctor_reports_retired_wrapper_owner_values_from_both_files() {
+    let sc = Sc::new();
+    sc.put(".anti-hall/ah-engine/config.toml", b"[broad_kill]\nwrappers = { owner = [\"--retired-toml\"] }\n");
+    sc.put(".anti-hall/settings.json", br#"{"command":{"sudo_value_flags":["--retired-json"]}}"#);
+    let d = sc.doctor(&[]);
+    d.has("warn", &["broad_kill.wrappers is retired (now shell.wrapper_grammar); your value is ignored", "--retired-toml"]);
+    d.has("warn", &["command.sudo_value_flags is retired (now shell.wrapper_grammar); your value is ignored", "--retired-json"]);
+}
+
+#[test]
+fn doctor_retired_notices_follow_owner_path_overrides() {
+    let sc = Sc::new();
+    let user = sc.put("owner-custom.toml", b"[broad_kill]\nwrappers = [\"--custom-toml\"]\n");
+    let settings = sc.put("owner-custom.json", br#"{"git":{"opt_wrappers":["--custom-json"]}}"#);
+    let mut c = Command::new(BIN);
+    c.args(["doctor", "--check", "--plugin-root"]).arg(&sc.plugin);
+    sc.env(&mut c);
+    c.env("AH_ENGINE_CONFIG", user).env("AH_ENGINE_SETTINGS", settings);
+    let d = sc.finish(c);
+    d.has("warn", &["broad_kill.wrappers is retired (now shell.wrapper_grammar); your value is ignored", "--custom-toml"]);
+    d.has("warn", &["git.opt_wrappers is retired (now shell.wrapper_grammar); your value is ignored", "--custom-json"]);
+}

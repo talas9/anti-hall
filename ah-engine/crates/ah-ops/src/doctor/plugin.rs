@@ -86,6 +86,11 @@ pub fn config_section(doc: &mut Doc, fixes: &mut Vec<Fix>, ctx: &Ctx) {
         }
         Err(_) => {}
     }
+    let owner_paths = crate::cfgstore::Paths::from_env();
+    for notice in crate::cfgstore::retired_notices(&owner_paths) {
+        clean = false;
+        doc.warnl(notice);
+    }
     advise_attribution(doc, ctx);
     if clean {
         doc.ok(defaults::render("doctor_msg.config_ok", &[("n", &defaults::all().len())]));

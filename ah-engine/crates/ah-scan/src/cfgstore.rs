@@ -308,6 +308,9 @@ fn shape(path: &Path, key: &str, d: &V, user: &Json) -> Result<(), ConfigError> 
         V::Table(pairs) => {
             for (k, x) in user.as_object().ok_or_else(bad)? {
                 let sub = format!("{key}.{k}");
+                if defaults::list("config.retired_keys").contains(&sub.as_str()) {
+                    continue;
+                }
                 match pairs.iter().find(|(n, _)| n == k) {
                     Some((_, dv)) => shape(path, &sub, dv, x)?,
                     None => return Err(ConfigError::UnknownKey { path: path.to_path_buf(), key: sub }),
@@ -319,12 +322,16 @@ fn shape(path: &Path, key: &str, d: &V, user: &Json) -> Result<(), ConfigError> 
 }
 
 /// Deep-merge a (partial) user table over the default; any other kind of value replaces the default.
-fn merge(default: Json, user: &Json) -> Json {
+fn merge(key: &str, default: Json, user: &Json) -> Json {
     match (default, user) {
         (Json::Object(mut d), Json::Object(u)) => {
             for (k, v) in u {
+                let sub = format!("{key}.{k}");
+                if defaults::list("config.retired_keys").contains(&sub.as_str()) {
+                    continue;
+                }
                 let base = d.remove(k).unwrap_or(Json::Null);
-                d.insert(k.clone(), merge(base, v));
+                d.insert(k.clone(), merge(&sub, base, v));
             }
             Json::Object(d)
         }
@@ -374,7 +381,7 @@ fn coerce(e: &Entry, raw: &Json) -> Option<Json> {
                 Json::Array(a) => !a.is_empty(),
                 _ => false,
             };
-            (nonempty && shape(Path::new(""), e.key, &e.value, raw).is_ok()).then(|| merge(e.value.to_json(), raw))
+            (nonempty && shape(Path::new(""), e.key, &e.value, raw).is_ok()).then(|| merge(e.key, e.value.to_json(), raw))
         }
         scalar => {
             let text = match raw {
@@ -498,7 +505,7 @@ pub fn resolve_one(e: &'static Entry, layers: &Layers, env: &dyn Fn(&str) -> Opt
     } else if let Some(v) = from_settings() {
         Resolved { value: v, source: Source::Settings }
     } else if let Some(v) = layers.user.get(e.key) {
-        Resolved { value: merge(e.value.to_json(), v), source: Source::UserFile }
+        Resolved { value: merge(e.key, e.value.to_json(), v), source: Source::UserFile }
     } else {
         Resolved { value: e.value.to_json(), source: Source::Default }
     }
@@ -599,7 +606,7 @@ pub fn explain_setting(key: &str, layers: &Layers, project: &BTreeMap<String, Js
         .filter(|_| matches!(e.value, V::Int(_)))
         .map(|n| json!(clamp(e, n.min(i64::MAX as u64) as i64)));
     let from_settings = e.key.split_once('.').and_then(|(section, k)| coerce(e, lookup(layers.settings.get(section)?, k)?));
-    let from_user = layers.user.get(e.key).map(|v| merge(e.value.to_json(), v));
+    let from_user = layers.user.get(e.key).map(|v| merge(e.key, e.value.to_json(), v));
     let held = [from_env, project.get(e.key).cloned(), from_settings, from_user, Some(e.value.to_json())];
     let names = defaults::list("layers.layer_names");
     let states = defaults::list("layers.state_names");
@@ -764,6 +771,36 @@ pub fn parse_user_full(path: &Path, text: &str) -> Result<(BTreeMap<String, Json
     flatten(path, "", &table, &mut out)?;
     let hooks = crate::hookcfg::parse_layer(path, crate::hookcfg::Origin::User, events.as_ref(), entries.as_ref())?;
     Ok((out, hooks))
+}
+
+/// Report each retired owner value from either owner file, including nested or dotted JSON keys.
+/// Read the original values so ignored keys remain visible even when the effective schema drops them.
+pub fn retired_notices(paths: &Paths) -> Vec<String> {
+    fn visit(path: &Path, key: &str, value: &Json, notices: &mut Vec<String>) {
+        if defaults::list("config.retired_keys").contains(&key) {
+            let replacement = defaults::raw("config.retired_replacements").get(key).and_then(V::as_str).unwrap_or("");
+            let message = if replacement.is_empty() { "msg.cfg_retired" } else { "msg.cfg_retired_replaced" };
+            notices.push(defaults::render(message, &[("key", &key), ("replacement", &replacement), ("path", &path.display()), ("value", value)]));
+        } else if let Some(table) = value.as_object() {
+            for (name, value) in table {
+                let sub = if key.is_empty() { name.clone() } else { format!("{key}.{name}") };
+                visit(path, &sub, value, notices);
+            }
+        } else if let Some(items) = value.as_array() {
+            for value in items {
+                visit(path, key, value, notices);
+            }
+        }
+    }
+    let mut notices = Vec::new();
+    let user = read_text(&paths.user).ok().flatten().and_then(|s| s.parse::<toml::Value>().ok()).and_then(|v| serde_json::to_value(v).ok());
+    let settings = load_settings(paths).ok();
+    for (path, values) in std::iter::once((&paths.user, user.as_ref())).chain(paths.settings.as_ref().map(|p| (p, settings.as_ref()))) {
+        if let Some(values) = values {
+            visit(path, "", values, &mut notices);
+        }
+    }
+    notices
 }
 
 /// Parse and validate a user TOML file's text against the shipped schema (the settings it sets).
@@ -1480,6 +1517,58 @@ mod tests {
         assert_eq!(s.queue, 31, "the other settings of the file still apply");
         assert!(s.last_error.is_none(), "the old keys are not an error: {:?}", s.last_error);
         crate::discard::harmless(std::fs::remove_dir_all(&d)); // keep: cleanup that raced; an absent file is the goal state
+    }
+
+    #[test]
+    fn retired_wrapper_owner_values_load_and_are_reported_with_their_values() {
+        let d = tmp("retired-wrappers");
+        let paths = Paths { user: d.join("config.toml"), settings: Some(d.join("settings.json")) };
+        let mut owner = String::from("\"daemon.queue\" = 31\n");
+        let keys = defaults::raw("config.retired_replacements").as_table().unwrap();
+        assert_eq!(keys.len(), 17);
+        for (key, _) in keys {
+            assert!(defaults::get(key).is_none(), "{key} must leave the shipped schema");
+            owner.push_str(&format!("\"{key}\" = \"owner-{key}\"\n"));
+        }
+        std::fs::write(&paths.user, owner).unwrap();
+        std::fs::write(
+            paths.settings.as_ref().unwrap(),
+            r#"{"command":{"sudo_value_flags":["--owner-sudo"]},"command.sudo_value_flags":["--owner-flat"],"git":{"xargs_long_req":{"owner":"--owner-xargs"}}}"#,
+        )
+        .unwrap();
+        let snapshot = ConfigStore::load_from(paths.clone()).snapshot();
+        assert_eq!(snapshot.queue, 31);
+        assert!(snapshot.last_error.is_none(), "{:?}", snapshot.last_error);
+        let notices = retired_notices(&paths);
+        assert_eq!(notices.len(), 20);
+        for (key, _) in keys {
+            assert!(notices.iter().any(|n| n.contains(&format!("{key} is retired (now shell.wrapper_grammar); your value is ignored")) && n.contains(&format!("owner-{key}"))), "{key}: {notices:?}");
+        }
+        assert!(notices.iter().any(|n| n.contains("--owner-sudo")));
+        assert!(notices.iter().any(|n| n.contains("--owner-flat")));
+        assert!(notices.iter().any(|n| n.contains("--owner-xargs")));
+    }
+
+    #[test]
+    fn retired_shape_subpaths_are_accepted_and_removed_but_unknown_subpaths_fail() {
+        let path = Path::new("owner.toml");
+        let default = V::Table(&[("kept", V::Str("default"))]);
+        let value = json!({"kept": "owner", "wrappers": {"legacy": ["--owner"]}});
+        assert!(shape(path, "broad_kill", &default, &value).is_ok());
+        assert_eq!(merge("broad_kill", default.to_json(), &value), json!({"kept": "owner"}));
+        assert!(matches!(shape(path, "broad_kill", &default, &json!({"unknown": []})), Err(ConfigError::UnknownKey { .. })));
+        let owner: toml::Table = "[broad_kill]\nkept = \"owner\"\nwrappers = { legacy = [\"--owner\"] }\n".parse().unwrap();
+        let mut values = BTreeMap::new();
+        let mut schema = |key: &str| {
+            Ok((key == "broad_kill").then(|| owner_schema::Schema {
+                value: "kept = \"default\"".parse::<toml::Table>().unwrap().into(),
+                min: None,
+                max: None,
+                locked: false,
+            }))
+        };
+        assert!(owner_schema::flatten("", &owner, &mut values, &mut schema, &defaults::list("config.retired_keys")).is_ok());
+        assert_eq!(values["broad_kill"].as_table().unwrap().len(), 1);
     }
 
     #[test]

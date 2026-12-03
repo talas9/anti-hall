@@ -1299,7 +1299,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `git.note_git_alias_use` | `via git alias `{chain}`:` |  |  | Note on a block reached through a git alias chain. Placeholder: {chain}. |
 | `git.note_shell_alias_def` | `defining shell alias `{name}` to run a blocked command:` |  |  | Note on a block found inside a shell alias definition. Placeholder: {name}. |
 | `git.note_shell_def_use` | `via shell {kind} `{name}`:` |  |  | Note on a block reached through a shell alias or function. Placeholders: {kind}, {name}. |
-| `git.opt_wrappers` | `8 entries` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Option grammar of wrappers with options: s = short flags without a value, v = short flags with a value, l = long flags without a value, big_l = long flags with a value, ops = operands consumed before the wrapped command. |
 | `git.origin_amend` | `HEAD (`--amend` reuses it)` |  |  | Where a reused message came from: an amend. |
 | `git.origin_commit` | `commit `{ref}`` |  |  | Where a reused message came from: a named commit. Placeholder: {ref}. |
 | `git.origin_template` | `the commit template` |  |  | Where a reused message came from: the commit template. |
@@ -1401,12 +1400,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `git.var_hops` | `4` |  |  | Most variable indirections (`$A` naming `$B` ...) followed when deciding whether a path variable names the hook launcher. The minimum is the shipped value: a security scan must not be loosened below its pre-config literal; raising is allowed. |
 | `git.word_alias` | `alias` |  |  | The word for a shell alias in notes. |
 | `git.word_function` | `function` |  |  | The word for a shell function in notes. |
-| `git.wrapper_value_opts` | `3 entries` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Options of the sudo, timeout and nice wrappers that take a value, so the word after them is not the wrapped command (git-guard.js SUDO_VAL and the timeout and nice branches). |
 | `git.wrappers` | `26 items` |  |  | Words that run another command and are looked through when finding what a segment really executes. |
-| `git.xargs_long_other` | `12 items` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: xargs long options without a value. |
-| `git.xargs_long_req` | `arg-file, delimiter, max-args, max-procs, max-chars, process-slot-var` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: xargs long options that take a value. |
-| `git.xargs_short_opt` | `eil` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: xargs short options with an optional attached value. |
-| `git.xargs_short_req` | `adEILnPsJRS` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: xargs short options that take a value. |
 
 ### git.toml / git_audit
 
@@ -1504,7 +1498,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.eg_plan_mode` | `plan` |  |  | The permission mode in which non-source files may be edited. |
 | `command.eg_plans_rel` | `.claude/plans` |  |  | The host's plan directory under the home directory. |
 | `command.eg_project_deny_segments` | `.git, .anti-hall, .claude, .codex, .husky, .githooks` |  |  | Path segments the per-project edit allowlist never reaches. |
-| `command.env_value_flags` | `7 items` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: env options that take a separate value. |
 | `command.file_read_verbs` | `12 items` |  |  | Verbs that read file contents (the raw DevSwarm inbox read guard). |
 | `command.gcloud_boolean_flags` | `--quiet, --uri` |  |  | gcloud flags without a value the read-only grammar accepts. |
 | `command.gcloud_inspect_verbs` | `describe, list, get, get-value, view, read` |  |  | gcloud command-path verbs that read only. |
@@ -1630,7 +1623,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.msg_stash_why` | `A stash can swallow another agent's protected WIP (defect b08b26566b92).` |  |  | Why a stash is blocked. |
 | `command.msg_wrapper_ambiguous` | ` wrapper parse ambiguous.` |  |  | Additional denial text when wrapper-option readings exceed the configured candidate or nesting cap. |
 | `command.name_segment_setting` | `7 entries` |  |  | Name the heavy segment in command blocks. Off switch (guards.commandNameSegment, default on): a heavy-command block in a chain names the heavy segment and says the other segments are fine to run on their own. |
-| `command.nice_value_flags` | `-n, --adjustment` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: nice options that take a value. |
 | `command.node_eval_deny` | `8 items` |  |  | Patterns that make a `node -e` payload unsafe (command-guard.js NODE_EVAL_UNSAFE_RE, NODE_EVAL_BRACKET_ACCESS_RE and the inline denials of isSafeNodeEvalPayload). |
 | `command.node_eval_flags` | `-e, --eval` |  |  | node options whose next word is inline code. |
 | `command.node_eval_safe_bracket` | `\[\s*(['"])[^'"\\\]]*[^A-Za-z0-9_$'"\\\]][^'"\\\]]*\1\s*\]` |  |  | A bracket access with one plain quoted key that holds a character no JavaScript method name has (a dash, an at sign, a dot, a slash): data access, removed from a `node -e` payload before the deny patterns run (JavaScript regex, global). |
@@ -1689,9 +1681,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.stash_push_value_flags` | `-m, --message` |  |  | git stash push flags that take a value. |
 | `command.stash_read_subs` | `list, show, branch` |  |  | git stash subcommands that never mutate. |
 | `command.store_deny_patterns` | `9 items` |  |  | Paths under the store directory that are raw store files. A raw store read depends on the store module being present, so the engine defers it. |
-| `command.sudo_value_flags` | `16 items` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: sudo options that take a value. |
 | `command.sw_resolve_wrapper_scripts` | `6 entries` |  |  | Judge shell wrappers by their script body. Default on: a `sh\|bash <script>` run in the main thread is judged by the script's body (read up to script.read_max_bytes), the same verdict as the raw command (#547); off judges the wrapper as written. |
-| `command.taskpolicy_value_flags` | `-c, -t, -p` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: taskpolicy options that take a value. |
 | `command.test_keywords` | `7 items` |  |  | Words after which a `[[` or `((` is at command position, so its `<`/`>` are comparisons, not redirects. |
 | `command.tier_detect_setting` | `7 entries` |  |  | jev.dispatchTierDetectNoWorkspaces: also read CLAUDE.md and AGENTS.md for the no-workspaces rule (default on). |
 | `command.tier_doc_files` | `CLAUDE.md, AGENTS.md` |  |  | The repository docs searched for the no-workspaces rule. |
@@ -1700,7 +1690,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.tier_repos_setting` | `6 entries` |  |  | jev.dispatchTierNoWorkspaceRepos: repositories where workspaces are off-limits (comma separated, empty by default). |
 | `command.tier_text_setting` | `7 entries` |  |  | devswarm.dispatchTierText: the DevSwarm Primary dispatch-tier text (default on). |
 | `command.timeout_prefix` | `^\s*timeout\s+(?:-[ks]\s+\S+\s+\|-\S+\s+)*\d+[smhd]?\s+` |  |  | A leading `timeout [opts] N` stripped for the light-exception test. |
-| `command.timeout_value_flags` | `-s, --signal, -k, --kill-after` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: timeout options that take a value. |
 | `command.tmp_default` | `/tmp` |  |  | os.tmpdir() when none is set. |
 | `command.tmp_env_names` | `TMPDIR, TMP, TEMP` |  |  | The variables os.tmpdir() reads, in order. |
 | `command.tmp_fixed_roots` | `/tmp, /private/tmp` |  |  | The tmp roots added after os.tmpdir(). |
@@ -1876,7 +1865,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `config.false_tokens` | `0, off, false, no` |  |  | Words a settings.json boolean may be written as to mean false . |
 | `config.locked` | `15 items` |  |  | Settings (exact keys, or prefixes ending in a dot or in *) the owner's files may not change: the names of the environment variables (the contract between the wrapper, the client and the daemon), the settings that say where the config files are, these two lists, the dispatch table (the generated hooks.json is built from it; hooks are configured in [events.*] and [entries.*], whose guard rules keep a guard from being turned off) and the command registry (its read-only flags feed the role gate). config.toml naming one is invalid; settings.json naming one is ignored. |
 | `config.restart_only` | `11 items` |  |  | Settings (or key prefixes ending in a dot) that only take effect when the daemon starts, because the daemon reads them once when a thread starts (the file watcher reads realtime.*, the DevSwarm wire thread its wait and reconcile gap); an edit is held as pending (config --json lists it under pending_restart) until the next start. |
-| `config.retired_keys` | `devswarm_role.engine_cli, devswarm_role.engine_watcher` |  |  | Settings that earlier versions shipped and later retired (no longer read). A user config.toml that still names one loads as before: the key is ignored instead of making the whole file invalid. Add a key here when a release removes it from the defaults. |
+| `config.retired_keys` | `19 items` |  |  | Settings that earlier versions shipped and later retired (no longer read). A user config.toml that still names one loads as before: the key is ignored instead of making the whole file invalid. Add a key here when a release removes it from the defaults. |
+| `config.retired_replacements` | `17 entries` |  |  | Replacement setting for retired keys whose owner values are reported as ignored. |
 | `config.settings_file` | `settings.json` |  |  | Name of anti-hall's settings file inside the base directory (the file the engine and the settings verb read). |
 | `config.true_tokens` | `1, on, true, yes` |  |  | Words a settings.json boolean may be written as to mean true . |
 | `config.user_file` | `config.toml` |  |  | Name of the engine's own user config (TOML) inside the state directory. |
@@ -5897,7 +5887,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `workdetect.heredoc_delimiter` | `^<<-?\s*((?:[^\s;&\|()<>'"\\]\|'[^'\n]*'\|"[^"\n]*"\|\\[^\n])+)` |  |  | Regex source of a heredoc operator and its delimiter word, which may be partly quoted or escaped; group 1 is the word. |
 | `workdetect.indirect_end_words` | `\, ;, +, :::` |  |  | The words that end the command an indirect runner (`find -exec`, `xargs`) runs: a `;` (the `\;` of `find -exec` reaches the count as a lone `\`) or a `+`; `:::` ends the command of `parallel` (the words after it are its inputs). |
 | `workdetect.indirect_exec_words` | `1 entries` |  |  | For a runner that runs a command per found file, the words after which that command starts: `find -exec CMD ... \;`. A write verb is looked for only at the start of such a command (`find . -name cp` and `find . -iname '*.js' -exec sed -n 1p {} \;` write nothing). A runner not listed here (`xargs`, `parallel`) starts its command after the options described by shell.wrapper_grammar. |
-| `workdetect.indirect_option_args` | `2 entries` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: The options of `xargs`/`parallel` that take the NEXT word as their argument, so the command is not mistaken for it (`xargs -I {} cp {} dest`, `xargs -n 1 grep rm`). A glued form (`-I{}`, `--max-args=1`) is one word and needs no entry. |
 | `workdetect.indirect_skip_words` | `{}` |  |  | The words of the command an indirect runner runs that are placeholders for the found file (`find -exec cp {} DEST \;`), not a destination. |
 | `workdetect.indirect_verbs` | `xargs, find, parallel` |  |  | Commands that run another command over files they find or read (`xargs sed -i`, `find -exec rm`): when a word after them is a write verb (workdetect.bash_write_verbs; `sed` only with an in-place flag) and no file was named, the command counts as one unknown project file. |
 | `workdetect.indirect_write_flags` | `1 entries` |  |  | Words of an indirect runner that make it delete or change files it does not name: `find -delete`. The command counts as one unknown project file. |
@@ -6490,9 +6479,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `lane_waste.prefix_words` | `10 items` |  |  | Shell keywords and punctuation that can stand before a command in the same simple command (a group, a negation, a loop or branch). |
 | `lane_waste.script_flag_re` | `^-[A-Za-z]*c[A-Za-z]*$` |  |  | The flag word that tells a shell its next word is a script (sh -c '...'). Regular expression (Rust syntax). |
 | `lane_waste.shells` | `sh, bash, zsh, dash, ksh, su` |  |  | Shell interpreters (and su) whose -c argument is itself a script, so a command inside it still counts. |
-| `lane_waste.wrapper_positional` | `3 entries` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Per wrapper, how many plain words follow its flags before the command (timeout takes a duration, lockf and flock a lock file). |
 | `lane_waste.wrapper_words` | `17 items` |  |  | Wrapper names recognized by this guard. Their option grammar is shell.wrapper_grammar. |
-| `lane_waste.wrappers` | `17 entries` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (nice -n 10 cargo ..., lockf <file> cargo ...). |
 
 ### lane_waste.toml / queued_wait
 
@@ -6706,11 +6693,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `broad_kill.signal_value_flags` | `-s, -n, --signal` |  |  | Flags of kill that take the next word as their value (the signal), so that word is not a target. |
 | `broad_kill.summary` | `Block broad or unscoped process kills. PreToolUse on Bash, every agent: block...` |  |  | One-line description of the broad-kill-guard check in the generated reference. |
 | `broad_kill.sw` | `5 entries` |  |  | Switch for the broad-kill guard. Switch guards.broadKill (default on, a locked safety switch): off lets every agent run pkill, killall and the other broad kills. |
-| `broad_kill.wrapper_positional` | `2 entries` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Per wrapper, how many plain words follow its flags before the command (timeout takes a duration). |
 | `broad_kill.wrapper_words` | `14 items` |  |  | Wrapper names recognized by this guard. Their option grammar is shell.wrapper_grammar. |
-| `broad_kill.wrappers` | `14 entries` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (sudo pkill, env X=1 killall, nohup pkill). |
 | `broad_kill.xargs_commands` | `xargs` |  |  | Commands that run another command with arguments read from standard input. |
-| `broad_kill.xargs_value_flags` | `13 items` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Flags of xargs that take the next word as their value (so it is not the command it runs). |
 
 ### burn.toml / burn
 
@@ -16661,6 +16645,8 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.cfg_invalid_cli` | Printed by `config validate` when the file is invalid (the reason follows). |
 | `msg.cfg_log_applied` | Event-log detail when a new config version became active. |
 | `msg.cfg_log_pending` | Event-log detail when an edit changed settings that only apply at the next start. |
+| `msg.cfg_retired` | An owner value under a retired setting, including its source and value. |
+| `msg.cfg_retired_replaced` | An ignored owner value under a retired setting with a replacement. |
 | `msg.cfg_show_error` | The last rejected config edit, in `config` output. |
 | `msg.cfg_show_file` | One config file line of `config` output. |
 | `msg.cfg_show_header` | First line of `config` output. |

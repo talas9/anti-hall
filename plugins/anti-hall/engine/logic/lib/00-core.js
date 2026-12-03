@@ -202,6 +202,7 @@ var ah = {
     numbers: function (src, flags, text, strip) { return JSON.parse(ahHost.reNumbers(src, flags || '', text, strip || '')); },
   },
   // The effective value of a defaults key through the owner's editable layers (settings.json, config.toml, shipped default).
+  cfgRetired: function () { return JSON.parse(ahHost.cfgRetired()); },
   cfgLive: function (key) { return JSON.parse(ahHost.cfgLive(key)); },
   sha1: function (t) { return ahHost.sha1(ahWf(t)); },
   // Whether a blockedOn reason names the owner or a human (a word of dispatch_tier.owner_values): the engine's one owner matcher, the

@@ -7531,3 +7531,18 @@ fn a_current_named_lib_override_still_replaces_the_shipped_file() {
     assert!(super::stale_lib_overrides(&h).is_empty());
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
 }
+
+#[test]
+fn config_retired_wrapper_notice_keeps_the_owner_value_visible() {
+    let case = json!({
+        "env": {"HOME": "{HOME}"}, "event": "UserPromptSubmit", "opts": {"plugin_root": "{PLUGIN}"},
+        "files": {".anti-hall/settings.json": "{\"command\":{\"sudo_value_flags\":[\"--retired-notice\"]}}"},
+        "payload": {"hook_event_name": "UserPromptSubmit", "session_id": "retired-wrapper-notice", "prompt": "hello"},
+    });
+    let laid = golden::lay(&case);
+    let got = golden::verdict_json(&golden::run_case("switch-notice", &laid, 1).expect("a shipped script"), &laid);
+    assert_eq!(got["v"], "advisory", "{got}");
+    let text = got["text"].as_str().unwrap();
+    assert!(text.contains("command.sudo_value_flags is retired (now shell.wrapper_grammar); your value is ignored"), "{got}");
+    assert!(text.contains("--retired-notice"), "{got}");
+}
