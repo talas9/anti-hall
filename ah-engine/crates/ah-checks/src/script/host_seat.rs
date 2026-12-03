@@ -159,16 +159,26 @@ fn harness_op_is(op: String, program: String, args_json: String) -> rquickjs::Re
     with_settings(|st| json!(!args.is_empty() && crate::harness::scriptop::op_runs(&crate::harness::load::current_readonly(), &st.env, &op, &program, &args)).to_string())
 }
 
+/// The script's `timeoutMs` as `scriptop::Call` takes it, the same rule as `ah.harness.run` (60-guards.js): ONLY the exact sentinel `-1`
+/// (what the script side sends for an absent or undefined value) is "no ask" (the op's own bound applies); every other value is an
+/// explicit ask, and one that is not a positive finite number (0, a negative, NaN, either infinity) asks for no time: nothing starts.
+fn timeout_ask(timeout_ms: f64) -> Option<u64> {
+    if timeout_ms == -1.0 {
+        return None;
+    }
+    Some(if timeout_ms.is_finite() && timeout_ms > 0.0 { timeout_ms as u64 } else { 0 })
+}
+
 /// `harnessRun`: run one read op of the serving harness for a script (see `harness::scriptop::run`). Spends one of the call's
-/// `script.exec_max_calls` host runs. `timeout_ms`: a NEGATIVE value is the script's "no ask" (the op's own bound applies); 0 or a
-/// non-finite value is an explicit ask for no time, so nothing starts (`scriptop::run`). `bin` (empty: none) names the declared CLI
+/// `script.exec_max_calls` host runs. `timeout_ms`: the sentinel -1 is the script's "no ask" (the op's own bound applies); any other
+/// non-positive or non-finite value is an explicit ask for no time, so nothing starts (`scriptop::run`); see [`timeout_ask`]. `bin` (empty: none) names the declared CLI
 /// the script has already chosen.
 fn harness_run(op: String, args: String, timeout_ms: f64, bin: String) -> rquickjs::Result<String> {
     if !super::host::take_exec_budget() {
         return Ok(json!({"served": true, "ok": false, "rows": [], "error": defaults::text("harness.err_script_budget"), "absent": false, "ran": false, "raw": "", "status": null, "truncated": false, "killed": false, "harness": null}).to_string());
     }
     let started = std::time::Instant::now();
-    let asked = (timeout_ms >= 0.0 || timeout_ms.is_nan()).then(|| if timeout_ms.is_finite() { timeout_ms as u64 } else { 0 });
+    let asked = timeout_ask(timeout_ms);
     let out = with_settings(|st| {
         let runner = crate::harness::scriptop::ScriptRunner { env: &st.env };
         let call = crate::harness::scriptop::Call { op: &op, args: &args, timeout_ms: asked, bin: Some(bin.as_str()).filter(|b| !b.is_empty()) };
@@ -215,6 +225,15 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_absent_sentinel_takes_the_ops_own_bound_every_other_timeout_is_an_explicit_ask() {
+        assert_eq!(timeout_ask(-1.0), None, "absent");
+        assert_eq!(timeout_ask(2500.0), Some(2500));
+        for none in [0.0, -2.0, -0.5, f64::NEG_INFINITY, f64::INFINITY, f64::NAN, -1e9] {
+            assert_eq!(timeout_ask(none), Some(0), "{none} spawns nothing");
+        }
+    }
 
     /// The seat holder is `desc.sessionId && !String(...).startsWith(...) ? String(...) : ''`: truthy `true`, arrays and objects have text.
     #[test]
