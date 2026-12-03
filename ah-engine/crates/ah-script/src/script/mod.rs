@@ -779,6 +779,62 @@ pub fn failed(name: &str, event: &str, why: &str) -> Verdict {
     with_notice(name, event, why, failure_verdict(name, event, why, failure_mode(name)))
 }
 
+/// A script or shared library failed before its decision function could run. Keep the repair/read path available, while
+/// retaining the closed policy for writes, unknown tools and calls held by the existing risk classifier. A shared load error
+/// is reported and counted once per session, across checks, threads and one-shot dispatcher processes.
+fn load_failed(name: &str, event: &str, payload: &Value, env: &RequestEnv, why: &str) -> Verdict {
+    let guarded = defaults::list("dispatch.guard_events").contains(&event);
+    let held = guarded
+        && failure_mode(name) == defaults::text("script.failure_mode_closed")
+        && !load_repair_call(payload, env)
+        && !read_only_call_of(name, payload, env);
+    let session = session();
+    let sid = if session.is_empty() { defaults::text("script.load_unknown_session") } else { &session };
+    let first = (!session.is_empty() || payload.get("tool_name").is_some())
+        && crate::health::first_in_session(sid, &format!("{}|{why}", defaults::text("script.load_failure_tag")));
+    let notice = if first {
+        let counter = defaults::text("script.load_error_counter");
+        crate::health::log_event(defaults::text("script.load_error_kind"), counter, why);
+        crate::telemetry::emit::queue(crate::telemetry::emit::script_failure(counter, event));
+        crate::obs::counters::advisory(counter, defaults::text("script.load_error_metric"));
+        let shown: String = why.lines().next().unwrap_or_default().chars().take(defaults::num("script.load_error_max_chars") as usize).collect();
+        defaults::render("script.msg_load_failure", &[("why", &shown)])
+    } else {
+        String::new()
+    };
+    if held {
+        let msg = defaults::render("script.msg_load_held", &[("check", &name)]);
+        return Verdict::Block(if notice.is_empty() { msg } else { format!("{notice}\n{msg}") });
+    }
+    if notice.is_empty() {
+        Verdict::Allow
+    } else {
+        Verdict::Advisory(serde_json::json!({ defaults::text("script.notice_key"): notice, defaults::text("script.load_notice_key"): true }).to_string())
+    }
+}
+
+/// Only configured read tools and shell calls the existing risk classifier can judge are eligible. A missing shell command
+/// or an incomplete request environment cannot establish the repair exemption.
+fn load_repair_call(payload: &Value, env: &RequestEnv) -> bool {
+    let Some(tool) = payload.get("tool_name").and_then(Value::as_str) else { return false };
+    if defaults::list("script.load_read_tools").contains(&tool) {
+        return true;
+    }
+    let cfg = defaults::raw("dispatch.capacity_hold");
+    if env.is_incomplete() || !cfg.get("tools").is_some_and(|t| t.strings().contains(&tool)) {
+        return false;
+    }
+    let field = cfg.str_field("field");
+    let Some(command) = payload.get("tool_input").and_then(|i| i.get(field)).and_then(Value::as_str) else { return false };
+    if crate::capcore::capacity_read_only(cfg, command) {
+        return true;
+    }
+    let Some(mut parsed) = crate::capcore::capacity_norm_cfg(cfg) else { return false };
+    parsed.ro_programs.extend(defaults::list("script.load_repair_programs").into_iter().map(str::to_string));
+    parsed.ro_verbs = defaults::list("script.load_repair_verbs").into_iter().map(str::to_string).collect();
+    crate::capcore::capacity_parsed_read(cfg, command, &parsed, env)
+}
+
 /// The decision for a check that gave no answer at all (a deferral of any origin: a cut call, a verdict that says nothing, a daemon
 /// that could not run it): the same failure policy as [`failed`], so a deferral never reaches a Node hook that is not launched.
 pub fn unanswered(name: &str, event: &str) -> Verdict {
@@ -943,14 +999,14 @@ pub fn run(name: &str, payload: &Value, opts: &Value, event: &str, env: &Request
     }
     let st = Settings::from_env(env);
     let (libs, own) = resolve(name, &st.home)?;
-    Some(call(name, &libs, &own, payload, opts, event, st))
+    Some(call(name, &libs, &own, payload, opts, event, env))
 }
 
 /// Run the script of `name` regardless of `script.enabled` (parity tests and measurements). `None` when no script exists.
 pub fn run_forced(name: &str, payload: &Value, opts: &Value, event: &str, env: &RequestEnv) -> Option<Option<Verdict>> {
     let st = Settings::from_env(env);
     let (libs, own) = resolve(name, &st.home)?;
-    Some(call(name, &libs, &own, payload, opts, event, st))
+    Some(call(name, &libs, &own, payload, opts, event, env))
 }
 
 /// The answer for a check whose logic is a script (no compiled port) when no script file is found.
@@ -1299,7 +1355,9 @@ pub fn script_options(opts: &Value, st: &Settings) -> Value {
     Value::Object(resolved)
 }
 
-fn call(name: &str, libs: &Fingerprint, own: &Fingerprint, payload: &Value, opts: &Value, event: &str, st: Settings) -> Option<Verdict> {
+fn call(name: &str, libs: &Fingerprint, own: &Fingerprint, payload: &Value, opts: &Value, event: &str, env: &RequestEnv) -> Option<Verdict> {
+    let st = Settings::from_env(env);
+    let mut load_error = false;
     let mut was_cut = false;
     let mut timed_out = false;
     let mut starved = false;
@@ -1309,7 +1367,7 @@ fn call(name: &str, libs: &Fingerprint, own: &Fingerprint, payload: &Value, opts
             *slot = Some(Pool::new().ok_or("runtime")?);
         }
         let pool = slot.as_mut().ok_or("runtime")?;
-        let ctx = ensure_entry(pool, name, libs, own, defaults::text("script.entry"))?;
+        let ctx = ensure_entry(pool, name, libs, own, defaults::text("script.entry")).inspect_err(|_| load_error = true)?;
         let raw = serde_json::to_string(payload).map_err(|e| e.to_string())?;
         let opts_raw = serde_json::to_string(&script_options(opts, &st)).map_err(|e| e.to_string())?;
         let limit = limit_ms(name, event);
@@ -1348,6 +1406,7 @@ fn call(name: &str, libs: &Fingerprint, own: &Fingerprint, payload: &Value, opts
     });
     match r {
         Ok(v) => v,
+        Err(e) if load_error => Some(load_failed(name, event, payload, env, &e)),
         Err(_) if was_cut => Some(cut(name, event)),
         Err(e) if starved => {
             crate::failopen::note(defaults::text("fail_open.reason_script_timeout"), name, &e);

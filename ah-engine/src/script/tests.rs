@@ -540,6 +540,74 @@ fn the_policy_applies_to_every_kind_of_script_failure() {
 }
 
 #[test]
+fn a_shared_load_error_preserves_repair_reads_and_risk_holds_and_is_reported_once() {
+    let h = home("load-repair");
+    let e = env(&h);
+    let lib = Path::new(&h).join(".anti-hall/logic").join(defaults::text("script.lib_dir"));
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("00-core.js"), "throw new Error('shared load failure 1152');").unwrap();
+    // A new thread owns a fresh interpreter and a session unique to this isolated test home.
+    std::thread::spawn(move || {
+        super::set_session(&h);
+        crate::telemetry::emit::take_queued();
+        let read = json!({"tool_name": "Read", "tool_input": {"file_path": "broken.js"}});
+        let first = run_forced("inbox-read-guard", &read, &e).unwrap().unwrap();
+        assert!(matches!(first, Verdict::Advisory(ref text) if text.contains("shared load failure 1152") && text.contains("ah-engine doctor --repair")), "{first:?}");
+        for tool in ["Read", "Grep", "Glob"] {
+            let p = json!({"tool_name": tool, "tool_input": {"file_path": "broken.js"}});
+            for guard in ["inbox-read-guard", "compact-declaration-guard", "api-guard"] {
+                assert_eq!(run_forced(guard, &p, &e), Some(Some(Verdict::Allow)), "{guard}: {tool}");
+            }
+        }
+        for command in [
+            "ah-engine doctor",
+            "ah-engine doctor --repair",
+            "ah-hook doctor",
+            "ah-hook doctor --repair",
+            "~/.anti-hall/ah-engine/bin/ah-engine doctor --repair",
+            "~/.anti-hall/ah-engine/bin/ah-hook doctor --repair",
+            "cat broken.js",
+        ] {
+            let p = json!({"tool_name": "Bash", "tool_input": {"command": command}});
+            assert_eq!(run_forced("compact-declaration-guard", &p, &e), Some(Some(Verdict::Allow)), "{command}");
+        }
+        for command in ["git push --force origin main", "rm -rf /tmp/example", "ah-engine doctor && git push --force origin main"] {
+            let p = json!({"tool_name": "Bash", "tool_input": {"command": command}});
+            for guard in ["git", "api-guard", "compact-declaration-guard"] {
+                let v = run_forced(guard, &p, &e).unwrap().unwrap();
+                assert!(matches!(v, Verdict::Block(ref text) if !text.contains("shared load failure 1152") && !text.contains("doctor")), "{guard}: {command}: {v:?}");
+            }
+        }
+        for p in [
+            json!({"tool_name": "Write"}),
+            json!({"tool_name": "unknown"}),
+            json!({"tool_name": "Bash"}),
+            json!({"tool_name": "Bash", "tool_input": {"command": "touch local-file"}}),
+            json!({}),
+        ] {
+            assert!(matches!(run_forced("compact-declaration-guard", &p, &e), Some(Some(Verdict::Block(_)))), "{p}");
+        }
+        let events = crate::telemetry::emit::take_queued();
+        assert_eq!(events.len(), 1, "one aggregated telemetry event for all checks and calls: {events:?}");
+        assert_eq!(events[0].o, crate::telemetry::event::Outcome::Error);
+        super::set_session("");
+        assert!(matches!(run_forced("inbox-read-guard", &read, &e), Some(Some(Verdict::Advisory(_)))), "a missing session id still receives a notice");
+        assert_eq!(run_forced("api-guard", &read, &e), Some(Some(Verdict::Allow)), "the missing-session notice also aggregates");
+        assert_eq!(crate::telemetry::emit::take_queued().len(), 1);
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn a_loaded_guard_keeps_its_runtime_failure_policy_on_a_read() {
+    let h = home("load-vs-run");
+    put_override(&h, "compact-declaration-guard", "function decide() { throw new Error('runtime failure 1152'); }");
+    let p = json!({"tool_name": "Read", "tool_input": {"file_path": "broken.js"}});
+    assert!(matches!(run_forced("compact-declaration-guard", &p, &env(&h)), Some(Some(Verdict::Block(m))) if m.contains("runtime failure 1152")));
+}
+
+#[test]
 fn api_guard_rechecks_a_module_after_a_package_is_installed() {
     use std::os::unix::fs::PermissionsExt;
     let h = home("agpkg");
