@@ -96,21 +96,38 @@ pub fn apply_git_env(cmd: &mut Command) {
 }
 
 /// The process groups of the helpers running now, so a daemon that exits takes them down instead of orphaning them.
-static RUNNING: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+/// Each entry is `(group id, registration token)`: the token is unique per registration, so the cleanup that follows a reap can
+/// remove only its OWN entry, never a newer helper that was registered under the same (reused) group id.
+static RUNNING: std::sync::Mutex<Vec<(u32, u64)>> = std::sync::Mutex::new(Vec::new());
 
-fn running() -> std::sync::MutexGuard<'static, Vec<u32>> {
+/// The next registration token (never repeats within a process).
+static NEXT_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn running() -> std::sync::MutexGuard<'static, Vec<(u32, u64)>> {
     RUNNING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Register `pid` as a running helper group; the returned token is what [`release`] removes.
+fn register(pid: u32) -> u64 {
+    let token = NEXT_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    running().push((pid, token));
+    token
+}
+
+/// Remove the registration `token` made, and nothing else: after a reap the pid may already belong to a newer helper's entry.
+fn release(token: u64) {
+    running().retain(|(_, t)| *t != token);
 }
 
 /// Drop `pid` from the registry. Called BEFORE the leader is reaped: [`kill_all`] signals under the same lock, so after this returns
 /// it can never signal a group whose id the reap has freed for reuse.
 fn unregister(pid: u32) {
-    running().retain(|p| *p != pid);
+    running().retain(|(p, _)| *p != pid);
 }
 
 /// Kill the process group of every helper still running (the daemon is exiting: nobody will wait for them).
 pub fn kill_all() {
-    for pid in running().drain(..) {
+    for (pid, _) in running().drain(..) {
         // SAFETY: killpg only sends a signal; each id is a group we spawned as its own leader and have not reaped.
         unsafe {
             libc::killpg(pid as libc::pid_t, libc::SIGKILL);
@@ -278,9 +295,9 @@ fn run_inner(mut cmd: Command, stdin: Stdio, what: &str, limit: Limit, poll: Dur
     };
     let (out, err) = (drain(out), drain(err));
     let pid = child.id();
-    running().push(pid);
+    let token = register(pid);
     let r = wait_out(&mut child, out, err, what, limit, poll);
-    running().retain(|p| *p != pid);
+    release(token); // by token: the reap above may have freed `pid` for a newer helper that registered under it
     r
 }
 
@@ -357,6 +374,18 @@ fn wait_out(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cleanup_after_a_reap_removes_only_its_own_registration_never_a_newer_one_under_the_reused_pid() {
+        let pid = u32::MAX - 7; // not a real group: nothing here ever signals it
+        let old = register(pid);
+        unregister(pid); // the pre-reap removal
+        let newer = register(pid); // the pid was reused by a newer helper
+        release(old); // the first run's post-reap cleanup
+        assert!(running().iter().any(|e| *e == (pid, newer)), "the newer helper stays registered");
+        release(newer);
+        assert!(!running().iter().any(|(p, _)| *p == pid));
+    }
 
     #[test]
     fn a_duration_too_long_for_an_instant_is_refused_before_anything_starts_never_a_panic() {
@@ -526,7 +555,7 @@ mod tests {
         let pid = child.id();
         let guard = {
             let mut g = running();
-            g.push(pid);
+            g.push((pid, 0)); // token 0 is never issued
             g
         };
         let t = std::thread::spawn(move || {
@@ -537,7 +566,7 @@ mod tests {
         assert!(matches!(exited(pid), Ok(true)), "still unreaped while the registry removal waits");
         drop(guard);
         t.join().unwrap();
-        assert!(!running().contains(&pid), "entry removed");
+        assert!(!running().iter().any(|(p, _)| *p == pid), "entry removed");
         assert!(exited(pid).is_err(), "reaped after the removal");
     }
 
