@@ -168,6 +168,18 @@ mod tests {
 
     #[test]
     fn fresh_manifests_share_one_bundle_index_per_fingerprint() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "defaults::manifest::tests::shared_bundle_index_child", "--format=terse", "--color=never"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"), "the cache-count child did not run:\n{}", String::from_utf8_lossy(&output.stdout));
+    }
+
+    // Other tests replace the process-wide single-root cache, so measure it in a fresh process.
+    #[test]
+    #[ignore = "run only as the child of fresh_manifests_share_one_bundle_index_per_fingerprint"]
+    fn shared_bundle_index_child() {
         let temp = crate::testkit::TempDir::new("shared-bundle-index");
         let edited = temp.0.join(bootstrap::DEFAULTS_DIR);
         let pristine = temp.0.join(bootstrap::PRISTINE_DIR);
