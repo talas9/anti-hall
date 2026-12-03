@@ -102,6 +102,12 @@ fn running() -> std::sync::MutexGuard<'static, Vec<u32>> {
     RUNNING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Drop `pid` from the registry. Called BEFORE the leader is reaped: [`kill_all`] signals under the same lock, so after this returns
+/// it can never signal a group whose id the reap has freed for reuse.
+fn unregister(pid: u32) {
+    running().retain(|p| *p != pid);
+}
+
 /// Kill the process group of every helper still running (the daemon is exiting: nobody will wait for them).
 pub fn kill_all() {
     for pid in running().drain(..) {
@@ -187,6 +193,7 @@ fn kill_group(child: &mut std::process::Child) {
     unsafe {
         libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
     }
+    unregister(child.id()); // before the reap: the registry never names a reaped group
     crate::discard::harmless(child.kill()); // keep: reaping or draining a child or thread that already ended
     crate::discard::harmless(child.wait()); // keep: reaping or draining a child or thread that already ended
 }
@@ -321,6 +328,7 @@ fn wait_out(
             if strict && Instant::now() >= end {
                 return expired(child);
             }
+            unregister(child.id()); // before the reap, as in kill_group
             match child.wait() {
                 Ok(status) => Ok(Captured { output: Output { status, stdout, stderr }, stdout_cut, stderr_cut }),
                 Err(e) => Err(Error::Wait(e)),
@@ -487,6 +495,31 @@ mod tests {
         assert!(t.elapsed() < Duration::from_millis(1500), "no read grace past the deadline: {:?}", t.elapsed());
         let spent = run_by(sh("echo never"), "test", Instant::now(), poll);
         assert!(matches!(spent, Err(Error::Timeout)), "an already-passed deadline accepts no run: {spent:?}");
+    }
+
+    #[test]
+    fn the_registry_entry_is_gone_before_the_leader_is_reaped() {
+        // the registry lock is held, so kill_group can reach neither its reap nor its return until it is released: while it blocks
+        // the child is still an unreaped zombie (waitid sees it), and once it ends the entry is gone and the child is reaped
+        let mut c = sh("sleep 30");
+        c.process_group(0);
+        let child = c.spawn().unwrap();
+        let pid = child.id();
+        let guard = {
+            let mut g = running();
+            g.push(pid);
+            g
+        };
+        let t = std::thread::spawn(move || {
+            let mut child = child;
+            kill_group(&mut child);
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(matches!(exited(pid), Ok(true)), "still unreaped while the registry removal waits");
+        drop(guard);
+        t.join().unwrap();
+        assert!(!running().contains(&pid), "entry removed");
+        assert!(exited(pid).is_err(), "reaped after the removal");
     }
 
     #[test]
