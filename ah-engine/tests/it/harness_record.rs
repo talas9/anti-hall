@@ -1,0 +1,121 @@
+//! T-119 #1106 (L2b-2): the uniform workspace record per harness. DevSwarm: built from its app-database builder rows and proved to
+//! agree with the snapshot the engine reads today (active / archived, role). Orca: built from a captured `worktree list --json`
+//! (paths and names made generic). Both run the real derive scripts through the engine's script layer.
+#![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report
+
+use ah_engine::defaults;
+use ah_engine::dssup::appsync::snap;
+use ah_engine::harness::record::{self, Lifecycle, WorkspaceRecord};
+use serde_json::{Value, json};
+
+fn derive(script: &str, input: &Value) -> Option<Value> {
+    ah_engine::script::call_fn(script, defaults::text("harness.record_derive_fn"), input)
+}
+
+fn db(name: &str, with_hidden: bool) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("harness-record-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("app.db");
+    std::fs::remove_file(&path).ok();
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let hidden = if with_hidden { ", isHidden INTEGER" } else { "" };
+    conn.execute_batch(&format!("CREATE TABLE builders(id TEXT, repositoryId TEXT, branchName TEXT, worktreePath TEXT, label TEXT, sourceBranch TEXT, builderType TEXT, isActive INTEGER{hidden});")).unwrap();
+    // id, builderType, isActive, isHidden
+    let rows = [
+        ("open", Some("child"), Some(1), Some(0_i64)),
+        ("hidden", Some("child"), Some(0), Some(1)),
+        ("closed-visible", Some("child"), Some(0), Some(0)),
+        ("null-hidden", Some("child"), Some(0), None::<i64>),
+        ("null-active", Some("child"), None::<i64>, Some(1)),
+        ("primary", Some("primary"), Some(1), Some(0)),
+        ("no-type", None::<&str>, Some(0), Some(1)),
+        ("empty-type", Some(""), Some(0), Some(0)),
+    ];
+    for (id, ty, active, hid) in rows {
+        let cols = if with_hidden { "id, repositoryId, branchName, worktreePath, label, sourceBranch, builderType, isActive, isHidden" } else { "id, repositoryId, branchName, worktreePath, label, sourceBranch, builderType, isActive" };
+        let tail = if with_hidden { format!(", {}", hid.map_or("NULL".into(), |h| h.to_string())) } else { String::new() };
+        conn.execute(&format!("INSERT INTO builders({cols}) VALUES (?1, 'r1', 'feat/{id}', '/work/{id}', 'Title {id}', 'main', ?2, ?3{tail})"), rusqlite::params![id, ty, active]).unwrap();
+    }
+    path
+}
+
+fn by_id(rs: &[WorkspaceRecord], id: &str) -> WorkspaceRecord {
+    rs.iter().find(|r| r.id == id).unwrap_or_else(|| panic!("no record {id}")).clone()
+}
+
+#[test]
+fn devswarm_records_agree_with_the_snapshot_readers_with_and_without_the_hidden_column() {
+    ah_engine::init();
+    defaults::init().unwrap();
+    for with_hidden in [true, false] {
+        let path = db(if with_hidden { "hidden" } else { "nohidden" }, with_hidden);
+        let file = path.to_str().unwrap();
+        let recs = snap::records(file).unwrap().expect("records");
+        let snapshot = snap::read(file).unwrap().expect("snapshot");
+        assert_eq!(recs.len(), snapshot.workspaces.len());
+        let primary = defaults::text("mesh_write.builder_type_primary");
+        for w in &snapshot.workspaces {
+            let r = by_id(&recs, &w.id);
+            let want = if w.active { Lifecycle::Active } else if w.archived { Lifecycle::Archived } else { Lifecycle::Idle };
+            let unknown = w.builder_type.as_deref().is_none_or(str::is_empty);
+            let (want_primary, clamped) = (unknown || w.builder_type.as_deref() == Some(primary), unknown && want == Lifecycle::Archived);
+            assert_eq!(r.is_primary, want_primary, "{} (hidden column {with_hidden}): role", w.id);
+            // an unknown role is never archived: the fixed rule, not the snapshot's, decides it
+            assert_eq!(r.lifecycle, if clamped { Lifecycle::Active } else { want }, "{} (hidden column {with_hidden}): lifecycle", w.id);
+            assert_eq!((r.path.as_deref(), r.branch.as_deref(), r.title.as_deref(), r.parent.as_deref()), (w.worktree_path_raw.as_deref(), w.branch_name.as_deref(), w.label.as_deref(), Some("main")));
+        }
+    }
+}
+
+#[test]
+fn devswarm_records_pin_the_documented_cases() {
+    ah_engine::init();
+    defaults::init().unwrap();
+    let recs = snap::records(db("pinned", true).to_str().unwrap()).unwrap().unwrap();
+    let want = [("open", Lifecycle::Active, false), ("hidden", Lifecycle::Archived, false), ("closed-visible", Lifecycle::Idle, false), ("null-hidden", Lifecycle::Idle, false), ("null-active", Lifecycle::Archived, false), ("primary", Lifecycle::Active, true), ("no-type", Lifecycle::Active, true), ("empty-type", Lifecycle::Idle, true)];
+    for (id, lc, prim) in want {
+        let r = by_id(&recs, id);
+        assert_eq!((r.lifecycle, r.is_primary), (lc, prim), "{id}");
+    }
+}
+
+fn orca_rows() -> Vec<Value> {
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/harness/orca-worktree-list.json")).unwrap()).unwrap();
+    doc["result"]["worktrees"].as_array().unwrap().clone()
+}
+
+fn orca_file() -> ah_engine::harness::schema::File {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/defaults/harness/orca.toml");
+    toml::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+}
+
+#[test]
+fn orca_records_map_a_captured_worktree_list() {
+    ah_engine::init();
+    defaults::init().unwrap();
+    let f = orca_file();
+    let rs: Vec<WorkspaceRecord> = orca_rows().iter().map(|r| record::build(&f, r, &derive).unwrap()).collect();
+    let get = |n: &str| rs.iter().find(|r| r.title.as_deref() == Some(n)).unwrap().clone();
+    let main = get("main");
+    assert_eq!((main.lifecycle, main.is_primary, main.branch.as_deref(), main.parent.as_deref()), (Lifecycle::Active, true, Some("main"), None));
+    let a = get("feat-a");
+    assert_eq!((a.lifecycle, a.is_primary, a.parent.as_deref(), a.pr), (Lifecycle::Active, false, Some("repo-1::/work/proj/main"), Some(json!(12))));
+    // completed means archived although isArchived stays false
+    assert_eq!(get("feat-done").lifecycle, Lifecycle::Archived);
+    assert_eq!(get("feat-flag").lifecycle, Lifecycle::Archived);
+    // the parent only in the lineage still makes a child
+    let l = get("lineage-only");
+    assert!(!l.is_primary && l.parent.as_deref() == Some("repo-1::/work/proj/main"));
+    assert!(get("second-root").is_primary);
+    assert_eq!(a.id, "repo-1::/work/proj/feat-a");
+}
+
+#[test]
+fn an_orca_row_that_names_no_role_is_a_primary_and_never_archived() {
+    ah_engine::init();
+    defaults::init().unwrap();
+    let f = orca_file();
+    let r = record::build(&f, &json!({"id": "x::/w", "path": "/w", "workspaceStatus": "completed", "isArchived": true}), &derive).unwrap();
+    assert!(r.is_primary);
+    assert_eq!(r.lifecycle, Lifecycle::Active);
+}
