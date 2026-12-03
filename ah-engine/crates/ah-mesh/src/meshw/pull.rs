@@ -1882,6 +1882,7 @@ mod tests {
             assert!(!pull_locked(&inv, &p).res.ok, "{raw}");
             assert!(wal::pending(&p.wal).unwrap().is_empty());
             assert!(!p.wal.exists() || std::fs::read_to_string(&p.wal).unwrap().trim().is_empty(), "{raw}: the ordinary pull wrote no WAL bytes either");
+            assert!(!p.wal.exists() || std::fs::metadata(&p.wal).unwrap().len() == 0, "{raw}: the ordinary pull left no WAL bytes at all, not even whitespace");
             assert!(p.store.reader().last_messages(&p.id, 10).unwrap().is_empty());
         }
     }
