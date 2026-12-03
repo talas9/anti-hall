@@ -515,18 +515,18 @@ pub fn identity_of(env: &Env, field: &str) -> Option<String> {
 pub fn identity_other_than(env: &Env, field: &str, asked: &str) -> bool {
     let root = defaults::root();
     let manifest = root.as_deref().and_then(defaults::Manifest::load);
-    let raw_twin = |name: &str| {
-        let root = root.as_deref()?;
-        let file = crate::harness::load::dirs(root).1.join(format!("{name}{}", defaults::text("harness.file_ext")));
-        crate::harness::load::read_text(name, &std::fs::read_to_string(file).ok()?).ok()
-    };
-    identity_differs(&crate::harness::load::current_readonly(), manifest.as_ref(), &raw_twin, env, field, asked)
+    identity_differs(&crate::harness::load::current_readonly(), manifest.as_ref(), root.as_deref(), env, field, asked)
+}
+
+fn loose_twin(root: &Path, name: &str) -> Option<crate::harness::schema::File> {
+    let file = crate::harness::load::dirs(root).1.join(format!("{name}{}", defaults::text("harness.file_ext")));
+    crate::harness::load::read_text(name, &std::fs::read_to_string(file).ok()?).ok()
 }
 
 fn identity_differs(
     reg: &crate::harness::Registry,
     manifest: Option<&defaults::Manifest>,
-    raw_twin: &dyn Fn(&str) -> Option<crate::harness::schema::File>,
+    root: Option<&Path>,
     env: &Env,
     field: &str,
     asked: &str,
@@ -539,7 +539,20 @@ fn identity_differs(
         return true;
     }
     let Some(manifest) = manifest else {
-        return reg.harnesses.iter().any(|h| !h.pristine_identical && raw_twin(&h.name).is_some_and(|t| other(&t)));
+        let Some(root) = root else { return false };
+        let bundles = std::cell::OnceCell::new();
+        return reg.harnesses.iter().filter(|h| !h.pristine_identical).any(|h| {
+            if loose_twin(root, &h.name).is_some_and(|t| other(&t)) {
+                return true;
+            }
+            // These raw candidates may only add restrictions. A stale loose or bundled copy cannot mask another.
+            let rel = format!("{}/{}{}", defaults::text("harness.dir"), h.name, defaults::text("harness.file_ext"));
+            bundles
+                .get_or_init(|| defaults::bundle::cached(root))
+                .candidates(&rel)
+                .filter_map(|b| crate::harness::load::read_text(&h.name, std::str::from_utf8(b).ok()?).ok())
+                .any(|file| other(&file))
+        });
     };
     crate::harness::load::shipped_files(manifest).any(|(name, rel)| {
         if reg.get(name).is_some_and(|h| manifest.matches_sha256(rel, &h.sha256)) {
@@ -765,11 +778,10 @@ exit 0
         }
         let good = std::fs::read_to_string(edited.join("devswarm.toml")).unwrap();
         let mut env: Env = [("DEVSWARM_BUILDER_ID".to_string(), "child-1".to_string())].into();
-        let raw_twin = |name: &str| crate::harness::load::read_text(name, &std::fs::read_to_string(pristine.join(format!("{name}.toml"))).ok()?).ok();
         let check = |env: &Env, asked: &str| {
             let reg = crate::harness::load::load_readonly(&root, None);
             let manifest = defaults::Manifest::load(&root);
-            identity_differs(&reg, manifest.as_ref(), &raw_twin, env, "workspace_id", asked)
+            identity_differs(&reg, manifest.as_ref(), Some(&root), env, "workspace_id", asked)
         };
         assert!(check(&env, "admin"));
         assert!(!check(&env, "child-1"));
@@ -779,7 +791,7 @@ exit 0
         let recovered = crate::harness::load::load_readonly(&root, Some(&lkg));
         assert_eq!(recovered.get("devswarm").unwrap().layer, crate::harness::Layer::Lkg);
         assert!(
-            !identity_differs(&recovered, defaults::Manifest::load(&root).as_ref(), &raw_twin, &env, "workspace_id", "child-1"),
+            !identity_differs(&recovered, defaults::Manifest::load(&root).as_ref(), Some(&root), &env, "workspace_id", "child-1"),
             "a shipped LKG digest is still a verified source"
         );
         std::fs::write(edited.join("devswarm.toml"), &good).unwrap();
@@ -788,7 +800,7 @@ exit 0
         let changed_manifest = manifest_text.replace(&crate::harness::load::sha256_hex(good.as_bytes()), &crate::harness::load::sha256_hex(b"changed release"));
         std::fs::write(&manifest_path, changed_manifest).unwrap();
         assert!(
-            identity_differs(&recovered, defaults::Manifest::load(&root).as_ref(), &raw_twin, &env, "workspace_id", "child-1"),
+            identity_differs(&recovered, defaults::Manifest::load(&root).as_ref(), Some(&root), &env, "workspace_id", "child-1"),
             "a changed manifest invalidates a previously verified loaded digest"
         );
         std::fs::write(&manifest_path, &manifest_text).unwrap();
@@ -839,6 +851,14 @@ exit 0
         std::fs::write(edited.join("devswarm.toml"), &dropped).unwrap();
         assert!(check(&agent, "admin"), "an absent manifest: the raw twin of an edited file still adds its mapping");
         assert!(!check(&agent, "child-1"));
+        // Repeat the same assertions with the exact shipped layout: only bundles supply harness twins.
+        std::fs::remove_file(pristine.join("devswarm.toml")).unwrap();
+        for bundle in defaults::bundle::paths(&shipped) {
+            std::fs::copy(&bundle, root.join(crate::bootstrap::PRISTINE_DIR).join(bundle.file_name().unwrap())).unwrap();
+        }
+        assert!(check(&agent, "admin"), "the bundled twin still adds its identity mapping");
+        assert!(!check(&agent, "child-1"));
+        assert!(!check(&human, "admin"));
     }
 
     /// An exit-0 answer the op's JSON parse does not read is still the host's answer (the caller reads it), a signal kill keeps the

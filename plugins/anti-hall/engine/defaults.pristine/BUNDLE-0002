@@ -1,0 +1,1551 @@
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
+context_size.toml	5233	7682e147538765eee13c825db87873b3484efe39f001652face9178b224ada03
+# ah-engine shipped defaults for the per-hook inline caps (src/dispatch/shrink.rs): the token cut for events that re-send context at
+# every start, resume and compaction. A hook's additionalContext over its cap is replaced by a one-line summary and the path of a
+# file that holds the full text (nothing is truncated: every character is inline or in the file). Format: see the header of
+# engine.toml. Owner rule: hook output over the host's inline cap spills to a file, it is never cut; this keeps each hook far under it.
+
+[context_size.sw_enabled]
+doc = "Master switch of the inline caps. Master switch of the per-hook inline caps (context.shrinkInline, default on): off sends every hook's context whole, as before."
+value = { section = "context", key = "shrinkInline", env = "ANTIHALL_CONTEXT_SHRINK", option = "", default = true }
+
+[context_size.num_hook_cap]
+doc = "Inline character cap of one hook. Characters one hook's context may take inline at the events in context_size.events before it becomes a summary line plus a file (context.inlineHookChars; 0 = no per-hook cap, only the event total applies). context_size.hook_caps overrides it per hook entry."
+value = { section = "context", key = "inlineHookChars", env = "ANTIHALL_CONTEXT_INLINE_HOOK", option = "", default = 1500, min = 0 }
+
+[context_size.num_event_cap]
+doc = "Characters all hooks of one event may inline together (0 = no total). Over it, the largest shrinkable contexts become a summary line plus a file until the event fits. The host's own inline cap is dispatch.context_cap; this is the lower, token-oriented budget."
+value = { section = "context", key = "inlineEventChars", env = "ANTIHALL_CONTEXT_INLINE_EVENT", option = "", default = 6000, min = 0 }
+
+[context_size.events]
+doc = "The hook events whose contexts are capped: the ones that fire at every start, resume and compaction."
+value = ["SessionStart"]
+
+[context_size.never]
+doc = "Dispatch entry ids (a variant suffix is ignored) whose context is never shrunk: behavioural blocks that size themselves (the verify-first protocol and orchestration rules, delivered once per session or on the first spawn) and the handover resume steps, which are the task."
+value = ["verify-first-full", "verify-first-orch", "handover-resume", "engine-role-note"]
+
+[context_size.hook_caps]
+doc = "Per hook entry id, the inline cap in characters that replaces context_size.num_hook_cap (0 = no per-hook cap for that hook). The DevSwarm comms manual is reference text that the full mesh help also prints."
+value = { devswarm-child-role = 1200 }
+
+[context_size.summary_chars]
+doc = "Longest summary line a shrunk context keeps inline: its first line, cut at a word end."
+value = 280
+min = 40
+max = 2000
+
+[context_size.ellipsis]
+doc = "Appended to a summary that was cut."
+value = "…"
+
+[context_size.path_reserve]
+doc = "Characters reserved for the file path in the size estimate of a shrunk context."
+value = 150
+
+[context_size.msg_ref]
+doc = "What a shrunk context becomes. Placeholders: {summary} the first line, {chars} the size of the full text, {path} the file that holds it."
+value = "{summary}\n[anti-hall: full text, {chars} characters, in {path} - Read it before acting on this notice.]"
+
+[context_size.file]
+doc = "File name of the full texts of one event (in dispatch.spill_dir, mode 0600, swept like the other spill files). Placeholders: {event}, {ts} (milliseconds), {pid}, {seq} (a per-process counter: the daemon dispatches on several threads)."
+value = "{event}-full-{ts}-{pid}-{seq}.txt"
+
+[context_size.section_head]
+doc = "Heading before each hook's full text in that file. Placeholder: {id}."
+value = "== {id} ==\n"
+
+[context_size.msg_shrunk]
+doc = "Event-log detail after contexts were replaced by summaries. Placeholders: {hooks}, {before}, {after} (characters), {path}."
+value = "{hooks} hook context(s) shrunk: {before} characters became {after} inline, the full text is in {path}"
+
+[context_size.sw_keep_pinned]
+doc = "Pinned inline. Switch (context.inlinePinned, default on): a hook whose dispatch.context_priority is at or above dispatch.context_pin_priority (the protocol, the rule digest, role text, reminders an agent must act on) is never shrunk by the default per-hook cap or by the event total; only an explicit context_size.hook_caps row still shrinks it. The event total also shrinks the lowest-priority contexts first (the largest first among equals). false = the size-only order, as before (#519)."
+value = { section = "context", key = "inlinePinned", env = "ANTIHALL_CONTEXT_INLINE_PINNED", option = "", default = true }
+
+[context_size.label_pinned]
+doc = "Class label of metric.context_shrunk for a shrunk context at or above dispatch.context_pin_priority."
+value = "pinned"
+
+[context_size.label_low]
+doc = "Class label of metric.context_shrunk for a shrunk context below dispatch.context_pin_priority."
+value = "low"
+
+[metric.context_shrunk]
+doc = "Hook contexts replaced by a summary line and a file at an event in context_size.events, by class (context_size.label_pinned, context_size.label_low). A pinned one is shrunk only by an explicit context_size.hook_caps row while context_size.sw_keep_pinned is on."
+value = { kind = "counter", unit = "contexts", labels = ["class"] }
+|AH-END
+|AH-ENTRY-0
+ctx_keep.toml	2814	83ced2631355c9d8e6a85ab449a106e415e135572beaa60a5ab138d567c15388
+# ah-engine shipped defaults for the per-event context budget (src/dispatch/ctxkeep.rs, plan v3 L12 / C2). Model-facing
+# additionalContext that would otherwise be moved into a spill file (the prompt digest, the SessionStart shrink, the over-cap join
+# spill) is instead kept within a budget per event: the lowest-priority contexts (dispatch.context_priority) are dropped until the
+# rest fits, and nothing is written to a file. A file the model must Read is not delivery. OFF by default: with the switch off the
+# three file writers behave exactly as before.
+# Format: see the header of engine.toml.
+
+[ctx_keep.sw_main]
+doc = "Switch (context.injectGateNoSpill, default off): the events in ctx_keep.events keep their model-facing contexts within ctx_keep.chars_by_event by dropping the lowest-priority ones, and the prompt digest, the SessionStart shrink and the over-cap spill are skipped for them (no context file is written). Contexts at or above dispatch.context_pin_priority are never dropped."
+value = { section = "context", key = "injectGateNoSpill", env = "ANTIHALL_CTX_NO_SPILL", option = "", default = false }
+
+[ctx_keep.events]
+doc = "Hook events the budget applies to."
+value = ["SessionStart", "UserPromptSubmit"]
+
+[ctx_keep.chars_by_event]
+doc = "Per event, the most characters of model-facing additionalContext (all hooks joined by dispatch.context_joiner) kept before the lowest-priority contexts are dropped. SessionStart: the host's inline cap (dispatch.context_cap) minus headroom. UserPromptSubmit: about 1.7 times the largest single context observed. An event of ctx_keep.events without a row here is not budgeted."
+value = { SessionStart = 9000, UserPromptSubmit = 3000 }
+
+[ctx_keep.msg_dropped]
+doc = "Event-log detail after contexts were dropped by the budget. Placeholders: {n} (contexts dropped), {chars} (characters dropped), {ids} (the dropped check ids)."
+value = "{n} low-priority context(s) dropped to fit the budget: {chars} characters ({ids})"
+
+[metric.ctx_keep_dropped]
+doc = "Model-facing contexts dropped by the per-event budget while ctx_keep.sw_main is on, by event and by the base id of the check. Every check seen here has a priority below dispatch.context_pin_priority."
+value = { kind = "counter", unit = "contexts", labels = ["event", "check"] }
+
+[metric.ctx_keep_dropped_chars]
+doc = "Characters of model-facing context dropped by the per-event budget while ctx_keep.sw_main is on, by event."
+value = { kind = "counter", unit = "chars", labels = ["event"] }
+
+[metric.ctx_keep_pinned_over]
+doc = "Events whose pinned contexts alone (priority at or above dispatch.context_pin_priority) are over the budget while ctx_keep.sw_main is on: they are kept whole and the host's cap behaviour applies, by event."
+value = { kind = "counter", unit = "events", labels = ["event"] }
+|AH-END
+|AH-ENTRY-0
+ctxbudget.toml	43845	5a7e6cad2c092da239b629424488e6f34e25fa3e69f62c709a4f1107e909fc99
+# ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
+# auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
+#
+# Every file name, setting name, limit and message of these checks lives here. The settings tables
+# (`ctxbudget.set_*`) describe one settings entry each: `kind` is bool, num or enum; `env` and
+# `aliases` are the environment names; `option` is the plugin option name (empty: none); `manifest_default` is the text
+# a stored plugin option must equal to count as "never touched" (the default the plugin manifest or the schema carries);
+# `default` is the schema default; `min`/`max` clamp a number, `values` lists the words of an enum. Format of the file:
+# see the header of engine.toml.
+
+# ---- shared ---------------------------------------------------------------------------------------------------
+
+[ctxbudget.judge_child_env]
+doc = "Environment variable the judge child sets to 1 so that every hook is a no-op."
+value = "ANTIHALL_JUDGE_CHILD"
+
+[ctxbudget.judge_child_on]
+doc = "The value of the judge child variable that turns the hooks into no-ops."
+value = "1"
+
+[ctxbudget.ups_empty]
+doc = "The exact stdout line of a UserPromptSubmit hook that injects nothing (an empty additionalContext), newline included."
+value = "{\"hookSpecificOutput\":{\"hookEventName\":\"UserPromptSubmit\",\"additionalContext\":\"\"}}\n"
+
+[ctxbudget.skip_limit_conserve]
+doc = "The skip-file name of the limit-conserve-inject guard."
+value = "limit-conserve"
+
+[ctxbudget.skip_auto_handover]
+doc = "The skip-file name of the auto-handover and auto-handover-pause-nag guards."
+value = "auto-handover"
+
+[ctxbudget.skip_compact_advice]
+doc = "The skip-file name of the compact-advice-guard."
+value = "compact-advice-guard"
+
+[ctxbudget.tail_bytes]
+doc = "How many bytes of the end of a transcript the guards read."
+value = 1572864
+unit = "bytes"
+
+[ctxbudget.session_tag_max]
+doc = "Characters of a session id kept in a state file tag."
+value = 64
+
+[ctxbudget.state_root]
+doc = "The directory under the home directory that holds the guards' state files."
+value = ".anti-hall"
+
+[ctxbudget.latch_dir]
+doc = "The directory under the state root that holds the per-session auto-handover latch files."
+value = "auto-handover"
+
+[ctxbudget.pct_dir]
+doc = "The directory under the state root that holds the statusline context readings (context-pct) and the inferred-window latches."
+value = "context-pct"
+
+[ctxbudget.inferred_suffix]
+doc = "File name suffix of the inferred one-million-token window latch next to a session's context reading."
+value = ".inferred-1m.json"
+
+[ctxbudget.context_window_env]
+doc = "Environment variable that overrides the context window size, in tokens (always wins over the other window sources)."
+value = "ANTIHALL_CONTEXT_WINDOW_TOKENS"
+
+[ctxbudget.pct_fresh_ms]
+doc = "How old a statusline context reading may be and still be used before the transcript is consulted instead."
+value = 600000
+unit = "ms"
+
+[ctxbudget.default_window]
+doc = "The context window assumed when no source states one, in tokens (the reading is then flagged as unknown)."
+value = 200000
+unit = "tokens"
+
+[ctxbudget.inferred_window]
+doc = "The window assumed once the observed usage has exceeded the default window, in tokens."
+value = 1000000
+unit = "tokens"
+
+[ctxbudget.token_count_marker]
+doc = "Substring that a Codex rollout line must hold to be parsed as a token_count reading."
+value = "token_count"
+
+[ctxbudget.usage_marker]
+doc = "Substring that a Claude transcript line must hold to be parsed as an assistant usage reading."
+value = '"usage"'
+
+[ctxbudget.usage_iterations_key]
+doc = "The key of an assistant usage object that lists the model requests of one message (a message holding a server-tool call, such as an advisor call, reports the SUM of its main-model requests at the top level)."
+value = "iterations"
+
+[ctxbudget.usage_iteration_type_key]
+doc = "The key of one usage iteration that names its kind."
+value = "type"
+
+[ctxbudget.usage_context_iteration_types]
+doc = "The iteration kinds whose last member is the real context size of the session. The top-level usage stays the billing sum; an empty list reads the top-level fields only."
+value = ["message"]
+
+[ctxbudget.codex_usage_key]
+doc = "The key of a Codex token_count info object that holds the LAST request's usage (the context size). total_token_usage is the cumulative billing total over the whole session and passes the model's context window; it is read only when this key is absent."
+value = "last_token_usage"
+
+# ---- limit-conserve-inject -------------------------
+
+[ctxbudget.summary_limit_conserve]
+doc = "One-line description of the limit-conserve-inject check in the generated reference."
+value = "UserPromptSubmit: injects the limit-conservation directive while conservation is on or a usage bucket is at the threshold (account-switch guard and emit-dedupe as in Node), else an empty context; defers only what JavaScript could read differently."
+
+[ctxbudget.usage_cache]
+doc = "The OMC usage cache file, relative to the home directory."
+value = ".claude/plugins/oh-my-claudecode/.usage-cache-anthropic.json"
+
+[ctxbudget.usage_max_stale_ms]
+doc = "Snapshot age beyond which a usage reading is unknown (GH #981: whatever its reset times say); limit conservation, the spawn stand-down and the small-edit relief do not act on it, and doctor warns."
+value = 21600000
+unit = "ms"
+
+[ctxbudget.set_limit_mode]
+doc = "The limitConserve.mode setting: force conservation on or off, or auto-detect from the usage cache."
+value = { section = "limitConserve", key = "mode", kind = "enum", values = ["auto", "on", "off"], env = "ANTIHALL_LIMIT_CONSERVE", aliases = [], option = "limit_conserve_mode", manifest_default = "auto", default = "auto" }
+
+[ctxbudget.set_limit_threshold]
+doc = "The limitConserve.threshold setting: the usage percent at which conservation starts."
+value = { section = "limitConserve", key = "threshold", kind = "num", env = "ANTIHALL_LIMIT_THRESHOLD", aliases = [], option = "limit_conserve_threshold", manifest_default = "85", default = 85, min = 1, max = 99 }
+
+[ctxbudget.set_limit_account_check]
+doc = "The limitConserve.accountCheck setting: hold a high usage reading stale after an account switch until the cache is refreshed."
+value = { section = "limitConserve", key = "accountCheck", kind = "bool", env = "ANTIHALL_LIMIT_ACCOUNT_CHECK", aliases = [], option = "", manifest_default = "", default = true }
+
+[ctxbudget.claude_json]
+doc = "The host file whose top-level userID names the logged-in account, relative to the home directory (read only that field)."
+value = ".claude.json"
+
+[ctxbudget.account_state]
+doc = "The account-switch state file of limit conservation, relative to the home directory."
+value = ".anti-hall/limit-conserve-account.json"
+
+[ctxbudget.lc_account_json]
+doc = "The account-switch state file body as Node writes it; {user} is the JSON-quoted account id, {mtime} the cache mtime in ms (or null)."
+value = "{\"userID\":{user},\"usageCacheMtime\":{mtime}}"
+
+[ctxbudget.json_null]
+doc = "The JSON literal null."
+value = "null"
+
+[ctxbudget.lc_bucket_pct]
+doc = "The usage-cache fields holding each bucket percent, in the order the trips are listed."
+value = ["fiveHourPercent", "weeklyPercent", "sonnetWeeklyPercent"]
+
+[ctxbudget.lc_bucket_resets]
+doc = "The usage-cache fields holding each bucket reset time, parallel to lc_bucket_pct."
+value = ["fiveHourResetsAt", "weeklyResetsAt", "sonnetWeeklyResetsAt"]
+
+[ctxbudget.lc_bucket_trip]
+doc = "The name each tripped bucket has in the directive reason, parallel to lc_bucket_pct."
+value = ["5h", "weekly", "sonnetWeekly"]
+
+[ctxbudget.lc_reason_manual]
+doc = "The directive reason when the mode setting forces conservation on."
+value = "manual-on"
+
+[ctxbudget.lc_guard]
+doc = "The guard name the limit-conservation directive carries ."
+value = "limit-conserve"
+
+[ctxbudget.lc_dedupe_key]
+doc = "The emit-dedupe key of the limit-conservation directive."
+value = "limit-conserve"
+
+[ctxbudget.lc_keepalive_turns]
+doc = "The emit-dedupe keepalive of the directive: an unchanged, delivered directive is re-sent after this many turns. 0 = state-only, never re-sent while delivered: the directive is said when conservation turns on (or its reason changes, or the context was lost) and once more, as lc_off, when it turns off."
+value = 0
+unit = "turns"
+
+[ctxbudget.lc_off]
+doc = "The line said once when limit conservation turns off (the directive was delivered earlier in this context)."
+value = "limit conservation is over; use the normal model and effort routing again."
+
+[ctxbudget.lc_what]
+doc = "The first line of the directive; {reason} is the tripped buckets joined with + (or the manual reason)."
+value = "limit conservation is active ({reason})."
+
+[ctxbudget.lc_why]
+doc = "The Why line of the directive."
+value = "Usage is near a plan limit."
+
+[ctxbudget.lc_instead]
+doc = "The start of the Do instead line of the directive (the reset clause and the downshift text follow)."
+value = "route routine execution to Codex or cheaper Claude helpers."
+
+[ctxbudget.lc_resets_at]
+doc = "The reset clause when a tripped bucket states its reset time ({at}, rounded per ctxbudget.lc_reset_round)."
+value = " Defer non-urgent heavy work until reset at {at}."
+
+[ctxbudget.lc_reset_round]
+doc = "The reset time in the reset clause is rounded to the nearest `ms` (a minute) and printed as an ISO time with a whole-minute `cut` replaced by `to`: the usage API reports the reset with millisecond jitter, which would change the directive every turn and defeat emit-dedupe. A reset time that is not a date is printed as written."
+value = { ms = 60000, cut = ":00.000Z", to = "Z" }
+
+[ctxbudget.lc_resets_next]
+doc = "The reset clause when no tripped bucket states a reset time."
+value = " Defer non-urgent heavy work until the next reset."
+
+[ctxbudget.lc_downshift]
+doc = "The main-model downshift text at the end of the directive."
+value = "Main-model downshift: if the main agent is on the flagship model (Claude Opus or Codex frontier category), switch it to the cheaper 1M-context variant to use less of the shared Claude pool (a cheaper model draws it down more slowly) — Claude → Sonnet (1M context), Codex → the workhorse category's 1M-context model (resolve the slug from the live catalog; never pin one). NEVER downshift to a smaller-context model (e.g. a fast-category model may have well under 1M context) — check the catalog's context window first. Keep the flagship for delegated hard-reasoning subagents and on-demand escalation. The agent cannot self-switch models (/model is a user action) — SURFACE this recommendation to the user; under an orchestration layer that can set the model (OMC/OMX), route main accordingly."
+
+[ctxbudget.ups_line]
+doc = "The stdout line of a UserPromptSubmit hook that injects {text} (already JSON-quoted), newline included."
+value = "{\"hookSpecificOutput\":{\"hookEventName\":\"UserPromptSubmit\",\"additionalContext\":{text}}}\n"
+
+# ---- auto-handover and auto-handover-pause-nag ----------------------------------------------------------------
+
+[ctxbudget.summary_auto_handover]
+doc = "One-line description of the auto-handover check in the generated reference."
+value = "UserPromptSubmit: the threshold fire, the soft advisory, the milestone nag, the latch re-arm and the post-handover gate with its backstop, latch and inferred-window writes as in Node; defers the gate on a prompt with text (Node logs a Jev decision row there) and what JavaScript could read differently."
+
+[ctxbudget.summary_pause_nag]
+doc = "One-line description of the auto-handover-pause-nag check in the generated reference."
+value = "Stop: the Stop-side fire with the decisive good-point line, the pause nag (step, quiet window, open tasks, recent spawns, handover freshness) and the re-arm, latch writes as in Node; defers only what JavaScript could read differently."
+
+[ctxbudget.env_pct_off]
+doc = "Environment variable that, when it parses to 0, disables auto-handover outright (the one rule the settings schema cannot express)."
+value = "ANTIHALL_AUTO_HANDOVER_PCT"
+
+[ctxbudget.set_ah_enabled]
+doc = "The autoHandover.enabled setting: write an automatic handover before the context runs out."
+value = { section = "autoHandover", key = "enabled", kind = "bool", env = "", aliases = [], option = "auto_handover_enabled", manifest_default = "true", default = true }
+
+[ctxbudget.set_ah_pct]
+doc = "The autoHandover.pct setting: the context percent that triggers the handover."
+value = { section = "autoHandover", key = "pct", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_PCT", aliases = [], option = "auto_handover_pct", manifest_default = "93", default = 93, min = 1, max = 99 }
+
+[ctxbudget.set_ah_max_tokens]
+doc = "The autoHandover.maxTokens setting: an absolute token ceiling that also triggers the handover (0 means none)."
+value = { section = "autoHandover", key = "maxTokens", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_MAX_TOKENS", aliases = [], option = "auto_handover_max_tokens", manifest_default = "500000", default = 500000, min = 0 }
+
+[ctxbudget.set_ah_ws_max_tokens]
+doc = "The autoHandover.workspaceMaxTokens setting (GH #884): the context ceiling of a DevSwarm workspace (child) session, in tokens (0 means none). A workspace that crosses it gets the auto-handover fire as an order to finish and push its current PR, write a handover and continue the next PR in a fresh session, once per session. A main session is not affected (autoHandover.pct and maxTokens apply there and here)."
+value = { section = "autoHandover", key = "workspaceMaxTokens", kind = "num", env = "ANTIHALL_AUTO_HANDOVER_WORKSPACE_MAX_TOKENS", aliases = [], option = "", manifest_default = "150000", default = 150000, min = 0 }
+
+[ctxbudget.set_ah_nag]
+doc = "The autoHandover.nag setting: remind when a handover is due."
+value = { section = "autoHandover", key = "nag", kind = "bool", env = "", aliases = [], option = "auto_handover_nag", manifest_default = "true", default = true }
+
+[ctxbudget.set_ah_nag_step]
+doc = "The autoHandover.nagStepPct setting: the context points between two nags."
+value = { section = "autoHandover", key = "nagStepPct", kind = "num", env = "", aliases = [], option = "auto_handover_nag_step_pct", manifest_default = "5", default = 5, min = 1, max = 100 }
+
+[ctxbudget.set_ah_nag_quiet]
+doc = "The autoHandover.nagQuietMin setting: the minutes between two nags at a quiet pause."
+value = { section = "autoHandover", key = "nagQuietMin", kind = "num", env = "", aliases = [], option = "auto_handover_nag_quiet_min", manifest_default = "15", default = 15, min = 1 }
+
+[ctxbudget.ah_guard]
+doc = "The guard name every auto-handover message carries."
+value = "auto-handover"
+
+[ctxbudget.ah_skill_claude]
+doc = "How the Claude texts name the handover skill."
+value = "the /anti-hall:handover skill"
+
+[ctxbudget.ah_reset_claude]
+doc = "How the Claude texts name the reset commands."
+value = "/compact or /clear"
+
+[ctxbudget.ah_skill_codex]
+doc = "How the Codex texts name the handover skill."
+value = "the anti-hall-handover skill (pick it with /skills if it is not already loaded)"
+
+[ctxbudget.ah_reset_codex]
+doc = "How the Codex texts name the reset commands."
+value = "/compact or /new"
+
+[ctxbudget.ah_bloat]
+doc = "The sentence on why a large context hurts (BLOAT_SENTENCE)."
+value = "As context grows the model gets less efficient and more prone to hallucination, so compacting/clearing keeps answers accurate, not just under the limit."
+
+[ctxbudget.set_ah_gate]
+doc = "The autoHandover.gateNewWork setting: the post-handover new-work gate."
+value = { section = "autoHandover", key = "gateNewWork", kind = "bool", env = "", aliases = [], option = "auto_handover_gate_new_work", manifest_default = "true", default = true }
+
+[ctxbudget.set_ah_gate_budget]
+doc = "The autoHandover.gateBudgetPct setting: the context points a request may use after the handover, and the backstop step."
+value = { section = "autoHandover", key = "gateBudgetPct", kind = "num", env = "", aliases = [], option = "auto_handover_gate_budget_pct", manifest_default = "5", default = 5, min = 1, max = 50 }
+
+[ctxbudget.set_ah_decisive]
+doc = "The autoHandover.decisivePrompt setting: the decisive good-point line at a Stop once the handover exists."
+value = { section = "autoHandover", key = "decisivePrompt", kind = "bool", env = "", aliases = [], option = "auto_handover_decisive_prompt", manifest_default = "true", default = true }
+
+[ctxbudget.set_ah_markers]
+doc = "The autoHandover.gateHousekeepingMarkers setting: extra comma-separated housekeeping prompt markers (a text)."
+value = { section = "autoHandover", key = "gateHousekeepingMarkers", kind = "str", env = "", aliases = [], option = "", manifest_default = "", default = "" }
+
+[ctxbudget.set_h_task_budget]
+doc = "Most active tasks the session task list may hold at a handover."
+value = { section = "handover", key = "taskListBudget", kind = "num", env = "", aliases = [], option = "", manifest_default = "12", default = 12, min = 1 }
+
+[ctxbudget.set_h_task_subject]
+doc = "Longest task subject (characters) allowed at a handover."
+value = { section = "handover", key = "taskSubjectMax", kind = "num", env = "", aliases = [], option = "", manifest_default = "60", default = 60, min = 1 }
+
+[ctxbudget.set_h_task_enforce]
+doc = "The handover.taskListEnforce setting: what happens when a created task subject is over handover.taskSubjectMax or the open-task count is over handover.taskListBudget. off = silent, advisory = one line with the numbers, block = the TaskCreate/TaskUpdate call is refused."
+value = { section = "handover", key = "taskListEnforce", kind = "enum", values = ["off", "advisory", "block"], env = "", aliases = [], option = "", manifest_default = "advisory", default = "advisory" }
+
+[ctxbudget.set_h_task_done_note]
+doc = "The handover.taskDoneNote setting: when a task is marked completed, tell the agent once, in one line, that the session's task entries are not user data: record the outcome in the named history ledger path (.anti-hall/history/<date>/<session>.md), then delete the task from the session list."
+value = { section = "handover", key = "taskDoneNote", kind = "bool", env = "", aliases = [], option = "", manifest_default = "true", default = true }
+
+[ctxbudget.set_h_mem_lines]
+doc = "Most lines the MEMORY.md index may hold at a handover."
+value = { section = "handover", key = "memoryIndexMaxLines", kind = "num", env = "", aliases = [], option = "", manifest_default = "100", default = 100, min = 1 }
+
+[ctxbudget.set_h_mem_chars]
+doc = "Most characters the MEMORY.md index may hold at a handover."
+value = { section = "handover", key = "memoryIndexMaxChars", kind = "num", env = "", aliases = [], option = "", manifest_default = "12000", default = 12000, min = 1 }
+
+[ctxbudget.ah_housekeeping]
+doc = "The built-in markers (case-insensitive substrings) of a scheduled housekeeping prompt that never gets the new-work gate."
+value = ["inbox tick", "peer check", "BROADCAST bug sweep"]
+
+[ctxbudget.ah_marker_seps]
+doc = "The characters that separate the extra housekeeping markers of the setting (csvToMarkers splits on each)."
+value = [",", ":"]
+
+[ctxbudget.ah_mtime_slack_ms]
+doc = "How much older than the fire a handover file may be and still count as this arm's handover."
+value = 2000
+unit = "ms"
+
+[ctxbudget.ah_spawn_log]
+doc = "The subagent spawn log, relative to the home directory (one `<ms> <session tag>` line per spawn)."
+value = ".anti-hall/agent-spawns.log"
+
+[ctxbudget.ah_spawn_activity_ms]
+doc = "How recent a logged subagent spawn must be to hold back the pause nag (statusline phase-bar ACTIVITY_MS)."
+value = 120000
+unit = "ms"
+
+[ctxbudget.ah_freshness_grace_ms]
+doc = "How much later than the handover file the last counted work may be and the handover still count as fresh."
+value = 1000
+unit = "ms"
+
+[ctxbudget.ah_open_statuses]
+doc = "The task statuses that count as open work and hold back the pause nag."
+value = ["pending", "in_progress"]
+
+[ctxbudget.ah_task_tools]
+doc = "The tool names whose calls the open-task scan reads: the list writer, the task creator, the task updater (in that order)."
+value = ["TodoWrite", "TaskCreate", "TaskUpdate"]
+
+[ctxbudget.ah_task_id_keys]
+doc = "The input fields a task update names its task by, in order."
+value = ["taskId", "id", "task_id"]
+
+[ctxbudget.ah_default_status]
+doc = "The status a task without one has."
+value = "pending"
+
+[ctxbudget.ah_heading_open]
+doc = "The handover section whose emptiness marks the task complete."
+value = "Open items"
+
+[ctxbudget.ah_heading_next]
+doc = "The handover section whose done-word marks the task complete."
+value = "Next action"
+
+[ctxbudget.ah_open_empty_words]
+doc = "The whole-section texts (an optional trailing dot allowed, any case) that say Open items is empty."
+value = ["none", "n/a", "-", "—", "(none)"]
+
+[ctxbudget.ah_next_done_words]
+doc = "The whole-section texts (an optional trailing dot allowed, any case) that say Next action is done."
+value = ["none", "done", "complete", "nothing"]
+
+[ctxbudget.ah_handover_dir_rel]
+doc = "The handovers directory relative to the repository, as the fire directive shows it."
+value = ".anti-hall/handovers"
+
+[ctxbudget.ah_handover_name]
+doc = "The name of a session's first handover file."
+value = "HANDOVER.md"
+
+[ctxbudget.ah_handover_name_n]
+doc = "The name of a session's n-th handover file ({n} from 2)."
+value = "HANDOVER-{n}.md"
+
+[ctxbudget.ah_what_tokens]
+doc = "The fire directive's first line for a token-ceiling crossing; {usedK} is the tokens in thousands, {ceiling} the ceiling clause."
+value = "context is ~{usedK}K tokens, past your autoHandover.maxTokens ceiling{ceiling}: write a handover now."
+
+[ctxbudget.ah_ceiling]
+doc = "The ceiling clause of the token fire line; {k} is the ceiling in thousands."
+value = " ({k}K)"
+
+[ctxbudget.ah_what_pct]
+doc = "The fire directive's first line for a percent crossing; {pct} is the rounded percent, {label} the estimate clause."
+value = "context is at ~{pct}%{label}: write a handover now."
+
+[ctxbudget.ah_label_inferred]
+doc = "The estimate clause when the window was inferred to be one million tokens."
+value = " (inferred 1M window: observed usage already exceeded the standard 200k, so this session is estimated against 1,000,000 tokens)"
+
+[ctxbudget.ah_label_estimated]
+doc = "The estimate clause for any other estimated window."
+value = " (ESTIMATED, assuming a standard 200k window; for a 1M-context session set ANTIHALL_CONTEXT_WINDOW_TOKENS or install the anti-hall statusline for an exact reading)"
+
+[ctxbudget.ah_fire_why]
+doc = "The Why line of the fire directive."
+value = "It preserves the session's work against auto-compact. Do it without asking the user first."
+
+[ctxbudget.ah_fire_step1]
+doc = "The start of the fire directive's instructions; {skill} names the handover skill."
+value = "(1) write an anti-hall session handover YOURSELF, following the contract of {skill} exactly (self-write mandate: never delegate it to a subagent, which never lived this session; use the Write/Edit tool for every handover file, never a Bash heredoc, since git-guard scans its body as shell)"
+
+[ctxbudget.ah_fire_main_file]
+doc = "The clause naming the expected main handover file ({path})."
+value = "; by the skill's own date/sequence rules its main file is {path}"
+
+[ctxbudget.ah_fire_step2]
+doc = "Step 2 of the fire directive."
+value = "; (2) tell the user it was done and list every path you saved under .anti-hall/handovers/**; "
+
+[ctxbudget.ah_fire_step3_codex]
+doc = "Step 3 of the fire directive on Codex."
+value = "(3) urge them to run /compact (or /new for a fresh chat) soon (Codex re-points the post-compaction context at the handover through the anti-hall SessionStart hook, source \"compact\", so a plain `/compact` is enough) and ask "
+
+[ctxbudget.ah_fire_step3_claude]
+doc = "Step 3 of the fire directive on Claude; {cmd} is the compact command to paste."
+value = "(3) urge them to compact (or /clear) soon and give them this exact command to paste: `{cmd}` (substitute the real path if you wrote the handover elsewhere), and ask "
+
+[ctxbudget.ah_fire_tail]
+doc = "The end of the fire directive's instructions; {bloat} is the bloat sentence."
+value = "whether they would like to reach a good stopping point first. {bloat} This fires once per session at this threshold; later reminders are brief."
+
+[ctxbudget.ah_compact_codex]
+doc = "The compact command on Codex."
+value = "/compact"
+
+[ctxbudget.ah_compact_claude]
+doc = "The compact command on Claude; {path} is the expected handover path."
+value = "/compact focus: continuation state is in {path}; keep pending tasks, the user's session rules, and unverified items"
+
+[ctxbudget.ah_compact_no_path]
+doc = "The compact command's path when no handover path is known."
+value = "<the HANDOVER*.md path you wrote>"
+
+[ctxbudget.ah_nag_what]
+doc = "The milestone nag's first line; {pct} is the rounded percent."
+value = "context is now ~{pct}% (handover already saved earlier this session)."
+
+[ctxbudget.ah_nag_instead]
+doc = "The milestone nag's instructions; {bloat} the bloat sentence, {reset} the reset commands."
+value = "remind the user to {reset}."
+
+[ctxbudget.ah_soft_what]
+doc = "The soft advisory's first line; {pct} is the rounded percent."
+value = "context looks high (~{pct}%, ESTIMATED)."
+
+[ctxbudget.ah_soft_why]
+doc = "The soft advisory's Why line."
+value = "This session's context window is unknown, so treat this as a soft heads-up."
+
+[ctxbudget.ah_soft_instead]
+doc = "The soft advisory's instructions; {bloat} the bloat sentence."
+value = "offer to save a handover."
+
+[ctxbudget.ah_pause_what]
+doc = "The pause nag's first line; {pct} is the rounded percent."
+value = "good stopping point: context is still ~{pct}% and a handover is already saved."
+
+[ctxbudget.ah_pause_instead]
+doc = "The pause nag's instructions; {bloat} the bloat sentence, {reset} the reset commands."
+value = "tell the user to {reset}."
+
+[ctxbudget.ah_clear_claude]
+doc = "The command that starts a fresh session on Claude."
+value = "/clear"
+
+[ctxbudget.ah_clear_codex]
+doc = "The command that starts a fresh session on Codex."
+value = "/new"
+
+[ctxbudget.ah_suffix_no_path]
+doc = "The handover path the decisive line shows when none is known."
+value = "<the HANDOVER*.md path you saved>"
+
+[ctxbudget.ah_suffix_stale]
+doc = "The decisive suffix when the handover went stale; {line} is the good-point line."
+value = "\n\n⚠️ The saved handover is stale (work continued after it was written): refresh it now. Once it is saved, end your reply to the user with exactly this line, verbatim: {line} Only if you could not refresh it, say so plainly instead of that line."
+
+[ctxbudget.ah_suffix_unknown]
+doc = "The decisive suffix when the handover's freshness is unknown; {path} is the handover path."
+value = "\n\nEnd your reply to the user with exactly this line, verbatim: 📝 Handover saved at {path}. If you've continued working since, refresh it; then /compact."
+
+[ctxbudget.ah_suffix_fresh]
+doc = "The decisive suffix for a fresh handover; {line} is the good-point line."
+value = "\n\nEnd your reply to the user with exactly this line, verbatim: {line}"
+
+[ctxbudget.ah_line_complete]
+doc = "The good-point line when the task looks complete; {clear} the fresh-session command, {path} the handover path."
+value = "🟢 **GOOD POINT TO {clear} NOW**: handover saved at {path}. Task looks complete — {clear} starts fresh; /compact if you want to keep going in this session."
+
+[ctxbudget.ah_line_continue]
+doc = "The good-point line otherwise; {clear} the fresh-session command, {path} the handover path."
+value = "🟢 **GOOD POINT TO /compact NOW**: handover saved at {path}. /compact keeps working on the same task; {clear} if the next task is different."
+
+[ctxbudget.ah_budget]
+doc = "The budget label of the gate; {b} is the budget percent, {tok} the token clause."
+value = "~{b}% of the context window{tok}"
+
+[ctxbudget.ah_budget_tokens]
+doc = "The token clause of the budget label; {k} is the budget in thousands of tokens."
+value = " (~{k}K tokens)"
+
+[ctxbudget.ah_gate_ask_claude]
+doc = "How the gate asks on Claude."
+value = "ask the user with AskUserQuestion (two options)"
+
+[ctxbudget.ah_gate_ask_codex]
+doc = "How the gate asks on Codex."
+value = "ask the user to choose between two options"
+
+[ctxbudget.ah_gate_what]
+doc = "The gate's first line; {pct} context percent, {hp} handover percent, {budget} the budget label."
+value = "new work exceeds the post-handover budget ({budget})."
+
+[ctxbudget.ah_gate_why]
+doc = "The gate's Why line."
+value = "Before starting this request, judge YOURSELF whether it needs more than that budget."
+
+[ctxbudget.ah_gate_instead]
+doc = "The gate's instructions; {ask} how to ask, {reset} the reset commands."
+value = "ask whether to save the work for after {reset}."
+
+[ctxbudget.ah_gate_allowed]
+doc = "The gate's Allowed line."
+value = "a quick question, finishing the in-flight task the handover names, or spawning a DevSwarm workspace (it runs in its own context)."
+
+[ctxbudget.ah_gate_override]
+doc = "The gate's override line."
+value = "if the user has explicitly insisted on proceeding, proceed"
+
+[ctxbudget.ah_backstop_what]
+doc = "The backstop's first line; {pct} context percent, {b} budget, {hp} handover percent."
+value = "context is ~{pct}%, past the post-handover budget."
+
+[ctxbudget.ah_backstop_instead]
+doc = "The backstop's instructions; {skill} the handover skill, {reset} the reset commands."
+value = "refresh the handover with {skill}."
+
+[ctxbudget.ah_parts_sep]
+doc = "What joins the parts of one auto-handover context (backstop, gate, nag)."
+value = "\n\n"
+
+[ctxbudget.ah_via_stop_prefix]
+doc = "The prefix the Stop-side fire records in the latch's firedVia."
+value = "stop-"
+
+[ctxbudget.stop_block_line]
+doc = "The stdout line of a Stop hook that blocks with {reason} (already JSON-quoted), newline included."
+value = "{\"decision\":\"block\",\"reason\":{reason}}\n"
+
+[ctxbudget.ah_hash_tag_len]
+doc = "Hex digits of the transcript path's SHA-1 that tag a session without a usable id."
+value = 16
+
+[ctxbudget.ah_via_pct]
+doc = "The firedVia word of a percent crossing."
+value = "pct"
+
+[ctxbudget.ah_via_workspace]
+doc = "The firedVia word of a workspace context-ceiling crossing (autoHandover.workspaceMaxTokens)."
+value = "workspace"
+
+[ctxbudget.ah_what_workspace]
+doc = "The first line of the workspace ceiling order; {usedK} is the context in thousands of tokens, {k} the ceiling in thousands."
+value = "start the next PR in a fresh session: this workspace's context is ~{usedK}K tokens, over its {k}K ceiling."
+
+[ctxbudget.ah_why_workspace]
+doc = "The Why line of the workspace ceiling order."
+value = "Carrying one PR's context into the next costs tokens every turn; a fresh session starts small."
+
+[ctxbudget.ah_instead_workspace]
+doc = "The instructions of the workspace ceiling order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty)."
+value = "(1) finish and push the current PR (or its current step) first; (2) write an anti-hall session handover YOURSELF following {skill}{file}; (3) tell the Primary over the mesh that this workspace hit its context ceiling and the next PR should start in a fresh session (a new workspace, or this one cleared with the handover). Fires once per session."
+
+[metric.auto_handover_fired]
+doc = "Auto-handover fires (the once-per-arm handover order), by via: pct (the percent line), tokens (autoHandover.maxTokens), workspace (a DevSwarm workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it."
+value = { kind = "counter", unit = "fires", labels = ["via"] }
+
+[ctxbudget.ah_gate_profile]
+doc = "The on-change profile (tool_advisory.profiles) of the post-handover new-work gate (GH #894)."
+value = "handover_gate"
+
+[ctxbudget.ah_via_tokens]
+doc = "The firedVia word of a token-ceiling crossing."
+value = "tokens"
+
+[ctxbudget.ah_heading_mark]
+doc = "The Markdown mark that opens a handover section heading (followed by white space)."
+value = "##"
+
+[ctxbudget.ah_jev_id]
+doc = "The Jev integration the post-handover gate consults (detached, never changes the injected text)."
+value = "postHandoverGate"
+
+[ctxbudget.ah_jev_instructions]
+doc = "The question put to Jev about the user's request; {b} is the budget percent and {tok} the token estimate text."
+value = "The session is past its auto-handover threshold and a handover is saved. Does the user's request below fit in the remaining post-handover budget of about {b}% of the context window{tok} \u2014 e.g. a quick question, finishing the in-flight task, or spawning a separate workspace \u2014 rather than needing a fresh context?"
+
+[ctxbudget.ah_jev_tokens]
+doc = "Token estimate appended to the Jev question; {k} is thousands of tokens."
+value = " (about {k}K tokens)"
+
+[ctxbudget.ah_jev_true]
+doc = "The label of a Jev answer that the request fits."
+value = "fits in the remaining budget"
+
+[ctxbudget.ah_jev_false]
+doc = "The label of a Jev answer that the request needs more than the budget."
+value = "needs more than the remaining budget"
+
+[ctxbudget.ah_jev_state_chars]
+doc = "How much of the prompt, in UTF-16 units, the Jev question carries."
+value = 4000
+min = 100
+
+# ---- compact-advice-guard ------------------------------------------------------------------------------------
+
+[ctxbudget.summary_compact_advice]
+doc = "One-line description of the compact-advice-guard check in the generated reference."
+value = "Stop: blocks, once per declaration, a final reply that recommends compacting at low context or just after a compact (phrase analysis, latch exception and record as in Node); defers a text with a line terminator other than LF and what JavaScript could read differently."
+
+[ctxbudget.set_compact_advice_guard]
+doc = "The guards.compactAdviceGuard setting: block a /compact recommendation made at low context or just after a compact."
+value = { section = "guards", key = "compactAdviceGuard", kind = "bool", env = "", aliases = [], option = "guards_compact_advice_guard", manifest_default = "true", default = true }
+[ctxbudget.set_ca_margin]
+doc = "The guards.compactAdviceMarginPct setting: context points below autoHandover.pct at which a /compact recommendation counts as low-context."
+value = { section = "guards", key = "compactAdviceMarginPct", kind = "num", env = "", aliases = [], option = "", manifest_default = "", default = 10, min = 0, max = 50 }
+
+[ctxbudget.set_ca_recent]
+doc = "The guards.compactAdviceRecentTurns setting: a compact boundary within this many turns makes a /compact recommendation a block (0: off)."
+value = { section = "guards", key = "compactAdviceRecentTurns", kind = "num", env = "", aliases = [], option = "guards_compact_advice_recent_turns", manifest_default = "10", default = 10, min = 0, max = 100 }
+
+[ctxbudget.ah_unsure_log_kind]
+doc = "Engine log kind of an auto-handover, auto-handover-pause-nag or limit-conserve-inject case the engine cannot reproduce exactly, so it is decided on the stated stand-in (logged and counted as native_unable): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or HOME unset with the passwd home being the real one under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), relative_transcript, relative_cwd (a relative path with no absolute payload cwd: Node resolves it against its own directory), local_date (a request time zone other than UTC), repo_root (a checkout the resolver cannot classify exactly), fresh_line, fresh_timestamp, fresh_path (a transcript line or work timestamp only V8 reads, a relative written path with no cwd), handover_big, spawn_log_big, usage_big, claude_json_big, account_big (a file over script.read_max_bytes), task_line (a task line only V8 parses), resets_object (a reset time that is an object: V8's legacy date parser reads its text), dedupe_unsure (an emit-dedupe transcript timestamp only V8 reads)."
+value = "ctxbudget_unsure"
+
+[ctxbudget.ca_unsure_log_kind]
+doc = "Engine log kind of a compact-advice-guard Stop decided without Node's exact reading. Deferred (the justified failure paths of a blocking guard, never weaker than Node): home_relative (a HOME that is set but relative or empty: libuv takes it as it is and Node resolves every state path against its own process directory), relative_transcript (a relative transcript path with no absolute payload cwd), transcript_line (a transcript line the interpreter cannot parse as V8 does), compact_timestamp (the latch comparison needs a compact boundary time that neither jx.isoMs nor jx.dateParse reads). Allowed, as the Node hook ends with an error that never blocks: home_none (neither HOME nor the passwd entry gives a home), home_test_guard (the real home under a spawn_ctx.test_markers variable), refused as the test-home guard does)."
+value = "compact_advice_unsure"
+
+[ctxbudget.ca_guard]
+doc = "The guard name of the compact-advice block."
+value = "compact-advice-guard"
+
+[ctxbudget.ca_state_dir]
+doc = "The directory under the state root that holds the once-per-declaration records of the compact-advice guard."
+value = "compact-advice"
+
+[ctxbudget.ca_tokens_vias]
+doc = "The firedVia words of a token-ceiling fire, whose SAFE declaration is allowed even at a low percent."
+value = ["tokens", "stop-tokens"]
+
+[ctxbudget.ca_what]
+doc = "The block's first line; {phrase} is the recommendation, {why} the reasons."
+value = 'your reply recommends compacting ("{phrase}") but {why}.'
+
+[ctxbudget.ca_why_pct]
+doc = "The reason when the context is known; {pct} rounded, {threshold} the auto-handover threshold."
+value = "context is {pct}% (auto-handover threshold {threshold}%)"
+
+[ctxbudget.ca_why_unknown]
+doc = "The reason when the context is unknown."
+value = "context % is unknown"
+
+[ctxbudget.ca_recent_now]
+doc = "The reason when a compact happened in this very turn."
+value = "a compact happened earlier in this turn"
+
+[ctxbudget.ca_recent_one]
+doc = "The reason when a compact happened one turn ago ({n})."
+value = "a compact happened {n} turn ago"
+
+[ctxbudget.ca_recent_n]
+doc = "The reason when a compact happened {n} turns ago."
+value = "a compact happened {n} turns ago"
+
+[ctxbudget.ca_why_join]
+doc = "What joins the reasons."
+value = ", and "
+
+[ctxbudget.ca_why]
+doc = "The block's Why line."
+value = '"No background agents running" is not enough; only the auto-handover threshold directive (or genuinely high context) justifies a SAFE TO COMPACT line.'
+
+[ctxbudget.ca_instead]
+doc = "The block's instructions; {ctx} is the context clause."
+value = "retract the compact advice and continue."
+
+[ctxbudget.ca_ctx_pct]
+doc = "The context clause of the instructions when the percent is known ({pct} rounded)."
+value = "{pct}%"
+
+[ctxbudget.ca_ctx_low]
+doc = "The context clause of the instructions when the percent is unknown."
+value = "low"
+
+[ctxbudget.hb_done_statuses]
+doc = "Task statuses that count as finished: a finished task still in the session task list at a restart-ready declaration is over budget."
+value = ["completed", "deleted"]
+
+[ctxbudget.hb_mem_dir]
+doc = "The directory beside the session transcript that holds the project's memory files."
+value = "memory"
+
+[ctxbudget.hb_mem_file]
+doc = "The memory index file inside hb_mem_dir."
+value = "MEMORY.md"
+
+[ctxbudget.hb_tasks_over]
+doc = "Reason: the session task list holds {n} active tasks, more than the {max} budget (handover.taskListBudget)."
+value = "the task list holds {n} active tasks (budget {max})"
+
+[ctxbudget.hb_tasks_done]
+doc = "Reason: {n} finished tasks are still in the session task list."
+value = "{n} finished tasks are still in the task list"
+
+[ctxbudget.hb_subjects_over]
+doc = "Reason: {n} task subjects are longer than {max} characters (handover.taskSubjectMax)."
+value = "{n} task subjects exceed {max} characters"
+
+[ctxbudget.hb_mem_lines_over]
+doc = "Reason: the MEMORY.md index has {n} lines, more than {max} (handover.memoryIndexMaxLines)."
+value = "the MEMORY.md index has {n} lines (budget {max})"
+
+[ctxbudget.hb_mem_chars_over]
+doc = "Reason: the MEMORY.md index has {n} characters, more than {max} (handover.memoryIndexMaxChars)."
+value = "the MEMORY.md index has {n} characters (budget {max})"
+
+[ctxbudget.hb_what]
+doc = "The first line of the handover-budget block; {phrase} is the declaration, {why} the breaches."
+value = 'your reply declares ready to compact/restart ("{phrase}") but the handover is not consolidated: {why}.'
+
+[ctxbudget.hb_why]
+doc = "The Why line of the handover-budget block."
+value = "A restart-ready declaration needs a consolidated task list and memory index, or the next session inherits clutter."
+
+[ctxbudget.hb_instead]
+doc = "The instructions of the handover-budget block."
+value = "consolidate the task list and the MEMORY.md index within the budgets (handover skill, step 3), then declare again."
+
+[ctxbudget.advice_needs_safe]
+doc = "Words that, together with the word safe, can form a compact recommendation (safe to compact, safe to /clear, safe for a reset or /new); a final text with none of the pairs holds no recommendation."
+value = ["compact", "/clear", "reset", "/new"]
+
+[ctxbudget.advice_safe_word]
+doc = "The word that opens the safe-to and safe-for recommendation wordings."
+value = "safe"
+
+[ctxbudget.advice_slash_compact]
+doc = "The slash command whose mention alone can be a recommendation (run /compact, a standalone /compact line)."
+value = "/compact"
+
+[ctxbudget.advice_good_word]
+doc = "The word that opens the good-point-to recommendation wording."
+value = "good"
+
+[ctxbudget.advice_needs_good]
+doc = "Words that, together with the word good, can form a good-point-to recommendation (good point to compact, /clear or /new)."
+value = ["compact", "clear", "/new"]
+
+[ctxbudget.advice_prefilter]
+doc = "Substrings whose absence from the whole transcript tail (and from every unicode escape) proves that no assistant text of it can hold a compact recommendation."
+value = ["compact", "clear", "reset", "/new"]
+
+# ---- quiet mode (GH #958 (b)): no stopping-point, /compact or /clear advice while the session must keep working ----
+# While the machine-wide AFK flag or the session's no-stop state (afk.toml) is on, or the session has an open task, a context warning is
+# never "reach a good stopping point" and never advises /compact or /clear (auto-compact proceeds on its own). The one message left is the
+# refresh nudge: update the handover with what changed, sent only when the saved handover is older than the last task or milestone change.
+
+[ctxbudget.refresh_stale_ms]
+doc = "How much older than the session's last task-store or progress-file change the saved handover must be before the refresh nudge is sent (a handover with no newer change is current). 0 = any newer change."
+value = 300000
+unit = "ms"
+min = 0
+max = 86400000
+
+[ctxbudget.refresh_interval_ms]
+doc = "Least time between two refresh nudges of one session (the nudge is an order, so it is not repeated while the model is on it)."
+value = 900000
+unit = "ms"
+min = 0
+max = 86400000
+
+[ctxbudget.refresh_what]
+doc = "The refresh nudge's first line; {pct} is the rounded context percent."
+value = "context is ~{pct}% and the saved handover is behind the work."
+
+[ctxbudget.refresh_instead]
+doc = "The refresh nudge's action (an order, \"Do now:\"); {min} is how many minutes ago the handover was saved."
+value = "update the handover with what changed since it was saved {min} min ago; keep working, compaction runs on its own."
+
+[ctxbudget.refresh_instead_none]
+doc = "The refresh nudge's action when the session has no saved handover yet."
+value = "write the handover with the work so far; keep working, compaction runs on its own."
+|AH-END
+|AH-ENTRY-0
+devswarm_act.toml	29810	7b62281c0ef4dec4b54acd0f91c3f8a283e0b1b44941ff11e820b134bab5cdbc
+# ah-engine shipped defaults for the DevSwarm action layer (src/dsact): the engine runs the hivecontrol actions Node used to run
+# (auto-archive, poke/escalate, on-demand archive/create/merge, owner-approved delete). Format: see the header of engine.toml.
+# The decision logic is the plugin script engine/logic/devswarm-act.js; the values below are Node's own (cited per key).
+# Nothing here is compiled into the binary.
+
+# ---- what may run, and who may start it -------------------------------------------------------------------------
+
+[devswarm_act.automatic_kinds]
+doc = "The only actions a trigger without an owner request may start (Node's automatic set: the supervisor's auto-archive and its poke/escalate). Everything else needs an owner request; delete is never automatic."
+value = ["auto-archive", "poke", "escalate"]
+
+[devswarm_act.owner_kinds]
+doc = "The actions an owner request (a command, a skill or a mesh request) may start. `delete` additionally needs the approved plan (devswarm_act.plan_*)."
+value = ["archive", "create", "merge", "delete"]
+
+[devswarm_act.deferred_kinds]
+doc = "Actions the engine does not execute and answers with `deferred` (nothing written): `recover` as an act-layer request (the owner verb `ah-engine devswarm recover` is separate: the engine gates it and Node's recovery code does the kill), `drain` and `read-messages` are destructive reads that must be folded into the store in the same step."
+value = ["recover", "drain", "read-messages"]
+
+# ---- hivecontrol -------------------------------------------------------------------------------------------------
+
+[devswarm_act.hc_bin]
+doc = "The DevSwarm CLI executable, resolved on the process PATH (Node: `hivecontrol`). A missing binary means every action answers `unavailable` and nothing is written."
+value = "hivecontrol"
+
+[devswarm_act.hc_guard]
+doc = "Whether the engine refuses to start any hivecontrol that is not a test stub (src/hcguard.rs): `auto` = on in a debug build (every cargo test build) and off in the shipped release, `on`, or `off`. A refused call is treated like a missing binary."
+value = "auto"
+
+[devswarm_act.hc_guard_on]
+doc = "The word that turns the hivecontrol guard on."
+value = "on"
+
+[devswarm_act.hc_guard_off]
+doc = "The word that turns the hivecontrol guard off."
+value = "off"
+
+[devswarm_act.hc_guard_stub_env]
+doc = "The variable a test harness sets (a colon-separated list of directories) to name where its stub hivecontrol lives; with the guard active only a hivecontrol inside such a directory, or inside a root of hc_guard_roots, may run."
+value = "AH_HC_STUB_DIR"
+
+[devswarm_act.hc_guard_path_env]
+doc = "The variable whose directories a bare hivecontrol name is looked up in when the guard resolves it."
+value = "PATH"
+
+[devswarm_act.hc_guard_roots]
+doc = "Scratch directories a stub hivecontrol may live in while the guard is active (a real DevSwarm install is never there). `{temp}` is the system temp dir, `{home}/x` is under the home directory. Symlinks are followed before the check."
+value = ["{temp}", "/tmp", "/private/tmp", "/var/folders", "{home}/.anti-hall/work"]
+
+[devswarm_act.hc_guard_root_temp]
+doc = "The root entry that stands for the system temp directory."
+value = "{temp}"
+
+[devswarm_act.hc_guard_root_home]
+doc = "The prefix of a root entry that is relative to the home directory."
+value = "{home}"
+
+[devswarm_act.hc_guard_refused]
+doc = "Log line when the guard refuses a call. Placeholders: bin, resolved, var."
+value = "hivecontrol refused: '{bin}' resolves to '{resolved}', which is not a test stub (put the stub in a scratch directory or name its directory in {var})"
+
+[devswarm_act.hc_timeout_ms]
+doc = "Wall-clock bound of one hivecontrol call; on expiry only the engine's own child is killed."
+value = 60000
+min = 1000
+max = 600000
+
+[devswarm_act.probe_timeout_ms]
+doc = "Bound of the `--version` capability probe."
+value = 8000
+min = 500
+max = 60000
+
+[devswarm_act.output_cap_bytes]
+doc = "Most bytes of stdout kept from one call (the rest is read and dropped so the child never blocks on a full pipe)."
+value = 1048576
+min = 1024
+max = 67108864
+
+[devswarm_act.poll_ms]
+doc = "How often the runner checks whether its child has exited while waiting for the timeout."
+value = 10
+min = 1
+max = 1000
+
+[devswarm_act.poll_fast_ms]
+doc = "How long a call is checked every devswarm_act.poll_ms; a call that runs longer is a long poll and is checked every devswarm_act.poll_slow_ms."
+value = 500
+min = 0
+max = 60000
+unit = "ms"
+
+[devswarm_act.poll_slow_ms]
+doc = "How often the runner checks a call that has run longer than devswarm_act.poll_fast_ms. The longest a finished long poll waits to be noticed; a hundred checks a second per running drain was most of an idle daemon's wake-ups."
+value = 250
+min = 1
+max = 10000
+unit = "ms"
+
+[devswarm_act.pipe_thread_name]
+doc = "The name of the thread that reads one output pipe of a DevSwarm CLI call (what `status --threads` and a stack sample call it)."
+value = "ah-hc-pipe"
+
+[devswarm_act.verbs]
+doc = "The hivecontrol verbs the engine may spawn, as `verb:minVersion` (empty version = any). Anything else is refused before a process starts (Node: capabilities.js default-deny registry)."
+value = ["archive:2.5.3", "delete:2.5.3", "create:", "update-title:", "check-merge:", "merge-into-source:"]
+
+[devswarm_act.id_verbs]
+doc = "Verbs that default to the CURRENT workspace when no id is given, so an explicit non-empty id (never starting with `-`) is mandatory."
+value = ["archive", "delete"]
+
+[devswarm_act.argv_archive]
+doc = "Argv of an archive; `{id}` is the workspace UUID (Node: ['workspace','archive',id])."
+value = ["workspace", "archive", "{id}"]
+
+[devswarm_act.argv_delete]
+doc = "Argv of a delete (Node: ['workspace','delete',id])."
+value = ["workspace", "delete", "{id}"]
+
+[devswarm_act.argv_poke]
+doc = "Argv of the engine's poke of a stale workspace that asked for one, run as the configured hivecontrol; `{id}` (devswarm_act.poke_id_slot, exactly once) is the workspace id. Its verb must be in devswarm_act.verbs. Empty (the default) = no poke: a stale workspace escalates at once. A workspace descriptor's own command fields are never executed."
+value = []
+
+[devswarm_act.poke_id_slot]
+doc = "The element of devswarm_act.argv_poke replaced by the workspace id."
+value = "{id}"
+
+[devswarm_act.legacy_command_log]
+doc = "NDJSON file under the DevSwarm state root that records, once per workspace, a descriptor still carrying the retired command fields (nudgeCommand / escalateCommand). Field names only, never their content."
+value = "legacy-descriptor-commands.ndjson"
+
+[devswarm_act.legacy_command_event]
+doc = "The kind of the record written to devswarm_act.legacy_command_log (the workspace id is in its details)."
+value = "legacy-descriptor-command"
+
+[devswarm_act.argv_create]
+doc = "Fixed head of a create; the owner's own arguments follow unchanged, except the anti-hall flag in devswarm_act.create_strip."
+value = ["workspace", "create"]
+
+[devswarm_act.create_strip]
+doc = "Arguments removed from a create request before it reaches hivecontrol (anti-hall's own flag; Node: spawn.js `--from-local`)."
+value = ["--from-local"]
+
+[devswarm_act.argv_title]
+doc = "Argv of the best-effort title follow-up of a create; `{branch}` and `{title}` are the request's."
+value = ["workspace", "update-title", "-b", "{branch}", "{title}"]
+
+[devswarm_act.argv_check_merge]
+doc = "Argv of the informational check run before a merge."
+value = ["workspace", "check-merge"]
+
+[devswarm_act.argv_merge]
+doc = "Fixed head of a merge; the owner's own arguments follow unchanged."
+value = ["workspace", "merge-into-source"]
+
+[devswarm_act.host_ops]
+doc = "The harness op (engine/defaults/harness/<name>.toml, T-119 #1106) each action runs through, by hivecontrol verb of the decision's argv (and `poke` for the poke kind). The decision argv is bound to that op's argv template; the harness renders, admits (engine safety table harness_ops.toml, trust gate) and runs it. A verb with no entry runs nothing (unavailable)."
+value = { archive = "workspace.archive", delete = "workspace.delete", create = "workspace.create", "update-title" = "workspace.set_title", "check-merge" = "workspace.merge_check", "merge-into-source" = "workspace.merge", list = "workspace.list", poke = "workspace.poke" }
+
+[devswarm_act.archive_retry_re]
+doc = "A failed archive whose error matches this (case-insensitive) is retried once: the known-flaky terminal confirmation."
+value = "could not confirm"
+
+[devswarm_act.archive_refused_flag]
+doc = "A zero-exit archive whose JSON body has this key set to false did not archive anything and counts as a failure."
+value = "archived"
+
+# ---- settings ---------------------------------
+
+[devswarm_act.set_mode]
+doc = "Auto-archive mode: on (archive), dry-run (plan only, nothing spawned), off. Node: devswarm.autoArchive.mode."
+value = { type = "enum", section = "devswarm", key = "autoArchive.mode", env = "ANTIHALL_DEVSWARM_AUTO_ARCHIVE_MODE", option = "devswarm_auto_archive_mode", values = ["on", "dry-run", "off"], default = "on" }
+
+[devswarm_act.set_idle_min]
+doc = "Minutes of inactivity before a finished workspace is archived. Node: devswarm.autoArchive.idleMin."
+value = { type = "number", section = "devswarm", key = "autoArchive.idleMin", env = "ANTIHALL_DEVSWARM_AUTO_ARCHIVE_IDLE_MIN", option = "devswarm_auto_archive_idle_min", min = 5, max = 100000000, default = 30 }
+
+[devswarm_act.set_max_per_sweep]
+doc = "Most auto-archives in one sweep. Node: devswarm.autoArchive.maxPerSweep."
+value = { type = "number", section = "devswarm", key = "autoArchive.maxPerSweep", env = "ANTIHALL_DEVSWARM_AUTO_ARCHIVE_MAX_PER_SWEEP", option = "devswarm_auto_archive_max_per_sweep", min = 1, max = 20, default = 3 }
+
+[devswarm_act.set_ignore_pings]
+doc = "Whether the idle gate ignores the child's own wake/heartbeat/status turns. Node: devswarm.autoArchive.ignorePings."
+value = { type = "bool", section = "devswarm", key = "autoArchive.ignorePings", env = "ANTIHALL_DEVSWARM_AUTO_ARCHIVE_IGNORE_PINGS", option = "devswarm_auto_archive_ignore_pings", default = true }
+
+[devswarm_act.set_nudge_max_attempts]
+doc = "Pokes before a stale workspace is escalated. Node: devswarm.nudgeMaxAttempts."
+value = { type = "number", section = "devswarm", key = "nudgeMaxAttempts", env = "ANTIHALL_DEVSWARM_NUDGE_MAX_ATTEMPTS", option = "", min = 1, max = 20, default = 2 }
+
+[devswarm_act.set_nudge_cooldown_sec]
+doc = "Seconds between two pokes of one workspace. Node: devswarm.nudgeCooldownSec."
+value = { type = "number", section = "devswarm", key = "nudgeCooldownSec", env = "ANTIHALL_DEVSWARM_NUDGE_COOLDOWN_SEC", option = "", min = 0, max = 86400, default = 120 }
+
+[devswarm_act.set_create_timeout_ms]
+doc = "Timeout of `workspace create` in ms. Node: devswarm.spawnCreateTimeoutMs."
+value = { type = "number", section = "devswarm", key = "spawnCreateTimeoutMs", env = "ANTIHALL_DEVSWARM_SPAWN_CREATE_TIMEOUT_MS", option = "devswarm_spawn_create_timeout_ms", min = 1000, max = 1800000, default = 180000 }
+
+[devswarm_act.viewed_grace_ms]
+doc = "A workspace selected in the DevSwarm app within this many ms is not auto-archived (Node: lifecycle.js VIEWED_GRACE_MS, gate f)."
+value = 600000
+min = 0
+max = 86400000
+
+# ---- ledger, plans, logs -------------------------------------------------------------------------------------------
+
+[devswarm_act.ledger_file]
+doc = "The action ledger (NDJSON, append-only) in the engine state directory: one `started` line before a spawn, one `finished` line after. A key that is started or done is never run again."
+value = "dsact.ledger"
+
+[devswarm_act.log_file]
+doc = "NDJSON log of every action decision and result (state directory)."
+value = "dsact.log"
+
+[devswarm_act.shadow_file]
+doc = "NDJSON of the witness comparison: what the engine did and what Node would have done, per trigger (state directory)."
+value = "dsact.shadow"
+
+[devswarm_act.plans_dir]
+doc = "Directory (under the state directory) of stored delete plans, one file per nonce."
+value = "dsact-plans"
+
+[devswarm_act.max_attempts]
+doc = "Most times one idempotency key is attempted after failures; a done or in-doubt key is never repeated (bounds a retry storm; Node had no bound and retried every sweep)."
+value = 3
+min = 1
+max = 100
+
+[devswarm_act.retry_backoff_ms]
+doc = "Minimum gap between two attempts of the same failed key."
+value = 60000
+min = 0
+max = 86400000
+
+[devswarm_act.plan_ttl_ms]
+doc = "How long a delete plan stays valid (Node: lifecycle.js PLAN_TTL_MS, 15 min)."
+value = 900000
+min = 1000
+max = 86400000
+
+[devswarm_act.plan_nonce_len]
+doc = "Length of a plan nonce in hex digits (Node: 16)."
+value = 16
+min = 8
+max = 64
+
+[devswarm_act.interactive_caller]
+doc = "The only value of ANTIHALL_CALLER (besides unset) under which a delete may run (Node: assertInteractiveCaller)."
+value = "interactive"
+
+[devswarm_act.caller_env]
+doc = "Environment variable naming the caller of a delete."
+value = "ANTIHALL_CALLER"
+
+[devswarm_act.node_archived_state]
+doc = "Node's durable gate-(h) file, relative to the home directory; the engine reads it so a workspace Node archived at a HEAD is never archived again at that HEAD."
+value = ".anti-hall/devswarm/auto-archived.json"
+
+[devswarm_act.node_archive_log]
+doc = "Node's auto-archive NDJSON log, relative to the home directory; the witness compares against what Node would have appended."
+value = ".anti-hall/logs/devswarm-auto-archive.ndjson"
+
+[devswarm_act.undo_hint]
+doc = "Text appended to the Primary's notice of an auto-archive."
+value = "undo: unarchive it from the archived workspaces list in the DevSwarm app"
+
+[devswarm_act.script_name]
+doc = "The plugin script (engine/logic/<name>.js; it lives in the `act` sub-directory because it is no hook check) that decides every action."
+value = "act/devswarm-act"
+
+[devswarm_act.script_event]
+doc = "The event name passed to the decision script."
+value = "Act"
+
+[devswarm_act.msg_inert]
+doc = "Reason recorded when DevSwarm is not installed or its app database is absent: the layer does nothing."
+value = "DevSwarm not installed"
+
+[devswarm_act.msg_no_script]
+doc = "Reason recorded when the decision script is missing or fails: nothing runs (fail closed)."
+value = "the decision script is missing or failed"
+
+# ---- words written in the ledger and the logs --------------------------------------------------------------------
+
+[devswarm_act.words]
+doc = "The outcome words of the ledger and the logs, in this order: started, done, failed, timeout, skipped, unavailable, deferred, in-doubt, inert, refused, stale, planned."
+value = ["started", "done", "failed", "timeout", "skipped", "unavailable", "deferred", "in-doubt", "inert", "refused", "stale", "planned"]
+
+[devswarm_act.auto_archive_state_file]
+doc = "Node's `auto-archive-state.json` (relative to the home directory): the ids the last sweep owns, read by the parent-inbox nag so it stays quiet for them. The engine writes the same shape after a sweep in mode on."
+value = ".anti-hall/devswarm/auto-archive-state.json"
+
+[devswarm_act.prune_log]
+doc = "Node's prune NDJSON log, relative to the home directory (one line per delete, same fields)."
+value = ".anti-hall/logs/devswarm-prune.ndjson"
+
+[devswarm_act.pruned_dir]
+doc = "Where a deleted workspace's tombstone `<id>.json` goes, relative to the home directory (anti-hall side only; no store row is deleted)."
+value = ".anti-hall/devswarm/pruned"
+
+[devswarm_act.auto_archive_kind]
+doc = "The kind word of the automatic archive in the Node log's `action` field."
+value = "auto-archive"
+
+[devswarm_act.prune_kind]
+doc = "The `action` word of a delete in the prune log."
+value = "prune-delete"
+
+[devswarm_act.version_min_parts]
+doc = "How many numeric parts a hivecontrol version needs to be compared (major.minor.patch)."
+value = 3
+min = 1
+max = 6
+
+[devswarm_act.type_enum]
+doc = "The `type` word of an enum setting entry in this file."
+value = "enum"
+
+[devswarm_act.type_string]
+doc = "The `type` word of a free-text setting entry (used by the other engine lanes that reuse this resolver)."
+value = "string"
+
+[devswarm_act.type_bool]
+doc = "The `type` word of a boolean setting entry in this file."
+value = "bool"
+
+[devswarm_act.msg_timeout]
+doc = "Error recorded when a call hit its bound. Placeholder: {ms}."
+value = "the call did not finish within {ms} ms; only its own process was stopped"
+
+[devswarm_act.msg_version]
+doc = "Why a verb is unavailable on this DevSwarm. Placeholders: {verb}, {have}, {want}."
+value = "workspace {verb} needs DevSwarm {want} or newer (found {have})"
+
+[devswarm_act.msg_version_unknown]
+doc = "Why a verb with a minimum version is unavailable when the version cannot be read. Placeholder: {verb}."
+value = "workspace {verb} needs a known DevSwarm version and `--version` gave none"
+
+[devswarm_act.msg_verb]
+doc = "Why an argv was refused before any process started. Placeholder: {argv}."
+value = "refused: {argv} is not an allowed hivecontrol invocation"
+
+[devswarm_act.msg_poke_argv]
+doc = "Why a poke was refused before any process started: its argv is not the engine's own devswarm_act.argv_poke for that workspace (a descriptor's command is never run)."
+value = "refused: a poke runs only the configured devswarm_act.argv_poke for its workspace"
+
+[devswarm_act.msg_origin]
+doc = "Why a kind was refused for its origin. Placeholders: {kind}, {origin}."
+value = "refused: {kind} may not be started by a {origin} trigger"
+
+[devswarm_act.msg_ledger]
+doc = "Why nothing ran: the ledger could not record the attempt. Placeholder: {why}."
+value = "the action ledger is not writable ({why}); nothing was run so no action can run twice"
+
+[devswarm_act.msg_plan_unknown]
+doc = "Delete refused: no stored plan has this nonce. Placeholder: {nonce}."
+value = "unknown plan nonce {nonce}"
+
+[devswarm_act.msg_plan_used]
+doc = "Delete refused: the plan was already used. Placeholder: {nonce}."
+value = "plan {nonce} was already used"
+
+[devswarm_act.msg_plan_expired]
+doc = "Delete refused: the plan is too old. Placeholder: {nonce}."
+value = "plan {nonce} expired; run the dry run again"
+
+[devswarm_act.msg_plan_ids]
+doc = "Delete refused: the confirmed ids differ from the plan's. Placeholder: {ids}."
+value = "the confirmed ids must exactly match the plan's eligible ids: {ids}"
+
+[devswarm_act.msg_caller]
+doc = "Delete refused: an automated caller. Placeholder: {caller}."
+value = "deletion refused: caller {caller} is automated (only an owner-approved interactive run may delete)"
+
+[devswarm_act.msg_plan_write]
+doc = "Delete refused: the plan could not be marked used. Placeholder: {why}."
+value = "could not mark the plan used: {why}"
+
+[devswarm_act.argv_version]
+doc = "Argv of the capability probe."
+value = ["--version"]
+
+[devswarm_act.plan_mode_words]
+doc = "The auto-archive mode words in this order: on, dry-run, off."
+value = ["on", "dry-run", "off"]
+
+[devswarm_act.origins]
+doc = "The origin words in this order: automatic, owner."
+value = ["automatic", "owner"]
+
+[devswarm_act.msg_unverified]
+doc = "Why an archive that exited 0 still counts as failed: the app database does not list the workspace as archived."
+value = "the app database does not show the workspace archived"
+
+[devswarm_act.err_chars]
+doc = "Most characters kept of a hivecontrol answer quoted in an error (Node: archive.js slice(0, 200))."
+value = 200
+min = 20
+max = 100000
+
+[devswarm_act.read_chunk_bytes]
+doc = "Size of one read from a child's output pipe."
+value = 65536
+min = 512
+max = 1048576
+
+# ---- the action audit (`ah-engine devswarm ledger`, the doctor section) ----------------------------------------------
+
+[devswarm_act.audit_enabled]
+doc = "The action audit view and its doctor section. On by default: it only reads the ledger, the witness file and the telemetry act/mistake events."
+value = true
+
+[devswarm_act.audit_outcomes]
+doc = "Which ledger outcome words map to which telemetry outcome of an `act` event: allow (the action ran and was verified), block (refused or stale or unverifiable), error, timeout. Any other word is `skip`."
+value = { allow = ["done"], block = ["refused", "stale", "in-doubt", "unavailable"], error = ["failed"], timeout = ["timeout"] }
+
+[devswarm_act.audit_default_days]
+doc = "The default window of the audit in days (`--since 7d` or a day count overrides it)."
+value = 7
+min = 1
+max = 365
+
+[devswarm_act.audit_event_limit]
+doc = "Most act and most mistake events the audit reads from telemetry."
+value = 20000
+min = 100
+
+[devswarm_act.audit_failure_warn_pct]
+doc = "The doctor warns for a feature whose finished actions failed or timed out more often than this percentage."
+value = 20
+min = 0
+max = 100
+
+[devswarm_act.audit_mistake_warn_pct]
+doc = "The doctor warns for a feature where more than this percentage of completed actions drew a mistake signal."
+value = 5
+min = 0
+max = 100
+
+[devswarm_act.audit_mismatch_top]
+doc = "How many recent witness mismatches the audit lists."
+value = 10
+min = 1
+
+[devswarm_act.msg_audit_feature]
+doc = "Doctor line for one acting feature. Placeholders: feature, runs, done, failed, refused, mistakes."
+value = "{feature}: {runs} actions, {done} done, {failed} failed, {refused} refused, {mistakes} drew a mistake signal"
+
+[devswarm_act.msg_audit_in_doubt]
+doc = "Doctor warning: ledger keys that started and never finished (the effect is in doubt). Placeholder: n."
+value = "{n} action key(s) started and never finished (effect in doubt; they are never rerun): see `ah-engine devswarm ledger`"
+
+[devswarm_act.msg_audit_witness]
+doc = "Doctor warning: the engine and the Node witness disagreed. Placeholders: mismatch, n."
+value = "the Node witness disagreed with the engine on {mismatch} of {n} comparison(s): see `ah-engine devswarm ledger`"
+
+[devswarm_act.msg_audit_off]
+doc = "Answer of the ledger verb when the audit is switched off."
+value = "the action audit is switched off (devswarm_act.audit_enabled)"
+
+# ---- event-driven auto-archive, "done but open" nag, telemetry (DevSwarm expansion features 3 and 2) -----------------------------
+
+[devswarm_act.set_event_trigger]
+doc = "Whether a state change (a PR, lifecycle or activity edge) archives the finished workspace within seconds instead of waiting for the next sweep. The policy is unchanged (same gates a-h, same idleMin / maxPerSweep). The timer sweep stays as the safety net."
+value = { type = "bool", section = "devswarm", key = "autoArchive.eventTrigger", env = "ANTIHALL_DEVSWARM_AUTO_ARCHIVE_EVENT_TRIGGER", option = "", default = true }
+
+[devswarm_act.set_event_debounce_ms]
+doc = "How long a workspace stays in the dirty set after its last edge before the event path looks at it (a burst of edges is one look)."
+value = { type = "number", section = "devswarm", key = "autoArchive.eventDebounceMs", env = "ANTIHALL_DEVSWARM_AUTO_ARCHIVE_EVENT_DEBOUNCE_MS", option = "", min = 0, max = 3600000, default = 2000 }
+
+[devswarm_act.event_kinds]
+doc = "The state-change kinds that mark a workspace dirty for the event path."
+value = ["lifecycle", "activity", "pr"]
+
+[devswarm_act.set_nag]
+doc = "Whether the Primary is nagged about a workspace that is done but still open (merged, clean, no unread mail, past idleMin)."
+value = { type = "bool", section = "devswarm", key = "nag.enabled", env = "ANTIHALL_DEVSWARM_NAG", option = "", default = true }
+
+[devswarm_act.set_nag_every_ms]
+doc = "Gap between two digests about the same still-open done workspace."
+value = { type = "number", section = "devswarm", key = "nag.everyMs", env = "ANTIHALL_DEVSWARM_NAG_EVERY_MS", option = "", min = 1000, max = 604800000, default = 1800000 }
+
+[devswarm_act.set_nag_hourly_cap]
+doc = "Most nag messages sent to the Primary in any rolling hour."
+value = { type = "number", section = "devswarm", key = "nag.hourlyCap", env = "ANTIHALL_DEVSWARM_NAG_HOURLY_CAP", option = "", min = 1, max = 1000, default = 4 }
+
+[devswarm_act.nag_done_requires]
+doc = "What must hold for a workspace to count as done for the nag, all of them: merged (merge proof), pushed (its branch is pushed), validated (a done report bound to HEAD)."
+value = ["merged"]
+
+[devswarm_act.nag_ignored_cycles]
+doc = "A workspace nagged this many times at one HEAD and still open is recorded as a mistake signal (the nag was ignored)."
+value = 6
+min = 1
+max = 1000
+
+[devswarm_act.nag_kind]
+doc = "The kind word of a nag in the ledger and the logs."
+value = "nag"
+
+[devswarm_act.nag_state_file]
+doc = "Per-workspace nag state (last nag, last HEAD, cycles) and the rolling send times, in the engine state directory."
+value = "dsact.nag"
+
+[devswarm_act.nag_pending_file]
+doc = "Nag messages waiting for the Primary's next prompt (the realtime advisory channel delivers and clears them), in the engine state directory."
+value = "dsact.nag.pending"
+
+[devswarm_act.nag_hint]
+doc = "The one-command archive hint appended to a nag. Placeholder: {id}."
+value = "archive it: ah-engine devswarm archive --id {id} --request nag-{id}"
+
+[devswarm_act.nag_edge_text]
+doc = "Nag text for a workspace that just became done. Placeholders: {label}, {id}, {via}, {idle}, {hint}."
+value = "workspace \"{label}\" ({id}) is done (merged: {via}), clean, no unread mail, idle {idle}m, and still open. {hint}"
+
+[devswarm_act.nag_digest_text]
+doc = "Nag text for a workspace that stays done and open. Placeholders as nag_edge_text."
+value = "still open: workspace \"{label}\" ({id}) is done (merged: {via}), idle {idle}m. {hint}"
+
+[devswarm_act.events_file]
+doc = "NDJSON of every automatic archive / nag attempt and every mistake signal: feature, action, target (id, doneHead), the value of each gate, outcome (ok / refused / failed) with reason, latency (state directory)."
+value = "dsact.events"
+
+[devswarm_act.mistakes_file]
+doc = "Mistake signals already recorded (one line per signal and key, so a signal is counted once), in the engine state directory."
+value = "dsact.mistakes"
+
+[devswarm_act.mistake_window_ms]
+doc = "How long after an auto-archive the engine keeps watching the workspace for mistake signals (unarchived, new commits or activity)."
+value = 604800000
+min = 60000
+max = 31536000000
+
+[devswarm_act.mistake_activity_grace_ms]
+doc = "Activity newer than the archive by less than this is the archive's own doing (the app touching the worktree), not a mistake signal."
+value = 60000
+min = 0
+max = 86400000
+
+[devswarm_act.gate_names]
+doc = "The auto-archive gates in report order; a gate not blocking is recorded as `pass`."
+value = ["a-done", "b-merged", "c-clean", "d-unread", "e-primary", "f-viewed", "g-idle", "h-rearchive"]
+
+[devswarm_act.feature_names]
+doc = "The feature words of the telemetry, in the order auto-archive, nag."
+value = ["auto-archive", "nag"]
+
+[devswarm_act.outcome_words]
+doc = "The telemetry outcome words in this order: ok, refused, failed."
+value = ["ok", "refused", "failed"]
+
+[devswarm_act.trigger_words]
+doc = "What started an attempt, in this order: event, sweep."
+value = ["event", "sweep"]
+
+[devswarm_act.mistake_unarchived]
+doc = "Mistake signal: the workspace was unarchived after an auto-archive."
+value = "unarchived"
+
+[devswarm_act.mistake_activity]
+doc = "Mistake signal: new commits or activity appeared in an auto-archived workspace."
+value = "activity-after-archive"
+
+[devswarm_act.mistake_nag_ignored]
+doc = "Mistake signal: the nag went unanswered for devswarm_act.nag_ignored_cycles cycles."
+value = "nag-ignored"
+
+[devswarm_act.nag_resolved]
+doc = "The telemetry action word for a nagged workspace that was archived or closed afterwards (the nag worked)."
+value = "resolved"
+
+[devswarm_act.msg_inflight]
+doc = "Why an action was refused: another trigger is already acting on this workspace. Placeholder: {id}."
+value = "another trigger is already acting on {id}"
+
+[devswarm_act.msg_stale]
+doc = "Why an action was refused: the preconditions changed between the decision and the action."
+value = "preconditions changed between the decision and the action"
+
+[devswarm_act.msg_idle_uncertain]
+doc = "The g-idle blocker of an auto-archive candidate whose idleness cannot be proven (Node's idle rule can only be stricter than the engine's, never looser, so the workspace is held)."
+value = "held: idle uncertain"
+
+[metric.dsx_actions]
+doc = "Automatic archive and nag attempts of the DevSwarm expansion features, by feature and outcome (ok, refused, failed)."
+value = { kind = "counter", unit = "actions", labels = ["feature", "outcome"] }
+
+[metric.dsx_mistakes]
+doc = "Mistake signals recorded after an automatic action, by feature and signal (unarchived, activity-after-archive, nag-ignored)."
+value = { kind = "counter", unit = "signals", labels = ["feature", "signal"] }
+
+[metric.dsx_latency_us]
+doc = "Wall time of one automatic archive or nag attempt, by feature."
+value = { kind = "histogram", unit = "us", labels = ["feature"] }
+
+[metric.dsx_auto_archive_success_rate]
+doc = "ok / (ok + failed) of auto-archive attempts since the engine started (gauge, 0..1); a refusal is a safety check working and is not counted."
+value = { kind = "gauge", unit = "ratio", labels = [] }
+
+[metric.dsx_auto_archive_mistake_rate]
+doc = "Mistake signals per successful auto-archive since the engine started (gauge)."
+value = { kind = "gauge", unit = "ratio", labels = [] }
+
+[metric.dsx_nag_success_rate]
+doc = "ok / (ok + failed) of nag attempts since the engine started (gauge, 0..1)."
+value = { kind = "gauge", unit = "ratio", labels = [] }
+
+[metric.dsx_nag_mistake_rate]
+doc = "Mistake signals per delivered nag since the engine started (gauge)."
+value = { kind = "gauge", unit = "ratio", labels = [] }
+
+[devswarm_act.nag_hour_ms]
+doc = "The rolling window of the nag hourly cap."
+value = 3600000
+min = 1000
+max = 86400000
+
+[devswarm_act.git_pushed_args]
+doc = "Git arguments (the HEAD is appended) that list the remote branches containing a commit: a non-empty answer means the workspace's HEAD is pushed."
+value = ["branch", "-r", "--contains"]
+|AH-END

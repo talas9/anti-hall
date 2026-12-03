@@ -318,7 +318,7 @@ impl Rig {
         assert!(Command::new("cp").arg("-R").arg(&src).arg(&dst).status().unwrap().success());
         for d in ["defaults", "defaults.pristine"] {
             let f = dst.join("engine").join(d).join("transcript.toml");
-            let t = std::fs::read_to_string(&f).unwrap();
+            let t = crate::common::defaults_text(&dst, d, "transcript.toml");
             let at = t.find("[transcript.max_concurrent_scans]").unwrap();
             let v = at + t[at..].find("value = ").unwrap();
             let end = v + t[v..].find('\n').unwrap();

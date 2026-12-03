@@ -204,8 +204,15 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
         let rel = Path::new(defaults::text("harness.dir")).join(&file);
         let rel = rel.to_string_lossy();
         let edited_bytes = std::fs::read(edited.join(&file)).ok();
-        // the fill source and the last fallback layer: only a twin whose SHA the manifest commits to (a stale twin: no fill)
-        let twin_bytes = manifest.as_ref().and_then(|m| verified_twin_bytes(m, &rel));
+        // Unpinned shipped bytes are already the exact fill source. Reuse them without decoding every bundle on a healthy
+        // load. Pinned fallbacks retain their independently committed bytes; every edited file still needs a verified twin.
+        let twin_bytes = manifest.as_ref().and_then(|m| {
+            edited_bytes
+                .as_ref()
+                .filter(|bytes| !m.pinned_files().any(|path| path == rel.as_ref()) && m.matches(&rel, bytes))
+                .cloned()
+                .or_else(|| verified_twin_bytes(m, &rel))
+        });
         let twin_text = twin_bytes.as_ref().map(|b| String::from_utf8_lossy(b));
         let valid_twin = twin_text.as_deref().filter(|text| read_text(name, text).is_ok());
         let label = format!("{name}{ext}");
@@ -300,6 +307,7 @@ type Key = (u64, PathBuf, Option<PathBuf>, Vec<(u8, String, u128, u64)>);
 fn fingerprint(root: &Path) -> Vec<(u8, String, u128, u64)> {
     let edited = dirs(root).0;
     let mut paths: Vec<(u8, PathBuf)> = std::fs::read_dir(&edited).into_iter().flatten().flatten().map(|e| (0, e.path())).collect();
+    paths.extend(defaults::bundle::paths(root).into_iter().map(|path| (1, path)));
     if let Some(manifest) = defaults::Manifest::load(root) {
         let sub = Path::new(defaults::text("harness.dir"));
         // every verifiable twin can answer a broken edit, so a changed twin changes what a load may return
@@ -342,8 +350,10 @@ fn cached(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool) -> Arc<Registry>
         return reg.clone();
     }
     let reg = Arc::new(load_impl(root, lkg_base, keep_lkg));
-    for n in &reg.notices {
-        crate::health::log_event(defaults::text("harness.notice_event"), defaults::text("harness.notice_code"), n);
+    if keep_lkg {
+        for n in &reg.notices {
+            crate::health::log_event(defaults::text("harness.notice_event"), defaults::text("harness.notice_code"), n);
+        }
     }
     if let Ok(mut g) = CACHE.lock() {
         *g = Some((key, reg.clone(), keep_lkg));
