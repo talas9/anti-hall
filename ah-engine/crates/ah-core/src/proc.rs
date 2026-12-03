@@ -61,44 +61,56 @@ pub fn resolve_git(prog: &str, path: Option<&str>) -> String {
     resolve_in(prog, path, &defaults::list("proc.git_shims"), &defaults::list("proc.git_candidates"))
 }
 
-/// The ABSOLUTE program a bare `prog` runs as, found on `path` the way a PATH search does it but with an EMPTY entry skipped (never read as
-/// the current directory) and a relative entry taken from `cwd` (itself made absolute first, against the process directory): the first
-/// regular executable file. `None`: not on the path, no path to search, or a relative `cwd` that cannot be made absolute. The search
-/// runs ONCE, against `cwd`; only then is a git found at a shim replaced by the configured candidate ([`shim_replacement`]). A spawn of
-/// this result runs exactly the file the search chose, whatever the child's own PATH says.
-pub fn resolve_program(prog: &str, path: Option<&str>, cwd: &std::path::Path) -> Option<String> {
+/// The ABSOLUTE program a bare `prog` runs as, found on `path` the way a PATH search does it but with an EMPTY or RELATIVE entry skipped
+/// (an empty one is never read as the current directory, a relative one is never anchored to any directory: the gate that checks a
+/// binary and the daemon that runs it would otherwise resolve it against different directories): the first regular file this process
+/// may execute ([`is_exec_file`]). `None`: not on the path or no path to search. No directory is needed. The search runs ONCE; only
+/// then is a git found at a shim replaced by the configured candidate ([`shim_replacement`]). A spawn of this result runs exactly the
+/// file the search chose, whatever the child's own PATH says.
+pub fn resolve_program(prog: &str, path: Option<&str>) -> Option<String> {
     let git = defaults::raw("proc.git_resolve").as_bool() == Some(true) && defaults::list("proc.git_programs").contains(&prog);
     let (shims, candidates) = if git { (defaults::list("proc.git_shims"), defaults::list("proc.git_candidates")) } else { (Vec::new(), Vec::new()) };
-    resolve_program_in(prog, path, cwd, &shims, &candidates)
+    resolve_program_in(prog, path, &shims, &candidates)
 }
 
 /// [`resolve_program`] with the shim and candidate lists given (empty shims: no substitution); the testable core.
-fn resolve_program_in(prog: &str, path: Option<&str>, cwd: &std::path::Path, shims: &[&str], candidates: &[&str]) -> Option<String> {
-    let base = if cwd.is_absolute() { cwd.to_path_buf() } else { std::env::current_dir().ok()?.join(cwd) };
-    let found = path?.split(':').filter(|d| !d.is_empty()).map(|d| base.join(d).join(prog)).find(|f| f.to_str().is_some_and(is_exec))?;
+fn resolve_program_in(prog: &str, path: Option<&str>, shims: &[&str], candidates: &[&str]) -> Option<String> {
+    let found = path?.split(':').filter(|d| d.starts_with('/')).map(|d| std::path::Path::new(d).join(prog)).find(|f| is_exec_file(f))?;
     let found = found.to_str()?.to_string();
     Some(shim_replacement(&found, shims, candidates).unwrap_or(found))
 }
 
 /// The first existing candidate when `found` (the file the search chose) is a listed shim; `None` otherwise (keep `found`).
+/// A candidate that is not an absolute path is never chosen (it would be read against the daemon's directory).
 fn shim_replacement(found: &str, shims: &[&str], candidates: &[&str]) -> Option<String> {
     if !shims.contains(&found) {
         return None;
     }
-    candidates.iter().find(|c| is_exec(c)).map(|c| (*c).to_string())
+    candidates.iter().find(|c| c.starts_with('/') && is_exec(c)).map(|c| (*c).to_string())
 }
 
 /// [`resolve_git`] with the lists given (the testable core).  Stateless: the candidates are re-checked on every call.
 fn resolve_in(prog: &str, path: Option<&str>, shims: &[&str], candidates: &[&str]) -> String {
-    let found = path.into_iter().flat_map(|p| p.split(':')).filter(|d| !d.is_empty()).map(|d| format!("{d}/{prog}")).find(|f| is_exec(f));
+    let found = path.into_iter().flat_map(|p| p.split(':')).filter(|d| d.starts_with('/')).map(|d| format!("{d}/{prog}")).find(|f| is_exec(f));
     // No memo: one stat per candidate is far cheaper than the spawn it saves, a candidate that vanished is never returned,
     // and a miss is never remembered (a git installed later is picked up on the next call).
     found.and_then(|f| shim_replacement(&f, shims, candidates)).unwrap_or_else(|| prog.to_string())
 }
 
 fn is_exec(path: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    is_exec_file(std::path::Path::new(path))
+}
+
+/// Whether `path` is a regular file the CURRENT process may execute (the kernel's own answer for the effective uid and gid, so a file
+/// with an execute bit that belongs to someone else's class does not count and the search goes on, as a shell's does).
+pub fn is_exec_file(path: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+    // SAFETY: `c` is a valid NUL-terminated path that outlives the call; faccessat only reads it.
+    unsafe { libc::faccessat(libc::AT_FDCWD, c.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0 }
 }
 
 /// Mark `cmd` as a read-only git reader when its program is git (`proc.git_programs`): every `proc.git_env` assignment
@@ -399,64 +411,103 @@ fn wait_out(
 mod tests {
     use super::*;
 
+    fn mkexe(d: &std::path::Path, name: &str, mode: u32) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(d).unwrap();
+        let f = d.join(name);
+        std::fs::write(&f, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode)).unwrap();
+        f
+    }
+
     #[test]
     fn the_program_run_is_the_absolute_file_the_path_search_chose_an_empty_entry_never_the_current_directory() {
-        use std::os::unix::fs::PermissionsExt;
         let root = crate::testtmp::path(format!("ah-proc-resolve-{}", std::process::id()));
         let (cwd, later) = (root.join("cwd"), root.join("later"));
         for d in [&cwd, &later] {
-            std::fs::create_dir_all(d).unwrap();
-            let f = d.join("ah-resolve-prog");
-            std::fs::write(&f, "#!/bin/sh\n").unwrap();
-            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+            mkexe(d, "ah-resolve-prog", 0o755);
         }
+        let want = later.join("ah-resolve-prog");
         // an empty entry comes BEFORE the later entry: a search that read it as the current directory would run cwd's file
         let path = format!(":{}", later.display());
-        assert_eq!(resolve_program("ah-resolve-prog", Some(&path), &cwd).as_deref(), Some(later.join("ah-resolve-prog").to_str().unwrap()));
+        assert_eq!(resolve_program("ah-resolve-prog", Some(&path)).as_deref(), want.to_str());
         let path = format!("{}::{}", root.join("nothing").display(), later.display());
-        assert_eq!(resolve_program("ah-resolve-prog", Some(&path), &cwd).as_deref(), Some(later.join("ah-resolve-prog").to_str().unwrap()));
-        // a relative entry is read against the base, an empty-only path finds nothing, no path finds nothing
-        assert_eq!(resolve_program("ah-resolve-prog", Some("later"), &root).as_deref(), Some(root.join("later").join("ah-resolve-prog").to_str().unwrap()));
-        assert_eq!((resolve_program("ah-resolve-prog", Some(":"), &cwd), resolve_program("ah-resolve-prog", None, &cwd)), (None, None));
+        assert_eq!(resolve_program("ah-resolve-prog", Some(&path)).as_deref(), want.to_str());
+        // an empty-only path finds nothing, no path finds nothing
+        assert_eq!((resolve_program("ah-resolve-prog", Some(":")), resolve_program("ah-resolve-prog", None)), (None, None));
     }
 
     #[test]
-    fn a_relative_cwd_and_a_relative_path_entry_still_run_an_absolute_program() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = crate::testtmp::path(format!("ah-proc-relcwd-{}", std::process::id()));
-        let bin = root.join("cwd").join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        let f = bin.join("ah-relcwd-prog");
-        std::fs::write(&f, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
-        // the same directory spelled relative to the process directory: `../` up to the root, then down
+    fn a_relative_path_entry_is_skipped_by_both_resolvers_even_when_it_holds_the_program() {
+        let root = crate::testtmp::path(format!("ah-proc-relskip-{}", std::process::id()));
+        let bin = root.join("bin");
+        let f = mkexe(&bin, "ah-relskip-prog", 0o755);
+        // the same directory spelled relative to the process directory
         let up = std::env::current_dir().unwrap().components().count() - 1;
-        let rel_cwd: std::path::PathBuf = std::iter::repeat_n("..".to_string(), up).chain(root.join("cwd").components().skip(1).map(|c| c.as_os_str().to_string_lossy().into_owned())).collect();
-        assert!(rel_cwd.is_relative());
-        let got = resolve_program("ah-relcwd-prog", Some("bin"), &rel_cwd).expect("found");
-        assert!(std::path::Path::new(&got).is_absolute(), "the program is absolute: {got}");
-        assert_eq!(std::fs::canonicalize(&got).unwrap(), std::fs::canonicalize(&f).unwrap());
-        assert_eq!(resolve_program("ah-relcwd-prog", Some("nothing"), &rel_cwd), None, "absent when the search finds nothing");
+        let rel: String = std::iter::repeat_n("..".to_string(), up).chain(bin.components().skip(1).map(|c| c.as_os_str().to_string_lossy().into_owned())).collect::<Vec<_>>().join("/");
+        assert!(std::fs::metadata(format!("{rel}/ah-relskip-prog")).is_ok(), "the relative spelling really reaches the file");
+        assert_eq!(resolve_program("ah-relskip-prog", Some(&rel)), None, "skipped, not anchored to the process directory");
+        let both = format!("{rel}:{}", bin.display());
+        assert_eq!(resolve_program("ah-relskip-prog", Some(&both)).as_deref(), f.to_str(), "the absolute entry after it is found");
+        // the git resolver skips it the same way (the bare name is kept when nothing absolute holds it)
+        assert_eq!(resolve_in("ah-relskip-prog", Some(&rel), &[], &[]), "ah-relskip-prog");
     }
 
     #[test]
-    fn the_path_is_searched_once_against_the_requested_cwd_and_the_shim_swap_applies_to_the_file_it_picked() {
-        use std::os::unix::fs::PermissionsExt;
+    fn a_file_this_process_cannot_execute_never_shadows_a_runnable_program_later_on_the_path() {
+        let root = crate::testtmp::path(format!("ah-proc-xaccess-{}", std::process::id()));
+        // mode 0601: an execute bit exists, but only for others, and the caller owns the file
+        let shadow = mkexe(&root.join("shadow"), "ah-xaccess-prog", 0o601);
+        let real = mkexe(&root.join("real"), "ah-xaccess-prog", 0o755);
+        assert!(!is_exec_file(&shadow) && is_exec_file(&real));
+        let path = format!("{}:{}", root.join("shadow").display(), root.join("real").display());
+        assert_eq!(resolve_program("ah-xaccess-prog", Some(&path)).as_deref(), real.to_str());
+        // the git resolver finds the same file: with that file listed as the shim, it is the one replaced
+        let cand = mkexe(&root.join("cand"), "realgit", 0o755);
+        assert_eq!(resolve_in("ah-xaccess-prog", Some(&path), &[real.to_str().unwrap()], &[cand.to_str().unwrap()]), cand.to_str().unwrap());
+        // a directory is no program
+        assert!(!is_exec_file(&root));
+    }
+
+    #[test]
+    fn an_absolute_path_entry_needs_no_directory_and_a_relative_git_candidate_is_ignored() {
+        let root = crate::testtmp::path(format!("ah-proc-nocwd-{}", std::process::id()));
+        let f = mkexe(&root.join("bin"), "ah-nocwd-prog", 0o755);
+        // the process directory removed: the search never reads it
+        let gone = root.join("gone");
+        std::fs::create_dir_all(&gone).unwrap();
+        let before = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&gone).unwrap();
+        std::fs::remove_dir(&gone).unwrap();
+        let got = resolve_program("ah-nocwd-prog", Some(root.join("bin").to_str().unwrap()));
+        std::env::set_current_dir(before).unwrap();
+        assert_eq!(got.as_deref(), f.to_str());
+        // a relative candidate is never chosen, though it names a runnable file from the process directory
+        let shim = mkexe(&root.join("shimdir"), "git", 0o755);
+        let real = mkexe(&root.join("cand"), "realgit", 0o755);
+        let up = std::env::current_dir().unwrap().components().count() - 1;
+        let rel: String = std::iter::repeat_n("..".to_string(), up).chain(real.components().skip(1).map(|c| c.as_os_str().to_string_lossy().into_owned())).collect::<Vec<_>>().join("/");
+        assert!(is_exec(&rel));
+        let shim_s = shim.to_str().unwrap();
+        let path = shim.parent().unwrap().to_str().unwrap();
+        assert_eq!(resolve_in("git", Some(path), &[shim_s], &[&rel]), "git", "kept as given");
+        assert_eq!(resolve_program_in("git", Some(path), &[shim_s], &[&rel]).as_deref(), Some(shim_s));
+        assert_eq!(resolve_program_in("git", Some(path), &[shim_s], &[&rel, real.to_str().unwrap()]).as_deref(), real.to_str());
+    }
+
+    #[test]
+    fn the_path_is_searched_once_and_the_shim_swap_applies_to_the_file_it_picked() {
         let root = crate::testtmp::path(format!("ah-proc-once-{}", std::process::id()));
-        let mk = |d: &str, name: &str| {
-            std::fs::create_dir_all(root.join(d)).unwrap();
-            let f = root.join(d).join(name);
-            std::fs::write(&f, "#!/bin/sh\n").unwrap();
-            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
-            f.to_str().unwrap().to_string()
-        };
+        let mk = |d: &str, name: &str| mkexe(&root.join(d), name, 0o755).to_str().unwrap().to_string();
         let (first, shim, real) = (mk("a", "git"), mk("b", "git"), mk("c", "realgit"));
+        let (a, b) = (root.join("a").display().to_string(), root.join("b").display().to_string());
+        let (ab, ba) = (format!("{a}:{b}"), format!("{b}:{a}"));
         // the shim is the SECOND entry: the first search hit (a non-shim) wins, nothing is swapped
-        assert_eq!(resolve_program_in("git", Some("a:b"), &root, &[&shim], &[&real]).as_deref(), Some(first.as_str()));
+        assert_eq!(resolve_program_in("git", Some(&ab), &[&shim], &[&real]).as_deref(), Some(first.as_str()));
         // the shim is what the search picked: it is replaced by the candidate
-        assert_eq!(resolve_program_in("git", Some("b:a"), &root, &[&shim], &[&real]).as_deref(), Some(real.as_str()));
+        assert_eq!(resolve_program_in("git", Some(&ba), &[&shim], &[&real]).as_deref(), Some(real.as_str()));
         // no shim list: the picked file as is
-        assert_eq!(resolve_program_in("git", Some("b:a"), &root, &[], &[&real]).as_deref(), Some(shim.as_str()));
+        assert_eq!(resolve_program_in("git", Some(&ba), &[], &[&real]).as_deref(), Some(shim.as_str()));
     }
 
     #[test]

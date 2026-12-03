@@ -95,14 +95,14 @@ fn budget_ms(h: &super::load::Harness, op_name: &str, ask: Option<u64>, ceiling:
     Ok(budget)
 }
 
-/// The first executable regular file named `name` on the request's `PATH` (what the child's own lookup finds).
+/// The first regular file named `name` on the request's `PATH` that this process may execute (what the child's own lookup finds). An
+/// empty or RELATIVE entry is skipped: it would be read against the daemon's directory, not the caller's.
 fn find_on_path(name: &str, env: &EnvMap) -> Option<std::path::PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
     env.get(defaults::text("devswarm_act.hc_guard_path_env"))?
         .split(':')
-        .filter(|d| !d.is_empty())
+        .filter(|d| d.starts_with('/'))
         .map(|d| std::path::Path::new(d).join(name))
-        .find(|f| std::fs::metadata(f).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+        .find(|f| ah_core::proc::is_exec_file(f))
 }
 
 /// Whether the rows of a derived count are a real answer: the base op's `rows` path must resolve to an actual array in the host's

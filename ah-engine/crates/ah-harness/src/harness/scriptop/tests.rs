@@ -547,3 +547,37 @@ fn a_probe_with_placeholder_shaped_args_is_not_the_op() {
     ds.file.ops.get_mut("msg.count").unwrap().argv = with.clone();
     assert!(!op_runs(&reg, &e, "msg.count", "hivecontrol", &with), "a placeholder in the probe args is rendered by the op: not the same command");
 }
+
+/// The PATH search takes a file only when this process may run it, and skips an empty or RELATIVE entry (read against the daemon's
+/// directory it would be a different file than the caller's gate checked): a mode-0601 file does not shadow a later executable.
+#[test]
+fn the_path_search_skips_a_file_this_process_cannot_run_and_every_relative_entry() {
+    use std::os::unix::fs::PermissionsExt;
+    crate::defaults::init().unwrap();
+    let root = crate::testtmp::path(format!("scriptop-findpath-{}", std::process::id()));
+    let mk = |d: &str, mode: u32| {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+        let f = root.join(d).join("ah-findpath-cli");
+        std::fs::write(&f, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode)).unwrap();
+        f
+    };
+    let (shadow, real) = (mk("shadow", 0o601), mk("real", 0o755));
+    let key = defaults::text("devswarm_act.hc_guard_path_env").to_string();
+    let mut e = EnvMap::new();
+    e.insert(key.clone(), format!("{}:{}", root.join("shadow").display(), root.join("real").display()));
+    assert_eq!(find_on_path("ah-findpath-cli", &e), Some(real.clone()), "the 0601 file is skipped, the later executable found");
+    let _ = shadow;
+    // a relative entry that would resolve against the process directory is skipped, even when it holds an executable
+    let rel = pathdiff_from_cwd(&root.join("real"));
+    e.insert(key, rel);
+    assert_eq!(find_on_path("ah-findpath-cli", &e), None, "a relative entry is never searched");
+}
+
+/// `dir` spelled relative to the process directory (`../` up to the root, then down).
+fn pathdiff_from_cwd(dir: &std::path::Path) -> String {
+    let up = std::env::current_dir().unwrap().components().count() - 1;
+    let mut p: Vec<String> = std::iter::repeat_n("..".to_string(), up).collect();
+    p.extend(dir.components().skip(1).map(|c| c.as_os_str().to_string_lossy().into_owned()));
+    p.join("/")
+}
