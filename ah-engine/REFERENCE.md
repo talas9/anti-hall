@@ -9102,6 +9102,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `jev.what_read_requests` | `read the requests from stdin` |  |  | What the Jev `ask` command was doing when reading its stdin failed. |
 | `jev.what_read_texts` | `read the texts from stdin` |  |  | What the Jev `scrub` command was doing when reading its stdin failed. |
 
+### limits.toml / limits
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `limits.passwd_buf_bytes` | `16384` |  | bytes | Initial getpwuid_r buffer size when sysconf(_SC_GETPW_R_SIZE_MAX) reports no positive size. ERANGE retries grow the buffer up to limits.passwd_buf_cap_bytes. |
+| `limits.passwd_buf_cap_bytes` | `1048576` |  | bytes | Maximum getpwuid_r buffer allocation. The initial system or fallback size is capped here, and ERANGE retries double the allocation up to this cap before failing closed. |
+
 ### limits.toml / mem
 
 | Key | Default | Env override | Unit | What it is |
