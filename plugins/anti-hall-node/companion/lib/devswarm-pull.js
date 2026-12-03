@@ -483,7 +483,7 @@ function pullOnce(opts) {
       let r;
       try { r = ingestRaw(entry.raw); } catch (e) {
         return {
-          ok: false, locked: true, walPath: wal, walPending: pendingEntries.length - replayed,
+          ok: false, locked: true, walPath: wal, walPending: nodeEntries.length - replayed,
           error: 'WAL replay failed (batch kept pending, no new native read): ' + String((e && e.message) || e),
         };
       }
