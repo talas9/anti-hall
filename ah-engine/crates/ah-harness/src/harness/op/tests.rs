@@ -77,7 +77,16 @@ fn setup(tag: &str, identical: bool) -> (Harness, EnvMap) {
 }
 
 fn req<'a>(op: &'a str, args: &[(&str, &str)], caller: Caller, env: &'a EnvMap) -> Request<'a> {
-    Request { op, args: args.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), passthrough: vec![], caller, env, cwd: None, own_bin: false }
+    Request {
+        op,
+        args: args.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        passthrough: vec![],
+        caller,
+        env,
+        cwd: None,
+        own_bin: false,
+        known_bin_only: false,
+    }
 }
 
 #[test]
@@ -241,7 +250,7 @@ fn lookups_run_read_ops_only_and_an_untrusted_file_holds_lookups_and_destructive
     let r = scripted(true, r#"{"ok":true,"result":{"messages":[{"id":"m1"}]}}"#);
     let sink = MemSink::default();
     // untrusted (edited, no matching twin): a lookup is held, even of a read op; destructive ops are held for the owner too
-    assert_eq!(lookup(&h, &table, &env, &r, &sink)("msg.peek", "id"), None);
+    assert_eq!(lookup(&h, &table, &r, &sink)("msg.peek", "id"), None);
     let kind = |h: &Harness, op: &str, args: &[(&str, &str)], caller: Caller| run(h, &table, &req(op, args, caller, &env), &r, &sink);
     let held = kind(&h, "msg.peek", &[("mailbox", "t")], Caller::Lookup);
     assert!(held.kind == Some(ErrorKind::Refused) && held.detail.contains("harness trust"), "{held:?}");
@@ -250,7 +259,7 @@ fn lookups_run_read_ops_only_and_an_untrusted_file_holds_lookups_and_destructive
     // trusted: a lookup reads, but never reaches a non-read op (an owner may delete)
     let (t, env) = setup("lookup-ok", true);
     let k = |op: &str, args: &[(&str, &str)], caller: Caller| run(&t, &table, &req(op, args, caller, &env), &r, &sink);
-    assert!(lookup(&t, &table, &env, &r, &sink)("msg.peek", "id").is_none(), "msg.peek needs a mailbox: a lookup passes no args");
+    assert!(lookup(&t, &table, &r, &sink)("msg.peek", "id").is_none(), "msg.peek needs a mailbox: a lookup passes no args");
     assert_eq!(k("workspace.delete", &[("id", "w1")], Caller::Lookup).kind, Some(ErrorKind::Refused));
     let by_agent = k("workspace.delete", &[("id", "w1")], Caller::Agent);
     assert!(by_agent.kind == Some(ErrorKind::Refused) && by_agent.detail.contains("owner"), "an agent never deletes: {by_agent:?}");
@@ -366,27 +375,28 @@ fn an_error_rule_names_exactly_one_outcome() {
 fn identity_and_role_lookup_use_the_request_cwd_and_none_keeps_the_process_cwd() {
     use crate::harness::detect::for_request_with_cwd;
     crate::defaults::init().unwrap();
-    let reg = crate::harness::load::load_from(&crate::harness_fixture::owner_activated_root(), None); // activates orca through the owner's trusted override
+    let mut reg = crate::harness::load::load_from(&crate::harness_fixture::owner_activated_root(), None); // activates orca through the owner's trusted override
     let process_cwd = std::env::current_dir().unwrap();
     let bin_dir = crate::testtmp::path(format!("harness-identity-bin-{}", std::process::id()));
     std::fs::create_dir_all(&bin_dir).unwrap();
     let bin = bin_dir.join("identity-host");
     // The lookup reports its actual directory and a parent only outside the process checkout.
-    let script = r#"#!/bin/sh
+    // the lookup forwards no request variable (#1166), so the process directory is written into the script itself
+    let script = format!(
+        r#"#!/bin/sh
 [ "$1" = worktree ] && [ "$2" = current ] && [ "$3" = --json ] || exit 2
 parent=null
-if [ "$PWD" != "$IDENTITY_PROCESS_CWD" ]; then parent='"request-parent"'; fi
-printf '{"ok":true,"result":{"worktree":{"id":"%s","projectId":"request-project","parentWorktreeId":%s}}}' "$PWD" "$parent"
-"#;
+if [ "$PWD" != '{}' ]; then parent='"request-parent"'; fi
+printf '{{"ok":true,"result":{{"worktree":{{"id":"%s","projectId":"request-project","parentWorktreeId":%s}}}}}}' "$PWD" "$parent"
+"#,
+        process_cwd.display()
+    );
     std::fs::write(&bin, script).unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let env: EnvMap = [
-        ("ORCA_AGENT_SESSION_ID".into(), "request-session".into()),
-        ("ORCA_CLI_COMMAND".into(), bin.to_str().unwrap().into()),
-        ("IDENTITY_PROCESS_CWD".into(), process_cwd.to_str().unwrap().into()),
-    ]
-    .into();
+    // the lookup runs the CLI at the harness's known location only (#1166): point it at the scripted host
+    reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.bin.known_locations = vec![bin.to_str().unwrap().to_string()];
+    let env: EnvMap = [("ORCA_AGENT_SESSION_ID".into(), "request-session".into())].into();
     let request_cwd = crate::testtmp::path(format!("harness-identity-cwd-{}", std::process::id()));
     std::fs::create_dir_all(&request_cwd).unwrap();
     let request_cwd = std::fs::canonicalize(request_cwd).unwrap();

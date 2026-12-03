@@ -1190,6 +1190,7 @@ fn hook(body: &str, env: &crate::reqenv::RequestEnv, sh: &Shared, cfg: &Config) 
         );
         return Reply::Busy;
     }
+    crate::script::set_call(&p);
     let rules = sh.rules.read().unwrap_or_else(|e| e.into_inner()).clone();
     let rules = crate::layers::rules_for(p.get("cwd").and_then(|v| v.as_str()).unwrap_or(""), &rules); // the project's rules, tighten-only
     let (start, budget) = cpu_budget(cfg);

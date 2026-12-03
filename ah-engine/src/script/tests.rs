@@ -59,10 +59,14 @@ fn checks_share_one_context_but_not_their_declarations() {
     put_override(&h, "zz-a", "var helper = 'a'; function decide() { return {block: helper + zzLoads}; }");
     put_override(&h, "zz-b", "function decide() { return {block: (typeof helper) + zzLoads}; }");
     put_override(&h, "zz-none", "function notTheEntry() { return 'allow'; }");
+    let session = h.clone();
     std::thread::spawn(move || {
+        super::set_session(&session);
         assert_eq!(run_forced("zz-a", &json!({}), &e), Some(Some(Verdict::Block("a1".into()))));
         assert_eq!(run_forced("zz-b", &json!({}), &e), Some(Some(Verdict::Block("undefined1".into()))), "zz-a's helper leaked");
         assert_eq!(run_forced("zz-a", &json!({}), &e), Some(Some(Verdict::Block("a1".into()))), "zz-b replaced zz-a's entry");
+        let missing_entry_notice = run_forced("zz-none", &json!({}), &e);
+        assert!(matches!(missing_entry_notice, Some(Some(Verdict::Advisory(ref text))) if text.contains("zz-none") && text.contains("guard scripts failed to load")), "the first missing-entry load failure is reported: {missing_entry_notice:?}");
         assert_eq!(run_forced("zz-none", &json!({}), &e), Some(Some(Verdict::Allow)), "no entry: a failure, the failure policy decides (open)");
         assert_eq!(super::pool_usage().map(|u| u.0), Some(2), "two checks loaded");
         // a lib edit rebuilds the shared context: the counter starts over
@@ -73,6 +77,7 @@ fn checks_share_one_context_but_not_their_declarations() {
         std::thread::sleep(std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms") + 1));
         assert_eq!(run_forced("zz-b", &json!({}), &e), Some(Some(Verdict::Block("undefined10".into()))));
         assert_eq!(super::pool_usage().map(|u| u.0), Some(1), "the rebuilt context holds only what was loaded since");
+        super::set_session("");
     })
     .join()
     .expect("assertions hold");
@@ -522,8 +527,17 @@ fn a_fail_closed_check_blocks_on_a_guard_event_only() {
 fn the_policy_applies_to_every_kind_of_script_failure() {
     let h = home("policy");
     put_override(&h, "sibling-sweep", "function decide(p){ throw new Error('bad'); }");
+    let previous_session = super::session();
+    super::set_session(&h);
     let e = env(&h);
     let go = |event: &str| super::run_forced("sibling-sweep", &json!({}), &Value::Null, event, &e).expect("a script").expect("an answer");
+    let runtime_notice = go("Stop");
+    let expected_notice = defaults::render("script.msg_guard_down", &[("check", &"sibling-sweep"), ("why", &defaults::text("script.notice_why_default"))]);
+    assert_eq!(
+        runtime_notice,
+        Verdict::Advisory(json!({ defaults::text("script.notice_key"): expected_notice }).to_string()),
+        "the first runtime failure is reported with its established generic reason"
+    );
     assert_eq!(go("Stop"), Verdict::Allow, "an exception on a guard event: the advisory fails open");
     assert_eq!(go("SessionStart"), Verdict::Allow, "an exception on a non-guard event");
     put_override(&h, "sibling-sweep", "function decide(p){ for(;;){} }");
@@ -532,11 +546,116 @@ fn the_policy_applies_to_every_kind_of_script_failure() {
     put_override(&h, "sibling-sweep", "function decide(p){ return 42; }");
     assert_eq!(go("PreToolUse"), Verdict::Allow, "a verdict of the wrong shape");
     put_override(&h, "sibling-sweep", "this is not javascript (");
+    let load_notice = go("Stop");
+    assert!(
+        matches!(load_notice, Verdict::Advisory(ref text) if text.contains("guard scripts failed to load")),
+        "the first load failure is reported: {load_notice:?}"
+    );
     assert_eq!(go("Stop"), Verdict::Allow, "a script that does not load");
     // a registered scripted check with no script file at all follows the same policy
     assert!(matches!(crate::script::missing("ship-it-guard", "PreToolUse"), Some(Verdict::Block(_))), "a blocking guard without its script fails closed");
     assert_eq!(crate::script::missing("sibling-sweep", "Stop"), Some(Verdict::Allow));
     assert_eq!(crate::script::missing("sibling-sweep", "SessionStart"), Some(Verdict::Allow));
+    super::set_session(&previous_session);
+}
+
+#[test]
+fn a_shared_load_error_preserves_repair_reads_and_risk_holds_and_is_reported_once() {
+    let h = home("load-repair");
+    let e = env(&h);
+    let lib = Path::new(&h).join(".anti-hall/logic").join(defaults::text("script.lib_dir"));
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("00-core.js"), "throw new Error('shared load failure 1152');").unwrap();
+    // A new thread owns a fresh interpreter and a session unique to this isolated test home.
+    std::thread::spawn(move || {
+        super::set_session(&h);
+        crate::telemetry::emit::take_queued();
+        let read = json!({"tool_name": "Read", "tool_input": {"file_path": "broken.js"}});
+        let first = run_forced("compact-declaration-guard", &read, &e).unwrap().unwrap();
+        assert!(
+            matches!(first, Verdict::Advisory(ref text) if text.contains("shared load failure 1152") && text.contains("ah-engine doctor --repair")),
+            "{first:?}"
+        );
+        for tool in ["Read", "Grep", "Glob"] {
+            let p = json!({"tool_name": tool, "tool_input": {"file_path": "broken.js"}});
+            for guard in ["compact-declaration-guard", "api-guard"] {
+                assert_eq!(run_forced(guard, &p, &e), Some(Some(Verdict::Allow)), "{guard}: {tool}");
+            }
+        }
+        assert!(matches!(run_forced("inbox-read-guard", &read, &e), Some(Some(Verdict::Block(_)))), "the read guard retains its purpose on a load failure");
+        for command in [
+            "ah-engine doctor",
+            "ah-engine doctor --repair",
+            "ah-hook doctor",
+            "ah-hook doctor --check",
+            "ah-hook doctor --repair",
+            "~/.anti-hall/ah-engine/bin/ah-engine doctor --repair",
+            "~/.anti-hall/ah-engine/bin/ah-hook doctor --repair",
+            "cat broken.js",
+        ] {
+            let p = json!({"tool_name": "Bash", "tool_input": {"command": command}});
+            assert_eq!(run_forced("compact-declaration-guard", &p, &e), Some(Some(Verdict::Allow)), "{command}");
+        }
+        for command in ["git push --force origin main", "rm -rf /tmp/example", "ah-engine doctor && git push --force origin main"] {
+            let p = json!({"tool_name": "Bash", "tool_input": {"command": command}});
+            for guard in ["git", "api-guard", "compact-declaration-guard"] {
+                let v = run_forced(guard, &p, &e).unwrap().unwrap();
+                assert!(
+                    matches!(v, Verdict::Block(ref text) if !text.contains("shared load failure 1152") && !text.contains("doctor")),
+                    "{guard}: {command}: {v:?}"
+                );
+            }
+        }
+        for p in [
+            json!({"tool_name": "Write"}),
+            json!({"tool_name": "unknown"}),
+            json!({"tool_name": "Bash"}),
+            json!({"tool_name": "Bash", "tool_input": {"command": "touch local-file"}}),
+            json!({}),
+        ] {
+            assert!(matches!(run_forced("compact-declaration-guard", &p, &e), Some(Some(Verdict::Block(_)))), "{p}");
+        }
+        let events = crate::telemetry::emit::take_queued();
+        assert_eq!(events.len(), 1, "one aggregated telemetry event for all checks and calls: {events:?}");
+        assert_eq!(events[0].o, crate::telemetry::event::Outcome::Error);
+        super::set_session("");
+        super::set_call(&read);
+        assert!(matches!(run_forced("compact-declaration-guard", &read, &e), Some(Some(Verdict::Advisory(_)))), "a missing session id still receives a notice");
+        super::set_call(&read);
+        assert!(matches!(run_forced("api-guard", &read, &e), Some(Some(Verdict::Advisory(_)))), "each missing-session call receives a notice");
+        assert_eq!(crate::telemetry::emit::take_queued().len(), 2);
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn doctor_load_probe_checks_current_overrides_and_bounds_runaway_libraries() {
+    let h = home("doctor-current-load");
+    put_override(&h, "compact-declaration-guard", "function (((");
+    let error = super::check_loads(&h).unwrap_err();
+    assert!(error.contains("compact-declaration-guard"), "{error}");
+    put_override(&h, "compact-declaration-guard", "function decide() { return 'allow'; }");
+    assert!(super::check_loads(&h).is_ok(), "a repaired check loads from current sources");
+    let lib = Path::new(&h).join(".anti-hall/logic").join(defaults::text("script.lib_dir"));
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("00-core.js"), "for (;;) {}").unwrap();
+    let start = Instant::now();
+    assert!(super::check_loads(&h).is_err());
+    assert!(
+        start.elapsed().as_millis()
+            < u128::from(defaults::num("script.time_limit_ms") * defaults::num("script.wall_limit_factor") * defaults::num("script.time_hard_factor") * 3),
+        "the library probe is bounded: {:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn a_loaded_guard_keeps_its_runtime_failure_policy_on_a_read() {
+    let h = home("load-vs-run");
+    put_override(&h, "compact-declaration-guard", "function decide() { throw new Error('runtime failure 1152'); }");
+    let p = json!({"tool_name": "Read", "tool_input": {"file_path": "broken.js"}});
+    assert!(matches!(run_forced("compact-declaration-guard", &p, &env(&h)), Some(Some(Verdict::Block(m))) if m.contains("runtime failure 1152")));
 }
 
 #[test]

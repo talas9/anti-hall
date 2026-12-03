@@ -768,18 +768,16 @@ fn an_orca_role_lookup_timeout_refuses_owner_operations_and_devswarm_primary_can
     impl Runner for Timeout {
         fn run(&self, spec: &RunSpec) -> RunResult {
             assert_eq!(spec.args, args(&["worktree", "current", "--json"]));
+            assert_eq!(spec.bin.as_deref(), std::env::current_exe().unwrap().to_str(), "the known-location binary must run");
             self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             RunResult { timed_out: true, ..RunResult::default() }
         }
     }
-    let registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None); // activates orca through the owner's trusted override
+    let mut registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None); // activates orca through the owner's trusted override
     let executable = std::env::current_exe().unwrap();
-    let e = env(&[
-        ("ORCA_AGENT_SESSION_ID", "child-chat"),
-        ("ORCA_CLI_COMMAND", executable.to_str().unwrap()),
-        ("HOME", "/nonexistent-home"),
-        ("ANTIHALL_ROLE", "main"),
-    ]);
+    // the lookup runs the CLI at the harness's known location only (#1166): the caller's ORCA_CLI_COMMAND below is ignored
+    registry.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.bin.known_locations = vec![executable.display().to_string()];
+    let e = env(&[("ORCA_AGENT_SESSION_ID", "child-chat"), ("ORCA_CLI_COMMAND", "/usr/bin/false"), ("HOME", "/nonexistent-home"), ("ANTIHALL_ROLE", "main")]);
     let sink = MemSink::default();
     let runner = Timeout(std::sync::atomic::AtomicUsize::new(0));
     let h = for_request_with(&registry, &e.to_map(), &runner, &sink);
@@ -823,9 +821,11 @@ fn an_orca_lineage_only_caller_is_a_child_refused_owner_verbs_while_main_stays_p
             RunResult { ok: true, status: Some(0), stdout: format!(r#"{{"ok":true,"result":{{"worktree":{}}}}}"#, self.0), ..RunResult::default() }
         }
     }
-    let registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None);
+    let mut registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None);
     let executable = std::env::current_exe().unwrap();
-    let e = env(&[("ORCA_AGENT_SESSION_ID", "chat"), ("ORCA_CLI_COMMAND", executable.to_str().unwrap()), ("HOME", "/nonexistent-home")]);
+    // the lookup runs the CLI at the harness's known location only (#1166): the caller's ORCA_CLI_COMMAND below is ignored
+    registry.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.bin.known_locations = vec![executable.display().to_string()];
+    let e = env(&[("ORCA_AGENT_SESSION_ID", "chat"), ("ORCA_CLI_COMMAND", "/usr/bin/false"), ("HOME", "/nonexistent-home")]);
     let resolve = |row: &'static str| for_request_with(&registry, &e.to_map(), &Row(row), &MemSink::default());
     let refused = |h: &ah_engine::harness::detect::RequestHarness| roles::check_for("main", "mesh", &args(&["dump"]), &e, h).is_err();
 
@@ -895,13 +895,16 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     impl Runner for Primary {
         fn run(&self, spec: &RunSpec) -> RunResult {
             assert_eq!(spec.args, args(&["worktree", "current", "--json"]));
+            assert_eq!(spec.bin.as_deref(), std::env::current_exe().unwrap().to_str(), "the known-location binary must run");
             let stdout = r#"{"ok":true,"result":{"worktree":{"id":"repo::/main","projectId":"p","parentWorktreeId":null}}}"#.to_string();
             RunResult { ok: true, status: Some(0), stdout, ..RunResult::default() }
         }
     }
-    let registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None); // activates orca through the owner's trusted override
+    let mut registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None); // activates orca through the owner's trusted override
     let executable = std::env::current_exe().unwrap();
-    let e = env(&[("ORCA_AGENT_SESSION_ID", "main-chat"), ("ORCA_CLI_COMMAND", executable.to_str().unwrap()), ("HOME", "/nonexistent-home")]);
+    // the lookup runs the CLI at the harness's known location only (#1166): the caller's ORCA_CLI_COMMAND below is ignored
+    registry.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.bin.known_locations = vec![executable.display().to_string()];
+    let e = env(&[("ORCA_AGENT_SESSION_ID", "main-chat"), ("ORCA_CLI_COMMAND", "/usr/bin/false"), ("HOME", "/nonexistent-home")]);
     let h = for_request_with(&registry, &e.to_map(), &Primary, &MemSink::default());
     assert_eq!(h.name.as_deref(), Some("orca"));
     assert!(h.is_primary() && h.owner_agent_lock, "the lookup proves a Primary and the harness still locks owner verbs");

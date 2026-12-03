@@ -75,6 +75,7 @@ mod gitcache_parity;
 mod gitcheck;
 mod handover_codex_e2e;
 mod handover_hygiene;
+mod harness_lookup_env;
 mod harness_record;
 mod harness_seam;
 mod home_isolation;

@@ -227,25 +227,29 @@ fn a_failing_swarm_guard_script_lets_the_spawn_through_counts_it_and_names_a_rea
     let h = scratch("cost-open");
     put(&h, ".anti-hall/settings.json", NO_CAP);
     put(&h, "t.jsonl", "");
-    put(&h, ".anti-hall/logic/swarm-guard.js", "throw new Error('injected');\n");
+    put(&h, ".anti-hall/logic/swarm-guard.js", "throw new Error('injected\\nprivate-stack');\n");
     let (code, out, err) = run(&h, &["hook", "--event", "PreToolUse", "--tool", "Agent"], &payload(&h), &[("AH_ENGINE_DISPATCH_IN_PROCESS", "1")]);
     assert_eq!(code, 0, "a failed swarm-guard must not refuse the spawn: {out} {err}");
-    assert!(
-        out.contains("systemMessage") && out.contains("swarm-guard guard could not run") && out.contains("it hit an internal error"),
-        "the notice names the failure in one short line: {out}"
-    );
-    assert!(!out.contains("injected") && out.lines().count() == 1, "the raw error and stack stay out of the notice (#953): {out}");
-    let logged = std::fs::read_dir(h.join("engine-state"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .any(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains("script_error") && t.contains("injected")));
+    let notice: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let why = "swarm-guard: Error: injected";
+    let expected = ah_engine::defaults::render("script.msg_load_failure", &[("why", &why)]);
+    assert_eq!(notice[ah_engine::defaults::text("script.notice_key")], expected, "the load notice names the failure and the configured repair step: {out}");
+    let repair = format!("{} {}", ah_engine::defaults::text("doctor.bin_name"), ah_engine::defaults::text("doctor_l.cmd_word"));
+    assert!(notice[ah_engine::defaults::text("script.notice_key")].as_str().unwrap().contains(&repair), "the notice names the installed repair command: {out}");
+    assert_eq!(out.lines().count(), 1, "the notice stays on one line: {out}");
+    assert!(!out.contains("private-stack"), "the remaining error and stack stay out of the notice: {out}");
+    let logged = std::fs::read_dir(h.join("engine-state")).into_iter().flatten().flatten().any(|e| {
+        std::fs::read_to_string(e.path())
+            .is_ok_and(|t| t.contains(ah_engine::defaults::text("script.load_error_kind")) && t.contains("injected") && t.contains("private-stack"))
+    });
     assert!(logged, "the full error is in the engine log");
-    assert!(out.contains("/anti-hall:doctor") && !out.contains("~/.anti-hall/logic"), "the notice names a step that exists: {out}");
     let inbox = std::fs::read_to_string(h.join("engine-state/telemetry-inbox.jsonl")).unwrap_or_default();
     assert!(
-        inbox.lines().any(|l| l.contains(r#""h":"swarm-guard""#) && l.contains(r#""k":"check""#) && l.contains(r#""o":"error""#)),
-        "counted as a failed check: {inbox}"
+        inbox
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .any(|event| { event["h"] == ah_engine::defaults::text("script.load_error_counter") && event["k"] == "check" && event["o"] == "error" }),
+        "counted as a failed load: {inbox}"
     );
 }
 
@@ -316,7 +320,10 @@ fn a_failing_swarm_guard_still_fails_open_when_the_engine_runs_on_the_pristine_c
     );
     assert_eq!(code, 0, "a failed swarm-guard on the pristine copy must not refuse the spawn: {out} {err}");
     assert!(!out.contains("BLOCKED") && !err.contains("BLOCKED"), "not blocked: {out} {err}");
-    assert_eq!(out.matches("swarm-guard guard could not run").count(), 1, "exactly one notice: {out}");
+    let why = "swarm-guard: Error: injected";
+    let expected = ah_engine::defaults::render("script.msg_load_failure", &[("why", &why)]);
+    let notice: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(notice[ah_engine::defaults::text("script.notice_key")], expected, "exactly the configured load notice: {out}");
 }
 
 /// The pinned pristine `script.toml` predates the shared-include settings; they ship in `script_shared.toml`, mirrored in the pristine

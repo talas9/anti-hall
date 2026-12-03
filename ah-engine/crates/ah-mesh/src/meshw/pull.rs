@@ -241,34 +241,21 @@ fn parse_count(raw: &str) -> f64 {
 
 /// The mailbox handle an Orca caller's environment names (the first declared mailbox identity), `None` for any other harness.
 pub(crate) fn env_mailbox(inv: &Inv) -> Option<String> {
-    hivecontrol::harness_for(&inv.env)
-        .filter(|h| h.name == defaults::text("mesh_write.native_harness"))
-        .and_then(|h| h.file.mailbox_identity.iter().find_map(|field| hivecontrol::identity_of(&inv.env, field)))
+    let harness = hivecontrol::harness_for(&inv.env).filter(|h| h.name == defaults::text("mesh_write.native_harness"))?;
+    let caller = crate::harness::detect::for_request_current_in(&inv.env, Some(&inv.cwd));
+    harness.file.mailbox_identity.iter().find_map(|field| hivecontrol::identity_of(&caller, field)).map(str::to_string)
 }
 
-/// Whether the caller is served by the Orca harness.
-fn is_orca_caller(inv: &Inv) -> bool {
-    hivecontrol::harness_for(&inv.env).is_some_and(|h| h.name == defaults::text("mesh_write.native_harness"))
-}
-
-/// An Orca pull is refused unless the caller's environment mailbox or workspace id equals the mailbox handle recorded in the target's
-/// descriptor at register time (none recorded: refused). `None` for any other harness, and when it matches.
+/// Refuse an Orca pull unless a caller mailbox or its resolved workspace matches the registered handle.
 fn mailbox_mismatch(inv: &Inv, id: &str, ensured: &OVal) -> Option<OVal> {
-    if !is_orca_caller(inv) {
-        return None;
-    }
-    let recorded = field_str(ensured, defaults::text("mesh_write.field_mailbox_handle"));
-    let harness = hivecontrol::harness_for(&inv.env);
-    let mine = harness
-        .as_ref()
-        .map(|h| h.file.mailbox_identity.iter().filter_map(|field| hivecontrol::identity_of(&inv.env, field)).collect::<Vec<_>>())
-        .unwrap_or_default();
-    // the caller's workspace id: the harness's configured mesh identity field, else the uniform workspace field
-    let workspace_field =
-        harness.as_ref().and_then(|h| h.file.role.child_identity_field.clone()).unwrap_or_else(|| defaults::text("harness.field_workspace_id").to_string());
-    let workspace = hivecontrol::identity_of(&inv.env, &workspace_field);
-    if recorded.as_ref().is_some_and(|r| mine.contains(r) || workspace.as_ref() == Some(r)) {
-        return None;
+    let harness = hivecontrol::harness_for(&inv.env).filter(|h| h.name == defaults::text("mesh_write.native_harness"))?;
+    if let Some(recorded) = field_str(ensured, defaults::text("mesh_write.field_mailbox_handle")).filter(|r| !r.trim().is_empty()) {
+        let caller = crate::harness::detect::for_request_current_in(&inv.env, Some(&inv.cwd));
+        if caller.workspace_id() == Some(recorded.as_str())
+            || harness.file.mailbox_identity.iter().any(|field| hivecontrol::identity_of(&caller, field) == Some(recorded.as_str()))
+        {
+            return None;
+        }
     }
     let mut o = Obj::default();
     o.put("ok", OVal::Bool(false)).put("error", s(&defaults::render("mesh_write.msg_pull_mailbox_mismatch", &[("id", &quoted(id))])));
@@ -593,20 +580,21 @@ pub(crate) fn prepare_ex(inv: &Inv, id_in: &str, desc_in: Option<&OVal>, args: &
                 return refuse(o);
             }
             // buildDescriptorFromFlags(id, { worktree, session, inbox, cursor }, null, env): keys in Node's order
+            let caller = crate::harness::detect::for_request_current_in(&inv.env, Some(&inv.cwd));
             let session = args
                 .session
                 .filter(|v| !v.is_empty())
                 .map(str::to_string)
-                .or_else(|| hivecontrol::identity_of(&inv.env, defaults::text("mesh_write.identity_workspace")))
+                .or_else(|| hivecontrol::identity_of(&caller, defaults::text("mesh_write.identity_workspace")).map(str::to_string))
                 .unwrap_or_else(|| format!("{}{id}", defaults::text("mesh_write.synthetic_session_prefix")));
-            let repo_id = hivecontrol::identity_of(&inv.env, defaults::text("mesh_write.identity_repo"));
+            let repo_id = hivecontrol::identity_of(&caller, defaults::text("mesh_write.identity_repo"));
             let mut d = Obj::default();
             d.put(defaults::text("mesh_write.field_id"), s(id))
                 .put(wt_field, s(&ident::resolve_abs(&wt)))
                 .put(defaults::text("mesh_write.field_session_id"), s(&session))
                 .put(defaults::text("mesh_write.field_inbox_path"), s(&inbox_default(&inv.home, id)))
                 .put(defaults::text("mesh_write.field_cursor_path"), s(&cursor_default(&inv.home, id)));
-            if let Some(r) = &repo_id {
+            if let Some(r) = repo_id {
                 d.put(defaults::text("mesh_write.field_repo_id"), s(r));
             }
             d.put(defaults::text("mesh_write.field_nudge_command"), OVal::Null);
@@ -1713,7 +1701,7 @@ mod tests {
     /// the target descriptor at register time; none recorded is refused too. Any other harness is not held by it.
     #[test]
     fn an_orca_pull_refuses_a_mailbox_that_is_not_the_one_recorded_at_register_time() {
-        if !crate::harness_fixture::activate_orca() {
+        if !crate::harness_fixture::activate_orca_with_workspace_lookup() {
             return; // ran in a child with orca active and trusted through the owner's override
         }
         crate::defaults::init().unwrap();
@@ -1740,12 +1728,14 @@ mod tests {
         let mut by_workspace = count_inv("mailbox-workspace", "orca", "#!/bin/sh\nexit 1\n");
         by_workspace.env.insert("ORCA_TERMINAL_HANDLE".into(), "term-9".into());
         by_workspace.env.insert("ORCA_WORKTREE_ID".into(), "repo::/w".into());
-        let digest = crate::harness::load::sha256_hex(b"repo::/w");
+        let raw = format!("repo::{}", std::fs::canonicalize(&by_workspace.cwd).unwrap().display());
+        let digest = crate::harness::load::sha256_hex(raw.as_bytes());
+        let forged = crate::harness::load::sha256_hex(b"repo::/w");
+        assert!(mailbox_mismatch(&by_workspace, "w-1", &ensured(Some(&forged))).is_some(), "an env-sourced digest cannot match");
         assert!(mailbox_mismatch(&by_workspace, "w-1", &ensured(Some(&digest))).is_none(), "the workspace id may match the recorded handle");
-        assert!(
-            mailbox_mismatch(&by_workspace, "w-1", &ensured(Some("repo::/w"))).is_some(),
-            "only the mesh digest of the id counts, never the raw worktree id"
-        );
+        assert!(mailbox_mismatch(&by_workspace, "w-1", &ensured(Some(&raw))).is_some(), "only the mesh digest of the id counts, never the raw worktree id");
+        by_workspace.cwd = by_workspace.home.join("absent").display().to_string();
+        assert!(mailbox_mismatch(&by_workspace, "w-1", &ensured(Some(&digest))).is_some(), "a failed lookup cannot match the workspace");
         // DevSwarm is not held by it, recorded or not
         let mut ds = count_inv("mailbox-devswarm", "hivecontrol", "#!/bin/sh\nexit 1\n");
         ds.env.insert(defaults::text("mesh_write.env_builder_id").into(), "child-1".into());

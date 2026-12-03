@@ -507,13 +507,9 @@ fn serving(env: &Env) -> Result<crate::harness::Harness, String> {
     }
 }
 
-/// A uniform identity field (`[identity]` of the harness file: `workspace_id`, `repo_id`, ...) of the caller with request
-/// environment `env`, from the environment alone (no host CLI is run for it); `None` when no harness serves the call, the field is
-/// not mapped, or its value is blank (T-119 #1106 B7: the engine no longer reads a host's variables by name).
-pub fn identity_of(env: &Env, field: &str) -> Option<String> {
-    let h = harness_for(env)?;
-    let none = |_: &str, _: &str| None;
-    crate::harness::detect::identity(&h.file, env, &none).remove(field).flatten().filter(|v| !v.trim().is_empty())
+/// A nonblank identity field from the caller's resolved harness.
+pub fn identity_of<'a>(caller: &'a crate::harness::detect::RequestHarness, field: &str) -> Option<&'a str> {
+    caller.identity.get(field)?.as_deref().filter(|v| !v.trim().is_empty())
 }
 
 /// Whether any harness identity differs from `asked`, or a shipped harness has no verified identity source.
@@ -592,6 +588,7 @@ pub fn op_full(op: &str, args: &[(&str, &str)], env: &Env, cwd: Option<&str>, ca
         env,
         cwd: cwd.filter(|d| !d.is_empty()).map(str::to_string),
         own_bin: false,
+        known_bin_only: false,
     };
     let out = op::run(&h, &Table::current(), &req, &System::configured(), &FileSink);
     // more than the cap was printed: what was kept is a cut-off document, never a success (Node's `ENOBUFS`, no stdout)
@@ -714,12 +711,13 @@ mod op_tests {
     #[test]
     fn identity_comes_from_the_harness_file() {
         crate::defaults::init().unwrap();
-        let (_dir, mut env) = stub("ident");
+        let (dir, mut env) = stub("ident");
         env.insert(defaults::text("mesh_write.env_builder_id").to_string(), "child-1".into());
-        assert_eq!(identity_of(&env, defaults::text("mesh_write.identity_workspace")).as_deref(), Some("child-1"));
-        assert_eq!(identity_of(&env, defaults::text("mesh_write.identity_repo")).as_deref(), Some("repo9"));
+        let caller = crate::harness::detect::for_request_current_in(&env, dir.to_str());
+        assert_eq!(identity_of(&caller, defaults::text("mesh_write.identity_workspace")), Some("child-1"));
+        assert_eq!(identity_of(&caller, defaults::text("mesh_write.identity_repo")), Some("repo9"));
         let bare: Env = env.iter().filter(|(k, _)| !k.starts_with("DEVSWARM_")).map(|(k, v)| (k.clone(), v.clone())).collect();
-        assert_eq!(identity_of(&bare, defaults::text("mesh_write.identity_workspace")), None);
+        assert_eq!(identity_of(&crate::harness::detect::for_request_current_in(&bare, dir.to_str()), defaults::text("mesh_write.identity_workspace")), None);
     }
 
     /// A read that prints past the output cap is never a success (its raw bytes are a cut-off document), and an op the safety
@@ -778,11 +776,11 @@ exit 0
     #[test]
     fn the_any_harness_identity_ignores_the_harness_choice() {
         crate::defaults::init().unwrap();
-        let (_dir, mut env) = stub("any");
+        let (dir, mut env) = stub("any");
         env.insert(defaults::text("mesh_write.env_builder_id").to_string(), "child-1".into());
         env.insert(defaults::text("harness.active_env").to_string(), defaults::text("harness.word_none").to_string());
         let field = defaults::text("mesh_write.identity_workspace");
-        assert_eq!(identity_of(&env, field), None, "no harness serves the call");
+        assert_eq!(identity_of(&crate::harness::detect::for_request_current_in(&env, dir.to_str()), field), None, "no harness serves the call");
         assert!(identity_other_than(&env, field, "admin"));
         assert!(!identity_other_than(&env, field, "child-1"), "the caller's own declared id is not another identity");
     }

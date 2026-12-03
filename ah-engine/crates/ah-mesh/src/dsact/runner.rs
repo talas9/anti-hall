@@ -125,6 +125,7 @@ pub fn host_op(h: &Harness, env: &EnvMap, call: &HostCall, runner: &dyn Runner, 
         env,
         cwd: call.cwd.clone(),
         own_bin: true,
+        known_bin_only: false,
     };
     op::run(h, &Table::current(), &req, runner, sink)
 }

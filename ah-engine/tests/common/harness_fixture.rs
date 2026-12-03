@@ -13,12 +13,14 @@ use crate::defaults;
 const CHILD: &str = "AH_TEST_ORCA_CHILD";
 
 /// A scratch copy of the shipped plugin whose EDITED `harness/orca.toml` is the owner's active file (its pristine twin is untouched).
-fn scratch_root() -> &'static std::path::PathBuf {
+fn scratch_root(workspace_lookup: bool) -> &'static std::path::PathBuf {
     static ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
-    ROOT.get_or_init(|| {
+    static LOOKUP_ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
+    let root = if workspace_lookup { &LOOKUP_ROOT } else { &ROOT };
+    root.get_or_init(|| {
         defaults::init().unwrap();
         let shipped = crate::repo::root().join("../plugins/anti-hall");
-        let scratch = crate::testtmp::path(format!("orca-owner-root-{}", std::process::id()));
+        let scratch = crate::testtmp::path(format!("orca-owner-root-{workspace_lookup}-{}", std::process::id()));
         std::fs::remove_dir_all(&scratch).ok();
         std::fs::create_dir_all(&scratch).unwrap();
         let copied = std::process::Command::new("cp").arg("-R").arg(format!("{}/.", shipped.display())).arg(&scratch).status().unwrap();
@@ -27,7 +29,24 @@ fn scratch_root() -> &'static std::path::PathBuf {
         let file = edited.join(format!("orca{}", defaults::text("harness.file_ext")));
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("\nactive = false\n"), "the shipped orca.toml is inactive");
-        std::fs::write(&file, text.replacen("\nactive = false\n", "\nactive = true\n", 1)).unwrap();
+        let mut text = text.replacen("\nactive = false\n", "\nactive = true\n", 1);
+        if workspace_lookup {
+            use std::os::unix::fs::PermissionsExt;
+            let bin = scratch.join("orca");
+            std::fs::write(
+                &bin,
+                r#"#!/bin/sh
+[ "$*" = "worktree current --json" ] && [ -z "${ORCA_WORKTREE_ID+x}" ] || exit 1
+printf '{"ok":true,"result":{"worktree":{"id":"repo::%s","parentWorktreeId":"parent"}}}\n' "$(pwd -P)"
+"#,
+            )
+            .unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let known = "/Applications/Orca.app/Contents/Resources/bin/orca";
+            assert!(text.contains(known));
+            text = text.replace(known, bin.to_str().unwrap());
+        }
+        std::fs::write(&file, text).unwrap();
         scratch
     })
 }
@@ -36,7 +55,7 @@ fn scratch_root() -> &'static std::path::PathBuf {
 /// record (written to this process's isolated state directory, as `harness trust` does).
 #[allow(dead_code)] // one file shared by crates that each use part of it
 pub(crate) fn owner_activated_root() -> std::path::PathBuf {
-    let root = scratch_root();
+    let root = scratch_root(false);
     let registry = crate::harness::load::load_from(root, None);
     let orca = registry.get("orca").expect("orca loads from the owner's file");
     assert!(orca.file.harness.active && orca.rejected.is_none(), "{:?}", orca.rejected);
@@ -48,6 +67,16 @@ pub(crate) fn owner_activated_root() -> std::path::PathBuf {
 /// asserts the child passed and returns `false` (the caller returns); in the child it trusts the owner's file and returns `true`.
 #[allow(dead_code)] // one file shared by crates that each use part of it
 pub(crate) fn activate_orca() -> bool {
+    activate(false)
+}
+
+/// Activate Orca with a pinned fixture CLI that answers for its actual working directory.
+#[allow(dead_code)]
+pub(crate) fn activate_orca_with_workspace_lookup() -> bool {
+    activate(true)
+}
+
+fn activate(workspace_lookup: bool) -> bool {
     if std::env::var_os(CHILD).is_some() {
         defaults::init().unwrap();
         let registry = crate::harness::load::current();
@@ -57,7 +86,7 @@ pub(crate) fn activate_orca() -> bool {
         assert!(crate::harness::safety::trusted(crate::harness::load::current().get("orca").unwrap()), "the owner's record trusts it");
         return true;
     }
-    let scratch = scratch_root();
+    let scratch = scratch_root(workspace_lookup);
     let name = std::thread::current().name().expect("a named test thread").to_string();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args([name.as_str(), "--exact", "--nocapture", "--test-threads=1"])

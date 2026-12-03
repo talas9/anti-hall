@@ -516,6 +516,60 @@ thread_local! {
     static OWED_NOTICE: std::cell::RefCell<Option<(String, String, bool)>> = const { std::cell::RefCell::new(None) };
 }
 
+/// Remove internal load-notice metadata before combining, retaining its text for final delivery.
+fn retain_load_notices(results: &mut [combine::HookResult], notices: &mut Vec<String>) {
+    for result in results {
+        let Ok(mut value) = serde_json::from_str::<Value>(&result.out) else { continue };
+        let Some(object) = value.as_object_mut() else { continue };
+        if object.remove(defaults::text("script.load_notice_key")) != Some(Value::Bool(true)) {
+            continue;
+        }
+        if let Some(text) = object.get(defaults::text("script.notice_key")).and_then(Value::as_str) {
+            notices.push(text.to_string());
+        }
+        result.out = value.to_string();
+        result.out.push('\n');
+    }
+}
+
+/// A sibling block can discard an advisory after its persistent load-error stamp was consumed. Deliver that notice on the
+/// final outcome only if its text did not survive, whatever the check order or the source of the blocking decision.
+fn deliver_load_notices(mut outcome: Outcome, notices: Vec<String>) -> Outcome {
+    for text in notices {
+        let escaped = serde_json::to_string(&text).unwrap_or_default();
+        if outcome.code != 0 && (outcome.out.contains(&text) || outcome.out.contains(escaped.trim_matches('"')) || outcome.err.contains(&text)) {
+            continue;
+        }
+        if outcome.code == 0 {
+            let key = defaults::text("script.notice_key");
+            let object = match serde_json::from_str::<Value>(&outcome.out) {
+                Ok(Value::Object(object)) => Some(object),
+                _ if outcome.out.trim().is_empty() => Some(serde_json::Map::new()),
+                _ => None,
+            };
+            if let Some(mut object) = object {
+                if object.get(key).and_then(Value::as_str).is_some_and(|message| message.contains(&text)) {
+                    continue;
+                }
+                let message = object
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .filter(|m| !m.is_empty())
+                    .map_or_else(|| text.clone(), |message| format!("{message}{}{text}", defaults::text("dispatch.message_joiner")));
+                object.insert(key.to_string(), Value::String(message));
+                outcome.out = format!("{}\n", Value::Object(object));
+                continue;
+            }
+        }
+        if !outcome.err.is_empty() && !outcome.err.ends_with('\n') {
+            outcome.err.push('\n');
+        }
+        outcome.err.push_str(text.trim_end());
+        outcome.err.push('\n');
+    }
+    outcome
+}
+
 /// `script.msg_guard_down` for check `check` that gave no answer (`script.msg_unanswered`).
 fn guard_down_text(check: &str) -> String {
     defaults::render("script.msg_guard_down", &[("check", &check), ("why", &defaults::text("script.msg_unanswered"))])
@@ -610,7 +664,8 @@ fn start_node_for(e: &table::Entry, event: &str, raw: &[u8], payload: Option<&Fi
 fn run_inner(raw: &str, args: &Args, payload: Option<&File>, complete: bool) -> Outcome {
     let mut tele = plan::Tele::default();
     OWED_NOTICE.with(|n| n.borrow_mut().take()); // nothing owed by an earlier call of this thread
-    let o = deliver_notice(run_core(raw, args, payload, complete, &mut tele), &args.event);
+    let mut load_notices = Vec::new();
+    let o = deliver_load_notices(deliver_notice(run_core(raw, args, payload, complete, &mut tele, &mut load_notices), &args.event), load_notices);
     crate::telemetry::emit::flush(); // the Node hooks' telemetry events of this call, in one append
     if tele.notable() {
         crate::discard::harmless(crate::limits::ensure_private_dir(&crate::paths::dir())); // keep: a failure surfaces at the next create in that directory
@@ -675,7 +730,7 @@ fn switched_off(event: &str) -> Outcome {
     Outcome { out: String::new(), code: 0, err: format!("{}\n", defaults::render("dispatch.msg_disabled", &[("event", &event)])) }
 }
 
-fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele: &mut plan::Tele) -> Outcome {
+fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele: &mut plan::Tele, load_notices: &mut Vec<String>) -> Outcome {
     if let Some(o) = cold_start_kick(args) {
         return o;
     }
@@ -976,6 +1031,7 @@ fn run_core(raw: &str, args: &Args, payload: Option<&File>, complete: bool, tele
     }
     crate::nodeback::shadow::note(&entries, &results, &shadow); // what the engine decided per check (a no-op unless the shadow follows this call)
     let mut results: Vec<combine::HookResult> = results.into_iter().flatten().collect();
+    retain_load_notices(&mut results, load_notices);
     // #516: the ladder reads the advisories before the token cuts below blank the repeated ones; its block is added after them
     if parsed.is_some() {
         crate::agents::note_task_list(&req_env, &p); // the named task list the session writes (GH #958): the tracker reads it back
@@ -1156,6 +1212,81 @@ fn on_panic(event: &str, guard: bool) -> Outcome {
 mod tests {
     use super::*;
     use crate::capcore::{capacity_decide, capacity_decide_in, capacity_norm_cfg, capacity_read_only};
+
+    #[test]
+    fn load_notices_survive_a_sibling_block_in_either_order_without_repeating_on_success() {
+        let text = "shared library failed: run doctor";
+        let advisory = combine::HookResult {
+            id: "script".into(),
+            code: Some(0),
+            err: String::new(),
+            out: serde_json::json!({ defaults::text("script.notice_key"): text, defaults::text("script.load_notice_key"): true }).to_string(),
+        };
+        let blocker = combine::HookResult { id: "native".into(), code: Some(2), out: String::new(), err: "held".into() };
+        for mut results in [vec![blocker.clone(), advisory.clone()], vec![advisory.clone(), blocker], vec![advisory]] {
+            let mut notices = Vec::new();
+            retain_load_notices(&mut results, &mut notices);
+            assert!(results.iter().all(|r| !r.out.contains(defaults::text("script.load_notice_key"))));
+            let combine::Combined::Answer(outcome) = combine::combine_with(&results, false, false) else { panic!("expected an answer") };
+            let outcome = deliver_load_notices(outcome, notices);
+            assert_eq!(format!("{}{}", outcome.out, outcome.err).matches(text).count(), 1);
+            if results.len() == 1 {
+                assert!(outcome.err.is_empty(), "the successful advisory already carries the notice");
+            } else {
+                assert_eq!(outcome.code, 2);
+                assert!(outcome.err.contains(text));
+            }
+        }
+    }
+
+    #[test]
+    fn load_notice_returns_in_stdout_when_a_successful_advisory_was_blanked() {
+        let text = "load failed after advisory suppression";
+        for out in [String::new(), " \n".to_string(), serde_json::json!({combine::HSO_KEY: {combine::HSO_EVENT: "PreToolUse", combine::HSO_CTX: "kept"}, defaults::text("script.notice_key"): "existing"}).to_string()] {
+            let outcome = deliver_load_notices(Outcome { code: 0, out, err: String::new() }, vec![text.into()]);
+            assert!(outcome.err.is_empty());
+            let value: Value = serde_json::from_str(&outcome.out).unwrap();
+            assert!(value[defaults::text("script.notice_key")].as_str().unwrap().contains(text));
+            if value.get(combine::HSO_KEY).is_some() {
+                assert_eq!(value[combine::HSO_KEY], serde_json::json!({combine::HSO_EVENT: "PreToolUse", combine::HSO_CTX: "kept"}));
+                assert!(value[defaults::text("script.notice_key")].as_str().unwrap().contains("existing"));
+            }
+        }
+    }
+
+    #[test]
+    fn load_notice_preserves_plain_and_nonobject_stdout_on_success() {
+        for original in ["plain advisory", "load failed", "[1,2]", "null", "true", "42", "\"quoted\"", "{}\n{}", "plain\n{\"other\":true}"] {
+            let outcome = deliver_load_notices(Outcome { code: 0, out: original.into(), err: String::new() }, vec!["load failed".into()]);
+            assert_eq!(outcome.out, original);
+            assert_eq!(outcome.err, "load failed\n");
+        }
+    }
+
+    #[test]
+    fn load_notice_preserves_stop_output_schema() {
+        for original in ["", "plain stop output", "null", r#"{"continue":true}"#] {
+            let result = combine::HookResult { id: "stop".into(), code: Some(0), out: original.into(), err: String::new() };
+            let combine::Combined::Answer(combined) = combine::combine_with(&[result], true, false) else { panic!("expected a Stop answer") };
+            let before = combined.out.clone();
+            let outcome = deliver_load_notices(combined, vec!["load failed".into()]);
+            assert_eq!(outcome.code, 0);
+            if before.trim().is_empty() || serde_json::from_str::<Value>(&before).is_ok_and(|v| v.is_object()) {
+                let value: Value = serde_json::from_str(&outcome.out).unwrap();
+                assert!(value.get(combine::HSO_KEY).is_none(), "{value}");
+                assert_eq!(value[defaults::text("script.notice_key")], "load failed");
+                if let Ok(Value::Object(object)) = serde_json::from_str::<Value>(&before) {
+                    for (key, value_before) in object {
+                        assert_eq!(value[&key], value_before);
+                    }
+                }
+                assert!(outcome.err.is_empty());
+            } else {
+                assert_eq!(outcome.out, before);
+                assert_eq!(outcome.err, "load failed\n");
+            }
+        }
+    }
 
     /// D76: the hold reader's home lookup reads the request's environment, never the process's; an incomplete one holds.
     #[test]
