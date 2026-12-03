@@ -210,7 +210,7 @@ pub fn gate(verb: &str, args: &[String]) -> Result<(), (i32, String)> {
     let env = RequestEnv::capture();
     let h = resolve(&env);
     // asked only where the serving harness locks owner verbs (no ancestry walk for anyone else); the process's own environment: the request one drops most markers
-    let agent = h.owner_agent_lock && caller_is_agent_with(&|k| std::env::var_os(k).is_some());
+    let agent = h.owner_agent_lock && caller_is_agent_with(&RequestEnv::process_has);
     let refuse = |m: String| (defaults::num("roles.refuse_exit") as i32, m);
     // the switch is the setting context.roleGuard; the command line reads it from the environment override only
     if let Some(sw) = defaults::get("roles.sw_guard")

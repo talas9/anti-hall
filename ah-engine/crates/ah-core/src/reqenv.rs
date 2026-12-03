@@ -99,6 +99,12 @@ impl RequestEnv {
         RequestEnv::from_process_vars(std::env::vars().collect())
     }
 
+    /// Whether this process's own environment sets `name`, unfiltered: the command line gate asks the markers of its own caller, which
+    /// the allowlisted request environment drops. Only that gate calls it (no request the daemon answers).
+    pub fn process_has(name: &str) -> bool {
+        std::env::var_os(name).is_some()
+    }
+
     fn from_process_vars(vars: BTreeMap<String, String>) -> RequestEnv {
         let no_home = vars.get("HOME").is_none_or(|h| h.is_empty());
         let mut e = RequestEnv::from(vars);
