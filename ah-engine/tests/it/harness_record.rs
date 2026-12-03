@@ -5,7 +5,7 @@
 
 use ah_engine::defaults;
 use ah_engine::dssup::appsync::snap;
-use ah_engine::harness::record::{self, Lifecycle, WorkspaceRecord};
+use ah_engine::harness::record::{self, Lifecycle, Role, WorkspaceRecord};
 use ah_engine::devswarm_rt::sources::AppBuilder;
 use serde_json::{Value, json};
 
@@ -87,6 +87,20 @@ fn devswarm_records_pin_the_documented_cases() {
     }
 }
 
+#[test]
+fn an_empty_type_devswarm_row_is_unresolved_and_differs_from_a_closed_visible_child() {
+    ah_engine::init();
+    defaults::init().unwrap();
+    let recs = snap::records(db("roles", true).to_str().unwrap()).unwrap().unwrap();
+    let (empty, closed) = (by_id(&recs, "empty-type"), by_id(&recs, "closed-visible"));
+    assert_eq!((empty.role, closed.role), (Role::Unresolved, Role::Child));
+    assert_eq!((empty.lifecycle, closed.lifecycle), (Lifecycle::Idle, Lifecycle::Idle));
+    assert!(!empty.is_primary && !closed.is_primary);
+    let same_id = |r: &WorkspaceRecord| WorkspaceRecord { id: String::new(), path: None, title: None, ..r.clone() };
+    assert_ne!(same_id(&empty), same_id(&closed));
+    assert_eq!(by_id(&recs, "primary").role, Role::Primary);
+}
+
 fn orca_rows() -> Vec<Value> {
     let doc: Value = serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/harness/orca-worktree-list.json")).unwrap()).unwrap();
     doc["result"]["worktrees"].as_array().unwrap().clone()
@@ -127,4 +141,19 @@ fn an_orca_row_that_names_no_role_is_unresolved_not_a_primary_and_never_archived
     let r = record::build(&f, &json!({"id": "x::/w", "path": "/w", "workspaceStatus": "completed", "isArchived": true}), &derive).unwrap();
     assert!(!r.is_primary);
     assert_eq!(r.lifecycle, Lifecycle::Active);
+}
+
+#[test]
+fn devswarm_cli_rows_of_list_info_and_create_map_title_and_pr() {
+    ah_engine::init();
+    defaults::init().unwrap();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/defaults/harness/devswarm.toml");
+    let f: ah_engine::harness::schema::File = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let row = r#"{"id": "b1", "branch": "feat/x", "label": "Title x", "pullRequestId": "pr-9"}"#;
+    for (op, stdout) in [("workspace.list", format!("[{row}]")), ("workspace.info", row.to_string()), ("workspace.create", format!("{{\"workspace\": {row}}}"))] {
+        let p = f.ops[op].parse.as_ref().unwrap();
+        let rows = ah_engine::harness::parse::parse(&f, p, &stdout).unwrap().rows;
+        assert_eq!(rows.len(), 1, "{op}");
+        assert_eq!((rows[0]["id"].as_str(), rows[0]["title"].as_str(), rows[0]["pr"].as_str()), (Some("b1"), Some("Title x"), Some("pr-9")), "{op}: {:?}", rows[0]);
+    }
 }

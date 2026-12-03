@@ -1,4 +1,4 @@
-//! The uniform workspace record (T-119 #1106, plan §4): `{id, path, branch, title, lifecycle, is_primary, parent, paused, pr}`,
+//! The uniform workspace record (T-119 #1106, plan §4): `{id, path, branch, title, lifecycle, role, is_primary, parent, paused, pr}`,
 //! one shape for every host. A harness fills it in two steps, both from its own file: the `[record]` table maps host fields
 //! onto uniform ones ([`parse::map_of`]), and the derive script named by `[record] lifecycle_derive` decides what no single
 //! host field says (lifecycle, role, a branch with its prefix stripped). The engine holds no host name and no host value.
@@ -28,7 +28,8 @@ pub enum Lifecycle {
 }
 
 /// What the evidence says about who a workspace is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Role {
     /// Positive evidence: a Primary.
     Primary,
@@ -61,7 +62,11 @@ pub struct WorkspaceRecord {
     pub title: Option<String>,
     /// Where it is in its life.
     pub lifecycle: Lifecycle,
-    /// A Primary: true only on positive evidence. An unresolved role is not a Primary (and is never archived or deleting).
+    /// What the evidence says about who it is: primary, child, or unresolved (no evidence). A reader that acts on a non-Primary
+    /// must act on `role == child` only: an unresolved seat is never a child and never archived or deleting.
+    pub role: Role,
+    /// The protected-workspace flag, derived from `role` (true only for `Primary`). It marks a workspace the engine protects, not a
+    /// role or a privilege proof, until #1141 gives a non-spoofable Primary proof.
     pub is_primary: bool,
     /// The workspace it was created from.
     pub parent: Option<String>,
@@ -80,6 +85,7 @@ struct Wire {
     branch: Value,
     title: Value,
     lifecycle: Value,
+    /// The key is `harness.record_role_key` (a test pins it).
     is_primary: Value,
     parent: Value,
     paused: Value,
@@ -122,7 +128,7 @@ pub fn build(f: &File, row: &Value, derive: &dyn Fn(&str, &Value) -> Option<Valu
         && let Some(m) = mapped.as_object_mut()
     {
         // with a derive script the role comes from its answer alone: a stale owner-copy mapping of is_primary never claims Primary
-        m.remove("is_primary");
+        m.remove(defaults::text("harness.record_role_key"));
     }
     let mut merged = mapped.as_object().cloned().unwrap_or_default();
     if let Some(script) = script
@@ -144,6 +150,7 @@ pub fn build(f: &File, row: &Value, derive: &dyn Fn(&str, &Value) -> Option<Valu
         branch: text(&w.branch),
         title: text(&w.title),
         lifecycle,
+        role,
         is_primary: role == Role::Primary,
         parent: text(&w.parent),
         paused: w.paused.as_bool().unwrap_or(false),

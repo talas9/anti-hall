@@ -16181,6 +16181,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.record_derive_fn` | `deriveRecord` |  |  | The entry function of a harness derive script: it takes {record, row, words} and answers the uniform fields the mapping alone cannot (lifecycle, is_primary, ...). |
 | `harness.record_derive_key` | `lifecycle_derive` |  |  | The [record] entry that names a derive script instead of a host field. |
 | `harness.record_map_name` | `record` |  |  | The parse map name that means: use this harness's [record] table. |
+| `harness.record_role_key` | `is_primary` |  |  | The record field that carries the role answer: the derive script's output key, and the mapped key a derive script overrides. |
 | `harness.role_child` | `child` |  |  | The role name a caller inside a child workspace reports (ah.harness.role). |
 | `harness.role_primary` | `primary` |  |  | The role name the Primary (and any caller no harness serves) reports (ah.harness.role). |
 | `harness.role_unresolved` | `unresolved` |  |  | The role name when a harness requires lookup evidence that is unavailable. |

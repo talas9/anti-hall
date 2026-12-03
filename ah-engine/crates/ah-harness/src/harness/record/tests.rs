@@ -107,3 +107,17 @@ fn every_shipped_harness_names_a_derive_script_that_exists_under_the_logic_prefi
         assert!(dir.join("logic").join(format!("{script}{ext}")).is_file(), "{name}: script {script} does not resolve under logic/");
     }
 }
+
+#[test]
+fn the_record_carries_the_tri_state_role_and_is_primary_is_derived_from_it() {
+    crate::defaults::init().unwrap();
+    let f = file(MAP, "");
+    for (answer, role, primary) in [(json!(true), Role::Primary, true), (json!(false), Role::Child, false), (Value::Null, Role::Unresolved, false), (json!("maybe"), Role::Unresolved, false)] {
+        let r = build(&f, &json!({"id": "w1"}), &|_: &str, _: &Value| Some(json!({ crate::defaults::text("harness.record_role_key"): answer }))).unwrap();
+        assert_eq!((r.role, r.is_primary), (role, primary), "{answer}");
+    }
+    let r = build(&f, &json!({"id": "w1"}), &none).unwrap();
+    assert_eq!(serde_json::to_value(&r).unwrap()["role"], json!("unresolved"));
+    // the wire key is the one Wire reads
+    assert_eq!(serde_json::from_value::<Wire>(json!({ crate::defaults::text("harness.record_role_key"): true })).unwrap().is_primary, json!(true));
+}

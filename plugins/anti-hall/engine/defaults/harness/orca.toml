@@ -79,8 +79,10 @@ branch    = "branch"             # "refs/heads/<name>": the derive script strips
 title     = "displayName"
 parent    = "parentWorktreeId"   # the derive script falls back to lineage.parentWorktreeId
 pr        = "linkedPR"
-# No is_primary mapping: isMainWorktree is the git main checkout, not the Primary SESSION. The derive script reads the same
-# evidence [role] does: a parent means child; isMainWorktree with no parent means Primary; anything else is unresolved (never a Primary).
+# No is_primary mapping: isMainWorktree is the git main checkout, not the Primary SESSION. The derive script reads a parent as child
+# (parentWorktreeId, or lineage.parentWorktreeId: [role] child_when_any checks parentWorktreeId only, because a role condition is one
+# host field and a null `lineage` would leave every Primary caller role-unresolved); isMainWorktree with no parent gives is_primary
+# true, a protected-workspace flag and not a role or privilege proof until #1141; anything else is unresolved (never a Primary).
 # A leftover is_primary mapping in an old owner copy is ignored by the engine whenever a derive script is named.
 # lifecycle: archived if isArchived or workspaceStatus is record_words.archived_status; otherwise active. No idle / paused source
 # in the worktree JSON (agent state lives in `agent list`).

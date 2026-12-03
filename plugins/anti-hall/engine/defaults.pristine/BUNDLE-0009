@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	26632	2366479fddf6badf5bb53ce927c76a40961e49e6c3c984c887b93998def27c26
+harness.toml	26813	4068df04bc988c4fbfa350fb0f31a0d91609ba370deef6cc1f758f46410c73b7
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -115,6 +115,10 @@ value = "row"
 [harness.derive_in_words]
 doc = "The derive script's input field that holds the harness's [record_words] table."
 value = "words"
+
+[harness.record_role_key]
+doc = "The record field that carries the role answer: the derive script's output key, and the mapped key a derive script overrides."
+value = "is_primary"
 
 # ---- resolution ---------------------------------------------------------------------------------------------------------
 
@@ -734,7 +738,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	14116	173a9f6272ea55f4dd8cacd9f95f6f0a047492f72c87f882e900e9719add3213
+harness/orca.toml	14382	604646bbde513f542c7c8e71eb22cc63b58f24ccb782065840bcb3419cfe931e
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Experimental: Orca opt-in stays experimental until a non-spoofable Primary proof (#1141) and a hardened envelope decoder (#1144) land; together they gate default-on.
 # Ships INACTIVE (`active = false`); an owner opts in through the trusted override (live harness run: Orca 1.4.287, 2026-12-03).
@@ -816,8 +820,10 @@ branch    = "branch"             # "refs/heads/<name>": the derive script strips
 title     = "displayName"
 parent    = "parentWorktreeId"   # the derive script falls back to lineage.parentWorktreeId
 pr        = "linkedPR"
-# No is_primary mapping: isMainWorktree is the git main checkout, not the Primary SESSION. The derive script reads the same
-# evidence [role] does: a parent means child; isMainWorktree with no parent means Primary; anything else is unresolved (never a Primary).
+# No is_primary mapping: isMainWorktree is the git main checkout, not the Primary SESSION. The derive script reads a parent as child
+# (parentWorktreeId, or lineage.parentWorktreeId: [role] child_when_any checks parentWorktreeId only, because a role condition is one
+# host field and a null `lineage` would leave every Primary caller role-unresolved); isMainWorktree with no parent gives is_primary
+# true, a protected-workspace flag and not a role or privilege proof until #1141; anything else is unresolved (never a Primary).
 # A leftover is_primary mapping in an old owner copy is ignored by the engine whenever a derive script is named.
 # lifecycle: archived if isArchived or workspaceStatus is record_words.archived_status; otherwise active. No idle / paused source
 # in the worktree JSON (agent state lives in `agent list`).

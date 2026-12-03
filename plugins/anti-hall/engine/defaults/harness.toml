@@ -112,6 +112,10 @@ value = "row"
 doc = "The derive script's input field that holds the harness's [record_words] table."
 value = "words"
 
+[harness.record_role_key]
+doc = "The record field that carries the role answer: the derive script's output key, and the mapped key a derive script overrides."
+value = "is_primary"
+
 # ---- resolution ---------------------------------------------------------------------------------------------------------
 
 [harness.active]
