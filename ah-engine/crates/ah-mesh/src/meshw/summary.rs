@@ -1153,7 +1153,7 @@ pub fn compute(st: &MeshStore, inv: &Inv, _touched: Option<&str>) -> R<OVal> {
     // forwarded-drained, owner-held, plain). The archive gate's liveness proof and the forwarded-drained proof stay with Node.
     let candidates: Vec<String> = st.reader().workspace_ids();
     let (mut orphans, mut stranded, mut held_out): (Vec<OVal>, Vec<OVal>, Vec<OVal>) = (Vec::new(), Vec::new(), Vec::new());
-    let mut sorter = crate::meshw::orphan::Classifier::new(home, rows.iter().filter_map(|r| r.worktree_path.clone()).filter(|w| !w.is_empty()).collect());
+    let mut sorter = crate::meshw::orphan::Classifier::for_caller(home, inv, rows.iter().filter_map(|r| r.worktree_path.clone()).filter(|w| !w.is_empty()).collect());
     for id in &candidates {
         // a declared human identity (the owner's `admin` mailbox) is read in the owner's room, never by a workspace
         if id == bpart || registry_ids.contains(id) || !is_safe_id(id) || crate::meshw::senders::declared(id).is_some_and(|d| d.kind == defaults::text("mesh_identity.kind_human")) {

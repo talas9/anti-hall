@@ -28,7 +28,8 @@ pub struct RtLive<'a> {
     pub now: i64,
 }
 
-fn is_primary(b: &AppBuilder) -> bool {
+/// Whether the reader treats builder `b` as a Primary (an unknown type reads as one, so it is never archived or deleted).
+pub fn is_primary(b: &AppBuilder) -> bool {
     // Node falls back to a checkout identity probe when the column is absent; the engine does not port it, so an unknown type
     // reads as primary (never archived, never deleted)
     b.builder_type.as_deref().map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty()).is_none_or(|t| t == "primary")
