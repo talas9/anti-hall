@@ -21,6 +21,9 @@ pub struct File {
     /// Uniform identity field -> where it comes from.
     #[serde(default)]
     pub identity: BTreeMap<String, Source>,
+    /// Native mailbox identity fields, tried in order.
+    #[serde(default)]
+    pub mailbox_identity: Vec<String>,
     /// When the caller is a child (not the Primary).
     #[serde(default)]
     pub role: Role,
@@ -161,12 +164,37 @@ pub struct Source {
     /// The value an empty (set but blank) variable stands for.
     #[serde(default)]
     pub empty_means: Option<String>,
+    /// Optional encoding for host identifiers used as filesystem-safe mesh ids.
+    #[serde(default)]
+    pub encoding: Option<IdentityEncoding>,
 }
 
-/// `[role]`: the caller is a child when any condition holds; otherwise (and when nothing can be evaluated) it is the Primary.
+/// A declarative encoding applied after resolving an identity source.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum IdentityEncoding {
+    /// SHA-256 digest encoded as lowercase hexadecimal.
+    Sha256,
+}
+
+/// `[role]`: any holding condition proves a child; otherwise the caller is Primary when required lookup evidence is available.
 #[derive(Debug, Clone, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Role {
+    /// Keep the caller unresolved when an op-backed role condition cannot be evaluated.
+    #[serde(default)]
+    pub require_resolved_lookup: bool,
+    /// Owner-level engine verbs are refused to every agent caller of this harness until a non-spoofable Primary proof exists
+    /// (a human operator in a plain terminal keeps them).
+    #[serde(default)]
+    pub owner_agent_lock: bool,
+    /// Request variables the role and identity lookup ops never see (a caller-chosen CLI path or worktree id would let a caller
+    /// answer its own role); the lookup runs the trusted resolved CLI against the host. Honoured again only in an isolated test.
+    #[serde(default)]
+    pub lookup_ignore_env: Vec<String>,
+    /// The mapped mesh identity field a child must resolve before using any descriptor.
+    #[serde(default)]
+    pub child_identity_field: Option<String>,
     /// Any one holding makes the caller a child.
     #[serde(default)]
     pub child_when_any: Vec<Cond>,
@@ -376,6 +404,11 @@ pub struct Parse {
     /// A dotted path that must be true for the call to count as ok.
     #[serde(default)]
     pub ok_when: Option<String>,
+    /// A rows path whose `[]` field, when present, must be a list: an object, string, number or `null` there is a malformed answer
+    /// (a parse error), not zero rows. The same opt-in also requires `ok_when` to be a real JSON boolean (a string, number, `null` or a missing
+    /// field is a malformed envelope, never success). Off by default, so a mapping keeps the lenient reading unless it opts in.
+    #[serde(default)]
+    pub strict_rows: bool,
     /// A dotted path of warnings (strings or objects with a `code`).
     #[serde(default)]
     pub warnings: Option<String>,

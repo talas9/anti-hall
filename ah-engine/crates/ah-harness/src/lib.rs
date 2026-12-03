@@ -19,6 +19,11 @@ pub mod hcguard;
 #[path = "../../../tests/common/testtmp.rs"]
 pub(crate) mod testtmp;
 
+/// Unit tests only: the fixture that activates a shipped-inactive harness through the owner's trusted override.
+#[cfg(test)]
+#[path = "../../../tests/common/harness_fixture.rs"]
+pub(crate) mod harness_fixture;
+
 /// Fills the registry slots of the lower layers that this crate's code provides (#848): the harness env names the request
 /// environment forwards.
 /// Idempotent.

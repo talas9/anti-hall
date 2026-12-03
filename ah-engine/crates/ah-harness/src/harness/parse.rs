@@ -58,6 +58,40 @@ fn at_one(v: &Value, path: &str) -> Vec<Value> {
     cur
 }
 
+/// [`at`] that refuses a field which is present but not the list its `[]` iterates (an object, a string, a number, `null`): that
+/// is a malformed answer, never zero rows. A missing field, or an empty list, is an empty answer. Alternatives (`a|b`) are tried in
+/// order as in [`at`]; the first wrong-typed field is the error only when no alternative yields rows.
+pub fn at_checked(v: &Value, path: &str) -> Result<Vec<Value>, String> {
+    let mut wrong = None;
+    for alt in path.split('|') {
+        let alt = alt.trim();
+        let mut cur = vec![v.clone()];
+        for seg in alt.split('.').filter(|s| !s.is_empty()) {
+            let (key, iterate) = match seg.strip_suffix("[]") {
+                Some(k) => (k, true),
+                None => (seg, false),
+            };
+            let mut next = Vec::new();
+            for c in cur {
+                let item = if key.is_empty() { Some(c) } else { c.get(key).cloned() };
+                match (item, iterate) {
+                    (Some(Value::Array(a)), true) => next.extend(a),
+                    (Some(_), true) if !key.is_empty() => {
+                        wrong.get_or_insert_with(|| defaults::render("harness.err_rows_not_list", &[("path", &alt), ("key", &key)]));
+                    }
+                    (Some(x), false) if !x.is_null() || !key.is_empty() => next.push(x),
+                    _ => {}
+                }
+            }
+            cur = next;
+        }
+        if !cur.is_empty() {
+            return Ok(cur);
+        }
+    }
+    wrong.map_or(Ok(Vec::new()), Err)
+}
+
 /// The first value at `path`.
 pub fn first(v: &Value, path: &str) -> Option<Value> {
     at(v, path).into_iter().next()
@@ -124,7 +158,16 @@ pub fn parse(f: &File, p: &Parse, stdout: &str) -> Result<Parsed, String> {
     match p.format {
         Format::Json => {
             let doc: Value = serde_json::from_str(stdout.trim()).map_err(|e| e.to_string())?;
-            let rows = p.rows.as_deref().map(|r| at(&doc, r)).unwrap_or_default();
+            if let (true, Some(k)) = (p.strict_rows, p.ok_when.as_deref())
+                && !matches!(first(&doc, k), Some(Value::Bool(_)))
+            {
+                return Err(defaults::render("harness.err_ok_not_bool", &[("path", &k)]));
+            }
+            let rows = match p.rows.as_deref() {
+                Some(r) if p.strict_rows => at_checked(&doc, r)?,
+                Some(r) => at(&doc, r),
+                None => Vec::new(),
+            };
             Ok(finish(f, p, doc, rows))
         }
         Format::Jsonl => {
@@ -168,6 +211,59 @@ mod tests {
 
     fn file() -> File {
         toml::from_str("[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n").unwrap()
+    }
+
+    #[test]
+    fn a_present_non_list_rows_field_is_malformed_while_missing_or_empty_is_an_empty_answer() {
+        crate::defaults::init().unwrap();
+        let json: Parse = toml::from_str("format = \"json\"\nstrict_rows = true\nrows = \"result.messages[]\"").unwrap();
+        for bad in [r#"{"result":{"messages":{"id":1}}}"#, r#"{"result":{"messages":"x"}}"#, r#"{"result":{"messages":3}}"#, r#"{"result":{"messages":null}}"#] {
+            assert!(parse(&file(), &json, bad).is_err(), "{bad}");
+        }
+        for empty in [r#"{"result":{"messages":[]}}"#, r#"{"result":{}}"#, r#"{}"#] {
+            assert!(parse(&file(), &json, empty).unwrap().rows.is_empty(), "{empty}");
+        }
+        assert_eq!(parse(&file(), &json, r#"{"result":{"messages":[{"id":1}]}}"#).unwrap().rows.len(), 1);
+    }
+
+    #[test]
+    fn a_strict_mapping_needs_ok_to_be_a_real_json_boolean() {
+        crate::defaults::init().unwrap();
+        let strict: Parse = toml::from_str("format = \"json\"\nok_when = \"ok\"\nstrict_rows = true\nrows = \"result.messages[]\"").unwrap();
+        for bad in [r#"{"ok":"false","result":{"messages":[{"id":1}]}}"#, r#"{"ok":"true","result":{"messages":[{"id":1}]}}"#, r#"{"ok":1,"result":{"messages":[{"id":1}]}}"#, r#"{"ok":null,"result":{"messages":[{"id":1}]}}"#, r#"{"result":{"messages":[{"id":1}]}}"#] {
+            assert!(parse(&file(), &strict, bad).is_err(), "{bad}");
+        }
+        let t = parse(&file(), &strict, r#"{"ok":true,"result":{"messages":[{"id":1}]}}"#).unwrap();
+        assert!(t.ok && t.rows.len() == 1);
+        assert!(!parse(&file(), &strict, r#"{"ok":false,"result":{"messages":[]}}"#).unwrap().ok);
+    }
+
+    #[test]
+    fn a_lenient_ok_when_mapping_still_reads_ok_by_truthiness_as_devswarm_does() {
+        crate::defaults::init().unwrap();
+        let lenient: Parse = toml::from_str("format = \"json\"\nok_when = \"ok\"\nrows = \"workspaces[]\"").unwrap();
+        for (doc, ok) in [(r#"{"ok":"x"}"#, true), (r#"{"ok":1}"#, true), (r#"{"ok":null}"#, false), (r#"{}"#, false), (r#"{"ok":false}"#, false)] {
+            assert_eq!(parse(&file(), &lenient, doc).unwrap().ok, ok, "{doc}");
+        }
+    }
+
+    #[test]
+    fn without_strict_rows_a_non_list_rows_field_is_zero_rows_as_before() {
+        crate::defaults::init().unwrap();
+        let lenient: Parse = toml::from_str("format = \"json\"\nrows = \"[]|workspaces[]|children[]\"").unwrap();
+        for doc in [r#"{"workspaces":null}"#, r#"{"workspaces":{"id":1}}"#, r#"{"workspaces":"x"}"#] {
+            assert!(parse(&file(), &lenient, doc).unwrap().rows.is_empty(), "{doc}");
+        }
+    }
+
+    #[test]
+    fn the_shipped_devswarm_workspace_list_reads_null_workspaces_as_ok_like_dev() {
+        crate::defaults::init().unwrap();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/anti-hall/engine/defaults/harness/devswarm.toml");
+        let f: File = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let p = f.ops.get("workspace.list").and_then(|o| o.parse.as_ref()).unwrap();
+        let out = parse(&f, p, r#"{"workspaces":null}"#).expect("a null workspaces field is an empty answer, as on dev");
+        assert!(out.rows.is_empty());
     }
 
     #[test]

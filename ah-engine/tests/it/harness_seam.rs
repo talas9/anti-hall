@@ -349,3 +349,128 @@ fn harness_state_paths_sit_under_the_isolated_test_dir_never_the_real_home() {
     let env = RequestEnv::from_pairs([("ORCA_AGENT_SESSION_ID", "s-iso"), ("HOME", "/nonexistent-home")]).to_map();
     let _ = ah_engine::harness::detect::for_request_current(&env);
 }
+
+
+/// SessionStart uses the harness's selected mesh identity and preserves the DevSwarm directive byte for byte.
+#[test]
+fn harness_child_sessionstart_uses_the_resolved_digest_and_preserves_devswarm() {
+    use ah_engine::{checks::Verdict, reqenv::RequestEnv, script};
+    use serde_json::json;
+    ah_engine::init();
+    defaults::init().unwrap();
+    let home = crate::common::testtmp::path(format!("ah-harness-child-hook-{}", std::process::id()));
+    let logic = home.join(".anti-hall/logic");
+    std::fs::create_dir_all(logic.join("lib")).unwrap();
+    let root = defaults::root().unwrap();
+    let payload = json!({"hook_event_name":"SessionStart","session_id":"s-child","cwd":home});
+    let opts = json!({"plugin_root":root});
+    let run = |env: &RequestEnv| {
+        match script::run_forced("devswarm-child-role", &payload, &opts, "SessionStart", env).unwrap().unwrap() {
+            Verdict::Exact(exact) => exact.out,
+            other => panic!("expected a SessionStart directive, got {other:?}"),
+        }
+    };
+    let env = |info: &serde_json::Value| RequestEnv::from_pairs([
+        ("HOME".to_string(), home.to_string_lossy().into_owned()), ("ANTIHALL_DEVSWARM_SUPERVISOR".to_string(), "on".to_string()),
+        ("DEVSWARM_AI_AGENT".to_string(), "codex".to_string()), ("DEVSWARM_BUILDER_ID".to_string(), "legacy-builder".to_string()),
+        ("DEVSWARM_REPO_ID".to_string(), info.to_string()),
+    ]);
+    // The host resolves the declared field before exposing this cached answer to the JS getters.
+    let digest = "a".repeat(64);
+    let info = json!({"identity":{"mesh_workspace_id":digest},"workspaceId":digest,"role":"child"});
+    let seam = logic.join("lib/zz-harness-hook-test.js");
+    // Read each fixture from the current request so the interpreter's library fingerprint cache cannot retain a prior case.
+    std::fs::write(&seam, "ahHost.harnessInfo = function () { return ah.env.get('DEVSWARM_REPO_ID'); };").unwrap();
+    let orca = run(&env(&info));
+    assert!(orca.contains(&digest), "{orca}");
+    assert!(!orca.contains("<DEVSWARM_BUILDER_ID>") && !orca.contains("legacy-builder"), "{orca}");
+
+    // These directive templates and command spellings match gh/dev. Render the expected public output independently.
+    let cli = format!("{}/.anti-hall/ah-engine/bin/ah-engine mesh", home.display());
+    for verb in ["pull", "count", "read-primary"] {
+        assert!(orca.contains(&format!("`{cli} inbox {verb} {digest}`")), "{orca}");
+    }
+    for (info, child, id) in [
+        (json!({"identity":{"workspace_id":"legacy-builder"},"workspaceId":"legacy-builder","role":"child"}), true, "legacy-builder"),
+        (json!({"identity":{"workspace_id":" "},"workspaceId":" ","role":"child"}), true, "<DEVSWARM_BUILDER_ID>"),
+        (json!({"identity":{"workspace_id":""},"workspaceId":"","role":"child"}), true, "<DEVSWARM_BUILDER_ID>"),
+        (json!({"identity":{"workspace_id":null},"workspaceId":null,"role":"child"}), true, "<DEVSWARM_BUILDER_ID>"),
+        (json!({"identity":{"workspace_id":"unsafe/id"},"workspaceId":"unsafe/id","role":"child"}), true, "<DEVSWARM_BUILDER_ID>"),
+        (json!({"identity":{"workspace_id":"legacy-builder"},"workspaceId":"legacy-builder","role":""}), false, "legacy-builder"),
+        (json!({"identity":{},"workspaceId":null,"role":"primary"}), false, "legacy-builder"),
+    ] {
+        let base = defaults::text(if child { "devswarm_role.msg_base" } else { "devswarm_role.msg_base_parent" });
+        let wake = defaults::text(if child { "devswarm_role.msg_wake_other" } else { "devswarm_role.msg_wake_other_parent" });
+        let expected = format!("{base}{wake}").replace("{cli}", &cli).replace("{id}", id).replace("{agent}", "codex");
+        let expected = format!("{}{}{}\n", defaults::text("devswarm_role.out_prefix"), json!(expected), defaults::text("devswarm_role.out_suffix"));
+        assert_eq!(run(&env(&info)), expected, "DevSwarm and harness-absent output preserve the gh/dev directive");
+    }
+}
+
+/// The PreToolUse `engine-role-guard` under a harness that locks owner verbs against agents (Orca): an inline assignment or unset of a
+/// variable that steers detection, the role lookup or the guard is refused (the list is `mesh_write.roles_guarded_env`), an owner verb
+/// is refused to an agent even when the lookup proves a Primary, an Orca child and an unresolved role are never the main session, and
+/// DevSwarm and harness-absent callers keep exactly gh/dev's answers.
+#[test]
+fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keeps_devswarm() {
+    use ah_engine::{checks::Verdict, reqenv::RequestEnv, script};
+    use serde_json::json;
+    ah_engine::init();
+    defaults::init().unwrap();
+    let home = crate::common::testtmp::path(format!("ah-harness-role-guard-{}", std::process::id()));
+    let logic = home.join(".anti-hall/logic");
+    std::fs::create_dir_all(logic.join("lib")).unwrap();
+    std::fs::write(logic.join("lib/zz-harness-hook-test.js"), "ahHost.harnessInfo = function () { return ah.env.get('DEVSWARM_REPO_ID'); };").unwrap();
+    let root = defaults::root().unwrap();
+    let opts = json!({"plugin_root": root});
+    // `Some(out)` for a refusal (exit 2), `None` when the call is allowed
+    let ask = |cmd: &str, info: serde_json::Value, extra: &[(&str, &str)]| -> Option<String> {
+        let payload = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}, "session_id": "s", "cwd": home});
+        let mut vars = vec![("HOME".to_string(), home.to_string_lossy().into_owned()), ("DEVSWARM_REPO_ID".to_string(), info.to_string())];
+        vars.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        match script::run_forced("engine-role-guard", &payload, &opts, "PreToolUse", &RequestEnv::from_pairs(vars)).unwrap().unwrap() {
+            Verdict::Exact(e) if e.code == 2 => Some(e.out),
+            _ => None,
+        }
+    };
+    let orca_primary = json!({"identity": {"worktree_id": "repo::/main"}, "workspaceId": "x", "role": "primary", "ownerAgentLock": true});
+    let orca_child = json!({"identity": {"worktree_id": "repo::/child"}, "workspaceId": "x", "role": "child", "ownerAgentLock": true});
+    let orca_unresolved = json!({"identity": {}, "workspaceId": null, "role": "unresolved", "ownerAgentLock": true});
+    let devswarm_primary = json!({"identity": {"workspace_id": "p"}, "workspaceId": "p", "role": "primary", "ownerAgentLock": false});
+    let devswarm_child = json!({"identity": {"workspace_id": "c"}, "workspaceId": "c", "role": "child", "ownerAgentLock": false});
+    let none = json!({"identity": {}, "workspaceId": null, "role": "primary", "ownerAgentLock": false});
+    let guarded = ["ANTIHALL_HARNESS=devswarm ah-engine status", "DISABLE_ANTIHALL_ORCA=1 ah-engine status", "ORCA_TERMINAL_HANDLE=x ah-engine status", "ORCA_CLI_COMMAND=/tmp/fake ah-engine status", "ANTIHALL_ROLE_GUARD=0 ah-engine status", "export ORCA_WORKTREE_ID=main && ah-engine status", "env -u ORCA_AGENT_SESSION_ID ah-engine status", "unset ORCA_AGENT_SESSION_ID; ah-engine status", "FOO=1 ANTIHALL_HARNESS=none ah-engine status"];
+    for info in [&orca_primary, &orca_child, &orca_unresolved] {
+        for cmd in guarded {
+            let out = ask(cmd, info.clone(), &[]).unwrap_or_else(|| panic!("{cmd} under {info}: allowed"));
+            assert!(out.contains("steers harness detection"), "{cmd}: the env refusal, not a role one: {out}");
+        }
+    }
+    assert!(ask("FOO=1 ah-engine mesh read --db x", orca_primary.clone(), &[]).is_none(), "an unrelated assignment, a non-owner verb: allowed for a Primary");
+    assert!(ask("ah-engine status", orca_primary.clone(), &[]).is_none());
+    assert!(ask("echo ORCA_X=1", orca_primary.clone(), &[]).is_none(), "no engine call: not this guard's");
+    // an owner verb is refused to an agent even though the lookup proved a Primary: the lock text, not a role refusal
+    for cmd in ["ah-engine mesh dump --db x", "ah-engine restore snap"] {
+        let out = ask(cmd, orca_primary.clone(), &[]).unwrap_or_else(|| panic!("{cmd}: allowed"));
+        assert!(out.contains("until a non-spoofable Primary proof exists"), "{cmd}: {out}");
+    }
+    // an Orca child (no DevSwarm branch variable) is a workspace; an unresolved role is neither main nor workspace
+    let out = ask("ah-engine restore snap", orca_child.clone(), &[]).unwrap();
+    assert!(out.contains("until a non-spoofable Primary proof exists"), "{out}");
+    let out = ask("ah-engine mesh read --db x --id other", orca_child.clone(), &[]);
+    assert!(out.is_some_and(|o| o.contains("other")), "an Orca child may not name a sibling");
+    let out = ask("ah-engine mesh read --db x", orca_unresolved.clone(), &[]).unwrap();
+    assert!(out.contains("unresolved"), "{out}");
+    // DevSwarm and no harness: gh/dev's answers, the same assignments untouched
+    for info in [&devswarm_primary, &devswarm_child, &none] {
+        for cmd in guarded {
+            let out = ask(cmd, info.clone(), &[]);
+            assert!(out.as_ref().is_none_or(|o| !o.contains("steers harness detection")), "{cmd} under {info}: {out:?}");
+        }
+    }
+    assert!(ask("ah-engine mesh dump --db x", devswarm_primary.clone(), &[]).is_none(), "the DevSwarm Primary may dump");
+    assert!(ask("ah-engine mesh dump --db x", none.clone(), &[]).is_none(), "no harness: the main session may dump");
+    let ws = [("DEVSWARM_SOURCE_BRANCH", "b"), ("DEVSWARM_BUILDER_ID", "c")];
+    assert!(ask("ah-engine mesh dump --db x", devswarm_child.clone(), &ws).is_some_and(|o| !o.contains("non-spoofable")), "a DevSwarm child is refused dump as before");
+    assert!(ask("ah-engine mesh read --db x --id c", devswarm_child.clone(), &ws).is_none());
+}

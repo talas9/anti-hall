@@ -15,6 +15,41 @@ fn plugin() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall")
 }
 
+/// Orca ships inactive, so a test that needs it active takes the opt-in path a user takes: the owner's EDITED `harness/orca.toml`
+/// (`active = true`) in a scratch copy of the plugin, trusted by the owner's record (what `harness trust` writes). Returns the plugin
+/// root and the state directory that holds the record. The in-process record is written to this process's isolated state directory.
+fn orca_activated_by_owner() -> &'static (PathBuf, PathBuf) {
+    static ROOT: std::sync::OnceLock<(PathBuf, PathBuf)> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        ah_engine::init();
+        ah_engine::defaults::init().unwrap();
+        let root = crate::common::testtmp::path(format!("roles-orca-owner-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(Command::new("cp").arg("-R").arg(format!("{}/.", plugin().display())).arg(&root).status().unwrap().success());
+        let (edited, _) = ah_engine::harness::load::dirs(&root);
+        let file = edited.join("orca.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\nactive = false\n"), "the shipped orca.toml is inactive");
+        std::fs::write(&file, text.replacen("\nactive = false\n", "\nactive = true\n", 1)).unwrap();
+        let registry = ah_engine::harness::load::load_from(&root, None);
+        let orca = registry.get("orca").unwrap();
+        assert!(orca.file.harness.active && orca.rejected.is_none(), "{:?}", orca.rejected);
+        ah_engine::harness::safety::trust(orca).unwrap();
+        let state = root.join("state");
+        let record_file = state.join(ah_engine::defaults::text("harness.trust_file"));
+        std::fs::create_dir_all(record_file.parent().unwrap()).unwrap();
+        std::fs::write(record_file, serde_json::json!({ "orca": orca.sha256 }).to_string()).unwrap();
+        (root, state)
+    })
+}
+
+/// The environment that points a command-line run at the owner-activated Orca (setup only: the plugin root and its state directory).
+fn orca_owner_env() -> [(&'static str, String); 2] {
+    let (root, state) = orca_activated_by_owner();
+    [("AH_ENGINE_PLUGIN_ROOT", root.display().to_string()), ("AH_ENGINE_DIR", state.display().to_string())]
+}
+
 fn args(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| s.to_string()).collect()
 }
@@ -264,6 +299,25 @@ fn a_workspace_child_own_id_is_the_serving_harness_field_never_the_legacy_variab
     assert!(m.contains("legacy") && !m.contains("ignored"), "{m}");
 }
 
+#[test]
+fn an_orca_child_self_only_guard_uses_its_mapped_mesh_digest() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let e = env(&[("HOME", "/h"), ("DEVSWARM_BUILDER_ID", "legacy")]);
+    let own = ah_engine::harness::load::sha256_hex(b"repo::child");
+    let foreign = ah_engine::harness::load::sha256_hex(b"repo::sibling");
+    let mut h = served(Some("orca"), Some("raw-worktree-id"));
+    h.child_identity_field = Some("mesh_workspace_id".to_string());
+    h.identity.insert("mesh_workspace_id".to_string(), Some(own.clone()));
+    for target in [&["read", "--id", own.as_str()][..], &["read", own.as_str()], &["read", &format!("--id={own}")]] {
+        assert!(roles::check_for("workspace", "mesh", &args(target), &e, &h).is_ok(), "{target:?}");
+    }
+    for target in [&["read", "--id", foreign.as_str()][..], &["read", foreign.as_str()], &["read", "--id", "raw-worktree-id"], &["read", "--id", "legacy"]] {
+        let message = roles::check_for("workspace", "mesh", &args(target), &e, &h).unwrap_err();
+        assert!(message.contains(&own), "{target:?}: {message}");
+    }
+}
+
 /// Run the built binary with a clean environment.
 fn run(argv: &[&str], extra: &[(&str, &str)], stdin: &str) -> (i32, String, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-{}", std::process::id()));
@@ -489,8 +543,12 @@ fn the_role_checks_are_in_the_dispatch_table_for_both_hosts() {
 #[test]
 fn settings_tunables_lists_every_shipped_default_key() {
     let bin = env!("CARGO_BIN_EXE_ah-engine");
+    // hermetic: a clean environment with an isolated HOME and state dir, so the result never depends on the real ~/.anti-hall
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-tunables-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok(); // this test owns the directory: start from a fresh one, never a PID-reused leftover
+    std::fs::create_dir_all(dir.join("home")).unwrap();
     let go = |a: &[&str]| {
-        let o = Command::new(bin).args(a).env("AH_ENGINE_PLUGIN_ROOT", plugin()).env_remove("AH_ENGINE_STATE_DIR").output().unwrap();
+        let o = Command::new(bin).args(a).env_clear().env("PATH", std::env::var("PATH").unwrap_or_default()).env("HOME", dir.join("home")).env("AH_ENGINE_DIR", dir.join("state")).env("AH_ENGINE_NOSPAWN", "1").env("AH_ENGINE_PLUGIN_ROOT", plugin()).current_dir(&dir).output().unwrap();
         (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).to_string())
     };
     let (code, json) = go(&["settings", "tunables", "--json"]);
@@ -670,4 +728,154 @@ fn mesh_dump_is_owner_level_only_as_the_verb_never_as_a_word_in_another_verbs_ar
         assert_eq!(guard(c, sub.clone(), &[]).0, 2, "{c}");
     }
     assert_eq!(guard("ah-engine mesh dump", json!({}), &[]).0, 0, "the main session may");
+}
+
+#[test]
+fn an_orca_role_lookup_timeout_refuses_owner_operations_and_devswarm_primary_can_dump() {
+    use ah_engine::harness::detect::for_request_with;
+    use ah_engine::harness::runner::{RunResult, RunSpec, Runner};
+    use ah_engine::harness::tele::MemSink;
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    struct Timeout(std::sync::atomic::AtomicUsize);
+    impl Runner for Timeout {
+        fn run(&self, spec: &RunSpec) -> RunResult {
+            assert_eq!(spec.args, args(&["worktree", "current", "--json"]));
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            RunResult { timed_out: true, ..RunResult::default() }
+        }
+    }
+    let registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None); // activates orca through the owner's trusted override
+    let executable = std::env::current_exe().unwrap();
+    let e = env(&[("ORCA_AGENT_SESSION_ID", "child-chat"), ("ORCA_CLI_COMMAND", executable.to_str().unwrap()), ("HOME", "/nonexistent-home"), ("ANTIHALL_ROLE", "main")]);
+    let sink = MemSink::default();
+    let runner = Timeout(std::sync::atomic::AtomicUsize::new(0));
+    let h = for_request_with(&registry, &e.to_map(), &runner, &sink);
+    assert_eq!(runner.0.load(std::sync::atomic::Ordering::Relaxed), 1, "all role and identity fields share the timed-out lookup");
+    assert_eq!(h.name.as_deref(), Some("orca"));
+    assert!(h.role_unresolved && !h.is_child && !h.is_primary());
+    assert_eq!(h.role(), "unresolved");
+    assert_eq!(roles::role_for(&e, &h), "unresolved", "a declaration cannot elevate a failed role lookup");
+    assert!(roles::check_for("unresolved", "mesh", &args(&["dump"]), &e, &h).is_err());
+    assert!(roles::check_for("main", "mesh", &args(&["dump"]), &e, &h).is_err(), "owner evidence is required even with an explicitly passed role");
+    for verb in roles::verbs() {
+        let row = roles::row(verb).unwrap();
+        if row.roles.iter().all(|r| ah_engine::defaults::list("roles.owner_roles").contains(r)) {
+            assert!(roles::check_for("main", verb, &[], &e, &h).is_err(), "owner verb {verb}");
+        }
+        for owner_arg in row.owner_args {
+            assert!(roles::check_for("main", verb, &args(&[owner_arg]), &e, &h).is_err(), "owner argument {verb} {owner_arg}");
+        }
+    }
+    let primary = env(&[("DEVSWARM_REPO_ID", "r"), ("DEVSWARM_BUILDER_ID", "p"), ("DEVSWARM_SOURCE_BRANCH", ""), ("HOME", "/nonexistent-home")]);
+    let h = for_request_with(&registry, &primary.to_map(), &runner, &MemSink::default());
+    assert_eq!(h.name.as_deref(), Some("devswarm"));
+    assert!(!h.role_unresolved && h.is_primary());
+    assert_eq!(roles::role_for(&primary, &h), "main");
+    assert!(roles::check_for("main", "mesh", &args(&["dump"]), &primary, &h).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_command_line_refuses_orca_dump_after_a_lookup_failure_even_with_the_role_guard_off() {
+    let owner = orca_owner_env(); // activates orca through the owner's trusted override
+    let owner: Vec<(&str, &str)> = owner.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::common::testtmp::path(format!("roles-orca-timeout-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let stub = dir.join("orca-role-stub");
+    std::fs::write(&stub, "#!/bin/sh\nprintf '%s\\n' '{\"ok\":false,\"error\":\"timeout\"}'\nexit 1\n").unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for guard in ["1", "0"] {
+        let (code, _, message) = run(&["mesh", "dump", "--db", "/nonexistent/orca-role.db"], &[&owner[..], &[("ORCA_AGENT_SESSION_ID", "child-chat"), ("ORCA_CLI_COMMAND", stub.to_str().unwrap()), ("ANTIHALL_ROLE_GUARD", guard)]].concat(), "");
+        assert_eq!(code, 77, "guard={guard}: {message}");
+        assert!(message.contains("unresolved"), "{message}");
+        let (code, _, message) = run(&["restore", "/nonexistent/orca-role.db"], &[&owner[..], &[("ORCA_AGENT_SESSION_ID", "child-chat"), ("ORCA_CLI_COMMAND", stub.to_str().unwrap()), ("ANTIHALL_ROLE_GUARD", guard)]].concat(), "");
+        assert_eq!(code, 77, "owner-only verb, guard={guard}: {message}");
+        assert!(message.contains("unresolved"), "{message}");
+    }
+    let db = dir.join("primary.db");
+    drop(ah_engine::meshw::store::MeshStore::open(&db).unwrap());
+    let (code, output, message) = run(&["mesh", "dump", "--db", db.to_str().unwrap()], &[("DEVSWARM_BUILDER_ID", "primary"), ("DEVSWARM_REPO_ID", "repo"), ("DEVSWARM_SOURCE_BRANCH", "")], "");
+    assert_eq!(code, 0, "DevSwarm Primary dump: {message}");
+    assert!(output.contains("\"k\":\"registry\"") && !output.contains("\"error\""), "{output}");
+}
+
+/// Owner-level verbs under a harness that locks them (`[role] owner_agent_lock`, Orca) are refused to every AGENT caller even when
+/// the role lookup proves a Primary, until a non-spoofable Primary proof exists; a human operator in a plain terminal keeps them.
+/// A DevSwarm Primary is not locked at all.
+#[test]
+fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_caller_keeps_them() {
+    use ah_engine::harness::detect::for_request_with;
+    use ah_engine::harness::runner::{RunResult, RunSpec, Runner};
+    use ah_engine::harness::tele::MemSink;
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    struct Primary;
+    impl Runner for Primary {
+        fn run(&self, spec: &RunSpec) -> RunResult {
+            assert_eq!(spec.args, args(&["worktree", "current", "--json"]));
+            let stdout = r#"{"ok":true,"result":{"worktree":{"id":"repo::/main","projectId":"p","parentWorktreeId":null}}}"#.to_string();
+            RunResult { ok: true, status: Some(0), stdout, ..RunResult::default() }
+        }
+    }
+    let registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None); // activates orca through the owner's trusted override
+    let executable = std::env::current_exe().unwrap();
+    let e = env(&[("ORCA_AGENT_SESSION_ID", "main-chat"), ("ORCA_CLI_COMMAND", executable.to_str().unwrap()), ("HOME", "/nonexistent-home")]);
+    let h = for_request_with(&registry, &e.to_map(), &Primary, &MemSink::default());
+    assert_eq!(h.name.as_deref(), Some("orca"));
+    assert!(h.is_primary() && h.owner_agent_lock, "the lookup proves a Primary and the harness still locks owner verbs");
+    let owner_verbs: Vec<&str> = roles::verbs().into_iter().filter(|v| roles::row(v).unwrap().roles.iter().all(|r| ah_engine::defaults::list("roles.owner_roles").contains(r))).collect();
+    assert!(!owner_verbs.is_empty());
+    for verb in &owner_verbs {
+        assert!(roles::check_agent_owner_lock(verb, &[], &h, true).is_err(), "agent: owner verb {verb}");
+        assert!(roles::check_agent_owner_lock(verb, &[], &h, false).is_ok(), "human: owner verb {verb}");
+    }
+    for verb in roles::verbs() {
+        for owner_arg in roles::row(verb).unwrap().owner_args {
+            assert!(roles::check_agent_owner_lock(verb, &args(&[owner_arg]), &h, true).is_err(), "agent: {verb} {owner_arg}");
+            assert!(roles::check_agent_owner_lock(verb, &args(&[owner_arg]), &h, false).is_ok(), "human: {verb} {owner_arg}");
+        }
+    }
+    assert!(roles::check_agent_owner_lock("mesh", &args(&["dump"]), &h, true).is_err());
+    assert!(roles::check_agent_owner_lock("mesh", &args(&["dump"]), &h, false).is_ok());
+    assert!(roles::check_agent_owner_lock("mesh", &args(&["read", "--id", "x"]), &h, true).is_ok(), "a non-owner run is not locked");
+    // the agent test is the engine's own: the markers a declared mesh sender is held to
+    assert!(roles::caller_is_agent(&env(&[("CLAUDE_CODE_ENTRYPOINT", "cli")])) && roles::caller_is_agent(&env(&[("CODEX_THREAD_ID", "t")])));
+    assert!(roles::caller_is_agent_with(&|k| k == "CLAUDECODE"), "the command line asks the process environment, which carries every marker");
+    // DevSwarm: no lock for any caller, the Primary dumps exactly as before
+    let primary = env(&[("DEVSWARM_REPO_ID", "r"), ("DEVSWARM_BUILDER_ID", "p"), ("DEVSWARM_SOURCE_BRANCH", ""), ("HOME", "/nonexistent-home")]);
+    let d = for_request_with(&registry, &primary.to_map(), &Primary, &MemSink::default());
+    assert_eq!(d.name.as_deref(), Some("devswarm"));
+    assert!(!d.owner_agent_lock);
+    assert!(roles::check_agent_owner_lock("mesh", &args(&["dump"]), &d, true).is_ok(), "DevSwarm agents are not locked");
+    assert!(roles::check_for("main", "mesh", &args(&["dump"]), &primary, &d).is_ok());
+}
+
+/// On the command line an Orca agent (an agent marker in its environment) is refused `mesh dump` and an owner-only verb whatever its
+/// own `ORCA_CLI_COMMAND` reports: the role lookup ignores that override, so a stub claiming a Primary changes nothing (the refusal
+/// is the unresolved one, not a Primary's lock), with the role guard on or off.
+#[cfg(unix)]
+#[test]
+fn the_command_line_refuses_an_orca_agent_dump_whatever_its_own_cli_override_claims() {
+    let owner = orca_owner_env(); // activates orca through the owner's trusted override
+    let owner: Vec<(&str, &str)> = owner.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::common::testtmp::path(format!("roles-orca-agent-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let stub = dir.join("orca-primary-stub");
+    std::fs::write(&stub, "#!/bin/sh\nprintf '%s\\n' '{\"ok\":true,\"result\":{\"worktree\":{\"id\":\"repo::/main\",\"projectId\":\"p\",\"parentWorktreeId\":null}}}'\n").unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for guard in ["1", "0"] {
+        for (verb, extra) in [(["mesh", "dump", "--db", "/nonexistent/orca-agent.db"], ""), (["restore", "/nonexistent/orca-agent.db", "", ""], "")] {
+            let argv: Vec<&str> = verb.iter().copied().filter(|a| !a.is_empty()).collect();
+            let (code, _, message) = run(
+                &argv,
+                &[&owner[..], &[("ORCA_AGENT_SESSION_ID", "agent-chat"), ("CLAUDECODE", "1"), ("ORCA_CLI_COMMAND", stub.to_str().unwrap()), ("ORCA_WORKTREE_ID", "repo::/main"), ("ANTIHALL_ROLE_GUARD", guard)]].concat(),
+                extra,
+            );
+            assert_eq!(code, 77, "{argv:?} guard={guard}: {message}");
+            assert!(message.contains("unresolved"), "the stub's Primary answer was ignored: {message}");
+        }
+    }
 }

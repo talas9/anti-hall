@@ -8,7 +8,7 @@
 //! | `meshSeat(cwd, session, now)` | the seat verdict `{state, id, worktree, holder, handover, stale, reason?, descriptorPath?, evidence?}` (read-only) |
 //! | `meshAdoptSeat(cwd, session, now, realDevswarm)` | `{verdict, adopted}`: the seat taken over from a closed holder (or registered for the first time under real DevSwarm) through `register-primary` |
 //! | `fileExec(rel)` | marks a file under the script write root executable (a stable launcher) |
-//! | `harnessInfo()` | the harness serving this request `{name, tie, isChild, role, identity, guards}`: one resolve per script call, its read-only lookup ops (trust-gated) run at most once (#1106) |
+//! | `harnessInfo()` | the harness serving this request `{name, tie, isChild, role, identity, workspaceId, ownerAgentLock, guards}`: one resolve per script call, its read-only lookup ops (trust-gated) run at most once (#1106) |
 //! | `harnessGuards()` | the `[guards]` verb lists of the serving harness: no op lookup |
 //! | `harnessInWorkspace(path)` | whether `path` lies inside a child workspace of the serving harness: no op lookup |
 use super::host::with_settings;
@@ -105,7 +105,7 @@ pub fn reset_call() {
 }
 
 fn info_json(r: &crate::harness::detect::RequestHarness) -> String {
-    json!({"name": r.name, "tie": r.tie, "isChild": r.is_child, "role": r.role(), "identity": r.identity, "guards": r.guards}).to_string()
+    json!({"name": r.name, "tie": r.tie, "isChild": r.is_child, "role": r.role(), "identity": r.identity, "workspaceId": r.workspace_id(), "ownerAgentLock": r.owner_agent_lock, "guards": r.guards}).to_string()
 }
 
 /// The call's cached answer, computed by `resolve` on the first ask only.
@@ -120,7 +120,7 @@ fn cached_info(resolve: impl FnOnce() -> String) -> String {
 
 /// `harnessInfo`: the request's harness, resolved once per script call (its trust-gated read-only lookup ops run at most once).
 fn harness_info() -> rquickjs::Result<String> {
-    with_settings(|st| cached_info(|| info_json(&crate::harness::detect::for_request_current(&st.env))))
+    with_settings(|st| cached_info(|| info_json(&crate::harness::detect::for_request_current_in(&st.env, crate::script::call_cwd().as_deref()))))
 }
 
 /// `harnessGuards`: the serving harness's `[guards]`, with no op lookup.
@@ -203,6 +203,9 @@ mod tests {
         let (identity, role) = (cached_info(resolve), cached_info(|| unreachable!("a second resolve")));
         assert_eq!(identity, role);
         assert!(identity.contains(r#""role":"child""#) && identity.contains("github:o/r"), "{identity}");
+        let resolved: serde_json::Value = serde_json::from_str(&identity).unwrap();
+        assert_eq!(resolved["workspaceId"], resolved["identity"]["mesh_workspace_id"]);
+        assert_eq!(resolved["workspaceId"].as_str().unwrap().len(), 64);
         assert_eq!(runner.0.get(), 1, "identity() + role() ran the lookup op once");
         reset_call();
         assert!(INFO.with(|i| i.borrow().is_none()), "a new call resolves afresh");

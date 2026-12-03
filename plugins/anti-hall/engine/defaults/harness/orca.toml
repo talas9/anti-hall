@@ -1,5 +1,6 @@
-# orca.toml DRAFT v2 (T-119 #1106), aligned to harness-adapter.md v2. INACTIVE (`active = false`): the engine loads and
-# validates this file (so the format provably carries Orca) but never detects or runs it until P3 activates it.
+# orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
+# Experimental: Orca opt-in stays experimental until a non-spoofable Primary proof (#1141) and a hardened envelope decoder (#1144) land; together they gate default-on.
+# Ships INACTIVE (`active = false`); an owner opts in through the trusted override (live harness run: Orca 1.4.287, 2026-12-03).
 # Evidence: harness-adapter-orca-findings.md (LIVE = Orca 1.4.285; SRC = orca-src @ 1.4.214).
 # Usage strings below were copied live from `orca agent-context --json` on 2026-12-02.
 # Markers: `# UNVERIFIED: <what>` = not proven live; `# SRC-only` = proven in 1.4.214 source only.
@@ -9,6 +10,8 @@
 #   - target = "{id}" is required on targeted ops;
 #   - msg.ack and terminal.* are deferred;
 #   - held = an ok outcome plus a parse warning.
+
+mailbox_identity = ["terminal_handle", "session_id"]
 
 [harness]
 name = "orca"
@@ -37,6 +40,7 @@ names = ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "O
 [identity]
 session_id      = { env = "ORCA_AGENT_SESSION_ID" }                       # chat only (LIVE)
 terminal_handle = { env = "ORCA_TERMINAL_HANDLE" }                        # terminal agents + structured workers (SRC-only)
+mesh_workspace_id = { env = "ORCA_WORKTREE_ID", fallback_op = "self.workspace", fallback_field = "id", encoding = "sha256" } # mesh-safe digest of the host worktree id
 worktree_id     = { env = "ORCA_WORKTREE_ID", fallback_op = "self.workspace", fallback_field = "id" }   # env deleted in chats (LIVE)
 # Per-project key for the §5 record (LIVE). It is the same for every worktree of one repo:
 project_key     = { op = "self.workspace", field = "projectId" }          # e.g. "github:talas9/anti-hall"; stable across worktrees
@@ -45,9 +49,16 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 # UNVERIFIED: projectId for a repo without a GitHub remote (fall back to repoId).
 
 [role]
+require_resolved_lookup = true
+# Owner-level verbs are refused to every agent caller until a non-spoofable Primary proof exists (a human in a plain terminal keeps them).
+owner_agent_lock = true
+# The role and identity lookups run the trusted resolved CLI against the host: a caller's own CLI path or worktree id never answers its role.
+lookup_ignore_env = ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID"]
+child_identity_field = "mesh_workspace_id"
 child_when_any = [
   { op = "self.workspace", field = "parentWorktreeId", nonnull = true },  # LIVE field (null on main)
-  { env = "ORCA_TERMINAL_HANDLE", matches = "worker_handle" },            # SRC-only. UNVERIFIED: handle format
+  # TODO(verify live): the real worker terminal-handle pattern is unverified (SRC-only). Until it is, ANY terminal-handle caller is a child (fail closed).
+  { env = "ORCA_TERMINAL_HANDLE", nonblank = true },
 ]
 
 [paths]
@@ -86,21 +97,21 @@ parse = { format = "json", ok_when = "ok", rows = "result.worktree" }
 [ops."workspace.list"]
 argv = ["worktree", "list", "--repo", "{repo?}", "--limit", "{limit?}", "--json"]
 timeout_ms = 10000
-parse = { format = "json", ok_when = "ok", rows = "result.worktrees[]", map = "record", truncated = "result.truncated" }
+parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.worktrees[]", map = "record", truncated = "result.truncated" }
 
 [ops."workspace.info"]
 target = "{id}"
 argv = ["worktree", "show", "--worktree", "{id}", "--json"]
 timeout_ms = 5000
 parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "record" }
-# UNVERIFIED: selector form for --worktree ("id:<full id>" vs bare id). The rm notes say use `id:<full-instance-id>`.
+# LIVE (1.4.287): --worktree accepts the bare full id returned by create/list.
 
 [ops."workspace.create"]
 argv = ["worktree", "create", "--name", "{name}", "--repo", "{repo?}", "--agent", "{agent?}", "--surface", "{surface?}", "--base-branch", "{base?}", "--branch", "{branch?}", "--parent-worktree", "{parent?}", "--comment", "{comment?}", "--json"]
 # Send the brief as a follow-up msg.send (stdin), not via --prompt in argv. Never --activate (steals focus).
 timeout_ms = 60000
 # FUTURE (not read by the engine yet, so not a field): idempotency flag --retry-request. UNVERIFIED: retry semantics (also --retry-launch <operationId>)
-parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "record" }   # UNVERIFIED: create result shape
+parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "record" }   # LIVE (1.4.287): create returns result.worktree.
 
 [ops."workspace.set_title"]
 target = "{id}"
@@ -110,9 +121,9 @@ timeout_ms = 5000
 [ops."workspace.archive"]
 target = "{id}"
 argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}", "--json"]
-defaults = { status = "completed" }    # metadata only, deletes nothing (LIVE notes). An unknown id is a warning, not an error.
+defaults = { status = "completed" }    # LIVE. Returns workspaceStatus=completed and isArchived=false. Harness lifecycle treats completed as archived.
 timeout_ms = 5000
-parse = { format = "json", ok_when = "ok", warnings = "result.warnings[]" }   # UNVERIFIED: warnings field path
+parse = { format = "json", ok_when = "ok", warnings = "result.warnings[]" }   # LIVE (1.4.287): unknown status warnings are at result.warnings[].
 
 [ops."workspace.delete"]
 target = "{id}"
@@ -124,12 +135,13 @@ timeout_ms = 60000
 [ops."workspace.merge_check"]
 unavailable = true
 [ops."workspace.merge"]
+# UNVERIFIED: workspace.merge has not been verified live.
 unavailable = true
 
 [ops."agent.list"]
 argv = ["agent", "list", "--worktree", "{worktree?}", "--state", "{state?}", "--json"]
 timeout_ms = 5000
-parse = { format = "json", ok_when = "ok", rows = "result.agents[]", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
+parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.agents[]", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
 # LIVE: works from the daemon with no Orca identity.
 
 # --- messaging ---
@@ -145,7 +157,7 @@ parse = { format = "json", ok_when = "ok", rows = "result.agents[]", map = { ses
 target = "{mailbox}"
 argv = ["orchestration", "check", "--peek", "--terminal", "{mailbox}", "--json"]
 timeout_ms = 10000
-parse = { format = "json", ok_when = "ok", rows = "result.messages[]", map = { id = "id", type = "type", from = "from", to = "to", subject = "subject", body = "body", priority = "priority", for_item = "forItem", payload = "payload" } }
+parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id", type = "type", kind = "type", from = "from", to = "to", subject = "subject", body = "body", message = "body", priority = "priority", for_item = "forItem", payload = "payload" } }
 
 [ops."msg.count"]
 derive = { op = "msg.peek", count_rows = true }
@@ -156,10 +168,11 @@ argv = ["orchestration", "check", "--peek", "--wait", "--timeout-ms", "{timeout_
 defaults = { timeout_ms = 120000 }
 wait = { arg = "timeout_ms", unit_ms = 1 }   # the call timeout covers the host wait plus harness.wait_margin_ms
 # FUTURE (not read by the engine yet, so not a field): stderr lines with JSON key _keepalive are keepalives (one every 15 s)
-parse = { format = "json", ok_when = "ok", rows = "result.messages[]", map = "msg.peek", timed_out = "result.timedOut" }
+parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = "msg.peek", timed_out = "result.timedOut" }
 # LIVE: --peek --wait with a 2 s timeout returned ok (empty). The SRC code peek_wait_unsupported exists -> map to unsupported.
 
 [ops."msg.take"]
+# UNVERIFIED: msg.take has not been verified live; Orca has no per-message selector.
 # The consuming check. Only the agent itself may run it (safety class destructive_read in harness_ops.toml).
 argv = ["orchestration", "check", "--json"]
 
@@ -180,7 +193,7 @@ parse = { format = "json", ok_when = "ok", warnings = "warnings[]", held_when_wa
 
 [ops."probe.capabilities"]
 argv = ["agent-context", "--json"]
-parse = { format = "json", rows = "commands[]", map = { path = "path", usage = "usage", flags = "flags" } }
+parse = { format = "json", strict_rows = true, rows = "commands[]", map = { path = "path", usage = "usage", flags = "flags" } }
 
 # ---------------- errors ----------------
 [[errors]]

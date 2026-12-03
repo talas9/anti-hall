@@ -470,15 +470,21 @@ var spawn = {
     if (mode === 'on') return true;
     return spawn.repoMarked(ah.cfg('spawn_ctx.devswarm_repo_env'));
   },
-  // The harness serving this request (#1106): { child, identity }, or null when ah.harness is missing or no harness serves the call (a served
-  // harness lists every field it declares, so an empty identity means none). Callers then read the legacy variables, which stay readable.
+  // The harness serving this request (#1106): { child, primary, unresolved, ownerAgentLock, identity }, or null when ah.harness is missing or no harness serves the call (a served
+  // harness lists every field it declares, so an empty identity means none; a detection tie or a failed role lookup is still answered, as `unresolved`). Callers then read the
+  // legacy variables, which stay readable. `primary` is neither child nor unresolved (an unresolved role is never the Primary).
   harness: function () {
     try {
       if (typeof ah.harness === 'undefined' || ah.harness === null) return null;
-      var id = ah.harness.identity();
-      if (id === null || typeof id !== 'object' || Object.keys(id).length === 0) return null;
-      return { child: ah.harness.role() === ah.cfg('harness.role_child'), identity: id };
+      var id = ah.harness.identity(), role = ah.harness.role(), unresolved = role === ah.cfg('harness.role_unresolved');
+      if (!unresolved && (id === null || typeof id !== 'object' || Object.keys(id).length === 0)) return null;
+      return { child: role === ah.cfg('harness.role_child'), primary: role !== ah.cfg('harness.role_child') && !unresolved, unresolved: unresolved, ownerAgentLock: ah.harness.ownerAgentLock(), identity: id };
     } catch (e) { return null; }
+  },
+  // Whether the caller is positively the Primary: the serving harness's role, else (no harness) the legacy variable is not a child. An unresolved role is not the Primary.
+  primary: function (legacyEnv) {
+    var h = spawn.harness();
+    return h === null ? !spawn.childWorkspace(legacyEnv) : h.primary;
   },
   // Whether the caller is in a child workspace: the serving harness's role, else the legacy variable `legacyEnv` (non-blank after trimming).
   // A served harness decides, a whitespace-only source branch included (a child, the stricter reading shared with roles and the harness rule).
@@ -821,6 +827,10 @@ var roles = {
     if (coordinator.subagentByPayload(p)) return 'subagent';
     var branch = ah.env.get(ah.cfg('roles.branch_env'));
     if (branch !== null && branch !== '') return 'workspace';
+    // the serving harness's own role (an Orca child carries no DevSwarm branch variable); `main` only on positive evidence
+    var h = spawn.harness();
+    if (h !== null && h.unresolved) return ah.cfg('harness.role_unresolved');
+    if (h !== null && h.child) return 'workspace';
     return host === 'codex' || coordinator.payloadIsCodex(p) ? 'codex' : 'main';
   },
   row: function (verb) {
@@ -842,6 +852,11 @@ var roles = {
       var jsonFlag = ah.cfg('mesh_write.roles_json_flag'), verbWord = args.filter(function (a) { return a !== jsonFlag && a !== '--'; })[0];
       owner = verbWord !== undefined && ownerArgs.indexOf(verbWord) >= 0;
     } else owner = ownerArgs.some(function (o) { return args.indexOf(o) >= 0; });
+    // a harness that locks owner-level verbs against agents (Orca, until a non-spoofable Primary proof exists): every hook caller is an agent
+    var h = spawn.harness();
+    if (h !== null && h.ownerAgentLock === true && (owner || r.roles.every(function (x) { return ownerRoles.indexOf(x) >= 0; }))) {
+      return text.render(ah.cfg('mesh_write.roles_msg_agent_owner_lock'), { verb: verb });
+    }
     if (r.roles.indexOf(role) < 0 || (owner && ownerRoles.indexOf(role) < 0)) {
       var pool = owner ? r.roles.filter(function (x) { return ownerRoles.indexOf(x) >= 0; }) : r.roles;
       return text.render(ah.cfg('roles.msg_refuse'), {
@@ -965,6 +980,18 @@ var roles = {
     }
     if (has) words.push(cur.join(''));
     return words.filter(function (w) { return w !== ''; });
+  },
+  // The first guarded variable (`mesh_write.roles_guarded_env`: a name, or a prefix ending in `*`) a Bash command assigns or unsets, else null:
+  // `NAME=value`, `export NAME=value`, `env NAME=value`, `unset NAME`, `env -u NAME`. These change what the role and harness lookups see.
+  guardedEnvUse: function (cmd) {
+    var guarded = ah.cfg('mesh_write.roles_guarded_env');
+    var hit = function (name) {
+      return guarded.some(function (g) { return g.charAt(g.length - 1) === '*' ? name.indexOf(g.slice(0, -1)) === 0 : name === g; });
+    };
+    var sets = /(?:^|[\s;&|(`'"])([A-Za-z_][A-Za-z0-9_]*)=/g, unsets = /(?:^|[\s;&|(`'"])(?:unset|-u)\s+([A-Za-z_][A-Za-z0-9_]*)/g, m;
+    while ((m = sets.exec(cmd)) !== null) if (hit(m[1])) return m[1];
+    while ((m = unsets.exec(cmd)) !== null) if (hit(m[1])) return m[1];
+    return null;
   },
   // Every engine invocation in a Bash command as { verb, args }, leading flags such as --json skipped. An engine name inside
   // quoted text counts only where the shell would run it (quotedRuns).

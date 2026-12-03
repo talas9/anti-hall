@@ -130,6 +130,10 @@ value = "PATH"
 doc = "The role name a caller inside a child workspace reports (ah.harness.role)."
 value = "child"
 
+[harness.role_unresolved]
+doc = "The role name when a harness requires lookup evidence that is unavailable."
+value = "unresolved"
+
 [harness.role_primary]
 doc = "The role name the Primary (and any caller no harness serves) reports (ah.harness.role)."
 value = "primary"
@@ -422,6 +426,14 @@ value = "op {op}: needs host version {want}, found {have}"
 [harness.err_output]
 doc = "An output that does not read as declared. Placeholders: {op}, {format}, {detail}, {sample}."
 value = "op {op}: output did not parse as {format}: {detail}; sample: {sample}"
+
+[harness.err_rows_not_list]
+doc = "A rows path whose field is present but is not a list. Placeholders: {path}, {key}."
+value = "`{path}`: `{key}` is present but is not a list"
+
+[harness.err_ok_not_bool]
+doc = "A strict mapping whose ok_when field is missing or is not a JSON boolean. Placeholders: {path}."
+value = "`{path}`: `ok` must be a JSON boolean"
 
 [harness.err_sql]
 doc = "A source read that failed. Placeholders: {source}, {detail}."

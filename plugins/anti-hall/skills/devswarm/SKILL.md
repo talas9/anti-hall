@@ -1437,15 +1437,17 @@ No Rust, no rebuild. A derive script, when a field is not a table lookup, lives 
 
 CLI `hivecontrol` (override `ANTIHALL_DEVSWARM_HIVECONTROL`). Detected by `DEVSWARM_REPO_ID`, `DEVSWARM_BUILDER_ID` or `DEVSWARM_SOURCE_BRANCH`, or the DevSwarm app database. Child workspace when `DEVSWARM_SOURCE_BRANCH` is set. Archive and delete go through `workspace archive|delete` (min version 2.5.3). `workspace.merge_check` / `merge` exist; `msg.take` is not mapped. See `engine-devswarm` for the mesh verbs.
 
-### Orca (file loaded, inactive)
+### Orca (inactive by default)
 
-Selectable only after P3 sets `active = true`. What the file already encodes:
+**Experimental:** Orca opt-in stays experimental until a non-spoofable Primary proof (#1141) and a hardened envelope decoder (#1144) land; together they gate default-on.
+
+Ships inactive (`active = false`); an owner opts in through the trusted override. Verified by the Orca 1.4.287 live run on 2026-12-03. The file encodes:
 
 - **Detect:** any of `ORCA_AGENT_SESSION_ID`, `ORCA_TERMINAL_HANDLE`, `ORCA_STRUCTURED_SESSION=1`. Not `ORCA_CLI_COMMAND` (deleted in macOS terminals).
 - **Ingest is peek-only:** `msg.peek` = `orchestration check --peek --terminal <mailbox>`. **A plain `orchestration check` consumes the mailbox; `--ack` is a legacy no-op. Never use either from a watcher.** Guard lists `consuming_read` for this.
 - **Send:** `msg.send` = `orchestration send`, body on stdin. In a chat the sender binds through `ORCA_AGENT_SESSION_ID`; the daemon has no chat identity, so host send from it stays unavailable and the mesh carries the message.
 - **Soft archive** = `worktree set --workspace-status completed` (metadata only, deletes nothing). `worktree rm` is `workspace.delete` (owner only).
-- `workspace.merge_check` and `merge` are `unavailable`: use git/gh.
+- `msg.take` and `workspace.merge` remain unverified. `workspace.merge_check` and `merge` are `unavailable`: use git/gh.
 - A daemon can peek a terminal mailbox by handle, and a chat mailbox only via that same chat's forwarded `ORCA_AGENT_SESSION_ID` (plus `ORCA_STRUCTURED_SESSION=1`), never by naming the chat with `--terminal`/`--from` (refused: `session_caller_chat_not_declarable`). Daemon send via forwarded env is untested.
 
 ### Planned (P2b), not built
@@ -1453,4 +1455,4 @@ Selectable only after P3 sets `active = true`. What the file already encodes:
 - Feature callers (lifecycle, messaging/ingest/wake, supervisor recon; role and identity are done) routed through the seam instead of their own DevSwarm paths.
 - Uniform workspace record consumed by the engine; derive script `logic/harness/<name>-derive.js`; declarative `[sources]` replacing SQL in Rust.
 - Per-project harness record for daemon duties (no request env); JS `ah.harness(op, args)` (the getters are built; running an op from a script is not); the guards consuming `ah.harness.guards()` / `inWorkspace()` (no script calls them yet).
-- Orca activation and live verification (P3).
+- Orca live follow-up for the unverified `msg.take` and merge operations.
