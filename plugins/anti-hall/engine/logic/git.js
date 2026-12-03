@@ -153,8 +153,10 @@ const CMDSUBST_SENTINEL = '\x00CMDSUBST\x00';
 // tokenize and splitSegments are pure in their argument and the scan asks for the same segments again and again (aliases, backstops,
 // runners, shell definitions): the answers are kept for the call (decide clears them) and token arrays are shared with the wrapper parser.
 // Callers that replace tokens must copy the array first.
-var TOK_MEMO = new Map(), SEG_MEMO = new Map(), WRAPPER_MEMO = new Map();
+var TOK_MEMO = new Map(), SEG_MEMO = new Map(), WRAPPER_MEMO = new Map(), ENV_MEMO = new Map(), XARGS_MEMO = new Map();
 function tokenize(segment) {
+  // The backstop strips leading whitespace that the segment scan keeps. These four characters are ignored by tokenizeUncached.
+  segment = segment.replace(/^[ \t\r\n]+/, '');
   let r = TOK_MEMO.get(segment);
   if (r === undefined) { r = tokenizeUncached(segment); TOK_MEMO.set(segment, r); }
   return r;
@@ -355,35 +357,34 @@ function splitSegmentsUncached(cmd) {
 }
 
 function wrapperReadings(tokens) {
-  let parsed = WRAPPER_MEMO.get(tokens);
-  if (parsed === undefined) {
-    parsed = wrapperCommands(tokens.map((t) => t.text), 0, TB.wrappers, null,
-      tokens.map((t) => typeof t.raw === 'string' ? t.raw : t.text), true);
-    WRAPPER_MEMO.set(tokens, parsed);
+  const cached = WRAPPER_MEMO.get(tokens);
+  if (cached !== undefined) return cached;
+  const parsed = wrapperCommands(tokens.map((t) => t.text), 0, TB.wrappers, null,
+    tokens.map((t) => typeof t.raw === 'string' ? t.raw : t.text), true);
+  if (parsed.overflow) S.wrapperUnsure = true;
+  const verbs = [], envPayloads = [];
+  for (const cand of parsed.cands) {
+    if (cand.splits.length) {
+      const append = wgGrammar().splitAppend.indexOf(cand.chain[cand.chain.length - 1]) >= 0;
+      const tail = append ? tokens.slice(cand.idx).map((t) => typeof t.raw === 'string' ? t.raw : t.text).join(' ') : '';
+      for (const split of cand.splits) {
+        const words = tokenize(split);
+        const body = words.length === 1 && words[0].quotedOnly ? words[0].text : split;
+        const payload = body + (tail ? ' ' + tail : '');
+        if (append) envPayloads.push(payload);
+        verbs.push({ verb: 'sh', args: [{ text: '-c', quotedOnly: false }, { text: payload, quotedOnly: false }] });
+      }
+    } else if (cand.idx < tokens.length && !tokens[cand.idx].quotedOnly) {
+      const verbTok = tokens[cand.idx];
+      verbs.push({ verb: shellScan.basename(verbTok.text), args: tokens.slice(cand.idx + 1), verbTok: verbTok });
+    }
   }
-  if (parsed.overflow && S) S.wrapperUnsure = true;
-  return parsed;
+  const result = { verbs: verbs, envPayload: envPayloads.join('\n') };
+  WRAPPER_MEMO.set(tokens, result);
+  return result;
 }
 
-function effectiveVerbs(tokens) {
-  const parsed = wrapperReadings(tokens);
-  const out = [];
-  for (const cand of parsed.cands) {
-    const splits = cand.splits;
-    for (const split of splits) {
-      const splitWords = tokenize(split);
-      const payload = splitWords.length === 1 && splitWords[0].quotedOnly ? splitWords[0].text : split;
-      const tail = wgGrammar().splitAppend.indexOf(cand.chain[cand.chain.length - 1]) >= 0
-        ? tokens.slice(cand.idx).map((t) => typeof t.raw === 'string' ? t.raw : t.text).join(' ') : '';
-      out.push({ verb: 'sh', args: [{ text: '-c', quotedOnly: false }, { text: payload + (tail ? ' ' + tail : ''), quotedOnly: false }] });
-    }
-    if (splits.length || cand.idx >= tokens.length) continue;
-    const verbTok = tokens[cand.idx];
-    if (verbTok.quotedOnly) continue;
-    out.push({ verb: shellScan.basename(verbTok.text), args: tokens.slice(cand.idx + 1), verbTok: verbTok });
-  }
-  return out;
-}
+function effectiveVerbs(tokens) { return wrapperReadings(tokens).verbs; }
 function effectiveVerb(tokens) { return effectiveVerbs(tokens)[0] || null; }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -848,32 +849,21 @@ function shellPayloadOf(ev) {
   return '';
 }
 
-function extractEnvSPayload(segment) {
-  const tokens = tokenize(segment);
-  const parsed = wrapperReadings(tokens);
-  const payloads = [];
-  for (const cand of parsed.cands) {
-    if (!cand.splits.length || wgGrammar().splitAppend.indexOf(cand.chain[cand.chain.length - 1]) < 0) continue;
-    const tail = tokens.slice(cand.idx).map((t) => typeof t.raw === 'string' ? t.raw : t.text).join(' ');
-    for (const split of cand.splits) {
-      const words = tokenize(split);
-      const payload = words.length === 1 && words[0].quotedOnly ? words[0].text : split;
-      payloads.push(payload + (tail ? ' ' + tail : ''));
-    }
-  }
-  return payloads.join('\n');
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // runners: xargs, find -exec, parallel
 
 function xargsGitVerdict(ev, d, cmd, heredocBodies, cwd, useJev) {
-  const tokens = [{ text: ev.verb, quotedOnly: false }].concat(ev.args);
-  const parsed = wrapperOptionEnd(tokens.map((t) => t.text), 0,
-    tokens.map((t) => typeof t.raw === 'string' ? t.raw : t.text), []);
+  let parsed = XARGS_MEMO.get(ev.args);
+  if (parsed === undefined) {
+    const tokens = [{ text: ev.verb, quotedOnly: false }].concat(ev.args);
+    const options = wrapperOptionEnd(tokens.map((t) => t.text), 0,
+      tokens.map((t) => typeof t.raw === 'string' ? t.raw : t.text), []);
+    parsed = { overflow: options.overflow, commands: options.cands.map((c) => ({ tokens: tokens.slice(c.idx), repls: c.repls })) };
+    XARGS_MEMO.set(ev.args, parsed);
+  }
   if (parsed.overflow) return gmKey('msg_wrapper_ambiguous');
-  for (const cand of parsed.cands) {
-    const hit = runnerVerdict(tokens.slice(cand.idx), 'xargs', d, cmd, heredocBodies, cwd, useJev, cand.repls);
+  for (const cand of parsed.commands) {
+    const hit = runnerVerdict(cand.tokens, 'xargs', d, cmd, heredocBodies, cwd, useJev, cand.repls);
     if (hit) return hit;
   }
   return null;
@@ -2376,8 +2366,6 @@ function forEachGitCommand(cmd, base, depth, visit) {
     for (const n of Object.keys(se.persist)) delete persistDyn[n];
     for (const d of se.persistDyn || []) persistDyn[d.name] = d.raw;
     for (const ev of effectiveVerbs(tokens)) {
-      ev.env = env;
-      ev.dynEnv = Object.keys(persistDyn).filter((n) => !(n in se.inline)).map((n) => persistDyn[n]).concat((se.inlineDyn || []).map((d) => d.raw));
       if (ev.verb === ah.cfg('git_audit.cd_verb')) {
         const dirTok = ev.args.find((t) => !t.text.startsWith('-'));
         if (dirTok) cdDir = posix.resolveIn(S.procCwd, [cdDir, dirTok.text]);
@@ -2391,7 +2379,8 @@ function forEachGitCommand(cmd, base, depth, visit) {
       }
       if (ev.verb !== ah.cfg('git_audit.git_verb')) continue;
       const { sub, rest } = gitSubcommand(ev.args);
-      visit(ev, sub, rest, cdDir, seg);
+      const dynEnv = Object.keys(persistDyn).filter((n) => !(n in se.inline)).map((n) => persistDyn[n]).concat((se.inlineDyn || []).map((d) => d.raw));
+      visit({ ...ev, env: env, dynEnv: dynEnv }, sub, rest, cdDir, seg);
     }
   }
 }
@@ -2634,6 +2623,11 @@ function dynamicRepoEnv(tokens) {
 }
 
 function segmentEnv(tokens) {
+  let env = ENV_MEMO.get(tokens);
+  if (env === undefined) { env = readSegmentEnv(tokens); ENV_MEMO.set(tokens, env); }
+  return env;
+}
+function readSegmentEnv(tokens) {
   try {
     const gi = tokens.findIndex((t) => !t.quotedOnly && t.text === 'git');
     if (gi >= 0) return { inline: forwardable(tokens.slice(0, gi)), persist: {}, inlineDyn: dynamicRepoEnv(tokens.slice(0, gi)) };
@@ -2993,8 +2987,8 @@ function scanCommand(cmd, depth, baseCwd) {
       }
     }
 
-    for (const ev of effectiveVerbs(tokens)) {
-      ev.env = gitEnv;
+    for (const reading of effectiveVerbs(tokens)) {
+      const ev = { ...reading, env: gitEnv };
 
       const aliasDef = shellDefinitionVerdict(tokens, ev, (c) => scanCommand(c, d + 1, lastCdDir), d, S.raw);
       if (aliasDef) return aliasDef;
@@ -3354,8 +3348,7 @@ function gitBackstopLines(cmd, d, heredocBodies, cwd) {
         if (ev.verb === 'find') { const fv = findExecVerdict(ev, d, cmd, heredocBodies, cwd, false); if (fv) return fv; continue; }
         if (ev.verb === 'parallel') { const pa = parallelVerdict(ev, d, cmd, heredocBodies, cwd, false); if (pa) return pa; continue; }
         if (ev.verb !== 'git') continue;
-        ev.env = benv;
-        const hit = gitVerdict(ev, d, cmd, heredocBodies, cwd, false);
+        const hit = gitVerdict({ ...ev, env: benv }, d, cmd, heredocBodies, cwd, false);
         if (hit) return hit;
       }
     }
@@ -3414,7 +3407,7 @@ function gitBackstop(cmd, d, heredocBodies, baseCwd) {
     if (/^["']/.test(trimmed)) variants.push(trimmed.replace(/^["']+/, ''));
     for (const v of variants) {
       if (d < TB.inlineDepth) {
-        const envPayload = extractEnvSPayload(v);
+        const envPayload = wrapperReadings(tokenize(v)).envPayload;
         if (envPayload) {
           const hit = gitBackstop(envPayload, d + 1, extractHeredocBodies(envPayload), cwd);
           if (hit) return hit;
@@ -3423,8 +3416,7 @@ function gitBackstop(cmd, d, heredocBodies, baseCwd) {
       }
       for (const ev of backstopVerbs(v)) {
         if (ev.verb === 'git') {
-          ev.env = benv;
-          const hit = gitVerdict(ev, d, cmd, heredocBodies, cwd, false);
+          const hit = gitVerdict({ ...ev, env: benv }, d, cmd, heredocBodies, cwd, false);
           if (hit) return hit;
         } else if (d < TB.inlineDepth && (ev.verb === 'eval' || TB.shellVerbs.has(ev.verb.toLowerCase()))) {
           const payload = ev.verb === 'eval' ? ev.args.map((t) => t.text).join(' ') : shellPayloadOf(ev);
@@ -3479,7 +3471,7 @@ function badExpansionAdvisory(session, bad) {
 }
 
 function decide(p, opts, event) {
-  try { return decideScan(p, opts, event); } finally { TOK_MEMO.clear(); SEG_MEMO.clear(); WRAPPER_MEMO.clear(); }
+  try { return decideScan(p, opts, event); } finally { TOK_MEMO.clear(); SEG_MEMO.clear(); WRAPPER_MEMO.clear(); ENV_MEMO.clear(); XARGS_MEMO.clear(); }
 }
 function decideScan(p, opts, event) {
   if (event !== 'PreToolUse' || !p || p.tool_name !== 'Bash') return null;

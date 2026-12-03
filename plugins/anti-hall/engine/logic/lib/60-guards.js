@@ -1615,8 +1615,8 @@ var tp = {
   // `ln -s <source> <link>`: a link made inside a protected folder or to a transcript (or to a folder that holds transcripts, or the folder
   // that holds the projects) is a way round this check: a later write through it reaches a transcript (the link does not exist yet when the
   // command is judged). A link to a memory folder, or a link made elsewhere to something else, is not.
-  linksTo: function (seg, pat) {
-    var parsed = tp.parts(seg);
+  linksTo: function (seg, pat, parsed) {
+    parsed = parsed || tp.parts(seg);
     if (parsed.overflow) return true;
     return parsed.cands.some(function (p) {
       if (p.plain.length < 2) return false;
@@ -1638,8 +1638,8 @@ var tp = {
   },
   // `cp`/`mv`/`rsync`/`ditto <sources> <folder>/` and `tar -x -C <folder>` / `unzip -d <folder>`: a file that lands IN a protected folder under
   // its own name. `w` is the last write the parser named in this command part: the destination.
-  dirDest: function (seg, w, pat) {
-    var parsed = tp.parts(seg);
+  dirDest: function (seg, w, pat, parsed) {
+    parsed = parsed || tp.parts(seg);
     if (parsed.overflow) return true;
     return parsed.cands.some(function (p) {
       var probe = w.abs + '/' + ah.cfg('transcript_protect.probe_name'), joined = [p.verb].concat(p.args).join(' ');
@@ -1882,7 +1882,11 @@ var tp = {
     if (!ah.cfg('transcript_protect.hints').some(function (h) { return low.indexOf(tp.fold(h)) >= 0; }) && !(cwd !== null && tp.insideRoot(cwd, pat))) return null;
     var sv = tp.shellVars(command), ws = wd.bashWrites(tp.bodies(command).shell, { cwd: cwd }), destr = new RegExp(ah.cfg('transcript_protect.destructive_re'), 'i'), i;
     var link = new RegExp(ah.cfg('transcript_protect.link_re'), 'i');
-    var lastSegs = [], lastWrites = [];
+    var lastSegs = [], lastWrites = [], parts = new Map();
+    function partsFor(seg) {
+      if (!parts.has(seg)) parts.set(seg, tp.parts(seg));
+      return parts.get(seg);
+    }
     for (i = 0; i < ws.length; i++) {
       var w = ws[i];
       if (w.abs === null) {
@@ -1893,11 +1897,11 @@ var tp = {
       var at = lastSegs.indexOf(w.seg);
       if (at < 0) { lastSegs.push(w.seg); lastWrites.push(w); } else lastWrites[at] = w;
       // `ln -s <transcript> /tmp/x && echo >> /tmp/x`: a link to a transcript is a way round this check (the link does not exist yet when the command is judged)
-      if (link.test(w.seg) && tp.linksTo(w.seg, pat)) return kinds.write;
+      if (link.test(w.seg) && tp.linksTo(w.seg, pat, partsFor(w.seg))) return kinds.write;
       if (destr.test(w.seg) && tp.isParent(w.abs, pat)) return kinds.remove;
     }
     // a file that lands IN a protected folder (`cp x <project folder>/`, `tar -x -C <folder>`): the destination folder is the last write named
-    for (i = 0; i < lastSegs.length; i++) if (tp.dirDest(lastSegs[i], lastWrites[i], pat)) return kinds.write;
+    for (i = 0; i < lastSegs.length; i++) if (tp.dirDest(lastSegs[i], lastWrites[i], pat, partsFor(lastSegs[i]))) return kinds.write;
     return tp.inlineHit(command, payload, pat) ? kinds.inline : null;
   },
   // the arguments (top-level, comma-separated, string-aware) of the call whose `(` is at `at`; null when the call never closes
