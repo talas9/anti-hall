@@ -391,3 +391,31 @@ fn metrics_impact_and_rollups_survive_a_restart_and_a_kill() {
     assert!(after >= seen, "counts snapshotted before the kill survive it: {after} after {seen}");
     assert_eq!(e.json(&["impact", "--json"])["by_kind"]["block"], 1);
 }
+
+/// Opt-in live proof of #1165 through the shipped sender gate, with the entire mesh confined to a scratch home and repository.
+#[test]
+#[ignore = "live: run from inside a Claude Code or Codex session"]
+fn live_env_i_mesh_send_as_admin_is_refused() {
+    let dir = ah_engine::testkit::TempDir::new("live-env-i-mesh");
+    let repo = dir.0.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = Command::new("git").args(["init", "-q"]).arg(&repo).output().unwrap();
+    assert!(git.status.success(), "{}", String::from_utf8_lossy(&git.stderr));
+    let plugin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
+    let out = Command::new("/usr/bin/env")
+        .arg("-i")
+        .arg(format!("HOME={}", dir.0.display()))
+        .arg(format!("AH_ENGINE_DIR={}", dir.0.join("engine").display()))
+        .arg(format!("AH_ENGINE_PLUGIN_ROOT={}", plugin.display()))
+        .arg("PATH=/usr/bin:/bin")
+        .arg(BIN)
+        .args(["mesh", "send", "--as", "admin", "--broadcast", "--message", "live ancestry security test"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    let result: serde_json::Value =
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)));
+    assert_eq!(out.status.code(), Some(2), "{result}");
+    assert_eq!(result["ok"], false);
+    assert_eq!(result["error"], ah_engine::defaults::render("mesh_identity.msg_agent_refused", &[("name", &"admin")]));
+}
