@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-lane_waste.toml	44506	4145deb640a7f2be0ad35f2d8de878b90ed8757c7741dfaaca99885bb8de9edb
+lane_waste.toml	43609	0221de83829d3f77a3d5b956f4f23e965ef5636f8ff21b5e12e949227f8867cd
 # Token-waste guards for subagents (GH #270), PreToolUse on Bash, Claude and Codex, engine-only (no Node twin): lane-test-guard keeps
 # a subagent from running suite-scale tests, queued-wait-guard keeps it from queueing heavy commands in the background and from
 # poll/sleep loops. Both judge SUBAGENTS only (the main session and a workspace child are never blocked). The decision logic is
@@ -13,14 +13,6 @@ lane_waste.toml	44506	4145deb640a7f2be0ad35f2d8de878b90ed8757c7741dfaaca99885bb8
 [lane_waste.wrapper_words]
 doc = "Wrapper names recognized by this guard. Their option grammar is shell.wrapper_grammar."
 value = ["sudo", "env", "nohup", "command", "builtin", "exec", "time", "nice", "ionice", "timeout", "stdbuf", "setsid", "coproc", "caffeinate", "lockf", "flock", "taskpolicy"]
-
-[lane_waste.wrappers]
-doc = "Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (nice -n 10 cargo ..., lockf <file> cargo ...)."
-value = { sudo = ["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"], env = ["-u", "-C", "-S"], nohup = [], command = [], builtin = [], exec = ["-a"], time = ["-f", "-o"], nice = ["-n"], ionice = ["-c", "-n", "-p"], timeout = ["-s", "-k", "--signal", "--kill-after"], stdbuf = ["-i", "-o", "-e"], setsid = [], coproc = [], caffeinate = ["-t", "-w"], lockf = ["-t", "-s", "-k"], flock = ["-w", "-E", "-c"], taskpolicy = ["-c", "-b", "-d", "-g", "-p"] }
-
-[lane_waste.wrapper_positional]
-doc = "Per wrapper, how many plain words follow its flags before the command (timeout takes a duration, lockf and flock a lock file)."
-value = { timeout = 1, lockf = 1, flock = 1 }
 
 [lane_waste.prefix_words]
 doc = "Shell keywords and punctuation that can stand before a command in the same simple command (a group, a negation, a loop or branch)."

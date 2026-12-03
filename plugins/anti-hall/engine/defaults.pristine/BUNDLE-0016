@@ -1223,7 +1223,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	131702	1b62d37509ad29d79bb79d38a26a29ba5547ec975f44bb358d8fa8b27a65662d
+task_guards.toml	131169	c7c06cb359d504c7a47afb066c7ebeb0fa832d9597a1853933f5c0b2d2cf73e5
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2242,12 +2242,8 @@ doc = "The words of the command an indirect runner runs that are placeholders fo
 value = ["{}"]
 
 [workdetect.indirect_exec_words]
-doc = "For a runner that runs a command per found file, the words after which that command starts: `find -exec CMD ... \\;`. A write verb is looked for only at the start of such a command (`find . -name cp` and `find . -iname '*.js' -exec sed -n 1p {} \\;` write nothing). A runner not listed here (`xargs`, `parallel`) starts its command after its own options (workdetect.indirect_option_args)."
+doc = "For a runner that runs a command per found file, the words after which that command starts: `find -exec CMD ... \\;`. A write verb is looked for only at the start of such a command (`find . -name cp` and `find . -iname '*.js' -exec sed -n 1p {} \\;` write nothing). A runner not listed here (`xargs`, `parallel`) starts its command after the options described by shell.wrapper_grammar."
 value = { find = ["-exec", "-execdir", "-ok", "-okdir"] }
-
-[workdetect.indirect_option_args]
-doc = "The options of `xargs`/`parallel` that take the NEXT word as their argument, so the command is not mistaken for it (`xargs -I {} cp {} dest`, `xargs -n 1 grep rm`). A glued form (`-I{}`, `--max-args=1`) is one word and needs no entry."
-value = { xargs = ["-I", "-J", "-L", "-n", "-P", "-s", "-E", "-a", "-d", "--max-args", "--max-procs", "--max-lines", "--delimiter", "--arg-file", "--eof"], parallel = ["-j", "-n", "-N", "-a", "-S", "--jobs", "--max-args", "--arg-file", "--sshlogin"] }
 
 [workdetect.indirect_write_flags]
 doc = "Words of an indirect runner that make it delete or change files it does not name: `find -delete`. The command counts as one unknown project file."

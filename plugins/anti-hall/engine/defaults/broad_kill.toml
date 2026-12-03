@@ -52,10 +52,6 @@ value = ["pgrep", "pidof", "pstree", "lsof", "fuser", "netstat", "ss", "ps"]
 doc = "Commands that run another command with arguments read from standard input."
 value = ["xargs"]
 
-[broad_kill.xargs_value_flags]
-doc = "Flags of xargs that take the next word as their value (so it is not the command it runs)."
-value = ["-I", "-i", "-n", "-L", "-l", "-P", "-d", "-E", "-e", "-s", "-a", "-R", "-S"]
-
 [broad_kill.flag_kill_commands]
 doc = "Commands that kill through a flag: per command, a regular expression (Rust syntax) for the flag word that makes it kill by file, port or image name (fuser -k, taskkill /IM). Blocked."
 value = { fuser = '^-[A-Za-z]*k[A-Za-z]*$', taskkill = '^/[Ii][Mm]$' }
@@ -63,14 +59,6 @@ value = { fuser = '^-[A-Za-z]*k[A-Za-z]*$', taskkill = '^/[Ii][Mm]$' }
 [broad_kill.wrapper_words]
 doc = "Wrapper names recognized by this guard. Their option grammar is shell.wrapper_grammar."
 value = ["sudo", "doas", "env", "nohup", "command", "builtin", "exec", "time", "nice", "ionice", "timeout", "stdbuf", "setsid", "caffeinate"]
-
-[broad_kill.wrappers]
-doc = "Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (sudo pkill, env X=1 killall, nohup pkill)."
-value = { sudo = ["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"], doas = ["-u", "-C"], env = ["-u", "-C", "-S"], nohup = [], command = [], builtin = [], exec = ["-a"], time = ["-f", "-o"], nice = ["-n"], ionice = ["-c", "-n", "-p"], timeout = ["-s", "-k"], stdbuf = ["-i", "-o", "-e"], setsid = [], caffeinate = ["-t", "-w"] }
-
-[broad_kill.wrapper_positional]
-doc = "Per wrapper, how many plain words follow its flags before the command (timeout takes a duration)."
-value = { timeout = 1, caffeinate = 0 }
 
 [broad_kill.prefix_words]
 doc = "Shell keywords and punctuation that can stand before a command in the same simple command (a group, a negation, a loop or branch)."
