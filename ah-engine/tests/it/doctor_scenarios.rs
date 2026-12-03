@@ -1935,3 +1935,78 @@ fn foreign_observer_hooks_are_info_and_a_blocking_gate_still_warns() {
     d.has("warn", &["foreign PreToolUse hook on Bash", "codex", "stop-review-gate-hook.mjs"]);
     assert!(!d.text.lines().any(|l| l.starts_with("  ⚠️ ") && l.contains("emit-event.cjs")), "the observer is never a warning\n{}", d.text);
 }
+
+/// GH #1152: a shared-library load failure leaves a usable repair path on both hosts and keeps risky calls held.
+#[test]
+fn broken_shared_library_keeps_repair_and_reads_available_once_per_session() {
+    for host in ["claude", "codex"] {
+        let mut sc = Sc::new();
+        sc.own_plugin();
+        sc.stub_engine("0.1.0");
+        symlink(crate::common::launcher_bin(), sc.state().join("bin/ah-hook")).unwrap();
+        fs::write(sc.plugin.join("engine/logic/lib/00-core.js"), "function (((\n").unwrap();
+        let hook = |tool: &str, input: serde_json::Value, session: &str| {
+            let payload = serde_json::json!({"session_id": session, "cwd": sc.cwd, "tool_name": tool, "tool_input": input});
+            let mut c = Command::new(BIN);
+            c.args(["hook", "--event", "PreToolUse", "--host", host, "--tool", tool]);
+            sc.env(&mut c);
+            c.env("AH_ENGINE_DISPATCH_IN_PROCESS", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+            let mut child = c.spawn().unwrap();
+            child.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
+            let out = child.wait_with_output().unwrap();
+            Out { code: out.status.code().unwrap_or(-1), text: String::from_utf8_lossy(&out.stdout).into_owned(), err: String::from_utf8_lossy(&out.stderr).into_owned() }
+        };
+        let first = hook("Read", serde_json::json!({"file_path": sc.cwd.join("AGENTS.md")}), "broken-lib");
+        assert_eq!(first.code, 0, "{host}: {} {}", first.text, first.err);
+        let notice = format!("{}{}", first.text, first.err);
+        assert_eq!(notice.matches("guard scripts failed to load").count(), 1, "{host}: {notice}");
+        assert!(notice.contains("00-core.js") && notice.contains("ah-engine doctor --repair"), "{notice}");
+        for (tool, input) in [
+            ("Read", serde_json::json!({"file_path": sc.cwd.join("AGENTS.md")})),
+            ("Grep", serde_json::json!({"pattern": "guard"})),
+            ("Glob", serde_json::json!({"pattern": "*.md"})),
+            ("Bash", serde_json::json!({"command": "git status --short"})),
+            ("Bash", serde_json::json!({"command": "ah-engine doctor --repair"})),
+            ("Bash", serde_json::json!({"command": "ah-hook doctor --repair"})),
+        ] {
+            let shown = input.to_string();
+            let out = hook(tool, input, "broken-lib");
+            assert_eq!(out.code, 0, "{host} {tool} {shown}: {} {}", out.text, out.err);
+            assert!(!format!("{}{}", out.text, out.err).contains("guard scripts failed to load"));
+        }
+        for command in ["git push --force origin dev", "rm -rf /tmp/example", "ah-engine doctor --repair; git push --force origin dev"] {
+            let out = hook("Bash", serde_json::json!({"command": command}), "broken-lib");
+            assert_eq!(out.code, 2, "{host} {command}: {} {}", out.text, out.err);
+            assert!(!format!("{}{}", out.text, out.err).contains("guard scripts failed to load"));
+        }
+        let events = fs::read_to_string(sc.state().join(ah_engine::defaults::text("files.log"))).unwrap();
+        assert_eq!(events.lines().filter(|l| l.contains("\tscript_load_error\t")).count(), 1, "{events}");
+        let diagnostic = sc.doctor(&[]);
+        assert_eq!(diagnostic.code, 1, "the doctor runs and diagnoses the broken guards: {} {}", diagnostic.text, diagnostic.err);
+        assert_eq!(diagnostic.text.matches("guard scripts failed to load").count(), 1, "{}", diagnostic.text);
+        assert_eq!(diagnostic.text.matches("00-core.js").count(), 1, "the load error is aggregated across the doctor's self-tests: {}", diagnostic.text);
+        diagnostic.has("warn", &["guard scripts failed to load", "00-core.js", "ah-engine doctor --repair"]);
+        let shell = sc.shell();
+        assert_eq!(shell.code, 0, "{} {}", shell.text, shell.err);
+        let next = hook("Read", serde_json::json!({"file_path": "AGENTS.md"}), "another-session");
+        assert_eq!(next.code, 0, "{} {}", next.text, next.err);
+        assert_eq!(format!("{}{}", next.text, next.err).matches("guard scripts failed to load").count(), 1);
+        let risky_first = hook("Bash", serde_json::json!({"command": "git push --force origin dev"}), "risky-first-session");
+        assert_eq!(risky_first.code, 2, "{} {}", risky_first.text, risky_first.err);
+        assert_eq!(format!("{}{}", risky_first.text, risky_first.err).matches("guard scripts failed to load").count(), 1);
+        // The first failing guard is configured open, while a later one still holds the call. Its sole notice must survive
+        // the dispatcher's blocked-output combination, which normally drops ordinary advisories.
+        let config = sc.plugin.join("engine/defaults/script.toml");
+        let original = fs::read_to_string(&config).unwrap();
+        let open_first = original.replace("git = \"closed\"", "git = \"open\"")
+            .replace("compact-declaration-guard = \"closed\"", "compact-declaration-guard = \"open\"");
+        assert_ne!(open_first, original);
+        fs::write(config, open_first).unwrap();
+        for (attempt, expected_notices) in [(0, 1), (1, 0)] {
+            let out = hook("Bash", serde_json::json!({"command": "git push --force origin dev"}), "open-first-session");
+            assert_eq!(out.code, 2, "{host}, attempt {attempt}: {} {}", out.text, out.err);
+            assert_eq!(format!("{}{}", out.text, out.err).matches("guard scripts failed to load").count(), expected_notices,
+                "{host}, attempt {attempt}: {} {}", out.text, out.err);
+        }
+    }
+}

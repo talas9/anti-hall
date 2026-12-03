@@ -364,6 +364,9 @@ pub fn daemon_section(doc: &mut Doc) {
         doc.warnl(defaults::render("doctor_msg.daemon_non_live_serve", &[("pid", &pid), ("sock", &socket.display())]));
     }
     doc.infol(health::starts::doctor_line());
+    if let Some(event) = health::events().into_iter().rev().find(|e| e.kind == defaults::text("script.load_error_kind")) {
+        doc.warnl(defaults::render("script.msg_load_doctor", &[("why", &event.detail)]));
+    }
     if let Some(left) = health::crashloop_remaining() {
         let reason = health::read_json("failure").and_then(|f| f["reason"].as_str().map(str::to_string)).unwrap_or_default();
         doc.bad(defaults::render("doctor_msg.crashloop", &[("secs", &(left.as_secs() + 1)), ("reason", &reason)]));
