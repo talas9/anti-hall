@@ -1263,6 +1263,14 @@ fn ingest_pending(inv: &Inv, p: &Plan, entry: &wal::Open, at: &dyn Fn(&str)) -> 
     ingest_normalized_raw(inv, p, &entry.raw, normalized.as_deref(), at)
 }
 
+/// A recorded harness envelope the peek decoder reads as a successful answer (no messages, or an empty list): processed as an
+/// empty batch, never quarantined as unparseable. A host refusal or unreadable bytes still decode to `None` and quarantine.
+fn valid_empty_envelope(entry: &wal::Open) -> bool {
+    let Some(name) = entry.harness.as_deref() else { return false };
+    let registry = crate::harness::load::current_readonly();
+    registry.get(name).is_some_and(|h| normalized_pull_raw_for(Some(h), &entry.raw).is_some())
+}
+
 fn capture_native(p: &Plan, raw: &str, now: i64, worktree: &str) -> wal::Capture {
     let producer = p.native_harness.as_ref().filter(|h| h.name == defaults::text("mesh_write.native_harness")).map(|h| h.name.as_str());
     wal::capture_raw_for_harness(&p.wal, raw, now, Some(worktree), producer)
@@ -1275,7 +1283,7 @@ pub(crate) fn replay_pending(inv: &Inv, p: &Plan, at: &dyn Fn(&str)) -> Result<(
     for entry in &p.pending {
         let Ok(r) = ingest_pending(inv, p, entry, at) else { return Err(()) };
         let raw_t = js_trim(&entry.raw);
-        let empty = r.parsed == 0 && !raw_t.is_empty() && raw_t != defaults::text("mesh_write.empty_array");
+        let empty = r.parsed == 0 && !raw_t.is_empty() && raw_t != defaults::text("mesh_write.empty_array") && !valid_empty_envelope(entry);
         at("close:before");
         let closed = if empty {
             wal::close_batch(
@@ -1419,7 +1427,7 @@ fn replay_entries(inv: &Inv, p: &Plan, entries: &[(PathBuf, wal::Open)]) -> Resu
     for (file, b) in entries {
         let r = ingest_pending(inv, p, b, &|_| {})?;
         let raw_t = js_trim(&b.raw);
-        let empty = r.parsed == 0 && !raw_t.is_empty() && raw_t != defaults::text("mesh_write.empty_array");
+        let empty = r.parsed == 0 && !raw_t.is_empty() && raw_t != defaults::text("mesh_write.empty_array") && !valid_empty_envelope(b);
         let closed = if empty {
             wal::close_batch(
                 file,
@@ -1863,6 +1871,43 @@ mod tests {
             write_descriptor(&inv, &p.id, &p.ensured).unwrap();
             assert!(!pull_locked(&inv, &p).res.ok, "{raw}");
             assert!(wal::pending(&p.wal).unwrap().is_empty());
+            assert!(p.store.reader().last_messages(&p.id, 10).unwrap().is_empty());
+        }
+    }
+
+    /// A recorded Orca envelope that is VALID but empty (an empty list, no `messages` key) closes as done: it is processed as empty,
+    /// never quarantined as unparseable. A host refusal still quarantines.
+    #[test]
+    fn orca_replay_processes_a_valid_empty_envelope_and_still_quarantines_a_host_refusal() {
+        if !crate::testorca::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
+        for pending in [false, true] {
+            let mut inv = count_inv(&format!("empty-envelope-{pending}"), "orca", "#!/bin/sh\nexit 9\n");
+            inv.env.insert("ORCA_TERMINAL_HANDLE".into(), "empty-reader".into());
+            let mut p = message_plan(&inv);
+            let empties = [r#"{"ok":true,"result":{"messages":[]}}"#, r#"{"ok":true,"result":{}}"#, r#"{"ok":true}"#];
+            for raw in empties.iter().copied().chain([r#"{"ok":false,"error":{"code":"runtime_unavailable"}}"#]) {
+                assert!(matches!(capture_native(&p, raw, 1, &inv.cwd), wal::Capture::Wal(_)), "{raw}");
+            }
+            p.pending = wal::pending(&p.wal).unwrap();
+            assert_eq!(p.pending.len(), 4);
+            if pending {
+                replay_pending(&inv, &p, &|_| {}).unwrap();
+            } else {
+                replay_entries(&inv, &p, &p.pending.iter().cloned().map(|b| (p.wal.clone(), b)).collect::<Vec<_>>()).unwrap();
+            }
+            assert!(wal::pending(&p.wal).unwrap().is_empty());
+            let closes: Vec<String> = std::fs::read_to_string(&p.wal)
+                .unwrap()
+                .lines()
+                .filter(|l| l.contains(defaults::text("mesh_write.wal_done")) || l.contains(defaults::text("mesh_write.wal_quarantine")))
+                .map(str::to_string)
+                .collect();
+            assert_eq!(closes.len(), 4, "{closes:?}");
+            let quarantined = |l: &String| l.contains(defaults::text("mesh_write.wal_reason_unparseable"));
+            assert!(closes[..3].iter().all(|l| !quarantined(l)), "valid empty envelopes close done: {closes:?}");
+            assert!(closes[3..].iter().all(quarantined), "a host refusal quarantines: {closes:?}");
             assert!(p.store.reader().last_messages(&p.id, 10).unwrap().is_empty());
         }
     }
