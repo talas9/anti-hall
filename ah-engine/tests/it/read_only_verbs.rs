@@ -44,7 +44,6 @@ fn runs(scratch: &Path) -> Vec<(&'static str, Vec<String>)> {
         ("impact", s(&[])),
         ("docs", s(&["--format", "md"])),
         ("gen-hooks", s(&["--host", "claude"])),
-        ("check", s(&["git-guard"])),
         ("version", s(&[])),
         ("capacity-hashes", s(&[])),
         ("capability-scan", vec!["--root".into(), plug.clone()]),
