@@ -705,7 +705,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	13476	507e55571887581b47aa5aa03c303c0c5c61e0b5b63a3351844ae7372030c4e1
+harness/orca.toml	13576	627b019a26d44b5309e34759e8e9cdad02408c9da99a9d8e611cd2d369b42653
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships INACTIVE (`active = false`); an owner opts in through the trusted override (live harness run: Orca 1.4.287, 2026-12-03).
 # Evidence: harness-adapter-orca-findings.md (LIVE = Orca 1.4.285; SRC = orca-src @ 1.4.214).
@@ -804,7 +804,7 @@ parse = { format = "json", ok_when = "ok", rows = "result.worktree" }
 [ops."workspace.list"]
 argv = ["worktree", "list", "--repo", "{repo?}", "--limit", "{limit?}", "--json"]
 timeout_ms = 10000
-parse = { format = "json", ok_when = "ok", rows = "result.worktrees[]", map = "record", truncated = "result.truncated" }
+parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.worktrees[]", map = "record", truncated = "result.truncated" }
 
 [ops."workspace.info"]
 target = "{id}"
@@ -848,7 +848,7 @@ unavailable = true
 [ops."agent.list"]
 argv = ["agent", "list", "--worktree", "{worktree?}", "--state", "{state?}", "--json"]
 timeout_ms = 5000
-parse = { format = "json", ok_when = "ok", rows = "result.agents[]", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
+parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.agents[]", map = { session_id = "orcaSessionId", kind = "kind", agent = "agent", state = "state", worktree_id = "worktreeId", repo = "repo", pane_key = "paneKey", title = "title", updated_at = "updatedAt" } }
 # LIVE: works from the daemon with no Orca identity.
 
 # --- messaging ---
@@ -864,7 +864,7 @@ parse = { format = "json", ok_when = "ok", rows = "result.agents[]", map = { ses
 target = "{mailbox}"
 argv = ["orchestration", "check", "--peek", "--terminal", "{mailbox}", "--json"]
 timeout_ms = 10000
-parse = { format = "json", ok_when = "ok", rows = "result.messages[]", map = { id = "id", type = "type", kind = "type", from = "from", to = "to", subject = "subject", body = "body", message = "body", priority = "priority", for_item = "forItem", payload = "payload" } }
+parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { id = "id", type = "type", kind = "type", from = "from", to = "to", subject = "subject", body = "body", message = "body", priority = "priority", for_item = "forItem", payload = "payload" } }
 
 [ops."msg.count"]
 derive = { op = "msg.peek", count_rows = true }
@@ -875,7 +875,7 @@ argv = ["orchestration", "check", "--peek", "--wait", "--timeout-ms", "{timeout_
 defaults = { timeout_ms = 120000 }
 wait = { arg = "timeout_ms", unit_ms = 1 }   # the call timeout covers the host wait plus harness.wait_margin_ms
 # FUTURE (not read by the engine yet, so not a field): stderr lines with JSON key _keepalive are keepalives (one every 15 s)
-parse = { format = "json", ok_when = "ok", rows = "result.messages[]", map = "msg.peek", timed_out = "result.timedOut" }
+parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = "msg.peek", timed_out = "result.timedOut" }
 # LIVE: --peek --wait with a 2 s timeout returned ok (empty). The SRC code peek_wait_unsupported exists -> map to unsupported.
 
 [ops."msg.take"]
@@ -900,7 +900,7 @@ parse = { format = "json", ok_when = "ok", warnings = "warnings[]", held_when_wa
 
 [ops."probe.capabilities"]
 argv = ["agent-context", "--json"]
-parse = { format = "json", rows = "commands[]", map = { path = "path", usage = "usage", flags = "flags" } }
+parse = { format = "json", strict_rows = true, rows = "commands[]", map = { path = "path", usage = "usage", flags = "flags" } }
 
 # ---------------- errors ----------------
 [[errors]]

@@ -158,7 +158,11 @@ pub fn parse(f: &File, p: &Parse, stdout: &str) -> Result<Parsed, String> {
     match p.format {
         Format::Json => {
             let doc: Value = serde_json::from_str(stdout.trim()).map_err(|e| e.to_string())?;
-            let rows = p.rows.as_deref().map(|r| at_checked(&doc, r)).transpose()?.unwrap_or_default();
+            let rows = match p.rows.as_deref() {
+                Some(r) if p.strict_rows => at_checked(&doc, r)?,
+                Some(r) => at(&doc, r),
+                None => Vec::new(),
+            };
             Ok(finish(f, p, doc, rows))
         }
         Format::Jsonl => {
@@ -207,7 +211,7 @@ mod tests {
     #[test]
     fn a_present_non_list_rows_field_is_malformed_while_missing_or_empty_is_an_empty_answer() {
         crate::defaults::init().unwrap();
-        let json: Parse = toml::from_str("format = \"json\"\nrows = \"result.messages[]\"").unwrap();
+        let json: Parse = toml::from_str("format = \"json\"\nstrict_rows = true\nrows = \"result.messages[]\"").unwrap();
         for bad in [r#"{"result":{"messages":{"id":1}}}"#, r#"{"result":{"messages":"x"}}"#, r#"{"result":{"messages":3}}"#, r#"{"result":{"messages":null}}"#] {
             assert!(parse(&file(), &json, bad).is_err(), "{bad}");
         }
@@ -215,6 +219,25 @@ mod tests {
             assert!(parse(&file(), &json, empty).unwrap().rows.is_empty(), "{empty}");
         }
         assert_eq!(parse(&file(), &json, r#"{"result":{"messages":[{"id":1}]}}"#).unwrap().rows.len(), 1);
+    }
+
+    #[test]
+    fn without_strict_rows_a_non_list_rows_field_is_zero_rows_as_before() {
+        crate::defaults::init().unwrap();
+        let lenient: Parse = toml::from_str("format = \"json\"\nrows = \"[]|workspaces[]|children[]\"").unwrap();
+        for doc in [r#"{"workspaces":null}"#, r#"{"workspaces":{"id":1}}"#, r#"{"workspaces":"x"}"#] {
+            assert!(parse(&file(), &lenient, doc).unwrap().rows.is_empty(), "{doc}");
+        }
+    }
+
+    #[test]
+    fn the_shipped_devswarm_workspace_list_reads_null_workspaces_as_ok_like_dev() {
+        crate::defaults::init().unwrap();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/anti-hall/engine/defaults/harness/devswarm.toml");
+        let f: File = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let p = f.ops.get("workspace.list").and_then(|o| o.parse.as_ref()).unwrap();
+        let out = parse(&f, p, r#"{"workspaces":null}"#).expect("a null workspaces field is an empty answer, as on dev");
+        assert!(out.rows.is_empty());
     }
 
     #[test]
