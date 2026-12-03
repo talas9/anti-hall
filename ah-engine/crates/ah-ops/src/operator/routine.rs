@@ -365,14 +365,19 @@ fn resolve_target() -> Target {
     let state = paths::dir();
     let bin_dir = state.join(t("rollback.bin_dir"));
     let home = defaults::env_var("home").unwrap_or_default();
-    let mut roots: Vec<PathBuf> = std::env::var(t("routine.env_roots"))
-        .ok()
-        .filter(|s| !s.is_empty())
-        .map(|s| s.split(':').filter(|p| !p.is_empty()).map(PathBuf::from).collect())
-        .unwrap_or_default();
+    let explicit = std::env::var(t("routine.env_roots")).ok();
+    let primary = std::env::var_os(t("routine.env_primary_root")).map(PathBuf::from).or_else(defaults::root);
+    let (roots, unresolved) = resolve_roots(&home, explicit.as_deref(), primary);
+    Target { engine: bin_dir.join(t("rollback.bin_name")), hook: bin_dir.join(t("rollback.client")), state, bin_dir, roots, unresolved }
+}
+
+/// Replace only the runtime's own root during automatic discovery. Explicit root lists retain priority.
+fn resolve_roots(home: &str, explicit: Option<&str>, primary: Option<PathBuf>) -> (Vec<PathBuf>, Vec<String>) {
+    let mut roots: Vec<PathBuf> =
+        explicit.filter(|s| !s.is_empty()).map(|s| s.split(':').filter(|p| !p.is_empty()).map(PathBuf::from).collect()).unwrap_or_default();
     let mut unresolved = Vec::new();
     if roots.is_empty() {
-        let (live, bad) = roots_of_live_hooks(&home);
+        let (live, bad) = roots_of_live_hooks(home);
         unresolved = bad;
         for r in live {
             if r.join(t("routine.tree_marker")).is_file() {
@@ -381,10 +386,10 @@ fn resolve_target() -> Target {
                 unresolved.push(r.display().to_string());
             }
         }
-        roots.extend(defaults::root());
-        roots.extend(roots_of_installed(&home));
+        roots.extend(primary);
+        roots.extend(roots_of_installed(home));
         roots.extend(
-            defaults::list("routine.default_roots").iter().map(|r| PathBuf::from(fill_home(r, &home))).filter(|r| r.join(t("routine.tree_marker")).is_file()),
+            defaults::list("routine.default_roots").iter().map(|r| PathBuf::from(fill_home(r, home))).filter(|r| r.join(t("routine.tree_marker")).is_file()),
         );
     }
     let mut seen = Vec::new();
@@ -394,7 +399,7 @@ fn resolve_target() -> Target {
         seen.push(key);
         fresh && r.join(t("routine.tree_marker")).is_file()
     });
-    Target { engine: bin_dir.join(t("rollback.bin_name")), hook: bin_dir.join(t("rollback.client")), state, bin_dir, roots, unresolved }
+    (roots, unresolved)
 }
 
 fn sha_of(p: &Path) -> Option<String> {
@@ -462,8 +467,13 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
 
 // ---- file sync with a journal ---------------------------------------------------------------------------------------------
 
+enum Stage {
+    Replace(PathBuf),
+    Retire(PathBuf),
+}
+
 struct Staged {
-    tmp: PathBuf,
+    action: Stage,
     dst: PathBuf,
 }
 
@@ -480,7 +490,7 @@ fn tree_files(src: &Path) -> Vec<PathBuf> {
                 if !skip_dirs.contains(&name.as_str()) {
                     walk(base, &p, out, skip_dirs);
                 }
-            } else if ft.is_file()
+            } else if (ft.is_file() || ft.is_symlink())
                 && let Ok(rel) = p.strip_prefix(base)
             {
                 out.push(rel.to_path_buf());
@@ -514,7 +524,174 @@ fn defaults_files(src: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Paths that can contain owner configuration. Unchanged previous defaults are upgraded with the release.
+fn owner_path(rel: &Path) -> bool {
+    defaults::list("updater.owner_paths").iter().any(|p| rel.starts_with(p))
+}
+
+/// True only when an editable defaults file still contains the previous release's shipped bytes.
+/// Read the old manifest before staging replaces pristine files. Unknown files and symbolic links are owner data.
+pub(super) fn unchanged_default(root: &Path, rel: &Path) -> bool {
+    let Ok(relative) = rel.strip_prefix(crate::bootstrap::DEFAULTS_DIR) else { return false };
+    let path = root.join(rel);
+    if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let Ok(bytes) = std::fs::read(&path) else { return false };
+    if let Some(manifest) = defaults::Manifest::load(root) {
+        return manifest.matches(&relative.to_string_lossy(), &bytes);
+    }
+    std::fs::read(root.join(crate::bootstrap::PRISTINE_DIR).join(relative)).is_ok_and(|previous| previous == bytes)
+}
+
+fn preserve_owner(root: &Path, rel: &Path) -> bool {
+    owner_path(rel) && std::fs::symlink_metadata(root.join(rel)).is_ok() && !unchanged_default(root, rel)
+}
+
+/// Paths outside release ownership, explicit keeps and edited configuration remain owner data.
+pub(super) fn owner_data(root: &Path, rel: &Path) -> bool {
+    !defaults::list("routine.release_owned_trees").iter().any(|p| rel.starts_with(p))
+        || defaults::list("routine.tree_skip_substrings").iter().any(|s| rel.to_string_lossy().contains(s))
+        || defaults::list("routine.sweep_keep").iter().any(|p| rel.starts_with(p))
+        || rel.components().any(|part| defaults::list("routine.tree_skip_dirs").iter().any(|skip| part.as_os_str() == *skip))
+        || preserve_owner(root, rel)
+}
+
+/// Inventory the release-owned trees strictly: a failed read is a failed verification, never an empty inventory.
+fn release_files(root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    ah_core::release_inventory::scan_paths(root)
+}
+
+fn extra_files(src: &Path, root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let shipped: std::collections::HashSet<_> = release_files(src)?.into_iter().collect();
+    Ok(release_files(root)?.into_iter().filter(|p| !shipped.contains(p) && !preserve_owner(root, p)).collect())
+}
+
+/// Dropped files are journaled and moved outside the live tree. Retired copies survive deploy pruning.
+fn stage_extras(src: &Path, root: &Path, state: &Path, journal: &mut Journal, staged: &mut Vec<Staged>) -> Result<usize, String> {
+    let mut extras = extra_files(src, root).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &root.display()), ("why", &e)]))?;
+    // Retire a directory as a unit when the release replaces it with a file. This also
+    // retains owner files within that directory without following any symbolic links.
+    for rel in tree_files(src) {
+        if std::fs::symlink_metadata(root.join(&rel)).is_ok_and(|meta| meta.is_dir()) && !preserve_owner(root, &rel) {
+            extras.retain(|extra| !extra.starts_with(&rel));
+            extras.push(rel);
+        }
+    }
+    let retired_root = sweep::retired_root(state, now_s(), &sweep::root_label(root));
+    for rel in &extras {
+        let dst = root.join(rel);
+        journal.save_file(&dst).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &dst.display()), ("why", &e)]))?;
+        let retired = retired_root.join(rel);
+        staged.push(Staged { action: Stage::Retire(retired), dst });
+    }
+    Ok(extras.len())
+}
+
+/// Shared inventory verification for the install routine and the version-pinned cache publisher.
+pub(super) fn verify_tree(tree: &Path, root: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    match extra_files(tree, root) {
+        Ok(extras) => {
+            for rel in extras {
+                problems.push(defaults::render("routine.problem_extra", &[("path", &root.join(rel).display())]));
+            }
+        }
+        Err(e) => problems.push(defaults::render("routine.problem_inventory", &[("root", &root.display()), ("why", &e)])),
+    }
+    for rel in tree_files(tree).into_iter().filter(|rel| !preserve_owner(root, rel)) {
+        if !same_file(&tree.join(&rel), &root.join(&rel)) {
+            problems.push(defaults::render("routine.problem_changed", &[("path", &root.join(rel).display())]));
+        }
+    }
+    problems
+}
+
+/// Compare the full release inventory, including extra installed files, and run the installed binary's doctor for every root.
+fn verify_installed(tg: &Target, tree: Option<&Path>, scratch: &Path, home: &str, skipped: &mut usize, log: &mut Log) -> Vec<String> {
+    let mut problems = Vec::new();
+    for root in &tg.roots {
+        if let Some(tree) = tree {
+            problems.extend(verify_tree(tree, root));
+        }
+        let check_file = root.join(ah_core::bootstrap::INSTALL_CHECK_FILE);
+        let contract = (|| -> std::io::Result<Option<String>> {
+            let entry = match std::fs::symlink_metadata(&check_file) {
+                Ok(entry) => entry,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    let inventory = root.join(ah_core::release_inventory::relative_path());
+                    let entry = match std::fs::symlink_metadata(&inventory) {
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                        Err(error) => return Err(error),
+                        Ok(entry) => entry,
+                    };
+                    let regular = entry.is_file() || entry.file_type().is_symlink() && std::fs::metadata(&inventory).is_ok_and(|target| target.is_file());
+                    if !regular {
+                        return Err(std::io::ErrorKind::InvalidData.into());
+                    }
+                    if ah_core::release_inventory::read(root)?.iter().any(|file| file == ah_core::bootstrap::INSTALL_CHECK_FILE) {
+                        return Err(error);
+                    }
+                    return Ok(None);
+                }
+                Err(error) => return Err(error),
+            };
+            let regular = entry.is_file() || entry.file_type().is_symlink() && std::fs::metadata(&check_file).is_ok_and(|target| target.is_file());
+            if !regular {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            std::fs::read_to_string(&check_file).map(Some)
+        })();
+        let text = match contract {
+            Ok(Some(text)) => text,
+            Ok(None) => {
+                *skipped += 1;
+                log.say(defaults::render("routine.line_doctor_skipped", &[("root", &root.display())]));
+                continue;
+            }
+            Err(error) => {
+                problems.push(defaults::render("routine.problem_doctor", &[("root", &root.display()), ("out", &error)]));
+                continue;
+            }
+        };
+        let release_args = text.parse::<toml::Table>().map_err(|e| e.to_string()).and_then(|config| {
+            config
+                .get("routine")
+                .and_then(|value| value.get("doctor_args"))
+                .and_then(|value| value.get("value"))
+                .and_then(toml::Value::as_array)
+                .and_then(|args| args.iter().map(|value| value.as_str().map(str::to_string)).collect::<Option<Vec<_>>>())
+                .filter(|args| !args.is_empty())
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData).to_string())
+        });
+        let args: Vec<String> = match release_args {
+            Ok(args) => args.into_iter().map(|a| a.replace(t("routine.root_token"), &root.display().to_string())).collect(),
+            Err(out) => {
+                problems.push(defaults::render("routine.problem_doctor", &[("root", &root.display()), ("out", &out)]));
+                continue;
+            }
+        };
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let envs = vec![
+            (defaults::env_name("home").to_string(), home.to_string()),
+            (defaults::env_name("dir").to_string(), tg.state.display().to_string()),
+            (defaults::env_name("plugin_root").to_string(), root.display().to_string()),
+        ];
+        let doctor = run(&tg.engine, &args, &envs, defaults::secs("routine.doctor_timeout_s"), scratch, None);
+        if doctor.code != Some(0) {
+            problems.push(defaults::render("routine.problem_doctor", &[("root", &root.display()), ("out", &doctor.out)]));
+        }
+    }
+    problems
+}
+
 fn same_file(a: &Path, b: &Path) -> bool {
+    if std::fs::symlink_metadata(a).is_ok_and(|m| m.file_type().is_symlink()) {
+        return std::fs::read_link(a).ok().is_some_and(|target| std::fs::read_link(b).ok().as_ref() == Some(&target));
+    }
+    if std::fs::symlink_metadata(b).is_ok_and(|m| m.file_type().is_symlink()) {
+        return false;
+    }
     std::fs::read(a).ok().is_some_and(|x| std::fs::read(b).ok().as_ref() == Some(&x))
 }
 
@@ -524,8 +701,29 @@ fn stage_copy(src: &Path, dst: &Path) -> std::io::Result<PathBuf> {
     if let Some(dir) = dst.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::copy(src, &tmp)?;
+    if std::fs::symlink_metadata(&tmp).is_ok() {
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, tmp.display().to_string()));
+    }
+    copy_entry(src, &tmp)?;
     Ok(tmp)
+}
+
+/// Copy a saved entry without following symbolic links, including retained directories.
+fn copy_entry(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let kind = std::fs::symlink_metadata(src)?.file_type();
+    if kind.is_symlink() {
+        std::os::unix::fs::symlink(std::fs::read_link(src)?, dst)?;
+    } else if kind.is_dir() {
+        std::fs::create_dir(dst)?;
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            copy_entry(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        std::fs::set_permissions(dst, std::fs::metadata(src)?.permissions())?;
+    } else {
+        std::fs::copy(src, dst)?;
+    }
+    Ok(())
 }
 
 /// The journal of one install: where replaced files were saved. Written before the first rename so an interrupted install can be rolled back.
@@ -537,11 +735,11 @@ struct Journal {
 impl Journal {
     fn save_file(&mut self, dst: &Path) -> std::io::Result<()> {
         let n = self.entries.len();
-        if dst.exists() {
+        if std::fs::symlink_metadata(dst).is_ok() {
             let backup = self.dir.join(t("routine.files_dir")).join(n.to_string());
             std::fs::create_dir_all(&backup)?;
             let b = backup.join(dst.file_name().unwrap_or_default());
-            std::fs::copy(dst, &b)?;
+            copy_entry(dst, &b)?;
             self.entries.push(json!({"dst": dst.display().to_string(), "backup": b.display().to_string()}));
         } else {
             self.entries.push(json!({"dst": dst.display().to_string(), "backup": Value::Null}));
@@ -552,7 +750,10 @@ impl Journal {
     fn write(&self, head: &Value) -> std::io::Result<()> {
         let mut v = head.clone();
         v["entries"] = Value::Array(self.entries.clone());
-        write_atomic(&self.dir.join(t("routine.manifest_file")), &serde_json::to_string_pretty(&v).unwrap_or_default())
+        let path = self.dir.join(t("routine.manifest_file"));
+        write_atomic(&path, &serde_json::to_string_pretty(&v).unwrap_or_default())?;
+        std::fs::File::open(path)?.sync_all()?;
+        std::fs::File::open(&self.dir)?.sync_all()
     }
 }
 
@@ -561,27 +762,60 @@ fn stage_tree(src: &Path, dst_root: &Path, files: &[PathBuf], j: &mut Journal, o
     let mut n = 0;
     for rel in files {
         let (from, to) = (src.join(rel), dst_root.join(rel));
-        if to.is_file() && same_file(&from, &to) {
+        let linked = rel
+            .parent()
+            .into_iter()
+            .flat_map(Path::ancestors)
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| dst_root.join(p))
+            .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()));
+        if let Some(link) = linked {
+            if owner_path(rel) {
+                continue;
+            }
+            return Err(defaults::render("routine.msg_stage_failed", &[("path", &to.display()), ("why", &link.display())]));
+        }
+        if preserve_owner(dst_root, rel) {
             continue;
         }
-        j.save_file(&to).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &to.display()), ("why", &e)]))?;
-        let tmp = stage_copy(&from, &to).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &to.display()), ("why", &e)]))?;
-        out.push(Staged { tmp, dst: to });
+        if same_file(&from, &to) {
+            continue;
+        }
+        if !out.iter().any(|entry| entry.dst == to && matches!(entry.action, Stage::Retire(_))) {
+            j.save_file(&to).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &to.display()), ("why", &e)]))?;
+        }
+        // Keep the staged file on the destination filesystem, above any old file
+        // that will become a directory. Commit creates the new parents after retiring it.
+        let parent = to.ancestors().skip(1).find(|path| path.is_dir()).ok_or_else(|| {
+            defaults::render("routine.msg_stage_failed", &[("path", &to.display()), ("why", &std::io::Error::from(std::io::ErrorKind::NotFound))])
+        })?;
+        let staged_name =
+            format!("{}{}{}", to.file_name().unwrap_or_default().to_string_lossy(), t("routine.stage_infix"), RUNS.fetch_add(1, Ordering::Relaxed));
+        let tmp =
+            stage_copy(&from, &parent.join(staged_name)).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &to.display()), ("why", &e)]))?;
+        out.push(Staged { action: Stage::Replace(tmp), dst: to });
         n += 1;
     }
     Ok(n)
 }
 
 fn commit(staged: &[Staged]) -> Result<(), String> {
-    for s in staged {
-        std::fs::rename(&s.tmp, &s.dst).map_err(|e| defaults::render("routine.msg_commit_failed", &[("path", &s.dst.display()), ("why", &e)]))?;
+    // Clear old shapes before creating the new ones. Every retired entry is moved aside.
+    for s in staged.iter().filter(|s| matches!(s.action, Stage::Retire(_))).chain(staged.iter().filter(|s| matches!(s.action, Stage::Replace(_)))) {
+        let result = match &s.action {
+            Stage::Replace(tmp) => s.dst.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::rename(tmp, &s.dst)),
+            Stage::Retire(retired) => sweep::move_aside(&s.dst, retired),
+        };
+        result.map_err(|e| defaults::render("routine.msg_commit_failed", &[("path", &s.dst.display()), ("why", &e)]))?;
     }
     Ok(())
 }
 
 fn unstage(staged: &[Staged]) {
     for s in staged {
-        crate::discard::harmless(std::fs::remove_file(&s.tmp)); // keep: our own temp file; absent is fine
+        if let Stage::Replace(tmp) = &s.action {
+            crate::discard::harmless(std::fs::remove_file(tmp)); // keep: our own temp file; absent is fine
+        }
     }
 }
 
@@ -767,7 +1001,9 @@ fn precheck(o: &Opts, src: &Source, tg: &Target, scratch: &Path, log: &mut Log) 
         if let Some(tree) = &src.tree {
             for rel in defaults_files(tree) {
                 let to = sim.join(&rel);
-                copy_ok &= to.parent().is_none_or(|p| std::fs::create_dir_all(p).is_ok()) && std::fs::copy(tree.join(&rel), &to).is_ok();
+                if !preserve_owner(root, &rel) {
+                    copy_ok &= to.parent().is_none_or(|p| std::fs::create_dir_all(p).is_ok()) && std::fs::copy(tree.join(&rel), &to).is_ok();
+                }
             }
         }
         if !copy_ok {
@@ -835,8 +1071,18 @@ fn guard_probe(tg: &Target, scratch: &Path) -> Option<String> {
     }
     let root = tg.roots.last()?;
     let payload = scratch.join(t("routine.probe_file"));
-    let body = defaults::fill(t("routine.probe_payload"), &[("cwd", &scratch.display())]);
-    std::fs::write(&payload, body).ok()?;
+    let body = (|| -> Result<Vec<u8>, serde_json::Error> {
+        let mut body: serde_json::Map<String, Value> = serde_json::from_str(t("routine.probe_payload"))?;
+        body.insert("cwd".to_string(), json!(scratch));
+        serde_json::to_vec(&body)
+    })();
+    let body = match body {
+        Ok(body) => body,
+        Err(error) => return Some(error.to_string()),
+    };
+    if let Err(error) = std::fs::write(&payload, body) {
+        return Some(error.to_string());
+    }
     let envs = vec![
         (defaults::env_name("home").to_string(), defaults::env_var("home").unwrap_or_default()),
         (defaults::env_name("dir").to_string(), tg.state.display().to_string()),
@@ -913,21 +1159,33 @@ fn restore(dir: &Path, tg: &Target, scratch: &Path, log: &mut Log) -> Result<usi
     if !stop_daemon() {
         return Err(t("routine.msg_stop_failed").to_string());
     }
+    let n = restore_files(dir, &m)?;
+    integrity_accept(tg, scratch);
+    log.say(defaults::render("routine.line_restored", &[("n", &n), ("dir", &dir.display())]));
+    Ok(n)
+}
+
+/// Restore the journal's plugin files and binaries together, including files dropped by the release.
+fn restore_files(dir: &Path, manifest: &Value) -> Result<usize, String> {
     let mut n = 0;
     let aside = dir.join(t("routine.added_dir"));
-    for e in m["entries"].as_array().into_iter().flatten().chain(m["bins"].as_array().into_iter().flatten()) {
+    for e in manifest["entries"].as_array().into_iter().flatten().rev().chain(manifest["bins"].as_array().into_iter().flatten()) {
         let Some(dst) = e["dst"].as_str().map(PathBuf::from) else { continue };
         match e["backup"].as_str().map(PathBuf::from) {
-            Some(b) if b.is_file() => {
+            Some(b) if std::fs::symlink_metadata(&b).is_ok() => {
+                if std::fs::symlink_metadata(&dst).is_ok_and(|m| m.is_dir()) || b.is_dir() && std::fs::symlink_metadata(&dst).is_ok() {
+                    let to = aside.join(format!("{}-{}", n, dst.file_name().unwrap_or_default().to_string_lossy()));
+                    sweep::move_aside(&dst, &to).map_err(|e| defaults::render("routine.msg_restore_failed", &[("path", &dst.display()), ("why", &e)]))?;
+                }
                 let tmp = stage_copy(&b, &dst).map_err(|e| defaults::render("routine.msg_restore_failed", &[("path", &dst.display()), ("why", &e)]))?;
-                if dst.is_file() {
+                if dst.is_file() && !std::fs::symlink_metadata(&tmp).is_ok_and(|m| m.file_type().is_symlink()) {
                     std::fs::set_permissions(&tmp, std::fs::metadata(&dst).map(|m| m.permissions()).unwrap_or_else(|_| PermissionsExt::from_mode(0o755))).ok();
                 }
                 std::fs::rename(&tmp, &dst).map_err(|e| defaults::render("routine.msg_restore_failed", &[("path", &dst.display()), ("why", &e)]))?;
                 n += 1;
             }
             Some(b) => return Err(defaults::render("routine.msg_backup_missing", &[("path", &b.display())])),
-            None if dst.is_file() => {
+            None if std::fs::symlink_metadata(&dst).is_ok() => {
                 std::fs::create_dir_all(&aside).map_err(|e| e.to_string())?;
                 let to = aside.join(format!("{}-{}", n, dst.file_name().unwrap_or_default().to_string_lossy()));
                 std::fs::rename(&dst, &to).map_err(|e| defaults::render("routine.msg_restore_failed", &[("path", &dst.display()), ("why", &e)]))?;
@@ -936,8 +1194,6 @@ fn restore(dir: &Path, tg: &Target, scratch: &Path, log: &mut Log) -> Result<usi
             None => {}
         }
     }
-    integrity_accept(tg, scratch);
-    log.say(defaults::render("routine.line_restored", &[("n", &n), ("dir", &dir.display())]));
     Ok(n)
 }
 
@@ -998,10 +1254,26 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
         log.say(defaults::render("routine.msg_no_deploy", &[("dir", &tg.state.join(t("routine.deploys_dir")).display())]));
         return (Done::Failed, json!({"action": "rollback"}));
     };
+    if !dir.is_dir() {
+        log.say(defaults::render("routine.msg_no_deploy", &[("dir", &dir.display())]));
+        return (Done::Failed, json!({"action": "rollback", "deploy": dir.display().to_string()}));
+    }
     log.say(defaults::render("routine.line_rollback_plan", &[("dir", &dir.display())]));
     if !o.yes {
         log.say(t("routine.line_dry").to_string());
         return (Done::Ok, json!({"action": "rollback", "dry_run": true, "deploy": dir.display().to_string()}));
+    }
+    // An explicitly identified install can be interrupted before it prepares its commit. No live files changed in that state.
+    if o.deploy.is_some() {
+        let manifest = dir.join(t("routine.manifest_file"));
+        let unprepared = match std::fs::read_to_string(&manifest) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => dir.is_dir(),
+            Ok(text) => serde_json::from_str::<Value>(&text).is_ok_and(|m| m["prepared"] == false),
+            _ => false,
+        };
+        if unprepared {
+            return (Done::Ok, json!({"action": "rollback", "deploy": dir.display().to_string(), "no_mutation": true}));
+        }
     }
     let hold = Hold::take(&tg);
     let started = health::now_ms();
@@ -1010,7 +1282,9 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
             drop(hold); // the guards must answer during the validation below: the hold makes every hook pass through
             let _ = start_daemon(&tg); // keep: validation below reports a daemon that did not come up
             let sha = sha_of(&tg.engine).unwrap_or_default();
-            let problems = validate(&tg, &sha, started, scratch);
+            let mut doctor_skipped = 0;
+            let mut problems = verify_installed(&tg, None, scratch, &defaults::env_var("home").unwrap_or_default(), &mut doctor_skipped, log);
+            problems.extend(validate(&tg, &sha, started, scratch));
             for pr in &problems {
                 log.say(defaults::render("routine.line_problem", &[("text", pr)]));
             }
@@ -1034,7 +1308,7 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
             }
             (
                 if problems.is_empty() { Done::Ok } else { Done::Failed },
-                json!({"action": "rollback", "deploy": dir.display().to_string(), "problems": problems, "sha": sha}),
+                json!({"action": "rollback", "deploy": dir.display().to_string(), "problems": problems, "sha": sha, "doctor_skipped": doctor_skipped}),
             )
         }
         Err(e) => {
@@ -1135,6 +1409,23 @@ fn install(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
     do_install(o, &src, &tg, &pre, &cur, same, new_built, scratch, log, head)
 }
 
+/// Allocate a transaction identity exclusively. Explicit paths resolve the existing parent before creating a new directory.
+fn create_deploy_dir(explicit: Option<&Path>, tg: &Target, ts: u64, sha: &str) -> std::io::Result<PathBuf> {
+    let dir = if let Some(path) = explicit {
+        if !path.is_absolute() || path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, path.display().to_string()));
+        }
+        let name = path.file_name().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, path.display().to_string()))?;
+        std::fs::canonicalize(path.parent().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, path.display().to_string()))?)?.join(name)
+    } else {
+        let parent = tg.state.join(t("routine.deploys_dir"));
+        std::fs::create_dir_all(&parent)?;
+        parent.join(format!("{ts:012}-{}", short(sha)))
+    };
+    std::fs::create_dir(&dir)?;
+    Ok(dir)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn do_install(
     o: &Opts,
@@ -1149,12 +1440,20 @@ fn do_install(
     head: Value,
 ) -> (Done, Value) {
     let ts = now_s();
-    let jdir = tg.state.join(t("routine.deploys_dir")).join(format!("{ts:012}-{}", short(&pre.sha)));
-    if let Err(e) = std::fs::create_dir_all(&jdir) {
+    let jdir = match create_deploy_dir(o.deploy.as_deref(), tg, ts, &pre.sha) {
+        Ok(dir) => dir,
+        Err(e) => {
+            log.say(defaults::render("routine.msg_stage_failed", &[("path", &o.deploy.as_deref().unwrap_or(&tg.state).display()), ("why", &e)]));
+            return (Done::Failed, head);
+        }
+    };
+    let mut j = Journal { dir: jdir.clone(), entries: Vec::new() };
+    let mut pending = head.clone();
+    pending["prepared"] = json!(false);
+    if let Err(e) = j.write(&pending) {
         log.say(defaults::render("routine.msg_stage_failed", &[("path", &jdir.display()), ("why", &e)]));
         return (Done::Failed, head);
     }
-    let mut j = Journal { dir: jdir.clone(), entries: Vec::new() };
     let mut bins: Vec<Value> = Vec::new();
     let mut staged: Vec<Staged> = Vec::new();
     // plugin files first, into every root; then the binaries
@@ -1164,8 +1463,16 @@ fn do_install(
             let mut files = defaults_files(tree);
             let rest: Vec<PathBuf> = tree_files(tree).into_iter().filter(|r| !files.contains(r)).collect();
             files.extend(rest);
+            let retired = match stage_extras(tree, root, &tg.state, &mut j, &mut staged) {
+                Ok(n) => n,
+                Err(e) => {
+                    unstage(&staged);
+                    log.say(e);
+                    return (Done::Failed, head);
+                }
+            };
             match stage_tree(tree, root, &files, &mut j, &mut staged) {
-                Ok(n) => changed += n,
+                Ok(n) => changed += n + retired,
                 Err(e) => {
                     unstage(&staged);
                     log.say(e);
@@ -1184,7 +1491,7 @@ fn do_install(
         let tmp = stage_copy(from, to).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &to.display()), ("why", &e)]))?;
         std::fs::set_permissions(&tmp, PermissionsExt::from_mode(0o755)).map_err(|e| e.to_string())?;
         bins.push(json!({"dst": to.display().to_string(), "backup": had.then(|| backup.display().to_string())}));
-        staged.push(Staged { tmp, dst: to.to_path_buf() });
+        staged.push(Staged { action: Stage::Replace(tmp), dst: to.to_path_buf() });
         Ok(())
     };
     if let Err(e) = std::fs::create_dir_all(&tg.bin_dir).map_err(|e| e.to_string()).and_then(|()| {
@@ -1203,6 +1510,7 @@ fn do_install(
     let mut manifest = head.clone();
     manifest["bins"] = Value::Array(bins.clone());
     manifest["time"] = json!(ts);
+    manifest["prepared"] = json!(true);
     if let Err(e) = j.write(&manifest) {
         unstage(&staged);
         log.say(defaults::render("routine.msg_stage_failed", &[("path", &jdir.display()), ("why", &e)]));
@@ -1222,6 +1530,7 @@ fn do_install(
         crate::discard::harmless(stage_copy(&tg.engine, &prev).and_then(|tmp| std::fs::rename(tmp, &prev))); // keep: the journal copy is the real rollback source
     }
     if let Err(e) = commit(&staged) {
+        unstage(&staged);
         log.say(e);
         return fail_and_restore(&jdir, tg, pre, cur, scratch, log, head, vec![t("routine.problem_commit").to_string()]);
     }
@@ -1237,7 +1546,9 @@ fn do_install(
         "routine.line_installed",
         &[("sha", &short(&pre.sha)), ("started", &if up { t("routine.word_up") } else { t("routine.word_down") })],
     ));
-    let problems = validate(tg, &pre.sha, started_ms, scratch);
+    let mut doctor_skipped = 0;
+    let mut problems = verify_installed(tg, src.tree.as_deref(), scratch, &defaults::env_var("home").unwrap_or_default(), &mut doctor_skipped, log);
+    problems.extend(validate(tg, &pre.sha, started_ms, scratch));
     if !problems.is_empty() {
         for pr in &problems {
             log.say(defaults::render("routine.line_problem", &[("text", pr)]));
@@ -1246,7 +1557,7 @@ fn do_install(
     }
     log.say(defaults::render("routine.line_validated", &[("pid", &daemon_pid().unwrap_or(0))]));
     // the legacy sweep: files of the old install the new tree does not hold, artefacts of the old installers, state migrations
-    let swept = sweep::run(src.tree.as_deref(), &tg.roots, false, true, &mut |l| log.say(l));
+    let swept = sweep::run(None, &tg.roots, false, true, &mut |l| log.say(l));
     manifest["retired"] = swept.to_json();
     if let Err(e) = j.write(&manifest) {
         log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
@@ -1256,7 +1567,7 @@ fn do_install(
     if !clean.human.is_empty() {
         log.say(clean.human.clone());
     }
-    let kept = prune_deploys(tg);
+    let kept = prune_deploys(tg, &jdir);
     let record = json!({
         "version": pre.version, "sha": pre.sha, "source": o.source, "time": now_s(), "built_at": new_built,
         "previous": {"version": cur.version, "sha": cur.sha, "source": cur.source},
@@ -1266,11 +1577,15 @@ fn do_install(
     if let Err(e) = write_atomic(&record_path(tg), &serde_json::to_string_pretty(&record).unwrap_or_default()) {
         log.say(defaults::render("routine.msg_record_failed", &[("why", &e)]));
     }
+    log.say(sweep::retained_summary(&tg.state));
     log.say(defaults::render(
         "routine.line_summary",
         &[("version", &pre.version), ("sha", &short(&pre.sha)), ("source", &o.source), ("files", &changed), ("kept", &kept), ("deploy", &jdir.display())],
     ));
-    (Done::Ok, json!({"action": "install", "installed": record, "cleanup": clean.value, "files": changed, "retired": swept.to_json()}))
+    (
+        Done::Ok,
+        json!({"action": "install", "installed": record, "cleanup": clean.value, "files": changed, "retired": swept.to_json(), "doctor_skipped": doctor_skipped}),
+    )
 }
 
 /// Install failed validation (or its commit): put the saved copies back, start the old binary, validate it, say so. Never a downgrade check.
@@ -1285,11 +1600,15 @@ fn fail_and_restore(jdir: &Path, tg: &Target, pre: &Pre, cur: &Running, scratch:
             let up = start_daemon(tg);
             drop(hold);
             let want = cur.sha.clone().unwrap_or_default();
-            let again = if want.is_empty() { Vec::new() } else { validate(tg, &want, started, scratch) };
+            let mut doctor_skipped = 0;
+            let mut again = verify_installed(tg, None, scratch, &defaults::env_var("home").unwrap_or_default(), &mut doctor_skipped, log);
+            if !want.is_empty() {
+                again.extend(validate(tg, &want, started, scratch));
+            }
             for pr in &again {
                 log.say(defaults::render("routine.line_problem", &[("text", pr)]));
             }
-            out["restored"] = json!({"daemon_up": up, "problems": again, "sha": want});
+            out["restored"] = json!({"daemon_up": up, "problems": again, "sha": want, "doctor_skipped": doctor_skipped});
             log.say(defaults::render(
                 if again.is_empty() && up { "routine.line_rolled_back_ok" } else { "routine.line_rolled_back_bad" },
                 &[("sha", &short(&want)), ("version", &cur.version)],
@@ -1305,11 +1624,13 @@ fn fail_and_restore(jdir: &Path, tg: &Target, pre: &Pre, cur: &Running, scratch:
 }
 
 /// Remove the saved copies of older installs beyond the kept count (the newest stay). Returns how many remain.
-fn prune_deploys(tg: &Target) -> usize {
+fn prune_deploys(tg: &Target, current: &Path) -> usize {
     let dir = tg.state.join(t("routine.deploys_dir"));
     let mut d: Vec<PathBuf> =
         std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.join(t("routine.manifest_file")).is_file()).collect();
-    d.sort();
+    // An explicit transaction name need not sort newest. Retain the journal the caller will use to undo this install.
+    let current = std::fs::canonicalize(current).ok();
+    d.sort_by_key(|p| (std::fs::canonicalize(p).ok() == current, p.clone()));
     let keep = defaults::num("routine.keep_deploys").max(1) as usize;
     while d.len() > keep {
         let old = d.remove(0);
@@ -1366,6 +1687,429 @@ mod tests {
         let (mut roots, mut bad) = (Vec::new(), Vec::new());
         live_candidates(cmd, "/h", &re, 2, &mut roots, &mut bad);
         (roots, bad)
+    }
+
+    fn write(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn primary_root_override_preserves_discovery_and_explicit_root_priority() {
+        let lab = crate::testtmp::path(format!("ah-routine-discovery-{}", std::process::id()));
+        let home = lab.join("home");
+        let (primary, hook, registered, explicit) = (lab.join("primary"), lab.join("hook"), lab.join("registered"), lab.join("explicit"));
+        for root in [&primary, &hook, &registered, &explicit] {
+            write(&root.join(t("routine.tree_marker")), "");
+        }
+        let home = home.to_str().unwrap();
+        let registration = fill_home(defaults::list("routine.live_hook_files")[0], home);
+        write(
+            Path::new(&registration),
+            &json!({"hooks": [{(t("routine.live_hook_command_key")): format!("sh '{}/hooks/install.sh'", hook.display())}]}).to_string(),
+        );
+        let registry = fill_home(t("routine.installed_json"), home);
+        write(Path::new(&registry), &json!({"plugins": {(t("routine.plugin_key")): [{"installPath": registered}]}}).to_string());
+        let default = PathBuf::from(fill_home(defaults::list("routine.default_roots")[0], home));
+        write(&default.join(t("routine.tree_marker")), "");
+        let (roots, unresolved) = resolve_roots(home, None, Some(primary.clone()));
+        for root in [&primary, &hook, &registered, &default] {
+            assert!(roots.contains(root), "discovery omitted {}", root.display());
+        }
+        assert!(unresolved.is_empty(), "{unresolved:?}");
+        let (roots, unresolved) = resolve_roots(home, explicit.to_str(), Some(primary));
+        assert_eq!(roots, vec![explicit]);
+        assert!(unresolved.is_empty());
+    }
+
+    #[test]
+    fn installing_a_release_retires_dropped_files_and_keeps_owner_configuration() {
+        let lab = crate::testtmp::path(format!("ah-routine-stale-{}", std::process::id()));
+        let (src, root, backup) = (lab.join("source"), lab.join("live"), lab.join("state").join(t("routine.deploys_dir")).join("a-old"));
+        write(&src.join("engine/logic/lib/merged.js"), "const merged = true;");
+        write(&root.join("engine/logic/lib/dropped.js"), "const merged = false;");
+        write(&root.join("skills/my-skill/SKILL.md"), "user skill");
+        write(&root.join("agents/mine.md"), "user agent");
+        write(&root.join("engine/logic/lib/80-wip.js"), "user lib");
+        write(&root.join("engine/defaults/owner.toml"), "owner edit");
+        write(&src.join("engine/defaults/owner.toml"), "release default");
+        write(&src.join("engine/defaults/local-link.toml"), "release config");
+        std::os::unix::fs::symlink("missing-owner-target", root.join("engine/defaults/local-link.toml")).unwrap();
+        write(&root.join("engine/defaults/local.toml"), "owner addition");
+        write(&root.join("web.toml"), "owner web");
+        write(&src.join("web.toml"), "release web");
+        write(&root.join("personal.txt"), "owner file");
+        write(&root.join("engine/logic/local.bak"), "owner backup");
+        write(&root.join("engine/node_modules/owner.js"), "owner dependencies");
+        write(&root.join("engine/defaults.pristine/obsolete.toml"), "old shipped defaults");
+        let extras = extra_files(&src, &root).unwrap();
+        assert_eq!(extras.len(), 5);
+        assert!(verify_tree(&src, &root).iter().any(|line| line.contains("dropped.js")), "verification names extra installed files");
+        let mut journal = Journal { dir: backup, entries: Vec::new() };
+        let mut staged = Vec::new();
+        assert_eq!(stage_extras(&src, &root, &lab.join("state"), &mut journal, &mut staged).unwrap(), 5);
+        stage_tree(&src, &root, &tree_files(&src), &mut journal, &mut staged).unwrap();
+        journal.write(&json!({})).unwrap();
+        commit(&staged).unwrap();
+        assert!(!root.join("engine/logic/lib/dropped.js").exists());
+        assert!(!root.join("engine/defaults.pristine/obsolete.toml").exists());
+        let retired = staged
+            .iter()
+            .find_map(|s| match &s.action {
+                Stage::Retire(path) => path.ends_with("engine/logic/lib/dropped.js").then(|| path.ancestors().nth(4).unwrap().to_path_buf()),
+                Stage::Replace(_) => None,
+            })
+            .unwrap();
+        let tg = Target {
+            state: lab.join("state"),
+            bin_dir: lab.join("bin"),
+            engine: lab.join("bin/ah-engine"),
+            hook: lab.join("bin/ah-hook"),
+            roots: vec![root.clone()],
+            unresolved: Vec::new(),
+        };
+        let current = tg.state.join(t("routine.deploys_dir")).join("z-current-0");
+        let keep = defaults::num("routine.keep_deploys").max(1) as usize;
+        for i in 0..keep {
+            write(&tg.state.join(t("routine.deploys_dir")).join(format!("z-current-{i}")).join(t("routine.manifest_file")), "{}");
+        }
+        assert_eq!(prune_deploys(&tg, &current), keep);
+        assert!(!journal.dir.exists(), "the original deploy journal was pruned");
+        for (rel, body) in [("skills/my-skill/SKILL.md", "user skill"), ("agents/mine.md", "user agent"), ("engine/logic/lib/80-wip.js", "user lib")] {
+            assert!(!root.join(rel).exists());
+            assert_eq!(std::fs::read_to_string(retired.join(rel)).unwrap(), body);
+        }
+        assert_eq!(std::fs::read_to_string(retired.join("engine/logic/lib/dropped.js")).unwrap(), "const merged = false;");
+        assert_eq!(std::fs::read_to_string(root.join("engine/defaults/owner.toml")).unwrap(), "owner edit");
+        assert_eq!(std::fs::read_to_string(root.join("engine/defaults/local.toml")).unwrap(), "owner addition");
+        assert_eq!(std::fs::read_to_string(root.join("web.toml")).unwrap(), "owner web");
+        assert_eq!(std::fs::read_link(root.join("engine/defaults/local-link.toml")).unwrap(), PathBuf::from("missing-owner-target"));
+        assert!(root.join("personal.txt").is_file());
+        assert!(root.join("engine/logic/local.bak").is_file());
+        assert!(root.join("engine/node_modules/owner.js").is_file());
+        assert!(verify_tree(&src, &root).is_empty());
+    }
+
+    #[test]
+    fn untouched_previous_defaults_upgrade_and_owner_edits_survive_schema_changes() {
+        let lab = crate::testtmp::path(format!("ah-routine-defaults-upgrade-{}", std::process::id()));
+        let (src, root) = (lab.join("source"), lab.join("live"));
+        let old_index = "files = ['plain.toml', 'edited.toml', 'dropped.toml']\nextra_dir = 'hooks.d'\n";
+        let new_index = "files = ['plain.toml', 'edited.toml', 'added.toml']\nextra_dir = 'hooks.d'\n";
+        for (tree, index) in [(&root, old_index), (&src, new_index)] {
+            write(&tree.join(crate::bootstrap::DEFAULTS_DIR).join(crate::bootstrap::INDEX_FILE), index);
+            write(&tree.join(crate::bootstrap::PRISTINE_DIR).join(crate::bootstrap::INDEX_FILE), index);
+        }
+        write(&root.join("engine/defaults/plain.toml"), "old unchanged default");
+        write(&root.join("engine/defaults/edited.toml"), "old released default");
+        write(&root.join("engine/defaults/dropped.toml"), "old dropped default");
+        write(&defaults::Manifest::path(&root), &defaults::Manifest::render(&root, &[]).unwrap());
+        write(&root.join("engine/defaults/edited.toml"), "owner edited default");
+        write(&root.join("engine/defaults/local.toml"), "owner additional config");
+        write(&src.join("engine/defaults/plain.toml"), "new unchanged default");
+        write(&src.join("engine/defaults/edited.toml"), "new released default");
+        write(&src.join("engine/defaults/added.toml"), "new schema file");
+        write(&defaults::Manifest::path(&src), &defaults::Manifest::render(&src, &[]).unwrap());
+        let mut journal = Journal { dir: lab.join("backup"), entries: Vec::new() };
+        let mut staged = Vec::new();
+        stage_extras(&src, &root, &lab.join("state"), &mut journal, &mut staged).unwrap();
+        stage_tree(&src, &root, &tree_files(&src), &mut journal, &mut staged).unwrap();
+        journal.write(&json!({})).unwrap();
+        commit(&staged).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("engine/defaults/plain.toml")).unwrap(), "new unchanged default");
+        assert_eq!(std::fs::read_to_string(root.join("engine/defaults/edited.toml")).unwrap(), "owner edited default");
+        assert_eq!(std::fs::read_to_string(root.join("engine/defaults/added.toml")).unwrap(), "new schema file");
+        assert_eq!(std::fs::read_to_string(root.join("engine/defaults/index.toml")).unwrap(), new_index);
+        assert!(!root.join("engine/defaults/dropped.toml").exists());
+        assert!(root.join("engine/defaults/local.toml").is_file());
+        assert!(verify_tree(&src, &root).is_empty());
+    }
+
+    #[test]
+    fn release_staging_refuses_symlink_ancestors_and_existing_temp_links() {
+        let lab = crate::testtmp::path(format!("ah-routine-linked-{}", std::process::id()));
+        let (src, root, outside) = (lab.join("source"), lab.join("live"), lab.join("outside"));
+        write(&src.join("engine/logic/module.js"), "new release");
+        write(&outside.join("logic/module.js"), "owner sentinel");
+        std::fs::create_dir_all(&root).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("engine")).unwrap();
+        let mut journal = Journal { dir: lab.join("backup"), entries: Vec::new() };
+        let mut staged = Vec::new();
+        assert!(stage_tree(&src, &root, &tree_files(&src), &mut journal, &mut staged).is_err());
+        assert_eq!(std::fs::read_to_string(outside.join("logic/module.js")).unwrap(), "owner sentinel");
+        let destination = root.join("binary");
+        let tmp = root.join(format!(".binary{}{}", t("routine.stage_infix"), std::process::id()));
+        std::os::unix::fs::symlink(outside.join("logic/module.js"), &tmp).unwrap();
+        assert!(stage_copy(&src.join("engine/logic/module.js"), &destination).is_err());
+        assert_eq!(std::fs::read_to_string(outside.join("logic/module.js")).unwrap(), "owner sentinel");
+    }
+
+    #[test]
+    fn explicit_deploy_identity_is_absolute_exclusive_and_resolves_its_parent() {
+        let lab = crate::testtmp::path(format!("ah-routine-identity-{}", std::process::id()));
+        std::fs::create_dir_all(&lab).unwrap();
+        let tg = Target {
+            state: lab.join("state"),
+            bin_dir: lab.join("bin"),
+            engine: lab.join("engine"),
+            hook: lab.join("hook"),
+            roots: Vec::new(),
+            unresolved: Vec::new(),
+        };
+        assert!(create_deploy_dir(Some(Path::new("relative")), &tg, 1, "sha").is_err());
+        assert!(create_deploy_dir(Some(&lab.join("../escape")), &tg, 1, "sha").is_err());
+        let dir = lab.join("transaction");
+        let actual = create_deploy_dir(Some(&dir), &tg, 1, "sha").unwrap();
+        assert_eq!(actual, std::fs::canonicalize(&dir).unwrap());
+        write(&actual.join("sentinel"), "prior journal");
+        assert!(create_deploy_dir(Some(&dir), &tg, 1, "sha").is_err());
+        assert_eq!(std::fs::read_to_string(actual.join("sentinel")).unwrap(), "prior journal");
+        let linked = lab.join("linked-transaction");
+        std::os::unix::fs::symlink(&actual, &linked).unwrap();
+        assert!(create_deploy_dir(Some(&linked), &tg, 1, "sha").is_err());
+        let managed = tg.state.join(t("routine.deploys_dir"));
+        let current = managed.join("a-current");
+        write(&current.join(t("routine.manifest_file")), "{}");
+        let keep = defaults::num("routine.keep_deploys").max(1) as usize;
+        for i in 0..keep {
+            write(&managed.join(format!("z-older-{i}")).join(t("routine.manifest_file")), "{}");
+        }
+        assert_eq!(prune_deploys(&tg, &current), keep);
+        assert!(current.join(t("routine.manifest_file")).is_file());
+    }
+
+    #[test]
+    fn failed_doctor_restores_dropped_replaced_and_added_files_and_binary() {
+        defaults::init().unwrap();
+        let lab = crate::testtmp::path(format!("ah-routine-rollback-{}", std::process::id()));
+        let (src, root, backup) = (lab.join("source"), lab.join("live"), lab.join("backup"));
+        let home = lab.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let old = root.join("engine/logic/lib/dropped.js");
+        let changed = root.join("engine/logic/lib/current.js");
+        write(&old, "old dropped module");
+        let link = root.join("engine/logic/lib/dropped-link.js");
+        std::os::unix::fs::symlink("missing-original-target", &link).unwrap();
+        write(&changed, "old current module");
+        write(&src.join("engine/logic/lib/current.js"), "new current module");
+        write(&src.join("engine/logic/lib/added.js"), "new added module");
+        let check = ah_core::bootstrap::INSTALL_CHECK_FILE;
+        write(&src.join(check), &std::fs::read_to_string(defaults::root().unwrap().join(check)).unwrap());
+        let engine = lab.join("bin/ah-engine");
+        write(&engine, "old engine binary");
+        let mut journal = Journal { dir: backup.clone(), entries: Vec::new() };
+        let mut staged = Vec::new();
+        stage_extras(&src, &root, &lab.join("state"), &mut journal, &mut staged).unwrap();
+        stage_tree(&src, &root, &tree_files(&src), &mut journal, &mut staged).unwrap();
+        journal.save_file(&engine).unwrap();
+        journal.write(&json!({})).unwrap();
+        commit(&staged).unwrap();
+        write(&engine, "#!/bin/sh\ntest -d \"$HOME\" || exit 8\necho 'doctor rejected candidate'\nexit 1\n");
+        std::fs::set_permissions(&engine, PermissionsExt::from_mode(0o755)).unwrap();
+        let tg = Target {
+            state: lab.join("state"),
+            bin_dir: lab.join("bin"),
+            engine: engine.clone(),
+            hook: lab.join("bin/ah-hook"),
+            roots: vec![root.clone()],
+            unresolved: Vec::new(),
+        };
+        let problems = verify_installed(&tg, Some(&src), &lab, home.to_str().unwrap(), &mut 0, &mut Log { json: true, lines: Vec::new() });
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("doctor rejected candidate"));
+        let manifest: Value = serde_json::from_str(&std::fs::read_to_string(backup.join(t("routine.manifest_file"))).unwrap()).unwrap();
+        restore_files(&backup, &manifest).unwrap();
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "old dropped module");
+        assert_eq!(std::fs::read_link(&link).unwrap(), PathBuf::from("missing-original-target"));
+        assert_eq!(std::fs::read_to_string(&changed).unwrap(), "old current module");
+        assert_eq!(std::fs::read_to_string(&engine).unwrap(), "old engine binary");
+        assert!(!root.join("engine/logic/lib/added.js").exists());
+        assert!(backup.join(t("routine.added_dir")).is_dir());
+    }
+
+    #[test]
+    fn legacy_release_verification_skips_doctor_and_preserves_guard_validation() {
+        let lab = crate::testtmp::path(format!("ah-routine-legacy-doctor-{}", std::process::id()));
+        std::fs::create_dir_all(&lab).unwrap();
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3).unwrap();
+        let archive = Command::new("git").args(["archive", "v0.308.0", "plugins/anti-hall"]).current_dir(repo).output().unwrap();
+        assert!(archive.status.success(), "{}", String::from_utf8_lossy(&archive.stderr));
+        let mut extract = Command::new("tar").arg("-xf").arg("-").arg("-C").arg(&lab).stdin(Stdio::piped()).spawn().unwrap();
+        extract.stdin.take().unwrap().write_all(&archive.stdout).unwrap();
+        assert!(extract.wait().unwrap().success());
+        let root = lab.join("plugins/anti-hall");
+        let engine = lab.join("bin/ah-engine");
+        write(&engine, "#!/bin/sh\nprintf '%s' doctor-ran > \"$HOME/doctor-ran\"\necho 'doctor found errors' >&2\nexit 1\n");
+        std::fs::set_permissions(&engine, PermissionsExt::from_mode(0o755)).unwrap();
+        let hook = lab.join("bin/ah-hook");
+        write(&hook, "#!/bin/sh\nexit 2\n");
+        std::fs::set_permissions(&hook, PermissionsExt::from_mode(0o755)).unwrap();
+        let tg = Target { state: lab.join("state"), bin_dir: lab.join("bin"), engine, hook, roots: vec![root.clone()], unresolved: Vec::new() };
+        assert!(!root.join(ah_core::bootstrap::INSTALL_CHECK_FILE).exists());
+        let mut skipped = 0;
+        let mut log = Log { json: true, lines: Vec::new() };
+        let problems = verify_installed(&tg, Some(&root), &lab, lab.to_str().unwrap(), &mut skipped, &mut log);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(skipped, 1);
+        assert_eq!(log.lines.len(), 1);
+        assert!(log.lines[0].contains("skipped"));
+        assert!(!lab.join("doctor-ran").exists());
+        assert_eq!(guard_probe(&tg, &lab), None);
+    }
+
+    #[test]
+    fn invalid_contract_entries_are_errors_without_doctor_or_legacy_skip() {
+        let lab = crate::testtmp::path(format!("ah-routine-invalid-contract-{}", std::process::id()));
+        for kind in ["dangling", "directory", "fifo"] {
+            let root = lab.join(kind);
+            let contract = root.join(ah_core::bootstrap::INSTALL_CHECK_FILE);
+            std::fs::create_dir_all(contract.parent().unwrap()).unwrap();
+            match kind {
+                "dangling" => std::os::unix::fs::symlink("missing-target", &contract).unwrap(),
+                "directory" => std::fs::create_dir(&contract).unwrap(),
+                _ => assert!(Command::new("mkfifo").arg(&contract).status().unwrap().success()),
+            }
+            let tg = Target {
+                state: lab.join("state"),
+                bin_dir: lab.join("bin"),
+                engine: lab.join("missing-engine"),
+                hook: lab.join("missing-hook"),
+                roots: vec![root],
+                unresolved: Vec::new(),
+            };
+            let mut skipped = 0;
+            let mut log = Log { json: true, lines: Vec::new() };
+            let problems = verify_installed(&tg, None, &lab, lab.to_str().unwrap(), &mut skipped, &mut log);
+            assert_eq!(problems.len(), 1, "{kind}: {problems:?}");
+            assert!(problems[0].contains(&std::io::Error::from(std::io::ErrorKind::InvalidData).to_string()), "{kind}: {problems:?}");
+            assert_eq!(skipped, 0, "{kind}");
+            assert!(log.lines.is_empty(), "{kind}");
+        }
+    }
+
+    #[test]
+    fn missing_install_contract_uses_the_release_inventory() {
+        let lab = crate::testtmp::path(format!("ah-routine-missing-contract-inventory-{}", std::process::id()));
+        for (kind, inventory, expected_skips) in [
+            ("legacy", None, 1),
+            ("unlisted", Some("[\"engine/defaults/index.toml\"]".to_string()), 1),
+            ("listed", Some(serde_json::to_string(&[ah_core::bootstrap::INSTALL_CHECK_FILE]).unwrap()), 0),
+            ("malformed", Some("invalid json".to_string()), 0),
+            ("directory", None, 0),
+            ("fifo", None, 0),
+            ("dangling", None, 0),
+            ("fifo-link", None, 0),
+            ("regular-link", None, 1),
+        ] {
+            let root = lab.join(kind);
+            std::fs::create_dir_all(root.join("engine")).unwrap();
+            let file = root.join(ah_core::release_inventory::relative_path());
+            if let Some(inventory) = inventory {
+                write(&file, &inventory);
+            }
+            match kind {
+                "directory" => std::fs::create_dir(&file).unwrap(),
+                "fifo" => assert!(Command::new("mkfifo").arg(&file).status().unwrap().success()),
+                "dangling" => std::os::unix::fs::symlink("missing-inventory-target", &file).unwrap(),
+                "fifo-link" => {
+                    let target = root.join("inventory-target");
+                    assert!(Command::new("mkfifo").arg(&target).status().unwrap().success());
+                    std::os::unix::fs::symlink(&target, &file).unwrap();
+                }
+                "regular-link" => {
+                    let target = root.join("inventory-target");
+                    write(&target, "[\"engine/defaults/index.toml\"]");
+                    std::os::unix::fs::symlink(&target, &file).unwrap();
+                }
+                _ => {}
+            }
+            let tg = Target {
+                state: lab.join("state"),
+                bin_dir: lab.join("bin"),
+                engine: lab.join("missing-engine"),
+                hook: lab.join("missing-hook"),
+                roots: vec![root],
+                unresolved: Vec::new(),
+            };
+            let mut skipped = 0;
+            let mut log = Log { json: true, lines: Vec::new() };
+            let problems = verify_installed(&tg, None, &lab, lab.to_str().unwrap(), &mut skipped, &mut log);
+            assert_eq!(skipped, expected_skips, "{kind}: {problems:?}");
+            assert_eq!(problems.len(), usize::from(expected_skips == 0), "{kind}: {problems:?}");
+            assert_eq!(log.lines.len(), expected_skips, "{kind}");
+        }
+    }
+
+    fn install_shape_change(file_becomes_dir: bool) {
+        let lab = crate::testtmp::path(format!("ah-routine-shape-{file_becomes_dir}-{}", std::process::id()));
+        let (src, root, backup) = (lab.join("source"), lab.join("live"), lab.join("backup"));
+        let path = Path::new("engine/logic/module");
+        let (old, new) = if file_becomes_dir { (path.to_path_buf(), path.join("child.js")) } else { (path.join("child.js"), path.to_path_buf()) };
+        write(&root.join(&old), "previous release");
+        write(&src.join(&new), "new release");
+        if !file_becomes_dir {
+            write(&root.join(path).join("local.bak"), "owner data");
+        }
+        let mut journal = Journal { dir: backup.clone(), entries: Vec::new() };
+        let mut staged = Vec::new();
+        stage_extras(&src, &root, &lab.join("state"), &mut journal, &mut staged).unwrap();
+        stage_tree(&src, &root, &tree_files(&src), &mut journal, &mut staged).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join(&old)).unwrap(), "previous release", "staging leaves the live tree intact");
+        journal.write(&json!({})).unwrap();
+        commit(&staged).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join(&new)).unwrap(), "new release");
+        assert!(verify_tree(&src, &root).is_empty());
+        let retired = staged
+            .iter()
+            .find_map(|entry| match &entry.action {
+                Stage::Retire(path) => Some(path),
+                Stage::Replace(_) => None,
+            })
+            .unwrap();
+        let saved = if file_becomes_dir { retired.clone() } else { retired.join("child.js") };
+        assert_eq!(std::fs::read_to_string(saved).unwrap(), "previous release");
+        if !file_becomes_dir {
+            assert_eq!(std::fs::read_to_string(retired.join("local.bak")).unwrap(), "owner data");
+        }
+        let manifest = json!({"entries": journal.entries});
+        restore_files(&backup, &manifest).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join(&old)).unwrap(), "previous release");
+        if !file_becomes_dir {
+            assert_eq!(std::fs::read_to_string(root.join(path).join("local.bak")).unwrap(), "owner data");
+        }
+        assert!(backup.join(t("routine.added_dir")).is_dir());
+    }
+
+    #[test]
+    fn release_file_can_become_a_directory_and_restore() {
+        install_shape_change(true);
+    }
+
+    #[test]
+    fn release_directory_can_become_a_file_and_restore() {
+        install_shape_change(false);
+    }
+
+    #[test]
+    fn guard_probe_encodes_quoted_and_backslash_paths_as_json() {
+        let lab = crate::testtmp::path(format!("ah-routine-probe-{}", std::process::id()));
+        let scratch = lab.join("quoted\"path\\directory");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let hook = lab.join("bin/ah-hook");
+        write(&hook, "#!/bin/sh\nexit 2\n");
+        std::fs::set_permissions(&hook, PermissionsExt::from_mode(0o755)).unwrap();
+        let tg = Target {
+            state: lab.join("state"),
+            bin_dir: lab.join("bin"),
+            engine: lab.join("bin/ah-engine"),
+            hook,
+            roots: vec![lab.join("live")],
+            unresolved: Vec::new(),
+        };
+        assert_eq!(guard_probe(&tg, &scratch), None);
+        let payload: Value = serde_json::from_slice(&std::fs::read(scratch.join(t("routine.probe_file"))).unwrap()).unwrap();
+        assert_eq!(payload["cwd"], scratch.to_str().unwrap());
+        assert_eq!(payload["tool_input"]["command"], "git push --force origin main");
     }
 
     /// #481 review: `$HOME` is a whole word; `$HOME_OLD` is another variable and must not become `/h_OLD`.

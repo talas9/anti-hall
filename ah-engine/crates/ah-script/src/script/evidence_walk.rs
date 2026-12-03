@@ -451,6 +451,13 @@ mod tests {
     fn a_walk_the_memory_registry_refuses_still_answers_instead_of_deferring() {
         // replay l227: with the process over the global hard limit every insert is refused; claim-ledger deferred 22 of 61 Stops
         // to Node (evidence_walk|result=refused 22). The thread keeps its walk, so the answer is a walk, never {"unsure":true}.
+        struct ResetMemoryLatch;
+        impl Drop for ResetMemoryLatch {
+            fn drop(&mut self) {
+                let _ = crate::mem::global().tick(0, crate::health::now_ms());
+            }
+        }
+        let _reset = ResetMemoryLatch;
         let _ = crate::mem::global().tick(u64::MAX / 2, crate::health::now_ms());
         let p = write("refused", &[user("go"), assistant("m1", "sha abc1234 here", 0)]);
         let out: Value = serde_json::from_str(&evidence_walk(&p, 1e9, Some("other"))).unwrap();

@@ -68,6 +68,7 @@ fn runs(scratch: &Path) -> Vec<(&'static str, Vec<String>)> {
         ("gh", s(&["segment"])),
         ("jev-report", s(&[])),
         ("jev-report", s(&["--weekly", "--json"])),
+        ("jev-report", s(&["--days", "7"])),
         ("codex-limit-status", s(&[])),
         ("units", s(&["status"])),
         ("units", s(&["status", "--json"])),

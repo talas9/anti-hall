@@ -42,12 +42,12 @@ impl Outcome {
     }
 }
 
-fn retired_root(state: &Path, ts: u64, label: &str) -> PathBuf {
+pub(super) fn retired_root(state: &Path, ts: u64, label: &str) -> PathBuf {
     state.join(t("routine.retired_dir")).join(defaults::fill(t("routine.retired_name"), &[("ts", &ts), ("label", &label)]))
 }
 
 /// A readable, filesystem-safe label of a plugin root: its last two path components.
-fn root_label(root: &Path) -> String {
+pub(super) fn root_label(root: &Path) -> String {
     let parts: Vec<String> = root.components().rev().take(2).map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     let mut p = parts;
     p.reverse();
@@ -55,7 +55,7 @@ fn root_label(root: &Path) -> String {
 }
 
 /// Move `from` to `to` (creating the parents). A rename when it can be one, else a copy followed by removing the source.
-fn move_aside(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(super) fn move_aside(from: &Path, to: &Path) -> std::io::Result<()> {
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -68,7 +68,25 @@ fn move_aside(from: &Path, to: &Path) -> std::io::Result<()> {
     if std::fs::rename(from, &dst).is_ok() {
         return Ok(());
     }
-    std::fs::copy(from, &dst)?;
+    let kind = std::fs::symlink_metadata(from)?.file_type();
+    if kind.is_dir() {
+        std::fs::create_dir(&dst)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            move_aside(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        std::fs::set_permissions(&dst, std::fs::metadata(from)?.permissions())?;
+        return std::fs::remove_dir(from);
+    }
+    if kind.is_symlink() {
+        std::os::unix::fs::symlink(std::fs::read_link(from)?, &dst)?;
+    } else {
+        let mut source = std::fs::File::open(from)?;
+        let mut target = std::fs::OpenOptions::new().write(true).create_new(true).open(&dst)?;
+        std::io::copy(&mut source, &mut target)?;
+        target.set_permissions(source.metadata()?.permissions())?;
+        target.sync_all()?;
+    }
     std::fs::remove_file(from)
 }
 
@@ -90,7 +108,9 @@ fn walk(base: &Path, dir: &Path, out: &mut Vec<String>) {
 }
 
 fn kept(rel: &str) -> bool {
-    defaults::list("routine.sweep_keep").iter().any(|k| rel == *k || rel.starts_with(&format!("{k}/")))
+    !defaults::list("routine.release_owned_trees").iter().any(|k| Path::new(rel).starts_with(k))
+        || defaults::list("updater.owner_paths").iter().any(|k| Path::new(rel).starts_with(k))
+        || defaults::list("routine.sweep_keep").iter().any(|k| rel == *k || rel.starts_with(&format!("{k}/")))
         || defaults::list("routine.tree_skip_substrings").iter().any(|s| rel.contains(s))
 }
 
@@ -286,9 +306,68 @@ pub fn for_doctor(dry: bool, say: &mut dyn FnMut(String)) -> Outcome {
     run(tree.as_deref(), &roots, dry, false, say)
 }
 
+/// Count retained files and their bytes without following symlinks or changing the archive.
+pub fn retained_usage(dir: &Path) -> std::io::Result<(u64, u64)> {
+    let meta = match std::fs::symlink_metadata(dir) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0)),
+        Err(error) => return Err(error),
+    };
+    if !meta.is_dir() {
+        return Ok((1, meta.len()));
+    }
+    let mut total = (0, 0);
+    for entry in std::fs::read_dir(dir)? {
+        let (files, bytes) = retained_usage(&entry?.path())?;
+        total.0 += files;
+        total.1 += bytes;
+    }
+    Ok(total)
+}
+
+/// Read-only summary shared by doctor and the installation routine.
+pub fn retained_summary(state: &Path) -> String {
+    let dir = state.join(defaults::text("routine.retired_dir"));
+    match retained_usage(&dir) {
+        Ok((files, bytes)) => defaults::render("routine.line_retired_usage", &[("dir", &dir.display()), ("files", &files), ("bytes", &bytes)]),
+        Err(error) => defaults::render("routine.line_retired_usage_failed", &[("dir", &dir.display()), ("why", &error)]),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retirement_keeps_colliding_copies_links_and_sources_after_a_failed_move() {
+        let dir = crate::testtmp::path(format!("ah-retire-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let from = dir.join("user.js");
+        let to = dir.join("retired/user.js");
+        std::fs::write(&from, "first owner copy").unwrap();
+        move_aside(&from, &to).unwrap();
+        std::fs::write(&from, "second owner copy").unwrap();
+        move_aside(&from, &to).unwrap();
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "first owner copy");
+        assert_eq!(std::fs::read_to_string(to.with_file_name("user.js.1")).unwrap(), "second owner copy");
+        std::os::unix::fs::symlink("missing-owner-target", &from).unwrap();
+        move_aside(&from, &dir.join("retired/link.js")).unwrap();
+        assert_eq!(std::fs::read_link(dir.join("retired/link.js")).unwrap(), PathBuf::from("missing-owner-target"));
+        std::fs::write(&from, "must survive failure").unwrap();
+        assert!(move_aside(&from, &to.join("cannot-create-under-file")).is_err());
+        assert_eq!(std::fs::read_to_string(&from).unwrap(), "must survive failure");
+    }
+
+    #[test]
+    fn retained_usage_counts_files_without_following_links_or_modifying_them() {
+        let dir = crate::testtmp::path(format!("ah-retired-usage-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("nested")).unwrap();
+        std::fs::write(dir.join("nested/user.txt"), "owner work").unwrap();
+        std::os::unix::fs::symlink("nested", dir.join("link")).unwrap();
+        assert_eq!(retained_usage(&dir).unwrap(), (2, 16));
+        assert_eq!(std::fs::read_to_string(dir.join("nested/user.txt")).unwrap(), "owner work");
+        assert_eq!(retained_usage(&dir.join("absent")).unwrap(), (0, 0));
+    }
 
     #[test]
     fn a_cron_block_is_a_marker_and_the_line_after_it() {

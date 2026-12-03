@@ -6,6 +6,38 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## Unreleased
+
+- Release libraries load from the release inventory. Existing extra owner modules in `~/.anti-hall/logic/lib/` migrate once into an `owner_lib_files` snapshot in `~/.anti-hall/owner-lib-files.json`, with explicit `script.owner_lib_files` configuration taking precedence. Doctor reports missing listed libraries and modules that are skipped. This applies to Claude/OMC and Codex/OMX installs.
+
+## 0.309.0
+
+Ships engine 0.3.42. Highlights:
+
+### Security
+
+- Sender and owner-role checks fail closed when process ancestry cannot be established. Native Claude installs are recognised as agents, so `env -i` alone no longer makes an agent look human. A process reparented to launchd still escapes detection; that residual is tracked in #1141 (#1169).
+
+### Harness
+
+- Uniform workspace record (`id`, `path`, `branch`, `title`, `lifecycle`, `is_primary`, `parent`, `paused`, `pr`) for the harness adapter. DevSwarm workspace CLI rows (`workspace.list`, `workspace.info`, `workspace.create`) now include `title` and `pr`. Primary is set only on an explicit positive answer; an unknown role is never archived or deleted (#1160).
+- Orca envelope decoder hardened: blank or empty harness-tagged WAL entries are quarantined, non-object rows fail the list closed, and a malformed zero-byte peek writes nothing. The Orca harness stays inactive until switched on (#1163).
+- Check scripts can run one read-only op of the serving harness through `ah.harness.run(op, args, {timeoutMs})` (and `ah.harness.name()`). Only `read` ops run; deletes, message takes and watches, writes and unclassified ops are refused before any process starts. Timeout and output bounds come from config (`harness.script_timeout_max_ms`, `script.exec_output_max_bytes`, `script.exec_max_calls`). The child Stop gate's native message count now goes through the harness `msg.count` op; DevSwarm keeps the gate's own reading, and an unknown count is null, never 0 (#1138).
+- Role and identity lookups (`is_child`, `role_unresolved`, `is_primary`, the owner lock) run the host CLI only from the harness's `known_locations`, with the daemon's own HOME and the new `harness.lookup_path` (default `/usr/bin:/bin`), so a fake CLI or `bash` on the caller's PATH, or a HOME redirect, can no longer answer an agent's role (#1172).
+- Harness identity reads the request environment through the allowlisted capture; non-UTF-8 variables are skipped instead of panicking (#1159).
+
+### Engine
+
+- A guard whose shared script library fails to load no longer blocks the repair path: configured read-only tools, read-only Bash and the engine and hook-client `doctor` commands still run, while actions that need a guard decision stay held. The load error produces one session notice, one health event and one counter, and `doctor` shows the latest load failure (#1156).
+- `ah-engine check <name>` is no longer read-only: it writes the guard's counters to `obs-counters.log`, as the hook path does (#1157).
+
+### Fixes and tests
+
+- Engine CI: the quick tier runs on pull requests and pushes to `dev`; the full pack runs for `main`, tags, dispatch and the `full-ci` label. Load-sensitive engine tests are excluded from the quick profile (#1184).
+- `cargo fmt` across the engine, so the CI `fmt` and `lint` jobs pass on `dev` (#1185).
+- Test fixes: docs coverage for `request_env_non_utf8`, harness-record scratch paths cleaned up, and path normalisation resolves symlinked temp directories (#1178).
+- The `mem_reload` test runs without the process-watch job, which caused the heap step it measured (#1162).
+
 ## 0.308.0
 
 Ships engine 0.3.41. Highlights:

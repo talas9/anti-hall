@@ -418,6 +418,7 @@ fn value<'a>(docs: &'a [(&str, toml::Table)], key: &str) -> Option<&'a toml::Val
             "config.toml"
         }
         "dispatch" => "dispatch.toml",
+        "routine" => "routine.toml",
         "msg" => "messages.toml",
         "nodeback" => "nodeback.toml",
         _ if key == "files.shadow_ledger" => "nodeback.toml",
@@ -433,9 +434,32 @@ fn value<'a>(docs: &'a [(&str, toml::Table)], key: &str) -> Option<&'a toml::Val
 
 #[test]
 fn builtin_equals_shipped_defaults() {
+    let script = shipped("script_shared.toml");
+    assert_eq!(
+        builtin::RELEASE_INVENTORY_FILE,
+        script["script"]["release_inventory_file"]["value"]
+            .as_str()
+            .unwrap()
+    );
+    let release: toml::Table = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../plugins/anti-hall")
+            .join(builtin::INSTALL_CHECK_FILE),
+    )
+    .unwrap()
+    .parse()
+    .unwrap();
+    let args: Vec<&str> = release["install"]["doctor_args"]["value"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    assert_eq!(args, builtin::list("install.doctor_args").unwrap());
     let docs = [
         ("config.toml", shipped("config.toml")),
         ("engine.toml", shipped("engine.toml")),
+        ("routine.toml", shipped("routine.toml")),
         ("dispatch.toml", shipped("dispatch.toml")),
         ("messages.toml", shipped("messages.toml")),
         ("nodeback.toml", shipped("nodeback.toml")),
@@ -531,7 +555,12 @@ fn every_launcher_key_in_the_shipped_files_has_a_builtin() {
 #[test]
 fn both_defaults_copies_are_byte_identical() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine");
-    for f in ["engine.toml", "messages.toml", "dispatch.toml"] {
+    for f in [
+        "engine.toml",
+        "messages.toml",
+        "dispatch.toml",
+        "routine.toml",
+    ] {
         assert_eq!(
             fs::read(base.join("defaults").join(f)).unwrap(),
             ah_core::defaults::Manifest::load(base.parent().unwrap())

@@ -54,6 +54,31 @@ pub const NUMS: &[(&str, u64)] = &[
 ];
 
 pub const STRS: &[(&str, &str)] = &[
+    ("routine.retired_dir", "retired"),
+    (
+        "routine.line_retired_usage",
+        "{dir}: {files} retained files, {bytes} bytes",
+    ),
+    (
+        "routine.line_retired_usage_failed",
+        "{dir}: retained-file summary unavailable: {why}",
+    ),
+    ("routine.retired_name", "{ts}-{label}"),
+    ("updater.retired_label", "plugin-update"),
+    ("updater.live_deploy_prefix", "launcher-deploy."),
+    (
+        "updater.rollback_native_skipped",
+        "event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_unusable_operator",
+    ),
+    ("routine.deploys_dir", "deploys"),
+    ("routine.env_primary_root", "AH_DEPLOY_PRIMARY_ROOT"),
+    ("updater.pristine_path", "engine/defaults.pristine"),
+    ("updater.defaults_path", "engine/defaults"),
+    (
+        "updater.defaults_manifest",
+        "engine/defaults.pristine/index.sha256",
+    ),
+    ("updater.owner_displaced_dir", "owner-release-copies"),
     ("msg.launcher_st_unusable", "unusable: {files}"),
     ("msg.launcher_st_missing", "missing or wrong type: {keys}"),
     ("msg.launcher_st_incoherent", "incoherent: {rules}"),
@@ -357,6 +382,85 @@ pub const TABLES: &[(&str, &[(&str, u64)])] = &[
 ];
 
 pub const LISTS: &[(&str, &[&str])] = &[
+    (
+        "routine.release_owned_trees",
+        &[
+            ".claude-plugin",
+            ".codex-plugin",
+            "agents",
+            "assets",
+            "codex",
+            "engine",
+            "hooks",
+            "monitors",
+            "output-styles",
+            "skills",
+            "web",
+            ".codexignore",
+            "LICENSE",
+            "PROTOCOL.md",
+            "README.md",
+            "SECURITY.md",
+            "ah-engine.lock",
+        ],
+    ),
+    (
+        "routine.sweep_keep",
+        &[".orphaned_at", ".git", "node_modules"],
+    ),
+    ("routine.tree_skip_dirs", &[".git", "node_modules"]),
+    (
+        "routine.tree_skip_substrings",
+        &[".bak", ".deploy.", ".DS_Store"],
+    ),
+    (
+        "updater.live_restore_cmd",
+        &[
+            "{engine}",
+            "update",
+            "--from-local",
+            "{stage}",
+            "--tree",
+            "{tree}",
+            "--source",
+            "release",
+            "--yes",
+            "--force",
+            "--deploy-dir",
+            "{deploy}",
+            "--json",
+        ],
+    ),
+    (
+        "updater.live_install_cmd",
+        &[
+            "{engine}",
+            "update",
+            "--from-local",
+            "{stage}",
+            "--tree",
+            "{tree}",
+            "--source",
+            "release",
+            "--yes",
+            "--deploy-dir",
+            "{deploy}",
+            "--json",
+        ],
+    ),
+    (
+        "updater.live_rollback_cmd",
+        &[
+            "{engine}",
+            "update",
+            "--rollback",
+            "--deploy-dir",
+            "{deploy}",
+            "--yes",
+        ],
+    ),
+    ("install.doctor_args", &["doctor", "--install-check"]),
+    ("updater.owner_paths", &["engine/defaults", "web.toml"]),
     ("cli.help_flags", &["--help", "-h"]),
     (
         "launcher.plugin_root_envs",
@@ -407,8 +511,13 @@ pub const LIST_TABLES: &[(&str, ListTable)] = &[(
 /// How the launcher finds its own settings (the bootstrap that must work before any settings are read): the defaults
 /// directory below the plugin root, the file that marks a plugin root as complete, and the three files the launcher reads.
 pub const CFG_REL_DIR: &str = "engine/defaults";
+/// Generated release verification configuration, matching the engine bootstrap layout.
+pub const INSTALL_CHECK_FILE: &str = "engine/install-check.toml";
+/// Release ownership inventory consulted before classifying an absent contract as legacy.
+pub const RELEASE_INVENTORY_FILE: &str = "engine/release-inventory.json";
 pub const CFG_MARKER_FILE: &str = "index.toml";
 pub const CFG_ENGINE_FILE: &str = "engine.toml";
+pub const CFG_ROUTINE_FILE: &str = "routine.toml";
 pub const CFG_DISPATCH_FILE: &str = "dispatch.toml";
 pub const CFG_MESSAGES_FILE: &str = "messages.toml";
 pub const CFG_WRAPPER_FILE: &str = "git.toml";

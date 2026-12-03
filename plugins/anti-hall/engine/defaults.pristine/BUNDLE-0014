@@ -1,6 +1,713 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
+script_shared.toml	13852	b1a1e0894749c4bca956cd44020923ff6d8a7aa441691e969d9ee7ca9862099a
+# Shared-include settings, load-failure repair policy and their metrics.
+# Kept in its own file so the pinned pristine script.toml / telemetry.toml stay at their released bytes; this file is
+# mirrored byte for byte in defaults.pristine/, so the failover copy carries the same required keys.
+
+[script.msg_no_evaluator]
+doc = "Reason logged when a shared include (script.shared_includes) does not evaluate to its evaluator function. Placeholder: {module}."
+value = "{module}: the shared include defines no evaluator"
+
+[script.shared_includes]
+doc = "Scripts, among those named in `script.includes` (and checks of the same name), that are compiled ONCE per worker interpreter instead of once per check built on them. Each is evaluated as the body of one function (`script.module_scope`); a check built on it evaluates its own files inside that scope (so it sees every declaration of the include with live bindings, as when the include was spliced in front of it) and the check of the same name answers from the include's own entry. Before this, command.js (231 KB) was compiled into each of the five checks that build on it plus the command check, and git.js (157 KB) into git-audit plus the git check, in each of the worker interpreters, and every reload after the memory limit unloaded one compiled it again. A script is listed here only if it keeps no per-check state other than what a call sets and clears itself (command.js `cmdBegin`/`cmdEnd`, git.js its per-call state)."
+value = ["command", "git"]
+
+[script.module_parts]
+doc = "Further scripts of the logic directory appended to the source of a shared include (`script.shared_includes`), by the include's name, in order: one module split over several files, all in the same scope. A listed script that does not exist makes the include's checks unavailable."
+value = { command = ["inc/command-carveouts"] }
+
+[script.module_scope]
+doc = "How a shared include (`script.shared_includes`) is compiled into a worker interpreter: its source as the body of a function that returns an evaluator, so its declarations stay private to the module and a check's body evaluated through the evaluator sees them. Placeholder: {source}."
+value = "(function () {\n{source}\n;return function (__src) { return eval(__src); };\n}).call(globalThis)"
+
+[script.module_entry]
+doc = "What the check of a shared include's own name evaluates through that include's evaluator: the include's entry function (placeholder {entry}, script.entry)."
+value = "typeof {entry} === 'function' ? {entry} : undefined"
+
+[script.modules_global]
+doc = "Global object in which each worker interpreter keeps the evaluators of its shared includes, by script name."
+value = "__ah_modules"
+
+[metric.script_limit_trips]
+doc = "Times a worker interpreter's memory limit acted: kind `soft` unloaded the least recently called checks down to the low-water mark (mem.quickjs_soft_bytes), kind `hard` recycled the interpreter (mem.quickjs_hard_bytes). Steady load on a limit sized to the working set keeps both at zero."
+value = { kind = "counter", unit = "trips", labels = ["kind"] }
+
+[metric.script_unloads]
+doc = "Checks unloaded from a worker interpreter because its memory limit was reached."
+value = { kind = "counter", unit = "checks", labels = [] }
+
+[metric.script_reloads]
+doc = "Checks rebuilt from their source on the next call after the memory limit unloaded them: the cost of a limit set under the working set (each is a read, parse and compile). Flat at zero under steady load when the limit fits."
+value = { kind = "counter", unit = "checks", labels = [] }
+
+[metric.script_module_loads]
+doc = "Shared includes (script.shared_includes) compiled into a worker interpreter: once per interpreter and file version, not once per check that builds on them."
+value = { kind = "counter", unit = "modules", labels = [] }
+
+[script.msg_config_regex_invalid]
+doc = "Event-log note when a regular expression read from the settings does not compile (the call that used it takes its safe answer). Placeholders: {key} (the settings key, or the pattern text), {error}."
+value = "settings pattern {key} does not compile: {error}"
+
+[script.lib_section_open]
+doc = "Start of the marker line that opens a merged module inside a shipped lib file (`// ==== 55-command-parts ====`); the name after it is the file the module used to be, so an owner override of that name is stale."
+value = "// ==== "
+
+[script.lib_section_close]
+doc = "End of the marker line that opens a merged module inside a shipped lib file."
+value = " ===="
+
+[doctor_msg.head_stale_lib]
+doc = "Heading of the doctor section on owner override lib files the engine skips."
+value = "Script overrides"
+
+[doctor_msg.stale_lib]
+doc = "An owner override lib file is named after a module the plugin merged into its shipped lib files, so the engine skips it. Placeholders: {path}, {shipped}."
+value = "{path} is skipped: the plugin merged that module into its shipped lib files. Fix: delete it or merge it into one of {shipped}."
+
+[script.msg_stale_lib]
+doc = "Event-log detail (code script_stale_lib_override) when the owner's override directory holds lib files named after a module the plugin merged into its shipped lib files: the engine skips them, because evaluated beside the merged shipped lib files they would redeclare their top-level names and make every scripted check defer. Placeholders: {files}, {shipped}."
+value = "override lib file(s) {files} skipped: the plugin merged those modules into its shipped lib files. Delete them or merge them into one of: {shipped}"
+
+[script.lib_files]
+doc = "Legacy library list retained to migrate existing owner modules, including explicitly enabled modules merged out of the release. Shipped libraries come from the release inventory. Extra owner libraries use script.owner_lib_files."
+value = ["00-core.js", "60-guards.js", "73-state.js"]
+
+[script.owner_lib_files]
+doc = "Additional library names enabled only in the owner's override directory. Current shipped names remain valid overrides. On the first run without an explicit owner list, existing non-retired owner modules are saved as owner_lib_files in the migration snapshot. Explicit config or settings take precedence. An explicit empty list disables extra owner modules."
+value = []
+
+[script.owner_lib_migration_lock]
+doc = "Cross-process lock file in the state directory for the one-time owner library migration."
+value = "owner-lib-migration.lock"
+
+[script.msg_owner_lib_migration]
+doc = "Logged when existing owner library names could not be persisted. Extra owner modules are skipped and the next call retries. Placeholder: {error}."
+value = "Could not save script.owner_lib_files: {error}"
+
+[doctor_msg.unlisted_lib]
+doc = "A library absent from its release inventory or owner allowlist is skipped. Placeholder: {path}."
+value = "{path} is an unlisted lib file and is skipped. For an intended owner module, add its name to script.owner_lib_files."
+
+[doctor_msg.missing_lib]
+doc = "A listed release or owner library is missing. Placeholder: {path}."
+value = "{path} is a listed lib file but is missing and is not loaded."
+
+[script.release_inventory_file]
+doc = "Plugin-relative path to the generated release file inventory used by the installer and script loader."
+value = "engine/release-inventory.json"
+
+[script.owner_lib_migration_file]
+doc = "State-relative JSON snapshot recording owner_lib_files on the first inventory-aware start, including an empty list when no owner modules exist. Explicit script.owner_lib_files in owner configuration takes precedence."
+value = "owner-lib-files.json"
+
+[script.lib_inventory_cache_soft_bytes]
+doc = "Retained bytes per release/owner library inventory cache before least-recently-used eviction. Both caches register with the process memory registry."
+value = 65536
+min = 1024
+unit = "bytes"
+
+[script.lib_inventory_cache_hard_bytes]
+doc = "Retained bytes per library inventory cache above which an insert is refused. The loader still uses the uncached inventory."
+value = 262144
+min = 1024
+unit = "bytes"
+
+[script.lib_inventory_cache_low_water_pct]
+doc = "Percent of the library inventory cache soft limit retained after an eviction."
+value = 75
+min = 1
+max = 100
+
+[script.lib_inventory_cache_max_entries]
+doc = "Most directory/root inventories kept by each library inventory cache. Expired entries are not returned."
+value = 128
+min = 1
+
+[script.install_lib_label]
+doc = "The install check label for the shared script libraries."
+value = "shared libraries"
+
+[script.msg_install_runtime]
+doc = "Install check failure when a script interpreter could not be created."
+value = "cannot create script runtime"
+
+[script.install_load_limit_ms]
+doc = "CPU-time allowance in milliseconds for loading the libraries or running one scripted guard in the install check."
+value = 10000
+min = 1
+
+[script.install_shipped_lib_label]
+doc = "The install check label for release libraries loaded independently of owner overrides."
+value = "shipped libraries"
+
+[script.lib_inventory_fallback_counter]
+doc = "Advisory counter for uncached shipped-library directory fallback after an unreadable, invalid or empty release library inventory."
+value = "script_release_inventory"
+
+[doctor_msg.lib_inventory_fallback]
+doc = "The release inventory cannot supply shipped libraries, so guards load every shipped library directly until the inventory is repaired. Placeholder: {error}."
+value = "Release library inventory unavailable ({error}); loading every shipped library directly without caching the fallback. Repair the release inventory."
+
+[script.install_probe_check]
+doc = "Scripted guard whose handler must block the routine probe payload during scoped install verification."
+value = "git"
+
+[script.install_probe_label]
+doc = "The scoped install check label for a real guard handler decision."
+value = "guard handler probe"
+
+[script.msg_install_probe]
+doc = "Scoped install verification failure when the guard handler does not block the routine probe."
+value = "guard handler did not block the install probe"
+
+[script.install_probe_home_prefix]
+doc = "Prefix of the private temporary HOME used only for the install handler probe. Its synthetic block details never write into owner state."
+value = "ah-install-probe-"
+
+[script.load_read_tools]
+doc = "Read-only tools a guard that failed to load permits unless listed in script.load_read_exempt_checks (GH #1152). Shell tools are judged separately by dispatch.capacity_hold. Applies to both Claude and Codex dispatch. Loaded guards keep their normal decisions."
+value = ["Read", "Grep", "Glob"]
+
+[script.load_read_exempt_checks]
+doc = "Checks whose purpose is to gate reads and which keep their closed policy for script.load_read_tools on a load failure. Shared by Claude/OMC and Codex/OMX. While the shared library fails to load, inbox-read-guard holds every Read even when DevSwarm is inactive. Grep, Glob and shell reads still work for repair."
+value = ["inbox-read-guard"]
+
+[script.load_failure_tag]
+doc = "Persistent once-per-session notice stamp prefix for a script load failure, followed by the exact error. Shared-library failures aggregate across checks and processes."
+value = "script-load-failure"
+
+[script.load_notice_key]
+doc = "Internal load-notice marker stripped by dispatch before host output. Lets the final outcome retain the first notice when a sibling guard blocks or context cuts hide its advisory."
+value = "_ah_script_load_notice"
+
+[script.load_repair_verbs]
+doc = "Engine-local repair verbs accepted by the existing parsed read classifier after a load failure, including their repair flags. Program names, trusted binary directories, wrappers, separators, expansions and redirections use dispatch.capacity_hold.parsed."
+value = ["doctor"]
+
+[script.load_repair_programs]
+doc = "Additional launcher program names whose doctor verbs stay available after a guard load failure, alongside dispatch.capacity_hold.parsed.programs. The existing parsed classifier validates paths, arguments and shell composition."
+value = ["ah-hook", "~/.anti-hall/ah-engine/bin/ah-hook"]
+
+[script.load_error_kind]
+doc = "Health log event kind for one aggregated script load failure. Doctor independently probes current library and check loads with interpreter limits."
+value = "script_load_error"
+
+[script.load_error_counter]
+doc = "Telemetry check name and status advisory group for an aggregated script load failure, counted once per session and exact error."
+value = "script_load"
+
+[script.load_error_metric]
+doc = "Status advisory metric of an aggregated script load failure."
+value = "error"
+
+[script.load_error_max_chars]
+doc = "Maximum characters of the first load-error line shown in the aggregated notice. The full error remains in the health log. Doctor checks the current sources."
+value = 400
+min = 80
+max = 4096
+
+[script.msg_load_failure]
+doc = "One notice per session and exact load error, shared by all failing guards. Without a session id each failure produces a notice. Placeholder: why."
+value = "anti-hall: guard scripts failed to load ({why}). Permitted read-only tools and engine repair commands remain available; risky calls remain held. Run `ah-engine doctor --repair` (or `ah-hook doctor --repair`) to check and repair the guards."
+
+[script.msg_load_held]
+doc = "A closed guard's refusal after a load failure, without repeating the aggregated error or repair notice. Placeholder: check."
+value = "anti-hall {check}: BLOCKED. The guard did not load and this action requires its decision. Retry after repairing the guards."
+
+[script.msg_load_doctor]
+doc = "The doctor's single diagnostic for a current library or check load failure, checked in a fresh bounded interpreter. Placeholder: why."
+value = "guard scripts failed to load ({why}). Permitted read-only tools and engine repair commands remain available; risky calls remain held. Run `ah-engine doctor --repair` (or `ah-hook doctor --repair`)."
+|AH-END
+|AH-ENTRY-0
+session.toml	19216	c064af95a9b8551cf8a0c39e3e518fc0ec0844e301109ba5a7a88c3eaf46061e
+# ah-engine shipped defaults for the session-maintenance checks ported from Node (version-alert, devswarm-version,
+# claude-cli-version, repo-self-drift, defect-nudge, progress-prune) and the helpers they share (D17, D30).
+#
+# Every file name, limit, switch, regex and message of these checks lives here. A relative path is under the home
+# directory unless its doc says otherwise. Regex sources use JavaScript syntax (the Node hooks are the authority) and are
+# translated by `checks::guardkit::jsre`; they are written as TOML literal strings so no backslash is doubled. Format: see
+# the header of engine.toml.
+
+# ---- shared ------------------------------------------------------------------------------------------------
+
+[session.event]
+doc = "The only event these hooks run on, and the event name in the advisory envelope they print."
+value = "SessionStart"
+
+[session.judge_child_env]
+doc = "The environment variable that marks the judge child process, inside which every hook is a silent no-op."
+value = "ANTIHALL_JUDGE_CHILD"
+
+[session.judge_child_on]
+doc = "The value of the judge-child variable that turns the no-op on."
+value = "1"
+
+[session.state_dir]
+doc = "The anti-hall state directory, under the home directory."
+value = ".anti-hall"
+
+[session.day_ms]
+doc = "Milliseconds in a day, for the UTC date arithmetic of the hooks."
+value = 86400000
+unit = "ms"
+min = 1000
+
+[session.drift_cache_ttl_ms]
+doc = "How long a drift probe's cache (claude-cli-version, devswarm-version, repo-self-drift) counts as fresh; an older one makes Node refresh it, which defers the engine's answer."
+value = 86400000
+unit = "ms"
+min = 1000
+
+[session.older_suffix]
+doc = "Appended to a drift advisory when the installed version is OLDER than the audited baseline."
+value = " (newer)"
+
+[session.drift_why]
+doc = "The Why line of the DevSwarm and Claude CLI drift advisories."
+value = "Behavior may have drifted."
+
+[session.git_binary]
+doc = "The git program the gitignore probe runs, found on the PATH the client forwarded."
+value = "git"
+
+# ---- switches (resolved like the Node settings: env, settings.json, plugin option, default) -----------------------------
+
+[session.setting_version_alert]
+doc = "Switch: alert when a newer anti-hall release is available (versionAlerts.antiHall)."
+value = { section = "versionAlerts", key = "antiHall", env = "ANTIHALL_VERSION_ALERT", option = "version_alerts_anti_hall", default = true }
+
+[session.setting_claude_cli]
+doc = "Switch: alert when the Claude Code CLI drifted from the audited version (versionAlerts.claudeCli)."
+value = { section = "versionAlerts", key = "claudeCli", env = "ANTIHALL_CLAUDE_CLI_VERSION_ALERT", option = "version_alerts_claude_cli", default = true }
+
+[session.setting_devswarm]
+doc = "Switch: alert when the DevSwarm CLI drifted from the verified version (versionAlerts.devswarm)."
+value = { section = "versionAlerts", key = "devswarm", env = "ANTIHALL_DEVSWARM_VERSION_ALERT", option = "version_alerts_devswarm", default = true }
+
+[session.setting_repo_self_drift]
+doc = "Switch: anti-hall's own repo-drift self-check (guards.repoSelfDrift)."
+value = { section = "guards", key = "repoSelfDrift", env = "ANTIHALL_REPO_SELF_DRIFT", option = "guards_repo_self_drift", default = true }
+
+[session.setting_gitignore_hint]
+doc = "Switch: the weekly reminder to git-ignore .anti-hall/ (guards.gitignoreHint)."
+value = { section = "guards", key = "gitignoreHint", env = "ANTIHALL_GITIGNORE_HINT", option = "guards_gitignore_hint", default = true }
+
+[session.setting_progress_prune]
+doc = "Switch: archive stale per-session progress files into the history ledger (maintenance.progressPrune); it has no environment variable."
+value = { section = "maintenance", key = "progressPrune", env = "", option = "maintenance_progress_prune", default = true }
+
+[session.setting_defect_nudge]
+doc = "Switch: the once-a-day note about the defect channel (context.defectNudge); it has no environment variable."
+value = { section = "context", key = "defectNudge", env = "", option = "context_defect_nudge", default = true }
+
+# ---- version-alert --------------------------------------------------------------------
+
+[session.version_alert_summary]
+doc = "One-line description of the version-alert check in the generated reference."
+value = "SessionStart advisory: a newer anti-hall release is available or already mirrored locally; a stale remote cache defers to Node, which starts the refresh."
+
+[session.version_alert_guard]
+doc = "The guard id of version-alert, in its messages and in the skip file."
+value = "version-alert"
+
+[session.version_alert_ttl_ms]
+doc = "How long the remote-latest cache counts as fresh (a release can ship within a day, so this is short)."
+value = 7200000
+unit = "ms"
+min = 1000
+
+[session.version_check_file]
+doc = "The remote-latest cache the background refresh writes, under the home directory."
+value = ".anti-hall/version-check.json"
+
+[session.reload_mark_file]
+doc = "The once-per-session marker of the reload advisory, under the home directory (separate from the remote-latest cache)."
+value = ".anti-hall/version-alert-reload.json"
+
+[session.plugin_json]
+doc = "The running plugin's manifest, relative to the plugin root."
+value = ".claude-plugin/plugin.json"
+
+[session.mirror_cache_root]
+doc = "Where the update skill mirrors each release, one version-named directory each, under the home directory."
+value = ".claude/plugins/cache/anti-hall/anti-hall"
+
+[session.marketplace_dir]
+doc = "The marketplace clone, under the home directory; the host's plugin registry sits two levels above it."
+value = ".claude/plugins/marketplaces/anti-hall"
+
+[session.marketplace_env]
+doc = "The environment variable that points the update skill at another marketplace directory (used by its tests); honoured only for an absolute path to an existing directory."
+value = "ANTIHALL_MARKETPLACE_DIR"
+
+[session.registry_file]
+doc = "The host's plugin registry, relative to the plugins root."
+value = "installed_plugins.json"
+
+[session.registry_key]
+doc = "The registry key of this plugin."
+value = "anti-hall@anti-hall"
+
+[session.registry_max_bytes]
+doc = "The largest registry file read (a bigger one counts as unreadable)."
+value = 4194304
+unit = "bytes"
+min = 1024
+
+[session.changelog_file]
+doc = "The changelog of a mirrored release, relative to its directory."
+value = "CHANGELOG.md"
+
+[session.headline_max]
+doc = "The longest changelog highlight quoted, in UTF-16 units."
+value = 160
+min = 1
+
+[session.highlight_prefix]
+doc = "The prefix of the changelog highlight line."
+value = "Highlight: "
+
+[session.case_reload]
+doc = "The case name stored in the reload advisory's dedupe key."
+value = "reload"
+
+[session.case_update]
+doc = "The case name stored in the update advisory's dedupe key."
+value = "update"
+
+[session.reload_what]
+doc = "Headline when a newer release is already mirrored and the registry is up to date; {mirrored} and {running} are the two versions."
+value = "v{mirrored} is already downloaded (you are running v{running})."
+
+[session.reload_instead]
+doc = "Advice for that case when the registry does not name a newer build than the running one."
+value = "reload plugins in Claude or restart Codex."
+
+[session.reload_instead_ahead]
+doc = "Advice for that case when the registry already names a newer build than the running one ({running} is the running version)."
+value = "reload plugins in Claude or restart Codex."
+
+[session.unregistered_what]
+doc = "Headline when a newer release is mirrored but the host has not registered it."
+value = "v{mirrored} is downloaded but not registered in Claude."
+
+[session.unregistered_why]
+doc = "Why line for that case."
+value = "A reload alone will not pick it up until the harness registers it."
+
+[session.unregistered_instead]
+doc = "Advice for that case."
+value = "run the anti-hall update skill for your host."
+
+[session.update_what]
+doc = "Headline when the remote-latest cache names a newer release; {latest} and {running} are the two versions."
+value = "v{latest} is available (you are running v{running})."
+
+[session.update_instead]
+doc = "Advice for that case."
+value = "run the anti-hall update skill for your host."
+
+# ---- devswarm-version --------------------------------------
+
+[session.devswarm_summary]
+doc = "One-line description of the devswarm-version check in the generated reference."
+value = "SessionStart advisory: the DevSwarm CLI differs from the verified version (including patch releases); a stale cache requests the native refresh and read-only dependency probe."
+
+[session.devswarm_guard]
+doc = "The guard id of devswarm-version, in its messages and in the skip file."
+value = "devswarm-version"
+
+[session.devswarm_cache]
+doc = "The DevSwarm version cache the background probe writes, under the home directory."
+value = ".anti-hall/devswarm-version.json"
+
+[session.devswarm_baseline]
+doc = "The DevSwarm CLI version anti-hall's integration was verified against; a test keeps the two equal."
+value = "2.5.1"
+
+[session.devswarm_what]
+doc = "Headline of the DevSwarm drift advisory; {installed}, {baseline} and {newer} (the older-suffix or nothing)."
+value = "DevSwarm {installed} differs from KB baseline {baseline}."
+
+[session.devswarm_instead]
+doc = "Advice of the DevSwarm drift advisory."
+value = "see docs/KB-devswarm-hivecontrol.md."
+
+# ---- claude-cli-version --------------------------------
+
+[session.claude_cli_summary]
+doc = "One-line description of the claude-cli-version check in the generated reference."
+value = "SessionStart advisory: the Claude Code CLI drifted by major or minor from the audited version; a stale cache defers to Node, which starts the probe."
+
+[session.claude_cli_guard]
+doc = "The guard id of claude-cli-version, in its messages and in the skip file."
+value = "claude-cli-version"
+
+[session.claude_cli_cache]
+doc = "The Claude CLI version cache the background probe writes, under the home directory."
+value = ".anti-hall/claude-cli-version.json"
+
+[session.claude_cli_baseline]
+doc = "The Claude Code version the harness KB was last audited against; a test keeps the two equal."
+value = "2.1.238"
+
+[session.claude_cli_what]
+doc = "Headline of the Claude CLI drift advisory; {installed}, {baseline} and {newer} (the older-suffix or nothing)."
+value = "Claude CLI {installed} differs from KB baseline {baseline}."
+
+[session.claude_cli_instead]
+doc = "Advice of the Claude CLI drift advisory."
+value = "see docs/KB-claude-code-harness-features.md."
+
+# ---- repo-self-drift ----------------------------------------
+
+[session.repo_self_drift_summary]
+doc = "One-line description of the repo-self-drift check in the generated reference."
+value = "SessionStart advisory: docs/KB.md's claimed hook and skill counts differ from disk, or the model KBs were audited too long ago."
+
+[session.repo_self_drift_guard]
+doc = "The guard id of repo-self-drift, in the skip file."
+value = "repo-self-drift"
+
+[session.repo_self_drift_cache]
+doc = "The repo-self-drift scan cache, under the home directory."
+value = ".anti-hall/repo-self-drift.json"
+
+[session.hooks_dir]
+doc = "The hooks directory, relative to the plugin root."
+value = "hooks"
+
+[session.skills_dir]
+doc = "The skills directory, relative to the plugin root."
+value = "skills"
+
+[session.js_ext]
+doc = "The extension that makes a file in the hooks directory count as a hook."
+value = ".js"
+
+[session.kb_installed]
+doc = "Where docs/KB.md sits in an installed plugin, relative to the plugin root."
+value = "docs/KB.md"
+
+[session.kb_repo]
+doc = "Where docs/KB.md sits in the development repository (three levels above the hooks directory), relative to the plugin root."
+value = "../../docs/KB.md"
+
+[session.hooks_claim_re]
+doc = "Regex source (JavaScript syntax) of the hook count docs/KB.md claims; the first group is the number."
+value = 'Hooks:\s*\*\*(\d+)\*\*\s*`\.js`\s*files'
+
+[session.skills_claim_re]
+doc = "Regex source (JavaScript syntax) of the skill count docs/KB.md claims; the first group is the number."
+value = 'Claude\s*\n?>?\s*skills:\s*\*\*(\d+)\*\*'
+
+[session.model_kb_audit_date]
+doc = "The UTC date (YYYY-MM-DD) the model KBs were last audited; a test keeps the two equal."
+value = "2026-11-04"
+
+[session.staleness_threshold_days]
+doc = "How many days after the audit the model KBs count as stale; a test keeps the two equal."
+value = 60
+min = 1
+
+[session.drift_counts_line]
+doc = "The count-drift advisory line; {parts} are the differing counts."
+value = "anti-hall repo self-drift — {parts} (docs/KB.md)"
+
+[session.drift_hooks_part]
+doc = "The hook-count part of the count-drift line."
+value = "hooks: KB.md claims {claimed}, actual {actual}"
+
+[session.drift_skills_part]
+doc = "The skill-count part of the count-drift line."
+value = "skills: KB.md claims {claimed}, actual {actual}"
+
+[session.parts_sep]
+doc = "Separator between the parts of the count-drift line."
+value = "; "
+
+[session.drift_stale_line]
+doc = "The model-KB staleness advisory line; {date}, {age} and {threshold} are the audit date and the days."
+value = "anti-hall model KBs last audited {date} ({age}d ago, threshold {threshold}d) — re-verify model lineup/pricing"
+
+# ---- defect-nudge -------------------------------------------------
+
+[session.defect_nudge_summary]
+doc = "One-line description of the defect-nudge check in the generated reference."
+value = "SessionStart advisory, at most daily: unfinished defect reports (in the anti-hall repository) or rulings on defects this project reported; counts and ages only."
+
+[session.defect_nudge_guard]
+doc = "The guard id of defect-nudge, in its messages and in the skip file."
+value = "defect-nudge"
+
+[session.defects_dir]
+doc = "The defect store, relative to the state directory."
+value = "defects"
+
+[session.archive_dir]
+doc = "Archived defects, relative to the defect store; one directory per month."
+value = "archive"
+
+[session.history_dir]
+doc = "Backfilled history, relative to the defect store or to the project's .anti-hall directory (the progress ledger)."
+value = "history"
+
+[session.defect_ext]
+doc = "The extension of a defect file."
+value = ".jsonl"
+
+[session.defect_stamp]
+doc = "The once-a-day stamp of the defect sweep, relative to the state directory."
+value = ".defects-nudge-stamp.json"
+
+[session.defect_throttle_ms]
+doc = "The least time between two defect sweeps."
+value = 86400000
+unit = "ms"
+min = 1000
+
+[session.anti_hall_marker]
+doc = "The file whose presence in the working directory marks the anti-hall repository itself (the maintainer's view)."
+value = "plugins/anti-hall/.claude-plugin/plugin.json"
+
+[session.defect_open]
+doc = "The status of a defect nobody has ruled on."
+value = "open"
+
+[session.defect_report]
+doc = "The line type of a report."
+value = "report"
+
+[session.defect_ruling]
+doc = "The line type of a ruling."
+value = "ruling"
+
+[session.defect_backfill]
+doc = "The line type of a defect imported from git history."
+value = "backfill"
+
+[session.defect_fixed]
+doc = "The ruling status that opens the regression cycle."
+value = "fixed"
+
+[session.defect_regressed]
+doc = "The derived status of a fixed defect reported again by a build at or after its fix."
+value = "regressed"
+
+[session.defect_closed]
+doc = "The statuses that mean a defect is finished (everything else is unfinished work)."
+value = ["fixed", "wontfix", "notabug", "dup"]
+
+[session.defect_maintainer_what]
+doc = "Headline of the maintainer's nudge; {active}, {regressed} and {oldest} are counts and days."
+value = "{active} unfinished defect reports ({regressed} regressed), oldest {oldest}d."
+
+[session.defect_maintainer_instead]
+doc = "Advice of the maintainer's nudge."
+value = "run /anti-hall:defects."
+
+[session.defect_reporter_what]
+doc = "Headline of the reporter's nudge; {count} is the number of defects with a later ruling."
+value = "rulings on {count} defects you reported."
+
+[session.defect_reporter_instead]
+doc = "Advice of the reporter's nudge."
+value = "run /anti-hall:defects mine."
+
+# ---- progress-prune -----------------------------------------------
+
+[session.progress_prune_summary]
+doc = "One-line description of the progress-prune check in the generated reference."
+value = "SessionStart maintenance: archives stale per-session progress files into the history ledger before removing them, and reminds weekly to git-ignore .anti-hall/."
+
+[session.progress_state_file]
+doc = "The per-directory prune throttle state, relative to the state directory."
+value = "progress-prune-state.json"
+
+[session.gitignore_state_file]
+doc = "The per-project gitignore reminder state, relative to the state directory."
+value = "gitignore-hint-state.json"
+
+[session.anti_hall_dir]
+doc = "The per-project directory that holds progress, history and handovers."
+value = ".anti-hall"
+
+[session.progress_dir]
+doc = "Per-session progress files, relative to the project's .anti-hall directory; one directory per UTC date."
+value = "progress"
+
+[session.progress_skip]
+doc = "Entries of the progress directory that are never pruned."
+value = ["legacy", "INDEX.md"]
+
+[session.md_ext]
+doc = "The extension of a progress or history file."
+value = ".md"
+
+[session.prune_safety_ms]
+doc = "A progress file modified more recently than this is never archived."
+value = 21600000
+unit = "ms"
+min = 1000
+
+[session.prune_throttle_ms]
+doc = "The least time between two prune passes of one working directory."
+value = 86400000
+unit = "ms"
+min = 1000
+
+[session.cwd_key_prefix]
+doc = "Prefix of the throttle key made from a working directory."
+value = "cwd_"
+
+[session.quote_prefix]
+doc = "Prefix of every archived line (a Markdown block quote)."
+value = "> "
+
+[session.archive_entry]
+doc = "What is appended to the history ledger for one pruned progress file; {pruned_at} is the UTC time and {quote} the quoted content."
+value = "\n## Archived progress (pruned {pruned_at})\n\n{quote}\n"
+
+[session.check_ignore_args]
+doc = "The git arguments (after -C <root>) that ask whether .anti-hall/ is ignored: exit 0 ignored, 1 not ignored."
+value = ["check-ignore", "-q", ".anti-hall/probe"]
+
+[session.git_scrub_env]
+doc = "Environment variables removed before git runs, so the answer derives from the project directory alone."
+value = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX"]
+
+[session.gitignore_probe_ms]
+doc = "The longest the engine waits for the gitignore probe before it hands the hook to Node. Node waits 3000 ms, but the client gives up on the engine after client.deadline_ms, so a longer wait here could answer after the client has already left; a test keeps the shipped value below that deadline."
+value = 1000
+env = "AH_ENGINE_GITIGNORE_PROBE_MS"
+unit = "ms"
+min = 10
+
+[session.gitignore_remind_ms]
+doc = "The least time between two gitignore reminders for one project."
+value = 604800000
+unit = "ms"
+min = 1000
+
+[session.gitignore_guard]
+doc = "The guard id of the gitignore reminder in its message."
+value = "gitignore-hint"
+
+[session.gitignore_what]
+doc = "Headline of the gitignore reminder."
+value = ".anti-hall/ is not git-ignored in this repo."
+
+[session.gitignore_why]
+doc = "Why line of the gitignore reminder."
+value = "Session notes must never be committed."
+
+[session.gitignore_instead]
+doc = "Advice of the gitignore reminder."
+value = "add `.anti-hall/` to .gitignore (or run /anti-hall:doctor --repair)."
+|AH-END
+|AH-ENTRY-0
 session_gates.toml	15729	4325b399fae534374cd6f8726a874466d8c0f8ff0c2b816038d81a80857d17ec
 # ah-engine shipped defaults for the session-start and prompt-time gates ported from Node: jev-weekly-scorecard,
 # jev-review-reminder and repair-on-reload. Each check answers "nothing to say" itself when the Node hook would print and
@@ -1051,1185 +1758,4 @@ value = [
   "{\"name\":\"agent-watchdog\",\"reason\":\"a manual helper script, not a registered hook; it only runs when you call it.\"}",
   "{\"name\":\"command-guard data-safety sub-guards\",\"reason\":\"DevSwarm read/send/subagent-mailbox guards prevent inbox cursor loss; they keep their own per-guard skip.json names. The stash guard is armed by guards.stashGuard.\"}",
 ]
-|AH-END
-|AH-ENTRY-0
-setup.toml	42181	b381674ec06967f25752e6d6a7cf82fb08376bf41bb6a00634cce49882aa54c3
-# ah-engine shipped defaults for the operator helper commands (D81): `jev-setup`, `capability-scan`, `harvest` and `briefing`
-# (the `src/setup/` module). Format: see the header of engine.toml.
-#
-# Every entry names the Node script it mirrors. The message texts are the Node ones word for word, because the parity tests
-# compare the commands' output with the scripts' byte for byte.
-
-[env.setup_host_plugin_root]
-doc = "The plugin-root variable the host exports to hooks and skills; `capability-scan` and `briefing` read the plugin tree it names when `--root` is not given."
-value = "CLAUDE_PLUGIN_ROOT"
-
-# ---- shared ---------------------------------------------------------------------------------------------------------
-
-[setup.json_max_depth]
-doc = "Nesting past which a JSON file the helper commands read is treated as unreadable (JSON.parse reads deeper than the port does)."
-value = 512
-min = 8
-max = 100000
-
-[setup.read_max_bytes]
-doc = "Largest configuration or state file the helper commands read; a larger file is refused, never read in part or held in memory."
-value = 8388608
-unit = "bytes"
-min = 1024
-
-[setup.stdin_max_bytes]
-doc = "Most bytes `jev-setup set-key` reads from stdin; a key is a short single line."
-value = 65536
-unit = "bytes"
-min = 16
-
-[setup.log_max_bytes]
-doc = "Most bytes of one Jev decision-log file `jev-setup status` reads to count the last day's calls; the log rotates at 2 MB."
-value = 16777216
-unit = "bytes"
-min = 1024
-
-[setup.msg_too_large]
-doc = "Why a file was not read: it is larger than the limit. Placeholders: path, max."
-value = "{path} is larger than {max} bytes, so it is not read"
-
-[setup.msg_treated_absent]
-doc = "A file or directory could not be read and is treated as absent, as the Node script treats it. Placeholder: error."
-value = "warning: {error}; treated as absent"
-
-[setup.msg_git_reader_panicked]
-doc = "The thread that reads git's answer ended abnormally, so the file has no last-commit time."
-value = "warning: reading git's answer failed; the file has no last-commit time"
-
-[setup.what_write_stdout]
-doc = "What was being done when writing to standard output failed."
-value = "write to standard output"
-
-[setup.what_cwd]
-doc = "What was being done when the current directory could not be read."
-value = "read the current directory"
-
-[setup.what_read]
-doc = "What was being done when a file could not be read, followed by its path."
-value = "read"
-
-[setup.what_list]
-doc = "What was being done when a directory could not be listed, followed by its path."
-value = "list"
-
-[setup.what_resolve]
-doc = "What was being done when the plugin tree named by --root could not be resolved, followed by its path."
-value = "resolve"
-
-[setup.what_stat]
-doc = "What was being done when a path could not be examined, followed by its path."
-value = "examine"
-
-[setup.what_git]
-doc = "What was being done when git could not be run for a last-commit time."
-value = "ask git for a last-commit time"
-
-[setup.compare_chunk_bytes]
-doc = "Size of the chunks two files are compared in, so that neither is held in memory whole."
-value = 65536
-unit = "bytes"
-min = 16
-
-[setup.what_crontab]
-doc = "What was being done when the crontab could not be read."
-value = "ask crontab for the managed cron markers"
-
-[setup.brief_scan_bytes]
-doc = "How much of a hook file's start is read to find its header comment (Node reads the file and looks at its first 38 lines)."
-value = 262144
-unit = "bytes"
-min = 1024
-
-[setup.git_binary]
-doc = "The git program `harvest` asks for a file's last commit time."
-value = "git"
-
-[setup.git_timeout_ms]
-doc = "Longest `harvest` waits for git to name one file's last commit time (Node: 5000 ms); a slower answer counts as no answer."
-value = 5000
-unit = "ms"
-min = 100
-max = 60000
-
-[setup.msg_no_plugin_root]
-doc = "Printed when a command that reads a plugin tree was given neither --root nor a plugin-root variable."
-value = "no plugin tree to read: pass --root <plugin directory>, or run it where the host exports the plugin root"
-
-[setup.msg_no_home]
-doc = "Printed by the helper commands when the home directory variable is not set, because their files live under it."
-value = "the home directory is not set"
-
-# ---- harvest ---------------------------------------------------------------------------------
-
-[setup.harvest_leaders]
-doc = "The comment leaders a debt marker may follow, in the order the Node pattern tries them."
-value = ["//", "#", "--", "/*", "<!--"]
-
-[setup.harvest_tag]
-doc = "The word that makes a comment a debt marker, after the comment leader."
-value = "anti-hall:"
-
-[setup.harvest_closers]
-doc = "The comment terminators trimmed off a marker's text (block comments and HTML comments)."
-value = ["*/", "-->"]
-
-[setup.harvest_max_file_bytes]
-doc = "Largest file `harvest` reads (Node: 2 MB); bigger files are skipped."
-value = 2097152
-unit = "bytes"
-min = 1
-
-[setup.harvest_binary_check_bytes]
-doc = "How much of a file's start is checked for a NUL byte before it is treated as binary and skipped (Node: 4096)."
-value = 4096
-unit = "bytes"
-min = 1
-
-[setup.harvest_skip_dirs]
-doc = "Directory names `harvest` never descends into (names starting with a dot are skipped too)."
-value = [".git", "node_modules"]
-
-[setup.harvest_default_stale_days]
-doc = "Days after which an untouched file's marker counts as stale when --stale-days is not given (Node: 90)."
-value = 90
-unit = "days"
-min = 1
-
-[setup.harvest_w_file]
-doc = "Width of the file column of the `harvest` text table (Node: 40)."
-value = 40
-min = 8
-
-[setup.harvest_w_line]
-doc = "Width of the line column of the `harvest` text table (Node: 6)."
-value = 6
-min = 1
-
-[setup.harvest_w_ceiling]
-doc = "Width of the ceiling column of the `harvest` text table (Node: 20)."
-value = 20
-min = 3
-
-[setup.harvest_w_when]
-doc = "Width of the trigger column of the `harvest` text table (Node: 26)."
-value = 26
-min = 3
-
-[setup.harvest_w_rot]
-doc = "Longest rot-risk text of the `harvest` text table (Node: 40)."
-value = 40
-min = 5
-
-[setup.harvest_rule_extra]
-doc = "How much longer than the four columns the rule under the `harvest` table header is (Node: 30)."
-value = 30
-min = 0
-
-[setup.git_output_max_bytes]
-doc = "Most bytes of git's answer to a last-commit-time question that are read; the answer is one number."
-value = 64
-min = 16
-max = 4096
-
-[setup.msg_no_trigger]
-doc = "The rot reason of a marker with no payback trigger."
-value = "no payback trigger (when is absent)"
-
-[setup.msg_stale]
-doc = "The rot reason of a marker in a file not touched for the stale window. Placeholder: days."
-value = "file not touched in >{days} days"
-
-[setup.msg_none_found]
-doc = "Printed by `harvest` when the tree holds no marker."
-value = "No anti-hall debt markers found."
-
-[setup.msg_table_title]
-doc = "The title line of the `harvest` text table."
-value = "anti-hall debt markers"
-
-# ---- capability-scan ----------------------------------------------------------------------
-
-[setup.cap_listing_fn]
-doc = "The name of the installer export that lists every installed unit; an installer that exports it is checked with it (the per-worktree readback contract)."
-value = "listInstalledIngestUnits"
-
-[setup.cap_crontab_binary]
-doc = "The program `capability-scan` asks for the managed cron markers on Linux."
-value = "crontab"
-
-[setup.cap_legacy_files]
-doc = "The legacy root progress and history files whose copy under .anti-hall/history/legacy is the state migration."
-value = [".anti-hall-progress.md", ".anti-hall-history.md"]
-
-[setup.cap_how_companion]
-doc = "How a companion is enabled. Placeholder: file."
-value = 'node "${CLAUDE_PLUGIN_ROOT}/../anti-hall-node/companion/{file}"'
-
-[setup.cap_how_migrations]
-doc = "How pending state migrations are applied."
-value = "~/.anti-hall/ah-engine/bin/ah-engine migrate"
-
-# ---- briefing ------------------------------------------------------------------------------------
-
-[setup.brief_registry_file]
-doc = "The per-hook registry under hooks/ that the briefing groups by event."
-value = "hooks.registry.json"
-
-[setup.brief_project_tag]
-doc = "The project name a hook's header comment may lead with, removed from its purpose line."
-value = "anti-hall"
-
-[setup.brief_dashes]
-doc = "The dash characters (em dash, en dash) that separate a file name from its purpose in a header comment."
-value = "—–"
-
-[setup.brief_code_words]
-doc = "Words that, starting a line before any header comment, mean the file has no header comment."
-value = ["const", "let", "var", "require", "module", "function", "import"]
-
-[setup.brief_header_lines]
-doc = "How many lines of a file's start are searched for its header comment (Node: 30)."
-value = 30
-min = 1
-
-[setup.brief_lookahead_lines]
-doc = "How many comment lines after a bare module name are searched for the real purpose (Node: 8)."
-value = 8
-min = 1
-
-[setup.brief_caps_header_max]
-doc = "Longest all-capitals comment line that is treated as a section header and skipped (Node: 40)."
-value = 40
-min = 1
-
-[setup.brief_purpose_max]
-doc = "Longest purpose line, in UTF-16 units (Node: 240)."
-value = 240
-min = 10
-
-[setup.brief_skill_desc_max]
-doc = "Longest skill description before it is cut with an ellipsis (Node: 200)."
-value = 200
-min = 10
-
-[setup.brief_heading_max]
-doc = "Longest knowledge-base heading (Node: 160)."
-value = 160
-min = 10
-
-[setup.brief_unreadable]
-doc = "The purpose shown for a hook file that cannot be read."
-value = "(unreadable)"
-
-[setup.brief_no_header]
-doc = "The purpose shown for a hook file with no header comment."
-value = "(no header comment)"
-
-[setup.brief_unknown_version]
-doc = "The version shown when plugin.json cannot be read."
-value = "(unknown)"
-
-[setup.brief_mechanical_hooks]
-doc = "The DevSwarm mechanical-trigger hooks the briefing lists when present."
-value = ["devswarm-parent-inbox.js", "devswarm-parent-gate.js", "devswarm-child-turn.js", "devswarm-child-gate.js", "devswarm-child-role.js"]
-
-[setup.brief_migration_files]
-doc = "The DevSwarm migration companions the briefing lists when present."
-value = ["devswarm-migrate.js", "devswarm-ingest.js"]
-
-[setup.brief_supervisor_files]
-doc = "The DevSwarm supervisor and recovery companions the briefing lists when present."
-value = ["devswarm-supervisor.js", "devswarm-recover.js", "install-devswarm-supervisor.js", "install-devswarm-ingest.js"]
-
-[setup.brief_docs_note]
-doc = "What the briefing says when the repository docs are not part of the install."
-value = "docs/ is repo-clone-only and not bundled with /plugin install — clone github.com/talas9/anti-hall to read the KB set"
-
-[setup.brief_derived_line]
-doc = "The second line of the briefing."
-value = "Derived live from hooks.json + the files on disk — not a hardcoded list."
-
-[setup.brief_migration_title]
-doc = "The heading of the DevSwarm migration group."
-value = "migration (auto-safe: idempotent, non-destructive, single-consumer-locked, count-verified)"
-
-[setup.brief_doctor_line]
-doc = "The last line of the briefing."
-value = "Health check (do the guards actually fire?): ah-engine doctor"
-
-# ---- jev-setup ----------------------------------------------------------------------------------
-
-[setup.known_integrations]
-doc = "The integrations `jev-setup status` always lists, in the order the Node script lists them (every one has a settings key)."
-value = ["speculation", "triage", "modelRouting", "claimLedger", "mergeGateHedge", "newRequest", "outputVerifyGuard", "gitGuardSelfCredit", "parentGateQuestion", "tasklistTrivial", "supervisorBlockerLabel", "codexNudgeSubstantial", "findingDedup", "postHandoverGate", "speculationFramed", "dispatchTier", "devswarmOnBrief", "devswarmExtraSanctioned", "devswarmWaitKind", "devswarmLoop", "devswarmStepMap"]
-
-[setup.valid_transports]
-doc = "The vendors a primary transport or a key may name."
-value = ["vercel", "typesafe"]
-
-[setup.valid_fallbacks]
-doc = "The values a fallback transport may take."
-value = ["none", "vercel", "typesafe"]
-
-[setup.valid_modes]
-doc = "The modes an integration may be set to."
-value = ["on", "shadow", "off"]
-
-[setup.settings_entries]
-doc = "The settings keys `jev-setup` writes, by section.key, with what a value must be: boolean, or the name of the list of allowed words."
-value = { "jev.enabled" = "boolean", "jev.transport" = "setup.valid_transports", "jev.fallbackTransport" = "setup.valid_fallbacks", "jev.genericKeyVendor" = "setup.valid_transports" }
-
-[setup.lock_stale_ms]
-doc = "A settings lock held longer than this is taken over (Node: 30000 ms)."
-value = 30000
-unit = "ms"
-min = 100
-
-[setup.lock_wait_ms]
-doc = "How long a settings write waits for the lock (Node: 2000 ms)."
-value = 2000
-unit = "ms"
-min = 1
-
-[setup.lock_step_ms]
-doc = "The pause between tries for the settings lock (Node: 20 ms)."
-value = 20
-unit = "ms"
-min = 1
-
-[setup.lock_reclaim_stale_ms]
-doc = "A takeover marker of the settings lock older than this is taken over (Node: 5000 ms)."
-value = 5000
-unit = "ms"
-min = 100
-
-[setup.lock_release_tries]
-doc = "How many times releasing the settings lock tries to take the takeover marker."
-value = 5
-min = 1
-max = 100
-
-[setup.lock_release_step_ms]
-doc = "The pause between those tries."
-value = 10
-unit = "ms"
-min = 1
-
-[setup.lock_boot_slop_s]
-doc = "Two boot times closer than this many seconds are the same boot."
-value = 5
-unit = "s"
-min = 0
-
-[setup.credits_endpoint]
-doc = "The Vercel AI Gateway credit-balance endpoint `jev-setup status` reads (Node: CREDITS_ENDPOINT)."
-value = "https://ai-gateway.vercel.sh/v1/credits"
-
-[setup.credits_cache_file]
-doc = "The cached credit balance, relative to the anti-hall home directory, the same file the Node report reads."
-value = "cache/jev-credits.json"
-
-[setup.credits_ttl_ms]
-doc = "How long a cached credit balance is served before the endpoint is asked again (Node: 15 minutes)."
-value = 900000
-unit = "ms"
-min = 1000
-
-[setup.fail_prefix]
-doc = "The prefix of every error line `jev-setup` prints."
-value = "❌ anti-hall · jev-setup: "
-
-[setup.msg_usage]
-doc = "Usage line of `ah-engine jev-setup`."
-value = "\U0001f4a1 anti-hall · jev-setup: usage: ah-engine jev-setup status|enable [--transport vercel|typesafe] [--fallback T]|disable|set-key [--transport vercel|typesafe] [--role fallback]|bind-generic-key --vendor V|test|mode <integration> on|shadow|off|review-due [--json]|reviewed <integration>|snooze <integration> --days N"
-
-[setup.msg_unknown_setting]
-doc = "Why a settings write was refused: the key is not one this command writes. Placeholder: setting."
-value = "unknown setting: {setting}"
-
-[setup.msg_expected_boolean]
-doc = "Why a settings write was refused: the value is not a boolean. Placeholder: got."
-value = "expected a boolean (true/false/on/off/1/0), got {got}"
-
-[setup.msg_must_be_one_of]
-doc = "Why a settings write was refused: the value is not an allowed word. Placeholder: values."
-value = "must be one of: {values}"
-
-[setup.msg_settings_busy]
-doc = "Why a settings write was refused: another process holds the lock. Placeholder: pid."
-value = "settings.json is being written by another process (pid {pid}); retry"
-
-[setup.msg_unsupported_json]
-doc = "Why a file was not rewritten: it holds JSON this build cannot read faithfully, so it is left unchanged. Placeholder: path."
-value = "{path} holds JSON this build cannot rewrite safely; it was left unchanged"
-
-[setup.msg_lock_not_released]
-doc = "The settings lock was not ours any more when it was released, and was left alone."
-value = "warning: the settings lock had changed hands and was left in place"
-
-[setup.msg_setkey_too_large]
-doc = "Why `set-key` refused: more than the limit arrived on stdin. Placeholder: max."
-value = "set-key: more than {max} bytes on stdin; a key is a short single line"
-
-[setup.warn_prefix]
-doc = "The prefix of a warning line the Jev client prints on stderr."
-value = "\u26a0\ufe0f anti-hall \u00b7 jev: "
-
-[setup.diag_prefix]
-doc = "The prefix of a diagnostic line the Jev client prints on stderr."
-value = "anti-hall jev: "
-
-[setup.day_ms]
-doc = "The window of the `calls (last 24h)` count, in milliseconds."
-value = 86400000
-unit = "ms"
-min = 1000
-
-[setup.lock_record_max_bytes]
-doc = "Most bytes read of a settings lock file, which holds one small JSON record."
-value = 4096
-unit = "bytes"
-min = 64
-
-[setup.disagreement_keys]
-doc = "The `jev.*` keys a status warning compares between the legacy jev.json and the value the hooks use."
-value = ["enabled", "transport", "fallbackTransport"]
-
-[setup.credit_local_reasons]
-doc = "Credit-balance answers that are local configuration answers, never cached."
-value = ["unsupported-transport", "disabled", "no-key"]
-
-[setup.credit_silent_reasons]
-doc = "Credit-balance answers `status` prints nothing for."
-value = ["unsupported-transport", "disabled"]
-
-[setup.what_set_aside]
-doc = "What was being done when a corrupt file could not be moved aside."
-value = "move aside"
-
-[setup.what_create_dir]
-doc = "What was being done when a directory could not be created, followed by its path."
-value = "create directory"
-
-[setup.what_remove]
-doc = "What was being done when a leftover temporary file could not be removed, followed by its path."
-value = "remove"
-
-[setup.what_write]
-doc = "What was being done when a file could not be written, followed by its path."
-value = "write"
-
-[setup.what_read_stdin]
-doc = "What was being done when standard input could not be read."
-value = "read standard input"
-
-[setup.msg_could_not_set]
-doc = "A settings write failed. Placeholders: key, error."
-value = "could not set jev.{key}: {error}"
-
-[setup.msg_settings_not_updated]
-doc = "A per-integration mode was written to jev.json but not to settings.json. Placeholder: error."
-value = "⚠️ anti-hall · jev-setup: settings.json not updated: {error}"
-
-[setup.msg_enable_bad_transport]
-doc = "Why `enable` refused a transport. Placeholder: value."
-value = 'enable: invalid --transport "{value}" (expected vercel|typesafe)'
-
-[setup.msg_enable_bad_fallback]
-doc = "Why `enable` refused a fallback. Placeholder: value."
-value = 'enable: invalid --fallback "{value}" (expected vercel|typesafe|none)'
-
-[setup.msg_fallback_equal]
-doc = "Said by `enable` when the fallback named equals the primary and so counts as none."
-value = "note: a fallback equal to the primary transport is treated as none"
-
-[setup.msg_unbound_warning]
-doc = "Said by `enable` when a chosen vendor has no key of its own and the generic key is bound to the other vendor. Placeholders: vendor, bound, option."
-value = "warning: no key for {vendor} is visible to this process, and the stored generic key (jev_api_key / jev.keyFile) is bound to {bound}, so it will NOT be sent to {vendor}. Enter a key for {vendor} with `set-key --transport {vendor}`, or set {option} in the plugin's options screen. (To deliberately re-bind the generic key: bind-generic-key --vendor {vendor}.)"
-
-[setup.msg_bind_usage]
-doc = "Why `bind-generic-key` refused: no vendor."
-value = "bind-generic-key: --vendor vercel|typesafe is required"
-
-[setup.msg_bound]
-doc = "Said by `bind-generic-key` after it re-bound the generic key. Placeholder: vendor."
-value = "jev.genericKeyVendor = {vendor}: the generic jev_api_key and jev.keyFile are now sent only to {vendor}, never to the other vendor (written to ~/.anti-hall/settings.json)."
-
-[setup.msg_setkey_bad_transport]
-doc = "Why `set-key` refused a transport. Placeholder: value."
-value = 'set-key: invalid --transport "{value}" (expected vercel|typesafe)'
-
-[setup.msg_setkey_bad_role]
-doc = "Why `set-key` refused a role. Placeholder: value."
-value = 'set-key: invalid --role "{value}" (expected fallback)'
-
-[setup.msg_setkey_no_fallback]
-doc = "Why `set-key --role fallback` refused: no fallback is configured."
-value = "set-key --role fallback: no fallback transport is configured — run `enable --fallback vercel|typesafe` first"
-
-[setup.msg_setkey_empty]
-doc = "Why `set-key` refused: nothing arrived on stdin."
-value = "set-key: no key received on stdin — pipe the key in, e.g. `printf '%s' \"$KEY\" | ah-engine jev-setup set-key`"
-
-[setup.msg_setkey_nonprintable]
-doc = "Why `set-key` refused: the key holds a control character."
-value = "set-key: key contains non-printable characters — aborting"
-
-[setup.msg_setkey_note]
-doc = "Said by `set-key` while the hooks do not read the key file. Placeholder: option."
-value = "note: the hooks only read this key file when jev.allowLegacyKeyRead is on (currently off). Preferred: store the key in the plugin's options screen (anti-hall -> {option}), or enable the setting."
-
-[setup.msg_mode_usage]
-doc = "Why `mode` refused: a missing integration or a mode that is not on, shadow or off."
-value = "mode: usage is `mode <integration> on|shadow|off`"
-
-[setup.msg_disagree]
-doc = "A status warning: the legacy jev.json holds another value than the one the hooks use. Placeholders: key, legacy, winner, effective."
-value = "  warning: ~/.anti-hall/jev.json says {key}={legacy} but {winner} wins with {effective} (what the hooks use)"
-
-[setup.winner_file]
-doc = "How a status warning names the settings file when it is the tier that wins."
-value = "~/.anti-hall/settings.json"
-
-[setup.winner_env]
-doc = "How a status warning names the environment when it is the tier that wins."
-value = "the environment"
-
-[setup.winner_option]
-doc = "How a status warning names the plugin option when it is the tier that wins."
-value = "the /config plugin option"
-
-[setup.msg_generic_bound]
-doc = "A status line naming the vendor the generic key is bound to. Placeholder: vendor."
-value = "generic key (jev_api_key / jev.keyFile) bound to: {vendor} (change only with bind-generic-key)"
-
-[setup.msg_fallback_note]
-doc = "A status line warning that a fallback can send text to a second vendor."
-value = "  note: with a fallback, text can be sent to the second vendor when the primary fails"
-
-[setup.msg_no_key_notice]
-doc = "Why a process other than a hook finds no Jev key."
-value = "no Jev key visible to this process: a key stored as a plugin option (the plugin's options screen: jev_vercel_api_key / jev_typesafe_api_key) is only visible to hooks; enable jev.allowLegacyKeyRead with a key file to make it available to background tools (CLI, finding-dedup, jev-report)."
-
-[setup.msg_rejected]
-doc = "Why a present Jev key file was refused. Placeholder: why."
-value = "Jev key file rejected ({why}): it must be a regular file under ~/.config or ~/.anti-hall, at most 4096 bytes, one line with no whitespace."
-
-[setup.msg_migration_notice]
-doc = "A legacy Jev key exists on the machine but is not read."
-value = "a legacy Jev key file exists but anti-hall no longer reads credentials from this machine: re-enter your key in the plugin's options screen (anti-hall -> jev_api_key), or enable jev.allowLegacyKeyRead to keep using the existing key."
-
-[setup.diag_generic_bound]
-doc = "Why a present vendor-less key was not used. Placeholders: bound, vendor, option."
-value = "jev_api_key is bound to {bound}; set {option} for {vendor} (or re-bind the generic key deliberately: jev-setup.js bind-generic-key --vendor {vendor})"
-
-[setup.reason_outside]
-doc = "Why a key file was refused: its real path lies outside the allowed directories."
-value = "path is outside ~/.config and ~/.anti-hall"
-
-[setup.reason_not_file]
-doc = "Why a key file was refused: it is not a regular file."
-value = "not a regular file"
-
-[setup.reason_too_large]
-doc = "Why a key file was refused: it is too large. Placeholder: max."
-value = "larger than {max} bytes"
-
-[setup.reason_multiline]
-doc = "Why a key file was refused: it is not one line without white space."
-value = "content is not a single line without whitespace"
-
-[setup.reason_unreadable]
-doc = "Why a key file was refused: it could not be read."
-value = "unreadable"
-
-[setup.msg_credit_ok]
-doc = "A status line with the Vercel credit balance. Placeholders: amount, cached."
-value = "credit balance (vercel): ${amount}{cached}"
-
-[setup.msg_credit_nokey]
-doc = "A status line: the credit balance needs a Vercel key this process cannot see."
-value = "credit balance (vercel): n/a (no vercel key visible to this process)"
-
-[setup.msg_credit_na]
-doc = "A status line: the credit balance could not be read. Placeholder: reason."
-value = "credit balance (vercel): n/a ({reason})"
-
-[setup.msg_credit_typesafe]
-doc = "A status line: TypeSafe has no credit-balance endpoint."
-value = "credit balance (typesafe): not available (TypeSafe has no balance endpoint)"
-
-# ---- everything the commands print or look for that is not a JSON field name or a command-line word ------------------
-# (the rule: no text, name, list, threshold or setting is a Rust literal; only the JSON field names of the output and the
-# verbs and flags of the command line are written in code)
-
-[setup.err_io]
-doc = "How an operating-system failure reads. Placeholders: what, source."
-value = "{what}: {source}"
-
-[setup.word_yes]
-doc = "The word `status` prints for a true answer."
-value = "yes"
-
-[setup.word_no]
-doc = "The word `status` prints for a false answer."
-value = "no"
-
-[setup.word_none]
-doc = "The word for no fallback transport."
-value = "none"
-
-[setup.word_undefined]
-doc = "How a missing value reads in a message (JavaScript's word for it)."
-value = "undefined"
-
-[setup.word_unknown]
-doc = "The word for an answer that could not be determined."
-value = "unknown"
-
-[setup.git_args]
-doc = "The arguments of the git call that gives a file's last commit time, before the `--` and the file."
-value = ["log", "-1", "--format=%ct", "--"]
-
-[setup.git_poll_ms]
-doc = "How often `harvest` checks whether git has answered."
-value = 5
-unit = "ms"
-min = 1
-
-[setup.harvest_headers]
-doc = "The column headings of the `harvest` text table: file, line, ceiling, trigger, rot risk."
-value = ["FILE", "LINE", "CEILING", "WHEN", "ROT-RISK"]
-
-[setup.harvest_rule_char]
-doc = "The character the rule under the `harvest` table header is drawn with."
-value = "-"
-
-[setup.harvest_ellipsis]
-doc = "What replaces the start of a file name that is too long for its column."
-value = "..."
-
-[setup.harvest_file_gap]
-doc = "A file name longer than its column width minus this is shortened (Node: 2)."
-value = 2
-min = 0
-
-[setup.harvest_file_tail_gap]
-doc = "A shortened file name keeps the last (column width minus this) characters (Node: 5)."
-value = 5
-min = 0
-
-[setup.harvest_cell_gap]
-doc = "The ceiling and trigger cells are cut to their column width minus this (Node: 2)."
-value = 2
-min = 0
-
-[setup.harvest_none]
-doc = "What the trigger cell shows when a marker has no trigger."
-value = "(none)"
-
-[setup.harvest_rot_yes]
-doc = "What the rot-risk cell starts with when a marker is a rot risk. Placeholder: reason."
-value = "YES: {reason}"
-
-[setup.harvest_reason_sep]
-doc = "What joins two rot reasons."
-value = "; "
-
-[setup.fmt_harvest_title]
-doc = "The title block of the `harvest` text table. Placeholder: title."
-value = "\n{title}\n"
-
-[setup.fmt_harvest_total]
-doc = "The last line of the `harvest` text table. Placeholders: total, rot, trigger."
-value = "\nTotal: {total}  Rot-risk: {rot}  With-trigger: {trigger}"
-
-[setup.cap_os_names]
-doc = "Operating-system names as Node reports them, by the name Rust reports."
-value = { macos = "darwin", windows = "win32" }
-
-[setup.cap_plat_darwin]
-doc = "The platform name of macOS."
-value = "darwin"
-
-[setup.cap_plat_win32]
-doc = "The platform name of Windows."
-value = "win32"
-
-[setup.cap_plat_linux]
-doc = "The platform name of Linux."
-value = "linux"
-
-[setup.cap_const_fmt]
-doc = "How an installer declares a constant on its own line. Placeholder: name."
-value = "const {name} = "
-
-[setup.cap_const_label]
-doc = "The name of the installer constant that holds its launchd label."
-value = "LABEL"
-
-[setup.cap_const_unit]
-doc = "The name of the installer constant that holds its systemd unit name."
-value = "UNIT"
-
-[setup.cap_fn_decl_fmt]
-doc = "How an installer declares its unit-listing function. Placeholder: name."
-value = "function {name}("
-
-[setup.cap_export_fmts]
-doc = "The two ways an installer lists the function among its exports (a shorthand entry, a keyed entry). Placeholder: name."
-value = ["{name},", "{name}:"]
-
-[setup.cap_companion_dir]
-doc = "The directory that holds the companion installers, relative to the plugin root."
-value = "../anti-hall-node/companion"
-
-[setup.cap_installer_prefix]
-doc = "What a companion installer's file name starts with."
-value = "install-"
-
-[setup.cap_installer_suffix]
-doc = "What a companion installer's file name ends with."
-value = ".js"
-
-[setup.cap_launchagents_dir]
-doc = "The macOS per-user launchd directory, under the home directory."
-value = "Library/LaunchAgents"
-
-[setup.cap_plist_suffix]
-doc = "The end of a launchd job file's name."
-value = ".plist"
-
-[setup.cap_systemd_dir]
-doc = "The Linux per-user systemd directory, under the home directory."
-value = ".config/systemd/user"
-
-[setup.cap_service_suffix]
-doc = "The end of a systemd service file's name."
-value = ".service"
-
-[setup.cap_timer_suffix]
-doc = "The end of a systemd timer file's name."
-value = ".timer"
-
-[setup.cap_enabled_service]
-doc = "Where an enabled continuous service shows up under the systemd directory. Placeholder: unit."
-value = "default.target.wants/{unit}.service"
-
-[setup.cap_enabled_timer]
-doc = "Where an enabled timer shows up under the systemd directory. Placeholder: unit."
-value = "timers.target.wants/{unit}.timer"
-
-[setup.cap_cron_marker]
-doc = "The managed marker line of a unit in the crontab. Placeholder: unit."
-value = "# {unit}"
-
-[setup.cap_label_sep]
-doc = "What separates a launchd label from its per-worktree or per-project suffix."
-value = "."
-
-[setup.cap_unit_sep]
-doc = "What separates a systemd unit name from its per-worktree or per-project suffix."
-value = "-"
-
-[setup.cap_hash_len]
-doc = "The length of a per-worktree suffix, in hexadecimal digits."
-value = 8
-min = 1
-
-[setup.cap_key_max]
-doc = "The longest head of a per-project suffix, in characters."
-value = 40
-min = 1
-
-[setup.cap_key_tail]
-doc = "The length of the hexadecimal tail of a per-project suffix."
-value = 6
-min = 1
-
-[setup.cap_legacy_dir]
-doc = "Where the legacy progress and history files are copied, relative to the project root."
-value = ".anti-hall/history/legacy"
-
-[setup.cap_name_migrations]
-doc = "The capability name of the state migrations."
-value = "state-migrations"
-
-[setup.cap_state_active]
-doc = "How the text report says a capability is active."
-value = "active"
-
-[setup.cap_state_inactive]
-doc = "How the text report says a capability is shipped but not active."
-value = "available, not active"
-
-[setup.fmt_cap_line]
-doc = "One line of the text report. Placeholders: name, state, hint."
-value = "{name}: {state}{hint}"
-
-[setup.fmt_cap_hint]
-doc = "The hint after an inactive capability. Placeholder: how."
-value = "  -> {how}"
-
-[setup.brief_hooks_dir]
-doc = "The hooks directory of a plugin tree."
-value = "hooks"
-
-[setup.brief_lib_dir]
-doc = "The helper directory inside the hooks directory."
-value = "lib"
-
-[setup.brief_skills_dir]
-doc = "The skills directory of a plugin tree."
-value = "skills"
-
-[setup.brief_skill_file]
-doc = "The file in a skill directory that describes the skill."
-value = "SKILL.md"
-
-[setup.brief_plugin_json]
-doc = "The plugin manifest, relative to the plugin root."
-value = ".claude-plugin/plugin.json"
-
-[setup.brief_store_file]
-doc = "The DevSwarm store module, relative to the plugin root."
-value = "../anti-hall-node/companion/lib/devswarm-store.js"
-
-[setup.brief_cli_file]
-doc = "The old Node DevSwarm command-line script, relative to the plugin root. Read only to list its documented subcommands in the briefing; absent once the Node tree is retired (the briefing then lists none)."
-value = "../anti-hall-node/scripts/devswarm.js"
-
-[setup.brief_companion_dir]
-doc = "The companion directory, relative to the plugin root, as it prefixes a companion's name."
-value = "../anti-hall-node/companion/"
-
-[setup.brief_docs_rel]
-doc = "The repository docs directory, relative to the plugin root."
-value = "../../docs"
-
-[setup.brief_docs_prefix]
-doc = "What a docs file's name is shown with."
-value = "docs/"
-
-[setup.brief_kb_prefix]
-doc = "What a knowledge-base file's name starts with."
-value = "KB"
-
-[setup.brief_kb_suffix]
-doc = "What a knowledge-base file's name ends with."
-value = ".md"
-
-[setup.brief_js_suffix]
-doc = "What a hook script's name ends with."
-value = ".js"
-
-[setup.brief_comment]
-doc = "The line-comment leader of the hook scripts, whose first comment is the purpose line."
-value = "//"
-
-[setup.brief_shebang]
-doc = "The start of an interpreter line, which is skipped when looking for the header comment."
-value = "#!"
-
-[setup.brief_strict_word]
-doc = "The text of the strict-mode directive, which is skipped when looking for the header comment."
-value = "use strict"
-
-[setup.brief_fence]
-doc = "The line that opens and closes a skill file's frontmatter."
-value = "---"
-
-[setup.brief_key_name]
-doc = "The frontmatter key that holds a skill's name."
-value = "name:"
-
-[setup.brief_key_desc]
-doc = "The frontmatter key that holds a skill's description."
-value = "description:"
-
-[setup.brief_heading_mark]
-doc = "The mark that starts a Markdown heading."
-value = "#"
-
-[setup.brief_sub_marker]
-doc = "The comment line after which the DevSwarm script documents its subcommands."
-value = "// SUBCOMMANDS"
-
-[setup.brief_file_min]
-doc = "The shortest file-name lead (one character and the extension) removed from a purpose line, in characters (Node: 4)."
-value = 4
-min = 1
-
-[setup.brief_rule_min]
-doc = "The fewest characters of a rule line (dashes, equals signs, asterisks) that is skipped in a header comment (Node: 3)."
-value = 3
-min = 1
-
-[setup.brief_rule_chars]
-doc = "The characters a rule line in a header comment is made of."
-value = "-=*"
-
-[setup.brief_scope_sep]
-doc = "What joins a scope tag to the purpose that follows it."
-value = " — "
-
-[setup.brief_sub_sep]
-doc = "What separates the DevSwarm subcommands in the briefing."
-value = " · "
-
-[setup.brief_ellipsis]
-doc = "What ends a skill description that was cut."
-value = "…"
-
-[setup.brief_ellipsis_cut]
-doc = "How many characters shorter than the limit a cut description is before the ellipsis (Node: 3)."
-value = 3
-min = 0
-
-[setup.brief_colors]
-doc = "The terminal colour codes of the briefing: bold, cyan, dim, yellow, green, reset (used only when the output is a terminal)."
-value = { b = "\u001b[1m", c = "\u001b[36m", d = "\u001b[2m", y = "\u001b[33m", g = "\u001b[32m", x = "\u001b[0m" }
-
-[setup.fmt_brief_title]
-doc = "The first line of the briefing. Placeholders: c, b, d, x (colours), version."
-value = "{c}{b}anti-hall system briefing{x} {d}v{version}{x}"
-
-[setup.fmt_brief_derived]
-doc = "The second line of the briefing. Placeholders: d, x, line."
-value = "{d}{line}{x}"
-
-[setup.fmt_brief_hooks_h]
-doc = "The heading of the hook list. Placeholders: b, x."
-value = "\n{b}Hooks (by event){x}"
-
-[setup.fmt_brief_event]
-doc = "An event heading. Placeholders: y, x, event."
-value = "  {y}{event}{x}"
-
-[setup.fmt_brief_hook]
-doc = "One registered hook. Placeholders: g, x, file, matcher, purpose."
-value = "    {g}{file}{x}{matcher} — {purpose}"
-
-[setup.fmt_brief_matcher]
-doc = "A hook's tool matcher. Placeholders: d, x, matcher."
-value = " {d}[{matcher}]{x}"
-
-[setup.fmt_brief_shared_h]
-doc = "The heading of the helper list. Placeholders: b, x."
-value = "\n{b}Shared helpers (not registered as hooks){x}"
-
-[setup.fmt_brief_shared]
-doc = "One helper. Placeholders: g, x, file, purpose."
-value = "  {g}{file}{x} — {purpose}"
-
-[setup.fmt_brief_skills_h]
-doc = "The heading of the skill list. Placeholders: b, x."
-value = "\n{b}Skills{x}"
-
-[setup.fmt_brief_skill]
-doc = "One skill. Placeholders: g, x, name, description."
-value = "  {g}{name}{x} — {description}"
-
-[setup.fmt_brief_dev_h]
-doc = "The heading of the DevSwarm section. Placeholders: b, x."
-value = "\n{b}DevSwarm coordination substrate{x}"
-
-[setup.fmt_brief_group]
-doc = "A group heading inside the DevSwarm section. Placeholders: y, x, title."
-value = "  {y}{title}{x}"
-
-[setup.brief_group_mechanical]
-doc = "The title of the group of mechanical-trigger hooks."
-value = "mechanical triggers (hooks)"
-
-[setup.brief_group_store]
-doc = "The title of the store group."
-value = "store"
-
-[setup.brief_group_cli]
-doc = "The title of the command-line group."
-value = "CLI"
-
-[setup.brief_group_supervisor]
-doc = "The title of the supervisor group."
-value = "liveness supervisor + recovery"
-
-[setup.fmt_brief_item]
-doc = "One file of a DevSwarm group. Placeholders: g, x, file, purpose."
-value = "    {g}{file}{x} — {purpose}"
-
-[setup.fmt_brief_subs]
-doc = "The subcommand list of the DevSwarm script. Placeholders: d, x, list."
-value = "    {d}subcommands: {list}{x}"
-
-[setup.fmt_brief_docs_h]
-doc = "The heading of the docs map. Placeholders: b, x."
-value = "\n{b}docs / KB map{x}"
-
-[setup.fmt_brief_doc]
-doc = "One knowledge-base file. Placeholders: g, x, file, title."
-value = "  {g}{file}{x} — {title}"
-
-[setup.fmt_brief_note]
-doc = "A dim note. Placeholders: d, x, note."
-value = "  {d}{note}{x}"
-
-[setup.fmt_brief_last]
-doc = "The last line of the briefing. Placeholders: d, x, line."
-value = "\n{d}{line}{x}"
-
-[setup.fmt_status_enabled]
-doc = "The first line of `jev-setup status`. Placeholder: value."
-value = "enabled: {value}"
-
-[setup.fmt_status_transport]
-doc = "The transport line of `jev-setup status`. Placeholder: value."
-value = "transport: {value}"
-
-[setup.fmt_status_key]
-doc = "The key line of `jev-setup status`. Placeholder: value."
-value = "key present: {value}"
-
-[setup.fmt_status_fallback]
-doc = "The fallback line of `jev-setup status`. Placeholder: value."
-value = "fallback transport: {value}"
-
-[setup.fmt_status_fallback_key]
-doc = "The fallback key line of `jev-setup status`. Placeholder: value."
-value = "fallback key present: {value}"
-
-[setup.fmt_status_indent]
-doc = "An indented note line of `jev-setup status`. Placeholder: text."
-value = "  {text}"
-
-[setup.fmt_status_fallback_diag]
-doc = "A fallback diagnostic line of `jev-setup status`. Placeholder: text."
-value = "  fallback: {text}"
-
-[setup.fmt_status_notice]
-doc = "A notice line of `jev-setup status`. Placeholder: text."
-value = "notice: {text}"
-
-[setup.fmt_status_integrations]
-doc = "The heading of the integration list."
-value = "integrations:"
-
-[setup.fmt_status_integration]
-doc = "One integration line. Placeholders: id, mode."
-value = "  {id}: {mode}"
-
-[setup.fmt_status_calls]
-doc = "The call-count line. Placeholder: count."
-value = "calls (last 24h): {count}"
-
-[setup.fmt_enabled]
-doc = "Said by `enable` when it is done. Placeholders: transport, fallback."
-value = "jev enabled (transport: {transport}, fallback: {fallback})"
-
-[setup.fmt_disabled]
-doc = "Said by `disable` when it is done."
-value = "jev disabled"
-
-[setup.fmt_key_saved]
-doc = "Said by `set-key` when it is done. Placeholder: vendor."
-value = "key saved for {vendor}"
-
-[setup.fmt_mode_set]
-doc = "Said by `mode` when it is done. Placeholders: integration, value."
-value = "{integration} mode set to {value}"
-
-[setup.fmt_cached]
-doc = "What follows a credit balance that came from the cache."
-value = " (cached)"
-
-[setup.option_name_fmt]
-doc = "The plugin option that holds a vendor's key. Placeholder: vendor."
-value = "jev_{vendor}_api_key"
-
-[setup.role_fallback]
-doc = "The value of --role that names the fallback transport."
-value = "fallback"
-
-[setup.log_outcome_type]
-doc = "The `type` of a decision-log row that records an outcome, not a call."
-value = "outcome"
-
-[setup.log_rotated_suffix]
-doc = "The end of the first rotated decision-log file's name."
-value = ".1"
-
-[setup.lock_suffix]
-doc = "What is added to the settings file's name to name its lock file."
-value = ".lock"
-
-[setup.tmp_fmt]
-doc = "The temporary file a write goes through. Placeholders: file, pid."
-value = "{file}.tmp.{pid}"
-
-[setup.corrupt_fmt]
-doc = "Where a file that is not a JSON object is moved. Placeholders: file, ms."
-value = "{file}.corrupt-{ms}"
-
-[setup.json_keys]
-doc = "The settings keys `jev-setup` writes and reads: the settings section, the integration sections, and the keys of the section."
-value = { section = "jev", integrations_section = "jevIntegrations", legacy_integrations = "integrations", enabled = "enabled", transport = "transport", fallback = "fallbackTransport", generic_vendor = "genericKeyVendor" }
-
-[setup.tier_keys]
-doc = "How each key that a status warning compares is read: what it must be (boolean, or the list of allowed words), its default, and the plugin-option suffix."
-value = { enabled = { kind = "boolean", default = "false", option = "JEV_ENABLED" }, transport = { kind = "setup.valid_transports", default = "vercel", option = "JEV_TRANSPORT" }, fallbackTransport = { kind = "setup.valid_fallbacks", default = "none", option = "JEV_FALLBACK_TRANSPORT" } }
-
-[setup.credit_reason_unsupported]
-doc = "The credit answer when neither transport is Vercel."
-value = "unsupported-transport"
-
-[setup.credit_fields]
-doc = "The field names of the credit endpoint's answer: the balance and the total used."
-value = ["balance", "total_used"]
-
-[setup.brief_lead_sep]
-doc = "What follows the project name in a header comment's lead (`anti-hall :: name`)."
-value = "::"
-
-[setup.brief_name_seps]
-doc = "The characters, besides white space and the dashes, that may follow a hook's own name at the start of its purpose line."
-value = ":"
-
-[setup.brief_sub_indent]
-doc = "The number of white-space characters before a subcommand name in the DevSwarm script's comment block (Node: 3)."
-value = 3
-min = 1
-
-[setup.brief_version_key]
-doc = "The member of the plugin manifest that holds the version."
-value = "version"
-
-[setup.brief_hooks_key]
-doc = "The member of the hook registry that holds the events, and of each group that holds its hooks."
-value = "hooks"
-
-[setup.brief_matcher_key]
-doc = "The member of a hook group that holds its tool matcher."
-value = "matcher"
-
-[setup.brief_command_key]
-doc = "The member of a hook that holds its command."
-value = "command"
-
-[setup.kind_boolean]
-doc = "The word the settings-key tables use for a key that must be true or false."
-value = "boolean"
-
-[setup.kill_switch_value]
-doc = "The value of a per-integration kill-switch variable that turns the integration off."
-value = "0"
-
-[setup.fmt_what]
-doc = "How an action and its target read together in an error. Placeholders: action, path."
-value = "{action} {path}"
 |AH-END

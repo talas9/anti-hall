@@ -132,6 +132,34 @@ fn socket_under(
     Path::new(fallback).join(private).join(name)
 }
 
+/// Count retained files without following links, for installation summaries.
+pub fn retained_usage(dir: &Path) -> std::io::Result<(u64, u64)> {
+    let meta = match std::fs::symlink_metadata(dir) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0)),
+        Err(error) => return Err(error),
+    };
+    if !meta.is_dir() {
+        return Ok((1, meta.len()));
+    }
+    let mut total = (0, 0);
+    for entry in std::fs::read_dir(dir)? {
+        let (files, bytes) = retained_usage(&entry?.path())?;
+        total.0 += files;
+        total.1 += bytes;
+    }
+    Ok(total)
+}
+
+pub fn retained_summary(s: &crate::cfg::Settings, state: &Path) -> String {
+    let dir = state.join(s.text("routine.retired_dir"));
+    let shown = dir.display().to_string();
+    match retained_usage(&dir) {
+        Ok((files, bytes)) => fill(&s.text("routine.line_retired_usage"), &[("dir", &shown), ("files", &files.to_string()), ("bytes", &bytes.to_string())]),
+        Err(error) => fill(&s.text("routine.line_retired_usage_failed"), &[("dir", &shown), ("why", &error.to_string())]),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

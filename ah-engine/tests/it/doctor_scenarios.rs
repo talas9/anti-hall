@@ -143,6 +143,18 @@ impl Sc {
         &self.plugin
     }
 
+    /// Copy precisely the shipped inventory for integrity checks that must distinguish owned extra files.
+    fn own_release(&mut self) {
+        let plugin = self.root.join("full-plugin");
+        let paths: Vec<String> = serde_json::from_slice(&fs::read(real_plugin().join("engine/release-inventory.json")).unwrap()).unwrap();
+        for relative in paths {
+            let target = plugin.join(&relative);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::copy(real_plugin().join(relative), target).unwrap();
+        }
+        self.plugin = plugin;
+    }
+
     /// The asset names a lock for this machine lists.
     fn triples(&self) -> Vec<String> {
         let t = match host_os() {
@@ -1934,6 +1946,277 @@ fn foreign_observer_hooks_are_info_and_a_blocking_gate_still_warns() {
     );
     d.has("warn", &["foreign PreToolUse hook on Bash", "codex", "stop-review-gate-hook.mjs"]);
     assert!(!d.text.lines().any(|l| l.starts_with("  ⚠️ ") && l.contains("emit-event.cjs")), "the observer is never a warning\n{}", d.text);
+}
+
+/// A dropped release module is diagnosed while its throwing body is excluded from guard self-tests.
+#[test]
+fn unlisted_installed_lib_is_reported_and_never_evaluated() {
+    let mut sc = Sc::new();
+    let plugin = sc.own_plugin().to_path_buf();
+    let stray = plugin.join("engine/logic/lib/99-dropped.js");
+    fs::write(&stray, "throw new Error('dropped module was loaded');").unwrap();
+    let out = sc.doctor(&[]);
+    out.has("warn", &["99-dropped.js", "unlisted lib file", "skipped"]);
+    out.lacks("dropped module was loaded");
+    assert!(stray.is_file(), "doctor preserves the installed file for review");
+}
+
+/// Scoped integrity verification stays available to repair an unhealthy, offline machine.
+#[test]
+fn install_check_loads_guards_while_jev_is_unreachable_and_daemon_is_crashlooping() {
+    let sc = Sc::new();
+    sc.put(".anti-hall/ah-engine/crashloop.until", (now_ms() + 60_000).to_string().as_bytes());
+    let mut command = Command::new(BIN);
+    command.args(["doctor", "--install-check", "--plugin-root"]).arg(&sc.plugin);
+    sc.env(&mut command);
+    command
+        .env("ANTIHALL_JEV", "1")
+        .env("CLAUDE_PLUGIN_OPTION_JEV_VERCEL_API_KEY", "offline-test-key")
+        .env("ANTIHALL_JEV_TEST_ENDPOINT", "http://127.0.0.1:1")
+        .env("ANTIHALL_JEV_TEST_ENDPOINT_VERCEL", "http://127.0.0.1:1")
+        .env("ANTIHALL_JEV_TEST_ENDPOINT_TYPESAFE", "http://127.0.0.1:1");
+    let out = sc.finish(command);
+    assert_eq!(out.code, 0, "{}\n{}", out.text, out.err);
+    out.has("ok", &["Release inventory matches"]);
+    out.has("ok", &["Loaded shared libraries"]);
+    out.has("ok", &["Loaded git"]);
+    out.has("ok", &["Loaded command"]);
+    out.has("ok", &["Loaded verify-first-orch-codex"]);
+    out.lacks("crashloop");
+    out.lacks("offline-test-key");
+    out.lacks("Jev");
+}
+
+/// A scoped check compares against the release's inventory even when an owner edited the lib allowlist.
+#[test]
+fn install_check_rejects_missing_release_lib_and_extra_live_file() {
+    let mut sc = Sc::new();
+    sc.own_release();
+    let initial = sc.doctor_raw(&["--install-check"]);
+    assert_eq!(initial.code, 0, "{}\n{}", initial.text, initial.err);
+    let lib = sc.plugin.join("engine/logic/lib/60-guards.js");
+    fs::rename(&lib, sc.root.join("saved-lib.js")).unwrap();
+    let extra = sc.plugin.join("skills/mine/SKILL.md");
+    fs::create_dir_all(extra.parent().unwrap()).unwrap();
+    fs::write(&extra, "owner skill").unwrap();
+    let out = sc.doctor_raw(&["--install-check"]);
+    assert_ne!(out.code, 0, "{}\n{}", out.text, out.err);
+    out.has("bad", &["Missing release file", "60-guards.js"]);
+    out.has("bad", &["listed lib file", "missing", "60-guards.js"]);
+    out.has("bad", &["Unshipped live file", "skills/mine/SKILL.md"]);
+    let full = sc.doctor(&[]);
+    full.has("bad", &["listed lib file", "missing", "60-guards.js"]);
+    assert_eq!(fs::read_to_string(extra).unwrap(), "owner skill");
+}
+
+#[test]
+fn install_check_rejects_a_broken_shared_lib_before_any_guard_runs() {
+    let mut sc = Sc::new();
+    sc.own_release();
+    fs::write(sc.plugin.join("engine/logic/lib/60-guards.js"), "throw new Error('broken install library');").unwrap();
+    let out = sc.doctor_raw(&["--install-check"]);
+    assert_ne!(out.code, 0, "{}\n{}", out.text, out.err);
+    out.has("bad", &["Cannot load shared libraries", "broken install library"]);
+    out.lacks("Loaded git");
+}
+
+#[test]
+fn install_check_checks_shipped_lib_even_when_owner_override_loads() {
+    let mut sc = Sc::new();
+    sc.own_release();
+    let lib = sc.plugin.join("engine/logic/lib/60-guards.js");
+    sc.put(".anti-hall/logic/lib/60-guards.js", &fs::read(&lib).unwrap());
+    fs::write(lib, "throw new Error('masked broken release library');").unwrap();
+    let out = sc.doctor_raw(&["--install-check"]);
+    assert_ne!(out.code, 0, "{}\n{}", out.text, out.err);
+    out.has("bad", &["Cannot load shipped libraries", "masked broken release library"]);
+    out.has("ok", &["Loaded shared libraries"]);
+    out.has("ok", &["Loaded git"]);
+}
+
+#[test]
+fn install_check_defaults_failure_cannot_be_hidden_by_successful_builtin_diagnostics() {
+    let mut sc = Sc::new();
+    sc.own_release();
+    fs::rename(sc.plugin.join("engine/defaults.pristine"), sc.root.join("saved-pristine")).unwrap();
+    fs::write(sc.plugin.join("engine/defaults/index.toml"), "invalid defaults [ [ [").unwrap();
+    let client = sc.home.join(ah_engine::bootstrap::CLIENT_REL);
+    fs::create_dir_all(client.parent().unwrap()).unwrap();
+    fs::write(&client, "#!/bin/sh\necho builtin-diagnostics-ran\nexit 0\n").unwrap();
+    fs::set_permissions(client, fs::Permissions::from_mode(0o755)).unwrap();
+    let out = sc.doctor_raw(&["--install-check"]);
+    assert_eq!(out.code, 70, "{}\n{}", out.text, out.err);
+    assert!(out.text.contains("builtin-diagnostics-ran"));
+    assert!(out.err.contains("defaults unavailable"));
+}
+
+/// A new release library remains active when the owner configured an independent, nonempty library list.
+#[test]
+fn a_new_release_lib_loads_with_an_explicit_owner_list() {
+    let mut sc = Sc::new();
+    sc.own_release();
+    let relative = "engine/logic/lib/80-new.js";
+    fs::write(sc.plugin.join(relative), "var releaseNewMarker = 'new release library loaded';").unwrap();
+    let inventory = sc.plugin.join("engine/release-inventory.json");
+    let mut paths: Vec<String> = serde_json::from_slice(&fs::read(&inventory).unwrap()).unwrap();
+    paths.push(relative.to_string());
+    fs::write(inventory, serde_json::to_vec(&paths).unwrap()).unwrap();
+    sc.put(".anti-hall/settings.json", br#"{"script":{"owner_lib_files":["owner-extra.js"]}}"#);
+    sc.put(".anti-hall/logic/lib/owner-extra.js", b"var ownerFromConfiguredList = 'configured owner library loaded';");
+    fs::write(sc.plugin.join("engine/logic/ship-it-guard.js"), "function decide() { return { block: releaseNewMarker + '; ' + ownerFromConfiguredList }; }")
+        .unwrap();
+    let mut command = Command::new(BIN);
+    command.args(["check", "ship-it-guard"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    sc.env(&mut command);
+    command.env("AH_ENGINE_NOSPAWN", "1");
+    let mut child = command.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(
+            serde_json::json!({"hook_event_name":"PreToolUse","tool_name":"Write","session_id":"new-release-lib","cwd":sc.cwd,"tool_input":{"file_path":"example.rs","content":"example"}})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    let output = format!("{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+    assert_eq!(result.status.code(), Some(2), "{output}");
+    assert!(output.contains("new release library loaded; configured owner library loaded"), "{output}");
+    let integrity = sc.doctor_raw(&["--install-check"]);
+    assert_eq!(integrity.code, 0, "{}\n{}", integrity.text, integrity.err);
+}
+
+#[test]
+fn missing_configured_owner_lib_is_named_by_both_doctor_modes() {
+    let mut sc = Sc::new();
+    sc.own_release();
+    sc.put(".anti-hall/settings.json", br#"{"script":{"owner_lib_files":["99-missing-owner.js"]}}"#);
+    let scoped = sc.doctor_raw(&["--install-check"]);
+    assert_eq!(scoped.code, 0, "{}\n{}", scoped.text, scoped.err);
+    scoped.has("warn", &["99-missing-owner.js", "missing", "not loaded"]);
+    let full = sc.doctor(&[]);
+    full.has("warn", &["99-missing-owner.js", "missing", "not loaded"]);
+}
+
+#[test]
+fn install_check_leaves_state_and_unmigrated_owner_libs_alone() {
+    let sc = Sc::new();
+    let initial = sc.doctor_raw(&["--install-check"]);
+    assert_eq!(initial.code, 0, "{}\n{}", initial.text, initial.err);
+    assert!(!sc.home.join(".anti-hall").exists(), "scoped verification created owner state");
+    let owner = sc.put(".anti-hall/logic/lib/owner-readonly.js", b"var readonlyModule = true;");
+    let before = fs::read(&owner).unwrap();
+    let preview = sc.doctor_raw(&["--install-check"]);
+    assert_eq!(preview.code, 0, "{}\n{}", preview.text, preview.err);
+    assert_eq!(fs::read(owner).unwrap(), before);
+    let entries: Vec<_> = fs::read_dir(sc.home.join(".anti-hall")).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(entries, ["logic"], "scoped verification persisted migration or engine state");
+}
+
+/// Inventory loss keeps shared libraries available to a real guard call and remains visible in doctor.
+#[test]
+fn a_missing_release_inventory_still_loads_libraries_and_decides_a_guard() {
+    let mut sc = Sc::new();
+    sc.own_release();
+    let inventory = sc.plugin.join("engine/release-inventory.json");
+    fs::remove_file(inventory).unwrap();
+    let marker = sc.plugin.join("engine/logic/lib/80-fallback.js");
+    fs::write(marker, "var fallbackReleaseMarker = 'release fallback loaded';").unwrap();
+    fs::write(sc.plugin.join("engine/logic/ship-it-guard.js"), "function decide() { return { block: fallbackReleaseMarker + '; ' + typeof ahNull }; }")
+        .unwrap();
+    let mut command = Command::new(BIN);
+    command.args(["check", "ship-it-guard"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    sc.env(&mut command);
+    command.env("AH_ENGINE_NOSPAWN", "1");
+    let mut child = command.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(
+            serde_json::json!({"hook_event_name":"PreToolUse","tool_name":"Write","session_id":"inventory-fallback","cwd":sc.cwd,"tool_input":{"file_path":"example.rs","content":"example"}})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let text = format!("{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.status.code(), Some(2), "{text}");
+    assert!(text.contains("release fallback loaded; function"), "{text}");
+    let mut command = Command::new(BIN);
+    command.args(["check", "git"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    sc.env(&mut command);
+    command.env("AH_ENGINE_NOSPAWN", "1");
+    let mut child = command.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(
+        serde_json::json!({"hook_event_name":"PreToolUse","tool_name":"Bash","session_id":"inventory-fallback-git","cwd":sc.cwd,"tool_input":{"command":"git push --force origin main"}})
+            .to_string().as_bytes(),
+    ).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{error}");
+    assert!(error.contains("git safety: a force push was stopped."), "{error}");
+    let doctor = sc.doctor(&[]);
+    doctor.has("warn", &["Release library inventory unavailable", "loading every shipped library", "without caching"]);
+}
+
+#[test]
+fn install_check_warns_for_missing_migrated_owner_lib() {
+    let mut sc = Sc::new();
+    sc.own_release();
+    sc.put(".anti-hall/owner-lib-files.json", br#"{"owner_lib_files":["99-missing-migrated.js"]}"#);
+    let scoped = sc.doctor_raw(&["--install-check"]);
+    assert_eq!(scoped.code, 0, "{}\n{}", scoped.text, scoped.err);
+    scoped.has("warn", &["99-missing-migrated.js", "missing", "not loaded"]);
+}
+
+#[test]
+fn install_check_rejects_a_library_that_throws_only_when_a_guard_calls_it() {
+    let mut sc = Sc::new();
+    sc.own_release();
+    let path = sc.plugin.join("engine/logic/lib/60-guards.js");
+    let mut library = fs::read_to_string(&path).unwrap();
+    library.push_str("\nfunction installHandlerFailure() { throw new Error('install handler library failed'); }\n");
+    fs::write(path, library).unwrap();
+    fs::write(sc.plugin.join("engine/logic/git.js"), "function decide() { return installHandlerFailure(); }").unwrap();
+    let out = sc.doctor_raw(&["--install-check"]);
+    assert_ne!(out.code, 0, "{}\n{}", out.text, out.err);
+    out.has("ok", &["Loaded shared libraries"]);
+    out.has("ok", &["Loaded git"]);
+    out.has("bad", &["guard handler probe", "install handler library failed"]);
+}
+
+#[test]
+fn install_handler_probe_accepts_a_quoted_and_backslash_home() {
+    let mut sc = Sc::new();
+    sc.own_release();
+    sc.home = sc.home.join("quoted\"home\\directory");
+    fs::create_dir_all(&sc.home).unwrap();
+    let out = sc.doctor_raw(&["--install-check"]);
+    assert_eq!(out.code, 0, "{}\n{}", out.text, out.err);
+    out.has("ok", &["guard handler probe"]);
+}
+
+#[test]
+fn install_handler_probe_preserves_an_absolute_engine_state_override() {
+    let mut sc = Sc::new();
+    sc.own_release();
+    let state = sc.root.join("absolute-engine-state");
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("sentinel"), "owner state").unwrap();
+    let mut command = Command::new(BIN);
+    command.args(["doctor", "--install-check"]);
+    sc.env(&mut command);
+    command.env("AH_ENGINE_DIR", &state);
+    let out = sc.finish(command);
+    assert_eq!(out.code, 0, "{}\n{}", out.text, out.err);
+    out.has("ok", &["guard handler probe"]);
+    assert!(!sc.home.join(".anti-hall").exists());
+    let entries: Vec<_> = fs::read_dir(&state).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(entries, ["sentinel"]);
+    assert_eq!(fs::read_to_string(state.join("sentinel")).unwrap(), "owner state");
 }
 
 /// GH #1152: a shared-library load failure leaves a usable repair path on both hosts and keeps risky calls held.
