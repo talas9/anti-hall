@@ -99,8 +99,11 @@ struct Drained {
 impl Drained {
     /// Wait up to `grace` for the end of the stream, then take what was read (and whether more than the cap was dropped).
     fn finish(self, grace: Duration) -> (Vec<u8>, bool) {
-        let _wait = self.done.recv_timeout(grace); // keep: a timeout just means a holder of the pipe is still alive; what is read so far is taken
-        self.buf.lock().map(|g| g.clone()).unwrap_or_default()
+        // a stream that did not reach its end in time (a holder of the pipe is still alive) is an INCOMPLETE read: what was read so far is
+        // taken but marked cut, so a parseable prefix is never taken for the whole answer (and never cached as one)
+        let ended = self.done.recv_timeout(grace).is_ok();
+        let (bytes, cut) = self.buf.lock().map(|g| g.clone()).unwrap_or_default();
+        (bytes, cut || !ended)
     }
 }
 
@@ -321,6 +324,17 @@ mod tests {
         let r = System::configured().run_script(&spec, &std::collections::HashMap::new());
         assert!(r.ok && (r.stdout.len() as u64) < spec.cap_bytes, "the cut text, marker included, fits under the script cap");
         assert!(r.truncated, "the process-cap cut is carried to the result");
+    }
+
+    #[test]
+    fn a_pipe_drain_timeout_marks_the_output_truncated() {
+        crate::defaults::init().unwrap();
+        // the child exits at once but a background helper keeps stdout open: the read never reaches the end of the stream
+        let r = System::configured().run(&sh("echo 1.2.3; sleep 3 &", 10_000));
+        assert!(r.ok && r.stdout.starts_with("1.2.3"), "{r:?}");
+        assert!(r.truncated, "an unfinished drain is an incomplete read: {r:?}");
+        let r = System::configured().run(&sh("echo 1.2.3", 10_000));
+        assert!(r.ok && !r.truncated && !r.stderr_truncated, "a finished drain is whole: {r:?}");
     }
 
     #[test]
