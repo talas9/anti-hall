@@ -326,7 +326,7 @@ fn the_owner_row_hold_clears_after_the_rendered_reply_command() {
 fn the_role_texts_name_commands_the_engine_accepts() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine");
     for d in ["defaults", "defaults.pristine"] {
-        let role = std::fs::read_to_string(dir.join(d).join("devswarm_role.toml")).unwrap();
+        let role = crate::common::defaults_text(dir.parent().unwrap(), d, "devswarm_role.toml");
         let section = |name: &str| {
             let a = role.find(&format!("[devswarm_role.{name}]")).unwrap();
             let rest = &role[a + 1..];
@@ -337,7 +337,7 @@ fn the_role_texts_name_commands_the_engine_accepts() {
         assert!(!parent.contains("--to-primary") && !parent.contains("Report status"), "{d}: the Primary text sends to itself");
         assert!(!section("msg_wake_claude_parent").contains("with `--child`"), "{d}");
         for f in ["devswarm_parent.toml", "small_guards.toml", "devswarm_role.toml"] {
-            let t = std::fs::read_to_string(dir.join(d).join(f)).unwrap();
+            let t = crate::common::defaults_text(dir.parent().unwrap(), d, f);
             assert!(!t.contains("{cli} mesh ") && !t.contains("mesh mesh") && !t.contains("--to admin --reply-to"), "{d}/{f}");
         }
     }

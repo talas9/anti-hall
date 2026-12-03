@@ -22,6 +22,7 @@
 //!   and the wrapper falls back to Node.
 //!
 //! Where the plugin root is found is documented in [`crate::bootstrap`].
+pub mod bundle;
 mod load;
 mod manifest;
 pub use manifest::Manifest;

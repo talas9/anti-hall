@@ -1338,6 +1338,7 @@ fn a_missing_table_row_is_closed_instead_of_allowing() {
     let text = std::fs::read_to_string(&dispatch).unwrap();
     std::fs::write(&dispatch, drop_table(&text, "dispatch.hooks_claude_Stop")).unwrap();
     // the pristine copy too: a row only the edited copy lost is otherwise taken from it
+    crate::common::remove_pristine_bundles(&plugin);
     std::fs::write(plugin.join("engine/defaults.pristine/dispatch.toml"), drop_table(&text, "dispatch.hooks_claude_Stop")).unwrap();
     let done = e.dir.join("done");
     let root = plugin.to_string_lossy().to_string();
@@ -1831,7 +1832,7 @@ fn the_git_inline_depth_comes_from_the_plugin_config() {
     assert_eq!(code, 0, "shipped depth does not follow four shells down: {err}");
     for dir in ["engine/defaults", "engine/defaults.pristine"] {
         let f = plugin.join(dir).join("git.toml");
-        let text = std::fs::read_to_string(&f).unwrap();
+        let text = crate::common::defaults_text(&plugin, dir, "git.toml");
         let at = text.find("[git.inline_depth]").unwrap();
         let v = at + text[at..].find("value = 3").unwrap();
         std::fs::write(&f, format!("{}value = 5{}", &text[..v], &text[v + "value = 3".len()..])).unwrap();
@@ -1855,12 +1856,13 @@ fn git_cfg_run(name: &str, set: Option<(&str, i64)>, cmd: &str) -> (i32, String)
     if let Some((key, value)) = set {
         for dir in ["engine/defaults", "engine/defaults.pristine"] {
             let f = plugin.join(dir).join("git.toml");
-            let text = std::fs::read_to_string(&f).unwrap();
+            let text = crate::common::defaults_text(&plugin, dir, "git.toml");
             let at = text.find(&format!("[git.{key}]")).unwrap();
             let v = at + text[at..].find("\nvalue = ").unwrap() + "\nvalue = ".len();
             let end = v + text[v..].find('\n').unwrap();
             std::fs::write(&f, format!("{}{value}{}", &text[..v], &text[end..])).unwrap();
         }
+        crate::common::remove_pristine_bundles(&plugin);
     }
     let map = e.map(&[("merge-gate", CTX_MERGE_GATE)]);
     let args = ["hook", "--event", "PreToolUse", "--fallback-map", map.to_str().unwrap()];

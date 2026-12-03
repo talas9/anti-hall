@@ -30,6 +30,28 @@ pub fn plugin_root() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("plugins/anti-hall")
 }
 
+/// Locate pristine bytes through the same SHA verification as the runtime.
+pub fn pristine_bytes(root: &std::path::Path, file: &str) -> Vec<u8> {
+    ah_engine::defaults::Manifest::load(root).unwrap().verified_twin(file).unwrap_or_else(|| panic!("no verified pristine {file}"))
+}
+
+/// Read one of the two defaults copies, including bundled pristine entries.
+pub fn defaults_text(root: &std::path::Path, dir: &str, file: &str) -> String {
+    let bytes = if dir.ends_with("defaults.pristine") {
+        pristine_bytes(root, file)
+    } else {
+        std::fs::read(root.join("engine/defaults").join(file)).unwrap()
+    };
+    String::from_utf8(bytes).unwrap()
+}
+
+/// Keep a fixture's deliberately altered loose twin as its sole fallback source.
+pub fn remove_pristine_bundles(root: &std::path::Path) {
+    for path in ah_engine::defaults::bundle::paths(root) {
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
 /// The built thin client (`ah-launcher`, binary `ah-hook`): AH_HOOK_BIN, else its release or debug build in this checkout. The
 /// hook command of both hosts is this binary (the plugin ships no shell wrapper), so a test that drives "the hook" runs it.
 ///
