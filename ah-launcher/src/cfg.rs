@@ -40,6 +40,7 @@ impl Cfg {
 pub struct Settings {
     engine: Cfg,
     dispatch: Cfg,
+    routine: Cfg,
     messages: Cfg,
     /// `doctor.toml`, loaded only by the doctor (`with_doctor`): the hook path never pays for parsing it.
     doctor: Cfg,
@@ -55,7 +56,7 @@ fn nonneg(v: &toml::Value) -> Option<u64> {
 }
 
 impl Settings {
-    /// Reads the three files of `dir`. An empty `dir` (no plugin root found) is all built-in.
+    /// Reads the core files of `dir`. An empty `dir` (no plugin root found) is all built-in.
     pub fn load(dir: &Path) -> Settings {
         let mut bad = Vec::new();
         let mut why = Vec::new();
@@ -69,9 +70,11 @@ impl Settings {
         let engine = one(builtin::CFG_ENGINE_FILE);
         let dispatch = one(builtin::CFG_DISPATCH_FILE);
         let messages = one(builtin::CFG_MESSAGES_FILE);
+        let routine = one(builtin::CFG_ROUTINE_FILE);
         Settings {
             engine,
             dispatch,
+            routine,
             messages,
             doctor: Cfg::default(),
             nodeback: Cfg::default(),
@@ -111,6 +114,7 @@ impl Settings {
         match key.split('.').next() {
             Some("nodeback") => &self.nodeback,
             Some("dispatch") => &self.dispatch,
+            Some("routine") => &self.routine,
             Some("msg") => &self.messages,
             Some("doctor") | Some("doctor_msg") | Some("doctor_l") => &self.doctor,
             _ => &self.engine,
@@ -254,7 +258,7 @@ mod tests {
     #[test]
     fn missing_dir_is_all_builtin() {
         let s = Settings::load(Path::new(""));
-        assert_eq!(s.bad_files.len(), 3);
+        assert_eq!(s.bad_files.len(), 4);
         assert_eq!(
             s.num("client.deadline_ms"),
             builtin::num("client.deadline_ms").unwrap()

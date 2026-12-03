@@ -54,6 +54,15 @@ pub const NUMS: &[(&str, u64)] = &[
 ];
 
 pub const STRS: &[(&str, &str)] = &[
+    ("updater.live_deploy_prefix", "launcher-deploy."),
+    ("routine.deploys_dir", "deploys"),
+    ("updater.pristine_path", "engine/defaults.pristine"),
+    ("updater.defaults_path", "engine/defaults"),
+    (
+        "updater.defaults_manifest",
+        "engine/defaults.pristine/index.sha256",
+    ),
+    ("updater.owner_displaced_dir", "owner-release-copies"),
     ("msg.launcher_st_unusable", "unusable: {files}"),
     ("msg.launcher_st_missing", "missing or wrong type: {keys}"),
     ("msg.launcher_st_incoherent", "incoherent: {rules}"),
@@ -353,6 +362,85 @@ pub const TABLES: &[(&str, &[(&str, u64)])] = &[
 ];
 
 pub const LISTS: &[(&str, &[&str])] = &[
+    (
+        "routine.release_owned_trees",
+        &[
+            ".claude-plugin",
+            ".codex-plugin",
+            "agents",
+            "assets",
+            "codex",
+            "engine",
+            "hooks",
+            "monitors",
+            "output-styles",
+            "skills",
+            "web",
+            ".codexignore",
+            "LICENSE",
+            "PROTOCOL.md",
+            "README.md",
+            "SECURITY.md",
+            "ah-engine.lock",
+        ],
+    ),
+    (
+        "routine.sweep_keep",
+        &[".orphaned_at", ".git", "node_modules"],
+    ),
+    ("routine.tree_skip_dirs", &[".git", "node_modules"]),
+    (
+        "routine.tree_skip_substrings",
+        &[".bak", ".deploy.", ".DS_Store"],
+    ),
+    (
+        "updater.live_restore_cmd",
+        &[
+            "{engine}",
+            "update",
+            "--from-local",
+            "{stage}",
+            "--tree",
+            "{tree}",
+            "--source",
+            "release",
+            "--yes",
+            "--force",
+            "--deploy-dir",
+            "{deploy}",
+            "--json",
+        ],
+    ),
+    (
+        "updater.live_install_cmd",
+        &[
+            "{engine}",
+            "update",
+            "--from-local",
+            "{stage}",
+            "--tree",
+            "{tree}",
+            "--source",
+            "release",
+            "--yes",
+            "--deploy-dir",
+            "{deploy}",
+            "--json",
+        ],
+    ),
+    (
+        "updater.live_rollback_cmd",
+        &[
+            "{engine}",
+            "update",
+            "--rollback",
+            "--deploy-dir",
+            "{deploy}",
+            "--yes",
+        ],
+    ),
+    ("install.doctor_args", &["doctor", "--check"]),
+    ("updater.owner_paths", &["engine/defaults", "web.toml"]),
     ("cli.help_flags", &["--help", "-h"]),
     (
         "launcher.plugin_root_envs",
@@ -405,6 +493,7 @@ pub const LIST_TABLES: &[(&str, ListTable)] = &[(
 pub const CFG_REL_DIR: &str = "engine/defaults";
 pub const CFG_MARKER_FILE: &str = "index.toml";
 pub const CFG_ENGINE_FILE: &str = "engine.toml";
+pub const CFG_ROUTINE_FILE: &str = "routine.toml";
 pub const CFG_DISPATCH_FILE: &str = "dispatch.toml";
 pub const CFG_MESSAGES_FILE: &str = "messages.toml";
 pub const CFG_DOCTOR_FILE: &str = "doctor.toml";

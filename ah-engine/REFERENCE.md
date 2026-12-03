@@ -845,6 +845,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `install.defaults_probe_ms` | `400` |  |  | Milliseconds the defaults probe may run before it is sent TERM. A probe that does not finish in time is not taken as a failure: the notice stays silent. Together with defaults_probe_grace_ms and install.hook_overhead_allowance_ms it must stay under install.hook_budget_ms (every hook fails open in under 1 s). |
 | `install.defaults_probe_verb` | `config` |  |  | The engine verb hooks/install.sh runs, before it tells the session that the guards are not running, when a defaults.error file is present: it loads this plugin's defaults and exits non-zero only when they cannot be loaded. It is not read-only: a load that fails rewrites defaults.error (the note it reads). A stale defaults.error (the engine rewrites it at every failure and never removes it) with a passing probe says nothing. |
 | `install.dir_lock` | `bootstrap.lock` |  |  | Directory (inside the state directory) that keeps two installers from downloading at once. |
+| `install.doctor_args` | `doctor, --check` |  |  | Post-install verification arguments for the installed engine. A nonzero result restores the saved binaries and plugin tree. |
 | `install.explicit_fail_exit` | `1` |  |  | Exit code of an explicit `ah-hook install` (not --auto, with install.explicit_ignores_retry on) that did not install: a failure, or a skip other than 'already current'. |
 | `install.explicit_ignores_retry` | `1` |  |  | 1 (default): an explicit `ah-hook install` (without --auto) ignores the retry window of the last failed automatic attempt, prints why it failed on stderr (msg.install_failed) and exits non-zero on a failure. 0: as before (silent, exit 0, skipped for install.retry_s after an attempt). |
 | `install.file_attempt` | `bootstrap.attempt` |  |  | Marker of the last failed attempt: <epoch> <version> <asset sha256>. Read by the retry limit. |
@@ -1113,6 +1114,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.curl_cmd` | `14 items` |  |  | The download command. Placeholders: {connect}, {max_time}, {max_size}, {out}, {url}. |
 | `updater.curl_cmd_test` | `9 items` |  |  | Test-only form of the download command (http and file URLs allowed); used only with the test flag. |
 | `updater.default_channel` | `stable` |  |  | The channel an engine.autoUpdate value of true, on, yes or 1 stands for. |
+| `updater.defaults_manifest` | `engine/defaults.pristine/index.sha256` |  |  | The prior release SHA manifest used to distinguish owner defaults edits from unchanged shipped files. |
+| `updater.defaults_path` | `engine/defaults` |  |  | Owner-editable defaults directory relative to the plugin root, used to identify unchanged defaults by their prior release manifest. |
 | `updater.download_base` | `https://github.com/talas9/anti-hall/releases/download` |  |  | Base URL of the release downloads: <base>/<tag>/<file>. |
 | `updater.download_timeout_s` | `180` |  | s | Total time limit of a download. |
 | `updater.download_url` | `{base}/{tag}/{name}` |  |  | URL of one release file. Placeholders: {base}, {tag}, {name}. |
@@ -1156,15 +1159,22 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `updater.kit_state_file` | `state/live.json` |  |  | File whose presence (with the script) marks a machine switched over to the live kit. |
 | `updater.launcher_selftest_timeout_s` | `20` |  | s | Hard limit for the launcher self-test of a candidate engine. |
 | `updater.list_per_page` | `30` |  |  | How many recent releases the channel lookup reads. |
+| `updater.live_deploy_prefix` | `launcher-deploy.` |  |  | Prefix for an exclusive native deployment journal established before the live transaction starts. |
+| `updater.live_install_cmd` | `12 items` |  |  | Transactional install into the actual live plugin roots, independent of the legacy kit re-apply script. Placeholders: engine, stage, tree, deploy. JSON reports installed.deploy for exact rollback. |
+| `updater.live_restore_cmd` | `13 items` |  |  | Transactional application of a previous bundle for an explicit live rollback. Placeholders: engine, stage, tree, deploy. The explicit rollback permits the older engine version. |
+| `updater.live_rollback_cmd` | `{engine}, update, --rollback, --deploy-dir, {deploy}, --yes` |  |  | Restore the exact native deployment journal after a later live verification failure. Placeholders: engine, deploy. |
 | `updater.live_select_default` | `all-agreeing` |  |  | The default selection handed to the kit's script. |
 | `updater.lock_not_shipped` | `ah-engine.lock.not-shipped` |  |  | What a plugin-shipped lock inside a staged bundle is renamed to (go-live refuses it). |
 | `updater.log_keep_lines` | `200` |  |  | Lines the update log keeps when it is cut back. |
 | `updater.log_max_bytes` | `65536` |  | bytes | The update log is cut back to updater.log_keep_lines lines once it is larger than this. |
 | `updater.max_download_bytes` | `134217728` |  | bytes | Largest download accepted. |
+| `updater.owner_displaced_dir` | `owner-release-copies` |  |  | Staging subdirectory retaining release copies replaced while preserving owner edits. |
+| `updater.owner_paths` | `engine/defaults, web.toml` |  |  | Owner-edited paths preserved while replacing a release plugin tree. Other unknown paths outside release-owned trees are retained by the install routine. |
 | `updater.plugin_dir_in_repo` | `plugins/anti-hall` |  |  | The plugin directory inside the repository (what the live kit's plugin files are taken from). |
 | `updater.plugin_lock_file` | `ah-engine.lock` |  |  | The plugin's pin of the engine release, relative to the plugin root. |
 | `updater.poll_ms` | `100` |  | ms | How often the updater looks at a running command. |
 | `updater.prev_suffix` | `.prev` |  |  | Suffix of the copy of the replaced binary. |
+| `updater.pristine_path` | `engine/defaults.pristine` |  |  | The prior pristine defaults directory, used for legacy loose defaults when the SHA manifest is absent. |
 | `updater.provenance_file` | `PROVENANCE.txt` |  |  | Name of the provenance note written into a staged bundle. |
 | `updater.releases_url` | `{api}/repos/{repo}/releases?per_page={per_page}` |  |  | The release list URL. Placeholders: {api}, {repo}, {per_page}. |
 | `updater.repo` | `talas9/anti-hall` |  |  | The GitHub repository the releases come from. |
@@ -9248,11 +9258,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `doctor_msg.head_stale_lib` | `Script overrides` |  |  | Heading of the doctor section on owner override lib files the engine skips. |
 | `doctor_msg.stale_lib` | `{path} is skipped: the plugin merged that module into its shipped lib files. ...` |  |  | An owner override lib file is named after a module the plugin merged into its shipped lib files, so the engine skips it. Placeholders: {path}, {shipped}. |
+| `doctor_msg.unlisted_lib` | `{path} is an unlisted lib file and is skipped. Review it and add its name to ...` |  |  | A lib file absent from script.lib_files is skipped. Placeholders: {path}. |
 
 ### script_shared.toml / script
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `script.lib_files` | `00-core.js, 60-guards.js, 73-state.js` |  |  | Shared lib file names allowed to load, in file-name order, from the shipped and owner override lib directories. Add an owner module here to enable it. Unlisted JavaScript files are ignored and reported by doctor, including modules a release dropped. Overrides of a listed name still take precedence. |
 | `script.lib_section_close` | ` ====` |  |  | End of the marker line that opens a merged module inside a shipped lib file. |
 | `script.lib_section_open` | `// ==== ` |  |  | Start of the marker line that opens a merged module inside a shipped lib file (`// ==== 55-command-parts ====`); the name after it is the file the module used to be, so an owner override of that name is stale. |
 | `script.module_entry` | `typeof {entry} === 'function' ? {entry} : undefined` |  |  | What the check of a shared include's own name evaluates through that include's evaluator: the include's entry function (placeholder {entry}, script.entry). |
@@ -14195,6 +14207,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.deploys_dir` | `deploys` |  |  | Directory in the state directory that holds the saved copy of every install (its manifest, the replaced files, the previous binaries). |
 | `routine.detail_chars` | `160` |  |  | Characters of an event detail or error text shown in a problem line. |
 | `routine.dirty_suffix` | `-dirty` |  |  | The ending of a build stamp made from uncommitted changes. |
+| `routine.doctor_args` | `doctor, --check, --plugin-root, {root}` |  |  | Read-only post-install doctor command on each installed plugin root. A failure rolls back the plugin files and binaries. |
+| `routine.doctor_timeout_s` | `120` |  | s | Longest the installed binary's post-install doctor may run per root. |
 | `routine.empty_toml` | `empty.toml` |  |  | Name of the empty file `config validate` is given in the pre-check. |
 | `routine.engine_candidates` | `ah-engine, bin/ah-engine, ah-engine/target/release/ah-engine, target/release/...` |  |  | Where the engine binary is looked for under the --from-local directory (first existing file wins): the directory itself, then a cargo build of the repository checkout. |
 | `routine.env_roots` | `AH_DEPLOY_ROOTS` |  |  | Environment variable naming the plugin roots to install into (colon separated); when set it replaces the lookup below. Tests and scratch homes use it. |
@@ -14202,7 +14216,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.files_dir` | `files` |  |  | Sub-directory of a saved copy that holds the replaced plugin files. |
 | `routine.flag_allow_leftovers` | `--allow-entry-leftovers` |  |  | Owner override: install a plugin tree although the entry-path audit lists js/sh leftovers (the override is printed). |
 | `routine.flag_check` | `--check` |  |  | Pre-check only: the same checks as an install, nothing changed. |
-| `routine.flag_deploy` | `--deploy-dir` |  |  | With --rollback: the saved copy (a directory under routine.deploys_dir) to restore; default the newest. |
+| `routine.flag_deploy` | `--deploy-dir` |  |  | Install: an absolute, new transaction directory under an existing parent, created exclusively. With --rollback: the exact saved transaction to restore; default the newest. An explicit transaction not yet prepared is a successful no-op rollback. |
 | `routine.flag_engine_bin` | `--engine-bin` |  |  | The engine binary to install, when it is not at one of routine.engine_candidates under the --from-local directory. |
 | `routine.flag_force` | `--force` |  |  | Allow installing a lower version than the one running (a downgrade). An automatic rollback never needs it. |
 | `routine.flag_from_local` | `--from-local` |  |  | Install from a local build directory (its layout: routine.*_candidates). |
@@ -14292,10 +14306,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.probe_root_env` | `CLAUDE_PLUGIN_ROOT` |  |  | The variable through which the harness names the plugin root a hook runs from. |
 | `routine.problem_audit` | `entry-path audit: the plugin tree {root} has js/sh/wrong-entry leftovers (tab...` |  |  | The entry-path audit found leftovers. {root}. |
 | `routine.problem_audit_run` | `entry-path audit could not run (exit {code}): {out}` |  |  | The audit could not run. {code}, {out}. |
+| `routine.problem_changed` | `installed release file differs: {path}` |  |  | A missing or changed installed release file after installation. |
 | `routine.problem_commit` | `the files could not be put in place` |  |  | Putting the files in place failed. |
 | `routine.problem_daemons` | `{n} engine daemon(s) run; exactly 1 must` |  |  | More or fewer than one daemon runs. {n}. |
 | `routine.problem_defaults_error` | `defaults.error written since the start: {text} {writer}` |  |  | The defaults error file was written since the start. {text}, {writer} (pid, ppid, argv, cwd when recorded). |
+| `routine.problem_doctor` | `post-install doctor failed for {root}: {out}` |  |  | The installed binary's doctor failed after installation. |
 | `routine.problem_event` | `engine log since the start: {kind} {code} {detail}` |  |  | A bad row in the engine log since the start. {kind}, {code}, {detail}. |
+| `routine.problem_extra` | `extra installed release file: {path}` |  |  | An extra installed file missing from the source release inventory. |
+| `routine.problem_inventory` | `cannot inventory {root}: {why}` |  |  | A release tree could not be inventoried, so verification failed. |
 | `routine.problem_live_root` | `a live hook runs from {root}, which cannot be validated (unresolved path, mis...` |  |  | A live hook runs from a plugin directory the check cannot validate. {root}. |
 | `routine.problem_new_binary` | `the new engine {path} does not answer `version` (got: {got})` |  |  | The new engine binary does not run. {path}, {got}. |
 | `routine.problem_new_hook` | `the new client {path} does not report its version (got: {got})` |  |  | The new thin client does not run. {path}, {got}. |
@@ -14306,6 +14324,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.problem_scratch` | `cannot copy {root} to scratch for the defaults check` |  |  | The scratch copy of a root failed. {root}. |
 | `routine.release_check_args` | `update, --check-release` |  |  | Arguments with which the thin client reports the latest GitHub release (one JSON line); it is the only part that touches the network. |
 | `routine.release_check_timeout_s` | `25` |  | s | Longest `update --check --json` waits for the thin client's latest-release lookup. |
+| `routine.release_owned_trees` | `17 items` |  |  | Release-owned plugin trees and root files inventoried and reconciled before the new daemon starts. Dropped files are backed up in the install journal and restored on any failed verification. Untouched defaults follow their previous shipped SHA and upgrade with the release. Owner edits and paths outside these trees are retained. |
 | `routine.retired_dir` | `retired` |  |  | Directory in the state directory that receives everything the legacy sweep moves aside (one sub-directory per run and root). |
 | `routine.retired_name` | `{ts}-{label}` |  |  | Name of one run's sub-directory of routine.retired_dir. {ts} is the epoch seconds of the run, {label} the root (or the word routine.sweep_legacy_label). |
 | `routine.root_token` | `{root}` |  |  | The placeholder for the tree in routine.audit_args. |
@@ -16511,6 +16530,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_cannot_reach` | Placeholders: {api}, {repo}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_cannot_read` | Placeholder: {path}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
 | `msg.updater_cannot_stage` | Placeholders: {tmp}, {dir}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
+| `msg.updater_changed_installed` | An installed live-bundle file is missing or differs from its staged bytes or symlink target. Placeholder: path. |
 | `msg.updater_channel_latest` | Placeholders: {channel}, {tag}, {asset}. |
 | `msg.updater_commit_note` | Placeholder: {commit}. |
 | `msg.updater_commit_paren` | Placeholder: {commit}. |
@@ -16521,6 +16541,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_dry_rb_live` | Placeholders: {prev}, {version}. |
 | `msg.updater_dry_run` | Placeholders: {version}, {label}, {sha}. |
 | `msg.updater_empty` | The engine file is empty. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
+| `msg.updater_extra_installed` | An extra file found in the installed live bundle compared with the staged release. Placeholder: {path}. |
 | `msg.updater_extracted` | Placeholders: {version}, {label}, {sha}, {path}, {commit_note}. |
 | `msg.updater_fail_frame` | The frame of every updater failure. Placeholders: {what}, {state}, {next}. |
 | `msg.updater_git_archive` | Placeholders: {path}, {commit}, {channel}. Three lines: what failed, what is installed now, the one next step. Placeholder {unchanged} stands for the installed engine's state line. |
@@ -16574,6 +16595,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_restart_skipped` | Said when --no-restart is given. |
 | `msg.updater_restart_unconfirmed` | The new daemon did not answer status yet. |
 | `msg.updater_restarted` | Placeholder: {binary}. |
+| `msg.updater_restore_failed` | Live install verification failed and the saved binaries could not be restored. The backup is retained for recovery. |
 | `msg.updater_rolled_back` | Placeholders: {bin}, {version}. |
 | `msg.updater_rolled_back_live` | Placeholders: {version}, {aside}. |
 | `msg.updater_routine_scheduled` | Printed by an automatic update when the install routine was started detached (the daemon running the job is replaced by it). Placeholder: {log}. |
@@ -16608,6 +16630,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `msg.updater_usage_nothing` | Usage error text. |
 | `msg.updater_usage_several` | Usage error text. |
 | `msg.updater_usage_sha` | Usage error text. |
+| `msg.updater_verification_failed` | Post-install doctor failed and the previous binaries were restored. |
 | `msg.updater_verified_attest` | Placeholders: {asset}, {repo}. |
 | `msg.updater_verified_dl` | Placeholders: {asset}, {sums}. |
 | `msg.updater_verified_file` | Placeholders: {name}, {src}. |

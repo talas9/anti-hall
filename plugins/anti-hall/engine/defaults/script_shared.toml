@@ -65,3 +65,11 @@ value = "{path} is skipped: the plugin merged that module into its shipped lib f
 [script.msg_stale_lib]
 doc = "Event-log detail (code script_stale_lib_override) when the owner's override directory holds lib files named after a module the plugin merged into its shipped lib files: the engine skips them, because evaluated beside the merged shipped lib files they would redeclare their top-level names and make every scripted check defer. Placeholders: {files}, {shipped}."
 value = "override lib file(s) {files} skipped: the plugin merged those modules into its shipped lib files. Delete them or merge them into one of: {shipped}"
+
+[script.lib_files]
+doc = "Shared lib file names allowed to load, in file-name order, from the shipped and owner override lib directories. Add an owner module here to enable it. Unlisted JavaScript files are ignored and reported by doctor, including modules a release dropped. Overrides of a listed name still take precedence."
+value = ["00-core.js", "60-guards.js", "73-state.js"]
+
+[doctor_msg.unlisted_lib]
+doc = "A lib file absent from script.lib_files is skipped. Placeholders: {path}."
+value = "{path} is an unlisted lib file and is skipped. Review it and add its name to script.lib_files if it is an intended owner module."

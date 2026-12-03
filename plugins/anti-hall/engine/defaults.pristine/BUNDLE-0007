@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	158455	3048207e6ebc6709ca436f2b799796801fd2a8cf877b562feb19d43b484a8db4
+engine.toml	160718	ac3c2f481ec9fc44966b05a4d4409aa60b440ab592df7c77b3484c9e04ba0531
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -3020,6 +3020,46 @@ value = { kind = "counter", unit = "exits", labels = ["kind"] }
 [metric.deadline_load_scaled]
 doc = "#969: guard requests whose deadlines a loaded machine stretched (daemon.load_scale_max_permille), by hook event."
 value = { kind = "counter", unit = "requests", labels = ["event"] }
+
+[install.doctor_args]
+doc = "Post-install verification arguments for the installed engine. A nonzero result restores the saved binaries and plugin tree."
+value = ["doctor", "--check"]
+
+[updater.owner_paths]
+doc = "Owner-edited paths preserved while replacing a release plugin tree. Other unknown paths outside release-owned trees are retained by the install routine."
+value = ["engine/defaults", "web.toml"]
+
+[updater.owner_displaced_dir]
+doc = "Staging subdirectory retaining release copies replaced while preserving owner edits."
+value = "owner-release-copies"
+
+[updater.live_install_cmd]
+doc = "Transactional install into the actual live plugin roots, independent of the legacy kit re-apply script. Placeholders: engine, stage, tree, deploy. JSON reports installed.deploy for exact rollback."
+value = ["{engine}", "update", "--from-local", "{stage}", "--tree", "{tree}", "--source", "release", "--yes", "--deploy-dir", "{deploy}", "--json"]
+
+[updater.live_rollback_cmd]
+doc = "Restore the exact native deployment journal after a later live verification failure. Placeholders: engine, deploy."
+value = ["{engine}", "update", "--rollback", "--deploy-dir", "{deploy}", "--yes"]
+
+[updater.defaults_path]
+doc = "Owner-editable defaults directory relative to the plugin root, used to identify unchanged defaults by their prior release manifest."
+value = "engine/defaults"
+
+[updater.defaults_manifest]
+doc = "The prior release SHA manifest used to distinguish owner defaults edits from unchanged shipped files."
+value = "engine/defaults.pristine/index.sha256"
+
+[updater.live_restore_cmd]
+doc = "Transactional application of a previous bundle for an explicit live rollback. Placeholders: engine, stage, tree, deploy. The explicit rollback permits the older engine version."
+value = ["{engine}", "update", "--from-local", "{stage}", "--tree", "{tree}", "--source", "release", "--yes", "--force", "--deploy-dir", "{deploy}", "--json"]
+
+[updater.pristine_path]
+doc = "The prior pristine defaults directory, used for legacy loose defaults when the SHA manifest is absent."
+value = "engine/defaults.pristine"
+
+[updater.live_deploy_prefix]
+doc = "Prefix for an exclusive native deployment journal established before the live transaction starts."
+value = "launcher-deploy."
 |AH-END
 |AH-ENTRY-0
 engine_currency.toml	7726	4bcd240c5ad34c568f7df7b97d69b4e48473a8e6f09dcf632651367e3b85540b
