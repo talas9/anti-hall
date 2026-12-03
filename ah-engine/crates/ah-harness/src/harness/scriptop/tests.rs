@@ -208,26 +208,36 @@ fn a_sqlite_backed_op_is_refused_for_a_script() {
     assert!(r.seen.lock().unwrap().is_empty());
 }
 
-/// The CLI a script has chosen runs by its declared name through the request PATH; another name is refused.
+/// The CLI a script has found runs as the absolute file it named; anything that is not an absolute executable file named like the
+/// declared CLI (a bare name, a relative path, another program, a directory, a file without an execute bit) is refused, nothing runs.
 #[test]
-fn a_script_runs_the_cli_it_named_and_only_the_declared_one() {
+fn a_script_runs_the_absolute_cli_it_named_and_only_an_executable_file_of_the_declared_name() {
+    use std::os::unix::fs::PermissionsExt;
     let reg = registry();
     let e = env("named", &["hivecontrol"], &CHILD);
-    let r = says(0, r#"{"count":1}"#);
-    let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: None, bin: Some("hivecontrol") }, &r, &MemSink::default());
-    assert_eq!(out["ok"], json!(true), "{out}");
     let want = format!("{}/hivecontrol", e["PATH"]);
-    assert_eq!(r.seen.lock().unwrap()[0].bin.as_deref(), Some(want.as_str()), "the executable the request PATH finds is the one that runs");
-    let r = says(0, "{}");
-    let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: None, bin: Some("/bin/sh") }, &r, &MemSink::default());
-    assert_eq!((out["ok"].as_bool(), out["ran"].as_bool()), (Some(false), Some(false)), "{out}");
-    assert!(r.seen.lock().unwrap().is_empty());
+    let r = says(0, r#"{"count":1}"#);
+    let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: None, bin: Some(want.as_str()) }, &r, &MemSink::default());
+    assert_eq!(out["ok"], json!(true), "{out}");
+    assert_eq!(r.seen.lock().unwrap()[0].bin.as_deref(), Some(want.as_str()), "the file the script named is the one that runs");
+    let root = crate::testtmp::path(format!("scriptop-named-bad-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("dir/hivecontrol")).unwrap();
+    std::fs::create_dir_all(root.join("plain")).unwrap();
+    std::fs::write(root.join("plain/hivecontrol"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(root.join("plain/hivecontrol"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    let (dir, plain) = (format!("{}/dir/hivecontrol", root.display()), format!("{}/plain/hivecontrol", root.display()));
+    for bad in ["hivecontrol", "stub/hivecontrol", "/bin/sh", dir.as_str(), plain.as_str()] {
+        let r = says(0, "{}");
+        let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: None, bin: Some(bad) }, &r, &MemSink::default());
+        assert_eq!((out["ok"].as_bool(), out["ran"].as_bool(), out["absent"].as_bool()), (Some(false), Some(false), Some(false)), "{bad}: {out}");
+        assert!(r.seen.lock().unwrap().is_empty(), "{bad}: nothing ran");
+    }
 }
 
-/// Conflicting PATH entries, override and saved-path variables: with the script's own CLI named, the op runs by name through the
-/// request PATH (what a direct `ah.exec` would run), never the harness resolver's override or saved path. Run for real on stubs.
+/// Conflicting PATH entries, override and saved-path variables: with the script's own CLI named, the op runs that absolute file,
+/// never the harness resolver's override or saved path. Run for real on stubs.
 #[test]
-fn a_named_cli_is_the_one_the_request_path_finds_not_an_override_or_saved_binary() {
+fn a_named_cli_is_the_file_the_script_found_not_an_override_or_saved_binary() {
     crate::defaults::init().unwrap();
     let reg = registry();
     let stub = |tag: &str, out: &str| {
@@ -254,8 +264,9 @@ fn a_named_cli_is_the_one_the_request_path_finds_not_an_override_or_saved_binary
         "the harness resolver would pick the override, not the first PATH entry"
     );
     let runner = ScriptRunner { env: &e };
-    let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some("hivecontrol") }, &runner, &MemSink::default());
-    assert_eq!((out["ok"].as_bool(), out["raw"].as_str()), (Some(true), Some(r#"{"count":1}"#)), "the first PATH entry's CLI ran: {out}");
+    let named = format!("{}/hivecontrol", first.display());
+    let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some(named.as_str()) }, &runner, &MemSink::default());
+    assert_eq!((out["ok"].as_bool(), out["raw"].as_str()), (Some(true), Some(r#"{"count":1}"#)), "the named CLI ran: {out}");
 }
 
 /// The shipped Orca count needs a mailbox: the terminal handle the identity declares; without a handle it is refused (never 0).
@@ -358,7 +369,8 @@ fn a_cli_that_leaves_a_helper_on_stdout_is_not_a_run_through_the_whole_call() {
     let mut e = env("e2e-unread", &[], &CHILD);
     e.insert("PATH".into(), dir.display().to_string());
     let started = Instant::now();
-    let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some("hivecontrol") }, &ScriptRunner { env: &e }, &MemSink::default());
+    let named = f.display().to_string();
+    let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some(named.as_str()) }, &ScriptRunner { env: &e }, &MemSink::default());
     assert_eq!((out["ran"].as_bool(), out["raw"].as_str(), out["status"].as_i64()), (Some(false), Some(""), None), "{out} after {:?}", started.elapsed());
 }
 
@@ -389,11 +401,11 @@ fn a_version_gated_read_needs_a_successful_version_check_of_the_executable_that_
     let want = |tag: &str, version: Option<(i32, &'static str)>, ok: bool| {
         let e = env(&format!("verg-{tag}"), &["hivecontrol"], &CHILD);
         let r = ByArgs { version, count: counted.clone(), seen: Mutex::new(Vec::new()) };
-        let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some("hivecontrol") }, &r, &MemSink::default());
+        let exe = format!("{}/hivecontrol", e["PATH"]);
+        let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some(exe.as_str()) }, &r, &MemSink::default());
         assert_eq!(out["ok"].as_bool(), Some(ok), "{tag}: {out}");
         let seen = r.seen.lock().unwrap().clone();
-        let exe = format!("{}/hivecontrol", e["PATH"]);
-        assert!(seen.iter().all(|s| s.bin.as_deref() == Some(exe.as_str())), "{tag}: the version check and the run use the one PATH executable: {seen:?}");
+        assert!(seen.iter().all(|s| s.bin.as_deref() == Some(exe.as_str())), "{tag}: the version check and the run use the one named executable: {seen:?}");
         assert_eq!(seen.iter().any(|s| s.args.first().map(String::as_str) != Some("--version")), ok, "{tag}: the count runs only when the gate is passed");
         out
     };
@@ -430,7 +442,7 @@ fn a_count_needs_a_complete_answer_with_a_real_messages_array_and_only_an_empty_
     assert!(cut["rows"].as_array().unwrap().is_empty(), "{cut}");
 }
 
-/// Finding 4: when the script named its CLI, only its PATH search says 'absent'; a CLI that is found and then fails to start is unknown.
+/// Finding 4: when the script named its CLI it has already found it, so a CLI that then fails to start is unknown, never 'absent'.
 #[test]
 fn a_named_cli_that_fails_to_start_is_not_absent() {
     let reg = registry();
@@ -441,12 +453,9 @@ fn a_named_cli_that_fails_to_start_is_not_absent() {
     std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let mut e = env("nostart", &[], &CHILD);
     e.insert("PATH".into(), dir.display().to_string());
-    let named = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some("hivecontrol") }, &ScriptRunner { env: &e }, &MemSink::default());
+    let exe = f.display().to_string();
+    let named = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some(exe.as_str()) }, &ScriptRunner { env: &e }, &MemSink::default());
     assert_eq!((named["ok"].as_bool(), named["absent"].as_bool(), named["ran"].as_bool()), (Some(false), Some(false), Some(false)), "{named}");
-    // the PATH search itself finding nothing is still absent
-    let none = env("nostart-none", &[], &CHILD);
-    let gone = run(&reg, &none, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some("hivecontrol") }, &ScriptRunner { env: &none }, &MemSink::default());
-    assert_eq!((gone["absent"].as_bool(), gone["ran"].as_bool()), (Some(true), Some(false)), "{gone}");
 }
 
 /// Finding 1, end to end on the real runner: one deadline bounds the whole call, so a CLI that outlives it is killed (its group too) and
@@ -464,7 +473,8 @@ fn a_cli_that_outlives_the_one_deadline_is_killed_and_is_no_answer() {
     let scale = crate::defaults::num("script.exec_timeout_scale").max(1);
     let ask = 300;
     let t = Instant::now();
-    let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(ask), bin: Some("hivecontrol") }, &ScriptRunner { env: &e }, &MemSink::default());
+    let named = f.display().to_string();
+    let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(ask), bin: Some(named.as_str()) }, &ScriptRunner { env: &e }, &MemSink::default());
     assert_eq!((out["ok"].as_bool(), out["killed"].as_bool(), out["raw"].as_str()), (Some(false), Some(true), Some("")), "{out}");
     assert!(t.elapsed() < Duration::from_millis(ask * scale + 3000), "stopped at the scaled deadline, not the sleep: {:?}", t.elapsed());
 }
@@ -496,7 +506,8 @@ fn a_refused_parent_never_reaches_the_version_check_of_its_gated_base() {
     }
     let e = env("refused-parent", &["hivecontrol"], &CHILD);
     let r = ByArgs { version: Some((0, "hivecontrol 2.6.0")), count: RunResult { ok: true, status: Some(0), stdout: "{}".into(), ..RunResult::default() }, seen: Mutex::new(Vec::new()) };
-    let out = run(&reg, &e, &Call { op: "zz.parent", args: "{}", timeout_ms: Some(5000), bin: Some("hivecontrol") }, &r, &MemSink::default());
+    let exe = format!("{}/hivecontrol", e["PATH"]);
+    let out = run(&reg, &e, &Call { op: "zz.parent", args: "{}", timeout_ms: Some(5000), bin: Some(exe.as_str()) }, &r, &MemSink::default());
     assert_eq!((out["ok"].as_bool(), out["ran"].as_bool()), (Some(false), Some(false)), "{out}");
     assert!(r.seen.lock().unwrap().is_empty(), "no probe, no version check, no run: {:?}", r.seen.lock().unwrap());
 }
@@ -515,7 +526,8 @@ fn an_unavailable_parent_never_reaches_the_version_probe_of_its_gated_base() {
     }
     let e = env("unavailable-parent", &["hivecontrol"], &CHILD);
     let r = ByArgs { version: Some((0, "hivecontrol 2.6.0")), count: RunResult { ok: true, status: Some(0), stdout: "{}".into(), ..RunResult::default() }, seen: Mutex::new(Vec::new()) };
-    let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some("hivecontrol") }, &r, &MemSink::default());
+    let exe = format!("{}/hivecontrol", e["PATH"]);
+    let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some(exe.as_str()) }, &r, &MemSink::default());
     assert_eq!((out["ok"].as_bool(), out["ran"].as_bool()), (Some(false), Some(false)), "{out}");
     assert!(r.seen.lock().unwrap().is_empty(), "no probe, no version check, no run: {:?}", r.seen.lock().unwrap());
 }
@@ -546,51 +558,4 @@ fn a_probe_with_placeholder_shaped_args_is_not_the_op() {
     with.push("{mailbox?}".into());
     ds.file.ops.get_mut("msg.count").unwrap().argv = with.clone();
     assert!(!op_runs(&reg, &e, "msg.count", "hivecontrol", &with), "a placeholder in the probe args is rendered by the op: not the same command");
-}
-
-/// The PATH search takes a file only when this process may run it; the first candidate it may not run (a mode-0601 file) ends the search
-/// UNKNOWN, so a later executable never clears it (dev's verdict, fail closed); an empty or RELATIVE entry is never run, and holding the
-/// name it is UNKNOWN too, else skipped.
-#[test]
-fn the_path_search_is_unknown_at_a_file_this_process_cannot_run_and_at_every_relative_entry_holding_it() {
-    use std::os::unix::fs::PermissionsExt;
-    crate::defaults::init().unwrap();
-    let root = crate::testtmp::path(format!("scriptop-findpath-{}", std::process::id()));
-    let mk = |d: &str, mode: u32| {
-        std::fs::create_dir_all(root.join(d)).unwrap();
-        let f = root.join(d).join("ah-findpath-cli");
-        std::fs::write(&f, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(mode)).unwrap();
-        f
-    };
-    let (shadow, real) = (mk("shadow", 0o601), mk("real", 0o755));
-    let key = defaults::text("devswarm_act.hc_guard_path_env").to_string();
-    let mut e = EnvMap::new();
-    e.insert(key.clone(), format!("{}:{}", root.join("shadow").display(), root.join("real").display()));
-    // the precondition: a process with CAP_DAC_OVERRIDE (root) may execute the 0601 file through the other-execute bit alone, so for
-    // it the file IS executable and may be chosen; anyone else cannot run it and the search goes on past it
-    let c = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(shadow.as_os_str())).unwrap();
-    // SAFETY: `c` is a valid NUL-terminated path that outlives the call; faccessat only reads it.
-    let may_run_shadow = unsafe { libc::faccessat(libc::AT_FDCWD, c.as_ptr(), libc::X_OK, libc::AT_EACCESS) } == 0;
-    if may_run_shadow {
-        assert_eq!(find_on_path("ah-findpath-cli", &e), PathLookup::Found(shadow.clone()), "this process may run the 0601 file, so the first runnable file is chosen");
-    } else {
-        assert_eq!(find_on_path("ah-findpath-cli", &e), PathLookup::Unknown, "the 0601 file ends the search unknown: the later executable never clears it");
-        let _ = &real;
-    }
-    // a relative entry that would resolve against the process directory is never run: holding the name it is unknown, never found
-    let rel = pathdiff_from_cwd(&root.join("real"));
-    e.insert(key.clone(), rel.clone());
-    assert_eq!(find_on_path("ah-findpath-cli", &e), PathLookup::Unknown, "a relative entry holding the CLI is never run: unknown");
-    // one that holds nothing is skipped, and a PATH of no candidate at all is absence
-    e.insert(key, format!("{}:{}", pathdiff_from_cwd(&root.join("nothing-here")), root.join("also-nothing").display()));
-    assert_eq!(find_on_path("ah-findpath-cli", &e), PathLookup::Absent, "no entry holds the name: absent");
-}
-
-/// `dir` spelled relative to the process directory (`../` up to the root, then down).
-fn pathdiff_from_cwd(dir: &std::path::Path) -> String {
-    let up = std::env::current_dir().unwrap().components().count() - 1;
-    let mut p: Vec<String> = std::iter::repeat_n("..".to_string(), up).collect();
-    p.extend(dir.components().skip(1).map(|c| c.as_os_str().to_string_lossy().into_owned()));
-    p.join("/")
 }

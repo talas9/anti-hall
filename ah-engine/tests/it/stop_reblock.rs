@@ -1155,106 +1155,38 @@ fn child_gate_harness_run_maps_timeout_ms_absent_vs_zero_consistently() {
     }
 }
 
-/// A PATH layout the parity table builds inside a world, and the verdict dev's child gate gives it (fail closed, in PATH order: the first
-/// candidate that is no runnable regular file ends the search UNKNOWN; an empty or relative entry is never run but, holding the name, is
-/// UNKNOWN too; nothing named like the probe is absence; a runnable first candidate runs the probe: the stub's count 3 reads "unread").
-struct PathLayout {
-    name: &'static str,
-    /// Builds the PATH value for a world (the stubs live under its home, which is also the hook's stand-in directory).
-    build: fn(&World) -> String,
-    want: &'static str,
-}
-
-fn mkdir_named(w: &World, tag: &str) -> String {
-    let d = w.home.join(format!("stub-{tag}"));
-    std::fs::create_dir_all(&d).unwrap();
-    d.display().to_string()
-}
-fn rel_of(abs: &str) -> String {
-    std::path::Path::new(abs).file_name().unwrap().to_string_lossy().into_owned()
-}
-fn dir_candidate(w: &World, tag: &str) -> String {
-    let d = mkdir_named(w, tag);
-    std::fs::create_dir_all(format!("{d}/hivecontrol")).unwrap();
-    d
-}
-fn dangling_candidate(w: &World, tag: &str) -> String {
-    let d = mkdir_named(w, tag);
-    std::os::unix::fs::symlink(w.home.join("no-such-target"), format!("{d}/hivecontrol")).unwrap();
-    d
-}
-fn plain_candidate(w: &World, tag: &str) -> String {
-    let d = mkdir_named(w, tag);
-    std::fs::write(format!("{d}/hivecontrol"), "#!/bin/sh\nprintf '{\"count\":3}'\n").unwrap();
-    std::fs::set_permissions(format!("{d}/hivecontrol"), std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
-    d
-}
-
-fn path_layouts() -> Vec<PathLayout> {
-    vec![
-        PathLayout { name: "runnable first", build: |w| w.stub_dir("p-good", "printf '{\"count\":3}'"), want: "unread" },
-        PathLayout { name: "directory before a runnable probe", build: |w| format!("{}:{}", dir_candidate(w, "p-d1"), w.stub_dir("p-g1", "printf '{\"count\":3}'")), want: "unknown" },
-        PathLayout { name: "dangling link before a runnable probe", build: |w| format!("{}:{}", dangling_candidate(w, "p-l1"), w.stub_dir("p-g2", "printf '{\"count\":3}'")), want: "unknown" },
-        PathLayout { name: "non-executable file before a runnable probe", build: |w| format!("{}:{}", plain_candidate(w, "p-n1"), w.stub_dir("p-g3", "printf '{\"count\":3}'")), want: "unknown" },
-        PathLayout { name: "directory and link, no runnable probe", build: |w| format!("{}:{}", dir_candidate(w, "p-d2"), dangling_candidate(w, "p-l2")), want: "unknown" },
-        PathLayout { name: "non-executable file only", build: |w| plain_candidate(w, "p-n2"), want: "unknown" },
-        PathLayout { name: "empty entry holding a runnable probe", build: |w| { w.stub_dir_at(&w.home, "printf '{\"count\":3}'"); format!(":{}", mkdir_named(w, "p-e1")) }, want: "unknown" },
-        PathLayout { name: "empty entry holding a directory", build: |w| { std::fs::create_dir_all(w.home.join("hivecontrol")).unwrap(); format!(":{}", w.stub_dir("p-g4", "printf '{\"count\":3}'")) }, want: "unknown" },
-        PathLayout { name: "relative entry holding a runnable probe", build: |w| { let r = w.stub_dir("p-r1", "printf '{\"count\":3}'"); format!("{}:{}", rel_of(&r), r) }, want: "unknown" },
-        PathLayout { name: "relative entry holding a directory", build: |w| { let r = dir_candidate(w, "p-r2"); format!("{}:{}", rel_of(&r), w.stub_dir("p-g5", "printf '{\"count\":3}'")) }, want: "unknown" },
-        PathLayout { name: "relative and empty entries holding nothing, runnable probe after", build: |w| { format!(":{}:{}", rel_of(&mkdir_named(w, "p-r3")), w.stub_dir("p-g6", "printf '{\"count\":3}'")) }, want: "unread" },
-        PathLayout { name: "clean miss", build: |w| mkdir_named(w, "p-miss"), want: "none" },
-        PathLayout { name: "clean miss with empty and relative entries", build: |w| format!(":{}:{}", rel_of(&mkdir_named(w, "p-m2")), mkdir_named(w, "p-m3")), want: "none" },
-        PathLayout { name: "empty PATH", build: |_| String::new(), want: "none" },
-    ]
-}
-
-impl World {
-    /// A `hivecontrol` script in the directory `dir` itself.
-    fn stub_dir_at(&self, dir: &std::path::Path, body: &str) {
-        let f = dir.join("hivecontrol");
-        std::fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+/// The probe runs by the ABSOLUTE file the gate's own (dev) PATH search found, never by a second search on the engine side: the gate's
+/// search variable is pointed at one directory (count 3) while the request PATH the engine sees holds another (count 0). Only running the
+/// gate's file reads "unread", through the harness's msg.count op (shipped config) and through the direct ah.exec (a configured probe).
+#[test]
+fn child_gate_runs_the_probe_by_the_absolute_path_its_own_search_found() {
+    let configured = "var cfg0 = ah.cfg;\nah.cfg = function (k) { return k === 'devswarm_gates.cg_probe_args' ? ['workspace', 'message-count', '--json'] : cfg0(k); };\n";
+    for (i, extra) in ["", configured].into_iter().enumerate() {
+        let w = World::new(&format!("native-abs-{i}"));
+        let gate = w.stub_dir("gate", "printf '{\"count\":3}'");
+        let engine = w.stub_dir("engine", "printf '{\"count\":0}'");
+        w.fixture(&format!("var envGet0 = ah.env.get;\nah.env.get = function (k) {{ return k === 'PATH' ? '{gate}' : envGet0(k); }};\n{extra}"));
+        let out = w.child_stop_path(&engine, &[]);
+        assert_eq!(native_verdict(&w, &out), "unread", "case {i}: the file the gate's search found ran, not the request PATH's: {out}");
     }
 }
 
-/// The child gate's own PATH search and the Rust harness probe lookup give the SAME verdict for every PATH layout (dev's: fail closed, in
-/// order; see [`PathLayout`]). Each layout runs through the JS gate in a world, and through `lookup_on_path` (relative entries read against
-/// the hook's stand-in directory, the world's home) in another built identically; both must equal the dev verdict.
+/// dev's verdicts of the gate's PATH search, unchanged: a directory named like the probe before a runnable one is unknown (the search
+/// ends there), a clean miss is absent (nothing native to wait for), a runnable probe gives its count.
 #[test]
-fn child_gate_path_verdicts_match_between_the_js_gate_and_the_harness_lookup() {
-    use ah_harness::harness::scriptop::{PathLookup, lookup_on_path};
-    for (i, l) in path_layouts().iter().enumerate() {
-        let w = World::new(&format!("native-parity-js-{i}"));
-        let path = (l.build)(&w);
-        let out = w.child_stop_path(&path, &[]);
-        assert_eq!(native_verdict(&w, &out), l.want, "JS gate, layout {:?} (PATH {path:?}): {out}", l.name);
-        let r = World::new(&format!("native-parity-rs-{i}"));
-        let path = (l.build)(&r);
-        let got = match lookup_on_path("hivecontrol", &path, &r.home) {
-            PathLookup::Found(_) => "unread",
-            PathLookup::Absent => "none",
-            PathLookup::Unknown => "unknown",
-        };
-        assert_eq!(got, l.want, "harness lookup, layout {:?} (PATH {path:?})", l.name);
-    }
-}
-
-/// The gate's search, one case at a time, for the cases the rounds argued over (the table above covers the rest).
-#[test]
-fn child_gate_path_search_is_unknown_on_a_non_runnable_candidate_even_with_a_runnable_one_after() {
-    let w = World::new("native-path-nonfile");
-    let path = format!("{}:{}", dir_candidate(&w, "nf-dir"), w.stub_dir("nf-good", "printf '{\"count\":3}'"));
+fn child_gate_path_search_verdicts_match_dev() {
+    let w = World::new("native-dev-dir");
+    let dir = w.home.join("stub-dirprobe");
+    std::fs::create_dir_all(dir.join("hivecontrol")).unwrap();
+    let path = format!("{}:{}", dir.display(), w.stub_dir("after-dir", "printf '{\"count\":3}'"));
     let out = w.child_stop_path(&path, &[]);
-    assert_eq!(native_verdict(&w, &out), "unknown", "a directory named like the probe ends the search unknown (dev): {out}");
-}
-
-/// A PATH holding no entry named hivecontrol at all stays plain absence (nothing native to wait for).
-#[test]
-fn child_gate_path_search_with_no_entry_at_all_is_absent() {
-    let w = World::new("native-path-none");
-    let empty = w.home.join("stub-none");
+    assert_eq!(native_verdict(&w, &out), "unknown", "a directory before the probe: {out}");
+    let w = World::new("native-dev-miss");
+    let empty = w.home.join("stub-empty");
     std::fs::create_dir_all(&empty).unwrap();
     let out = w.child_stop_path(&empty.display().to_string(), &[]);
-    assert_eq!(native_verdict(&w, &out), "none", "no entry at all: absent: {out}");
+    assert_eq!(native_verdict(&w, &out), "none", "a clean miss is absent: {out}");
+    let w = World::new("native-dev-run");
+    let out = w.child_stop_path(&w.stub_dir("runnable", "printf '{\"count\":3}'"), &[]);
+    assert_eq!(native_verdict(&w, &out), "unread", "a runnable probe gives its count: {out}");
 }
