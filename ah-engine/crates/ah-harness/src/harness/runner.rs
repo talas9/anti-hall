@@ -189,15 +189,16 @@ impl System {
             Err(refused) => return refused,
         };
         let cap = if spec.cap_bytes > 0 { spec.cap_bytes as usize } else { defaults::num("script.exec_output_max_bytes") as usize };
-        match crate::proc::run_by(cmd, &bin, deadline, defaults::millis("script.exec_poll_ms")) {
-            Ok(o) => {
+        match crate::proc::run_by_flagged(cmd, &bin, deadline, defaults::millis("script.exec_poll_ms")) {
+            Ok(c) => {
+                let (o, stdout_cut, stderr_cut) = (c.output, c.stdout_cut, c.stderr_cut);
                 let cut = |b: &[u8]| String::from_utf8_lossy(b.get(..b.len().min(cap)).unwrap_or_default()).into_owned();
                 RunResult {
                     ok: o.status.success(),
                     status: o.status.code(),
                     signal: std::os::unix::process::ExitStatusExt::signal(&o.status),
-                    truncated: o.stdout.len() > cap,
-                    stderr_truncated: o.stderr.len() > cap,
+                    truncated: stdout_cut || o.stdout.len() > cap,
+                    stderr_truncated: stderr_cut || o.stderr.len() > cap,
                     stdout: cut(&o.stdout),
                     stderr: cut(&o.stderr),
                     ..RunResult::default()
@@ -310,6 +311,16 @@ mod tests {
 
     fn sh(script: &str, timeout_ms: u64) -> RunSpec {
         RunSpec { bin: Some("/bin/sh".into()), args: vec!["-c".into(), script.into()], cwd: None, timeout_ms, cap_bytes: 0, scrub_env: Vec::new(), stdin: None }
+    }
+
+    #[test]
+    fn a_script_run_cut_at_the_process_cap_is_truncated_even_when_the_marker_fits_under_the_script_cap() {
+        crate::defaults::init().unwrap();
+        let proc_cap = defaults::num("mem.proc_output_max_bytes");
+        let spec = RunSpec { cap_bytes: proc_cap * 2, ..sh(&format!("head -c {} /dev/zero", proc_cap + 10), 20_000) };
+        let r = System::configured().run_script(&spec, &std::collections::HashMap::new());
+        assert!(r.ok && (r.stdout.len() as u64) < spec.cap_bytes, "the cut text, marker included, fits under the script cap");
+        assert!(r.truncated, "the process-cap cut is carried to the result");
     }
 
     #[test]

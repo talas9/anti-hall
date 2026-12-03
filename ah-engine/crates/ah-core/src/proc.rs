@@ -114,12 +114,27 @@ pub fn kill_all() {
 
 /// Collect a helper's output: at most `mem.proc_output_max_bytes` are kept (the cut is marked with `mem.proc_output_marker`); the
 /// rest is read and dropped so the helper never blocks on a full pipe and the daemon never holds an unbounded buffer.
-fn drain(r: impl Read + Send + 'static) -> mpsc::Receiver<(Vec<u8>, bool)> {
-    drain_capped(r, defaults::num("mem.proc_output_max_bytes") as usize, defaults::text("mem.proc_output_marker").as_bytes().to_vec())
+fn drain(r: impl Read + Send + 'static) -> mpsc::Receiver<Drained> {
+    let (tx, rx) = mpsc::channel();
+    drain_core(r, defaults::num("mem.proc_output_max_bytes") as usize, defaults::text("mem.proc_output_marker").as_bytes().to_vec(), move |b, clean, cut| {
+        crate::discard::harmless(tx.send((b, clean, cut))); // keep: the receiver is gone; nobody is waiting for the result
+    });
+    rx
 }
 
-fn drain_capped(mut r: impl Read + Send + 'static, cap: usize, marker: Vec<u8>) -> mpsc::Receiver<(Vec<u8>, bool)> {
+/// What a drain thread hands back: the kept bytes (marker included when cut), whether the pipe read cleanly, whether output was cut.
+type Drained = (Vec<u8>, bool, bool);
+
+#[cfg(test)]
+fn drain_capped(r: impl Read + Send + 'static, cap: usize, marker: Vec<u8>) -> mpsc::Receiver<(Vec<u8>, bool)> {
     let (tx, rx) = mpsc::channel();
+    drain_core(r, cap, marker, move |b, clean, _cut| {
+        crate::discard::harmless(tx.send((b, clean))); // keep: the receiver is gone; nobody is waiting for the result
+    });
+    rx
+}
+
+fn drain_core(mut r: impl Read + Send + 'static, cap: usize, marker: Vec<u8>, send: impl FnOnce(Vec<u8>, bool, bool) + Send + 'static) {
     let chunk_len = defaults::num("io.chunk_bytes") as usize;
     std::thread::spawn(move || {
         let (mut b, mut chunk, mut cut, mut clean) = (Vec::new(), vec![0u8; chunk_len], false, true);
@@ -141,9 +156,8 @@ fn drain_capped(mut r: impl Read + Send + 'static, cap: usize, marker: Vec<u8>) 
         if cut {
             b.extend_from_slice(&marker);
         }
-        crate::discard::harmless(tx.send((b, clean))); // keep: the receiver is gone; nobody is waiting for the result
+        send(b, clean, cut);
     });
-    rx
 }
 
 /// True once the child has exited, without reaping it (it stays a zombie until `wait`, so its pid cannot be reused yet).
@@ -192,7 +206,7 @@ pub fn run(cmd: Command, what: &str, timeout: Duration, poll: Duration) -> Resul
 /// # Errors
 /// See [`Error`].
 pub fn run_with_stdin(cmd: Command, stdin: Stdio, what: &str, timeout: Duration, poll: Duration) -> Result<Output, Error> {
-    run_inner(cmd, stdin, what, Limit::After(timeout), poll)
+    run_inner(cmd, stdin, what, Limit::After(timeout), poll).map(|c| c.output)
 }
 
 /// [`run`] against ONE absolute `deadline`: nothing that finishes after it is accepted. The wait never sleeps past it, expiry is
@@ -203,11 +217,30 @@ pub fn run_with_stdin(cmd: Command, stdin: Stdio, what: &str, timeout: Duration,
 /// # Errors
 /// See [`Error`].
 pub fn run_by(cmd: Command, what: &str, deadline: Instant, poll: Duration) -> Result<Output, Error> {
+    run_by_flagged(cmd, what, deadline, poll).map(|c| c.output)
+}
+
+/// [`run_by`] that also reports whether either stream was cut at the process cap.
+///
+/// # Errors
+/// See [`Error`].
+pub fn run_by_flagged(cmd: Command, what: &str, deadline: Instant, poll: Duration) -> Result<Captured, Error> {
     // a deadline already spent starts nothing; the same Instant then rules spawn, wait and output collection
     if Instant::now() >= deadline {
         return Err(Error::Timeout);
     }
     run_inner(cmd, Stdio::null(), what, Limit::By(deadline), poll)
+}
+
+/// A finished run with the truncation flags its drains kept: the cut is marked in-band, but a marker that fits under a caller's own
+/// cap must not be mistaken for complete output.
+pub struct Captured {
+    /// The run's status and (possibly marker-ended) streams.
+    pub output: Output,
+    /// Stdout was cut at the process cap.
+    pub stdout_cut: bool,
+    /// Stderr was cut at the process cap.
+    pub stderr_cut: bool,
 }
 
 /// How long a run may take: a duration counted from the start of its wait, or an absolute deadline that nothing may pass.
@@ -217,7 +250,7 @@ enum Limit {
     By(Instant),
 }
 
-fn run_inner(mut cmd: Command, stdin: Stdio, what: &str, limit: Limit, poll: Duration) -> Result<Output, Error> {
+fn run_inner(mut cmd: Command, stdin: Stdio, what: &str, limit: Limit, poll: Duration) -> Result<Captured, Error> {
     apply_git_env(&mut cmd);
     cmd.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
     let mut child = match cmd.spawn() {
@@ -242,12 +275,12 @@ fn run_inner(mut cmd: Command, stdin: Stdio, what: &str, limit: Limit, poll: Dur
 
 fn wait_out(
     child: &mut std::process::Child,
-    out: mpsc::Receiver<(Vec<u8>, bool)>,
-    err: mpsc::Receiver<(Vec<u8>, bool)>,
+    out: mpsc::Receiver<Drained>,
+    err: mpsc::Receiver<Drained>,
     what: &str,
     limit: Limit,
     poll: Duration,
-) -> Result<Output, Error> {
+) -> Result<Captured, Error> {
     let (end, strict) = match limit {
         Limit::After(t) => (Instant::now() + t, false),
         Limit::By(at) => (at, true),
@@ -280,16 +313,16 @@ fn wait_out(
     // spawnSync bounds the whole run by its timeout: a pipe a helper of the command closes late must not turn a finished
     // command's output into an unread one (live2 684f526, ported onto this runner). A strict run gets no grace past its deadline.
     let until = if strict { end } else { end.max(Instant::now() + defaults::millis("proc.read_grace_ms")) };
-    let collect = |rx: &mpsc::Receiver<(Vec<u8>, bool)>| rx.recv_timeout(until.saturating_duration_since(Instant::now())).ok().filter(|(_, clean)| *clean);
+    let collect = |rx: &mpsc::Receiver<Drained>| rx.recv_timeout(until.saturating_duration_since(Instant::now())).ok().filter(|(_, clean, _)| *clean);
     match (collect(&out), collect(&err)) {
-        (Some((stdout, _)), Some((stderr, _))) => {
+        (Some((stdout, _, stdout_cut)), Some((stderr, _, stderr_cut))) => {
             // expiry is decided, and the group signalled, while the leader is still UNREAPED (its pid and group id are reserved);
             // the reap comes last
             if strict && Instant::now() >= end {
                 return expired(child);
             }
             match child.wait() {
-                Ok(status) => Ok(Output { status, stdout, stderr }),
+                Ok(status) => Ok(Captured { output: Output { status, stdout, stderr }, stdout_cut, stderr_cut }),
                 Err(e) => Err(Error::Wait(e)),
             }
         }
