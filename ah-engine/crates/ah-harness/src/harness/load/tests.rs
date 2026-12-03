@@ -500,21 +500,20 @@ fn a_read_only_load_writes_no_last_known_good_copy_and_the_refreshing_load_does(
 #[test]
 fn readonly_notices_stay_in_memory_until_a_refreshing_load() {
     // Give the log an existing private directory without changing the environment of parallel tests.
-    const CHILD: &str = "AH_TEST_READONLY_NOTICES";
-    if std::env::var_os(CHILD).is_none() {
-        let state = crate::testkit::TempDir::new("readonly-notices");
-        let test = std::thread::current().name().unwrap().to_owned();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &test])
-            .env(CHILD, "1")
-            .env("AH_ENGINE_DIR", &state.0)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
-        crate::defaults::init().unwrap();
-        assert!(state.0.join(crate::health::log_name()).is_file(), "the child exercised the refreshing load");
-        return;
-    }
+    let state = crate::testkit::TempDir::new("readonly-notices");
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "harness::load::tests::readonly_notices_child"])
+        .env("AH_ENGINE_DIR", &state.0)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    crate::defaults::init().unwrap();
+    assert!(state.0.join(crate::health::log_name()).is_file(), "the child exercised the refreshing load");
+}
+
+#[test]
+#[ignore = "run only as the child of readonly_notices_stay_in_memory_until_a_refreshing_load"]
+fn readonly_notices_child() {
     crate::defaults::init().unwrap();
     let root = root("readonly-notices", &[("devswarm", "[broken")], &[("devswarm", &shipped_text("devswarm"))]);
     let log = crate::paths::dir().join(crate::health::log_name());
