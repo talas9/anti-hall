@@ -1040,6 +1040,13 @@ fn is_wake_message_for(m: &OVal, registry: &[(String, String)], fallback_sender:
 }
 
 /// Re-read a harness envelope for fresh delivery and WAL replay. Legacy payloads retain their original bytes.
+/// An Orca peek whose output cannot be read as a batch: undecodable text, or whitespace only (the Node-shaped batch reader calls
+/// blank text an empty, recognised batch, but an Orca peek that followed a positive count and printed nothing is a malformed answer).
+/// Never captured to the WAL. Empty output is not this (nothing to capture).
+fn orca_peek_unreadable(p: &Plan, raw: &str) -> bool {
+    !raw.is_empty() && (raw.trim().is_empty() || (normalized_pull_raw(p, raw).is_none() && !import::parse_batch(raw).recognized))
+}
+
 fn normalized_pull_raw(p: &Plan, raw: &str) -> Option<String> {
     normalized_pull_raw_for(p.native_harness.as_ref(), raw)
 }
@@ -1343,7 +1350,7 @@ pub(crate) fn capture_fresh(inv: &Inv, p: &Plan, worktree: &str, at: &dyn Fn(&st
     let (mut entry, mut wal_error) = (None, false);
     let capture_failed = p.native_harness.as_ref().is_none_or(|h| h.name != defaults::text("mesh_write.native_harness"));
     // an exit-0 peek whose output the decoder cannot read is a failed read: it must never reach the WAL
-    let readable = capture_failed || r.raw.is_empty() || normalized_pull_raw(p, &r.raw).is_some() || import::parse_batch(&r.raw).recognized;
+    let readable = capture_failed || !orca_peek_unreadable(p, &r.raw);
     let r = if readable { r } else { hivecontrol::Call { ok: false, error: String::new(), ..r } };
     if !r.raw.is_empty() && (r.ok || capture_failed) {
         match capture_native(p, &r.raw, inv.now, worktree) {
@@ -1496,7 +1503,8 @@ fn pull_locked(inv: &Inv, p: &Plan) -> Outcome {
     // ONE bounded read-messages (finite timeout, never monitor)
     let r = native_message_op(inv, defaults::text("mesh_write.op_msg_peek")).call;
     // Orca peeks are non-destructive and a failed host response must never become a pending batch.
-    if !r.ok && p.native_harness.as_ref().is_some_and(|h| h.name == defaults::text("mesh_write.native_harness")) {
+    let orca = p.native_harness.as_ref().is_some_and(|h| h.name == defaults::text("mesh_write.native_harness"));
+    if orca && (!r.ok || orca_peek_unreadable(p, &r.raw)) {
         let error = if r.error.is_empty() { defaults::text("mesh_write.msg_pull_read_failed").to_string() } else { r.error.clone() };
         return Outcome { res: PullRes::failed(true, error), ..Outcome::default() };
     }
@@ -1850,7 +1858,9 @@ mod tests {
         }
         crate::defaults::init().unwrap();
         let valid = r#"{"ok":true,"result":{"messages":[{"id":99,"type":"message","body":"valid mail","from":"sender-session"}]}}"#;
-        for (n, raw) in ["this is not json", "{\"ok\":true,\"result\":{\"messages\":[", "<html>oops</html>"].into_iter().enumerate() {
+        let wrong_type = [r#"{"ok":true,"result":{"messages":{"id":1}}}"#, r#"{"ok":true,"result":{"messages":"none"}}"#, r#"{"ok":true,"result":{"messages":null}}"#];
+        let raws = ["this is not json", "{\"ok\":true,\"result\":{\"messages\":[", "<html>oops</html>", "   ", wrong_type[0], wrong_type[1], wrong_type[2]];
+        for (n, raw) in raws.into_iter().enumerate() {
             let mut inv = count_inv(
                 &format!("malformed-peek-{n}"),
                 "orca",
@@ -1871,6 +1881,7 @@ mod tests {
             write_descriptor(&inv, &p.id, &p.ensured).unwrap();
             assert!(!pull_locked(&inv, &p).res.ok, "{raw}");
             assert!(wal::pending(&p.wal).unwrap().is_empty());
+            assert!(!p.wal.exists() || std::fs::read_to_string(&p.wal).unwrap().trim().is_empty(), "{raw}: the ordinary pull wrote no WAL bytes either");
             assert!(p.store.reader().last_messages(&p.id, 10).unwrap().is_empty());
         }
     }
