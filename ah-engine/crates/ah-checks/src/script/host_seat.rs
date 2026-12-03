@@ -717,6 +717,26 @@ mod tests {
     }
 
     #[test]
+    fn privileged_wrapper_readings_remain_capacity_holds() {
+        crate::defaults::init().unwrap();
+        let env = crate::reqenv::RequestEnv::from(std::collections::BTreeMap::from([
+            ("HOME".to_string(), "/nonexistent-home".to_string()),
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+        ]));
+        for command in [
+            "sudo rm -rf x",
+            "sudo --mystery ls touch x",
+            "env -S 'sudo' -u bob touch x",
+            "doas touch x",
+            "timeout 5 sudo touch x",
+            "sudo touch x",
+        ] {
+            let decision = crate::capcore::capacity_decide_in(&json!({"tool_name": "Bash", "tool_input": {"command": command}}), &env);
+            assert!(decision.rule.is_some(), "privileged capacity hold: {command}");
+        }
+    }
+
+    #[test]
     fn the_wrapper_option_grammar_split_scripts_use_the_existing_content_reader() {
         crate::defaults::init().unwrap();
         let env = crate::reqenv::RequestEnv::from(std::collections::BTreeMap::from([

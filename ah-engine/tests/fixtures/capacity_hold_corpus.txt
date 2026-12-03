@@ -666,6 +666,13 @@ P cp ~/.claude/settings.json /tmp/x/backup.json
 P ah-engine status </dev/null 2>&1
 P ah-engine mesh send --to abc --message "fix (#971): a > b, see $HOME and ${USER}" 2>&1 | tail -1
 
+# Privilege-changing wrappers keep every inner reading subject to the capacity hold.
+H sudo rm -rf x
+H sudo --mystery ls touch x
+H env -S 'sudo' -u bob touch x
+H doas touch x
+H timeout 5 sudo touch x
+H sudo touch x
 P env -S 'touch x'
 P flock -c 'touch x' /tmp/l
 
