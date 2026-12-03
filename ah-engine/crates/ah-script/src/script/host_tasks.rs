@@ -45,6 +45,10 @@ struct Plan {
     backlog: Option<String>,
 }
 
+fn native_message(key: &str) -> &'static str {
+    defaults::raw("task_window.native_messages").str_field(key)
+}
+
 fn part(s: &str) -> bool {
     !s.is_empty() && s != "." && s != ".." && !s.contains(['/', '\0'])
 }
@@ -54,11 +58,11 @@ fn safe_join(root: &Path, parts: &[&str], create: bool) -> Result<PathBuf> {
     let mut p = root.to_path_buf();
     for (i, name) in parts.iter().enumerate() {
         if !part(name) {
-            return Err("unsafe native task path".into());
+            return Err(native_message("unsafe_path").into());
         }
         p.push(name);
         match std::fs::symlink_metadata(&p) {
-            Ok(m) if m.file_type().is_symlink() || (i + 1 < parts.len() && !m.is_dir()) => return Err("unsafe native task path".into()),
+            Ok(m) if m.file_type().is_symlink() || (i + 1 < parts.len() && !m.is_dir()) => return Err(native_message("unsafe_path").into()),
             Ok(_) => {}
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 if create && i + 1 < parts.len() {
@@ -74,15 +78,15 @@ fn safe_join(root: &Path, parts: &[&str], create: bool) -> Result<PathBuf> {
 fn read(path: &Path, max: u64) -> Result<String> {
     let mut raw = String::new();
     if !std::fs::symlink_metadata(path).map_err(|e| e.to_string())?.file_type().is_file() {
-        return Err("not a regular task file".into());
+        return Err(native_message("not_file").into());
     }
     let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(path).map_err(|e| e.to_string())?;
     if !f.metadata().map_err(|e| e.to_string())?.is_file() {
-        return Err("not a regular task file".into());
+        return Err(native_message("not_file").into());
     }
     f.take(max.saturating_add(1)).read_to_string(&mut raw).map_err(|e| e.to_string())?;
     if raw.len() as u64 > max {
-        return Err("native task record exceeds read bound".into());
+        return Err(native_message("record_bound").into());
     }
     Ok(raw)
 }
@@ -96,7 +100,7 @@ fn native_scope(home: &Path, session: &str, list: Option<&str>) -> Result<(Optio
             return Ok((Some(dir), list.into()));
         }
     }
-    let sid8: String = session.chars().take(8).collect();
+    let sid8: String = session.chars().take(defaults::num("task_window.native_sid_prefix_chars") as usize).collect();
     for name in defaults::list("taskstate.store_dir_names") {
         let name = defaults::fill(name, &[("sid", &session), ("sid8", &sid8)]);
         let own = safe_join(&base, &[&name], false)?;
@@ -145,7 +149,7 @@ impl Lock {
             }
         }
         if !std::fs::symlink_metadata(anchor).map_err(|e| e.to_string())?.file_type().is_file() {
-            return Err("unsafe task lock anchor".into());
+            return Err(native_message("lock_anchor").into());
         }
         let start = Instant::now();
         loop {
@@ -165,7 +169,7 @@ impl Lock {
     fn refresh(&self) -> Result<()> {
         let m = std::fs::symlink_metadata(&self.path).map_err(|e| e.to_string())?;
         if !m.is_dir() || (m.dev(), m.ino()) != self.identity {
-            return Err("native task lock ownership changed".into());
+            return Err(native_message("lock_changed").into());
         }
         std::fs::File::open(&self.path).and_then(|f| f.set_times(std::fs::FileTimes::new().set_modified(SystemTime::now()))).map_err(|e| e.to_string())
     }
@@ -181,7 +185,7 @@ impl Drop for Lock {
 
 fn numeric_id(id: &str) -> Result<u64> {
     if !id.bytes().all(|b| b.is_ascii_digit()) {
-        return Err("invalid native task id".into());
+        return Err(native_message("invalid_id").into());
     }
     id.parse::<u64>().map_err(|e| e.to_string())
 }
@@ -193,15 +197,15 @@ fn archive(dir: &Path, target: &Path, raw: &str) -> Result<()> {
         .file_name()
         .and_then(|n| n.to_str())
         .and_then(|n| n.strip_suffix(defaults::text("taskstate.store_file_suffix")))
-        .ok_or("invalid native task filename")?;
+        .ok_or(native_message("invalid_filename"))?;
     let name = format!("{digest}{}", defaults::text("taskstate.store_file_suffix"));
     let out = safe_join(dir, &[id, &name], true)?;
     if out.exists() && read(&out, defaults::num("taskstate.store_file_max_bytes"))? != raw {
-        return Err("native archive differs".into());
+        return Err(native_message("archive_differs").into());
     }
     // Rename preserves every field and byte, including descriptions, dependencies and metadata absent from the window store.
     std::fs::rename(target, &out).map_err(|e| e.to_string())?;
-    std::fs::File::open(out.parent().ok_or("invalid archive directory")?).and_then(|f| f.sync_all()).map_err(|e| e.to_string())
+    std::fs::File::open(out.parent().ok_or(native_message("archive_directory"))?).and_then(|f| f.sync_all()).map_err(|e| e.to_string())
 }
 
 fn task_lock(dir: &Path, name: &str) -> Result<Lock> {
@@ -211,10 +215,10 @@ fn task_lock(dir: &Path, name: &str) -> Result<Lock> {
 }
 
 fn check_index_owner(rec: &Value, owner: &str) -> Result<()> {
-    if let Some(saved) = rec.get("metadata").and_then(|m| m.get(defaults::text("task_window.native_store_owner_field"))) {
-        if saved.as_str() != Some(owner) {
-            return Err("foreign_store".into());
-        }
+    if let Some(saved) = rec.get("metadata").and_then(|m| m.get(defaults::text("task_window.native_store_owner_field")))
+        && saved.as_str() != Some(owner)
+    {
+        return Err("foreign_store".into());
     }
     Ok(())
 }
@@ -226,7 +230,7 @@ fn archive_index(dir: &Path, archive_dir: &Path, id: &str, backlog_re: &regex::R
     let raw = read(&path, defaults::num("taskstate.store_file_max_bytes"))?;
     let rec: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     if !rec.get("subject").and_then(Value::as_str).is_some_and(|s| backlog_re.is_match(s)) {
-        return Err("native backlog index changed".into());
+        return Err(native_message("index_changed").into());
     }
     check_index_owner(&rec, owner)?;
     lock.refresh()?;
@@ -235,39 +239,39 @@ fn archive_index(dir: &Path, archive_dir: &Path, id: &str, backlog_re: &regex::R
 
 fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option<&str>) -> Result<Value> {
     if !Path::new(home).is_absolute() || !part(session) || !session.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')) {
-        return Err("invalid native task scope".into());
+        return Err(native_message("invalid_scope").into());
     }
     let (native, store_key) = native_scope(Path::new(home), session, list)?;
     let plan: Plan = serde_json::from_str(plan).map_err(|e| e.to_string())?;
     if plan.remove.len().saturating_add(plan.restore.len()) > defaults::num("taskstate.store_max_files") as usize {
-        return Err("native task projection exceeds bound".into());
+        return Err(native_message("projection_bound").into());
     }
     let store_path = Path::new(store_path);
     let store_parts = defaults::list("task_window.store_dir");
     let filename = format!("{store_key}.json");
     let mut root = store_path;
     for _ in 0..=store_parts.len() {
-        root = root.parent().ok_or("invalid task store scope")?;
+        root = root.parent().ok_or(native_message("store_scope"))?;
     }
     if !root.is_absolute() || !root.join(defaults::text("taskkit.git_entry")).exists() {
-        return Err("invalid task project root".into());
+        return Err(native_message("project_root").into());
     }
     let mut parts = store_parts.clone();
     parts.push(&filename);
     let expected = parts.iter().fold(root.to_path_buf(), |path, part| path.join(part));
     if expected != store_path || parts.iter().any(|p| !part(p)) {
-        return Err("invalid task store scope".into());
+        return Err(native_message("store_scope").into());
     }
     // The owner may symlink the project's state root, as the existing scoped writer permits. Deeper links stay refused.
     let state_root = std::fs::canonicalize(root.join(parts[0])).map_err(|e| e.to_string())?;
     safe_join(&state_root, &parts[1..], false)?;
     let store: Value = serde_json::from_str(&read(store_path, defaults::num("task_window.store_max_bytes"))?).map_err(|e| e.to_string())?;
     if store.get("session").and_then(Value::as_str) != Some(store_key.as_str()) {
-        return Err("task store session differs".into());
+        return Err(native_message("store_session").into());
     }
-    let tasks = store.get("tasks").and_then(Value::as_array).ok_or("task store lacks tasks")?;
+    let tasks = store.get("tasks").and_then(Value::as_array).ok_or(native_message("store_tasks"))?;
     if plan.backlog.as_ref().is_some_and(|s| s.len() as u64 > defaults::num("taskstate.store_file_max_bytes")) {
-        return Err("native backlog index exceeds bound".into());
+        return Err(native_message("index_bound").into());
     }
     let states = defaults::raw("task_window.states");
     for row in &plan.remove {
@@ -275,7 +279,7 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
         if !tasks.iter().any(|t| {
             t.get("id").and_then(Value::as_str) == Some(row.id.as_str()) && t.get("state").and_then(Value::as_str) == Some(states.str_field("backlog"))
         }) {
-            return Err("native task has no saved backlog row".into());
+            return Err(native_message("backlog_missing").into());
         }
     }
     let Some(dir) = native else {
@@ -298,18 +302,18 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
         let name = entry.file_name();
         let Some(name) = name.to_str().and_then(|n| n.strip_suffix(suffix)) else { continue };
         if !entry.file_type().map_err(|e| e.to_string())?.is_file() {
-            return Err("unsafe native task entry".into());
+            return Err(native_message("unsafe_entry").into());
         }
         count += 1;
         if count > defaults::num("taskstate.store_max_files") {
-            return Err("native task list exceeds bound".into());
+            return Err(native_message("list_bound").into());
         }
         high = high.max(numeric_id(name)?);
         let rec: Value = serde_json::from_str(&read(&entry.path(), defaults::num("taskstate.store_file_max_bytes"))?).map_err(|e| e.to_string())?;
         if rec.get("subject").and_then(Value::as_str).is_some_and(|s| backlog_re.is_match(s)) {
             check_index_owner(&rec, &owner)?;
             if index.replace(name.to_string()).is_some() {
-                return Err("multiple native backlog indexes".into());
+                return Err(native_message("duplicate_index").into());
             }
         } else if !plan.remove.iter().any(|row| row.id == name) {
             work_high = work_high.max(numeric_id(name)?);
@@ -320,7 +324,7 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
     // Add a sentinel component so safe_join creates all archive directories, without creating a sentinel file.
     archive_parts.push(defaults::text("task_window.native_lock_anchor"));
     let archive_file = safe_join(&dir, &archive_parts, true)?;
-    let archive_dir = archive_file.parent().ok_or("invalid native archive scope")?;
+    let archive_dir = archive_file.parent().ok_or(native_message("archive_scope"))?;
     list_lock.refresh()?;
     // Reserve IDs before archiving files. The next native create takes max(files, highwatermark)+1.
     crate::atomic::write(&mark, high.to_string()).map_err(|e| e.to_string())?;
@@ -350,7 +354,7 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
             || native_blockers.as_ref() != Some(&row.blocked_by)
             || blocked_on != row.blocked_on.as_deref()
         {
-            return Err("native task changed before projection".into());
+            return Err(native_message("record_changed").into());
         }
         task_lock.refresh()?;
         archive(archive_dir, &path, &raw)?;
@@ -362,17 +366,17 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
         let saved = tasks
             .iter()
             .find(|t| t.get("n").and_then(Value::as_u64) == Some(row.n) && t.get("state").and_then(Value::as_str) == Some(states.str_field("window")))
-            .ok_or("native restore has no saved window row")?;
+            .ok_or(native_message("window_missing"))?;
         if saved.get("id").and_then(Value::as_str).unwrap_or("") != row.id {
-            return Err("native restore id differs from saved row".into());
+            return Err(native_message("restore_id").into());
         }
-        let priority = saved.get("p").and_then(Value::as_u64).ok_or("saved window task lacks priority")?;
-        let title = saved.get("title").and_then(Value::as_str).ok_or("saved window task lacks title")?;
+        let priority = saved.get("p").and_then(Value::as_u64).ok_or(native_message("priority_missing"))?;
+        let title = saved.get("title").and_then(Value::as_str).ok_or(native_message("title_missing"))?;
         if defaults::fill(defaults::text("task_window.subject_form"), &[("n", &row.n), ("p", &priority), ("title", &title)]) != row.subject {
-            return Err("native restore subject differs from saved row".into());
+            return Err(native_message("restore_subject").into());
         }
         let id = if row.id.is_empty() {
-            high = high.checked_add(1).ok_or("native task id exhausted")?;
+            high = high.checked_add(1).ok_or(native_message("id_exhausted"))?;
             crate::atomic::write(&mark, high.to_string()).map_err(|e| e.to_string())?;
             high.to_string()
         } else {
@@ -385,7 +389,7 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
         if path.exists() {
             let live: Value = serde_json::from_str(&read(&path, defaults::num("taskstate.store_file_max_bytes"))?).map_err(|e| e.to_string())?;
             if live.get("subject").and_then(Value::as_str) != Some(row.subject.as_str()) {
-                return Err("native restore id is occupied".into());
+                return Err(native_message("id_occupied").into());
             }
             restored.push(json!({"n":row.n,"id":id}));
             continue;
@@ -401,7 +405,7 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
             let entry = entry.map_err(|e| e.to_string())?;
             archive_count += 1;
             if archive_count > defaults::num("taskstate.store_max_files") {
-                return Err("native restore archive exceeds bound".into());
+                return Err(native_message("archive_bound").into());
             }
             let m = entry.metadata().map_err(|e| e.to_string())?;
             let time = m.modified().map_err(|e| e.to_string())?;
@@ -433,13 +437,13 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
     if let Some(subject) = plan.backlog {
         // TaskList sorts by native ID. Move an older index behind a newly promoted work row without renumbering task subjects.
         if index.as_deref().map(numeric_id).transpose()?.is_some_and(|id| id < work_high) {
-            archive_index(&dir, archive_dir, index.as_deref().ok_or("missing native backlog index")?, &backlog_re, &owner)?;
+            archive_index(&dir, archive_dir, index.as_deref().ok_or(native_message("index_missing"))?, &backlog_re, &owner)?;
             index = None;
         }
         let id = match index {
             Some(id) => id,
             None => {
-                high = high.checked_add(1).ok_or("native task id exhausted")?;
+                high = high.checked_add(1).ok_or(native_message("id_exhausted"))?;
                 crate::atomic::write(&mark, high.to_string()).map_err(|e| e.to_string())?;
                 high.to_string()
             }
@@ -453,14 +457,14 @@ fn project(home: &str, session: &str, store_path: &str, plan: &str, list: Option
             json!({"id":id,"subject":subject,"description":defaults::text("task_window.native_summary_description"),"status":"pending","blocks":[],"blockedBy":[]})
         };
         if !rec.get("subject").and_then(Value::as_str).is_some_and(|s| backlog_re.is_match(s)) {
-            return Err("native backlog index changed".into());
+            return Err(native_message("index_changed").into());
         }
         check_index_owner(&rec, &owner)?;
         rec["subject"] = json!(subject);
         if rec.get("metadata").is_none() {
             rec["metadata"] = json!({});
         }
-        let metadata = rec.get_mut("metadata").and_then(Value::as_object_mut).ok_or("native backlog metadata is not an object")?;
+        let metadata = rec.get_mut("metadata").and_then(Value::as_object_mut).ok_or(native_message("index_metadata"))?;
         metadata.insert(defaults::text("task_window.native_store_owner_field").into(), json!(owner));
         task_lock.refresh()?;
         crate::atomic::write(&path, rec.to_string()).map_err(|e| e.to_string())?;
@@ -496,7 +500,7 @@ pub fn install<'a>(ctx: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
         Function::new(ctx.clone(), |home: String, session: String, store: String, plan: String| -> rquickjs::Result<String> {
             let (own_home, list) = with_settings(|st| (st.home.clone(), st.env.get(defaults::text("taskstate.list_id_env")).cloned()))?;
             if home != own_home {
-                return Ok(json!({"ok":false,"error":"native task home differs"}).to_string());
+                return Ok(json!({"ok":false,"error":native_message("home_differs")}).to_string());
             }
             lift_deadline();
             Ok(match project(&home, &session, &store, &plan, list.as_deref()) {
@@ -646,7 +650,9 @@ mod tests {
         assert!(f.native.join("6.json").exists());
         let fifo = f.root.join("fifo");
         let path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        // SAFETY: CString owns a valid NUL-terminated path for this call, and mkfifo retains no pointer.
+        let created = unsafe { libc::mkfifo(path.as_ptr(), 0o600) };
+        assert_eq!(created, 0);
         assert!(read(&fifo, defaults::num("taskstate.store_file_max_bytes")).is_err());
     }
     #[test]

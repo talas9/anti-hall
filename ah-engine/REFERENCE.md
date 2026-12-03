@@ -5613,6 +5613,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `task_window.native_lock_retry_ms` | `20` |  | ms | Milliseconds between attempts to acquire a native task lock. |
 | `task_window.native_lock_suffix` | `.lock` |  |  | Directory-lock suffix used by the native task tools. |
 | `task_window.native_lock_wait_ms` | `400` |  | ms | Most milliseconds to wait for a native task lock. |
+| `task_window.native_messages` | `34 entries` |  |  | Native task projection diagnostics for path and file validation, locks, persistence checks, bounds, restoration and backlog-index ownership. Machine-readable result flags remain host protocol fields. |
+| `task_window.native_sid_prefix_chars` | `8` |  |  | Characters of the original session identifier substituted for the native task-directory template placeholder {sid8}. |
 | `task_window.native_store_owner_field` | `antiHallTaskStore` |  |  | Native backlog-index metadata field identifying the owning canonical project task-store path. An index owned by another project makes native projection decline safely. |
 | `task_window.native_summary_description` | `Task backlog index maintained by anti-hall.` |  |  | Description of the native backlog summary task. |
 | `task_window.native_task_anchor_suffix` | `.v5-lock-anchor` |  |  | Lock anchor suffix beside each native task JSON. |

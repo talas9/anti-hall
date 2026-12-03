@@ -2371,3 +2371,48 @@ value = "antiHallTaskStore"
 [task_window.what_projection_foreign]
 doc = "Notice when a shared native backlog index belongs to another project's durable store. Local task persistence succeeds, but native projection preserves the other project's records."
 value = "Task saved locally; the native backlog belongs to another project store. Keep its index and tasks intact."
+
+
+[task_window.native_sid_prefix_chars]
+doc = "Characters of the original session identifier substituted for the native task-directory template placeholder {sid8}."
+value = 8
+min = 1
+
+[task_window.native_messages]
+doc = "Native task projection diagnostics for path and file validation, locks, persistence checks, bounds, restoration and backlog-index ownership. Machine-readable result flags remain host protocol fields."
+
+[task_window.native_messages.value]
+unsafe_path = "unsafe native task path"
+not_file = "not a regular task file"
+record_bound = "native task record exceeds read bound"
+lock_anchor = "unsafe task lock anchor"
+lock_changed = "native task lock ownership changed"
+invalid_id = "invalid native task id"
+invalid_filename = "invalid native task filename"
+archive_differs = "native archive differs"
+archive_directory = "invalid archive directory"
+index_changed = "native backlog index changed"
+invalid_scope = "invalid native task scope"
+projection_bound = "native task projection exceeds bound"
+store_scope = "invalid task store scope"
+project_root = "invalid task project root"
+store_session = "task store session differs"
+store_tasks = "task store lacks tasks"
+index_bound = "native backlog index exceeds bound"
+backlog_missing = "native task has no saved backlog row"
+unsafe_entry = "unsafe native task entry"
+list_bound = "native task list exceeds bound"
+duplicate_index = "multiple native backlog indexes"
+archive_scope = "invalid native archive scope"
+record_changed = "native task changed before projection"
+window_missing = "native restore has no saved window row"
+restore_id = "native restore id differs from saved row"
+priority_missing = "saved window task lacks priority"
+title_missing = "saved window task lacks title"
+restore_subject = "native restore subject differs from saved row"
+id_exhausted = "native task id exhausted"
+id_occupied = "native restore id is occupied"
+archive_bound = "native restore archive exceeds bound"
+index_missing = "missing native backlog index"
+index_metadata = "native backlog metadata is not an object"
+home_differs = "native task home differs"
