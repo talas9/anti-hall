@@ -78,8 +78,13 @@ pub fn provenance_of(st: &crate::checks::git::util::Settings) -> bool {
 /// [`provenance_of`] for a read no request drives (the engine's own reconcile, live and wake probes): the settings file under `home`
 /// and this process's environment, which are that read's own settings.
 pub fn provenance_of_process(home: &Path) -> bool {
-    // the allowlisted environment (the setting's own variable `ANTIHALL_DEVSWARM_NOISE_PROVENANCE` and the plugin root are on `request_env.allow`)
-    let env = crate::reqenv::RequestEnv::capture().to_map();
+    provenance_with(home, &crate::reqenv::RequestEnv::capture())
+}
+
+/// [`provenance_of_process`] over a given capture: the allowlisted environment (the setting's own variable
+/// `ANTIHALL_DEVSWARM_NOISE_PROVENANCE` and the plugin root are on `request_env.allow`).
+fn provenance_with(home: &Path, captured: &crate::reqenv::RequestEnv) -> bool {
+    let env = captured.to_map();
     provenance_of(&crate::checks::git::util::Settings { home: home.to_string_lossy().into_owned(), env })
 }
 
@@ -587,6 +592,17 @@ mod tests {
         let c = std::ffi::CString::new(p.to_string_lossy().as_bytes()).unwrap();
         // SAFETY: `c` is a NUL-terminated path that outlives the call; mkfifo only creates the node.
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0, "mkfifo");
+    }
+
+    #[test]
+    fn the_noise_provenance_variable_survives_the_request_env_capture_into_the_process_provenance() {
+        let dir = scratch("provenv");
+        let var = "ANTIHALL_DEVSWARM_NOISE_PROVENANCE";
+        let cap = |v: &str| crate::reqenv::RequestEnv::capture_from([("HOME".into(), "/h".into()), (var.into(), v.into())]);
+        let off = provenance_with(&dir, &cap("false"));
+        let on = provenance_with(&dir, &cap("true"));
+        assert!(!off, "the variable set to false survives RequestEnv::capture_from into the setting");
+        assert!(on, "and set to true it reads as on");
     }
 
     #[test]
