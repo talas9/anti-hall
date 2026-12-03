@@ -61,6 +61,18 @@ pub fn resolve_git(prog: &str, path: Option<&str>) -> String {
     resolve_in(prog, path, &defaults::list("proc.git_shims"), &defaults::list("proc.git_candidates"))
 }
 
+/// The ABSOLUTE program a bare `prog` runs as, found on `path` the way a PATH search does it but with an EMPTY entry skipped (never read as
+/// the current directory) and a relative entry taken from `base`: the first regular executable file. `None`: not on the path (or no
+/// path to search). A git the path finds at a shim is replaced by the configured candidate ([`resolve_git`]). A spawn of this result
+/// runs exactly the file the search chose, whatever the child's own PATH says.
+pub fn resolve_program(prog: &str, path: Option<&str>, base: &std::path::Path) -> Option<String> {
+    let git = resolve_git(prog, path);
+    if git != prog {
+        return Some(git);
+    }
+    path?.split(':').filter(|d| !d.is_empty()).map(|d| if d.starts_with('/') { std::path::PathBuf::from(d) } else { base.join(d) }.join(prog)).find(|f| f.to_str().is_some_and(is_exec)).map(|f| f.display().to_string())
+}
+
 /// [`resolve_git`] with the lists given (the testable core).  Stateless: the candidates are re-checked on every call.
 fn resolve_in(prog: &str, path: Option<&str>, shims: &[&str], candidates: &[&str]) -> String {
     let found = path.into_iter().flat_map(|p| p.split(':')).filter(|d| !d.is_empty()).map(|d| format!("{d}/{prog}")).find(|f| is_exec(f));
@@ -374,6 +386,27 @@ fn wait_out(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_program_run_is_the_absolute_file_the_path_search_chose_an_empty_entry_never_the_current_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = crate::testtmp::path(format!("ah-proc-resolve-{}", std::process::id()));
+        let (cwd, later) = (root.join("cwd"), root.join("later"));
+        for d in [&cwd, &later] {
+            std::fs::create_dir_all(d).unwrap();
+            let f = d.join("ah-resolve-prog");
+            std::fs::write(&f, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // an empty entry comes BEFORE the later entry: a search that read it as the current directory would run cwd's file
+        let path = format!(":{}", later.display());
+        assert_eq!(resolve_program("ah-resolve-prog", Some(&path), &cwd).as_deref(), Some(later.join("ah-resolve-prog").to_str().unwrap()));
+        let path = format!("{}::{}", root.join("nothing").display(), later.display());
+        assert_eq!(resolve_program("ah-resolve-prog", Some(&path), &cwd).as_deref(), Some(later.join("ah-resolve-prog").to_str().unwrap()));
+        // a relative entry is read against the base, an empty-only path finds nothing, no path finds nothing
+        assert_eq!(resolve_program("ah-resolve-prog", Some("later"), &root).as_deref(), Some(root.join("later").join("ah-resolve-prog").to_str().unwrap()));
+        assert_eq!((resolve_program("ah-resolve-prog", Some(":"), &cwd), resolve_program("ah-resolve-prog", None, &cwd)), (None, None));
+    }
 
     #[test]
     fn the_cleanup_after_a_reap_removes_only_its_own_registration_never_a_newer_one_under_the_reused_pid() {

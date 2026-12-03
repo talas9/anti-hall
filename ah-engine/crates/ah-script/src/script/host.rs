@@ -1365,7 +1365,10 @@ pub fn exec(prog: &str, args: &[String], cwd: Option<&str>, env_pairs: &[String]
         .and_then(|kv| kv.get(1))
         .map(String::as_str)
         .or(base.get("PATH").map(String::as_str));
-    let mut cmd = std::process::Command::new(crate::proc::resolve_git(prog, path));
+    // the ABSOLUTE file the PATH search chose (an empty entry skipped), never the bare name: the child's own search could pick another one
+    let base_dir = cwd.map(std::path::PathBuf::from).or_else(|| std::env::current_dir().ok()).unwrap_or_default();
+    let Some(program) = crate::proc::resolve_program(prog, path, &base_dir) else { return Ok("null".into()) };
+    let mut cmd = std::process::Command::new(program);
     cmd.args(args).env_clear();
     if let Some(c) = cwd {
         cmd.current_dir(c);
