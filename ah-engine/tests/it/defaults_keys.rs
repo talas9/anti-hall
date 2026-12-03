@@ -205,7 +205,27 @@ fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
     // The last published engine (0.2.1) also refuses a plugin whose defaults lack burn.report_heredoc_re, burn.send_chain_re,
     // burn.send_heredoc_opener_re, common.log_tail_lines, git_audit.event, statusline.chip_label, statusline.ctx_mark or
     // task_guard.prune_advisory (`missing_key`, and every hook then passes), so those stay shipped though 0.3.0 no longer reads them.
+    // Wrapper grammar PR B leaves these option keys shipped and unused so owner overrides
+    // survive. PR C must retire them loss-free with retired_keys, shape sub-path checks
+    // and doctor reporting of any dropped owner values.
     let compatibility: BTreeSet<&str> = [
+        "broad_kill.xargs_value_flags",
+        "broad_kill.wrappers",
+        "broad_kill.wrapper_positional",
+        "command.sudo_value_flags",
+        "command.env_value_flags",
+        "command.timeout_value_flags",
+        "command.nice_value_flags",
+        "command.taskpolicy_value_flags",
+        "git.wrapper_value_opts",
+        "git.opt_wrappers",
+        "git.xargs_short_req",
+        "git.xargs_short_opt",
+        "git.xargs_long_req",
+        "git.xargs_long_other",
+        "lane_waste.wrappers",
+        "lane_waste.wrapper_positional",
+        "workdetect.indirect_option_args",
         "act.msg_no_session",
         "burn.report_heredoc_re",
         "burn.send_chain_re",

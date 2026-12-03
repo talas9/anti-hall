@@ -1223,7 +1223,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	131702	1b62d37509ad29d79bb79d38a26a29ba5547ec975f44bb358d8fa8b27a65662d
+task_guards.toml	131897	0b756e1c549e7cdef353e15d3032b27a0a5e9e9eae7f934e65aaf89943b081e4
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2242,11 +2242,11 @@ doc = "The words of the command an indirect runner runs that are placeholders fo
 value = ["{}"]
 
 [workdetect.indirect_exec_words]
-doc = "For a runner that runs a command per found file, the words after which that command starts: `find -exec CMD ... \\;`. A write verb is looked for only at the start of such a command (`find . -name cp` and `find . -iname '*.js' -exec sed -n 1p {} \\;` write nothing). A runner not listed here (`xargs`, `parallel`) starts its command after its own options (workdetect.indirect_option_args)."
+doc = "For a runner that runs a command per found file, the words after which that command starts: `find -exec CMD ... \\;`. A write verb is looked for only at the start of such a command (`find . -name cp` and `find . -iname '*.js' -exec sed -n 1p {} \\;` write nothing). A runner not listed here (`xargs`, `parallel`) starts its command after the options described by shell.wrapper_grammar."
 value = { find = ["-exec", "-execdir", "-ok", "-okdir"] }
 
 [workdetect.indirect_option_args]
-doc = "The options of `xargs`/`parallel` that take the NEXT word as their argument, so the command is not mistaken for it (`xargs -I {} cp {} dest`, `xargs -n 1 grep rm`). A glued form (`-I{}`, `--max-args=1`) is one word and needs no entry."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: The options of `xargs`/`parallel` that take the NEXT word as their argument, so the command is not mistaken for it (`xargs -I {} cp {} dest`, `xargs -n 1 grep rm`). A glued form (`-I{}`, `--max-args=1`) is one word and needs no entry."
 value = { xargs = ["-I", "-J", "-L", "-n", "-P", "-s", "-E", "-a", "-d", "--max-args", "--max-procs", "--max-lines", "--delimiter", "--arg-file", "--eof"], parallel = ["-j", "-n", "-N", "-a", "-S", "--jobs", "--max-args", "--arg-file", "--sshlogin"] }
 
 [workdetect.indirect_write_flags]

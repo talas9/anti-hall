@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-broad_kill.toml	7978	443d03dc5031d0fc77e97392eda64fc7c90566eb703b8e626b977267d47506c4
+broad_kill.toml	8572	5945634edebd45f1d50b1726dbfc648c7cf54c3c649ce328254527ad5268281a
 # broad-kill-guard (issue #38): PreToolUse on Bash for EVERY agent (main session, workspace child, subagent, Codex). It blocks
 # the kill commands that match processes by name, pattern, port or "everything" (pkill, killall, `kill -9 -1`, `xargs kill`
 # fed by a lookup) because they take down processes the agent does not own (the user's dev servers, other agents' test runs).
@@ -203,7 +203,7 @@ doc = "Commands that run another command with arguments read from standard input
 value = ["xargs"]
 
 [broad_kill.xargs_value_flags]
-doc = "Flags of xargs that take the next word as their value (so it is not the command it runs)."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Flags of xargs that take the next word as their value (so it is not the command it runs)."
 value = ["-I", "-i", "-n", "-L", "-l", "-P", "-d", "-E", "-e", "-s", "-a", "-R", "-S"]
 
 [broad_kill.flag_kill_commands]
@@ -215,11 +215,11 @@ doc = "Wrapper names recognized by this guard. Their option grammar is shell.wra
 value = ["sudo", "doas", "env", "nohup", "command", "builtin", "exec", "time", "nice", "ionice", "timeout", "stdbuf", "setsid", "caffeinate"]
 
 [broad_kill.wrappers]
-doc = "Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (sudo pkill, env X=1 killall, nohup pkill)."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (sudo pkill, env X=1 killall, nohup pkill)."
 value = { sudo = ["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"], doas = ["-u", "-C"], env = ["-u", "-C", "-S"], nohup = [], command = [], builtin = [], exec = ["-a"], time = ["-f", "-o"], nice = ["-n"], ionice = ["-c", "-n", "-p"], timeout = ["-s", "-k"], stdbuf = ["-i", "-o", "-e"], setsid = [], caffeinate = ["-t", "-w"] }
 
 [broad_kill.wrapper_positional]
-doc = "Per wrapper, how many plain words follow its flags before the command (timeout takes a duration)."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Per wrapper, how many plain words follow its flags before the command (timeout takes a duration)."
 value = { timeout = 1, caffeinate = 0 }
 
 [broad_kill.prefix_words]
@@ -2067,7 +2067,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	56417	0b45ff9b3a3f3438f125779f47f931f3bbee4053c393d160fc7d57cecff36854
+command.toml	57407	10cf5ba9f7a6f4928b7760324140a5d18d9bced3cfc2ce8fcc4120d25266cee5
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -2104,26 +2104,26 @@ value = [
 ]
 
 [command.sudo_value_flags]
-doc = "sudo options that take a value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: sudo options that take a value."
 value = [
   "-u", "-g", "-p", "-C", "-r", "-t", "-U", "-h", "--user", "--group", "--prompt", "--close-from", "--role", "--type",
   "--other-user", "--host",
 ]
 
 [command.env_value_flags]
-doc = "env options that take a separate value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: env options that take a separate value."
 value = ["-u", "-C", "-S", "-P", "--unset", "--chdir", "--split-string"]
 
 [command.timeout_value_flags]
-doc = "timeout options that take a value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: timeout options that take a value."
 value = ["-s", "--signal", "-k", "--kill-after"]
 
 [command.nice_value_flags]
-doc = "nice options that take a value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: nice options that take a value."
 value = ["-n", "--adjustment"]
 
 [command.taskpolicy_value_flags]
-doc = "taskpolicy options that take a value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: taskpolicy options that take a value."
 value = ["-c", "-t", "-p"]
 
 [command.shell_verbs]

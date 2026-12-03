@@ -16,7 +16,7 @@ value = [
 ]
 
 [git.wrapper_value_opts]
-doc = "Options of the sudo, timeout and nice wrappers that take a value, so the word after them is not the wrapped command (git-guard.js SUDO_VAL and the timeout and nice branches)."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Options of the sudo, timeout and nice wrappers that take a value, so the word after them is not the wrapped command (git-guard.js SUDO_VAL and the timeout and nice branches)."
 value = { sudo = [
   "-u", "-g", "-p", "-C", "-r", "-t", "-U", "-h", "--user", "--group", "--prompt", "--close-from", "--role",
   "--type", "--other-user", "--host",
@@ -27,7 +27,7 @@ doc = "Shell programs whose `-c` argument is itself a script to scan."
 value = ["bash", "sh", "zsh", "dash", "ksh", "ash"]
 
 [git.opt_wrappers]
-doc = "Option grammar of wrappers with options: s = short flags without a value, v = short flags with a value, l = long flags without a value, big_l = long flags with a value, ops = operands consumed before the wrapped command."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Option grammar of wrappers with options: s = short flags without a value, v = short flags with a value, l = long flags without a value, big_l = long flags with a value, ops = operands consumed before the wrapped command."
 value = { stdbuf = { s = "", v = "ioe", l = [], big_l = ["input", "output", "error"], ops = 0 }, caffeinate = { s = "dimsu", v = "tw", l = [], big_l = [], ops = 0 }, ionice = { s = "t", v = "cnpPu", l = ["ignore"], big_l = ["class", "classdata", "pid", "pgid", "uid"], ops = 0 }, flock = { s = "sexnouFv", v = "wE", l = [
   "shared", "exclusive", "unlock", "nonblock", "nb", "close", "no-fork", "verbose",
 ], big_l = ["wait", "timeout", "conflict-exit-code"], ops = 1 }, setsid = { s = "cfw", v = "", l = ["ctty", "fork", "wait"], big_l = [], ops = 0 }, chrt = { s = "abdefiomrRpv", v = "TPD", l = [
@@ -36,19 +36,19 @@ value = { stdbuf = { s = "", v = "ioe", l = [], big_l = ["input", "output", "err
 ], big_l = ["sched-runtime", "sched-period", "sched-deadline"], ops = 1 }, taskset = { s = "apc", v = "", l = ["all-tasks", "pid", "cpu-list"], big_l = [], ops = 1 }, doas = { s = "nsL", v = "uC", l = [], big_l = [], ops = 0 } }
 
 [git.xargs_short_req]
-doc = "xargs short options that take a value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: xargs short options that take a value."
 value = "adEILnPsJRS"
 
 [git.xargs_short_opt]
-doc = "xargs short options with an optional attached value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: xargs short options with an optional attached value."
 value = "eil"
 
 [git.xargs_long_req]
-doc = "xargs long options that take a value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: xargs long options that take a value."
 value = ["arg-file", "delimiter", "max-args", "max-procs", "max-chars", "process-slot-var"]
 
 [git.xargs_long_other]
-doc = "xargs long options without a value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: xargs long options without a value."
 value = [
   "null", "eof", "replace", "max-lines", "interactive", "no-run-if-empty", "verbose", "exit", "open-tty",
   "show-limits", "help", "version",
