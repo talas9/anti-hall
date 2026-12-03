@@ -38,3 +38,14 @@ auto_interval_s = 86400
 # (`ah-hook --selftest --engine <new>`); a missing launcher is skipped with a note, a rejection aborts the update.
 launcher_bin = "hooks/ah-hook"
 launcher_selftest_timeout_s = 20
+
+# Verification arguments and owner paths shared with the native updater's contract.
+doctor_args = "doctor --check"
+owner_paths = "engine/defaults web.toml"
+
+# The native routine inventories and verifies the actual registered plugin roots.
+native_deploy_args = "update --from-local"
+native_rollback_args = "update --rollback --yes"
+
+defaults_path = "engine/defaults"
+defaults_manifest = "engine/defaults.pristine/index.sha256"

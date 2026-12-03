@@ -1,0 +1,119 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { syncCache } = require('../../plugins/anti-hall-node/skills/update/scripts/update.js');
+
+function fixture(t) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-cache-sync-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const paths = { cacheRoot: path.join(home, 'cache'), pluginSrcDir: path.join(home, 'source') };
+  fs.mkdirSync(paths.cacheRoot);
+  fs.mkdirSync(path.join(paths.pluginSrcDir, 'engine/defaults'), { recursive: true });
+  fs.mkdirSync(path.join(paths.pluginSrcDir, 'engine/logic/lib'), { recursive: true });
+  fs.writeFileSync(path.join(paths.pluginSrcDir, 'engine/defaults/engine.toml'), '[updater.owner_paths]\nvalue = ["engine/defaults", "web.toml"]\n[updater.defaults_path]\nvalue = "engine/defaults"\n[updater.defaults_manifest]\nvalue = "engine/defaults.pristine/index.sha256"\n');
+  fs.writeFileSync(path.join(paths.pluginSrcDir, 'engine/defaults/routine.toml'), '[routine.release_owned_trees]\nvalue = ["engine/logic", "engine/defaults.pristine"]\n');
+  fs.writeFileSync(path.join(paths.pluginSrcDir, 'engine/logic/lib/current.js'), 'current');
+  return paths;
+}
+
+test('same-version cache repair removes dropped release files and retains owner edits', (t) => {
+  const paths = fixture(t);
+  const installed = path.join(paths.cacheRoot, '1.0.0');
+  fs.cpSync(paths.pluginSrcDir, installed, { recursive: true });
+  fs.writeFileSync(path.join(installed, 'engine/logic/lib/dropped.js'), 'throw new Error("stale")');
+  fs.writeFileSync(path.join(installed, 'engine/defaults/local.toml'), 'owner edits');
+  fs.writeFileSync(path.join(installed, 'web.toml'), 'owner web');
+  const result = syncCache(paths, '1.0.0', undefined, () => {});
+  assert.equal(result.synced, true, result.reason);
+  assert.deepEqual(result.extraFiles, ['engine/logic/lib/dropped.js']);
+  assert.equal(fs.existsSync(path.join(installed, 'engine/logic/lib/dropped.js')), false);
+  assert.equal(fs.readFileSync(path.join(installed, 'engine/defaults/local.toml'), 'utf8'), 'owner edits');
+  assert.equal(fs.readFileSync(path.join(installed, 'web.toml'), 'utf8'), 'owner web');
+  assert.equal(fs.existsSync(path.join(result.previous, 'engine/logic/lib/dropped.js')), true);
+});
+
+test('copy failure leaves the previous cache tree available', (t) => {
+  const paths = fixture(t);
+  const installed = path.join(paths.cacheRoot, '1.0.0');
+  fs.cpSync(paths.pluginSrcDir, installed, { recursive: true });
+  fs.writeFileSync(path.join(installed, 'engine/logic/lib/current.js'), 'previous');
+  const broken = Object.create(fs);
+  broken.cpSync = () => { throw new Error('injected copy failure'); };
+  const result = syncCache(paths, '1.0.0', broken, () => {});
+  assert.equal(result.synced, false);
+  assert.match(result.reason, /injected copy failure/);
+  assert.equal(fs.readFileSync(path.join(installed, 'engine/logic/lib/current.js'), 'utf8'), 'previous');
+});
+
+test('failed atomic switch restores the previous cache tree', (t) => {
+  const paths = fixture(t);
+  const installed = path.join(paths.cacheRoot, '1.0.0');
+  fs.cpSync(paths.pluginSrcDir, installed, { recursive: true });
+  fs.writeFileSync(path.join(installed, 'engine/logic/lib/current.js'), 'previous');
+  const broken = Object.create(fs);
+  broken.renameSync = (from, to) => {
+    if (to === installed && !from.endsWith('.previous')) throw new Error('injected switch failure');
+    return fs.renameSync(from, to);
+  };
+  const result = syncCache(paths, '1.0.0', broken, () => {});
+  assert.equal(result.synced, false);
+  assert.match(result.reason, /injected switch failure/);
+  assert.equal(fs.readFileSync(path.join(installed, 'engine/logic/lib/current.js'), 'utf8'), 'previous');
+});
+
+
+test('failed doctor leaves the previous tree intact', (t) => {
+  const paths = fixture(t);
+  const installed = path.join(paths.cacheRoot, '1.0.0');
+  fs.cpSync(paths.pluginSrcDir, installed, { recursive: true });
+  fs.writeFileSync(path.join(installed, 'engine/logic/lib/current.js'), 'previous');
+  const result = syncCache(paths, '1.0.0', undefined, () => { throw new Error('doctor failure'); });
+  assert.equal(result.synced, false);
+  assert.match(result.reason, /doctor failure/);
+  assert.equal(fs.readFileSync(path.join(installed, 'engine/logic/lib/current.js'), 'utf8'), 'previous');
+});
+
+test('cache sync skips an absent manager cache root', (t) => {
+  const paths = fixture(t);
+  paths.cacheRoot = path.join(paths.cacheRoot, 'absent');
+  const result = syncCache(paths, '1.0.0', undefined, () => {});
+  assert.equal(result.synced, false);
+  assert.match(result.reason, /cache root absent/);
+});
+
+test('owner symlinks survive a fresh replacement without changing their target', (t) => {
+  const paths = fixture(t);
+  const installed = path.join(paths.cacheRoot, '1.0.0');
+  fs.cpSync(paths.pluginSrcDir, installed, { recursive: true });
+  fs.writeFileSync(path.join(installed, 'engine/logic/lib/dropped.js'), 'stale');
+  const owner = path.join(paths.cacheRoot, 'owner.toml');
+  fs.writeFileSync(owner, 'owner config');
+  fs.symlinkSync(owner, path.join(installed, 'web.toml'));
+  const result = syncCache(paths, '1.0.0', undefined, () => {});
+  assert.equal(result.synced, true, result.reason);
+  assert.equal(fs.readlinkSync(path.join(installed, 'web.toml')), owner);
+  assert.equal(fs.readFileSync(owner, 'utf8'), 'owner config');
+});
+
+
+test('pristine-identical defaults upgrade while new files and owner edits survive', (t) => {
+  const paths = fixture(t);
+  const installed = path.join(paths.cacheRoot, '1.0.0');
+  fs.cpSync(paths.pluginSrcDir, installed, { recursive: true });
+  fs.mkdirSync(path.join(installed, 'engine/defaults.pristine'), { recursive: true });
+  fs.writeFileSync(path.join(installed, 'engine/defaults/released.toml'), 'old release');
+  fs.writeFileSync(path.join(installed, 'engine/defaults.pristine/released.toml'), 'old release');
+  fs.writeFileSync(path.join(installed, 'engine/defaults/edited.toml'), 'owner edit');
+  fs.writeFileSync(path.join(paths.pluginSrcDir, 'engine/defaults/released.toml'), 'new release');
+  fs.writeFileSync(path.join(paths.pluginSrcDir, 'engine/defaults/new.toml'), 'new file');
+  fs.writeFileSync(path.join(paths.pluginSrcDir, 'engine/defaults/edited.toml'), 'release edit');
+  fs.writeFileSync(path.join(installed, 'engine/logic/lib/current.js'), 'old logic');
+  const result = syncCache(paths, '1.0.0', undefined, () => {});
+  assert.equal(result.synced, true, result.reason);
+  assert.equal(fs.readFileSync(path.join(installed, 'engine/defaults/released.toml'), 'utf8'), 'new release');
+  assert.equal(fs.readFileSync(path.join(installed, 'engine/defaults/new.toml'), 'utf8'), 'new file');
+  assert.equal(fs.readFileSync(path.join(installed, 'engine/defaults/edited.toml'), 'utf8'), 'owner edit');
+});

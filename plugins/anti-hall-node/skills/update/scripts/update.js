@@ -26,8 +26,8 @@
 // module owns directly — update-sweep-state.json (writeSweepState, atomic tmp+
 // rename, fail-open) and, when healIngestDaemon repairs a stale ingest daemon,
 // its own state under ~/.anti-hall. The plugin-copy mutation itself is
-// fs.cpSync of the marketplace plugin dir into a NEW cache/<ver>/ dir (never
-// deletes or overwrites a sibling version). Pure Node >= 18 built-ins;
+// a verified fresh tree switched into cache/<ver>/ (previous kept as a sibling
+// backup, owner files preserved). Pure Node >= 18 built-ins;
 // cross-platform incl. Windows (git step uses execFileSync, no shell).
 
 'use strict';
@@ -332,49 +332,117 @@ function extractChangelog(text, fromVersion, toVersion) {
  * syncCache(paths, newVersion, fsImpl) → { synced: bool, reason: string }
  * Copies marketplace plugins/anti-hall/ → cache/anti-hall/anti-hall/<newVersion>/
  * ONLY when (a) the cache ROOT already exists (we mirror the manager's layout,
- * we don't invent it) and (b) the target <newVersion>/ dir does NOT yet exist.
- * Never deletes or overwrites a sibling version dir. fsImpl is injectable for
+ * we don't invent it). Existing same-version targets are verified and repaired
+ * through a fresh directory, preserving owner files and a previous-tree backup. fsImpl is injectable for
  * tests (defaults to the real fs).
  */
-function syncCache(paths, newVersion, fsImpl) {
+function syncCache(paths, newVersion, fsImpl, verify) {
   const f = fsImpl || fs;
+  let stage;
+  let previous;
+  let target;
   try {
     if (!newVersion) return { synced: false, reason: 'no target version' };
-    // Defense-in-depth (R1-C-01): even though every caller isSemver-gates the
-    // version, reject ANY value that could traverse out of the cache root when
-    // joined — must be a single path segment with no separators or '..'.
-    if (
-      typeof newVersion !== 'string' ||
-      newVersion !== path.basename(newVersion) ||
-      /[\\/]|\.\./.test(newVersion)
-    ) {
+    if (typeof newVersion !== 'string' || newVersion !== path.basename(newVersion) || /[\\/]|\.\./.test(newVersion)) {
       return { synced: false, reason: 'unsafe version string' };
     }
-    // cache root must already exist (the plugin manager created it on install).
-    let rootStat;
-    try { rootStat = f.statSync(paths.cacheRoot); } catch (_) { rootStat = null; }
-    if (!rootStat || !rootStat.isDirectory()) {
-      return { synced: false, reason: 'cache root absent (nothing to mirror)' };
-    }
-    const target = path.join(paths.cacheRoot, newVersion);
-    // Target already present → never overwrite.
-    try {
-      if (f.statSync(target)) return { synced: false, reason: 'cache already has ' + newVersion };
-    } catch (_) {
-      // does not exist → proceed to copy
-    }
-    // Source must exist.
-    try {
-      if (!f.statSync(paths.pluginSrcDir).isDirectory()) {
-        return { synced: false, reason: 'plugin source dir missing' };
+    let cacheRoot;
+    try { cacheRoot = f.statSync(paths.cacheRoot); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (!cacheRoot || !cacheRoot.isDirectory()) return { synced: false, reason: 'cache root absent (nothing to mirror)' };
+    let source;
+    try { source = f.statSync(paths.pluginSrcDir); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (!source || !source.isDirectory()) return { synced: false, reason: 'plugin source dir missing' };
+    target = path.join(paths.cacheRoot, newVersion);
+    if (f.lstatSync(paths.pluginSrcDir).isSymbolicLink()) throw new Error('plugin source is a symlink');
+    try { if (f.lstatSync(target).isSymbolicLink()) throw new Error('cache target is a symlink'); }
+    catch (e) { if (e.code !== 'ENOENT') throw e; }
+    // The release declares which paths users edit and which directories it owns.
+    const configValue = (file, key) => {
+      const text = f.readFileSync(path.join(paths.pluginSrcDir, 'engine', 'defaults', file), 'utf8');
+      const section = text.split('[' + key + ']')[1];
+      if (!section) throw new Error('missing release ownership setting ' + key);
+      const value = section.match(/^value\s*=\s*(.+)$/m);
+      if (!value) throw new Error('invalid release ownership setting ' + key);
+      return JSON.parse(value[1]);
+    };
+    const owner = configValue('engine.toml', 'updater.owner_paths');
+    const release = configValue('routine.toml', 'routine.release_owned_trees');
+    const defaultsPath = configValue('engine.toml', 'updater.defaults_path');
+    const defaultsManifest = configValue('engine.toml', 'updater.defaults_manifest');
+    let previousDefaults = '';
+    try { previousDefaults = f.readFileSync(path.join(target, defaultsManifest), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    const unchangedDefault = (name) => {
+      if (!name.startsWith(defaultsPath + '/') || !f.lstatSync(path.join(target, name)).isFile()) return false;
+      const relative = name.slice(defaultsPath.length + 1);
+      const record = previousDefaults.split('\n').map((line) => line.trim().split(/\s+/)).find((entry) => entry[1] === relative);
+      if (record) return require('crypto').createHash('sha256').update(f.readFileSync(path.join(target, name))).digest('hex') === record[0];
+      const pristine = path.join(target, path.dirname(defaultsManifest), relative);
+      try { return f.readFileSync(pristine).equals(f.readFileSync(path.join(target, name))); } catch (e) { if (e.code !== 'ENOENT') throw e; return false; }
+    };
+    const doctor = verify || ((root) => {
+      const value = (key) => configValue('engine.toml', key);
+      const state = process.env[value('env.dir')] || path.join(os.homedir(), value('paths.base_dir'), value('paths.state_dir'));
+      const engine = path.join(state, value('rollback.bin_dir'), value('install.member_engine'));
+      const result = spawnSync(engine, value('install.doctor_args'), {
+        env: { ...process.env, [value('env.plugin_root')]: root },
+        encoding: 'utf8', timeout: value('updater.run_timeout_s') * 1000,
+      });
+      if (result.error || result.status !== 0) {
+        throw new Error('plugin doctor failed: ' + (result.error ? result.error.message : result.stdout + result.stderr));
       }
-    } catch (_) {
-      return { synced: false, reason: 'plugin source dir missing' };
+    });
+    const under = (name, roots) => roots.some((root) => name === root || name.startsWith(root + '/'));
+    const inventory = (root, prefix = '') => {
+      const entries = [];
+      for (const entry of f.readdirSync(path.join(root, prefix), { withFileTypes: true })) {
+        const name = prefix ? prefix + '/' + entry.name : entry.name;
+        if (entry.isDirectory()) entries.push(...inventory(root, name));
+        else entries.push(name);
+      }
+      return entries.sort();
+    };
+    const same = (left, right, name) => {
+      const a = path.join(left, name);
+      const b = path.join(right, name);
+      const sa = f.lstatSync(a);
+      const sb = f.lstatSync(b);
+      if (sa.isSymbolicLink() || sb.isSymbolicLink()) {
+        return sa.isSymbolicLink() && sb.isSymbolicLink() && f.readlinkSync(a) === f.readlinkSync(b);
+      }
+      return f.readFileSync(a).equals(f.readFileSync(b));
+    };
+    const shipped = inventory(paths.pluginSrcDir);
+    let installed = [];
+    try { installed = inventory(target); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    const extra = installed.filter((name) => !shipped.includes(name) && under(name, release) && (!under(name, owner) || unchangedDefault(name)));
+    const changed = shipped.filter((name) => (!under(name, owner) || !installed.includes(name) || unchangedDefault(name)) && (!installed.includes(name) || !same(paths.pluginSrcDir, target, name)));
+    if (installed.length && !extra.length && !changed.length) {
+      doctor(target);
+      return { synced: false, reason: 'cache already has verified ' + newVersion, extraFiles: [] };
     }
-    f.cpSync(paths.pluginSrcDir, target, { recursive: true });
-    return { synced: true, reason: 'copied ' + newVersion };
+    stage = f.mkdtempSync(target + '.');
+    f.cpSync(paths.pluginSrcDir, stage, { recursive: true, verbatimSymlinks: true });
+    // Retain owner files and unowned additions. Dropped release files never enter the fresh tree.
+    for (const name of installed) {
+      if ((!under(name, owner) && (shipped.includes(name) || under(name, release))) || unchangedDefault(name)) continue;
+      f.mkdirSync(path.dirname(path.join(stage, name)), { recursive: true });
+      f.cpSync(path.join(target, name), path.join(stage, name), { verbatimSymlinks: true });
+    }
+    const staged = inventory(stage);
+    const stagedExtra = staged.filter((name) => !shipped.includes(name) && under(name, release) && !under(name, owner));
+    if (stagedExtra.length || shipped.some((name) => !under(name, owner) && (!staged.includes(name) || !same(paths.pluginSrcDir, stage, name)))) {
+      throw new Error('staged plugin verification failed, extra files: ' + stagedExtra.join(', '));
+    }
+    doctor(stage);
+    if (installed.length) {
+      previous = stage + '.previous';
+      f.renameSync(target, previous);
+    }
+    try { f.renameSync(stage, target); }
+    catch (e) { if (previous) f.renameSync(previous, target); throw e; }
+    return { synced: true, reason: 'verified ' + newVersion, extraFiles: extra, previous };
   } catch (e) {
-    return { synced: false, reason: 'copy failed: ' + (e && e.message) };
+    return { synced: false, reason: 'copy failed: ' + (e && e.message), staging: stage };
   }
 }
 
@@ -3178,6 +3246,12 @@ function runUpdate(opts) {
   // Cache sync (only mirrors when needed; never touches sibling dirs). Runs
   // even when installed is unknown — mirroring the pulled version aids recovery.
   const cache = syncCache(paths, latest, fsImpl);
+  if (cache.reason.startsWith('copy failed:')) {
+    return {
+      status: { installed: installed || null, latest, updated: false, cacheSynced: false, cacheExtraFiles: cache.extraFiles || [], action: 'STOP: plugin verification failed — ' + cache.reason },
+      changelog: '', stop: true,
+    };
+  }
 
   // Ingest-daemon heal (see healIngestDaemon's doc comment for the root cause).
   // Fires when EITHER this run actually synced new bytes into the cache OR the
@@ -3384,6 +3458,8 @@ function runUpdate(opts) {
         latest: latest || null,
         updated: false,
         cacheSynced: cache.synced,
+        cacheExtraFiles: cache.extraFiles || [],
+        cacheVerification: cache.reason,
         ingestHeal,
         reconcile,
         fold,
@@ -3440,6 +3516,8 @@ function runUpdate(opts) {
       latest: latest || null,
       updated,
       cacheSynced: cache.synced,
+      cacheExtraFiles: cache.extraFiles || [],
+      cacheVerification: cache.reason,
       ingestHeal,
       reconcile,
       fold,
@@ -3622,6 +3700,8 @@ function renderHuman(status, changelog) {
   lines.push('  installed: ' + (status.installed || '(unknown)'));
   lines.push('  latest:    ' + (status.latest || '(unknown)'));
   lines.push('  updated:   ' + status.updated + (status.cacheSynced ? ' (cache synced)' : ''));
+  if (status.cacheVerification) lines.push('  cache verification: ' + status.cacheVerification);
+  if (status.cacheExtraFiles && status.cacheExtraFiles.length) lines.push('  extra installed files: ' + status.cacheExtraFiles.join(', '));
   lines.push('  action:    ' + status.action);
   if (status.reconcile && status.reconcile.attempted) {
     lines.push('  reconcile: ' + status.reconcile.detail);
