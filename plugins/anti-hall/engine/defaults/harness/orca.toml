@@ -75,14 +75,19 @@ version_argv = ["--version"]
 # The uniform workspace record (§4) comes from the worktree JSON (LIVE, 1.4.285).
 id        = "id"                 # "<repoId>::<path>"
 path      = "path"
-branch    = "branch"             # "refs/heads/<name>": strip the prefix in derive
+branch    = "branch"             # "refs/heads/<name>": the derive script strips the prefix (record_words.branch_prefix)
 title     = "displayName"
-parent    = "parentWorktreeId"
-is_primary = "isMainWorktree"    # UNVERIFIED: "primary" in anti-hall means the Primary SESSION, not the git main worktree; derive from [role] instead
+parent    = "parentWorktreeId"   # the derive script falls back to lineage.parentWorktreeId
 pr        = "linkedPR"
-# lifecycle: archived if isArchived or workspaceStatus == "completed"; otherwise active. No idle/paused source in the worktree JSON.
-# Agent state lives in `agent list` (.state working|done). Join on worktreeId in derive.
-lifecycle_derive = "logic/harness/orca-derive.js"   # UNVERIFIED: whether a derive file is needed or a [record] rule suffices
+# No is_primary mapping: isMainWorktree is the git main checkout, not the Primary SESSION. The derive script reads the same
+# evidence [role] does (a parent means child; no role evidence at all means unknown = Primary) and treats isMainWorktree as Primary.
+# lifecycle: archived if isArchived or workspaceStatus is record_words.archived_status; otherwise active. No idle / paused source
+# in the worktree JSON (agent state lives in `agent list`).
+lifecycle_derive = "logic/harness/orca-derive.js"
+
+[record_words]
+archived_status = "completed"    # LIVE: `worktree set --workspace-status completed` leaves isArchived false
+branch_prefix   = "refs/heads/"
 
 # ---------------- ops ----------------
 # Envelope for every --json op except agent-context: {"id","ok","result",_meta} (LIVE).

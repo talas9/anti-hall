@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	25813	82db53ef40c4d7e71bffc9729c95c6596646fa7e0bd7e0efab039a57c1172a23
+harness.toml	26632	2366479fddf6badf5bb53ce927c76a40961e49e6c3c984c887b93998def27c26
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -95,6 +95,26 @@ value = "lifecycle_derive"
 [harness.record_map_name]
 doc = "The parse map name that means: use this harness's [record] table."
 value = "record"
+
+[harness.script_dir]
+doc = "The script-name prefix of a harness derive script (engine/logic/harness/<stem>.js is the script `harness/<stem>`)."
+value = "harness/"
+
+[harness.record_derive_fn]
+doc = "The entry function of a harness derive script: it takes {record, row, words} and answers the uniform fields the mapping alone cannot (lifecycle, is_primary, ...)."
+value = "deriveRecord"
+
+[harness.derive_in_record]
+doc = "The derive script's input field that holds the row mapped by the harness's [record] table."
+value = "record"
+
+[harness.derive_in_row]
+doc = "The derive script's input field that holds the host row as read (only the fields the host had)."
+value = "row"
+
+[harness.derive_in_words]
+doc = "The derive script's input field that holds the harness's [record_words] table."
+value = "words"
 
 # ---- resolution ---------------------------------------------------------------------------------------------------------
 
@@ -215,7 +235,7 @@ value = ["sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "csh", "tcsh", "ash
 
 [harness.fill_sections]
 doc = "The top-level harness-file sections whose missing keys an edited or last-known-good harness file takes from its pristine twin on load (purely additive data, so a pre-upgrade edited file still gets the new entries). Every other section (ops, guards, detect, legacy, ...) is the owner's as written: a key the owner deleted there stays deleted. The trust hash of a filled file covers the filled values too."
-value = ["sources", "record"]
+value = ["sources", "record", "record_words"]
 
 # ---- texts --------------------------------------------------------------------------------------------------------------
 
@@ -548,7 +568,7 @@ doc = "Exit status of `harness trust` that could not record."
 value = 1
 |AH-END
 |AH-ENTRY-0
-harness/devswarm.toml	9962	fc679599bb83c02941924e706c333cccd70abe4884477f1342169f0cce22faaa
+harness/devswarm.toml	10516	10eebc5d13af6667b106695e9410b896c104779e5cb53f7a24f5df309e9d7078
 # DevSwarm harness (T-119 #1106, plan .anti-hall/plans/harness-adapter.md §3). P2a SKELETON: every value is COPIED from today's
 # engine config (devswarm_act / devswarm_cli / devswarm_recon / devswarm_ingest / devswarm_gates / mesh_write /
 # agent_tracker.native_wake / roles / refresh [devswarm_compat.*]); the lifecycle (archive, delete, wake), read and wake
@@ -601,10 +621,15 @@ format = "version"
 cache_key = ["bin_path", "bin_mtime", "bin_size"]
 
 [record]
+# One table for the CLI rows (workspace list / info / create) and the app-database builder rows (sources.app_builders: a field
+# is the app's column name). lifecycle, is_primary and paused come from the derive script: no one column says them.
 id = "id"
 path = "worktreePath|path"
 branch = "branch|branchName"
+title = "label|title"
 parent = "sourceBranch|parentBranch"
+pr = "pullRequestId"                                  # the app's own pull request id (the pull_requests row), not a number
+lifecycle_derive = "logic/harness/devswarm-derive.js" # isActive / isHidden -> lifecycle (the snapshot's rule); builderType -> is_primary (null = unknown = Primary)
 
 # ---------------- ops (argv = today's templates) ----------------
 
@@ -709,7 +734,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	13744	1386e5cadf5e30f4ed0813feae002b085fdaf5abb6fe836befc7461ea9ff7450
+harness/orca.toml	13998	03e5e52a268f999dba0ae59ff7ff151ad16ab57cd8711b52734fd3d3e3e9ce88
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Experimental: Orca opt-in stays experimental until a non-spoofable Primary proof (#1141) and a hardened envelope decoder (#1144) land; together they gate default-on.
 # Ships INACTIVE (`active = false`); an owner opts in through the trusted override (live harness run: Orca 1.4.287, 2026-12-03).
@@ -787,14 +812,19 @@ version_argv = ["--version"]
 # The uniform workspace record (§4) comes from the worktree JSON (LIVE, 1.4.285).
 id        = "id"                 # "<repoId>::<path>"
 path      = "path"
-branch    = "branch"             # "refs/heads/<name>": strip the prefix in derive
+branch    = "branch"             # "refs/heads/<name>": the derive script strips the prefix (record_words.branch_prefix)
 title     = "displayName"
-parent    = "parentWorktreeId"
-is_primary = "isMainWorktree"    # UNVERIFIED: "primary" in anti-hall means the Primary SESSION, not the git main worktree; derive from [role] instead
+parent    = "parentWorktreeId"   # the derive script falls back to lineage.parentWorktreeId
 pr        = "linkedPR"
-# lifecycle: archived if isArchived or workspaceStatus == "completed"; otherwise active. No idle/paused source in the worktree JSON.
-# Agent state lives in `agent list` (.state working|done). Join on worktreeId in derive.
-lifecycle_derive = "logic/harness/orca-derive.js"   # UNVERIFIED: whether a derive file is needed or a [record] rule suffices
+# No is_primary mapping: isMainWorktree is the git main checkout, not the Primary SESSION. The derive script reads the same
+# evidence [role] does (a parent means child; no role evidence at all means unknown = Primary) and treats isMainWorktree as Primary.
+# lifecycle: archived if isArchived or workspaceStatus is record_words.archived_status; otherwise active. No idle / paused source
+# in the worktree JSON (agent state lives in `agent list`).
+lifecycle_derive = "logic/harness/orca-derive.js"
+
+[record_words]
+archived_status = "completed"    # LIVE: `worktree set --workspace-status completed` leaves isArchived false
+branch_prefix   = "refs/heads/"
 
 # ---------------- ops ----------------
 # Envelope for every --json op except agent-context: {"id","ok","result",_meta} (LIVE).
