@@ -1334,6 +1334,9 @@ pub(crate) fn capture_fresh(inv: &Inv, p: &Plan, worktree: &str, at: &dyn Fn(&st
     at("read:after");
     let (mut entry, mut wal_error) = (None, false);
     let capture_failed = p.native_harness.as_ref().is_none_or(|h| h.name != defaults::text("mesh_write.native_harness"));
+    // an exit-0 peek whose output the decoder cannot read is a failed read: it must never reach the WAL
+    let readable = capture_failed || r.raw.is_empty() || normalized_pull_raw(p, &r.raw).is_some() || import::parse_batch(&r.raw).recognized;
+    let r = if readable { r } else { hivecontrol::Call { ok: false, error: "the peek output is not readable".into(), ..r } };
     if !r.raw.is_empty() && (r.ok || capture_failed) {
         match capture_native(p, &r.raw, inv.now, worktree) {
             wal::Capture::Wal(e) => entry = Some(e),
@@ -1825,6 +1828,40 @@ mod tests {
             p.peek = Peek::Count(1.0);
             write_descriptor(&inv, &p.id, &p.ensured).unwrap();
             assert!(!pull_locked(&inv, &p).res.ok);
+            assert!(wal::pending(&p.wal).unwrap().is_empty());
+            assert!(p.store.reader().last_messages(&p.id, 10).unwrap().is_empty());
+        }
+    }
+
+    /// An Orca peek that exits 0 but prints output the peek decoder cannot read must fail before any WAL write: nothing is captured,
+    /// nothing is pending, nothing is imported. A valid envelope with no messages still reads as ok and is captured as before.
+    #[test]
+    fn orca_malformed_peek_output_never_reaches_the_wal() {
+        if !crate::testorca::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
+        crate::defaults::init().unwrap();
+        let valid = r#"{"ok":true,"result":{"messages":[{"id":99,"type":"message","body":"valid mail","from":"sender-session"}]}}"#;
+        for (n, raw) in ["this is not json", "{\"ok\":true,\"result\":{\"messages\":[", "<html>oops</html>"].into_iter().enumerate() {
+            let mut inv = count_inv(
+                &format!("malformed-peek-{n}"),
+                "orca",
+                &format!("#!/bin/sh\nif [ -f \"$0.called\" ]; then\nprintf '%s' '{raw}'\nexit 0\nfi\ntouch \"$0.called\"\nprintf '%s' '{valid}'\n"),
+            );
+            inv.env.insert("ORCA_TERMINAL_HANDLE".into(), "malformed-reader".into());
+            let mut p = message_plan(&inv);
+            let fresh = capture_fresh(&inv, &p, &inv.cwd, &|_| {});
+            if let Fresh::CountFailed(m) = &fresh {
+                panic!("count failed: {m}")
+            }
+            let Fresh::Read { ok, entry, wal_error, .. } = fresh else { panic!("expected a malformed Orca peek") };
+            assert!(!ok, "{raw}: a malformed peek is a failed read");
+            assert!(entry.is_none() && !wal_error, "{raw}");
+            assert!(wal::pending(&p.wal).unwrap().is_empty(), "{raw}: nothing in the WAL");
+            assert!(!p.wal.exists() || std::fs::read_to_string(&p.wal).unwrap().trim().is_empty(), "{raw}: no WAL bytes at all");
+            p.peek = Peek::Count(1.0);
+            write_descriptor(&inv, &p.id, &p.ensured).unwrap();
+            assert!(!pull_locked(&inv, &p).res.ok, "{raw}");
             assert!(wal::pending(&p.wal).unwrap().is_empty());
             assert!(p.store.reader().last_messages(&p.id, 10).unwrap().is_empty());
         }
