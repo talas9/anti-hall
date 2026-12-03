@@ -130,8 +130,21 @@ fn fifty_defaults_reloads_do_not_keep_a_copy_of_the_defaults_each() {
     // the allocator tuning the client hands a daemon it spawns (`daemon.malloc_conf`), read from the plugin copy like the client does
     let shipped: toml::Table = std::fs::read_to_string(plugin.join("engine/defaults/engine.toml")).unwrap().parse().unwrap();
     let conf = shipped["daemon"]["malloc_conf"]["value"].as_str().unwrap().to_string();
-    // a debug build on a loaded machine must not be killed by the stall and stuck watchdogs while it reloads
-    std::fs::write(state.join("config.toml"), "[daemon]\nstall_ms = 600000\nstuck_ms = 600000\n").unwrap();
+    // The state config, set by TOML key. A debug build on a loaded machine must not be killed by the stall and stuck watchdogs while
+    // it reloads. `schedule.procwatch_ms = 0` switches off the process-watch job (#1137): its first run, 30 s after start, allocates
+    // 1.7 MB the daemon holds from then on, which a run that crosses that mark reads as 34 KB per reload. It has nothing to do with
+    // reloads. The interpreter's idle free (`script.idle_free_ms`) stays on: its reclaim and rebuild is covered by the idle-free test
+    // in `script::tests`, and a leak is still caught by `defaults_leak` and by the heap of the rebuilt interpreter.
+    let overrides = [("daemon", "stall_ms", 600_000), ("daemon", "stuck_ms", 600_000), ("schedule", "procwatch_ms", 0)];
+    let mut cfg = String::new();
+    for sec in ["daemon", "schedule"] {
+        cfg.push_str(&format!("[{sec}]\n"));
+        for (_, key, val) in overrides.iter().filter(|o| o.0 == sec) {
+            cfg.push_str(&format!("{key} = {val}\n"));
+        }
+    }
+    cfg.parse::<toml::Table>().expect("the state config is valid TOML");
+    std::fs::write(state.join("config.toml"), cfg).unwrap();
     let mut child = crate::common::Daemon::new(
         cmd(&root, &state, &plugin)
             .env("_RJEM_MALLOC_CONF", conf)
