@@ -1,6 +1,6 @@
 //! Overhead of Node-hook telemetry. Its own test binary: a p95 timing is meaningless beside other tests' daemons and threads.
 
-#![allow(clippy::panic, clippy::unreachable)] // integration tests: a panic is the failure report; production crates deny these in Cargo.toml
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unreachable)] // a test crate: a panic is the failure report
 // `common` runs `ah_engine::init()` before main of every test process (defaults are fail-closed until it ran)
 mod common;
 use common::testtmp;
