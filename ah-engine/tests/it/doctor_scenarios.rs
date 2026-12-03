@@ -1944,7 +1944,9 @@ fn broken_shared_library_keeps_repair_and_reads_available_once_per_session() {
         sc.own_plugin();
         sc.stub_engine("0.1.0");
         symlink(crate::common::launcher_bin(), sc.state().join("bin/ah-hook")).unwrap();
-        fs::write(sc.plugin.join("engine/logic/lib/00-core.js"), "function (((\n").unwrap();
+        let core = sc.plugin.join("engine/logic/lib/00-core.js");
+        let original_core = fs::read(&core).unwrap();
+        fs::write(&core, "function (((\n").unwrap();
         let hook = |tool: &str, input: serde_json::Value, session: &str| {
             let payload = serde_json::json!({"session_id": session, "cwd": sc.cwd, "tool_name": tool, "tool_input": input});
             let mut c = Command::new(BIN);
@@ -1956,18 +1958,37 @@ fn broken_shared_library_keeps_repair_and_reads_available_once_per_session() {
             let out = child.wait_with_output().unwrap();
             Out { code: out.status.code().unwrap_or(-1), text: String::from_utf8_lossy(&out.stdout).into_owned(), err: String::from_utf8_lossy(&out.stderr).into_owned() }
         };
-        let first = hook("Read", serde_json::json!({"file_path": sc.cwd.join("AGENTS.md")}), "broken-lib");
+        let first = hook("Grep", serde_json::json!({"file_path": sc.cwd.join("AGENTS.md")}), "broken-lib");
         assert_eq!(first.code, 0, "{host}: {} {}", first.text, first.err);
         let notice = format!("{}{}", first.text, first.err);
         assert_eq!(notice.matches("guard scripts failed to load").count(), 1, "{host}: {notice}");
         assert!(notice.contains("00-core.js") && notice.contains("ah-engine doctor --repair"), "{notice}");
+        // Claude routes Read to inbox-read-guard; Codex intentionally has no read hook. Keep both dispatch contracts
+        // explicit, then exercise the read guard itself on each broken-library fixture through the public check CLI.
+        let read = hook("Read", serde_json::json!({"file_path": sc.cwd.join("AGENTS.md")}), "broken-lib");
+        match host {
+            "claude" => assert_eq!(read.code, 2, "Claude's routed read guard stays closed: {} {}", read.text, read.err),
+            "codex" => assert_eq!(read.code, 0, "Codex has no native read hook: {} {}", read.text, read.err),
+            _ => unreachable!(),
+        }
+        let mut check = Command::new(BIN);
+        check.args(["check", "inbox-read-guard"]);
+        sc.env(&mut check);
+        check.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = check.spawn().unwrap();
+        let payload = serde_json::json!({"session_id": "broken-lib", "cwd": sc.cwd, "tool_name": "Read", "tool_input": {"file_path": sc.cwd.join("AGENTS.md")}});
+        child.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
+        let guarded_read = child.wait_with_output().unwrap();
+        assert_eq!(guarded_read.status.code(), Some(2), "{host} fixture: the read guard stays closed: {} {}",
+            String::from_utf8_lossy(&guarded_read.stdout), String::from_utf8_lossy(&guarded_read.stderr));
+        assert!(!format!("{}{}", read.text, read.err).contains("guard scripts failed to load"));
         for (tool, input) in [
-            ("Read", serde_json::json!({"file_path": sc.cwd.join("AGENTS.md")})),
             ("Grep", serde_json::json!({"pattern": "guard"})),
             ("Glob", serde_json::json!({"pattern": "*.md"})),
             ("Bash", serde_json::json!({"command": "git status --short"})),
             ("Bash", serde_json::json!({"command": "ah-engine doctor --repair"})),
             ("Bash", serde_json::json!({"command": "ah-hook doctor --repair"})),
+            ("Bash", serde_json::json!({"command": "ah-hook doctor --check"})),
         ] {
             let shown = input.to_string();
             let out = hook(tool, input, "broken-lib");
@@ -1988,7 +2009,7 @@ fn broken_shared_library_keeps_repair_and_reads_available_once_per_session() {
         diagnostic.has("warn", &["guard scripts failed to load", "00-core.js", "ah-engine doctor --repair"]);
         let shell = sc.shell();
         assert_eq!(shell.code, 0, "{} {}", shell.text, shell.err);
-        let next = hook("Read", serde_json::json!({"file_path": "AGENTS.md"}), "another-session");
+        let next = hook("Grep", serde_json::json!({"file_path": "AGENTS.md"}), "another-session");
         assert_eq!(next.code, 0, "{} {}", next.text, next.err);
         assert_eq!(format!("{}{}", next.text, next.err).matches("guard scripts failed to load").count(), 1);
         let risky_first = hook("Bash", serde_json::json!({"command": "git push --force origin dev"}), "risky-first-session");
@@ -2008,5 +2029,25 @@ fn broken_shared_library_keeps_repair_and_reads_available_once_per_session() {
             assert_eq!(format!("{}{}", out.text, out.err).matches("guard scripts failed to load").count(), expected_notices,
                 "{host}, attempt {attempt}: {} {}", out.text, out.err);
         }
+        fs::write(&core, original_core).unwrap();
+        let repaired = hook("Grep", serde_json::json!({"pattern": "guard"}), "repaired-session");
+        assert_eq!(repaired.code, 0, "{} {}", repaired.text, repaired.err);
+        let diagnostic = sc.doctor(&["--check"]);
+        assert!(!diagnostic.text.contains("guard scripts failed to load"), "a repaired library clears the historical warning: {}", diagnostic.text);
     }
+}
+
+#[test]
+fn launcher_doctor_check_forwards_the_exact_command_to_the_engine() {
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    sc.install_bin(b"#!/bin/sh\ncase \"$1\" in\nversion) echo 0.1.0;;\nconfig) exit 0;;\ndoctor) printf 'forwarded'; printf '<%s>' \"$@\"; printf '\\n';;\n*) exit 1;;\nesac\n", 0o755);
+    symlink(crate::common::launcher_bin(), sc.state().join("bin/ah-hook")).unwrap();
+    let mut command = Command::new(crate::common::launcher_bin());
+    command.args(["doctor", "--check"]);
+    sc.env(&mut command);
+    command.env("AH_WRAPPER_TEST", "1");
+    let output = sc.finish(command);
+    assert_eq!(output.code, 0, "{} {}", output.text, output.err);
+    assert!(output.text.contains("forwarded<doctor><--check>"), "the launcher dispatched doctor with --check: {} {}", output.text, output.err);
 }

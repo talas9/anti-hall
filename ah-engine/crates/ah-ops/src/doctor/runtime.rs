@@ -288,7 +288,7 @@ fn settle(first: Option<String>, held: bool, budget: std::time::Duration, step: 
 }
 
 /// DMN-01..12: the daemon, the pid files, the cooldowns, the recorded failure.
-pub fn daemon_section(doc: &mut Doc) {
+pub fn daemon_section(doc: &mut Doc, home: &str) {
     doc.head(defaults::text("doctor_msg.head_engine"));
     doc.ok(defaults::render("doctor_msg.engine_version", &[("version", &crate::version())]));
     // the engine unit: interval-only (written before the unit supervised the daemon), differing from what this engine writes, or not loaded
@@ -364,8 +364,9 @@ pub fn daemon_section(doc: &mut Doc) {
         doc.warnl(defaults::render("doctor_msg.daemon_non_live_serve", &[("pid", &pid), ("sock", &socket.display())]));
     }
     doc.infol(health::starts::doctor_line());
-    if let Some(event) = health::events().into_iter().rev().find(|e| e.kind == defaults::text("script.load_error_kind")) {
-        doc.warnl(defaults::render("script.msg_load_doctor", &[("why", &event.detail)]));
+    if let Err(why) = crate::script::check_loads(home) {
+        let shown: String = why.lines().next().unwrap_or_default().chars().take(defaults::num("script.load_error_max_chars") as usize).collect();
+        doc.warnl(defaults::render("script.msg_load_doctor", &[("why", &shown)]));
     }
     if let Some(left) = health::crashloop_remaining() {
         let reason = health::read_json("failure").and_then(|f| f["reason"].as_str().map(str::to_string)).unwrap_or_default();
