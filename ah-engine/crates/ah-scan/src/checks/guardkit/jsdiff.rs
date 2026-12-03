@@ -130,9 +130,9 @@ fn repair_for_serde(txt: &str) -> Option<String> {
 
 #[path = "settings_json.rs"]
 mod settings_json;
-pub use settings_json::parse_settings_as_js;
 #[cfg(test)]
 use settings_json::is_json_number;
+pub use settings_json::parse_settings_as_js;
 
 /// [`js_reads_differently_str`] on file bytes, decoded as Node decodes them (UTF-8, bad bytes replaced).
 pub fn js_reads_differently(bytes: &[u8]) -> bool {

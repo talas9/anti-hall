@@ -373,10 +373,7 @@ fn command_wrapper_later_devswarm_candidate_preserves_read_and_send_holds() {
         let (out, blocked) = command(&h, row);
         assert!(blocked && out.contains(label), "{row}: {out}");
     }
-    for row in [
-        "sudo --mystery ignored hivecontrol workspace monitor --help",
-        "sudo --mystery ignored echo 'hivecontrol workspace monitor'",
-    ] {
+    for row in ["sudo --mystery ignored hivecontrol workspace monitor --help", "sudo --mystery ignored echo 'hivecontrol workspace monitor'"] {
         let (out, blocked) = command(&h, row);
         assert!(!blocked, "{row}: {out}");
     }

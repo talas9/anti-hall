@@ -410,7 +410,13 @@ fn shipped(file: &str) -> toml::Table {
 fn value<'a>(docs: &'a [(&str, toml::Table)], key: &str) -> Option<&'a toml::Value> {
     let first = key.split('.').next().unwrap();
     let file = match first {
-        _ if matches!(key, "env.config" | "env.settings" | "config.user_file" | "config.settings_file") => "config.toml",
+        _ if matches!(
+            key,
+            "env.config" | "env.settings" | "config.user_file" | "config.settings_file"
+        ) =>
+        {
+            "config.toml"
+        }
         "dispatch" => "dispatch.toml",
         "msg" => "messages.toml",
         "nodeback" => "nodeback.toml",
@@ -528,7 +534,10 @@ fn both_defaults_copies_are_byte_identical() {
     for f in ["engine.toml", "messages.toml", "dispatch.toml"] {
         assert_eq!(
             fs::read(base.join("defaults").join(f)).unwrap(),
-            ah_core::defaults::Manifest::load(base.parent().unwrap()).unwrap().verified_twin(f).unwrap(),
+            ah_core::defaults::Manifest::load(base.parent().unwrap())
+                .unwrap()
+                .verified_twin(f)
+                .unwrap(),
             "{f}"
         );
     }

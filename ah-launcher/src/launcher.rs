@@ -9,12 +9,12 @@ use crate::blog::Log;
 use crate::cfg::Settings;
 use crate::gate::{self, Right, Sock};
 use crate::limits::{self, Ctr};
-use ah_loadscale::loadscale;
 use crate::proc::{self, Feed, Opts, Retry, Run};
 use crate::util::{
     env_nonempty, fill, is_exec, json_str_field, json_true_field, now_ms, positive, say, uid,
 };
 use crate::{builtin, cli, nodeback, selftest};
+use ah_loadscale::loadscale;
 use ah_shellwords::dispatch::shellwords;
 use std::ffi::CString;
 use std::io::Write;
@@ -586,8 +586,11 @@ impl L {
         ) else {
             return false;
         };
-        if owner && listed && self.s.wrapper_user_uncertain()
-            && limits::muted(|| self.capacity_decide_with_wrappers(true, false)) {
+        if owner
+            && listed
+            && self.s.wrapper_user_uncertain()
+            && limits::muted(|| self.capacity_decide_with_wrappers(true, false))
+        {
             return self.capacity_decide_with_wrappers(peek, false);
         }
         // #907: the command read the way the shell reads it (in-word quotes and backslashes gone, only an unquoted separator splits,
@@ -597,11 +600,15 @@ impl L {
         let mut norm = ncfg
             .as_ref()
             .and_then(|c| shellwords::normalise(command, c));
-        let wrappers_read = self.s.wrapper_error().is_none() && norm.as_ref().is_none_or(|n| {
-            !n.wrapper_unsure
-                && n.wrapper_reads.iter().all(|text| self.capacity_read_only(cfg, text))
-        });
-        let wrappers_exempt = wrappers_read && norm.as_ref().is_none_or(|n| n.wrapper_scripts.is_empty());
+        let wrappers_read = self.s.wrapper_error().is_none()
+            && norm.as_ref().is_none_or(|n| {
+                !n.wrapper_unsure
+                    && n.wrapper_reads
+                        .iter()
+                        .all(|text| self.capacity_read_only(cfg, text))
+            });
+        let wrappers_exempt =
+            wrappers_read && norm.as_ref().is_none_or(|n| n.wrapper_scripts.is_empty());
         if let Some(n) = norm.as_ref().filter(|n| n.opt_skips > 0) {
             for _ in 0..n.opt_skips {
                 limits::bump(Ctr::CapacityWrapperOpt);
@@ -791,7 +798,12 @@ impl L {
         }
         if listed && rule.is_none() && !wrappers_read {
             via_norm = true;
-            rule = Some(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default().to_string());
+            rule = Some(
+                cfg.get("unreadable")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            );
         }
         if listed
             && rule.is_none()
@@ -916,13 +928,21 @@ impl L {
         while let Some((path, depth, required)) = queue.pop_front() {
             if seen.contains(&path) {
                 if required && !inspected.contains(&path) {
-                    return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
+                    return held(
+                        cfg.get("unreadable")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default(),
+                    );
                 }
                 continue;
             }
             if seen.len() >= int("max_refs") {
                 if required || queue.iter().any(|(_, _, required)| *required) {
-                    return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
+                    return held(
+                        cfg.get("unreadable")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default(),
+                    );
                 }
                 break;
             }
@@ -968,7 +988,11 @@ impl L {
                 shellwords::Script::Text(body) => {
                     let norm = shellwords::normalise(&body, ncfg);
                     if required && norm.is_none() {
-                        return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
+                        return held(
+                            cfg.get("unreadable")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default(),
+                        );
                     }
                     let texts: Vec<&str> = match &norm {
                         Some(nb) => std::iter::once(nb.text.as_str())
@@ -1012,34 +1036,56 @@ impl L {
                     if !unlisted.is_empty()
                         && !skip.contains(&unlisted)
                         && norm.as_ref().is_some_and(|nb| {
-                            nb.cmds.iter().any(|c| {
-                                shellwords::is_engine_program(c, ncfg, ro_home.as_deref())
-                            })
+                            nb.cmds
+                                .iter()
+                                .any(|c| shellwords::is_engine_program(c, ncfg, ro_home.as_deref()))
                         })
                         && !self.capacity_parsed_read(cfg, &body, ncfg)
                     {
                         return held(unlisted);
                     }
                     if norm.as_ref().is_some_and(|nb| {
-                        nb.wrapper_unsure || nb.wrapper_reads.iter().any(|command| !self.capacity_read_only(cfg, command))
+                        nb.wrapper_unsure
+                            || nb
+                                .wrapper_reads
+                                .iter()
+                                .any(|command| !self.capacity_read_only(cfg, command))
                     }) {
-                        return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
+                        return held(
+                            cfg.get("unreadable")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default(),
+                        );
                     }
                     // the scripts this one runs (`source ./lib.sh`, `sh other.sh`)
                     if depth < int("depth") {
-                        queue.extend(
-                            norm.iter().flat_map(|nb| {
-                                nb.scripts.iter().map(move |p| (p.clone(), depth + 1, required || nb.wrapper_scripts.contains(p)))
-                            }),
+                        queue.extend(norm.iter().flat_map(|nb| {
+                            nb.scripts.iter().map(move |p| {
+                                (
+                                    p.clone(),
+                                    depth + 1,
+                                    required || nb.wrapper_scripts.contains(p),
+                                )
+                            })
+                        }));
+                    } else if norm.as_ref().is_some_and(|nb| {
+                        (required && !nb.scripts.is_empty()) || !nb.wrapper_scripts.is_empty()
+                    }) {
+                        return held(
+                            cfg.get("unreadable")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default(),
                         );
-                    } else if norm.as_ref().is_some_and(|nb| (required && !nb.scripts.is_empty()) || !nb.wrapper_scripts.is_empty()) {
-                        return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
                     }
                     inspected.push(path.clone());
                 }
                 shellwords::Script::Large(body) => {
                     if required {
-                        return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
+                        return held(
+                            cfg.get("unreadable")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default(),
+                        );
                     }
                     for (name, pat) in rules
                         .iter()
@@ -1055,7 +1101,11 @@ impl L {
                     }
                 }
                 shellwords::Script::Unread | shellwords::Script::Skip if required => {
-                    return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
+                    return held(
+                        cfg.get("unreadable")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default(),
+                    );
                 }
                 shellwords::Script::Unread => unread = true,
                 shellwords::Script::Skip => {}
@@ -1070,15 +1120,34 @@ impl L {
     // Read the same owner-merged grammar and caps as the engine. An unreadable layer disables read exemptions.
     fn wrapper_grammar(&self, owner: bool) -> shellwords::Grammar {
         let strs = |v: Option<&toml::Value>| -> Vec<String> {
-            v.and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).map(str::to_string).collect()).unwrap_or_default()
+            v.and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default()
         };
-        let rows = self.s.wrapper_value("shell.wrapper_grammar", owner)
+        let rows = self
+            .s
+            .wrapper_value("shell.wrapper_grammar", owner)
             .and_then(|v| v.as_table())
             .map(|t| {
                 t.iter()
                     .map(|(name, r)| {
-                        let one = |k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-                        let count = |k: &str| r.get(k).and_then(|v| v.as_integer()).and_then(|v| usize::try_from(v).ok()).unwrap_or_default();
+                        let one = |k: &str| {
+                            r.get(k)
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default()
+                                .to_string()
+                        };
+                        let count = |k: &str| {
+                            r.get(k)
+                                .and_then(|v| v.as_integer())
+                                .and_then(|v| usize::try_from(v).ok())
+                                .unwrap_or_default()
+                        };
                         let flag = |k: &str| r.get(k).and_then(|v| v.as_bool()).unwrap_or_default();
                         let row = shellwords::WrapperRow {
                             privileged: flag("privileged"),
@@ -1110,7 +1179,11 @@ impl L {
             })
             .unwrap_or_default();
         let cap = |key: &str| usize::try_from(self.s.wrapper_num(key, owner)).unwrap_or(usize::MAX);
-        let grammar = shellwords::Grammar { rows, max_cands: cap("shell.wrapper_grammar_max_cands"), max_depth: cap("shell.wrapper_grammar_max_depth") };
+        let grammar = shellwords::Grammar {
+            rows,
+            max_cands: cap("shell.wrapper_grammar_max_cands"),
+            max_depth: cap("shell.wrapper_grammar_max_depth"),
+        };
         if let Some(error) = self.s.wrapper_error() {
             self.log_line(&format!("capacity_hold_rule wrapper_grammar: {error}"));
         }
@@ -1142,51 +1215,58 @@ impl L {
                 .unwrap_or_default()
         };
         let (text, git) = (cfg.get("text"), cfg.get("git"));
-        Some(shellwords::Cfg {
-            text_verb: one(text.and_then(|t| t.get("verb"))),
-            text_subs: strs(text.and_then(|t| t.get("subs"))),
-            text_opts: strs(text.and_then(|t| t.get("opts"))),
-            git_rule: one(git.and_then(|g| g.get("rule"))),
-            git_known: strs(git.and_then(|g| g.get("known"))),
-            git_opts_with_arg: strs(git.and_then(|g| g.get("opts_with_arg"))),
-            git_wrappers: strs(git.and_then(|g| g.get("wrappers"))),
-            passes: count("passes"),
-            brace_cap: count("brace_cap"),
-            body_depth: count("body_depth"),
-            gh_rule: one(cfg.get("gh").and_then(|g| g.get("rule"))),
-            gh_known: strs(cfg.get("gh").and_then(|g| g.get("known"))),
-            gh_opts_with_arg: strs(cfg.get("gh").and_then(|g| g.get("opts_with_arg"))),
-            unknown_known: if one(cfg.get("unknown").and_then(|u| u.get("rule"))).is_empty() {
-                Vec::new()
-            } else {
-                strs(cfg.get("unknown").and_then(|u| u.get("known")))
-            },
-            script_interps: strs(cfg.get("script").and_then(|s| s.get("interpreters"))),
-            script_inline_flags: strs(cfg.get("script").and_then(|s| s.get("inline_flags"))),
-            cmd_wrappers: strs(cfg.get("script").and_then(|s| s.get("wrappers"))),
-            cmd_keyword_prefixes: strs(cfg.get("script").and_then(|s| s.get("keyword_prefixes"))),
-            cmd_markers: strs(cfg.get("script").and_then(|s| s.get("markers"))),
-            cd_cmds: strs(cfg.get("script").and_then(|s| s.get("cd_commands"))),
-            local_dirs: strs(cfg.get("unknown").and_then(|u| u.get("local_dirs"))),
-            repo_marker: one(cfg.get("unknown").and_then(|u| u.get("repo_marker"))),
-            wrapper_grammar: Some(std::sync::Arc::new(self.wrapper_grammar(owner))),
-            wrapper_split_append: strs(self.s.wrapper_value("shell.wrapper_split_append", owner)),
-            wrapper_opts: Vec::new(),
-            wrapper_split_opts: Vec::new(),
-            ro_seps: strs(cfg.get("parsed").and_then(|p| p.get("seps"))),
-            ro_skip: strs(cfg.get("parsed").and_then(|p| p.get("skip"))),
-            ro_vars: strs(cfg.get("parsed").and_then(|p| p.get("vars"))),
-            ro_placeholder: one(cfg.get("parsed").and_then(|p| p.get("placeholder"))),
-            ro_home: one(cfg.get("parsed").and_then(|p| p.get("home_env"))),
-            ro_programs: strs(cfg.get("parsed").and_then(|p| p.get("programs"))),
-            ro_verbs: strs(cfg.get("parsed").and_then(|p| p.get("verbs"))),
-            ro_shells: strs(cfg.get("parsed").and_then(|p| p.get("shells"))),
-            ro_assign_deny: strs(cfg.get("parsed").and_then(|p| p.get("assign_deny"))),
-            ro_assigners: strs(cfg.get("parsed").and_then(|p| p.get("assigners"))),
-            ro_text_opts: strs(cfg.get("parsed").and_then(|p| p.get("text_opts"))),
-            ro_bin_dirs: strs(cfg.get("parsed").and_then(|p| p.get("bin_dirs"))),
-            ro_inert: strs(cfg.get("parsed").and_then(|p| p.get("inert"))),
-        }.without_keyword_wrappers())
+        Some(
+            shellwords::Cfg {
+                text_verb: one(text.and_then(|t| t.get("verb"))),
+                text_subs: strs(text.and_then(|t| t.get("subs"))),
+                text_opts: strs(text.and_then(|t| t.get("opts"))),
+                git_rule: one(git.and_then(|g| g.get("rule"))),
+                git_known: strs(git.and_then(|g| g.get("known"))),
+                git_opts_with_arg: strs(git.and_then(|g| g.get("opts_with_arg"))),
+                git_wrappers: strs(git.and_then(|g| g.get("wrappers"))),
+                passes: count("passes"),
+                brace_cap: count("brace_cap"),
+                body_depth: count("body_depth"),
+                gh_rule: one(cfg.get("gh").and_then(|g| g.get("rule"))),
+                gh_known: strs(cfg.get("gh").and_then(|g| g.get("known"))),
+                gh_opts_with_arg: strs(cfg.get("gh").and_then(|g| g.get("opts_with_arg"))),
+                unknown_known: if one(cfg.get("unknown").and_then(|u| u.get("rule"))).is_empty() {
+                    Vec::new()
+                } else {
+                    strs(cfg.get("unknown").and_then(|u| u.get("known")))
+                },
+                script_interps: strs(cfg.get("script").and_then(|s| s.get("interpreters"))),
+                script_inline_flags: strs(cfg.get("script").and_then(|s| s.get("inline_flags"))),
+                cmd_wrappers: strs(cfg.get("script").and_then(|s| s.get("wrappers"))),
+                cmd_keyword_prefixes: strs(
+                    cfg.get("script").and_then(|s| s.get("keyword_prefixes")),
+                ),
+                cmd_markers: strs(cfg.get("script").and_then(|s| s.get("markers"))),
+                cd_cmds: strs(cfg.get("script").and_then(|s| s.get("cd_commands"))),
+                local_dirs: strs(cfg.get("unknown").and_then(|u| u.get("local_dirs"))),
+                repo_marker: one(cfg.get("unknown").and_then(|u| u.get("repo_marker"))),
+                wrapper_grammar: Some(std::sync::Arc::new(self.wrapper_grammar(owner))),
+                wrapper_split_append: strs(
+                    self.s.wrapper_value("shell.wrapper_split_append", owner),
+                ),
+                wrapper_opts: Vec::new(),
+                wrapper_split_opts: Vec::new(),
+                ro_seps: strs(cfg.get("parsed").and_then(|p| p.get("seps"))),
+                ro_skip: strs(cfg.get("parsed").and_then(|p| p.get("skip"))),
+                ro_vars: strs(cfg.get("parsed").and_then(|p| p.get("vars"))),
+                ro_placeholder: one(cfg.get("parsed").and_then(|p| p.get("placeholder"))),
+                ro_home: one(cfg.get("parsed").and_then(|p| p.get("home_env"))),
+                ro_programs: strs(cfg.get("parsed").and_then(|p| p.get("programs"))),
+                ro_verbs: strs(cfg.get("parsed").and_then(|p| p.get("verbs"))),
+                ro_shells: strs(cfg.get("parsed").and_then(|p| p.get("shells"))),
+                ro_assign_deny: strs(cfg.get("parsed").and_then(|p| p.get("assign_deny"))),
+                ro_assigners: strs(cfg.get("parsed").and_then(|p| p.get("assigners"))),
+                ro_text_opts: strs(cfg.get("parsed").and_then(|p| p.get("text_opts"))),
+                ro_bin_dirs: strs(cfg.get("parsed").and_then(|p| p.get("bin_dirs"))),
+                ro_inert: strs(cfg.get("parsed").and_then(|p| p.get("inert"))),
+            }
+            .without_keyword_wrappers(),
+        )
     }
 
     /// The parsed read exemption (`dispatch.capacity_hold` `parsed`), as the engine's dispatch::capacity_parsed_read: each pipeline
@@ -1219,7 +1299,9 @@ impl L {
                     .iter()
                     .filter(|p| !Self::capacity_writes(cfg, p))
                     .all(|p| match p {
-                        shellwords::Part::Read(t) => Self::capacity_parsed_regex(cfg, "after_write", t),
+                        shellwords::Part::Read(t) => {
+                            Self::capacity_parsed_regex(cfg, "after_write", t)
+                        }
                         shellwords::Part::Local(..) => true,
                     })
     }

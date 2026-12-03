@@ -144,7 +144,11 @@ fn a_fresh_slow_marker_holds_a_force_push_and_passes_a_read() {
 fn a_slow_marker_asks_the_engine_about_a_risky_call_and_passes_a_read_without_it() {
     const PUSH: &[u8] = b"{\"session_id\":\"s-1\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cd /x && git push --force origin main\"}}";
     const READ: &[u8] = b"{\"session_id\":\"s-2\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git status\"}}";
-    let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 60_000;
+    let until = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        + 60_000;
     let env = Env::new("e-slow-ask");
     quick_cold(&env);
     let p = engine(&env, "echo verdict");
@@ -153,23 +157,45 @@ fn a_slow_marker_asks_the_engine_about_a_risky_call_and_passes_a_read_without_it
     std::fs::write(env.state.join("daemon.slow.until"), until.to_string()).unwrap();
     let o = env.run("PreToolUse", PUSH, Some(&p), &[]);
     assert_eq!(o.code, 0, "the engine's verdict stands: {}", o.err);
-    assert!(String::from_utf8_lossy(&o.out).contains("verdict"), "the engine was asked: {}", o.err);
-    assert!(!env.log().contains("capacity_hold"), "the peek counted or logged a hold: {}", env.log());
+    assert!(
+        String::from_utf8_lossy(&o.out).contains("verdict"),
+        "the engine was asked: {}",
+        o.err
+    );
+    assert!(
+        !env.log().contains("capacity_hold"),
+        "the peek counted or logged a hold: {}",
+        env.log()
+    );
     let o = env.run("PreToolUse", READ, Some(&p), &[]);
-    assert_eq!((o.code, o.out.len()), (0, 0), "a read passes without the engine: {}", o.err);
+    assert_eq!(
+        (o.code, o.out.len()),
+        (0, 0),
+        "a read passes without the engine: {}",
+        o.err
+    );
 }
 
 /// T-102: a risky call in the slow window whose engine gives no verdict in time is still held.
 #[test]
 fn a_slow_marker_with_a_silent_engine_still_holds_a_risky_call() {
     const PUSH: &[u8] = b"{\"session_id\":\"s-1\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cd /x && git push --force origin main\"}}";
-    let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 60_000;
+    let until = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        + 60_000;
     let env = Env::new("e-slow-silent");
     quick_cold(&env);
     let _daemon = UnixListener::bind(env.state.join("e.sock")).unwrap();
     std::fs::write(env.state.join("daemon.slow.until"), until.to_string()).unwrap();
     let e = engine(&env, "exec sleep 60");
-    let o = env.run("PreToolUse", PUSH, Some(&e), &[("AH_HOOK_TIMEOUT_MS", "800")]);
+    let o = env.run(
+        "PreToolUse",
+        PUSH,
+        Some(&e),
+        &[("AH_HOOK_TIMEOUT_MS", "800")],
+    );
     assert_eq!(o.code, 2, "no verdict: held: {}", o.err);
     assert!(o.err.contains("too risky"), "{}", o.err);
 }
@@ -217,7 +243,11 @@ fn the_capacity_hold_corpus_is_held_and_passed_by_the_launcher_too() {
 
 #[test]
 fn capacity_wrappers_require_every_candidate_and_split_command_to_be_read_only() {
-    let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 600_000;
+    let until = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        + 600_000;
     let env = Env::new("e-wrapper-candidates");
     env.set("client.risky_wait_ms", "0");
     let p = engine(&env, "echo should-not-run");
@@ -247,18 +277,44 @@ fn capacity_split_scripts_reach_the_existing_content_reader() {
     let env = Env::new("e-wrapper-script-reader");
     env.set("client.risky_wait_ms", "0");
     let p = engine(&env, "echo should-not-run");
-    let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 600_000;
+    let until = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        + 600_000;
     std::fs::create_dir_all(&env.state).unwrap();
     std::fs::write(env.state.join("daemon.slow.until"), until.to_string()).unwrap();
-    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ah-engine/tests/fixtures/capacity_scripts");
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../ah-engine/tests/fixtures/capacity_scripts");
     for (command, want) in [
-        (format!("cd '{}' && env -S ./clean.sh", fixtures.display()), 0),
-        (format!("env -S '{}'", fixtures.join("clean.sh").display()), 0),
-        (format!("env -S 'bash {}'", fixtures.join("clean.sh").display()), 0),
-        (format!("env -S '{}'", fixtures.join("push.sh").display()), 2),
-        (format!("env -S '{}'", fixtures.join("missing-wrapper-script.sh").display()), 2),
+        (
+            format!("cd '{}' && env -S ./clean.sh", fixtures.display()),
+            0,
+        ),
+        (
+            format!("env -S '{}'", fixtures.join("clean.sh").display()),
+            0,
+        ),
+        (
+            format!("env -S 'bash {}'", fixtures.join("clean.sh").display()),
+            0,
+        ),
+        (
+            format!("env -S '{}'", fixtures.join("push.sh").display()),
+            2,
+        ),
+        (
+            format!(
+                "env -S '{}'",
+                fixtures.join("missing-wrapper-script.sh").display()
+            ),
+            2,
+        ),
         ("env -S './$WRAPPER_SCRIPT'".to_string(), 2),
-        (format!("env -S '{}; touch x'", fixtures.join("clean.sh").display()), 2),
+        (
+            format!("env -S '{}; touch x'", fixtures.join("clean.sh").display()),
+            2,
+        ),
     ] {
         let payload = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":command}});
         let out = env.run("PreToolUse", payload.to_string().as_bytes(), Some(&p), &[]);
@@ -270,12 +326,42 @@ fn capacity_split_scripts_reach_the_existing_content_reader() {
 fn capacity_timeout_uses_owner_merged_wrapper_grammar_and_caps() {
     for (tag, command, settings, user, want) in [
         ("shipped", "sudo --mystery ls echo", "{}", "", 0),
-        ("settings-cap", "sudo --mystery ls echo", r#"{"shell":{"wrapper_grammar_max_cands":1}}"#, "", 2),
-        ("user-cap", "sudo --mystery ls echo", "{}", "[shell]\nwrapper_grammar_max_cands = 1\n", 2),
-        ("depth-cap", "sudo env ls", r#"{"shell":{"wrapper_grammar_max_depth":1}}"#, "", 2),
-        ("grammar", "sudo -n ls", r#"{"shell":{"wrapper_grammar":{"sudo":{"short_flag":""}}}}"#, "", 2),
+        (
+            "settings-cap",
+            "sudo --mystery ls echo",
+            r#"{"shell":{"wrapper_grammar_max_cands":1}}"#,
+            "",
+            2,
+        ),
+        (
+            "user-cap",
+            "sudo --mystery ls echo",
+            "{}",
+            "[shell]\nwrapper_grammar_max_cands = 1\n",
+            2,
+        ),
+        (
+            "depth-cap",
+            "sudo env ls",
+            r#"{"shell":{"wrapper_grammar_max_depth":1}}"#,
+            "",
+            2,
+        ),
+        (
+            "grammar",
+            "sudo -n ls",
+            r#"{"shell":{"wrapper_grammar":{"sudo":{"short_flag":""}}}}"#,
+            "",
+            2,
+        ),
         // settings.json wins over config.toml. A string integer is coerced and clamped as in the engine.
-        ("precedence", "sudo --mystery ls echo", r#"{"shell":{"wrapper_grammar_max_cands":"4"}}"#, "[shell]\nwrapper_grammar_max_cands = 1\n", 0),
+        (
+            "precedence",
+            "sudo --mystery ls echo",
+            r#"{"shell":{"wrapper_grammar_max_cands":"4"}}"#,
+            "[shell]\nwrapper_grammar_max_cands = 1\n",
+            0,
+        ),
     ] {
         let env = Env::new(&format!("e-wrapper-owner-{tag}"));
         quick_cold(&env);
@@ -284,34 +370,75 @@ fn capacity_timeout_uses_owner_merged_wrapper_grammar_and_caps() {
         std::fs::write(env.home.join(".anti-hall/settings.json"), settings).unwrap();
         let engine = engine(&env, "exec sleep 60");
         let payload = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":command}});
-        let out = env.run("PreToolUse", payload.to_string().as_bytes(), Some(&engine), &[("AH_HOOK_TIMEOUT_MS", "800")]);
+        let out = env.run(
+            "PreToolUse",
+            payload.to_string().as_bytes(),
+            Some(&engine),
+            &[("AH_HOOK_TIMEOUT_MS", "800")],
+        );
         assert_eq!(out.code, want, "{tag}: {command}: {}", out.err);
-        assert!(env.log().contains("timeout"), "fallback must follow an actual engine timeout: {}", env.log());
+        assert!(
+            env.log().contains("timeout"),
+            "fallback must follow an actual engine timeout: {}",
+            env.log()
+        );
         assert!(out.out.is_empty(), "the silent engine returns no verdict");
     }
 }
 
 #[test]
 fn capacity_fallback_holds_reads_when_owner_wrapper_layers_are_unreadable() {
-    for tag in ["settings-directory", "settings-root", "user-invalid", "user-shell-scalar", "user-shell-unknown", "metadata-invalid"] {
+    for tag in [
+        "settings-directory",
+        "settings-root",
+        "user-invalid",
+        "user-shell-scalar",
+        "user-shell-unknown",
+        "metadata-invalid",
+    ] {
         let env = Env::new(&format!("e-wrapper-owner-bad-{tag}"));
         env.set("client.risky_wait_ms", "0");
-        let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 600_000;
+        let until = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+            + 600_000;
         std::fs::create_dir_all(&env.state).unwrap();
         std::fs::write(env.state.join("daemon.slow.until"), until.to_string()).unwrap();
         match tag {
-            "settings-directory" => std::fs::create_dir(env.home.join(".anti-hall/settings.json")).unwrap(),
-            "settings-root" => std::fs::write(env.home.join(".anti-hall/settings.json"), "[]").unwrap(),
+            "settings-directory" => {
+                std::fs::create_dir(env.home.join(".anti-hall/settings.json")).unwrap()
+            }
+            "settings-root" => {
+                std::fs::write(env.home.join(".anti-hall/settings.json"), "[]").unwrap()
+            }
             "user-invalid" => std::fs::write(env.state.join("config.toml"), "[invalid").unwrap(),
-            "user-shell-scalar" => std::fs::write(env.state.join("config.toml"), "shell = 'bad'").unwrap(),
-            "user-shell-unknown" => std::fs::write(env.state.join("config.toml"), "[shell]\nunknown_wrapper_setting = 1").unwrap(),
-            "metadata-invalid" => std::fs::write(env.root.join("engine/defaults/config.toml"), "[invalid").unwrap(),
+            "user-shell-scalar" => {
+                std::fs::write(env.state.join("config.toml"), "shell = 'bad'").unwrap()
+            }
+            "user-shell-unknown" => std::fs::write(
+                env.state.join("config.toml"),
+                "[shell]\nunknown_wrapper_setting = 1",
+            )
+            .unwrap(),
+            "metadata-invalid" => {
+                std::fs::write(env.root.join("engine/defaults/config.toml"), "[invalid").unwrap()
+            }
             _ => unreachable!(),
         }
         let engine = engine(&env, "echo should-not-run");
         let payload = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":"ls"}});
-        let out = env.run("PreToolUse", payload.to_string().as_bytes(), Some(&engine), &[]);
-        assert_eq!(out.code, 2, "{tag}: an unreadable owner layer must disable read exemptions: {}", out.err);
+        let out = env.run(
+            "PreToolUse",
+            payload.to_string().as_bytes(),
+            Some(&engine),
+            &[],
+        );
+        assert_eq!(
+            out.code, 2,
+            "{tag}: an unreadable owner layer must disable read exemptions: {}",
+            out.err
+        );
         assert!(out.err.contains("unreadable"), "{tag}: {}", out.err);
         assert!(out.out.is_empty(), "the engine is skipped");
     }
@@ -321,7 +448,11 @@ fn capacity_fallback_holds_reads_when_owner_wrapper_layers_are_unreadable() {
 fn capacity_fallback_reads_owner_wrapper_path_overrides() {
     let env = Env::new("e-wrapper-owner-paths");
     env.set("client.risky_wait_ms", "0");
-    let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 600_000;
+    let until = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        + 600_000;
     std::fs::create_dir_all(&env.state).unwrap();
     std::fs::write(env.state.join("daemon.slow.until"), until.to_string()).unwrap();
     let config = env.path("owner.toml");
@@ -329,19 +460,33 @@ fn capacity_fallback_reads_owner_wrapper_path_overrides() {
     std::fs::write(&config, "[shell]\nwrapper_grammar_max_cands = 1\n").unwrap();
     std::fs::write(&settings, "{}").unwrap();
     let engine = engine(&env, "echo should-not-run");
-    let payload = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":"sudo --mystery ls echo"}});
-    let out = env.run("PreToolUse", payload.to_string().as_bytes(), Some(&engine), &[
-        ("AH_ENGINE_CONFIG", config.to_str().unwrap()),
-        ("AH_ENGINE_SETTINGS", settings.to_str().unwrap()),
-    ]);
-    assert_eq!(out.code, 2, "the owner cap at the overridden path must govern fallback: {}", out.err);
+    let payload =
+        serde_json::json!({"tool_name":"Bash", "tool_input":{"command":"sudo --mystery ls echo"}});
+    let out = env.run(
+        "PreToolUse",
+        payload.to_string().as_bytes(),
+        Some(&engine),
+        &[
+            ("AH_ENGINE_CONFIG", config.to_str().unwrap()),
+            ("AH_ENGINE_SETTINGS", settings.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(
+        out.code, 2,
+        "the owner cap at the overridden path must govern fallback: {}",
+        out.err
+    );
 }
 
 #[test]
 fn capacity_owner_toml_is_validated_whole_before_wrapper_overrides() {
     let long_read = format!("{}ls", "sudo ".repeat(9));
     for (tag, other, want) in [
-        ("valid-mixed", "[client]\ndeadline_ms = 200\n[command]\nmax_depth = 3\n", 0),
+        (
+            "valid-mixed",
+            "[client]\ndeadline_ms = 200\n[command]\nmax_depth = 3\n",
+            0,
+        ),
         ("unknown", "[client]\nunknown_capacity_setting = 1\n", 2),
         ("wrong-type", "[client]\ndeadline_ms = 'bad'\n", 2),
         ("out-of-range", "[client]\ndeadline_ms = 301\n", 2),
@@ -350,25 +495,49 @@ fn capacity_owner_toml_is_validated_whole_before_wrapper_overrides() {
     ] {
         let env = Env::new(&format!("e-wrapper-owner-whole-{tag}"));
         env.set("client.risky_wait_ms", "0");
-        let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 600_000;
+        let until = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+            + 600_000;
         std::fs::create_dir_all(&env.state).unwrap();
         std::fs::write(env.state.join("daemon.slow.until"), until.to_string()).unwrap();
-        std::fs::write(env.state.join("config.toml"), format!("[shell]\nwrapper_grammar_max_depth = 16\n{other}")).unwrap();
+        std::fs::write(
+            env.state.join("config.toml"),
+            format!("[shell]\nwrapper_grammar_max_depth = 16\n{other}"),
+        )
+        .unwrap();
         let engine = engine(&env, "echo should-not-run");
         let payload = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":long_read}});
-        let out = env.run("PreToolUse", payload.to_string().as_bytes(), Some(&engine), &[]);
-        assert_eq!(out.code, want, "{tag}: a rejected whole file cannot loosen the shipped cap: {}", out.err);
+        let out = env.run(
+            "PreToolUse",
+            payload.to_string().as_bytes(),
+            Some(&engine),
+            &[],
+        );
+        assert_eq!(
+            out.code, want,
+            "{tag}: a rejected whole file cannot loosen the shipped cap: {}",
+            out.err
+        );
     }
 }
 
 #[test]
 fn capacity_owner_hook_sections_require_both_wrapper_readings_to_pass() {
     let long_read = format!("{}ls", "sudo ".repeat(9));
-    for hooks in ["[events.PostToolUse]\nbudget_ms = 1\n", "events = 'invalid'\n"] {
+    for hooks in [
+        "[events.PostToolUse]\nbudget_ms = 1\n",
+        "events = 'invalid'\n",
+    ] {
         for (command, want) in [("ls", 0), (long_read.as_str(), 2)] {
             let env = Env::new("e-wrapper-owner-hook-readings");
             env.set("client.risky_wait_ms", "0");
-            let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 600_000;
+            let until = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+                + 600_000;
             std::fs::create_dir_all(&env.state).unwrap();
             std::fs::write(env.state.join("daemon.slow.until"), until.to_string()).unwrap();
             // Put root hook scalars before [shell]; a valid hook table may follow the wrapper table.
@@ -380,7 +549,12 @@ fn capacity_owner_hook_sections_require_both_wrapper_readings_to_pass() {
             std::fs::write(env.state.join("config.toml"), user).unwrap();
             let engine = engine(&env, "echo should-not-run");
             let payload = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":command}});
-            let out = env.run("PreToolUse", payload.to_string().as_bytes(), Some(&engine), &[]);
+            let out = env.run(
+                "PreToolUse",
+                payload.to_string().as_bytes(),
+                Some(&engine),
+                &[],
+            );
             assert_eq!(out.code, want, "{hooks}: {command}: {}", out.err);
         }
     }
@@ -392,14 +566,23 @@ fn capacity_owner_toml_without_wrapper_inputs_keeps_the_shipped_reading() {
     for user in ["unrelated_unknown_setting = 1\n", "events = 'invalid'\n"] {
         let env = Env::new("e-wrapper-owner-irrelevant");
         env.set("client.risky_wait_ms", "0");
-        let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 600_000;
+        let until = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+            + 600_000;
         std::fs::create_dir_all(&env.state).unwrap();
         std::fs::write(env.state.join("daemon.slow.until"), until.to_string()).unwrap();
         std::fs::write(env.state.join("config.toml"), user).unwrap();
         let engine = engine(&env, "echo should-not-run");
         for (command, want) in [("ls", 0), (long_read.as_str(), 2)] {
             let payload = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":command}});
-            let out = env.run("PreToolUse", payload.to_string().as_bytes(), Some(&engine), &[]);
+            let out = env.run(
+                "PreToolUse",
+                payload.to_string().as_bytes(),
+                Some(&engine),
+                &[],
+            );
             assert_eq!(out.code, want, "{user}: {command}: {}", out.err);
         }
     }

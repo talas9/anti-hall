@@ -570,7 +570,13 @@ pub fn explain_descriptor(key: &str, env: &crate::reqenv::RequestEnv) -> Option<
             json!({"layer": layer, "state": state, "value": v})
         })
         .collect();
-    let source = rows.iter().find(|r| r.get("state") == Some(&json!(state_name(0)))).and_then(|r| r.get("layer")).and_then(Json::as_str).unwrap_or(defaults::text("layers.descriptor_source_other")).to_string();
+    let source = rows
+        .iter()
+        .find(|r| r.get("state") == Some(&json!(state_name(0))))
+        .and_then(|r| r.get("layer"))
+        .and_then(Json::as_str)
+        .unwrap_or(defaults::text("layers.descriptor_source_other"))
+        .to_string();
     Some(json!({"key": key, "value": eff, "source": source, "descriptor": e.key, "layers": rows, "refused": Json::Null}))
 }
 
@@ -726,23 +732,25 @@ mod owner_schema;
 pub(crate) fn flatten(path: &Path, prefix: &str, t: &toml::Table, out: &mut BTreeMap<String, Json>) -> Result<(), ConfigError> {
     let mut values = BTreeMap::new();
     let mut schema = |key: &str| {
-        defaults::get(key).map(|e| {
-            Ok(owner_schema::Schema {
-                value: toml::Value::try_from(e.value.to_json()).map_err(|e| e.to_string())?,
-                min: e.min,
-                max: e.max,
-                locked: locked(key),
+        defaults::get(key)
+            .map(|e| {
+                Ok(owner_schema::Schema {
+                    value: toml::Value::try_from(e.value.to_json()).map_err(|e| e.to_string())?,
+                    min: e.min,
+                    max: e.max,
+                    locked: locked(key),
+                })
             })
-        }).transpose()
+            .transpose()
     };
     owner_schema::flatten(prefix, t, &mut values, &mut schema, &defaults::list("config.retired_keys")).map_err(|e| {
         let path = path.to_path_buf();
         match e {
             owner_schema::Error::Unknown(key) => ConfigError::UnknownKey { path, key },
             owner_schema::Error::Locked(key) => ConfigError::Locked { path, key },
-            owner_schema::Error::Type { key, expected, found } => ConfigError::Type {
-                path, key, expected: defaults::text(expected.message_key()), found: defaults::text(found.message_key()),
-            },
+            owner_schema::Error::Type { key, expected, found } => {
+                ConfigError::Type { path, key, expected: defaults::text(expected.message_key()), found: defaults::text(found.message_key()) }
+            }
             owner_schema::Error::Range { key, value, min, max } => ConfigError::Range { path, key, value, min, max },
             owner_schema::Error::Unsupported(key) => ConfigError::Unsupported { path, key },
             owner_schema::Error::Schema(message) => ConfigError::Parse { path, message },

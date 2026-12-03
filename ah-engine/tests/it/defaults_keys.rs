@@ -285,7 +285,8 @@ fn every_key_the_source_reads_is_shipped_and_every_shipped_key_is_read() {
     .collect();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
     let manifest = ah_engine::defaults::Manifest::load(&root).unwrap();
-    let pristine_text: String = manifest.shipped_files()
+    let pristine_text: String = manifest
+        .shipped_files()
         .filter(|name| !name.contains('/') && name.ends_with(".toml"))
         .map(|name| String::from_utf8(manifest.verified_twin(name).unwrap()).unwrap())
         .collect();

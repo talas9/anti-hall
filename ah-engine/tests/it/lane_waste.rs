@@ -635,7 +635,6 @@ fn the_worker_text_and_the_wait_guard_share_one_limit() {
     assert!(block.contains("timeout 240 gh pr checks --watch") && block.contains("wake me when done"), "guard text: {block}");
 }
 
-
 // ---- cache-ttl-wait-guard (GH #884) -----------------------------------------------------------------------------------
 
 /// One tool call of `tool` with `input` from the caller `who`, judged by cache-ttl-wait-guard.
@@ -730,7 +729,10 @@ fn a_tool_deadline_over_the_limit_is_ordered_for_monitor_and_task_output() {
 fn the_engine_wake_watch_monitor_is_exempt_and_every_other_long_monitor_is_still_ordered() {
     let cfg = |k: &str| ah_engine::defaults::text(k).to_string();
     let timeout = ah_engine::defaults::num("agent_tracker.wake_timeout_ms");
-    assert!(timeout > ah_engine::defaults::num("cache_wait.limit_s") * 1000, "the re-arm timeout is past the cache limit: the exemption is what reconciles them");
+    assert!(
+        timeout > ah_engine::defaults::num("cache_wait.limit_s") * 1000,
+        "the re-arm timeout is past the cache limit: the exemption is what reconciles them"
+    );
     let ordered = |cmd: &str| {
         let (code, out, err) = cache_guard("Monitor", json!({"command": cmd, "timeout_ms": timeout}), "main", &[]);
         assert_eq!(code, 0, "{cmd}: never a block: {out}{err}");
@@ -746,8 +748,8 @@ fn the_engine_wake_watch_monitor_is_exempt_and_every_other_long_monitor_is_still
         "tail -f build.log",
         "~/.anti-hall/ah-engine/bin/ah-engine agents status --json", // the engine binary, not the watcher verb
         "~/.anti-hall/ah-engine/bin/ah-engine agents wake-watch --auto; sleep 1800", // the watcher plus a real wait
-        "echo agents wake-watch --auto",                                               // only mentions it
-        "~/.anti-hall/ah-engine/bin/ah-engine agents wake-watch extra",               // a non-option word after the verb
+        "echo agents wake-watch --auto",                             // only mentions it
+        "~/.anti-hall/ah-engine/bin/ah-engine agents wake-watch extra", // a non-option word after the verb
         // review P1-1: a wrapper, an assignment, a substitution, a chain, a pipe, a background or another redirection hides a wait
         "TOKEN=$(sleep 1800) ah-engine agents wake-watch",
         "flock -w 1800 x ah-engine agents wake-watch",

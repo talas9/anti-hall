@@ -864,7 +864,9 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
                     if command_start && w.trim_start_matches('(') == "case" && cases.last().is_none_or(|phase| *phase == CasePhase::Body) {
                         cases.push(CasePhase::Head);
                     } else if cases.last() == Some(&CasePhase::Head) && w == "in" {
-                        if let Some(phase) = cases.last_mut() { *phase = CasePhase::Pattern; }
+                        if let Some(phase) = cases.last_mut() {
+                            *phase = CasePhase::Pattern;
+                        }
                         pattern_parens = 0;
                         pattern_params = 0;
                         case_pattern_start = true;
@@ -873,7 +875,10 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
                     }
                 }
                 // A pattern word cannot open a reserved-word command (including an alternative named esac).
-                command_start = case_pattern_start || cases.last() != Some(&CasePhase::Pattern) && syntax && ((command_start && cfg.cmd_keyword_prefixes.contains(&w)) || matches!(w.as_str(), "(" | "{"));
+                command_start = case_pattern_start
+                    || cases.last() != Some(&CasePhase::Pattern)
+                        && syntax
+                        && ((command_start && cfg.cmd_keyword_prefixes.contains(&w)) || matches!(w.as_str(), "(" | "{"));
                 if brace && cfg.brace_cap > 0 {
                     for (k, w) in braces(&w, cfg.brace_cap).into_iter().enumerate() {
                         toks.push(Tok::Word(w, live, if k == 0 { r.clone() } else { String::new() }, exp));
@@ -1040,7 +1045,9 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
                 toks.push(Tok::Sep(if c == ';' { ";" } else { "\n" }));
                 command_start = true;
                 if c == ';' && matches!(next, Some(';' | '&')) && cases.last() == Some(&CasePhase::Body) {
-                    if let Some(phase) = cases.last_mut() { *phase = CasePhase::Pattern; }
+                    if let Some(phase) = cases.last_mut() {
+                        *phase = CasePhase::Pattern;
+                    }
                     pattern_parens = 0;
                     pattern_params = 0;
                 }
@@ -1099,7 +1106,9 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
             ')' if cases.last() == Some(&CasePhase::Pattern) && pattern_parens == 0 && pattern_params == 0 => {
                 flush!();
                 toks.push(Tok::Sep(")"));
-                if let Some(phase) = cases.last_mut() { *phase = CasePhase::Body; }
+                if let Some(phase) = cases.last_mut() {
+                    *phase = CasePhase::Body;
+                }
                 command_start = true;
                 i += 1;
             }
@@ -1132,7 +1141,9 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
                 if c == '{' && (i == 0 || cs[i - 1] != '$') {
                     brace = true;
                 }
-                if arith == 0 && let Some(h) = heredoc_at(&cs, i) {
+                if arith == 0
+                    && let Some(h) = heredoc_at(&cs, i)
+                {
                     pending.push(h);
                 }
                 cur.push(c);
@@ -1420,10 +1431,16 @@ fn fold(s: &str) -> String {
 }
 
 fn class_of_letter(r: &WrapperRow, c: char) -> Option<OptClass> {
-    [(&r.short_flag, OptClass::Flag), (&r.short_req, OptClass::Req), (&r.short_opt, OptClass::Opt), (&r.short_split, OptClass::Split), (&r.short_amb, OptClass::Amb)]
-        .iter()
-        .find(|(s, _)| s.contains(c))
-        .map(|(_, k)| *k)
+    [
+        (&r.short_flag, OptClass::Flag),
+        (&r.short_req, OptClass::Req),
+        (&r.short_opt, OptClass::Opt),
+        (&r.short_split, OptClass::Split),
+        (&r.short_amb, OptClass::Amb),
+    ]
+    .iter()
+    .find(|(s, _)| s.contains(c))
+    .map(|(_, k)| *k)
 }
 
 fn long_names(r: &WrapperRow) -> [(&Vec<String>, OptClass); 5] {
@@ -1484,7 +1501,11 @@ impl Walk<'_> {
         if self.stop_at_split && !st.acc.splits.is_empty() {
             return Nest::No;
         }
-        let Some(n) = self.ws.get(idx).map(|w| fold(base(w.text))).filter(|n| idx + 1 < self.ws.len() && self.wrappers.map_or_else(|| self.g.rows.contains_key(n), |names| names.iter().any(|name| name.eq_ignore_ascii_case(n)))) else { return Nest::No };
+        let Some(n) = self.ws.get(idx).map(|w| fold(base(w.text))).filter(|n| {
+            idx + 1 < self.ws.len() && self.wrappers.map_or_else(|| self.g.rows.contains_key(n), |names| names.iter().any(|name| name.eq_ignore_ascii_case(n)))
+        }) else {
+            return Nest::No;
+        };
         if st.acc.chain.len() >= self.g.max_depth {
             self.overflow = true;
             return Nest::Stop;
@@ -1796,7 +1817,15 @@ pub fn wrapper_option_end_in(ws: &[Word], i: usize, g: &Grammar, wrappers: Optio
 }
 
 // Deny scanners retain configured no-value replacement readings; the public option parser stays canonical.
-fn wrapper_option_end_with(ws: &[Word], i: usize, g: &Grammar, wrappers: Option<&[String]>, stop_at_split: bool, split_append: &[String], deny_optional: bool) -> Parsed {
+fn wrapper_option_end_with(
+    ws: &[Word],
+    i: usize,
+    g: &Grammar,
+    wrappers: Option<&[String]>,
+    stop_at_split: bool,
+    split_append: &[String],
+    deny_optional: bool,
+) -> Parsed {
     let Some(first) = ws.get(i) else { return Parsed::default() };
     if i + 1 >= ws.len() {
         return Parsed::default();
@@ -2252,21 +2281,29 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
             return;
         }
         // gh <pr|issue|release> ...: the value words of the text options are data
-        if !cfg.text_verb.is_empty() && let Some(v) = group.iter().position(|(w, ..)| base(w) == cfg.text_verb) {
+        if !cfg.text_verb.is_empty()
+            && let Some(v) = group.iter().position(|(w, ..)| base(w) == cfg.text_verb)
+        {
             let sub = group[v + 1..].iter().map(|(w, ..)| w.as_str()).find(|w| cfg.text_subs.iter().any(|s| s == w) || *w == "api");
             if sub.is_some_and(|s| s != "api") {
                 let mut k = v + 1;
                 while k < group.len() {
                     let w = group[k].0.clone();
                     if cfg.text_opts.contains(&w) {
-                        if let Some(val) = group.get_mut(k + 1) && !val.1 && !val.0.is_empty() {
+                        if let Some(val) = group.get_mut(k + 1)
+                            && !val.1
+                            && !val.0.is_empty()
+                        {
                             val.0.clear();
                             *stripped = true;
                         }
                         k += 2;
                         continue;
                     }
-                    if let Some(o) = cfg.text_opts.iter().find(|o| o.starts_with("--") && w.starts_with(&format!("{o}="))) && !group[k].1 && w.len() > o.len() + 1 {
+                    if let Some(o) = cfg.text_opts.iter().find(|o| o.starts_with("--") && w.starts_with(&format!("{o}=")))
+                        && !group[k].1
+                        && w.len() > o.len() + 1
+                    {
                         group[k].0 = format!("{o}=");
                         *stripped = true;
                     }
@@ -2402,10 +2439,48 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
         }
     }
     emit(&mut group, &mut text, &mut stripped, &mut git_unknown, &mut nested, &mut found);
-    let Found { cmds, shell_code, gh_unknown, unknown_cmds, scripts, cds, opt_skips, wrapper_unsure, wrapper_reads, wrapper_splits, wrapper_split_amb, command_reads, wrapper_forks, script_reads } = found;
+    let Found {
+        cmds,
+        shell_code,
+        gh_unknown,
+        unknown_cmds,
+        scripts,
+        cds,
+        opt_skips,
+        wrapper_unsure,
+        wrapper_reads,
+        wrapper_splits,
+        wrapper_split_amb,
+        command_reads,
+        wrapper_forks,
+        script_reads,
+    } = found;
     nested.extend(wrapper_splits.iter().cloned());
     let wrapper_unsure = wrapper_unsure || wrapper_splits.iter().any(|code| split(code, cfg).is_none());
-    Some((Normalised { text, stripped, git_unknown, extra, gh_unknown, unknown_cmds, scripts, cds, opt_skips, cmds, shell_code, wrapper_unsure, wrapper_reads, wrapper_splits, wrapper_split_amb, command_reads, wrapper_forks, wrapper_scripts: Vec::new(), script_reads }, nested))
+    Some((
+        Normalised {
+            text,
+            stripped,
+            git_unknown,
+            extra,
+            gh_unknown,
+            unknown_cmds,
+            scripts,
+            cds,
+            opt_skips,
+            cmds,
+            shell_code,
+            wrapper_unsure,
+            wrapper_reads,
+            wrapper_splits,
+            wrapper_split_amb,
+            command_reads,
+            wrapper_forks,
+            wrapper_scripts: Vec::new(),
+            script_reads,
+        },
+        nested,
+    ))
 }
 
 #[cfg(test)]
@@ -2912,13 +2987,17 @@ mod tests {
         let mut cfg = cfg();
         cfg.cmd_wrappers = vec!["wrap".into()];
         cfg.wrapper_grammar = Some(std::sync::Arc::new(Grammar {
-            rows: [("wrap".to_string(), WrapperRow {
-                short_req: "Ii".into(),
-                repl: vec!["I".into(), "i".into()],
-                repl_optional: "i".into(),
-                repl_default: "{}".into(),
-                ..WrapperRow::default()
-            })].into(),
+            rows: [(
+                "wrap".to_string(),
+                WrapperRow {
+                    short_req: "Ii".into(),
+                    repl: vec!["I".into(), "i".into()],
+                    repl_optional: "i".into(),
+                    repl_default: "{}".into(),
+                    ..WrapperRow::default()
+                },
+            )]
+            .into(),
             max_cands: 4,
             max_depth: 8,
         }));
@@ -2947,7 +3026,8 @@ mod tests {
                 ("priv".into(), WrapperRow { privileged: true, ..WrapperRow::default() }),
                 ("plain".into(), WrapperRow::default()),
                 ("split".into(), WrapperRow { short_split: "S".into(), ..WrapperRow::default() }),
-            ].into(),
+            ]
+            .into(),
             max_cands: 4,
             max_depth: 8,
         }));
@@ -2983,11 +3063,7 @@ mod tests {
     #[test]
     fn wrapper_later_candidates_keep_script_and_devswarm_reads() {
         let mut cfg = cfg();
-        cfg.wrapper_grammar = Some(std::sync::Arc::new(Grammar {
-            rows: [("sudo".to_string(), WrapperRow::default())].into(),
-            max_cands: 8,
-            max_depth: 8,
-        }));
+        cfg.wrapper_grammar = Some(std::sync::Arc::new(Grammar { rows: [("sudo".to_string(), WrapperRow::default())].into(), max_cands: 8, max_depth: 8 }));
         let script = normalise("sudo --mystery ignored bash heavy.sh", &cfg).unwrap();
         assert!(script.scripts.iter().any(|path| path == "heavy.sh"));
         assert!(script.script_reads.iter().any(|read| read == "bash heavy.sh"));

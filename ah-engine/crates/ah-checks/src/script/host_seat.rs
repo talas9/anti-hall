@@ -152,7 +152,9 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set("harnessGuards", Function::new(c.clone(), harness_guards)?)?;
     h.set(
         "harnessInWorkspace",
-        Function::new(c.clone(), |path: String| -> rquickjs::Result<bool> { with_settings(|st| crate::harness::detect::for_request_static_current(&st.env).in_workspace(&path)) })?,
+        Function::new(c.clone(), |path: String| -> rquickjs::Result<bool> {
+            with_settings(|st| crate::harness::detect::for_request_static_current(&st.env).in_workspace(&path))
+        })?,
     )?;
     h.set("fileExec", Function::new(c.clone(), |rel: String| -> rquickjs::Result<bool> { Ok(exec_bit(&rel)) })?)?;
     Ok(())
@@ -180,7 +182,12 @@ mod tests {
         impl Runner for Scripted {
             fn run(&self, _: &RunSpec) -> RunResult {
                 self.0.set(self.0.get() + 1);
-                RunResult { ok: true, status: Some(0), stdout: r#"{"ok":true,"result":{"worktree":{"id":"r::/w","projectId":"github:o/r","parentWorktreeId":"wt-parent"}}}"#.into(), ..RunResult::default() }
+                RunResult {
+                    ok: true,
+                    status: Some(0),
+                    stdout: r#"{"ok":true,"result":{"worktree":{"id":"r::/w","projectId":"github:o/r","parentWorktreeId":"wt-parent"}}}"#.into(),
+                    ..RunResult::default()
+                }
             }
         }
         crate::defaults::init().unwrap();
@@ -190,7 +197,9 @@ mod tests {
         let mut live = (*crate::harness::load::current()).clone();
         live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.active = true;
         let env: std::collections::HashMap<String, String> =
-            [("ORCA_AGENT_SESSION_ID", "s-1"), ("PATH", bindir.to_str().unwrap()), ("HOME", "/nonexistent-home")].map(|(k, v)| (k.to_string(), v.to_string())).into();
+            [("ORCA_AGENT_SESSION_ID", "s-1"), ("PATH", bindir.to_str().unwrap()), ("HOME", "/nonexistent-home")]
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .into();
         let runner = Scripted(Default::default());
         reset_call();
         // guards() and inWorkspace() first: the static path, no op
@@ -221,7 +230,9 @@ mod tests {
         let mut live = (*crate::harness::load::current()).clone();
         live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.active = true;
         let env: std::collections::HashMap<String, String> =
-            [("ORCA_AGENT_SESSION_ID", "s-1"), ("PATH", bindir.to_str().unwrap()), ("HOME", "/nonexistent-home")].map(|(k, v)| (k.to_string(), v.to_string())).into();
+            [("ORCA_AGENT_SESSION_ID", "s-1"), ("PATH", bindir.to_str().unwrap()), ("HOME", "/nonexistent-home")]
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .into();
         let guards = crate::harness::detect::for_request_static(&live, &env).guards;
         assert!(guards.contains_key("consuming_read_safe_flags") && guards.contains_key("cli_verbs"));
         let table = [
@@ -296,7 +307,8 @@ mod tests {
         let ds = &reg.get("devswarm").unwrap().file.guards;
         assert!(ds.get("cli_verbs").is_some_and(|v| v.iter().any(|x| x == "hivecontrol")));
         // ...so the generic matcher skips a DevSwarm command here (its cli verb is not in orca's cli_verbs): the mainFlow skip is proven by the null
-        let skipped = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": ["hivecontrol workspace message-parent --body x"], "rules": guards})).expect("answered");
+        let skipped = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": ["hivecontrol workspace message-parent --body x"], "rules": guards}))
+            .expect("answered");
         assert!(skipped[0].is_null(), "{}", skipped[0]);
     }
 
@@ -525,7 +537,7 @@ mod tests {
     /// table's: all on a table of the test's own, given to both parsers.
     #[test]
     fn the_wrapper_option_grammar_prefers_an_exact_name_and_forks_on_an_ambiguous_prefix() {
-        use crate::dispatch::shellwords::{Grammar, WrapperRow, Word, wrapper_option_end};
+        use crate::dispatch::shellwords::{Grammar, Word, WrapperRow, wrapper_option_end};
         crate::defaults::init().unwrap();
         let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let row = WrapperRow {
@@ -567,7 +579,8 @@ mod tests {
                 json!({"words": w.iter().map(|x| &x.0).collect::<Vec<_>>(), "raws": w.iter().map(|x| &x.1).collect::<Vec<_>>(), "i": 0})
             })
             .collect();
-        let js = crate::script::call_fn("command", "wrapperGrammarCases", &json!({"rows": js_rows, "grammar": table, "max": 2, "maxDepth": 8})).expect("answered");
+        let js =
+            crate::script::call_fn("command", "wrapperGrammarCases", &json!({"rows": js_rows, "grammar": table, "max": 2, "maxDepth": 8})).expect("answered");
         for (n, (cmd, want)) in rows.iter().enumerate() {
             assert_eq!(wg_sum(&rust[n]), *want, "rust: {cmd}");
             assert_eq!(js[n], rust[n], "the script and Rust read `{cmd}` differently");
@@ -605,11 +618,14 @@ mod tests {
             ("flock -c 'git status' /tmp/l sudo -u bob", "4 o=-c@2 p=3 s='git status'"),
             ("flock /tmp/l -c 'git status' sudo -u bob", "4 o=-c@3 p=1 s='git status'"),
         ];
-        let rust: Vec<Value> = rows.iter().map(|(command, _)| {
-            let words = wg_words(command);
-            let words: Vec<Word> = words.iter().map(|(text, raw)| Word { text, raw }).collect();
-            wg_json(&wrapper_option_end_in(&words, 0, &grammar, Some(&names), true, &append))
-        }).collect();
+        let rust: Vec<Value> = rows
+            .iter()
+            .map(|(command, _)| {
+                let words = wg_words(command);
+                let words: Vec<Word> = words.iter().map(|(text, raw)| Word { text, raw }).collect();
+                wg_json(&wrapper_option_end_in(&words, 0, &grammar, Some(&names), true, &append))
+            })
+            .collect();
         let js_rows: Vec<Value> = rows.iter().map(|(command, _)| {
             let words = wg_words(command);
             json!({"words": words.iter().map(|w| &w.0).collect::<Vec<_>>(), "raws": words.iter().map(|w| &w.1).collect::<Vec<_>>(), "i": 0, "wrappers": names, "stopAtSplit": true})
@@ -642,12 +658,7 @@ mod tests {
             ("PATH".to_string(), "/usr/bin:/bin".to_string()),
         ]));
         let decide = |command: &str| crate::capcore::capacity_decide_in(&json!({"tool_name": "Bash", "tool_input": {"command": command}}), &env);
-        for command in [
-            "for f in a b; do echo $f; done",
-            "if true; then ls; fi",
-            "if true; then zzalias920; fi",
-            "case x in x) echo x;; esac",
-        ] {
+        for command in ["for f in a b; do echo $f; done", "if true; then ls; fi", "if true; then zzalias920; fi", "case x in x) echo x;; esac"] {
             assert!(decide(command).rule.is_none(), "control syntax: {command}");
         }
         for command in [
@@ -721,16 +732,16 @@ mod tests {
             ("PATH".to_string(), "/usr/bin:/bin".to_string()),
         ]));
         let decide = |command: &str| crate::capcore::capacity_decide_in(&json!({"tool_name": "Bash", "tool_input": {"command": command}}), &env);
-        let pairs = [
-            ("touch x", "env -S 'touch' x"),
-            ("git log --output=/tmp/x", "env -S 'git log' --output=/tmp/x"),
-        ];
-        let results: Vec<_> = pairs.into_iter().map(|(inner, wrapped)| {
-            let direct = decide(inner);
-            let split = decide(wrapped);
-            println!("capacity {inner:?}: rule={:?} via={:?}; {wrapped:?}: rule={:?} via={:?}", direct.rule, direct.via, split.rule, split.via);
-            (inner, wrapped, direct.rule.is_none(), split.rule.is_none())
-        }).collect();
+        let pairs = [("touch x", "env -S 'touch' x"), ("git log --output=/tmp/x", "env -S 'git log' --output=/tmp/x")];
+        let results: Vec<_> = pairs
+            .into_iter()
+            .map(|(inner, wrapped)| {
+                let direct = decide(inner);
+                let split = decide(wrapped);
+                println!("capacity {inner:?}: rule={:?} via={:?}; {wrapped:?}: rule={:?} via={:?}", direct.rule, direct.via, split.rule, split.via);
+                (inner, wrapped, direct.rule.is_none(), split.rule.is_none())
+            })
+            .collect();
         for (inner, wrapped, direct, split) in results {
             assert_eq!(direct, split, "{wrapped} must inherit {inner}");
         }
@@ -743,14 +754,8 @@ mod tests {
             ("HOME".to_string(), "/nonexistent-home".to_string()),
             ("PATH".to_string(), "/usr/bin:/bin".to_string()),
         ]));
-        for command in [
-            "sudo rm -rf x",
-            "sudo --mystery ls touch x",
-            "env -S 'sudo' -u bob touch x",
-            "doas touch x",
-            "timeout 5 sudo touch x",
-            "sudo touch x",
-        ] {
+        for command in ["sudo rm -rf x", "sudo --mystery ls touch x", "env -S 'sudo' -u bob touch x", "doas touch x", "timeout 5 sudo touch x", "sudo touch x"]
+        {
             let decision = crate::capcore::capacity_decide_in(&json!({"tool_name": "Bash", "tool_input": {"command": command}}), &env);
             assert!(decision.rule.is_some(), "privileged capacity hold: {command}");
         }
@@ -766,11 +771,9 @@ mod tests {
         let fixtures = crate::repo::root().join("tests/fixtures/capacity_scripts");
         let decide = |command: &str| crate::capcore::capacity_decide_in(&json!({"tool_name": "Bash", "tool_input": {"command": command}}), &env);
         let clean = fixtures.join("clean.sh");
-        for command in [
-            format!("cd '{}' && env -S ./clean.sh", fixtures.display()),
-            format!("env -S '{}'", clean.display()),
-            format!("env -S 'bash {}'", clean.display()),
-        ] {
+        for command in
+            [format!("cd '{}' && env -S ./clean.sh", fixtures.display()), format!("env -S '{}'", clean.display()), format!("env -S 'bash {}'", clean.display())]
+        {
             assert!(decide(&command).rule.is_none(), "readable script: {command}");
         }
         for command in [
@@ -788,7 +791,7 @@ mod tests {
     /// forks are bounded by the cap before they are explored.
     #[test]
     fn the_wrapper_option_grammar_follows_an_overlay_table_for_post_operand_prefixes_the_replacement_fallback_and_the_bounds() {
-        use crate::dispatch::shellwords::{Grammar, WrapperRow, Word, wrapper_option_end};
+        use crate::dispatch::shellwords::{Grammar, Word, WrapperRow, wrapper_option_end};
         crate::defaults::init().unwrap();
         let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let tool = WrapperRow {
@@ -855,7 +858,8 @@ mod tests {
                 json!({"words": w.iter().map(|x| &x.0).collect::<Vec<_>>(), "raws": w.iter().map(|x| &x.1).collect::<Vec<_>>(), "i": 0})
             })
             .collect();
-        let js = crate::script::call_fn("command", "wrapperGrammarCases", &json!({"rows": js_rows, "grammar": table, "max": 2, "maxDepth": 2})).expect("answered");
+        let js =
+            crate::script::call_fn("command", "wrapperGrammarCases", &json!({"rows": js_rows, "grammar": table, "max": 2, "maxDepth": 2})).expect("answered");
         for (n, (cmd, want)) in rows.iter().enumerate() {
             assert_eq!(wg_sum(&rust[n]), *want, "rust: {cmd}");
             assert_eq!(js[n], rust[n], "the script and Rust read `{cmd}` differently");
