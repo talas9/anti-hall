@@ -139,7 +139,7 @@ fn the_request_resolver_matches_todays_role_and_resolves_orca_only_when_active()
     use ah_engine::reqenv::RequestEnv;
     ah_engine::init();
     defaults::init().unwrap();
-    let mut reg = ah_engine::harness::load::load_from(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"), None);
+    let reg = ah_engine::harness::load::load_from(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"), None);
     let role_of = |pairs: &[(&str, &str)]| ah_engine::roles::role_from_env(&RequestEnv::from_pairs(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string()))));
     let child = [("DEVSWARM_BUILDER_ID", "b-1"), ("DEVSWARM_REPO_ID", "r-1"), ("DEVSWARM_SOURCE_BRANCH", "feat/x"), ("DEVSWARM_BUILDER_TERMINAL_ID", "t-1")];
     let primary = [("DEVSWARM_BUILDER_ID", "b-0"), ("DEVSWARM_REPO_ID", "r-1"), ("DEVSWARM_SOURCE_BRANCH", "")];
@@ -163,8 +163,7 @@ fn the_request_resolver_matches_todays_role_and_resolves_orca_only_when_active()
     assert_eq!(for_request(&reg, &request_env(&[("ANTIHALL_HARNESS", "devswarm"), ("DISABLE_ANTIHALL_DEVSWARM", "1")])).name, None);
     assert_eq!(for_request(&reg, &request_env(&[("ANTIHALL_HARNESS", "none"), ("DEVSWARM_SOURCE_BRANCH", "b")])).name, None, "none = core only");
 
-    // an inactive Orca chat: auto finds nothing; active, the same environment resolves to it
-    reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.active = false;
+    // an Orca chat: orca.toml ships inactive, so auto finds nothing; active, the same environment resolves to it
     let orca_env = request_env(&[("ORCA_AGENT_SESSION_ID", "s-1"), ("ORCA_STRUCTURED_SESSION", "1"), ("ORCA_ENVIRONMENT", "")]);
     assert_eq!(for_request(&reg, &orca_env).name, None, "inactive orca is never resolved");
     assert_eq!(for_request(&reg, &request_env(&[("ANTIHALL_HARNESS", "orca"), ("ORCA_AGENT_SESSION_ID", "s-1")])).name, None, "naming an inactive harness does not turn it on");
@@ -302,8 +301,6 @@ fn the_native_watch_is_a_destructive_read_that_waits() {
     let row = table.row("msg.watch").expect("msg.watch has a row");
     assert_eq!((row.class, row.wait), (ah_engine::harness::safety::Class::DestructiveRead, true));
     let reg = ah_engine::harness::load::load_from(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"), None);
-    let orca = reg.get("orca").expect("shipped orca loads");
-    assert!(orca.file.harness.active && ah_engine::harness::safety::trusted(orca), "shipped orca is active and trusted");
     assert!(reg.off.is_empty(), "{:?}", reg.off);
     for h in &reg.harnesses {
         assert!(h.rejected.is_none(), "{}: {:?}", h.name, h.rejected);
@@ -318,9 +315,8 @@ fn an_orca_workspace_path_is_recognised_only_while_orca_is_active() {
     use ah_engine::reqenv::RequestEnv;
     ah_engine::init();
     defaults::init().unwrap();
-    let mut reg = (*ah_engine::harness::load::current()).clone();
-    reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.active = false;
-    let mut live = reg.clone();
+    let reg = ah_engine::harness::load::current();
+    let mut live = (*reg).clone();
     live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.active = true;
     let orca = RequestEnv::from_pairs([("ORCA_AGENT_SESSION_ID", "s-1"), ("HOME", "/nonexistent-home")]).to_map();
     let ds = RequestEnv::from_pairs([("DEVSWARM_BUILDER_ID", "b-1"), ("DEVSWARM_SOURCE_BRANCH", "main"), ("HOME", "/nonexistent-home")]).to_map();
