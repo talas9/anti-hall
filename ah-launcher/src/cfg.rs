@@ -86,6 +86,27 @@ impl Settings {
         }
     }
 
+    /// Release-owned install arguments. Older plugins use this launcher's verified defaults mirror.
+    pub fn install_check_args(root: &Path) -> Vec<String> {
+        let release = Cfg::load_why(&root.join(builtin::INSTALL_CHECK_FILE)).unwrap_or_default();
+        release
+            .value("install.doctor_args")
+            .and_then(toml::Value::as_array)
+            .and_then(|args| {
+                args.iter()
+                    .map(|arg| arg.as_str().map(str::to_string))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .filter(|args| !args.is_empty())
+            .unwrap_or_else(|| {
+                builtin::list("install.doctor_args")
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|arg| (*arg).to_string())
+                    .collect()
+            })
+    }
+
     /// Add the doctor's own file (`doctor.*` and `doctor_msg.*` keys) from `dir`.
     pub fn with_doctor(mut self, dir: &Path) -> Settings {
         match Cfg::load_why(&dir.join(builtin::CFG_DOCTOR_FILE)) {

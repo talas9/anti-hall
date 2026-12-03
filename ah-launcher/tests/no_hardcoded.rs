@@ -427,6 +427,21 @@ fn value<'a>(docs: &'a [(&str, toml::Table)], key: &str) -> Option<&'a toml::Val
 
 #[test]
 fn builtin_equals_shipped_defaults() {
+    let release: toml::Table = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../plugins/anti-hall")
+            .join(builtin::INSTALL_CHECK_FILE),
+    )
+    .unwrap()
+    .parse()
+    .unwrap();
+    let args: Vec<&str> = release["install"]["doctor_args"]["value"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    assert_eq!(args, builtin::list("install.doctor_args").unwrap());
     let docs = [
         ("engine.toml", shipped("engine.toml")),
         ("routine.toml", shipped("routine.toml")),

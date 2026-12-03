@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const ENGINE: &str = "#!/bin/sh\n[ \"$1\" = version ] && echo 3.0.0\nexit 0\n";
+const ENGINE: &str = "#!/bin/sh\n[ \"$1\" = doctor ] && { [ \"$2\" = --install-check ]; exit $?; }\n[ \"$1\" = version ] && echo 3.0.0\nexit 0\n";
 const BAD_HOOK: &str = "#!/bin/sh\necho 'self-test refused'\nexit 1\n";
 
 fn exe(p: &Path, body: &[u8]) {
@@ -90,6 +90,7 @@ fn setup(tag: &str) -> (Env, PathBuf, PathBuf, Vec<u8>) {
 #[test]
 fn a_good_thin_client_in_the_archive_replaces_the_installed_one_and_the_old_is_kept() {
     let (e, engine, hook, real) = setup("uh-good");
+    e.set("install.doctor_args", "[\"doctor\", \"--check\"]");
     let mut newhook = real.clone();
     newhook.extend_from_slice(b"\n"); // a different file that is still the real program
     let (tgz, sha) = archive(&e, &newhook);
@@ -428,6 +429,10 @@ fn live_release_drops_old_files_and_preserves_owner_edits() {
         std::fs::create_dir_all(old.join("engine/logic/lib")).unwrap();
         std::fs::create_dir_all(old.join("engine/defaults")).unwrap();
         std::fs::write(old.join("engine/logic/lib/dropped.js"), "old").unwrap();
+        std::fs::create_dir_all(old.join("engine/logic/replaced")).unwrap();
+        std::fs::write(old.join("engine/logic/replaced/user.txt"), "user content").unwrap();
+        std::os::unix::fs::symlink("dropped.js", old.join("engine/logic/lib/user-link.js"))
+            .unwrap();
         std::fs::write(old.join("engine/defaults/owner.toml"), "owner edit").unwrap();
         std::fs::write(old.join("web.toml"), "owner web").unwrap();
         std::fs::create_dir_all(old.join("engine/defaults.pristine")).unwrap();
@@ -486,6 +491,7 @@ fn live_release_drops_old_files_and_preserves_owner_edits() {
         std::fs::write(src.join("engine/defaults/index.toml"), "release index").unwrap();
         std::fs::write(src.join("engine/defaults/unchanged.toml"), "new release").unwrap();
         std::fs::write(src.join("engine/logic/lib/current.js"), "current").unwrap();
+        std::fs::write(src.join("engine/logic/replaced"), "new release file").unwrap();
         std::fs::write(src.join("web.toml"), "release web").unwrap();
         std::fs::write(src.join("local-notes.txt"), "release placeholder").unwrap();
         std::fs::write(src.join("engine/logic/local.bak"), "release backup").unwrap();
@@ -523,6 +529,31 @@ fn live_release_drops_old_files_and_preserves_owner_edits() {
         }
         assert_eq!(code, 0, "{out}");
         assert!(!old.join("engine/logic/lib/dropped.js").exists());
+        let retired = e.state.join("retired");
+        let saved = std::fs::read_dir(&retired)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("engine/logic/lib/dropped.js"))
+            .find(|path| path.exists())
+            .expect("dropped bundle file retained outside loadable tree");
+        assert_eq!(std::fs::read_to_string(saved).unwrap(), "old");
+        let saved_dir = std::fs::read_dir(&retired)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("engine/logic/replaced/user.txt"))
+            .find(|path| path.exists())
+            .expect("directory replaced by file is retained");
+        assert_eq!(std::fs::read_to_string(saved_dir).unwrap(), "user content");
+        let saved_link = std::fs::read_dir(&retired)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("engine/logic/lib/user-link.js"))
+            .find(|path| std::fs::symlink_metadata(path).is_ok())
+            .expect("removed symlink is retained");
+        assert_eq!(
+            std::fs::read_link(saved_link).unwrap(),
+            PathBuf::from("dropped.js")
+        );
         assert_eq!(
             std::fs::read_to_string(old.join("engine/logic/lib/current.js")).unwrap(),
             "current"

@@ -1204,6 +1204,46 @@ impl U<'_> {
                 .iter()
                 .any(|p| rel.starts_with(p));
         let new = candidate.join(rel);
+        let destination_meta = match fs::symlink_metadata(&new) {
+            Ok(meta) => Some(meta),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        if owned
+            && (destination_meta.is_none()
+                || (meta.is_dir()
+                    && destination_meta
+                        .as_ref()
+                        .is_some_and(|entry| !entry.is_dir())))
+        {
+            let retired = self
+                .dir
+                .join(self.s.text("routine.retired_dir"))
+                .join(fill(
+                    &self.s.text("routine.retired_name"),
+                    &[
+                        ("ts", &epoch_s().to_string()),
+                        ("label", &self.s.text("updater.retired_label")),
+                    ],
+                ))
+                .join(rel);
+            // The old tree remains available for rollback until activation succeeds.
+            // A unique retired copy also survives later bundle retention cleanup.
+            let mut destination = retired.clone();
+            let mut suffix = 1;
+            while fs::symlink_metadata(&destination).is_ok() {
+                destination = retired.with_file_name(format!(
+                    "{}.{}",
+                    retired.file_name().unwrap_or_default().to_string_lossy(),
+                    suffix
+                ));
+                suffix += 1;
+            }
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            return copy_tree(&old, &destination);
+        }
         if !owned && (!meta.is_dir() || fs::symlink_metadata(&new).is_err()) {
             return self.preserve_owner_entry(installed, candidate, displaced, rel, "");
         }

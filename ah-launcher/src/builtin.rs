@@ -54,6 +54,9 @@ pub const NUMS: &[(&str, u64)] = &[
 ];
 
 pub const STRS: &[(&str, &str)] = &[
+    ("routine.retired_dir", "retired"),
+    ("routine.retired_name", "{ts}-{label}"),
+    ("updater.retired_label", "plugin-update"),
     ("updater.live_deploy_prefix", "launcher-deploy."),
     ("routine.deploys_dir", "deploys"),
     ("updater.pristine_path", "engine/defaults.pristine"),
@@ -439,7 +442,7 @@ pub const LISTS: &[(&str, &[&str])] = &[
             "--yes",
         ],
     ),
-    ("install.doctor_args", &["doctor", "--check"]),
+    ("install.doctor_args", &["doctor", "--install-check"]),
     ("updater.owner_paths", &["engine/defaults", "web.toml"]),
     ("cli.help_flags", &["--help", "-h"]),
     (
@@ -491,6 +494,8 @@ pub const LIST_TABLES: &[(&str, ListTable)] = &[(
 /// How the launcher finds its own settings (the bootstrap that must work before any settings are read): the defaults
 /// directory below the plugin root, the file that marks a plugin root as complete, and the three files the launcher reads.
 pub const CFG_REL_DIR: &str = "engine/defaults";
+/// Generated release verification configuration, matching the engine bootstrap layout.
+pub const INSTALL_CHECK_FILE: &str = "engine/install-check.toml";
 pub const CFG_MARKER_FILE: &str = "index.toml";
 pub const CFG_ENGINE_FILE: &str = "engine.toml";
 pub const CFG_ROUTINE_FILE: &str = "routine.toml";

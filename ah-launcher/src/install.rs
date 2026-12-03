@@ -938,10 +938,10 @@ fn keep_prev(bin: &Path, sfx: &str) -> bool {
     true
 }
 
-/// Run the installed engine's read-only doctor. The process exit code is the health verdict.
+/// Run the installed engine's scoped installation check.
 pub fn verify_install(s: &Settings, engine: &Path, root: &Path, state: &Path, out: &Path) -> bool {
     let mut argv = vec![engine.display().to_string()];
-    argv.extend(s.list("install.doctor_args"));
+    argv.extend(Settings::install_check_args(root));
     let root_env = s.text("env.plugin_root");
     let state_env = s.text("env.dir");
     matches!(
@@ -970,13 +970,38 @@ pub fn restore_saved_binary(
     backup: &Path,
     failed: &Path,
 ) -> std::io::Result<()> {
-    if bin.exists() {
-        fs::rename(bin, failed)?;
+    if !existed {
+        if bin.exists() {
+            fs::rename(bin, failed)?;
+        }
+        return Ok(());
     }
-    if existed {
-        fs::copy(backup, bin)?;
+    // Prepare the replacement beside its destination before touching the live binary.
+    let staged = bin.with_extension(std::process::id().to_string());
+    let mut saved = fs::File::open(backup)?;
+    let mut candidate = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&staged)?;
+    let result = (|| {
+        std::io::copy(&mut saved, &mut candidate)?;
+        candidate.set_permissions(saved.metadata()?.permissions())?;
+        candidate.sync_all()?;
+        if bin.exists() {
+            let mut live = fs::File::open(bin)?;
+            let mut rejected = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(failed)?;
+            std::io::copy(&mut live, &mut rejected)?;
+            rejected.set_permissions(live.metadata()?.permissions())?;
+        }
+        fs::rename(&staged, bin)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(staged); // keep: only our create_new restoration scratch file
     }
-    Ok(())
+    result
 }
 
 /// Removes the scratch directory and the installer lock on every way out.
@@ -1058,6 +1083,23 @@ pub fn platform_triple(s: &Settings, test: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restore_prepares_the_backup_before_replacing_a_live_binary() {
+        let dir = std::env::temp_dir().join(format!("ah-restore-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("engine");
+        let backup = dir.join("saved");
+        let failed = dir.join("failed");
+        fs::write(&bin, "candidate").unwrap();
+        assert!(restore_saved_binary(&bin, true, &backup, &failed).is_err());
+        assert_eq!(fs::read_to_string(&bin).unwrap(), "candidate");
+        fs::write(&backup, "known good").unwrap();
+        restore_saved_binary(&bin, true, &backup, &failed).unwrap();
+        assert_eq!(fs::read_to_string(&bin).unwrap(), "known good");
+        assert_eq!(fs::read_to_string(&failed).unwrap(), "candidate");
+        assert!(!bin.with_extension(std::process::id().to_string()).exists());
+    }
 
     #[test]
     fn arguments() {
