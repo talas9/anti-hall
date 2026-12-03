@@ -314,6 +314,12 @@ fn the_classifier_tells_visible_from_invisible_channels() {
 #[test]
 fn both_defaults_dirs_hold_the_same_ratchet_file() {
     let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine");
-    let read = |dir: &str| std::fs::read_to_string(d.join(dir).join("channel_ratchet.toml")).unwrap();
+    let read = |dir: &str| {
+        if dir == "defaults.pristine" {
+            String::from_utf8(crate::common::pristine_bytes(d.parent().unwrap(), "channel_ratchet.toml")).unwrap()
+        } else {
+            std::fs::read_to_string(d.join(dir).join("channel_ratchet.toml")).unwrap()
+        }
+    };
     assert_eq!(read("defaults"), read("defaults.pristine"), "defaults/ and defaults.pristine/ must carry the identical channel_ratchet.toml");
 }

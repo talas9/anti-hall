@@ -521,7 +521,7 @@ fn both_defaults_copies_are_byte_identical() {
     for f in ["engine.toml", "messages.toml", "dispatch.toml"] {
         assert_eq!(
             fs::read(base.join("defaults").join(f)).unwrap(),
-            fs::read(base.join("defaults.pristine").join(f)).unwrap(),
+            ah_core::defaults::Manifest::load(base.parent().unwrap()).unwrap().verified_twin(f).unwrap(),
             "{f}"
         );
     }

@@ -37,6 +37,17 @@ pub fn cfg() -> toml::Table {
 /// pristine defaults) each setting named in harness.toml `[absent] settings` gets an empty list, so a machine that has the app
 /// installed behaves like one that has not.
 fn absent_machine_locations(plugin: &Path, cfg: &toml::Table) {
+    // These fixtures tune both copies. Decode bundled entries before editing their bytes.
+    let manifest = ah_engine::defaults::Manifest::load(plugin).unwrap();
+    for relative in ah_engine::defaults::bundle::read(plugin).keys() {
+        let bytes = manifest.verified_twin(relative).unwrap();
+        let path = plugin.join(ah_engine::bootstrap::PRISTINE_DIR).join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    for path in ah_engine::defaults::bundle::paths(plugin) {
+        fs::remove_file(path).unwrap();
+    }
     for key in cfg_list(cfg, "absent", "settings") {
         let header = format!("[{key}]");
         let mut patched = 0;

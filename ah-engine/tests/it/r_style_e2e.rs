@@ -76,7 +76,7 @@ impl Rig {
         copy_tree(&self.plugin, &copy);
         for tree in ["defaults", "defaults.pristine"] {
             let f = copy.join("engine").join(tree).join("reply_length.toml");
-            let body = std::fs::read_to_string(&f).unwrap();
+            let body = crate::common::defaults_text(&copy, tree, "reply_length.toml");
             assert!(body.contains("value = \"block\"\n\n[reply_length.marker]"), "the form default is where the test expects it");
             std::fs::write(&f, body.replace("value = \"block\"\n\n[reply_length.marker]", "value = \"note\"\n\n[reply_length.marker]")).unwrap();
         }

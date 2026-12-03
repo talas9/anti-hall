@@ -1220,6 +1220,18 @@ mod tests {
                 std::fs::copy(&p, &q).unwrap();
             }
         }
+        if from.file_name().is_some_and(|name| name == "defaults.pristine") {
+            let source_root = from.parent().unwrap().parent().unwrap();
+            for (relative, bytes) in super::super::bundle::read(source_root) {
+                let path = to.join(relative);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, bytes).unwrap();
+            }
+            let target_root = to.parent().unwrap().parent().unwrap();
+            for path in super::super::bundle::paths(target_root) {
+                std::fs::remove_file(path).unwrap();
+            }
+        }
     }
 
     /// A copy of the repository plugin's `engine/defaults/` and `hooks/` fallback lists under a fresh temporary root,

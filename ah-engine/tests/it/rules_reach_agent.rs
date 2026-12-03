@@ -12,7 +12,11 @@ fn both(file: &str, key: &str) -> Vec<(&'static str, toml::Value)> {
     ["defaults", "defaults.pristine"]
         .iter()
         .map(|d| {
-            let text = std::fs::read_to_string(engine_dir().join(d).join(file)).unwrap_or_else(|e| panic!("{d}/{file}: {e}"));
+            let text = if *d == "defaults.pristine" {
+                String::from_utf8(crate::common::pristine_bytes(engine_dir().parent().unwrap(), file)).unwrap()
+            } else {
+                std::fs::read_to_string(engine_dir().join(d).join(file)).unwrap_or_else(|e| panic!("{d}/{file}: {e}"))
+            };
             let header = format!("[{key}]");
             let mut body = String::new();
             let mut inside = false;

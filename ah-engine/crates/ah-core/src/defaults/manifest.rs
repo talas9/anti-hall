@@ -159,4 +159,23 @@ mod tests {
             assert!(Manifest::load(&temp.0).is_none(), "accepted malformed manifest {text:?}");
         }
     }
+
+    #[test]
+    fn bundled_entries_are_indexed_once_per_manifest_load() {
+        let temp = crate::testkit::TempDir::new("defaults-manifest-bundle-cache");
+        let pristine = temp.0.join(bootstrap::PRISTINE_DIR);
+        std::fs::create_dir_all(&pristine).unwrap();
+        let bytes = b"verified payload";
+        let sha = crate::hex::sha256_hex(bytes);
+        std::fs::write(Manifest::path(&temp.0), format!("{sha}  engine.toml\n")).unwrap();
+        let path = pristine.join(format!("{}0001", bootstrap::PRISTINE_BUNDLE_PREFIX));
+        let mut bundle = format!("{}engine.toml\t{}\t{sha}\n", bootstrap::PRISTINE_BUNDLE_MAGIC, bytes.len()).into_bytes();
+        bundle.extend_from_slice(bytes);
+        std::fs::write(&path, bundle).unwrap();
+        let manifest = Manifest::load(&temp.0).unwrap();
+        assert_eq!(manifest.verified_twin("engine.toml"), Some(bytes.to_vec()));
+        std::fs::write(path, "truncated bundle").unwrap();
+        assert_eq!(manifest.verified_twin("engine.toml"), Some(bytes.to_vec()), "the same load keeps its verified bundle index");
+        assert!(Manifest::load(&temp.0).unwrap().verified_twin("engine.toml").is_none(), "a new load observes changed bundle bytes");
+    }
 }
