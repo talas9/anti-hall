@@ -221,6 +221,60 @@ value = "anti-hall: the {check} guard could not run ({why}), so this call went t
 doc = "The key of the JSON line a hook prints for a message the user sees (the guard-down notice)."
 value = "systemMessage"
 
+[script.load_read_tools]
+doc = "Read-only tools a guard that failed to load always permits (GH #1152). Shell tools are judged separately by dispatch.capacity_hold. Applies to both Claude and Codex dispatch. Loaded guards keep their normal decisions."
+value = ["Read", "Grep", "Glob"]
+
+[script.load_failure_tag]
+doc = "Persistent once-per-session notice stamp prefix for a script load failure, followed by the exact error. Shared-library failures aggregate across checks and processes."
+value = "script-load-failure"
+
+[script.load_notice_key]
+doc = "Internal load-notice marker stripped by dispatch before host output. Lets the final outcome retain the first notice when a sibling guard blocks or context cuts hide its advisory."
+value = "_ah_script_load_notice"
+
+[script.load_unknown_session]
+doc = "Notice stamp session for tool calls whose host supplied no session id. They still receive one aggregated load-error notice."
+value = "unknown"
+
+[script.load_repair_verbs]
+doc = "Engine-local repair verbs accepted by the existing parsed read classifier after a load failure, including their repair flags. Program names, trusted binary directories, wrappers, separators, expansions and redirections use dispatch.capacity_hold.parsed."
+value = ["doctor"]
+
+[script.load_repair_programs]
+doc = "Additional launcher program names whose doctor verbs stay available after a guard load failure, alongside dispatch.capacity_hold.parsed.programs. The existing parsed classifier validates paths, arguments and shell composition."
+value = ["ah-hook", "~/.anti-hall/ah-engine/bin/ah-hook"]
+
+[script.load_error_kind]
+doc = "Health log event kind for one aggregated script load failure. The doctor reads the same event."
+value = "script_load_error"
+
+[script.load_error_counter]
+doc = "Telemetry check name and status advisory group for an aggregated script load failure, counted once per session and exact error."
+value = "script_load"
+
+[script.load_error_metric]
+doc = "Status advisory metric of an aggregated script load failure."
+value = "error"
+
+[script.load_error_max_chars]
+doc = "Maximum characters of the first load-error line shown in the aggregated notice. The full error remains in the health log for doctor diagnostics."
+value = 400
+min = 80
+max = 4096
+
+[script.msg_load_failure]
+doc = "One notice per session and exact load error, shared by all failing guards. Placeholder: why."
+value = "anti-hall: guard scripts failed to load ({why}). Read-only tools and engine repair commands remain available; risky calls remain held. Run `ah-engine doctor --repair` (or `ah-hook doctor --repair`) to check and repair the guards."
+
+[script.msg_load_held]
+doc = "A closed guard's refusal after a load failure, without repeating the aggregated error or repair notice. Placeholder: check."
+value = "anti-hall {check}: BLOCKED. The guard did not load and this action requires its decision. Retry after repairing the guards."
+
+[script.msg_load_doctor]
+doc = "The doctor's single diagnostic for the most recent aggregated script load failure. Placeholder: why."
+value = "last recorded failure — guard scripts failed to load ({why}). Read-only tools and engine repair commands remain available; risky calls remain held. Run `ah-engine doctor --repair` (or `ah-hook doctor --repair`)."
+
 [script.notice_max]
 doc = "Most (session, check) pairs remembered for the guard-down notice; the memory is cleared when full, so at worst a notice repeats."
 value = 4096
