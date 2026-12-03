@@ -16116,9 +16116,11 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_script_bin` | `op {op}: only the declared CLI of harness {name} may be named` |  |  | A script named a CLI that is not the serving harness's declared one. Placeholders: {op}, {name}. |
 | `harness.err_script_budget` | `no host runs left in this script call` |  |  | A check script spent its script.exec_max_calls host runs (ah.exec and ah.harness.run share them). |
 | `harness.err_script_deadline` | `the call's deadline is spent` |  |  | The deadline of a script's op call was spent before a process could start. |
+| `harness.err_script_incomplete` | `op {op}: the host's answer is incomplete` |  |  | A script's op answered with output cut at the cap, or without the list its count is taken from: no answer. Placeholder: {op}. |
 | `harness.err_script_none` | `no harness serves this call` |  |  | A check script asked to run an op while no harness serves the call (nothing ran). |
 | `harness.err_script_sqlite` | `op {op}: a SQLite-backed op cannot run for a script` |  |  | A script asked for an op that reads a SQLite source (no deadline, no byte cap): refused. Placeholder: {op}. |
 | `harness.err_script_stdin` | `a script run of {bin} takes no stdin body` |  |  | A script's op call carries a body for stdin, which no script run takes. Placeholder: {bin}. |
+| `harness.err_script_version` | `op {op}: the host version could not be confirmed` |  |  | A version-gated op a script asked for, whose host version check did not succeed (or is too old): refused. Placeholder: {op}. |
 | `harness.err_source` | `{file}: op {op}: parse source {source} is not a declared [sources] entry` |  |  | A sqlite parse that names no declared source. Placeholders: {file}, {op}, {source}. |
 | `harness.err_sql` | `source {source}: {detail}` |  |  | A source read that failed. Placeholders: {source}, {detail}. |
 | `harness.err_target_absent` | `{file}: op {op}: target {target} does not appear in argv` |  |  | A target that does not appear in argv. Placeholders: {file}, {op}, {target}. |

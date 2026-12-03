@@ -171,7 +171,7 @@ impl System {
             Err(refused) => return refused,
         };
         let cap = if spec.cap_bytes > 0 { spec.cap_bytes as usize } else { defaults::num("script.exec_output_max_bytes") as usize };
-        match crate::proc::run(cmd, &bin, Duration::from_millis(spec.timeout_ms), defaults::millis("script.exec_poll_ms")) {
+        match crate::proc::run_by(cmd, &bin, Instant::now() + Duration::from_millis(spec.timeout_ms), defaults::millis("script.exec_poll_ms")) {
             Ok(o) => {
                 let cut = |b: &[u8]| String::from_utf8_lossy(b.get(..b.len().min(cap)).unwrap_or_default()).into_owned();
                 RunResult {

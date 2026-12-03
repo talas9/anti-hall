@@ -29,25 +29,30 @@ fn parse_args(text: &str) -> Option<BTreeMap<String, String>> {
 }
 
 /// The one deadline of a script's op call: every process the call starts (the op, a derived base op, a capability probe) runs for at
-/// most what is left of it, and with the script's output cap; the harness CLI the script named (`bin`) is the one that runs.
+/// most what is left of it (a probe's own, shorter bound still applies, scaled like the op's), and with the script's output cap.
 struct Bounded<'a> {
     inner: &'a dyn Runner,
     started: Instant,
     budget: Duration,
     out_cap: u64,
-    bin: Option<String>,
+    scale: u64,
 }
 
 impl Bounded<'_> {
-    /// `spec` bounded to the time left (`None`: none left, nothing may start).
-    fn bound(&self, spec: &RunSpec) -> Option<RunSpec> {
-        let left = self.budget.saturating_sub(self.started.elapsed());
+    /// `spec` bounded to the time left after `elapsed` of the budget (`None`: none left, nothing may start). The op's own timeout is
+    /// scaled like the budget (`script.exec_timeout_scale`), so a scaled run is never cut shorter than a direct `ah.exec` would be.
+    fn bound_at(&self, spec: &RunSpec, elapsed: Duration) -> Option<RunSpec> {
+        let left = self.budget.saturating_sub(elapsed);
         if left.is_zero() {
             return None;
         }
         let left_ms = (left.as_millis() as u64).max(1);
         let cap = if spec.cap_bytes == 0 { self.out_cap } else { spec.cap_bytes.min(self.out_cap) };
-        Some(RunSpec { timeout_ms: spec.timeout_ms.min(left_ms), cap_bytes: cap, bin: spec.bin.clone().or_else(|| self.bin.clone()), ..spec.clone() })
+        Some(RunSpec { timeout_ms: spec.timeout_ms.saturating_mul(self.scale).min(left_ms), cap_bytes: cap, ..spec.clone() })
+    }
+
+    fn bound(&self, spec: &RunSpec) -> Option<RunSpec> {
+        self.bound_at(spec, self.started.elapsed())
     }
 
     fn spent() -> RunResult {
@@ -62,6 +67,61 @@ impl Runner for Bounded<'_> {
     fn run_env(&self, spec: &RunSpec, env: &EnvMap) -> RunResult {
         self.bound(spec).map_or_else(Self::spent, |s| self.inner.run_env(&s, env))
     }
+}
+
+/// The deadline of a call in ms, before scaling: the least of the script's ask (`None`: none), `harness.script_timeout_max_ms` and
+/// every `timeout_ms` the op chain names (a derived op runs its base). `Err` names a SQLite-backed op of the chain: it reads rows
+/// with no deadline and no byte cap, so a script is refused it.
+fn budget_ms(h: &super::load::Harness, op_name: &str, ask: Option<u64>, ceiling: u64) -> Result<u64, String> {
+    let mut budget = ask.map_or(ceiling, |t| t.min(ceiling));
+    let mut name = op_name.to_string();
+    for _ in 0..=h.file.ops.len() {
+        let Some(o) = h.file.ops.get(&name) else { break };
+        if o.parse.as_ref().is_some_and(|p| p.format == Format::Sqlite) {
+            return Err(name);
+        }
+        budget = o.timeout_ms.map_or(budget, |t| t.min(budget));
+        match o.derive.as_ref().map(|d| d.op.clone()) {
+            Some(next) => name = next,
+            None => break,
+        }
+    }
+    Ok(budget)
+}
+
+/// The first executable regular file named `name` on the request's `PATH` (what the child's own lookup finds).
+fn find_on_path(name: &str, env: &EnvMap) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    env.get(defaults::text("devswarm_act.hc_guard_path_env"))?
+        .split(':')
+        .filter(|d| !d.is_empty())
+        .map(|d| std::path::Path::new(d).join(name))
+        .find(|f| std::fs::metadata(f).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+}
+
+/// Whether the rows of a derived count are a real answer: the base op's `rows` path must resolve to an actual array in the host's
+/// document (only an explicit empty array is zero; a missing path, `null` or another shape is no answer).
+fn rows_are_an_array(h: &super::load::Harness, op_name: &str, raw: &str) -> bool {
+    let mut name = op_name.to_string();
+    let mut counted = false;
+    for _ in 0..=h.file.ops.len() {
+        let Some(o) = h.file.ops.get(&name) else { return true };
+        match o.derive.as_ref() {
+            Some(d) => {
+                counted |= d.count_rows;
+                name = d.op.clone();
+            }
+            None => {
+                let Some(path) = o.parse.as_ref().and_then(|p| p.rows.as_deref()).filter(|_| counted) else { return true };
+                let Ok(doc) = serde_json::from_str::<Value>(raw.trim()) else { return false };
+                return path.split('|').any(|alt| {
+                    let alt = alt.trim();
+                    matches!(super::parse::at(&doc, alt.strip_suffix("[]").unwrap_or(alt)).first(), Some(Value::Array(_)))
+                });
+            }
+        }
+    }
+    false
 }
 
 /// The runner a script's op runs on: [`super::runner::System::run_script`] with the request's environment as the child's whole one.
@@ -114,34 +174,64 @@ pub fn run(reg: &Registry, env: &EnvMap, call: &Call<'_>, runner: &dyn Runner, s
         return answer(true, defaults::render("harness.err_script_bin", &[("op", &op_name), ("name", &h.name)]));
     }
     let table = Table::current();
-    // the op chain (a derived op runs its base): one deadline for all of it, bounded by every timeout the chain names; a SQLite-backed
-    // read bypasses the runner (no deadline, no byte cap), so it is refused here
-    let ceiling = defaults::num("harness.script_timeout_max_ms");
-    let mut budget = timeout_ms.map_or(ceiling, |t| t.min(ceiling));
-    let mut name = op_name.to_string();
-    for _ in 0..=h.file.ops.len() {
-        let Some(o) = h.file.ops.get(&name) else { break };
-        if o.parse.as_ref().is_some_and(|p| p.format == Format::Sqlite) {
-            return answer(true, defaults::render("harness.err_script_sqlite", &[("op", &name)]));
-        }
-        budget = o.timeout_ms.map_or(budget, |t| t.min(budget));
-        match o.derive.as_ref().map(|d| d.op.clone()) {
-            Some(next) => name = next,
-            None => break,
-        }
-    }
+    // ONE deadline for the whole call, scaled like `ah.exec`'s; a SQLite-backed read bypasses the runner (no deadline, no byte cap)
+    let budget = match budget_ms(h, op_name, timeout_ms, defaults::num("harness.script_timeout_max_ms")) {
+        Ok(b) => b,
+        Err(sql_op) => return answer(true, defaults::render("harness.err_script_sqlite", &[("op", &sql_op)])),
+    };
     let scale = defaults::num("script.exec_timeout_scale").max(1);
     let bounded = Bounded {
         inner: runner,
         started: Instant::now(),
         budget: Duration::from_millis(budget.saturating_mul(scale)),
         out_cap: defaults::num("script.exec_output_max_bytes"),
-        bin: bin.map(str::to_string),
+        scale,
     };
-    let req = Request { op: op_name, args, passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: None, own_bin: bin.is_some() };
-    let out = op::run(h, &table, &req, &bounded, sink);
-    // only the no-CLI path of a declared op answers Unavailable with its argv rendered
-    let absent = out.kind == Some(ErrorKind::Unavailable) && !out.argv.is_empty() && detect::resolve_bin(&h.file, env).is_none();
+    // the CLI the script named: the first one the request PATH finds, handed to the seam as the harness's own override, so the
+    // version check, the capability probe and the run all use that one executable
+    let mut env = env.clone();
+    if bin.is_some() {
+        let Some(var) = h.file.harness.bin.env_override.clone() else { return answer(true, defaults::render("harness.err_script_bin", &[("op", &op_name), ("name", &h.name)])) };
+        let Some(found) = find_on_path(&h.file.harness.bin.name, &env) else {
+            // the PATH search is the one that establishes 'absent' for a script that named its CLI
+            let mut none = answer(true, defaults::render("harness.err_no_bin", &[("name", &h.file.harness.bin.name)]));
+            none["absent"] = json!(true);
+            return none;
+        };
+        env.insert(var, found.display().to_string());
+    }
+    let env = &env;
+    // a version-gated read needs a SUCCESSFUL version check of this executable: an unknown version is refused, never assumed
+    let mut name = op_name.to_string();
+    for _ in 0..=h.file.ops.len() {
+        let Some(o) = h.file.ops.get(&name) else { break };
+        // only an op the table admits for a script reaches a process, the version check included; no CLI is the op's own 'absent'
+        if let Some(want) = o.min_version.as_deref().and_then(super::runner::parse_version)
+            && super::safety::admit(&table, h, &name, &Caller::Lookup).is_ok()
+            && let Some(bin_path) = detect::resolve_bin(&h.file, env)
+        {
+            let have = super::probe::probe(h, &bin_path, &bounded).and_then(|p| p.version);
+            if !have.is_some_and(|v| super::runner::at_least(&v, &want)) {
+                return answer(true, defaults::render("harness.err_script_version", &[("op", &name)]));
+            }
+        }
+        match o.derive.as_ref().map(|d| d.op.clone()) {
+            Some(next) => name = next,
+            None => break,
+        }
+    }
+    let req = Request { op: op_name, args, passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: None, own_bin: false };
+    let mut out = op::run(h, &table, &req, &bounded, sink);
+    let truncated = out.capped || out.stderr_capped;
+    // an answer cut short at the output cap, or rows that are not a real array, are no answer: normalized rows are never handed out first
+    if out.ok && (truncated || !rows_are_an_array(h, op_name, &out.raw)) {
+        out.detail = defaults::render("harness.err_script_incomplete", &[("op", &op_name)]);
+        out.ok = false;
+        out.rows.clear();
+    }
+    // only the no-CLI path of a declared op answers Unavailable with its argv rendered; a script that named its CLI has already had
+    // the PATH search decide, so a later failure to start it is an unknown answer, never "absent"
+    let absent = bin.is_none() && out.kind == Some(ErrorKind::Unavailable) && !out.argv.is_empty() && detect::resolve_bin(&h.file, env).is_none();
     let ran = out.status.is_some() || out.signal.is_some() || out.killed;
     json!({
         "served": true,
@@ -152,7 +242,7 @@ pub fn run(reg: &Registry, env: &EnvMap, call: &Call<'_>, runner: &dyn Runner, s
         "ran": ran,
         "raw": out.raw,
         "status": out.status,
-        "truncated": out.capped || out.stderr_capped,
+        "truncated": truncated,
         "killed": out.killed,
         "harness": h.name,
     })

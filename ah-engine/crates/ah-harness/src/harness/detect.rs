@@ -183,6 +183,12 @@ fn source_value(s: &Source, env: &EnvMap, lookup: Lookup<'_>) -> Option<String> 
     lookup(op, field).as_ref().and_then(value_text)
 }
 
+/// One uniform identity field that comes from the request environment alone (its source names a variable): its non-blank value, `None`
+/// for a field with no such source or a blank variable. No op is consulted and no process starts.
+pub fn env_identity(f: &File, env: &EnvMap, field: &str) -> Option<String> {
+    nonblank(env, f.identity.get(field)?.env.as_deref()?).map(str::to_string)
+}
+
 /// The uniform identity fields of the caller.
 pub fn identity(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> std::collections::BTreeMap<String, Option<String>> {
     f.identity.iter().map(|(k, s)| (k.clone(), source_value(s, env, lookup))).collect()
@@ -313,6 +319,18 @@ pub fn for_request_static_current(env: &EnvMap) -> RequestHarness {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn env_identity_reads_only_a_variable_backed_field_and_starts_no_op() {
+        crate::defaults::init().unwrap();
+        let f: File = toml::from_str("[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n[identity]\nhandle = { env = \"T_HANDLE\" }\nproject = { op = \"self.workspace\", field = \"projectId\" }\n").unwrap();
+        let env = |v: &str| -> EnvMap { [("T_HANDLE".to_string(), v.to_string())].into() };
+        assert_eq!(env_identity(&f, &env("term_1"), "handle").as_deref(), Some("term_1"));
+        assert_eq!(env_identity(&f, &env("  "), "handle"), None, "a blank variable is no handle");
+        assert_eq!(env_identity(&f, &EnvMap::new(), "handle"), None);
+        assert_eq!(env_identity(&f, &env("term_1"), "project"), None, "an op-backed field is never resolved here");
+        assert_eq!(env_identity(&f, &env("term_1"), "absent"), None);
+    }
 
     #[test]
     fn only_a_trusted_harness_forwards_names_and_secret_shaped_ones_are_always_dropped() {

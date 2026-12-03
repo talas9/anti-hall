@@ -391,13 +391,14 @@ function cgNative(ctx) {
   var args = {}, opts = { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') };
   if (own) opts.bin = ah.cfg('devswarm_gates.cg_probe_program');
   else {
-    var mb = ah.harness.identity()[ah.cfg('harness.field_terminal_handle')];
-    if (typeof mb === 'string' && mb.trim() !== '') args[ah.cfg('devswarm_gates.cg_probe_mailbox_arg')] = mb;
+    var mb = ah.harness.envIdentity(ah.cfg('harness.field_terminal_handle')); // the env-backed handle only: no other identity field is resolved
+    if (mb !== null) args[ah.cfg('devswarm_gates.cg_probe_mailbox_arg')] = mb;
   }
   var r = ah.harness.run(ah.cfg('mesh_write.op_msg_count'), args, opts);
-  if (r.absent) { ctx.native = own ? 'absent' : null; if (!own) ah.unable('devswarm-child-gate:probe_unfinished'); return ctx.native; }
+  // only the PATH search above establishes 'absent' for a harness the gate owns; a CLI that is missing or cannot start now is an unknown count
+  if (r.absent) { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; return null; }
   if (!own) {
-    var row = r.ok && r.rows.length > 0 ? r.rows[0] : null;
+    var row = r.ok && !r.truncated && r.rows.length > 0 ? r.rows[0] : null;
     var c = row !== null && typeof row === 'object' ? row[ah.cfg('harness.count_field')] : null;
     var cn = typeof c === 'string' && /^\d+$/.test(c) ? parseInt(c, 10) : c;
     if (typeof cn === 'number' && isFinite(cn) && cn >= 0 && Math.floor(cn) === cn) ctx.native = cn;

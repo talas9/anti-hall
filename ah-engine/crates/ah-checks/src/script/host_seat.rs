@@ -11,6 +11,7 @@
 //! | `harnessInfo()` | the harness serving this request `{name, tie, isChild, role, identity, guards}`: one resolve per script call, its read-only lookup ops (trust-gated) run at most once (#1106) |
 //! | `harnessGuards()` | the `[guards]` verb lists of the serving harness: no op lookup |
 //! | `harnessName()` | the serving harness's name (JSON text, `null` when none): static detection only, no process |
+//! | `harnessEnvIdentity(field)` | one identity field the serving harness's file takes from the request environment (JSON text, `null` when none): no lookup op, no process |
 //! | `harnessRun(op, argsJson, timeoutMs, bin)` | one READ op of the serving harness through the seam as a lookup caller (the safety table refuses anything else), bounded by the script's timeout, the op's and a config ceiling: `{served, ok, rows, error, absent, ran, raw, status, truncated, killed, harness}`; shares `ah.exec`'s per-call budget |
 //! | `harnessInWorkspace(path)` | whether `path` lies inside a child workspace of the serving harness: no op lookup |
 use super::host::with_settings;
@@ -141,6 +142,16 @@ fn harness_name() -> rquickjs::Result<String> {
     with_settings(|st| serving_name(&crate::harness::load::current_readonly(), &st.env))
 }
 
+/// `harnessEnvIdentity`: one identity field of the serving harness that its file takes from the request environment (JSON text; `null`
+/// when none serves, the field has no environment source or the variable is blank). No lookup op runs: the other fields stay unresolved.
+fn harness_env_identity(field: String) -> rquickjs::Result<String> {
+    with_settings(|st| {
+        let reg = crate::harness::load::current_readonly();
+        let found = crate::harness::detect::for_request_static(&reg, &st.env).name.and_then(|n| reg.get(&n).and_then(|h| crate::harness::detect::env_identity(&h.file, &st.env, &field)));
+        json!(found).to_string()
+    })
+}
+
 /// `harnessRun`: run one read op of the serving harness for a script (see `harness::scriptop::run`). Spends one of the call's
 /// `script.exec_max_calls` host runs; past it, or with a negative / non-finite `timeout_ms`, the op's own bound applies. `bin` (empty:
 /// none) names the declared CLI the script has already chosen.
@@ -182,6 +193,7 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set("harnessInfo", Function::new(c.clone(), harness_info)?)?;
     h.set("harnessGuards", Function::new(c.clone(), harness_guards)?)?;
     h.set("harnessName", Function::new(c.clone(), harness_name)?)?;
+    h.set("harnessEnvIdentity", Function::new(c.clone(), harness_env_identity)?)?;
     h.set("harnessRun", Function::new(c.clone(), harness_run)?)?;
     h.set(
         "harnessInWorkspace",

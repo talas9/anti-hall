@@ -449,6 +449,14 @@ value = "op {op}: a SQLite-backed op cannot run for a script"
 doc = "The uniform identity field (ah.harness.identity) that holds the terminal handle of the caller's mailbox (the Orca terminal a count is read from)."
 value = "terminal_handle"
 
+[harness.err_script_version]
+doc = "A version-gated op a script asked for, whose host version check did not succeed (or is too old): refused. Placeholder: {op}."
+value = "op {op}: the host version could not be confirmed"
+
+[harness.err_script_incomplete]
+doc = "A script's op answered with output cut at the cap, or without the list its count is taken from: no answer. Placeholder: {op}."
+value = "op {op}: the host's answer is incomplete"
+
 [harness.err_inactive]
 doc = "A call to an inactive harness. Placeholder: {name}."
 value = "harness {name} is inactive"

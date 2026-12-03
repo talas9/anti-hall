@@ -566,6 +566,9 @@ ah.harness = {
   inWorkspace: function (path) { return ahHost.harnessInWorkspace(String(path)); },
   // The serving harness's name, null when none serves: static detection only (no op lookup, no process).
   name: function () { var n = JSON.parse(ahHost.harnessName()); return typeof n === 'string' && n !== '' ? n : null; },
+  // One identity field the serving harness's file takes from the request environment (null when none serves, the field has no environment
+  // source or the variable is blank). No lookup op runs and the other fields stay unresolved (identity() resolves them all).
+  envIdentity: function (field) { var v = JSON.parse(ahHost.harnessEnvIdentity(String(field))); return typeof v === 'string' && v !== '' ? v : null; },
   // Run one READ op of the serving harness (the engine's safety table refuses every other class; the caller is a lookup, so an edited,
   // unreviewed harness file is held; a SQLite-backed op is refused). `args` maps placeholder -> text. ONE deadline covers the whole
   // call: `opts.timeoutMs` can only lower the op's own bound. `opts.bin` names the harness's declared CLI the script has already chosen

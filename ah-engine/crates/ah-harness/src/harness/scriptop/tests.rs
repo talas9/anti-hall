@@ -35,6 +35,8 @@ fn env(tag: &str, clis: &[&str], extra: &[(&str, &str)]) -> EnvMap {
     std::fs::create_dir_all(&dir).unwrap();
     for c in clis {
         std::fs::write(dir.join(c), "").unwrap();
+        // executable, as a CLI the child's own PATH lookup would find
+        std::fs::set_permissions(dir.join(c), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     }
     let mut e: EnvMap = extra.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     e.insert("PATH".into(), dir.display().to_string());
@@ -141,51 +143,54 @@ fn an_edited_unreviewed_harness_file_is_held_for_scripts() {
 }
 
 #[test]
-fn the_timeout_is_the_least_of_the_scripts_the_ops_and_the_ceiling_and_the_output_cap_is_config() {
+fn the_runner_gets_the_deadline_left_and_the_output_cap_from_config() {
     let reg = registry();
     let e = env("bounds", &["hivecontrol"], &CHILD);
     let scale = crate::defaults::num("script.exec_timeout_scale").max(1);
-    let op_ms = 5000; // defaults/harness/devswarm.toml [ops."msg.count"]
-    let seen = |asked: Option<u64>| {
-        let r = says(0, r#"{"count":1}"#);
-        go(&reg, &e, "msg.count", "{}", asked, &r);
-        let s = r.seen.lock().unwrap()[0].clone();
-        (s.timeout_ms, s.cap_bytes)
-    };
     let cap = crate::defaults::num("script.exec_output_max_bytes");
-    let (t, c) = seen(Some(1000));
-    assert!(t > 0 && t <= 1000 * scale && t <= op_ms, "a script can lower the bound: {t}");
-    assert_eq!(c, cap);
-    let (t, _) = seen(Some(10 * op_ms));
-    assert!(t > 0 && t <= op_ms, "and never raise it past the op's own: {t}");
-    let (t, _) = seen(None);
-    assert!(t > 0 && t <= op_ms, "no ask: the op's own: {t}");
+    // exact: the budget (see `one_scaled_deadline...`) minus the little wall-clock time the call itself has used before its process starts;
+    // that elapsed time is the one thing a test cannot pin, so the bound is "at most the budget, and within a second of it"
+    for (ask, budget) in [(Some(1000), 1000 * scale), (Some(50_000), 5000 * scale), (None, 5000 * scale)] {
+        let r = says(0, r#"{"count":1}"#);
+        go(&reg, &e, "msg.count", "{}", ask, &r);
+        let s = r.seen.lock().unwrap()[0].clone();
+        assert!(s.timeout_ms <= budget && s.timeout_ms + 1000 >= budget, "ask {ask:?}: {} of {budget}", s.timeout_ms);
+        assert_eq!(s.cap_bytes, cap);
+    }
     assert!(crate::defaults::num("harness.script_timeout_max_ms") >= 100);
 }
 
-/// One deadline covers the whole call: a derived op's parent timeout and a capability probe run inside it, and a process that would
-/// start with nothing left does not start.
+/// ONE scaled absolute deadline covers the whole call: the budget is the least of the ask, the ceiling and every timeout the op chain
+/// names (times the scale), every process is clamped to what is left, the op's own timeout is scaled like the budget, and nothing starts
+/// once the deadline is spent. The values are exact: the clock is a parameter of the pure functions.
 #[test]
-fn one_deadline_covers_the_op_chain_and_every_process_is_clamped_to_what_is_left() {
+fn one_scaled_deadline_covers_the_op_chain_and_every_process_is_clamped_to_what_is_left() {
     crate::defaults::init().unwrap();
-    let inner = says(0, "{}");
-    let b = Bounded { inner: &inner, started: Instant::now(), budget: Duration::from_millis(300), out_cap: 100, bin: Some("cli".into()) };
-    let spec = RunSpec { timeout_ms: 60_000, cap_bytes: 0, bin: None, ..RunSpec::default() };
-    let _ = b.run(&spec);
-    let _ = b.run_env(&RunSpec { cap_bytes: 5000, bin: Some("other".into()), ..spec.clone() }, &EnvMap::new());
-    let seen = inner.seen.lock().unwrap().clone();
-    assert!(seen[0].timeout_ms <= 300 && seen[1].timeout_ms <= 300, "each run is clamped to the budget: {seen:?}");
-    assert_eq!((seen[0].cap_bytes, seen[1].cap_bytes), (100, 100), "the script's output cap bounds every run");
-    assert_eq!((seen[0].bin.as_deref(), seen[1].bin.as_deref()), (Some("cli"), Some("other")), "the CLI the script chose runs unless the op names its own");
-    std::thread::sleep(Duration::from_millis(320));
-    let spent = b.run(&spec);
-    assert!(spent.timed_out && inner.seen.lock().unwrap().len() == 2, "nothing starts once the deadline is spent");
-    // a derived op chain runs inside the script's ask: Orca's count derives from a peek
     let reg = registry();
-    let e = env("chain", &["orca"], &[("ORCA_AGENT_SESSION_ID", "s-1"), ("ORCA_STRUCTURED_SESSION", "1"), ("ORCA_ENVIRONMENT", "")]);
-    let r = says(0, r#"{"ok":true,"result":{"messages":[]}}"#);
-    let _ = go(&reg, &e, "msg.count", r#"{"mailbox":"term_1"}"#, Some(2000), &r);
-    assert!(r.seen.lock().unwrap()[0].timeout_ms <= 2000 * crate::defaults::num("script.exec_timeout_scale").max(1));
+    let ds = reg.get("devswarm").unwrap();
+    let orca = reg.get("orca").unwrap();
+    let ceiling = crate::defaults::num("harness.script_timeout_max_ms");
+    // devswarm msg.count names 5000; orca's count derives from a peek that names 10000 (the base op's timeout counts)
+    assert_eq!(budget_ms(ds, "msg.count", Some(1000), ceiling), Ok(1000), "the script can lower it");
+    assert_eq!(budget_ms(ds, "msg.count", Some(60_000), ceiling), Ok(5000), "never past the op's own");
+    assert_eq!(budget_ms(ds, "msg.count", None, ceiling), Ok(5000), "no ask: the op's own");
+    assert_eq!(budget_ms(ds, "msg.count", Some(60_000), 2000), Ok(2000), "nor past the ceiling");
+    assert_eq!(budget_ms(orca, "msg.count", Some(60_000), ceiling), Ok(10_000), "a derived op takes its base's timeout");
+    assert_eq!(budget_ms(orca, "msg.count", Some(3000), ceiling), Ok(3000));
+    let inner = says(0, "{}");
+    let scale = 5;
+    let b = Bounded { inner: &inner, started: Instant::now(), budget: Duration::from_millis(5000 * scale), out_cap: 100, scale };
+    let spec = RunSpec { timeout_ms: 5000, cap_bytes: 0, bin: Some("cli".into()), ..RunSpec::default() };
+    let at = |elapsed_ms: u64, spec: &RunSpec| b.bound_at(spec, Duration::from_millis(elapsed_ms));
+    assert_eq!(at(0, &spec).unwrap().timeout_ms, 25_000, "the op's 5000 ms is scaled like the budget: never shorter than ah.exec would run");
+    assert_eq!(at(20_000, &spec).unwrap().timeout_ms, 5000, "after 20 s of the 25 s deadline, 5 s are left");
+    assert_eq!(at(24_999, &spec).unwrap().timeout_ms, 1);
+    assert!(at(25_000, &spec).is_none() && at(99_000, &spec).is_none(), "nothing starts at or past the deadline");
+    assert_eq!(at(0, &RunSpec { timeout_ms: 200, ..spec.clone() }).unwrap().timeout_ms, 1000, "a probe's own (scaled) bound still applies");
+    assert_eq!((at(0, &spec).unwrap().cap_bytes, at(0, &RunSpec { cap_bytes: 5000, ..spec.clone() }).unwrap().cap_bytes, at(0, &RunSpec { cap_bytes: 7, ..spec.clone() }).unwrap().cap_bytes), (100, 100, 7));
+    let spent = Bounded { budget: Duration::ZERO, ..b };
+    let r = spent.run(&spec);
+    assert!(r.timed_out && inner.seen.lock().unwrap().is_empty(), "a spent deadline starts no process");
 }
 
 /// A SQLite-backed op reads rows with no deadline and no byte cap: a script is refused it (the op is `read` class and trusted).
@@ -211,7 +216,8 @@ fn a_script_runs_the_cli_it_named_and_only_the_declared_one() {
     let r = says(0, r#"{"count":1}"#);
     let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: None, bin: Some("hivecontrol") }, &r, &MemSink::default());
     assert_eq!(out["ok"], json!(true), "{out}");
-    assert_eq!(r.seen.lock().unwrap()[0].bin.as_deref(), Some("hivecontrol"), "the bare name, resolved by the child through its PATH as ah.exec does");
+    let want = format!("{}/hivecontrol", e["PATH"]);
+    assert_eq!(r.seen.lock().unwrap()[0].bin.as_deref(), Some(want.as_str()), "the executable the request PATH finds is the one that runs");
     let r = says(0, "{}");
     let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: None, bin: Some("/bin/sh") }, &r, &MemSink::default());
     assert_eq!((out["ok"].as_bool(), out["ran"].as_bool()), (Some(false), Some(false)), "{out}");
@@ -354,4 +360,111 @@ fn a_cli_that_leaves_a_helper_on_stdout_is_not_a_run_through_the_whole_call() {
     let started = Instant::now();
     let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some("hivecontrol") }, &ScriptRunner { env: &e }, &MemSink::default());
     assert_eq!((out["ran"].as_bool(), out["raw"].as_str(), out["status"].as_i64()), (Some(false), Some(""), None), "{out} after {:?}", started.elapsed());
+}
+
+/// A runner that answers by the argv it is given (the host's `--version` apart from its count).
+struct ByArgs {
+    version: Option<(i32, &'static str)>,
+    count: RunResult,
+    seen: Mutex<Vec<RunSpec>>,
+}
+
+impl Runner for ByArgs {
+    fn run(&self, spec: &RunSpec) -> RunResult {
+        self.seen.lock().unwrap().push(spec.clone());
+        match (spec.args.first().map(String::as_str), self.version) {
+            (Some("--version"), Some((status, text))) => RunResult { ok: status == 0, status: Some(status), stdout: text.into(), ..RunResult::default() },
+            (Some("--version"), None) => RunResult { missing: true, ..RunResult::default() },
+            _ => self.count.clone(),
+        }
+    }
+}
+
+/// Finding 5: a version-gated read is refused unless the version check of the executable that will run SUCCEEDED and is new enough.
+#[test]
+fn a_version_gated_read_needs_a_successful_version_check_of_the_executable_that_runs() {
+    let mut reg = registry();
+    reg.harnesses.iter_mut().find(|h| h.name == "devswarm").unwrap().file.ops.get_mut("msg.count").unwrap().min_version = Some("2.5.3".into());
+    let counted = RunResult { ok: true, status: Some(0), stdout: r#"{"count":1}"#.into(), ..RunResult::default() };
+    let want = |tag: &str, version: Option<(i32, &'static str)>, ok: bool| {
+        let e = env(&format!("verg-{tag}"), &["hivecontrol"], &CHILD);
+        let r = ByArgs { version, count: counted.clone(), seen: Mutex::new(Vec::new()) };
+        let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some("hivecontrol") }, &r, &MemSink::default());
+        assert_eq!(out["ok"].as_bool(), Some(ok), "{tag}: {out}");
+        let seen = r.seen.lock().unwrap().clone();
+        let exe = format!("{}/hivecontrol", e["PATH"]);
+        assert!(seen.iter().all(|s| s.bin.as_deref() == Some(exe.as_str())), "{tag}: the version check and the run use the one PATH executable: {seen:?}");
+        assert_eq!(seen.iter().any(|s| s.args.first().map(String::as_str) != Some("--version")), ok, "{tag}: the count runs only when the gate is passed");
+        out
+    };
+    want("new", Some((0, "hivecontrol 2.6.0")), true);
+    want("exact", Some((0, "hivecontrol 2.5.3")), true);
+    let old = want("old", Some((0, "hivecontrol 2.5.2")), false);
+    assert_eq!(old["ran"], json!(false), "{old}");
+    let failed = want("failed", Some((3, "")), false);
+    assert_eq!(failed["ran"], json!(false), "{failed}");
+    want("unreadable", Some((0, "no version here")), false);
+    want("missing", None, false);
+}
+
+/// Findings 3 and 5: output cut at the cap, or rows that are not a real array, are no answer: only an explicit empty array is a count of 0.
+#[test]
+fn a_count_needs_a_complete_answer_with_a_real_messages_array_and_only_an_empty_one_is_zero() {
+    let reg = registry();
+    let e = env("orca-complete", &["orca"], &[("ORCA_AGENT_SESSION_ID", "s-1"), ("ORCA_STRUCTURED_SESSION", "1"), ("ORCA_ENVIRONMENT", "")]);
+    let count = |stdout: &str, truncated: bool| {
+        let r = Scripted { reply: RunResult { ok: true, status: Some(0), truncated, stdout: stdout.into(), ..RunResult::default() }, seen: Mutex::new(Vec::new()) };
+        go(&reg, &e, "msg.count", r#"{"mailbox":"term_1"}"#, Some(5000), &r)
+    };
+    let zero = count(r#"{"ok":true,"result":{"messages":[]}}"#, false);
+    assert_eq!((zero["ok"].as_bool(), zero["rows"][0]["count"].as_i64()), (Some(true), Some(0)), "an explicit empty array is 0: {zero}");
+    let two = count(r#"{"ok":true,"result":{"messages":[{"id":"a"},{"id":"b"}]}}"#, false);
+    assert_eq!(two["rows"][0]["count"].as_i64(), Some(2), "{two}");
+    for bad in [r#"{"ok":true,"result":{}}"#, r#"{"ok":true,"result":{"messages":null}}"#, r#"{"ok":true,"result":{"messages":"none"}}"#, r#"{"ok":true,"result":{"messages":{"id":"a"}}}"#, r#"{"ok":true}"#, "not json"] {
+        let out = count(bad, false);
+        assert_eq!(out["ok"].as_bool(), Some(false), "{bad} is unknown, never 0: {out}");
+        assert!(out["rows"].as_array().unwrap().is_empty(), "{bad}: no normalized row is handed out: {out}");
+    }
+    let cut = count(r#"{"ok":true,"result":{"messages":[]}}"#, true);
+    assert_eq!((cut["ok"].as_bool(), cut["truncated"].as_bool()), (Some(false), Some(true)), "a truncated answer is no answer: {cut}");
+    assert!(cut["rows"].as_array().unwrap().is_empty(), "{cut}");
+}
+
+/// Finding 4: when the script named its CLI, only its PATH search says 'absent'; a CLI that is found and then fails to start is unknown.
+#[test]
+fn a_named_cli_that_fails_to_start_is_not_absent() {
+    let reg = registry();
+    let dir = crate::testtmp::path(format!("scriptop-nostart-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("hivecontrol");
+    std::fs::write(&f, "#!/nonexistent/interpreter\n").unwrap();
+    std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut e = env("nostart", &[], &CHILD);
+    e.insert("PATH".into(), dir.display().to_string());
+    let named = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some("hivecontrol") }, &ScriptRunner { env: &e }, &MemSink::default());
+    assert_eq!((named["ok"].as_bool(), named["absent"].as_bool(), named["ran"].as_bool()), (Some(false), Some(false), Some(false)), "{named}");
+    // the PATH search itself finding nothing is still absent
+    let none = env("nostart-none", &[], &CHILD);
+    let gone = run(&reg, &none, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some("hivecontrol") }, &ScriptRunner { env: &none }, &MemSink::default());
+    assert_eq!((gone["absent"].as_bool(), gone["ran"].as_bool()), (Some(true), Some(false)), "{gone}");
+}
+
+/// Finding 1, end to end on the real runner: one deadline bounds the whole call, so a CLI that outlives it is killed (its group too) and
+/// is no answer.
+#[test]
+fn a_cli_that_outlives_the_one_deadline_is_killed_and_is_no_answer() {
+    let reg = registry();
+    let dir = crate::testtmp::path(format!("scriptop-deadline-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("hivecontrol");
+    std::fs::write(&f, "#!/bin/sh\n/bin/sleep 30\nprintf '{\"count\":3}'\n").unwrap();
+    std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut e = env("deadline", &[], &CHILD);
+    e.insert("PATH".into(), dir.display().to_string());
+    let scale = crate::defaults::num("script.exec_timeout_scale").max(1);
+    let ask = 300;
+    let t = Instant::now();
+    let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(ask), bin: Some("hivecontrol") }, &ScriptRunner { env: &e }, &MemSink::default());
+    assert_eq!((out["ok"].as_bool(), out["killed"].as_bool(), out["raw"].as_str()), (Some(false), Some(true), Some("")), "{out}");
+    assert!(t.elapsed() < Duration::from_millis(ask * scale + 3000), "stopped at the scaled deadline, not the sleep: {:?}", t.elapsed());
 }

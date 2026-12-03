@@ -1096,7 +1096,7 @@ fn child_gate_native_count_runs_the_path_cli_not_the_override_or_saved_binary() 
 fn child_gate_native_count_binds_the_terminal_mailbox_and_is_unknown_without_one() {
     let counts_for_mailbox = |identity: &str| {
         format!(
-            "ah.harness.name = function () {{ return 'other'; }};\nah.harness.identity = function () {{ return {identity}; }};\nah.harness.run = function (op, args, opts) {{\n  var ok = args.mailbox === 'term_9';\n  return {{ served: true, ok: ok, rows: ok ? [{{ count: 2 }}] : [], error: ok ? '' : 'refused', absent: false, ran: ok, raw: '', status: ok ? 0 : null, truncated: false, killed: false, harness: 'other' }};\n}};\n"
+            "ah.harness.name = function () {{ return 'other'; }};\nah.harness.identity = function () {{ throw new Error('full identity() must not run for the mailbox'); }};\nah.harness.envIdentity = function (f) {{ var v = {identity}[f]; return typeof v === 'string' && v.trim() !== '' ? v : null; }};\nah.harness.run = function (op, args, opts) {{\n  var ok = args.mailbox === 'term_9';\n  return {{ served: true, ok: ok, rows: ok ? [{{ count: 2 }}] : [], error: ok ? '' : 'refused', absent: false, ran: ok, raw: '', status: ok ? 0 : null, truncated: false, killed: false, harness: 'other' }};\n}};\n"
         )
     };
     let w = World::new("native-mailbox");
@@ -1107,4 +1107,19 @@ fn child_gate_native_count_binds_the_terminal_mailbox_and_is_unknown_without_one
         let out = w.child_stop_with(&counts_for_mailbox(identity), None);
         assert_eq!(native_verdict(&w, &out), "unknown", "no terminal handle: no mailbox, so unknown and never 0 ({identity}): {out}");
     }
+}
+
+/// Findings 3 and 4: for a harness the gate does not own, a truncated answer is unknown (never its row); for DevSwarm only the PATH
+/// preflight says 'absent', so a hivecontrol that is found and then fails to start is an UNKNOWN count (as on dev), never 'none'.
+#[test]
+fn child_gate_native_count_truncated_or_unstartable_is_unknown_not_zero_or_absent() {
+    let truncated = "ah.harness.name = function () { return 'other'; };\nah.harness.run = function () { return { served: true, ok: true, rows: [{ count: 0 }], error: '', absent: false, ran: true, raw: '', status: 0, truncated: true, killed: false, harness: 'other' }; };\n";
+    let w = World::new("native-truncated");
+    let out = w.child_stop_with(truncated, None);
+    assert_eq!(native_verdict(&w, &out), "unknown", "a cut answer is no count: {out}");
+    let w = World::new("native-nostart");
+    let dir = w.stub_dir("nostart", "");
+    std::fs::write(format!("{dir}/hivecontrol"), "#!/nonexistent/interpreter\n").unwrap();
+    let out = w.child_stop_path(&dir, &[]);
+    assert_eq!(native_verdict(&w, &out), "unknown", "found on the PATH, then failed to start: unknown, never absent: {out}");
 }

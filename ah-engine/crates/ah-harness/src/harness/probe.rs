@@ -57,7 +57,12 @@ pub fn probe(h: &Harness, bin: &Path, runner: &dyn Runner) -> Option<Probe> {
     }
     let raw = run(runner, bin, &caps.probe_argv)?;
     let version_text = match (&caps.version_argv, caps.format) {
-        (Some(v), _) => run(runner, bin, v).unwrap_or_default(),
+        // a version command that failed leaves the probe incomplete: answered once, never cached (a later call asks again), and its
+        // missing version is not a version
+        (Some(v), _) => match run(runner, bin, v) {
+            Some(t) => t,
+            None => return Some(Probe { version: None, raw, cached: false }),
+        },
         (None, ProbeFormat::Version) => raw.clone(),
         (None, _) => String::new(),
     };
@@ -112,5 +117,30 @@ mod tests {
         let p = probe(&h2, &bin, &r).unwrap();
         assert_eq!(p.version, Some(vec![2, 5, 7]));
         assert!(r.0.lock().unwrap().iter().any(|a| a == &["agent-context", "--json"]));
+    }
+
+    /// A probe whose separate version command failed is incomplete: it is not cached, so the next call asks again, and it carries no version.
+    #[test]
+    fn a_failed_version_command_is_not_cached() {
+        crate::defaults::init().unwrap();
+        struct Failing(Mutex<usize>);
+        impl Runner for Failing {
+            fn run(&self, spec: &RunSpec) -> RunResult {
+                *self.0.lock().unwrap() += 1;
+                let version = spec.args == ["--version"];
+                RunResult { ok: !version, status: Some(i32::from(version)), stdout: "{}".into(), ..RunResult::default() }
+            }
+        }
+        let dir = crate::testtmp::path(format!("harness-probe-incomplete-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("tcli");
+        std::fs::write(&bin, "v1").unwrap();
+        let h = harness(&format!("i{}", std::process::id()), "probe_argv = [\"agent-context\", \"--json\"]\nformat = \"agent_context\"\nversion_argv = [\"--version\"]\n");
+        let r = Failing(Mutex::new(0));
+        let first = probe(&h, &bin, &r).unwrap();
+        assert_eq!((first.version, first.cached), (None, false));
+        let second = probe(&h, &bin, &r).unwrap();
+        assert!(!second.cached, "the incomplete probe was not kept");
+        assert_eq!(*r.0.lock().unwrap(), 4, "both calls ran the probe and the version command");
     }
 }

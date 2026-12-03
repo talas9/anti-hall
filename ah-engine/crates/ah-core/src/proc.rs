@@ -191,7 +191,22 @@ pub fn run(cmd: Command, what: &str, timeout: Duration, poll: Duration) -> Resul
 ///
 /// # Errors
 /// See [`Error`].
-pub fn run_with_stdin(mut cmd: Command, stdin: Stdio, what: &str, timeout: Duration, poll: Duration) -> Result<Output, Error> {
+pub fn run_with_stdin(cmd: Command, stdin: Stdio, what: &str, timeout: Duration, poll: Duration) -> Result<Output, Error> {
+    run_inner(cmd, stdin, what, timeout, poll, false)
+}
+
+/// [`run`] against ONE absolute `deadline`: nothing that finishes after it is accepted. The wait never sleeps past it, expiry is
+/// checked before the exit (a child that ends after the deadline is a timeout, its group killed), and the output is read only
+/// until the deadline (no grace past it), so a run that completes late is [`Error::Timeout`] and a pipe still open at the deadline
+/// is [`Error::Unread`], never a short answer.
+///
+/// # Errors
+/// See [`Error`].
+pub fn run_by(cmd: Command, what: &str, deadline: Instant, poll: Duration) -> Result<Output, Error> {
+    run_inner(cmd, Stdio::null(), what, deadline.saturating_duration_since(Instant::now()), poll, true)
+}
+
+fn run_inner(mut cmd: Command, stdin: Stdio, what: &str, timeout: Duration, poll: Duration, strict: bool) -> Result<Output, Error> {
     apply_git_env(&mut cmd);
     cmd.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
     let mut child = match cmd.spawn() {
@@ -209,7 +224,7 @@ pub fn run_with_stdin(mut cmd: Command, stdin: Stdio, what: &str, timeout: Durat
     let (out, err) = (drain(out), drain(err));
     let pid = child.id();
     running().push(pid);
-    let r = wait_out(&mut child, out, err, what, timeout, poll);
+    let r = wait_out(&mut child, out, err, what, timeout, poll, strict);
     running().retain(|p| *p != pid);
     r
 }
@@ -221,15 +236,22 @@ fn wait_out(
     what: &str,
     timeout: Duration,
     poll: Duration,
+    strict: bool,
 ) -> Result<Output, Error> {
     let start = Instant::now();
     crate::deadline::beat_for(timeout); // a bounded run: the daemon is working on its request until it ends or is killed
     // The exit is observed WITHOUT reaping (waitid + WNOWAIT): until the child is reaped its pid, and so its group id, stays
     // reserved, so every killpg below hits our group or nothing, never an unrelated group that reused the number (P2-5).
     loop {
+        // a strict run is over at its deadline whether or not the child has ended by now: a late finish is not accepted
+        if strict && start.elapsed() >= timeout {
+            kill_group(child);
+            crate::discard::note("proc_timeout", &defaults::render("msg.log_proc_timeout", &[("what", &what), ("ms", &timeout.as_millis())]));
+            return Err(Error::Timeout);
+        }
         match exited(child.id()) {
             Ok(true) => break,
-            Ok(false) if start.elapsed() < timeout => std::thread::sleep(poll),
+            Ok(false) if start.elapsed() < timeout => std::thread::sleep(if strict { poll.min(timeout.saturating_sub(start.elapsed())) } else { poll }),
             Ok(false) => {
                 kill_group(child);
                 crate::discard::note("proc_timeout", &defaults::render("msg.log_proc_timeout", &[("what", &what), ("ms", &timeout.as_millis())]));
@@ -244,10 +266,16 @@ fn wait_out(
     // the output is collected until the pipe closes within what is left of the timeout (never less than the grace), as Node's
     // spawnSync bounds the whole run by its timeout: a pipe a helper of the command closes late must not turn a finished
     // command's output into an unread one (live2 684f526, ported onto this runner)
-    let until = Instant::now() + timeout.saturating_sub(start.elapsed()).max(defaults::millis("proc.read_grace_ms"));
+    let left = timeout.saturating_sub(start.elapsed());
+    let until = Instant::now() + if strict { left } else { left.max(defaults::millis("proc.read_grace_ms")) };
     let collect = |rx: &mpsc::Receiver<(Vec<u8>, bool)>| rx.recv_timeout(until.saturating_duration_since(Instant::now())).ok().filter(|(_, clean)| *clean);
     match (collect(&out), collect(&err)) {
         (Some((stdout, _)), Some((stderr, _))) => match child.wait() {
+            // the output arrived, but after the deadline: not accepted
+            Ok(_) if strict && start.elapsed() > timeout => {
+                kill_group(child);
+                Err(Error::Timeout)
+            }
             Ok(status) => Ok(Output { status, stdout, stderr }),
             Err(e) => Err(Error::Wait(e)),
         },
@@ -390,6 +418,28 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(1500));
         assert!(!marker.exists(), "the grandchild survived the timeout");
+    }
+
+    #[test]
+    fn a_run_by_deadline_accepts_nothing_that_finishes_after_it_and_kills_the_group() {
+        // finding 1: one absolute deadline; a late finish is a timeout (never an answer), a held pipe is unread with no grace past it
+        let marker = crate::testtmp::path(format!("ah-proc-by-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_file(&marker));
+        let poll = Duration::from_millis(5);
+        let t = Instant::now();
+        let late = run_by(sh(&format!("(sleep 1; touch '{}') & sleep 0.4; echo late", marker.display())), "test", t + Duration::from_millis(150), poll);
+        assert!(matches!(late, Err(Error::Timeout)), "{late:?}");
+        assert!(t.elapsed() < Duration::from_millis(900), "{:?}", t.elapsed());
+        std::thread::sleep(Duration::from_millis(1300));
+        assert!(!marker.exists(), "the group was killed at the deadline");
+        let ok = run_by(sh("echo fine"), "test", Instant::now() + Duration::from_secs(10), poll).unwrap();
+        assert_eq!(String::from_utf8_lossy(&ok.stdout).trim(), "fine");
+        let t = Instant::now();
+        let held = run_by(sh("(exec sleep 30) & echo partial"), "test", t + Duration::from_millis(400), poll);
+        assert!(matches!(held, Err(Error::Unread)), "{held:?}");
+        assert!(t.elapsed() < Duration::from_millis(1500), "no read grace past the deadline: {:?}", t.elapsed());
+        let spent = run_by(sh("echo never"), "test", Instant::now(), poll);
+        assert!(matches!(spent, Err(Error::Timeout)), "an already-passed deadline accepts no run: {spent:?}");
     }
 
     #[test]
