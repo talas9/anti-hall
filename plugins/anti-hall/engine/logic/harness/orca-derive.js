@@ -3,9 +3,8 @@
 // [record_words]: `archived_status` (a workspaceStatus that means archived: Orca keeps isArchived false for it) and `branch_prefix`.
 // Role (tri-state, positive evidence only): a parent (parentWorktreeId, or the parent in its lineage) means child (is_primary false);
 // isMainWorktree true with no parent means Primary (true); anything else is unresolved (null), which the engine never reads as a Primary.
-// is_primary is a protected-workspace flag, not a role or privilege proof, until #1141. The listing's child test also reads the lineage
-// parent; orca.toml [role] child_when_any (a caller check) cannot: its lookup is one host field per condition, and a null `lineage`
-// object makes a nested path unanswerable, which would leave every Primary caller role-unresolved.
+// is_primary is a protected-workspace flag, not a role or privilege proof, until #1141. orca.toml [role] child_when_any reads the
+// same two parent fields (parentWorktreeId, then lineage.parentWorktreeId), so the record and the caller role agree on lineage.
 'use strict';
 
 function deriveRecord(input) {

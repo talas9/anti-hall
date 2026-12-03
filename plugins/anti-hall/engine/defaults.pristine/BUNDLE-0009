@@ -738,7 +738,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	14382	604646bbde513f542c7c8e71eb22cc63b58f24ccb782065840bcb3419cfe931e
+harness/orca.toml	14629	2262bbff6fd6268d0d6dbf4c4987a4c1c81665eb8396d43b1f65225ae016b8d2
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Experimental: Orca opt-in stays experimental until a non-spoofable Primary proof (#1141) and a hardened envelope decoder (#1144) land; together they gate default-on.
 # Ships INACTIVE (`active = false`); an owner opts in through the trusted override (live harness run: Orca 1.4.287, 2026-12-03).
@@ -798,6 +798,7 @@ lookup_ignore_env = ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID"]
 child_identity_field = "mesh_workspace_id"
 child_when_any = [
   { op = "self.workspace", field = "parentWorktreeId", nonnull = true },  # LIVE field (null on main)
+  { op = "self.workspace", field = "lineage.parentWorktreeId|parentWorktreeId", nonnull = true },  # a lineage-only row is a child; a null lineage falls back to parentWorktreeId (null on main), so main stays resolved
   # TODO(verify live): the real worker terminal-handle pattern is unverified (SRC-only). Until it is, ANY terminal-handle caller is a child (fail closed).
   { env = "ORCA_TERMINAL_HANDLE", nonblank = true },
 ]
@@ -821,9 +822,10 @@ title     = "displayName"
 parent    = "parentWorktreeId"   # the derive script falls back to lineage.parentWorktreeId
 pr        = "linkedPR"
 # No is_primary mapping: isMainWorktree is the git main checkout, not the Primary SESSION. The derive script reads a parent as child
-# (parentWorktreeId, or lineage.parentWorktreeId: [role] child_when_any checks parentWorktreeId only, because a role condition is one
-# host field and a null `lineage` would leave every Primary caller role-unresolved); isMainWorktree with no parent gives is_primary
-# true, a protected-workspace flag and not a role or privilege proof until #1141; anything else is unresolved (never a Primary).
+# (parentWorktreeId, or lineage.parentWorktreeId), and [role] child_when_any reads the same two fields (its second condition falls back
+# from a null lineage to parentWorktreeId, so a main caller stays resolved): record and role agree on lineage. isMainWorktree with no
+# parent gives is_primary true, a protected-workspace flag and not a role or privilege proof until #1141; anything else is unresolved
+# (never a Primary).
 # A leftover is_primary mapping in an old owner copy is ignored by the engine whenever a derive script is named.
 # lifecycle: archived if isArchived or workspaceStatus is record_words.archived_status; otherwise active. No idle / paused source
 # in the worktree JSON (agent state lives in `agent list`).

@@ -96,7 +96,7 @@ fn an_empty_type_devswarm_row_is_unresolved_and_differs_from_a_closed_visible_ch
     assert_eq!((empty.role, closed.role), (Role::Unresolved, Role::Child));
     assert_eq!((empty.lifecycle, closed.lifecycle), (Lifecycle::Idle, Lifecycle::Idle));
     assert!(!empty.is_primary && !closed.is_primary);
-    let same_id = |r: &WorkspaceRecord| WorkspaceRecord { id: String::new(), path: None, title: None, ..r.clone() };
+    let same_id = |r: &WorkspaceRecord| WorkspaceRecord { id: String::new(), path: None, branch: None, title: None, paused: false, pr: None, ..r.clone() };
     assert_ne!(same_id(&empty), same_id(&closed));
     assert_eq!(by_id(&recs, "primary").role, Role::Primary);
 }
