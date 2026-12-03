@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	27029	abde7471fe7e2ae5752afc5d02fb58c0899554f62864d792decc5b41eb8daea7
+harness.toml	29244	424d1a2d024ae243ee14fe9566873a255e49a330a6fab2fdd1757e8d50597624
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -182,6 +182,12 @@ value = "source_branch"
 
 [harness.default_timeout_ms]
 doc = "Timeout of an op whose harness file names none."
+value = 15000
+min = 100
+unit = "ms"
+
+[harness.script_timeout_max_ms]
+doc = "Longest time one op run by a check script (ah.harness.run) may take: the script's own bound, the op's timeout_ms and this ceiling, whichever is least."
 value = 15000
 min = 100
 unit = "ms"
@@ -442,6 +448,46 @@ value = "op {op}: not declared by harness {name}"
 [harness.err_unavailable]
 doc = "An op the harness declares unavailable. Placeholders: {op}, {name}."
 value = "op {op}: harness {name} declares it unavailable"
+
+[harness.err_script_none]
+doc = "A check script asked to run an op while no harness serves the call (nothing ran)."
+value = "no harness serves this call"
+
+[harness.err_script_args]
+doc = "A check script's op arguments were not an object of text values. Placeholder: {op}."
+value = "op {op}: arguments must be an object of text values"
+
+[harness.err_script_budget]
+doc = "A check script spent its script.exec_max_calls host runs (ah.exec and ah.harness.run share them)."
+value = "no host runs left in this script call"
+
+[harness.err_script_deadline]
+doc = "The deadline of a script's op call was spent before a process could start."
+value = "the call's deadline is spent"
+
+[harness.err_script_stdin]
+doc = "A script's op call carries a body for stdin, which no script run takes. Placeholder: {bin}."
+value = "a script run of {bin} takes no stdin body"
+
+[harness.err_script_bin]
+doc = "A script named a CLI that is not an absolute path to an executable file named like the serving harness's declared CLI. Placeholders: {op}, {name}."
+value = "op {op}: only an executable file of the declared CLI of harness {name} may be named"
+
+[harness.err_script_sqlite]
+doc = "A script asked for an op that reads a SQLite source (no deadline, no byte cap): refused. Placeholder: {op}."
+value = "op {op}: a SQLite-backed op cannot run for a script"
+
+[harness.field_terminal_handle]
+doc = "The uniform identity field (ah.harness.identity) that holds the terminal handle of the caller's mailbox (the Orca terminal a count is read from)."
+value = "terminal_handle"
+
+[harness.err_script_version]
+doc = "A version-gated op a script asked for, whose host version check did not succeed (or is too old): refused. Placeholder: {op}."
+value = "op {op}: the host version could not be confirmed"
+
+[harness.err_script_incomplete]
+doc = "A script's op answered with output cut at the cap, or without the list its count is taken from: no answer. Placeholder: {op}."
+value = "op {op}: the host's answer is incomplete"
 
 [harness.err_inactive]
 doc = "A call to an inactive harness. Placeholder: {name}."

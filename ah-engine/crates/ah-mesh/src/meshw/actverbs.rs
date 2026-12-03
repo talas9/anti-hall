@@ -1333,6 +1333,7 @@ pub fn nudge(inv: &Inv, a: &Args) -> R<Answer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dsact::runner::RunResult;
 
     #[test]
     fn a_receipt_id_is_an_r_and_alphanumerics() {
@@ -1379,5 +1380,21 @@ mod tests {
         assert_eq!(log.lines().count(), 1, "noted once: {log}");
         assert!(!log.contains("mark.sh"), "the record names the fields, never their content: {log}");
         let _gone = std::fs::remove_dir_all(&home); // keep: scratch cleanup
+    }
+
+    /// A real child that answers and exits 0 while a helper it left behind keeps its stdout and stderr open longer than the drain grace
+    /// (what an inherited pipe looks like): the answer stands, the run only reports the streams did not end.
+    struct OpenPipe(&'static str);
+    impl Runner for OpenPipe {
+        fn run(&self, spec: &RunSpec) -> RunResult {
+            let script = format!("{}; sleep 2 &", self.0);
+            System::configured().run(&RunSpec { bin: Some("/bin/sh".into()), args: vec!["-c".into(), script], ..spec.clone() })
+        }
+    }
+
+    #[test]
+    fn a_head_read_whose_child_exited_ok_but_left_its_pipes_open_returns_the_sha() {
+        crate::defaults::init().unwrap();
+        assert_eq!(git_head(&OpenPipe("echo abc123"), "/").as_deref(), Some("abc123"));
     }
 }
