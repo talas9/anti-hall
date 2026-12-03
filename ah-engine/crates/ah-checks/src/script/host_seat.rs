@@ -248,6 +248,8 @@ mod tests {
             ("xargs -J % orca worktree rm --worktree %", Some("destructive")),
             ("xargs -R 1 orca worktree rm --worktree x", Some("destructive")),
             ("xargs -i orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -I orca echo worktree rm --worktree x", None),
+            ("xargs -iorca echo worktree rm --worktree x", None),
             ("xargs -l orca worktree rm --worktree x", Some("destructive")),
             ("xargs -e orca worktree rm --worktree x", Some("destructive")),
             ("xargs -I {} orca worktree rm --worktree {}", Some("destructive")),
@@ -420,7 +422,7 @@ mod tests {
             ("timeout -f 5 pkill x", 0, "3 o=-f p=2"),
             ("timeout -p 5 pkill x", 0, "3 o=-p p=2"),
             ("timeout 5 >/dev/null cmd", 0, "3 p=1"),
-            // an unsure option forks: read as a flag, then as one that takes a word
+            // an unsure option forks; known required operands keep a single reading
             ("timeout --x 5 cmd", 0, "3 o=--x p=2 ; 4 o=--x@2 p=3"),
             ("timeout --x", 0, "2 o=--x"),
             ("timeout --a --b cmd x", 0, "4 o=--a,--b p=3 ; 5 o=--a,--b@3 p=4 ; 4 o=--a@2 p=3"),
@@ -461,7 +463,7 @@ mod tests {
             ("xargs -I X rm X", 0, "3 o=-I@2 r=X"),
             ("xargs -n1 -t rm", 0, "3 o=-n=1,-t"),
             ("xargs --max-args 1 rm", 0, "3 o=--max-args@2"),
-            ("xargs -i rm {}", 0, "2 o=-i ; 3 o=-i@2"),
+            ("xargs -i rm {}", 0, "3 o=-i@2 r=rm"),
             ("lockf -t 5 /tmp/f cmd", 0, "4 o=-t@2 p=3"),
             ("exec -a name cmd", 0, "3 o=-a@2"),
             ("command -v git", 0, "2 o=-v"),
@@ -580,8 +582,8 @@ mod tests {
         let names: Vec<String> = grammar.rows.keys().cloned().collect();
         let append: Vec<String> = crate::defaults::list("shell.wrapper_split_append").iter().map(|name| name.to_string()).collect();
         let rows = [
-            ("xargs -i rm {}", "2 o=-i r={}"),
-            ("xargs -i X rm X", "2 o=-i r={}"),
+            ("xargs -i rm {}", "3 o=-i@2 r=rm"),
+            ("xargs -i X rm X", "3 o=-i@2 r=X"),
             ("xargs -iX rm X", "2 o=-i=X r=X"),
             ("xargs --replace rm {}", "2 o=--replace r={}"),
             ("xargs --replace X rm X", "2 o=--replace r={}"),

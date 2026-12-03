@@ -2029,7 +2029,7 @@ var wideWalk = {
 
 // The xargs adapter preserves every reading and its replacement strings using the shared grammar.
 function xargsOptionEnd(words) {
-  const parsed = wrapperOptionEnd(['xargs'].concat(words), 0, null, []);
+  const parsed = wrapperOptionEnd(['xargs'].concat(words), 0, null, [], null, false, true);
   return { cands: parsed.cands.map(function (cand) {
     return { idx: Math.max(0, cand.idx - 1), repls: cand.repls };
   }), overflow: parsed.overflow };
@@ -2099,7 +2099,7 @@ function wgClone(st) {
   const a = st.acc;
   return { i: st.i, optsDone: st.optsDone, posLeft: st.posLeft, name: st.name, acc: { idx: a.idx, wrapper: a.wrapper, chain: a.chain.slice(), opts: a.opts.map(function (o) { return { name: o.name, valIdx: o.valIdx, attached: o.attached }; }), assigns: a.assigns.slice(), pos: a.pos.slice(), splits: a.splits.slice(), repls: a.repls.slice() } };
 }
-function wrapperOptionEnd(words, i, raws, wrapperNames, prefixes, stopAtSplit) {
+function wrapperOptionEnd(words, i, raws, wrapperNames, prefixes, stopAtSplit, denyOptional) {
   const g = wgGrammar(), ws = words, rw = raws || words, out = { cands: [], overflow: false };
   let pending = 0;
   if (i < 0 || i >= ws.length || i + 1 >= ws.length) return out;
@@ -2165,7 +2165,7 @@ function wrapperOptionEnd(words, i, raws, wrapperNames, prefixes, stopAtSplit) {
       const c = cs[k], rest = cs.slice(k + 1).join(''), opt = '-' + c, cls = wgLetterClass(row, c);
       if (cls === null) return { r: 'unsure', name: opt };
       if (cls === 'flag') { st.acc.opts.push({ name: opt, valIdx: null, attached: null }); continue; }
-      if (cls === 'amb' && rest === '') return { r: 'unsure', name: opt };
+      if ((cls === 'amb' || (denyOptional && cls === 'req' && (row.repl_optional || '').indexOf(c) >= 0)) && rest === '') return { r: 'unsure', name: opt };
       take(st, row, c, opt, cls, rest, st.i);
       return { r: 'done' };
     }
@@ -2275,7 +2275,7 @@ function wrapperCommands(words, from, names, prefixes, raws, stopAtSplit) {
     i++;
   }
   if (i >= words.length) return { cands: [], overflow: false };
-  if (names.indexOf(wgFold(wgBase(words[i]))) >= 0) return wrapperOptionEnd(words, i, raws, names, kw, stopAtSplit);
+  if (names.indexOf(wgFold(wgBase(words[i]))) >= 0) return wrapperOptionEnd(words, i, raws, names, kw, stopAtSplit, true);
   return { cands: [{ idx: i, wrapper: '', chain: [], opts: [], assigns: [], pos: [], splits: [], repls: [] }], overflow: false };
 }
 function cmdSet(k) { return new Set(ah.cfg(k)); }

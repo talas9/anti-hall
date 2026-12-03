@@ -183,6 +183,7 @@ fn build_wrapper_grammar() -> shellwords::Grammar {
                         abbrev_min: count("abbrev_min"),
                         post_split: strs(r.get("post_split")),
                         repl: strs(r.get("repl")),
+                        repl_optional: one("repl_optional"),
                         repl_default: one("repl_default"),
                         dash_alone: one("dash_alone"),
                         operand: one("operand"),

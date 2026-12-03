@@ -1294,6 +1294,8 @@ pub struct WrapperRow {
     pub post_split: Vec<String>,
     /// Options whose value is a replacement string.
     pub repl: Vec<String>,
+    /// Short replacement options whose no-value reading deny guards additionally retain.
+    pub repl_optional: String,
     /// The replacement string an option of `repl` declares when its value is empty or missing (xargs: `{}`).
     pub repl_default: String,
     /// What a bare `-` is: empty = no option, `flag` = a flag, `amb` = unsure.
@@ -1371,6 +1373,7 @@ struct Walk<'a> {
     g: &'a Grammar,
     wrappers: Option<&'a [String]>,
     stop_at_split: bool,
+    deny_optional: bool,
     split_append: &'a [String],
     ws: &'a Words<'a>,
     out: Vec<Cand>,
@@ -1593,6 +1596,7 @@ impl Walk<'_> {
             match k {
                 OptClass::Flag => st.acc.opts.push(WOpt { name: opt, val_idx: None, attached: None }),
                 OptClass::Amb if rest.is_empty() => return Step::Unsure(opt),
+                OptClass::Req if self.deny_optional && row.repl_optional.contains(c) && rest.is_empty() => return Step::Unsure(opt),
                 _ => {
                     let i = st.i;
                     self.take(st, row, opt, k, Some(rest), i);
@@ -1788,6 +1792,11 @@ pub fn wrapper_option_end(ws: &[Word], i: usize, g: &Grammar) -> Parsed {
 /// None uses the grammar's row names, as [`wrapper_option_end`] does. With `stop_at_split`, a split leaves its trailing argv
 /// unread; wrappers in `split_append` stop immediately after their split option, before any further option or operand.
 pub fn wrapper_option_end_in(ws: &[Word], i: usize, g: &Grammar, wrappers: Option<&[String]>, stop_at_split: bool, split_append: &[String]) -> Parsed {
+    wrapper_option_end_with(ws, i, g, wrappers, stop_at_split, split_append, false)
+}
+
+// Deny scanners retain configured no-value replacement readings; the public option parser stays canonical.
+fn wrapper_option_end_with(ws: &[Word], i: usize, g: &Grammar, wrappers: Option<&[String]>, stop_at_split: bool, split_append: &[String], deny_optional: bool) -> Parsed {
     let Some(first) = ws.get(i) else { return Parsed::default() };
     if i + 1 >= ws.len() {
         return Parsed::default();
@@ -1795,7 +1804,7 @@ pub fn wrapper_option_end_in(ws: &[Word], i: usize, g: &Grammar, wrappers: Optio
     let name = fold(base(first.text));
     let pos_left = g.rows.get(&name).map_or(0, |r| r.positional);
     let acc = Cand { wrapper: name.clone(), chain: vec![name.clone()], ..Cand::default() };
-    let mut w = Walk { g, wrappers, stop_at_split, split_append, ws, out: Vec::new(), overflow: false, pending: 0 };
+    let mut w = Walk { g, wrappers, stop_at_split, deny_optional, split_append, ws, out: Vec::new(), overflow: false, pending: 0 };
     w.walk(St { i: i + 1, opts_done: false, pos_left, name, acc });
     Parsed { cands: w.out, overflow: w.overflow }
 }
@@ -1896,7 +1905,7 @@ fn command_at<'a>(group: &'a [(String, bool, String)], cfg: &Cfg, more: &mut Fou
         return (!word.starts_with('$') || word.starts_with("$(")).then_some((word, i)).into_iter().collect();
     }
     let words: Vec<Word> = group.iter().map(|(word, _, raw)| Word { text: word, raw }).collect();
-    let parsed = wrapper_option_end_in(&words, i, grammar, Some(&cfg.cmd_wrappers), true, &cfg.wrapper_split_append);
+    let parsed = wrapper_option_end_with(&words, i, grammar, Some(&cfg.cmd_wrappers), true, &cfg.wrapper_split_append, true);
     more.wrapper_unsure |= parsed.overflow || parsed.cands.is_empty();
     more.wrapper_forks += parsed.cands.len().saturating_sub(1);
     let multi = parsed.cands.len() > 1;
@@ -2895,6 +2904,36 @@ mod tests {
         }
         for command in ["echo case x in 'x)' sudo touch x", "echo 'case x in x) sudo touch x;; esac'"] {
             assert!(!normalise(command, &cfg).expect(command).cmds.iter().any(|name| name == "touch"), "{command}");
+        }
+    }
+
+    #[test]
+    fn deny_readings_keep_only_configured_optional_replacement_operands() {
+        let mut cfg = cfg();
+        cfg.cmd_wrappers = vec!["wrap".into()];
+        cfg.wrapper_grammar = Some(std::sync::Arc::new(Grammar {
+            rows: [("wrap".to_string(), WrapperRow {
+                short_req: "Ii".into(),
+                repl: vec!["I".into(), "i".into()],
+                repl_optional: "i".into(),
+                repl_default: "{}".into(),
+                ..WrapperRow::default()
+            })].into(),
+            max_cands: 4,
+            max_depth: 8,
+        }));
+        let words = ["wrap", "-i", "touch", "x"].map(|word| Word { text: word, raw: word });
+        let grammar = cfg.wrapper_grammar.as_ref().unwrap();
+        let canonical = wrapper_option_end(&words, 0, grammar);
+        assert_eq!(canonical.cands.len(), 1);
+        assert_eq!(canonical.cands[0].idx, 3);
+        assert_eq!(canonical.cands[0].repls, ["touch"]);
+        let deny = normalise("wrap -i touch x", &cfg).unwrap();
+        assert!(deny.cmds.iter().any(|name| name == "touch"));
+        for command in ["wrap -I touch echo x", "wrap -itouch echo x"] {
+            let parsed = normalise(command, &cfg).unwrap();
+            assert!(parsed.cmds.iter().any(|name| name == "echo"), "{command}");
+            assert!(!parsed.cmds.iter().any(|name| name == "touch"), "replacement data: {command}");
         }
     }
 
