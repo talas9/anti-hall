@@ -1862,6 +1862,7 @@ fn git_cfg_run(name: &str, set: Option<(&str, i64)>, cmd: &str) -> (i32, String)
             let end = v + text[v..].find('\n').unwrap();
             std::fs::write(&f, format!("{}{value}{}", &text[..v], &text[end..])).unwrap();
         }
+        crate::common::remove_pristine_bundles(&plugin);
     }
     let map = e.map(&[("merge-gate", CTX_MERGE_GATE)]);
     let args = ["hook", "--event", "PreToolUse", "--fallback-map", map.to_str().unwrap()];
