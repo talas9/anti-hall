@@ -1605,3 +1605,19 @@ value = "started by the service manager"
 [msg.log_sqlite_alloc_failed]
 doc = "Event-log detail when SQLite could not be routed through the engine's allocator (it had already started); it stays on the C library's allocator."
 value = "sqlite already initialised: staying on the C library allocator"
+
+[msg.updater_verification_failed]
+doc = "Post-install doctor failed and the previous binaries were restored."
+value = "Post-install doctor check failed.\n{unchanged}\nRun ah-hook doctor --check and inspect the update log before retrying."
+
+[msg.updater_restore_failed]
+doc = "Live install verification failed and the saved binaries could not be restored. The backup is retained for recovery."
+value = "Post-install verification failed and restoring the previous binaries failed.\nThe saved bundle and binary backups remain available.\nInspect the update log and restore the saved binaries before retrying."
+
+[msg.updater_extra_installed]
+doc = "An extra file found in the installed live bundle compared with the staged release. Placeholder: {path}."
+value = "extra installed file: {path}"
+
+[msg.updater_changed_installed]
+doc = "An installed live-bundle file is missing or differs from its staged bytes or symlink target. Placeholder: path."
+value = "changed installed file: {path}"

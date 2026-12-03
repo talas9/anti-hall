@@ -44,8 +44,35 @@ fn targets(repo: &Path) -> Vec<Target> {
     for h in skillgen::digest_hosts() {
         v.push(Target { rel: format!("plugins/anti-hall/{}", skillgen::digest_rel(h)), bytes: skillgen::digest_file_for(h).into_bytes() });
     }
-    // last: it hashes the committed defaults files, which no target above writes
+    // Installation verification must follow the current release despite preserved owner defaults.
     let plugin = repo.join("plugins/anti-hall");
+    let mut verification = String::new();
+    for section in defaults::list("routine.install_check_sections") {
+        let Some(setting) = defaults::get(section) else {
+            eprintln!("{}: {section}", plugin.display());
+            process::exit(2);
+        };
+        let source = plugin.join(ah_engine::bootstrap::DEFAULTS_DIR).join(setting.file);
+        let text = fs::read_to_string(&source).unwrap_or_else(|e| {
+            eprintln!("{}: {e}", source.display());
+            process::exit(2);
+        });
+        let head = format!("[{section}]\n");
+        let block = text.split_once(&head).map(|(_, rest)| rest.split("\n[").next().unwrap_or(rest)).unwrap_or_else(|| {
+            eprintln!("{}: {section}", source.display());
+            process::exit(2);
+        });
+        verification.push_str(&head);
+        verification.push_str(block.trim_end());
+        verification.push_str("\n\n");
+    }
+    verification.truncate(verification.trim_end().len());
+    verification.push('\n');
+    v.push(Target {
+        rel: plugin.join(ah_engine::bootstrap::INSTALL_CHECK_FILE).strip_prefix(repo).unwrap_or(&plugin).to_string_lossy().into_owned(),
+        bytes: verification.into_bytes(),
+    });
+    // last: it hashes the committed defaults files, which no target above writes
     let manifest = defaults::Manifest::path(&plugin);
     match defaults::Manifest::render(&plugin, &defaults::list("doctor.pristine_pinned")) {
         Ok(text) => v.push(Target { rel: manifest.strip_prefix(repo).unwrap_or(&manifest).to_string_lossy().into_owned(), bytes: text.into_bytes() }),
@@ -67,6 +94,23 @@ fn targets(repo: &Path) -> Vec<Target> {
             process::exit(2);
         }
     }
+    // Include the inventory itself even on the first generation. New generated paths also belong
+    // to this release before their bytes are written below.
+    let inventory = ah_core::release_inventory::relative_path();
+    let mut files = ah_core::release_inventory::scan(&plugin).unwrap_or_else(|e| {
+        eprintln!("{}: {e}", plugin.display());
+        process::exit(2);
+    });
+    files.extend(v.iter().filter_map(|t| repo.join(&t.rel).strip_prefix(&plugin).ok().map(|p| p.to_string_lossy().into_owned())));
+    files.push(inventory.to_string_lossy().into_owned());
+    files.sort_unstable();
+    files.dedup();
+    let mut bytes = serde_json::to_vec_pretty(&files).unwrap_or_else(|e| {
+        eprintln!("{}: {e}", inventory.display());
+        process::exit(2);
+    });
+    bytes.push(b'\n');
+    v.push(Target { rel: plugin.join(inventory).strip_prefix(repo).unwrap_or(inventory).to_string_lossy().into_owned(), bytes });
     v
 }
 

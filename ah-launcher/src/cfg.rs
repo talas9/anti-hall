@@ -5,7 +5,8 @@
 
 use crate::builtin;
 use crate::util::fill;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 #[derive(Default)]
 pub struct Cfg {
@@ -40,6 +41,9 @@ impl Cfg {
 pub struct Settings {
     engine: Cfg,
     dispatch: Cfg,
+    /// Shared release ownership is needed only by updates and bootstrap parity checks.
+    routine: OnceLock<Cfg>,
+    routine_file: PathBuf,
     messages: Cfg,
     /// `doctor.toml`, loaded only by the doctor (`with_doctor`): the hook path never pays for parsing it.
     doctor: Cfg,
@@ -55,7 +59,7 @@ fn nonneg(v: &toml::Value) -> Option<u64> {
 }
 
 impl Settings {
-    /// Reads the three files of `dir`. An empty `dir` (no plugin root found) is all built-in.
+    /// Reads the three core files of `dir`. An empty `dir` (no plugin root found) is all built-in.
     pub fn load(dir: &Path) -> Settings {
         let mut bad = Vec::new();
         let mut why = Vec::new();
@@ -72,12 +76,79 @@ impl Settings {
         Settings {
             engine,
             dispatch,
+            routine: OnceLock::new(),
+            routine_file: dir.join(builtin::CFG_ROUTINE_FILE),
             messages,
             doctor: Cfg::default(),
             nodeback: Cfg::default(),
             bad_files: bad,
             bad_why: why,
         }
+    }
+
+    /// Release-owned install arguments. A release without this contract predates the installation doctor gate.
+    pub fn install_check_args(root: &Path) -> Result<Option<Vec<String>>, String> {
+        let path = root.join(builtin::INSTALL_CHECK_FILE);
+        let entry = match std::fs::symlink_metadata(&path) {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let inventory = root.join(builtin::RELEASE_INVENTORY_FILE);
+                let entry = match std::fs::symlink_metadata(&inventory) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                    Err(error) => return Err(format!("{}: {error}", inventory.display())),
+                    Ok(entry) => entry,
+                };
+                let regular = entry.is_file()
+                    || entry.file_type().is_symlink()
+                        && std::fs::metadata(&inventory).is_ok_and(|target| target.is_file());
+                if !regular {
+                    return Err(format!(
+                        "{}: {}",
+                        inventory.display(),
+                        std::io::Error::from(std::io::ErrorKind::InvalidData)
+                    ));
+                }
+                let files: Vec<String> = std::fs::read(&inventory)
+                    .map_err(|error| format!("{}: {error}", inventory.display()))
+                    .and_then(|bytes| {
+                        serde_json::from_slice(&bytes)
+                            .map_err(|error| format!("{}: {error}", inventory.display()))
+                    })?;
+                if files.iter().any(|file| file == builtin::INSTALL_CHECK_FILE) {
+                    return Err(format!("{}: {error}", path.display()));
+                }
+                return Ok(None);
+            }
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        };
+        let regular = entry.is_file()
+            || entry.file_type().is_symlink()
+                && std::fs::metadata(&path).is_ok_and(|target| target.is_file());
+        if !regular {
+            return Err(format!(
+                "{}: {}",
+                path.display(),
+                std::io::Error::from(std::io::ErrorKind::InvalidData)
+            ));
+        }
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let release = Cfg {
+            doc: text
+                .parse::<toml::Table>()
+                .map_err(|error| format!("{}: {error}", path.display()))?,
+        };
+        release
+            .value("install.doctor_args")
+            .and_then(toml::Value::as_array)
+            .and_then(|args| {
+                args.iter()
+                    .map(|arg| arg.as_str().map(str::to_string))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .filter(|args| !args.is_empty())
+            .map(Some)
+            .ok_or_else(|| format!("{}: install.doctor_args", path.display()))
     }
 
     /// Add the doctor's own file (`doctor.*` and `doctor_msg.*` keys) from `dir`.
@@ -111,6 +182,9 @@ impl Settings {
         match key.split('.').next() {
             Some("nodeback") => &self.nodeback,
             Some("dispatch") => &self.dispatch,
+            Some("routine") => self
+                .routine
+                .get_or_init(|| Cfg::load_why(&self.routine_file).unwrap_or_default()),
             Some("msg") => &self.messages,
             Some("doctor") | Some("doctor_msg") | Some("doctor_l") => &self.doctor,
             _ => &self.engine,
@@ -261,6 +335,134 @@ mod tests {
         );
         assert!(!s.text("msg.launcher_internal").is_empty());
         assert_eq!(s.list("launcher.hosts"), vec!["claude", "codex"]);
+    }
+
+    #[test]
+    fn routine_is_read_only_when_release_ownership_is_requested() {
+        let d = tempdir("routine-lazy");
+        let s = Settings::load(&d);
+        assert!(s.routine.get().is_none());
+        assert!(!s.text("msg.launcher_internal").is_empty());
+        assert!(s.routine.get().is_none());
+        // A file created after hook settings load must be seen by the first updater read.
+        std::fs::write(
+            d.join(builtin::CFG_ROUTINE_FILE),
+            "[routine.release_owned_trees]\nvalue = [\"owned-test\"]\n",
+        )
+        .unwrap();
+        assert_eq!(s.list("routine.release_owned_trees"), vec!["owned-test"]);
+        assert!(s.routine.get().is_some());
+    }
+
+    #[test]
+    fn install_contract_distinguishes_legacy_releases_from_invalid_contracts() {
+        let root = tempdir("install-contract");
+        assert!(Settings::install_check_args(&root).unwrap().is_none());
+        let file = root.join(builtin::INSTALL_CHECK_FILE);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "invalid = [").unwrap();
+        assert!(Settings::install_check_args(&root).is_err());
+        std::fs::write(&file, "[install.doctor_args]\nvalue = []\n").unwrap();
+        assert!(Settings::install_check_args(&root).is_err());
+        std::fs::write(
+            &file,
+            "[install.doctor_args]\nvalue = [\"doctor\", \"--install-check\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            Settings::install_check_args(&root).unwrap().unwrap(),
+            vec!["doctor", "--install-check"]
+        );
+    }
+
+    #[test]
+    fn missing_install_contract_uses_the_release_inventory() {
+        let root = tempdir("missing-install-contract-inventory");
+        let inventory = root.join(builtin::RELEASE_INVENTORY_FILE);
+        std::fs::create_dir_all(inventory.parent().unwrap()).unwrap();
+        std::fs::write(&inventory, "[\"engine/defaults/index.toml\"]").unwrap();
+        assert!(Settings::install_check_args(&root).unwrap().is_none());
+        std::fs::write(
+            &inventory,
+            serde_json::to_vec(&[builtin::INSTALL_CHECK_FILE]).unwrap(),
+        )
+        .unwrap();
+        assert!(Settings::install_check_args(&root).is_err());
+        std::fs::write(&inventory, "invalid json").unwrap();
+        assert!(Settings::install_check_args(&root).is_err());
+    }
+
+    #[test]
+    fn missing_install_contract_rejects_unreadable_inventory_entries() {
+        for kind in ["directory", "fifo", "dangling", "fifo-link", "regular-link"] {
+            let root = tempdir(&format!("inventory-{kind}"));
+            let file = root.join(builtin::RELEASE_INVENTORY_FILE);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            match kind {
+                "directory" => std::fs::create_dir(&file).unwrap(),
+                "fifo" => assert!(
+                    std::process::Command::new("mkfifo")
+                        .arg(&file)
+                        .status()
+                        .unwrap()
+                        .success()
+                ),
+                "dangling" => {
+                    std::os::unix::fs::symlink("missing-inventory-target", &file).unwrap()
+                }
+                _ => {
+                    let target = root.join("inventory-target");
+                    if kind == "fifo-link" {
+                        assert!(
+                            std::process::Command::new("mkfifo")
+                                .arg(&target)
+                                .status()
+                                .unwrap()
+                                .success()
+                        );
+                    } else {
+                        std::fs::write(&target, "[\"engine/defaults/index.toml\"]").unwrap();
+                    }
+                    std::os::unix::fs::symlink(&target, &file).unwrap();
+                }
+            }
+            if kind == "regular-link" {
+                assert!(Settings::install_check_args(&root).unwrap().is_none());
+            } else {
+                assert!(Settings::install_check_args(&root).is_err(), "{kind}");
+            }
+        }
+    }
+
+    #[test]
+    fn install_contract_rejects_dangling_links_and_special_files() {
+        for kind in ["dangling", "directory", "fifo", "regular-link"] {
+            let root = tempdir(kind);
+            let file = root.join(builtin::INSTALL_CHECK_FILE);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            match kind {
+                "dangling" => std::os::unix::fs::symlink("missing-target", &file).unwrap(),
+                "directory" => std::fs::create_dir(&file).unwrap(),
+                "fifo" => assert!(
+                    std::process::Command::new("mkfifo")
+                        .arg(&file)
+                        .status()
+                        .unwrap()
+                        .success()
+                ),
+                _ => {
+                    std::fs::write(
+                        root.join("contract"),
+                        "[install.doctor_args]\nvalue = [\"doctor\", \"--install-check\"]\n",
+                    )
+                    .unwrap();
+                    std::os::unix::fs::symlink(root.join("contract"), &file).unwrap();
+                    assert!(Settings::install_check_args(&root).unwrap().is_some());
+                    continue;
+                }
+            }
+            assert!(Settings::install_check_args(&root).is_err(), "{kind}");
+        }
     }
 
     #[test]

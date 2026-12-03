@@ -129,7 +129,7 @@ fn the_clock_is_one_injectable_source() {
     let h = write_home("clock");
     put_override(&h, "zz-clock", "function decide(p){ return ah.clock.now() === 5 ? 'allow' : 'defer'; }");
     std::fs::create_dir_all(format!("{h}/.anti-hall/logic/lib")).unwrap();
-    std::fs::write(format!("{h}/.anti-hall/logic/lib/99-clock.js"), "ah.clock.now = function(){ return 5; };").unwrap();
+    super::tests::put_lib_override(&h, "ah.clock.now = function(){ return 5; };");
     assert_eq!(run_forced("zz-clock", &json!({}), &env(&h)), Some(Some(Verdict::Allow)), "a script-side override pins time");
     let local: Value = serde_json::from_str(&crate::script::host_b3::local_time(1_700_000_000_000.0)).unwrap();
     assert_eq!(local["year"], 2023);

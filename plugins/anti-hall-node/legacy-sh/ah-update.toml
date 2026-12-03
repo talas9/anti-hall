@@ -38,3 +38,23 @@ auto_interval_s = 86400
 # (`ah-hook --selftest --engine <new>`); a missing launcher is skipped with a note, a rejection aborts the update.
 launcher_bin = "hooks/ah-hook"
 launcher_selftest_timeout_s = 20
+
+# Owner paths shared with the native updater's contract.
+owner_paths = "engine/defaults web.toml"
+
+# The native routine inventories and verifies the actual registered plugin roots.
+native_deploy_args = "update --from-local"
+native_rollback_args = "update --rollback --yes"
+native_deploy_dir_flag = "--deploy-dir"
+native_primary_root_env = "AH_DEPLOY_PRIMARY_ROOT"
+
+defaults_path = "engine/defaults"
+defaults_manifest = "engine/defaults.pristine/index.sha256"
+
+# A pre-contract release had no post-rollback doctor invocation.
+rollback_doctor_skipped = "verification: 1 doctor call skipped (target release predates install-check.toml)"
+
+rollback_native_skipped = "event=rollback_native_skipped count=1 contract=go-live reason=unsupported_or_unusable_operator"
+owner_symlink_replaced = "owner binary symlink replaced by a regular file:"
+
+release_inventory = "engine/release-inventory.json"

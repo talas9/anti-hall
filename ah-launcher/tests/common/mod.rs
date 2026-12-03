@@ -61,6 +61,7 @@ impl Env {
         for f in [
             "index.toml",
             "engine.toml",
+            "routine.toml",
             "dispatch.toml",
             "messages.toml",
             "doctor.toml",
@@ -68,6 +69,11 @@ impl Env {
         ] {
             std::fs::copy(repo_defaults().join(f), defaults.join(f)).unwrap();
         }
+        std::fs::copy(
+            repo_defaults().parent().unwrap().join("install-check.toml"),
+            root.join("engine/install-check.toml"),
+        )
+        .unwrap();
         let state = home.join(".anti-hall/ah-engine");
         Env {
             dir,

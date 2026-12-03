@@ -21,7 +21,7 @@ doc = "The plugin tree (a directory holding routine.tree_marker) to install, whe
 value = "--tree"
 
 [routine.flag_deploy]
-doc = "With --rollback: the saved copy (a directory under routine.deploys_dir) to restore; default the newest."
+doc = "Install: an absolute, new transaction directory under an existing parent, created exclusively. With --rollback: the exact saved transaction to restore; default the newest. An explicit transaction not yet prepared is a successful no-op rollback."
 value = "--deploy-dir"
 
 [routine.flag_source]
@@ -95,6 +95,10 @@ value = [".bak", ".deploy.", ".DS_Store"]
 [routine.env_roots]
 doc = "Environment variable naming the plugin roots to install into (colon separated); when set it replaces the lookup below. Tests and scratch homes use it."
 value = "AH_DEPLOY_ROOTS"
+
+[routine.env_primary_root]
+doc = "Environment variable substituting the runtime plugin root during automatic install-target discovery. Hook, registry and default roots are still discovered. routine.env_roots keeps priority."
+value = "AH_DEPLOY_PRIMARY_ROOT"
 
 [routine.home_token]
 doc = "The placeholder for the home directory in the paths below."
@@ -300,7 +304,7 @@ value = "same engine version, older build"
 
 [routine.msg_bad_arg]
 doc = "Unknown argument. {arg}."
-value = "update: unknown argument {arg}\nusage: update --from-local <dir> [--engine-bin F] [--hook-bin F] [--tree D] [--source release|local|manual] [--check] [--yes] [--force] [--allow-entry-leftovers] [--json]\n       update --rollback [--deploy-dir D] [--yes]"
+value = "update: unknown argument {arg}\nusage: update --from-local <dir> [--engine-bin F] [--hook-bin F] [--tree D] [--source release|local|manual] [--deploy-dir D] [--check] [--yes] [--force] [--allow-entry-leftovers] [--json]\n       update --rollback [--deploy-dir D] [--yes]"
 
 [routine.msg_flag_value]
 doc = "A flag lacks its value. {flag}."
@@ -681,3 +685,48 @@ value = 2
 [routine.problem_live_root]
 doc = "A live hook runs from a plugin directory the check cannot validate. {root}."
 value = "a live hook runs from {root}, which cannot be validated (unresolved path, missing directory, or no plugin tree there) - Fix: re-register the hooks from the deployed plugin (codex-install)"
+
+[routine.release_owned_trees]
+doc = "Release-owned plugin trees and root files inventoried and reconciled before the new daemon starts. Dropped files are backed up in the install journal and restored on any failed verification. Untouched defaults follow their previous shipped SHA and upgrade with the release. Owner edits and paths outside these trees are retained."
+value = [".claude-plugin", ".codex-plugin", "agents", "assets", "codex", "engine", "hooks", "monitors", "output-styles", "skills", "web", ".codexignore", "LICENSE", "PROTOCOL.md", "README.md", "SECURITY.md", "ah-engine.lock"]
+
+[routine.doctor_args]
+doc = "Scoped post-install verification command on each installed plugin root. A failure rolls back the plugin files and binaries."
+value = ["doctor", "--install-check", "--plugin-root", "{root}"]
+
+[routine.doctor_timeout_s]
+doc = "Longest the installed binary's post-install doctor may run per root."
+value = 120
+unit = "s"
+
+[routine.problem_extra]
+doc = "An extra installed file missing from the source release inventory."
+value = "extra installed release file: {path}"
+
+[routine.problem_changed]
+doc = "A missing or changed installed release file after installation."
+value = "installed release file differs: {path}"
+
+[routine.problem_inventory]
+doc = "A release tree could not be inventoried, so verification failed."
+value = "cannot inventory {root}: {why}"
+
+[routine.problem_doctor]
+doc = "The installed binary's doctor failed after installation."
+value = "post-install doctor failed for {root}: {out}"
+
+[routine.install_check_sections]
+doc = "Settings copied by ah-regen into the release-owned bootstrap file used to verify an installation."
+value = ["install.doctor_args", "install.check_flag", "launcher.cli_doctor_verb", "routine.doctor_args", "routine.flag_force", "doctor.install_check_flag"]
+
+[routine.line_retired_usage]
+doc = "Read-only retained-file count and size in doctor and installation summaries. Placeholders: dir, files, bytes."
+value = "{dir}: {files} retained files, {bytes} bytes"
+
+[routine.line_retired_usage_failed]
+doc = "A retained-file summary could not be read. Placeholders: dir, why."
+value = "{dir}: retained-file summary unavailable: {why}"
+
+[routine.line_doctor_skipped]
+doc = "A release predating the install-check contract uses the routine's guard and daemon validation only."
+value = "post-install doctor skipped for {root}: release has no install-check contract"

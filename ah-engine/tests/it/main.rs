@@ -16,6 +16,7 @@ mod core_upward;
 mod daemon_leak_guard;
 mod defaults_schema_keys;
 mod deploy_defaults_gate;
+mod deploy_install_e2e;
 mod dsb_auto_archive_host;
 mod event_budgets;
 mod funnel_delivery;

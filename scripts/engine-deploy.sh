@@ -9,7 +9,8 @@
 # rollback on failure, cleanup, install record; without --yes it only plans); --rollback = restore the saved copy of the last install.
 # <build-dir> (default: the repository this script is in) is laid out as routine.engine_candidates / hook_candidates / tree_candidates
 # in engine/defaults/routine.toml; <new-engine>, <plugin-root> and --hook name the pieces explicitly. The routine is run by <new-engine>
-# when given (its own pre-check and validation), else by the installed engine. Environment: AH_DEPLOY_HOME (HOME), AH_DEPLOY_ENGINE_DIR
+# when given (its own pre-check and validation), else by a candidate from routine.engine_candidates. A deploy requires a candidate;
+# rollback and a check without a local candidate may use the installed engine. Environment: AH_DEPLOY_HOME (HOME), AH_DEPLOY_ENGINE_DIR
 # (the state directory), AH_DEPLOY_ROOTS (colon separated plugin roots to install into) - the routine reads the last one itself.
 set -u
 mode=; dir=; hook=; from=; pos1=; pos2=; flags=
@@ -31,9 +32,30 @@ done
 here=$(cd "$(dirname "$0")/.." && pwd)
 dir=${dir:-$here}
 live=${AH_ENGINE_DIR:-$HOME/.anti-hall/ah-engine}/bin/ah-engine
-engine=${pos1:-$live}
 [ -n "$pos2" ] && AH_ENGINE_PLUGIN_ROOT=$pos2 && export AH_ENGINE_PLUGIN_ROOT
 [ -z "$pos2" ] && [ -z "${AH_ENGINE_PLUGIN_ROOT:-}" ] && [ -f "$dir/plugins/anti-hall/engine/defaults/index.toml" ] && AH_ENGINE_PLUGIN_ROOT=$dir/plugins/anti-hall && export AH_ENGINE_PLUGIN_ROOT
+engine=$pos1
+if [ -z "$engine" ] && [ "$mode" != --rollback ]; then
+  routine_cfg=${AH_ENGINE_PLUGIN_ROOT:-}/engine/defaults/routine.toml
+  engine=$(awk '
+    $0 == "[routine.engine_candidates]" { found = 1; next }
+    found && /^\[/ { exit }
+    found && /^value[[:space:]]*=/ {
+      while (match($0, /"[^"]*"/)) {
+        print substr($0, RSTART + 1, RLENGTH - 2)
+        $0 = substr($0, RSTART + RLENGTH)
+      }
+      exit
+    }
+  ' "$routine_cfg" 2>/dev/null | while IFS= read -r candidate; do
+    if [ -x "$dir/$candidate" ] && [ -f "$dir/$candidate" ]; then printf '%s' "$dir/$candidate"; break; fi
+  done)
+fi
+if [ -z "$engine" ] && [ "$mode" = --deploy ]; then
+  echo "engine-deploy: deployment requires the new engine binary as the first positional argument or a local build candidate" >&2
+  exit 2
+fi
+engine=${engine:-$live}
 case $mode in
   --rollback) exec "$engine" update --rollback ${from:+--deploy-dir "$from"} $flags ;;
   --check)    exec "$engine" update --from-local "$dir" ${pos1:+--engine-bin "$pos1"} ${pos2:+--tree "$pos2"} ${hook:+--hook-bin "$hook"} --check $flags ;;

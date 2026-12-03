@@ -1,5 +1,6 @@
 //! `ah-engine doctor [--check] [--repair|--fix] [--dry-run] [--migrations-only] [--quiet] [--json]` (D81): the health check and
 //! repair of anti-hall, as the Node doctor (`hooks/doctor.js`) does it, from the engine.
+//! `--install-check` verifies only release inventory, loadable defaults, libraries and scripted guards, with a guard handler probe and no network probes.
 //!
 //! Plain `doctor` and `--check` are read-only. `--repair` (alias `--fix`) runs the safe repairs after the diagnostics and
 //! `--dry-run` previews them (see [`crate::migrate`]); `--migrations-only` with either prints only the machine-readable report
@@ -26,6 +27,7 @@ mod detect;
 mod devswarm;
 pub(crate) mod facts;
 mod install;
+mod install_check;
 mod jev;
 mod logs;
 mod orphans;
@@ -202,7 +204,7 @@ struct Flags {
 fn flags(p: &Parsed) -> Flags {
     let has = |n: &str| p.rest.iter().any(|a| a == n);
     Flags {
-        check: has("--check"),
+        check: has("--check") || has(defaults::text("doctor.install_check_flag")),
         dry_run: has("--dry-run"),
         repair: has("--repair") || has("--fix"),
         migrations_only: has("--migrations-only"),
@@ -529,6 +531,10 @@ pub fn run_doctor(p: &Parsed) -> i32 {
     }
     let version = ctx.version.clone().unwrap_or_else(|| defaults::text("doctor_msg.unknown_version").to_string());
     let mut doc = Doc::default();
+    if p.rest.iter().any(|a| a == defaults::text("doctor.install_check_flag")) {
+        install_check::run(&mut doc, &ctx, root_path);
+        return print_doc(p, &f, &doc, &version);
+    }
     let mut fixes: Vec<Fix> = Vec::new();
     let host = Host::detect();
     let uid = crate::limits::uid();
@@ -556,6 +562,14 @@ pub fn run_doctor(p: &Parsed) -> i32 {
     runtime::daemon_section(&mut doc, &ctx.home, root_path);
     let engine_usable = install::section(&mut doc, &mut fixes, &ctx, root_path, &host) || path_engine(&mut doc, &ctx);
     runtime::state_section(&mut doc, &mut fixes, uid);
+    let state = ctx
+        .env
+        .get(defaults::env_name("dir"))
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(&ctx.home).join(defaults::text("paths.base_dir")).join(defaults::text("paths.state_dir")));
+    doc.head(defaults::text("doctor_msg.head_retired"));
+    doc.infol(crate::operator::sweep::retained_summary(&state));
     plugin::config_section(&mut doc, &mut fixes, &ctx);
     detect::stray_submodule_state(&mut doc, &ctx);
     plugin::registry_section(&mut doc, &ctx, root_path, &version);
@@ -616,9 +630,13 @@ pub fn run_doctor(p: &Parsed) -> i32 {
     for n in ctx.take_notes() {
         eprintln!("{}", defaults::render("migrate_msg.note_line", &[("note", &n)]));
     }
+    print_doc(p, &f, &doc, &version)
+}
+
+fn print_doc(p: &Parsed, f: &Flags, doc: &Doc, version: &str) -> i32 {
     let verdict = doc.verdict();
     if p.json {
-        println!("{}", json::stringify(&doc.to_json(&version)));
+        println!("{}", json::stringify(&doc.to_json(version)));
     } else {
         if !f.quiet {
             println!("{}", defaults::render("doctor_msg.title", &[("version", &version)]));
@@ -677,5 +695,6 @@ pub fn degraded(p: &Parsed, err: &str) -> i32 {
     }
     cmd.env(crate::bootstrap::ROOT_ENVS[0], &root);
     cmd.env(crate::bootstrap::DEFAULTS_ERROR_ENV, err.split_whitespace().collect::<Vec<_>>().join(" "));
-    cmd.status().map_or(70, |s| s.code().unwrap_or(70))
+    // Successful fallback diagnostics cannot turn unavailable defaults into a passing integrity check.
+    cmd.status().map_or(70, |s| s.code().filter(|_| !s.success()).unwrap_or(70))
 }

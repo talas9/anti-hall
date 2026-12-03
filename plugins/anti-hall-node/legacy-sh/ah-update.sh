@@ -72,6 +72,14 @@ per_page=$(num list_per_page 30); t_conn=$(num connect_timeout_s 10); t_dl=$(num
 t_git=$(num git_timeout_s 240); t_live=$(num go_live_timeout_s 600); max_bytes=$(num max_download_bytes 134217728)
 auto_interval=$(num auto_interval_s 86400)
 launcher_bin=$(cfg launcher_bin); selftest_s=$(num launcher_selftest_timeout_s 20)
+# The release bootstrap stays current even when owner defaults retain older doctor arguments.
+release_check=$proot/engine/install-check.toml
+[ -f "$release_check" ] || release_check=$proot/../anti-hall/engine/install-check.toml
+release_value() { awk -v want="[$1]" '$0 == want { active = 1; next } active && /^\[/ { exit } active && /^value[[:space:]]*=/ { sub(/^[^=]*= */, ""); gsub(/[][",]/, ""); print; exit }' "${2:-$release_check}" 2>/dev/null; }
+doctor_args=$(release_value install.doctor_args)
+owner_paths=$(cfg owner_paths)
+native_deploy_args=$(cfg native_deploy_args); native_rollback_args=$(cfg native_rollback_args); native_restore_args=$(release_value routine.flag_force)
+defaults_path=$(cfg defaults_path); defaults_manifest=$(cfg defaults_manifest)
 case "$selftest_s" in 0) selftest_s=20 ;; esac
 if [ "$test_mode" -eq 1 ]; then
   api_base=${AH_UPDATE_API_BASE:-$api_base}; download_base=${AH_UPDATE_DOWNLOAD_BASE:-$download_base}; git_url=${AH_UPDATE_GIT_URL:-$git_url}
@@ -235,7 +243,7 @@ kit_plugin_root() { # the plugin root the daemon should load while the kit is li
 
 # smoke BINARY EXPECTED_VERSION: `<binary> version` must answer within the limit with a version (and the expected one, if known).
 smoke() {
-  AH_ENGINE_PLUGIN_ROOT=$proot AH_ENGINE_DIR=$tmp/state blim "$tmp/version.out" "$run_s" "$1" version
+  AH_ENGINE_PLUGIN_ROOT=${smoke_root:-$proot} AH_ENGINE_DIR=$tmp/state blim "$tmp/version.out" "$run_s" "$1" version
   rc=$?
   [ "$rc" -ne 124 ] || { say "smoke test: '$1 version' did not answer within ${run_s}s"; return 1; }
   [ "$rc" -eq 0 ] || { say "smoke test: '$1 version' failed (exit $rc): $(head -c 200 "$tmp/version.out" | tr '\n' ' ')"; return 1; }
@@ -277,24 +285,153 @@ restart_daemon() {
   return 0
 }
 
+show_native_summary() {
+  retired_name=$(release_value routine.retired_dir "$proot/$defaults_path/routine.toml")
+  [ -n "$retired_name" ] || retired_name=$(release_value routine.retired_dir "$proot/../anti-hall/$defaults_path/routine.toml")
+  [ -z "$retired_name" ] || awk -v prefix="$dir/$retired_name:" 'index($0, prefix) == 1' "$tmp/native-deploy.out"
+}
+
 # ---- rollback ----------------------------------------------------------------------------------------------------------------
 if [ "$do_rollback" -eq 1 ]; then
   if [ "$live" -eq 1 ]; then
     prev=$(ls -d "$kit"/bundle.pre-update-* 2>/dev/null | LC_ALL=C sort | tail -1)
     [ -n "$prev" ] && [ -x "$prev/ah-engine" ] || fail "nothing to roll back to: there is no $kit/bundle.pre-update-* from an earlier ah-update" "$(unchanged)" "update first (ah-update.sh --channel stable, or dev); --rollback then has an earlier bundle to restore"
+    smoke_root=$prev/plugin
     smoke "$prev/ah-engine" || fail "the previous engine ($prev/ah-engine) does not run on this machine (see the smoke test line above)" "$(unchanged)" "install a fresh build instead: ah-update.sh --channel stable"
+    smoke_root=
     [ "$dry" -eq 0 ] || { say "dry run: would restore $prev (engine $smoke_version) and re-apply go-live"; exit 0; }
+    # Resolve the target release's contract before either bundle moves. Pre-contract
+    # releases used go-live alone and must never receive a newer doctor flag.
+    rollback_doctor=0
+    target_check=$prev/plugin/engine/install-check.toml
+    if [ -e "$target_check" ] || [ -L "$target_check" ]; then
+      [ -f "$target_check" ] && [ -r "$target_check" ] && [ ! -L "$target_check" ] || fail "previous tree has an invalid verification contract" "$(unchanged)" "restore its install-check.toml before retrying"
+      doctor_args=$(release_value install.doctor_args "$prev/plugin/engine/install-check.toml")
+      [ -n "$doctor_args" ] || fail "previous tree has no verification command" "$(unchanged)" "restore its install-check.toml before retrying"
+      rollback_doctor=1
+    elif [ -e "$prev/plugin/$(cfg release_inventory)" ] || [ -L "$prev/plugin/$(cfg release_inventory)" ]; then
+      target_inventory=$prev/plugin/$(cfg release_inventory)
+      [ -f "$target_inventory" ] && [ -r "$target_inventory" ] || fail "previous tree has an unreadable release inventory" "$(unchanged)" "restore its release inventory before retrying"
+      # Validate the generated JSON array's unescaped-string subset. Unknown
+      # encodings (including JSON escapes), malformed input and read errors fail closed.
+      inventory_contract=$(awk -v contract="${target_check#"$prev/plugin/"}" '
+        { text = text $0 "\n" }
+        END {
+          sub(/^[ \t\r\n]*/, "", text)
+          if (substr(text, 1, 1) != "[") exit 1
+          text = substr(text, 2)
+          sub(/^[ \t\r\n]*/, "", text)
+          if (substr(text, 1, 1) != "]") {
+            while (1) {
+              if (!match(text, /^"[^"\\[:cntrl:]]*"/)) exit 1
+              item = substr(text, 2, RLENGTH - 2)
+              if (item == contract) found = 1
+              text = substr(text, RLENGTH + 1)
+              sub(/^[ \t\r\n]*/, "", text)
+              if (substr(text, 1, 1) != ",") break
+              text = substr(text, 2)
+              sub(/^[ \t\r\n]*/, "", text)
+            }
+          }
+          if (substr(text, 1, 1) != "]") exit 1
+          text = substr(text, 2)
+          if (text !~ /^[ \t\r\n]*$/) exit 1
+          print found ? "required" : "legacy"
+        }' "$target_inventory") || fail "previous tree has an invalid release inventory" "$(unchanged)" "restore its release inventory before retrying"
+      [ "$inventory_contract" = legacy ] || fail "previous tree is missing its inventoried verification contract" "$(unchanged)" "restore its install-check.toml before retrying"
+    fi
+    native_deploy_dir_flag=$(cfg native_deploy_dir_flag)
+    native_primary_root_env=$(cfg native_primary_root_env)
+    [ -n "$native_deploy_dir_flag" ] && [ -n "$native_primary_root_env" ] || fail "updater has no native transaction flag" "$(unchanged)" "restore the updater settings before retrying"
+    # The departing operator must understand primary-root exclusion and the journal flag.
+    # Test it against its own release before moving either bundle.
+    native_enabled=0
+    operator_primary_env=$(release_value routine.env_primary_root "$kit/bundle/plugin/$defaults_path/routine.toml")
+    target_version=$smoke_version
+    if [ -n "$operator_primary_env" ]; then
+      smoke_root=$kit/bundle/plugin
+      smoke "$kit/bundle/ah-engine" && native_enabled=1
+      smoke_root=
+    fi
+    smoke_version=$target_version
+    if [ "$native_enabled" -ne 1 ]; then
+      say "$(cfg rollback_native_skipped)"
+    fi
     ts=$(date +%Y%m%d-%H%M%S)
+    replaced=$kit/bundle.pre-rollback-$ts
+    [ ! -e "$replaced" ] && [ ! -L "$replaced" ] || fail "bundle backup already exists: $replaced" "$(unchanged)" "retry after the current second"
+    [ ! -e "$bin" ] || [ -f "$bin" ] || fail "installed engine is not a regular file: $bin" "$(unchanged)" "restore the engine binary before retrying"
+    [ ! -f "$bin" ] || cp -p "$bin" "$tmp/current-engine" || fail "cannot back up $bin" "$(unchanged)" "check disk space and retry"
+    [ ! -L "$bin" ] || cp -P "$bin" "$tmp/current-engine-link" || fail "cannot back up $bin symlink" "$(unchanged)" "check disk space and retry"
     install_lock # go-live puts the restored bundle's engine into bin/: held until the record below
-    mv "$kit/bundle" "$kit/bundle.pre-rollback-$ts" || fail "cannot move the current bundle aside ($kit/bundle)" "$(unchanged)" "check that you can write in $kit, then run ah-update.sh --rollback again"
-    mv "$prev" "$kit/bundle" || { mv "$kit/bundle.pre-rollback-$ts" "$kit/bundle"; fail "cannot restore $prev as the live bundle" "rolled back: the bundle that was current is back in place at $kit/bundle" "check that you can write in $kit, then run ah-update.sh --rollback again"; }
-    if ! blim "$tmp/golive.out" "$t_live" sh "$kit/go-live.sh" "$live_select"; then
-      tail -5 "$tmp/golive.out" >&2
-      mv "$kit/bundle" "$kit/bundle.failed-$ts"; mv "$kit/bundle.pre-rollback-$ts" "$kit/bundle"
-      fail "the live kit could not re-apply the previous bundle (go-live.sh exited with an error; its last lines are above)" "rolled back: the bundle that was current is back in place at $kit/bundle; the previous one is kept as $kit/bundle.failed-$ts" "read the log (tail -n 30 $log), fix what go-live reports, then run ah-update.sh --rollback again; to re-apply the current bundle by hand: sh $kit/go-live.sh $live_select"
+    native_operator=$replaced/ah-engine
+    native_operator_root=$replaced/plugin
+    native_journal=$replaced.deploy
+    binary_activation_started=0
+    # Every failure after the first move comes through this compensation path.
+    restore_rollback() {
+      restore_state="restore incomplete: current bundle is kept at $replaced; previous bundle is at $prev"
+      if [ -e "$kit/bundle" ]; then
+        restore_state="restore incomplete: current bundle is kept at $replaced; previous bundle remains at $kit/bundle"
+        [ ! -e "$prev" ] && mv "$kit/bundle" "$prev" || return 1
+        restore_state="restore incomplete: current bundle is kept at $replaced; previous bundle is at $prev"
+      fi
+      mv "$replaced" "$kit/bundle" || return 1
+      if [ "$binary_activation_started" -eq 0 ]; then
+        restore_state="rolled back: current bundle restored and original binary entry preserved; previous bundle kept at $prev"
+        return 0
+      fi
+      restore_state="bundle restored at $kit/bundle; binary reapply incomplete; previous bundle kept at $prev"
+      restore_live_rc=0
+      AH_ENGINE_PLUGIN_ROOT=$kit/bundle/plugin blim "$tmp/restore.out" "$t_live" sh "$kit/go-live.sh" "$live_select" || restore_live_rc=$?
+      if [ -L "$tmp/current-engine-link" ]; then
+        cp -P "$tmp/current-engine-link" "$bin.restore.$$" && mv -f "$bin.restore.$$" "$bin" || return 1
+      elif [ -f "$tmp/current-engine" ]; then
+        cp -p "$tmp/current-engine" "$bin.restore.$$" && mv -f "$bin.restore.$$" "$bin" || return 1
+      elif [ -e "$bin" ] || [ -L "$bin" ]; then
+        saved_binary=$kit/ah-engine.failed-rollback-$ts
+        [ ! -e "$saved_binary" ] && [ ! -L "$saved_binary" ] && mv "$bin" "$saved_binary" || return 1
+      fi
+      restore_state="rolled back: current bundle and binary restored; previous bundle kept at $prev"
+      if [ "$restore_live_rc" -ne 0 ] || [ "${native_restore_failed:-0}" -eq 1 ]; then
+        restore_state="$restore_state; plugin reapply incomplete (see log)"
+        return 1
+      fi
+      return 0
+    }
+    rollback_failed() {
+      restore_rollback || say "rollback compensation incomplete: $restore_state"
+      fail "$1" "$restore_state" "read the log (tail -n 30 $log), fix the reported error, then run ah-update.sh --rollback again"
+    }
+    mv "$kit/bundle" "$replaced" || fail "cannot move the current bundle aside ($kit/bundle)" "$(unchanged)" "check that you can write in $kit, then run ah-update.sh --rollback again"
+    mv "$prev" "$kit/bundle" || rollback_failed "cannot restore $prev as the live bundle"
+    # Keep go-live's copies from following a bin symlink into an owner file.
+    if [ -L "$bin" ]; then
+      mv "$bin" "$tmp/detached-engine-link" || rollback_failed "cannot stage the current binary safely"
+    fi
+    binary_activation_started=1
+    native_installed=0
+    if [ "$native_enabled" -eq 1 ] && [ -n "$native_deploy_args" ] && AH_ENGINE_PLUGIN_ROOT=$native_operator_root blim "$tmp/native-deploy.out" "$t_live" env "$native_primary_root_env=$kit/bundle/plugin" "$native_operator" $native_deploy_args "$kit/bundle" --engine-bin "$kit/bundle/ah-engine" --tree "$kit/bundle/plugin" "$native_deploy_dir_flag" "$native_journal" --yes $native_restore_args; then native_installed=1; fi
+    rollback_ok=1
+    if { [ "$native_enabled" -eq 1 ] && [ "$native_installed" -ne 1 ]; } || ! AH_ENGINE_PLUGIN_ROOT=$kit/bundle/plugin blim "$tmp/golive.out" "$t_live" sh "$kit/go-live.sh" "$live_select"; then
+      rollback_ok=0
+    elif [ "$rollback_doctor" -eq 1 ]; then
+      AH_ENGINE_PLUGIN_ROOT=$kit/bundle/plugin blim "$tmp/doctor.out" "$run_s" "$bin" $doctor_args || rollback_ok=0
+    else
+      say "$(cfg rollback_doctor_skipped)"
+    fi
+    if [ "$rollback_ok" -ne 1 ]; then
+      native_restore_failed=0
+      if [ "$native_installed" -eq 1 ]; then
+        AH_ENGINE_PLUGIN_ROOT=$native_operator_root blim "$tmp/native-restore.out" "$t_live" env "$native_primary_root_env=$kit/bundle/plugin" "$native_operator" $native_rollback_args "$native_deploy_dir_flag" "$native_journal" || { native_restore_failed=1; say "native install rollback failed: $(tail -3 "$tmp/native-restore.out")"; }
+      fi
+      [ ! -f "$tmp/golive.out" ] || tail -5 "$tmp/golive.out" >&2
+      rollback_failed "the live kit could not re-apply or verify the previous bundle"
     fi
     [ ! -x "$integ" ] || integrity record || true
     install_unlock
+    [ "$native_installed" -ne 1 ] || show_native_summary
+    if [ -L "$tmp/current-engine-link" ] && [ ! -L "$bin" ]; then say "$(cfg owner_symlink_replaced) $bin"; fi
     say "rolled back: live kit re-applied with the previous bundle (engine $smoke_version); the replaced one is kept as $kit/bundle.pre-rollback-$ts"
     exit 0
   fi
@@ -302,11 +439,14 @@ if [ "$do_rollback" -eq 1 ]; then
   smoke "$bin.prev" || fail "the previous binary ($bin.prev) does not run on this machine (see the smoke test line above)" "$(unchanged)" "install a fresh build instead: ah-update.sh --channel stable"
   [ "$dry" -eq 0 ] || { say "dry run: would restore $bin.prev (engine $smoke_version)"; exit 0; }
   install_lock
+  owner_bin_symlink=0
+  [ ! -L "$bin" ] || owner_bin_symlink=1
   if [ -f "$bin" ]; then cp -p "$bin" "$bin.swap.$$" || fail "cannot copy $bin aside to swap it with .prev" "$(unchanged)" "free some disk space or fix the permissions of $bindir, then run ah-update.sh --rollback again"; fi
   mv -f "$bin.prev" "$bin" || fail "cannot move $bin.prev into place as $bin" "nothing was replaced: $bin is as it was" "fix the permissions of $bindir, then run ah-update.sh --rollback again"
   [ ! -f "$bin.swap.$$" ] || mv -f "$bin.swap.$$" "$bin.prev"
   [ ! -x "$integ" ] || integrity record || true
   install_unlock
+  [ "$owner_bin_symlink" -ne 1 ] || say "$(cfg owner_symlink_replaced) $bin"
   say "rolled back: $bin is now engine $smoke_version (the replaced binary is kept as .prev; --rollback again toggles)"
   restart_daemon
   exit 0
@@ -497,25 +637,80 @@ if [ "$live" -eq 1 ]; then
   fi
   ts=$(date +%Y%m%d-%H%M%S)
   stage=$kit/bundle.new-$ts
-  mkdir -p "$stage" || fail "cannot create $stage in the live kit" "$(unchanged)" "check that you can write in $kit, then run again"
+  mkdir "$stage" || fail "cannot create $stage in the live kit" "$(unchanged)" "check that you can write in $kit, then run again"
   cp "$tmp/new" "$stage/ah-engine" || fail "cannot copy the new engine into $stage" "$(unchanged); the half-built $stage is left in place" "free some disk space, then run again"
   if [ -n "$newplug" ]; then cp -R "$newplug" "$stage/plugin" || fail "cannot copy the new plugin files into $stage" "$(unchanged); the half-built $stage is left in place" "free some disk space, then run again"
   else cp -R "$kit/bundle/plugin" "$stage/plugin" || fail "cannot copy the current plugin files into $stage" "$(unchanged); the half-built $stage is left in place" "free some disk space, then run again"; fi
+  # Merge genuine owner edits into the fresh release. Untouched defaults take the new shipped value.
+  preserve_owner_entry() {
+    if [ -d "$kit/bundle/plugin/$1" ] && [ ! -L "$kit/bundle/plugin/$1" ]; then
+      if [ -e "$stage/plugin/$1" ] && { [ ! -d "$stage/plugin/$1" ] || [ -L "$stage/plugin/$1" ]; }; then
+        mkdir -p "$stage/owner-shipped/$(dirname "$1")" || return 1
+        mv "$stage/plugin/$1" "$stage/owner-shipped/$1" || return 1
+      fi
+      mkdir -p "$stage/plugin/$1" || return 1
+      for owner_child in "$kit/bundle/plugin/$1/"* "$kit/bundle/plugin/$1/".[!.]* "$kit/bundle/plugin/$1/"..?*; do
+        [ -e "$owner_child" ] || [ -L "$owner_child" ] || continue
+        preserve_owner_entry "$1/${owner_child##*/}" || return 1
+      done
+      return 0
+    fi
+    case "$1" in "$defaults_path"/*)
+      if [ -f "$kit/bundle/plugin/$1" ] && [ ! -L "$kit/bundle/plugin/$1" ]; then
+        default_rel=${1#"$defaults_path"/}
+        old_hash=$(awk -v name="$default_rel" '$2 == name { print $1; exit }' "$kit/bundle/plugin/$defaults_manifest" 2>/dev/null)
+        if [ -n "$old_hash" ]; then
+          [ "$(sha256_of "$kit/bundle/plugin/$1")" != "$old_hash" ] || return 0
+        elif cmp -s "$kit/bundle/plugin/$1" "$kit/bundle/plugin/$(dirname "$defaults_manifest")/$default_rel"; then return 0; fi
+      fi ;;
+    esac
+    mkdir -p "$stage/owner-shipped/$(dirname "$1")" "$stage/plugin/$(dirname "$1")" || return 1
+    if [ -e "$stage/plugin/$1" ] || [ -L "$stage/plugin/$1" ]; then
+      mv "$stage/plugin/$1" "$stage/owner-shipped/$1" || return 1
+    fi
+    cp -P "$kit/bundle/plugin/$1" "$stage/plugin/$1"
+  }
+  for owner_path in $owner_paths; do
+    case "$owner_path" in /*|..|../*|*/../*|*/..) fail "unsafe owner path $owner_path" "$(unchanged)" "restore owner_paths in $cfg_file" ;; esac
+    [ -e "$kit/bundle/plugin/$owner_path" ] || [ -L "$kit/bundle/plugin/$owner_path" ] || continue
+    preserve_owner_entry "$owner_path" || fail "cannot preserve owner path $owner_path" "$(unchanged)" "check permissions and retry"
+  done
+  [ -n "$doctor_args" ] || fail "doctor_args missing from $cfg_file" "$(unchanged)" "restore the shipped updater config"
+  # CLI arguments are intentionally split from the config, without eval or shell expansion.
+  AH_ENGINE_PLUGIN_ROOT=$stage/plugin blim "$tmp/doctor.out" "$run_s" "$stage/ah-engine" $doctor_args || fail "staged plugin doctor failed: $(tail -3 "$tmp/doctor.out")" "$(unchanged)" "read the doctor output and retry"
   # a plugin-shipped lock would make the bootstrap replace the bundled engine (go-live refuses it)
   [ ! -e "$stage/plugin/ah-engine.lock" ] || mv "$stage/plugin/ah-engine.lock" "$stage/ah-engine.lock.not-shipped"
   printf 'source: ah-update %s%s\nengine: %s\n%s  bundle/ah-engine\nupdated: %s\n' "$src_label" "${commit:+ (commit $commit)}" "$smoke_version" "$newsha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$stage/PROVENANCE.txt"
   install_lock # go-live puts the bundle's engine into bin/: held until the record below
-  if [ -f "$bin" ]; then cp -p "$bin" "$bin.prev.tmp" && mv -f "$bin.prev.tmp" "$bin.prev"; fi
+  had_binary=0
+  owner_bin_symlink=0
+  [ ! -L "$bin" ] || owner_bin_symlink=1
+  if [ -f "$bin" ]; then
+    cp -p "$bin" "$bin.prev.tmp" && mv -f "$bin.prev.tmp" "$bin.prev" || fail "cannot back up $bin" "$(unchanged)" "check disk space and retry"
+    had_binary=1
+  fi
   mv "$kit/bundle" "$kit/bundle.pre-update-$ts" || fail "cannot move the current bundle ($kit/bundle) aside" "$(unchanged)" "check that you can write in $kit, then run again"
   mv "$stage" "$kit/bundle" || { mv "$kit/bundle.pre-update-$ts" "$kit/bundle"; fail "cannot put the new bundle ($stage) in place" "rolled back: the bundle that was current is back in place at $kit/bundle" "check that you can write in $kit, then run again"; }
-  if ! blim "$tmp/golive.out" "$t_live" sh "$kit/go-live.sh" "$live_select"; then
+  native_installed=0
+  if [ -n "$native_deploy_args" ] && AH_ENGINE_PLUGIN_ROOT=$kit/bundle/plugin blim "$tmp/native-deploy.out" "$t_live" "$kit/bundle/ah-engine" $native_deploy_args "$kit/bundle" --engine-bin "$kit/bundle/ah-engine" --tree "$kit/bundle/plugin" --yes; then native_installed=1; fi
+  if [ "$native_installed" -ne 1 ] || ! blim "$tmp/golive.out" "$t_live" sh "$kit/go-live.sh" "$live_select" || ! AH_ENGINE_PLUGIN_ROOT=$kit/bundle/plugin blim "$tmp/doctor.out" "$run_s" "$bin" $doctor_args; then
+    if [ "$native_installed" -eq 1 ]; then
+      AH_ENGINE_PLUGIN_ROOT=$kit/bundle/plugin blim "$tmp/native-restore.out" "$t_live" "$kit/bundle/ah-engine" $native_rollback_args || say "native install rollback failed: $(tail -3 "$tmp/native-restore.out")"
+    fi
     tail -8 "$tmp/golive.out" >&2
     mv "$kit/bundle" "$kit/bundle.failed-$ts"; mv "$kit/bundle.pre-update-$ts" "$kit/bundle"
+    # Reapply the previous bundle so the external live-kit installer restores its managed roots too.
+    blim "$tmp/restore.out" "$t_live" sh "$kit/go-live.sh" "$live_select" || say "previous bundle reapply failed: $(tail -3 "$tmp/restore.out")"
+    if [ "$had_binary" -eq 1 ]; then
+      cp -p "$bin.prev" "$bin.restore.$$" && mv -f "$bin.restore.$$" "$bin" || fail "cannot restore $bin" "previous bundle restored; binary backup is $bin.prev" "restore $bin.prev before restarting"
+    elif [ -e "$bin" ]; then mv "$bin" "$kit/bundle.failed-$ts/ah-engine.installed"; fi
     fail "the live kit could not apply the new bundle (go-live.sh exited with an error; its last lines are above)" "rolled back: the bundle that was current is back in place at $kit/bundle; the new one is kept as $kit/bundle.failed-$ts" "read the log (tail -n 30 $log), fix what go-live reports, then run again; to re-apply the current bundle by hand: sh $kit/go-live.sh $live_select"
   fi
   printf '%s live %s %s\n' "$(date +%s 2>/dev/null)" "$src_label" "$newsha" >"$dir/update.installed" 2>/dev/null
   [ ! -x "$integ" ] || integrity record || true
   install_unlock
+  show_native_summary
+  if [ "$owner_bin_symlink" -eq 1 ] && [ ! -L "$bin" ]; then say "$(cfg owner_symlink_replaced) $bin"; fi
   say "updated through the live kit: engine $smoke_version${commit:+, plugin $commit}; previous bundle kept as $kit/bundle.pre-update-$ts (undo: ah-update.sh --rollback)"
   restart_daemon
   exit 0
@@ -528,13 +723,23 @@ fi
 cp "$tmp/new" "$bin.new.$$" || fail "cannot copy the new engine next to $bin" "$(unchanged)" "free some disk space or fix the permissions of $bindir, then run again"
 chmod 755 "$bin.new.$$"
 install_lock
+had_binary=0
 if [ -f "$bin" ]; then
+  had_binary=1
   cp -p "$bin" "$bin.prev.tmp" && mv -f "$bin.prev.tmp" "$bin.prev" || { rm -f "$bin.new.$$" "$bin.prev.tmp"; fail "cannot keep the current binary as $bin.prev before replacing it" "$(unchanged)" "free some disk space or fix the permissions of $bindir, then run again"; }
 fi
+owner_bin_symlink=0
+[ ! -L "$bin" ] || owner_bin_symlink=1
 mv -f "$bin.new.$$" "$bin" || { rm -f "$bin.new.$$"; fail "cannot move the new engine into place as $bin" "$(unchanged); the previous binary is kept as $bin.prev" "fix the permissions of $bindir, then run again; to put the previous binary back: ah-update.sh --rollback"; }
+if [ -z "$doctor_args" ] || ! AH_ENGINE_PLUGIN_ROOT=$proot blim "$tmp/doctor.out" "$run_s" "$bin" $doctor_args; then
+  if [ "$had_binary" -eq 1 ]; then cp -p "$bin.prev" "$bin.restore.$$" && mv -f "$bin.restore.$$" "$bin"
+  else mv "$bin" "$tmp/failed-engine"; fi
+  fail "installed engine doctor failed: $(tail -3 "$tmp/doctor.out")" "installation reverted after doctor failure" "read doctor output and retry"
+fi
 printf '%s %s %s\n' "$(date +%s 2>/dev/null)" "$src_label" "$newsha" >"$dir/update.installed" 2>/dev/null
 [ ! -x "$integ" ] || integrity record || true # under this update's hold: no check can run between the swap and the record
 install_unlock
+[ "$owner_bin_symlink" -ne 1 ] || say "$(cfg owner_symlink_replaced) $bin"
 say "updated: $bin is engine $smoke_version from $src_label (sha256 $newsha)${cursha:+; previous kept as $bin.prev (undo: ah-update.sh --rollback)}"
 restart_daemon
 exit 0
