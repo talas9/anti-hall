@@ -111,3 +111,11 @@ max = 1000
 [broad_kill.msg_what_ambiguous]
 doc = "Block heading when wrapper candidates exceed the configured cap. Placeholder: {cmd}."
 value = "wrapper parse ambiguous: {cmd}"
+
+[broad_kill.msg_why_ambiguous]
+doc = "Why a wrapper parse beyond the configured candidate or depth limit is blocked."
+value = "The configured wrapper grammar cannot bound every possible command within its candidate and depth limits."
+
+[broad_kill.msg_instead_ambiguous]
+doc = "The step that clears an ambiguous wrapper parse block."
+value = "use explicit wrapper options and command arguments."

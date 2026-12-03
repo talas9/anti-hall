@@ -30,6 +30,7 @@ ask_guard.primary_deny_setting	- ask_guard.primary_deny: the Primary never block
 	- broad_kill.pattern: `...` is blocked: it kills every process that matches a name or pattern, not one process you started.
 	- broad_kill.everyone: `...` is blocked: it signals every process you own, or your whole process group.
 	- broad_kill.lookup: `...` is blocked: it kills whatever a name or port lookup returns, not a process you started.
+	- broad_kill.wrapper_ambiguous: wrapper parse ambiguous: ...
 	- burn.msg: this tool call is paused after work with no recorded outcome.
 	- burn.waste: this tool call is paused after repeated work with no outcome.
 claim_evidence.sw_claim	- claim_evidence.claim: "..." (...) has no matching check run this turn.
@@ -65,6 +66,7 @@ claim_evidence.sw_claim	- claim_evidence.pushed: pushed this turn, then called d
 devswarm_role.sw_child_role	- devswarm_role.pg_warning: workspace status needs attention.
 disk_watch.sw_enabled	- disk_watch.msg: Low disk space: ....
 	- git.launcher: a write to the managed launcher folder was stopped.
+	- git.wrapper_ambiguous: wrapper parse ambiguous.
 	- git.reused_message: reused commit message has an AI co-author line.
 	- git.gh_credit: PR, issue or release text has an AI credit line.
 	- git.gh_credit_elsewhere: chained command text has an AI credit line.

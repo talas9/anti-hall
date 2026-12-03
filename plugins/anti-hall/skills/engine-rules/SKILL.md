@@ -28,6 +28,7 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `broad_kill.pattern` (skill): `...` is blocked: it kills every process that matches a name or pattern, not one process you started.
 - `broad_kill.everyone` (skill): `...` is blocked: it signals every process you own, or your whole process group.
 - `broad_kill.lookup` (skill): `...` is blocked: it kills whatever a name or port lookup returns, not a process you started.
+- `broad_kill.wrapper_ambiguous` (skill): wrapper parse ambiguous: ... Why: The configured wrapper grammar cannot bound every possible command within its candidate and depth limits. Instead: use explicit wrapper options and command arguments.
 - `burn.msg` (skill): this tool call is paused after work with no recorded outcome. Why: Tokens spent with nothing to show for them are wasted budget; running agents in parallel is fine. Instead: save a report of the outcome and stop.
 - `burn.waste` (skill): this tool call is paused after repeated work with no outcome.
 - `claim_evidence.claim` (skill, switch `guards.claimEvidence`): "..." (...) has no matching check run this turn. Instead: run the check and show its result, or say it was not verified.
@@ -63,6 +64,7 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `devswarm_role.pg_warning` (skill, switch `devswarm.childRole`): workspace status needs attention. Instead: review the workspace status instructions.
 - `disk_watch.msg` (skill, switch `diskWatch.enabled`): Low disk space: .... Why: A full disk fails builds and writes. Instead: Free space before starting more builds, clones or worktrees; nothing was deleted.......
 - `git.launcher` (skill): a write to the managed launcher folder was stopped. Why: anti-hall manages those files itself; overwriting one could run unwanted code under a trusted name. Instead: leave the launcher folder unchanged.
+- `git.wrapper_ambiguous` (skill): wrapper parse ambiguous. Why: The configured wrapper grammar cannot bound every possible command within its candidate limit. Instead: use explicit wrapper options and command arguments.
 - `git.reused_message` (skill): reused commit message has an AI co-author line. Why: Commits in this setup carry no AI co-author line, even when the message is reused. Instead: remove the credit and use an explicit commit message.
 - `git.gh_credit` (skill): PR, issue or release text has an AI credit line. Why: Pull requests and issues in this setup carry no AI credit. Instead: remove the credit line and retry.
 - `git.gh_credit_elsewhere` (skill): chained command text has an AI credit line. Why: The credit line is in the `...` part, not in the gh text; nothing here carries AI credit. Instead: remove the credit from the chained command.

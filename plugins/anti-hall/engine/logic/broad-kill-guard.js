@@ -223,8 +223,8 @@ function decide(p, opts) {
   if (shown.length > max) shown = shown.slice(0, max) + '...';
   var reason = text.message('block', ah.cfg('broad_kill.guard_name'), {
     what: text.render(ah.cfg(WHAT_KEY[hit.kind]), { cmd: shown }),
-    why: ah.cfg('broad_kill.msg_why'),
-    instead: ah.cfg('broad_kill.msg_instead'),
+    why: ah.cfg(hit.kind === 'ambiguous' ? 'broad_kill.msg_why_ambiguous' : 'broad_kill.msg_why'),
+    instead: ah.cfg(hit.kind === 'ambiguous' ? 'broad_kill.msg_instead_ambiguous' : 'broad_kill.msg_instead'),
     override: ah.cfg('broad_kill.msg_override'),
   });
   // exit 2 with the reason on stdout as a decision and on stderr: Claude reads the decision, Codex honors exit 2 only with the reason on stderr

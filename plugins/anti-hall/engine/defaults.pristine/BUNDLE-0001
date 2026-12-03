@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-broad_kill.toml	6628	f45b03a4637f96a538b87b2ca0ed78163f14cbe8b8d296b9f64b6eea59cb57c5
+broad_kill.toml	7024	286a11491e56bfd83d6c6b4b0ffe1a3c740c16ad768087223d77eeec5100c0d6
 # broad-kill-guard (issue #38): PreToolUse on Bash for EVERY agent (main session, workspace child, subagent, Codex). It blocks
 # the kill commands that match processes by name, pattern, port or "everything" (pkill, killall, `kill -9 -1`, `xargs kill`
 # fed by a lookup) because they take down processes the agent does not own (the user's dev servers, other agents' test runs).
@@ -261,6 +261,14 @@ max = 1000
 [broad_kill.msg_what_ambiguous]
 doc = "Block heading when wrapper candidates exceed the configured cap. Placeholder: {cmd}."
 value = "wrapper parse ambiguous: {cmd}"
+
+[broad_kill.msg_why_ambiguous]
+doc = "Why a wrapper parse beyond the configured candidate or depth limit is blocked."
+value = "The configured wrapper grammar cannot bound every possible command within its candidate and depth limits."
+
+[broad_kill.msg_instead_ambiguous]
+doc = "The step that clears an ambiguous wrapper parse block."
+value = "use explicit wrapper options and command arguments."
 |AH-END
 |AH-ENTRY-0
 burn.toml	25205	bd95f04b8a7a80bde620c35a5b8ee9fc0265fcba1c692c0bda8fe431fcb7e5f9
