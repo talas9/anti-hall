@@ -38,10 +38,26 @@ fn run(root: &Path, state: &Path, plugin: &Path, args: &[&str]) -> (i32, String)
     last
 }
 
-/// (bytes the `defaults_leak` holder reports, kilobytes of counted heap). The heap figure is the lowest of a few samples a moment
+#[derive(Clone, Copy)]
+struct Held {
+    leak: u64,
+    heap: u64,
+    frees_started: u64,
+    frees_finished: u64,
+}
+
+impl Held {
+    fn comparable(self, after: Self) -> bool {
+        self.frees_finished == self.frees_started && self.frees_started == after.frees_finished && after.frees_finished == after.frees_started
+    }
+}
+
+/// Bytes the `defaults_leak` holder reports and kilobytes of counted heap. The heap figure is the lowest of a few samples a moment
 /// apart: a request in flight (this one included) and the interpreter's garbage move it by more than one reload keeps.
-fn held(root: &Path, state: &Path, plugin: &Path) -> (u64, u64) {
+/// Keep the first completed-free count and last started-free count so a free during any sample invalidates the whole set.
+fn held(root: &Path, state: &Path, plugin: &Path) -> Held {
     let (mut leak, mut heap) = (0, u64::MAX);
+    let (mut frees_finished, mut frees_started) = (0, 0);
     for i in 0..5 {
         if i > 0 {
             std::thread::sleep(Duration::from_millis(400));
@@ -52,8 +68,60 @@ fn held(root: &Path, state: &Path, plugin: &Path) -> (u64, u64) {
         let m = &v["memory"];
         leak = m["budgets"]["holders"].as_array().unwrap().iter().find(|h| h["name"] == "defaults_leak").unwrap()["bytes"].as_u64().unwrap();
         heap = heap.min(m["heap_live_kb"].as_u64().unwrap());
+        if i == 0 {
+            frees_finished = m["script_idle_frees_finished"].as_u64().unwrap();
+        }
+        frees_started = m["script_idle_frees_started"].as_u64().unwrap();
     }
-    (leak, heap)
+    Held { leak, heap, frees_started, frees_finished }
+}
+
+/// Discard a window crossing an idle free and take one full replacement window. Both windows retain the original reload
+/// count and caps. A second invalid window fails explicitly, so reclamation can never turn an unmeasured leak into a pass.
+fn reload_growth(reloads: u64, mut window: impl FnMut() -> (Held, Held)) -> (u64, u64) {
+    let (mut before, mut after) = window();
+    if !before.comparable(after) {
+        eprintln!("reload measurement crossed an interpreter idle free; measuring a full replacement window");
+        (before, after) = window();
+    }
+    assert!(before.comparable(after), "both reload measurement windows crossed interpreter idle frees");
+    ((after.leak - before.leak) / reloads, after.heap.saturating_sub(before.heap) / reloads)
+}
+
+fn assert_heap_growth(heap_per: u64, heap_cap: u64) {
+    assert!(heap_per <= heap_cap, "the counted heap grew {heap_per} KB per reload (cap {heap_cap})");
+}
+
+#[test]
+fn a_seeded_leak_is_detected_when_idle_free_masks_the_first_window() {
+    let b: toml::Table = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/budgets.toml")).unwrap().parse().unwrap();
+    let reloads = b["mem_reload"]["reloads"].as_integer().unwrap() as u64;
+    let cap = b["mem_reload"]["heap_kb_per_reload"].as_integer().unwrap() as u64;
+    let seeded_kb_per_reload = 10;
+    let sample = |heap, frees| Held { leak: 0, heap, frees_started: frees, frees_finished: frees };
+    let initial_heap = 6600;
+    let growth = seeded_kb_per_reload * reloads;
+    let mut windows = [(sample(initial_heap, 0), sample(growth, 1)), (sample(growth, 1), sample(growth * 2, 1))].into_iter();
+    let (_, heap_per) = reload_growth(reloads, || windows.next().expect("only a full replacement window is allowed"));
+    assert_eq!(heap_per, seeded_kb_per_reload, "the 6.6 MB reclaim must not erase the seeded leak");
+    assert!(std::panic::catch_unwind(|| assert_heap_growth(heap_per, cap)).is_err(), "the original heap cap must reject the seeded leak after idle-free");
+    assert!(windows.next().is_none(), "the measurement must replace the invalid full window");
+}
+
+#[test]
+fn an_idle_free_overlapping_a_sample_invalidates_the_window() {
+    let before = Held { leak: 0, heap: 6600, frees_started: 0, frees_finished: 0 };
+    let during = Held { heap: 500, frees_started: 2, frees_finished: 0, ..before };
+    assert!(!before.comparable(during), "two concurrent idle frees must invalidate a sample too");
+    assert!(!during.comparable(Held { frees_finished: 2, ..during }), "a free that finishes during sampling invalidates the baseline");
+}
+
+#[test]
+#[should_panic(expected = "both reload measurement windows crossed interpreter idle frees")]
+fn two_invalid_windows_cannot_pass_the_reload_measurement() {
+    let before = Held { leak: 0, heap: 6600, frees_started: 0, frees_finished: 0 };
+    let after = Held { heap: 500, frees_started: 1, frees_finished: 1, ..before };
+    reload_growth(50, || (before, after));
 }
 
 fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
@@ -75,24 +143,30 @@ fn version(root: &Path, state: &Path, plugin: &Path) -> u64 {
 /// Edit the defaults, ask the daemon to re-read (its own watcher may get there first) and wait until the config version says it
 /// did. A debug build can take longer to reload than the control client waits for a reply (the reload still completes), so the
 /// reply is not what is checked.
-fn edited_and_reloaded(root: &Path, state: &Path, plugin: &Path, v: u64) {
+fn edited_and_reloaded(root: &Path, state: &Path, plugin: &Path, v: u64, seed: bool) {
     let before = version(root, state, plugin);
-    edit(plugin, v);
+    edit(plugin, v, seed);
     run(root, state, plugin, &["ctl", "reload"]);
     wait_for("the reload to be applied", || version(root, state, plugin) > before);
 }
 
 /// Set `script.gc_every_calls` to `v` in the scratch plugin's editable defaults (an edit that changes exactly one entry).
-fn edit(plugin: &Path, v: u64) {
+fn edit(plugin: &Path, v: u64, seed: bool) {
     let f = plugin.join("engine/defaults/script.toml");
     let text = std::fs::read_to_string(&f).unwrap();
     let mut out = String::new();
-    let mut inside = false;
+    let mut section = "";
     for line in text.lines() {
         if line.starts_with('[') {
-            inside = line == "[script.gc_every_calls]";
+            section = line;
         }
-        if inside && line.starts_with("value = ") {
+        if seed && section == "[script.gc_every_calls]" && line.starts_with("doc = ") {
+            // Each distinct doc string is interned for the life of the daemon by defaults::load.
+            out.push_str(&format!("doc = \"{v:0>width$}\"\n", width = SEED_BYTES));
+        } else if seed && section == "[script.idle_free_ms]" && line.starts_with("value = ") {
+            // Expire prewarmed workers only after the baseline was sampled.
+            out.push_str("value = 1\n");
+        } else if section == "[script.gc_every_calls]" && line.starts_with("value = ") {
             out.push_str(&format!("value = {v}\n"));
         } else {
             out.push_str(line);
@@ -107,6 +181,17 @@ fn edit(plugin: &Path, v: u64) {
 #[test]
 #[cfg_attr(debug_assertions, ignore = "the heap cap is a release-build figure; run with --release")]
 fn fifty_defaults_reloads_do_not_keep_a_copy_of_the_defaults_each() {
+    measure_daemon(false);
+}
+
+const SEED_BYTES: usize = 10 * 1024;
+
+#[test]
+fn real_idle_free_cannot_hide_a_seeded_reload_leak() {
+    measure_daemon(true);
+}
+
+fn measure_daemon(seed: bool) {
     let b: toml::Table = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/budgets.toml")).unwrap().parse().unwrap();
     let b = &b["mem_reload"];
     let n = |k: &str| b[k].as_integer().unwrap() as u64;
@@ -133,8 +218,8 @@ fn fifty_defaults_reloads_do_not_keep_a_copy_of_the_defaults_each() {
     // The state config, set by TOML key. A debug build on a loaded machine must not be killed by the stall and stuck watchdogs while
     // it reloads. `schedule.procwatch_ms = 0` switches off the process-watch job (#1137): its first run, 30 s after start, allocates
     // 1.7 MB the daemon holds from then on, which a run that crosses that mark reads as 34 KB per reload. It has nothing to do with
-    // reloads. The interpreter's idle free (`script.idle_free_ms`) stays on: its reclaim and rebuild is covered by the idle-free test
-    // in `script::tests`, and a leak is still caught by `defaults_leak` and by the heap of the rebuilt interpreter.
+    // reloads. The interpreter's idle free (`script.idle_free_ms`) stays on. A window crossing a free is replaced in full so
+    // the reclaimed interpreter heap cannot cancel out a reload leak.
     let overrides = [("daemon", "stall_ms", 600_000), ("daemon", "stuck_ms", 600_000), ("schedule", "procwatch_ms", 0)];
     let mut cfg = String::new();
     for sec in ["daemon", "schedule"] {
@@ -165,18 +250,27 @@ fn fifty_defaults_reloads_do_not_keep_a_copy_of_the_defaults_each() {
     wait_for("daemon ping", || run(&root, &state, &plugin, &["ctl", "ping"]).0 == 0);
 
     let mut v = 2000;
-    for _ in 0..warmup {
+    for _ in 0..if seed { 0 } else { warmup } {
         v += 1;
-        edited_and_reloaded(&root, &state, &plugin, v);
+        edited_and_reloaded(&root, &state, &plugin, v, false);
     }
-    let (leak0, heap0) = held(&root, &state, &plugin);
-    for _ in 0..reloads {
-        v += 1;
-        edited_and_reloaded(&root, &state, &plugin, v);
-    }
-    let (leak1, heap1) = held(&root, &state, &plugin);
-    let (leak_per, heap_per) = ((leak1 - leak0) / reloads, heap1.saturating_sub(heap0) / reloads);
+    let mut windows = 0;
+    let (leak_per, heap_per) = reload_growth(reloads, || {
+        windows += 1;
+        let before = held(&root, &state, &plugin);
+        for _ in 0..reloads {
+            v += 1;
+            edited_and_reloaded(&root, &state, &plugin, v, seed);
+        }
+        (before, held(&root, &state, &plugin))
+    });
     eprintln!("RELOAD x{reloads}: defaults_leak +{leak_per} B/reload (cap {leak_cap}), counted heap +{heap_per} KB/reload (cap {heap_cap})");
+    if seed {
+        assert_eq!(windows, 2, "a real worker idle free must invalidate the first window");
+        assert!(leak_per >= SEED_BYTES as u64, "the replacement window must retain every seeded string");
+        assert!(std::panic::catch_unwind(|| assert_heap_growth(heap_per, heap_cap)).is_err(), "the heap cap must reject the real seeded leak");
+        return;
+    }
     assert!(leak_per <= leak_cap, "defaults_leak grew {leak_per} B per reload (cap {leak_cap}): each reload keeps more than what the edit changed");
-    assert!(heap_per <= heap_cap, "the counted heap grew {heap_per} KB per reload (cap {heap_cap})");
+    assert_heap_growth(heap_per, heap_cap);
 }

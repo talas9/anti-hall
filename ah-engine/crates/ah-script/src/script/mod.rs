@@ -119,6 +119,18 @@ static LIMIT_HARD_TRIPS: AtomicU64 = AtomicU64::new(0);
 static UNLOADS: AtomicU64 = AtomicU64::new(0);
 static RELOADS: AtomicU64 = AtomicU64::new(0);
 static MODULE_LOADS: AtomicU64 = AtomicU64::new(0);
+static IDLE_FREES_STARTED: AtomicU64 = AtomicU64::new(0);
+static IDLE_FREES_FINISHED: AtomicU64 = AtomicU64::new(0);
+
+/// Interpreter idle frees begun since process start. Read after a heap sample, paired with [`idle_frees_finished`].
+pub fn idle_frees_started() -> u64 {
+    IDLE_FREES_STARTED.load(Ordering::SeqCst)
+}
+
+/// Interpreter idle frees completed since process start. Read before a heap sample to detect an overlapping free.
+pub fn idle_frees_finished() -> u64 {
+    IDLE_FREES_FINISHED.load(Ordering::SeqCst)
+}
 
 /// What the interpreter's memory limit did since the last call: soft-limit trips, hard-limit trips (recycles), checks unloaded,
 /// checks rebuilt after an unload (the cost of a limit set under the working set), shared includes compiled.
@@ -1093,7 +1105,9 @@ pub fn maintain(idle: bool) {
     POOL.with(|cell| {
         let mut slot = cell.borrow_mut();
         if idle && slot.as_ref().is_some_and(idle_expired) {
+            IDLE_FREES_STARTED.fetch_add(1, Ordering::SeqCst);
             *slot = None; // dropping the pool frees the interpreter; the next scripted call on this thread builds a new one
+            IDLE_FREES_FINISHED.fetch_add(1, Ordering::SeqCst);
             return;
         }
         let Some(pool) = slot.as_mut() else { return };
@@ -1560,5 +1574,26 @@ mod request_cwd_tests {
         assert_eq!(super::call_cwd(), None);
         super::set_call(&serde_json::Value::Null);
         assert_eq!(super::call_cwd(), None);
+    }
+}
+
+#[cfg(test)]
+mod idle_free_tests {
+    use super::*;
+
+    #[test]
+    fn idle_free_counts_bracket_a_real_pool_drop() {
+        let idle_ms = defaults::num("script.idle_free_ms");
+        assert!(idle_ms > 0, "idle-free stays enabled");
+        POOL.with(|cell| {
+            let mut pool = Pool::new().unwrap();
+            pool.last_call = Instant::now() - std::time::Duration::from_millis(idle_ms);
+            *cell.borrow_mut() = Some(pool);
+        });
+        let (started, finished) = (idle_frees_started(), idle_frees_finished());
+        maintain(true);
+        POOL.with(|cell| assert!(cell.borrow().is_none(), "the idle interpreter was freed"));
+        assert!(idle_frees_started() > started);
+        assert!(idle_frees_finished() > finished);
     }
 }

@@ -501,7 +501,11 @@ impl Shared {
     /// one is named by `status --memory` and by the line logged when the RSS cap trips. The peak is the highest live heap
     /// since the previous report.
     pub fn memory(&self) -> serde_json::Value {
+        let idle_frees_finished = crate::script::idle_frees_finished();
         let heap = crate::memstat::heap();
+        // Keep the relaxed heap reads inside the free-counter bracket on weakly ordered CPUs too.
+        std::sync::atomic::fence(SeqCst);
+        let idle_frees_started = crate::script::idle_frees_started();
         crate::memstat::reset_peak();
         serde_json::json!({
             "rss_kb": limits::rss_kb(),
@@ -513,6 +517,8 @@ impl Shared {
             "allocator_stats": crate::memdiag::allocator_stats(),
             "sqlite_global_allocator": crate::sqlalloc::routed(),
             "heap_live_kb": heap.live / 1024,
+            "script_idle_frees_started": idle_frees_started,
+            "script_idle_frees_finished": idle_frees_finished,
             "heap_peak_kb": heap.peak / 1024,
             "allocs": heap.allocs,
             "budgets": crate::mem::global().snapshot(),
