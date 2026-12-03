@@ -500,7 +500,7 @@ field = "id""#,
     #[test]
     fn a_detection_tie_with_orca_stays_unresolved_and_devswarm_alone_keeps_its_roles() {
         crate::defaults::init().unwrap();
-        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let reg = crate::harness::load::load_from(&crate::harness_fixture::owner_activated_root(), None); // activates orca through the owner's trusted override
         let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
         let tied = env(&[("ORCA_TERMINAL_HANDLE", "t-1"), ("DEVSWARM_REPO_ID", "r1")]);
         assert!(matches!(resolve(&reg, &tied), Resolution::Tie(..)));

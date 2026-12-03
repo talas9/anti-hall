@@ -30,9 +30,10 @@ pub mod wakew;
 #[path = "../../../tests/common/testtmp.rs"]
 pub(crate) mod testtmp;
 
-/// Unit tests only: the fixture that activates Orca through the owner's trusted override.
+/// Unit tests only: the fixture that activates a shipped-inactive harness through the owner's trusted override.
 #[cfg(test)]
-mod testorca;
+#[path = "../../../tests/common/harness_fixture.rs"]
+pub(crate) mod harness_fixture;
 
 /// Fills the registry slots of the lower layers that this crate's code provides (#848): the lower crates' own first, then this one's.
 /// Idempotent. The facade's `init()` calls the top crate's; a crate's unit tests call their own before `main`.

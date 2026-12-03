@@ -24,7 +24,7 @@ fn orca_activated_by_owner() -> &'static (PathBuf, PathBuf) {
         ah_engine::init();
         ah_engine::defaults::init().unwrap();
         let root = crate::common::testtmp::path(format!("roles-orca-owner-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        std::fs::remove_dir_all(&root).ok();
         std::fs::create_dir_all(&root).unwrap();
         assert!(Command::new("cp").arg("-R").arg(format!("{}/.", plugin().display())).arg(&root).status().unwrap().success());
         let (edited, _) = ah_engine::harness::load::dirs(&root);

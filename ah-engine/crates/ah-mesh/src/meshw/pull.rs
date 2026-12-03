@@ -1344,7 +1344,7 @@ pub(crate) fn capture_fresh(inv: &Inv, p: &Plan, worktree: &str, at: &dyn Fn(&st
     let capture_failed = p.native_harness.as_ref().is_none_or(|h| h.name != defaults::text("mesh_write.native_harness"));
     // an exit-0 peek whose output the decoder cannot read is a failed read: it must never reach the WAL
     let readable = capture_failed || r.raw.is_empty() || normalized_pull_raw(p, &r.raw).is_some() || import::parse_batch(&r.raw).recognized;
-    let r = if readable { r } else { hivecontrol::Call { ok: false, error: "the peek output is not readable".into(), ..r } };
+    let r = if readable { r } else { hivecontrol::Call { ok: false, error: String::new(), ..r } };
     if !r.raw.is_empty() && (r.ok || capture_failed) {
         match capture_native(p, &r.raw, inv.now, worktree) {
             wal::Capture::Wal(e) => entry = Some(e),
@@ -1650,7 +1650,7 @@ mod tests {
     /// the target descriptor at register time; none recorded is refused too. Any other harness is not held by it.
     #[test]
     fn an_orca_pull_refuses_a_mailbox_that_is_not_the_one_recorded_at_register_time() {
-        if !crate::testorca::activate_orca() {
+        if !crate::harness_fixture::activate_orca() {
             return; // ran in a child with orca active and trusted through the owner's override
         }
         crate::defaults::init().unwrap();
@@ -1689,7 +1689,7 @@ mod tests {
 
     #[test]
     fn from_only_pull_rows_keep_devswarm_fallback_and_orca_wake_provenance() {
-        if !crate::testorca::activate_orca() {
+        if !crate::harness_fixture::activate_orca() {
             return; // ran in a child with orca active and trusted through the owner's override
         }
         crate::defaults::init().unwrap();
@@ -1737,7 +1737,7 @@ mod tests {
 
     #[test]
     fn pull_imports_one_orca_message_for_chat_and_terminal_and_replays_raw_wal() {
-        if !crate::testorca::activate_orca() {
+        if !crate::harness_fixture::activate_orca() {
             return; // ran in a child with orca active and trusted through the owner's override
         }
         crate::defaults::init().unwrap();
@@ -1812,7 +1812,7 @@ mod tests {
 
     #[test]
     fn orca_failed_peeks_never_capture_error_batches() {
-        if !crate::testorca::activate_orca() {
+        if !crate::harness_fixture::activate_orca() {
             return; // ran in a child with orca active and trusted through the owner's override
         }
         crate::defaults::init().unwrap();
@@ -1845,7 +1845,7 @@ mod tests {
     /// nothing is pending, nothing is imported. A valid envelope with no messages still reads as ok and is captured as before.
     #[test]
     fn orca_malformed_peek_output_never_reaches_the_wal() {
-        if !crate::testorca::activate_orca() {
+        if !crate::harness_fixture::activate_orca() {
             return; // ran in a child with orca active and trusted through the owner's override
         }
         crate::defaults::init().unwrap();
@@ -1879,7 +1879,7 @@ mod tests {
     /// never quarantined as unparseable. A host refusal still quarantines.
     #[test]
     fn orca_replay_processes_a_valid_empty_envelope_and_still_quarantines_a_host_refusal() {
-        if !crate::testorca::activate_orca() {
+        if !crate::harness_fixture::activate_orca() {
             return; // ran in a child with orca active and trusted through the owner's override
         }
         for pending in [false, true] {
@@ -1914,7 +1914,7 @@ mod tests {
 
     #[test]
     fn orca_replay_quarantines_host_errors_and_imports_the_next_batch() {
-        if !crate::testorca::activate_orca() {
+        if !crate::harness_fixture::activate_orca() {
             return; // ran in a child with orca active and trusted through the owner's override
         }
         crate::defaults::init().unwrap();
@@ -2000,7 +2000,7 @@ mod tests {
 
     #[test]
     fn orca_pull_normalization_reads_the_harness_source_field_map() {
-        if !crate::testorca::activate_orca() {
+        if !crate::harness_fixture::activate_orca() {
             return; // ran in a child with orca active and trusted through the owner's override
         }
         crate::defaults::init().unwrap();
@@ -2022,7 +2022,7 @@ mod tests {
 
     #[test]
     fn orca_pull_mailbox_prefers_the_first_declared_identity() {
-        if !crate::testorca::activate_orca() {
+        if !crate::harness_fixture::activate_orca() {
             return; // ran in a child with orca active and trusted through the owner's override
         }
         crate::defaults::init().unwrap();
@@ -2040,7 +2040,7 @@ mod tests {
 
     #[test]
     fn pull_count_binds_orca_chat_and_terminal_mailboxes_and_reads_the_derived_count() {
-        if !crate::testorca::activate_orca() {
+        if !crate::harness_fixture::activate_orca() {
             return; // ran in a child with orca active and trusted through the owner's override
         }
         crate::defaults::init().unwrap();
@@ -2076,7 +2076,7 @@ mod tests {
 
     #[test]
     fn pull_count_refuses_an_orca_caller_without_a_mailbox() {
-        if !crate::testorca::activate_orca() {
+        if !crate::harness_fixture::activate_orca() {
             return; // ran in a child with orca active and trusted through the owner's override
         }
         crate::defaults::init().unwrap();

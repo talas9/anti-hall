@@ -352,7 +352,7 @@ mod tests {
 
     #[test]
     fn an_unresolved_orca_role_arms_no_watcher_and_resolves_no_primary_even_beside_a_primary_descriptor() {
-        if !crate::testorca::activate_orca() {
+        if !crate::harness_fixture::activate_orca() {
             return; // ran in a child with orca active and trusted through the owner's override
         }
         crate::defaults::init().unwrap();

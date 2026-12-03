@@ -348,7 +348,7 @@ fn an_error_rule_names_exactly_one_outcome() {
 fn identity_and_role_lookup_use_the_request_cwd_and_none_keeps_the_process_cwd() {
     use crate::harness::detect::for_request_with_cwd;
     crate::defaults::init().unwrap();
-    let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+    let reg = crate::harness::load::load_from(&crate::harness_fixture::owner_activated_root(), None); // activates orca through the owner's trusted override
     let process_cwd = std::env::current_dir().unwrap();
     let bin_dir = crate::testtmp::path(format!("harness-identity-bin-{}", std::process::id()));
     std::fs::create_dir_all(&bin_dir).unwrap();

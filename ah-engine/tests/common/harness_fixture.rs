@@ -9,10 +9,44 @@ use std::sync::OnceLock;
 
 use crate::defaults;
 
+#[allow(dead_code)] // one file shared by crates that each use part of it
 const CHILD: &str = "AH_TEST_ORCA_CHILD";
+
+/// A scratch copy of the shipped plugin whose EDITED `harness/orca.toml` is the owner's active file (its pristine twin is untouched).
+fn scratch_root() -> &'static std::path::PathBuf {
+    static ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        defaults::init().unwrap();
+        let shipped = crate::repo::root().join("../plugins/anti-hall");
+        let scratch = crate::testtmp::path(format!("orca-owner-root-{}", std::process::id()));
+        std::fs::remove_dir_all(&scratch).ok();
+        std::fs::create_dir_all(&scratch).unwrap();
+        let copied = std::process::Command::new("cp").arg("-R").arg(format!("{}/.", shipped.display())).arg(&scratch).status().unwrap();
+        assert!(copied.success(), "copy the plugin root");
+        let (edited, _) = crate::harness::load::dirs(&scratch);
+        let file = edited.join(format!("orca{}", defaults::text("harness.file_ext")));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\nactive = false\n"), "the shipped orca.toml is inactive");
+        std::fs::write(&file, text.replacen("\nactive = false\n", "\nactive = true\n", 1)).unwrap();
+        scratch
+    })
+}
+
+/// For a test that loads its own registry: the scratch plugin root with Orca activated by the owner's file and trusted by the owner's
+/// record (written to this process's isolated state directory, as `harness trust` does).
+#[allow(dead_code)] // one file shared by crates that each use part of it
+pub(crate) fn owner_activated_root() -> std::path::PathBuf {
+    let root = scratch_root();
+    let registry = crate::harness::load::load_from(root, None);
+    let orca = registry.get("orca").expect("orca loads from the owner's file");
+    assert!(orca.file.harness.active && orca.rejected.is_none(), "{:?}", orca.rejected);
+    crate::harness::safety::trust(orca).unwrap();
+    root.clone()
+}
 
 /// Call first in a test that needs Orca active. In the test process it runs the same test in a child with Orca active and trusted,
 /// asserts the child passed and returns `false` (the caller returns); in the child it trusts the owner's file and returns `true`.
+#[allow(dead_code)] // one file shared by crates that each use part of it
 pub(crate) fn activate_orca() -> bool {
     if std::env::var_os(CHILD).is_some() {
         defaults::init().unwrap();
@@ -23,22 +57,7 @@ pub(crate) fn activate_orca() -> bool {
         assert!(crate::harness::safety::trusted(crate::harness::load::current().get("orca").unwrap()), "the owner's record trusts it");
         return true;
     }
-    static ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
-    let scratch = ROOT.get_or_init(|| {
-        defaults::init().unwrap();
-        let shipped = defaults::root().expect("a plugin root");
-        let scratch = crate::testtmp::path(format!("orca-owner-root-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&scratch);
-        std::fs::create_dir_all(&scratch).unwrap();
-        let copied = std::process::Command::new("cp").arg("-R").arg(format!("{}/.", shipped.display())).arg(&scratch).status().unwrap();
-        assert!(copied.success(), "copy the plugin root");
-        let (edited, _) = crate::harness::load::dirs(&scratch);
-        let file = edited.join(format!("orca{}", defaults::text("harness.file_ext")));
-        let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains("\nactive = false\n"), "the shipped orca.toml is inactive");
-        std::fs::write(&file, text.replacen("\nactive = false\n", "\nactive = true\n", 1)).unwrap();
-        scratch
-    });
+    let scratch = scratch_root();
     let name = std::thread::current().name().expect("a named test thread").to_string();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args([name.as_str(), "--exact", "--nocapture", "--test-threads=1"])

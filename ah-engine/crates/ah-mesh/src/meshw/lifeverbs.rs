@@ -1670,7 +1670,7 @@ mod tests {
     /// before any lock or write; a DevSwarm caller is not touched by that gate.
     #[test]
     fn register_primary_refuses_an_unresolved_orca_role_and_leaves_devswarm_alone() {
-        if !crate::testorca::activate_orca() {
+        if !crate::harness_fixture::activate_orca() {
             return; // ran in a child with orca active and trusted through the owner's override
         }
         let home = scratch("regprim-unresolved");
@@ -1700,7 +1700,7 @@ mod tests {
     /// writes no such field (its descriptors are unchanged).
     #[test]
     fn register_records_the_orca_mailbox_handle_once_and_devswarm_descriptors_gain_no_field() {
-        if !crate::testorca::activate_orca() {
+        if !crate::harness_fixture::activate_orca() {
             return; // ran in a child with orca active and trusted through the owner's override
         }
         crate::defaults::init().unwrap();
