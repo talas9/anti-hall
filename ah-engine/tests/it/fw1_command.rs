@@ -182,6 +182,8 @@ fn a_shell_wrapper_gets_the_verdict_of_its_script_body() {
     assert_eq!(raw, 2, "the raw heavy command blocks");
     assert_eq!(guard(&main_bash("bash heavy.sh", cwd), &[]), raw, "relative wrapper == its raw command");
     assert_eq!(guard(&main_bash(&format!("sh {}/heavy.sh", cwd), cwd), &[]), raw, "absolute wrapper == its raw command");
+    assert_eq!(guard(&main_bash("sudo --mystery ignored bash heavy.sh", cwd), &[]), raw, "a later wrapper candidate reads the heavy script body");
+    assert_eq!(guard(&main_bash("sudo --mystery ignored bash light.sh", cwd), &[]), 0, "a later light script stays allowed");
     assert_eq!(guard(&main_bash("bash light.sh", cwd), &[]), 0, "a wrapper of a light body stays allowed");
     assert_eq!(guard(&main_bash("bash missing.sh", cwd), &[]), 0, "an unreadable script is judged as written");
     assert_eq!(guard(&main_bash("bash heavy.sh", cwd), &[("ANTIHALL_COMMAND_RESOLVE_WRAPPER_SCRIPTS", "0")]), 0, "guards.commandResolveWrapperScripts off");

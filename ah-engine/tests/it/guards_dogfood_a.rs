@@ -357,3 +357,27 @@ fn command_wrapper_grammar_checks_every_candidate_and_split_tail() {
         assert!(!blocked, "{row}: {out}");
     }
 }
+
+#[test]
+fn command_wrapper_later_devswarm_candidate_preserves_read_and_send_holds() {
+    let h = home("command-wrapper-devswarm");
+    for (row, label) in [
+        ("sudo --mystery ignored hivecontrol workspace monitor", "workspace monitor"),
+        ("sudo --mystery ignored hivecontrol workspace read-messages", "workspace read-messages"),
+        ("sudo --mystery ignored hivecontrol workspace message-parent hello", "message-parent"),
+        ("sudo --mystery ignored hivecontrol workspace message-child child hello", "message-child"),
+        ("sudo --mystery ignored env -S 'hivecontrol workspace monitor'", "workspace monitor"),
+        ("sudo --mystery ignored env -S 'hivecontrol workspace message-parent' hello", "message-parent"),
+        ("hivecontrol workspace read-messages ; sudo --mystery ignored hivecontrol workspace monitor", "workspace monitor"),
+    ] {
+        let (out, blocked) = command(&h, row);
+        assert!(blocked && out.contains(label), "{row}: {out}");
+    }
+    for row in [
+        "sudo --mystery ignored hivecontrol workspace monitor --help",
+        "sudo --mystery ignored echo 'hivecontrol workspace monitor'",
+    ] {
+        let (out, blocked) = command(&h, row);
+        assert!(!blocked, "{row}: {out}");
+    }
+}

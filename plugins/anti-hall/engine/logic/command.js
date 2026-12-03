@@ -1050,7 +1050,6 @@ function detectHivectlDestructiveRead(command, depth) {
   const d = typeof depth === 'number' ? depth : 0;
   let sawReadMessages = false;
   for (const seg of splitSegments(command)) {
-    const dequoted = dequoteSegment(seg);
     // COMMAND-POSITION ANCHORING: only treat `hivecontrol` as the destructive verb
     // when it is actually THIS segment's command verb (mirrors the heavy path's
     // effectiveVerb discipline — basename + wrapper/assignment skipping), not merely
@@ -1073,9 +1072,12 @@ function detectHivectlDestructiveRead(command, depth) {
     // would need a full shell-expansion simulation, which is out of scope: this
     // guard prevents ACCIDENTAL and quote-obfuscated destructive reads, not a
     // determined shell-expansion bypass. Tests document these as knowingly-allowed.
-    if (T.devswarmVerbs.has(effectiveVerb(dequoted)) && !hivectlSegmentHasHelpFlag(seg)) {
-      if (T.hcMonitor.test(dequoted)) return 'monitor';
-      if (T.hcReadMessages.test(dequoted)) sawReadMessages = true;
+    for (const candidate of commandCandidateSegments(seg)) {
+      const dequoted = dequoteSegment(candidate);
+      if (T.devswarmVerbs.has(effectiveVerb(dequoted)) && !hivectlSegmentHasHelpFlag(candidate)) {
+        if (T.hcMonitor.test(dequoted)) return 'monitor';
+        if (T.hcReadMessages.test(dequoted)) sawReadMessages = true;
+      }
     }
     if (d < T.maxDepth) {
       const payload = extractShellCPayload(seg);
@@ -1087,6 +1089,12 @@ function detectHivectlDestructiveRead(command, depth) {
       const evalPayload = extractEvalPayload(seg);
       if (evalPayload) {
         const inner = detectHivectlDestructiveRead(evalPayload, d + 1);
+        if (inner === 'monitor') return 'monitor';
+        if (inner === 'read-messages') sawReadMessages = true;
+      }
+      const splitPayload = extractEnvSplitPayload(seg);
+      if (splitPayload) {
+        const inner = detectHivectlDestructiveRead(splitPayload, d + 1);
         if (inner === 'monitor') return 'monitor';
         if (inner === 'read-messages') sawReadMessages = true;
       }
@@ -1131,10 +1139,12 @@ function detectHivectlMessageSend(command, depth) {
   if (typeof command !== 'string' || !command.trim()) return null;
   const d = typeof depth === 'number' ? depth : 0;
   for (const seg of splitSegments(command)) {
-    const dequoted = dequoteSegment(seg);
-    if (T.devswarmVerbs.has(effectiveVerb(dequoted)) && !hivectlSegmentHasHelpFlag(seg)) {
-      if (T.hcMessageChild.test(dequoted)) return 'message-child';
-      if (T.hcMessageParent.test(dequoted)) return 'message-parent';
+    for (const candidate of commandCandidateSegments(seg)) {
+      const dequoted = dequoteSegment(candidate);
+      if (T.devswarmVerbs.has(effectiveVerb(dequoted)) && !hivectlSegmentHasHelpFlag(candidate)) {
+        if (T.hcMessageChild.test(dequoted)) return 'message-child';
+        if (T.hcMessageParent.test(dequoted)) return 'message-parent';
+      }
     }
     if (d < T.maxDepth) {
       const payload = extractShellCPayload(seg);
@@ -1145,6 +1155,11 @@ function detectHivectlMessageSend(command, depth) {
       const evalPayload = extractEvalPayload(seg);
       if (evalPayload) {
         const inner = detectHivectlMessageSend(evalPayload, d + 1);
+        if (inner) return inner;
+      }
+      const splitPayload = extractEnvSplitPayload(seg);
+      if (splitPayload) {
+        const inner = detectHivectlMessageSend(splitPayload, d + 1);
         if (inner) return inner;
       }
     }
@@ -1628,6 +1643,12 @@ function commandWrapperCandidates(segment) {
     const t = commandWrapperWords(segment);
     return { parsed: effectiveVerbCandidates(t.words, t.raws), tokens: t };
   });
+}
+
+// Each possible command retains the raw spelling of its argv, including quoted data.
+function commandCandidateSegments(segment) {
+  const wrapped = commandWrapperCandidates(segment.replace(T.controlPrefix, ''));
+  return wrapped.parsed.cands.map(function (cand) { return wrapped.tokens.raws.slice(cand.idx).join(' '); }).filter(Boolean);
 }
 
 // Neutralize the CONTENTS of single- and double-quoted string literals in a
@@ -2442,8 +2463,10 @@ function isHeavyCommand(command, depth) {
       if (evalPayload && isHeavyCommand(evalPayload, d + 1)) return true;
       const splitPayload = extractEnvSplitPayload(seg);
       if (splitPayload && isHeavyCommand(splitPayload, d + 1)) return true;
-      const wb = wrapperScriptBody(seg);
-      if (wb !== null && wrapScript.note(S, isHeavyCommand(wb, d + 1))) return true;
+      for (const candidate of commandCandidateSegments(seg)) {
+        const wb = wrapperScriptBody(candidate);
+        if (wb !== null && wrapScript.note(S, isHeavyCommand(wb, d + 1))) return true;
+      }
     }
   }
   // (a) command substitution: scan the WHOLE command (substitutions can span
@@ -2502,8 +2525,10 @@ function classifyHeavy(command, depth) {
       }
       const splitPayload = extractEnvSplitPayload(seg);
       if (splitPayload) { const inner = classifyHeavy(splitPayload, d + 1); if (inner) return inner; }
-      const wb = wrapperScriptBody(seg), wi = wb !== null && classifyHeavy(wb, d + 1);
-      if (wi) return wi;
+      for (const candidate of commandCandidateSegments(seg)) {
+        const wb = wrapperScriptBody(candidate), wi = wb !== null && classifyHeavy(wb, d + 1);
+        if (wi) return wi;
+      }
     }
   }
   if (d < T.maxDepth) {
@@ -3236,7 +3261,7 @@ function classifyBashWorkImpl(command, payload, opts = {}, depth = 0, shared = n
     if (isHeavyGhSegment(seg, command)) { segWork = true; res.labels.add('gh'); }
     const isGit = effectiveVerb(seg) === 'git';
     for (const ctx of ctxs[i]) {
-      if (!o.editOnly && scriptFileRun(seg, ctx, p, o, sh.gitCache, rootOf) && !trusted()) { segWork = true; res.labels.add('script'); }
+      if (!o.editOnly && commandCandidateSegments(seg).some((candidate) => scriptFileRun(candidate, ctx, p, o, sh.gitCache, rootOf)) && !trusted()) { segWork = true; res.labels.add('script'); }
       const inl = o.editOnly ? null : inlineCodeWork(seg, ctx, p, rootOf);
       if (inl) {
         res.work = true;

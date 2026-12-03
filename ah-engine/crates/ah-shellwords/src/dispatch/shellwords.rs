@@ -2728,6 +2728,24 @@ mod tests {
     }
 
     #[test]
+    fn wrapper_later_candidates_keep_script_and_devswarm_reads() {
+        let mut cfg = cfg();
+        cfg.wrapper_grammar = Some(std::sync::Arc::new(Grammar {
+            rows: [("sudo".to_string(), WrapperRow::default())].into(),
+            max_cands: 8,
+            max_depth: 8,
+        }));
+        let script = normalise("sudo --mystery ignored bash heavy.sh", &cfg).unwrap();
+        assert!(script.scripts.iter().any(|path| path == "heavy.sh"));
+        assert!(script.script_reads.iter().any(|read| read == "bash heavy.sh"));
+        for tail in ["hivecontrol workspace monitor", "hivecontrol workspace message-parent hello"] {
+            let parsed = normalise(&format!("sudo --mystery ignored {tail}"), &cfg).unwrap();
+            assert!(parsed.command_reads.iter().any(|read| read == tail), "{tail}");
+            assert!(parsed.wrapper_reads.iter().any(|read| read == tail), "{tail}");
+        }
+    }
+
+    #[test]
     fn wrapper_split_candidates_share_the_total_branch_bound() {
         let mut cfg = cfg();
         cfg.cmd_wrappers = vec!["wrap".to_string()];
