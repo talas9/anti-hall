@@ -1223,7 +1223,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	132727	ad8af2e04a5d14579f6af027dbb32289f69785a818dd73ce55b6e1404c332300
+task_guards.toml	135205	fc854bd8e2023cca0bed31bab5661252f5bf52fb6d0bd5bddea9cea988929ab5
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -3265,7 +3265,7 @@ doc = "guards.taskWindowSize: most active tasks in the live list (the backlog li
 value = { section = "guards", key = "taskWindowSize", env = "ANTIHALL_TASK_WINDOW_SIZE", aliases = [], min = 1, default = 5 }
 
 [task_window.priority_setting]
-doc = "Switch guards.taskWindowPriority (default on): a new task may not take a free window slot while the backlog holds a higher-priority task."
+doc = "Switch guards.taskWindowPriority (default on): rank active window tasks by priority, then stable task number; a new higher-priority task displaces a lower-priority one to backlog. A lower-priority create is saved to backlog while higher-priority backlog work waits."
 value = { section = "guards", key = "taskWindowPriority", env = "ANTIHALL_TASK_WINDOW_PRIORITY", aliases = [], default = true }
 
 [task_window.agent_owned_free_setting]
@@ -3408,6 +3408,48 @@ unit = "bytes"
 doc = "The owner value the in-progress order suggests."
 value = "<agent name, or main>"
 
+[task_window.native_lock_anchor]
+doc = "Native task-list lock anchor basename."
+value = ".lock"
+
+[task_window.native_lock_suffix]
+doc = "Directory-lock suffix used by the native task tools."
+value = ".lock"
+
+[task_window.native_task_anchor_suffix]
+doc = "Lock anchor suffix beside each native task JSON."
+value = ".v5-lock-anchor"
+
+[task_window.native_highwatermark]
+doc = "Native highest-used task ID file basename."
+value = ".highwatermark"
+
+[task_window.native_archive_dir]
+doc = "Directory parts under the native task list preserving complete records moved out of the visible window."
+value = [".anti-hall", "tasks", "native"]
+
+[task_window.native_summary_description]
+doc = "Description of the native backlog summary task."
+value = "Task backlog index maintained by anti-hall."
+
+[task_window.native_lock_wait_ms]
+doc = "Most milliseconds to wait for a native task lock."
+value = 400
+min = 0
+unit = "ms"
+
+[task_window.native_lock_retry_ms]
+doc = "Milliseconds between attempts to acquire a native task lock."
+value = 20
+min = 1
+unit = "ms"
+
+[task_window.details_hash_chars]
+doc = "Hexadecimal SHA-1 prefix characters used to give each distinct refusal its own details file. Repeated identical refusals reuse their file."
+value = 12
+min = 8
+max = 40
+
 [task_window.what_format]
 doc = "Block: the subject is not in the window form; `{subject}` is the subject given (cut)."
 value = "task subject \"{subject}\" is not `T-<n> [P<0-3>] title`."
@@ -3449,12 +3491,20 @@ doc = "The step that clears the number-taken block, as the generated rules refer
 value = "use a free T-<n> number, or update the task that already has this one."
 
 [task_window.what_full]
-doc = "Answer to a create that does not fit the full window (the harness cannot partly accept a TaskCreate, so the call is denied after the task is written to the store and read back); `{n}` the task, `{k}` the backlog count after the save, `{open}` the live window count, `{max}` the window size. The task is saved, not lost."
-value = "window full ({open}/{max}): saved to backlog as T-{n} ({k} in backlog)."
+doc = "Advisory after a create is written to the backlog store and read back; `{n}` the task, `{k}` the backlog count after the save, `{open}` the live window count, `{max}` the window size. The task is saved, not lost."
+value = "saved to backlog as T-{n} ({k} in backlog); active window {open}/{max}."
 
 [task_window.instead_full]
 doc = "Do instead when the window is full: nothing, the task is saved (kept under 115 characters so the visible line shows it whole). `{n}` the task."
-value = "nothing more: T-{n} is saved, not lost. Do not retry it."
+value = "T-{n} is saved. Do not retry it."
+
+[task_window.what_ranked]
+doc = "Advisory when a higher-priority create takes a window slot and another task moves to backlog; `{n}` the new task, `{k}` the backlog count."
+value = "T-{n} is active; {k} task(s) saved in backlog after priority ranking."
+
+[task_window.what_projection_failed]
+doc = "Advisory when the durable task store is saved but the native task-list projection could not be completed. `{skill}` is the reconciliation skill."
+value = "Task store saved; native window update is pending. Run {skill} to retry."
 
 [task_window.what_full_unsaved]
 doc = "Block: the window is full and the task could NOT be saved to the backlog store (write failed, or the saved row does not read back); `{n}` the task, `{open}` the live window count, `{max}` the window size."
@@ -3465,12 +3515,12 @@ doc = "Do instead when the full-window save failed; `{n}` the task."
 value = "keep T-{n} in your own notes and create it again when a window slot frees."
 
 [task_window.what_order]
-doc = "Block: a backlog task outranks the new one; `{n}`/`{p}` the new task, `{bn}`/`{bp}` the backlog one."
+doc = "Advisory: a saved backlog task outranks the new one; `{n}`/`{p}` the new task, `{bn}`/`{bp}` the backlog one."
 value = "T-{bn} [P{bp}] in the backlog outranks T-{n} [P{p}]."
 
 [task_window.instead_order]
-doc = "Do instead: pull the backlog task first; `{subject}` its subject."
-value = "TaskCreate subject=\"{subject}\" first."
+doc = "Advisory accompanying priority selection of a saved backlog task."
+value = "The higher-priority task enters the window automatically."
 
 [task_window.what_owner]
 doc = "Block: an in-progress task with no owner; `{id}` the task id."
@@ -3534,11 +3584,19 @@ value = " Then run {skill}: a window slot is free (next: {next})."
 
 [task_window.skill_rules]
 doc = "The task-list rules as the skills state them (tasks-reconcile and handover, Claude and Codex). A test checks that each of those skills holds this text exactly, so the guard and the skills cannot drift. `{size}` is not filled: the skills name the setting."
-value = "Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene): at most `guards.taskWindowSize` (default 5) active tasks, all top priority, plus one backlog line `T-∞ Backlog: …` as the last slot; subjects are `T-<n> [P<0-3>] title` with `n` a stable task number (never renumbered); an in-progress task names its owner; blocked tasks and tasks waiting on the owner are saved in the backlog store, and up to `guards.taskWindowBlockedKeep` (default 2) of them stay visible in the window without taking an active slot, the rest leave it; the full list lives in `.anti-hall/tasks/store/<session>.json`; a TaskCreate that does not fit the window is saved there as backlog by the guard and answered `saved to backlog as T-<n> (<k> in backlog)` (the call is then denied only because the harness cannot partly accept it; the task is not lost, so do not retry it or edit the store)."
+value = "Task list rules (enforced at TaskCreate/TaskUpdate by tasklist-hygiene): at most `guards.taskWindowSize` (default 5) active tasks, all top priority, plus one backlog line `T-∞ Backlog: …` as the last slot; subjects are `T-<n> [P<0-3>] title` with `n` a stable task number (never renumbered); an in-progress task names its owner; blocked tasks and tasks waiting on the owner are saved in the backlog store, and up to `guards.taskWindowBlockedKeep` (default 2) of them stay visible in the window without taking an active slot, the rest leave it; the full list lives in `.anti-hall/tasks/store/<session>.json`; a TaskCreate that does not fit the window is saved there as backlog by the guard and answered `saved to backlog as T-<n> (<k> in backlog)` without refusing the create; rank the window by priority then stable task number when `guards.taskWindowPriority` is on, including the coordinator task, and move displaced tasks to backlog."
 
 [metric.task_window]
-doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full, block_order, block_owner, block_blocked, blocked_kept, block_drift, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, lock_busy)."
+doc = "Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full_unsaved, block_owner, block_blocked, blocked_kept, block_drift, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, save_unverified, projection_failed, lock_busy)."
 value = { kind = "counter", unit = "events", labels = ["action"] }
+
+[task_window.native_store_owner_field]
+doc = "Native backlog-index metadata field identifying the owning canonical project task-store path. An index owned by another project makes native projection decline safely."
+value = "antiHallTaskStore"
+
+[task_window.what_projection_foreign]
+doc = "Notice when a shared native backlog index belongs to another project's durable store. Local task persistence succeeds, but native projection preserves the other project's records."
+value = "Task saved locally; the native backlog belongs to another project store. Keep its index and tasks intact."
 |AH-END
 |AH-ENTRY-0
 task_tracker.toml	24834	66f49d4107fd6bcc2171f21f99aa76a42e9387811c5f9fcb04c737f100bbc344

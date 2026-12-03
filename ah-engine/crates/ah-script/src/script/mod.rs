@@ -45,6 +45,7 @@ pub mod evidence_cache;
 pub mod evidence_walk;
 pub mod host;
 mod host_io;
+mod host_tasks;
 pub mod host_proc;
 pub mod host_shell;
 pub mod host_spawn;

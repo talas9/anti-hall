@@ -58,6 +58,12 @@ impl Scratch {
         all
     }
 
+    fn native_tasks(&self) -> Vec<Value> {
+        std::fs::read_dir(self.home().join(".claude/tasks/session-0a1b2c3d")).unwrap().flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+            .map(|e| serde_json::from_str::<Value>(&std::fs::read_to_string(e.path()).unwrap()).unwrap()).collect()
+    }
+
     fn store_path(&self, sid: &str) -> PathBuf {
         self.proj().join(format!(".anti-hall/tasks/store/{sid}.json"))
     }
@@ -211,7 +217,7 @@ impl Scratch {
 }
 
 /// Slice B1 review: an idle teammate covers the task it owns only `agent_tracker.limits.idle_cover_ms` (45 min) after its last output.
-/// Four plain tasks plus one it owns: covered, the owned one is free (4 of 5, a create passes); past the bound, it counts (5 of 5, blocked).
+/// Four plain tasks plus one it owns: covered, the owned one is free; past the bound, the new task goes to backlog.
 #[test]
 fn an_idle_teammate_covers_its_task_only_up_to_the_idle_cover_bound() {
     for (age_min, covered) in [(30_u64, true), (50, false)] {
@@ -225,7 +231,9 @@ fn an_idle_teammate_covers_its_task_only_up_to_the_idle_cover_bound() {
         ]);
         s.track_idle_teammate("mate-a", age_min);
         let out = s.create("T-6 [P1] More");
-        assert_eq!(!blocked(&out), covered, "idle {age_min} min: covered={covered}: {out}");
+        assert!(!blocked(&out), "every valid create is accepted: {out}");
+        assert_eq!(item(&s.store(), 6)["state"] == "window", covered, "idle {age_min} min: covered={covered}: {out}");
+        assert_eq!(out.contains("saved to backlog as T-6"), !covered, "{out}");
     }
 }
 
@@ -311,22 +319,23 @@ fn a_resumed_markdown_snapshot_blocks_creates_until_reconciled() {
 }
 
 #[test]
-fn a_full_window_saves_the_task_to_the_backlog_and_blocks() {
+fn a_full_window_saves_the_task_to_the_backlog_without_refusing() {
     let s = Scratch::new("full");
     five_live(&s);
     let out = s.create("T-20 [P2] Later thing");
-    assert!(blocked(&out) && out.contains("window full (5/5)"), "{out}");
+    assert!(!blocked(&out) && out.contains("saved to backlog as T-20 (1 in backlog)"), "{out}");
     assert_eq!(item(&s.store(), 20)["state"], "backlog");
     // a retried identical create saves nothing twice
-    assert!(blocked(&s.create("T-20 [P2] Later thing")));
+    assert!(!blocked(&s.create("T-20 [P2] Later thing")));
     let n = s.store()["tasks"].as_array().unwrap().iter().filter(|t| t["n"] == 20).count();
     assert_eq!(n, 1, "idempotent save");
-    // the backlog line is not a window task: it may always be created
-    assert!(!blocked(&s.create("T-∞ Backlog: 1 more (1 P2) · next: T-20 [P2] Later thing · run /anti-hall:tasks-reconcile")));
+    // The guard creates the index automatically; its subject can still be updated without taking an active slot.
+    let native = s.native_tasks();
+    let index = native.iter().find(|t| t["subject"].as_str().unwrap_or("").starts_with("T-∞ Backlog:")).unwrap();
+    assert!(!blocked(&s.update(json!({"taskId":index["id"],"subject":"T-∞ Backlog: 1 more (1 P2) · next: T-20 [P2] Later thing · run /anti-hall:tasks-reconcile"}))));
 }
 
-/// GH #1155: ten creates against a 5-slot window put five in the window and five in the store as backlog; each refusal says the task IS
-/// SAVED (number and backlog count), the store really holds it, and the details file belongs to that refusal.
+/// GH #1155: every create succeeds, with five active rows and five saved backlog rows and a numbered notice.
 #[test]
 fn ten_creates_fill_the_window_and_save_the_rest_to_the_backlog() {
     let s = Scratch::new("ten");
@@ -337,8 +346,8 @@ fn ten_creates_fill_the_window_and_save_the_rest_to_the_backlog() {
     for (i, o) in outs.iter().enumerate().skip(5) {
         let n = i + 1;
         let k = n - 5;
-        assert!(blocked(o) && o.contains(&format!("saved to backlog as T-{n} ({k} in backlog)")), "create {n} answers that it is saved: {o}");
-        assert!(o.contains("not lost"), "{o}");
+        assert!(!blocked(o) && o.contains(&format!("saved to backlog as T-{n} ({k} in backlog)")), "create {n} answers that it is saved: {o}");
+        assert!(o.contains("Backlog:") && o.contains("Do not retry"), "{o}");
     }
     let st = s.store();
     let count = |state: &str| st["tasks"].as_array().unwrap().iter().filter(|t| t["state"] == state).count();
@@ -347,25 +356,131 @@ fn ten_creates_fill_the_window_and_save_the_rest_to_the_backlog() {
         assert_eq!(item(&st, n)["state"], "backlog");
         assert_eq!(item(&st, n)["title"], format!("Task {n}"));
     }
-    // the details file describes this refusal: the backlog line, the saved answer, nothing about blocked tasks or deleting
-    let d = s.details();
-    assert!(d.contains("saved to backlog as T-10 (5 in backlog)") && d.contains("Backlog:"), "{d}");
-    assert!(!d.contains("blocked") && !d.contains("delete"), "no text of another refusal: {d}");
+    assert!(outs[9].contains("T-∞ Backlog: 5 more (5 P1)"), "{}", outs[9]);
 }
 
-/// GH #1155: one refusal's details file is never overwritten by another refusal of the same guard and session.
+/// Exercise both hook events around native task creation, with native IDs distinct from stable T-n numbers.
+#[test]
+fn ten_native_creates_keep_five_active_and_one_current_backlog_index() {
+    let s = Scratch::new("native-ten");
+    for n in 1..=10 {
+        let subject = format!("T-{n} [P1] Task {n}");
+        let out = s.create(&subject);
+        assert!(!blocked(&out), "{out}");
+        if n > 5 { assert!(out.contains(&format!("saved to backlog as T-{n} ({} in backlog)", n - 5)), "{out}"); }
+        s.live(&[(&(n * 10).to_string(), &subject, "pending", "")]);
+        s.run(&s.payload("PostToolUse", "TaskCreate", json!({"subject": subject})), &[]);
+    }
+    let tasks = s.native_tasks();
+    assert_eq!(tasks.len(), 6, "five active tasks and one index: {tasks:?}");
+    let summary = tasks.iter().find(|t| t["subject"].as_str().unwrap_or("").starts_with("T-∞ Backlog:")).unwrap();
+    assert!(summary["subject"].as_str().unwrap().contains("5 more (5 P1)"), "{summary}");
+    let st = s.store();
+    assert_eq!(st["tasks"].as_array().unwrap().len(), 10, "one durable row per request: {st}");
+    assert_eq!(st["tasks"].as_array().unwrap().iter().filter(|t| t["state"] == "window").count(), 5);
+    assert_eq!(st["tasks"].as_array().unwrap().iter().filter(|t| t["state"] == "backlog").count(), 5);
+    let subject = "T-11 [P0] Urgent request";
+    assert!(!blocked(&s.create(subject)));
+    s.live(&[("110", subject, "pending", "")]);
+    s.run(&s.payload("PostToolUse", "TaskCreate", json!({"subject": subject})), &[]);
+    let tasks = s.native_tasks();
+    assert_eq!(tasks.len(), 6, "priority displacement keeps the native cap: {tasks:?}");
+    assert!(tasks.iter().any(|t| t["subject"] == subject), "the P0 is visible: {tasks:?}");
+    assert!(!tasks.iter().any(|t| t["subject"] == "T-5 [P1] Task 5"), "the lower-priority task is archived: {tasks:?}");
+    let st = s.store();
+    assert_eq!(item(&st, 11)["state"], "window");
+    assert_eq!(item(&st, 5)["state"], "backlog");
+    assert_eq!(st["tasks"].as_array().unwrap().len(), 11);
+}
+
+/// Sessions sharing a native task list share its durable store and window lock as well.
+#[test]
+fn shared_native_sessions_keep_one_ranked_store_and_backlog_index() {
+    let s = Scratch::new("shared-window");
+    five_live(&s);
+    let shared = s.home().join(".claude/tasks/shared-team");
+    std::fs::rename(s.home().join(".claude/tasks/session-0a1b2c3d"), &shared).unwrap();
+    let env = [("CLAUDE_CODE_TASK_LIST_ID", "shared-team")];
+    let create = |sid: &str, subject: &str, id: &str| {
+        let mut payload = s.payload("PreToolUse", "TaskCreate", json!({"subject":subject}));
+        payload["session_id"] = json!(sid);
+        let out = s.run(&payload, &env);
+        assert!(!blocked(&out), "{out}");
+        std::fs::write(shared.join(format!("{id}.json")), json!({"id":id,"subject":subject,"status":"pending","description":"preserve","blocks":[],"blockedBy":[]}).to_string()).unwrap();
+        payload["hook_event_name"] = json!("PostToolUse");
+        s.run(&payload, &env);
+        out
+    };
+    assert!(create(SID, "T-20 [P2] Later", "60").contains("saved to backlog as T-20"));
+    create(OLD, "T-21 [P0] Urgent", "210");
+    let st: Value = serde_json::from_str(&std::fs::read_to_string(s.store_path("shared-team")).unwrap()).unwrap();
+    assert_eq!(item(&st, 20)["state"], "backlog", "session B preserves session A's backlog: {st}");
+    assert_eq!(item(&st, 21)["state"], "window", "{st}");
+    assert_eq!(st["tasks"].as_array().unwrap().len(), 7);
+    assert!(!s.store_path(SID).exists() && !s.store_path(OLD).exists());
+    let records: Vec<Value> = std::fs::read_dir(shared).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .map(|e| serde_json::from_str(&std::fs::read_to_string(e.path()).unwrap()).unwrap()).collect();
+    assert_eq!(records.len(), 6, "{records:?}");
+    let indexes: Vec<_> = records.iter().filter(|t| t["subject"].as_str().unwrap_or("").starts_with("T-∞ Backlog:")).collect();
+    assert_eq!(indexes.len(), 1);
+    assert!(indexes[0]["subject"].as_str().unwrap().contains("2 more"), "{indexes:?}");
+}
+
+#[test]
+fn shared_native_store_adopts_and_preserves_the_sessions_legacy_store() {
+    let s = Scratch::new("shared-legacy");
+    five_live(&s);
+    let shared = s.home().join(".claude/tasks/shared-team");
+    std::fs::rename(s.home().join(".claude/tasks/session-0a1b2c3d"), shared).unwrap();
+    s.seed_store(SID, &[(9, 0, "Previous coordinator", "backlog")]);
+    let previous = std::fs::read_to_string(s.store_path(SID)).unwrap();
+    let out = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject":"T-20 [P2] Later"})), &[("CLAUDE_CODE_TASK_LIST_ID","shared-team")]);
+    assert!(!blocked(&out), "{out}");
+    let st: Value = serde_json::from_str(&std::fs::read_to_string(s.store_path("shared-team")).unwrap()).unwrap();
+    assert_eq!(item(&st, 9)["state"], "window", "the adopted P0 outranks live P1/P2 rows: {st}");
+    assert_eq!(std::fs::read_to_string(s.store_path(SID)).unwrap(), previous, "legacy source remains intact");
+}
+
+#[test]
+fn priority_displacement_and_restoration_preserve_current_native_task_details() {
+    let s = Scratch::new("native-restore");
+    let env = [("ANTIHALL_TASK_WINDOW_SIZE", "1")];
+    s.live(&[("1", "T-1 [P1] Original", "pending", "old-owner")]);
+    s.run(&s.payload("PostToolUse", "TaskUpdate", json!({"taskId":"1","status":"pending"})), &env);
+    let path = s.home().join(".claude/tasks/session-0a1b2c3d/1.json");
+    let original = json!({"id":"1","subject":"T-1 [P1] Original","description":"complete details","status":"pending","owner":"new-owner","metadata":{"custom":"preserve"},"blocks":["99"],"blockedBy":[]});
+    std::fs::write(&path, original.to_string()).unwrap();
+    let urgent = "T-2 [P0] Urgent";
+    let out = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject":urgent})), &env);
+    assert!(!blocked(&out), "{out}");
+    assert!(!path.exists(), "the lower-priority task is archived");
+    s.live(&[("3", urgent, "pending", "")]);
+    s.run(&s.payload("PostToolUse", "TaskCreate", json!({"subject":urgent})), &env);
+    s.live(&[("3", urgent, "completed", "")]);
+    s.run(&s.payload("PostToolUse", "TaskUpdate", json!({"taskId":"3","status":"completed"})), &env);
+    let restored: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(restored, original, "the complete current native record survives displacement and restoration");
+    assert_eq!(item(&s.store(), 1)["owner"], "new-owner");
+    assert_eq!(item(&s.store(), 1)["state"], "window");
+}
+
+/// GH #1155: a refusal's details identify its own action and task.
 #[test]
 fn a_refusal_keeps_its_own_details_file() {
     let s = Scratch::new("own-details");
     five_live(&s);
-    assert!(blocked(&s.create("T-20 [P2] Later thing")));
+    assert!(blocked(&s.create("T-2 [P0] Different task")));
     assert!(blocked(&s.create("Fix the login bug")), "a malformed subject is still refused");
     let dir = s.home().join(".anti-hall/block-details");
-    let files: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
-    assert!(files.iter().any(|f| f.contains("block_full")), "{files:?}");
-    let full = files.iter().find(|f| f.contains("block_full")).unwrap();
-    let body = std::fs::read_to_string(s.home().join(".anti-hall/block-details").join(full)).unwrap();
-    assert!(body.contains("saved to backlog as T-20"), "{body}");
+    let files: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
+    let duplicate = files.iter().find(|f| std::fs::read_to_string(dir.join(f)).unwrap().contains("Different task")).unwrap();
+    let malformed = files.iter().find(|f| std::fs::read_to_string(dir.join(f)).unwrap().contains("Fix the login bug")).unwrap();
+    let dup_body = std::fs::read_to_string(dir.join(duplicate)).unwrap();
+    let malformed_body = std::fs::read_to_string(dir.join(malformed)).unwrap();
+    assert!(dup_body.contains("Different task") && !dup_body.contains("Fix the login bug"), "{dup_body}");
+    assert!(malformed_body.contains("Fix the login bug") && !malformed_body.contains("Different task"), "{malformed_body}");
+    assert!(blocked(&s.create("T-2 [P0] Another duplicate")));
+    assert_eq!(std::fs::read_to_string(dir.join(duplicate)).unwrap(), dup_body, "a later refusal of the same action keeps the earlier details intact");
 }
 
 /// GH #1155: the priority rule holds: a new P0 takes a free window slot, a new P2 waits behind a higher-priority backlog task.
@@ -376,7 +491,67 @@ fn a_higher_priority_new_task_still_takes_the_free_slot() {
     s.seed_store(SID, &[(9, 1, "waiting", "backlog")]);
     assert!(!blocked(&s.create("T-10 [P0] urgent")), "a higher-priority new task is let in");
     let out = s.create("T-11 [P2] low");
-    assert!(blocked(&out), "{out}");
+    assert!(!blocked(&out) && out.contains("saved to backlog as T-11"), "{out}");
+}
+
+/// A new P0 enters a full window before P1/P2 tasks, and PostToolUse preserves that ranking.
+#[test]
+fn a_new_p0_displaces_the_lowest_priority_window_task() {
+    let s = Scratch::new("p0-displace");
+    five_live(&s);
+    let out = s.create("T-9 [P0] Urgent request");
+    assert!(!blocked(&out), "{out}");
+    let st = s.store();
+    assert_eq!(item(&st, 9)["state"], "window", "{st}");
+    assert_eq!(item(&st, 5)["state"], "backlog", "{st}");
+    assert_eq!(item(&st, 1)["state"], "window", "the P0 coordinator stays active: {st}");
+    s.live(&[("9", "T-9 [P0] Urgent request", "pending", "")]);
+    s.run(&s.payload("PostToolUse", "TaskCreate", json!({"subject": "T-9 [P0] Urgent request"})), &[]);
+    let st = s.store();
+    assert_eq!(item(&st, 9)["state"], "window");
+    assert_eq!(item(&st, 5)["state"], "backlog");
+    assert_eq!(st["tasks"].as_array().unwrap().iter().filter(|t| t["state"] == "window").count(), 5);
+}
+
+/// Repair a legacy overfull list by priority, including the P0 coordinator with a higher stable number.
+#[test]
+fn an_existing_p0_coordinator_outranks_lower_priority_live_tasks() {
+    let s = Scratch::new("p0-existing");
+    s.live(&[("1", "T-1 [P1] First", "pending", ""), ("2", "T-2 [P1] Second", "pending", ""), ("3", "T-3 [P1] Third", "pending", ""), ("4", "T-4 [P1] Fourth", "pending", ""), ("5", "T-5 [P1] Fifth", "pending", ""), ("9", "T-9 [P0] Coordinate", "in_progress", "main")]);
+    let out = s.create("T-10 [P2] Later");
+    assert!(!blocked(&out) && out.contains("saved to backlog as T-10"), "{out}");
+    let st = s.store();
+    assert_eq!(item(&st, 9)["state"], "window", "{st}");
+    assert_eq!(item(&st, 5)["state"], "backlog", "{st}");
+}
+
+#[test]
+fn an_existing_p0_backlog_task_replaces_a_lower_priority_native_task() {
+    let s = Scratch::new("stored-p0");
+    s.live(&[("1", "T-1 [P1] First", "pending", ""), ("2", "T-2 [P1] Second", "pending", ""), ("3", "T-3 [P1] Third", "pending", ""), ("4", "T-4 [P1] Fourth", "pending", ""), ("5", "T-5 [P1] Fifth", "pending", "")]);
+    s.seed_store(SID, &[(9, 0, "Coordinate", "backlog")]);
+    let out = s.create("T-10 [P2] Later");
+    assert!(!blocked(&out) && out.contains("saved to backlog as T-10"), "{out}");
+    let st = s.store();
+    assert_eq!(item(&st, 9)["state"], "window", "{st}");
+    assert_eq!(item(&st, 5)["state"], "backlog", "{st}");
+    let native = s.native_tasks();
+    assert!(native.iter().any(|t| t["subject"] == "T-9 [P0] Coordinate"), "{native:?}");
+    assert!(!native.iter().any(|t| t["subject"] == "T-5 [P1] Fifth"), "{native:?}");
+    assert_eq!(native.len(), 6, "five active rows plus index");
+}
+
+#[test]
+fn priority_ranking_and_window_size_follow_configuration() {
+    let s = Scratch::new("configured");
+    let env = [("ANTIHALL_TASK_WINDOW_SIZE", "1"), ("ANTIHALL_TASK_WINDOW_PRIORITY", "0")];
+    for subject in ["T-1 [P2] First", "T-2 [P0] Urgent"] {
+        let out = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject": subject})), &env);
+        assert!(!blocked(&out), "{out}");
+    }
+    let st = s.store();
+    assert_eq!(item(&st, 1)["state"], "window", "priority off keeps the first task: {st}");
+    assert_eq!(item(&st, 2)["state"], "backlog", "configured one-slot hard cap: {st}");
 }
 
 #[test]
@@ -387,7 +562,8 @@ fn parallel_creates_cannot_overfill_the_window() {
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
     let refused = outs.iter().filter(|o| blocked(o)).count();
-    assert_eq!(refused, 2, "5 slots, 7 parallel creates: {outs:?}");
+    assert_eq!(refused, 0, "every parallel create is accepted: {outs:?}");
+    assert_eq!(s.store()["tasks"].as_array().unwrap().iter().filter(|t| t["state"] == "backlog").count(), 2);
     let reserved = s.store()["tasks"].as_array().unwrap().iter().filter(|t| t["state"] == "window").count();
     assert_eq!(reserved, 5);
 }
@@ -414,8 +590,11 @@ fn a_backlog_task_of_higher_priority_is_pulled_first() {
     s.live(&[("1", "T-1 [P1] One", "pending", "")]);
     s.seed_store(SID, &[(1, 1, "One", "window"), (7, 0, "Urgent ask", "backlog")]);
     let out = s.create("T-30 [P2] Nice to have");
-    assert!(blocked(&out) && out.contains("T-7 [P0] Urgent ask"), "{out}");
-    assert!(!blocked(&s.create("T-7 [P0] Urgent ask")));
+    assert!(!blocked(&out), "{out}");
+    assert_eq!(item(&s.store(), 7)["state"], "window", "the stored P0 takes an active slot automatically");
+    assert!(s.native_tasks().iter().any(|t| t["subject"] == "T-7 [P0] Urgent ask"), "the P0 is restored to the native list");
+    assert!(blocked(&s.create("T-7 [P0] Urgent ask")), "the automatically restored number is already occupied");
+    assert_eq!(s.native_tasks().iter().filter(|t| t["subject"] == "T-7 [P0] Urgent ask").count(), 1);
 }
 
 #[test]
@@ -523,7 +702,7 @@ fn a_save_onto_a_done_rows_number_archives_it_and_writes_a_new_row() {
     five_live(&s);
     s.seed_store(SID, &[(20, 0, "Groups re-formation", "done")]);
     let out = s.create("T-20 [P2] Tier system");
-    assert!(blocked(&out) && out.contains("window full (5/5)") && out.contains("saved to backlog as T-20 (1 in backlog)"), "{out}");
+    assert!(!blocked(&out) && out.contains("active window 5/5") && out.contains("saved to backlog as T-20 (1 in backlog)"), "{out}");
     let st = s.store();
     let live_rows = rows(&st, 20);
     assert_eq!((live_rows.len(), live_rows[0]["title"].as_str(), live_rows[0]["state"].as_str()), (1, Some("Tier system"), Some("backlog")), "{st}");
@@ -594,7 +773,7 @@ fn tasks_owned_by_live_agents_take_no_window_slot() {
     let out = s.create("T-7 [P1] Pairing task");
     assert!(!blocked(&out), "six live agents own six tasks: the seventh create is not refused: {out}");
     let off = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject": "T-8 [P1] Another", "description": "d"})), &[("ANTIHALL_TASK_WINDOW_AGENT_OWNED_FREE", "0")]);
-    assert!(blocked(&off) && off.contains("window full"), "switch off: the old count: {off}");
+    assert!(!blocked(&off) && off.contains("saved to backlog as T-8"), "switch off: the old count: {off}");
 }
 
 /// Slice B3 review: one live owner frees at most `task_window.agent_owned_free_per_owner` (1) task, and an owner whose liveness is only
@@ -613,12 +792,12 @@ fn one_owner_frees_one_task_and_unknown_liveness_frees_none() {
     s.launch(&["lane-a"]);
     s.track(&["lane-a"]);
     let out = s.create("T-7 [P1] More");
-    assert!(blocked(&out) && out.contains("window full (5/5)"), "four tasks of one live owner free exactly one: {out}");
+    assert!(!blocked(&out) && out.contains("saved to backlog as T-7") && out.contains("active window 5/5"), "four tasks of one live owner free exactly one: {out}");
     let s2 = Scratch::new("unknownlive");
     s2.live(&[("1", "T-1 [P1] A one", "in_progress", "lane-a"), ("2", "T-2 [P1] B", "pending", ""), ("3", "T-3 [P1] C", "pending", ""), ("4", "T-4 [P1] D", "pending", ""), ("5", "T-5 [P1] E", "pending", "")]);
     s2.launch(&["lane-a"]);
     let out2 = s2.create("T-6 [P1] More");
-    assert!(blocked(&out2), "a transcript-only (unknown liveness) owner frees nothing: {out2}");
+    assert!(!blocked(&out2) && out2.contains("saved to backlog as T-6"), "a transcript-only owner frees nothing: {out2}");
 }
 
 #[test]
@@ -661,7 +840,7 @@ fn kept_blocked_tasks_take_no_active_slot_and_show_in_the_backlog_line() {
     assert!(!blocked(&out), "a kept blocked task takes no active slot: {out}");
     // and the backlog line counts it
     let out = s.create("T-7 [P2] And another");
-    assert!(blocked(&out) && s.details().contains("1 blocked"), "the backlog line names the blocked count: {out}");
+    assert!(!blocked(&out) && out.contains("1 blocked") && out.contains("saved to backlog as T-7"), "the backlog line names the blocked count: {out}");
     // worked again: it is a window task once more
     s.post_update(json!({"taskId": "5", "status": "in_progress", "owner": "main"}));
     assert_eq!(item(&s.store(), 5)["state"], "window");
@@ -679,18 +858,20 @@ fn a_legacy_list_over_the_window_never_deadlocks() {
     assert!(!blocked(&s.update(json!({"taskId": "2", "status": "deleted"}))));
     assert!(!blocked(&s.update(json!({"taskId": "3", "status": "pending"}))));
     let out = s.create("T-16 [P1] New ask");
-    assert!(blocked(&out) && out.contains("saved to backlog as T-16"), "{out}");
+    assert!(!blocked(&out) && out.contains("saved to backlog as T-16"), "{out}");
 }
 
 #[test]
-fn a_freed_slot_with_a_waiting_backlog_orders_reconcile() {
+fn a_free_slot_restores_the_highest_priority_backlog_task_automatically() {
     let s = Scratch::new("slot");
     s.live(&[("1", "T-1 [P1] One", "pending", "")]);
     s.seed_store(SID, &[(9, 0, "Next up", "backlog")]);
     s.post_update(json!({"taskId": "1", "status": "pending"})); // syncs T-1 into the store with its id
     std::fs::remove_file(s.home().join(".claude/tasks/session-0a1b2c3d/1.json")).unwrap();
     let out = s.post_update(json!({"taskId": "1", "status": "deleted"}));
-    assert!(out.contains("tasks-reconcile") && out.contains("T-9 [P0] Next up"), "{out}");
+    assert!(!blocked(&out), "{out}");
+    assert_eq!(item(&s.store(), 9)["state"], "window");
+    assert!(s.native_tasks().iter().any(|t| t["subject"] == "T-9 [P0] Next up"), "the backlog task is restored without a manual reconcile");
     assert_eq!(item(&s.store(), 1)["state"], "dropped", "kept, never deleted");
 }
 
@@ -754,4 +935,39 @@ fn the_dup_holder_line_offers_both_options_rename_first() {
     assert!(r.is_some() && c.is_some() && r < c, "both options, rename first: {line}");
     assert!(line.chars().count() <= 115, "the visible line stays within 115 chars ({}): {line}", line.chars().count());
     assert!(s.details().contains("TaskCreate subject=\"T-4 [P1] Something else with a rather long subject"), "details hold the exact subject: {}", s.details());
+}
+
+/// A stable number identifies one task; a second task with the same title needs its own number.
+#[test]
+fn live_number_replays_use_the_existing_collision_repair_without_merging_tasks() {
+    let s = Scratch::new("live-replay");
+    s.live(&[("10", "T-1 [P1] Identical title", "pending", "")]);
+    let replay = s.create("T-1 [P1] Identical title");
+    assert!(blocked(&replay), "{replay}");
+    assert!(s.details().contains("T-2 [P1] Identical title"));
+    assert!(!blocked(&s.create("T-2 [P1] Identical title")));
+    s.live(&[("20", "T-2 [P1] Identical title", "pending", "")]);
+    s.post_update(json!({"taskId":"20"}));
+    let st = s.store();
+    assert_eq!(st["tasks"].as_array().unwrap().len(), 2);
+    assert_eq!(item(&st, 1)["id"], "10");
+    assert_eq!(item(&st, 2)["id"], "20");
+    assert_eq!(s.native_tasks().len(), 2);
+}
+
+/// A foreign project's shared backlog index is never rewritten by this project's projection.
+#[test]
+fn foreign_project_native_index_is_preserved_and_local_save_is_reported() {
+    let s = Scratch::new("foreign-index");
+    five_live(&s);
+    let dir = s.home().join(".claude/tasks/session-0a1b2c3d");
+    let foreign = json!({"id":"100","subject":"T-∞ Backlog: 1 more (1 P0, 0 P1) · next: T-99 [P0] Foreign","status":"pending","metadata":{"antiHallTaskStore":"/other/project/.anti-hall/tasks/store/shared.json"}}).to_string();
+    std::fs::write(dir.join("100.json"), &foreign).unwrap();
+    let before: Vec<_> = s.native_tasks();
+    let out = s.create("T-20 [P2] Local overflow");
+    assert!(!blocked(&out), "{out}");
+    assert!(out.contains("saved to backlog as T-20") && out.contains("belongs to another project store"), "{out}");
+    assert_eq!(item(&s.store(), 20)["state"], "backlog");
+    assert_eq!(s.native_tasks(), before);
+    assert_eq!(std::fs::read_to_string(dir.join("100.json")).unwrap(), foreign);
 }
