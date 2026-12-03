@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	27469	a2ac6ef8c7b586b85f6e9d056834b3bb284155669f8dd1935804f0565661db9e
+harness.toml	27796	a7d5857efcc661285c345261790c83efe7ea586a34869d10a35edac79c899248
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -484,6 +484,10 @@ value = "no database file found"
 [harness.err_no_bin]
 doc = "A host CLI that cannot be found. Placeholder: {name}."
 value = "harness CLI {name} not found"
+
+[harness.err_bin_unusable]
+doc = "A host CLI whose PATH entry is there but cannot be run (a directory, a dangling link, a file that is not executable, or an empty or relative PATH entry that holds the name): an unknown answer, never absence. Placeholder: {name}."
+value = "harness CLI {name} is on the PATH but cannot be run"
 
 [harness.err_failed]
 doc = "A host call that failed without a matching error rule. Placeholders: {status}, {stderr}."

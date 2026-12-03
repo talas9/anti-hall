@@ -95,14 +95,40 @@ fn budget_ms(h: &super::load::Harness, op_name: &str, ask: Option<u64>, ceiling:
     Ok(budget)
 }
 
-/// The first regular file named `name` on the request's `PATH` that this process may execute (what the child's own lookup finds). An
-/// empty or RELATIVE entry is skipped: it would be read against the daemon's directory, not the caller's.
-fn find_on_path(name: &str, env: &EnvMap) -> Option<std::path::PathBuf> {
-    env.get(defaults::text("devswarm_act.hc_guard_path_env"))?
-        .split(':')
-        .filter(|d| d.starts_with('/'))
-        .map(|d| std::path::Path::new(d).join(name))
-        .find(|f| ah_core::proc::is_exec_file(f))
+/// What the PATH search for a CLI found (the child gate's own search gives the same three answers, in the same order).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PathLookup {
+    /// The first entry holding the name is a file this process may execute.
+    Found(std::path::PathBuf),
+    /// No entry holds the name at all (or there is no PATH): nothing to run, nothing to wait for.
+    Absent,
+    /// An entry holds the name but it cannot be run (a directory, a dangling link, a file without the execute bit), or an EMPTY or RELATIVE
+    /// entry holds it: the CLI may be there but unusable, so the answer is unknown, never absence. Like Node's spawn the search stops at
+    /// the first such entry: a runnable one after it never clears it.
+    Unknown,
+}
+
+/// Search `path` (a `PATH` value) for `name`, entry by entry in order. An empty or RELATIVE entry (read against `cwd`, only to see whether
+/// it holds the name) is never run: when it holds the name the answer is [`PathLookup::Unknown`] (fail closed), else it is skipped.
+pub fn lookup_on_path(name: &str, path: &str, cwd: &std::path::Path) -> PathLookup {
+    if path.is_empty() {
+        return PathLookup::Absent;
+    }
+    for d in path.split(':') {
+        let anchored = d.starts_with('/');
+        let cand = if anchored { std::path::Path::new(d).join(name) } else { cwd.join(d).join(name) };
+        if std::fs::symlink_metadata(&cand).is_err() {
+            continue;
+        }
+        return if anchored && ah_core::proc::is_exec_file(&cand) { PathLookup::Found(cand) } else { PathLookup::Unknown };
+    }
+    PathLookup::Absent
+}
+
+/// The lookup for a request: its `PATH` variable (none: absent), relative entries read against the daemon's directory.
+fn find_on_path(name: &str, env: &EnvMap) -> PathLookup {
+    let Some(path) = env.get(defaults::text("devswarm_act.hc_guard_path_env")) else { return PathLookup::Absent };
+    lookup_on_path(name, path, &std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/")))
 }
 
 /// Whether the rows of a derived count are a real answer: the base op's `rows` path must resolve to an actual array in the host's
@@ -217,9 +243,14 @@ pub fn run(reg: &Registry, env: &EnvMap, call: &Call<'_>, runner: &dyn Runner, s
     let mut env = env.clone();
     if bin.is_some() {
         let Some(var) = h.file.harness.bin.env_override.clone() else { return answer(true, defaults::render("harness.err_script_bin", &[("op", &op_name), ("name", &h.name)])) };
-        let Some(found) = find_on_path(&h.file.harness.bin.name, &env) else {
+        let found = match find_on_path(&h.file.harness.bin.name, &env) {
+            PathLookup::Found(f) => f,
             // the PATH search is the one that establishes 'absent' for a script that named its CLI
-            return json!({"served": true, "ok": false, "rows": [], "error": defaults::render("harness.err_no_bin", &[("name", &h.file.harness.bin.name)]), "absent": true, "ran": false, "raw": "", "status": null, "truncated": false, "killed": false, "harness": null});
+            PathLookup::Absent => {
+                return json!({"served": true, "ok": false, "rows": [], "error": defaults::render("harness.err_no_bin", &[("name", &h.file.harness.bin.name)]), "absent": true, "ran": false, "raw": "", "status": null, "truncated": false, "killed": false, "harness": null});
+            }
+            // an entry holds the name but nothing runnable was found first: an unknown answer (not absent, nothing ran)
+            PathLookup::Unknown => return answer(true, defaults::render("harness.err_bin_unusable", &[("name", &h.file.harness.bin.name)])),
         };
         env.insert(var, found.display().to_string());
     }

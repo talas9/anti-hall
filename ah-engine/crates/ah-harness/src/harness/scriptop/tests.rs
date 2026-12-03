@@ -548,10 +548,11 @@ fn a_probe_with_placeholder_shaped_args_is_not_the_op() {
     assert!(!op_runs(&reg, &e, "msg.count", "hivecontrol", &with), "a placeholder in the probe args is rendered by the op: not the same command");
 }
 
-/// The PATH search takes a file only when this process may run it, and skips an empty or RELATIVE entry (read against the daemon's
-/// directory it would be a different file than the caller's gate checked): a mode-0601 file does not shadow a later executable.
+/// The PATH search takes a file only when this process may run it; the first candidate it may not run (a mode-0601 file) ends the search
+/// UNKNOWN, so a later executable never clears it (dev's verdict, fail closed); an empty or RELATIVE entry is never run, and holding the
+/// name it is UNKNOWN too, else skipped.
 #[test]
-fn the_path_search_skips_a_file_this_process_cannot_run_and_every_relative_entry() {
+fn the_path_search_is_unknown_at_a_file_this_process_cannot_run_and_at_every_relative_entry_holding_it() {
     use std::os::unix::fs::PermissionsExt;
     crate::defaults::init().unwrap();
     let root = crate::testtmp::path(format!("scriptop-findpath-{}", std::process::id()));
@@ -572,14 +573,18 @@ fn the_path_search_skips_a_file_this_process_cannot_run_and_every_relative_entry
     // SAFETY: `c` is a valid NUL-terminated path that outlives the call; faccessat only reads it.
     let may_run_shadow = unsafe { libc::faccessat(libc::AT_FDCWD, c.as_ptr(), libc::X_OK, libc::AT_EACCESS) } == 0;
     if may_run_shadow {
-        assert_eq!(find_on_path("ah-findpath-cli", &e), Some(shadow.clone()), "this process may run the 0601 file, so the first runnable file is chosen");
+        assert_eq!(find_on_path("ah-findpath-cli", &e), PathLookup::Found(shadow.clone()), "this process may run the 0601 file, so the first runnable file is chosen");
     } else {
-        assert_eq!(find_on_path("ah-findpath-cli", &e), Some(real.clone()), "the 0601 file is skipped, the later executable found");
+        assert_eq!(find_on_path("ah-findpath-cli", &e), PathLookup::Unknown, "the 0601 file ends the search unknown: the later executable never clears it");
+        let _ = &real;
     }
-    // a relative entry that would resolve against the process directory is skipped, even when it holds an executable
+    // a relative entry that would resolve against the process directory is never run: holding the name it is unknown, never found
     let rel = pathdiff_from_cwd(&root.join("real"));
-    e.insert(key, rel);
-    assert_eq!(find_on_path("ah-findpath-cli", &e), None, "a relative entry is never searched");
+    e.insert(key.clone(), rel.clone());
+    assert_eq!(find_on_path("ah-findpath-cli", &e), PathLookup::Unknown, "a relative entry holding the CLI is never run: unknown");
+    // one that holds nothing is skipped, and a PATH of no candidate at all is absence
+    e.insert(key, format!("{}:{}", pathdiff_from_cwd(&root.join("nothing-here")), root.join("also-nothing").display()));
+    assert_eq!(find_on_path("ah-findpath-cli", &e), PathLookup::Absent, "no entry holds the name: absent");
 }
 
 /// `dir` spelled relative to the process directory (`../` up to the root, then down).

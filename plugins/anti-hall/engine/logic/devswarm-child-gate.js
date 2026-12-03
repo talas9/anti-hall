@@ -417,26 +417,27 @@ function cgPathVar() {
   try { return ah.cfgLive('devswarm_act.hc_guard_path_env'); } catch (e) { return ah.cfg('devswarm_act.hc_guard_path_env'); }
 }
 
-// The PATH search for the probe program, as the engine's own search does it: undefined when a candidate is found (go on and run the probe), else the
-// answer ('absent' when no entry holds that name at all; null (unknown) when entries were there but none was a runnable file).
+// The PATH search for the probe program, in dev's order and with dev's verdicts: undefined when a runnable candidate is found (go on and run the
+// probe), else the answer. Entry by entry: no candidate there is skipped; the first candidate that is no regular file (a directory, a dangling
+// link, an unreadable entry) ends the search UNKNOWN (null), so a runnable probe after it never clears the gate; nothing at all is 'absent'.
+// An EMPTY or RELATIVE entry is never RUN (the engine would read it against another directory): it is only looked at, and when it holds the
+// name the answer is UNKNOWN too (fail closed), never absent. The harness path (scriptop.rs lookup_on_path) gives the same answers.
 function cgNativePath(ctx) {
   var path = ah.env.get(cgPathVar()), prog = ah.cfg('devswarm_gates.cg_probe_program');
   if (path === null || path === '') { ah.unable('devswarm-child-gate:no_path'); ctx.native = 'absent'; return ctx.native; } // nothing to search: no hivecontrol
-  // an EMPTY or RELATIVE component is skipped, never read as the current directory or anchored to the hook's (the harness path's PATH search
-  // skips both too: the file checked here is the one the engine runs, not one the daemon's directory would read differently)
-  var dirs = path.split(':').filter(function (d) { if (d === '') return false; if (d.charAt(0) === '/') return true; ah.unable('devswarm-child-gate:path_entry'); return false; });
-  var found = false, skipped = false;
-  for (var i = 0; i < dirs.length && !found; i++) {
-    // a candidate that is there but no regular file (a directory, a dangling link, an unreadable entry) is skipped and the search goes on, as the
-    // engine's own search does (it takes the first regular file); isFile follows links like that search's metadata check
-    var c = dirs[i] + '/' + prog;
-    if (ah.fs.isFile(c)) found = true;
-    else if (ah.fs.lstat(c) !== null) skipped = true;
+  var dirs = path.split(':');
+  for (var i = 0; i < dirs.length; i++) {
+    var d = dirs[i], anchored = d.charAt(0) === '/';
+    if (!anchored) ah.unable('devswarm-child-gate:path_entry');
+    var c = (anchored ? d : hookProc.base() + (d === '' ? '' : '/' + d)) + '/' + prog;
+    if (ah.fs.lstat(c) === null) continue;
+    if (anchored && ah.fs.isFile(c)) return undefined; // a runnable candidate: the probe runs
+    ah.unable('devswarm-child-gate:probe_not_file');
+    ctx.native = null;
+    return null;
   }
-  // nothing runnable after a skipped entry: the CLI may be there but unusable, so the count is UNKNOWN (never 'absent'); no entry at all is plain absence
-  if (!found && skipped) { ah.unable('devswarm-child-gate:probe_not_file'); ctx.native = null; return null; }
-  if (!found) { ctx.native = 'absent'; return ctx.native; }
-  return undefined;
+  ctx.native = 'absent';
+  return ctx.native;
 }
 
 // No harness serves the call: the gate runs the probe itself (the legacy path, unchanged).
