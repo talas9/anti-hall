@@ -932,6 +932,35 @@ fn counters_after_a_nudge_and_a_block_show_in_status_and_telemetry_summary() {
     }
 }
 
+/// #1139: `check <name>` runs a guard the way the hook path does, so it keeps its counters (obs-counters.log) in the state
+/// directory; the registry must not call it read-only (a read-only verb writes nothing, see read_only_verbs.rs).
+#[test]
+fn check_is_not_read_only_and_a_stateful_guard_run_leaves_its_state_in_the_state_dir() {
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    let c = ah_engine::cli::commands().into_iter().find(|c| c.name == "check").expect("check is registered");
+    assert!(!c.read_only && c.read_only_args.is_empty() && c.read_only_flags.is_empty(), "check writes state, so it is not read-only");
+    let state = dir().join("check-snap-state");
+    std::fs::create_dir_all(&state).unwrap();
+    let before = std::fs::read_dir(&state).unwrap().count();
+    let tp = transcript("snap1", &[ATTACH, OWNER, SONNET]);
+    let p = json!({"session_id": "snap1", "cwd": "/tmp", "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_input": {"description": "Fix the parser bug", "prompt": "x"}, "transcript_path": tp});
+    assert!(run_in(&state, "advisor-guard", &p).1.contains(NUDGE));
+    let mut files = Vec::new();
+    let mut stack = vec![state.clone()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            if e.path().is_dir() {
+                stack.push(e.path());
+            } else {
+                files.push(e.path().display().to_string());
+            }
+        }
+    }
+    assert_eq!(before, 0);
+    assert!(files.iter().any(|f| f.ends_with("obs-counters.log")), "the guard's counters are in the state dir: {files:?}");
+}
+
 #[test]
 fn concurrent_rules_on_one_agent_state_give_exactly_one_nudge_and_one_block() {
     let tp = transcript("cc1", &[ATTACH, OWNER, SONNET]);

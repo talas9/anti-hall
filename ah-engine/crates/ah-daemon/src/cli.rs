@@ -882,10 +882,10 @@ mod tests {
     #[test]
     fn read_only_commands_are_exactly_the_ones_that_never_change_state() {
         let ro: Vec<String> = commands().into_iter().filter(|c| c.read_only).map(|c| c.name).collect();
-        for n in ["status", "metrics", "impact", "docs", "check", "version"] {
+        for n in ["status", "metrics", "impact", "docs", "version"] {
             assert!(ro.contains(&n.to_string()), "{n} must be read-only");
         }
-        for n in ["serve", "hook", "stop", "reset", "proj", "ctl", "maintain", "backup", "restore", "schedule"] {
+        for n in ["check", "serve", "hook", "stop", "reset", "proj", "ctl", "maintain", "backup", "restore", "schedule"] {
             assert!(!ro.contains(&n.to_string()), "{n} changes state");
         }
     }
