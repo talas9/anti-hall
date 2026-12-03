@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	27029	abde7471fe7e2ae5752afc5d02fb58c0899554f62864d792decc5b41eb8daea7
+harness.toml	29677	58d118376e820c5c24752eb1ae3a6a696de97f5a551dbf2e9a2af425f79500b1
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -154,6 +154,10 @@ value = "none"
 doc = "The search-path variable a harness CLI name is looked up on."
 value = "PATH"
 
+[harness.lookup_path]
+doc = "The PATH used by role / identity lookup ops (#1166). A script CLI interpreter (`#!/usr/bin/env bash`) resolves here. HOME is the account's passwd home and no request variable is forwarded to the process. The request cwd is caller-chosen and the lookup answers for it (#1173). The pinned binary remains account-writable, and its bundle seal and Team ID are not verified (#1174)."
+value = "/usr/bin:/bin"
+
 [harness.role_child]
 doc = "The role name a caller inside a child workspace reports (ah.harness.role)."
 value = "child"
@@ -182,6 +186,12 @@ value = "source_branch"
 
 [harness.default_timeout_ms]
 doc = "Timeout of an op whose harness file names none."
+value = 15000
+min = 100
+unit = "ms"
+
+[harness.script_timeout_max_ms]
+doc = "Longest time one op run by a check script (ah.harness.run) may take: the script's own bound, the op's timeout_ms and this ceiling, whichever is least."
 value = 15000
 min = 100
 unit = "ms"
@@ -442,6 +452,46 @@ value = "op {op}: not declared by harness {name}"
 [harness.err_unavailable]
 doc = "An op the harness declares unavailable. Placeholders: {op}, {name}."
 value = "op {op}: harness {name} declares it unavailable"
+
+[harness.err_script_none]
+doc = "A check script asked to run an op while no harness serves the call (nothing ran)."
+value = "no harness serves this call"
+
+[harness.err_script_args]
+doc = "A check script's op arguments were not an object of text values. Placeholder: {op}."
+value = "op {op}: arguments must be an object of text values"
+
+[harness.err_script_budget]
+doc = "A check script spent its script.exec_max_calls host runs (ah.exec and ah.harness.run share them)."
+value = "no host runs left in this script call"
+
+[harness.err_script_deadline]
+doc = "The deadline of a script's op call was spent before a process could start."
+value = "the call's deadline is spent"
+
+[harness.err_script_stdin]
+doc = "A script's op call carries a body for stdin, which no script run takes. Placeholder: {bin}."
+value = "a script run of {bin} takes no stdin body"
+
+[harness.err_script_bin]
+doc = "A script named a CLI that is not an absolute path to an executable file named like the serving harness's declared CLI. Placeholders: {op}, {name}."
+value = "op {op}: only an executable file of the declared CLI of harness {name} may be named"
+
+[harness.err_script_sqlite]
+doc = "A script asked for an op that reads a SQLite source (no deadline, no byte cap): refused. Placeholder: {op}."
+value = "op {op}: a SQLite-backed op cannot run for a script"
+
+[harness.field_terminal_handle]
+doc = "The uniform identity field (ah.harness.identity) that holds the terminal handle of the caller's mailbox (the Orca terminal a count is read from)."
+value = "terminal_handle"
+
+[harness.err_script_version]
+doc = "A version-gated op a script asked for, whose host version check did not succeed (or is too old): refused. Placeholder: {op}."
+value = "op {op}: the host version could not be confirmed"
+
+[harness.err_script_incomplete]
+doc = "A script's op answered with output cut at the cap, or without the list its count is taken from: no answer. Placeholder: {op}."
+value = "op {op}: the host's answer is incomplete"
 
 [harness.err_inactive]
 doc = "A call to an inactive harness. Placeholder: {name}."
@@ -742,7 +792,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	14629	2262bbff6fd6268d0d6dbf4c4987a4c1c81665eb8396d43b1f65225ae016b8d2
+harness/orca.toml	14878	de64a74dda376c881d3fbd910b9a9ca434681be2c5c77c0e7b22f76edc331562
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Experimental: Orca opt-in stays experimental until a non-spoofable Primary proof (#1141) and a hardened envelope decoder (#1144) land; together they gate default-on.
 # Ships INACTIVE (`active = false`); an owner opts in through the trusted override (live harness run: Orca 1.4.287, 2026-12-03).
@@ -766,7 +816,7 @@ state_subdir = "orca"
 
 [harness.bin]
 name = "orca"
-env_override = "ORCA_CLI_COMMAND"    # set in chats; DELETED in macOS/Linux terminals (SRC assembly.ts:304) -> PATH lookup
+env_override = "ORCA_CLI_COMMAND"    # ordinary ops only; role and identity lookups use known_locations
 known_locations = ["/Applications/Orca.app/Contents/Resources/bin/orca"]
 # The bin is a bash wrapper. hcguard must guard its RESOLVED path (§2.4). UNVERIFIED: real-binary path behind the wrapper.
 # LIVE: the bin works with a stripped env (env -i HOME PATH USER) and from a cwd outside Orca -> usable from the daemon.
@@ -797,7 +847,10 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller until a non-spoofable Primary proof exists (a human in a plain terminal keeps them).
 owner_agent_lock = true
-# The role and identity lookups run the trusted resolved CLI against the host: a caller's own CLI path or worktree id never answers its role.
+# Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
+# The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
+# The pinned file remains writable by the account. The bundle seal and Team ID are not verified (#1174).
+# Ignore these direct identity env sources as well. Worktree identity comes from self.workspace.
 lookup_ignore_env = ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID"]
 child_identity_field = "mesh_workspace_id"
 child_when_any = [

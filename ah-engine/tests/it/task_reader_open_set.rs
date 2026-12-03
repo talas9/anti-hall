@@ -938,7 +938,7 @@ fn fixture(case: &Case, root: &Path, extra_rows: &[Value], agents: &[(&str, &str
         ("HOME".to_string(), home.to_string_lossy().into_owned()),
         ("ANTIHALL_PAIR_RULE".to_string(), "1".to_string()),
         ("ANTIHALL_PAIR_RULE_POST_ADVISORY".to_string(), "1".to_string()), // the PostToolUse advisory is off by default (GH #794)
-        ("ANTIHALL_TASK_TRACKER_LINES".to_string(), "1".to_string()), // the #958 tracker line defaults off
+        ("ANTIHALL_TASK_TRACKER_LINES".to_string(), "1".to_string()),      // the #958 tracker line defaults off
         ("TMPDIR".to_string(), root.join("tmp").to_string_lossy().into_owned()),
     ];
     if case.cell.named != Named::Unset {
@@ -1199,7 +1199,8 @@ fn consumer_hygiene(case: &Case, root: &Path) -> Decision {
     let fx = fixture(case, root, &[], &[]);
     // the budget line is the open-task limit only with the task window off (GH #982: with it on, the window size is the limit, enforced
     // at PreToolUse and tested in tests/it/task_window.rs)
-    std::fs::write(fx.home.join(".anti-hall/settings.json"), r#"{"handover":{"taskListBudget":1,"taskListEnforce":"advisory"},"guards":{"taskWindow":false}}"#).unwrap();
+    std::fs::write(fx.home.join(".anti-hall/settings.json"), r#"{"handover":{"taskListBudget":1,"taskListEnforce":"advisory"},"guards":{"taskWindow":false}}"#)
+        .unwrap();
     let mut p = base_payload(&fx, "PostToolUse");
     p["tool_name"] = json!("TaskCreate");
     p["tool_input"] = json!({"subject": "brand new task", "description": ""});

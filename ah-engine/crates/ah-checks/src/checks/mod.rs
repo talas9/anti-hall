@@ -32,8 +32,8 @@ use serde_json::Value;
 
 pub use ah_scan::checks::runner;
 pub use ah_scan::checks::verdict;
-pub use runner::{CheckHost, get, run_env_guarded};
 pub use runner::lit_re;
+pub use runner::{CheckHost, get, run_env_guarded};
 pub use verdict::{Check, Exact, RouteMeta, Verdict};
 
 /// How many registry checks still decide in compiled Rust (`compiled_logic_checks_remaining`, the v1.0 gate of D88: it
@@ -49,7 +49,7 @@ pub fn install_host() {
 
 fn run_env_unmeasured(check: &dyn Check, subject: &Subject<'_>, payload: &Value, opts: &Value, env: &RequestEnv) -> Option<Verdict> {
     crate::script::set_session(payload.get("session_id").and_then(Value::as_str).unwrap_or_default());
-    crate::script::set_call(payload);
+    crate::script::set_check_call(payload);
     crate::script::set_call_env(env);
     if env.is_incomplete() {
         return Some(crate::script::failed(check.name(), subject.event, crate::defaults::text("script.msg_env_incomplete")));
@@ -213,6 +213,7 @@ pub fn cli_main(name: &str) -> i32 {
         prompt: p.get("prompt").and_then(Value::as_str),
     };
     let opts = serde_json::json!({ "payload_sha1": emit_dedupe::sha1_hex(raw.as_bytes()) });
+    crate::script::set_call(&p);
     match run_env_guarded(check, &subject, &p, &opts, &RequestEnv::capture()) {
         None | Some(Verdict::Allow) => 0,
         Some(Verdict::Block(m)) => {

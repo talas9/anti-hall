@@ -1277,7 +1277,10 @@ mod tests {
         let elsewhere = home.join("plain");
         std::fs::create_dir_all(&elsewhere).unwrap();
         let env = |extra: &[(&str, &str)]| -> Env {
-            let mut e: Env = [("HOME", home.to_str().unwrap()), ("DEVSWARM_SOURCE_BRANCH", "main"), ("DEVSWARM_BUILDER_ID", "ws-9")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            let mut e: Env = [("HOME", home.to_str().unwrap()), ("DEVSWARM_SOURCE_BRANCH", "main"), ("DEVSWARM_BUILDER_ID", "ws-9")]
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
             e.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
             e
         };

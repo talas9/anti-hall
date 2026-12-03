@@ -73,9 +73,12 @@ fn checks_share_one_context_but_not_their_declarations() {
     put_override(&h, "zz-none", "function notTheEntry() { return 'allow'; }");
     let thread_home = h.clone();
     std::thread::spawn(move || {
+        super::set_session(&thread_home);
         assert_eq!(run_forced("zz-a", &json!({}), &e), Some(Some(Verdict::Block("a1".into()))));
         assert_eq!(run_forced("zz-b", &json!({}), &e), Some(Some(Verdict::Block("undefined1".into()))), "zz-a's helper leaked");
         assert_eq!(run_forced("zz-a", &json!({}), &e), Some(Some(Verdict::Block("a1".into()))), "zz-b replaced zz-a's entry");
+        let missing_entry_notice = run_forced("zz-none", &json!({}), &e);
+        assert!(matches!(missing_entry_notice, Some(Some(Verdict::Advisory(ref text))) if text.contains("zz-none") && text.contains("guard scripts failed to load")), "the first missing-entry load failure is reported: {missing_entry_notice:?}");
         assert_eq!(run_forced("zz-none", &json!({}), &e), Some(Some(Verdict::Allow)), "no entry: a failure, the failure policy decides (open)");
         assert_eq!(super::pool_usage().map(|u| u.0), Some(2), "two checks loaded");
         // a lib edit rebuilds the shared context: the counter starts over
@@ -86,6 +89,7 @@ fn checks_share_one_context_but_not_their_declarations() {
         std::thread::sleep(std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms") + 1));
         assert_eq!(run_forced("zz-b", &json!({}), &e), Some(Some(Verdict::Block("undefined10".into()))));
         assert_eq!(super::pool_usage().map(|u| u.0), Some(1), "the rebuilt context holds only what was loaded since");
+        super::set_session("");
     })
     .join()
     .expect("assertions hold");
@@ -535,8 +539,17 @@ fn a_fail_closed_check_blocks_on_a_guard_event_only() {
 fn the_policy_applies_to_every_kind_of_script_failure() {
     let h = home("policy");
     put_override(&h, "sibling-sweep", "function decide(p){ throw new Error('bad'); }");
+    let previous_session = super::session();
+    super::set_session(&h);
     let e = env(&h);
     let go = |event: &str| super::run_forced("sibling-sweep", &json!({}), &Value::Null, event, &e).expect("a script").expect("an answer");
+    let runtime_notice = go("Stop");
+    let expected_notice = defaults::render("script.msg_guard_down", &[("check", &"sibling-sweep"), ("why", &defaults::text("script.notice_why_default"))]);
+    assert_eq!(
+        runtime_notice,
+        Verdict::Advisory(json!({ defaults::text("script.notice_key"): expected_notice }).to_string()),
+        "the first runtime failure is reported with its established generic reason"
+    );
     assert_eq!(go("Stop"), Verdict::Allow, "an exception on a guard event: the advisory fails open");
     assert_eq!(go("SessionStart"), Verdict::Allow, "an exception on a non-guard event");
     put_override(&h, "sibling-sweep", "function decide(p){ for(;;){} }");
@@ -545,11 +558,116 @@ fn the_policy_applies_to_every_kind_of_script_failure() {
     put_override(&h, "sibling-sweep", "function decide(p){ return 42; }");
     assert_eq!(go("PreToolUse"), Verdict::Allow, "a verdict of the wrong shape");
     put_override(&h, "sibling-sweep", "this is not javascript (");
+    let load_notice = go("Stop");
+    assert!(
+        matches!(load_notice, Verdict::Advisory(ref text) if text.contains("guard scripts failed to load")),
+        "the first load failure is reported: {load_notice:?}"
+    );
     assert_eq!(go("Stop"), Verdict::Allow, "a script that does not load");
     // a registered scripted check with no script file at all follows the same policy
     assert!(matches!(crate::script::missing("ship-it-guard", "PreToolUse"), Some(Verdict::Block(_))), "a blocking guard without its script fails closed");
     assert_eq!(crate::script::missing("sibling-sweep", "Stop"), Some(Verdict::Allow));
     assert_eq!(crate::script::missing("sibling-sweep", "SessionStart"), Some(Verdict::Allow));
+    super::set_session(&previous_session);
+}
+
+#[test]
+fn a_shared_load_error_preserves_repair_reads_and_risk_holds_and_is_reported_once() {
+    let h = home("load-repair");
+    let e = env(&h);
+    let lib = Path::new(&h).join(".anti-hall/logic").join(defaults::text("script.lib_dir"));
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("00-core.js"), "throw new Error('shared load failure 1152');").unwrap();
+    // A new thread owns a fresh interpreter and a session unique to this isolated test home.
+    std::thread::spawn(move || {
+        super::set_session(&h);
+        crate::telemetry::emit::take_queued();
+        let read = json!({"tool_name": "Read", "tool_input": {"file_path": "broken.js"}});
+        let first = run_forced("compact-declaration-guard", &read, &e).unwrap().unwrap();
+        assert!(
+            matches!(first, Verdict::Advisory(ref text) if text.contains("shared load failure 1152") && text.contains("ah-engine doctor --repair")),
+            "{first:?}"
+        );
+        for tool in ["Read", "Grep", "Glob"] {
+            let p = json!({"tool_name": tool, "tool_input": {"file_path": "broken.js"}});
+            for guard in ["compact-declaration-guard", "api-guard"] {
+                assert_eq!(run_forced(guard, &p, &e), Some(Some(Verdict::Allow)), "{guard}: {tool}");
+            }
+        }
+        assert!(matches!(run_forced("inbox-read-guard", &read, &e), Some(Some(Verdict::Block(_)))), "the read guard retains its purpose on a load failure");
+        for command in [
+            "ah-engine doctor",
+            "ah-engine doctor --repair",
+            "ah-hook doctor",
+            "ah-hook doctor --check",
+            "ah-hook doctor --repair",
+            "~/.anti-hall/ah-engine/bin/ah-engine doctor --repair",
+            "~/.anti-hall/ah-engine/bin/ah-hook doctor --repair",
+            "cat broken.js",
+        ] {
+            let p = json!({"tool_name": "Bash", "tool_input": {"command": command}});
+            assert_eq!(run_forced("compact-declaration-guard", &p, &e), Some(Some(Verdict::Allow)), "{command}");
+        }
+        for command in ["git push --force origin main", "rm -rf /tmp/example", "ah-engine doctor && git push --force origin main"] {
+            let p = json!({"tool_name": "Bash", "tool_input": {"command": command}});
+            for guard in ["git", "api-guard", "compact-declaration-guard"] {
+                let v = run_forced(guard, &p, &e).unwrap().unwrap();
+                assert!(
+                    matches!(v, Verdict::Block(ref text) if !text.contains("shared load failure 1152") && !text.contains("doctor")),
+                    "{guard}: {command}: {v:?}"
+                );
+            }
+        }
+        for p in [
+            json!({"tool_name": "Write"}),
+            json!({"tool_name": "unknown"}),
+            json!({"tool_name": "Bash"}),
+            json!({"tool_name": "Bash", "tool_input": {"command": "touch local-file"}}),
+            json!({}),
+        ] {
+            assert!(matches!(run_forced("compact-declaration-guard", &p, &e), Some(Some(Verdict::Block(_)))), "{p}");
+        }
+        let events = crate::telemetry::emit::take_queued();
+        assert_eq!(events.len(), 1, "one aggregated telemetry event for all checks and calls: {events:?}");
+        assert_eq!(events[0].o, crate::telemetry::event::Outcome::Error);
+        super::set_session("");
+        super::set_call(&read);
+        assert!(matches!(run_forced("compact-declaration-guard", &read, &e), Some(Some(Verdict::Advisory(_)))), "a missing session id still receives a notice");
+        super::set_call(&read);
+        assert!(matches!(run_forced("api-guard", &read, &e), Some(Some(Verdict::Advisory(_)))), "each missing-session call receives a notice");
+        assert_eq!(crate::telemetry::emit::take_queued().len(), 2);
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn doctor_load_probe_checks_current_overrides_and_bounds_runaway_libraries() {
+    let h = home("doctor-current-load");
+    put_override(&h, "compact-declaration-guard", "function (((");
+    let error = super::check_loads(&h).unwrap_err();
+    assert!(error.contains("compact-declaration-guard"), "{error}");
+    put_override(&h, "compact-declaration-guard", "function decide() { return 'allow'; }");
+    assert!(super::check_loads(&h).is_ok(), "a repaired check loads from current sources");
+    let lib = Path::new(&h).join(".anti-hall/logic").join(defaults::text("script.lib_dir"));
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("00-core.js"), "for (;;) {}").unwrap();
+    let start = Instant::now();
+    assert!(super::check_loads(&h).is_err());
+    assert!(
+        start.elapsed().as_millis()
+            < u128::from(defaults::num("script.time_limit_ms") * defaults::num("script.wall_limit_factor") * defaults::num("script.time_hard_factor") * 3),
+        "the library probe is bounded: {:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn a_loaded_guard_keeps_its_runtime_failure_policy_on_a_read() {
+    let h = home("load-vs-run");
+    put_override(&h, "compact-declaration-guard", "function decide() { throw new Error('runtime failure 1152'); }");
+    let p = json!({"tool_name": "Read", "tool_input": {"file_path": "broken.js"}});
+    assert!(matches!(run_forced("compact-declaration-guard", &p, &env(&h)), Some(Some(Verdict::Block(m))) if m.contains("runtime failure 1152")));
 }
 
 #[test]
@@ -683,7 +801,8 @@ fn ship_it_guard_script_matches_the_compiled_port() {
 #[test]
 fn cache_ttl_wait_guard_script_matches_its_corpus() {
     golden_report("cache-ttl-wait-guard", 12);
-    let kinds: std::collections::BTreeSet<String> = golden::load("cache-ttl-wait-guard").iter().filter_map(|c| c["expect"]["v"].as_str().map(str::to_string)).collect();
+    let kinds: std::collections::BTreeSet<String> =
+        golden::load("cache-ttl-wait-guard").iter().filter_map(|c| c["expect"]["v"].as_str().map(str::to_string)).collect();
     assert!(kinds.contains("advisory") && kinds.contains("allow") && !kinds.contains("block"), "an order is never a block: {kinds:?}");
 }
 
@@ -2008,8 +2127,7 @@ mod sibling {
 
     #[test]
     fn the_matcher_keeps_its_precision_and_recall_over_the_message_corpus() {
-        let text = std::fs::read_to_string(crate::repo::root().join("tests/golden/sibling-sweep-corpus.ndjson"))
-            .expect("the corpus file is readable");
+        let text = std::fs::read_to_string(crate::repo::root().join("tests/golden/sibling-sweep-corpus.ndjson")).expect("the corpus file is readable");
         let d = h("sw-corpus");
         let (mut n, mut wrong) = (0, Vec::new());
         for l in text.lines() {
@@ -3436,7 +3554,10 @@ fn the_parent_gate_counts_children_the_roster_flagged() {
     let ws = json!([{"id": "c-1", "label": "L5 Login", "reasons": ["straying (burn)", "no progress report for 21 min"]}]);
     assert!(gate(None).is_empty(), "no record: nothing to count");
     let o = gate(Some(json!({"at": now, "ws": ws})));
-    assert!(o.contains("\"decision\":\"block\"") && o.contains("1 workspace(s) flagged in the roster: L5 Login (straying (burn), no progress report for 21 min)"), "{o}");
+    assert!(
+        o.contains("\"decision\":\"block\"") && o.contains("1 workspace(s) flagged in the roster: L5 Login (straying (burn), no progress report for 21 min)"),
+        "{o}"
+    );
     assert!(gate(Some(json!({"at": now - 3_600_000.0, "ws": ws}))).is_empty(), "a stale record counts nothing");
     assert!(gate(Some(json!({"at": now, "ws": []}))).is_empty(), "nothing flagged");
     // the same flagged set again in the same session (asking the child does not clear it at once): a notice, not a block loop
@@ -3673,7 +3794,9 @@ mod claim_evidence_guard {
         {
             assert!(!held(&format!("ce-mention-{i}"), reply), "a mention is no claim: {reply}");
         }
-        for (i, reply) in ["CI is \"green\".", "\"All tests pass.\"", "I checked, and \"tests pass\".", "The phrase \"tests pass\" holds now."].iter().enumerate() {
+        for (i, reply) in
+            ["CI is \"green\".", "\"All tests pass.\"", "I checked, and \"tests pass\".", "The phrase \"tests pass\" holds now."].iter().enumerate()
+        {
             assert!(held(&format!("ce-quoted-claim-{i}"), reply), "a quoted claim is still held: {reply}");
         }
     }
@@ -4210,8 +4333,7 @@ mod claim_evidence_guard {
     /// expected verdict. A suppressor covers a claim only when it is local to it (claim_evidence.suppress reach).
     #[test]
     fn every_row_of_the_claim_corpus_gets_its_expected_verdict() {
-        let corpus = std::fs::read_to_string(crate::repo::root().join("tests/fixtures/claim_evidence_corpus.ndjson"))
-            .expect("the corpus file is readable");
+        let corpus = std::fs::read_to_string(crate::repo::root().join("tests/fixtures/claim_evidence_corpus.ndjson")).expect("the corpus file is readable");
         let mut wrong: Vec<String> = Vec::new();
         let mut n = 0;
         for (i, line) in corpus.lines().filter(|l| !l.trim().is_empty()).enumerate() {
@@ -4629,7 +4751,15 @@ mod afk_mode {
         let mut st = crate::agents::State::default();
         st.agents.insert(
             id.into(),
-            crate::agents::Agent { id: id.into(), kind: "subagent".into(), parent: "s1".into(), name: "integrate the train".into(), cwd: h.into(), path: rel, ..Default::default() },
+            crate::agents::Agent {
+                id: id.into(),
+                kind: "subagent".into(),
+                parent: "s1".into(),
+                name: "integrate the train".into(),
+                cwd: h.into(),
+                path: rel,
+                ..Default::default()
+            },
         );
         std::fs::create_dir_all(format!("{h}/.anti-hall/agent-tracker")).unwrap();
         std::fs::write(format!("{h}/.anti-hall/agent-tracker/state.json"), serde_json::to_string(&st).unwrap()).unwrap();
@@ -4695,7 +4825,12 @@ mod afk_mode {
     fn the_idle_sweep_does_not_name_a_removed_or_stopped_teammate() {
         let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
         // (tracker row name, row finished) -> whether "integ-0331" is named
-        for (tag, row, finished, named) in [("norows", "", false, true), ("alive", "integ-0331", false, true), ("stopped", "integ-0331", true, false), ("removed", "someone-else", false, false)] {
+        for (tag, row, finished, named) in [
+            ("norows", "", false, true),
+            ("alive", "integ-0331", false, true),
+            ("stopped", "integ-0331", true, false),
+            ("removed", "someone-else", false, false),
+        ] {
             let h = home(&format!("sweep-b6-{tag}"));
             if !row.is_empty() {
                 idle_teammate(&h, row, finished);
@@ -4705,7 +4840,8 @@ mod afk_mode {
             let res = json!({"type": "user", "timestamp": t("2026-09-21T13:00:01.000Z"), "toolUseResult": {"agent_id": "ainteg-0331-4e73c1cee12244e6", "name": "integ-0331", "status": "teammate_spawned", "teammate_id": "integ-0331@team"}, "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_sp1", "content": "Spawned"}]}});
             let idle = json!({"type": "user", "timestamp": t("2026-09-21T13:53:20.500Z"), "message": {"content": "Another Claude session sent a message:\n<teammate-message teammate_id=\"integ-0331\" color=\"blue\">\n{\"from\":\"integ-0331\",\"idleReason\":\"available\",\"timestamp\":\"2026-09-21T13:53:20.000Z\",\"type\":\"idle_notification\"}\n</teammate-message>"}});
             std::fs::write(format!("{h}/t.jsonl"), format!("{spawn}\n{res}\n{idle}\n")).unwrap();
-            let p = json!({"cwd": h, "hook_event_name": "UserPromptSubmit", "prompt": "continue", "session_id": "s1", "transcript_path": format!("{h}/t.jsonl")});
+            let p =
+                json!({"cwd": h, "hook_event_name": "UserPromptSubmit", "prompt": "continue", "session_id": "s1", "transcript_path": format!("{h}/t.jsonl")});
             let pairs = ["HOME", "ANTIHALL_TEST_ISOLATION", "ANTIHALL_TEST_NOW_MS", "ANTIHALL_INGEST_DRY_RUN", "ANTIHALL_IDLE_ORDER"]
                 .iter()
                 .zip([h.as_str(), "1", "1790000000000", "1", "0"])
@@ -4735,7 +4871,8 @@ mod afk_mode {
             let res = json!({"type": "user", "timestamp": "2026-09-21T13:00:01.000Z", "toolUseResult": {"agent_id": "ainteg-0331-4e73c1cee12244e6", "name": "integ-0331", "status": "teammate_spawned", "teammate_id": "integ-0331@team"}, "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_sp1", "content": "Spawned"}]}});
             let idle = json!({"type": "user", "timestamp": "2026-09-21T13:33:20.500Z", "message": {"content": "Another Claude session sent a message:\n<teammate-message teammate_id=\"integ-0331\" color=\"blue\">\n{\"from\":\"integ-0331\",\"timestamp\":\"2026-09-21T13:33:20.000Z\",\"type\":\"idle_notification\"}\n</teammate-message>"}});
             std::fs::write(format!("{h}/t.jsonl"), format!("{spawn}\n{res}\n{idle}\n")).unwrap();
-            let p = json!({"cwd": h, "hook_event_name": "UserPromptSubmit", "prompt": "continue", "session_id": "s1", "transcript_path": format!("{h}/t.jsonl")});
+            let p =
+                json!({"cwd": h, "hook_event_name": "UserPromptSubmit", "prompt": "continue", "session_id": "s1", "transcript_path": format!("{h}/t.jsonl")});
             let pairs = ["HOME", "ANTIHALL_TEST_ISOLATION", "ANTIHALL_TEST_NOW_MS", "ANTIHALL_INGEST_DRY_RUN"]
                 .iter()
                 .zip([h.as_str(), "1", "1790000000000", "1"])
@@ -4861,7 +4998,13 @@ mod afk_mode {
         std::fs::write(format!("{h}/.anti-hall/settings.json"), json!({"autoHandover": {"pct": 85}}).to_string()).unwrap();
         let ups = || {
             let p = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": h, "transcript_path": tr, "prompt": "go on"});
-            out(&crate::script::run_forced("auto-handover", &p, &Value::Null, "UserPromptSubmit", &RequestEnv::from_pairs([("HOME", h.as_str()), ("ANTIHALL_CONTEXT_WINDOW_TOKENS", "200000")])))
+            out(&crate::script::run_forced(
+                "auto-handover",
+                &p,
+                &Value::Null,
+                "UserPromptSubmit",
+                &RequestEnv::from_pairs([("HOME", h.as_str()), ("ANTIHALL_CONTEXT_WINDOW_TOKENS", "200000")]),
+            ))
         };
         let o = ups();
         assert!(!o.contains("stopping point") && !o.contains("/compact") && !o.contains("/clear"), "{o}");
@@ -5814,7 +5957,10 @@ mod inline_rule_counters {
         let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
         let at = defaults::raw("coordinator_work.block_setting").get("default").and_then(|v| v.as_integer()).unwrap() as usize;
         let reads = [
-            ("A=/x/ah-engine; $A mesh inbox read-primary ws-1 2>/dev/null | python3 -I -c 'import subprocess\nsubprocess.run([\"'$A'\",\"mesh\"],capture_output=True)'", "read-primary"),
+            (
+                "A=/x/ah-engine; $A mesh inbox read-primary ws-1 2>/dev/null | python3 -I -c 'import subprocess\nsubprocess.run([\"'$A'\",\"mesh\"],capture_output=True)'",
+                "read-primary",
+            ),
             ("ah-engine mesh inbox peek-primary ws-1 | python3 -I -c \"import os,sys; print(os.environ.get('HOME'), '$X')\"", "peek-primary"),
             ("ah-engine mesh inbox ack-primary ws-1 --receipt r-1", "ack-primary"),
         ];
@@ -5949,7 +6095,8 @@ mod idle_rule_counters {
     fn n959_the_stop_check_classes_an_owner_word_anywhere_as_owner_held_with_the_trackers_matcher() {
         let _excl = claim_evidence_guard::COUNTS.write().unwrap_or_else(|e| e.into_inner());
         let ts = "2026-11-01T00:00:00.000Z";
-        let reasons = ["NEEDS OWNER: the release ruleset", "owner: deferred until the release", "owner", "waiting on the CI run of the PR", "ownership of the lane"];
+        let reasons =
+            ["NEEDS OWNER: the release ruleset", "owner: deferred until the release", "owner", "waiting on the CI run of the PR", "ownership of the lane"];
         let mut body = String::new();
         for (i, r) in reasons.iter().enumerate() {
             let n = i + 1;
@@ -5998,8 +6145,11 @@ mod idle_rule_counters {
         let max = defaults::raw("nudges.hold").get("hold_max_ms").and_then(crate::defaults::V::as_integer).unwrap() as u64;
         let age = || {
             let saved = std::fs::read_to_string(&file).expect("the hold clocks are saved");
-            let aged: serde_json::Map<String, Value> =
-                serde_json::from_str::<serde_json::Map<String, Value>>(&saved).unwrap().into_iter().map(|(k, v)| (k, json!(v.as_u64().unwrap() - max - 1000))).collect();
+            let aged: serde_json::Map<String, Value> = serde_json::from_str::<serde_json::Map<String, Value>>(&saved)
+                .unwrap()
+                .into_iter()
+                .map(|(k, v)| (k, json!(v.as_u64().unwrap() - max - 1000)))
+                .collect();
             std::fs::write(&file, Value::Object(aged).to_string()).unwrap();
             for f in std::fs::read_dir(format!("{h}/.anti-hall")).unwrap().flatten() {
                 if f.file_name().to_string_lossy().starts_with(&defaults::text("task_guard.state_prefix").to_string()) {

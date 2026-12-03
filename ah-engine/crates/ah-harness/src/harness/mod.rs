@@ -20,6 +20,7 @@ pub mod render;
 pub mod runner;
 pub mod safety;
 pub mod schema;
+pub mod scriptop;
 pub mod sql;
 pub mod tele;
 pub mod validate;

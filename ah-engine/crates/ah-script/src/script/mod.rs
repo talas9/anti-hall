@@ -475,16 +475,15 @@ fn lib_listing(d: &Path, ext: &str, ttl: std::time::Duration) -> LibListing {
 /// check, so it is taken once per `script.fingerprint_ttl_ms` per directory ([`lib_listing`]) and shared by all worker threads: a check
 /// call used to list the library directory and stat every lib file (about 40 file operations per check, 15 checks per tool call). An
 /// edited or added lib file is seen within the interval; 0 lists on every call.
-fn lib_fingerprint(ds: &[PathBuf], ext: &str) -> Fingerprint {
-    lib_fingerprint_with_owner(ds, ext, owner_libs::files(ds, ext))
+fn lib_fingerprint(ds: &[PathBuf], ext: &str, ttl: std::time::Duration) -> Fingerprint {
+    lib_fingerprint_with_owner(ds, ext, ttl, owner_libs::files(ds, ext))
 }
 
 fn lib_fingerprint_read_only(ds: &[PathBuf], ext: &str) -> Fingerprint {
-    lib_fingerprint_with_owner(ds, ext, owner_libs::inspect(ds, ext))
+    lib_fingerprint_with_owner(ds, ext, std::time::Duration::ZERO, owner_libs::inspect(ds, ext))
 }
 
-fn lib_fingerprint_with_owner(ds: &[PathBuf], ext: &str, mut owner: std::collections::BTreeSet<String>) -> Fingerprint {
-    let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
+fn lib_fingerprint_with_owner(ds: &[PathBuf], ext: &str, ttl: std::time::Duration, mut owner: std::collections::BTreeSet<String>) -> Fingerprint {
     let mut libs: std::collections::BTreeMap<String, (PathBuf, u64, u128)> = std::collections::BTreeMap::new();
     let shipped = shipped_logic_dir();
     let (allowed, from_inventory) = release_lib_files_with_source();
@@ -747,7 +746,8 @@ fn cached_file_id(cache: &std::sync::Mutex<Option<IdCache>>, path: &Path, ttl: s
 /// script exists for `name`.
 fn resolve(name: &str, home: &str) -> Option<(Fingerprint, Fingerprint)> {
     let own = resolve_own(name, home)?;
-    Some((lib_fingerprint(&dirs(home), defaults::text("script.ext")), own))
+    let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
+    Some((lib_fingerprint(&dirs(home), defaults::text("script.ext"), ttl), own))
 }
 
 /// Resolve only a check's sources; install verification reuses one read-only library fingerprint.
@@ -798,6 +798,27 @@ fn load_libs(pool: &Pool, libs: &Fingerprint) -> Result<Context, String> {
         c.globals().set(defaults::text("script.registry_global"), reg).map_err(|e| e.to_string())
     })?;
     Ok(ctx)
+}
+
+/// Load the current shared libraries and configured checks in a fresh, bounded interpreter for doctor.
+/// Reuses one context across checks, enforces the configured hard heap and CPU/wall limits,
+/// and reads the current owner overrides and shipped sources.
+pub fn check_loads(home: &str) -> Result<(), String> {
+    let mut pool = Pool::new().ok_or("runtime")?;
+    pool.rt.set_memory_limit(pool.inst.hard_limit());
+    pool.arm(limit_ms("", "SessionStart"), None);
+    let loaded = load_libs(&pool, &lib_fingerprint_read_only(&dirs(home), defaults::text("script.ext")));
+    pool.disarm();
+    let ctx = loaded?;
+    for name in defaults::list("script.engine_only_checks") {
+        let own = resolve_own(name, home).ok_or_else(|| format!("{name}: {}", defaults::text("script.msg_no_script")))?;
+        pool.arm(limit_ms(name, "SessionStart"), None);
+        let result = load_check(&ctx, &mut pool.modules, name, &own, defaults::text("script.entry"));
+        pool.disarm();
+        result.map_err(|why| format!("{name}: {why}"))?;
+        pool.rt.run_gc();
+    }
+    Ok(())
 }
 
 /// Evaluate check `name`'s own files `own` in the shared context, inside `script.check_scope`, and register the entry it
@@ -943,6 +964,62 @@ pub fn failed(name: &str, event: &str, why: &str) -> Verdict {
     with_notice(name, event, why, failure_verdict(name, event, why, failure_mode(name)))
 }
 
+/// A script or shared library failed before its decision function could run. Keep the repair/read path available, while
+/// retaining the closed policy for writes, unknown tools and calls held by the existing risk classifier. A shared load error
+/// is reported and counted once per session, across checks, threads and one-shot dispatcher processes.
+fn load_failed(name: &str, event: &str, payload: &Value, env: &RequestEnv, why: &str) -> Verdict {
+    let guarded = defaults::list("dispatch.guard_events").contains(&event);
+    let held = guarded
+        && failure_mode(name) == defaults::text("script.failure_mode_closed")
+        && !load_repair_call(name, payload, env)
+        && !read_only_call_of(name, payload, env);
+    let session = session();
+    let first = session.is_empty() || crate::health::first_in_session(&session, &format!("{}|{why}", defaults::text("script.load_failure_tag")));
+    if first && (!session.is_empty() || CALL_LOAD_FAILURE_RECORDED.with(|recorded| !recorded.replace(true))) {
+        let counter = defaults::text("script.load_error_counter");
+        crate::health::log_event(defaults::text("script.load_error_kind"), counter, why);
+        crate::telemetry::emit::queue(crate::telemetry::emit::script_failure(counter, event));
+        crate::obs::counters::advisory(counter, defaults::text("script.load_error_metric"));
+    }
+    let notice = if first {
+        let shown: String = why.lines().next().unwrap_or_default().chars().take(defaults::num("script.load_error_max_chars") as usize).collect();
+        defaults::render("script.msg_load_failure", &[("why", &shown)])
+    } else {
+        String::new()
+    };
+    if held {
+        let msg = defaults::render("script.msg_load_held", &[("check", &name)]);
+        return Verdict::Block(if notice.is_empty() { msg } else { format!("{notice}\n{msg}") });
+    }
+    if notice.is_empty() {
+        Verdict::Allow
+    } else {
+        Verdict::Advisory(serde_json::json!({ defaults::text("script.notice_key"): notice, defaults::text("script.load_notice_key"): true }).to_string())
+    }
+}
+
+/// Only configured read tools and shell calls the existing risk classifier can judge are eligible. A missing shell command
+/// or an incomplete request environment cannot establish the repair exemption.
+fn load_repair_call(name: &str, payload: &Value, env: &RequestEnv) -> bool {
+    let Some(tool) = payload.get("tool_name").and_then(Value::as_str) else { return false };
+    if defaults::list("script.load_read_tools").contains(&tool) {
+        return !defaults::list("script.load_read_exempt_checks").contains(&name);
+    }
+    let cfg = defaults::raw("dispatch.capacity_hold");
+    if env.is_incomplete() || !cfg.get("tools").is_some_and(|t| t.strings().contains(&tool)) {
+        return false;
+    }
+    let field = cfg.str_field("field");
+    let Some(command) = payload.get("tool_input").and_then(|i| i.get(field)).and_then(Value::as_str) else { return false };
+    if crate::capcore::capacity_read_only(cfg, command) {
+        return true;
+    }
+    let Some(mut parsed) = crate::capcore::capacity_norm_cfg(cfg) else { return false };
+    parsed.ro_programs.extend(defaults::list("script.load_repair_programs").into_iter().map(str::to_string));
+    parsed.ro_verbs = defaults::list("script.load_repair_verbs").into_iter().map(str::to_string).collect();
+    crate::capcore::capacity_parsed_read(cfg, command, &parsed, env)
+}
+
 /// The decision for a check that gave no answer at all (a deferral of any origin: a cut call, a verdict that says nothing, a daemon
 /// that could not run it): the same failure policy as [`failed`], so a deferral never reaches a Node hook that is not launched.
 pub fn unanswered(name: &str, event: &str) -> Verdict {
@@ -958,7 +1035,9 @@ pub fn unanswered(name: &str, event: &str) -> Verdict {
 /// A call in a hold class of `dispatch.capacity_hold` (a push, merge, delete, deploy) on a guard event is held, never let through
 /// unchecked: [`failed`], the check's own failure policy.
 pub fn starved_verdict(name: &str, event: &str, payload: &Value, why: &str) -> Verdict {
-    if !crate::capcore::capacity_open() || (defaults::list("dispatch.guard_events").contains(&event) && CALL_ENV.with(|e| crate::capcore::capacity_hold(payload, &e.borrow()).is_some())) {
+    if !crate::capcore::capacity_open()
+        || (defaults::list("dispatch.guard_events").contains(&event) && CALL_ENV.with(|e| crate::capcore::capacity_hold(payload, &e.borrow()).is_some()))
+    {
         return failed(name, event, why);
     }
     crate::discard::note("script_error", &format!("{name}: {why}"));
@@ -967,6 +1046,8 @@ pub fn starved_verdict(name: &str, event: &str, payload: &Value, why: &str) -> V
 }
 
 thread_local! {
+    /// A sessionless request records load-failure health and telemetry once, across all its failing checks.
+    static CALL_LOAD_FAILURE_RECORDED: std::cell::Cell<bool> = std::cell::Cell::default();
     /// The tool call the request on this thread is deciding (its `tool_name` and `tool_input`), set by [`set_call`]; `None` when the
     /// payload is no tool call. Read by [`read_only_call`] so a closed guard that cannot answer is told what the call was.
     static CALL: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
@@ -980,6 +1061,12 @@ thread_local! {
 /// Names the tool call the request on this thread is deciding (a payload without a `tool_name` clears it), so a guard that cannot
 /// answer can tell a read-only call from a risky one ([`read_only_call`]).
 pub fn set_call(payload: &Value) {
+    CALL_LOAD_FAILURE_RECORDED.with(|recorded| recorded.set(false));
+    set_check_call(payload);
+}
+
+/// Refresh the current check's payload without restarting accounting for its dispatch request.
+pub fn set_check_call(payload: &Value) {
     CALL_CWD.with(|c| *c.borrow_mut() = payload.get("cwd").and_then(Value::as_str).map(str::to_string));
     let call = payload.get("tool_name").map(|t| serde_json::json!({"tool_name": t, "tool_input": payload.get("tool_input").cloned().unwrap_or(Value::Null)}));
     CALL.with(|c| *c.borrow_mut() = call);
@@ -1107,14 +1194,14 @@ pub fn run(name: &str, payload: &Value, opts: &Value, event: &str, env: &Request
     }
     let st = Settings::from_env(env);
     let (libs, own) = resolve(name, &st.home)?;
-    Some(call(name, &libs, &own, payload, opts, event, st))
+    Some(call(name, &libs, &own, payload, opts, event, env))
 }
 
 /// Run the script of `name` regardless of `script.enabled` (parity tests and measurements). `None` when no script exists.
 pub fn run_forced(name: &str, payload: &Value, opts: &Value, event: &str, env: &RequestEnv) -> Option<Option<Verdict>> {
     let st = Settings::from_env(env);
     let (libs, own) = resolve(name, &st.home)?;
-    Some(call(name, &libs, &own, payload, opts, event, st))
+    Some(call(name, &libs, &own, payload, opts, event, env))
 }
 
 /// The answer for a check whose logic is a script (no compiled port) when no script file is found.
@@ -1149,7 +1236,7 @@ pub fn prewarm() {
                     *slot = Some(Pool::new().ok_or("runtime")?);
                 }
                 let pool = slot.as_mut().ok_or("runtime")?;
-                ensure_entry(pool, name, &libs, &own, defaults::text("script.entry"))?;
+                ensure_entry(pool, name, &libs, &own, defaults::text("script.entry")).map_err(|e| e.why)?;
                 Ok(())
             })
         });
@@ -1172,9 +1259,21 @@ pub fn prewarm_patterns() {
     }
 }
 
+#[derive(Debug)]
+struct EntryError {
+    why: String,
+    load: bool,
+}
+
+impl From<&str> for EntryError {
+    fn from(why: &str) -> Self {
+        Self { why: why.to_string(), load: false }
+    }
+}
+
 /// The shared context with the entry `entry` of `own` registered under `key`, built (and the memory ceiling set) when the lib
 /// files or the entry's files changed since.
-fn ensure_entry(pool: &mut Pool, key: &str, libs: &Fingerprint, own: &Fingerprint, entry: &str) -> Result<Context, String> {
+fn ensure_entry(pool: &mut Pool, key: &str, libs: &Fingerprint, own: &Fingerprint, entry: &str) -> Result<Context, EntryError> {
     pool.tick += 1;
     pool.calls += 1;
     pool.last_call = Instant::now();
@@ -1194,10 +1293,10 @@ fn ensure_entry(pool: &mut Pool, key: &str, libs: &Fingerprint, own: &Fingerprin
         pool.rt.set_memory_limit(0);
         pool.rt.run_gc();
         if pool.ctx.is_none() {
-            pool.ctx = Some((libs.clone(), load_libs(pool, libs)?));
+            pool.ctx = Some((libs.clone(), load_libs(pool, libs).map_err(|why| EntryError { why, load: true })?));
         }
         let ctx = pool.ctx.as_ref().map(|(_, c)| c.clone()).ok_or("context")?;
-        if load_check(&ctx, &mut pool.modules, key, own, entry)? {
+        if load_check(&ctx, &mut pool.modules, key, own, entry).map_err(|why| EntryError { why, load: true })? {
             MODULE_LOADS.fetch_add(1, Ordering::Relaxed);
             pool.stats.module_loads += 1;
         }
@@ -1213,7 +1312,7 @@ fn ensure_entry(pool: &mut Pool, key: &str, libs: &Fingerprint, own: &Fingerprin
         let limit = base.saturating_add(defaults::num("script.call_memory_bytes") as usize).min(pool.inst.hard_limit());
         pool.rt.set_memory_limit(limit);
     }
-    pool.ctx.as_ref().map(|(_, c)| c.clone()).ok_or_else(|| "context".to_string())
+    pool.ctx.as_ref().map(|(_, c)| c.clone()).ok_or_else(|| EntryError::from("context"))
 }
 
 /// Report the interpreter's `size` (just after a collection) to the registry and act on its answer: at the soft limit unload the
@@ -1340,7 +1439,7 @@ pub fn call_fn(name: &str, func: &str, args: &Value) -> Option<Value> {
             *slot = Some(Pool::new().ok_or("runtime")?);
         }
         let pool = slot.as_mut().ok_or("runtime")?;
-        let ctx = ensure_entry(pool, &key, &libs, &own, func)?;
+        let ctx = ensure_entry(pool, &key, &libs, &own, func).map_err(|e| e.why)?;
         let raw = serde_json::to_string(args).map_err(|e| e.to_string())?;
         let limit = limit_ms(name, func);
         // a rules script with its own heap allowance (`script.call_memory_by_check`): the ceiling is raised for this call only
@@ -1463,7 +1562,9 @@ pub fn script_options(opts: &Value, st: &Settings) -> Value {
     Value::Object(resolved)
 }
 
-fn call(name: &str, libs: &Fingerprint, own: &Fingerprint, payload: &Value, opts: &Value, event: &str, st: Settings) -> Option<Verdict> {
+fn call(name: &str, libs: &Fingerprint, own: &Fingerprint, payload: &Value, opts: &Value, event: &str, env: &RequestEnv) -> Option<Verdict> {
+    let st = Settings::from_env(env);
+    let mut load_error = false;
     let mut was_cut = false;
     let mut timed_out = false;
     let mut starved = false;
@@ -1473,7 +1574,10 @@ fn call(name: &str, libs: &Fingerprint, own: &Fingerprint, payload: &Value, opts
             *slot = Some(Pool::new().ok_or("runtime")?);
         }
         let pool = slot.as_mut().ok_or("runtime")?;
-        let ctx = ensure_entry(pool, name, libs, own, defaults::text("script.entry"))?;
+        let ctx = ensure_entry(pool, name, libs, own, defaults::text("script.entry")).map_err(|e| {
+            load_error = e.load;
+            e.why
+        })?;
         let raw = serde_json::to_string(payload).map_err(|e| e.to_string())?;
         let opts_raw = serde_json::to_string(&script_options(opts, &st)).map_err(|e| e.to_string())?;
         let limit = limit_ms(name, event);
@@ -1512,6 +1616,7 @@ fn call(name: &str, libs: &Fingerprint, own: &Fingerprint, payload: &Value, opts
     });
     match r {
         Ok(v) => v,
+        Err(e) if load_error => Some(load_failed(name, event, payload, env, &e)),
         Err(_) if was_cut => Some(cut(name, event)),
         Err(e) if starved => {
             crate::failopen::note(defaults::text("fail_open.reason_script_timeout"), name, &e);
@@ -1647,6 +1752,69 @@ mod stat_cache_tests {
     use std::time::Duration;
 
     #[test]
+    fn sessionless_load_failure_records_once_per_call_and_keeps_each_notice() {
+        std::thread::spawn(|| {
+            let _turn = crate::health::STATE_TURN.lock().unwrap_or_else(|e| e.into_inner());
+            set_session("");
+            let payload = serde_json::json!({"tool_name": "Grep", "tool_input": {"pattern": "guard"}});
+            let env = RequestEnv::from_pairs([("HOME", "/tmp")]);
+            std::fs::create_dir_all(crate::paths::dir()).unwrap();
+            let counter = defaults::text("script.load_error_counter");
+            let metric = defaults::text("script.load_error_metric");
+            let count = || crate::obs::counters::snapshot()["advisory"][counter][metric].as_u64().unwrap_or(0);
+            let before = count();
+            crate::telemetry::emit::take_queued();
+            for attempt in 1..=2 {
+                set_call(&payload);
+                for name in ["git", "command", "api-guard"] {
+                    let verdict = load_failed(name, "PreToolUse", &payload, &env, "broken shared library");
+                    assert!(matches!(verdict, Verdict::Advisory(ref text) if text.contains(defaults::text("script.notice_key"))), "{verdict:?}");
+                }
+                assert_eq!(count(), before + attempt);
+                assert_eq!(crate::telemetry::emit::take_queued().len(), 1, "one telemetry event per call");
+            }
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn context_build_memory_trip_keeps_the_runtime_failure_policy() {
+        std::thread::spawn(|| {
+            let _turn = crate::health::STATE_TURN.lock().unwrap_or_else(|e| e.into_inner());
+            let path = crate::testtmp::path(format!("ah-build-memory-{}.js", std::process::id()));
+            std::fs::write(&path, "function decide() { return 'allow'; }").unwrap();
+            let own = vec![file_id(&path).unwrap()];
+            let reg = crate::mem::Registry::new(Box::new(|_| 1), Box::new(|_| {}));
+            let budget = reg.register_instances(crate::mem::Spec::new("test-build", "soft", "hard", "low"));
+            set_session("context-build-memory-trip");
+            let before = crate::health::events().iter().filter(|e| e.kind == defaults::text("script.load_error_kind")).count();
+            for payload in [
+                serde_json::json!({"tool_name": "Read", "tool_input": {"file_path": "guard.js"}}),
+                serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "ah-engine doctor --repair"}}),
+            ] {
+                POOL.with(|cell| {
+                    let mut pool = Pool::new().unwrap();
+                    pool.inst = budget.instance();
+                    *cell.borrow_mut() = Some(pool);
+                });
+                set_call(&payload);
+                let result =
+                    call("compact-declaration-guard", &Vec::new(), &own, &payload, &Value::Null, "PreToolUse", &RequestEnv::from_pairs([("HOME", "/tmp")]));
+                assert!(
+                    matches!(result, Some(Verdict::Block(ref text)) if text.contains("memory") && !text.contains("guard scripts failed to load")),
+                    "{result:?}"
+                );
+            }
+            let after = crate::health::events().iter().filter(|e| e.kind == defaults::text("script.load_error_kind")).count();
+            assert_eq!(after, before, "a memory trip emits no load-failure event");
+            POOL.with(|cell| *cell.borrow_mut() = None);
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
     fn the_shipped_script_stat_cache_hides_an_edit_until_the_ttl_then_shows_it() {
         let d = crate::testtmp::path(format!("ah-statcache-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
@@ -1688,7 +1856,7 @@ mod stat_cache_tests {
         std::fs::write(lib.join("99-dropped.js"), "throw new Error('stray loaded');").unwrap();
         let settings = home.join(defaults::text("paths.base_dir")).join(defaults::text("config.settings_file"));
         std::fs::write(settings, serde_json::json!({"script":{"owner_lib_files":[]}}).to_string()).unwrap();
-        let fingerprint = lib_fingerprint(&[logic], defaults::text("script.ext"));
+        let fingerprint = lib_fingerprint(&[logic], defaults::text("script.ext"), std::time::Duration::ZERO);
         assert_eq!(fingerprint.iter().map(|(path, ..)| path).collect::<Vec<_>>(), vec![&listed]);
     }
 

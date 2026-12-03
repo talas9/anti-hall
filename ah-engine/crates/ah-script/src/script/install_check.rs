@@ -43,7 +43,7 @@ pub fn install_check(home: &str) -> Vec<(String, Result<(), String>)> {
         for name in defaults::shipped("script.engine_only_checks").strings() {
             pool.arm(defaults::num("script.install_load_limit_ms"), None);
             let result = match resolve_own(name, home) {
-                Some(own) => ensure_entry(&mut pool, name, &libs, &own, defaults::text("script.entry")).map(|_| ()),
+                Some(own) => ensure_entry(&mut pool, name, &libs, &own, defaults::text("script.entry")).map(|_| ()).map_err(|e| e.why),
                 None => Err(defaults::text("script.msg_no_script").to_string()),
             };
             pool.disarm();
@@ -86,7 +86,7 @@ fn probe(pool: &mut Pool, name: &str, libs: &Fingerprint, home: &str) -> Result<
     let settings = Settings::from_env(&env);
     host::with_call(settings, || {
         let own = resolve_own(name, home).ok_or_else(|| defaults::text("script.msg_no_script").to_string())?;
-        let ctx = ensure_entry(pool, name, libs, &own, defaults::text("script.entry"))?;
+        let ctx = ensure_entry(pool, name, libs, &own, defaults::text("script.entry")).map_err(|e| e.why)?;
         let mut payload: serde_json::Map<String, Value> = serde_json::from_str(defaults::text("routine.probe_payload")).map_err(|e| e.to_string())?;
         payload.insert("cwd".to_string(), Value::String(home.to_string()));
         let payload = serde_json::to_string(&payload).map_err(|e| e.to_string())?;

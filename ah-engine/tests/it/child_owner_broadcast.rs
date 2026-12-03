@@ -139,7 +139,10 @@ impl Child {
         std::fs::write(&t, "").unwrap();
         let details = self.dir.join(".anti-hall/block-details/devswarm-parent-gate-session.md");
         ah_engine::discard::harmless(std::fs::remove_file(&details));
-        let out = self.primary_check("devswarm-parent-gate", serde_json::json!({"hook_event_name":"Stop","session_id":"p1","cwd":self.repo,"transcript_path":t,"stop_hook_active":false}));
+        let out = self.primary_check(
+            "devswarm-parent-gate",
+            serde_json::json!({"hook_event_name":"Stop","session_id":"p1","cwd":self.repo,"transcript_path":t,"stop_hook_active":false}),
+        );
         format!("{out}{}", std::fs::read_to_string(&details).unwrap_or_default())
     }
 

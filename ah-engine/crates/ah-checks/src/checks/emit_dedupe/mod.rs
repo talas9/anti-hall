@@ -35,9 +35,9 @@ use serde_json::Value;
 mod tests;
 
 pub use crate::checks::jsport::text::sha1_hex;
-pub use crate::transcript::dedupe_tail::{Att, Defer, Tail, scan_tail};
 #[cfg(test)]
 use crate::transcript::dedupe_tail::tail_key;
+pub use crate::transcript::dedupe_tail::{Att, Defer, Tail, scan_tail};
 
 /// What `shouldEmit` is asked.
 pub struct Opts<'a> {
@@ -535,4 +535,3 @@ pub(super) fn scan_tail_reference(path: &str, bytes: u64) -> Result<Option<Tail>
     }
     Ok(any_ts.then_some(Tail { atts, size }))
 }
-

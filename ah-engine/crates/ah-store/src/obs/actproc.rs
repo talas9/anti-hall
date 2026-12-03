@@ -98,4 +98,3 @@ fn audit(kind: &str, action: &str, target: &str, confirmed: bool, done: &Done, m
         health::now_ms(),
     );
 }
-

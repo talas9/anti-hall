@@ -30,7 +30,10 @@ pub fn raised(env: &Env, a: &Agent, st: &State, tasks: &[Task], now: u64) -> Opt
     let mut names: Vec<String> = kids
         .iter()
         .filter(|s| states.contains(&state_of(s)))
-        .filter(|s| s.last_output_ms > a.last_output_ms || tasks.iter().any(|t| !closed.contains(&t.status.as_str()) && !t.owner.is_empty() && (t.owner == s.name || t.owner == s.id)))
+        .filter(|s| {
+            s.last_output_ms > a.last_output_ms
+                || tasks.iter().any(|t| !closed.contains(&t.status.as_str()) && !t.owner.is_empty() && (t.owner == s.name || t.owner == s.id))
+        })
         .map(|s| if s.name.is_empty() { s.id.clone() } else { s.name.clone() })
         .collect();
     names.sort();

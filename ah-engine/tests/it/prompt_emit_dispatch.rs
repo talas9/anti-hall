@@ -239,7 +239,8 @@ fn a_waiting_teammate_the_tracker_claim_does_not_cover_is_still_ordered_by_the_s
         let mp = (5 * doy + 2) / 153;
         let (dd, mm) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
         let real_ts = format!("{:04}-{mm:02}-{dd:02}T{:02}:{:02}:{:02}.000Z", yoe + era * 400 + i64::from(mm <= 2) + y0, rs / 3600, rs % 3600 / 60, rs % 60);
-        let said_line = serde_json::json!({"type":"assistant","timestamp":real_ts,"message":{"stop_reason":"end_turn","content":[{"type":"text","text":said}]}});
+        let said_line =
+            serde_json::json!({"type":"assistant","timestamp":real_ts,"message":{"stop_reason":"end_turn","content":[{"type":"text","text":said}]}});
         std::fs::write(&agent_path, format!("{said_line}\n")).unwrap();
         let mut st = ah_engine::agents::State::default();
         st.agents.insert(

@@ -266,7 +266,12 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
                     reg.notices.push(defaults::render("harness.notice_fallback", &[("name", name), ("layer", &layer.code()), ("detail", e)]));
                 }
                 // a shipped harness whose twin is missing or stale: the owner's file loads as written, never filled from unverified bytes
-                if layer != Layer::Pristine && !sections.is_empty() && twin_bytes.is_none() && shipped_names.contains(name.as_str()) && !manifest.as_ref().is_some_and(|m| m.matches(&rel, &bytes)) {
+                if layer != Layer::Pristine
+                    && !sections.is_empty()
+                    && twin_bytes.is_none()
+                    && shipped_names.contains(name.as_str())
+                    && !manifest.as_ref().is_some_and(|m| m.matches(&rel, &bytes))
+                {
                     reg.notices.push(defaults::render("harness.notice_no_verified_twin", &[("name", name)]));
                 }
                 if let Some(e) = &fill_err {
@@ -288,7 +293,15 @@ fn load_with(root: &Path, lkg_base: Option<&Path>, keep_lkg: bool, sections: &[&
                 }
                 // The manifest vouches for the loaded bytes independently of any surviving overlay twin.
                 let pristine_identical = manifest.as_ref().is_some_and(|m| m.matches(&rel, &bytes));
-                reg.harnesses.push(Harness { name: name.clone(), file: f, layer, sha256: trust_hash(&bytes, &fill), fill, pristine_identical, rejected: first_err });
+                reg.harnesses.push(Harness {
+                    name: name.clone(),
+                    file: f,
+                    layer,
+                    sha256: trust_hash(&bytes, &fill),
+                    fill,
+                    pristine_identical,
+                    rejected: first_err,
+                });
             }
             None => {
                 let why = first_err.unwrap_or_default();

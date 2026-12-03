@@ -2,13 +2,13 @@
 //! and the advisory, on a fake host (fixtures shaped like both Linux and macOS data); plus a real run on this machine against
 //! dummy processes in a scratch HOME. The live engine's own processes are never in the candidate set of a real run.
 
+use ah_engine::checks::Verdict;
+use ah_engine::checks::git::util::Settings;
 use ah_engine::procwatch::disk::{self, Floors, Level};
 use ah_engine::procwatch::host::{self, Host, MemInfo, Pressure, ProcRow, RealHost, Space};
 use ah_engine::procwatch::orphan::{self, Cfg};
 use ah_engine::procwatch::resource::{self, Limits};
 use ah_engine::procwatch::{Sweep, run_with};
-use ah_engine::checks::Verdict;
-use ah_engine::checks::git::util::Settings;
 use ah_engine::reqenv::RequestEnv;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -422,7 +422,10 @@ fn the_pressure_line_names_the_signal_and_carries_the_swap_in_use() {
     assert!(line.contains("kern.memorystatus_vm_pressure_level"), "the signal is named: {line}");
     assert!(line.contains("swap in use 9728 MB"), "the swap in use is printed: {line}");
     assert!(line.contains("free RAM"), "{line}");
-    assert_eq!(ah_engine::metrics::bumped_on_this_thread("resource_watch_pressure_warned", &[("signal", ah_engine::defaults::text("resource_watch.signal_mac"))]), 1);
+    assert_eq!(
+        ah_engine::metrics::bumped_on_this_thread("resource_watch_pressure_warned", &[("signal", ah_engine::defaults::text("resource_watch.signal_mac"))]),
+        1
+    );
     let l = MemInfo { swap_used: 1 << 30, pressure: Pressure::Psi(55.0), ram_total: 0, ram_free: 0 };
     let out = run_samples(|_| session_tree(1.0, 20), 1, &st, l);
     assert!(resource::line(&out[0].1[0]).contains("some avg10"), "{}", resource::line(&out[0].1[0]));
@@ -680,7 +683,13 @@ fn reclaim_locations_expand_wildcard_segments_and_the_scan_deletes_nothing() {
         std::fs::create_dir_all(h.join(d)).expect("dirs");
     }
     std::fs::write(h.join(".cargo/registry/cache/x.crate"), vec![1u8; 1 << 20]).expect("file");
-    assert!(disk::wild("App-*", "App-xyz") && disk::wild("*-wt", "ws-wt") && disk::wild("a*c*e", "abcde") && !disk::wild("App-*", "Other") && !disk::wild("a*c", "ab"));
+    assert!(
+        disk::wild("App-*", "App-xyz")
+            && disk::wild("*-wt", "ws-wt")
+            && disk::wild("a*c*e", "abcde")
+            && !disk::wild("App-*", "Other")
+            && !disk::wild("a*c", "ab")
+    );
     let got = disk::expand(&h, "Library/Developer/Xcode/DerivedData/*");
     assert_eq!(got, vec![h.join("Library/Developer/Xcode/DerivedData/App-xyz")]);
     assert!(disk::expand(&h, ".cargo/registry/nope").is_empty());
@@ -701,7 +710,10 @@ fn reclaimable_locations_are_named_in_the_advisory_with_their_commands() {
     std::fs::write(dir.join("procwatch-report.json"), report.to_string()).expect("report");
     let t = text_of(&h, &advise(&script_env(&h, None), "UserPromptSubmit", &json!({"session_id": "s1"})));
     assert!(t.contains("DerivedData (41.0 GB): `rm -rf /h/Library/Developer/Xcode/DerivedData`"), "{t}");
-    assert!(t.contains("/h/.devswarm/scheduled-for-deletion (12.0 GB)") && !t.contains("scheduled-for-deletion (12.0 GB):"), "no command is invented for a location without one: {t}");
+    assert!(
+        t.contains("/h/.devswarm/scheduled-for-deletion (12.0 GB)") && !t.contains("scheduled-for-deletion (12.0 GB):"),
+        "no command is invented for a location without one: {t}"
+    );
 }
 
 #[test]

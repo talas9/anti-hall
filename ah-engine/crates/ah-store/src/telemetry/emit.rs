@@ -34,18 +34,7 @@ thread_local! {
     static ITEMS: Cell<u64> = const { Cell::new(0) };
 }
 
-static READ_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Make this process write no telemetry at all (a read-only command such as `doctor --check`): its events are dropped, and the
-/// inbox and the state directory are never created on its behalf.
-pub fn set_read_only() {
-    READ_ONLY.store(true, std::sync::atomic::Ordering::SeqCst);
-}
-
-/// Whether the CLI marked this process as read-only, including incidental script-library resolution.
-pub fn is_read_only() -> bool {
-    READ_ONLY.load(std::sync::atomic::Ordering::SeqCst)
-}
+pub use ah_core::clidata::{is_read_only, set_read_only};
 
 /// Whether this process is the daemon (its recorder sink is installed): counters kept here stay in memory instead of the shared journal.
 pub fn in_daemon() -> bool {
@@ -103,7 +92,7 @@ pub fn flush() {
 /// Append `evs` to the inbox at `path`. Best effort: a full inbox, a missing directory that cannot be made or an I/O error
 /// loses the events and nothing else.
 pub fn append_to(path: &Path, evs: &[Event]) {
-    if evs.is_empty() || READ_ONLY.load(std::sync::atomic::Ordering::SeqCst) {
+    if evs.is_empty() || is_read_only() {
         return;
     }
     let mut bytes = Vec::new();
@@ -188,7 +177,7 @@ pub fn ingest_from(path: &Path, mut take: impl FnMut(Event)) -> Ingested {
 /// read-only, or when it has no marker. A panic or error inside is swallowed (this runs after the command's own answer). When it does
 /// write it takes no lock and makes no directory, and it touches only a file it has checked ([`open_child_counts`]); nothing is logged.
 pub fn write_child_counts() {
-    if !defaults::is_loaded() || READ_ONLY.load(std::sync::atomic::Ordering::SeqCst) {
+    if !defaults::is_loaded() || is_read_only() {
         return;
     }
     crate::discard::harmless(std::panic::catch_unwind(|| {

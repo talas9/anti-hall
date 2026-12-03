@@ -16,10 +16,10 @@ pub mod table;
 
 use crate::defaults;
 use crate::reqenv::RequestEnv;
-use shared::{Settings, get_bool};
 use host::{Host, RealHost, env_get};
 use orphan::{Cfg, Finding, Mode, Outcome};
 use serde_json::{Value, json};
+use shared::{Settings, get_bool};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;

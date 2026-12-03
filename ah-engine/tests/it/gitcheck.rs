@@ -881,7 +881,8 @@ fn an_inline_credit_message_in_a_script_run_by_path_is_blocked_and_prose_is_allo
     std::fs::write(work.join("spaced.sh"), body(format!("git commit -q --allow-empty -m x -m '{CO}'"))).unwrap();
     std::fs::write(work.join("glued.sh"), body(format!("git commit -q --allow-empty -m\"x\" -m\"{CO}\""))).unwrap();
     std::fs::write(work.join("long.sh"), body(format!("git commit -q --allow-empty --message=x --message=\"{CO}\""))).unwrap();
-    std::fs::write(work.join("prose.sh"), body("git commit -q --allow-empty -m 'feat: add co-author support' -m 'notes on the co-author field'".into())).unwrap();
+    std::fs::write(work.join("prose.sh"), body("git commit -q --allow-empty -m 'feat: add co-author support' -m 'notes on the co-author field'".into()))
+        .unwrap();
     let mut nul = vec![0u8, 1, 2, 0];
     nul.extend_from_slice(format!("git commit -m x -m \"{CO}\"").as_bytes());
     nul.extend_from_slice(&[0, 0xff, 0]);

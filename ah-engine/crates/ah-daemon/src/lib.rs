@@ -5,18 +5,32 @@
 #![allow(clippy::indexing_slicing)]
 #![recursion_limit = "256"]
 #![allow(rustdoc::broken_intra_doc_links, rustdoc::private_intra_doc_links, rustdoc::invalid_html_tags, rustdoc::redundant_explicit_links)]
+// rustfmt would reorder these re-exports, which makes some globs "unused" to rustc; keep the order
+#[rustfmt::skip]
 pub use ah_loadscale::*;
+#[rustfmt::skip]
 pub use ah_core::*;
+#[rustfmt::skip]
 pub use ah_store::*;
+#[rustfmt::skip]
 pub use ah_scan::*;
+#[rustfmt::skip]
 pub use ah_ipc::*;
+#[rustfmt::skip]
 pub use ah_jev::*;
+#[rustfmt::skip]
 pub use ah_mesh::*;
+#[rustfmt::skip]
 pub use ah_agents::*;
+#[rustfmt::skip]
 pub use ah_ops::*;
+#[rustfmt::skip]
 pub use ah_checks::checks;
+#[rustfmt::skip]
 pub use ah_checks::script;
+#[rustfmt::skip]
 pub use ah_ops::setup;
+#[rustfmt::skip]
 pub use ah_ops::web;
 /// What this build can do that an updater must know before it hands work to it (`version --json` lists them): a build fact, not a setting.
 /// `install-routine`: `update --from-local <dir>` / `update --rollback` are the ONE install routine.

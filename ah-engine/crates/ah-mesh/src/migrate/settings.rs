@@ -1109,11 +1109,8 @@ mod tests {
     fn a_retired_key_is_dropped_and_every_other_setting_stays() {
         let home = crate::testtmp::path(format!("ah-migrate-retired-{}", std::process::id()));
         std::fs::create_dir_all(home.join(".anti-hall")).expect("temp dir");
-        std::fs::write(
-            home.join(".anti-hall/settings.json"),
-            r#"{"context":{"verifyFirstTurn":false,"verifyFirstSession":false},"afk":{"on":true}}"#,
-        )
-        .expect("write");
+        std::fs::write(home.join(".anti-hall/settings.json"), r#"{"context":{"verifyFirstTurn":false,"verifyFirstSession":false},"afk":{"on":true}}"#)
+            .expect("write");
         let ctx = Ctx::new(home.to_string_lossy().into_owned(), home.to_string_lossy().into_owned(), Default::default(), false, None, None);
         assert_eq!(drop_retired(&ctx), (1, 0));
         assert_eq!(file_value(&ctx, "context", "verifyFirstTurn"), None);

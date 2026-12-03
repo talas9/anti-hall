@@ -5,7 +5,6 @@ use crate::defaults;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 
-
 /// A time as the walk holds it (NaN included), stored by its bits so NaN survives a snapshot.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ts(pub f64);
@@ -30,7 +29,6 @@ pub enum Got<T> {
     /// Reaching this step makes the scan one only JavaScript can make.
     Unsupported,
 }
-
 
 /// Which of the tool lists the scan reads a call's name is on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -399,7 +397,6 @@ pub fn id_hash(id: &str) -> u64 {
     id.as_bytes().iter().fold(0xcbf2_9ce4_8422_2325u64, |h, x| (h ^ u64::from(*x)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
-
 /// Why the store cannot answer a window (the scan then reads it afresh).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Miss {
@@ -469,7 +466,6 @@ pub fn config_stamp() -> u64 {
     s
 }
 
-
 /// Upward slot: the digest of one line folded into a state (filled by `init()` with the agent scan's `lines::ingest`).
 /// The signature of the ingest slot: state, line bytes, offset, last, line index.
 type IngestFn = fn(&mut AgentState, &[u8], u64, bool, usize);
@@ -508,7 +504,6 @@ impl AgentState {
         self.kept_bytes = self.lines.iter().map(|l| l.bytes(fixed)).sum::<usize>() + self.spans.len() * std::mem::size_of::<Span>();
         self.pending_bytes = self.pending.as_ref().map_or(0, |l| l.bytes(fixed)) + self.pending_spans.len() * std::mem::size_of::<Span>();
     }
-
 
     /// Forget the unterminated last line (a refresh is about to read it again).
     pub fn clear_pending(&mut self, oversize: bool) {

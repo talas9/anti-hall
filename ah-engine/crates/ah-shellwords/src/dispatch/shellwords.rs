@@ -1045,7 +1045,9 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
                 if c == '{' && (i == 0 || cs[i - 1] != '$') {
                     brace = true;
                 }
-                if arith == 0 && let Some(h) = heredoc_at(&cs, i) {
+                if arith == 0
+                    && let Some(h) = heredoc_at(&cs, i)
+                {
                     pending.push(h);
                 }
                 cur.push(c);
@@ -1311,10 +1313,16 @@ fn fold(s: &str) -> String {
 }
 
 fn class_of_letter(r: &WrapperRow, c: char) -> Option<OptClass> {
-    [(&r.short_flag, OptClass::Flag), (&r.short_req, OptClass::Req), (&r.short_opt, OptClass::Opt), (&r.short_split, OptClass::Split), (&r.short_amb, OptClass::Amb)]
-        .iter()
-        .find(|(s, _)| s.contains(c))
-        .map(|(_, k)| *k)
+    [
+        (&r.short_flag, OptClass::Flag),
+        (&r.short_req, OptClass::Req),
+        (&r.short_opt, OptClass::Opt),
+        (&r.short_split, OptClass::Split),
+        (&r.short_amb, OptClass::Amb),
+    ]
+    .iter()
+    .find(|(s, _)| s.contains(c))
+    .map(|(_, k)| *k)
 }
 
 fn long_names(r: &WrapperRow) -> [(&Vec<String>, OptClass); 5] {
@@ -1967,21 +1975,29 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
             return;
         }
         // gh <pr|issue|release> ...: the value words of the text options are data
-        if !cfg.text_verb.is_empty() && let Some(v) = group.iter().position(|(w, ..)| base(w) == cfg.text_verb) {
+        if !cfg.text_verb.is_empty()
+            && let Some(v) = group.iter().position(|(w, ..)| base(w) == cfg.text_verb)
+        {
             let sub = group[v + 1..].iter().map(|(w, ..)| w.as_str()).find(|w| cfg.text_subs.iter().any(|s| s == w) || *w == "api");
             if sub.is_some_and(|s| s != "api") {
                 let mut k = v + 1;
                 while k < group.len() {
                     let w = group[k].0.clone();
                     if cfg.text_opts.contains(&w) {
-                        if let Some(val) = group.get_mut(k + 1) && !val.1 && !val.0.is_empty() {
+                        if let Some(val) = group.get_mut(k + 1)
+                            && !val.1
+                            && !val.0.is_empty()
+                        {
                             val.0.clear();
                             *stripped = true;
                         }
                         k += 2;
                         continue;
                     }
-                    if let Some(o) = cfg.text_opts.iter().find(|o| o.starts_with("--") && w.starts_with(&format!("{o}="))) && !group[k].1 && w.len() > o.len() + 1 {
+                    if let Some(o) = cfg.text_opts.iter().find(|o| o.starts_with("--") && w.starts_with(&format!("{o}=")))
+                        && !group[k].1
+                        && w.len() > o.len() + 1
+                    {
                         group[k].0 = format!("{o}=");
                         *stripped = true;
                     }

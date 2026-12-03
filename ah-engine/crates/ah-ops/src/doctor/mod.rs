@@ -379,15 +379,24 @@ fn apply_fix(fix: &Fix, dry: bool, root: Option<&Path>) -> (&'static str, Result
         }
         Fix::Unquarantine(p) => {
             let msg = defaults::render("doctor_msg.fix_quarantine", &[("path", &p.display())]);
-            (defaults::raw("doctor.fix_ids").str_field("quarantine"), if dry { Ok(msg) } else { facts::clear_quarantine(p).map(|()| msg).map_err(|e| e.to_string()) })
+            (
+                defaults::raw("doctor.fix_ids").str_field("quarantine"),
+                if dry { Ok(msg) } else { facts::clear_quarantine(p).map(|()| msg).map_err(|e| e.to_string()) },
+            )
         }
         Fix::Mkdir(p) => {
             let msg = defaults::render("doctor_msg.fix_mkdir", &[("dir", &p.display())]);
-            (defaults::raw("doctor.fix_ids").str_field("mkdir"), if dry { Ok(msg) } else { crate::limits::ensure_private_dir(p).map(|()| msg).map_err(|e| e.to_string()) })
+            (
+                defaults::raw("doctor.fix_ids").str_field("mkdir"),
+                if dry { Ok(msg) } else { crate::limits::ensure_private_dir(p).map(|()| msg).map_err(|e| e.to_string()) },
+            )
         }
         Fix::Private(p) => {
             let msg = defaults::render("doctor_msg.fix_private", &[("dir", &p.display())]);
-            (defaults::raw("doctor.fix_ids").str_field("private"), if dry { Ok(msg) } else { crate::limits::ensure_private_dir(p).map(|()| msg).map_err(|e| e.to_string()) })
+            (
+                defaults::raw("doctor.fix_ids").str_field("private"),
+                if dry { Ok(msg) } else { crate::limits::ensure_private_dir(p).map(|()| msg).map_err(|e| e.to_string()) },
+            )
         }
         Fix::Heal => {
             let id = defaults::raw("doctor.fix_ids").str_field("heal");
@@ -550,7 +559,7 @@ pub fn run_doctor(p: &Parsed) -> i32 {
     } else {
         doc.warnl(defaults::text("doctor_msg.no_plugin_root").to_string());
     }
-    runtime::daemon_section(&mut doc);
+    runtime::daemon_section(&mut doc, &ctx.home, root_path);
     let engine_usable = install::section(&mut doc, &mut fixes, &ctx, root_path, &host) || path_engine(&mut doc, &ctx);
     runtime::state_section(&mut doc, &mut fixes, uid);
     let state = ctx.env.get(defaults::env_name("dir")).filter(|dir| !dir.is_empty()).map(PathBuf::from)
