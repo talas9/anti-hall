@@ -25,19 +25,27 @@ doc = "Environment variables whose presence marks the caller as an agent (Claude
 value = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CODEX_COMPANION_SESSION_ID", "CODEX_SANDBOX", "CODEX_THREAD_ID", "CODEX_MANAGED_BY_NPM", "DEVSWARM_AI_AGENT", "AI_AGENT"]
 
 [mesh_identity.agent_ancestor_names]
-doc = "Executable names of an agent harness (Claude Code, Codex), matched against the basename of an ancestor's resolved path, its exec path (the path it was started through, before symlinks) and its first `agent_ancestor_argv_count` arguments. A caller with an agent ancestor (by name, `agent_ancestor_path_patterns` or `agent_ancestor_team_ids`) is an agent, whatever its environment says (`env -i` strips the markers, not the parentage): it is refused when it declares an identity, and the owner-verb lock holds. The owner's room server is not under one. A name alone misses a native Claude install, whose resolved executable is named after its version (#1165)."
+doc = "Executable names of an agent harness (Claude Code, Codex), matched against the basename of an ancestor's resolved path, its exec path (the path it was started through, before symlinks) and argv[0]. A caller with an agent ancestor (by name, `agent_ancestor_path_patterns` or `agent_ancestor_signing_ids`) is an agent, whatever its environment says (`env -i` strips the markers, not the parentage): it is refused when it declares an identity, and the owner-verb lock holds. A name alone misses a native Claude install, whose resolved executable is named after its version (#1165)."
 value = ["claude", "codex"]
 
 [mesh_identity.agent_ancestor_path_patterns]
 doc = "Substrings of an agent harness's install path, matched against an ancestor's resolved path, exec path and first `agent_ancestor_argv_count` arguments: the native Claude install's versions directory (`~/.local/share/claude/versions/<version>`), and the npm packages of Claude Code and Codex (run as `node <package>/...`, so only the script argument names them)."
 value = ["/claude/versions/", "/@anthropic-ai/claude-code/", "/@openai/codex/"]
 
-[mesh_identity.agent_ancestor_team_ids]
-doc = "Code-signing Team IDs of agent harness binaries (macOS: read from the kernel for the running process, so neither a rename nor a symlink changes it): Anthropic (Claude Code) and OpenAI (Codex)."
-value = ["Q6L2SF6YDW", "2DC432GLL2"]
+[mesh_identity.agent_ancestor_signing_ids]
+doc = "Allowed signing identifiers per Team ID, both read from the running process with csops. Claude Desktop shares Anthropic's team but has a different identifier and does not match. Codex verified live with codesign -dv on the Homebrew 0.172.0 binary."
+value = { Q6L2SF6YDW = ["com.anthropic.claude-code"], "2DC432GLL2" = ["codex"] }
+
+[mesh_identity.agent_ancestor_cs_op_identity]
+doc = "CS_OPS_IDENTITY from Apple's xnu bsd/sys/codesign.h (11, get codesign identity). Current Xcode SDK omits codesign.h; verified against apple-oss-distributions/xnu."
+value = 11
+
+[mesh_identity.agent_ancestor_cs_header_bytes]
+doc = "csops CS_OPS_TEAMID and CS_OPS_IDENTITY blob header size in bytes: two 32-bit fields (magic and big-endian length) precede the NUL-terminated value."
+value = 8
 
 [mesh_identity.agent_ancestor_argv_count]
-doc = "How many of an ancestor's first arguments are matched against `agent_ancestor_names` and `agent_ancestor_path_patterns` (2: the program and, for a `node` or other interpreter, its script)."
+doc = "How many of an ancestor's first arguments are read. Only argv[0] matches agent_ancestor_names; later arguments match agent_ancestor_path_patterns only (2: the program and, for a `node` or other interpreter, its script)."
 value = 2
 min = 1
 max = 8
@@ -47,13 +55,13 @@ doc = "The macOS `csops` operation that returns a process's code-signing Team ID
 value = 14
 
 [mesh_identity.agent_ancestor_cs_buf]
-doc = "The buffer size, in bytes, for the `csops` Team ID read (an 8-byte header and the NUL-terminated id)."
+doc = "The buffer size, in bytes, for each csops signing value read (agent_ancestor_cs_header_bytes plus the NUL-terminated value)."
 value = 256
 min = 32
 max = 4096
 
 [mesh_identity.agent_ancestor_depth]
-doc = "How many parent processes up the caller's ancestry are checked for an agent harness (`agent_ancestor_names`, `agent_ancestor_path_patterns`, `agent_ancestor_team_ids`)."
+doc = "How many parent processes up the caller's ancestry are checked for an agent harness (`agent_ancestor_names`, `agent_ancestor_path_patterns`, `agent_ancestor_signing_ids`). Exhaustion before init/launchd is Unknown and counts as an agent. Reparenting to launchd escapes ancestry (V15, #1141); env -i alone no longer makes an agent look human."
 value = 16
 min = 1
 max = 64

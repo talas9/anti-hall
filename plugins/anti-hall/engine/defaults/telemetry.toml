@@ -985,3 +985,7 @@ value = { kind = "counter", unit = "advisories", labels = ["category"] }
 [metric.token_usage_unresolved]
 doc = "Roster token totals displayed as unknown because their transcript or usage sample could not be verified (devswarm.tokenUnknown)."
 value = { kind = "counter", unit = "readings", labels = [] }
+
+[metric.agent_ancestry_unknown]
+doc = "Fail-closed ancestry decisions, by reason: depth, unreadable, reused, vanished. Each incomplete walk increments exactly one reason."
+value = { kind = "counter", unit = "walks", labels = ["reason"] }

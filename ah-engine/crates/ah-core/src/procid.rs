@@ -120,19 +120,77 @@ pub struct Probe {
     pub argv: Vec<String>,
     /// The code-signing Team ID the kernel holds for the running process (macOS only).
     pub team: Option<String>,
+    /// The signing identifier held by the kernel (macOS only).
+    pub signing_id: Option<String>,
 }
 
-/// Whether one process is an agent harness: any of its path, exec path or first arguments has a basename in
-/// `mesh_identity.agent_ancestor_names` or contains a `mesh_identity.agent_ancestor_path_patterns` entry, or its code-signing Team ID
-/// is in `mesh_identity.agent_ancestor_team_ids`. A basename alone is not enough: a native install's executable is named after its
-/// version (#1165).
-pub fn is_agent_process(p: &Probe) -> bool {
+/// Evidence that an ancestor is an agent harness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentEvidence {
+    /// Both the signing team and identifier are allowlisted.
+    Signed,
+    /// The resolved executable or exec path matches.
+    Path,
+    /// The program argument or an interpreter's script path matches.
+    Argv,
+}
+
+/// Why ancestry could not establish that the caller is human.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnknownReason {
+    /// The configured hop limit was reached before init/launchd.
+    Depth,
+    /// An existing ancestor's executable and arguments could not be read.
+    Unreadable,
+    /// A generation changed or the parent started after its child.
+    Reused,
+    /// Process information disappeared during the walk.
+    Vanished,
+}
+
+/// The ancestry verdict. Uncertainty denies agent-only identity impersonation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Classification {
+    /// An ancestor matched an agent harness.
+    Agent(AgentEvidence),
+    /// A fully readable chain reached init/launchd without matching.
+    NotAgent,
+    /// An incomplete chain cannot establish a human caller.
+    Unknown(UnknownReason),
+}
+
+impl Classification {
+    /// Fail closed when the ancestry cannot be established.
+    pub fn is_agent(self) -> bool {
+        !matches!(self, Self::NotAgent)
+    }
+}
+
+/// Classify one process by executable paths, signing identity, and program/script arguments.
+pub fn classify_process(p: &Probe) -> Classification {
     let names = crate::defaults::list("mesh_identity.agent_ancestor_names");
     let patterns = crate::defaults::list("mesh_identity.agent_ancestor_path_patterns");
-    let teams = crate::defaults::list("mesh_identity.agent_ancestor_team_ids");
     let base = |s: &str| std::path::Path::new(s).file_name().map(|n| n.to_string_lossy().into_owned());
-    let marks = |s: &str| base(s).is_some_and(|b| names.contains(&b.as_str())) || patterns.iter().any(|pat| s.contains(pat));
-    p.path.iter().chain(p.exec_path.iter()).chain(p.argv.iter()).any(|s| marks(s)) || p.team.as_deref().is_some_and(|t| teams.contains(&t))
+    let path_matches = |s: &str| patterns.iter().any(|pat| s.contains(pat));
+    let marks = |s: &str| base(s).is_some_and(|b| names.contains(&b.as_str())) || path_matches(s);
+    let signed =
+        p.team.as_deref().zip(p.signing_id.as_deref()).is_some_and(|(team, id)| {
+            crate::defaults::raw("mesh_identity.agent_ancestor_signing_ids").get(team).is_some_and(|ids| ids.strings().contains(&id))
+        });
+    if signed {
+        Classification::Agent(AgentEvidence::Signed)
+    } else if p.path.iter().chain(p.exec_path.iter()).any(|s| marks(s)) {
+        Classification::Agent(AgentEvidence::Path)
+    } else if p.argv.first().is_some_and(|s| marks(s)) || p.argv.iter().skip(1).any(|s| path_matches(s)) {
+        Classification::Agent(AgentEvidence::Argv)
+    } else {
+        Classification::NotAgent
+    }
+}
+
+/// Whether a process's readable identity matches a configured agent harness.
+pub fn is_agent_process(p: &Probe) -> bool {
+    classify_process(p).is_agent()
 }
 
 /// The live [`Probe`] of `pid`. `None` (the walk then counts it as an agent) when nothing about it can be read: on macOS when its
@@ -148,7 +206,13 @@ pub fn probe(pid: u32) -> Option<Probe> {
     if path.is_none() && exec_path.is_none() && argv.is_empty() {
         return None;
     }
-    Some(Probe { path, exec_path, argv, team: team_id(pid) })
+    Some(Probe {
+        path,
+        exec_path,
+        argv,
+        team: signing_value(pid, "mesh_identity.agent_ancestor_cs_op_teamid"),
+        signing_id: signing_value(pid, "mesh_identity.agent_ancestor_cs_op_identity"),
+    })
 }
 
 /// The exec path and first `mesh_identity.agent_ancestor_argv_count` arguments of `pid` (`KERN_PROCARGS2`); empty when the system
@@ -198,30 +262,30 @@ fn parse_procargs2(buf: &[u8]) -> (Option<String>, Vec<String>) {
     (exec_path, parts.take(n).collect())
 }
 
-/// The code-signing Team ID of the running process `pid` (`csops`, op `mesh_identity.agent_ancestor_cs_op_teamid`). `None` for an
-/// unsigned or platform binary, or when the system will not say.
+/// A signing value held by the kernel for `pid`, using the configured csops operation. Absent when unsigned or unreadable.
 #[cfg(target_os = "macos")]
-fn team_id(pid: u32) -> Option<String> {
+fn signing_value(pid: u32, operation: &str) -> Option<String> {
     unsafe extern "C" {
         fn csops(pid: libc::pid_t, ops: libc::c_uint, useraddr: *mut libc::c_void, usersize: libc::size_t) -> libc::c_int;
     }
     let mut buf = vec![0u8; crate::defaults::num("mesh_identity.agent_ancestor_cs_buf") as usize];
-    let op = crate::defaults::num("mesh_identity.agent_ancestor_cs_op_teamid") as libc::c_uint;
+    let op = crate::defaults::num(operation) as libc::c_uint;
     // SAFETY: `buf` is a live, writable buffer of the length passed; csops writes at most that many bytes.
     let rc = unsafe { csops(pid as libc::pid_t, op, buf.as_mut_ptr().cast(), buf.len()) };
-    // the kernel writes an 8-byte blob header (type, big-endian length) and then the NUL-terminated Team ID
-    let id = (rc == 0).then(|| buf.get(8..)).flatten()?.split(|b| *b == 0).next()?;
+    // The kernel writes a blob header, followed by a NUL-terminated signing value.
+    let header = crate::defaults::num("mesh_identity.agent_ancestor_cs_header_bytes") as usize;
+    let id = (rc == 0).then(|| buf.get(header..)).flatten()?.split(|b| *b == 0).next()?;
     (!id.is_empty()).then(|| String::from_utf8_lossy(id).into_owned())
 }
 
 /// No code-signing identity outside macOS.
 #[cfg(not(target_os = "macos"))]
-fn team_id(_pid: u32) -> Option<String> {
+fn signing_value(_pid: u32, _operation: &str) -> Option<String> {
     None
 }
 
 /// Whether an ancestor process of this one is an agent harness ([`is_agent_process`], at most `mesh_identity.agent_ancestor_depth`
-/// parents up). The environment can be stripped (`env -i`); the parentage cannot. Unit tests run under whatever started them, so an
+/// parents up). `env -i` alone preserves ancestry. Detachment/reparenting to launchd escapes this check (V15, #1141). Tests run under whatever started them, so an
 /// isolated process never reads the real ancestry (tests go through [`walk_ancestry`] / [`has_agent_ancestor`]).
 pub fn agent_ancestor() -> bool {
     !crate::testkit::isolated() && live_agent_ancestor()
@@ -232,28 +296,63 @@ fn live_agent_ancestor() -> bool {
     walk_ancestry(std::process::id(), &bsd, &probe)
 }
 
-/// The ancestry walk from `start`: each hop's parent and start time come from one `info` read, its [`Probe`] is taken, and the start
-/// time is read again. Fail-closed: a hop whose probe is unreadable, or that was replaced by another process while it was probed (pid
-/// reuse), counts as an agent. A hop with no information (gone, or pid 1) ends the walk.
-pub fn walk_ancestry(start: u32, info: &dyn Fn(u32) -> Option<Hop>, probe: &dyn Fn(u32) -> Option<Probe>) -> bool {
-    let Some(mut next) = info(start).map(|h| h.ppid) else { return false };
-    for _ in 0..crate::defaults::num("mesh_identity.agent_ancestor_depth") {
-        if next <= 1 {
-            return false;
-        }
-        let Some(before) = info(next) else { return false };
-        let seen = probe(next);
-        if info(next).is_none_or(|after| after.start != before.start) || seen.as_ref().is_none_or(is_agent_process) {
-            return true;
-        }
-        next = before.ppid;
+/// Walk the caller's ancestry and count each incomplete result by its reason. Reaching pid 1 is legitimate for a terminal or
+/// daemon launched by init/launchd. A detached or reparented process also reaches it: the V15 residual is tracked in #1141.
+pub fn classify_ancestry(start: u32, info: &dyn Fn(u32) -> Option<Hop>, probe: &dyn Fn(u32) -> Option<Probe>) -> Classification {
+    let verdict = walk_classified(start, info, probe);
+    if let Classification::Unknown(reason) = verdict {
+        let label = match reason {
+            UnknownReason::Depth => "depth",
+            UnknownReason::Unreadable => "unreadable",
+            UnknownReason::Reused => "reused",
+            UnknownReason::Vanished => "vanished",
+        };
+        crate::metrics::bump("agent_ancestry_unknown", &[("reason", label)]);
     }
-    false
+    verdict
 }
 
-/// [`walk_ancestry`] over a parent lookup and an executable-path (or name) lookup only.
+fn walk_classified(start: u32, info: &dyn Fn(u32) -> Option<Hop>, probe: &dyn Fn(u32) -> Option<Probe>) -> Classification {
+    let Some(mut child) = info(start) else { return Classification::Unknown(UnknownReason::Vanished) };
+    for _ in 0..crate::defaults::num("mesh_identity.agent_ancestor_depth") {
+        let next = child.ppid;
+        if next == 1 {
+            return Classification::NotAgent;
+        }
+        if next == 0 {
+            return Classification::Unknown(UnknownReason::Vanished);
+        }
+        let Some(before) = info(next) else { return Classification::Unknown(UnknownReason::Vanished) };
+        if before.start > child.start {
+            return Classification::Unknown(UnknownReason::Reused);
+        }
+        let seen = probe(next);
+        let Some(after) = info(next) else { return Classification::Unknown(UnknownReason::Vanished) };
+        if after.start != before.start {
+            return Classification::Unknown(UnknownReason::Reused);
+        }
+        let Some(seen) = seen else { return Classification::Unknown(UnknownReason::Unreadable) };
+        let verdict = classify_process(&seen);
+        if verdict.is_agent() {
+            return verdict;
+        }
+        child = before;
+    }
+    match child.ppid {
+        1 => Classification::NotAgent,
+        0 => Classification::Unknown(UnknownReason::Vanished),
+        _ => Classification::Unknown(UnknownReason::Depth),
+    }
+}
+
+/// Compatibility wrapper for callers that only need the fail-closed agent decision.
+pub fn walk_ancestry(start: u32, info: &dyn Fn(u32) -> Option<Hop>, probe: &dyn Fn(u32) -> Option<Probe>) -> bool {
+    classify_ancestry(start, info, probe).is_agent()
+}
+
+/// [`walk_ancestry`] over parent and executable-path lookups without generation data.
 pub fn has_agent_ancestor(start: u32, parent: &dyn Fn(u32) -> Option<u32>, name: &dyn Fn(u32) -> Option<String>) -> bool {
-    walk_ancestry(start, &|p| Some(Hop { ppid: parent(p).unwrap_or(0), start: 0 }), &|p| name(p).map(|n| Probe { path: Some(n), ..Probe::default() }))
+    walk_ancestry(start, &|p| parent(p).map(|ppid| Hop { ppid, start: 0 }), &|p| name(p).map(|n| Probe { path: Some(n), ..Probe::default() }))
 }
 
 /// Send `sig` to `pid` only when `verify` (run as late as possible) accepts it; true once delivered. On Linux the process is pinned
@@ -339,8 +438,13 @@ mod tests {
             ..Probe::default()
         };
         assert!(is_agent_process(&npm), "npm Claude: node running the package's script");
-        let signed = Probe { path: Some("/somewhere/renamed".into()), team: Some("Q6L2SF6YDW".into()), ..Probe::default() };
-        assert!(is_agent_process(&signed), "the Anthropic signing team, whatever the file is called");
+        let signed = Probe {
+            path: Some("/somewhere/renamed".into()),
+            team: Some("Q6L2SF6YDW".into()),
+            signing_id: Some("com.anthropic.claude-code".into()),
+            ..Probe::default()
+        };
+        assert!(is_agent_process(&signed), "the Claude Code signing identity, whatever the file is called");
         for human in ["/bin/zsh", "/bin/bash", "/usr/bin/login", "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"] {
             assert!(!is_agent_process(&Probe { argv: vec![human.into(), "-l".into()], team: None, ..at(human) }), "{human} is not an agent");
         }
@@ -363,7 +467,15 @@ mod tests {
             70 => Some(Hop { ppid: 1, start: 2 }),
             _ => None,
         };
-        let native = |p: u32| Some(at(if p == 80 { "/Users/u/.local/share/claude/versions/2.1.335" } else if p == 90 { "/bin/zsh" } else { "/bin/launchd-child" }));
+        let native = |p: u32| {
+            Some(at(if p == 80 {
+                "/Users/u/.local/share/claude/versions/2.1.335"
+            } else if p == 90 {
+                "/bin/zsh"
+            } else {
+                "/bin/launchd-child"
+            }))
+        };
         assert!(walk_ancestry(100, &hop, &native));
         let clean = |p: u32| Some(at(if p == 80 { "/bin/zsh" } else { "/usr/bin/login" }));
         assert!(!walk_ancestry(100, &hop, &clean), "a terminal chain is human");
@@ -380,7 +492,86 @@ mod tests {
             hop(p).map(|h| if p == 80 { Hop { start: flips.get(), ..h } } else { h })
         };
         assert!(walk_ancestry(100, &reused, &clean), "a hop whose start time changed while probed counts as an agent");
-        assert!(!walk_ancestry(100, &|_| None, &native), "no information about the caller ends the walk");
+        assert_eq!(classify_ancestry(100, &|_| None, &native), Classification::Unknown(UnknownReason::Vanished));
+    }
+
+    #[test]
+    fn signing_requires_both_team_and_cli_identifier() {
+        crate::defaults::init().unwrap();
+        for (team, id) in [("Q6L2SF6YDW", "com.anthropic.claude-code"), ("2DC432GLL2", "codex")] {
+            let signed = Probe { team: Some(team.into()), signing_id: Some(id.into()), ..at("/renamed/program") };
+            assert_eq!(classify_process(&signed), Classification::Agent(AgentEvidence::Signed));
+        }
+        for (team, id) in [
+            ("Q6L2SF6YDW", Some("com.anthropic.claudefordesktop")),
+            ("Q6L2SF6YDW", None),
+            ("2DC432GLL2", Some("com.openai.desktop")),
+            ("other-team", Some("com.anthropic.claude-code")),
+        ] {
+            let other = Probe { team: Some(team.into()), signing_id: id.map(str::to_string), ..at("/renamed/program") };
+            assert_eq!(classify_process(&other), Classification::NotAgent, "{team} {id:?}");
+        }
+    }
+
+    #[test]
+    fn an_argument_basename_does_not_name_the_program() {
+        crate::defaults::init().unwrap();
+        for (program, argument) in [("ssh", "codex"), ("nvim", "/Users/u/notes/claude")] {
+            let p = Probe { argv: vec![program.into(), argument.into()], ..at(&format!("/usr/bin/{program}")) };
+            assert_eq!(classify_process(&p), Classification::NotAgent);
+        }
+        let script = Probe { argv: vec!["node".into(), "/x/@openai/codex/bin/codex.js".into()], ..at("/usr/bin/node") };
+        assert_eq!(classify_process(&script), Classification::Agent(AgentEvidence::Argv));
+    }
+
+    #[test]
+    fn depth_exhaustion_and_vanished_hops_fail_closed() {
+        crate::defaults::init().unwrap();
+        crate::metrics::reset_this_thread();
+        assert!(crate::metrics::is_registered("agent_ancestry_unknown"));
+        let depth = crate::defaults::num("mesh_identity.agent_ancestor_depth") as u32;
+        let clean = |_: u32| Some(at("/bin/zsh"));
+        let reads = std::cell::Cell::new(0u32);
+        let deeper = |p: u32| {
+            reads.set(reads.get().max(p));
+            Some(Hop { ppid: p + 1, start: 0 })
+        };
+        let verdict = classify_ancestry(2, &deeper, &clean);
+        assert_eq!(verdict, Classification::Unknown(UnknownReason::Depth));
+        assert!(verdict.is_agent());
+        assert_eq!(reads.get(), depth + 2, "only the configured ancestors are read");
+        let gone = |p: u32| (p == 100).then_some(Hop { ppid: 90, start: 5 });
+        assert_eq!(classify_ancestry(100, &gone, &clean), Classification::Unknown(UnknownReason::Vanished));
+        assert!(walk_ancestry(100, &gone, &clean));
+        let vanishes_after_probe = std::cell::Cell::new(false);
+        let gone_after = |p: u32| match p {
+            100 => Some(Hop { ppid: 90, start: 5 }),
+            90 if !vanishes_after_probe.replace(true) => Some(Hop { ppid: 1, start: 4 }),
+            _ => None,
+        };
+        assert_eq!(classify_ancestry(100, &gone_after, &clean), Classification::Unknown(UnknownReason::Vanished));
+        let unreadable = |p: u32| Some(Hop { ppid: if p == 100 { 90 } else { 1 }, start: 0 });
+        assert_eq!(classify_ancestry(100, &unreadable, &|_| None), Classification::Unknown(UnknownReason::Unreadable));
+        assert_eq!(crate::metrics::bumped_on_this_thread("agent_ancestry_unknown", &[("reason", "depth")]), 1);
+        assert_eq!(crate::metrics::bumped_on_this_thread("agent_ancestry_unknown", &[("reason", "vanished")]), 3);
+        assert_eq!(crate::metrics::bumped_on_this_thread("agent_ancestry_unknown", &[("reason", "unreadable")]), 1);
+    }
+
+    #[test]
+    fn a_parent_must_not_start_after_its_child_and_pid_one_is_human() {
+        crate::defaults::init().unwrap();
+        crate::metrics::reset_this_thread();
+        let clean = |_: u32| Some(at("/bin/zsh"));
+        let newer = |p: u32| Some(Hop { ppid: if p == 100 { 90 } else { 1 }, start: if p == 100 { 5 } else { 6 } });
+        assert_eq!(classify_ancestry(100, &newer, &clean), Classification::Unknown(UnknownReason::Reused));
+        assert_eq!(crate::metrics::bumped_on_this_thread("agent_ancestry_unknown", &[("reason", "reused")]), 1);
+        let root = |_: u32| Some(Hop { ppid: 1, start: 5 });
+        assert_eq!(classify_ancestry(100, &root, &clean), Classification::NotAgent);
+        let no_parent = |_: u32| Some(Hop { ppid: 0, start: 5 });
+        assert_eq!(classify_ancestry(100, &no_parent, &clean), Classification::Unknown(UnknownReason::Vanished));
+        let depth = crate::defaults::num("mesh_identity.agent_ancestor_depth") as u32;
+        let exact = |p: u32| Some(Hop { ppid: if p == depth + 2 { 1 } else { p + 1 }, start: 0 });
+        assert_eq!(classify_ancestry(2, &exact, &clean), Classification::NotAgent, "pid1 at the depth boundary is conclusive");
     }
 
     /// Opt-in live proof (#1165): run from an agent session (`cargo test -p ah-core -- --ignored procid::tests::live_env_i`), it
@@ -400,7 +591,12 @@ mod tests {
             .args(["--ignored", "--exact", "procid::tests::live_env_i_child", "--nocapture", "--test-threads=1"])
             .output()
             .unwrap();
-        assert!(out.status.success(), "the env -i child was not detected as an agent:\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "the env -i child was not detected as an agent:\n{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     /// The child of [`live_env_i_caller_under_an_agent_is_an_agent`]; ignored so a plain run never reaches it.
