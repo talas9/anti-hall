@@ -9,7 +9,7 @@ Every rule the engine enforces, with what, why and what to do instead.
 
 ## Rules the engine enforces
 
-Generated from the same config the engine reads. Tier: essential rules are also in the session-start digest.
+Essential rules appear in the session-start digest. The setting beside each tier controls the rule.
 
 - `waste.msg` (skill): idle waste: ~... tokens saved in ... min by ... rules (level .../...). Instead: end turns that have no new state; delete a cron only when nothing is running (no agent, no background job): a fallback wake cron stays while agents run.
 - `silent_nudge.msg` (skill): ... of your own ... have gone silent past the ...m threshold: ....... Why: Advisory only; nothing was auto-killed. Instead: check the silent agents for progress.
@@ -19,8 +19,8 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `broad_kill.lookup` (skill): `...` is blocked: it kills whatever a name or port lookup returns, not a process you started.
 - `burn.msg` (skill): this tool call is paused after work with no recorded outcome. Why: Tokens spent with nothing to show for them are wasted budget; running agents in parallel is fine. Instead: save a report of the outcome and stop.
 - `burn.waste` (skill): this tool call is paused after repeated work with no outcome.
-- `claim_evidence.claim` (skill, switch `guards.claimEvidence`): "..." (...) has no matching check run this turn. Instead: run the check and show its result, or say it was not verified.
-- `claim_evidence.pushed` (skill, switch `guards.claimEvidence`): pushed this turn, then called done, but CI and merge state were never checked. Instead: check the run (gh run list, gh pr checks), or report it as pushed, not done.
+- `claim_evidence.claim` (skill, `guards.claimEvidence`): "..." (...) has no matching check run this turn. Instead: run the check and show its result, or say it was not verified.
+- `claim_evidence.pushed` (skill, `guards.claimEvidence`): pushed this turn, then called done, but CI and merge state were never checked. Instead: check the run (gh run list, gh pr checks), or report it as pushed, not done.
 - `codex_handover.avail_note` (skill): Codex unavailable until ... (...). Instead: route correctness review to ... until then.
 - `codex_handover.avail` (skill): Codex binary detected on PATH (per a SessionStart PATH probe). Why: Necessary, not sufficient: it does not prove Codex is authenticated or working, only that a spawn is worth trying. If a Codex spawn returns null, take the Opus or Fable fallback. Instead: use Codex for correctness review.
 - `codex_handover.neg` (skill): No session handover found under .anti-hall/handovers/. Why: If one was written this session, it may be in the wrong location. Instead: the handover skill writes under .anti-hall/handovers/; check there.
@@ -49,8 +49,8 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `ctxbudget.ah_backstop` (skill): context is ~...%, past the post-handover budget. Instead: refresh the handover with ....
 - `ctxbudget.ca` (skill): your reply recommends compacting ("...") but .... Why: "No background agents running" is not enough; only the auto-handover threshold directive (or genuinely high context) justifies a SAFE TO COMPACT line. Instead: retract the compact advice and continue.
 - `ctxbudget.hb` (skill): your reply declares ready to compact/restart ("...") but the handover is not consolidated: .... Why: A restart-ready declaration needs a consolidated task list and memory index, or the next session inherits clutter. Instead: consolidate the task list and the MEMORY.md index within the budgets (handover skill, step 3), then declare again.
-- `devswarm_role.pg_warning` (skill, switch `devswarm.childRole`): workspace status needs attention. Instead: review the workspace status instructions.
-- `disk_watch.msg` (skill, switch `diskWatch.enabled`): Low disk space: .... Why: A full disk fails builds and writes. Instead: Free space before starting more builds, clones or worktrees; nothing was deleted.......
+- `devswarm_role.pg_warning` (skill, `devswarm.childRole`): workspace status needs attention. Instead: review the workspace status instructions.
+- `disk_watch.msg` (skill, `diskWatch.enabled`): Low disk space: .... Why: A full disk fails builds and writes. Instead: Free space before starting more builds, clones or worktrees; nothing was deleted.......
 - `git.launcher` (skill): a write to the managed launcher folder was stopped. Why: anti-hall manages those files itself; overwriting one could run unwanted code under a trusted name. Instead: leave the launcher folder unchanged.
 - `git.reused_message` (skill): reused commit message has an AI co-author line. Why: Commits in this setup carry no AI co-author line, even when the message is reused. Instead: remove the credit and use an explicit commit message.
 - `git.gh_credit` (skill): PR, issue or release text has an AI credit line. Why: Pull requests and issues in this setup carry no AI credit. Instead: remove the credit line and retry.
@@ -59,12 +59,12 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `git.runner_no_subcommand` (skill): a runner hides the git subcommand beside an unsafe flag. Why: ... supplies the subcommand later, so it could be a push with that flag. Instead: run git directly with explicit arguments.
 - `git.runner_push` (skill): a runner could hide a force-push argument. Why: ... adds words to the command, so a hidden --force can't be ruled out. Instead: run git push directly with explicit arguments.
 - `git.find_push` (skill): find could supply hidden force-push arguments. Why: find fills in the arguments, so a force push (`+ref`) can't be ruled out. Instead: run git push directly with explicit arguments.
-- `git.handover` (essential, switch `safety.gitGuard, guards.handoverCommitGuard`): this commit includes a private session handover. Why: Handovers are private session notes and are never committed. Instead: unstage the handover before committing.
-- `git.force_push` (essential, switch `safety.gitGuard`): a force push was stopped. Why: Rewriting published history should be a deliberate human decision. Instead: push without rewriting published history.
+- `git.handover` (essential, `safety.gitGuard, guards.handoverCommitGuard`): this commit includes a private session handover. Why: Handovers are private session notes and are never committed. Instead: unstage the handover before committing.
+- `git.force_push` (essential, `safety.gitGuard`): a force push was stopped. Why: Rewriting published history should be a deliberate human decision. Instead: push without rewriting published history.
 - `git.delete_ref` (skill): remote branch or tag deletion was stopped. Why: Deleting published refs needs the owner's explicit OK. Instead: get the owner’s approval for this exact deletion.
 - `git.push_cmdsubst` (skill): command substitution could hide a force-push flag. Why: It could hide a --force flag from the check. Instead: use literal arguments for git push.
 - `git.trailer_remap` (skill): a trailer setting adds AI credit. Why: Commits in this setup carry no AI co-author line. Instead: remove the trailer setting and commit again.
-- `git.commit_credit` (essential, switch `safety.gitGuard`): commit has an AI co-author line. Why: Commits in this setup carry no AI co-author line. Instead: remove the Co-Authored-By line and commit again.
+- `git.commit_credit` (essential, `safety.gitGuard`): commit has an AI co-author line. Why: Commits in this setup carry no AI co-author line. Instead: remove the Co-Authored-By line and commit again.
 - `git.commit_file_credit` (skill): commit message file has an AI co-author line. Why: Commits in this setup carry no AI co-author line. Instead: remove the Co-Authored-By line and commit again.
 - `git.gh_jev` (skill): PR, issue or release text credits an AI assistant. Why: Pull requests and issues in this setup carry no AI credit. Instead: remove the AI credit and retry.
 - `git.commit_jev` (skill): commit message credits an AI assistant. Why: Commits in this setup carry no AI co-author line. Instead: remove the AI credit and commit again.
@@ -80,32 +80,32 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `git.script_credit` (skill): this call runs ..., whose line ... carries an AI credit line. Why: The script would commit or publish that line before any check saw the stored message. Instead: remove the credit line from ... and run it again; credit lines never go into commits, pushes or PR text.
 - `git_audit.credit` (skill): the commit(s) just written carry AI credit (...). Why: Commits carry no AI credit; git stored it though the command text did not show it. Instead: remove the credit before pushing: git commit --amend for the last commit, or git rebase -i ...^ and reword.
 - `git_audit.published` (skill): the commit(s) just written carry AI credit (...) and are already on a remote (...). Why: Commits carry no AI credit. It is published: an amend or new commit leaves it in the remote's history; rewriting that is the owner's decision. Instead: stop: do not push to ... again or amend or rebase these commits. Report the hashes (...) and refs (...) to the owner and wait for their decision. Commit without credit from now on.
-- `edit_guard.msg` (essential, switch `safety.editGuard`): ... is not allowed: the ... does not edit files directly.
+- `edit_guard.msg` (essential, `safety.editGuard`): ... is not allowed: the ... does not edit files directly.
 - `edit_guard.self_edit` (skill): ... on .anti-hall/edit-allow.json is not allowed. Why: That file decides which files the main thread may edit, so it never edits it. Instead: ask the user to update and re-trust the edit allowlist.
 - `edit_guard.outside` (skill): ... on a handover file outside the project is not allowed. Why: Handovers live inside the project, where they are found on resume. Instead: write it yourself at ...; no subagent or override is needed.
 - `edit_guard.new` (skill): a new handover must be written at the session path. Why: New handovers belong under .anti-hall/handovers/<date>/<session>/HANDOVER.md. Instead: write it at the session handover path.
 - `edit_guard.patch` (skill): this apply_patch could not be read (...), so its targets can't be checked. Why: Edits in the main thread are checked against the delegation rule. Instead: send a well-formed patch.
-- `api_guard_v1.msg` (essential, switch `guards.apiGuard`): this edit references APIs missing from the installed runtime. Why: These attributes are absent from the real module/object; they look like fabrications. Instead: verify the API names and correct the references.
+- `api_guard_v1.msg` (essential, `guards.apiGuard`): this edit references APIs missing from the installed runtime. Why: These attributes are absent from the real module/object; they look like fabrications. Instead: verify the API names and correct the references.
 - `compact_decl_v1.msg` (skill): new work started after a SAFE TO COMPACT declaration. Why: The declaration must end the turn; new work after it makes the handover stale. Instead: retract the declaration before continuing.
 - `inbox_read_v1.store` (skill): a raw DevSwarm store read was stopped. Why: The store is the write/derive layer; a raw read risks a partial view and a layering violation. Instead: read through the mesh inbox CLI.
 - `handovers.advisory` (skill): ... handover problem(s) and ... day brief(s) out of date in ... Why: Searches for earlier work read these briefs; a malformed or unindexed handover is invisible to them. Instead: run the handover maintenance command.
 - `inference.msg` (skill): your reply states a cause as fact ('...') but no tool output in this session mentions it.
 - `speculation_judge.msg` (skill): your reply states an unchecked claim as fact. Why: Unverified claims read as facts. Instead: verify the claim or label it unverified.
-- `lane_test.policy` (skill, switch `guards.allowTestSuites`): tests are off by owner policy (...): ... Why: The owner chose to verify at deploy, not run tests here. Instead: Build or check syntax, then report the change and that tests were not run.
-- `lane_test.msg` (skill, switch `guards.allowTestSuites`): a helper cannot run this full suite (...): ... Why: Full suites can queue behind a shared build lock and waste budget. Instead: Run a build check or one allowed module test, then report the result. The full suite: integration gate only.
+- `lane_test.policy` (skill, `guards.allowTestSuites`): tests are off by owner policy (...): ... Why: The owner chose to verify at deploy, not run tests here. Instead: Build or check syntax, then report the change and that tests were not run.
+- `lane_test.msg` (skill, `guards.allowTestSuites`): a helper cannot run this full suite (...): ... Why: Full suites can queue behind a shared build lock and waste budget. Instead: Run a build check or one allowed module test, then report the result. The full suite: integration gate only.
 - `queued_wait.bg` (skill): a helper cannot start this build or test in the background: ... Instead: Run the command in the foreground under the shared lock.
 - `queued_wait.sleep` (skill): this wait is too long (...s; limit ...s): ... Instead: Run `timeout ... gh pr checks --watch`, or SendMessage lead "waiting on <X>; wake me when done", then end turn.
 - `queued_wait.loop` (skill): this poll loop waits too long (...s per round; limit ...s): ...
 - `queued_wait.over` (skill): this bounded wait is over the limit (...s; limit ...s): ... Instead: Use ...s or less, or SendMessage lead "waiting on <X>; wake me when done", then end turn.
 - `queued_wait.detach` (skill): this wait detaches work, so the timeout around it bounds nothing: ... Instead: Run the wait attached: `timeout ... gh pr checks --watch`, or SendMessage lead "waiting on <X>; wake me when done".
-- `wide_search.msg` (skill, switch `guards.allowWideSearch`): `...` was stopped: it would scan all of `...`. Why: Scanning a whole disk or home folder takes minutes and can overload this Mac. Instead: search within the project folder.
-- `procwatch.orphans` (skill, switch `procwatch.enabled`): ... processes remain from ended sessions. Why: They keep using ports, CPU and memory after their session ended. Modes: .... Instead: check the process owners before stopping any.
-- `procwatch.stuck` (skill, switch `procwatch.enabled`): ... background agent(s) printed nothing for ...+ minutes: ....... Why: They may be stuck, waiting for input, or finished without reporting, and keep their slot until dealt with. Instead: check each silent agent for progress.
-- `procwatch.broker_leak` (skill, switch `procwatch.enabled`): ... leaked Codex broker tree(s): ....... Why: The tree outlives its Codex job and holds memory and swap. Mode: .... Instead: check that no Codex job runs in that workspace, then run the listed stop command.
-- `idle_sweep.` (skill, switch `guards.idleAgentSweep`): ... finished agent... idle and not ...: ....... Why: ... until it is .... Instead: ... each finished agent you will not reuse.
-- `resource_watch.proc` (skill, switch `resourceWatch.enabled`): pid ... (..., session ...) is using ...; threshold ...
-- `resource_watch.msg` (skill, switch `resourceWatch.enabled`): Resource use is high: .... Why: A runaway process slows every session on this machine and can push it into swap. Instead: check whether the resource use is expected.
-- `speculation_guard.msg` (essential, switch `guards.speculationGuard`): your reply makes an unverified claim ("..."). Why: Unverified claims read as facts. Instead: verify the claim or label it unverified.
+- `wide_search.msg` (skill, `guards.allowWideSearch`): `...` was stopped: it would scan all of `...`. Why: Scanning a whole disk or home folder takes minutes and can overload this Mac. Instead: search within the project folder.
+- `procwatch.orphans` (skill, `procwatch.enabled`): ... processes remain from ended sessions. Why: They keep using ports, CPU and memory after their session ended. Modes: .... Instead: check the process owners before stopping any.
+- `procwatch.stuck` (skill, `procwatch.enabled`): ... background agent(s) printed nothing for ...+ minutes: ....... Why: They may be stuck, waiting for input, or finished without reporting, and keep their slot until dealt with. Instead: check each silent agent for progress.
+- `procwatch.broker_leak` (skill, `procwatch.enabled`): ... leaked Codex broker tree(s): ....... Why: The tree outlives its Codex job and holds memory and swap. Mode: .... Instead: check that no Codex job runs in that workspace, then run the listed stop command.
+- `idle_sweep.` (skill, `guards.idleAgentSweep`): ... finished agent... idle and not ...: ....... Why: ... until it is .... Instead: ... each finished agent you will not reuse.
+- `resource_watch.proc` (skill, `resourceWatch.enabled`): pid ... (..., session ...) is using ...; threshold ...
+- `resource_watch.msg` (skill, `resourceWatch.enabled`): Resource use is high: .... Why: A runaway process slows every session on this machine and can push it into swap. Instead: check whether the resource use is expected.
+- `speculation_guard.msg` (essential, `guards.speculationGuard`): your reply makes an unverified claim ("..."). Why: Unverified claims read as facts. Instead: verify the claim or label it unverified.
 - `speculation_guard.jev` (skill): your reply asserts a cause or outcome without evidence.
 - `output_verify.msg` (skill): command output contains conflicting results. Why: A mixed summary is not a clean pass. Instead: read the full output before reporting the result.
 - `jev_weekly.notice` (skill): ... is ready to switch .... Instead: run /anti-hall:jev.
@@ -121,7 +121,7 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `edit_guard.launcher` (skill): an edit to the managed launcher folder was stopped. Why: anti-hall manages those files itself; overwriting one could run unwanted code under a trusted name. Instead: leave that folder alone.
 - `edit_guard.read_only` (skill): ... is a read-only role: the ... call was stopped. Why: Read-only roles report findings; changing files is the worker's job. Instead: report the finding to the lead and let anti-hall:AH-worker make the change.
 - `edit_guard.cap` (skill): ... of ... lines is over the ...-line limit for the main thread at ...% usage. Why: Usage is near its limit: small edits only. Instead: split the change into edits of ... lines or fewer, or wait for the reset (...).
-- `transcript_protect.write` (skill, switch `guards.transcriptProtect`): that write to a session transcript was stopped: transcripts are append-only for the harness, never the agent. Why: The transcript is the harness's record; an agent write corrupts it. Instead: keep notes in the session's progress file, not in the transcript.
+- `transcript_protect.write` (skill, `guards.transcriptProtect`): that write to a session transcript was stopped: transcripts are append-only for the harness, never the agent. Why: The transcript is the harness's record; an agent write corrupts it. Instead: keep notes in the session's progress file, not in the transcript.
 - `inbox_read.inbox` (skill): reading the raw DevSwarm inbox file directly is blocked. Why: It bypasses the durable cursor, so messages get re-processed or skipped. Instead: read through the mesh inbox CLI.
 - `devswarm_comms.main` (skill): target "main" points back to this session.
 - `devswarm_comms.block` (skill): target "..." belongs to a DevSwarm workspace. Why: Direct Claude remote-agent messaging between a DevSwarm Primary/child and a workspace is prohibited. Instead: send through the DevSwarm mesh.
@@ -131,19 +131,24 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `spawn_ceiling.msg` (skill): ... agents are running (limit ...). Why: More agents rarely add results, and each one costs tokens whether or not it finishes. Instead: wait for a running agent to finish.
 - `spawn_ceiling.cap` (skill): ... agents are running (limit ..., your guards.maxConcurrentAgents cap): ....... Instead: wait for one of them to finish or stop one you no longer need, then spawn. The cap is guards.maxConcurrentAgents (0 turns it off); to lift it now, tell the agent "skip spawn-ceiling".
 - `spawn_usage.soft` (skill): the ... usage limit is at ...% (...). Why: Headroom is getting short; avoid spending tokens that produce no commit, finished step or passing check. Instead: use cheaper models for routine work.
-- `nested_spawn.msg` (essential, switch `guards.allowNestedSpawns`): this agent is a worker and can't start agents of its own. Why: Nested agents hide their cost from the coordinator. Instead: report back to the coordinator if more agents are needed.
-- `task_guard.idle` (essential, switch `guards.taskGuard`): ... open tasks have no agent working on them. Why: Work that could run in parallel is sitting idle. Instead: assign the pending tasks to agents.
+- `nested_spawn.msg` (essential, `guards.allowNestedSpawns`): this agent is a worker and can't start agents of its own. Why: Nested agents hide their cost from the coordinator. Instead: report back to the coordinator if more agents are needed.
+- `task_guard.idle` (essential, `guards.taskGuard`): ... open tasks have no agent working on them. Why: Work that could run in parallel is sitting idle. Instead: assign the pending tasks to agents.
 - `task_guard.generic` (skill): open tasks remain unfinished. Why: Open tasks should not be left behind when the session stops. Instead: finish the pending tasks before stopping.
-- `task_window.format` (skill, switch `guards.taskWindow`): task subject "..." is not `T-<n> [P<0-3>] title`. Instead: give the task a subject of the form `T-<n> [P<0-3>] title` (TaskCreate or TaskUpdate subject).
-- `task_window.dup` (skill, switch `guards.taskWindow`): T-... is already "...". Instead: use a free T-<n> number, or update the task that already has this one.
-- `task_window.full` (skill, switch `guards.taskWindow`): saved to backlog as T-... (... in backlog); active window .../.... Instead: T-... is saved. Do not retry it.
-- `task_window.order` (skill, switch `guards.taskWindow`): T-... [P...] in the backlog outranks T-... [P...]. Instead: The higher-priority task enters the window automatically.
-- `task_window.owner` (skill, switch `guards.taskWindow`): task ... goes in progress with no owner. Instead: TaskUpdate taskId=... status=in_progress owner="..."
-- `task_window.blocked` (skill, switch `guards.taskWindow`): ... blocked tasks are already visible: T-... is saved as blocked and remains visible to preserve its full record. Instead: Keep task ... live and apply the requested blocked update.
-- `task_window.save_failed` (skill, switch `guards.taskWindow`): T-... could not be saved to the backlog store. Instead: keep task ... live and do not delete it; retry the blocked update later.
-- `task_window.drift` (skill, switch `guards.taskWindow`): resumed list: ... saved window task(s) not loaded yet. Instead: TaskCreate subject="..." (load the saved window first)
-- `task_window.import` (skill, switch `guards.taskWindow`): resumed list not imported from .... Instead: TaskCreate its window tasks yourself, or run ... if loaded
-- `task_window.backlog_dup` (skill, switch `guards.taskWindow`): a backlog line already exists (task ...). Instead: TaskUpdate taskId=... with the new backlog subject
+- `task_window.format` (skill, `guards.taskWindow`): task subject "..." is not `T-<n> [P<0-3>] title`. Instead: give the task a subject of the form `T-<n> [P<0-3>] title` (TaskCreate or TaskUpdate subject).
+- `task_window.dup` (skill, `guards.taskWindow`): T-... is already "...". Instead: use a free T-<n> number, or update the task that already has this one.
+- `task_window.full` (skill, `guards.taskWindow`): saved to backlog as T-... (... in backlog); active window .../.... Instead: T-... is saved. Do not retry it.
+- `task_window.full_unsaved` (skill, `guards.taskWindow`): window full (.../...): T-... could not be saved to the backlog. Instead: keep T-... in your own notes and create it again when a window slot frees.
+- `task_window.existing` (skill, `guards.taskWindow`): T-... already has a saved native task record. Instead: Run ... to recover the existing task.
+- `task_window.ranked` (skill, `guards.taskWindow`): T-... is active; ... task(s) saved in backlog after priority ranking. Instead: Work the active tasks in priority order.
+- `task_window.projection_failed` (skill, `guards.taskWindow`): Task store saved; native window update is pending. Run ... to retry. Instead: Run ... to retry the native window update.
+- `task_window.projection_foreign` (skill, `guards.taskWindow`): Task saved locally; the native backlog belongs to another project store. Keep its index and tasks intact. Instead: Use the local task store.
+- `task_window.order` (skill, `guards.taskWindow`): T-... [P...] in the backlog outranks T-... [P...]. Instead: The higher-priority task enters the window automatically.
+- `task_window.owner` (skill, `guards.taskWindow`): task ... goes in progress with no owner. Instead: TaskUpdate taskId=... status=in_progress owner="..."
+- `task_window.blocked` (skill, `guards.taskWindow`): ... blocked tasks are already visible: T-... is saved as blocked and remains visible to preserve its full record. Instead: Keep task ... live and apply the requested blocked update.
+- `task_window.save_failed` (skill, `guards.taskWindow`): T-... could not be saved to the backlog store. Instead: keep task ... live and do not delete it; retry the blocked update later.
+- `task_window.drift` (skill, `guards.taskWindow`): resumed list: ... saved window task(s) not loaded yet. Instead: TaskCreate subject="..." (load the saved window first)
+- `task_window.import` (skill, `guards.taskWindow`): resumed list not imported from .... Instead: TaskCreate its window tasks yourself, or run ... if loaded
+- `task_window.backlog_dup` (skill, `guards.taskWindow`): a backlog line already exists (task ...). Instead: TaskUpdate taskId=... with the new backlog subject
 - `cache_wait.bash` (skill): this call waits ..., past the ...s cache limit: .... Instead: split the wait into parts of ...s or less and re-issue until done.
 - `cache_wait.tool` (skill): ... waits ... in one call, past the ...s cache limit. Instead: lower the deadline to ...s or less and re-issue until done.
 - `edit_guard.foreign` (skill): ... of a new handover outside .anti-hall/handovers/ is not allowed. Why: Handovers live under .anti-hall/handovers/<date>/<session>/, where resume and the index find them; no other folder is read. Instead: write it yourself at ....
@@ -151,13 +156,13 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `tasklist_guard.reset` (skill): the task list was lost during session restore. Why: The old tasks are gone, not finished. Instead: restore the open tasks, then stop again.
 - `rules_json.rm_rf_root` (essential): `rm -rf` on / or the home directory. Why: Deleting data cannot be undone and needs the owner's explicit confirmation. Instead: confirm with the owner before deleting data, and delete only the exact paths you created.
 - `write.no_heredoc` (essential): a file written through a Bash heredoc. Why: The guards scan the heredoc body as shell, so file content gets blocked or misread. Instead: write the file with the Write or Edit tool, history-ledger entries included.
-- `tasklist_guard.no_tasks` (essential, switch `guards.tasklistGuard`): ... files changed but no tasks tracked. Why: Work this size needs a task list and a progress file.
+- `tasklist_guard.no_tasks` (essential, `guards.tasklistGuard`): ... files changed but no tasks tracked. Why: Work this size needs a task list and a progress file.
 - `tasklist_guard.stalled` (skill): ... tasks are marked in progress with no active agent. Why: They are stalled, not running in parallel. Instead: assign an agent to each stalled task.
 - `tasklist_guard.progress` (skill): ... files changed but progress is missing or stale. Why: The progress file must record what was done. Instead: update the progress file, then stop again.
 - `tasklist_guard.reduced` (skill): ... files changed but no work tracked. Why: Untracked work gets lost. Instead: list the open tasks and their status in your reply, priority first.
-- `task_tracker.full` (skill, switch `context.taskTracker`): requests need tracking before work starts.
-- `task_tracker.short` (skill, switch `context.taskTracker`): capture every request as a priority-sorted task; keep statuses current; delegate heavy work; drop nothing.
-- `roles.note_short` (skill, switch `context.roleNoteShort`): a subagent is told its role and where the engine guide is, in one line, not the verb list.
+- `task_tracker.full` (skill, `context.taskTracker`): requests need tracking before work starts.
+- `task_tracker.short` (skill, `context.taskTracker`): capture every request as a priority-sorted task; keep statuses current; delegate heavy work; drop nothing.
+- `roles.note_short` (skill, `context.roleNoteShort`): a subagent is told its role and where the engine guide is, in one line, not the verb list.
 - `task_tracker.primary` (skill): workspace-sized work needs a child workspace. Instead: assign the feature, fix or deploy to a child workspace.
 - `uncommitted.msg` (skill): this edit is paused: ... lines are uncommitted (limit ...). Why: Big unsaved changes are hard to review. Instead: Commit YOUR changes (git add <the files you edited>, then git commit), then continue editing.
 

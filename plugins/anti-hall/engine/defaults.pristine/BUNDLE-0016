@@ -1223,7 +1223,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	139062	f8dfdecc4c902cc6800c0264085ce2a018e8e8b8ee272d9ea33b272afe0d4d4b
+task_guards.toml	139492	d51cea2105c3f18695578972477d28de0a6004d2321c6652bf9087dc4e48a03e
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -3514,6 +3514,10 @@ value = "T-{n} is saved. Do not retry it."
 doc = "Advisory when a higher-priority create takes a window slot and another task moves to backlog; `{n}` the new task, `{k}` the backlog count."
 value = "T-{n} is active; {k} task(s) saved in backlog after priority ranking."
 
+[task_window.instead_ranked]
+doc = "Action for the ranked task-window notice."
+value = "Work the active tasks in priority order."
+
 [task_window.what_existing]
 doc = "Refusal when a confirmed saved task is retried while its native record is archived or missing."
 value = "T-{n} already has a saved native task record."
@@ -3525,6 +3529,10 @@ value = "Run {skill} to recover the existing task."
 [task_window.what_projection_failed]
 doc = "Advisory fallback when projection fails or protected native tasks exceed the cap. All native records remain recoverable and the native list may exceed taskWindowSize until reconciliation succeeds. `{skill}` is the reconciliation skill."
 value = "Task store saved; native window update is pending. Run {skill} to retry."
+
+[task_window.instead_projection_failed]
+doc = "Action for the projection failed task-window notice."
+value = "Run {skill} to retry the native window update."
 
 [task_window.what_full_unsaved]
 doc = "Block: the window is full and the task could NOT be saved to the backlog store (write failed, or the saved row does not read back); `{n}` the task, `{open}` the live window count, `{max}` the window size."
@@ -3617,6 +3625,10 @@ value = "antiHallTaskStore"
 [task_window.what_projection_foreign]
 doc = "Notice when a shared native backlog index belongs to another project's durable store. Local task persistence succeeds, but native projection preserves the other project's records."
 value = "Task saved locally; the native backlog belongs to another project store. Keep its index and tasks intact."
+
+[task_window.instead_projection_foreign]
+doc = "Action for the projection foreign task-window notice."
+value = "Use the local task store."
 
 
 [task_window.native_sid_prefix_chars]
