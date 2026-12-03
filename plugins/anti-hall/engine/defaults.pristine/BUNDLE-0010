@@ -1,0 +1,3050 @@
+AH-PRISTINE	2
+|AH-ENTRY-0
+|AH-ENTRY-0
+lane_waste.toml	44506	4145deb640a7f2be0ad35f2d8de878b90ed8757c7741dfaaca99885bb8de9edb
+# Token-waste guards for subagents (GH #270), PreToolUse on Bash, Claude and Codex, engine-only (no Node twin): lane-test-guard keeps
+# a subagent from running suite-scale tests, queued-wait-guard keeps it from queueing heavy commands in the background and from
+# poll/sleep loops. Both judge SUBAGENTS only (the main session and a workspace child are never blocked). The decision logic is
+# engine/logic/lane-test-guard.js and queued-wait-guard.js over the shared command parser engine/logic/lib/00-core.js (52-lane-waste); every
+# list, pattern, number and text is here (D88).
+
+# ---- shared: the command parser ----------------------------------------------------------------------------
+
+[lane_waste.wrapper_words]
+doc = "Wrapper names recognized by this guard. Their option grammar is shell.wrapper_grammar."
+value = ["sudo", "env", "nohup", "command", "builtin", "exec", "time", "nice", "ionice", "timeout", "stdbuf", "setsid", "coproc", "caffeinate", "lockf", "flock", "taskpolicy"]
+
+[lane_waste.wrappers]
+doc = "Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (nice -n 10 cargo ..., lockf <file> cargo ...)."
+value = { sudo = ["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"], env = ["-u", "-C", "-S"], nohup = [], command = [], builtin = [], exec = ["-a"], time = ["-f", "-o"], nice = ["-n"], ionice = ["-c", "-n", "-p"], timeout = ["-s", "-k", "--signal", "--kill-after"], stdbuf = ["-i", "-o", "-e"], setsid = [], coproc = [], caffeinate = ["-t", "-w"], lockf = ["-t", "-s", "-k"], flock = ["-w", "-E", "-c"], taskpolicy = ["-c", "-b", "-d", "-g", "-p"] }
+
+[lane_waste.wrapper_positional]
+doc = "Per wrapper, how many plain words follow its flags before the command (timeout takes a duration, lockf and flock a lock file)."
+value = { timeout = 1, lockf = 1, flock = 1 }
+
+[lane_waste.prefix_words]
+doc = "Shell keywords and punctuation that can stand before a command in the same simple command (a group, a negation, a loop or branch)."
+value = ["{", "!", "if", "then", "else", "elif", "do", "while", "until", "time"]
+
+[lane_waste.shells]
+doc = "Shell interpreters (and su) whose -c argument is itself a script, so a command inside it still counts."
+value = ["sh", "bash", "zsh", "dash", "ksh", "su"]
+
+[lane_waste.script_flag_re]
+doc = "The flag word that tells a shell its next word is a script (sh -c '...'). Regular expression (Rust syntax)."
+value = '^-[A-Za-z]*c[A-Za-z]*$'
+
+[lane_waste.loop_openers]
+doc = "Shell words that open a loop; a command inside one runs repeatedly."
+value = ["while", "until", "for"]
+
+[lane_waste.poll_openers]
+doc = "Loop openers whose loop runs until a condition holds, so its length is unknown (a poll). A sleep inside one is judged by the loop's bound (a timeout wrapper or the Bash tool timeout); a sleep inside any other loop (a for over a list) is judged by its own length."
+value = ["while", "until"]
+
+[lane_waste.loop_closer]
+doc = "The shell word that closes a loop."
+value = "done"
+
+[lane_waste.group_opener]
+doc = "The shell word that opens a brace group; read only so that `coproc NAME { ...; }` finds the command after the coprocess name."
+value = "{"
+
+[lane_waste.coproc_words]
+doc = "Words that start a coprocess (`coproc NAME { ...; }`): the name after the word is not the command. The coprocess itself is a detach word (lane_waste.detach_words)."
+value = ["coproc"]
+
+[lane_waste.detach_words]
+doc = "Words that detach a command when they are the command word or a wrapper word in front of it (never as a substring of a path or argument): nohup, setsid, coproc, disown. Besides these, a lone `&` ending the list element (not `&&`, `&>`, `>&`, `|&`, `2>&1`) and a process substitution `<(` `>(` detach. Only the timeout-wrapped segment is judged (and, inside it, the script of a shell -c or eval); a detached command may outlive its `timeout`, so no timeout counts as a bound (fail closed). Quoted text outside such a script (URLs, grep patterns) is inert."
+value = ["nohup", "setsid", "coproc", "disown"]
+
+[lane_waste.eval_words]
+doc = "Words whose arguments are themselves a script (`eval 'cmd'`): read like `sh -c`, so a command inside still counts."
+value = ["eval"]
+
+[lane_waste.max_depth]
+doc = "How deep the guards follow nested sh -c scripts before they stop looking."
+value = 4
+min = 1
+max = 20
+
+[lane_waste.cmd_max]
+doc = "Characters of the offending command shown in a block message (longer is cut)."
+value = 120
+min = 20
+max = 1000
+
+# ---- lane-test-guard (suite-scale tests) -------------------------------------------------------------------
+
+[lane_test.sw]
+doc = "Default on; off lets a subagent run suite-scale test commands."
+value = { section = "guards", key = "laneTestGuard", type = "boolean", env = "ANTIHALL_LANE_TEST_GUARD", option = "", default = true }
+
+[lane_test.sw_allow_suites]
+doc = "Lets a subagent run test suites. Switch guards.allowTestSuites (default off): on lets a subagent run suite-scale test commands (the lane-test-guard stands aside)."
+value = { section = "guards", key = "allowTestSuites", type = "boolean", env = "ANTIHALL_ALLOW_TEST_SUITES", option = "", default = false }
+
+[lane_test.sw_policy]
+doc = "Test policy for subagents. Setting guards.testPolicy (none, targeted or suites; default targeted): none blocks EVERY test-runner command from a subagent, targeted blocks only suite-scale runs (the original behaviour), suites lets every test run."
+value = { section = "guards", key = "testPolicy", env = "ANTIHALL_TEST_POLICY", aliases = [], option = "", default = "targeted", values = ["none", "targeted", "suites"] }
+
+[lane_test.sw_policy_main]
+doc = "On makes testPolicy none apply to the main session too (default off)."
+value = { section = "guards", key = "testPolicyMainThread", type = "boolean", env = "ANTIHALL_TEST_POLICY_MAIN", option = "", default = false }
+
+[lane_test.policy_none]
+doc = "The testPolicy value under which every test-runner command is blocked."
+value = "none"
+
+[lane_test.policy_suites]
+doc = "The testPolicy value under which every test run is allowed (the suite check stands aside)."
+value = "suites"
+
+[lane_test.policy_runners]
+doc = "Every test-runner command, one row per runner, judged only under guards.testPolicy none: `re` is a regular expression (Rust syntax) matched against the command words joined by a space (wrapper words already removed, so env prefixes, cd, pipes and compound commands are handled by the shared parser); `label` names the runner in the block message."
+value = [
+  { label = "cargo test", re = '^(?:\S*/)?cargo\s(?:\+\S+\s)?(?:test|t)(?:\s|$)' },
+  { label = "cargo nextest", re = '^(?:\S*/)?(?:cargo\s(?:\+\S+\s)?nextest|cargo-nextest|nextest)(?:\s|$)' },
+  { label = "node --test", re = '^(?:node|nodejs)\s(?:\S+\s)*--test(?:\s|$)' },
+  { label = "npm test", re = '^(?:npm|pnpm|yarn|bun)\s(?:run\s)?(?:test|test:\S+)(?:\s|$)' },
+  { label = "pytest", re = '^(?:python3?\s-m\s)?pytest(?:\s|$)' },
+  { label = "vitest", re = '^(?:(?:npx|bunx|pnpm\sexec|pnpm\sdlx|yarn)\s)?vitest(?:\s|$)' },
+  { label = "jest", re = '^(?:(?:npx|bunx|pnpm\sexec|pnpm\sdlx|yarn)\s)?jest(?:\s|$)' },
+  { label = "go test", re = '^go\stest(?:\s|$)' },
+  { label = "ctest", re = '^ctest(?:\s|$)' },
+  { label = "mvn test", re = '^(?:\S*/)?(?:mvn|mvnw)\s(?:\S+\s)*?test(?:\s|$)' },
+  { label = "gradle test", re = '^(?:\S*/)?(?:gradle|gradlew)\s(?:\S+\s)*?test(?:\s|$)' },
+  { label = "flutter test", re = '^flutter\stest(?:\s|$)' },
+  { label = "dart test", re = '^dart\stest(?:\s|$)' },
+  { label = "swift test", re = '^swift\stest(?:\s|$)' },
+  { label = "test.sh", re = '^(?:\S*/)?test\.sh(?:\s|$)' },
+  { label = "xcodebuild test", re = '^xcodebuild\s(?:\S+\s)*?test(?:\s|$)' },
+]
+
+[lane_test.msg_policy_what]
+doc = "Heading of the block under testPolicy none. Placeholders: {cmd} the command as it was written, {label} the kind of test run."
+value = "tests are off by owner policy ({label}): {cmd}"
+
+[lane_test.msg_policy_why]
+doc = "Why every test run is blocked under testPolicy none."
+value = "The owner chose to verify at deploy, not run tests here."
+
+[lane_test.msg_policy_instead]
+doc = "What to do instead under testPolicy none."
+value = "Build or check syntax, then report the change and that tests were not run."
+
+[lane_test.msg_policy_override]
+doc = "How the user can lift the testPolicy block (shown on the last line)."
+value = "tell the agent \"skip lane-test-guard\""
+
+[lane_test.guard_name]
+doc = "The guard id the lane test guard answers to in skip.json and in its messages."
+value = "lane-test-guard"
+
+[lane_test.summary]
+doc = "One-line description of the lane-test-guard check in the generated reference."
+value = "Keep subagent tests within their lane. PreToolUse on Bash, subagents only: blocks suite-scale test commands (cargo test or nextest without a narrowing filter, --workspace, node --test without a file, test.sh, replay and soak runners) unless guards.allowTestSuites is on; cargo check and a filtered single-module test stay allowed. With guards.testPolicy = none it blocks EVERY test-runner command from a subagent (and the main session when guards.testPolicyMainThread is on)."
+
+[lane_test.cargo_commands]
+doc = "Command names whose first plain word is a cargo subcommand (cargo test, cargo +nightly nextest run)."
+value = ["cargo"]
+
+[lane_test.cargo_test_subcommands]
+doc = "The cargo subcommands that run tests. Without a narrowing filter they run the whole suite."
+value = ["test", "t", "nextest"]
+
+[lane_test.cargo_value_flags]
+doc = "Flags of cargo test and nextest that take the next word as their value (so that word is not a test filter)."
+value = ["-j", "--jobs", "-p", "--package", "--features", "-F", "--target", "--target-dir", "--manifest-path", "--profile", "--config", "-Z", "--color", "--message-format", "--cargo-profile", "--build-jobs", "--test-threads", "--partition", "--retries", "--run-ignored", "--archive-file", "--cargo-quiet", "--exclude", "--skip", "--bin", "--example", "--bench"]
+
+[lane_test.cargo_narrow_flags]
+doc = "Flags that narrow a cargo test run to one named target or expression (the next word names it): --test <integration test file>, -E / --filter-expr <nextest filter expression>, --doc is not narrow."
+value = ["--test", "-E", "--filter-expr"]
+
+[lane_test.cargo_suite_flags]
+doc = "Flags that make a cargo test run suite-scale even with a filter word (every package of the workspace)."
+value = ["--workspace", "--all"]
+
+[lane_test.cargo_toolchain_re]
+doc = "A word between cargo and its subcommand that is a toolchain selector (cargo +nightly test), not the subcommand. Regular expression (Rust syntax)."
+value = '^\+\S+$'
+
+[lane_test.nextest_run_words]
+doc = "Words after nextest that run tests and are not a filter (nextest run); the filter comes after them."
+value = ["run", "r"]
+
+[lane_test.nextest_other_words]
+doc = "Words after nextest that do not run tests (nextest list, nextest archive): the command is not a suite run."
+value = ["list", "archive", "show-config", "self", "help"]
+
+[lane_test.cargo_no_run_flags]
+doc = "Flags that make cargo test only build the test binaries and run nothing: not a suite run."
+value = ["--no-run", "--list", "--help", "-h"]
+
+[lane_test.rules]
+doc = "Non-cargo suite-scale test commands, one row per runner: `re` is a regular expression (Rust syntax) matched against the command words joined by a space (wrapper words already removed); `unless_re` is an optional second expression: when it also matches, the command is narrowed to one file or module and stays allowed; `label` names the runner in the block message; `shared_lock` (default true when absent) says whether the runner queues behind the shared build lock: a row with `shared_lock = false` (node --test, npm/pnpm/yarn/bun test, pytest, flutter test) holds no shared lock, so it is not blocked while lane_test.sw_lock_bound_only is on (#621)."
+value = [
+  { id = "node-test", label = "node --test", shared_lock = false, re = '^(?:node|nodejs)\s(?:\S+\s)*--test(?:\s|$)', unless_re = '\.(?:[cm]?js|ts|mts|cts)(?:\s|$)' },
+  { id = "npm-test", label = "npm test", shared_lock = false, re = '^(?:npm|pnpm|yarn|bun)\s(?:run\s)?(?:test|test:\S+)(?:\s|$)' },
+  { id = "test-sh", label = "test.sh", re = '^(?:\S*/)?test\.sh(?:\s|$)' },
+  { id = "make-test", label = "make test", re = '^make\s(?:\S+\s)*?(?:test|tests|check|gate|replay|soak)(?:\s|$)' },
+  { id = "pytest", label = "pytest", shared_lock = false, re = '^(?:python3?\s-m\s)?pytest(?:\s|$)', unless_re = '(?:\.py|::)\S*(?:\s|$)' },
+  { id = "flutter-test", label = "flutter test", shared_lock = false, re = '^flutter\stest(?:\s|$)', unless_re = '\.dart(?:\s|$)' },
+  { id = "replay-soak", label = "replay or soak runner", re = '^(?:\S*/)?(?:[\w.-]*[-_.])?(?:replay|soak)(?:[-_.][\w.-]*)?(?:\s|$)' },
+]
+
+[lane_test.sw_lock_bound_only]
+doc = "Default on: only a suite runner that queues behind a shared build lock (cargo test or nextest, make test, test.sh, replay and soak runners) is blocked for a subagent; a lock-free runner (a lane_test.rules row with shared_lock = false: node --test, npm/pnpm/yarn/bun test, pytest, flutter test) is allowed. Off blocks every suite-scale runner as before."
+value = { section = "guards", key = "laneTestLockBoundOnly", type = "boolean", env = "ANTIHALL_LANE_TEST_LOCK_BOUND_ONLY", option = "", default = true }
+
+[lane_test.exempt_plugin_prefixes]
+doc = "Plugin prefixes (the part of agent_type before the last colon, case-insensitive) whose agents lane_test.exempt_agent_types may exempt. An agent type with no prefix is judged by its bare name; one carrying any other plugin's prefix is never exempt."
+value = ["anti-hall"]
+
+[lane_test.exempt_agent_types]
+doc = "Agent types (the part after any plugin prefix, case-insensitive) that may run a suite-scale test command: a verifier's whole job is to run a test suite at a commit. The block stays for every other subagent."
+value = ["AH-verifier"]
+
+[lane_test.shared_lock_key]
+doc = "The lane_test.rules field that says whether a runner queues behind the shared build lock."
+value = "shared_lock"
+
+[lane_test.label_shared_lock_yes]
+doc = "Counter label `shared_lock` of a lane-test block on a runner that queues behind the shared build lock."
+value = "true"
+
+[lane_test.label_shared_lock_no]
+doc = "Counter label `shared_lock` of a lane-test block on a lock-free runner (only when lane_test.sw_lock_bound_only is off)."
+value = "false"
+
+[metric.lane_test_block]
+doc = "Suite-scale test runs blocked for a subagent by lane-test-guard, by runner label and whether the runner queues behind the shared build lock (#621)."
+value = { kind = "counter", unit = "blocks", labels = ["label", "shared_lock"] }
+
+[metric.lane_test_lockfree_allowed]
+doc = "Suite-scale runs of a lock-free runner allowed because lane_test.sw_lock_bound_only is on, by runner label (#621)."
+value = { kind = "counter", unit = "calls", labels = ["label"] }
+
+[lane_test.msg_what]
+doc = "Heading of the block. Placeholders: {cmd} the command as it was written, {label} the kind of test run."
+value = "a helper cannot run this full suite ({label}): {cmd}"
+
+[lane_test.msg_why]
+doc = "Why suite runs are blocked for subagents."
+value = "Full suites can queue behind a shared build lock and waste budget."
+
+[lane_test.msg_instead]
+doc = "What to do instead."
+value = "Run a build check or one allowed module test, then report the result. The full suite: integration gate only."
+
+[lane_test.msg_override]
+doc = "How the user can lift the block (shown on the last line)."
+value = "tell the agent \"skip lane-test-guard\""
+
+# ---- queued-wait-guard (background builds and sleep loops) -------------------------------------------------
+
+[queued_wait.sw]
+doc = "Off lets a subagent poll background work with sleep loops."
+value = { section = "guards", key = "queuedWaitGuard", type = "boolean", env = "ANTIHALL_QUEUED_WAIT_GUARD", option = "", default = true }
+
+[queued_wait.guard_name]
+doc = "The guard id the queued-wait guard answers to in skip.json and in its messages."
+value = "queued-wait-guard"
+
+[queued_wait.summary]
+doc = "One-line description of the queued-wait-guard check in the generated reference."
+value = "Block background builds and busy polling. PreToolUse on Bash, subagents only: blocks a build or test command started with run_in_background (run it in the foreground under the lock, where waiting costs nothing) and a sleep or until/while sleep poll loop above the configured seconds."
+
+[queued_wait.heavy_res]
+doc = "Heavy commands: regular expressions (Rust syntax) matched against the command words joined by a space (wrapper words already removed). One of them matching a command started with run_in_background blocks it."
+value = [
+  '^cargo\s(?:\+\S+\s)?(?:build|b|check|c|test|t|nextest|clippy|run|r|bench|doc|install|llvm-cov|miri)(?:\s|$)',
+  '^(?:npm|pnpm|yarn|bun)\s(?:run\s)?(?:build|test|lint|ci|install|i)(?:\s|$)',
+  '^(?:node|nodejs)\s(?:\S+\s)*--test(?:\s|$)',
+  '^(?:\S*/)?(?:test|build|gate|replay|soak)[-_.\w]*\.sh(?:\s|$)',
+  '^make(?:\s|$)',
+  '^(?:xcodebuild|gradle|gradlew|\./gradlew|mvn|flutter\s(?:build|test)|dart\s(?:test|compile)|go\s(?:build|test)|swift\s(?:build|test)|pytest|tox|ctest|cmake\s--build)(?:\s|$)',
+  '^(?:\S*/)?ah-engine\s(?:\S+\s)*?(?:replay|soak)(?:\s|$)',
+]
+
+[queued_wait.sleep_commands]
+doc = "Commands that only wait. Their duration arguments are summed."
+value = ["sleep"]
+
+[queued_wait.sleep_max_s]
+doc = "A plain sleep of more than this many seconds is blocked (the agent is paying to wait; wait on an event or run the command in the foreground)."
+value = 30
+unit = "s"
+min = 1
+max = 3600
+
+[queued_wait.loop_sleep_max_s]
+doc = "A sleep inside a while, until or for loop of more than this many seconds is blocked: a poll loop re-sends the agent's context on every turn it runs."
+value = 5
+unit = "s"
+min = 0
+max = 3600
+
+[queued_wait.duration_unit_s]
+doc = "Seconds per duration suffix of sleep (s, m, h, d); a bare number is seconds."
+value = { s = 1, m = 60, h = 3600, d = 86400 }
+
+[queued_wait.duration_infinity_words]
+doc = "Words `sleep` reads as an endless wait (GNU: inf, infinity; case ignored). They parse as an unbounded duration and are blocked."
+value = ["inf", "infinity"]
+
+[queued_wait.unbounded_label]
+doc = "What the block message shows as the duration when a sleep's duration is unbounded or cannot be read (a variable, a typo, infinity). An unreadable duration is judged as an unbounded wait."
+value = "unbounded"
+
+[queued_wait.bounded_max_s]
+doc = "The longest bounded foreground wait or watch a subagent may run (a wait or watch under an explicit `timeout N`, N at most this). 540 s is under the Bash tool's 600 s timeout ceiling, with a minute of margin for the command's own start and exit; an idle subagent is not woken by a completion notification, so a wait it can finish in the foreground is the only one that keeps its path to the result."
+value = 540
+unit = "s"
+min = 1
+max = 600
+
+[queued_wait.timeout_commands]
+doc = "Wrapper commands that bound the wait of the command after them (`timeout 170 gh pr checks --watch`); their duration word is read as the bound. Options and duration operands are read from shell.wrapper_grammar."
+value = ["timeout"]
+
+[queued_wait.timeout_signal_flags]
+doc = "The `timeout` flags that choose the signal it sends at the limit (-s, --signal)."
+value = ["-s", "--signal"]
+
+[queued_wait.timeout_kill_flags]
+doc = "The `timeout` flags that add a follow-up kill after the limit (-k, --kill-after); with one, even a non-terminating first signal still ends the command, so the timeout bounds it."
+value = ["-k", "--kill-after"]
+
+[queued_wait.kill_after_grace_s]
+doc = "Seconds of `timeout --kill-after` that are margin, not added to the bound of a `timeout` that sends a non-terminating signal (`-s 0 -k 5 540` counts as 540). A larger kill-after counts only its excess: the command lives for the duration plus the kill-after. A kill-after of 0 or one that does not parse adds no escalation, so such a timeout bounds nothing."
+value = 10
+unit = "s"
+min = 0
+max = 60
+
+[queued_wait.timeout_silent_signals]
+doc = "Signals (names without SIG, or numbers) that do not terminate the command: `timeout -s 0` sends nothing, CONT/STOP/TSTP/CHLD/WINCH/URG only resume, suspend or notify. A `timeout` that sends one of them bounds nothing unless it also has --kill-after. Numbers cover Linux and macOS."
+value = ["0", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "CHLD", "CLD", "WINCH", "URG", "16", "17", "18", "19", "20", "21", "22", "23", "28"]
+
+[queued_wait.watch_res]
+doc = "Watch commands that wait for a result: regular expressions (Rust syntax) matched against the command words joined by a space. One of them under a `timeout` above queued_wait.bounded_max_s is blocked; within the limit or without a timeout it is allowed (it ends when the result is in)."
+value = [
+  '^gh\s+pr\s+checks\b.*--watch',
+  '^gh\s+run\s+watch(?:\s|$)',
+]
+
+[queued_wait.bg_field]
+doc = "The Bash tool input field that starts the command in the background."
+value = "run_in_background"
+
+[queued_wait.msg_what_bg]
+doc = "Heading of the block on a background heavy command. Placeholders: {cmd} the command as it was written."
+value = "a helper cannot start this build or test in the background: {cmd}"
+
+[queued_wait.msg_what_sleep]
+doc = "Heading of the block on a long sleep. Placeholders: {cmd} the command as it was written, {secs} its total seconds, {max} the limit."
+value = "this wait is too long ({secs}s; limit {max}s): {cmd}"
+
+[queued_wait.msg_what_detach]
+doc = "Heading of the block on a wait that detaches inside a timeout (the timeout does not bound a detached command). Placeholder: {cmd} the command as it was written."
+value = "this wait detaches work, so the timeout around it bounds nothing: {cmd}"
+
+[queued_wait.msg_what_loop]
+doc = "Heading of the block on a sleep inside a poll loop. Placeholders: {cmd} the command as it was written, {secs} its seconds per round, {max} the limit."
+value = "this poll loop waits too long ({secs}s per round; limit {max}s): {cmd}"
+
+[queued_wait.msg_what_over]
+doc = "Heading of the block on a bounded wait or watch above the limit. Placeholders: {cmd} the command as it was written, {secs} its timeout in seconds, {max} the limit."
+value = "this bounded wait is over the limit ({secs}s; limit {max}s): {cmd}"
+
+[queued_wait.msg_instead_over]
+doc = "What to do instead of a bounded wait above the limit. Placeholders: {max} the part length (cache_wait.split_s)."
+value = "Use {max}s or less, or SendMessage lead \"waiting on <X>; wake me when done\", then end turn."
+
+[queued_wait.msg_why]
+doc = "Why background heavy commands and poll loops are blocked."
+value = "Repeated checks while waiting use the work budget without making progress."
+
+[queued_wait.msg_instead_bg]
+doc = "What to do instead of a background heavy command."
+value = "Run the command in the foreground under the shared lock."
+
+[queued_wait.msg_instead_detach]
+doc = "What to do instead of a wait that detaches inside a timeout. Placeholders: {max} the part length (cache_wait.split_s). Kept under 115 characters so it stays inline."
+value = "Run the wait attached: `timeout {max} gh pr checks --watch`, or SendMessage lead \"waiting on <X>; wake me when done\"."
+
+[queued_wait.msg_instead_sleep]
+doc = "What to do instead of a long sleep or poll loop. Placeholders: {max} the part length (cache_wait.split_s). Kept under 115 characters so it stays inline (longer text is moved to a details file). It never says to simply end the turn: an idle subagent is not woken by a notification."
+value = "Run `timeout {max} gh pr checks --watch`, or SendMessage lead \"waiting on <X>; wake me when done\", then end turn."
+
+[queued_wait.msg_override]
+doc = "How the user can lift the block (shown on the last line)."
+value = "tell the agent \"skip queued-wait-guard\""
+
+# ---- wide-search-guard (whole-disk searches, every agent; GH #174) ----------------------------------------
+# Decision logic: engine/logic/wide-search-guard.js over the shared command parser. Unlike the two guards above it judges the main
+# thread as well as subagents: a find or rg rooted at / or ~ wakes Spotlight and the network volumes and pushed the load to 170 once.
+
+[wide_search.sw_allow]
+doc = "On lets every agent run whole-disk searches (default off)."
+value = { section = "guards", key = "allowWideSearch", type = "boolean", env = "ANTIHALL_ALLOW_WIDE_SEARCH", option = "", default = false }
+
+[wide_search.guard_name]
+doc = "The guard id the wide-search guard answers to in skip.json and in its messages."
+value = "wide-search-guard"
+
+[wide_search.summary]
+doc = "One-line description of the wide-search-guard check in the generated reference."
+value = "Keep searches scoped to a project. PreToolUse on Bash, every agent (subagents and the main thread): blocks a whole-disk search (find, bfs, fd, rg, ag, ack, grep -r, mdfind without -onlyin) rooted at a forbidden root (/, ~, $HOME, /Users, /Volumes, /home), named or implied by a cd or the working directory, unless guards.allowWideSearch is on or the root is in the allow list; a search under a project directory stays allowed."
+
+[wide_search.forbidden_roots]
+doc = "Search roots that are blocked when a search starts exactly there (a subdirectory of one is fine). `~`, `$HOME` and `${HOME}` stand for the home directory."
+value = ["/", "~", "/Users", "/Volumes", "/home", "/System/Volumes/Data", "/private"]
+
+[wide_search.allow_paths]
+doc = "Per-path allow list: a search rooted exactly at one of these paths is allowed even though it is a forbidden root (`~` and `$HOME` expand to the home directory). Empty by default."
+value = []
+
+[wide_search.home_aliases]
+doc = "Words that stand for the home directory at the start of a search path."
+value = ["~", "$HOME", "${HOME}"]
+
+[wide_search.cd_commands]
+doc = "Commands that change the working directory for the commands after them (a bare one goes home)."
+value = ["cd", "pushd"]
+
+[wide_search.whole_disk]
+doc = "The root a Spotlight search (mdfind) without a scope flag covers."
+value = "/"
+
+[wide_search.expr_start]
+doc = "Words that end the path list of a find-style command (the start of its expression)."
+value = ["!", "(", ")", ","]
+
+[wide_search.unresolvable_re]
+doc = "A path word the guard cannot resolve (a glob or a variable): it is not judged. Regular expression (Rust syntax)."
+value = '[*?\[\]{}$`]'
+
+[wide_search.commands]
+doc = "The search commands, per command name: `style` is paths-first (find, bfs: paths come first, then the expression; `skip_flags` are leading flags without a value), pattern-first (rg, fd, grep: flags, a pattern, then paths; `value_flags` take the next word, `pattern_flags` supply the pattern so every plain word is a path, `no_pattern_flags` mean there is no pattern; `needs_recursive` with `recursive_re` judges the command only when a recursive flag is present, as for grep; `depth_flags` name the flags whose value is a depth limit, see wide_search.depth_allow_max; the last depth flag wins; `safe_flags` (find, bfs, rg, fd, fdfind) is the ALLOWLIST the depth bound rests on: the bound applies only when every flag word of the command is the depth flag or one listed here, each with how it takes its value (`0` = none, else `sep`, `att`, `eq` joined by `+`: a separate word, attached as in `-td`, or after `=`); any other flag, an unknown cluster letter, an unlisted `=` form, `--`, or a stray word after the expression voids the bound, so the search is judged as if it had no depth flag; `root_flags` name flags (fd --search-path, --base-directory) whose value is a search root judged like a path) or spotlight (mdfind: `scope_flag` names the directory searched, none means the whole disk)."
+value = { find = { style = "paths-first", depth_flags = ["-maxdepth"], skip_flags = ["-H", "-L", "-P"], safe_flags = { "-H" = "0", "-L" = "0", "-P" = "0", "-print" = "0", "-name" = "sep", "-iname" = "sep", "-path" = "sep", "-type" = "sep", "-mindepth" = "sep" } }, bfs = { style = "paths-first", depth_flags = ["-maxdepth"], skip_flags = ["-H", "-L", "-P", "-E", "-X", "-s", "-S"], safe_flags = { "-H" = "0", "-L" = "0", "-P" = "0", "-print" = "0", "-name" = "sep", "-iname" = "sep", "-path" = "sep", "-type" = "sep", "-mindepth" = "sep" } }, rg = { style = "pattern-first", depth_flags = ["--max-depth", "-d"], safe_flags = { "-n" = "0", "-i" = "0", "-l" = "0", "-c" = "0", "-w" = "0", "-F" = "0", "--hidden" = "0", "-g" = "sep+att", "-t" = "sep+att", "-e" = "sep+att", "-A" = "sep+att", "-B" = "sep+att", "-C" = "sep+att", "-m" = "sep+att" }, value_flags = ["-g", "--glob", "--iglob", "-t", "-T", "--type", "--type-not", "-m", "--max-count", "-A", "-B", "-C", "--after-context", "--before-context", "--context", "-j", "--threads", "-M", "--max-columns", "--max-depth", "-d", "--max-filesize", "--ignore-file", "--sort", "--sortr", "-r", "--replace", "--colors", "--color", "--engine", "--path-separator", "--pre", "--pre-glob", "-E", "--encoding", "--type-add", "--type-clear", "--context-separator", "--field-match-separator", "--field-context-separator", "--hostname-bin", "--hyperlink-format", "--dfa-size-limit", "--regex-size-limit"], pattern_flags = ["-e", "--regexp", "-f", "--file"], no_pattern_flags = ["--files", "--type-list"] }, fd = { style = "pattern-first", depth_flags = ["--max-depth", "-d"], safe_flags = { "-H" = "0", "-I" = "0", "-a" = "0", "-l" = "0", "-g" = "0", "--hidden" = "0", "-t" = "sep+att", "-e" = "sep+att" }, root_flags = ["--base-directory", "--search-path"], value_flags = ["-e", "--extension", "-E", "--exclude", "-t", "--type", "-d", "--max-depth", "--min-depth", "--exact-depth", "-x", "--exec", "-X", "--exec-batch", "-S", "--size", "-c", "--color", "-j", "--threads", "--changed-within", "--changed-before", "-o", "--owner", "--search-path", "--base-directory", "--ignore-file", "--format", "--max-results", "--and"], no_pattern_flags = [] }, fdfind = { style = "pattern-first", depth_flags = ["--max-depth", "-d"], safe_flags = { "-H" = "0", "-I" = "0", "-a" = "0", "-l" = "0", "-g" = "0", "--hidden" = "0", "-t" = "sep+att", "-e" = "sep+att" }, root_flags = ["--base-directory", "--search-path"], value_flags = ["-e", "--extension", "-E", "--exclude", "-t", "--type", "-d", "--max-depth", "--min-depth", "--exact-depth", "-x", "--exec", "-X", "--exec-batch", "-S", "--size", "-c", "--color", "-j", "--threads", "--changed-within", "--changed-before", "-o", "--owner", "--search-path", "--base-directory", "--ignore-file", "--format", "--max-results", "--and"], no_pattern_flags = [] }, ag = { style = "pattern-first", value_flags = ["-G", "--file-search-regex", "-g", "-A", "-B", "-C", "--ignore", "-m", "--max-count", "--depth", "--workers", "-p", "--path-to-ignore", "--color-match", "--color-line-number", "--color-path"], pattern_flags = [], no_pattern_flags = [] }, ack = { style = "pattern-first", value_flags = ["-A", "-B", "-C", "-m", "--max-count", "--type", "--ignore-dir", "--ignore-file", "--pager", "--color-match"], pattern_flags = [], no_pattern_flags = [] }, grep = { style = "pattern-first", needs_recursive = true, recursive_re = '^(?:-[A-Za-z]*[rR][A-Za-z]*|--recursive|--dereference-recursive)$', value_flags = ["-m", "--max-count", "-A", "-B", "-C", "--after-context", "--before-context", "--context", "-d", "--directories", "-D", "--devices", "--include", "--exclude", "--exclude-dir", "--include-dir", "--exclude-from", "--label", "--color", "--colour", "-T"], pattern_flags = ["-e", "--regexp", "-f", "--file"], no_pattern_flags = [] }, egrep = { style = "pattern-first", needs_recursive = true, recursive_re = '^(?:-[A-Za-z]*[rR][A-Za-z]*|--recursive|--dereference-recursive)$', value_flags = ["-m", "-A", "-B", "-C", "--include", "--exclude", "--exclude-dir"], pattern_flags = ["-e", "-f"], no_pattern_flags = [] }, fgrep = { style = "pattern-first", needs_recursive = true, recursive_re = '^(?:-[A-Za-z]*[rR][A-Za-z]*|--recursive|--dereference-recursive)$', value_flags = ["-m", "-A", "-B", "-C", "--include", "--exclude", "--exclude-dir"], pattern_flags = ["-e", "-f"], no_pattern_flags = [] }, ugrep = { style = "pattern-first", needs_recursive = true, recursive_re = '^(?:-[A-Za-z]*[rR][A-Za-z]*|--recursive|--dereference-recursive)$', value_flags = ["-m", "-A", "-B", "-C", "--include", "--exclude", "--exclude-dir", "-g", "-O", "-t"], pattern_flags = ["-e", "-f"], no_pattern_flags = [] }, ug = { style = "pattern-first", needs_recursive = true, recursive_re = '^(?:-[A-Za-z]*[rR][A-Za-z]*|--recursive|--dereference-recursive)$', value_flags = ["-m", "-A", "-B", "-C", "--include", "--exclude", "--exclude-dir", "-g", "-O", "-t"], pattern_flags = ["-e", "-f"], no_pattern_flags = [] }, mdfind = { style = "spotlight", scope_flag = "-onlyin" } }
+
+[wide_search.depth_allow_max]
+doc = "A search under a forbidden root that carries a depth limit (a `commands.<name>.depth_flags` flag such as find -maxdepth, fd or rg --max-depth) of at most this many levels is allowed, since it cannot walk the whole disk (#623). `-prune` and `-path` limits do not count. Do not confuse with lane_waste.max_depth (nested sh -c scripts)."
+value = 4
+min = 0
+max = 64
+
+[wide_search.depth_allow_max_by_root]
+doc = "A lower depth limit than wide_search.depth_allow_max for a search rooted exactly at one of these paths: a search from `/`, `/Volumes`, `/System/Volumes/Data` (the macOS data volume, the same tree as `/`) or `/private` fans out to every volume, so a few levels already walk far more than under the home directory. Path = largest allowed depth."
+value = { "/" = 1, "/Volumes" = 1, "/System/Volumes/Data" = 1, "/private" = 1 }
+
+[wide_search.depth_value_re]
+doc = "A depth-limit word that counts as a number (digits only). Regular expression (Rust syntax)."
+value = '^[0-9]{1,4}$'
+
+[wide_search.sw_depth_bound]
+doc = "Default on: a search with a depth limit within wide_search.depth_allow_max is allowed under a forbidden root; off blocks it as before."
+value = { section = "guards", key = "wideSearchDepthBound", type = "boolean", env = "ANTIHALL_WIDE_SEARCH_DEPTH_BOUND", option = "", default = true }
+
+[metric.wide_search_depth_bounded]
+doc = "Searches under a forbidden root allowed because a depth limit within wide_search.depth_allow_max bounds them (#623), by command."
+value = { kind = "counter", unit = "calls", labels = ["cmd"] }
+
+[wide_search.msg_what]
+doc = "Heading of the block. Placeholders: {cmd} the command as it was written, {root} the forbidden root it searches."
+value = "`{cmd}` was stopped: it would scan all of `{root}`."
+
+[wide_search.msg_why]
+doc = "Why whole-disk searches are blocked."
+value = "Scanning a whole disk or home folder takes minutes and can overload this Mac."
+
+[wide_search.msg_instead]
+doc = "What to do instead. Placeholders: {repo} the session's working directory."
+value = "search within the project folder."
+
+[wide_search.msg_instead_no_repo]
+doc = "What to do instead when the session's working directory is itself a forbidden root."
+value = "give the search one project folder."
+
+[wide_search.msg_override]
+doc = "How the user can lift the block (shown on the last line)."
+value = "tell the agent \"skip wide-search-guard\" (or set guards.allowWideSearch)."
+
+# ---- cache-ttl-wait-guard (one call that waits past the prompt-cache window; GH #884) --------------------------------------------
+# The prompt cache expires a few minutes after the last request. A single tool call that waits longer than that (a sleep, an until
+# loop under a long timeout, a watch, a Monitor or TaskOutput deadline) makes the next turn rebuild the whole context at full price.
+# The guard answers with an ORDER to split the wait; it never blocks. Repeats climb the nudge ladder (nudges.toml kind cache_wait).
+
+[cache_wait.sw]
+doc = "Order a long single wait to be split. Where the guard's on/off switch is read from (guards.cacheWaitGuard, default on): off, no wait is judged."
+value = { section = "guards", key = "cacheWaitGuard", type = "boolean", env = "ANTIHALL_CACHE_WAIT_GUARD", option = "", default = true }
+
+[cache_wait.guard_name]
+doc = "The guard id the cache-wait guard answers to in skip.json, its messages and the nudge ladder."
+value = "cache-ttl-wait-guard"
+
+[cache_wait.summary]
+doc = "One-line description of the cache-ttl-wait-guard check in the generated reference."
+value = "Order long single waits to be split. PreToolUse on Bash (Claude and Codex, every agent), Monitor and TaskOutput (Claude): a sleep, a poll loop or watch under a timeout, or a tool deadline above the prompt-cache limit gets an order to split it into shorter waits. The engine's own wake-watch Monitor (cache_wait.watcher_argv) is exempt. Advisory only: it never blocks."
+
+[cache_wait.limit_s]
+doc = "A single wait above this many seconds is ordered split: it outlives the prompt cache (the TTL is 300 s; this leaves a margin for the turn itself)."
+value = 270
+unit = "s"
+min = 1
+max = 3600
+
+[cache_wait.limit_1h_s]
+doc = "The same limit for a session whose prompt cache lives one hour (its newest cache-writing assistant row holds 1-hour entries and no 5-minute ones): a single wait above this many seconds is ordered split."
+value = 3300
+unit = "s"
+min = 1
+max = 7200
+
+[cache_wait.split_1h_s]
+doc = "The wait length the order asks for on a 1-hour-cache session (kept under limit_1h_s)."
+value = 3000
+unit = "s"
+min = 1
+max = 7200
+
+[cache_wait.ttl_keep]
+doc = "The projection asked of the transcript tail when the session's cache window is read (a list of key paths): each line's type and its cache-creation token counts per window."
+value = [["type"], ["message", "usage", "cache_creation", "ephemeral_1h_input_tokens"], ["message", "usage", "cache_creation", "ephemeral_5m_input_tokens"]]
+
+[cache_wait.ttl_window_bytes]
+doc = "Bytes of the transcript tail read to find the session's cache window."
+value = 262144
+unit = "bytes"
+min = 4096
+max = 8388608
+
+[cache_wait.ttl_line_max_bytes]
+doc = "The longest transcript line parsed when reading the cache window (longer lines are skipped)."
+value = 1048576
+unit = "bytes"
+min = 1024
+max = 16777216
+
+[cache_wait.ttl_max_lines]
+doc = "The newest transcript lines examined when reading the cache window."
+value = 400
+min = 1
+max = 100000
+
+[cache_wait.split_s]
+doc = "The wait length the order asks for: each part at most this many seconds (kept under limit_s, so a part never trips the guard). Also the {max} of the subagent WORKER line and of the queued-wait-guard remedies."
+value = 240
+unit = "s"
+min = 1
+max = 3600
+
+[cache_wait.tool_timeouts]
+doc = "Tools other than Bash whose input holds a wait deadline: tool name to the input field, in milliseconds."
+value = { Monitor = "timeout_ms", TaskOutput = "timeout" }
+
+[cache_wait.event]
+doc = "The hook event name the order is delivered under when the payload does not name one."
+value = "PreToolUse"
+
+[cache_wait.persistent_field]
+doc = "The tool input field that makes a Monitor persistent (it runs for the session and wakes the agent by event, so it is no single wait)."
+value = "persistent"
+
+[cache_wait.watcher_tools]
+doc = "Tools whose call may run the engine's own wake watcher (cache_wait.watcher_argv): such a call is exempt from the order (GH #965)."
+value = ["Monitor"]
+
+[cache_wait.watcher_prefixes]
+doc = "The only words that may stand before the watcher program in an exempt Monitor command, at most one of them (GH #965): the `exec` of agent_tracker.wake_command, which replaces the shell and bounds nothing. Any other wrapper or an assignment means no exemption."
+value = ["exec"]
+
+[cache_wait.watcher_redirects]
+doc = "The only redirections an exempt watcher Monitor command may carry (GH #965): the stderr-to-stdout merge of agent_tracker.wake_command_agents. Any other redirection means no exemption."
+value = ["2>&1"]
+
+[cache_wait.watcher_command_keys]
+doc = "The config keys of the engine's own wake-watch re-arm commands (GH #965). An exempt Monitor must run the very program path one of them names (its first word after at most one cache_wait.watcher_prefixes word, home forms expanded), not any file whose name is ah-engine."
+value = ["agent_tracker.wake_command_agents", "agent_tracker.wake_command"]
+
+[cache_wait.home_forms]
+doc = "Spellings of the home directory expanded before two watcher program paths are compared (GH #965), as the shell expands them: a form starting with ~ only unquoted at the start of a word, a form starting with $ unquoted or inside double quotes, never inside single quotes (a quoted '~/x' or '$HOME/x' is a literal path and gets no exemption)."
+value = ["~/", "$HOME/", "${HOME}/"]
+
+[cache_wait.watcher_unsafe]
+doc = "Text that, anywhere in a Monitor command, means it is not plainly the engine's watcher (GH #965): a backtick (command substitution), a backslash (an escape the comparison would read differently from the shell) and $' (ANSI-C quoting)."
+value = ["`", "\\", "$'"]
+
+[cache_wait.watcher_path_re]
+doc = "The characters an exempt watcher program path may hold once the home directory is expanded (GH #965): a plain path only. Any other character means no exemption."
+value = '^[A-Za-z0-9_./+:@%,=-]+$'
+
+[cache_wait.watcher_argv]
+doc = "The engine's own wake watcher, as program base name then verb words (GH #965). A Monitor whose whole command is plainly one of these (one simple command; only cache_wait.watcher_prefixes before it and cache_wait.watcher_redirects in it, no assignment, other wrapper, substitution, chain or pipe; any further words must be options) is the long, event-driven wake path the re-arm lines ask for with agent_tracker.wake_timeout_ms (agent_tracker.wake_command, agent_tracker.wake_command_agents, devswarm_cli.sp_wake_watcher): it idles by event, so it is no single wait and is not ordered split. Every other Monitor, and a compound command that only mentions the watcher, is judged as before."
+value = [["ah-engine", "agents", "wake-watch"], ["ah-engine", "devswarm", "wake-watch"]]
+
+[cache_wait.bash_timeout_field]
+doc = "The Bash tool input field that holds the call's timeout, in milliseconds. It bounds a poll loop or a watch that has no timeout of its own."
+value = "timeout"
+
+[cache_wait.ms_per_s]
+doc = "Milliseconds per second (tool deadlines are in milliseconds, sleep and timeout in seconds)."
+value = 1000
+min = 1
+
+[cache_wait.bg_field]
+doc = "The Bash tool input field that starts the command in the background (a background command is not a wait in this call)."
+value = "run_in_background"
+
+[cache_wait.metric_kinds]
+doc = "The kind label of cache_wait_orders_total per way a wait was found: sleep (a sleep over the limit), loop (a poll loop or watch bounded above the limit), tool (a Monitor or TaskOutput deadline over the limit)."
+value = { sleep = "sleep", loop = "loop", tool = "tool" }
+
+[cache_wait.msg_what_bash]
+doc = "What the order says about a Bash wait. Placeholders: {secs} the wait (cache_wait.msg_secs, or cache_wait.msg_unbounded), {limit} the limit, {cmd} the command as written."
+value = "this call waits {secs}, past the {limit}s cache limit: {cmd}."
+
+[cache_wait.msg_instead_bash]
+doc = "The step that clears the Bash wait order, as the generated rules reference lists it (the order itself shows cache_wait.msg_instead). Placeholders: {max} the part length (cache_wait.split_s)."
+value = "split the wait into parts of {max}s or less and re-issue until done."
+
+[cache_wait.msg_what_tool]
+doc = "What the order says about a tool deadline. Placeholders: {tool}, {secs} the deadline (cache_wait.msg_secs), {limit} the limit."
+value = "{tool} waits {secs} in one call, past the {limit}s cache limit."
+
+[cache_wait.msg_instead_tool]
+doc = "The step that clears the tool deadline order, as the generated rules reference lists it (the order itself shows cache_wait.msg_instead). Placeholders: {max} the part length (cache_wait.split_s)."
+value = "lower the deadline to {max}s or less and re-issue until done."
+
+[cache_wait.msg_secs]
+doc = "How a known wait reads in the order. Placeholder: {n} seconds."
+value = "up to {n}s"
+
+[cache_wait.msg_unbounded]
+doc = "The wait shown when a sleep's length cannot be read or is endless (a variable, a typo, infinity). An unreadable length is judged as an endless wait."
+value = "an unbounded time"
+
+[cache_wait.msg_instead]
+doc = "The action of the order. Placeholders: {max} the part length (cache_wait.split_s). Kept under 115 characters so it stays inline."
+value = "Split it into waits of {max}s or less and re-issue until done."
+
+[lane_waste.msg_wrapper_ambiguous]
+doc = "Block heading when wrapper candidates exceed the configured cap. Placeholder: {cmd}."
+value = "wrapper parse ambiguous: {cmd}"
+|AH-END
+|AH-ENTRY-0
+layers.toml	9864	cca67a5a975aec2b095777632170338c5ef7f2208bfd98b72fe43fa06e52069d
+# ah-engine rule and settings layers (shipped < user < project). Same format as engine.toml.
+#
+# Layers, lowest first: the shipped plugin files, the user (host) files under the base directory (`~/.anti-hall`), then the project
+# files under the session's project root (`<root>/.anti-hall`, the git top level the engine's one canonical resolver names for the
+# payload's cwd; a submodule is its own project). The environment stays on top for settings. Every layer MERGES into the one below
+# it, key by key (tables deep-merge, a rule with a new id is added, a rule with a known id has the named fields replaced); no layer
+# replaces another's file. Files are re-read on change.
+#
+#   rules      `<layer dir>/rules/*.toml`, each file holding `[[rules]]` tables (the fields of engine/rules.json; `enabled = false`
+#              switches a rule of a lower layer off). The user layer also reads `rules.json` in the state directory, merged by id.
+#   settings   the user layer is settings.json + config.toml (see config.toml); the project layer is `hooks.project_file`, which
+#              may now also name settings listed in `layers.project_settings`.
+#
+# The project layer is repository content, so it is untrusted: data only (no `check`, no `options`, no scripts), size capped, schema
+# validated, TIGHTEN-ONLY (it may add rules, raise an action's strictness and raise a listed setting in its stricter direction;
+# loosening is refused and logged unless the USER layer lists the rule id or setting in `layers.project_may_loosen`), and a file
+# that is invalid is ignored whole with one notice. A locked setting (`config.locked`) and a locked rule (`layers.locked_rules`)
+# cannot be loosened by any file.
+
+[layers.project_dir]
+doc = "The project layer's directory, relative to the project root (the git top level of the payload's cwd)."
+value = ".anti-hall"
+
+[layers.rules_dir]
+doc = "Name of the directory of rule files inside a layer's directory (`<home>/<base_dir>/<this>` for the user layer, `<root>/<project_dir>/<this>` for a project)."
+value = "rules"
+
+[layers.rules_ext]
+doc = "Extension of a rule file; other files in the rules directory are ignored."
+value = ".toml"
+
+[layers.max_file_bytes]
+doc = "Largest project-layer file the engine reads; a bigger one is ignored with a notice."
+value = 65536
+min = 1024
+max = 4194304
+unit = "bytes"
+
+[layers.max_rule_files]
+doc = "Most rule files read from one layer's rules directory (the first ones by name); the rest are ignored with a notice."
+value = 32
+min = 1
+max = 1000
+
+[layers.max_rules]
+doc = "Most rules one layer may add or change; a layer over it is ignored whole with a notice."
+value = 256
+min = 1
+max = 10000
+
+[layers.max_field_len]
+doc = "Longest `pattern`, `message`, `id` or path a rule of a project file may hold."
+value = 4096
+min = 16
+max = 65536
+unit = "bytes"
+
+[layers.regex_size_limit]
+doc = "Compiled-size limit of a project rule's regex (the regex crate's size_limit); a pattern over it is refused."
+value = 262144
+min = 1024
+max = 10485760
+unit = "bytes"
+
+[layers.recheck_ms]
+doc = "How often the files of a project layer are looked at again for a change while its sessions keep calling."
+value = 500
+min = 0
+max = 60000
+unit = "ms"
+
+[layers.max_projects]
+doc = "Most project layers kept in memory at once (the least recently used is dropped); the daemon is shared by every project."
+value = 64
+min = 1
+max = 4096
+
+[layers.rule_fields]
+doc = "Fields a rule may have in a rule file; any other field makes the file invalid."
+value = ["id", "events", "tools", "field", "pattern", "action", "message", "paths", "enabled", "check", "options"]
+
+[layers.project_rule_fields]
+doc = "Fields a PROJECT rule may have (data only: `check` and `options` run engine code and are refused)."
+value = ["id", "events", "tools", "field", "pattern", "action", "message", "paths", "enabled"]
+
+[layers.tighten_fields]
+doc = "Fields a tighten-only layer may change on a rule a lower layer defines (everything else would narrow or switch off the rule)."
+value = ["action", "message"]
+
+[layers.action_rank]
+doc = "Rule actions from the least to the most strict; a tighten-only layer may only move a rule up this list."
+value = ["context", "warn", "deny"]
+
+[layers.locked_rules]
+doc = "Rule ids no file may loosen, not even the user's (they can still be tightened)."
+value = ["git-no-force-push", "git-no-ai-self-credit"]
+
+[layers.project_may_loosen]
+doc = "Rule ids and setting keys a project file may loosen. Empty: a project only tightens. Honoured only when set in the USER layer (config.toml); a project file cannot grant itself this."
+value = []
+
+[layers.project_settings]
+doc = "Settings a project file may set, each as `key:direction`, direction being the stricter one: `up` (a higher number), `down` (a lower number), `on` (true), `off` (false), `add` (a list may only gain entries). A setting not listed is refused in a project file."
+value = ["speculation_guard.max_blocks:up", "task_guard.max_blocks:up"]
+
+[layers.explain_rule_prefix]
+doc = "`config explain <prefix><rule id>` explains a rule instead of a setting."
+value = "rule:"
+
+[layers.layer_names]
+doc = "Names of the layers in `config explain`, highest precedence first: env, project, settings.json, user config.toml, shipped."
+value = ["env", "project", "settings", "config_toml", "default"]
+
+[msg.layer_ignored_file]
+doc = "A layer file was ignored whole (unreadable, too big, not a regular file, invalid)."
+value = "Layer file {path} ignored ({layer}): {why}"
+
+[msg.layer_refused]
+doc = "One entry of a layer file was refused; the rest of the file still applies."
+value = "Layer file {path} ({layer}): {what} refused: {why}"
+
+[msg.layer_why_size]
+doc = "Reason: the file is over layers.max_file_bytes."
+value = "larger than {max} bytes"
+
+[msg.layer_why_not_file]
+doc = "Reason: the path is not a plain file (a symlink, a pipe, a directory)."
+value = "not a regular file"
+
+[msg.layer_why_toml]
+doc = "Reason: the text is not valid TOML. Placeholder: {err}."
+value = "not valid TOML: {err}"
+
+[msg.layer_why_top]
+doc = "Reason: a rule file may only hold `rules` (an array of tables). Placeholder: {key}."
+value = "unknown top-level key {key}"
+
+[msg.layer_why_field]
+doc = "Reason: a rule has a field the layer does not allow. Placeholders: {id}, {field}."
+value = "rule {id}: field {field} is not allowed here"
+
+[msg.layer_why_type]
+doc = "Reason: a rule field has the wrong type. Placeholders: {id}, {field}."
+value = "rule {id}: field {field} has the wrong type"
+
+[msg.layer_why_len]
+doc = "Reason: a rule field is too long. Placeholders: {id}, {field}, {max}."
+value = "rule {id}: field {field} is longer than {max}"
+
+[msg.layer_why_count]
+doc = "Reason: a layer holds more rules than layers.max_rules."
+value = "more than {max} rules"
+
+[msg.layer_why_action]
+doc = "Reason: the action is not one of layers.action_rank. Placeholder: {action}."
+value = "unknown action {action}"
+
+[msg.layer_why_regex]
+doc = "Reason: the pattern does not compile (or is over layers.regex_size_limit). Placeholders: {id}, {err}."
+value = "rule {id}: pattern: {err}"
+
+[msg.layer_why_no_id]
+doc = "Reason: a project rule has no id, so it cannot be told apart from another."
+value = "a rule needs an id"
+
+[msg.layer_why_loosen_action]
+doc = "Reason: the rule would get a less strict action. Placeholders: {id}, {from}, {to}."
+value = "rule {id}: action {to} is less strict than {from}"
+
+[msg.layer_why_loosen_off]
+doc = "Reason: the rule would be switched off."
+value = "rule {id}: switching a rule off loosens it"
+
+[msg.layer_why_loosen_field]
+doc = "Reason: the field would change a rule of a lower layer (narrowing it). Placeholders: {id}, {field}."
+value = "rule {id}: field {field} of a lower layer's rule cannot be changed here"
+
+[msg.layer_why_setting_unlisted]
+doc = "Reason: the project file names a setting that is not in layers.project_settings. Placeholder: {key}."
+value = "setting {key} cannot be set by a project"
+
+[msg.layer_why_setting_loosen]
+doc = "Reason: the project value is less strict than the one below it. Placeholders: {key}, {value}, {below}, {dir}."
+value = "setting {key} = {value} is not stricter ({dir}) than {below}"
+
+[msg.layer_why_setting_dir]
+doc = "Reason: a layers.project_settings entry has no known direction. Placeholder: {key}."
+value = "setting {key} has no valid direction"
+
+[msg.layer_explain_header]
+doc = "First line of `config explain`. Placeholders: {key}, {value}, {source}."
+value = "{key} = {value}  (from {source})"
+
+[msg.layer_explain_line]
+doc = "One layer line of `config explain`. Placeholders: {layer}, {state}, {value}."
+value = "  {layer}: {state} {value}"
+
+[layers.state_names]
+doc = "The state words of a layer in `config explain`: applied (its value is the effective one), shadowed (a higher layer wins), refused (the layer's value was refused), absent (the layer does not set the key)."
+value = ["applied", "shadowed", "refused", "-"]
+
+[msg.layer_explain_usage]
+doc = "Usage of `config explain`."
+value = "usage: config explain <key | rule:<id>> [--cwd <dir>]"
+
+[msg.layer_explain_unknown]
+doc = "`config explain` was given a key that is not a setting or a rule. Placeholder: {key}."
+value = "{key} is not a known setting or rule"
+
+[layers.origin_names]
+doc = "Names of the layers in notices and in `config explain`: shipped, user, project (in that order)."
+value = ["shipped", "user", "project"]
+
+[layers.log_kind]
+doc = "Kind of the health-log line written for a layer file that was ignored or an entry that was refused."
+value = "layer_notice"
+
+[msg.layer_why_dup]
+doc = "Reason: a rule id appears twice in one layer; the first is kept."
+value = "duplicate rule id in this layer"
+
+[msg.layer_why_incomplete]
+doc = "Reason: a rule with a new id has no action (only a rule that changes a lower layer's rule may leave fields out). Placeholder: {id}."
+value = "rule {id}: a new rule needs an action"
+|AH-END
+|AH-ENTRY-0
+limits.toml	9835	ab9621223cc73d49ccbe957e456158c5ddb88c601a2268d31252a5d965a40def
+# Limits, sizes, phrases and short texts that were literals in the engine's source (D17 amendment: nothing is compiled in).
+# Each entry sits next to the section it belongs to by name; the file is only a place to keep the late additions together.
+
+[io.chunk_bytes]
+doc = "Size of the buffer used to copy a hook payload between pipes and files: spooling stdin, scanning it for the tool name, feeding a spooled file to a hook."
+value = 65536
+unit = "bytes"
+min = 4096
+max = 4194304
+
+[io.small_chunk_bytes]
+doc = "Size of the buffer used to read a request from the daemon socket and a hook child's output."
+value = 8192
+unit = "bytes"
+min = 512
+max = 1048576
+
+[guardkit.tail_reader_buf_bytes]
+doc = "Capacity of the buffered reader the shared transcript tail reader (`guardkit::tail::tail_lines`) streams lines through."
+value = 65536
+unit = "bytes"
+min = 4096
+
+[agent_scan.cut_check_lines]
+doc = "How many transcript lines the agent scan reads between two looks at its request's client deadline: a scripted check cut at that deadline (script.cut_at_request_deadline) stops its scan there instead of reading the rest of a window of many megabytes, which the interpreter cannot interrupt (measured 2026-10-09 under load: silent-agent-nudge's 64 MB scan ran 4.4 s past a 0.7 s remainder)."
+value = 256
+min = 1
+
+[agent_scan.reader_buf_bytes]
+doc = "Capacity of the buffered reader over the tail of a transcript the agent scan reads."
+value = 1048576
+unit = "bytes"
+min = 4096
+max = 67108864
+
+[git.max_recursion]
+doc = "Deepest nesting of wrapper commands (`xargs xargs ...`) the git check follows before it defers to Node, whose own stack overflows at about this depth."
+value = 1500
+min = 10
+max = 100000
+
+[git.path_arg_max_chars]
+doc = "Longest directory argument (in characters) the git check tracks through a `cd`; a longer one is left to Node."
+value = 4096
+min = 64
+max = 1048576
+
+[git.handover_adds_max]
+doc = "Most `git add` commands the git check remembers in one command line when it looks for a staged handover file."
+value = 50
+min = 1
+max = 10000
+
+[git.shown_hits]
+doc = "How many commit hashes the handover message names before it adds the more-marker."
+value = 3
+min = 1
+max = 100
+
+[git.self_credit_coauthor_key]
+doc = "The trailer key (lowercase) that credits a co-author; an AI tool named after it is a self-credit."
+value = "co-authored-by"
+
+[git.self_credit_generated_prefix]
+doc = "The footer prefix (lowercase, with its trailing space) after which an AI tool name is a self-credit."
+value = "generated with "
+
+[git.self_credit_trailer_keys]
+doc = "The trailer keys (lowercase) that a `-c trailer.<key>.key=` remap must not write a credit under."
+value = ["co-authored-by", "generated-with", "generated with", "claude-session"]
+
+[codex_handover.nudge_shown_files]
+doc = "How many edited file names the Codex handover nudge lists before it adds the more-marker."
+value = 3
+min = 1
+max = 100
+
+[guardkit.settings_seen_max]
+doc = "Most settings files the guard kit remembers the validity of before it starts over."
+value = 256
+min = 1
+max = 100000
+
+[guardkit.settings_invalid_pending_max]
+doc = "Most out-of-range settings numbers (such as 1e400) noted between two telemetry drains; the rest are dropped from the settings_value_invalid count, never from the settings file's other keys."
+value = 256
+min = 1
+max = 100000
+
+[gitcache.content_cap_bytes]
+doc = "Bytes of a signed file read when the cache fingerprints a repository (a HEAD or a loose ref is a few dozen bytes)."
+value = 4096
+unit = "bytes"
+min = 64
+max = 1048576
+
+[dispatch.stop_id_max_chars]
+doc = "Longest session or agent id the stop-loop guard keeps in a state file name; the rest is cut."
+value = 64
+min = 8
+max = 255
+
+[coordinator_work.window_default]
+doc = "Default of the coordinator work window setting, in minutes, when the setting is absent or unusable."
+value = 10
+min = 0
+
+[coordinator_work.nudge_default]
+doc = "Default of the coordinator work nudge threshold when the setting is absent or unusable."
+value = 4
+min = 0
+
+[coordinator_work.block_default]
+doc = "Default of the coordinator work block threshold when the setting is absent or unusable."
+value = 7
+min = 0
+
+[coordinator_work.cap_default]
+doc = "Default of the coordinator work tracked-call cap when the setting is absent or unusable."
+value = 50
+min = 1
+
+[taskstate.no_tasks_marker]
+doc = "The text in a task tool result that says the list is empty."
+value = "No tasks found"
+
+[msg.client_what_timeout]
+doc = "What the client was doing when a socket option could not be set (the {what} of msg.client_io)."
+value = "set timeout"
+
+[jev.what_read_requests]
+doc = "What the Jev `ask` command was doing when reading its stdin failed."
+value = "read the requests from stdin"
+
+[jev.what_read_texts]
+doc = "What the Jev `scrub` command was doing when reading its stdin failed."
+value = "read the texts from stdin"
+
+[jev.what_create_dir]
+doc = "What the decision log was doing when creating its directory failed."
+value = "create the directory of"
+
+[msg.cli_usage_schedule_run]
+doc = "The usage line of `schedule run`."
+value = "schedule run <job>"
+
+[msg.cli_usage_restore]
+doc = "The usage line of `restore`."
+value = "restore <snapshot-dir>"
+
+[task_lifecycle_log.index_file]
+doc = "Name of the per-kind session index file the lifecycle log maintains under the state directory."
+value = "INDEX.md"
+
+
+# ---- rc97: literals moved out of the engine source (owner rule: nothing hardcoded, nothing compiled) -------------------------
+
+[entry_audit.shebang_read_bytes]
+doc = "How many bytes of a file the entry audit reads to see whether it starts with an interpreter line (entry_audit.shebang)."
+value = 256
+unit = "bytes"
+min = 16
+max = 65536
+
+[mem.leak_msg_evidence_failed]
+doc = "The leak notice when its evidence file could not be written. Placeholders: text (the notice, mem.leak_msg_notice), err (why the write failed)."
+value = "{text} [evidence not written: {err}]"
+
+[mem.bytes_per_mb]
+doc = "Bytes in one megabyte as the leak sentinel counts them (1,048,576 = 2^20): converts a byte slope or footprint to MB."
+value = 1048576
+unit = "bytes"
+min = 1
+
+[mem.seconds_per_hour]
+doc = "Seconds in one hour: converts the leak sentinel's per-second slope to MB per hour."
+value = 3600
+unit = "s"
+min = 1
+
+[webapi.msg_audit_not_written]
+doc = "The note a settings or rules change carries when its audit row could not be written and no other note exists. Placeholder: err."
+value = "audit not written: {err}"
+
+[webapi.msg_audit_not_written_after]
+doc = "The note when the audit row could not be written and the change already carries a note. Placeholders: note (the existing note), err."
+value = "{note}; audit not written: {err}"
+
+[web.msg_query_no_source]
+doc = "Said when a dashboard query names a data source the engine does not have. Placeholder: what (the name asked for)."
+value = "no source '{what}'"
+
+[web.query_day_ms]
+doc = "Milliseconds in one day: converts the dashboard query window given in days to the millisecond clock the stores use."
+value = 86400000
+unit = "ms"
+min = 1
+
+[web.io_buckets]
+doc = "Number of latency buckets of the dashboard's served-call histogram; bucket b holds calls of 2^b up to 2^(b+1) microseconds and the last bucket takes everything slower (24 buckets reach about 17 s, so a slow call is told apart from an overflow)."
+value = 24
+min = 2
+max = 64
+
+[web.valueless_flags]
+doc = "Flags of the dashboard's engine verbs that take no value, so the word after them is a positional argument, not their value."
+value = ["--confirmed", "--json", "--all"]
+
+[web.build_sha_bytes]
+doc = "How many leading bytes of the engine binary's SHA-256 the pulse shows as the build id (each byte is two hex digits; the deploy kit verifies the same figure)."
+value = 4
+min = 1
+max = 32
+
+[web.exit_unavailable]
+doc = "Exit code of the web CLI when the server binary is missing or did not come up (sysexits EX_UNAVAILABLE, 69, the code every unavailable verb of the engine uses)."
+value = 69
+min = 1
+max = 255
+
+[web.probe_connect_ms]
+doc = "How long the web CLI waits for the server's port to accept a connection before it treats the recorded server as gone."
+value = 500
+unit = "ms"
+min = 10
+
+[act.stop_poll_floor_ms]
+doc = "The shortest sleep between two looks at a process a stop is waiting on, so the last poll before the deadline never spins."
+value = 1
+unit = "ms"
+min = 1
+
+[act.proc_actions]
+doc = "The actions `proc <action> <pid>` accepts besides `list`."
+value = ["status", "stop", "restart"]
+
+[mesh_events.sql_messages]
+doc = "The query behind `CTL mesh-events` messages (heartbeats left out). Placeholder: order (ASC, or DESC for `latest=`). Parameters: ?1 the id after which to read, ?2 the row limit."
+value = "SELECT id, workspace_id, ts, sender, recipient, mtype, urgency, needs_reply, seq, length(body) FROM messages WHERE id > ?1 AND COALESCE(is_heartbeat, 0) = 0 ORDER BY id {order} LIMIT ?2"
+
+[mesh_events.sql_reads]
+doc = "The query behind `CTL mesh-events` read cursors. Parameter: ?1 the updated_at after which to read."
+value = "SELECT partition, ns, reader, value, updated_at FROM reader_cursors WHERE updated_at > ?1 ORDER BY updated_at"
+
+[mesh_events.sql_body]
+doc = "The query behind `CTL mesh-msg`. Parameter: ?1 the message id."
+value = "SELECT body FROM messages WHERE id = ?1"
+
+[mesh_write.known_block_skip]
+doc = "Keys of the read-side block that `inbox` leaves out of its own reply because it adds its own totals around them."
+value = ["meshGroupUnresolved", "meshGroupError", "totalsPartial"]
+
+[mesh_write.refusal_fields]
+doc = "Fields of an ensure refusal that carry the reason, tried in order; the first one present is the reason a pull was held."
+value = ["reason", "error"]
+
+[devswarm_parent.drift_cache_cwd_factor]
+doc = "How many times devswarm_parent.drift_cache_keys_max the per-file cwd cache may hold before it is emptied."
+value = 64
+min = 1
+|AH-END
+|AH-ENTRY-0
+mcp_reaper.toml	15677	0041ae621b5c3da4b1f8a8f81c2ae11471bd3865647bffe16faced7a368a325d
+# ah-engine shipped defaults for the `session-end-mcp-reaper` check:
+# the SessionEnd sweep that terminates orphaned MCP server processes a crashed earlier session left behind. Format: see the
+# header of engine.toml.
+#
+# Every selection rule of the Node hook is a setting here: which processes count as MCP servers, the age floor, the runners and
+# dev servers that are never reaped, the init names PID 1 must carry, the cap, and the grace period between the polite and the
+# forced signal. The decision is the plugin script `engine/logic/session-end-mcp-reaper.js` (D88); the process listing, the age and
+# service-manager probes, the bounded signal and the bounded sleep it calls are the generic `ah.proc.*` primitives, configured in
+# host_proc.toml. The engine kills exactly what the Node hook would and never more: a process is a candidate only when ALL of
+# these hold: the sweep reason is a real termination, PID 1 is an init process, the process is parented to PID 1, its command line
+# matches the MCP signature, it is not excluded by the user's pattern or the runner list, it is old enough, and the platform's
+# service manager does not own it. What the host cannot decide the way Node would (a probe it cannot read, an ambiguous local time)
+# is handed to the Node hook before anything is written or signalled.
+#
+# The regular expressions are JavaScript source (case-insensitive unless noted), the very ones the Node companion has.
+
+[mcp_reaper.summary]
+doc = "One-line description of the session-end-mcp-reaper check in the generated reference."
+value = "SessionEnd sweep of orphaned MCP server processes (parent PID 1, MCP command signature, old enough, not service-managed, never test runners), with Node's selection rules and audit log; a user pattern or start time it cannot read exactly defers to Node."
+
+[mcp_reaper.unsure_log_kind]
+doc = "Engine log kind of a session-end-mcp-reaper case the engine cannot reproduce exactly, so it defers (logged, before anything is written or signalled): relative_home, no_home, test_guard (HOME set but relative or empty, no home at all, or HOME unset with the passwd home being the real one under a spawn_ctx.test_markers variable; HOME unset otherwise adopts the passwd home as os.homedir() does), pid_range (a process id at or past hostproc.max_exact_id), ages (process ages only an ambiguous local time gives), managed (service-manager ownership the probe cannot read)."
+value = "mcp_reaper_unsure"
+
+[mcp_reaper.setting]
+doc = "Where the reaper's on/off switch is read from (maintenance.sessionEndReaper, default on; the deprecated environment alias is read too)."
+value = { section = "maintenance", key = "sessionEndReaper", env = "ANTIHALL_SESSION_END_REAPER", aliases = ["ANTI_HALL_SESSION_END_REAPER"], option = "maintenance_session_end_reaper", default = true }
+
+[mcp_reaper.match_setting]
+doc = "Where the user's extra MCP process pattern is read from (guards.reaperMatch, a JavaScript regular expression, empty = none)."
+value = { section = "guards", key = "reaperMatch", env = "ANTIHALL_REAPER_MATCH", default = "" }
+
+[mcp_reaper.exclude_setting]
+doc = "Where the user's exclusion pattern is read from (guards.reaperExclude, a JavaScript regular expression, empty = none): a process it matches is never reaped."
+value = { section = "guards", key = "reaperExclude", env = "ANTIHALL_REAPER_EXCLUDE", default = "" }
+
+[mcp_reaper.act_reasons]
+doc = "The SessionEnd reasons on which the sweep runs at all; any other reason (clear, resume, logout) does nothing and runs no process listing."
+value = ["prompt_input_exit", "other"]
+
+[mcp_reaper.reason_fields]
+doc = "The payload fields that carry the reason, in order: the measured wire field first, the documented one as a fallback."
+value = ["reason", "end_reason"]
+
+[mcp_reaper.min_age_env]
+doc = "The environment variable that sets the age floor in seconds (a number, read the way JavaScript's Number reads it; anything not a finite number of at least zero falls back to the default)."
+value = "ANTI_HALL_SESSION_END_REAPER_MIN_AGE_S"
+
+[mcp_reaper.min_age_default_s]
+doc = "The age floor in seconds: a process younger than this is never reaped."
+value = 60
+unit = "s"
+
+[mcp_reaper.max_env]
+doc = "The environment variable that sets the cap on processes reaped per sweep (read like the age floor)."
+value = "ANTI_HALL_SESSION_END_REAPER_MAX"
+
+[mcp_reaper.max_default]
+doc = "The cap on processes reaped per sweep."
+value = 16
+
+[mcp_reaper.grace_ms]
+doc = "How long the sweep waits between the polite signal and the re-check that decides who gets the forced one."
+value = 500
+unit = "ms"
+
+[mcp_reaper.log_max_bytes]
+doc = "The audit log stops growing past this size."
+value = 5242880
+unit = "bytes"
+
+[mcp_reaper.log_dir]
+doc = "The audit log directory under the base directory."
+value = "logs"
+
+[mcp_reaper.log_file]
+doc = "The audit log file name."
+value = "session-end-reaper.log"
+
+[mcp_reaper.mcp_self_re]
+doc = "JavaScript regex source (case-insensitive) of a command line that is never an MCP server: the reaper tooling itself."
+value = 'mcp-reaper'
+
+[mcp_reaper.runtime_re]
+doc = "JavaScript regex source (case-sensitive) of the program names (argv0 basename) that legitimately launch MCP servers."
+value = '^(node|nodejs|npx|npm|pnpm|yarn|deno|bun|python|python3|uvx|uv)$'
+
+[mcp_reaper.modelctx_re]
+doc = "JavaScript regex source (case-insensitive) of the @modelcontextprotocol package scope, always a match."
+value = '@?modelcontextprotocol\b'
+
+[mcp_reaper.token_re]
+doc = "JavaScript regex source (case-insensitive) of a boundary-anchored mcp-server or server-sequential-thinking token."
+value = '(^|[\s/])(mcp[-_]server|server-sequential-thinking)'
+
+[mcp_reaper.token_argv0_re]
+doc = "JavaScript regex source (case-insensitive) of a program name that is itself such a token."
+value = '^(mcp[-_]server|server-sequential-thinking)'
+
+[mcp_reaper.start_re]
+doc = "JavaScript regex source (case-insensitive) of `mcp start` as a discrete command token."
+value = '(^|\s)mcp\s+start(\s|$)'
+
+[mcp_reaper.start_program]
+doc = "The program name that may itself be the `mcp start` command."
+value = "mcp"
+
+[mcp_reaper.suffix_re]
+doc = "JavaScript regex source (case-insensitive) of a `<name>-mcp` package token, bounded on the left by the start, white space or a slash and on the right by white space, a slash or the end."
+value = '(^|[\s/])([a-z0-9][a-z0-9._-]*-mcp)(?=[\s/]|$)'
+
+[mcp_reaper.scoped_re]
+doc = "JavaScript regex source (case-insensitive) of an `@scope/mcp` package token."
+value = '(^|\s)@[a-z0-9][a-z0-9._-]*/mcp(?=[\s/]|$)'
+
+[mcp_reaper.suffix_argv0_re]
+doc = "JavaScript regex source (case-insensitive) of a program name that is itself a `<name>-mcp` binary."
+value = '-mcp$'
+
+[mcp_reaper.runner_exclude_res]
+doc = "JavaScript regex sources (case-insensitive) of test runners and dev servers that are never reaped, even when a file name merely looks like an MCP server."
+value = [
+  '(^|[\s/\\])vitest\b',
+  '(^|[\s/\\])jest(-worker)?\b',
+  '(^|[\s/\\])playwright\b',
+  '(^|[\s/\\])ts-node\b',
+  '(^|[\s/\\])tsx\b',
+  '(^|[\s/\\])next(-server\b|\s+dev\b)',
+  '(^|[\s/\\])webpack(-dev-server\b|\s+serve\b)',
+]
+
+[mcp_reaper.init_names]
+doc = "The program names PID 1 must carry for the sweep to run at all: in a container PID 1 is the entrypoint and every child of it is normal, not a leaked orphan."
+value = ["launchd", "systemd", "init"]
+
+[mcp_reaper.orphan_ppid]
+doc = "The parent pid that marks an orphan: the kernel reparents a process whose parent died to PID 1."
+value = 1
+
+[mcp_reaper.event_scan]
+doc = "The audit log event name of a completed scan."
+value = "scan"
+
+[mcp_reaper.event_skip]
+doc = "The audit log event name of a sweep that did not run."
+value = "skip"
+
+[mcp_reaper.action_skip]
+doc = "The audit log action of a candidate that was skipped."
+value = "skip"
+
+[mcp_reaper.action_term]
+doc = "The audit log action of the polite signal."
+value = "term"
+
+[mcp_reaper.action_kill]
+doc = "The audit log action of the forced signal."
+value = "kill"
+
+[mcp_reaper.reason_pid1]
+doc = "The audit log reason when PID 1 is not an init process."
+value = "pid1-not-init"
+
+[mcp_reaper.reason_launchd]
+doc = "The audit log reason for a candidate the macOS service manager owns."
+value = "launchd-managed"
+
+[mcp_reaper.reason_launchd_unverifiable]
+doc = "The audit log reason for every candidate when the service-manager listing failed."
+value = "launchd-unverifiable"
+
+[mcp_reaper.reason_systemd]
+doc = "The audit log reason for a candidate that is a systemd service."
+value = "systemd-service"
+
+
+# ---- the standalone reaper as an engine schedule job -------------------
+#
+# The opt-in background reaper the Node companion ran every 60 s from its own launchd / systemd unit is the engine schedule job
+# `mcp_reaper`: the daemon's scheduler runs `ah-engine mcp-reaper run` as a subprocess, and the selection is the plugin script
+# `engine/logic/rules/mcp-reaper.js` (D88). The selection is the companion's own, which is broader than the SessionEnd sweep above:
+# a process is an orphan when its command line has the MCP signature, the user's exclusion does not match it, and its parent is
+# PID 1, or is in the snapshot and is a reaper (launchd, `systemd --user`, the WSL relay). A parent missing from the snapshot is
+# unsure and skipped. Signals go out polite first, then, after the grace period and a fresh listing that must select the same pid
+# again, forced. The log lines are the companion's, in the companion's log file.
+
+[cmd.mcp-reaper]
+doc = "The standalone MCP orphan reaper as an engine command: `run` makes one sweep (the scheduled job `mcp_reaper` runs it every mcp_reaper.job_every_ms), `--dry-run` logs what it would reap and signals nothing. It does nothing while maintenance.mcpReaperJob is off, on auto until the Node reaper's opt-in was carried over (`ah-engine units heal`), and while a Node reaper unit is still installed, so the reaper never runs twice. Prints one JSON line."
+value = { args = "run [--dry-run]", read_only = false, status = "implemented" }
+
+[job.mcp_reaper]
+doc = "The standalone MCP orphan reaper (the companion's 60 s background job): one `ah-engine mcp-reaper run` per interval, as a subprocess in its own process group. The run itself decides whether the reaper is on (maintenance.mcpReaperJob)."
+value = { kind = "engine", action = "mcp_reaper", every_key = "mcp_reaper.job_every_ms", jitter_ms = 0, timeout_ms = 60000, retries = 0, backoff_ms = 5000, backoff_max_ms = 60000, cooldown_ms = 60000, catch_up = "skip", persist = false }
+
+[mcp_reaper.job_every_ms]
+doc = "Interval of the mcp_reaper job (the Node unit's StartInterval was 60 s); 0 turns the job off."
+value = 60000
+env = "AH_ENGINE_MCP_REAPER_MS"
+unit = "ms"
+
+[mcp_reaper.job_setting]
+doc = "The switch of the reaper job, maintenance.mcpReaperJob: off never runs it; on always runs it; auto (the default) runs it once the Node reaper's opt-in was carried over, which `ah-engine units heal` records when it retires a Node reaper unit. The Node reaper was opt-in (installed by hand), so auto keeps exactly the machines that had it."
+value = { section = "maintenance", key = "mcpReaperJob", env = "ANTIHALL_MCP_REAPER_JOB", aliases = [], option = "", default = "auto", values = ["auto", "on", "off"] }
+
+[mcp_reaper.job_word_off]
+doc = "The value of maintenance.mcpReaperJob that switches the job off."
+value = "off"
+
+[mcp_reaper.job_word_auto]
+doc = "The value of maintenance.mcpReaperJob that runs the job only once the Node opt-in was carried over."
+value = "auto"
+
+[mcp_reaper.job_optin_rel]
+doc = "The marker of a carried-over Node opt-in, relative to the home directory: written by `ah-engine units heal` when it retires a Node reaper unit, read by the job on auto."
+value = ".anti-hall/ah-engine/units/mcp-reaper.optin"
+
+[mcp_reaper.job_node_units]
+doc = "The unit files the Node installer writes, relative to the home directory. While one exists the job stands down: the Node reaper still runs, and two reapers never run at once."
+value = ["Library/LaunchAgents/com.anti-hall.mcp-reaper.plist", ".config/systemd/user/anti-hall-mcp-reaper.timer", ".config/systemd/user/anti-hall-mcp-reaper.service"]
+
+[env.mcp_reap_dryrun]
+doc = "The environment variable that makes a reaper run a dry run when it is exactly mcp_reaper.job_dry_word (the companion's MCP_REAP_DRYRUN). The command reads it and hands it to the script."
+value = "MCP_REAP_DRYRUN"
+
+[mcp_reaper.job_dry_word]
+doc = "The value of the dry-run variable that turns dry running on."
+value = "1"
+
+[env.mcp_reap_grace]
+doc = "The environment variable that sets the reaper's grace period between the polite and the forced signal, in seconds (the companion's MCP_REAP_GRACE, read the way JavaScript's Number reads it; not a finite number of at least zero falls back to the default; an explicit 0 is honoured). The command reads it and hands it to the script."
+value = "MCP_REAP_GRACE"
+
+[mcp_reaper.job_grace_default_s]
+doc = "The grace period between the polite and the forced signal, in seconds, when the variable does not set one. The wait is bounded by hostproc.sleep_total_max_ms."
+value = 3
+unit = "s"
+
+[mcp_reaper.job_relay_re]
+doc = "JavaScript regex source (case-sensitive) of the WSL relay as it shows in a parent's command line (a display name, not a program path): such a parent is a reaper."
+value = '\bRelay\('
+
+[mcp_reaper.job_reaper_programs]
+doc = "Parent program names (argv0 basename) that are always reapers. PID 1 is one whatever its name; a program merely named init is NOT one (real init is always PID 1)."
+value = ["launchd"]
+
+[mcp_reaper.job_user_manager]
+doc = "The parent program name that is a reaper only as the per-user manager (with the flag below)."
+value = "systemd"
+
+[mcp_reaper.job_user_flag_re]
+doc = "JavaScript regex source of the per-user manager's flag as a discrete token."
+value = '(^|\s)--user(\s|$)'
+
+[mcp_reaper.job_log_rel]
+doc = "The companion's log file, relative to the home directory (the job appends its lines there, as the Node reaper did); it stops growing past mcp_reaper.log_max_bytes."
+value = ".anti-hall/mcp-reaper.log"
+
+[mcp_reaper.job_line]
+doc = "One log line: the ISO time, a space, the message, a newline. {ts} {msg}."
+value = "{ts} {msg}\n"
+
+[mcp_reaper.job_msg_none]
+doc = "Logged when a sweep finds no orphan (also when the process listing failed: nothing is reaped then)."
+value = "scan: no orphans"
+
+[mcp_reaper.job_msg_dry]
+doc = "Logged per orphan on a dry run. {pid} {ppid} {cmd}."
+value = "DRYRUN would reap pid={pid} ppid={ppid} cmd={cmd}"
+
+[mcp_reaper.job_msg_term]
+doc = "Logged per polite signal sent. {pid} {ppid} {cmd}."
+value = "SIGTERM pid={pid} ppid={ppid} cmd={cmd}"
+
+[mcp_reaper.job_msg_kill]
+doc = "Logged per forced signal sent (only to a pid the fresh listing still selects). {pid} {cmd}."
+value = "SIGKILL pid={pid} cmd={cmd}"
+
+[mcp_reaper.job_script]
+doc = "The plugin script that holds the job's logic, and its entry function (`script::call_fn`)."
+value = { script = "rules/mcp-reaper", entry = "reap" }
+
+[mcp_reaper.job_sub_run]
+doc = "The subcommand of `ah-engine mcp-reaper` that makes one sweep."
+value = "run"
+
+[mcp_reaper.job_flag_dry]
+doc = "The option of `ah-engine mcp-reaper run` that makes it a dry run."
+value = "--dry-run"
+
+[mcp_reaper.job_msg_usage]
+doc = "Printed (stderr) for a command line `mcp-reaper` does not know."
+value = "usage: ah-engine mcp-reaper run [--dry-run] [--json]"
+
+[mcp_reaper.job_msg_failed]
+doc = "Printed (stderr) when the reaper script gave no answer (missing, switched off, or it failed; the reason is in the engine log). Nothing was signalled after the failure point."
+value = "anti-hall mcp-reaper: the reaper script gave no answer (see the engine log)"
+|AH-END
+|AH-ENTRY-0
+mem.toml	30007	18a2c99505080dc4e4bbb927c795e315356234d1291865afb1f7de42c17d2926
+# ah-engine shipped defaults for the memory module (issues #21 and #158). Format: see the header of engine.toml.
+#
+# Every long-lived in-memory holder of the daemon registers with the memory registry (src/mem) under a name and gets a SOFT and a
+# HARD limit here: `mem.<holder>_soft_bytes`, `mem.<holder>_hard_bytes` and `mem.<holder>_low_water_pct`. At the soft limit the
+# holder is told to shrink to the low-water mark (least recently used first) and requests keep being served; an insert that would
+# cross the hard limit is refused (a cache miss, a script call that fails open) and the holder is recycled. `mem.global_*` bounds
+# the process as a whole. `ah-engine status --memory` shows every holder against these numbers.
+
+[mem.global_soft_bytes]
+doc = "SOFT limit (150 MB; was 125 MB, owner decision 2026-10-23, raised 2026-11-08 by memory plan C phase 0: the live steady footprint measured 119.7 MB with spikes of 40-90 MB, so 125 MB left the daemon at the edge and every tick past it shrank the regex cache and the other holders again; a limit, not a target, and the 100 MB target is diagnostics.mem_target_mb). Process memory (the figure `daemon.mem_metric` selects) at which every holder is asked to shrink to its low-water mark. Logged once per excursion. The RSS cap (`daemon.rss_cap_kb`) stays the absolute backstop above it."
+value = 157286400
+min = 1048576
+unit = "bytes"
+
+[mem.global_hard_bytes]
+doc = "HARD limit (200 MB, owner decision 2026-10-23). Process memory above which every holder is recycled and every cache insert is refused. If it is still above this `mem.global_restart_after_s` later, the daemon is asked to restart cleanly and the reason is recorded in the event log."
+value = 209715200
+min = 1048576
+unit = "bytes"
+
+[mem.global_low_water_pct]
+doc = "Percent of the global soft and hard limits that process memory must fall to before the global triggers re-arm (hysteresis, so a total hovering at a limit is one excursion, not many)."
+value = 90
+min = 1
+max = 100
+
+[mem.global_restart_after_s]
+doc = "How long the process total (or a holder that recycling cannot shrink, such as the defaults snapshots leaked on purpose) may stay over its hard limit after the recovery attempt before a clean restart is requested."
+value = 60
+min = 1
+unit = "s"
+
+[mem.global_log_min_interval_ms]
+doc = "At most one soft or hard log line per holder per interval (the counters in `status --memory` still count every excursion), so a cache that cycles between its low-water mark and its soft limit cannot flood the event log."
+value = 60000
+min = 0
+unit = "ms"
+
+[mem.ledger_skew_bytes]
+doc = "Slack in the memory ledger's invariant (the named holders must fit inside the counted Rust heap): the holders and the heap are read a few microseconds apart while other threads allocate, so a holder total up to this much over the heap is not reported as an overcount."
+value = 262144
+min = 0
+unit = "bytes"
+
+[mem.regex_soft_bytes]
+doc = "Estimated bytes of compiled regular expressions plus their per-thread search scratch (script.regex_scratch_bytes per worker) the shared `ah.re.*` cache may hold before it evicts the least recently used down to its low-water mark (an entry weighs the heap its build kept, measured by the counting allocator; where that is off, script.regex_entry_base_bytes plus script.regex_bytes_per_src_byte per byte of its translated source). The shipped checks reach about 47 distinct patterns on a short run (7.3 MB estimated, up to 5.3 MB measured on 4 workers) and more across a real day; at 8 MiB of programs alone the working set did not fit and the cache evicted and recompiled in a cycle (live20.1: 16 evictions in 7 h). With the scratch counted (147 shipped patterns weigh about 27 MB at 4 workers) 48 MiB keeps them all."
+value = 50331648
+min = 262144
+unit = "bytes"
+
+[mem.regex_hard_bytes]
+doc = "Estimated bytes of compiled regular expressions plus their per-thread search scratch at which the `ah.re.*` cache refuses an insert (the pattern is compiled and used, not kept) and is recycled."
+value = 83886080
+min = 262144
+unit = "bytes"
+
+[mem.regex_low_water_pct]
+doc = "Percent of mem.regex_soft_bytes the `ah.re.*` cache is evicted down to when the soft limit is reached."
+value = 80
+min = 1
+max = 100
+
+[mem.regex_max_entries]
+doc = "Compiled regular expressions the process-wide `ah.re.*` cache keeps at most (all workers share one cache); past it the least recently used pattern is dropped first, and its per-thread search caches go with it. 167 patterns are in use today."
+value = 256
+min = 8
+
+[mem.regex_trim_scratch]
+doc = "On a memory shrink (the cache's soft limit, or the process soft limit) and on a recycle, drop the lazy-DFA scratch of the cached `ah.re.*` patterns while keeping the compiled programs (a clone of the pattern shares its program and starts with empty search caches), and evict programs only if that is not enough; a recycle clears the cache only if it is still over its hard limit. A pattern trimmed this way weighs the scratch estimate again until its searches are measured. Off: a shrink evicts and a recycle clears, as before."
+value = true
+
+[mem.regex_latched_bytes]
+doc = "While the process is over its global hard limit every cache insert is refused, so every `ah.re.*` call compiled its pattern again (2448 compiles for 237 patterns in 2 h on the live daemon). The regex cache may still keep patterns up to this many reported bytes during that time, so each pattern is compiled at most once per excursion; past it inserts are refused as before. 0: refuse every insert."
+value = 16777216
+min = 0
+unit = "bytes"
+
+[mem.quickjs_soft_bytes]
+doc = "Measured 2026-11-08 on a scratch daemon (4 workers, 352 golden payloads of every check, same ruleset): soft 5 MiB tripped 59 times (p50 33 ms, p95 64 ms, footprint 82 MB), 6 MiB 19 times (25/50 ms, 78 MB), 8 MiB never (25/46 ms, 79 MB): the loaded set (about 4.75 MB per interpreter with every check used) sits above 5 MiB, so 5 MiB unloaded and rebuilt checks constantly; 8 MiB is the default. What ONE worker thread's script interpreter may hold after loading a check (measured after a collection). At or above it the least recently called checks are unloaded down to the low-water mark and rebuilt from their files by their next call. All shipped checks loaded take about 3.84 MB per worker after a collection (measured 2026-10-16 with 73 checks, `examples/script_mem.rs`, 4 threads) plus the garbage a request leaves before the next collection; the default keeps headroom above that cold set so the first hook call does not unload and rebuild checks while racing the client deadline. At 4 MiB the loaded set sat 9% under the limit and live20.1 unloaded and rebuilt checks 154 times (four workers, bytes held 4.2 MB each: at the limit). A limit near 3 MB made the replay about twice as slow (the checks one request runs are reloaded again and again), and 4 MB costs a few percent. Default 8 MiB (was 5 MiB; the 4 MiB of the replay below was the knee when the cold set was smaller). The sweep, from a 600-event replay on a scratch daemon (4 workers): soft 6 MiB held 18.9 MB in the interpreters (footprint 58.8 MB, CPU 6.7 s), 4 MiB 14.7 MB (55.2 MB, 7.6 s), 3 MiB 8.7 MB (51.8 MB) but CPU tripled (19.6 s, checks reloaded constantly), 2 MiB the same thrash."
+value = 8388608
+min = 524288
+unit = "bytes"
+
+[mem.quickjs_hard_bytes]
+doc = "Absolute ceiling of one worker's script interpreter heap (bytes). A call's own allowance (script.call_memory_bytes above the size after loading) never lifts the ceiling past it, so a baseline that creeps up cannot raise the limit without bound. An interpreter found above it is recycled and the call that needed it fails open (a deferral)."
+value = 33554432
+min = 8388608
+unit = "bytes"
+
+[mem.quickjs_low_water_pct]
+doc = "Percent of mem.quickjs_soft_bytes an interpreter is unloaded down to once it reached the soft limit, so the next load does not trigger another unload."
+value = 90
+min = 1
+max = 100
+
+
+[mem.agent_scan_walk_soft_bytes]
+doc = "Bytes of retained transcript agent-scan walks held before the least recently used are dropped down to the low-water mark. One long transcript is kept once per scan window (the 1.5 MiB, 12 MiB and 64 MiB windows of the Stop checks): a 20 MB transcript measured about 9 MB, 5.5 MB and 0.7 MB estimated, so a limit under their sum made every Stop rebuild the walks it had just dropped (about 57 ms a rebuild instead of about 2 ms a reuse)."
+value = 33554432
+min = 4096
+unit = "bytes"
+
+[mem.agent_scan_walk_hard_bytes]
+doc = "Bytes of retained transcript agent-scan walks at which an insert is refused and the cache is recycled."
+value = 67108864
+min = 4096
+unit = "bytes"
+
+[mem.agent_scan_walk_low_water_pct]
+doc = "Percent of mem.agent_scan_walk_soft_bytes the retained walk cache is evicted down to when the soft limit is reached."
+value = 80
+min = 1
+max = 100
+
+[mem.evidence_cache_soft_bytes]
+doc = "Bytes of kept transcript evidence held before the least recently used are dropped down to the low-water mark."
+value = 10485760
+min = 4096
+unit = "bytes"
+
+[mem.evidence_cache_hard_bytes]
+doc = "Bytes of kept transcript evidence at which an insert is refused (the answer is returned, not kept) and the cache is recycled."
+value = 20971520
+min = 4096
+unit = "bytes"
+
+[mem.evidence_cache_low_water_pct]
+doc = "Percent of mem.evidence_cache_soft_bytes the kept transcript evidence is evicted down to when the soft limit is reached."
+value = 80
+min = 1
+max = 100
+
+[mem.evidence_walk_soft_bytes]
+doc = "Bytes of kept evidence walks (the claim ledger's joined evidence text) held before the least recently used are dropped down to the low-water mark."
+value = 12582912
+min = 4096
+unit = "bytes"
+
+[mem.evidence_walk_hard_bytes]
+doc = "Bytes of kept evidence walks at which an insert is refused and the cache is recycled; the worker thread still keeps its one walk, so the check never defers for it."
+value = 25165824
+min = 4096
+unit = "bytes"
+
+[mem.evidence_walk_low_water_pct]
+doc = "Percent of mem.evidence_walk_soft_bytes the kept evidence walks are evicted down to when the soft limit is reached."
+value = 80
+min = 1
+max = 100
+
+[mem.tasks_cache_soft_bytes]
+doc = "Bytes of kept transcript task lines held before the least recently used are dropped down to the low-water mark."
+value = 6291456
+min = 4096
+unit = "bytes"
+
+[mem.tasks_cache_hard_bytes]
+doc = "Bytes of kept transcript task lines at which an insert is refused (the answer is returned, not kept) and the cache is recycled."
+value = 12582912
+min = 4096
+unit = "bytes"
+
+[mem.tasks_cache_low_water_pct]
+doc = "Percent of mem.tasks_cache_soft_bytes the kept transcript task lines are evicted down to when the soft limit is reached."
+value = 80
+min = 1
+max = 100
+
+[mem.transcript_view_soft_bytes]
+doc = "Bytes of kept transcript-view lines held before the least recently used are dropped down to the low-water mark."
+value = 8388608
+min = 4096
+unit = "bytes"
+
+[mem.transcript_view_hard_bytes]
+doc = "Bytes of kept transcript-view lines at which an insert is refused (the answer is returned, not kept) and the cache is recycled."
+value = 16777216
+min = 4096
+unit = "bytes"
+
+[mem.transcript_view_low_water_pct]
+doc = "Percent of mem.transcript_view_soft_bytes the kept transcript-view lines are evicted down to when the soft limit is reached."
+value = 80
+min = 1
+max = 100
+
+[mem.transcript_tail_soft_bytes]
+doc = "Bytes of cached transcript-tail answers (`transcriptDedupeTail`) held before the least recently used are dropped down to the low-water mark."
+value = 4194304
+min = 4096
+unit = "bytes"
+
+[mem.transcript_tail_hard_bytes]
+doc = "Bytes of cached transcript-tail answers at which an insert is refused (the answer is returned, not kept) and the cache is recycled."
+value = 8388608
+min = 4096
+unit = "bytes"
+
+[mem.transcript_tail_low_water_pct]
+doc = "Percent of mem.transcript_tail_soft_bytes the transcript-tail cache is evicted down to when the soft limit is reached."
+value = 80
+min = 1
+max = 100
+
+[mem.transcript_tail_max_entries]
+doc = "Transcript-tail answers the cache keeps at most; past it the least recently used is dropped first."
+value = 256
+min = 1
+
+[mem.jev_review_scan_soft_bytes]
+doc = "Bytes one scan of the Jev decision log (the SessionStart review reminder, `jev-setup review-due`) may hold before the soft trip is logged: the line being read plus the per-integration totals. The scan streams the log, so a decision row (under 1 KB) and a few integrations stay far below this."
+value = 262144
+min = 4096
+unit = "bytes"
+
+[mem.jev_review_scan_hard_bytes]
+doc = "Bytes one scan of the Jev decision log may hold; a line or total past it stops the scan and the review state counts as unusable (no reminder this time), so a corrupt or runaway log never costs the daemon more than this."
+value = 1048576
+min = 4096
+unit = "bytes"
+
+[mem.jev_review_scan_low_water_pct]
+doc = "Percent of mem.jev_review_scan_soft_bytes at which a scan's soft trip re-arms."
+value = 80
+min = 1
+max = 100
+
+[mem.jev_review_stats_soft_bytes]
+doc = "Bytes of kept Jev decision-log totals (per file, per integration) held before the least recently used are dropped down to the low-water mark; a few hundred bytes per file in practice."
+value = 262144
+min = 4096
+unit = "bytes"
+
+[mem.jev_review_stats_hard_bytes]
+doc = "Bytes of kept Jev decision-log totals at which an insert is refused (the scan still answers, it just reads the file again next time) and the cache is recycled."
+value = 1048576
+min = 4096
+unit = "bytes"
+
+[mem.jev_review_stats_low_water_pct]
+doc = "Percent of mem.jev_review_stats_soft_bytes the kept Jev decision-log totals are evicted down to when the soft limit is reached."
+value = 80
+min = 1
+max = 100
+
+[mem.spawn_probe_soft_bytes]
+doc = "Bytes of kept spawn-probe answers (`spawnProbeCached`) held before the least recently used are dropped down to the low-water mark."
+value = 65536
+min = 1024
+unit = "bytes"
+
+[mem.spawn_probe_hard_bytes]
+doc = "Bytes of kept spawn-probe answers at which an insert is refused (the answer is returned, not kept) and the cache is recycled."
+value = 131072
+min = 1024
+unit = "bytes"
+
+[mem.spawn_probe_low_water_pct]
+doc = "Percent of mem.spawn_probe_soft_bytes the spawn-probe cache is evicted down to when the soft limit is reached."
+value = 80
+min = 1
+max = 100
+
+[mem.spawn_probe_max_entries]
+doc = "Spawn-probe answers the cache keeps at most; past it the least recently used is dropped first."
+value = 64
+min = 1
+
+[mem.hook_sessions_soft_bytes]
+doc = "Estimated bytes of hook session condition counters held before idle counters are evicted down to the low-water mark."
+value = 262144
+min = 4096
+unit = "bytes"
+
+[mem.hook_sessions_hard_bytes]
+doc = "Estimated bytes of hook session condition counters at which new counters are refused and the session store is recycled."
+value = 1048576
+min = 4096
+unit = "bytes"
+
+[mem.hook_sessions_low_water_pct]
+doc = "Percent of mem.hook_sessions_soft_bytes the hook session store is evicted down to when the soft limit is reached."
+value = 80
+min = 1
+max = 100
+
+[mem.hook_sessions_max_entries]
+doc = "Hook session condition counters kept at most; past it the least recently used or expired counter is dropped first."
+value = 4096
+min = 1
+
+[mem.devswarm_rt_soft_bytes]
+doc = "Estimated bytes of DevSwarm realtime snapshots and retained edges held before old edges are evicted down to the low-water mark."
+value = 4194304
+min = 65536
+unit = "bytes"
+
+[mem.devswarm_rt_hard_bytes]
+doc = "Estimated bytes of DevSwarm realtime snapshots and retained edges at which edge inserts are refused and recoverable state is recycled."
+value = 8388608
+min = 65536
+unit = "bytes"
+
+[mem.devswarm_rt_low_water_pct]
+doc = "Percent of mem.devswarm_rt_soft_bytes the DevSwarm realtime edge buffer is evicted down to when the soft limit is reached."
+value = 80
+min = 1
+max = 100
+
+[mem.devswarm_rt_max_edges]
+doc = "DevSwarm realtime edges retained at most; past it the oldest edge is dropped first."
+value = 2048
+min = 1
+
+[mem.devswarm_ingest_soft_bytes]
+doc = "Estimated bytes held by DevSwarm ingest project scheduling state before idle project entries are evicted down to the low-water mark."
+value = 524288
+min = 4096
+unit = "bytes"
+
+[mem.devswarm_ingest_hard_bytes]
+doc = "Estimated bytes held by DevSwarm ingest project scheduling state at which new idle project entries are refused and recoverable state is recycled."
+value = 1048576
+min = 4096
+unit = "bytes"
+
+[mem.devswarm_ingest_low_water_pct]
+doc = "Percent of mem.devswarm_ingest_soft_bytes the DevSwarm ingest project state is evicted down to when the soft limit is reached."
+value = 80
+min = 1
+max = 100
+
+[mem.devswarm_ingest_max_threads]
+doc = "Maximum total DevSwarm ingest threads resident in the daemon, counting the manager thread plus project drain workers; value 1 permits only the manager and no project workers. Each project needs its own worker to be drained without gaps (a drain that holds its lock is never stopped to make room), so keep this above the number of projects; the ingest log warns when projects wait for a slot."
+value = 9
+min = 1
+
+[mem.devswarm_ingest_idle_ttl_ms]
+doc = "How long a DevSwarm ingest project may be idle before its resident drain worker is stopped and its slot becomes available."
+value = 600000
+min = 1000
+unit = "ms"
+
+[mem.jev_lanes_soft_bytes]
+doc = "Estimated bytes held by resident Jev lanes, including per-home settings, cache state and queued detached asks, before idle lanes are evicted down to the low-water mark."
+value = 2097152
+min = 65536
+unit = "bytes"
+
+[mem.jev_lanes_hard_bytes]
+doc = "Estimated bytes held by resident Jev lanes at which new lane or queue retention is refused and recoverable lanes are recycled."
+value = 4194304
+min = 65536
+unit = "bytes"
+
+[mem.jev_lanes_low_water_pct]
+doc = "Percent of mem.jev_lanes_soft_bytes resident Jev lanes are evicted down to when the soft limit is reached."
+value = 80
+min = 1
+max = 100
+
+[mem.jev_lanes_max_entries]
+doc = "Resident Jev home lanes kept at most; past it the least recently used idle lane is dropped first."
+value = 16
+min = 1
+
+[mem.jev_lanes_idle_ttl_ms]
+doc = "How long a resident Jev lane may be idle before its worker is stopped and its lane may be evicted."
+value = 600000
+min = 1000
+unit = "ms"
+
+[mem.jev_queue_max_bytes]
+doc = "Estimated bytes of detached Jev ask payloads a resident lane queue may hold before further queued asks are answered busy."
+value = 1048576
+min = 4096
+unit = "bytes"
+
+[mem.jev_queue_soft_bytes]
+doc = "Estimated bytes of resident Jev async request payloads queued across lanes before the holder reports a soft memory trip."
+value = 524288
+min = 4096
+unit = "bytes"
+
+[mem.jev_queue_hard_bytes]
+doc = "Estimated bytes of resident Jev async request payloads queued across lanes at which new async asks are logged busy instead of being retained."
+value = 1048576
+min = 4096
+unit = "bytes"
+
+[mem.jev_queue_low_water_pct]
+doc = "Percent of mem.jev_queue_soft_bytes the resident Jev async queue holder must fall to before soft and hard trips re-arm."
+value = 80
+min = 1
+max = 100
+
+[mem.buckets_soft_bytes]
+doc = "Estimated bytes of daemon session and project token-bucket keys held before idle/full buckets are evicted down to the low-water mark."
+value = 262144
+min = 4096
+unit = "bytes"
+
+[mem.buckets_hard_bytes]
+doc = "Estimated bytes of daemon session and project token-bucket keys at which unknown keys are refused and recoverable buckets are recycled."
+value = 1048576
+min = 4096
+unit = "bytes"
+
+[mem.buckets_low_water_pct]
+doc = "Percent of mem.buckets_soft_bytes token buckets are evicted down to when the soft limit is reached."
+value = 80
+min = 1
+max = 100
+
+[mem.key_cache_soft_bytes]
+doc = "Estimated bytes of cached cwd-to-project keys held before least recently used paths are evicted down to the low-water mark."
+value = 262144
+min = 4096
+unit = "bytes"
+
+[mem.key_cache_hard_bytes]
+doc = "Estimated bytes of cached cwd-to-project keys at which new cache entries are refused and recoverable keys are recycled."
+value = 1048576
+min = 4096
+unit = "bytes"
+
+[mem.key_cache_low_water_pct]
+doc = "Percent of mem.key_cache_soft_bytes cwd-to-project keys are evicted down to when the soft limit is reached."
+value = 80
+min = 1
+max = 100
+
+[mem.key_cache_max_entries]
+doc = "Cwd-to-project cache entries kept at most; past it the least recently used cwd is dropped first."
+value = 4096
+min = 1
+
+[mem.db_kv_soft_bytes]
+doc = "Estimated bytes of active project key-value items held in memory before least recently used items are evicted down to the low-water mark."
+value = 4194304
+min = 65536
+unit = "bytes"
+
+[mem.db_kv_hard_bytes]
+doc = "Estimated bytes of active project key-value items at which inserts are refused and the in-memory KV tier is recycled."
+value = 8388608
+min = 65536
+unit = "bytes"
+
+[mem.db_kv_low_water_pct]
+doc = "Percent of mem.db_kv_soft_bytes active project key-value items are evicted down to when the soft limit is reached."
+value = 80
+min = 1
+max = 100
+
+[mem.defaults_leak_soft_bytes]
+doc = "Bytes of config values leaked on purpose (the `'static` snapshots of the defaults, the previous generation of every derived cache) that are logged as a soft excursion. Only a restart frees them; one load of the shipped config leaks about 3.4 MB (measured), and a reload adds only what changed."
+value = 16777216
+min = 65536
+unit = "bytes"
+
+[mem.defaults_leak_hard_bytes]
+doc = "Bytes of leaked config values past which the daemon requests a clean restart (after mem.global_restart_after_s), so repeated config reloads cannot grow the process without bound."
+value = 33554432
+min = 65536
+unit = "bytes"
+
+[mem.defaults_leak_low_water_pct]
+doc = "Percent of mem.defaults_leak_soft_bytes the leaked total must be at or under before the soft trigger re-arms (only a restart lowers it)."
+value = 80
+min = 1
+max = 100
+
+[mem.proc_output_max_bytes]
+doc = "Most bytes of a helper process's stdout, and of its stderr, the daemon keeps (git, gh and the other helpers it runs). The rest is read and discarded so the helper does not block, and the kept text ends with mem.proc_output_marker."
+value = 8388608
+min = 4096
+unit = "bytes"
+
+[mem.proc_output_marker]
+doc = "Appended to a helper's captured output that was cut at mem.proc_output_max_bytes."
+value = "\n[output truncated]\n"
+
+[mem.msg_soft]
+doc = "Event-log line when a holder reaches its soft limit. Placeholders: holder, usage, limit."
+value = "{holder} reached its soft memory limit ({usage} of {limit} bytes): evicting to the low-water mark"
+
+[mem.msg_hard]
+doc = "Event-log line when a holder crosses its hard limit (the insert is refused and the holder recycled). Placeholders: holder, usage, limit."
+value = "{holder} crossed its hard memory limit ({usage} over {limit} bytes): inserts refused, holders recycled"
+
+[mem.msg_restart]
+doc = "Event-log line when a clean restart is requested because memory stayed over a hard limit. Placeholders: holder, usage, limit."
+value = "{holder} stayed over its hard memory limit ({usage} over {limit} bytes) after recovery: requesting a clean restart"
+
+[mem.msg_exit_reason]
+doc = "Exit reason recorded when the daemon restarts because memory stayed over a hard limit. Placeholders: holder, usage, limit, secs."
+value = "memory: {holder} over its hard limit ({usage} over {limit} bytes) for {secs} s after recovery"
+
+# ---- leak sentinel (issue #200) --------------------------------------------------------------------------------------------------
+# Finds a leak by its TREND before any limit is reached: the process footprint, the counted heap and every holder's bytes are
+# sampled into a bounded ring and fitted with a robust slope (median of pairwise slopes), so one step after a heavy event does
+# not trigger it but a steady climb does. It only reports (event log, evidence file, impact event); it never restarts or kills.
+
+[mem.leak_enabled]
+doc = "Run the leak sentinel (trend detection on footprint, heap and every holder). Detection and evidence only: it never restarts or kills anything."
+value = true
+
+[mem.leak_warmup_s]
+doc = "Seconds after daemon start before the first sample. Warm-up (compiling the shipped patterns, loading the checks) reaches about 85 MB in 5 minutes and is not a leak."
+value = 600
+min = 0
+unit = "s"
+
+[mem.leak_sample_s]
+doc = "Seconds between samples of the footprint, the counted heap and every holder's bytes."
+value = 60
+min = 5
+unit = "s"
+
+[mem.leak_ring_max]
+doc = "Samples the in-memory ring keeps (oldest dropped first). At 60 s per sample 1440 is 24 hours."
+value = 1440
+min = 16
+
+[mem.leak_window_s]
+doc = "Span of the trend window the footprint and heap slopes are fitted over. A steady climb has to last this long to be flagged; shorter climbs only reach `watch`."
+value = 7200
+min = 60
+unit = "s"
+
+[mem.leak_window_full_pct]
+doc = "Percent of mem.leak_window_s the samples must span before the trend can be `suspected` (a shorter span can only be `watch`)."
+value = 90
+min = 1
+max = 100
+
+[mem.leak_floor_buckets]
+doc = "The footprint, heap and holder slopes are fitted to the series' floor: the trend window is cut into this many equal time slices and each keeps its lowest reading. A burst (interpreters growing to their working size while hooks run, then falling back when idle) is not a climb; a leak lifts the floor. Under 2 fits the raw samples. A newer-half slope uses half as many slices."
+value = 8
+min = 0
+
+[mem.leak_min_samples]
+doc = "Fewest samples in a window for any slope to be trusted."
+value = 10
+min = 3
+
+[mem.leak_slope_mb_per_h]
+doc = "Footprint or heap growth in MB per hour (median pairwise slope over the window) at which a leak is suspected. Normal warm-up plus the 105-118 MB plateau after big transcripts sits well under it; a steady +10 MB/h for 2 hours is over it."
+value = 6
+min = 1
+unit = "MB/h"
+
+[mem.leak_watch_pct]
+doc = "Percent of mem.leak_slope_mb_per_h at which the state becomes `watch` (growing, not yet a leak)."
+value = 50
+min = 1
+max = 100
+
+[mem.leak_flatten_pct]
+doc = "The trend counts as not flattening while the slope of the newer half of the window is at least this percent of mem.leak_slope_mb_per_h. A climb that levelled off in the newer half is a plateau, not a leak."
+value = 50
+min = 0
+max = 100
+
+[mem.leak_holder_over_samples]
+doc = "A holder at or over its own soft limit for this many samples in a row is flagged (a cache at its soft limit evicts back below it; one that cannot shrink stays over)."
+value = 10
+min = 2
+
+[mem.leak_holder_windows]
+doc = "A holder whose bytes grow in each of this many consecutive windows of mem.leak_holder_window_s (never plateauing) is flagged. 4 windows of 30 minutes is 2 hours, the same time scale as the whole-process trend; a cache that fills and evicts back below its soft limit does not grow in every window."
+value = 4
+min = 2
+
+[mem.leak_holder_window_s]
+doc = "Length of one window of the holder plateau test (mem.leak_holder_windows of them are examined, newest last)."
+value = 1800
+min = 60
+unit = "s"
+
+[mem.leak_holder_slope_kb_per_h]
+doc = "Growth in KB per hour a holder must show in every one of the mem.leak_holder_windows windows to count as growing."
+value = 2048
+min = 1
+unit = "KB/h"
+
+[mem.leak_renotify_s]
+doc = "Least time between two notices (and evidence files) while the leak stays suspected. A different top grower is not a new notice inside this time."
+value = 21600
+min = 60
+unit = "s"
+
+[mem.leak_dir]
+doc = "Directory under the state directory that holds the evidence files `leak-<ts>.json`."
+value = "mem"
+
+[mem.leak_state_ok]
+doc = "Leak state when no trend is growing."
+value = "ok"
+
+[mem.leak_state_watch]
+doc = "Leak state when something grows but has not yet lasted the whole window or reached the slope limit."
+value = "watch"
+
+[mem.leak_state_suspected]
+doc = "Leak state when a robust trend or a holder's growth says memory is leaking."
+value = "suspected"
+
+[mem.leak_name_other]
+doc = "Name given to heap bytes no holder claims when that unattributed part is what grows."
+value = "other (unattributed heap)"
+
+[mem.leak_name_outside]
+doc = "Name given to footprint bytes outside the counted heap (allocator retention, C libraries, thread stacks) when that part is what grows."
+value = "outside the counted heap"
+
+[mem.leak_impact_kind]
+doc = "Impact kind recorded with every leak notice."
+value = "memory_leak"
+
+[mem.leak_msg_notice]
+doc = "Event-log line and owner notice when a leak is suspected. Placeholders: top, mb_per_h, hours, footprint, soft, share, basis."
+value = "possible memory leak: {top} {mb_per_h} MB/h for {hours} h ({share} of the {basis} growth), footprint {footprint} MB of {soft} MB soft"
+
+[mem.leak_msg_holder_notice]
+doc = "Event-log line and owner notice when a holder, not the whole process, is flagged. Placeholders: top, reason, footprint, soft."
+value = "possible memory leak: holder {top} {reason}, footprint {footprint} MB of {soft} MB soft"
+
+[mem.leak_reason_over_soft]
+doc = "Reason text for a holder that stayed at or over its soft limit."
+value = "stayed at or over its soft limit"
+
+[mem.leak_reason_no_plateau]
+doc = "Reason text for a holder that grew in every examined window."
+value = "never plateaued across the examined windows"
+
+[mem.leak_basis_footprint]
+doc = "Word for the footprint in the leak notice's `basis` placeholder."
+value = "footprint"
+
+[mem.leak_basis_heap]
+doc = "Word for the counted heap in the leak notice's `basis` placeholder."
+value = "heap"
+
+[mem.transcript_store_soft_bytes]
+doc = "Bytes of the per-session transcript fact stores (the `transcript_store` holder) logged as a soft excursion; the least recently used sessions are evicted down to the low-water mark."
+value = 25165824
+min = 65536
+unit = "bytes"
+
+[mem.transcript_store_hard_bytes]
+doc = "Bytes of the per-session transcript fact stores past which every session is dropped (each is rebuilt from its transcript on the next request)."
+value = 33554432
+min = 65536
+unit = "bytes"
+
+[mem.transcript_store_low_water_pct]
+doc = "Percent of mem.transcript_store_soft_bytes the stores are evicted down to when the soft limit is reached."
+value = 75
+min = 1
+max = 100
+|AH-END
+|AH-ENTRY-0
+mesh.toml	3601	add8e84c26507485b94a391c20fbb2c7d2ffd7878e9ed6720644934295326067
+# ah-engine shipped mesh defaults (D45, stage S0): the read-only reader of the per-repo DevSwarm stores Node writes
+# (`~/.anti-hall/devswarm/store/<repoKey>/devswarm.db`). Format: see the header of engine.toml.
+
+[mesh.backend_marker]
+doc = "File name of the marker that pins a store directory to one backend (Node's `BACKEND` file)."
+value = "BACKEND"
+
+[mesh.backend_sqlite]
+doc = "The marker text of a SQLite-backed store. Any other marker (the journal backend) means Node owns the store and the reader refuses it."
+value = "sqlite"
+
+[mesh.busy_timeout_ms]
+doc = "How long a read waits for a SQLite lock held by a Node writer, in milliseconds; the same 3 s Node's store uses."
+value = 3000
+min = 0
+max = 60000
+
+[mesh.cache_kib]
+doc = "SQLite page cache for one open store, in KiB. Keeps one open reader to well under a megabyte of resident memory (D45 section 7)."
+value = 256
+min = 16
+max = 8192
+
+[mesh.preview_chars]
+doc = "Characters of a pending question's body the reader returns as its preview; the same 120 Node's PREVIEW_MAX keeps."
+value = 120
+min = 1
+max = 4096
+
+[mesh.read_byte_cap]
+doc = "Most message-body bytes one `mesh read` call prints before it stops and reports where to resume (D45 section 7: bodies are never cached and a batch is capped)."
+value = 4194304
+min = 1024
+max = 268435456
+
+[mesh.missing_table_error]
+doc = "Lower-cased text of the SQLite error for a table the store does not have yet (an older Node schema); a reader that meets it answers with no rows, as Node does."
+value = "no such table"
+
+[mesh.last_default]
+doc = "How many of a workspace's newest messages `mesh read --last` returns when no count is given."
+value = 5
+min = 1
+max = 1000
+
+[mesh.last_max]
+doc = "The most messages `mesh read --last` returns whatever count is asked for; the reader never holds more message bodies than this at once."
+value = 100
+min = 1
+max = 10000
+
+[mesh.js_safe_int]
+doc = "The largest integer JavaScript represents exactly (2^53 - 1). Node's sqlite binding throws on a larger value, so the reader fails the same way instead of rounding, which keeps the two readers byte-equal."
+value = 9007199254740991
+
+# ---- D45 stage 2: the switch that decides who writes (see mesh_write.toml) ----------------------------------------
+
+[mesh.engine_writes]
+doc = "Whether the engine runs the mesh verbs that write the store (`ah-engine mesh send|mesh read|mesh history|roster --ack` and the rest): on (the default; the engine acts, and says so when it cannot answer a verb) or off (the diagnostic switch: the write verbs do nothing, are counted and say so). `shadow`, a value of earlier versions, reads as on. Set it in settings.json (`mesh.engine_writes`) or the engine's config.toml."
+value = "on"
+
+[mesh.engine_writes_modes]
+doc = "The words of mesh.engine_writes, in this order: off, shadow (reads as on), on. Anything else reads as off."
+value = ["off", "shadow", "on"]
+
+[mesh.db_flag]
+doc = "The flag that selects the read-only S0 reader (`ah-engine mesh <roster|unread|read|dump> --db <file>`); without it the words after `mesh` are a ah-engine mesh argv."
+value = "--db"
+
+# ---- the S0 reader without --db: the project's own store ---------------------------------------------------------------
+
+[mesh.store_reader_verbs]
+doc = "The words of the read-only store reader (`ah-engine mesh unread|read|dump [--db <file>]`). Without `--db` the reader opens the store of the project the working directory is in (and, for `read <id>`, the one store that holds the id when this project does not). `roster` is not here: it is the mesh verb of that name."
+value = ["unread", "read", "dump"]
+|AH-END
+|AH-ENTRY-0
+mesh_chat.toml	1502	16333c62655fb38ba127cdd8328fe9e293dadae18c1d6789483996744a67e85d
+# ah-engine shipped defaults for mesh chat kinds (GH #845 phase 1, contract MESH-P1-CONTRACT.md §7). Format: see the header of
+# engine.toml.
+#
+# An explicit ack (`mesh send --to X --ack-only --message "here"`) is stored with `chat_kind = ack`. While
+# mesh_chat.ack_suppression is on it wakes no one and is left out of every wake count; off, it is ordinary mail. Nothing is
+# classified from the body: a short reply that is not flagged stays wake-eligible.
+
+[mesh_chat.kind_ack]
+doc = "The chat_kind stored on an explicit ack."
+value = "ack"
+
+[mesh_chat.flag_ack_only]
+doc = "The `mesh send` flag that marks a message as an explicit ack (refused with --question or --answers)."
+value = "ack-only"
+
+[mesh_chat.msg_ack_only_conflict]
+doc = "The refusal text of --ack-only combined with --question or --answers."
+value = "--ack-only marks a message that needs nothing back; it does not combine with --question or --answers."
+
+[mesh_chat.msg_ack_only_broadcast]
+doc = "The refusal text of --ack-only combined with --broadcast (an ack answers one sender: send it with --to)."
+value = "--ack-only answers one sender; send it with --to <id>, not --broadcast."
+
+[mesh_chat.ack_suppression]
+doc = "1 = an explicit ack wakes no one (left out of the direct wake count, inbox tick's wake count and the native wake); 0 = it is ordinary mail."
+value = 1
+min = 0
+max = 1
+
+[metric.mesh_chat_ack]
+doc = "Sends stored as an explicit ack (chat_kind = ack)."
+value = { kind = "counter", unit = "messages", labels = [] }
+|AH-END
+|AH-ENTRY-0
+mesh_identity.toml	7266	fa87ce25401552ad67e3e68582f6ebaba492dedfd3892bfe25c989a771eab5cb
+# ah-engine shipped defaults for mesh sender identities (GH #845, owner 2026-11-28). Format: see the header of engine.toml.
+#
+# The owner writes to the mesh as `admin` (a human) and anti-hall's own messages go out as `ah-engine` (a proxy acting on the
+# owner's behalf); neither is ever stamped as the Primary, and nothing impersonates either. Operator use only: the owner's room (or
+# a plain, non-agent shell) declares `admin` with `--as admin` or the `sender_env` variable; a caller whose environment marks it
+# as an agent (`agent_env_markers`, or a loaded harness's `[identity].workspace_id` other than the declared id) is refused, and `ah-engine` (`cli = false`) is never selectable from the
+# CLI. Every row stores its `sender_kind`; a row's kind and rank are read from that stored kind, never from the sender's name. A
+# Primary's and a child's rank come from `rank_primary` / `rank_child`. The rank drives wake privilege (`privileged_rank`),
+# precedence when instructions conflict (the higher rank wins) and display (`fromKind` / `fromRank` on listed rows).
+
+[mesh_identity.identities]
+doc = "The declared (non-workspace) senders, by the id stored on their messages: `display` (the name shown), `kind` (stored as the row's sender_kind; unique per identity), `rank`, `cli` (whether a non-agent CLI caller may declare it), `mailbox` (any agent may send to it with `send --to <id>`: its rows are stored in a partition of its own, with the identity as recipient, and wake nobody, since the owner reads them in their room, never through a watcher), and for a proxy `on_behalf_of` (the identity it acts for)."
+value = { admin = { display = "admin", kind = "human", rank = 100, cli = true, mailbox = true }, ah-engine = { display = "ah-engine", kind = "human-proxy", on_behalf_of = "admin", rank = 90, cli = false } }
+
+[mesh_identity.kind_human]
+doc = "The `kind` of a declared identity that is a person (the owner): its mailbox is read in the owner's room, so unread mail in it is never an orphaned partition (no workspace is meant to read it)."
+value = "human"
+
+[mesh_identity.identity_fields]
+doc = "The field names of an `identities` entry (the schema the engine reads)."
+value = { display = "display", kind = "kind", rank = "rank", cli = "cli", on_behalf_of = "on_behalf_of", mailbox = "mailbox" }
+
+[mesh_identity.agent_env_markers]
+doc = "Environment variables whose presence marks the caller as an agent (Claude Code, Codex, a DevSwarm agent): such a caller is refused when it declares an identity. The owner's room spawns its sends with a clean environment that has none of them."
+value = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CODEX_COMPANION_SESSION_ID", "CODEX_SANDBOX", "CODEX_THREAD_ID", "CODEX_MANAGED_BY_NPM", "DEVSWARM_AI_AGENT", "AI_AGENT"]
+
+[mesh_identity.agent_ancestor_names]
+doc = "Executable names (the basename of the process path) of an agent harness (Claude Code, Codex). A caller with any of these as an ancestor process is an agent, whatever its environment says (`env -i` strips the markers, not the parentage): it is refused when it declares an identity. The owner's room server is not under one."
+value = ["claude", "codex"]
+
+[mesh_identity.agent_ancestor_depth]
+doc = "How many parent processes up the caller's ancestry are checked against `agent_ancestor_names`."
+value = 16
+min = 1
+max = 64
+
+[mesh_identity.msg_agent_refused]
+doc = "The refusal text of a send whose caller is an agent but declares an identity; `{name}` is filled in."
+value = "an agent cannot send as {name}: declared identities are the owner's (and the engine's) only. Send as yourself (drop --as and the sender variable)."
+
+[mesh_identity.row_kind_field]
+doc = "The member of a store row read that carries its stored sender_kind (attached only for a declared identity's kind)."
+value = "senderKind"
+
+[mesh_identity.sender_env]
+doc = "The environment variable that declares the sender of a send (an id of `identities` with `cli = true`), e.g. the owner's chat room sets it to `admin`; refused for an agent caller. `--as` wins over it."
+value = "AH_MESH_SENDER"
+
+[mesh_identity.flag_as]
+doc = "`send --as <id>` (operator use): send as a declared identity (an id of `identities` with `cli = true`) instead of the caller's workspace; refused for an agent caller."
+value = "as"
+
+[mesh_identity.rank_primary]
+doc = "The rank of a Primary workspace."
+value = 50
+
+[mesh_identity.rank_child]
+doc = "The rank of a child workspace (and of any sender that is not declared or a Primary)."
+value = 10
+
+[mesh_identity.privileged_rank]
+doc = "A sender at or above this rank may wake every reader (an `@all`, a question or an urgent broadcast), as the Primary may."
+value = 50
+
+[mesh_identity.kind_agent]
+doc = "The kind of a workspace sender (stored in `sender_kind`); never a declared identity's kind."
+value = "agent"
+
+[mesh_identity.msg_unknown_sender]
+doc = "The refusal text of a send that declares an identity `identities` does not have; `{name}` and `{known}` are filled in."
+value = "unknown mesh sender {name}: declare one of {known} (--as or the sender variable), or unset it to send as this workspace."
+
+[mesh_identity.key_from_kind]
+doc = "Listed-row key: the kind of a declared sender."
+value = "fromKind"
+
+[mesh_identity.key_from_rank]
+doc = "Listed-row key: the rank of a declared sender (the higher rank wins when instructions conflict)."
+value = "fromRank"
+
+[mesh_identity.key_from_display]
+doc = "Listed-row key: a declared sender's display name, when it differs from its id."
+value = "fromDisplay"
+
+[mesh_identity.key_on_behalf_of]
+doc = "Listed-row key: the identity a proxy sender acts for."
+value = "onBehalfOf"
+
+[mesh_identity.msg_no_engine_identity]
+doc = "Error of the in-process engine send helper when no identity of mesh_identity.identities is declared as the engine (nothing is written)."
+value = "no engine identity is declared"
+
+[mesh_identity.flag_reply_to]
+doc = "`send --reply-to <seq>`: answer the message with that store seq: the send goes to its sender (a mailbox identity such as admin to its mailbox, a workspace to that workspace). It is a target mode of its own (not combined with --to, --to-primary, --broadcast or --room)."
+value = "reply-to"
+
+[mesh_identity.key_reply_with]
+doc = "The field of a listed row from a mailbox identity (admin) that says how to answer it."
+value = "replyWith"
+
+[mesh_identity.msg_reply_hint]
+doc = "The `replyWith` text of a listed row from a mailbox identity: {id} is the identity, {display} its name, {seq} the row's store seq. The answer goes to the identity's mailbox, never to the Primary."
+value = "from {display} (the owner): answer with `ah-engine mesh send --to {id} --message-file <path>` (or `--reply-to {seq}`), never to the Primary"
+
+[mesh_identity.msg_reply_unknown]
+doc = "Refusal of a `send --reply-to` whose seq names no stored message (or one with no sender); {seq} is the value given."
+value = "no message with seq {seq} to reply to"
+
+[mesh_identity.reason_reply_unknown]
+doc = "`reason` of a refusal for a `--reply-to` seq that names no message."
+value = "reply-unknown"
+
+[mesh_identity.suppressed_mailbox]
+doc = "The `reason` label of metric mesh_wake_suppressed for a send to a mailbox identity (admin): it wakes nobody."
+value = "mailbox"
+|AH-END
+|AH-ENTRY-0
+mesh_report.toml	14810	b3a34834a7585d45684ce0a45d907661eb73ca1a80ecf80abe083b21ea3d27d2
+# Settings and texts of the mesh verbs that answer natively where they once handed a case to Node: heartbeat, summary projection,
+# diagnose/healthcheck, the central log's test guard and the unknown `mesh` subcommand. One table per setting.
+
+[mesh_write.msg_bad_workspace_id]
+doc = "The error of a verb that is given no usable workspace id (`invalid or missing workspace id`)."
+value = "invalid or missing workspace id"
+
+[mesh_write.msg_unknown_mesh_sub]
+doc = "The error of `mesh <sub>` for a subcommand other than read and history; {sub} is the subcommand as a JSON string."
+value = "unknown mesh subcommand: {sub} (read|history)"
+
+[mesh_write.msg_hb_id_mismatch]
+doc = "The stderr warning of a heartbeat from a child workspace that addresses an id other than its own DEVSWARM_BUILDER_ID; {id} and {env_id} are JSON strings."
+value = "⚠️ anti-hall · devswarm: addressing id {id} but this workspace's real DEVSWARM_BUILDER_ID is {env_id} — addressing the meshId row counts the wrong partition; use {env_id} unless you deliberately mean a different workspace"
+
+[mesh_write.hb_journal_dir]
+doc = "The directory of a store held in the journal backend, under the store's directory."
+value = "journal"
+
+[mesh_write.hb_app_override_keys]
+doc = "The environment variables that move the app database or its cache time; they are removed for the first-claim ownership read, so a caller cannot point ground truth at a database it wrote."
+value = ["ANTIHALL_DEVSWARM_APP_DB", "ANTIHALL_DEVSWARM_APP_DB_CACHE_MS"]
+
+[mesh_write.hb_site_anchor]
+doc = "The `site` label of a degraded step: the Primary anchor's session refresh."
+value = "anchor-refresh"
+
+[mesh_write.hb_site_store]
+doc = "The `site` label of a degraded step: opening a partition's store for the unread count."
+value = "store-open"
+
+[mesh_write.hb_site_pending]
+doc = "The `site` label of a degraded step: the mailbox backlog of a heartbeat."
+value = "pending"
+
+[mesh_write.hb_site_archived]
+doc = "The `site` label of a degraded step: the app-database archive guard."
+value = "app-archived-verdict"
+
+[mesh_write.hb_site_plan]
+doc = "The `site` label of a degraded step: reading a workspace's plan."
+value = "plan"
+
+[mesh_write.hb_site_identity]
+doc = "The `site` label of a degraded step: the caller's identity in the answer."
+value = "identity"
+
+[mesh_write.hb_site_broadcast]
+doc = "The `site` label of a degraded step: preparing a --summary broadcast."
+value = "summary-broadcast"
+
+[mesh_write.hb_site_owns]
+doc = "The `site` label of a degraded step: the ownership check of a --summary broadcast (a failure reads as not owned)."
+value = "summary-ownership"
+
+[mesh_write.hb_site_label]
+doc = "The `site` label of a degraded step: the child-label refusal check (a failure reads as no refusal)."
+value = "child-label"
+
+[mesh_write.hb_site_session]
+doc = "The `site` label of a skipped read of a harness session record."
+value = "session-record"
+
+[mesh_write.hb_reason_lock_busy]
+doc = "The reason of an anchor refresh that gave up because the anchor's id lock was held."
+value = "lock-busy"
+
+[mesh_write.hb_reason_app_archived]
+doc = "The reason of a --summary dropped because the DevSwarm app reports the workspace archived."
+value = "app-archived"
+
+[mesh_write.hb_reason_no_project]
+doc = "The reason of a --summary skipped because the directory is in no project (the mesh is dormant)."
+value = "no-project"
+
+[mesh_write.hb_reason_child_label]
+doc = "The reason of a heartbeat refused because its id is the worktree label of a child workspace."
+value = "child-label-id"
+
+[mesh_write.hb_reason_unknown]
+doc = "The reason named in a note when a dropped summary carries none."
+value = "unknown"
+
+[mesh_write.hb_cause_unresolvable]
+doc = "Why a --summary was dropped: the caller's identity could not be resolved."
+value = "unresolvable-caller-identity"
+
+[mesh_write.hb_cause_unregistered]
+doc = "Why a --summary was dropped: the caller has no registry row."
+value = "caller-not-registered"
+
+[mesh_write.hb_cause_mismatch]
+doc = "Why a --summary was dropped: the caller does not own the workspace id."
+value = "ownership-mismatch"
+
+[mesh_write.hb_benign_reasons]
+doc = "The reasons of a broadcast that did not happen which do NOT fail the heartbeat (a non-git directory, and the ownership refusals, which are a working security control)."
+value = ["no-project", "unresolvable-caller-identity", "caller-not-registered", "ownership-mismatch"]
+
+[mesh_write.msg_hb_app_archived]
+doc = "The error of a --summary dropped for an app-archived workspace; {id} is the workspace id."
+value = "heartbeat --summary refused: workspace {id} is archived in the DevSwarm app; the summary was DROPPED (not broadcast) — the base heartbeat still succeeded"
+
+[mesh_write.msg_hb_urgency]
+doc = "The error of a heartbeat --urgency outside the allowed words; {allowed} lists them."
+value = "heartbeat --urgency must be one of {allowed}"
+
+[mesh_write.msg_hb_not_owner]
+doc = "The error of a --summary dropped because the caller does not own the id; {cause}, {caller} and {id} (the last two JSON strings)."
+value = "heartbeat --summary refused ({cause}): caller {caller} does not own workspace {id} — the summary was DROPPED (not broadcast); the base heartbeat still succeeded"
+
+[mesh_write.msg_hb_note]
+doc = "The top-level line that makes a dropped summary impossible to miss; {why} is the drop reason."
+value = "summary NOT recorded: {why}"
+
+[mesh_write.msg_hb_no_detail]
+doc = "The log message of a broadcast report that names neither an error nor a reason."
+value = "verb returned ok:false"
+
+[mesh_write.msg_hb_degraded]
+doc = "The log line of a heartbeat step that failed and was read as Node reads it (fail-open); {site} is the step, {reason} the failure."
+value = "heartbeat step degraded: site={site}, reason={reason}"
+
+[mesh_write.msg_store_backend_skipped]
+doc = "The log line of a store the engine does not read (the journal backend): the unread count then comes from the NDJSON inbox alone. {dir} and {backend}."
+value = "mesh store not read: dir={dir}, backend={backend}"
+
+[mesh_write.msg_registry_unreadable_log]
+doc = "The log line of a registry read that failed (diagnose and healthcheck then report the store unavailable); {error}."
+value = "mesh registry unreadable: {error}"
+
+[mesh_write.msg_summary_read_failed]
+doc = "The log line of a store read of the summary projection that failed and read as empty; {site} and {error}."
+value = "mesh summary read failed: site={site}, error={error}"
+
+[mesh_write.msg_summary_settings_unreadable]
+doc = "The log line of a settings file JavaScript reads but the engine cannot parse: the setting {key} falls to the plugin option and the default."
+value = "mesh summary setting {key}: settings file not parsed by the engine, using the lower layers"
+
+[mesh_write.hb_attempts_dir]
+doc = "The directory of dropped-summary attempt records, under the DevSwarm state directory."
+value = "summary-attempts"
+
+[mesh_write.hb_attempts_suffix]
+doc = "The suffix of a workspace's attempt-record file."
+value = ".ndjson"
+
+[mesh_write.hb_attempt_summary_cap]
+doc = "How many UTF-16 units of a dropped summary an attempt record keeps."
+value = 120
+min = 1
+max = 100000
+
+[mesh_write.hb_attempt_trim_over]
+doc = "An attempt-record file with more lines than this is trimmed."
+value = 100
+min = 1
+max = 100000
+
+[mesh_write.hb_attempt_trim_to]
+doc = "How many of the newest lines a trimmed attempt-record file keeps."
+value = 50
+min = 1
+max = 100000
+
+[mesh_write.hb_log_op]
+doc = "The central-log operation of a broadcast refusal."
+value = "heartbeat-broadcast"
+
+[mesh_write.hb_plan_error]
+doc = "The reason of a heartbeat's plan step that failed."
+value = "error"
+
+[mesh_write.hb_syscall_mkdir]
+doc = "The call named in the error text of a directory that could not be created."
+value = "mkdir"
+
+[mesh_write.hb_syscall_open]
+doc = "The call named in the error text of a file that could not be written."
+value = "open"
+
+[mesh_write.msg_hb_label_retired]
+doc = "The error of a heartbeat under a retired worktree label; {id} and {to} are JSON strings."
+value = "{id} is a retired worktree label (folded into {to}), not an identity. Nothing was written."
+
+[mesh_write.msg_hb_label_child]
+doc = "The error of a heartbeat under the worktree label of a child workspace; {id} (JSON string), {wt} and {hint}."
+value = "{id} is the worktree label of a CHILD workspace ({wt}), not an identity — {hint}. Nothing was written. A child heartbeats its own DEVSWARM_BUILDER_ID; the Primary never heartbeats a child."
+
+[mesh_write.msg_hb_label_use]
+doc = "The hint naming the child's own workspace id; {child} is a JSON string."
+value = "use its workspace id {child}"
+
+[mesh_write.msg_hb_label_unregistered]
+doc = "The hint of a child that has no registered workspace id yet."
+value = "the child has not registered its workspace id yet"
+
+[devswarm_cli.msg_log_test_guard]
+doc = "The stderr line of a log entry dropped because a test context gave no log directory (the real home is never logged into); {home}."
+value = "[anti-hall-log] anti-hall-log: refusing to fall back to the real home ({home}) while running under `node --test` (NODE_TEST_CONTEXT is set). This test never set ANTI_HALL_LOG_DIR, which would leak a log entry into the real ~/.anti-hall/logs/devswarm.jsonl (defect class be2c6c9e81a1/f3c1bc827d89). Set process.env.ANTI_HALL_LOG_DIR to an isolated tmp dir before requiring anything that may log."
+
+[devswarm_cli.diag_unavailable_reason]
+doc = "The reason diagnose and healthcheck give for a registry that could not be read (Node's code of an unnamed failure)."
+value = "EUNKNOWN"
+
+[devswarm_cli.diag_unavailable_scope]
+doc = "The scope diagnose and healthcheck give for an unreadable registry."
+value = "registry"
+
+[devswarm_cli.diag_warn_unreadable]
+doc = "The diagnose warning for an unreadable registry; {scope} and {reason}."
+value = "{scope} unreadable ({reason}) — counts below are unknown, not verified-zero"
+
+[devswarm_cli.health_warn_unreadable]
+doc = "The healthcheck warning for an unreadable registry; {scope} and {reason}."
+value = "{scope} unreadable ({reason}) — counts above are unknown, not verified-zero"
+
+[devswarm_cli.health_status_unavailable]
+doc = "The status word of a healthcheck whose registry could not be read."
+value = "store-unavailable"
+
+[metric.mesh_heartbeat_degraded]
+doc = "Heartbeat steps that failed and were read as Node's fail-open reads them, by step and reason."
+value = { kind = "counter", unit = "steps", labels = ["site", "reason"] }
+
+[metric.mesh_store_backend_skipped]
+doc = "Partition stores the engine did not read because they are held in the journal backend, by site and backend."
+value = { kind = "counter", unit = "stores", labels = ["site", "backend"] }
+
+[metric.mesh_summary_read_failed]
+doc = "Store reads of the summary projection that failed and read as empty (Node's fail-open), by site."
+value = { kind = "counter", unit = "reads", labels = ["site"] }
+
+[metric.mesh_summary_settings_unreadable]
+doc = "Summary settings read while the settings file was one the engine cannot parse but JavaScript can, by key."
+value = { kind = "counter", unit = "reads", labels = ["key"] }
+
+[devswarm_cli.sr_msg_null_read]
+doc = "The text of the exception Node raises when it reads a field of a null; {what} is `null`, {field} the field."
+value = "Cannot read properties of {what} (reading '{field}')"
+
+[devswarm_cli.sr_null_word]
+doc = "The word JavaScript names a null by in a failed property read."
+value = "null"
+
+[devswarm_cli.sr_field_integration]
+doc = "The field Node reads from each `jev` note of a correction row (named by the exception when the note is null)."
+value = "integration"
+
+[devswarm_cli.sr_field_n]
+doc = "The first counter Node reads from a rollup's `jev` group (named by the exception when the group is null)."
+value = "n"
+
+[devswarm_cli.sr_field_plans]
+doc = "The first field Node reads from a day's rollup when summing (named by the exception when the rollup file holds null)."
+value = "plans"
+
+[devswarm_cli.sr_msg_invalid_time]
+doc = "The text of the exception `toISOString` raises for a time outside the Date range (a huge --days)."
+value = "Invalid time value"
+
+[devswarm_cli.sr_msg_skipped]
+doc = "The log line of a supervision-report input that was skipped; {why} is the reason."
+value = "supervision-report input skipped: {why}"
+
+[devswarm_cli.sr_skip_ts]
+doc = "Why a supervision log row was skipped: its `ts` is a date string the engine does not read (only ISO forms are written)."
+value = "unread-timestamp"
+
+[devswarm_cli.sr_skip_rollup]
+doc = "Why a daily rollup file was skipped: a field is no number or list of numbers (Node would add it as text)."
+value = "malformed-rollup"
+
+[devswarm_cli.sui_setting_entry]
+doc = "Where the screenshot-sync switch is read from (devswarm.screenshotSync, default on): off makes sync-ui refuse and change nothing."
+value = { section = "devswarm", key = "screenshotSync", option = "devswarm_screenshot_sync", default = true }
+
+[devswarm_cli.sui_msg_disabled]
+doc = "The error of sync-ui while the screenshot-sync switch is off."
+value = "screenshot sync is off (setting devswarm.screenshotSync=false); turn it on with /anti-hall:settings"
+
+[devswarm_cli.sui_msg_cannot_read]
+doc = "The error of sync-ui when its titles cannot be read; {why} is the reason."
+value = "cannot read titles: {why}"
+
+[devswarm_cli.sui_reason_conflicts]
+doc = "The reason of an applied sync-ui that stopped at conflicts."
+value = "conflicts"
+
+[devswarm_cli.sui_msg_conflicts]
+doc = "The error of an applied sync-ui that stopped at conflicts; {n} is how many."
+value = "{n} conflict(s) — confirm with the owner, then re-run with --accept-conflicts"
+
+[devswarm_cli.sui_archived_by]
+doc = "What the archived markers written by an applied sync-ui name as their author."
+value = "devswarm-ui-sync"
+
+[devswarm_cli.flag_accept_conflicts]
+doc = "The sync-ui flag that applies a plan despite conflicts."
+value = "accept-conflicts"
+
+[devswarm_cli.flag_no_repair]
+doc = "The sync-ui flag that leaves the names cache alone."
+value = "no-repair"
+
+[metric.mesh_report_skipped]
+doc = "Supervision-report inputs skipped (an unread timestamp, a malformed rollup file), by reason."
+value = { kind = "counter", unit = "inputs", labels = ["why"] }
+
+[devswarm_cli.sui_syscall_lstat]
+doc = "The call named in the error text of an archived directory that could not be inspected."
+value = "lstat"
+
+[devswarm_cli.sui_syscall_write]
+doc = "The call named in the error text of an archived marker that could not be written."
+value = "write"
+
+[mesh_write.hb_store_error_prefixes]
+doc = "The starts of a union reader's failure reasons that mean the STORE could not be read (a heartbeat then reports the mailbox as pending, toward the alarm); any other reason is a form the engine does not convert and reads the NDJSON inbox alone."
+value = ["store-read:", "cursor-rows:"]
+|AH-END
+|AH-ENTRY-0
+mesh_room.toml	5804	9432a046170ab0665b171ae1d4d79c2916c4e6f3b82f32f9d27604bfd313c16a
+# ah-engine shipped defaults for mesh rooms (GH #845 phase 2a). Format: see the header of engine.toml.
+#
+# A room is a named channel of a project's mesh store that workspaces subscribe to (`mesh room create|join|leave|list`). A message
+# sent with `mesh send --room <name>` is ONE row of the broadcast partition whose stored audience (`wake_audience`) names the room,
+# its members at send time and the members it wakes: every member but the sender, or, when the body @mentions members, only those.
+# Every reader of the broadcast channel (the summary the wake-watch reads, the drain verbs and the Codex `inbox tick`) obeys that
+# audience, so a room message wakes only subscribers on both ports; a reader that is not a member neither lists nor counts it.
+
+[mesh_room.enabled]
+doc = "Whether rooms are on: 1 (default) lets `mesh room` create, join and leave rooms and `mesh send --room` post to one; 0 refuses both (mesh_room.msg_disabled). Rows already stored keep their audience either way."
+value = 1
+
+[mesh_room.hide_nonmembers]
+doc = "1 (default): a room message is not listed or counted for a reader that was not a member when it was sent (it is passed over like a heartbeat, so an ack moves through it); 0 lists it to every broadcast reader (it still wakes members only)."
+value = 1
+
+[mesh_room.creator_joins]
+doc = "1 (default): `mesh room create` also subscribes the caller; 0 creates the room empty."
+value = 1
+
+[mesh_room.name_re]
+doc = "The pattern a room name must match (JavaScript syntax, matched against the whole name)."
+value = '^[a-z0-9][a-z0-9._-]{0,47}$'
+
+[mesh_room.flag_room]
+doc = "The `mesh send` flag (`--room <name>`, the name without its dashes here) that posts the message to a room instead of a workspace or the whole project."
+value = "room"
+
+[mesh_room.verb_room]
+doc = "The mesh verb word of the room commands (`mesh room <sub> [<name>]`)."
+value = "room"
+
+[mesh_room.sub_create]
+doc = "The `mesh room` subcommand that creates a room."
+value = "create"
+
+[mesh_room.sub_join]
+doc = "The `mesh room` subcommand that subscribes the caller to a room."
+value = "join"
+
+[mesh_room.sub_leave]
+doc = "The `mesh room` subcommand that unsubscribes the caller from a room."
+value = "leave"
+
+[mesh_room.sub_list]
+doc = "The `mesh room` subcommand that lists the project's rooms, their members and whether the caller is one."
+value = "list"
+
+[mesh_room.action]
+doc = "`action` of a `mesh room` result."
+value = "room"
+
+[mesh_room.audience_room]
+doc = "The member of a room message's stored audience (a JSON object in `wake_audience`) that names the room."
+value = "room"
+
+[mesh_room.audience_members]
+doc = "The member of a room message's stored audience that lists the room's members (registry ids) when it was sent: who may read it."
+value = "members"
+
+[mesh_room.audience_wake]
+doc = "The member of a room message's stored audience that lists the members (registry ids) it wakes."
+value = "wake"
+
+[mesh_room.key_room]
+doc = "The field of a listed broadcast, a send result and a send receipt that names the room of a room message."
+value = "room"
+
+[mesh_room.key_rooms]
+doc = "The field of a `mesh room list` result that holds the rooms."
+value = "rooms"
+
+[mesh_room.key_members]
+doc = "The field of a room in a `mesh room` result that lists its members."
+value = "members"
+
+[mesh_room.key_member]
+doc = "The field of a room in a `mesh room` result that says whether the caller is a member."
+value = "member"
+
+[mesh_room.key_changed]
+doc = "The field of a `mesh room create|join|leave` result that says whether the store changed (false: it already was so)."
+value = "changed"
+
+[mesh_room.msg_disabled]
+doc = "Refusal of a room command or a `send --room` while mesh_room.enabled is 0."
+value = "rooms are off (mesh_room.enabled = 0)"
+
+[mesh_room.msg_usage]
+doc = "Refusal of a `mesh room` call without a known subcommand or without the room name it needs."
+value = "usage: mesh room create|join|leave <name> | mesh room list"
+
+[mesh_room.msg_bad_name]
+doc = "Refusal of a room name that does not match mesh_room.name_re; {name} is the name given."
+value = "bad room name {name}: use lower-case letters, digits, '.', '_' or '-' (at most 48)"
+
+[mesh_room.msg_no_room]
+doc = "Refusal of a join or a `send --room` to a room that does not exist; {name} is the room."
+value = "no room {name}: create it first with `mesh room create {name}`"
+
+[mesh_room.msg_no_member]
+doc = "Refusal of a room command from a caller the project's registry does not hold (it cannot subscribe)."
+value = "this workspace is not registered in the project's mesh, so it cannot join a room"
+
+[mesh_room.reason_no_room]
+doc = "`reason` of a refusal for a room that does not exist."
+value = "no-room"
+
+[mesh_room.reason_bad_name]
+doc = "`reason` of a refusal for a bad room name."
+value = "bad-room-name"
+
+[metric.mesh_room_ops]
+doc = "`mesh room` commands, by subcommand and outcome (changed, unchanged, refused)."
+value = { kind = "counter", unit = "ops", labels = ["op", "outcome"] }
+
+[metric.mesh_room_sends]
+doc = "Room messages stored, by whether the body narrowed the wake to mentioned members (mentions) or woke every member (members)."
+value = { kind = "counter", unit = "messages", labels = ["wake"] }
+
+[mesh_room.wake_mentions]
+doc = "`wake` label of metric mesh_room_sends: the body's @mentions narrowed the wake."
+value = "mentions"
+
+[mesh_room.wake_members]
+doc = "`wake` label of metric mesh_room_sends: every member but the sender is woken."
+value = "members"
+
+[mesh_room.outcome_changed]
+doc = "`outcome` label of metric mesh_room_ops: the store changed."
+value = "changed"
+
+[mesh_room.outcome_unchanged]
+doc = "`outcome` label of metric mesh_room_ops: it already was so."
+value = "unchanged"
+
+[mesh_room.outcome_refused]
+doc = "`outcome` label of metric mesh_room_ops: refused."
+value = "refused"
+|AH-END
+|AH-ENTRY-0
+mesh_wake.toml	14215	291d48910cc1e2849712b3ee666572eaae347866d56b8b61e78459107da7be58
+# ah-engine shipped defaults for the mesh wake policy and send-path timing (GH #845, phases 0 and 1). Format: see the header of
+# engine.toml.
+#
+# Phase 0 times each stage of one `ah-engine mesh send` (the 4-20 s a send costs under load) and reports it as telemetry, so the
+# gain of later phases is measured against a baseline. Phase 1 wakes only the addressee of a broadcast: the summary carries
+# `broadcastWakeSeq` / `broadcastWakePending` (the unread broadcasts of others that wake this workspace), and the wake-watch's
+# broadcast channel (`wake_watch.field_broadcast_seq` / `field_broadcast_pending`) wakes on that watermark instead of every unread
+# broadcast (`wake_watch.field_broadcast`, the legacy count, is read only from a summary that lacks the new keys).
+
+# ---- phase 0: send stage timer ----------------------------------------------------------------------------------------------
+
+[mesh_wake.stage_labels]
+doc = "The stage names of one mesh send, as the telemetry and the shadow log label them (key = the stage the code times, value = its label): total (the whole verb), heal (self-heal and daemon probe), open (store open with its DDL), ident (roster read and sender identity), resolve (target resolution), lock (per-recipient lock wait), insert (the INSERT), summary (the summary projection and its write), readback (the read-back verify), receipt (receipt, Jev enqueue, sender activity), wake (the native wake of an idle child), hivecontrol (the hivecontrol subprocesses inside it)."
+value = { total = "total", heal = "heal", open = "store_open", ident = "roster_ident", resolve = "resolve", lock = "lock_wait", insert = "insert", summary = "summary", readback = "readback", receipt = "receipt", wake = "native_wake", hivecontrol = "hivecontrol" }
+
+[mesh_wake.stage_event_prefix]
+doc = "Prefix of the telemetry event name of one send stage (`<prefix><stage>`, kind cmd): `ah-engine telemetry` reports p50/p95/p99 per name."
+value = "mesh-send-stage."
+
+[mesh_wake.stage_log_field]
+doc = "The member of the mesh shadow-log line that holds a send's stage times in milliseconds."
+value = "stages"
+
+# ---- phase 0: wake lines per channel ----------------------------------------------------------------------------------------
+
+[mesh_wake.channel_mail]
+doc = "The `channel` label of a wake-watch line for new direct or inbox mail."
+value = "mail"
+
+[mesh_wake.channel_broadcast]
+doc = "The `channel` label of a wake-watch line for a broadcast."
+value = "broadcast"
+
+[metric.mesh_wake_lines]
+doc = "Wake lines the wake-watch printed, by channel (mail or broadcast) and watcher role: each is a woken turn (GH #845 baseline)."
+value = { kind = "counter", unit = "lines", labels = ["channel", "role"] }
+
+[mesh_wake.suppressed_ack]
+doc = "The `reason` label of a native wake skipped because the send stored an explicit ack (mesh_chat.ack_suppression on)."
+value = "ack"
+
+[metric.mesh_wake_suppressed]
+doc = "Native wakes (DevSwarm reactivate) a send skipped, by reason (GH #845)."
+value = { kind = "counter", unit = "wakes", labels = ["reason"] }
+
+# ---- phase 1: who a broadcast wakes (contract MESH-P1-CONTRACT.md §2-§5) ------------------------------------------------------
+
+[mesh_wake.addressed_mode]
+doc = "`on`: a broadcast wakes only its stored audience (mentions, or everyone for a question, a privileged urgent send or a privileged @all); `off`: every broadcast of others wakes, the rule before GH #845. The audience is stored at send either way."
+value = "on"
+
+[mesh_wake.mode_on]
+doc = "The mesh_wake.addressed_mode value that turns the addressed rule on."
+value = "on"
+
+[mesh_wake.primary_reader]
+doc = "What wakes a Primary reader while mesh_wake.addressed_mode is on: `all` (every broadcast of others, as before) or `addressed` (its stored audience, like a child)."
+value = "all"
+
+[mesh_wake.primary_reader_addressed]
+doc = "The mesh_wake.primary_reader value that applies the addressed rule to a Primary."
+value = "addressed"
+
+[mesh_wake.audience_all]
+doc = "The `wake_audience` column text of a broadcast that wakes every reader."
+value = "all"
+
+[mesh_wake.audience_none]
+doc = "The `wake_audience` column text of a broadcast that wakes no reader (a JSON array of registry ids names an explicit audience)."
+value = "none"
+
+[mesh_wake.broadcast_wake_urgency]
+doc = "Urgencies at which an unmentioned broadcast from a role in mesh_wake.broadcast_wake_roles reaches every reader."
+value = ["high", "urgent"]
+
+[mesh_wake.broadcast_wake_roles]
+doc = "Sender roles whose urgent unmentioned broadcast reaches every reader (phase 1 has no admin role: the owner's word comes through the Primary)."
+value = ["primary"]
+
+[mesh_wake.role_primary]
+doc = "The role word of a Primary sender in the wake rule."
+value = "primary"
+
+[mesh_wake.role_child]
+doc = "The role word of any other sender in the wake rule."
+value = "child"
+
+[mesh_wake.mention_re]
+doc = "A mention in a broadcast body (JavaScript regex source, case-insensitive; group 1 is the token): an @ not preceded by a letter, digit or underscore (so an e-mail address is not one)."
+value = '(?:^|[^A-Za-z0-9_])@([A-Za-z0-9][A-Za-z0-9_-]*)'
+
+[mesh_wake.mention_all]
+doc = "Mention tokens that address every reader (honoured only from a role in mesh_wake.mention_all_roles)."
+value = ["all", "everyone"]
+
+[mesh_wake.mention_admin]
+doc = "Mention tokens of an owner/admin relay (`[@admin] …`): from a role in mesh_wake.mention_all_roles they address every recipient of the room, like @all; from anyone else (a child's `RE @admin`) they address no one."
+value = ["admin"]
+
+[mesh_wake.mention_all_roles]
+doc = "Sender roles whose @all reaches every reader; from anyone else it addresses no one."
+value = ["primary"]
+
+[mesh_wake.mention_primary]
+doc = "Mention tokens that address the Primary (every registry id with the Primary prefix)."
+value = ["primary"]
+
+[mesh_wake.mention_min_prefix]
+doc = "Shortest id prefix a mention may use to address a workspace (a shorter token, or one that is no id, such as @admin, addresses no one). Mentions narrow the audience even for a question or an urgent send."
+value = 6
+min = 1
+max = 64
+
+[mesh_wake.allow_broadcast_question]
+doc = "1 = `mesh send --broadcast --question` is allowed (stored with needs_reply; audience by the rule above, a question with an ambiguous mention refused); 0 = refused, as before GH #845. Node's send must allow it in the same release."
+value = 1
+min = 0
+max = 1
+
+[mesh_wake.reason_ambiguous_mention]
+doc = "The refusal `reason` of a broadcast question whose mention prefixes several workspaces."
+value = "ambiguous-mention"
+
+[mesh_wake.msg_ambiguous_mention]
+doc = "The refusal text of a broadcast question whose mention prefixes several workspaces."
+value = "@{token} matches several workspaces ({ids}): mention a longer id so the question reaches the right one."
+
+[mesh_wake.summary_field_seq]
+doc = "The summary member holding the highest seq among a workspace's unread broadcasts that wake it (null when none): the wake-watch's broadcast watermark compares against it, so a drain followed by a new arrival is never missed."
+value = "broadcastWakeSeq"
+
+[mesh_wake.summary_field_pending]
+doc = "The summary member counting a workspace's unread broadcasts that wake it (display and the start-up reconcile only, never a wake edge)."
+value = "broadcastWakePending"
+
+[mesh_wake.summary_field_cursor]
+doc = "The summary member holding a workspace's broadcast cursor (the watcher wakes again when an ack moves it while wake-eligible broadcasts stay unread)."
+value = "broadcastWakeCursor"
+
+[mesh_wake.summary_field_head]
+doc = "The summary member holding the newest broadcast seq of the store (GH #845 P2-10): a watcher whose saved watermark is above it knows the store was recreated or re-homed (seq only ever grows) and reconciles instead of staying silent until the new seq passes the old watermark."
+value = "broadcastWakeHead"
+
+# ---- phase 1: readable broadcasts (contract §6) --------------------------------------------------------------------------------
+
+[mesh_wake.inbox_broadcast_cap]
+doc = "Most unread broadcasts that do NOT wake the reader one drain lists, oldest first; the rest stay unread (`broadcastsMore`) for the next drain, and the ack stops before the first row held back. Rows that wake the reader have their own budget (`inbox_broadcast_eligible_cap`), so these never crowd them out."
+value = 50
+min = 1
+max = 5000
+
+[mesh_wake.inbox_broadcast_eligible_cap]
+doc = "Most unread broadcasts that wake the reader one drain lists (their own budget, beside `inbox_broadcast_cap`). A row listed past a held-back row stays unread until the ack reaches it, and the watcher wakes again while such rows remain after an ack."
+value = 50
+min = 1
+max = 5000
+
+[mesh_wake.key_broadcasts]
+doc = "The member of a drain verb's result that lists the unread broadcasts (each with `addressed`)."
+value = "broadcasts"
+
+[mesh_wake.key_broadcast_ack_target]
+doc = "The member of `inbox read`'s result holding the seq of the last broadcast it listed: pass it to `inbox ack <id> --broadcast-to <seq>`."
+value = "broadcastAckTarget"
+
+[mesh_wake.key_broadcasts_in_messages]
+doc = "The member of an acking read-primary result that is true when the listed unread broadcasts are ALSO in `messages` (and counted in `count` / `unreadCount`): a reader that walks both `messages` and `broadcasts` sees each row twice and must answer it once."
+value = "broadcastsAlsoInMessages"
+
+[mesh_wake.key_broadcasts_more]
+doc = "The member of a drain verb's result that says more unread broadcasts wait past the cap."
+value = "broadcastsMore"
+
+[mesh_wake.key_broadcast_cursor]
+doc = "The member of an acking verb's result that reports where the broadcast cursor moved (only when it moved)."
+value = "broadcastCursor"
+
+[metric.mesh_extras_dropped]
+doc = "Sends whose GH #845 columns (chat_kind, wake_audience) could not be set because the store lacks them (its ALTER at open failed): the row is kept and read as a legacy row."
+value = { kind = "counter", unit = "messages", labels = [] }
+
+[mesh_wake.msg_broadcast_to_not_number]
+doc = "The refusal text of `inbox ack --broadcast-to` with a value that is not a non-negative number."
+value = "--broadcast-to takes the broadcastAckTarget number that `inbox read` printed."
+
+[mesh_wake.channel_broadcast_cursor]
+doc = "The `channel` of a cursorWriteFailures entry for a broadcast-cursor move an ack could not make."
+value = "broadcast-cursor"
+
+# ---- review P1-4: the Codex poll (`inbox tick`) wakes like the watcher ---------------------------------------------------------
+
+[mesh_wake.tick_field_wake]
+doc = "`inbox tick` result field: what should wake a polling workspace, the unread direct mail without explicit acks plus the broadcasts that wake it. A poll loop acts on this; `unreadTotal` stays the full count."
+value = "wake"
+
+[mesh_wake.tick_field_wake_direct]
+doc = "`inbox tick` result field: the unread direct mail without the explicit acks (`send --ack-only`) while `mesh_chat.ack_suppression` is on."
+value = "wakeDirect"
+
+[mesh_wake.tick_line_wake]
+doc = "Appended to the `inbox tick --quiet` line when the wake count differs from the unread count; `{wake}` is filled in."
+value = ", wake {wake}"
+
+[mesh_wake.msg_tick_broadcast_unread]
+doc = "Debug note when `inbox tick` cannot read the broadcasts that wake a workspace (the tick then counts none); `{id}` and `{why}`."
+value = "inbox tick {id}: the broadcast wake count did not read: {why}"
+
+# ---- review P2-8 / P2-13 ---------------------------------------------------------------------------------------------------------
+
+[mesh_wake.key_broadcasts_error]
+doc = "Drain result key (inbox read, read-primary): why the broadcasts could not be read. The direct mail is still read; no broadcast is listed or acked."
+value = "broadcastsError"
+
+[metric.mesh_broadcast_read_failed]
+doc = "Drain reads (inbox read, read-primary) whose broadcast read failed and listed none, while the direct mail was still read."
+value = { kind = "counter", unit = "reads", labels = [] }
+
+[mesh_wake.read_primary_preview_chars]
+doc = "read-primary lists a broadcast that does not address the reader as a preview of at most this many characters (`preview: true`); an addressed one is listed in full. `inbox read` lists every body in full."
+value = 160
+
+# ---- review: the direct-mail ack race (`inbox read` -> `inbox ack --through`) ----------------------------------------------------
+
+[mesh_wake.flag_ack_through]
+doc = "`inbox ack --through <ackThrough>`: hold every cursor to the boundary the `inbox read` delivered, so mail that arrived after it stays unread. A bare `inbox ack` (no --through, no --to) uses the boundary the last `inbox read` kept (`dir_ack_through`), and acks nothing when no read is on record."
+value = "through"
+
+[mesh_wake.key_ack_through]
+doc = "`inbox read` result key: the boundary the read delivered, as the token `inbox ack --through` takes."
+value = "ackThrough"
+
+[mesh_wake.ack_through_sep]
+doc = "Separator between the parts of an `ackThrough` token."
+value = ","
+
+[mesh_wake.ack_through_kv]
+doc = "Separator between a part's key and its position in an `ackThrough` token (the last one in the part)."
+value = ":"
+
+[mesh_wake.ack_through_nd]
+doc = "`ackThrough` key of the NDJSON inbox position."
+value = "nd"
+
+[mesh_wake.ack_through_store]
+doc = "`ackThrough` key of the workspace's own store position (each mesh-group sibling is keyed by its id)."
+value = "store"
+
+[mesh_wake.msg_ack_through_invalid]
+doc = "The refusal text of `inbox ack --through` with a token that is not `<key>:<number>` parts."
+value = "--through takes the ackThrough value that `inbox read` printed."
+
+[mesh_wake.dir_ack_through]
+doc = "Directory under the DevSwarm state root where `inbox read` keeps the boundary it delivered per workspace (`<id>.json`), for a bare `inbox ack` (re-review N-6)."
+value = "ack-through"
+
+[mesh_wake.key_ack_no_read]
+doc = "`inbox ack` result key, set when a bare ack found no `inbox read` on record and so acked nothing."
+value = "ackedNothing"
+
+[mesh_wake.msg_ack_no_read]
+doc = "The note under `key_ack_no_read`."
+value = "no inbox read on record for this workspace: nothing was acked. Run `inbox read` first, then `inbox ack` (it acks exactly what that read showed)."
+|AH-END

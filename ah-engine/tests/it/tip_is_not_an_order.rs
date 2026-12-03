@@ -70,7 +70,7 @@ fn no_message_that_asks_for_an_action_uses_the_tip_kind() {
 fn the_order_form_is_one_template_in_both_default_copies() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine");
     for d in ["defaults", "defaults.pristine"] {
-        let t = std::fs::read_to_string(root.join(d).join("small_guards.toml")).unwrap();
+        let t = crate::common::defaults_text(root.parent().unwrap(), d, "small_guards.toml");
         assert!(t.contains("[guardkit.order_form]") && t.contains("value = \"⚠️ Do now: {name}: {what} {action}\""), "{d}: no single-line order form");
         // no second order form: the icon and label tables carry no `order` entry
         assert!(!t.contains("order = \"⚠️\"") && !t.contains("\"order\" = \"Do now: \""), "{d}: a second order form (icon or label) is back");

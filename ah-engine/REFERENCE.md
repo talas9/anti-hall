@@ -7251,6 +7251,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor.plugin_name` | `anti-hall` |  |  | The plugin name anti-hall declares in its manifest; another enabled plugin with this name makes Claude Code (2.1.296+) skip hooks. |
 | `doctor.plugin_prefix` | `anti-hall@` |  |  | The registry key prefix of anti-hall plugin installs. |
 | `doctor.plugin_root_envs` | `CLAUDE_PLUGIN_ROOT, CODEX_PLUGIN_ROOT` |  |  | Environment variables that name the plugin root, first set one wins, after the engine's own and the --plugin-root flag. |
+| `doctor.pristine_bundle_bytes` | `245760` |  | bytes | The maximum generated pristine bundle size in bytes, including headers. Keeps each bundle below the published plugin file limit with headroom. |
 | `doctor.pristine_pinned` | `flags.toml, roles.toml, script.toml, telemetry.toml` |  |  | Defaults files whose pristine copy is a pinned released fallback (it lags the edited copy on purpose; new keys go to the edited copy only). The unknown-setting check skips them: a key the pristine copy lacks is expected there, not a typo. |
 | `doctor.probe_label` | `doctor probe` |  |  | The name a probe of another program is logged under. |
 | `doctor.probe_poll_ms` | `20` |  |  | How often a running probe is polled. |
@@ -7635,6 +7636,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.plugin_registry_behind` | `the plugin registry still says {registered} but {running} is running - Fix: c...` |  |  | PL-06. Placeholders: {registered}, {running}. |
 | `doctor_msg.plugin_reload` | `the plugin registry says {registered} but this session runs {running} - Fix: ...` |  |  | PL-06. Placeholders: {registered}, {running}. |
 | `doctor_msg.plugin_version` | `anti-hall plugin version {version}` |  |  | The plugin version finding. Placeholder: {version}. |
+| `doctor_msg.pristine_bundle_invalid_path` | `bundle path {path}: invalid` |  |  | The regeneration error for a shipped relative path that cannot be represented safely in a pristine bundle. |
+| `doctor_msg.pristine_bundle_overflow` | `bundle entry {path}: size overflow` |  |  | The regeneration error when a pristine entry's header and payload length overflow the addressable size. |
+| `doctor_msg.pristine_bundle_too_large` | `bundle entry {path}: exceeds {bytes} bytes` |  |  | The regeneration error for a pristine entry larger than the configured bundle ceiling, including its header. |
 | `doctor_msg.private_dir_owner` | `private socket directory {dir} is owned by uid {owner}, not you - Fix: remove...` |  |  | ST-08. Placeholders: {dir}, {owner}. |
 | `doctor_msg.repair_failed` | `FAILED [{id}] {msg}` |  |  | A repair row that failed. Placeholders: {id}, {msg}. |
 | `doctor_msg.repair_fixed` | `FIXED [{id}] {msg}` |  |  | A repair row that fixed something. Placeholders: {id}, {msg}. |

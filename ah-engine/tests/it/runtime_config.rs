@@ -214,6 +214,7 @@ fn defaults_are_read_at_run_time_hot_swapped_and_never_defaulted() {
     let (code, _, err) = run_hook(&root, &broken, &root.join("fresh-state-1"));
     assert_ne!(code, 75, "the pristine copy answers: {err}");
     // with the pristine copy broken too: unavailable, with the validation code
+    crate::common::remove_pristine_bundles(&broken);
     std::fs::write(broken.join("engine/defaults.pristine/engine.toml"), "[daemon\nnot toml").unwrap();
     let (code, _, err) = run_hook(&root, &broken, &root.join("fresh-state-2"));
     assert_eq!(code, 75, "{err}");
@@ -227,6 +228,7 @@ fn defaults_are_read_at_run_time_hot_swapped_and_never_defaulted() {
     let end = cut + eng_text[cut..].find("\n\n").unwrap() + 2;
     std::fs::write(&msgs, format!("{}{}", &eng_text[..cut], &eng_text[end..])).unwrap();
     // (the pristine copy ships the same skew: a missing setting is otherwise taken from it)
+    crate::common::remove_pristine_bundles(&skewed);
     std::fs::write(skewed.join("engine/defaults.pristine/messages.toml"), format!("{}{}", &eng_text[..cut], &eng_text[end..])).unwrap();
     let (code, _, err) = run_hook(&root, &skewed, &root.join("fresh-state-3"));
     assert_eq!(code, 75, "{err}");
