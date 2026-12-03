@@ -20,8 +20,23 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+fn release_repo() -> &'static Path {
+    static REPO: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    REPO.get_or_init(|| {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        // actions/checkout can omit tags. Fetch only the historical fixture when it is absent.
+        let present = Command::new("git").current_dir(repo).args(["rev-parse", "--verify", "refs/tags/v0.308.0^{commit}"]).output().unwrap();
+        if !present.status.success() {
+            let fetched = Command::new("git").current_dir(repo).args(["fetch", "--no-tags", "--depth=1", "origin", "tag", "v0.308.0"]).output().unwrap();
+            assert!(fetched.status.success(), "historical release tag fetch failed: {}", String::from_utf8_lossy(&fetched.stderr));
+        }
+        repo.to_path_buf()
+    })
+    .as_path()
+}
+
 fn release_tree(root: &Path, scratch: &Path) {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let repo = release_repo();
     let archive = scratch.join("v0.308.0.tar");
     assert!(Command::new("git").current_dir(repo).args(["archive", "v0.308.0", "plugins/anti-hall"]).arg("--output").arg(&archive).status().unwrap().success());
     std::fs::create_dir_all(root).unwrap();
@@ -41,7 +56,7 @@ fn release_engine() -> &'static Path {
             let build = common::testtmp::path(format!("ah-release-engine-{}", std::process::id()));
             std::fs::create_dir_all(&build).unwrap();
             let archive = build.join("source.tar");
-            let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+            let repo = release_repo();
             assert!(Command::new("git").current_dir(repo).args(["archive", "v0.308.0", "--output"]).arg(&archive).status().unwrap().success());
             assert!(Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(&build).status().unwrap().success());
             let target = build.join("target");

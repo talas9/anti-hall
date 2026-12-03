@@ -585,6 +585,11 @@ pub fn release_lib_files() -> std::collections::BTreeSet<String> {
 fn release_lib_files_with_source() -> (std::collections::BTreeSet<String>, bool) {
     use crate::mem::{BoundedCache, Spec};
     static CACHE: std::sync::OnceLock<BoundedCache<PathBuf, std::collections::BTreeSet<String>>> = std::sync::OnceLock::new();
+    // root() only inspects an active snapshot. This public entry point can run before any typed getter loads it.
+    if let Err(error) = defaults::init() {
+        defaults::report_unavailable(&error);
+        return (Default::default(), false);
+    }
     let Some(root) = defaults::root() else { return (Default::default(), false) };
     let cache = CACHE.get_or_init(|| {
         BoundedCache::new(
@@ -621,7 +626,7 @@ fn inventory_lib_files(root: &Path) -> std::io::Result<std::collections::BTreeSe
                 .then(|| relative.to_string_lossy().into_owned())
         })
         .collect();
-    if files.is_empty() {
+    if files.is_empty() || !files.iter().any(|name| root.join(&prefix).join(name).is_file()) {
         return Err(std::io::ErrorKind::InvalidData.into());
     }
     Ok(files)
@@ -1693,6 +1698,9 @@ mod stat_cache_tests {
             std::fs::write(&inventory, content).unwrap();
             assert_eq!(release_lib_files_at(&root), (expected.clone(), false), "{content}");
         }
+        let absent = prefix.join("absent.js").to_string_lossy().into_owned();
+        std::fs::write(&inventory, serde_json::to_vec(&[absent]).unwrap()).unwrap();
+        assert_eq!(release_lib_files_at(&root), (expected.clone(), false), "an inventory matching no shipped library falls back");
         let relative = prefix.join("fallback.js").to_string_lossy().into_owned();
         std::fs::write(&inventory, serde_json::to_vec(&[relative]).unwrap()).unwrap();
         assert_eq!(release_lib_files_at(&root), (expected, true), "a repaired inventory can be cached immediately");

@@ -42,6 +42,11 @@ pub fn set_read_only() {
     READ_ONLY.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// Whether the CLI marked this process as read-only, including incidental script-library resolution.
+pub fn is_read_only() -> bool {
+    READ_ONLY.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// Whether this process is the daemon (its recorder sink is installed): counters kept here stay in memory instead of the shared journal.
 pub fn in_daemon() -> bool {
     SINK.get().is_some()

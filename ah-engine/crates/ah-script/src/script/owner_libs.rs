@@ -151,6 +151,10 @@ pub(super) fn inspect(ds: &[PathBuf], ext: &str) -> BTreeSet<String> {
 }
 
 pub(super) fn files(ds: &[PathBuf], ext: &str) -> BTreeSet<String> {
+    // Rule evaluation is also used by read-only CLI verbs. Preview legacy modules without publishing adoption state.
+    if crate::telemetry::emit::is_read_only() {
+        return inspect(ds, ext);
+    }
     use crate::mem::{BoundedCache, Spec};
     static CACHE: std::sync::OnceLock<BoundedCache<PathBuf, BTreeSet<String>>> = std::sync::OnceLock::new();
     let shipped = shipped_logic_dir();
