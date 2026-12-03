@@ -1104,6 +1104,15 @@ fn is_duration(word: &str) -> bool {
     }
 }
 
+/// A single variable expansion enclosed by double quotes, whose expansion remains one word.
+fn quoted_duration_variable(word: &str, raw: &str) -> bool {
+    let Some(name) = word.strip_prefix('$') else { return false };
+    let name = name.strip_prefix('{').and_then(|n| n.strip_suffix('}')).unwrap_or(name);
+    raw.strip_prefix('"').and_then(|r| r.strip_suffix('"')) == Some(word)
+        && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 fn is_assign(word: &str) -> bool {
     word.split_once('=')
         .is_some_and(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !k.starts_with(|c: char| c.is_ascii_digit()))
@@ -1726,7 +1735,8 @@ impl Walk<'_> {
                 }
             }
             if st.pos_left > 0 {
-                if row.operand == "duration" && !is_duration(w) && !w.starts_with('$') {
+                let raw = self.ws[st.i].raw;
+                if row.operand == "duration" && !is_duration(w) && !quoted_duration_variable(w, raw) {
                     st.acc.invalid_operand = true;
                 }
                 st.pos_left -= 1;
@@ -2820,11 +2830,11 @@ mod tests {
             max_depth: 8,
         }));
         cfg.cmd_wrappers = vec!["timeout".into(), "nice".into()];
-        for ok in ["timeout 30s cargo test", "timeout 1.5 cargo test", "nice -n 10 cargo build"] {
+        for ok in ["timeout 30s cargo test", "timeout 1.5 cargo test", "nice -n 10 cargo build", "timeout \"$T\" cargo test", "timeout \"${T}\" cargo test"] {
             let n = normalise(ok, &cfg).unwrap();
             assert!(!n.wrapper_unsure && n.wrapper_reads.is_empty(), "{ok}");
         }
-        for bad in ["timeout banana cargo test", "timeout 30x cargo test"] {
+        for bad in ["timeout banana cargo test", "timeout 30x cargo test", "timeout $T cargo test", "timeout \"$@\" cargo test", "timeout \"$T$U\" cargo test"] {
             assert!(normalise(bad, &cfg).unwrap().wrapper_unsure, "{bad}");
         }
         assert!(normalise("nice -n", &cfg).is_none_or(|n| n.wrapper_unsure), "nice -n with no value");

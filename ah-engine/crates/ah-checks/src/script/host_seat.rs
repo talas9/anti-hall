@@ -414,6 +414,10 @@ mod tests {
             ("chrt -of 10 cargo test", 0, "3 o=-o,-f p=2"),
             ("chrt -fo cargo test", 0, "2 o=-f,-o"),
             ("chrt -o timeout banana cargo test", 0, "4 o=-o p=3 c=chrt>timeout"),
+            ("timeout $T cargo test", 0, "2 p=1"),
+            ("timeout \"$@\" cargo test", 0, "2 p=1"),
+            ("timeout \"${T}\" cargo test", 0, "2 p=1"),
+            ("timeout \"$T\" cargo test", 0, "2 p=1"),
             // nice -NUM, a separate value
             ("nice -10 rm x", 0, "2 o=-10"),
             ("nice -n 10 rm x", 0, "3 o=-n@2"),

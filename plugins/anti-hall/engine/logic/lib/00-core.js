@@ -2269,7 +2269,7 @@ function wrapperOptionEnd(words, i, raws, wrapperNames, prefixes, stopAtSplit) {
         if (optional) st.posLeft = 0;
       }
       if (st.posLeft > 0) {
-        if (row.operand === 'duration' && !/^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[smhd]?$/.test(w) && w.charAt(0) !== '$') st.acc.invalidOperand = true;
+        if (row.operand === 'duration' && !/^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[smhd]?$/.test(w) && !(/^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$/.test(w) && rw[st.i] === '"' + w + '"')) st.acc.invalidOperand = true;
         st.posLeft--; st.acc.pos.push(st.i); st.i++; if (postSplit(st, row)) return; continue; }
       if (finish(st, st.i)) return;
     }
