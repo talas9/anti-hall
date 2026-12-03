@@ -1870,8 +1870,8 @@ fn command_at<'a>(group: &'a [(String, bool, String)], cfg: &Cfg, more: &mut Fou
                 String::new()
             };
             let codes = cand.splits.into_iter().map(|code| if tail.is_empty() { code } else { format!("{code} {tail}") }).collect::<Vec<_>>();
-            // a payload joined with the argv that trails it (`env -S 'sudo' -u bob touch x`) is no clean reading of one command either
-            if privileged || multi || !tail.is_empty() {
+            // Joining trailing argv does not create another reading; inner privilege checks survive normalisation below.
+            if privileged || multi {
                 more.wrapper_split_amb.extend(codes.iter().cloned());
             }
             more.wrapper_splits.extend(codes);

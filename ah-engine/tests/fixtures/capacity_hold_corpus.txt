@@ -665,3 +665,10 @@ P cat ~/.claude/settings.json
 P cp ~/.claude/settings.json /tmp/x/backup.json
 P ah-engine status </dev/null 2>&1
 P ah-engine mesh send --to abc --message "fix (#971): a > b, see $HOME and ${USER}" 2>&1 | tail -1
+
+P env -S 'touch x'
+P flock -c 'touch x' /tmp/l
+
+# A clean split payload with trailing argv inherits the unwrapped capacity verdict.
+P env -S 'touch' x
+P env -S 'git log' --output=/tmp/x

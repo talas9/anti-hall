@@ -658,8 +658,12 @@ mod tests {
             "sudo '-u' bob ls",
             "sudo --mystery ls echo",
             "env -S 'git status'",
+            "env -S 'touch x'",
+            "env -S 'touch' x",
+            "flock -c 'touch x' /tmp/l",
             "env -S 'git' status",
             "env -S 'git status' --short",
+            "env -S 'git log' --output=/tmp/x",
             "env -S 'printf' sudo -u bob",
             "env -S 'sudo' -u bob ls",
             "flock -c 'git status' /tmp/l",
@@ -676,10 +680,7 @@ mod tests {
             "sudo -u",
             "sudo --a --b --c --d ls",
             "sudo touch x",
-            "env -S 'touch x'",
-            "env -S 'git log' --output=/tmp/x",
             "env -S 'sudo' -u bob touch x",
-            "flock -c 'touch x' /tmp/l",
             "flock /tmp/l -c 'sudo ls; touch x'",
             "flock /tmp/l -c 'sudo ls | touch x'",
             "echo \"$(sudo touch x)\"",
@@ -689,6 +690,29 @@ mod tests {
             let got = decide(command);
             assert!(got.rule.is_some(), "hold: {command}");
             assert_eq!(got.via, Some("wrapper_unsure"), "{command}");
+        }
+    }
+
+    #[test]
+    fn clean_split_wrapper_tails_keep_the_inner_capacity_verdict() {
+        crate::defaults::init().unwrap();
+        let env = crate::reqenv::RequestEnv::from(std::collections::BTreeMap::from([
+            ("HOME".to_string(), "/nonexistent-home".to_string()),
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+        ]));
+        let decide = |command: &str| crate::capcore::capacity_decide_in(&json!({"tool_name": "Bash", "tool_input": {"command": command}}), &env);
+        let pairs = [
+            ("touch x", "env -S 'touch' x"),
+            ("git log --output=/tmp/x", "env -S 'git log' --output=/tmp/x"),
+        ];
+        let results: Vec<_> = pairs.into_iter().map(|(inner, wrapped)| {
+            let direct = decide(inner);
+            let split = decide(wrapped);
+            println!("capacity {inner:?}: rule={:?} via={:?}; {wrapped:?}: rule={:?} via={:?}", direct.rule, direct.via, split.rule, split.via);
+            (inner, wrapped, direct.rule.is_none(), split.rule.is_none())
+        }).collect();
+        for (inner, wrapped, direct, split) in results {
+            assert_eq!(direct, split, "{wrapped} must inherit {inner}");
         }
     }
 
