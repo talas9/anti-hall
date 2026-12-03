@@ -39,19 +39,16 @@ pub fn key(h: &Harness, bin: &Path) -> Option<String> {
     Some(parts.join("\t"))
 }
 
-/// The shape of a cache entry a write produces; an entry without it was written before completeness was checked.
-const ENTRY_SHAPE: u64 = 1;
-
 fn run(runner: &dyn Runner, bin: &Path, argv: &[String]) -> Option<String> {
     let r = runner.run(&RunSpec { bin: Some(bin.display().to_string()), args: argv.to_vec(), timeout_ms: defaults::num("harness.probe_timeout_ms"), ..RunSpec::default() });
     // output cut at the cap is not a complete answer: a prefix of it never authorizes or gets cached
     (r.ok && !r.truncated).then_some(r.stdout)
 }
 
-/// A cache entry as a probe answer, only when it passes the rules a write follows (current shape, a parseable version where one is
+/// A cache entry as a probe answer, only when it passes the rules a write follows (marked complete, a parseable version where one is
 /// named); `None` is a miss.
 fn valid_entry(hit: &Value, needs_version: bool) -> Option<Probe> {
-    if hit.get("v").and_then(Value::as_u64) != Some(ENTRY_SHAPE) {
+    if hit.get("complete").and_then(Value::as_bool) != Some(true) {
         return None;
     }
     let raw = hit.get("raw").and_then(Value::as_str)?;
@@ -65,7 +62,7 @@ pub fn probe(h: &Harness, bin: &Path, runner: &dyn Runner) -> Option<Probe> {
     let k = key(h, bin)?;
     let path = cache_path();
     let mut cache: Value = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}));
-    // an entry is trusted only when it passes the rules a write follows: current shape, and a parseable version where the probe names one.
+    // an entry is trusted only when it passes the rules a write follows: marked complete, and a parseable version where the probe names one.
     // Anything else (an entry from before these rules included) is a miss: it is ignored and rewritten by the fresh probe below.
     let needs_version = caps.version_argv.is_some() || caps.format == ProbeFormat::Version;
     if let Some(hit) = cache.get(&k).and_then(|e| valid_entry(e, needs_version)) {
@@ -88,7 +85,7 @@ pub fn probe(h: &Harness, bin: &Path, runner: &dyn Runner) -> Option<Probe> {
         return Some(Probe { version, raw, cached: false });
     }
     if let (Some(p), Some(obj)) = (&path, cache.as_object_mut()) {
-        obj.insert(k, json!({"raw": raw, "version": version_text, "v": ENTRY_SHAPE}));
+        obj.insert(k, json!({"raw": raw, "version": version_text, "complete": true}));
         if let Some(d) = p.parent() {
             crate::discard::harmless(std::fs::create_dir_all(d)); // keep: a cache that cannot be written only costs a probe next time
         }
@@ -196,16 +193,16 @@ mod tests {
         }
     }
 
-    /// An entry written before completeness was checked (no shape marker, or a version that does not parse) is a miss, never an answer.
+    /// An entry written before completeness was checked (no completeness marker, or a version that does not parse) is a miss, never an answer.
     #[test]
     fn a_legacy_or_invalid_cache_entry_is_a_miss() {
         crate::defaults::init().unwrap();
-        assert!(valid_entry(&json!({"raw": "{}", "version": "tcli 2.5.7"}), true).is_none(), "no shape marker: legacy");
-        assert!(valid_entry(&json!({"raw": "{}", "version": "tcli 2.5", "v": ENTRY_SHAPE}), true).is_none(), "a truncated version prefix");
-        assert!(valid_entry(&json!({"raw": "{}", "version": "", "v": ENTRY_SHAPE}), true).is_none(), "an unparseable version where one is named");
-        assert!(valid_entry(&json!({"version": "tcli 2.5.7", "v": ENTRY_SHAPE}), true).is_none(), "no raw");
-        let ok = valid_entry(&json!({"raw": "{}", "version": "tcli 2.5.7", "v": ENTRY_SHAPE}), true).unwrap();
+        assert!(valid_entry(&json!({"raw": "{}", "version": "tcli 2.5.7"}), true).is_none(), "no completeness marker: legacy");
+        assert!(valid_entry(&json!({"raw": "{}", "version": "tcli 2.5", "complete": true}), true).is_none(), "a truncated version prefix");
+        assert!(valid_entry(&json!({"raw": "{}", "version": "", "complete": true}), true).is_none(), "an unparseable version where one is named");
+        assert!(valid_entry(&json!({"version": "tcli 2.5.7", "complete": true}), true).is_none(), "no raw");
+        let ok = valid_entry(&json!({"raw": "{}", "version": "tcli 2.5.7", "complete": true}), true).unwrap();
         assert_eq!((ok.cached, ok.version), (true, Some(vec![2, 5, 7])));
-        assert!(valid_entry(&json!({"raw": "{}", "version": "", "v": ENTRY_SHAPE}), false).is_some(), "no version needed: still valid");
+        assert!(valid_entry(&json!({"raw": "{}", "version": "", "complete": true}), false).is_some(), "no version needed: still valid");
     }
 }
