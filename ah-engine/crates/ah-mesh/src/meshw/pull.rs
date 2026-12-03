@@ -898,6 +898,11 @@ impl Plan {
         &self.lock_file
     }
 
+    /// The producer a batch this plan reads is recorded under: the Orca harness's name, `None` for DevSwarm.
+    pub(crate) fn native_producer(&self) -> Option<&str> {
+        self.native_harness.as_ref().filter(|h| h.name == defaults::text("mesh_write.native_harness")).map(|h| h.name.as_str())
+    }
+
     /// The batches the log holds without a closing record, oldest first (set by [`Plan::check_wal`]).
     pub(crate) fn pending(&self) -> &[wal::Open] {
         &self.pending
@@ -1040,11 +1045,11 @@ fn is_wake_message_for(m: &OVal, registry: &[(String, String)], fallback_sender:
 }
 
 /// Re-read a harness envelope for fresh delivery and WAL replay. Legacy payloads retain their original bytes.
-/// An Orca peek whose output cannot be read as a batch: undecodable text, or whitespace only (the Node-shaped batch reader calls
-/// blank text an empty, recognised batch, but an Orca peek that followed a positive count and printed nothing is a malformed answer).
-/// Never captured to the WAL. Empty output is not this (nothing to capture).
+/// An Orca peek whose output cannot be read as a batch: undecodable text, or empty or whitespace only (the Node-shaped batch reader
+/// calls blank text an empty, recognised batch, but an Orca peek that followed a positive count and printed nothing is a malformed
+/// answer). Never captured to the WAL.
 fn orca_peek_unreadable(p: &Plan, raw: &str) -> bool {
-    !raw.is_empty() && (raw.trim().is_empty() || normalized_pull_raw(p, raw).is_none())
+    raw.trim().is_empty() || normalized_pull_raw(p, raw).is_none()
 }
 
 /// Whether `p` reads its native queue through the Orca harness. Under Orca the envelope's `result.messages` is the only source of
@@ -1072,20 +1077,47 @@ fn normalized_pull_raw_for(h: Option<&crate::harness::Harness>, raw: &str) -> Op
 
 /// What ingesting `raws` in order (the open batches, then the new one) would make of the LAST one: its imported and duplicate
 /// counts and the number of messages it parsed, without writing.
+#[cfg(test)]
 pub(crate) fn preview(p: &Plan, raws: &[&str]) -> (usize, usize, usize) {
+    let batches: Vec<(&str, Option<&str>)> = raws.iter().map(|r| (*r, p.native_producer())).collect();
+    preview_batches(p, &batches).expect("every producer in the preview is deliverable")
+}
+
+/// [`preview`] with each batch read by its OWN producer, as replay reads it (`None`: the legacy DevSwarm payload; a named harness:
+/// its peek decoder). The new read's producer is the plan's own. A producer replay cannot deliver (not in the registry, no peek
+/// decoder, or bytes its decoder cannot read) is an `Err` naming it, exactly where `ingest_pending` stops, so a preview never
+/// reports counts `apply_pull` cannot deliver.
+pub(crate) fn preview_batches(p: &Plan, batches: &[(&str, Option<&str>)]) -> Result<(usize, usize, usize), String> {
     let mut seen = inbox_hashes(&p.inbox).unwrap_or_default();
     let mut last = (0, 0, 0);
-    for raw in raws {
-        let normalized = normalized_pull_raw(p, raw);
-        if normalized.is_none() && orca_plan(p) {
-            last = (0, 0, 0);
-            continue;
-        }
+    let registry = crate::harness::load::current_readonly();
+    let orca = defaults::text("mesh_write.native_harness");
+    for (raw, producer) in batches {
+        let normalized = match producer {
+            None => None,
+            Some(name) => {
+                let h = registry.get(name).ok_or_else(|| name.to_string())?;
+                h.file.ops.get(defaults::text("mesh_write.op_msg_peek")).and_then(|op| op.parse.as_ref()).ok_or_else(|| name.to_string())?;
+                if *name == orca {
+                    match normalized_pull_raw_for(Some(h), raw) {
+                        Some(n) => Some(n),
+                        None => {
+                            last = (0, 0, 0);
+                            continue;
+                        }
+                    }
+                } else if import::parse_batch(raw).recognized {
+                    None
+                } else {
+                    return Err(name.to_string());
+                }
+            }
+        };
         let batch = import::parse_batch(normalized.as_deref().unwrap_or(raw));
         let (_, imported, duplicate) = batch_lines(p, &batch, normalized.is_some(), &mut seen);
         last = (imported, duplicate, batch.messages.len());
     }
-    last
+    Ok(last)
 }
 
 /// `ingestRaw(raw)`: parse one raw native batch, append the new rows to the durable inbox (idempotent by the embedded content
@@ -1287,9 +1319,21 @@ fn valid_empty_envelope(entry: &wal::Open) -> bool {
     registry.get(name).is_some_and(|h| normalized_pull_raw_for(Some(h), &entry.raw).is_some())
 }
 
+/// Whether a replayed entry that parsed no message is quarantined as unparseable. The legacy DevSwarm exceptions (blank text, `[]`)
+/// close as done; an Orca-tagged entry has none: only an envelope the decoder reads as a successful answer is an empty batch.
+fn replay_unparseable(entry: &wal::Open, parsed: usize) -> bool {
+    if parsed != 0 {
+        return false;
+    }
+    if entry.harness.as_deref() == Some(defaults::text("mesh_write.native_harness")) {
+        return !valid_empty_envelope(entry);
+    }
+    let raw_t = js_trim(&entry.raw);
+    !raw_t.is_empty() && raw_t != defaults::text("mesh_write.empty_array") && !valid_empty_envelope(entry)
+}
+
 fn capture_native(p: &Plan, raw: &str, now: i64, worktree: &str) -> wal::Capture {
-    let producer = p.native_harness.as_ref().filter(|h| h.name == defaults::text("mesh_write.native_harness")).map(|h| h.name.as_str());
-    wal::capture_raw_for_harness(&p.wal, raw, now, Some(worktree), producer)
+    wal::capture_raw_for_harness(&p.wal, raw, now, Some(worktree), p.native_producer())
 }
 
 /// REPLAY FIRST: every batch a previous pull captured but never closed is ingested (inbox, store) and closed before any new
@@ -1298,8 +1342,7 @@ fn capture_native(p: &Plan, raw: &str, now: i64, worktree: &str) -> wal::Capture
 pub(crate) fn replay_pending(inv: &Inv, p: &Plan, at: &dyn Fn(&str)) -> Result<(), ()> {
     for entry in &p.pending {
         let Ok(r) = ingest_pending(inv, p, entry, at) else { return Err(()) };
-        let raw_t = js_trim(&entry.raw);
-        let empty = r.parsed == 0 && !raw_t.is_empty() && raw_t != defaults::text("mesh_write.empty_array") && !valid_empty_envelope(entry);
+        let empty = replay_unparseable(entry, r.parsed);
         at("close:before");
         let closed = if empty {
             wal::close_batch(
@@ -1442,8 +1485,7 @@ fn adopt_foreign(inv: &Inv, p: &Plan, worktree: &str) -> Vec<(PathBuf, wal::Open
 fn replay_entries(inv: &Inv, p: &Plan, entries: &[(PathBuf, wal::Open)]) -> Result<(), String> {
     for (file, b) in entries {
         let r = ingest_pending(inv, p, b, &|_| {})?;
-        let raw_t = js_trim(&b.raw);
-        let empty = r.parsed == 0 && !raw_t.is_empty() && raw_t != defaults::text("mesh_write.empty_array") && !valid_empty_envelope(b);
+        let empty = replay_unparseable(b, r.parsed);
         let closed = if empty {
             wal::close_batch(
                 file,
@@ -2008,12 +2050,103 @@ mod tests {
             let quarantined = wal.lines().filter(|l| l.contains(defaults::text("mesh_write.wal_quarantine")) && l.contains(defaults::text("mesh_write.wal_reason_unparseable"))).count();
             assert_eq!(quarantined, malformed.len(), "{wal}");
             for raw in malformed {
-                assert!(wal.contains(&OVal::Str(raw.to_string()).stringify()[1..raw.len().min(8) + 1]), "the quarantined entry stays in the WAL: {raw}");
+                assert!(wal.contains(&format!("\"raw\":{}", OVal::Str(raw.to_string()).stringify())), "the quarantined entry stays in the WAL in full: {raw}");
             }
             let rows = p.store.reader().last_messages(&p.id, 10).unwrap();
             assert_eq!(rows.len(), 1);
             assert_eq!(rows.first().unwrap().get("body").unwrap().as_str(), Some("after malformed"));
         }
+    }
+
+    /// An Orca-tagged `[]` or whitespace-only pending entry is not an empty batch: it quarantines (kept in the WAL in full, never
+    /// deleted) on both replay paths. The legacy DevSwarm exceptions stay for an untagged entry.
+    #[test]
+    fn orca_tagged_blank_and_empty_array_pending_entries_quarantine_on_both_replay_paths() {
+        if !crate::harness_fixture::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
+        crate::defaults::init().unwrap();
+        let blanks = ["[]", "  ", " [] ", "\n"];
+        for mode in 0..2 {
+            let mut inv = count_inv(&format!("blank-pending-{mode}"), "orca", "#!/bin/sh\nexit 9\n");
+            inv.env.insert("ORCA_TERMINAL_HANDLE".into(), "blank-pending-reader".into());
+            let mut p = message_plan(&inv);
+            for raw in blanks {
+                assert!(matches!(capture_native(&p, raw, 1, &inv.cwd), wal::Capture::Wal(_)), "{raw:?}");
+            }
+            p.pending = wal::pending(&p.wal).unwrap();
+            assert_eq!(p.pending.len(), blanks.len());
+            if mode == 0 {
+                replay_pending(&inv, &p, &|_| {}).unwrap();
+            } else {
+                replay_entries(&inv, &p, &p.pending.iter().cloned().map(|b| (p.wal.clone(), b)).collect::<Vec<_>>()).unwrap();
+            }
+            assert!(wal::pending(&p.wal).unwrap().is_empty());
+            let wal = std::fs::read_to_string(&p.wal).unwrap();
+            let quarantined = wal.lines().filter(|l| l.contains(defaults::text("mesh_write.wal_quarantine")) && l.contains(defaults::text("mesh_write.wal_reason_unparseable"))).count();
+            assert_eq!(quarantined, blanks.len(), "{wal}");
+            assert!(!wal.lines().any(|l| l.contains(defaults::text("mesh_write.wal_done"))), "none closed as done: {wal}");
+            for raw in blanks {
+                assert!(wal.contains(&format!("\"raw\":{}", OVal::Str(raw.to_string()).stringify())), "kept in full: {raw:?}");
+            }
+        }
+    }
+
+    /// After a positive count, an Orca peek that exits 0 with no bytes at all is a malformed answer: nothing is captured and the
+    /// ordinary pull writes no WAL byte (no quarantine marker with a null entry id).
+    #[test]
+    fn orca_zero_byte_peek_after_a_positive_count_is_malformed_and_writes_nothing() {
+        if !crate::harness_fixture::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
+        crate::defaults::init().unwrap();
+        let valid = r#"{"ok":true,"result":{"messages":[{"id":99,"type":"message","body":"valid mail","from":"sender-session"}]}}"#;
+        let mut inv = count_inv("zero-byte-peek", "orca", &format!("#!/bin/sh\nif [ -f \"$0.called\" ]; then\nexit 0\nfi\ntouch \"$0.called\"\nprintf '%s' '{valid}'\n"));
+        inv.env.insert("ORCA_TERMINAL_HANDLE".into(), "zero-byte-reader".into());
+        let mut p = message_plan(&inv);
+        let fresh = capture_fresh(&inv, &p, &inv.cwd, &|_| {});
+        let Fresh::Read { ok, entry, wal_error, raw, .. } = fresh else { panic!("expected a zero-byte Orca peek") };
+        assert!(raw.is_empty() && !ok && entry.is_none() && !wal_error);
+        assert!(!p.wal.exists() || std::fs::metadata(&p.wal).unwrap().len() == 0);
+        p.peek = Peek::Count(1.0);
+        write_descriptor(&inv, &p.id, &p.ensured).unwrap();
+        assert!(!pull_locked(&inv, &p).res.ok);
+        assert!(!p.wal.exists() || std::fs::metadata(&p.wal).unwrap().len() == 0, "no marker, not even a null-entry one");
+    }
+
+    /// The reconciliation preview reads each open batch by the producer that captured it, as replay does, not by the current harness.
+    #[test]
+    fn preview_reads_each_pending_batch_by_its_own_producer() {
+        if !crate::harness_fixture::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
+        crate::defaults::init().unwrap();
+        let mut inv = count_inv("mixed-producers", "hivecontrol", "#!/bin/sh\nexit 1\n");
+        inv.env.insert(defaults::text("mesh_write.env_builder_id").into(), "child-1".into());
+        let p = message_plan(&inv);
+        let orca = defaults::text("mesh_write.native_harness");
+        let envelope = r#"{"ok":true,"result":{"messages":[{"id":7,"type":"message","body":"same mail","from":"sender-session"}]}}"#;
+        // the rows an Orca envelope decodes to, written as the legacy payload a DevSwarm plan reads
+        let registry = crate::harness::load::current_readonly();
+        let rows = normalized_pull_raw_for(registry.get(orca), envelope).expect("the envelope decodes");
+        // the open batch is Orca's; the new read is the plan's own (DevSwarm) and carries the same message: a duplicate
+        assert_eq!(preview_batches(&p, &[(envelope, Some(orca)), (&rows, None)]), Ok((0, 1, 1)));
+        // read with the plan's producer for every batch (the old preview) the open Orca batch contributes no row to the seen set, so
+        // the new read counts as imported (1, 0, 1) where replay delivers it as a duplicate (0, 1, 1)
+        assert_eq!(preview_batches(&p, &[(envelope, None), (&rows, None)]), Ok((1, 0, 1)));
+    }
+
+    /// A producer replay cannot deliver (unknown to the registry) makes the preview an `Err`, as `ingest_pending` is, so the
+    /// reconciliation never reports counts `apply_pull` cannot deliver.
+    #[test]
+    fn preview_blocks_on_an_unknown_producer_like_replay() {
+        crate::defaults::init().unwrap();
+        let mut inv = count_inv("unknown-producer-preview", "hivecontrol", "#!/bin/sh\nexit 1\n");
+        inv.env.insert(defaults::text("mesh_write.env_builder_id").into(), "child-1".into());
+        let p = message_plan(&inv);
+        let raw = r#"[{"message":"x","fromBranch":"b"}]"#;
+        assert_eq!(preview_batches(&p, &[(raw, Some("no-such-harness")), (raw, None)]), Err("no-such-harness".to_string()));
+        assert!(preview_batches(&p, &[(raw, None)]).is_ok());
     }
 
     /// Under Orca `result.messages` is authoritative: top-level legacy rows are never read, on fresh ingest and on replay, and an
