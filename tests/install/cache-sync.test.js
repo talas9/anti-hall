@@ -209,3 +209,28 @@ test('retired summary uses the release template and counts dangling links withou
   assert.match(renderHuman({ retiredUsage: result.retiredUsage }, ''), /kept 1 \/ 8 at /);
   assert.equal(fs.readlinkSync(path.join(retired, 'owner-link')), 'missing\n');
 });
+
+for (const lookup of ['routine.retired_dir', 'routine.line_retired_usage']) {
+  test(`summary config failure for ${lookup} after activation preserves success`, (t) => {
+    const paths = fixture(t);
+    const installed = path.join(paths.cacheRoot, '1.0.0');
+    const broken = Object.create(fs);
+    let activated = false;
+    broken.renameSync = (from, to) => {
+      fs.renameSync(from, to);
+      if (to === installed) activated = true;
+    };
+    broken.readFileSync = (file, ...args) => {
+      const text = fs.readFileSync(file, ...args);
+      if (activated && file === path.join(paths.pluginSrcDir, 'engine/defaults/routine.toml')) {
+        return text.replace('[' + lookup + ']', '[removed]').replace('[routine.line_retired_usage_failed]', '[removed_failure]');
+      }
+      return text;
+    };
+    const result = syncCache(paths, '1.0.0', broken, () => {});
+    assert.equal(result.synced, true, result.reason);
+    assert.match(result.retiredUsage.error, new RegExp('missing release ownership setting ' + lookup));
+    assert.equal(result.warnings.at(-1), result.retiredUsage.error);
+    assert.equal(fs.readFileSync(path.join(installed, 'engine/logic/lib/current.js'), 'utf8'), 'current');
+  });
+}

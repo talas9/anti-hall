@@ -14246,6 +14246,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.doctor_timeout_s` | `120` |  | s | Longest the installed binary's post-install doctor may run per root. |
 | `routine.empty_toml` | `empty.toml` |  |  | Name of the empty file `config validate` is given in the pre-check. |
 | `routine.engine_candidates` | `ah-engine, bin/ah-engine, ah-engine/target/release/ah-engine, target/release/...` |  |  | Where the engine binary is looked for under the --from-local directory (first existing file wins): the directory itself, then a cargo build of the repository checkout. |
+| `routine.env_primary_root` | `AH_DEPLOY_PRIMARY_ROOT` |  |  | Environment variable substituting the runtime plugin root during automatic install-target discovery. Hook, registry and default roots are still discovered. routine.env_roots keeps priority. |
 | `routine.env_roots` | `AH_DEPLOY_ROOTS` |  |  | Environment variable naming the plugin roots to install into (colon separated); when set it replaces the lookup below. Tests and scratch homes use it. |
 | `routine.failed_job_codes` | `failed, timeout` |  |  | The outcome codes of that kind that count as a failed job. |
 | `routine.files_dir` | `files` |  |  | Sub-directory of a saved copy that holds the replaced plugin files. |
@@ -14276,6 +14277,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `routine.line_check_failed` | `CHECK FAILED: nothing was changed` |  |  | The pre-check found problems; nothing was changed. |
 | `routine.line_check_ok` | `CHECK OK: {roots} plugin root(s) {same}; nothing was changed` |  |  | The pre-check passed. {roots}, {same}. |
 | `routine.line_dirty_forced` | `update: installing a build from uncommitted changes (forced): {which}` |  |  | A dirty build is installed because the force flag was given. {which}. |
+| `routine.line_doctor_skipped` | `post-install doctor skipped for {root}: release has no install-check contract` |  |  | A release predating the install-check contract uses the routine's guard and daemon validation only. |
 | `routine.line_downgrade_forced` | `downgrade allowed by --force: {running} -> {target}` |  |  | A downgrade went ahead because of --force. {running}, {target}. |
 | `routine.line_dry` | `dry run: nothing was changed; add --yes to roll back` |  |  | Without --yes on a rollback. |
 | `routine.line_dry_plan` | `dry run: would install into {roots} plugin root(s) {same}; add --yes to do it` |  |  | Without --yes: what would happen. {roots}, {same}. |

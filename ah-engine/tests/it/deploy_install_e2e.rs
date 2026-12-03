@@ -20,12 +20,52 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+fn release_tree(root: &Path, scratch: &Path) {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let archive = scratch.join("v0.308.0.tar");
+    assert!(Command::new("git").current_dir(repo).args(["archive", "v0.308.0", "plugins/anti-hall"]).arg("--output").arg(&archive).status().unwrap().success());
+    std::fs::create_dir_all(root).unwrap();
+    assert!(Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(root).arg("--strip-components=2").status().unwrap().success());
+}
+
+fn release_engine() -> &'static Path {
+    static ENGINE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    ENGINE
+        .get_or_init(|| {
+            if let Some(path) = std::env::var_os("AH_TEST_RELEASE_ENGINE") {
+                let path = PathBuf::from(path);
+                assert!(path.is_file(), "release engine fixture missing: {}", path.display());
+                return path;
+            }
+            // Local validation supplies the queue-built binary. Other callers build the exact archived release once.
+            let build = common::testtmp::path(format!("ah-release-engine-{}", std::process::id()));
+            std::fs::create_dir_all(&build).unwrap();
+            let archive = build.join("source.tar");
+            let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+            assert!(Command::new("git").current_dir(repo).args(["archive", "v0.308.0", "--output"]).arg(&archive).status().unwrap().success());
+            assert!(Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(&build).status().unwrap().success());
+            let target = build.join("target");
+            let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+                .current_dir(build.join("ah-engine"))
+                .env("CARGO_TARGET_DIR", &target)
+                .env("CARGO_INCREMENTAL", "0")
+                .env("AH_ENGINE_PLUGIN_ROOT", build.join("plugins/anti-hall"))
+                .args(["build", "--profile", "test-fast", "--bin", "ah-engine"])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "historical engine build failed: {}", String::from_utf8_lossy(&output.stderr));
+            target.join("test-fast/ah-engine")
+        })
+        .as_path()
+}
+
 struct Lab {
     top: PathBuf,
     home: PathBuf,
     state: PathBuf,
     root: PathBuf,
     source: PathBuf,
+    runtime: PathBuf,
 }
 
 impl Lab {
@@ -56,7 +96,6 @@ impl Lab {
                 }
                 if line.starts_with("value = ") {
                     let value = match section.as_str() {
-                        "[routine.doctor_args]" => Some("[\"doctor\", \"--check\"]".to_string()),
                         "[routine.settle_s]" => Some("0".to_string()),
                         "[routine.start_wait_s]" | "[routine.stop_wait_s]" => Some("5".to_string()),
                         // Isolate installation verification from the source entry-path audit.
@@ -72,7 +111,9 @@ impl Lab {
             .collect::<Vec<_>>()
             .join("\n");
         std::fs::write(config, text).unwrap();
-        Self { top, home, state, root, source }
+        let runtime = top.join("operator-config");
+        copy_tree(&root, &runtime);
+        Self { top, home, state, root, source, runtime }
     }
 
     fn command(&self) -> Command {
@@ -80,7 +121,7 @@ impl Lab {
         cmd.current_dir(&self.top)
             .env("HOME", &self.home)
             .env("AH_ENGINE_DIR", &self.state)
-            .env("AH_ENGINE_PLUGIN_ROOT", &self.root)
+            .env("AH_ENGINE_PLUGIN_ROOT", &self.runtime)
             .env("AH_DEPLOY_ROOTS", &self.root)
             .env("AH_ENGINE_SCRATCH_IDLE_EXIT_S", "30")
             .env("ANTIHALL_JEV", "1")
@@ -205,30 +246,36 @@ fn legacy_live_rollback_installs_a_tree_without_the_release_check_file() {
     let lab = Lab::new("legacy-rollback");
     let kit = lab.home.join(".anti-hall/ah-engine-live");
     let previous = kit.join("bundle.pre-update-1");
-    for bundle in [kit.join("bundle"), previous.clone()] {
-        copy_tree(&lab.source, &bundle.join("plugin"));
-        std::fs::copy(BIN, bundle.join("ah-engine")).unwrap();
-        std::fs::set_permissions(bundle.join("ah-engine"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    copy_tree(&lab.source, &kit.join("bundle/plugin"));
+    std::fs::copy(BIN, kit.join("bundle/ah-engine")).unwrap();
+    let current_bundle = lab.top.join("current-bundle-before");
+    copy_tree(&kit.join("bundle"), &current_bundle);
+    std::fs::create_dir_all(lab.home.join(".codex")).unwrap();
+    std::fs::write(
+        lab.home.join(".codex/hooks.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "hooks": { "PreToolUse": [{ "hooks": [{ "command": format!("sh '{}'", lab.root.join("hooks/install.sh").display()) }] }] }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    release_tree(&previous.join("plugin"), &lab.top);
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    assert!(!previous.join("plugin/engine/install-check.toml").exists());
+    let previous_binary = std::fs::read(release_engine()).unwrap();
+    std::fs::copy(release_engine(), previous.join("ah-engine")).unwrap();
+    std::fs::copy(BIN, lab.state.join("bin/ah-engine")).unwrap();
     std::fs::create_dir_all(kit.join("state")).unwrap();
     std::fs::write(kit.join("state/live.json"), "{}").unwrap();
     std::fs::write(
         kit.join("go-live.sh"),
         "#!/bin/sh\nkit=$(dirname \"$0\")\nbin=$HOME/.anti-hall/ah-engine/bin/ah-engine\ncp \"$kit/bundle/ah-engine\" \"$bin.restored\" && chmod +x \"$bin.restored\" && mv \"$bin.restored\" \"$bin\"\n",
     ).unwrap();
-    std::fs::rename(previous.join("plugin/engine/install-check.toml"), lab.top.join("new-release-check.toml")).unwrap();
-    // A pre-PR tree declares the full doctor command its binary understands.
-    let routine = previous.join("plugin/engine/defaults/routine.toml");
-    let text = std::fs::read_to_string(&routine)
-        .unwrap()
-        .replace("value = [\"doctor\", \"--install-check\", \"--plugin-root\", \"{root}\"]", "value = [\"doctor\", \"--check\"]");
-    assert!(text.contains("value = [\"doctor\", \"--check\"]"));
-    std::fs::write(routine, text).unwrap();
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let environment = lab.command();
     let mut command = Command::new("sh");
     command
         .envs(environment.get_envs().filter_map(|(key, value)| value.map(|value| (key, value))))
+        .env_remove("AH_DEPLOY_ROOTS")
         .env_remove("AH_ENGINE_NOSPAWN")
         .env_remove("ANTIHALL_JEV")
         .env_remove("CLAUDE_PLUGIN_OPTION_JEV_VERCEL_API_KEY")
@@ -243,5 +290,52 @@ fn legacy_live_rollback_installs_a_tree_without_the_release_check_file() {
     let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     assert!(output.status.success(), "{text}");
     assert!(!lab.root.join("engine/install-check.toml").exists(), "{text}");
-    assert_eq!(std::fs::read(lab.state.join("bin/ah-engine")).unwrap(), std::fs::read(BIN).unwrap());
+    assert_eq!(std::fs::read(lab.state.join("bin/ah-engine")).unwrap(), previous_binary);
+    assert_eq!(
+        std::fs::read(lab.root.join(".claude-plugin/plugin.json")).unwrap(),
+        std::fs::read(kit.join("bundle/plugin/.claude-plugin/plugin.json")).unwrap()
+    );
+    assert!(text.contains("1 doctor call skipped"), "{text}");
+    let preserved = std::fs::read_dir(&kit)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name().unwrap().to_string_lossy().starts_with("bundle.pre-rollback-") && path.join("plugin").is_dir() && path.join("ah-engine").is_file()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(preserved.len(), 1, "expected one preserved current bundle: {preserved:?}");
+    assert!(Command::new("diff").arg("-qr").arg(&current_bundle).arg(&preserved[0]).status().unwrap().success(), "preserved current bundle changed");
+}
+
+#[test]
+fn native_rollback_restores_the_real_release_and_validates_without_doctor() {
+    let lab = Lab::new("native-release-rollback");
+    std::fs::rename(&lab.root, lab.top.join("initial-current-tree")).unwrap();
+    release_tree(&lab.root, &lab.top);
+    let release_manifest = std::fs::read(lab.root.join(".claude-plugin/plugin.json")).unwrap();
+    assert!(!lab.root.join("engine/install-check.toml").exists());
+    // Keep the release's actual engine so daemon identity, schema and SHA validation exercise its runtime.
+    std::fs::copy(release_engine(), lab.state.join("bin/ah-engine")).unwrap();
+    let hook = lab.state.join("bin/ah-hook");
+    std::fs::write(&hook, "#!/bin/sh\nif [ \"$1\" = PreToolUse ]; then printf '%s\\n' probe >> \"$AH_ENGINE_DIR/native-probes\"; exit 2; fi\nexit 0\n")
+        .unwrap();
+    std::fs::set_permissions(hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (code, report, text) = lab.install();
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(report["ok"], true, "{text}");
+    assert!(lab.root.join("engine/install-check.toml").exists());
+    let probes_before = std::fs::read_to_string(lab.state.join("native-probes")).unwrap().lines().count();
+    let output = lab.command().args(["update", "--rollback", "--deploy-dir"]).arg(lab.top.join("transaction")).args(["--yes", "--json"]).output().unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(output.status.success(), "{text}");
+    assert_eq!(report["ok"], true, "{text}");
+    assert_eq!(report["action"], "rollback", "{text}");
+    assert_eq!(report["doctor_skipped"], 1, "{text}");
+    assert!(report["problems"].as_array().unwrap().is_empty(), "{text}");
+    assert_eq!(std::fs::read(lab.root.join(".claude-plugin/plugin.json")).unwrap(), release_manifest);
+    assert!(!lab.root.join("engine/install-check.toml").exists());
+    assert_eq!(std::fs::read(lab.state.join("bin/ah-engine")).unwrap(), std::fs::read(release_engine()).unwrap());
+    let probes_after = std::fs::read_to_string(lab.state.join("native-probes")).unwrap().lines().count();
+    assert!(probes_after > probes_before, "rollback must run its guard probes");
 }

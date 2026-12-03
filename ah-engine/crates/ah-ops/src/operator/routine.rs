@@ -365,14 +365,19 @@ fn resolve_target() -> Target {
     let state = paths::dir();
     let bin_dir = state.join(t("rollback.bin_dir"));
     let home = defaults::env_var("home").unwrap_or_default();
-    let mut roots: Vec<PathBuf> = std::env::var(t("routine.env_roots"))
-        .ok()
-        .filter(|s| !s.is_empty())
-        .map(|s| s.split(':').filter(|p| !p.is_empty()).map(PathBuf::from).collect())
-        .unwrap_or_default();
+    let explicit = std::env::var(t("routine.env_roots")).ok();
+    let primary = std::env::var_os(t("routine.env_primary_root")).map(PathBuf::from).or_else(defaults::root);
+    let (roots, unresolved) = resolve_roots(&home, explicit.as_deref(), primary);
+    Target { engine: bin_dir.join(t("rollback.bin_name")), hook: bin_dir.join(t("rollback.client")), state, bin_dir, roots, unresolved }
+}
+
+/// Replace only the runtime's own root during automatic discovery. Explicit root lists retain priority.
+fn resolve_roots(home: &str, explicit: Option<&str>, primary: Option<PathBuf>) -> (Vec<PathBuf>, Vec<String>) {
+    let mut roots: Vec<PathBuf> =
+        explicit.filter(|s| !s.is_empty()).map(|s| s.split(':').filter(|p| !p.is_empty()).map(PathBuf::from).collect()).unwrap_or_default();
     let mut unresolved = Vec::new();
     if roots.is_empty() {
-        let (live, bad) = roots_of_live_hooks(&home);
+        let (live, bad) = roots_of_live_hooks(home);
         unresolved = bad;
         for r in live {
             if r.join(t("routine.tree_marker")).is_file() {
@@ -381,10 +386,10 @@ fn resolve_target() -> Target {
                 unresolved.push(r.display().to_string());
             }
         }
-        roots.extend(defaults::root());
-        roots.extend(roots_of_installed(&home));
+        roots.extend(primary);
+        roots.extend(roots_of_installed(home));
         roots.extend(
-            defaults::list("routine.default_roots").iter().map(|r| PathBuf::from(fill_home(r, &home))).filter(|r| r.join(t("routine.tree_marker")).is_file()),
+            defaults::list("routine.default_roots").iter().map(|r| PathBuf::from(fill_home(r, home))).filter(|r| r.join(t("routine.tree_marker")).is_file()),
         );
     }
     let mut seen = Vec::new();
@@ -394,7 +399,7 @@ fn resolve_target() -> Target {
         seen.push(key);
         fresh && r.join(t("routine.tree_marker")).is_file()
     });
-    Target { engine: bin_dir.join(t("rollback.bin_name")), hook: bin_dir.join(t("rollback.client")), state, bin_dir, roots, unresolved }
+    (roots, unresolved)
 }
 
 fn sha_of(p: &Path) -> Option<String> {
@@ -564,7 +569,15 @@ fn extra_files(src: &Path, root: &Path) -> std::io::Result<Vec<PathBuf>> {
 
 /// Dropped files are journaled and moved outside the live tree. Retired copies survive deploy pruning.
 fn stage_extras(src: &Path, root: &Path, state: &Path, journal: &mut Journal, staged: &mut Vec<Staged>) -> Result<usize, String> {
-    let extras = extra_files(src, root).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &root.display()), ("why", &e)]))?;
+    let mut extras = extra_files(src, root).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &root.display()), ("why", &e)]))?;
+    // Retire a directory as a unit when the release replaces it with a file. This also
+    // retains owner files within that directory without following any symbolic links.
+    for rel in tree_files(src) {
+        if std::fs::symlink_metadata(root.join(&rel)).is_ok_and(|meta| meta.is_dir()) && !preserve_owner(root, &rel) {
+            extras.retain(|extra| !extra.starts_with(&rel));
+            extras.push(rel);
+        }
+    }
     let retired_root = sweep::retired_root(state, now_s(), &sweep::root_label(root));
     for rel in &extras {
         let dst = root.join(rel);
@@ -595,38 +608,47 @@ pub(super) fn verify_tree(tree: &Path, root: &Path) -> Vec<String> {
 }
 
 /// Compare the full release inventory, including extra installed files, and run the installed binary's doctor for every root.
-fn verify_installed(tg: &Target, tree: Option<&Path>, scratch: &Path, home: &str) -> Vec<String> {
+fn verify_installed(tg: &Target, tree: Option<&Path>, scratch: &Path, home: &str, skipped: &mut usize, log: &mut Log) -> Vec<String> {
     let mut problems = Vec::new();
     for root in &tg.roots {
         if let Some(tree) = tree {
             problems.extend(verify_tree(tree, root));
         }
-        let release_args = std::fs::read_to_string(root.join(ah_core::bootstrap::INSTALL_CHECK_FILE))
-            .or_else(|error| {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    return Err(error);
-                }
-                // Older releases carry the verification command in their own routine defaults.
-                // Read that tree's command without validating it against the running build's newer schema.
-                let file = defaults::all()
-                    .iter()
-                    .find(|entry| entry.key == "routine.doctor_args")
-                    .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?
-                    .file;
-                std::fs::read_to_string(root.join(crate::bootstrap::DEFAULTS_DIR).join(file))
-            })
-            .map_err(|e| e.to_string())
-            .and_then(|text| text.parse::<toml::Table>().map_err(|e| e.to_string()))
-            .and_then(|config| {
-                config
-                    .get("routine")
-                    .and_then(|value| value.get("doctor_args"))
-                    .and_then(|value| value.get("value"))
-                    .and_then(toml::Value::as_array)
-                    .and_then(|args| args.iter().map(|value| value.as_str().map(str::to_string)).collect::<Option<Vec<_>>>())
-                    .filter(|args| !args.is_empty())
-                    .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData).to_string())
-            });
+        let check_file = root.join(ah_core::bootstrap::INSTALL_CHECK_FILE);
+        let contract = (|| -> std::io::Result<Option<String>> {
+            let entry = match std::fs::symlink_metadata(&check_file) {
+                Ok(entry) => entry,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            let regular = entry.is_file() || entry.file_type().is_symlink() && std::fs::metadata(&check_file).is_ok_and(|target| target.is_file());
+            if !regular {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            std::fs::read_to_string(&check_file).map(Some)
+        })();
+        let text = match contract {
+            Ok(Some(text)) => text,
+            Ok(None) => {
+                *skipped += 1;
+                log.say(defaults::render("routine.line_doctor_skipped", &[("root", &root.display())]));
+                continue;
+            }
+            Err(error) => {
+                problems.push(defaults::render("routine.problem_doctor", &[("root", &root.display()), ("out", &error)]));
+                continue;
+            }
+        };
+        let release_args = text.parse::<toml::Table>().map_err(|e| e.to_string()).and_then(|config| {
+            config
+                .get("routine")
+                .and_then(|value| value.get("doctor_args"))
+                .and_then(|value| value.get("value"))
+                .and_then(toml::Value::as_array)
+                .and_then(|args| args.iter().map(|value| value.as_str().map(str::to_string)).collect::<Option<Vec<_>>>())
+                .filter(|args| !args.is_empty())
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData).to_string())
+        });
         let args: Vec<String> = match release_args {
             Ok(args) => args.into_iter().map(|a| a.replace(t("routine.root_token"), &root.display().to_string())).collect(),
             Err(out) => {
@@ -667,12 +689,26 @@ fn stage_copy(src: &Path, dst: &Path) -> std::io::Result<PathBuf> {
     if std::fs::symlink_metadata(&tmp).is_ok() {
         return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, tmp.display().to_string()));
     }
-    if std::fs::symlink_metadata(src)?.file_type().is_symlink() {
-        std::os::unix::fs::symlink(std::fs::read_link(src)?, &tmp)?;
-    } else {
-        std::fs::copy(src, &tmp)?;
-    }
+    copy_entry(src, &tmp)?;
     Ok(tmp)
+}
+
+/// Copy a saved entry without following symbolic links, including retained directories.
+fn copy_entry(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let kind = std::fs::symlink_metadata(src)?.file_type();
+    if kind.is_symlink() {
+        std::os::unix::fs::symlink(std::fs::read_link(src)?, dst)?;
+    } else if kind.is_dir() {
+        std::fs::create_dir(dst)?;
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            copy_entry(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        std::fs::set_permissions(dst, std::fs::metadata(src)?.permissions())?;
+    } else {
+        std::fs::copy(src, dst)?;
+    }
+    Ok(())
 }
 
 /// The journal of one install: where replaced files were saved. Written before the first rename so an interrupted install can be rolled back.
@@ -688,11 +724,7 @@ impl Journal {
             let backup = self.dir.join(t("routine.files_dir")).join(n.to_string());
             std::fs::create_dir_all(&backup)?;
             let b = backup.join(dst.file_name().unwrap_or_default());
-            if std::fs::symlink_metadata(dst)?.file_type().is_symlink() {
-                std::os::unix::fs::symlink(std::fs::read_link(dst)?, &b)?;
-            } else {
-                std::fs::copy(dst, &b)?;
-            }
+            copy_entry(dst, &b)?;
             self.entries.push(json!({"dst": dst.display().to_string(), "backup": b.display().to_string()}));
         } else {
             self.entries.push(json!({"dst": dst.display().to_string(), "backup": Value::Null}));
@@ -734,8 +766,18 @@ fn stage_tree(src: &Path, dst_root: &Path, files: &[PathBuf], j: &mut Journal, o
         if same_file(&from, &to) {
             continue;
         }
-        j.save_file(&to).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &to.display()), ("why", &e)]))?;
-        let tmp = stage_copy(&from, &to).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &to.display()), ("why", &e)]))?;
+        if !out.iter().any(|entry| entry.dst == to && matches!(entry.action, Stage::Retire(_))) {
+            j.save_file(&to).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &to.display()), ("why", &e)]))?;
+        }
+        // Keep the staged file on the destination filesystem, above any old file
+        // that will become a directory. Commit creates the new parents after retiring it.
+        let parent = to.ancestors().skip(1).find(|path| path.is_dir()).ok_or_else(|| {
+            defaults::render("routine.msg_stage_failed", &[("path", &to.display()), ("why", &std::io::Error::from(std::io::ErrorKind::NotFound))])
+        })?;
+        let staged_name =
+            format!("{}{}{}", to.file_name().unwrap_or_default().to_string_lossy(), t("routine.stage_infix"), RUNS.fetch_add(1, Ordering::Relaxed));
+        let tmp =
+            stage_copy(&from, &parent.join(staged_name)).map_err(|e| defaults::render("routine.msg_stage_failed", &[("path", &to.display()), ("why", &e)]))?;
         out.push(Staged { action: Stage::Replace(tmp), dst: to });
         n += 1;
     }
@@ -743,9 +785,10 @@ fn stage_tree(src: &Path, dst_root: &Path, files: &[PathBuf], j: &mut Journal, o
 }
 
 fn commit(staged: &[Staged]) -> Result<(), String> {
-    for s in staged {
+    // Clear old shapes before creating the new ones. Every retired entry is moved aside.
+    for s in staged.iter().filter(|s| matches!(s.action, Stage::Retire(_))).chain(staged.iter().filter(|s| matches!(s.action, Stage::Replace(_)))) {
         let result = match &s.action {
-            Stage::Replace(tmp) => std::fs::rename(tmp, &s.dst),
+            Stage::Replace(tmp) => s.dst.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::rename(tmp, &s.dst)),
             Stage::Retire(retired) => sweep::move_aside(&s.dst, retired),
         };
         result.map_err(|e| defaults::render("routine.msg_commit_failed", &[("path", &s.dst.display()), ("why", &e)]))?;
@@ -1111,10 +1154,14 @@ fn restore(dir: &Path, tg: &Target, scratch: &Path, log: &mut Log) -> Result<usi
 fn restore_files(dir: &Path, manifest: &Value) -> Result<usize, String> {
     let mut n = 0;
     let aside = dir.join(t("routine.added_dir"));
-    for e in manifest["entries"].as_array().into_iter().flatten().chain(manifest["bins"].as_array().into_iter().flatten()) {
+    for e in manifest["entries"].as_array().into_iter().flatten().rev().chain(manifest["bins"].as_array().into_iter().flatten()) {
         let Some(dst) = e["dst"].as_str().map(PathBuf::from) else { continue };
         match e["backup"].as_str().map(PathBuf::from) {
             Some(b) if std::fs::symlink_metadata(&b).is_ok() => {
+                if std::fs::symlink_metadata(&dst).is_ok_and(|m| m.is_dir()) || b.is_dir() && std::fs::symlink_metadata(&dst).is_ok() {
+                    let to = aside.join(format!("{}-{}", n, dst.file_name().unwrap_or_default().to_string_lossy()));
+                    sweep::move_aside(&dst, &to).map_err(|e| defaults::render("routine.msg_restore_failed", &[("path", &dst.display()), ("why", &e)]))?;
+                }
                 let tmp = stage_copy(&b, &dst).map_err(|e| defaults::render("routine.msg_restore_failed", &[("path", &dst.display()), ("why", &e)]))?;
                 if dst.is_file() && !std::fs::symlink_metadata(&tmp).is_ok_and(|m| m.file_type().is_symlink()) {
                     std::fs::set_permissions(&tmp, std::fs::metadata(&dst).map(|m| m.permissions()).unwrap_or_else(|_| PermissionsExt::from_mode(0o755))).ok();
@@ -1220,7 +1267,9 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
             drop(hold); // the guards must answer during the validation below: the hold makes every hook pass through
             let _ = start_daemon(&tg); // keep: validation below reports a daemon that did not come up
             let sha = sha_of(&tg.engine).unwrap_or_default();
-            let problems = validate(&tg, &sha, started, scratch);
+            let mut doctor_skipped = 0;
+            let mut problems = verify_installed(&tg, None, scratch, &defaults::env_var("home").unwrap_or_default(), &mut doctor_skipped, log);
+            problems.extend(validate(&tg, &sha, started, scratch));
             for pr in &problems {
                 log.say(defaults::render("routine.line_problem", &[("text", pr)]));
             }
@@ -1244,7 +1293,7 @@ fn manual_rollback(o: &Opts, scratch: &Path, log: &mut Log) -> (Done, Value) {
             }
             (
                 if problems.is_empty() { Done::Ok } else { Done::Failed },
-                json!({"action": "rollback", "deploy": dir.display().to_string(), "problems": problems, "sha": sha}),
+                json!({"action": "rollback", "deploy": dir.display().to_string(), "problems": problems, "sha": sha, "doctor_skipped": doctor_skipped}),
             )
         }
         Err(e) => {
@@ -1482,7 +1531,8 @@ fn do_install(
         "routine.line_installed",
         &[("sha", &short(&pre.sha)), ("started", &if up { t("routine.word_up") } else { t("routine.word_down") })],
     ));
-    let mut problems = verify_installed(tg, src.tree.as_deref(), scratch, &defaults::env_var("home").unwrap_or_default());
+    let mut doctor_skipped = 0;
+    let mut problems = verify_installed(tg, src.tree.as_deref(), scratch, &defaults::env_var("home").unwrap_or_default(), &mut doctor_skipped, log);
     problems.extend(validate(tg, &pre.sha, started_ms, scratch));
     if !problems.is_empty() {
         for pr in &problems {
@@ -1517,7 +1567,10 @@ fn do_install(
         "routine.line_summary",
         &[("version", &pre.version), ("sha", &short(&pre.sha)), ("source", &o.source), ("files", &changed), ("kept", &kept), ("deploy", &jdir.display())],
     ));
-    (Done::Ok, json!({"action": "install", "installed": record, "cleanup": clean.value, "files": changed, "retired": swept.to_json()}))
+    (
+        Done::Ok,
+        json!({"action": "install", "installed": record, "cleanup": clean.value, "files": changed, "retired": swept.to_json(), "doctor_skipped": doctor_skipped}),
+    )
 }
 
 /// Install failed validation (or its commit): put the saved copies back, start the old binary, validate it, say so. Never a downgrade check.
@@ -1532,11 +1585,15 @@ fn fail_and_restore(jdir: &Path, tg: &Target, pre: &Pre, cur: &Running, scratch:
             let up = start_daemon(tg);
             drop(hold);
             let want = cur.sha.clone().unwrap_or_default();
-            let again = if want.is_empty() { Vec::new() } else { validate(tg, &want, started, scratch) };
+            let mut doctor_skipped = 0;
+            let mut again = verify_installed(tg, None, scratch, &defaults::env_var("home").unwrap_or_default(), &mut doctor_skipped, log);
+            if !want.is_empty() {
+                again.extend(validate(tg, &want, started, scratch));
+            }
             for pr in &again {
                 log.say(defaults::render("routine.line_problem", &[("text", pr)]));
             }
-            out["restored"] = json!({"daemon_up": up, "problems": again, "sha": want});
+            out["restored"] = json!({"daemon_up": up, "problems": again, "sha": want, "doctor_skipped": doctor_skipped});
             log.say(defaults::render(
                 if again.is_empty() && up { "routine.line_rolled_back_ok" } else { "routine.line_rolled_back_bad" },
                 &[("sha", &short(&want)), ("version", &cur.version)],
@@ -1620,6 +1677,34 @@ mod tests {
     fn write(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn primary_root_override_preserves_discovery_and_explicit_root_priority() {
+        let lab = crate::testtmp::path(format!("ah-routine-discovery-{}", std::process::id()));
+        let home = lab.join("home");
+        let (primary, hook, registered, explicit) = (lab.join("primary"), lab.join("hook"), lab.join("registered"), lab.join("explicit"));
+        for root in [&primary, &hook, &registered, &explicit] {
+            write(&root.join(t("routine.tree_marker")), "");
+        }
+        let home = home.to_str().unwrap();
+        let registration = fill_home(defaults::list("routine.live_hook_files")[0], home);
+        write(
+            Path::new(&registration),
+            &json!({"hooks": [{(t("routine.live_hook_command_key")): format!("sh '{}/hooks/install.sh'", hook.display())}]}).to_string(),
+        );
+        let registry = fill_home(t("routine.installed_json"), home);
+        write(Path::new(&registry), &json!({"plugins": {(t("routine.plugin_key")): [{"installPath": registered}]}}).to_string());
+        let default = PathBuf::from(fill_home(defaults::list("routine.default_roots")[0], home));
+        write(&default.join(t("routine.tree_marker")), "");
+        let (roots, unresolved) = resolve_roots(home, None, Some(primary.clone()));
+        for root in [&primary, &hook, &registered, &default] {
+            assert!(roots.contains(root), "discovery omitted {}", root.display());
+        }
+        assert!(unresolved.is_empty(), "{unresolved:?}");
+        let (roots, unresolved) = resolve_roots(home, explicit.to_str(), Some(primary));
+        assert_eq!(roots, vec![explicit]);
+        assert!(unresolved.is_empty());
     }
 
     #[test]
@@ -1813,7 +1898,7 @@ mod tests {
             roots: vec![root.clone()],
             unresolved: Vec::new(),
         };
-        let problems = verify_installed(&tg, Some(&src), &lab, home.to_str().unwrap());
+        let problems = verify_installed(&tg, Some(&src), &lab, home.to_str().unwrap(), &mut 0, &mut Log { json: true, lines: Vec::new() });
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("doctor rejected candidate"));
         let manifest: Value = serde_json::from_str(&std::fs::read_to_string(backup.join(t("routine.manifest_file"))).unwrap()).unwrap();
@@ -1827,28 +1912,113 @@ mod tests {
     }
 
     #[test]
-    fn legacy_tree_verification_runs_its_own_doctor_arguments() {
+    fn legacy_release_verification_skips_doctor_and_preserves_guard_validation() {
         let lab = crate::testtmp::path(format!("ah-routine-legacy-doctor-{}", std::process::id()));
-        let root = lab.join("live");
-        write(&root.join("engine/defaults/routine.toml"), "[routine.doctor_args]\nvalue = ['doctor', '--check']\n");
+        std::fs::create_dir_all(&lab).unwrap();
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3).unwrap();
+        let archive = Command::new("git").args(["archive", "v0.308.0", "plugins/anti-hall"]).current_dir(repo).output().unwrap();
+        assert!(archive.status.success(), "{}", String::from_utf8_lossy(&archive.stderr));
+        let mut extract = Command::new("tar").arg("-xf").arg("-").arg("-C").arg(&lab).stdin(Stdio::piped()).spawn().unwrap();
+        extract.stdin.take().unwrap().write_all(&archive.stdout).unwrap();
+        assert!(extract.wait().unwrap().success());
+        let root = lab.join("plugins/anti-hall");
         let engine = lab.join("bin/ah-engine");
-        write(
-            &engine,
-            "#!/bin/sh\n[ \"$1\" = doctor ] && [ \"$2\" = --check ] && [ \"$#\" = 2 ] || exit 8\nprintf '%s' legacy-doctor-ran > \"$HOME/doctor-ran\"\n",
-        );
+        write(&engine, "#!/bin/sh\nprintf '%s' doctor-ran > \"$HOME/doctor-ran\"\necho 'doctor found errors' >&2\nexit 1\n");
         std::fs::set_permissions(&engine, PermissionsExt::from_mode(0o755)).unwrap();
-        let tg = Target {
-            state: lab.join("state"),
-            bin_dir: lab.join("bin"),
-            engine,
-            hook: lab.join("bin/ah-hook"),
-            roots: vec![root.clone()],
-            unresolved: Vec::new(),
-        };
+        let hook = lab.join("bin/ah-hook");
+        write(&hook, "#!/bin/sh\nexit 2\n");
+        std::fs::set_permissions(&hook, PermissionsExt::from_mode(0o755)).unwrap();
+        let tg = Target { state: lab.join("state"), bin_dir: lab.join("bin"), engine, hook, roots: vec![root.clone()], unresolved: Vec::new() };
         assert!(!root.join(ah_core::bootstrap::INSTALL_CHECK_FILE).exists());
-        let problems = verify_installed(&tg, None, &lab, lab.to_str().unwrap());
+        let mut skipped = 0;
+        let mut log = Log { json: true, lines: Vec::new() };
+        let problems = verify_installed(&tg, Some(&root), &lab, lab.to_str().unwrap(), &mut skipped, &mut log);
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(std::fs::read_to_string(lab.join("doctor-ran")).unwrap(), "legacy-doctor-ran");
+        assert_eq!(skipped, 1);
+        assert_eq!(log.lines.len(), 1);
+        assert!(log.lines[0].contains("skipped"));
+        assert!(!lab.join("doctor-ran").exists());
+        assert_eq!(guard_probe(&tg, &lab), None);
+    }
+
+    #[test]
+    fn invalid_contract_entries_are_errors_without_doctor_or_legacy_skip() {
+        let lab = crate::testtmp::path(format!("ah-routine-invalid-contract-{}", std::process::id()));
+        for kind in ["dangling", "directory", "fifo"] {
+            let root = lab.join(kind);
+            let contract = root.join(ah_core::bootstrap::INSTALL_CHECK_FILE);
+            std::fs::create_dir_all(contract.parent().unwrap()).unwrap();
+            match kind {
+                "dangling" => std::os::unix::fs::symlink("missing-target", &contract).unwrap(),
+                "directory" => std::fs::create_dir(&contract).unwrap(),
+                _ => assert!(Command::new("mkfifo").arg(&contract).status().unwrap().success()),
+            }
+            let tg = Target {
+                state: lab.join("state"),
+                bin_dir: lab.join("bin"),
+                engine: lab.join("missing-engine"),
+                hook: lab.join("missing-hook"),
+                roots: vec![root],
+                unresolved: Vec::new(),
+            };
+            let mut skipped = 0;
+            let mut log = Log { json: true, lines: Vec::new() };
+            let problems = verify_installed(&tg, None, &lab, lab.to_str().unwrap(), &mut skipped, &mut log);
+            assert_eq!(problems.len(), 1, "{kind}: {problems:?}");
+            assert!(problems[0].contains(&std::io::Error::from(std::io::ErrorKind::InvalidData).to_string()), "{kind}: {problems:?}");
+            assert_eq!(skipped, 0, "{kind}");
+            assert!(log.lines.is_empty(), "{kind}");
+        }
+    }
+
+    fn install_shape_change(file_becomes_dir: bool) {
+        let lab = crate::testtmp::path(format!("ah-routine-shape-{file_becomes_dir}-{}", std::process::id()));
+        let (src, root, backup) = (lab.join("source"), lab.join("live"), lab.join("backup"));
+        let path = Path::new("engine/logic/module");
+        let (old, new) = if file_becomes_dir { (path.to_path_buf(), path.join("child.js")) } else { (path.join("child.js"), path.to_path_buf()) };
+        write(&root.join(&old), "previous release");
+        write(&src.join(&new), "new release");
+        if !file_becomes_dir {
+            write(&root.join(path).join("local.bak"), "owner data");
+        }
+        let mut journal = Journal { dir: backup.clone(), entries: Vec::new() };
+        let mut staged = Vec::new();
+        stage_extras(&src, &root, &lab.join("state"), &mut journal, &mut staged).unwrap();
+        stage_tree(&src, &root, &tree_files(&src), &mut journal, &mut staged).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join(&old)).unwrap(), "previous release", "staging leaves the live tree intact");
+        journal.write(&json!({})).unwrap();
+        commit(&staged).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join(&new)).unwrap(), "new release");
+        assert!(verify_tree(&src, &root).is_empty());
+        let retired = staged
+            .iter()
+            .find_map(|entry| match &entry.action {
+                Stage::Retire(path) => Some(path),
+                Stage::Replace(_) => None,
+            })
+            .unwrap();
+        let saved = if file_becomes_dir { retired.clone() } else { retired.join("child.js") };
+        assert_eq!(std::fs::read_to_string(saved).unwrap(), "previous release");
+        if !file_becomes_dir {
+            assert_eq!(std::fs::read_to_string(retired.join("local.bak")).unwrap(), "owner data");
+        }
+        let manifest = json!({"entries": journal.entries});
+        restore_files(&backup, &manifest).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join(&old)).unwrap(), "previous release");
+        if !file_becomes_dir {
+            assert_eq!(std::fs::read_to_string(root.join(path).join("local.bak")).unwrap(), "owner data");
+        }
+        assert!(backup.join(t("routine.added_dir")).is_dir());
+    }
+
+    #[test]
+    fn release_file_can_become_a_directory_and_restore() {
+        install_shape_change(true);
+    }
+
+    #[test]
+    fn release_directory_can_become_a_file_and_restore() {
+        install_shape_change(false);
     }
 
     #[test]

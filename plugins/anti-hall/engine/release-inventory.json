@@ -281,6 +281,8 @@
   "engine/logic/git.js",
   "engine/logic/handover-hygiene.js",
   "engine/logic/handover-resume.js",
+  "engine/logic/harness/devswarm-derive.js",
+  "engine/logic/harness/orca-derive.js",
   "engine/logic/idle-agent-sweep.js",
   "engine/logic/idle-gate.js",
   "engine/logic/inbox-read-guard.js",

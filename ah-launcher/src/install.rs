@@ -943,8 +943,29 @@ fn keep_prev(bin: &Path, sfx: &str) -> bool {
 
 /// Run the installed engine's scoped installation check.
 pub fn verify_install(s: &Settings, engine: &Path, root: &Path, state: &Path, out: &Path) -> bool {
+    let args = match Settings::install_check_args(root) {
+        Ok(Some(args)) => args,
+        Ok(None) => {
+            rec::append(
+                &state.join(s.text("install.file_log")),
+                s.num("install.log_max_bytes"),
+                s.num("install.log_keep_lines") as usize,
+                "install_check_skipped",
+                &[
+                    ("reason", "pre_contract_release"),
+                    ("count", "1"),
+                    ("root", &root.display().to_string()),
+                ],
+            );
+            return true;
+        }
+        Err(error) => {
+            let _ = fs::write(out, error);
+            return false;
+        }
+    };
     let mut argv = vec![engine.display().to_string()];
-    argv.extend(Settings::install_check_args(root));
+    argv.extend(args);
     let root_env = s.text("env.plugin_root");
     let state_env = s.text("env.dir");
     matches!(

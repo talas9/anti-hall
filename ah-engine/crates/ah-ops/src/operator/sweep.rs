@@ -68,7 +68,17 @@ pub(super) fn move_aside(from: &Path, to: &Path) -> std::io::Result<()> {
     if std::fs::rename(from, &dst).is_ok() {
         return Ok(());
     }
-    if std::fs::symlink_metadata(from)?.file_type().is_symlink() {
+    let kind = std::fs::symlink_metadata(from)?.file_type();
+    if kind.is_dir() {
+        std::fs::create_dir(&dst)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            move_aside(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        std::fs::set_permissions(&dst, std::fs::metadata(from)?.permissions())?;
+        return std::fs::remove_dir(from);
+    }
+    if kind.is_symlink() {
         std::os::unix::fs::symlink(std::fs::read_link(from)?, &dst)?;
     } else {
         let mut source = std::fs::File::open(from)?;

@@ -96,6 +96,10 @@ value = [".bak", ".deploy.", ".DS_Store"]
 doc = "Environment variable naming the plugin roots to install into (colon separated); when set it replaces the lookup below. Tests and scratch homes use it."
 value = "AH_DEPLOY_ROOTS"
 
+[routine.env_primary_root]
+doc = "Environment variable substituting the runtime plugin root during automatic install-target discovery. Hook, registry and default roots are still discovered. routine.env_roots keeps priority."
+value = "AH_DEPLOY_PRIMARY_ROOT"
+
 [routine.home_token]
 doc = "The placeholder for the home directory in the paths below."
 value = "{home}"
@@ -722,3 +726,7 @@ value = "{dir}: {files} retained files, {bytes} bytes"
 [routine.line_retired_usage_failed]
 doc = "A retained-file summary could not be read. Placeholders: dir, why."
 value = "{dir}: retained-file summary unavailable: {why}"
+
+[routine.line_doctor_skipped]
+doc = "A release predating the install-check contract uses the routine's guard and daemon validation only."
+value = "post-install doctor skipped for {root}: release has no install-check contract"

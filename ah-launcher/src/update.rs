@@ -1043,6 +1043,7 @@ impl U<'_> {
         &self,
         engine: &Path,
         bundle: &Path,
+        runtime_root: &Path,
         out: &Path,
         restoring: bool,
     ) -> Result<PathBuf, PathBuf> {
@@ -1085,11 +1086,13 @@ impl U<'_> {
         );
         let root_env = self.s.text("env.plugin_root");
         let state_env = self.s.text("env.dir");
+        let primary_env = self.s.text("routine.env_primary_root");
         let stderr = out.with_extension("stderr");
         let result = run_limited_split(
             &argv,
             &[
-                (root_env.as_str(), tree.as_path()),
+                (root_env.as_str(), runtime_root),
+                (primary_env.as_str(), tree.as_path()),
                 (state_env.as_str(), self.dir.as_path()),
             ],
             (out, &stderr),
@@ -1122,7 +1125,13 @@ impl U<'_> {
         }
     }
 
-    fn rollback_live_roots(&self, engine: &Path, deploy: &Path, out: &Path) -> bool {
+    fn rollback_live_roots(
+        &self,
+        engine: &Path,
+        runtime_root: &Path,
+        deploy: &Path,
+        out: &Path,
+    ) -> bool {
         let argv = subst(
             &self.s.list("updater.live_rollback_cmd"),
             &[
@@ -1133,11 +1142,13 @@ impl U<'_> {
         let root_env = self.s.text("env.plugin_root");
         let state_env = self.s.text("env.dir");
         let tree = self.kit_plugin_root();
+        let primary_env = self.s.text("routine.env_primary_root");
         matches!(
             self.run_in(
                 &argv,
                 &[
-                    (root_env.as_str(), tree.as_path()),
+                    (root_env.as_str(), runtime_root),
+                    (primary_env.as_str(), tree.as_path()),
                     (state_env.as_str(), self.dir.as_path())
                 ],
                 Some(out),
@@ -1160,7 +1171,10 @@ impl U<'_> {
         }
         let retired = self.dir.join(self.s.text("routine.retired_dir")).join(fill(
             &self.s.text("routine.retired_name"),
-            &[("ts", &epoch_s().to_string()), ("label", &self.s.text("updater.retired_label"))],
+            &[
+                ("ts", &epoch_s().to_string()),
+                ("label", &self.s.text("updater.retired_label")),
+            ],
         ));
         self.preserve_unowned(installed, candidate, displaced, &retired, Path::new(""))
     }
@@ -1216,7 +1230,9 @@ impl U<'_> {
         };
         if owned
             && (destination_meta.is_none()
-                || destination_meta.as_ref().is_some_and(|entry| meta.is_dir() != entry.is_dir()))
+                || destination_meta
+                    .as_ref()
+                    .is_some_and(|entry| meta.is_dir() != entry.is_dir()))
         {
             let retired = retired.join(rel);
             // The old tree remains available for rollback until activation succeeds.
@@ -1499,7 +1515,9 @@ impl U<'_> {
                 .tmp
                 .join(self.prev_of(&bin).file_name().unwrap_or_default());
             let routine_out = self.tmp.join("transaction.out");
-            let deploy = self.install_live_roots(&runner, &bundle, &routine_out, true);
+            let runtime_root = aside.join(&self.c.kit_plugin);
+            let deploy =
+                self.install_live_roots(&runner, &bundle, &runtime_root, &routine_out, true);
             if deploy.is_err() {
                 self.tail_to_stderr(&routine_out, self.c.excerpt_chars);
             }
@@ -1521,6 +1539,7 @@ impl U<'_> {
                 let rollback_out = self.tmp.join("undo.out");
                 let roots_restored = self.rollback_live_roots(
                     &runner,
+                    &runtime_root,
                     deploy.as_ref().unwrap_or_else(|journal| journal),
                     &rollback_out,
                 );
@@ -2850,7 +2869,9 @@ impl U<'_> {
         }
         let out = self.tmp.join("golive.out");
         let routine_out = self.tmp.join("transaction.out");
-        let deploy = self.install_live_roots(new_engine, &bundle, &routine_out, false);
+        let runtime_root = bundle.join(&self.c.kit_plugin);
+        let deploy =
+            self.install_live_roots(new_engine, &bundle, &runtime_root, &routine_out, false);
         if deploy.is_err() {
             self.tail_to_stderr(&routine_out, self.c.excerpt_chars);
         }
@@ -2867,6 +2888,7 @@ impl U<'_> {
             let rollback_out = self.tmp.join("undo.out");
             let roots_restored = self.rollback_live_roots(
                 new_engine,
+                &runtime_root,
                 deploy.as_ref().unwrap_or_else(|journal| journal),
                 &rollback_out,
             );

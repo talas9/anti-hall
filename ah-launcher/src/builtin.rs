@@ -61,6 +61,7 @@ pub const STRS: &[(&str, &str)] = &[
     ("updater.retired_label", "plugin-update"),
     ("updater.live_deploy_prefix", "launcher-deploy."),
     ("routine.deploys_dir", "deploys"),
+    ("routine.env_primary_root", "AH_DEPLOY_PRIMARY_ROOT"),
     ("updater.pristine_path", "engine/defaults.pristine"),
     ("updater.defaults_path", "engine/defaults"),
     (

@@ -384,7 +384,7 @@ function syncCache(paths, newVersion, fsImpl, verify) {
     const state = process.env[value('env.dir')] || path.join(os.homedir(), value('paths.base_dir'), value('paths.state_dir'));
     const warnings = [];
     const retainedSummary = () => {
-      const directory = path.join(state, configValue('routine.toml', 'routine.retired_dir'));
+      let directory = state;
       const usage = (entry) => {
         const meta = f.lstatSync(entry);
         if (!meta.isDirectory()) return { files: 1, bytes: meta.size };
@@ -399,10 +399,19 @@ function syncCache(paths, newVersion, fsImpl, verify) {
         summary: configValue('routine.toml', 'routine.line_retired_usage')
           .replace('{dir}', directory).replace('{files}', counts.files).replace('{bytes}', counts.bytes),
       });
-      try { return summary(usage(directory)); }
-      catch (e) {
-        if (e.code === 'ENOENT') return summary({ files: 0, bytes: 0 });
-        warnings.push(configValue('routine.toml', 'routine.line_retired_usage_failed').replace('{dir}', directory).replace('{why}', e.message));
+      try {
+        directory = path.join(state, configValue('routine.toml', 'routine.retired_dir'));
+        let counts;
+        try { counts = usage(directory); }
+        catch (e) { if (e.code !== 'ENOENT') throw e; counts = { files: 0, bytes: 0 }; }
+        return summary(counts);
+      } catch (e) {
+        let warning = e.message;
+        try {
+          warning = configValue('routine.toml', 'routine.line_retired_usage_failed')
+            .replace('{dir}', directory).replace('{why}', e.message);
+        } catch (_) { /* A reporting failure preserves the original error. */ }
+        warnings.push(warning);
         return { directory, error: e.message };
       }
     };

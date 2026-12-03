@@ -90,7 +90,6 @@ fn setup(tag: &str) -> (Env, PathBuf, PathBuf, Vec<u8>) {
 #[test]
 fn a_good_thin_client_in_the_archive_replaces_the_installed_one_and_the_old_is_kept() {
     let (e, engine, hook, real) = setup("uh-good");
-    e.set("install.doctor_args", "[\"doctor\", \"--check\"]");
     let mut newhook = real.clone();
     newhook.extend_from_slice(b"\n"); // a different file that is still the real program
     let (tgz, sha) = archive(&e, &newhook);
@@ -321,6 +320,13 @@ fi
         ),
     );
     e.set(
+        "updater.live_restore_cmd",
+        &format!(
+            "[\"{}\", \"install\", \"{{stage}}\", \"{{tree}}\", \"{{deploy}}\"]",
+            script.display()
+        ),
+    );
+    e.set(
         "updater.live_rollback_cmd",
         &format!("[\"{}\", \"rollback\", \"{{deploy}}\"]", script.display()),
     );
@@ -494,7 +500,11 @@ fn live_release_drops_old_files_and_preserves_owner_edits() {
         std::fs::write(src.join("engine/logic/lib/current.js"), "current").unwrap();
         std::fs::write(src.join("engine/logic/replaced"), "new release file").unwrap();
         std::fs::create_dir_all(src.join("engine/logic/expanded")).unwrap();
-        std::fs::write(src.join("engine/logic/expanded/new.js"), "new release child").unwrap();
+        std::fs::write(
+            src.join("engine/logic/expanded/new.js"),
+            "new release child",
+        )
+        .unwrap();
         std::fs::write(src.join("web.toml"), "release web").unwrap();
         std::fs::write(src.join("local-notes.txt"), "release placeholder").unwrap();
         std::fs::write(src.join("engine/logic/local.bak"), "release backup").unwrap();
@@ -554,9 +564,15 @@ fn live_release_drops_old_files_and_preserves_owner_edits() {
             .find(|path| path.is_file())
             .expect("file replaced by directory is retained");
         assert_eq!(std::fs::read_to_string(saved_file).unwrap(), "owner file");
-        assert_eq!(std::fs::read_to_string(old.join("engine/logic/expanded/new.js")).unwrap(), "new release child");
+        assert_eq!(
+            std::fs::read_to_string(old.join("engine/logic/expanded/new.js")).unwrap(),
+            "new release child"
+        );
         assert_eq!(std::fs::read_dir(&retired).unwrap().count(), 1);
-        assert!(out.contains("retained files,") && out.contains("bytes"), "{out}");
+        assert!(
+            out.contains("retained files,") && out.contains("bytes"),
+            "{out}"
+        );
         let saved_link = std::fs::read_dir(&retired)
             .unwrap()
             .filter_map(Result::ok)
@@ -620,4 +636,119 @@ fn live_release_drops_old_files_and_preserves_owner_edits() {
         assert_eq!(code, 0, "{out}");
         assert!(!actual.join("engine/logic/lib/dropped-again.js").exists());
     }
+}
+
+#[test]
+fn live_rollback_to_the_real_previous_release_skips_the_host_doctor() {
+    let (e, engine, hook, real) = setup("uh-legacy-release");
+    let kit = e.home.join(".anti-hall/ah-engine-live");
+    let previous = kit.join("bundle.pre-update-1");
+    std::fs::create_dir_all(kit.join("bundle/plugin/engine")).unwrap();
+    std::fs::copy(
+        e.root.join("engine/install-check.toml"),
+        kit.join("bundle/plugin/engine/install-check.toml"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(kit.join("state")).unwrap();
+    std::fs::write(kit.join("state/live.json"), "{}").unwrap();
+    std::fs::copy(&engine, kit.join("bundle/ah-engine")).unwrap();
+    std::fs::create_dir_all(previous.join("plugin")).unwrap();
+    let release = e.path("v0.308.0.tar");
+    assert!(
+        Command::new("git")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+            .args(["archive", "v0.308.0", "plugins/anti-hall"])
+            .arg("--output")
+            .arg(&release)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("tar")
+            .arg("-xf")
+            .arg(&release)
+            .arg("-C")
+            .arg(previous.join("plugin"))
+            .arg("--strip-components=2")
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(!previous.join("plugin/engine/install-check.toml").exists());
+    let expected_tree = tree_bytes(&previous.join("plugin"));
+    let release_messages: toml::Table =
+        std::fs::read_to_string(previous.join("plugin/engine/defaults/messages.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+    let rollback_message = release_messages["msg"]["updater_rolled_back_live"]["value"]
+        .as_str()
+        .unwrap();
+    // The released parser ignores the new flag and runs its full doctor, which fails on this host.
+    let old_engine = b"#!/bin/sh\nif [ \"$1\" = doctor ]; then printf '%s\\n' \"$*\" >> \"$AH_ENGINE_DIR/legacy-doctor\"; exit 1; fi\n[ \"$1\" = version ] && echo 0.3.41\nexit 0\n";
+    exe(&previous.join("ah-engine"), old_engine);
+    exe(&previous.join("ah-hook"), &real);
+    exe(
+        &kit.join("go-live.sh"),
+        format!(
+            "#!/bin/sh\ncp '{}/bundle/ah-engine' '{}'\n",
+            kit.display(),
+            engine.display()
+        )
+        .as_bytes(),
+    );
+    let modern_bundle = tree_bytes(&kit.join("bundle"));
+    let actual = e.path("actual-live-plugin");
+    std::fs::create_dir_all(&actual).unwrap();
+    std::fs::write(actual.join("current"), "current release").unwrap();
+    let native = live_transaction(&e, &actual, &engine);
+    let script = std::fs::read_to_string(&native).unwrap();
+    std::fs::write(&native, script.replace("set -e\n", r#"set -e
+[ -f "$AH_ENGINE_PLUGIN_ROOT/engine/install-check.toml" ] || { echo 'operator has old runtime config' >&2; exit 91; }
+[ -z "$AH_DEPLOY_ROOTS" ] || exit 92
+if [ "$1" = install ]; then
+  [ "$AH_DEPLOY_PRIMARY_ROOT" = "$3" ] || { echo 'wrong primary deployment root' >&2; exit 93; }
+  [ ! -e "$3/engine/install-check.toml" ] || exit 94
+fi
+"#)).unwrap();
+    let (code, out) = update(&e, &["--rollback", "--yes", "--no-restart"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(std::fs::read(&engine).unwrap(), old_engine);
+    assert_eq!(std::fs::read(&hook).unwrap(), real);
+    assert_eq!(tree_bytes(&kit.join("bundle/plugin")), expected_tree);
+    assert_eq!(tree_bytes(&actual), expected_tree);
+    assert!(!previous.exists());
+    let preserved = std::fs::read_dir(&kit)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("bundle.pre-rollback-")
+                && path.join("plugin").is_dir()
+                && path.join("ah-engine").is_file()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        preserved.len(),
+        1,
+        "expected one preserved current bundle: {preserved:?}"
+    );
+    assert!(
+        out.contains(
+            &rollback_message
+                .replace("{version}", "0.3.41")
+                .replace("{aside}", &preserved[0].display().to_string())
+        ),
+        "{out}"
+    );
+    assert_eq!(tree_bytes(&preserved[0]), modern_bundle);
+    assert!(!e.state.join("legacy-doctor").exists());
+    let log = std::fs::read_to_string(e.state.join("bootstrap.log")).unwrap();
+    assert!(
+        log.contains("event=install_check_skipped reason=pre_contract_release count=1"),
+        "{log}"
+    );
 }

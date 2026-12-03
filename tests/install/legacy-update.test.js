@@ -15,7 +15,7 @@ function fixture(t) {
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const bin = path.join(home, '.anti-hall/ah-engine/bin/ah-engine');
   fs.mkdirSync(path.dirname(bin), { recursive: true });
-  const old = '#!/bin/sh\ncase "$1" in version) echo 1.0.0 ;; esac\n';
+  const old = '#!/bin/sh\ncase "$1" in version) echo 1.0.0 ;; update) printf "%s\\n" "$*" >> "$HOME/native.calls"; printf "%s\\n" "$AH_ENGINE_PLUGIN_ROOT" >> "$HOME/native.roots"; printf "%s\\n" "$AH_DEPLOY_PRIMARY_ROOT" >> "$HOME/native.primary"; case " $* " in *" --from-local "*) [ ! -f "$HOME/fail-native" ] ;; esac ;; esac\n';
   fs.writeFileSync(bin, old, { mode: 0o755 });
   const candidate = path.join(home, 'candidate');
   function run(body) {
@@ -123,16 +123,24 @@ test('legacy live rollback permits a downgrade in its native tree transaction', 
   const f = fixture(t);
   const kit = liveKit(f);
   const previous = path.join(kit, 'bundle.pre-update-1');
-  fs.cpSync(path.join(kit, 'bundle'), previous, { recursive: true });
-  fs.writeFileSync(path.join(previous, 'plugin/engine/defaults/routine.toml'), '[routine.doctor_args]\nvalue = ["doctor", "--check"]\n');
+  fs.mkdirSync(previous);
+  const archive = spawnSync('git', ['archive', 'v0.308.0', 'plugins/anti-hall'], { cwd: repo, maxBuffer: 64 * 1024 * 1024 });
+  assert.equal(archive.status, 0, archive.stderr.toString());
+  const extract = spawnSync('tar', ['-x', '--strip-components=1', '-C', previous], { input: archive.stdout });
+  assert.equal(extract.status, 0, extract.stderr.toString());
+  fs.renameSync(path.join(previous, 'anti-hall'), path.join(previous, 'plugin'));
   assert.equal(fs.existsSync(path.join(previous, 'plugin/engine/install-check.toml')), false);
-  fs.writeFileSync(path.join(previous, 'ah-engine'), '#!/bin/sh\ncase "$1" in version) echo 0.9.0 ;; update) printf "%s\\n" "$*" >> "$HOME/native.calls"; case " $* " in *" --force "*) "$0" doctor --check ;; *) exit 1 ;; esac ;; doctor) printf "%s\\n" "$*" >> "$HOME/doctor.calls"; [ "$2" = --check ] ;; *) exit 1 ;; esac\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(previous, 'ah-engine'), '#!/bin/sh\ncase "$1" in version) echo 0.3.41 ;; update) printf "%s\\n" "$*" >> "$HOME/native.calls"; case " $* " in *" --force "*) exit 0 ;; *) exit 1 ;; esac ;; doctor) printf "%s\\n" "$*" >> "$HOME/doctor.calls"; exit 1 ;; *) exit 1 ;; esac\n', { mode: 0o755 });
   const result = spawnSync('sh', [script, '--config', config, '--rollback', '--yes', '--no-restart'], {
     env: { ...process.env, HOME: f.home, AH_WRAPPER_TEST: '1' }, encoding: 'utf8', timeout: 30000,
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(fs.readFileSync(path.join(f.home, 'native.calls'), 'utf8'), /--yes --force/);
-  assert.deepEqual(fs.readFileSync(path.join(f.home, 'doctor.calls'), 'utf8').trim().split('\n'), ['doctor --check', 'doctor --check']);
+  assert.equal(fs.existsSync(path.join(f.home, 'doctor.calls')), false);
+  assert.match(result.stdout, /1 doctor call skipped/);
+  assert.match(fs.readFileSync(path.join(f.home, '.anti-hall/ah-engine/update.log'), 'utf8'), /1 doctor call skipped/);
+  assert.equal(fs.readFileSync(f.bin, 'utf8'), fs.readFileSync(path.join(kit, 'bundle/ah-engine'), 'utf8'));
+  assert.match(fs.readFileSync(path.join(kit, 'bundle/plugin/.claude-plugin/plugin.json'), 'utf8'), /0\.308\.0/);
 });
 
 
@@ -142,3 +150,155 @@ test('legacy plain update gates on the scoped install check', (t) => {
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(fs.readFileSync(path.join(f.home, 'doctor.call'), 'utf8').trim(), 'doctor --install-check');
 });
+
+for (const failure of ['native', 'go-live', 'doctor', 'bin-symlink']) {
+  test(`legacy rollback compensates ${failure} failure and keeps the previous entry`, (t) => {
+    const f = fixture(t);
+    const kit = liveKit(f);
+    if (failure === 'native') fs.writeFileSync(path.join(f.home, 'fail-native'), 'fail');
+    const previous = path.join(kit, 'bundle.pre-update-1');
+    fs.cpSync(path.join(kit, 'bundle'), previous, { recursive: true });
+    fs.writeFileSync(path.join(previous, 'plugin/engine/install-check.toml'), '[install.doctor_args]\nvalue = ["doctor", "--install-check"]\n');
+    const ownerBinary = path.join(f.home, 'owner-engine');
+    if (failure === 'bin-symlink') {
+      fs.renameSync(f.bin, ownerBinary);
+      fs.symlinkSync(ownerBinary, f.bin);
+    }
+    const candidate = '#!/bin/sh\ncase "$1" in version) echo 0.9.0 ;; update) ' + (failure === 'native' ? 'exit 1' : 'exit 0') + ' ;; doctor) ' + (['doctor', 'bin-symlink'].includes(failure) ? 'exit 1' : 'exit 0') + ' ;; esac\n';
+    fs.writeFileSync(path.join(previous, 'ah-engine'), candidate, { mode: 0o755 });
+    if (failure === 'go-live') {
+      fs.appendFileSync(path.join(kit, 'go-live.sh'), '[ "$("$kit/bundle/ah-engine" version)" = 1.0.0 ]\n');
+    }
+    const result = spawnSync('sh', [script, '--config', config, '--rollback', '--yes', '--no-restart'], {
+      env: { ...process.env, HOME: f.home, AH_WRAPPER_TEST: '1' }, encoding: 'utf8', timeout: 30000,
+    });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /current bundle and binary restored/);
+    assert.equal(fs.readFileSync(f.bin, 'utf8'), f.old);
+    assert.equal(fs.readFileSync(path.join(kit, 'bundle/ah-engine'), 'utf8'), f.old);
+    assert.equal(fs.readFileSync(path.join(previous, 'ah-engine'), 'utf8'), candidate);
+    const calls = fs.readFileSync(path.join(f.home, 'native.calls'), 'utf8').trim().split('\n');
+    assert.match(calls[0], /--deploy-dir .*bundle\.pre-rollback-.*\.deploy --yes --force/);
+    if (failure !== 'native') {
+      assert.equal(calls.length, 2);
+      const journal = calls[0].match(/--deploy-dir (\S+)/)[1];
+      assert.ok(calls[1].endsWith('--deploy-dir ' + journal), calls[1]);
+      const roots = fs.readFileSync(path.join(f.home, 'native.roots'), 'utf8').trim().split('\n');
+      assert.equal(roots[0], roots[1]);
+      assert.match(roots[0], /bundle\.pre-rollback-.*\/plugin$/);
+      assert.deepEqual(fs.readFileSync(path.join(f.home, 'native.primary'), 'utf8').trim().split('\n'), [path.join(kit, 'bundle/plugin'), path.join(kit, 'bundle/plugin')]);
+    }
+    if (failure === 'bin-symlink') {
+      assert.equal(fs.readlinkSync(f.bin), ownerBinary);
+      assert.equal(fs.readFileSync(ownerBinary, 'utf8'), f.old);
+    }
+    assert.equal(fs.readdirSync(kit).some((name) => name.startsWith('bundle.pre-rollback-')), false);
+  });
+}
+
+for (const move of ['current', 'previous', 'restore']) {
+  test(`legacy rollback reports ${move} bundle move failure accurately`, (t) => {
+    const f = fixture(t);
+    const kit = liveKit(f);
+    fs.writeFileSync(path.join(f.home, 'fail-native'), 'fail');
+    fs.appendFileSync(path.join(kit, 'go-live.sh'), 'printf called >> "$HOME/go-live.calls"\n');
+    const previous = path.join(kit, 'bundle.pre-update-1');
+    fs.cpSync(path.join(kit, 'bundle'), previous, { recursive: true });
+    const candidate = '#!/bin/sh\ncase "$1" in version) echo 0.9.0 ;; update) exit 1 ;; esac\n';
+    fs.writeFileSync(path.join(previous, 'ah-engine'), candidate, { mode: 0o755 });
+    const commands = path.join(f.home, 'commands');
+    fs.mkdirSync(commands);
+    const realMv = spawnSync('sh', ['-c', 'command -v mv'], { encoding: 'utf8' }).stdout.trim();
+    fs.writeFileSync(path.join(commands, 'mv'), `#!/bin/sh
+case "$AH_TEST_MOVE" in
+  current) case "$2" in "$AH_TEST_KIT"/bundle.pre-rollback-*) exit 1 ;; esac ;;
+  previous) [ "$1" != "$AH_TEST_KIT/bundle.pre-update-1" ] || exit 1 ;;
+  restore) [ "$2" != "$AH_TEST_KIT/bundle.pre-update-1" ] || exit 1 ;;
+esac
+exec "${realMv}" "$@"
+`, { mode: 0o755 });
+    const result = spawnSync('sh', [script, '--config', config, '--rollback', '--yes', '--no-restart'], {
+      env: { ...process.env, HOME: f.home, AH_WRAPPER_TEST: '1', PATH: commands + path.delimiter + process.env.PATH, AH_TEST_MOVE: move, AH_TEST_KIT: kit }, encoding: 'utf8', timeout: 30000,
+    });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.equal(fs.existsSync(path.join(f.home, 'go-live.calls')), false);
+    assert.equal(fs.readFileSync(f.bin, 'utf8'), f.old);
+    if (move === 'restore') {
+      assert.match(result.stdout, /state: restore incomplete/);
+      assert.doesNotMatch(result.stdout, /state: rolled back/);
+      assert.equal(fs.readFileSync(path.join(kit, 'bundle/ah-engine'), 'utf8'), candidate);
+      const saved = fs.readdirSync(kit).find((name) => name.startsWith('bundle.pre-rollback-'));
+      assert.equal(fs.readFileSync(path.join(kit, saved, 'ah-engine'), 'utf8'), f.old);
+    } else {
+      assert.equal(fs.readFileSync(path.join(kit, 'bundle/ah-engine'), 'utf8'), f.old);
+      assert.equal(fs.readFileSync(path.join(previous, 'ah-engine'), 'utf8'), candidate);
+      assert.match(result.stdout, move === 'current' ? /state: nothing changed/ : /state: rolled back/);
+    }
+  });
+}
+
+test('legacy rollback resolves a malformed target contract before moving bundles', (t) => {
+  const f = fixture(t);
+  const kit = liveKit(f);
+  const previous = path.join(kit, 'bundle.pre-update-1');
+  fs.cpSync(path.join(kit, 'bundle'), previous, { recursive: true });
+  fs.writeFileSync(path.join(previous, 'plugin/engine/install-check.toml'), '[unrelated]\nvalue = []\n');
+  const result = spawnSync('sh', [script, '--config', config, '--rollback', '--yes', '--no-restart'], {
+    env: { ...process.env, HOME: f.home, AH_WRAPPER_TEST: '1' }, encoding: 'utf8', timeout: 30000,
+  });
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /state: nothing changed/);
+  assert.equal(fs.readFileSync(f.bin, 'utf8'), f.old);
+  assert.equal(fs.readFileSync(path.join(kit, 'bundle/ah-engine'), 'utf8'), f.old);
+  assert.equal(fs.readFileSync(path.join(previous, 'ah-engine'), 'utf8'), f.old);
+  assert.equal(fs.readdirSync(kit).some((name) => name.startsWith('bundle.pre-rollback-')), false);
+});
+
+for (const entry of ['absent', 'dangling-link']) {
+  test(`legacy rollback failure preserves a previously ${entry} bin entry`, (t) => {
+    const f = fixture(t);
+    const kit = liveKit(f);
+    fs.renameSync(f.bin, path.join(f.home, 'saved-engine'));
+    const missing = path.join(f.home, 'missing-engine');
+    if (entry === 'dangling-link') fs.symlinkSync(missing, f.bin);
+    const previous = path.join(kit, 'bundle.pre-update-1');
+    fs.cpSync(path.join(kit, 'bundle'), previous, { recursive: true });
+    fs.writeFileSync(path.join(previous, 'plugin/engine/install-check.toml'), '[install.doctor_args]\nvalue = ["doctor", "--install-check"]\n');
+    const candidate = '#!/bin/sh\ncase "$1" in version) echo 0.9.0 ;; doctor) exit 1 ;; esac\n';
+    fs.writeFileSync(path.join(previous, 'ah-engine'), candidate, { mode: 0o755 });
+    const result = spawnSync('sh', [script, '--config', config, '--rollback', '--yes', '--no-restart'], {
+      env: { ...process.env, HOME: f.home, AH_WRAPPER_TEST: '1' }, encoding: 'utf8', timeout: 30000,
+    });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.equal(fs.readFileSync(path.join(kit, 'bundle/ah-engine'), 'utf8'), f.old);
+    assert.equal(fs.readFileSync(path.join(previous, 'ah-engine'), 'utf8'), candidate);
+    assert.equal(fs.existsSync(missing), false);
+    if (entry === 'dangling-link') assert.equal(fs.readlinkSync(f.bin), missing);
+    else {
+      assert.equal(fs.existsSync(f.bin), false);
+      const retained = fs.readdirSync(kit).find((name) => name.startsWith('ah-engine.failed-rollback-'));
+      assert.equal(fs.readFileSync(path.join(kit, retained), 'utf8'), f.old);
+    }
+  });
+}
+
+for (const contract of ['directory', 'dangling-link']) {
+  test(`legacy rollback rejects a ${contract} verification contract before moving bundles`, (t) => {
+    const f = fixture(t);
+    const kit = liveKit(f);
+    const previous = path.join(kit, 'bundle.pre-update-1');
+    fs.cpSync(path.join(kit, 'bundle'), previous, { recursive: true });
+    const check = path.join(previous, 'plugin/engine/install-check.toml');
+    if (contract === 'directory') fs.mkdirSync(check);
+    else fs.symlinkSync('missing', check);
+    const result = spawnSync('sh', [script, '--config', config, '--rollback', '--yes', '--no-restart'], {
+      env: { ...process.env, HOME: f.home, AH_WRAPPER_TEST: '1' }, encoding: 'utf8', timeout: 30000,
+    });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /state: nothing changed/);
+    assert.equal(fs.readFileSync(f.bin, 'utf8'), f.old);
+    assert.equal(fs.readFileSync(path.join(kit, 'bundle/ah-engine'), 'utf8'), f.old);
+    assert.equal(fs.readFileSync(path.join(previous, 'ah-engine'), 'utf8'), f.old);
+    assert.equal(fs.readdirSync(kit).some((name) => name.startsWith('bundle.pre-rollback-')), false);
+  });
+}

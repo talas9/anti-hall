@@ -143,6 +143,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}  # a schedule runs the default branch's file; build dev, not stale main
+      - name: Fetch the released rollback fixture
+        run: git fetch --no-tags --depth=1 origin tag v0.308.0
       - name: Toolchain
         run: rustup show active-toolchain || rustup toolchain install --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -236,6 +238,8 @@ jobs:
         with:
           ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}  # a schedule runs the default branch's file; build dev, not stale main
       # Install exactly the toolchain pinned in rust-toolchain.toml (channel, rustfmt and clippy), so CI never drifts from it.
+      - name: Fetch the released rollback fixture
+        run: git fetch --no-tags --depth=1 origin tag v0.308.0
       - name: Toolchain
         run: rustup show active-toolchain || rustup toolchain install --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -384,6 +388,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}  # a schedule runs the default branch's file; build dev, not stale main
+      - name: Fetch the released rollback fixture
+        run: git fetch --no-tags --depth=1 origin tag v0.308.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.x
@@ -437,6 +443,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}  # a schedule runs the default branch's file; build dev, not stale main
+      - name: Fetch the released rollback fixture
+        run: git fetch --no-tags --depth=1 origin tag v0.308.0
       - name: Toolchain
         run: rustup show active-toolchain || rustup toolchain install --profile minimal
       - run: rustup component add llvm-tools-preview

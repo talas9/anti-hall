@@ -45,6 +45,11 @@ owner_paths = "engine/defaults web.toml"
 # The native routine inventories and verifies the actual registered plugin roots.
 native_deploy_args = "update --from-local"
 native_rollback_args = "update --rollback --yes"
+native_deploy_dir_flag = "--deploy-dir"
+native_primary_root_env = "AH_DEPLOY_PRIMARY_ROOT"
 
 defaults_path = "engine/defaults"
 defaults_manifest = "engine/defaults.pristine/index.sha256"
+
+# A pre-contract release had no post-rollback doctor invocation.
+rollback_doctor_skipped = "verification: 1 doctor call skipped (target release predates install-check.toml)"

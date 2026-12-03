@@ -86,9 +86,31 @@ impl Settings {
         }
     }
 
-    /// Release-owned install arguments. Older plugins use this launcher's verified defaults mirror.
-    pub fn install_check_args(root: &Path) -> Vec<String> {
-        let release = Cfg::load_why(&root.join(builtin::INSTALL_CHECK_FILE)).unwrap_or_default();
+    /// Release-owned install arguments. A release without this contract predates the installation doctor gate.
+    pub fn install_check_args(root: &Path) -> Result<Option<Vec<String>>, String> {
+        let path = root.join(builtin::INSTALL_CHECK_FILE);
+        let entry = match std::fs::symlink_metadata(&path) {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        };
+        let regular = entry.is_file()
+            || entry.file_type().is_symlink()
+                && std::fs::metadata(&path).is_ok_and(|target| target.is_file());
+        if !regular {
+            return Err(format!(
+                "{}: {}",
+                path.display(),
+                std::io::Error::from(std::io::ErrorKind::InvalidData)
+            ));
+        }
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let release = Cfg {
+            doc: text
+                .parse::<toml::Table>()
+                .map_err(|error| format!("{}: {error}", path.display()))?,
+        };
         release
             .value("install.doctor_args")
             .and_then(toml::Value::as_array)
@@ -98,13 +120,8 @@ impl Settings {
                     .collect::<Option<Vec<_>>>()
             })
             .filter(|args| !args.is_empty())
-            .unwrap_or_else(|| {
-                builtin::list("install.doctor_args")
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|arg| (*arg).to_string())
-                    .collect()
-            })
+            .map(Some)
+            .ok_or_else(|| format!("{}: install.doctor_args", path.display()))
     }
 
     /// Add the doctor's own file (`doctor.*` and `doctor_msg.*` keys) from `dir`.
@@ -308,6 +325,58 @@ mod tests {
         .unwrap();
         assert_eq!(s.list("routine.release_owned_trees"), vec!["owned-test"]);
         assert!(s.routine.get().is_some());
+    }
+
+    #[test]
+    fn install_contract_distinguishes_legacy_releases_from_invalid_contracts() {
+        let root = tempdir("install-contract");
+        assert!(Settings::install_check_args(&root).unwrap().is_none());
+        let file = root.join(builtin::INSTALL_CHECK_FILE);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "invalid = [").unwrap();
+        assert!(Settings::install_check_args(&root).is_err());
+        std::fs::write(&file, "[install.doctor_args]\nvalue = []\n").unwrap();
+        assert!(Settings::install_check_args(&root).is_err());
+        std::fs::write(
+            &file,
+            "[install.doctor_args]\nvalue = [\"doctor\", \"--install-check\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            Settings::install_check_args(&root).unwrap().unwrap(),
+            vec!["doctor", "--install-check"]
+        );
+    }
+
+    #[test]
+    fn install_contract_rejects_dangling_links_and_special_files() {
+        for kind in ["dangling", "directory", "fifo", "regular-link"] {
+            let root = tempdir(kind);
+            let file = root.join(builtin::INSTALL_CHECK_FILE);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            match kind {
+                "dangling" => std::os::unix::fs::symlink("missing-target", &file).unwrap(),
+                "directory" => std::fs::create_dir(&file).unwrap(),
+                "fifo" => assert!(
+                    std::process::Command::new("mkfifo")
+                        .arg(&file)
+                        .status()
+                        .unwrap()
+                        .success()
+                ),
+                _ => {
+                    std::fs::write(
+                        root.join("contract"),
+                        "[install.doctor_args]\nvalue = [\"doctor\", \"--install-check\"]\n",
+                    )
+                    .unwrap();
+                    std::os::unix::fs::symlink(root.join("contract"), &file).unwrap();
+                    assert!(Settings::install_check_args(&root).unwrap().is_some());
+                    continue;
+                }
+            }
+            assert!(Settings::install_check_args(&root).is_err(), "{kind}");
+        }
     }
 
     #[test]
