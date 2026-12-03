@@ -638,6 +638,34 @@ function parseMonitorPayload(raw) {
   return { messages: [], recognized: false };
 }
 
+// The WAL producer tag the Rust engine records on an Orca batch (the harness name).
+const ORCA_PRODUCER = 'orca';
+
+// parseOrcaEnvelope(raw) -> { messages, recognized }. The strict reader for a batch tagged with the Orca producer: the envelope's
+// `ok` must be a real boolean and true, and `result.messages` (the ONLY source: a top-level `messages` is never read) must be a
+// list of objects when present. A host refusal (`ok:false`), a non-boolean `ok`, a non-list `messages`, a non-object element
+// (`[null]`) or blank text is `recognized: false` and imports nothing. Rows are mapped as the Orca harness maps them.
+function parseOrcaEnvelope(raw) {
+  const none = { messages: [], recognized: false };
+  let val = raw;
+  if (typeof raw === 'string') {
+    try { val = JSON.parse(raw.trim()); } catch (_) { return none; }
+  }
+  if (!val || typeof val !== 'object' || Array.isArray(val) || val.ok !== true) return none;
+  const r = val.result;
+  const list = r && typeof r === 'object' && !Array.isArray(r) ? r.messages : undefined;
+  if (list === undefined) return { messages: [], recognized: true };
+  if (!Array.isArray(list)) return none;
+  if (!list.every((m) => m && typeof m === 'object' && !Array.isArray(m))) return none;
+  return {
+    messages: list.map((m) => ({
+      id: m.id, type: m.type, kind: m.type, from: m.from, fromBranch: m.from, to: m.to, subject: m.subject,
+      body: m.body, message: m.body, priority: m.priority, for_item: m.forItem, payload: m.payload,
+    })),
+    recognized: true,
+  };
+}
+
 // normalizeMonitorPayload(raw) -> message object[]. Thin wrapper over
 // parseMonitorPayload kept for backward compatibility (exported, used
 // directly by tests) — callers that need the `recognized` distinction (B1
@@ -2357,7 +2385,7 @@ async function main() {
 
 module.exports = {
   ingestLockPath, ingestHeartbeatPath, acquireIngestLock,
-  messageHash, stableJson, normalizeMonitorPayload,
+  messageHash, stableJson, normalizeMonitorPayload, parseOrcaEnvelope, ORCA_PRODUCER,
   ingestPayload, defaultMonitorRun, runIngestLoop,
   // 0.108.5 — non-blocking daemon hot path + exit-reason logging:
   defaultMonitorRunAsync, runIngestLoopAsync, installExitLogging, transientBackoffMs,

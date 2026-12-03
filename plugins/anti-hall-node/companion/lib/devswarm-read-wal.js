@@ -109,6 +109,7 @@ function appendBatch(F, file, raw, now, meta, entryId) {
   const e = entryId || newEntryId(now);
   const rec = { t: 'batch', e, ts: now, raw: String(raw == null ? '' : raw) };
   if (meta && meta.worktree) rec.worktree = String(meta.worktree);
+  if (meta && meta.harness) rec.harness = String(meta.harness); // the producer that decodes this batch on replay
   fsyncAppend(F, file, JSON.stringify(rec) + '\n');
   return e;
 }
@@ -222,7 +223,7 @@ function absorbSpill(F, file, now) {
     try {
       const rec = JSON.parse(String(F.readFileSync(p, 'utf8')));
       const already = new Set(allBatchIds(F, file));
-      if (!already.has(rec.e)) appendBatch(F, file, rec.raw, Number.isFinite(rec.ts) ? rec.ts : now, { worktree: rec.worktree }, rec.e);
+      if (!already.has(rec.e)) appendBatch(F, file, rec.raw, Number.isFinite(rec.ts) ? rec.ts : now, { worktree: rec.worktree, harness: rec.harness }, rec.e);
       F.renameSync(p, p + '.absorbed');
       absorbed += 1;
     } catch (e) {
@@ -267,7 +268,7 @@ function pending(F, file) {
   }
   const out = [];
   for (const [e, rec] of batches) {
-    if (!closed.has(e)) out.push({ e, raw: rec.raw, ts: rec.ts, worktree: rec.worktree || null, bytes: rec.raw.length });
+    if (!closed.has(e)) out.push({ e, raw: rec.raw, ts: rec.ts, worktree: rec.worktree || null, bytes: rec.raw.length, harness: typeof rec.harness === 'string' && rec.harness ? rec.harness : null });
   }
   return out;
 }
@@ -309,7 +310,7 @@ function adoptForWorktree(F, home, kind, worktree, selfFile, lockFor) {
     const file = path.join(adoptedDir, c);
     let open;
     try { open = pending(F, file); } catch (_) { continue; }
-    for (const b of open) out.push({ file, e: b.e, raw: b.raw });
+    for (const b of open) out.push({ file, e: b.e, raw: b.raw, harness: b.harness });
   }
   return out;
 }

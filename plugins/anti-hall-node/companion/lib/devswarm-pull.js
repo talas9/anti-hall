@@ -56,7 +56,7 @@ const { isSafeId, devswarmRoot, resolveSelfId } = require('./liveness.js');
 // drain hashes/normalizes messages IDENTICALLY to the daemon path — a message
 // hashed one way here and another way there would break cross-path dedupe.
 const {
-  normalizeMonitorPayload, messageHash, ingestPayload,
+  normalizeMonitorPayload, parseOrcaEnvelope, ORCA_PRODUCER, messageHash, ingestPayload,
 } = require('../devswarm-ingest.js');
 const store = require('./devswarm-store.js');
 const { resolveBranchSender } = require('./devswarm-branch-sender.js');
@@ -368,8 +368,10 @@ function pullOnce(opts) {
     // batch, append the new rows to the durable inbox NDJSON (idempotent by
     // content hash) and fsync it, then the best-effort store parity feed.
     // THROWS when the durable append fails (the WAL entry then stays pending).
-    const ingestRaw = (raw) => {
-      const messages = normalizeMonitorPayload(raw);
+    // `producer` is the WAL entry's harness tag: an Orca batch is read by the strict envelope reader (never the legacy one, which
+    // would import a top-level `messages` from an `ok:false` envelope); an untagged batch is the DevSwarm payload, as before.
+    const ingestRaw = (raw, producer) => {
+      const messages = producer === ORCA_PRODUCER ? parseOrcaEnvelope(raw).messages : normalizeMonitorPayload(raw);
       const seen = collectExistingHashes(F, inboxPath);
       // SENDER per row. A CHILD's queue is the Primary's outbound (senderId, above). The Primary's OWN queue
       // (its checkout's builder row) carries the children's notices instead (the "DONE: <branch> ..." lines):
@@ -468,7 +470,7 @@ function pullOnce(opts) {
     let replayImported = 0;
     let pendingEntries;
     try {
-      pendingEntries = walPending(F, wal).map((b) => ({ file: wal, e: b.e, raw: b.raw }))
+      pendingEntries = walPending(F, wal).map((b) => ({ file: wal, e: b.e, raw: b.raw, harness: b.harness }))
         .concat(readWal.adoptForWorktree(F, home, 'pull', walMeta.worktree, wal,
           // the prior reader's own pull lock: never claim a WAL mid-pull
           (base) => acquireExclLock(pullLockPath(home, base.slice('pull-'.length)), io, PULL_LOCK_STALE_MS)));
@@ -477,13 +479,16 @@ function pullOnce(opts) {
     }
     for (const entry of pendingEntries) {
       let r;
-      try { r = ingestRaw(entry.raw); } catch (e) {
+      try { r = ingestRaw(entry.raw, entry.harness); } catch (e) {
         return {
           ok: false, locked: true, walPath: wal, walPending: pendingEntries.length - replayed,
           error: 'WAL replay failed (batch kept pending, no new native read): ' + String((e && e.message) || e),
         };
       }
-      const empty = r.parsed === 0 && entry.raw.trim() !== '' && entry.raw.trim() !== '[]';
+      // an Orca batch has no blank / `[]` exception: only an envelope the strict reader recognises is an empty batch
+      const empty = entry.harness === ORCA_PRODUCER
+        ? r.parsed === 0 && !parseOrcaEnvelope(entry.raw).recognized
+        : r.parsed === 0 && entry.raw.trim() !== '' && entry.raw.trim() !== '[]';
       readWal.closeBatch(F, entry.file, entry.e, empty
         ? { t: 'quarantine', reason: 'unparseable' }
         : { t: 'done', imported: r.imported, duplicate: r.duplicate, into: id }, now);
