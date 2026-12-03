@@ -288,7 +288,16 @@ fn run_inner(mut cmd: Command, stdin: Stdio, what: &str, limit: Limit, poll: Dur
     let (out, err) = (drain(out), drain(err));
     let pid = child.id();
     let token = register(pid);
-    let r = wait_out(&mut child, out, err, what, limit, poll);
+    // a panic in the wait must not leave the group running and registered: it is killed, reaped and unregistered, then the panic goes on
+    let waited = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wait_out(&mut child, out, err, what, limit, poll)));
+    let r = match waited {
+        Ok(r) => r,
+        Err(payload) => {
+            kill_group(&mut child);
+            release(token);
+            std::panic::resume_unwind(payload);
+        }
+    };
     release(token); // by token: the reap above may have freed `pid` for a newer helper that registered under it
     r
 }
