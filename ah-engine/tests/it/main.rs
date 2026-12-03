@@ -92,6 +92,7 @@ mod js_number_printers;
 mod launcher_parity;
 mod mcp_reaper_job;
 mod mcp_reaper_parity;
+mod harness_record;
 mod harness_seam;
 mod harness_lookup_env;
 mod mem_guard;

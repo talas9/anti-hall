@@ -1,0 +1,106 @@
+{
+ "id": "r",
+ "ok": true,
+ "result": {
+  "worktrees": [
+   {
+    "id": "repo-1::/work/proj/main",
+    "repoId": "repo-1",
+    "projectId": "github:example/proj",
+    "path": "/work/proj/main",
+    "branch": "refs/heads/main",
+    "isMainWorktree": true,
+    "displayName": "main",
+    "linkedPR": null,
+    "isArchived": false,
+    "workspaceStatus": "in-progress",
+    "parentWorktreeId": null,
+    "childWorktreeIds": [],
+    "lineage": null
+   },
+   {
+    "id": "repo-1::/work/proj/feat-a",
+    "repoId": "repo-1",
+    "projectId": "github:example/proj",
+    "path": "/work/proj/feat-a",
+    "branch": "refs/heads/feat-a",
+    "isMainWorktree": false,
+    "displayName": "feat-a",
+    "linkedPR": 12,
+    "isArchived": false,
+    "workspaceStatus": "in-progress",
+    "parentWorktreeId": "repo-1::/work/proj/main",
+    "childWorktreeIds": [],
+    "lineage": {
+     "worktreeId": "repo-1::/work/proj/feat-a",
+     "parentWorktreeId": "repo-1::/work/proj/main",
+     "origin": "cli"
+    }
+   },
+   {
+    "id": "repo-1::/work/proj/feat-done",
+    "repoId": "repo-1",
+    "projectId": "github:example/proj",
+    "path": "/work/proj/feat-done",
+    "branch": "refs/heads/feat-done",
+    "isMainWorktree": false,
+    "displayName": "feat-done",
+    "linkedPR": null,
+    "isArchived": false,
+    "workspaceStatus": "completed",
+    "parentWorktreeId": "repo-1::/work/proj/main",
+    "childWorktreeIds": [],
+    "lineage": null
+   },
+   {
+    "id": "repo-1::/work/proj/feat-flag",
+    "repoId": "repo-1",
+    "projectId": "github:example/proj",
+    "path": "/work/proj/feat-flag",
+    "branch": "refs/heads/feat-flag",
+    "isMainWorktree": false,
+    "displayName": "feat-flag",
+    "linkedPR": null,
+    "isArchived": true,
+    "workspaceStatus": "in-progress",
+    "parentWorktreeId": "repo-1::/work/proj/main",
+    "childWorktreeIds": [],
+    "lineage": null
+   },
+   {
+    "id": "repo-1::/work/proj/lineage-only",
+    "repoId": "repo-1",
+    "projectId": "github:example/proj",
+    "path": "/work/proj/lineage-only",
+    "branch": "refs/heads/lineage-only",
+    "isMainWorktree": false,
+    "displayName": "lineage-only",
+    "linkedPR": null,
+    "isArchived": false,
+    "workspaceStatus": "in-progress",
+    "parentWorktreeId": null,
+    "childWorktreeIds": [],
+    "lineage": {
+     "worktreeId": "x",
+     "parentWorktreeId": "repo-1::/work/proj/main"
+    }
+   },
+   {
+    "id": "repo-1::/work/proj/second-root",
+    "repoId": "repo-1",
+    "projectId": "github:example/proj",
+    "path": "/work/proj/second-root",
+    "branch": "refs/heads/second-root",
+    "isMainWorktree": false,
+    "displayName": "second-root",
+    "linkedPR": null,
+    "isArchived": false,
+    "workspaceStatus": "in-progress",
+    "parentWorktreeId": null,
+    "childWorktreeIds": [],
+    "lineage": null
+   }
+  ],
+  "truncated": false
+ }
+}

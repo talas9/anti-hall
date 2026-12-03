@@ -777,6 +777,42 @@ fn an_orca_role_lookup_timeout_refuses_owner_operations_and_devswarm_primary_can
     assert!(roles::check_for("main", "mesh", &args(&["dump"]), &primary, &h).is_ok());
 }
 
+/// The Orca role from one `worktree current` answer: a lineage-only row (parent only under `lineage`) is a child, a main worktree
+/// (both parents null) stays a resolved Primary, a normal child (top-level parent) is a child. [role] and the record agree on lineage.
+#[test]
+fn an_orca_lineage_only_caller_is_a_child_refused_owner_verbs_while_main_stays_primary() {
+    use ah_engine::harness::detect::for_request_with;
+    use ah_engine::harness::runner::{RunResult, RunSpec, Runner};
+    use ah_engine::harness::tele::MemSink;
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    struct Row(&'static str);
+    impl Runner for Row {
+        fn run(&self, spec: &RunSpec) -> RunResult {
+            assert_eq!(spec.args, args(&["worktree", "current", "--json"]));
+            RunResult { ok: true, status: Some(0), stdout: format!(r#"{{"ok":true,"result":{{"worktree":{}}}}}"#, self.0), ..RunResult::default() }
+        }
+    }
+    let registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None);
+    let executable = std::env::current_exe().unwrap();
+    let e = env(&[("ORCA_AGENT_SESSION_ID", "chat"), ("ORCA_CLI_COMMAND", executable.to_str().unwrap()), ("HOME", "/nonexistent-home")]);
+    let resolve = |row: &'static str| for_request_with(&registry, &e.to_map(), &Row(row), &MemSink::default());
+    let refused = |h: &ah_engine::harness::detect::RequestHarness| roles::check_for("main", "mesh", &args(&["dump"]), &e, h).is_err();
+
+    let lineage_only = resolve(r#"{"id":"r::/w","projectId":"p","parentWorktreeId":null,"lineage":{"parentWorktreeId":"r::/main"}}"#);
+    assert_eq!(lineage_only.name.as_deref(), Some("orca"));
+    assert!(lineage_only.is_child && !lineage_only.is_primary(), "a lineage-only row reads as child");
+    assert!(refused(&lineage_only), "a lineage-only caller is refused owner verbs");
+
+    let main = resolve(r#"{"id":"r::/main","projectId":"p","parentWorktreeId":null,"lineage":null}"#);
+    assert!(!main.is_child && !main.role_unresolved && main.is_primary(), "a main worktree (lineage null) stays a resolved Primary");
+    assert!(!refused(&main));
+
+    let child = resolve(r#"{"id":"r::/w","projectId":"p","parentWorktreeId":"r::/main"}"#);
+    assert!(child.is_child && !child.is_primary(), "a normal child is still a child");
+    assert!(refused(&child));
+}
+
 #[cfg(unix)]
 #[test]
 fn the_command_line_refuses_orca_dump_after_a_lookup_failure_even_with_the_role_guard_off() {
