@@ -353,3 +353,60 @@ fn harness_state_paths_sit_under_the_isolated_test_dir_never_the_real_home() {
     let env = RequestEnv::from_pairs([("ORCA_AGENT_SESSION_ID", "s-iso"), ("HOME", "/nonexistent-home")]).to_map();
     let _ = ah_engine::harness::detect::for_request_current(&env);
 }
+
+
+/// SessionStart uses the harness's selected mesh identity and preserves the DevSwarm directive byte for byte.
+#[test]
+fn harness_child_sessionstart_uses_the_resolved_digest_and_preserves_devswarm() {
+    use ah_engine::{checks::Verdict, reqenv::RequestEnv, script};
+    use serde_json::json;
+    ah_engine::init();
+    defaults::init().unwrap();
+    let home = crate::common::testtmp::path(format!("ah-harness-child-hook-{}", std::process::id()));
+    let logic = home.join(".anti-hall/logic");
+    std::fs::create_dir_all(logic.join("lib")).unwrap();
+    let root = defaults::root().unwrap();
+    let payload = json!({"hook_event_name":"SessionStart","session_id":"s-child","cwd":home});
+    let opts = json!({"plugin_root":root});
+    let run = |env: &RequestEnv| {
+        match script::run_forced("devswarm-child-role", &payload, &opts, "SessionStart", env).unwrap().unwrap() {
+            Verdict::Exact(exact) => exact.out,
+            other => panic!("expected a SessionStart directive, got {other:?}"),
+        }
+    };
+    let env = |info: &serde_json::Value| RequestEnv::from_pairs([
+        ("HOME".to_string(), home.to_string_lossy().into_owned()), ("ANTIHALL_DEVSWARM_SUPERVISOR".to_string(), "on".to_string()),
+        ("DEVSWARM_AI_AGENT".to_string(), "codex".to_string()), ("DEVSWARM_BUILDER_ID".to_string(), "legacy-builder".to_string()),
+        ("DEVSWARM_REPO_ID".to_string(), info.to_string()),
+    ]);
+    // The host resolves the declared field before exposing this cached answer to the JS getters.
+    let digest = "a".repeat(64);
+    let info = json!({"identity":{"mesh_workspace_id":digest},"workspaceId":digest,"role":"child"});
+    let seam = logic.join("lib/zz-harness-hook-test.js");
+    // Read each fixture from the current request so the interpreter's library fingerprint cache cannot retain a prior case.
+    std::fs::write(&seam, "ahHost.harnessInfo = function () { return ah.env.get('DEVSWARM_REPO_ID'); };").unwrap();
+    let orca = run(&env(&info));
+    assert!(orca.contains(&digest), "{orca}");
+    assert!(!orca.contains("<DEVSWARM_BUILDER_ID>") && !orca.contains("legacy-builder"), "{orca}");
+
+    // These directive templates and command spellings match gh/dev. Render the expected public output independently.
+    let cli = format!("{}/.anti-hall/ah-engine/bin/ah-engine mesh", home.display());
+    for verb in ["pull", "count", "read-primary"] {
+        assert!(orca.contains(&format!("`{cli} inbox {verb} {digest}`")), "{orca}");
+    }
+    for (info, child, id) in [
+        (json!({"identity":{"workspace_id":"legacy-builder"},"workspaceId":"legacy-builder","role":"child"}), true, "legacy-builder"),
+        (json!({"identity":{"workspace_id":" "},"workspaceId":" ","role":"child"}), true, "<DEVSWARM_BUILDER_ID>"),
+        (json!({"identity":{"workspace_id":""},"workspaceId":"","role":"child"}), true, "<DEVSWARM_BUILDER_ID>"),
+        (json!({"identity":{"workspace_id":null},"workspaceId":null,"role":"child"}), true, "<DEVSWARM_BUILDER_ID>"),
+        (json!({"identity":{"workspace_id":"unsafe/id"},"workspaceId":"unsafe/id","role":"child"}), true, "<DEVSWARM_BUILDER_ID>"),
+        (json!({"identity":{"workspace_id":"legacy-builder"},"workspaceId":"legacy-builder","role":""}), false, "legacy-builder"),
+        (json!({"identity":{},"workspaceId":null,"role":"primary"}), false, "legacy-builder"),
+    ] {
+        let base = defaults::text(if child { "devswarm_role.msg_base" } else { "devswarm_role.msg_base_parent" });
+        let wake = defaults::text(if child { "devswarm_role.msg_wake_other" } else { "devswarm_role.msg_wake_other_parent" });
+        let expected = format!("{base}{wake}").replace("{cli}", &cli).replace("{id}", id).replace("{agent}", "codex");
+        let expected = format!("{}{}{}\n", defaults::text("devswarm_role.out_prefix"), json!(expected), defaults::text("devswarm_role.out_suffix"));
+        assert_eq!(run(&env(&info)), expected, "DevSwarm and harness-absent output preserve the gh/dev directive");
+    }
+}

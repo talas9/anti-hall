@@ -130,6 +130,10 @@ value = "PATH"
 doc = "The role name a caller inside a child workspace reports (ah.harness.role)."
 value = "child"
 
+[harness.role_unresolved]
+doc = "The role name when a harness requires lookup evidence that is unavailable."
+value = "unresolved"
+
 [harness.role_primary]
 doc = "The role name the Primary (and any caller no harness serves) reports (ah.harness.role)."
 value = "primary"

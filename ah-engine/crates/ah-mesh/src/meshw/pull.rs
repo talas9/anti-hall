@@ -1207,7 +1207,16 @@ fn ingest_pending(inv: &Inv, p: &Plan, entry: &wal::Open, at: &dyn Fn(&str)) -> 
         Some(name) => {
             let registry = crate::harness::load::current_readonly();
             let harness = registry.get(name).ok_or_else(|| name.to_string())?;
-            harness.file.ops.get(defaults::text("mesh_write.op_msg_peek")).and_then(|op| op.parse.as_ref()).ok_or_else(|| name.to_string())?;
+            let parse = harness.file.ops.get(defaults::text("mesh_write.op_msg_peek")).and_then(|op| op.parse.as_ref()).ok_or_else(|| name.to_string())?;
+            if name == defaults::text("mesh_write.orca_harness")
+                && crate::harness::parse::parse(&harness.file, parse, &entry.raw).is_ok_and(|parsed| {
+                    parse.ok_when.as_deref().and_then(|path| parsed.doc.as_ref().and_then(|doc| crate::harness::parse::first(doc, path)))
+                        == Some(serde_json::Value::Bool(false))
+                })
+            {
+                // A recorded host refusal is an empty, unparseable batch to quarantine, not a missing decoder.
+                return Ok(Ingested { imported: 0, duplicate: 0, parsed: 0, wake: 0 });
+            }
             if import::parse_batch(&entry.raw).recognized {
                 None
             } else {
@@ -1288,7 +1297,8 @@ pub(crate) fn capture_fresh(inv: &Inv, p: &Plan, worktree: &str, at: &dyn Fn(&st
     let r = native_message_op(inv, defaults::text("mesh_write.op_msg_peek")).call;
     at("read:after");
     let (mut entry, mut wal_error) = (None, false);
-    if !r.raw.is_empty() {
+    let capture_failed = p.native_harness.as_ref().is_none_or(|h| h.name != defaults::text("mesh_write.orca_harness"));
+    if !r.raw.is_empty() && (r.ok || capture_failed) {
         match capture_native(p, &r.raw, inv.now, worktree) {
             wal::Capture::Wal(e) => entry = Some(e),
             _ => wal_error = true,
@@ -1438,7 +1448,12 @@ fn pull_locked(inv: &Inv, p: &Plan) -> Outcome {
     }
     // ONE bounded read-messages (finite timeout, never monitor)
     let r = native_message_op(inv, defaults::text("mesh_write.op_msg_peek")).call;
-    // WAL the RAW bytes immediately, before the exit status is looked at and before any parse
+    // Orca peeks are non-destructive and a failed host response must never become a pending batch.
+    if !r.ok && p.native_harness.as_ref().is_some_and(|h| h.name == defaults::text("mesh_write.orca_harness")) {
+        let error = if r.error.is_empty() { defaults::text("mesh_write.msg_pull_read_failed").to_string() } else { r.error.clone() };
+        return Outcome { res: PullRes::failed(true, error), ..Outcome::default() };
+    }
+    // WAL destructive reads' RAW bytes immediately, before their exit status is looked at and before any parse.
     let mut entry: Option<String> = None;
     let mut wal_error = false;
     if !r.raw.is_empty() {
@@ -1699,6 +1714,64 @@ mod tests {
         assert_eq!(rows.first().unwrap().get("body").unwrap().as_str(), Some("captured by Orca"));
         replay_entries(&inv, &p, &entries).unwrap();
         assert_eq!(p.store.reader().last_messages(&p.id, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn orca_failed_peeks_never_capture_error_batches() {
+        crate::defaults::init().unwrap();
+        let valid = r#"{"ok":true,"result":{"messages":[{"id":99,"type":"message","body":"valid mail","from":"sender-session"}]}}"#;
+        let error = r#"{"ok":false,"error":{"code":"runtime_unavailable"}}"#;
+        for (status, raw) in [(0, error), (1, valid)] {
+            let mut inv = count_inv(
+                &format!("failed-peek-{status}"),
+                "orca",
+                &format!(
+                    "#!/bin/sh\nif [ -f \"$0.called\" ]; then\nprintf '%s' '{raw}'\nexit {status}\nfi\ntouch \"$0.called\"\nprintf '%s' '{valid}'\n"
+                ),
+            );
+            inv.env.insert("ORCA_TERMINAL_HANDLE".into(), "error-reader".into());
+            let mut p = message_plan(&inv);
+            let Fresh::Read { ok, entry, wal_error, .. } = capture_fresh(&inv, &p, &inv.cwd, &|_| {}) else { panic!("expected failed Orca peek") };
+            assert!(!ok);
+            assert!(entry.is_none());
+            assert!(!wal_error);
+            assert!(wal::pending(&p.wal).unwrap().is_empty());
+            p.peek = Peek::Count(1.0);
+            write_descriptor(&inv, &p.id, &p.ensured).unwrap();
+            assert!(!pull_locked(&inv, &p).res.ok);
+            assert!(wal::pending(&p.wal).unwrap().is_empty());
+            assert!(p.store.reader().last_messages(&p.id, 10).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn orca_replay_quarantines_host_errors_and_imports_the_next_batch() {
+        crate::defaults::init().unwrap();
+        for pending in [false, true] {
+            let mut inv = count_inv(&format!("error-before-valid-{pending}"), "orca", "#!/bin/sh\nexit 9\n");
+            inv.env.insert("ORCA_TERMINAL_HANDLE".into(), "replay-reader".into());
+            let mut p = message_plan(&inv);
+            for raw in [
+                r#"{"ok":false,"error":{"code":"runtime_unavailable"}}"#,
+                r#"{"ok":true,"result":{"messages":[{"id":99,"type":"message","body":"after error","from":"sender-session"}]}}"#,
+            ] {
+                assert!(matches!(capture_native(&p, raw, 1, &inv.cwd), wal::Capture::Wal(_)));
+            }
+            p.pending = wal::pending(&p.wal).unwrap();
+            assert_eq!(p.pending.len(), 2);
+            if pending {
+                replay_pending(&inv, &p, &|_| {}).unwrap();
+            } else {
+                replay_entries(&inv, &p, &p.pending.iter().cloned().map(|b| (p.wal.clone(), b)).collect::<Vec<_>>()).unwrap();
+            }
+            assert!(wal::pending(&p.wal).unwrap().is_empty());
+            let wal = std::fs::read_to_string(&p.wal).unwrap();
+            assert!(wal.contains(defaults::text("mesh_write.wal_quarantine")));
+            assert!(wal.contains(defaults::text("mesh_write.wal_reason_unparseable")));
+            let rows = p.store.reader().last_messages(&p.id, 10).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows.first().unwrap().get("body").unwrap().as_str(), Some("after error"));
+        }
     }
 
     #[test]

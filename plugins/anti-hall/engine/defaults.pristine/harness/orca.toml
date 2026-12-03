@@ -48,6 +48,7 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 # UNVERIFIED: projectId for a repo without a GitHub remote (fall back to repoId).
 
 [role]
+require_resolved_lookup = true
 child_identity_field = "mesh_workspace_id"
 child_when_any = [
   { op = "self.workspace", field = "parentWorktreeId", nonnull = true },  # LIVE field (null on main)

@@ -16158,6 +16158,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.record_map_name` | `record` |  |  | The parse map name that means: use this harness's [record] table. |
 | `harness.role_child` | `child` |  |  | The role name a caller inside a child workspace reports (ah.harness.role). |
 | `harness.role_primary` | `primary` |  |  | The role name the Primary (and any caller no harness serves) reports (ah.harness.role). |
+| `harness.role_unresolved` | `unresolved` |  |  | The role name when a harness requires lookup evidence that is unavailable. |
 | `harness.schema_version` | `1` |  |  | The harness file format version this engine reads; a file declaring another version is rejected (and falls back to its twin). |
 | `harness.shell_bins` | `36 items` |  |  | Program names never accepted as a harness CLI, compared case-insensitively: shells and interpreters run their arguments as code, so a harness file naming one (or an override / saved path resolving to one) could run anything. A harness file whose [harness.bin].name is one of these is rejected; a resolved CLI path with one of these names is skipped. |
 | `harness.state_loaded` | `loaded` |  |  | The state word of a harness that loaded. |

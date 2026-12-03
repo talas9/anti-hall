@@ -105,7 +105,7 @@ pub fn reset_call() {
 }
 
 fn info_json(r: &crate::harness::detect::RequestHarness) -> String {
-    json!({"name": r.name, "tie": r.tie, "isChild": r.is_child, "role": r.role(), "identity": r.identity, "guards": r.guards}).to_string()
+    json!({"name": r.name, "tie": r.tie, "isChild": r.is_child, "role": r.role(), "identity": r.identity, "workspaceId": r.workspace_id(), "guards": r.guards}).to_string()
 }
 
 /// The call's cached answer, computed by `resolve` on the first ask only.
@@ -203,6 +203,9 @@ mod tests {
         let (identity, role) = (cached_info(resolve), cached_info(|| unreachable!("a second resolve")));
         assert_eq!(identity, role);
         assert!(identity.contains(r#""role":"child""#) && identity.contains("github:o/r"), "{identity}");
+        let resolved: serde_json::Value = serde_json::from_str(&identity).unwrap();
+        assert_eq!(resolved["workspaceId"], resolved["identity"]["mesh_workspace_id"]);
+        assert_eq!(resolved["workspaceId"].as_str().unwrap().len(), 64);
         assert_eq!(runner.0.get(), 1, "identity() + role() ran the lookup op once");
         reset_call();
         assert!(INFO.with(|i| i.borrow().is_none()), "a new call resolves afresh");

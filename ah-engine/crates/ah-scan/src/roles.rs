@@ -70,6 +70,9 @@ pub fn role_from_env(env: &RequestEnv) -> &'static str {
 
 /// [`role_from_env`] for an already resolved harness (the pure core; tests drive it with a scripted lookup).
 pub fn role_for(env: &RequestEnv, h: &RequestHarness) -> &'static str {
+    if h.role_unresolved {
+        return h.role();
+    }
     let names = names();
     let floor = if in_workspace(env, h) { "workspace" } else { "main" };
     // a declared role may only narrow: it counts when it is at least as specific as what the environment proves
@@ -77,6 +80,19 @@ pub fn role_for(env: &RequestEnv, h: &RequestHarness) -> &'static str {
         Some(d) if names.iter().position(|n| *n == d) <= names.iter().position(|n| *n == floor) => d,
         _ => names.iter().copied().find(|n| *n == floor).unwrap_or(floor),
     }
+}
+
+fn has_owner_argument(r: &Row, args: &[String]) -> bool {
+    let is_owner_arg = |a: &str| r.owner_args.contains(&a);
+    // `owner_first_word`: the verb is the first word once the JSON flag (which `mesh` strips before it picks its verb) and a bare `--` are
+    // set aside; a word after a flag (`mesh --id x dump`) is not the verb the mesh command runs
+    let json = defaults::text("mesh_write.roles_json_flag");
+    if r.owner_first_word { args.iter().find(|a| *a != json && *a != "--").is_some_and(|w| is_owner_arg(w)) } else { args.iter().any(|a| is_owner_arg(a)) }
+}
+
+fn owner_level(r: &Row, args: &[String]) -> bool {
+    let owner_roles = defaults::list("roles.owner_roles");
+    has_owner_argument(r, args) || r.roles.iter().all(|role| owner_roles.contains(role))
 }
 
 /// Whether `role` may run `verb` with `args`, and the refusal text when not. A verb with no row is not this module's to
@@ -88,17 +104,14 @@ pub fn check(role: &str, verb: &str, args: &[String], env: &RequestEnv) -> Resul
 /// [`check`] for an already resolved harness (the gate resolves once and passes it to both the role and the check).
 pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness) -> Result<(), String> {
     let Some(r) = row(verb) else { return Ok(()) };
-    let is_owner_arg = |a: &str| r.owner_args.contains(&a);
-    // `owner_first_word`: the verb is the first word once the JSON flag (which `mesh` strips before it picks its verb) and a bare `--` are
-    // set aside; a word after a flag (`mesh --id x dump`) is not the verb the mesh command runs
-    let json = defaults::text("mesh_write.roles_json_flag");
-    let owner = if r.owner_first_word { args.iter().find(|a| *a != json && *a != "--").is_some_and(|w| is_owner_arg(w)) } else { args.iter().any(|a| is_owner_arg(a)) };
+    let owner = has_owner_argument(&r, args);
     let owner_roles = defaults::list("roles.owner_roles");
     let allowed_list = |owner_level: bool| {
         let pool: Vec<&str> = if owner_level { r.roles.iter().copied().filter(|x| owner_roles.contains(x)).collect() } else { r.roles.clone() };
         pool.join(", ")
     };
-    if !r.roles.contains(&role) || (owner && !owner_roles.contains(&role)) {
+    let owner_level = owner_level(&r, args);
+    if !r.roles.contains(&role) || (owner && !owner_roles.contains(&role)) || (owner_level && h.require_resolved_lookup && !h.is_primary()) {
         let why = if owner { defaults::text("roles.msg_why_owner") } else { defaults::text("roles.msg_why_other") };
         return Err(defaults::render("roles.msg_refuse", &[("verb", &verb), ("role", &role), ("allowed", &allowed_list(owner)), ("why", &why)]));
     }
@@ -171,13 +184,14 @@ fn positional_targets(verb: &str, args: &[String]) -> Vec<String> {
 /// The command-line gate: `Ok` to run, or the exit status and message to refuse with.
 pub fn gate(verb: &str, args: &[String]) -> Result<(), (i32, String)> {
     let env = RequestEnv::capture();
+    let h = resolve(&env);
     // the switch is the setting context.roleGuard; the command line reads it from the environment override only
     if let Some(sw) = defaults::get("roles.sw_guard")
         && let Some(name) = sw.value.get("env").and_then(V::as_str)
         && env.get(name) == Some("0")
+        && !(h.require_resolved_lookup && !h.is_primary() && row(verb).is_some_and(|r| owner_level(&r, args)))
     {
         return Ok(());
     }
-    let h = resolve(&env);
     check_for(role_for(&env, &h), verb, args, &env, &h).map_err(|m| (defaults::num("roles.refuse_exit") as i32, m))
 }

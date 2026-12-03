@@ -212,7 +212,7 @@ function decide(p, opts, event) {
   var agentRaw = ah.env.get(ah.cfg('devswarm_role.agent_env')) || '';
   if (/[^\x00-\x7f]/.test(agentRaw)) ah.unable('devswarm-child-role:agent_non_ascii'); // only the ASCII letters are lower-cased: the agent name is matched as given
   var agent = agentRaw.trim().replace(/[A-Z]/g, function (c) { return c.toLowerCase(); });
-  var rawId = spawn.ident('harness.field_workspace_id', ah.cfg('devswarm_role.builder_env')), extra = ah.cfg('devswarm_role.id_extra_chars');
+  var rawId = spawn.harness() === null ? ah.env.get(ah.cfg('devswarm_role.builder_env')) : ah.harness.workspaceId(), extra = ah.cfg('devswarm_role.id_extra_chars');
   var id = rawId !== null && rawId !== '' && rawId.split('').every(function (c) { return /[A-Za-z0-9]/.test(c) || extra.indexOf(c) >= 0; }) ? rawId : ah.cfg('devswarm_role.id_placeholder');
   // a Primary names its registered `primary-<hash>` id in the wake commands (the one the store and the watcher key on)
   if (seat.id !== null && /^[A-Za-z0-9._-]+$/.test(seat.id)) id = seat.id;

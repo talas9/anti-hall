@@ -690,3 +690,72 @@ fn mesh_dump_is_owner_level_only_as_the_verb_never_as_a_word_in_another_verbs_ar
     }
     assert_eq!(guard("ah-engine mesh dump", json!({}), &[]).0, 0, "the main session may");
 }
+
+#[test]
+fn an_orca_role_lookup_timeout_refuses_owner_operations_and_devswarm_primary_can_dump() {
+    use ah_engine::harness::detect::for_request_with;
+    use ah_engine::harness::runner::{RunResult, RunSpec, Runner};
+    use ah_engine::harness::tele::MemSink;
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    struct Timeout(std::sync::atomic::AtomicUsize);
+    impl Runner for Timeout {
+        fn run(&self, spec: &RunSpec) -> RunResult {
+            assert_eq!(spec.args, args(&["worktree", "current", "--json"]));
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            RunResult { timed_out: true, ..RunResult::default() }
+        }
+    }
+    let registry = ah_engine::harness::load::load_from(&plugin(), None);
+    let executable = std::env::current_exe().unwrap();
+    let e = env(&[("ORCA_AGENT_SESSION_ID", "child-chat"), ("ORCA_CLI_COMMAND", executable.to_str().unwrap()), ("HOME", "/nonexistent-home"), ("ANTIHALL_ROLE", "main")]);
+    let sink = MemSink::default();
+    let runner = Timeout(std::sync::atomic::AtomicUsize::new(0));
+    let h = for_request_with(&registry, &e.to_map(), &runner, &sink);
+    assert_eq!(runner.0.load(std::sync::atomic::Ordering::Relaxed), 1, "all role and identity fields share the timed-out lookup");
+    assert_eq!(h.name.as_deref(), Some("orca"));
+    assert!(h.role_unresolved && !h.is_child && !h.is_primary());
+    assert_eq!(h.role(), "unresolved");
+    assert_eq!(roles::role_for(&e, &h), "unresolved", "a declaration cannot elevate a failed role lookup");
+    assert!(roles::check_for("unresolved", "mesh", &args(&["dump"]), &e, &h).is_err());
+    assert!(roles::check_for("main", "mesh", &args(&["dump"]), &e, &h).is_err(), "owner evidence is required even with an explicitly passed role");
+    for verb in roles::verbs() {
+        let row = roles::row(verb).unwrap();
+        if row.roles.iter().all(|r| ah_engine::defaults::list("roles.owner_roles").contains(r)) {
+            assert!(roles::check_for("main", verb, &[], &e, &h).is_err(), "owner verb {verb}");
+        }
+        for owner_arg in row.owner_args {
+            assert!(roles::check_for("main", verb, &args(&[owner_arg]), &e, &h).is_err(), "owner argument {verb} {owner_arg}");
+        }
+    }
+    let primary = env(&[("DEVSWARM_REPO_ID", "r"), ("DEVSWARM_BUILDER_ID", "p"), ("DEVSWARM_SOURCE_BRANCH", ""), ("HOME", "/nonexistent-home")]);
+    let h = for_request_with(&registry, &primary.to_map(), &runner, &MemSink::default());
+    assert_eq!(h.name.as_deref(), Some("devswarm"));
+    assert!(!h.role_unresolved && h.is_primary());
+    assert_eq!(roles::role_for(&primary, &h), "main");
+    assert!(roles::check_for("main", "mesh", &args(&["dump"]), &primary, &h).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_command_line_refuses_orca_dump_after_a_lookup_failure_even_with_the_role_guard_off() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::common::testtmp::path(format!("roles-orca-timeout-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let stub = dir.join("orca-role-stub");
+    std::fs::write(&stub, "#!/bin/sh\nprintf '%s\\n' '{\"ok\":false,\"error\":\"timeout\"}'\nexit 1\n").unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for guard in ["1", "0"] {
+        let (code, _, message) = run(&["mesh", "dump", "--db", "/nonexistent/orca-role.db"], &[("ORCA_AGENT_SESSION_ID", "child-chat"), ("ORCA_CLI_COMMAND", stub.to_str().unwrap()), ("ANTIHALL_ROLE_GUARD", guard)], "");
+        assert_eq!(code, 77, "guard={guard}: {message}");
+        assert!(message.contains("unresolved"), "{message}");
+        let (code, _, message) = run(&["restore", "/nonexistent/orca-role.db"], &[("ORCA_AGENT_SESSION_ID", "child-chat"), ("ORCA_CLI_COMMAND", stub.to_str().unwrap()), ("ANTIHALL_ROLE_GUARD", guard)], "");
+        assert_eq!(code, 77, "owner-only verb, guard={guard}: {message}");
+        assert!(message.contains("unresolved"), "{message}");
+    }
+    let db = dir.join("primary.db");
+    drop(ah_engine::meshw::store::MeshStore::open(&db).unwrap());
+    let (code, output, message) = run(&["mesh", "dump", "--db", db.to_str().unwrap()], &[("DEVSWARM_BUILDER_ID", "primary"), ("DEVSWARM_REPO_ID", "repo"), ("DEVSWARM_SOURCE_BRANCH", "")], "");
+    assert_eq!(code, 0, "DevSwarm Primary dump: {message}");
+    assert!(output.contains("\"k\":\"registry\"") && !output.contains("\"error\""), "{output}");
+}

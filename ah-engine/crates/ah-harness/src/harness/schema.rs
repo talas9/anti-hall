@@ -177,10 +177,13 @@ pub enum IdentityEncoding {
     Sha256,
 }
 
-/// `[role]`: the caller is a child when any condition holds; otherwise (and when nothing can be evaluated) it is the Primary.
+/// `[role]`: any holding condition proves a child; otherwise the caller is Primary when required lookup evidence is available.
 #[derive(Debug, Clone, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Role {
+    /// Keep the caller unresolved when an op-backed role condition cannot be evaluated.
+    #[serde(default)]
+    pub require_resolved_lookup: bool,
     /// The mapped mesh identity field a child must resolve before using any descriptor.
     #[serde(default)]
     pub child_identity_field: Option<String>,

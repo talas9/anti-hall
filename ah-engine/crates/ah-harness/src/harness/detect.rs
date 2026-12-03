@@ -214,7 +214,7 @@ fn cond_holds(c: &Cond, env: &EnvMap, lookup: Lookup<'_>) -> bool {
 }
 
 /// Whether the caller is a child workspace. The fixed engine rule for every harness: when no condition holds (or none can be
-/// evaluated) the caller is the Primary, never archived or deleted on a guess.
+/// evaluated) this predicate alone supplies no positive Primary evidence.
 pub fn is_child(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> bool {
     f.role.child_when_any.iter().any(|c| cond_holds(c, env, lookup))
 }
@@ -258,8 +258,12 @@ pub struct RequestHarness {
     pub name: Option<String>,
     /// More than one harness matched equally and no setting names one (empty otherwise).
     pub tie: Vec<String>,
-    /// Whether the caller is a child workspace (false when no harness serves the call: the Primary).
+    /// Whether the caller is a child workspace (also false when the role is unresolved).
     pub is_child: bool,
+    /// A serving harness requires role evidence that its lookup could not provide.
+    pub role_unresolved: bool,
+    /// The serving harness requires positive role lookup evidence for owner operations.
+    pub require_resolved_lookup: bool,
     /// The configured mapped mesh identity field required before child descriptor fallback.
     pub child_identity_field: Option<String>,
     /// The identity fields the harness file declares (a field only an op can answer comes from the seam's read-only lookup, None where it cannot run).
@@ -276,9 +280,14 @@ impl RequestHarness {
         self.identity.get(field).and_then(|value| value.as_deref())
     }
 
-    /// `child` or `primary` (the role names of the seam: an unknown role is the Primary).
+    /// Whether the harness positively resolved the caller as Primary.
+    pub fn is_primary(&self) -> bool {
+        !self.is_child && !self.role_unresolved
+    }
+
+    /// The child, primary or unresolved role name configured for the seam.
     pub fn role(&self) -> &'static str {
-        if self.is_child { defaults::text("harness.role_child") } else { defaults::text("harness.role_primary") }
+        if self.role_unresolved { defaults::text("harness.role_unresolved") } else if self.is_child { defaults::text("harness.role_child") } else { defaults::text("harness.role_primary") }
     }
 
     /// Whether `path` lies inside a child workspace of the serving harness (false with none).
@@ -290,7 +299,7 @@ impl RequestHarness {
 /// The harness of one request: `harness.active` (auto | none | a name) and each harness's kill variable decide which serves it
 /// ([`resolve`]), then role, identity and guards are read from its file. A field or condition only an op can answer is asked of
 /// the seam's read-only `Caller::Lookup` path (trust-gated, one host call per op per request); where that op cannot run it is
-/// absent / false (the Primary, per the fixed role rule). The default runner is the real one, which the test guard
+/// absent. Harnesses requiring lookup evidence remain unresolved when it is missing. The default runner is the real one, which the test guard
 /// ([`crate::hcguard`]) keeps off a real host in a test build; [`for_request_with`] takes a runner of its own.
 pub fn for_request(reg: &Registry, env: &EnvMap) -> RequestHarness {
     for_request_with(reg, env, &super::runner::System::configured(), &super::tele::FileSink)
@@ -308,13 +317,19 @@ pub fn for_request_with_cwd(reg: &Registry, env: &EnvMap, cwd: Option<&str>, run
     let table = super::safety::Table::current();
     let lookup = super::op::lookup_in(h, &table, env, cwd, runner, sink);
     r.is_child = is_child(&h.file, env, &lookup);
+    r.role_unresolved = h.file.role.require_resolved_lookup
+        && !r.is_child
+        && h.file.role.child_when_any.iter().any(|c| match (&c.op, &c.field) {
+            (Some(op), Some(field)) => lookup(op, field).is_none(),
+            _ => false,
+        });
     r.child_identity_field = h.file.role.child_identity_field.clone();
     r.identity = identity(&h.file, env, &lookup);
     r
 }
 
 /// [`for_request`] without the op lookup: which harness serves the call, its `[guards]` and its workspace paths. Role and identity
-/// stay at their no-answer values (Primary, empty): they are what an op may answer, so only [`for_request_with`] fills them.
+/// stay at their no-answer values (unresolved when required, empty): only [`for_request_with`] fills them.
 pub fn for_request_static(reg: &Registry, env: &EnvMap) -> RequestHarness {
     let (name, tie) = match resolve(reg, env) {
         Resolution::Use(n) => (Some(n), Vec::new()),
@@ -322,7 +337,7 @@ pub fn for_request_static(reg: &Registry, env: &EnvMap) -> RequestHarness {
         Resolution::Tie(names, _) => (None, names),
     };
     let Some(h) = name.as_deref().and_then(|n| reg.get(n)) else { return RequestHarness { tie, ..RequestHarness::default() } };
-    RequestHarness { name: Some(h.name.clone()), tie, guards: h.file.guards.clone(), paths: h.file.paths.clone(), ..RequestHarness::default() }
+    RequestHarness { name: Some(h.name.clone()), tie, role_unresolved: h.file.role.require_resolved_lookup, require_resolved_lookup: h.file.role.require_resolved_lookup, guards: h.file.guards.clone(), paths: h.file.paths.clone(), ..RequestHarness::default() }
 }
 
 /// [`for_request`] on the running plugin's harnesses.
