@@ -1356,15 +1356,17 @@ pub fn exec(prog: &str, args: &[String], cwd: Option<&str>, env_pairs: &[String]
         return Ok("null".into());
     }
     let base = with_settings(|st| st.env.clone())?;
+    // the variable the search reads is the one setting every PATH lookup shares (the harness op resolver and the child gate read it too)
+    let path_var = defaults::text("devswarm_act.hc_guard_path_env");
     let path = env_pairs
         .as_chunks::<2>()
         .0
         .iter()
         .rev()
-        .find(|kv| kv.first().is_some_and(|k| k == "PATH"))
+        .find(|kv| kv.first().is_some_and(|k| k == path_var))
         .and_then(|kv| kv.get(1))
         .map(String::as_str)
-        .or(base.get("PATH").map(String::as_str));
+        .or(base.get(path_var).map(String::as_str));
     // the ABSOLUTE file the PATH search chose (an empty or relative entry skipped), never the bare name: the child's own search could pick another one
     let Some(program) = crate::proc::resolve_program(prog, path) else { return Ok("null".into()) };
     let mut cmd = std::process::Command::new(program);

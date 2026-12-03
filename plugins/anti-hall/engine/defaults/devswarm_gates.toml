@@ -211,10 +211,6 @@ value = 500
 doc = "Check native unread when durable mail is empty. The setting devswarm.childGateStrict (on by default): when the durable inbox shows nothing, the gate also asks the native queue (`hivecontrol workspace message-count`). The engine answers only while it is unset."
 value = { section = "devswarm", key = "childGateStrict", env = "ANTIHALL_DEVSWARM_CHILD_GATE_STRICT", option = "", default = true }
 
-[devswarm_gates.cg_path_env]
-doc = "The environment variable the native probe program is looked up in."
-value = "PATH"
-
 [devswarm_gates.cg_probe_program]
 doc = "The native message-count probe program (bare name, also listed in script.exec_programs)."
 value = "hivecontrol"

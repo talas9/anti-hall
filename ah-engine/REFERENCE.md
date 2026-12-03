@@ -1874,7 +1874,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `config.false_tokens` | `0, off, false, no` |  |  | Words a settings.json boolean may be written as to mean false . |
 | `config.locked` | `15 items` |  |  | Settings (exact keys, or prefixes ending in a dot or in *) the owner's files may not change: the names of the environment variables (the contract between the wrapper, the client and the daemon), the settings that say where the config files are, these two lists, the dispatch table (the generated hooks.json is built from it; hooks are configured in [events.*] and [entries.*], whose guard rules keep a guard from being turned off) and the command registry (its read-only flags feed the role gate). config.toml naming one is invalid; settings.json naming one is ignored. |
 | `config.restart_only` | `11 items` |  |  | Settings (or key prefixes ending in a dot) that only take effect when the daemon starts, because the daemon reads them once when a thread starts (the file watcher reads realtime.*, the DevSwarm wire thread its wait and reconcile gap); an edit is held as pending (config --json lists it under pending_restart) until the next start. |
-| `config.retired_keys` | `devswarm_role.engine_cli, devswarm_role.engine_watcher` |  |  | Settings that earlier versions shipped and later retired (no longer read). A user config.toml that still names one loads as before: the key is ignored instead of making the whole file invalid. Add a key here when a release removes it from the defaults. |
+| `config.retired_keys` | `devswarm_role.engine_cli, devswarm_role.engine_watcher, devswarm_gates.cg_pat...` |  |  | Settings that earlier versions shipped and later retired (no longer read). A user config.toml that still names one loads as before: the key is ignored instead of making the whole file invalid. Add a key here when a release removes it from the defaults. |
 | `config.settings_file` | `settings.json` |  |  | Name of anti-hall's settings file inside the base directory (the file the engine and the settings verb read). |
 | `config.true_tokens` | `1, on, true, yes` |  |  | Words a settings.json boolean may be written as to mean true . |
 | `config.user_file` | `config.toml` |  |  | Name of the engine's own user config (TOML) inside the state directory. |
@@ -6857,7 +6857,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_gates.cg_kind_unknown` | `inbox-unknown` |  |  | The stop-policy kind of an unread count the gate cannot prove empty. |
 | `devswarm_gates.cg_max_blocks` | `2` |  |  | Intentional per-stable-kind, per-session budget before the child gate yields (MAX_BLOCKS), rather than an owner-turn cap: a kind re-opens only when its condition is observed cleared. New owner turns alone must not re-arm an unresolved mailbox or heartbeat condition. |
 | `devswarm_gates.cg_nonce_prefix_len` | `12` |  |  | Characters of a reader nonce shown in the attempt-mismatch notice. |
-| `devswarm_gates.cg_path_env` | `PATH` |  |  | The environment variable the native probe program is looked up in. |
 | `devswarm_gates.cg_payload_cron_prompt_field` | `prompt` |  |  | The field of a session_crons entry that holds the prompt the job submits when it fires (capped by the host at 1000 characters). |
 | `devswarm_gates.cg_payload_cron_recurring_field` | `recurring` |  |  | The field of a session_crons entry that says the job repeats (true); a one-shot job is not a mailbox cron. |
 | `devswarm_gates.cg_payload_cron_schedule_field` | `schedule` |  |  | The field of a session_crons entry that holds its schedule; an entry with no schedule is not a live job. |
@@ -11107,7 +11106,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_act.hc_guard` | `auto` |  |  | Whether the engine refuses to start any hivecontrol that is not a test stub (src/hcguard.rs): `auto` = on in a debug build (every cargo test build) and off in the shipped release, `on`, or `off`. A refused call is treated like a missing binary. |
 | `devswarm_act.hc_guard_off` | `off` |  |  | The word that turns the hivecontrol guard off. |
 | `devswarm_act.hc_guard_on` | `on` |  |  | The word that turns the hivecontrol guard on. |
-| `devswarm_act.hc_guard_path_env` | `PATH` |  |  | The variable whose directories a bare hivecontrol name is looked up in when the guard resolves it. |
+| `devswarm_act.hc_guard_path_env` | `PATH` |  |  | The variable whose directories a bare program name is looked up in: the one setting for the hivecontrol guard, the harness op resolver, the child gate's native probe search and the script host's direct exec (it replaces devswarm_gates.cg_path_env). |
 | `devswarm_act.hc_guard_refused` | `hivecontrol refused: '{bin}' resolves to '{resolved}', which is not a test st...` |  |  | Log line when the guard refuses a call. Placeholders: bin, resolved, var. |
 | `devswarm_act.hc_guard_root_home` | `{home}` |  |  | The prefix of a root entry that is relative to the home directory. |
 | `devswarm_act.hc_guard_root_temp` | `{temp}` |  |  | The root entry that stands for the system temp directory. |
@@ -16210,6 +16209,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `harness_ops.deny_argv` | `--force, --delete-branch, --allow-failed-archive-hook, --run-hooks, --activat...` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
 | `harness_ops.ops` | `19 entries` |  |  | Per uniform op: `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
+
+### devswarm_gates.toml / devswarm_gates
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `devswarm_gates.cg_path_env` | `PATH` |  |  | The environment variable the native probe program is looked up in. |
 
 ## Messages
 

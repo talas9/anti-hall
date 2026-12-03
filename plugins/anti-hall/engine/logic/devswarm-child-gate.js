@@ -412,10 +412,15 @@ function cgNative(ctx) {
   return cgNativeCount(ctx, r.status, r.raw);
 }
 
+// The variable every PATH lookup reads (the harness op's and the direct exec's too): the ONE setting, through the owner's layers.
+function cgPathVar() {
+  try { return ah.cfgLive('devswarm_act.hc_guard_path_env'); } catch (e) { return ah.cfg('devswarm_act.hc_guard_path_env'); }
+}
+
 // The PATH search for the probe program, as the engine's own search does it: undefined when a candidate is found (go on and run the probe), else the
 // answer ('absent' when no entry holds a regular file of that name).
 function cgNativePath(ctx) {
-  var path = ah.env.get(ah.cfg('devswarm_gates.cg_path_env')), prog = ah.cfg('devswarm_gates.cg_probe_program');
+  var path = ah.env.get(cgPathVar()), prog = ah.cfg('devswarm_gates.cg_probe_program');
   if (path === null || path === '') { ah.unable('devswarm-child-gate:no_path'); ctx.native = 'absent'; return ctx.native; } // nothing to search: no hivecontrol
   // an EMPTY or RELATIVE component is skipped, never read as the current directory or anchored to the hook's (the harness path's PATH search
   // skips both too: the file checked here is the one the engine runs, not one the daemon's directory would read differently)

@@ -5001,7 +5001,7 @@ value = "NOT archived yet: the child must confirm with its user and run `archive
 
 |AH-END
 |AH-ENTRY-0
-devswarm_gates.toml	26621	a8236e7a681320c819857f5af794212ab8df9de6e3722c3fb89a642162a16bab
+devswarm_gates.toml	26501	8f12afd05f673b630d8e77cfdf0f38d44d2b350c1a116df36f8862e15106f213
 # ah-engine shipped defaults for the DevSwarm gate checks (devswarm-child-gate, devswarm-parent-reply-tracker,
 # devswarm-child-drain). Format: see the header of engine.toml. The checks decide natively what the Node hooks decide (the role and
 # switch gates, the child's own mailbox through the mesh store, the stop budgets, the reply records); what they cannot read exactly
@@ -5214,10 +5214,6 @@ value = 500
 [devswarm_gates.cg_strict_setting]
 doc = "Check native unread when durable mail is empty. The setting devswarm.childGateStrict (on by default): when the durable inbox shows nothing, the gate also asks the native queue (`hivecontrol workspace message-count`). The engine answers only while it is unset."
 value = { section = "devswarm", key = "childGateStrict", env = "ANTIHALL_DEVSWARM_CHILD_GATE_STRICT", option = "", default = true }
-
-[devswarm_gates.cg_path_env]
-doc = "The environment variable the native probe program is looked up in."
-value = "PATH"
 
 [devswarm_gates.cg_probe_program]
 doc = "The native message-count probe program (bare name, also listed in script.exec_programs)."

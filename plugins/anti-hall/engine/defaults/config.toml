@@ -50,7 +50,7 @@ value = ["env.", "config.user_file", "config.settings_file", "config.restart_onl
 
 [config.retired_keys]
 doc = "Settings that earlier versions shipped and later retired (no longer read). A user config.toml that still names one loads as before: the key is ignored instead of making the whole file invalid. Add a key here when a release removes it from the defaults."
-value = ["devswarm_role.engine_cli", "devswarm_role.engine_watcher"]
+value = ["devswarm_role.engine_cli", "devswarm_role.engine_watcher", "devswarm_gates.cg_path_env"]
 
 [msg.cfg_err_io]
 doc = "A config file could not be read."

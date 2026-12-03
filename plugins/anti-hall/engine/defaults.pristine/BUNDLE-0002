@@ -927,7 +927,7 @@ doc = "The refresh nudge's action when the session has no saved handover yet."
 value = "write the handover with the work so far; keep working, compaction runs on its own."
 |AH-END
 |AH-ENTRY-0
-devswarm_act.toml	29810	7b62281c0ef4dec4b54acd0f91c3f8a283e0b1b44941ff11e820b134bab5cdbc
+devswarm_act.toml	29960	d21725ea757a7f5f07c816d848fd2f6a46595dae7a3f958cb5cf55ed6bb8b1a3
 # ah-engine shipped defaults for the DevSwarm action layer (src/dsact): the engine runs the hivecontrol actions Node used to run
 # (auto-archive, poke/escalate, on-demand archive/create/merge, owner-approved delete). Format: see the header of engine.toml.
 # The decision logic is the plugin script engine/logic/devswarm-act.js; the values below are Node's own (cited per key).
@@ -970,7 +970,7 @@ doc = "The variable a test harness sets (a colon-separated list of directories) 
 value = "AH_HC_STUB_DIR"
 
 [devswarm_act.hc_guard_path_env]
-doc = "The variable whose directories a bare hivecontrol name is looked up in when the guard resolves it."
+doc = "The variable whose directories a bare program name is looked up in: the one setting for the hivecontrol guard, the harness op resolver, the child gate's native probe search and the script host's direct exec (it replaces devswarm_gates.cg_path_env)."
 value = "PATH"
 
 [devswarm_act.hc_guard_roots]
