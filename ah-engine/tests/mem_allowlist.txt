@@ -72,7 +72,8 @@ telemetry/mod.rs | STAGE | events staged by one request, taken or dropped at its
 
 # ---- captured child output ------------------------------------------------------------------------------------------------
 dispatch/node.rs | Capture.buf | cut at mem.proc_output_max_bytes (mem.proc_output_marker appended) | output of the Node fallback child
-dsact/runner.rs | Drained.buf | cut at the cap passed to drain() (devswarm_act config), the rest is read and dropped | output of a DevSwarm action child
+harness/load.rs | CACHE | one slot: the last loaded harness registry, replaced when the defaults generation, plugin root or a harness file changes (registry follow-up) | the harness seam's loaded mapping files
+harness/runner.rs | Drained.buf | cut at the cap passed to drain() (devswarm_act config), the rest is read and dropped | output of a harness CLI child (the seam's runner, formerly dsact)
 daemon.rs | Shared.test_alloc | only reachable through the test-hook verb `alloc` (AH_ENGINE_TEST_HOOKS=1, never set in production); each call pushes one caller-sized buffer and the daemon process is short-lived in tests | test-only allocation probe for the memory watchdog tests
 checks/guardkit/nodelock.rs | FENCE_GATE | #[cfg(test)] only, absent from every non-test build; each interleaving test in script/tests.rs pushes one (target, barrier) for its own temp target and retains it out before returning, a panicking test may leave its entry, so it holds at most one entry per interleaving test case in the binary | test-only barrier gate inside fenced_write_if (GH #426)
 checks/guardkit/nodelock.rs | FENCE_GATE_AT | #[cfg(test)] only, absent from every non-test build; each interleaving test pushes at most one (target, phase, barrier) for its own temp target and retains it out before returning, a panicking test may leave its entry, so it holds at most one entry per interleaving test case in the binary | test-only barrier gates before/after staging in fenced_write_if (GH #426)
@@ -166,4 +167,8 @@ delivery.rs | CACHE | one compiled pattern per distinct command_re of the delive
 delivery.rs | BAD_REGEX_LOGS | compiled only for unit tests (cfg(test)); one row per bad pattern a test feeds it | test capture of the bad-pattern log
 meshw/stages.rs | STAGES | one row per distinct stage label (mesh_wake.stage_labels, a set fixed by the code), a repeated stage is summed; reset by begin() on each request | per-request mesh stage timings
 cfgstore.rs | ConfigStore.reloaded_on | compiled only under test or the test-hooks feature; one thread name per file reload of an isolated test process | test record of which thread ran each config reload
+script/mod.rs | CALL_CWD | exactly one slot per worker thread, overwritten by every request's set_call and never grown | the working directory the request on this thread carries (Orca checkout lookups)
 script/mod.rs | HELD | one row per held check, set only by tests; hold::set(&[]) ends every hold | test hold of a check's call
+script/host_seat.rs | INFO | thread-local, one Option<String> per worker thread; reset to None by reset_call() at the start of each script call | the harness answer of the call in flight, resolved once per call
+reqenv.rs | HARNESS_NAMES | a OnceLock holding one fn pointer, set once by the harness layer's install_layer (first call wins); not a growing collection | upward slot for the harness layer's request-env names
+script/mod.rs | MEMO | exactly one entry (the lib listing fingerprint and its retired names), replaced when the shipped fingerprint changes | retired lib names derived from the shipped lib files

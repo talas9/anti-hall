@@ -12,6 +12,9 @@ cd "$(dirname "$0")" || exit 1
 tree="$PWD/target"
 daemons() { ps -Ao pid,command | grep -F "$tree" | grep -F "ah-engine serve" | grep -v grep | awk '{print $1}' | sort; }
 before="$(daemons)"
+# Plugin directory limits (file count, non-image size): needs no build, so it runs first and every other check still reports.
+checks_rc=0
+sh tests/plugin-dir-limits.sh || checks_rc=1
 # Lint gate: clippy with the `[lints]` table of Cargo.toml (unwrap/expect, discarded results, unsafe comments, dbg/todo) and
 # every warning an error. --release shares its build products with the test run below.
 cargo clippy --release --all-targets -- -D warnings || exit 1
@@ -82,10 +85,10 @@ if [ "$rc" -eq 0 ]; then
     rc=1
   fi
 fi
-if [ "$rc" -eq 0 ]; then
-  sh tests/wrapper.sh && sh tests/bootstrap.sh && sh tests/plugin-dir-limits.sh
-  rc=$?
-fi
+# The shell checks run whatever the cargo steps said, each on its own, so none is skipped and the exit code stays honest.
+sh tests/wrapper.sh || rc=1
+sh tests/bootstrap.sh || rc=1
+[ "$checks_rc" -eq 0 ] || rc=1
 sleep 0.3
 survivors="$(comm -13 <(printf '%s\n' "$before") <(daemons))"
 if [ -n "$survivors" ]; then

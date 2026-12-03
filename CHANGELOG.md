@@ -6,6 +6,41 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## 0.308.0
+
+Ships engine 0.3.41. Highlights:
+
+### Harness adapter (#1106)
+
+- New harness adapter: host orchestrators (DevSwarm, Orca) sit behind one mapping schema, one file per harness under `engine/defaults/harness/` with an edited, last-known-good and SHA-verified pristine fallback chain (#1108).
+- Request-time harness resolution (role, identity, child status, guards, workspace) with read-only JS getters under `ah.harness` (#1112); roles, identity and the DevSwarm parent and child path markers now come from the resolver, with the old DevSwarm keys kept as fallback (#1116, #1119).
+- Messaging, state, the native monitor and drain, lifecycle actions (archive, create, title, merge) and app database sources run through the adapter's uniform ops (#1120, #1124, #1126, #1127).
+- Flag-aware host-command guard driven by each harness's `[guards]` table, anchored at the host verb, with safe-flag edge cases handled (#1122, #1125).
+- The Orca harness ships with its operations mapped and checked against a live Orca host, but inactive (`active = false` in `harness/orca.toml`): it must be switched on explicitly. Roles stay unresolved without positive evidence, and destructive workspace operations are refused for agent callers (#1134).
+- Harness skill section and its Codex mirror; a reference note comparing agent messaging in the mesh, DevSwarm and Orca (#1109, #1135).
+
+### Plugin size (#1110)
+
+- The plugin is back under the plugin-directory limit: 398 tracked files (limit 512). The plugin directory checks now always run in the engine gate (#1111, #1123, #1129, #1140).
+- The plugin's shared script libraries are now three files (`engine/logic/lib/00-core.js`, `60-guards.js`, `73-state.js`) instead of about 30 (#1123). An owner override in `~/.anti-hall/logic/lib/` named after an old module (for example `55-command-parts.js`) is no longer loaded: beside the merged files it re-declared their names and made every scripted check defer. The engine now skips it, logs a `script_stale_lib_override` event naming the file, and `doctor` lists it with the fix: delete it, or merge its changes into the matching section of the merged file. Overrides named like a current file (`00-core.js`, `60-guards.js`, `73-state.js`) still replace it, and extra lib files with new names still load.
+- Shipped defaults carry a SHA-256 manifest (`defaults.pristine/index.sha256`); shipped identity and harness trust compare against it, and a stale pristine twin is ignored (#1129). The non-pinned pristine defaults are packed into verified bundles (#1140).
+
+### Engine
+
+- Shared wrapper-option grammar (`shell.wrapper_grammar`) and its parsers; no guard uses it yet (#1132).
+- Only the winning concurrent defaults install bumps the defaults generation, so a gated duty is no longer re-run while its inputs are unchanged (#1133).
+
+### Fixes and tests
+
+- Checked access at nine indexing sites (#1136); clippy clean after the harness merges (#1121); harness test isolation and pinned-pristine keys (#1128); three dev test failures fixed (#1130); the hook client's tunables scan accepts its per-thread mute flag (#1143).
+
+### Known issues
+
+- `transcript_scan_peak` fails at its 16 MiB budget by design (#637).
+- `script_latency`: task-guard and auto-handover p95 are slightly over the 1 ms budget under load; the budget was not raised (#1099).
+- On a cold engine start under load, hold-class guard calls can be held as "too busy" instead of answered; the hold is always visible, never silent (#1100).
+- `defaults_load.after_load_background` ships off until #1097.
+
 ## 0.307.5
 
 Security hotfix. Ships engine 0.3.40.

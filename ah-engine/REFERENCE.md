@@ -74,6 +74,7 @@ Every command accepts `--json`. Read-only commands never change state.
 | `units` | `<status\|install\|heal\|uninstall> [--dry-run] [--bin <path>]` | no | implemented | The engine's service units: `status` lists the engine unit and the units the Node installers wrote, with whether the engine runs their duty; `install` writes (or refreshes) the one unit that keeps `ah-engine serve` running (launchd on macOS, a systemd user service and timer on Linux) and loads it; `heal` installs and then retires each Node unit whose duty the engine runs (the MCP reaper when its job is on, the DevSwarm supervisor and ingest when devswarm_sup.mode / devswarm_ingest.mode is engine); `uninstall` unloads the engine unit. `--dry-run` reports and changes nothing; `--bin <path>` names the engine binary the unit runs. A removed unit file is moved into the state directory, never deleted. A retired unit that comes back is recorded as a mistake and left alone. |
 | `codex-activate` | `` | no | implemented | Write the advisory Codex activation marker ~/.anti-hall/codex-activated.json ({activatedAt, scope = the working directory}) that the anti-hall-activate skill leaves after installing the hooks; it changes no real configuration and deleting it is harmless. |
 | `codex-limit-status` | `` | yes | implemented | Print whether limit conservation is active, as JSON (active, reason, weekly, fiveHour, sonnetWeekly, source, stale, resetsAt): the Codex skill anti-hall-context-conserve runs it. Same decision as the limit-conserve-inject hook: the limitConserve.mode setting (on, off, auto), else the OMC usage cache with the threshold, the reset-aware and snapshot-age rules and the account-switch guard. Read-only apart from the account-switch state file the hook keeps current. Fail-open: an unreadable cache is inactive. |
+| `harness` | `<status\|ops\|trust <name>>` | no | implemented | The host-orchestrator seam (harness files in engine/defaults/harness/). `status` lists each harness file: the layer it loaded from (edited, lkg, pristine) or why it is off, whether it is active, trusted and detected for this call, and its resolved CLI path (resolved without running it). `ops` prints the engine-owned safety table (harness_ops.toml): each op's class, the automatic kinds that may reach it and whether it takes passthrough arguments. `trust <name>` is the owner's consent for an edited or user-added harness file: it records the file's hash, so the held ops run again (those automatic kinds reach, destructive_read and owner_destructive ops, and identity / role lookups); any later edit re-arms the hold. |
 
 ## Flags
 
@@ -1438,6 +1439,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `git_audit.timeout_ms` | `4000` |  | ms | Timeout of the git log the audit runs in each repository. |
 | `git_audit.window_s` | `900` |  |  | How recent, in seconds, a commit must be for the audit to look at it. |
 
+### git.toml / shell
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `shell.wrapper_grammar` | `22 entries` |  |  | The one option grammar of every command that runs another command (`sudo -u bob rm f`, `timeout -s KILL 5 cmd`), by lower-case name; a wrapper with no row here keeps the old rule (a dash word is skipped and takes no value). Every row carries every field. short_flag / short_req / short_opt / short_split / short_amb: letters of the short options that take no value / take the attached rest or else the next word / take an attached value only / are a req whose value is a command line / are unsure (read as a flag and as a req, both ways). long_flag / long_req / long_opt / long_split / long_amb: the same classes for `--name` (`--name=v` always attaches the value). positional: plain words before the command (timeout DURATION, flock FILE). assign: NAME=VAL words may stand before the command. num_opt: `-NUM` is one option (`nice -10`). abbrev: a unique prefix of a long option, at least abbrev_min letters, names it (an exact name beats a prefix). post_split: split options still read after the operands (a one-letter name is a short option, any other a long one: `flock /tmp/l -c cmd`). repl: the options whose value is a replacement string (xargs -I); repl_default: the replacement string such an option declares when its value is empty or missing (xargs: `{}`). dash_alone: what a bare `-` is: empty = no option, `flag` = a flag, `amb` = unsure. A row an owner overlay sets must keep every field; an owner cannot add a new wrapper row. |
+| `shell.wrapper_grammar_max_cands` | `4` |  |  | The most candidates (alternative readings) the wrapper-option parser returns for one command word when an option is unsure (an unlisted letter, an ambiguous prefix, an option of the `amb` classes with no attached value): the next fork past this count makes the parse report overflow, which a guard treats as unsure (a deny guard blocks, the capacity hold holds). Read with `shell.wrapper_grammar`. |
+| `shell.wrapper_grammar_max_depth` | `8` |  |  | The most wrappers one chain may walk through for one command (`sudo env nice timeout cmd` is four); a deeper chain makes the wrapper-option parse report overflow, which a guard treats as unsure. Read with `shell.wrapper_grammar`. |
+
 ### command.toml / command
 
 | Key | Default | Env override | Unit | What it is |
@@ -1494,6 +1503,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.eg_plan_mode` | `plan` |  |  | The permission mode in which non-source files may be edited. |
 | `command.eg_plans_rel` | `.claude/plans` |  |  | The host's plan directory under the home directory. |
 | `command.eg_project_deny_segments` | `.git, .anti-hall, .claude, .codex, .husky, .githooks` |  |  | Path segments the per-project edit allowlist never reaches. |
+| `command.env_value_flags` | `7 items` |  |  | env options that take a separate value. |
 | `command.file_read_verbs` | `12 items` |  |  | Verbs that read file contents (the raw DevSwarm inbox read guard). |
 | `command.gcloud_boolean_flags` | `--quiet, --uri` |  |  | gcloud flags without a value the read-only grammar accepts. |
 | `command.gcloud_inspect_verbs` | `describe, list, get, get-value, view, read` |  |  | gcloud command-path verbs that read only. |
@@ -1528,6 +1538,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.heavy_verbs` | `63 items` |  |  | Effective verbs that are always heavy in the main thread. |
 | `command.home_managed_dirs` | `9 items` |  |  | Directories under the home directory that hold managed tool installs: a script run from there is not work. |
 | `command.home_personal_dirs` | `.local/bin, Library, .claude/plugins` |  |  | Directories under the home directory that hold personal tools: an old script run from there is not work. |
+| `command.hostcmd_false_values` | `false, 0, no, off, ` |  |  | Values that turn a `--flag=value` off (`--peek=false` is not a peek). Compared lowercase. |
+| `command.hostcmd_guard` | `host-command-guard` |  |  | The skip id and message id of the host-command guard (a harness other than DevSwarm: its [guards] verb lists). |
 | `command.inbox_cmd_setting` | `6 entries` |  |  | devswarm.inboxCmd: a consumer-configured command to read pending mesh messages (no default). |
 | `command.inline_other_flags` | `-e, -E` |  |  | The inline-code flags of perl, ruby and node. |
 | `command.inline_python_flags` | `-c` |  |  | The inline-code flag of the python interpreters. |
@@ -1581,6 +1593,17 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.msg_heavy_suite_place` | ` Run the full test suite once, in a single dedicated run, not repeatedly in t...` |  |  | Added to the allowed text of a heavy-command block: where a full test suite should run (#621). Plain words, no internal jargon. |
 | `command.msg_heavy_what` | `{kind}{detail} can't run in the main thread.` |  |  | Heading of the heavy-command block ({kind} and {detail} are the next two texts). |
 | `command.msg_heavy_why` | `Its raw output would flood the main conversation.` |  |  | Why a heavy command is blocked. |
+| `command.msg_hostcmd_consuming_instead` | `read the inbox through the mesh CLI, or add the host's peek flag (a bare flag...` |  |  | What to do instead of a blocked consuming read of the host's queue. |
+| `command.msg_hostcmd_consuming_what` | ``{cmd}` consumes the host's message queue.` |  |  | Heading of the consuming-read block of the host-command guard. {cmd} is the matched verb phrase. |
+| `command.msg_hostcmd_consuming_why` | `It marks messages read, so the durable inbox loses them.` |  |  | Why a consuming read is blocked. |
+| `command.msg_hostcmd_destructive_instead` | `leave live work running; ask the owner before removing or interrupting it.` |  |  | What to do instead of a blocked destructive host command. |
+| `command.msg_hostcmd_destructive_what` | ``{cmd}` is blocked.` |  |  | Heading of the destructive block of the host-command guard. {cmd} is the matched verb phrase. |
+| `command.msg_hostcmd_destructive_why` | `It removes or interrupts live work and cannot be undone.` |  |  | Why a destructive host command is blocked. |
+| `command.msg_hostcmd_flagged_instead` | `drop the flag that marks messages handled and read the inbox through the mesh...` |  |  | What to do instead of a blocked consuming read whose matched entry names a flag (such as --ack): a peek flag does not lift it. |
+| `command.msg_hostcmd_focus_instead` | `work headless; ask the owner before bringing a host window to the front.` |  |  | What to do instead of a blocked focus-stealing host command. |
+| `command.msg_hostcmd_focus_what` | ``{cmd}` is blocked.` |  |  | Heading of the focus-steal block of the host-command guard. {cmd} is the matched verb phrase. |
+| `command.msg_hostcmd_focus_why` | `It pulls the host window to the front and interrupts the owner.` |  |  | Why a focus-stealing host command is blocked. |
+| `command.msg_hostcmd_override` | `skip the host-command guard only on the owner's explicit instruction` |  |  | The override of the host-command block. |
 | `command.msg_mailbox_allowed` | ``inbox count`, `inbox peek-primary`, `mesh read --peek`, plain `roster`.` |  |  | What stays allowed. |
 | `command.msg_mailbox_guard` | `devswarm-mailbox` |  |  | The message id of the mailbox block. |
 | `command.msg_mailbox_instead` | `report back so the main agent can drain it.` |  |  | What to do instead. |
@@ -1689,7 +1712,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `docs.external_flags` | `32 items` |  |  | Flags that appear as string literals in the engine's source but belong to other programs it runs (git, gh, cargo, node, claude, hivecontrol) or to the thin client (`ah-hook`), so the flag drift test does not ask for a `[flag.*]` entry. |
+| `docs.external_flags` | `33 items` |  |  | Flags that appear as string literals in the engine's source but belong to other programs it runs (git, gh, cargo, node, claude, hivecontrol) or to the thin client (`ah-hook`), so the flag drift test does not ask for a `[flag.*]` entry. |
 
 ### telemetry.toml / telemetry
 
@@ -2439,7 +2462,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `merge_gate.jev_true` | `unresolved hedge present` |  |  | The label for a true answer of the mergeGateHedge question. |
 | `merge_gate.merge_rules` | `2 entries, 3 entries, 4 entries, 2 entries, 2 entries` |  |  | The command shapes that are an auto-merge intent. verb: the command word (after leading assignments); prefix: the words that must follow it, in order; includes_any: when present, at least one of these words must appear after the prefix; needs_target: when true, a word after the prefix must match protected_target. |
 | `merge_gate.msg_instead` | `verify the agreed result before merging.` |  |  | The block message's alternative. |
-| `merge_gate.msg_instead_v2` | `owner replies: {resolutions}` |  |  | The block message's alternative with guards.mergeGateClearStep on; {resolutions} is the comma-joined merge_gate.resolutions list. Kept short on purpose: the visible instead is cut to the saved-instructions pointer past 115 characters (10-text.js message), which would hide the phrases. With the shipped list it renders to 112. |
+| `merge_gate.msg_instead_v2` | `owner replies: {resolutions}` |  |  | The block message's alternative with guards.mergeGateClearStep on; {resolutions} is the comma-joined merge_gate.resolutions list. Kept short on purpose: the visible instead is cut to the saved-instructions pointer past 115 characters (the 10-text section of the shared script library), which would hide the phrases. With the shipped list it renders to 112. |
 | `merge_gate.msg_override` | `tell the agent "skip merge-gate"` |  |  | The block message's override line. |
 | `merge_gate.msg_what` | `the merge is paused while recent work remains unverified.` |  |  | The block message's first line; {hedge} is the last hedge phrase found. |
 | `merge_gate.msg_what_v2` | `the merge is paused: your last message says "{hedge}" and no real user prompt...` |  |  | The block message's first line with guards.mergeGateClearStep on; {hedge} is the last hedge phrase found. |
@@ -3494,7 +3517,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `guard_rules.problem_stale_allow` | `{id}: has an instead text now, remove it from guard_rules.no_step_allow` |  |  | Registry problem: an id in guard_rules.no_step_allow now has an instead text. Placeholder: {id}. |
 | `guard_rules.problem_tier` | `{id}: tier {tier} is not one of {tiers}` |  |  | Registry problem: a tier that is not in guard_rules.tiers. Placeholders: {id}, {tier}, {tiers}. |
 | `guard_rules.problem_unregistered` | `{key}: a block text with no rule row (add it to guard_rules.rules with a tier...` |  |  | Registry problem: a block text has no rule row. Placeholder: {key}. |
-| `guard_rules.rules` | `196 items` |  |  | Every rule the engine enforces, one row each: id, setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
+| `guard_rules.rules` | `199 items` |  |  | Every rule the engine enforces, one row each: id, setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
 | `guard_rules.sessions_keep` | `50` |  |  | How many sessions the session list keeps (the newest by start time). |
 | `guard_rules.sessions_key` | `sessions` |  |  | State key of the session list (a JSON array of [session, start_ms]). |
 | `guard_rules.sessions_ns` | `guard-rules` |  |  | State namespace of the session list the banner and the summary keep: each session's first-seen start time, so the previous session is known even when it recorded no block. |
@@ -6344,7 +6367,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `roles.guard_name` | `engine-role-guard` |  |  | The guard id the role guard answers to in skip.json and in its messages. |
 | `roles.line_max` | `100` |  |  | Longest one-line description of a verb or guard in a skill, in characters (longer ones are cut at a word with an ellipsis; the generated reference has the full text). |
 | `roles.main_skill` | `3 entries` |  |  | The main skill: its name, its description (when to load it) and its intro line. |
-| `roles.matrix` | `66 entries` |  |  | Per engine verb: its feature area (`group`, a key of roles.groups), the roles that may run it (`roles`), the roles limited to acting on themselves (`self_only`: a --id or --workspace naming another workspace is refused) and the arguments that make a run owner-level (`owner_args`: with one of them only the roles in `owner_roles` may run it). Every implemented command has a row; a test fails otherwise. Owner-level work (settings changes, restore, stop, go-live and rollback, reaper kill, update, DevSwarm archive, delete, recover and merge) is main (and the Codex main seat) only. |
+| `roles.matrix` | `67 entries` |  |  | Per engine verb: its feature area (`group`, a key of roles.groups), the roles that may run it (`roles`), the roles limited to acting on themselves (`self_only`: a --id or --workspace naming another workspace is refused) and the arguments that make a run owner-level (`owner_args`: with one of them only the roles in `owner_roles` may run it; `mesh dump` is one, it shows every workspace; a row with `owner_first_word = true` matches them only against the verb, the first word once `--json` and a bare `--` are set aside, so `mesh send --message dump` is not owner-level). Every implemented command has a row; a test fails otherwise. Owner-level work (settings changes, restore, stop, go-live and rollback, reaper kill, update, DevSwarm archive, delete, recover and merge) is main (and the Codex main seat) only. |
 | `roles.msg_none` | `none` |  |  | The verb list in the note when the role may run none. |
 | `roles.msg_note` | `anti-hall engine: you are {what} (role: {role}). Engine verbs you may run: {v...` |  |  | The role note injected at SessionStart / SubagentStart. Placeholders: {role}, {what}, {verbs}, {more}, {skill}. |
 | `roles.msg_note_more` | ` (+{n} more, see the guide)` |  |  | Added to the note when the verb list was shortened. Placeholder: {n}. |
@@ -7222,6 +7245,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor.plugin_name` | `anti-hall` |  |  | The plugin name anti-hall declares in its manifest; another enabled plugin with this name makes Claude Code (2.1.296+) skip hooks. |
 | `doctor.plugin_prefix` | `anti-hall@` |  |  | The registry key prefix of anti-hall plugin installs. |
 | `doctor.plugin_root_envs` | `CLAUDE_PLUGIN_ROOT, CODEX_PLUGIN_ROOT` |  |  | Environment variables that name the plugin root, first set one wins, after the engine's own and the --plugin-root flag. |
+| `doctor.pristine_bundle_bytes` | `245760` |  | bytes | The maximum generated pristine bundle size in bytes, including headers. Keeps each bundle below the published plugin file limit with headroom. |
 | `doctor.pristine_pinned` | `flags.toml, roles.toml, script.toml, telemetry.toml` |  |  | Defaults files whose pristine copy is a pinned released fallback (it lags the edited copy on purpose; new keys go to the edited copy only). The unknown-setting check skips them: a key the pristine copy lacks is expected there, not a typo. |
 | `doctor.probe_label` | `doctor probe` |  |  | The name a probe of another program is logged under. |
 | `doctor.probe_poll_ms` | `20` |  |  | How often a running probe is polled. |
@@ -7491,6 +7515,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.gh_missing` | `gh is not on PATH; only the optional PR/CI helpers need it` |  |  | EV-07. |
 | `doctor_msg.git_broken` | `git is on PATH but does not run ({why}) - Fix: xcode-select --install (macOS)...` |  |  | EV-06. Placeholder: {why}. |
 | `doctor_msg.git_missing` | `git is not on PATH; git-aware guards and project detection are off - Fix: ins...` |  |  | EV-05. |
+| `doctor_msg.harness_untrusted` | `harness {name} edited and untrusted: archive/auto-archive/delete/poke held; r...` |  |  | One warning per harness whose loaded file is an edited copy the owner has not trusted (its archive, auto-archive, delete and poke ops are held). Placeholder: {name}. |
 | `doctor_msg.head_audit` | `Action audit` |  |  | The heading of the action audit section (what the acting features did and how often they were wrong). |
 | `doctor_msg.head_central_logs` | `Logs (--logs: recent anti-hall-log entries)` |  |  | Section heading of --logs (the Node doctor's). |
 | `doctor_msg.head_claude` | `Claude Code (claude doctor)` |  |  | Section heading. |
@@ -7501,6 +7526,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.head_environment` | `Environment` |  |  | The heading of the environment section. |
 | `doctor_msg.head_foreign` | `Foreign skill/hook conflict scan` |  |  | The heading of the other-plugins section. |
 | `doctor_msg.head_guards` | `Guard behavior (live self-tests)` |  |  | The heading of the live self-test section. |
+| `doctor_msg.head_harness` | `Harness` |  |  | The heading of the harness trust section (shown only when a loaded harness file is edited and untrusted). |
 | `doctor_msg.head_hooks` | `Hooks (present)` |  |  | The heading of the hooks section. |
 | `doctor_msg.head_install` | `Engine install` |  |  | Section heading. |
 | `doctor_msg.head_integrations` | `Integrations` |  |  | The heading of the notes about companions that are not installed (oh-my-claudecode, the Codex port). |
@@ -7604,6 +7630,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.plugin_registry_behind` | `the plugin registry still says {registered} but {running} is running - Fix: c...` |  |  | PL-06. Placeholders: {registered}, {running}. |
 | `doctor_msg.plugin_reload` | `the plugin registry says {registered} but this session runs {running} - Fix: ...` |  |  | PL-06. Placeholders: {registered}, {running}. |
 | `doctor_msg.plugin_version` | `anti-hall plugin version {version}` |  |  | The plugin version finding. Placeholder: {version}. |
+| `doctor_msg.pristine_bundle_invalid_path` | `bundle path {path}: invalid` |  |  | The regeneration error for a shipped relative path that cannot be represented safely in a pristine bundle. |
+| `doctor_msg.pristine_bundle_overflow` | `bundle entry {path}: size overflow` |  |  | The regeneration error when a pristine entry's header and payload length overflow the addressable size. |
+| `doctor_msg.pristine_bundle_too_large` | `bundle entry {path}: exceeds {bytes} bytes` |  |  | The regeneration error for a pristine entry larger than the configured bundle ceiling, including its header. |
 | `doctor_msg.private_dir_owner` | `private socket directory {dir} is owned by uid {owner}, not you - Fix: remove...` |  |  | ST-08. Placeholders: {dir}, {owner}. |
 | `doctor_msg.repair_failed` | `FAILED [{id}] {msg}` |  |  | A repair row that failed. Placeholders: {id}, {msg}. |
 | `doctor_msg.repair_fixed` | `FIXED [{id}] {msg}` |  |  | A repair row that fixed something. Placeholders: {id}, {msg}. |
@@ -8104,12 +8133,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.app_db_linux` | `DevSwarm/devswarm.db` |  |  | The DevSwarm app database under the config directory on Linux. |
 | `mesh_write.app_db_macos` | `Library/Application Support/DevSwarm/devswarm.db` |  |  | The DevSwarm app database under the home directory on macOS. |
 | `mesh_write.app_db_off` | `off` |  |  | Its disabling value. |
+| `mesh_write.app_harness` | `devswarm` |  |  | The harness whose `[sources]` describe the DevSwarm app database (tables and columns); the app-database readers build every SELECT from them through the harness seam. |
 | `mesh_write.app_max_exact_int` | `9007199254740991` |  |  | Integers beyond this magnitude are not exact JavaScript numbers; node:sqlite throws on one in any column it selects, so a database holding one reads as no snapshot. |
-| `mesh_write.app_prompt_column` | `initialPrompt` |  |  | The terminal column read as its length only (never its text). |
-| `mesh_write.app_table_builders` | `builders` |  |  | The app's builder (workspace) table. |
-| `mesh_write.app_table_pull_requests` | `pull_requests` |  |  | The app's pull-request table, read by the snapshot. |
-| `mesh_write.app_table_repositories` | `repositories` |  |  | The app's repository table, read by the snapshot (a failed read of any of the three makes the snapshot null, as in Node). |
-| `mesh_write.app_table_terminals` | `builder_terminals` |  |  | The app's terminal table, read by the snapshot besides `builders`. |
+| `mesh_write.app_src_builders` | `app_builders` |  |  | The source (in the app harness's `[sources]`) of the app's builder (workspace) table. |
+| `mesh_write.app_src_messages` | `app_messages` |  |  | The source of the app's workspace-message table, only schema-checked by the snapshot. |
+| `mesh_write.app_src_pull_requests` | `app_pull_requests` |  |  | The source of the app's pull-request table, read by the snapshot. |
+| `mesh_write.app_src_repositories` | `app_repositories` |  |  | The source of the app's repository table, read by the snapshot (a failed read of any of the three makes the snapshot null, as in Node). |
+| `mesh_write.app_src_terminals` | `app_terminals` |  |  | The source of the app's terminal table, read by the snapshot besides the builders; its prompt field is read as a length only. |
 | `mesh_write.app_wal_suffix` | `-wal` |  |  | Suffix of the app database's write-ahead log, part of the cache signature. |
 | `mesh_write.archive_request_marker` | `[[ANTIHALL_ARCHIVE_REQUEST]]` |  |  | Body marker of an archive-request send. |
 | `mesh_write.armed_archived_skip` | `archived-skip` |  |  | The watcherArmed word of a child whose own workspace is archived (its watcher stays silent on purpose). |
@@ -8132,7 +8162,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.channel_sibling_seen` | `sibling-seen-watermark` |  |  | The `channel` of a cursor-write failure of the caller-scoped seen watermark of a sibling partition. |
 | `mesh_write.channel_sibling_store` | `sibling-store-cursor` |  |  | The `channel` of a cursor-write failure of a sibling partition's store cursor. |
 | `mesh_write.channel_store_cursor` | `store-cursor` |  |  | The `channel` of a failed own-partition cursor move in an ack result. |
-| `mesh_write.child_repos_dir` | `.devswarm/repos` |  |  | The DevSwarm worktree layout under the home directory: a cwd below it corroborates a child workspace. |
 | `mesh_write.claude_dir` | `.claude` |  |  | The harness's directory under the home directory. |
 | `mesh_write.commondir_file` | `commondir` |  |  | The file of a linked worktree's git directory naming the common directory. |
 | `mesh_write.consumed_hash_seed_cap` | `2000` |  |  | How many of the newest already-read rows of the caller's own partition seed the duplicate check of a mesh-group read (`CONSUMED_HASH_SEED_CAP`). |
@@ -8213,6 +8242,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.field_id` | `id` |  |  | The descriptor field holding the workspace id. |
 | `mesh_write.field_inbox_path` | `inboxPath` |  |  | The descriptor field holding the NDJSON inbox path. |
 | `mesh_write.field_kind` | `kind` |  |  | Field of a triage label that holds its kind. |
+| `mesh_write.field_mailbox_handle` | `mailboxHandle` |  |  | A descriptor's recorded mailbox handle (the Orca terminal handle or chat session id of the caller that registered it). |
 | `mesh_write.field_nudge_command` | `nudgeCommand` |  |  | The descriptor field that opts a workspace in to the engine's poke (a legacy argv; never run). |
 | `mesh_write.field_owner_key` | `ownerKey` |  |  | A descriptor's owner store key (a re-home candidate when it is the legacy hash bucket). |
 | `mesh_write.field_repo_id` | `repoId` |  |  | The descriptor field that holds the DevSwarm repository id (DEVSWARM_REPO_ID). |
@@ -8285,8 +8315,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.hb_plan_hint` | `no step plan for {id} — run `~/.anti-hall/ah-engine/bin/ah-engine mesh plan s...` |  |  | The `plan.hint` of a heartbeat --step for a workspace that has no plan; `{id}` is the workspace id. The --steps example uses ANSI-C quoting ($'…', bash and zsh; not POSIX sh) so it runs as printed (#965). |
 | `mesh_write.hb_plan_no_plan` | `no-plan` |  |  | The `plan.reason` of a heartbeat --step for a workspace that has no plan. |
 | `mesh_write.hb_urgency_default` | `low` |  |  | The urgency of a heartbeat --summary broadcast when --urgency is not given. |
-| `mesh_write.hc_message_count` | `workspace, message-count` |  |  | The hivecontrol arguments of the non-destructive count of unread native messages. |
-| `mesh_write.hc_read_messages` | `workspace, read-messages` |  |  | The hivecontrol arguments of the destructive read of the native queue (it marks what it prints as read). |
 | `mesh_write.heal_attempted_key` | `daemonHealAttempted` |  |  | The result key a self-heal attempt adds. |
 | `mesh_write.heal_cooldown_flag` | `daemonHealCooldown` |  |  | The self-heal result field set while the cooldown of an earlier installer attempt has not elapsed (`daemonHealCooldown`). |
 | `mesh_write.heal_cooldown_key` | `daemonHealCooldown` |  |  | The result key a self-heal cooldown adds. |
@@ -8334,6 +8362,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.id_lock_stale_ms` | `900000` |  |  | A lock older than this is taken over whoever holds it (Node's LOCK_STALE_MS, 15 minutes). |
 | `mesh_write.id_lock_step_ms` | `25` |  |  | Pause between those retries, in milliseconds (Node: 25). |
 | `mesh_write.id_mismatch_warning` | `⚠️ anti-hall · devswarm: addressing id "{id}" but this workspace's real DEVSW...` |  |  | The stderr warning of warnIdMismatch: a child workspace addressing an id other than its own builder id; `{id}` is the addressed id, `{env_id}` its builder id. |
+| `mesh_write.identity_repo` | `repo_id` |  |  | The uniform identity field naming the caller's host repository; a descriptor a pull writes records it. |
+| `mesh_write.identity_workspace` | `workspace_id` |  |  | The uniform identity field (the harness file's [identity]) naming the caller's host workspace: a pull's descriptor session falls back to it, and a sender carrying one other than the identity it declares is an agent (T-119 #1106). |
 | `mesh_write.inbox_positionals` | `3` |  |  | The words of `inbox <sub> <id>` that mean something (the command, the subcommand, the id); any further word is ignored, as Node ignores it. |
 | `mesh_write.inbox_read_limit` | `2000` |  |  | DEFAULT_INBOX_READ_LIMIT: the most unread rows one read-primary returns; a larger backlog is truncated by Node's per-source cap, which the engine leaves to Node. |
 | `mesh_write.inbox_self_id_subs` | `10 items` |  |  | The `inbox` subcommands that take a workspace id and read the calling session's own when none is given. |
@@ -8503,6 +8533,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.msg_pull_count_failed` | `message-count failed` |  |  | What `inbox pull` reports when the message count failed without saying why. |
 | `mesh_write.msg_pull_ensure_failed` | `the workspace registration could not be written` |  |  | What `inbox pull` reports when the ensure's writes failed and the pull was skipped. |
 | `mesh_write.msg_pull_lock_held` | `another pull holds the lock` |  |  | What `inbox pull` reports when another pull holds the workspace's pull lock. |
+| `mesh_write.msg_pull_mailbox_mismatch` | `pull refused: the caller's mailbox does not match the mailbox handle recorded...` |  |  | The refusal of an Orca pull whose caller's mailbox or workspace id is not the mailbox handle recorded in the target descriptor at register time; {id} is the target. |
 | `mesh_write.msg_pull_no_descriptor` | `no descriptor for workspace {id}` |  |  | What `inbox pull` reports when the descriptor is gone once the lock is held. Placeholder: {id} (JSON-quoted). |
 | `mesh_write.msg_pull_read_failed` | `read-messages failed` |  |  | What `inbox pull` reports when the native read failed without saying why. |
 | `mesh_write.msg_pull_replay_failed` | `WAL replay failed (batch kept pending, no new native read)` |  |  | What `inbox pull` reports when a pending delivery-log batch could not be replayed (nothing further is read). |
@@ -8550,6 +8581,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.msg_wal_unreadable` | `delivery WAL unreadable ({code}): {wal}` |  |  | The text of a pull whose delivery log cannot be read; `{code}` is the error code and `{wal}` the log. |
 | `mesh_write.mtype_broadcast` | `broadcast` |  |  | The `mtype` of a broadcast (also `send --type broadcast`). |
 | `mesh_write.mtype_direct` | `direct` |  |  | The `mtype` of a direct message. |
+| `mesh_write.native_harness` | `orca` |  |  | The harness whose pulls read a native mailbox bound to the caller (the one `native_message_op` binds and a pull refuses a foreign mailbox for). |
 | `mesh_write.ndjson_created_field` | `createdAt` |  |  | The field of an NDJSON line that carries its creation time (second choice, the native pull shape). |
 | `mesh_write.ndjson_from_field` | `fromBranch` |  |  | The NDJSON line's sender field. |
 | `mesh_write.ndjson_hash_field` | `_h` |  |  | The field of an NDJSON inbox line that carries the content hash of a natively drained message. |
@@ -8565,6 +8597,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.on_native` | `native` |  |  | On-mode result: the engine answered the call itself. |
 | `mesh_write.op_broadcast` | `bc` |  |  | The `k` of a read-receipt op that moves the reader's broadcast cursor to the seq of the last broadcast the read listed (GH #845; never back, never past it). |
 | `mesh_write.op_broadcast_version` | `1` |  |  | The `opv` of a broadcast read-receipt op (GH #845 contract §6): its format version, so a later format can be told apart. |
+| `mesh_write.op_msg_count` | `msg.count` |  |  | The harness op of the non-destructive count of unread native messages (its argv and timeout are the harness file's, engine/defaults/harness/<name>.toml). |
+| `mesh_write.op_msg_peek` | `msg.peek` |  |  | The harness op of the ONE bounded read of the native queue in a pull (its argv and timeout are the harness file's); its raw bytes are logged durably before they are parsed, as for a destructive read. |
 | `mesh_write.op_nd` | `nd` |  |  | The `k` of a read-receipt op that moves the NDJSON inbox cursor (Node's). |
 | `mesh_write.op_own` | `own` |  |  | The `k` of a read-receipt op that moves the caller's own partition cursor. |
 | `mesh_write.op_sibling` | `sibling` |  |  | The `k` of a read-receipt op that moves a sibling partition's cursor (Node's). |
@@ -8610,7 +8644,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.pull_file_prefix` | `pull-` |  |  | The prefix of a pull's lock file and delivery log (`pull-<id>.lock`, `pull-<id>.ndjson`). |
 | `mesh_write.pull_lock_stale_ms` | `60000` |  |  | A pull lock older than this, whose holder is not a live process, is taken over. A live holder is never taken over. |
 | `mesh_write.pull_lock_step_ms` | `5` |  |  | The pause between the two create attempts of a pull lock acquire. |
-| `mesh_write.pull_read_timeout_ms` | `10000` |  |  | How long the ONE bounded `hivecontrol workspace read-messages` of a pull may run. |
 | `mesh_write.pull_timeout_re` | `(?i)request timeout\|timed out\|ETIMEDOUT` |  |  | Case-insensitive regular expression: a failed message-count whose error matches it is a native timeout (the app did not answer), reported as `nativeTimeout`. |
 | `mesh_write.pull_wal_kind` | `pull` |  |  | The delivery-log kind of the child pull (the file is `wal/<kind>-<id>.ndjson`). |
 | `mesh_write.quiet_broadcast` | `(broadcast)` |  |  | The {to} of a broadcast in the quiet line. |
@@ -8689,6 +8722,11 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.result_refused` | `refused` |  |  | Log result of a call the verb refused itself. |
 | `mesh_write.retire_pin_age_ms` | `60000` |  |  | A foreign reader row must be this old before an ack looks for proof that its process ended (RETIRE_PIN_AGE_MS). |
 | `mesh_write.retired_verbs` | `1 entries` |  |  | Verbs of the old Node CLI that moved, by verb word, with what to run instead. A verb word in this table is refused with `retired-verb` and the text naming its replacement; a word that is in neither this table nor the CLI is refused with `unsupported-verb`. |
+| `mesh_write.roles_guarded_env` | `ANTIHALL_HARNESS, DISABLE_ANTIHALL_*, ORCA_*, ANTIHALL_ROLE_GUARD` |  |  | Variables an engine call under a harness with `owner_agent_lock` may not assign or unset inline (`NAME=x ah-engine ...`, `export`, `env`, `unset`, `env -u`): a name, or a prefix ending in `*`. They steer harness detection, the role lookup and the role guard itself, so an agent that sets them could forge a Primary. |
+| `mesh_write.roles_json_flag` | `--json` |  |  | The output flag the command line strips before the store reader takes its id word; the self-only check strips it the same way. |
+| `mesh_write.roles_msg_agent_owner_lock` | `{verb} is an owner-level verb: under this harness every agent caller is refus...` |  |  | The refusal of an owner-level engine verb to an agent caller of a harness that locks owner verbs against agents (`[role] owner_agent_lock`, Orca) until a non-spoofable Primary proof exists; {verb} is filled in. The owner runs it from a plain terminal. |
+| `mesh_write.roles_msg_env_refused` | `refused: this engine call assigns or unsets {name}, which steers harness dete...` |  |  | The refusal of an engine call that assigns or unsets a guarded variable (`roles_guarded_env`); {name} is the variable. |
+| `mesh_write.roles_self_positional` | `1 entries` |  |  | Per self-only engine verb: the mesh words that take a workspace id as a bare word, and its place among the words after the verb (a flag and its value do not count; 0 is the mesh word itself). A workspace child may only name itself there, as for roles.self_flags. `read` is both the store reader's word and a mesh verb; `inbox`, `plan` and `scope` take a subcommand first, so their id is the third word. |
 | `mesh_write.roster_children_args` | `workspace, list, children` |  |  | The hivecontrol arguments roster uses to list the native children (LIST_CHILDREN). |
 | `mesh_write.roster_children_key` | `children` |  |  | The wrapper key of a `hivecontrol workspace list` answer that is an object rather than a bare array. |
 | `mesh_write.roster_flag_all` | `all` |  |  | The roster flag that includes archived rows in the text rendering. |
@@ -8848,7 +8886,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `mesh_write.hb_app_override_keys` | `ANTIHALL_DEVSWARM_APP_DB, ANTIHALL_DEVSWARM_APP_DB_CACHE_MS` |  |  | The environment variables that move the app database or its cache time; they are removed for the first-claim ownership read, so a caller cannot point ground truth at a database it wrote. |
-| `mesh_write.hb_app_repos_rel` | `.devswarm/repos` |  |  | The DevSwarm app's worktree tree under the home; a cwd inside it corroborates a child workspace. |
 | `mesh_write.hb_attempt_summary_cap` | `120` |  |  | How many UTF-16 units of a dropped summary an attempt record keeps. |
 | `mesh_write.hb_attempt_trim_over` | `100` |  |  | An attempt-record file with more lines than this is trimmed. |
 | `mesh_write.hb_attempt_trim_to` | `50` |  |  | How many of the newest lines a trimmed attempt-record file keeps. |
@@ -9205,15 +9242,26 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `script.write_why_path` | `path outside the allowed shape` |  |  | Refusal reason of a scripted write whose path is absolute, outside the write root, too long, or has an empty, `.` or `..` part. |
 | `script.write_why_size` | `text over the size cap` |  |  | Refusal reason of a scripted write whose text is over script.write_max_bytes. |
 
+### script_shared.toml / doctor_msg
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `doctor_msg.head_stale_lib` | `Script overrides` |  |  | Heading of the doctor section on owner override lib files the engine skips. |
+| `doctor_msg.stale_lib` | `{path} is skipped: the plugin merged that module into its shipped lib files. ...` |  |  | An owner override lib file is named after a module the plugin merged into its shipped lib files, so the engine skips it. Placeholders: {path}, {shipped}. |
+
 ### script_shared.toml / script
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `script.lib_section_close` | ` ====` |  |  | End of the marker line that opens a merged module inside a shipped lib file. |
+| `script.lib_section_open` | `// ==== ` |  |  | Start of the marker line that opens a merged module inside a shipped lib file (`// ==== 55-command-parts ====`); the name after it is the file the module used to be, so an owner override of that name is stale. |
 | `script.module_entry` | `typeof {entry} === 'function' ? {entry} : undefined` |  |  | What the check of a shared include's own name evaluates through that include's evaluator: the include's entry function (placeholder {entry}, script.entry). |
+| `script.module_parts` | `1 entries` |  |  | Further scripts of the logic directory appended to the source of a shared include (`script.shared_includes`), by the include's name, in order: one module split over several files, all in the same scope. A listed script that does not exist makes the include's checks unavailable. |
 | `script.module_scope` | `(function () {\n{source}\n;return function (__src) { return eval(__src); };\n...` |  |  | How a shared include (`script.shared_includes`) is compiled into a worker interpreter: its source as the body of a function that returns an evaluator, so its declarations stay private to the module and a check's body evaluated through the evaluator sees them. Placeholder: {source}. |
 | `script.modules_global` | `__ah_modules` |  |  | Global object in which each worker interpreter keeps the evaluators of its shared includes, by script name. |
 | `script.msg_config_regex_invalid` | `settings pattern {key} does not compile: {error}` |  |  | Event-log note when a regular expression read from the settings does not compile (the call that used it takes its safe answer). Placeholders: {key} (the settings key, or the pattern text), {error}. |
 | `script.msg_no_evaluator` | `{module}: the shared include defines no evaluator` |  |  | Reason logged when a shared include (script.shared_includes) does not evaluate to its evaluator function. Placeholder: {module}. |
+| `script.msg_stale_lib` | `override lib file(s) {files} skipped: the plugin merged those modules into it...` |  |  | Event-log detail (code script_stale_lib_override) when the owner's override directory holds lib files named after a module the plugin merged into its shipped lib files: the engine skips them, because evaluated beside the merged shipped lib files they would redeclare their top-level names and make every scripted check defer. Placeholders: {files}, {shipped}. |
 | `script.shared_includes` | `command, git` |  |  | Scripts, among those named in `script.includes` (and checks of the same name), that are compiled ONCE per worker interpreter instead of once per check built on them. Each is evaluated as the body of one function (`script.module_scope`); a check built on it evaluates its own files inside that scope (so it sees every declaration of the include with live bindings, as when the include was spliced in front of it) and the check of the same name answers from the include's own entry. Before this, command.js (231 KB) was compiled into each of the five checks that build on it plus the command check, and git.js (157 KB) into git-audit plus the git check, in each of the worker interpreters, and every reload after the memory limit unloaded one compiled it again. A script is listed here only if it keeps no per-check state other than what a call sets and clears itself (command.js `cmdBegin`/`cmdEnd`, git.js its per-call state). |
 
 ### mcp_reaper.toml / env
@@ -10842,7 +10890,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `agent_tracker.limits` | `65 entries` |  |  | Bounds and thresholds of one tick (milliseconds unless the name says otherwise). active_window_ms: a transcript untouched this long is not tracked. undelivered_ms: a flag the nudge loop owns that has had no reminder, no delivery and no open nudge for this long is delivered by the plain reminder route anyway and counted `compliance{outcome=undeliverable}` (no signal may be silenced by an exemption indefinitely). max_agents: most agents followed (newest first). first_read_bytes: how much of the end of a transcript is read the first time it is seen (its totals then count from there). read_max_bytes: most read from one transcript per tick. hung_ms: a running agent with no activity this long is hung; hung_pending_ms: the same while a tool call is still unanswered (a long build or wait is legitimate). loop_window: how many recent tool calls are compared; loop_repeats: identical calls in that window that make a loop; loop_edit_repeats: the same for edits of one file; loop_span_ms: the repeats must fall within this much time of the newest one (the same poll every few minutes is not a loop); error_window, error_repeats: the same for an identical error text. waste_window_ms: the window tokens and progress are compared over; waste_min_span_ms: the least history needed before it is judged; waste_min_tokens: tokens spent in the window below which nothing is wasted; waste_max_progress: progress units in that window at or below which the spend is waste; cache_read_pct: how much a cache-read token counts toward the spend, in percent. drift_min_events: edits and commands seen under the current step before drift is judged; drift_max_overlap_pct: the share of the step's words the recent work may share before it is drift; drift_min_step_words, drift_min_word_len: how small a step or a word is too small to judge; work_words_max: how many recent work words are kept. heartbeat_stale_ms: a running agent heartbeat older than this is stale (the Node watchdog default). monitor_min_bg: background tasks (live subagents, meaning running ones and idle ones still holding an open task, plus running background shells) a main session needs before a missing wake path is reported (default 1: with no live child or agent there is nothing to wake it for, so the re-arm line stays silent and the tick counts monitor_nag_suppressed; 0 = every live main session must have its watcher, busy or not); monitor_grace_ms: a session seen this recently is not yet reported (the harness is still starting its watcher); bg_bash_ms: how long a background shell command counts as running. confirm_ticks: ticks a signal must stay up before its first reminder. outcome_timeout_ms: a reminded signal still up after this is recorded as not recovered. fp_min_progress: progress that makes a cleared, un-reminded flag a false positive. samples_max: samples kept per agent. files_max: distinct edited files remembered per agent. series_every_ms: how often an agent's series sample is written to the telemetry store and the series file. series_retention_ms, series_max_bytes: age and size cut of the series file. day_retention: days of daily totals kept. state_max_bytes: a state file bigger than this is discarded (it is only a cache). delivered_max: delivered rows read per tick. text_cap: characters kept of a command, a step or an evidence line. claude_cli_timeout_ms: bound of one `claude` subprocess. probe_ttl_ms: how long a cached capability probe is trusted when the version did not change. cli_list_ttl_ms: how long the host's session listing (`claude agents --json`, one heavy process) is trusted before it is asked again; between listings each agent keeps the host state and gone flag of the last one, and a listing is also taken at once when a main or workspace agent appears that the last listing did not see. stale_lock_ms: a wake-watch lock older than this does not count as armed (the DevSwarm wake-watch rule). queue_keep_ms: a fully delivered queue file is removed after this. idle_open_ms: a subagent or workspace that finished its turn with a task still open and has been silent this long is idle with open work (the wake signal idle_open_task). exit_keep_ms: how long an ended background shell task stays reported by the signal watched_exit. max_codex: most Codex sessions followed (newest first, on top of max_agents). codex_days: how many of the newest day directories of the Codex tree are looked at. codex_running_ms: a Codex rollout written to this recently is running, an older one waits (Codex has no process registry to join). codex_first_line_max: most bytes read of a rollout's first line (its session metadata). rollout_stamp_len: characters of the timestamp and dash between the prefix and the session id in a rollout file name. done_keep_ms: how long a finished agent (state done) stays in the status list after its last output; live agents always show. headless_head_bytes: how much of the start of a transcript is read to find its entrypoint. pid_start_slack_ms: a registered process that started later than its session plus this is a reused pid, not that session. codex_done_after_ms: a one-shot Codex run (`codex exec`) with no output for this long is done even without a terminal record. codex_stale_after_ms: any Codex rollout with no output for this long is done (an interactive session idle that long is over). codex_tail_bytes: how much of the end of a rollout is read to find whether its last turn ended. dead_idle_ms: a subagent, teammate or session with no live process, silent this long, whose parent session is not live either, is dead (one whose transcript or project directory is gone is dead at once). owner_active_ms: a main or workspace session whose owner sent a message this recently is healthy (the token-waste signal stays down; agents.nudgeOwnerActive). drift_once_per_step: 1 = the drift reminder is sent once per declared step (a cleared and re-raised flag on the same step text is not reminded again), 0 = every raise. drift_min_hits: shared words between the step (plus its task description) and the recent work that already count as on-step. stop_resume_ms: a child once seen stopped (an answered TaskStop, a terminal notice) stays stopped after that stop leaves the launching transcript's tail window; output it writes more than this long after the stop resumes it (#972). idle_cover_ms: a teammate idle between turns covers the open task it owns only this long after its last output; idler than that it no longer counts as attended, so a task parked on an agent that went quiet reaches the no-stop and pair rules again (the tracker keeps following it up to active_window_ms). |
 | `agent_tracker.live_plan` | `2 entries` |  |  | The live facts of a DevSwarm workspace's work that the roster shows beside its plan (the plan is the workspace's own `heartbeat --step` report and goes stale). dir: the folder under the tracker's directory holding one file per workspace (task-list completions, commits, pushes, merges and deploys, when it last shipped); stale_ms: how far after the plan's last report a commit, push, merge or deploy must be before the roster says the plan is behind. |
 | `agent_tracker.meta` | `7 entries` |  |  | Field names of a subagent's meta file (the host's format). task_kind and teammate: a subagent whose task_kind field equals teammate is an in-process teammate of an agent team; name: its team name for it; description: the task description the launcher gave it (a stop of the teammate is answered with this text); team: the team; finished: true once the host recorded the agent as finished; tool_use_id: the tool call id of the launch that started it (the spawn cap releases that launch's reservation when the child shows). |
-| `agent_tracker.native_wake` | `7 entries` |  |  | The native wake of an idle DevSwarm workspace (`workspace reactivate-child`, run after a mesh send to the workspace and by `agents send`; switched with agents.wakeWatch). idle_ms: how long a running-looking workspace must have been silent before it is woken (one that ended its turn is woken at once); cooldown_ms: the least gap between two wakes of one workspace; timeout_ms: the bound of each hivecontrol call; text_cap: characters of a preview or an error kept; dir: the folder (under the tracker's base) holding each workspace's last-wake stamp. info_args: the hivecontrol arguments that read the workspace (its branch), before the workspace id. reactivate_args: the hivecontrol arguments that queue the wake prompt, before the branch and the prompt. |
+| `agent_tracker.native_wake` | `4 entries` |  |  | The native wake of an idle DevSwarm workspace (`workspace reactivate-child`, run after a mesh send to the workspace and by `agents send`; switched with agents.wakeWatch). idle_ms: how long a running-looking workspace must have been silent before it is woken (one that ended its turn is woken at once); cooldown_ms: the least gap between two wakes of one workspace; text_cap: characters of a preview or an error kept; dir: the folder (under the tracker's base) holding each workspace's last-wake stamp. The two steps are the harness ops native_wake_op_info and native_wake_op_wake (their argv is the harness file's). |
+| `agent_tracker.native_wake_branch_field` | `branch` |  |  | The uniform workspace-record field (plan §4) the wake reads from the `workspace.info` answer; the harness file's [record] maps the host's own field onto it. |
+| `agent_tracker.native_wake_op_info` | `workspace.info` |  |  | The harness op that reads the workspace record (its branch) before a native wake (T-119 #1106; argv in engine/defaults/harness/<name>.toml). |
+| `agent_tracker.native_wake_op_wake` | `workspace.wake` |  |  | The harness op that queues the wake prompt in an idle workspace (DevSwarm: `workspace reactivate-child <branch> <prompt>`). |
 | `agent_tracker.native_wake_skip_primary` | `primary-seat` |  |  | The `reason` label of native_wake_skipped for a Primary seat: it is the parent session, not a hivecontrol workspace, so there is no workspace to reactivate and `workspace info` would only answer "Workspace not found for branch" (#900). |
 | `agent_tracker.no_work` | `5 entries` |  |  | The no_work signal requires a valid transcript scanned from its start through its current end. Partial, truncated or unread scans are unknown and never notify. Rescue wrappers (agent type or Codex job id in a result) are excluded because their work happens elsewhere. max_tools controls the threshold. |
 | `agent_tracker.no_work_states` | `4 entries` |  |  | No-work evidence states in agents status: unknown means incomplete scan, excluded a Codex-rescue wrapper, no_work a proven empty finished child, clear otherwise. |
@@ -11067,6 +11118,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_act.hc_guard_roots` | `{temp}, /tmp, /private/tmp, /var/folders, {home}/.anti-hall/work` |  |  | Scratch directories a stub hivecontrol may live in while the guard is active (a real DevSwarm install is never there). `{temp}` is the system temp dir, `{home}/x` is under the home directory. Symlinks are followed before the check. |
 | `devswarm_act.hc_guard_stub_env` | `AH_HC_STUB_DIR` |  |  | The variable a test harness sets (a colon-separated list of directories) to name where its stub hivecontrol lives; with the guard active only a hivecontrol inside such a directory, or inside a root of hc_guard_roots, may run. |
 | `devswarm_act.hc_timeout_ms` | `60000` |  |  | Wall-clock bound of one hivecontrol call; on expiry only the engine's own child is killed. |
+| `devswarm_act.host_ops` | `8 entries` |  |  | The harness op (engine/defaults/harness/<name>.toml, T-119 #1106) each action runs through, by hivecontrol verb of the decision's argv (and `poke` for the poke kind). The decision argv is bound to that op's argv template; the harness renders, admits (engine safety table harness_ops.toml, trust gate) and runs it. A verb with no entry runs nothing (unavailable). |
 | `devswarm_act.id_verbs` | `archive, delete` |  |  | Verbs that default to the CURRENT workspace when no id is given, so an explicit non-empty id (never starting with `-`) is mandatory. |
 | `devswarm_act.interactive_caller` | `interactive` |  |  | The only value of ANTIHALL_CALLER (besides unset) under which a delete may run (Node: assertInteractiveCaller). |
 | `devswarm_act.ledger_file` | `dsact.ledger` |  |  | The action ledger (NDJSON, append-only) in the engine state directory: one `started` line before a spawn, one `finished` line after. A key that is started or done is never run again. |
@@ -11267,7 +11319,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_wire.role_matrix` | `51 entries` |  |  | Which roles may run each verb (the permission matrix). Reads are open to every role; the verbs that act (including skip, which switches a guard off, and the notice verb, whose --post is an act) are for the main session only. |
 | `devswarm_wire.role_words` | `main, child, subagent, codex` |  |  | The roles a caller can have, in this order: main (the interactive main session), child (a DevSwarm workspace child), subagent (a spawned agent or any automated caller), codex (a Codex session). |
 | `devswarm_wire.session_flag` | `--session` |  |  | The flag that names the session an advisory is for. |
-| `devswarm_wire.sql_last_selected` | `SELECT {col} FROM {table} WHERE {id} = ?1` |  |  | The statement that reads when a workspace was last selected in the app. {col} {table} {id} are the column, table and id column names. |
 | `devswarm_wire.state_ignore_contains` | `mesh_write.tmp_suffix` |  |  | Name fragments in the watched state directories that are not hints for a reconcile (each key is a setting that names the fragment). A writer stages a file as `<name>.json.tmp.<pid>` and renames it; the rename is the event, the staged name is noise (Node's heartbeat and plan writers made several hints per write). |
 | `devswarm_wire.state_ignore_prefixes` | `mesh_write.ingest_beat_prefix` |  |  | File-name prefixes in the watched state directories that are not hints for a reconcile (each key is a setting that names the prefix). The ingest daemons' heartbeats (ingest-*.json, written every ~2 s) are never a reconcile input; without this they drove most reconciles. |
 | `devswarm_wire.store_poll_ms` | `500` |  | ms | How often the held connection of each active mesh store, and of the app database, is asked `PRAGMA data_version` (it changes when another process commits). This replaces watching the SQLite files, which a reader's own open touches. |
@@ -11343,6 +11394,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_sup.as_c_number` | `number` |  |  | The pull request number column. |
 | `devswarm_sup.as_c_panel_status` | `panelStatus` |  |  | The terminal panel status column. |
 | `devswarm_sup.as_c_path` | `path` |  |  | The repository path column. |
+| `devswarm_sup.as_c_prompt` | `initialPrompt` |  |  | The logical initial prompt field whose length is exposed as as_prompt_len. |
 | `devswarm_sup.as_c_pull_request_id` | `pullRequestId` |  |  | The builder's pull request id column. |
 | `devswarm_sup.as_c_rank` | `rank` |  |  | The builder rank column. |
 | `devswarm_sup.as_c_repository_id` | `repositoryId` |  |  | The repository id column. |
@@ -11381,9 +11433,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_sup.as_markers_app` | `devswarm-app, devswarm-app-deleted, devswarm-ui-sync` |  |  | The `archivedBy` values that mark a marker as written from the app's own state (those the app showing open again may retire). |
 | `devswarm_sup.as_missing_table` | ` (table)` |  |  | The text added to a table name when the app database has no such table (the snapshot's `missing` list). |
 | `devswarm_sup.as_msg_archived_dir` | `archived path is not a real directory` |  |  | Why a marker was not written: the archived directory is a link or a file. |
-| `devswarm_sup.as_msg_cols` | `repositoryId, toBranch, createdAt` |  |  | The app message columns the gap report reads. |
+| `devswarm_sup.as_msg_cols` | `repositoryId, toBranch, createdAt` |  |  | The app message fields the gap report reads, in this order: the repository, the target branch and the creation time (the field the read window [since, until) applies to). |
 | `devswarm_sup.as_msg_retired_dir` | `retired dir is not a real directory` |  |  | Why a marker was not retired: the retired directory is a link or a file. |
-| `devswarm_sup.as_msg_table` | `workspace_messages` |  |  | The app's message table (read for timestamps and branches only). |
 | `devswarm_sup.as_native_like` | `native:%` |  |  | The hash pattern of the app messages the ingest stored. |
 | `devswarm_sup.as_pr_word` | `PR` |  |  | The word that starts a finish signal. |
 | `devswarm_sup.as_primary_type` | `primary` |  |  | The builder type of the Primary checkout. |
@@ -12264,6 +12315,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_cli.msg_regprim_child` | `register-primary refused: {worktree} is a DevSwarm CHILD workspace, not the p...` |  |  | The refusal to register a child workspace; {worktree} is the path as JSON. |
 | `devswarm_cli.msg_regprim_conflict` | `register-primary refused: worktree {worktree} already has a LIVE Primary row ...` |  |  | The refusal to register over a live Primary session; {worktree}, {id} and {session} are JSON strings. |
 | `devswarm_cli.msg_regprim_no_worktree` | `register-primary must run inside a git worktree (or pass --worktree <path>)` |  |  | The refusal outside a git worktree without --worktree. |
+| `devswarm_cli.msg_regprim_unresolved` | `register-primary refused: the caller's role could not be resolved by its harn...` |  |  | The refusal of register-primary when the serving harness could not resolve the caller's role (never a Primary on a guess). |
 | `devswarm_cli.msg_respawn_not_primary` | `respawn runs only from the session that holds the Primary seat (seat: {seat})` |  |  | The refusal of respawn from a session that does not hold the Primary seat. {seat}. |
 | `devswarm_cli.msg_respawn_usage` | `usage: ah-engine mesh respawn <id> [--dry-run]` |  |  | The refusal of respawn without a safe id. |
 | `devswarm_cli.msg_roster_native_dropped` | `dropped {count} native child(ren) whose repositoryId did not match this repo ...` |  |  | The warning when native children of another repository are dropped from the roster: {count}. |
@@ -12417,12 +12469,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_cli.reason_not_primary_checkout` | `not-primary-checkout` |  |  | The reason a takeover is refused outside the Primary checkout. |
 | `devswarm_cli.reason_primary_unregistered` | `primary-unregistered` |  |  | The reason word of that refusal. |
 | `devswarm_cli.reason_reserved_id` | `reserved-id-token` |  |  | The `reason` of a registration refused because the id carries a reserved token. |
+| `devswarm_cli.reason_role_unresolved` | `role-unresolved` |  |  | The reason register-primary is refused for an unresolved role. |
 | `devswarm_cli.reason_send_no_primary_worktree` | `no-primary-worktree` |  |  | The reason `send --to-primary` refuses when the working directory is in no resolvable git worktree. |
 | `devswarm_cli.reason_unregistered_recipient` | `unregistered-recipient` |  |  | The reason word of that refusal. |
 | `devswarm_cli.recovery_op` | `archive` |  |  | The `op` the recovery marker of an archive names. |
 | `devswarm_cli.reg_retire_fields` | `retiredDuplicates, forwardedMessages, leftDuplicates, pendingDuplicates` |  |  | The fields a registration adds when it folded other registry rows of the same worktree into its id: the retired ids, the forwarded message count, the rows left (descriptor-backed), the rows not done this pass. |
 | `devswarm_cli.regprim_builder_env` | `DEVSWARM_BUILDER_ID` |  |  | The variable that names a child's own builder id; register-primary falls back to it for the session. |
-| `devswarm_cli.regprim_child_env` | `DEVSWARM_SOURCE_BRANCH` |  |  | The variable DevSwarm sets only on a child workspace. |
 | `devswarm_cli.relay_head_comma` | `, ` |  |  | The header words between the sequence number and the byte count. |
 | `devswarm_cli.relay_head_end` | ` bytes\n\n` |  |  | The end of the provenance header: the byte count's unit and the blank line before the body. |
 | `devswarm_cli.relay_head_from` | `relayed from ` |  |  | The start of the provenance header a relayed message carries; the original sender follows. |
@@ -12691,8 +12743,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_cli.skip_file` | `skip.json` |  |  | The skip file under the anti-hall directory (read by every guard's skip check). |
 | `devswarm_cli.skip_ms_per_min` | `60000` |  |  | Milliseconds in a minute (a skip's expiry is the clock plus ttl minutes). |
 | `devswarm_cli.sp_ahead_suffix` | ` (it also has {ahead} local {commits} not on {remote}, so it cannot be fast-f...` |  |  | The stale-branch line's tail when the branch also has local commits. {ahead} {commits} {remote}. |
-| `devswarm_cli.sp_appdb_builders` | `SELECT branchName, repositoryId, worktreePath FROM builders` |  |  | The app-database query of the workspaces (branch, repository, worktree). |
-| `devswarm_cli.sp_appdb_repos` | `SELECT id, path FROM repositories` |  |  | The app-database query of the repositories (id, path). |
 | `devswarm_cli.sp_aside_infix` | `.pre-wt-` |  |  | The infix of the directory a pre-copied submodule path is moved aside to (pid and time follow). |
 | `devswarm_cli.sp_base_timeout_ms` | `10000` |  |  | Timeout of reading the new worktree's starting commit for its plan. |
 | `devswarm_cli.sp_checked_out_dirty` | ` ({def} is checked out at {at} with local changes, so it was not updated)` |  |  | The stale-branch line's tail when the default branch is checked out with local changes. {def} {at}. |
@@ -12709,7 +12759,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_cli.sp_echo_head` | `git worktree add` |  |  | The command the create output echoes before a submodule worktree add (the fatal line that follows it belongs to that add). |
 | `devswarm_cli.sp_env_default_sources` | `DEVSWARM_DEFAULT_BRANCH, DEVSWARM_SOURCE_BRANCH` |  |  | The variables hivecontrol reads, in order, for the source branch outside DevSwarm when no source is given. |
 | `devswarm_cli.sp_env_launch_wait` | `ANTIHALL_DEVSWARM_SPAWN_LAUNCH_WAIT_MS` |  |  | The variable that sets how long a spawn waits for evidence that the child's session started (ms; 0 = one immediate check). |
-| `devswarm_cli.sp_env_repo_id` | `DEVSWARM_REPO_ID` |  |  | The variable DevSwarm sets inside a workspace: the create then branches from the caller's current branch when no source is given. |
 | `devswarm_cli.sp_err_add_failed` | `worktree add failed` |  |  | The repair error when git gave no text. |
 | `devswarm_cli.sp_err_branch_elsewhere` | `branch {branch} is checked out in another worktree` |  |  | The repair error when the branch is checked out in another worktree. {branch}. |
 | `devswarm_cli.sp_err_pinned_missing` | `pinned commit {sha} is missing from the local submodule clone and could not b...` |  |  | The repair error when the pinned commit cannot be fetched. {sha} {error}. |
@@ -12980,12 +13029,16 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `devswarm_ingest.absorbed_suffix` | `.absorbed` |  |  | The suffix a spill file gets once it is back in the WAL (kept, never deleted). |
+| `devswarm_ingest.arg_interval` | `interval` |  |  | The placeholder of msg.watch that carries interval_sec. |
+| `devswarm_ingest.arg_timeout` | `timeout` |  |  | The placeholder of msg.watch that carries the -t of the call (set_timeout_sec). |
 | `devswarm_ingest.backoff_base_ms` | `2000` |  | ms | The base of both backoff ladders: a transient failure waits base x 2^(n-1), a configuration failure base x the n-th step. |
 | `devswarm_ingest.backoff_shift_max` | `30` |  |  | The largest doubling exponent of a transient failure's backoff, before transient_cap_ms. |
 | `devswarm_ingest.beat_every_ms` | `30000` |  | ms | While the drain waits, how often it re-stamps its lock and heartbeat (consumers judge a daemon dead after 3 minutes). |
 | `devswarm_ingest.body_key` | `message` |  |  | The message field that holds its text. |
 | `devswarm_ingest.branch_dir_from` | `/` |  |  | The character of a native message's branch name that DevSwarm turns into `branch_dir_to` in the workspace's checkout directory name (`fix/foo` is checked out as `fix-foo`). |
 | `devswarm_ingest.branch_dir_to` | `-` |  |  | What `branch_dir_from` becomes in a checkout directory name. |
+| `devswarm_ingest.caller_kind` | `ingest` |  |  | The automatic kind the drain calls msg.watch as: harness_ops.toml lists it in that op's `auto`. Not a dsact kind (devswarm_act.automatic_kinds does not list it). |
+| `devswarm_ingest.code_refused` | `EREFUSED` |  |  | The error code of a monitor call the harness seam refused before any process started (an untrusted harness file, no harness serving the drain, a host too old): a configuration fault. |
 | `devswarm_ingest.code_timeout` | `ETIMEDOUT` |  |  | The error code of a monitor call the engine killed at its hard limit. |
 | `devswarm_ingest.container_keys` | `messages, data` |  |  | The object keys that hold a batch's message list, tried in order. |
 | `devswarm_ingest.created_key` | `createdAt` |  |  | The message field that holds its creation time. |
@@ -12995,6 +13048,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.dir_quarantine` | `quarantine` |  |  | Where a batch of no known shape is preserved, relative to the DevSwarm state directory. |
 | `devswarm_ingest.dir_wal` | `wal` |  |  | The delivery write-ahead log directory, relative to the DevSwarm state directory. |
 | `devswarm_ingest.dir_wal_spill` | `wal-spill` |  |  | Where bytes go when the WAL is not writable, relative to the DevSwarm state directory. |
+| `devswarm_ingest.direct_sender_key` | `from` |  |  | The normalized harness message field that carries a sender identity directly. |
 | `devswarm_ingest.discover_max_age_ms` | `900000` |  | ms | A Node ingest heartbeat written within this long names a project the Node daemon serves, so the engine serves it after the cutover. |
 | `devswarm_ingest.discover_ms` | `60000` |  | ms | How often the engine looks for projects it does not drain yet. |
 | `devswarm_ingest.done_body_prefix` | `DONE:` |  |  | The start of an auto done notice body (`DONE: <branch> ...`); the word after it names the sender's branch, for rows written before the ingest stamped a sender. |
@@ -13006,20 +13060,17 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.drop_reason_primary_id` | `primary-id-error` |  |  | The drop reason when the Primary's workspace id could not be derived (detail: the resolver's code). |
 | `devswarm_ingest.drop_reason_unregistered` | `not-registered` |  |  | The drop reason for a project no workspace descriptor names while devswarm_ingest.require_registered is on (detail: its repo key). |
 | `devswarm_ingest.entry_rand_len` | `8` |  |  | How many random base-36 characters end a WAL entry id (`<time>-<pid>-<seq>-<random>`). |
-| `devswarm_ingest.env_hivecontrol` | `ANTIHALL_DEVSWARM_HIVECONTROL` |  |  | The environment variable that names the hivecontrol executable (the installer baked it into the unit; the engine reads it too). |
 | `devswarm_ingest.env_path` | `PATH` |  |  | The environment variable the heartbeat records the daemon's PATH from. |
-| `devswarm_ingest.flag_interval` | `-i` |  |  | The monitor option for the poll interval. |
-| `devswarm_ingest.flag_timeout` | `-t` |  |  | The monitor option for the long-poll timeout. |
 | `devswarm_ingest.from_branch_key` | `fromBranch` |  |  | The message field that names the branch it was sent from. |
 | `devswarm_ingest.git_worktree_args` | `worktree, list, --porcelain` |  |  | The words after git of the command that lists a repo's worktrees. |
-| `devswarm_ingest.hard_margin_ms` | `10000` |  | ms | How long beyond its own -t a monitor call may run before the engine kills its own child (a hivecontrol that ignores its timeout must not park the drain). What it printed before the kill is kept. |
+| `devswarm_ingest.harness` | `devswarm` |  |  | The harness the native drain reads (by name, never detection: its importer reads that host's payload only, and a daemon's environment may carry another host's markers). harness.active = none still switches it off. |
 | `devswarm_ingest.hash_fields` | `fromBranch, toBranch, message, status, createdAt` |  |  | The fields of a message that make its dedupe hash, in order (the partition id comes first). |
 | `devswarm_ingest.hash_prefix` | `native:` |  |  | The start of a native message's dedupe hash. |
 | `devswarm_ingest.hb_error_chars` | `300` |  |  | Most characters of the last monitor error the heartbeat keeps. |
+| `devswarm_ingest.hb_key_bin` | `hivecontrolBin` |  |  | The heartbeat key of the CLI the monitor op runs (Node's key). |
+| `devswarm_ingest.hb_key_source` | `hivecontrolSource` |  |  | The heartbeat key of where that CLI came from (Node's key). |
 | `devswarm_ingest.hb_path_chars` | `1024` |  |  | Most characters of the daemon's PATH the heartbeat keeps. |
 | `devswarm_ingest.hb_prefix` | `ingest-` |  |  | The start of a drain's heartbeat file name (followed by the repo key and .json). Node's file. |
-| `devswarm_ingest.hc_cache` | `hivecontrol-path.json` |  |  | The path cache the installer writes, relative to the DevSwarm state directory. |
-| `devswarm_ingest.hc_cache_key` | `hivecontrol` |  |  | The key of the path cache that holds the executable. |
 | `devswarm_ingest.idle_poll_ms` | `1000` |  | ms | How often an ingest thread that is only waiting (the manager between two discoveries, a drain between two monitor calls, a drain waiting for a Node holder's lock) looks at its stop flag: its sleep is split into naps this long. Every nap is a wake-up of an otherwise idle thread, so a shorter value costs idle CPU for every project; it is also the longest a waiting drain takes to notice a stop. A drain that is working checks the flag between steps (devswarm_ingest.stop_poll_ms is the poll of the stop-side joins). |
 | `devswarm_ingest.interval_sec` | `30` |  | s | The -i of every monitor call, and the least time between two calls after a successful one (Node: DEFAULT_MONITOR_INTERVAL_SEC was 3). Each call is a Node process of the DevSwarm CLI whose CPU (about 70 ms) is its start-up, not its polling, so the pause is what bounds the cost: 30 s halves the calls per minute, and a native message waits at most this long longer (the native queue is the discouraged channel; the mesh is not affected). |
 | `devswarm_ingest.js_object_text` | `[object Object]` |  |  | What JavaScript's String() makes of an object. |
@@ -13036,7 +13087,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.message_keys` | `message, fromBranch, toBranch` |  |  | An object with any of these keys is one message. |
 | `devswarm_ingest.mode` | `engine` |  |  | Who drains the DevSwarm native queue: engine (the default: the engine's daemon runs one drain per project; a live Node daemon holding a project's lock is waited for, never taken over) \| witness (the Node ingest daemons do; the engine starts nothing). Anything else reads as witness, so a typo never starts a second consumer. The engine never edits any settings file or any launchd / systemd unit. |
 | `devswarm_ingest.mode_words` | `witness, engine` |  |  | The words of devswarm_ingest.mode, in the order witness, engine. |
-| `devswarm_ingest.monitor_args` | `workspace, monitor` |  |  | The words after the executable of a monitor call. |
 | `devswarm_ingest.msg_exit_no_stderr` | `monitor {bin} exited {status} (no stderr output)` |  |  | The note of a monitor child that exited non-zero with no stderr. {bin} {status}. |
 | `devswarm_ingest.msg_exit_stderr` | `monitor {bin} exited {status} - stderr: {tail}` |  |  | The note of a monitor child that exited non-zero. {bin} {status} {tail}. |
 | `devswarm_ingest.msg_hb_transient` | `WARN: ingest lock heartbeat failed transiently (not lock loss) - will keep re...` |  |  | Logged once when re-stamping the lock failed for a reason that is not loss. |
@@ -13045,7 +13095,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.msg_legacy_alive` | `legacy per-worktree ingest holder(s) still alive for this repo - backing off ...` |  |  | Why a drain did not start: a legacy per-worktree consumer of the repo is alive. {holders}. |
 | `devswarm_ingest.msg_lock_held` | `another monitor consumer is already running (ingest lock held)` |  |  | Why a drain did not start: another consumer holds the project's lock. |
 | `devswarm_ingest.msg_lock_lost` | `ingest drain stopping: the lock was reclaimed by another consumer (lost heart...` |  |  | The log line when the project's lock was found taken by another consumer. |
-| `devswarm_ingest.msg_log_permanent` | `monitor spawn failing with a CONFIGURATION error ({code}): {error} - {n} cons...` |  |  | The log line of a configuration monitor failure. {code} {n} {since} {backoff} {error}. |
+| `devswarm_ingest.msg_log_permanent` | `monitor spawn failing with a CONFIGURATION error ({code}): {error} - {n} cons...` |  |  | The log line of a configuration monitor failure. {code} {n} {since} {backoff} {error} {hint} (the fix: permanent_hints for the code, else permanent_hint_default). |
 | `devswarm_ingest.msg_log_recovered` | `monitor spawn recovered after {n} consecutive configuration failure(s)` |  |  | The log line when the monitor works again after configuration failures. {n}. |
 | `devswarm_ingest.msg_log_transient` | `monitor call failed (transient): {error}` |  |  | The log line of a transient monitor failure. {error}. |
 | `devswarm_ingest.msg_loss` | `hivecontrol monitor returned {bytes} non-empty byte(s) of an unrecognised sha...` |  |  | The log line for a batch of no known shape. {bytes} {where} {suppressed}. |
@@ -13073,12 +13123,15 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.msg_wal_spill_blocked` | `WARN: delivery WAL not writable ({err}) - spilled batch(es) kept in {dir}; no...` |  |  | The log line when spilled batches could not go back into the WAL. {err} {dir}. |
 | `devswarm_ingest.msg_wal_unreadable` | `WARN: delivery WAL unreadable ({err}) at {file} - no new destructive monitor ...` |  |  | The log line when the WAL cannot be read. {err} {file}. |
 | `devswarm_ingest.msg_wal_write_failed` | `WARN: delivery WAL write failed ({what}) - the batch is imported from memory;...` |  |  | The log line when a batch could not be put in the WAL. {what}. |
-| `devswarm_ingest.output_cap_bytes` | `67108864` |  |  | Most bytes of one monitor call's output kept. The read is destructive, so this is far above any real batch; a batch that still exceeds it is logged, quarantined and kept whole in the WAL only up to this size. |
+| `devswarm_ingest.msg_watch_refused` | `monitor call refused: {detail}` |  |  | The error of a monitor call the harness seam refused before any process started. {detail} is the seam's reason (an edited harness file needs `ah-engine harness trust`). |
+| `devswarm_ingest.op_watch` | `msg.watch` |  |  | The harness op of one monitor call (its argv, long-poll bound, output cap and environment scrub are the harness file's `[ops."msg.watch"]`; its safety class is harness_ops.toml's). |
 | `devswarm_ingest.owner_file` | `ingest-owner.json` |  |  | The ownership marker the engine writes in the DevSwarm state directory (devswarm/<this>): {owner, pid, ts, validForMs}. owner is a word of devswarm_ingest.mode_words. The Node ingest installer, the ah-engine mesh self-heal, doctor --repair and the update heal read it and install or heal no Node ingest unit while owner is engine and ts is younger than validForMs. |
 | `devswarm_ingest.owner_refresh_ms` | `60000` |  | ms | How often the engine rewrites the ownership marker while it owns the drain. |
 | `devswarm_ingest.owner_valid_ms` | `3600000` |  | ms | How long the ownership marker stays valid after its last write (written into the marker as validForMs). It spans engine restarts, so a restart window never lets Node reinstall a retired unit; an engine that is gone for longer hands installs back to Node. |
 | `devswarm_ingest.permanent_cap_ms` | `300000` |  | ms | The longest backoff after a configuration failure. |
-| `devswarm_ingest.permanent_codes` | `ENOENT, EACCES, ENOTDIR` |  |  | The error codes that are CONFIGURATION faults (retrying every few seconds cannot fix them): the breaker escalates the backoff and logs only on a change. |
+| `devswarm_ingest.permanent_codes` | `ENOENT, EACCES, ENOTDIR, EREFUSED` |  |  | The error codes that are CONFIGURATION faults (retrying every few seconds cannot fix them): the breaker escalates the backoff and logs only on a change. |
+| `devswarm_ingest.permanent_hint_default` | `set ANTIHALL_DEVSWARM_HIVECONTROL to the absolute path of the hivecontrol CLI` |  |  | The fix the permanent-failure log line names for a CLI that cannot be found or started. |
+| `devswarm_ingest.permanent_hints` | `2 entries` |  |  | The fix the permanent-failure log line names, per configuration-fault code (a code not listed gets permanent_hint_default). |
 | `devswarm_ingest.permanent_steps` | `1, 2.5, 15, 60, 150` |  |  | Multipliers of backoff_base_ms for the successive configuration failures (the last one repeats). |
 | `devswarm_ingest.plugin_json` | `.claude-plugin/plugin.json` |  |  | The plugin manifest the heartbeat's codeVersion is read from, relative to the plugin root. |
 | `devswarm_ingest.porcelain_worktree` | `worktree ` |  |  | The start of a worktree line in that listing. |
@@ -13098,14 +13151,15 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_ingest.remembered` | `devswarm-ingest-projects.json` |  |  | The projects the engine has drained or found, a JSON list of paths, in the engine state directory. Nothing is ever removed from it. |
 | `devswarm_ingest.require_registered` | `true` |  |  | Drain only projects that DevSwarm registered: a project qualifies when a workspace descriptor (devswarm/workspaces/*.json) carries its repo key. A scratch clone, a plugin checkout or any other git directory an agent happened to work in never qualifies. Paths in devswarm_ingest.projects always qualify. The registered workspaces' worktrees are also a discovery source, so a new project is drained by the engine without a Node ingest unit. |
 | `devswarm_ingest.rollup_ms` | `900000` |  | ms | Once the configuration-failure ladder is capped, one 'still failing' line at most this often. |
-| `devswarm_ingest.scrub_env_prefixes` | `DEVSWARM_` |  |  | Environment variables whose name starts with one of these are removed from the monitor child, so a daemon started from inside a workspace never reads the queue as that workspace. |
 | `devswarm_ingest.set_timeout_sec` | `5 entries` |  |  | The -t of every monitor call: it long-polls at most this long, then exits (an empty exit is a quiet poll, not an error). Node: devswarm.monitorTimeoutSec. A value that is not a positive number reads as the default. |
 | `devswarm_ingest.shutdown_wait_ms` | `60000` |  | ms | How long the daemon waits at shutdown for the drain threads to finish the monitor call in flight (it has already taken its messages off the native queue, so they must reach the WAL and the store before the process exits). |
 | `devswarm_ingest.spawn_error_codes` | `2 entries, 2 entries, 2 entries` |  |  | How the operating system's words for a failed spawn map to the configuration-fault codes of the breaker: the first entry whose text the error contains. |
 | `devswarm_ingest.spill_probe` | `.probe` |  |  | The name of the file the spill directory is probed with (nothing is written to it). |
 | `devswarm_ingest.src_cache` | `cache` |  |  | The heartbeat's word for an executable taken from the path cache. |
 | `devswarm_ingest.src_env` | `env` |  |  | The heartbeat's word for an executable named by the environment variable. |
-| `devswarm_ingest.src_path` | `path` |  |  | The heartbeat's word for a bare executable name left to the OS to resolve. |
+| `devswarm_ingest.src_known` | `known` |  |  | The heartbeat's word for an executable taken from one of the harness file's known locations. |
+| `devswarm_ingest.src_path` | `path` |  |  | The heartbeat's word for an executable found on PATH, or the harness's bare CLI name when none resolves. |
+| `devswarm_ingest.status_key_bin` | `hivecontrol` |  |  | The key of the monitor CLI in a drain's status (the ingest status verb). |
 | `devswarm_ingest.status_scratch` | `ah-ingest-status-` |  |  | The start of the temporary directory the read-only status verb uses so it remembers nothing. |
 | `devswarm_ingest.stderr_tail_chars` | `2048` |  |  | Most characters of a failed monitor call's stderr kept in the error. |
 | `devswarm_ingest.stop_poll_ms` | `200` |  | ms | How often the manager checks whether a worker it asked to stop has finished (the joins of a lowered cap and of a shutdown). The naps of an ingest thread that only waits are devswarm_ingest.idle_poll_ms. |
@@ -13154,7 +13208,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_recon.cp_timeout_ms` | `8000` |  |  | The longest one probe command (--version, --help) may take. |
 | `devswarm_recon.cp_verb_help_args` | `workspace, {verb}, --help` |  |  | The arguments that print one workspace verb's usage and options. {verb} is the verb. |
 | `devswarm_recon.cp_verb_help_verbs` | `archive, delete` |  |  | The workspace verbs whose own help the probe reads (callers build their arguments from what the binary documents). |
-| `devswarm_recon.cp_version_args` | `--version` |  |  | The arguments that print the hivecontrol build's version (the capability probe). |
 | `devswarm_recon.cursor_log_older_suffix` | `.1` |  |  | The suffix of the file a rotated cursor journal's older records move to. |
 | `devswarm_recon.d_arch` | `fold-archived-rows: retired {retired} registry row(s) of archived workspace(s)` |  |  | Detail of the archived rows stage. Placeholders in braces. |
 | `devswarm_recon.d_arch_budget` | ` (budget hit — {n} pending next run)` |  |  | Detail of the archived rows stage. Placeholders in braces. |
@@ -13320,7 +13373,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_recon.probe_timeout_ms` | `3000` |  | ms | How long one start-up probe may run (Node: PROBE_TIMEOUT_MS). |
 | `devswarm_recon.pull_primary_reason` | `primary-label` |  |  | The pull skip reason for a Primary mesh partition: it has no hivecontrol workspace queue. Must be in pull_skip_reasons. |
 | `devswarm_recon.pull_skip_reasons` | `primary-label` |  |  | The reasons a workspace's pull is SKIPPED by construction, not held: the workspace has no native hivecontrol queue to read (`primary-label`: a Primary checkout's own label, which no DevSwarm workspace answers to), so there is nothing to abandon. Any other reason is a held decision, counted and logged. |
-| `devswarm_recon.re_hc_missing` | `^spawnSync\s+\S*hivecontrol\S*\s+(ENOENT\|EACCES\|ENOTDIR)\b` |  |  | The error text of a drain whose hivecontrol binary is absent (an environment fact, not a failure). |
+| `devswarm_recon.re_hc_missing` | `^(spawnSync\s+\S*hivecontrol\S*\s+(ENOENT\|EACCES\|ENOTDIR)\b\|no harness serves...` |  |  | The error text of a drain whose hivecontrol binary is absent, or that no harness serves (harness.notice_none: nothing detected, an environment fact, not a failure). A tie notice (harness.notice_tie) is deliberately not matched: it needs the owner to name a harness, so it stays an error. |
 | `devswarm_recon.re_legacy_hash` | `^[0-9a-fA-F]{8}$` |  |  | The shape of a legacy store directory name. |
 | `devswarm_recon.re_locked` | `holds the lock` |  |  | The error text of a drain refused because another pull holds the lock. |
 | `devswarm_recon.re_rejected` | `does not belong to the current project` |  |  | The error text of a drain refused because the workspace belongs to another project. |
@@ -15955,7 +16008,6 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `mesh_identity.agent_ancestor_depth` | `16` |  |  | How many parent processes up the caller's ancestry are checked against `agent_ancestor_names`. |
 | `mesh_identity.agent_ancestor_names` | `claude, codex` |  |  | Executable names (the basename of the process path) of an agent harness (Claude Code, Codex). A caller with any of these as an ancestor process is an agent, whatever its environment says (`env -i` strips the markers, not the parentage): it is refused when it declares an identity. The owner's room server is not under one. |
-| `mesh_identity.agent_env_builder` | `DEVSWARM_BUILDER_ID` |  |  | The DevSwarm builder-id variable: set to anything but the identity being declared, it marks the caller as that builder's agent. |
 | `mesh_identity.agent_env_markers` | `10 items` |  |  | Environment variables whose presence marks the caller as an agent (Claude Code, Codex, a DevSwarm agent): such a caller is refused when it declares an identity. The owner's room spawns its sends with a clean environment that has none of them. |
 | `mesh_identity.flag_as` | `as` |  |  | `send --as <id>` (operator use): send as a declared identity (an id of `identities` with `cli = true`) instead of the caller's workspace; refused for an agent caller. |
 | `mesh_identity.flag_reply_to` | `reply-to` |  |  | `send --reply-to <seq>`: answer the message with that store seq: the send goes to its sender (a mailbox identity such as admin to its mailbox, a workspace to that workspace). It is a target mode of its own (not combined with --to, --to-primary, --broadcast or --room). |
@@ -16016,6 +16068,147 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_room.verb_room` | `room` |  |  | The mesh verb word of the room commands (`mesh room <sub> [<name>]`). |
 | `mesh_room.wake_members` | `members` |  |  | `wake` label of metric mesh_room_sends: every member but the sender is woken. |
 | `mesh_room.wake_mentions` | `mentions` |  |  | `wake` label of metric mesh_room_sends: the body's @mentions narrowed the wake. |
+
+### harness.toml / harness
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `harness.active` | `auto` |  |  | Which harness the engine uses: `auto` (detected per call; two detected = none, with a notice), `none` (core anti-hall only) or a harness name. |
+| `harness.active_env` | `ANTIHALL_HARNESS` |  |  | An environment variable that overrides harness.active for one call. |
+| `harness.body_arg` | `body` |  |  | The argument name of an op's body (sent through stdin when the op says body_via = "stdin", never in argv). |
+| `harness.caller_agent` | `agent` |  |  | The caller word of an op an agent's own command reached. |
+| `harness.caller_lookup` | `lookup` |  |  | The caller word of an identity / role lookup the engine ran on its own (read ops only, held on an untrusted harness file). |
+| `harness.caller_owner` | `owner` |  |  | The caller word of an owner-requested op. |
+| `harness.code_field` | `code` |  |  | The field of a warning object that holds its code (a warning may be a plain string or an object). |
+| `harness.count_field` | `count` |  |  | The row field of a derived count op (derive = { op, count_rows = true }). |
+| `harness.default_timeout_ms` | `15000` |  | ms | Timeout of an op whose harness file names none. |
+| `harness.dir` | `harness` |  |  | The subdirectory of engine/defaults/ (and of engine/defaults.pristine/) that holds one mapping file per host. |
+| `harness.err_argv_empty` | `{file}: op {op}: argv is empty` |  |  | An op with no argv (and neither unavailable nor derived). Placeholders: {file}, {op}. |
+| `harness.err_auto_kind` | `op {op}: the automatic kind {kind} may not reach it` |  |  | An op an automatic kind may not reach. Placeholders: {op}, {kind}. |
+| `harness.err_bin` | `{file}: [harness.bin].name is empty` |  |  | A harness file without a CLI name. Placeholder: {file}. |
+| `harness.err_bin_location` | `{file}: known location {path} must be an absolute path whose file name is {name}` |  |  | A known_locations entry that is not an absolute (or ~/) path ending in the CLI name. Placeholders: {file}, {path}, {name}. |
+| `harness.err_bin_name` | `{file}: [harness.bin].name {name} must be a plain program name (no path); lis...` |  |  | A [harness.bin].name that is not a plain program name (a path separator or surrounding space). Placeholders: {file}, {name}. |
+| `harness.err_bin_shell` | `{file}: [harness.bin].name {name} is a shell or interpreter, never a harness CLI` |  |  | A [harness.bin].name on the harness.shell_bins deny-list. Placeholders: {file}, {name}. |
+| `harness.err_bind` | `{op}: the argv '{argv}' does not match this op's template in the harness file` |  |  | Why a caller's argv did not run as harness op {op}: it does not fit the op's argv template, or the harness renders it differently. |
+| `harness.err_body` | `{file}: op {op}: a stdin body may not also appear in argv` |  |  | An op whose body goes through stdin but whose argv also carries the body placeholder. Placeholders: {file}, {op}. |
+| `harness.err_dash` | `op {op}: value of {name} starts with a dash` |  |  | A placeholder value that starts with a dash (it would read as a flag). Placeholders: {op}, {name}. |
+| `harness.err_default_value` | `{file}: op {op}: default {name} must be a non-empty scalar` |  |  | An op default that is empty or not a scalar (string, integer, float, boolean). Placeholders: {file}, {op}, {name}. |
+| `harness.err_denied` | `op {op}: rendered argv holds the denied argument {arg}` |  |  | A rendered argv holding an argument of the engine deny-list. Placeholders: {op}, {arg}. |
+| `harness.err_derive` | `{file}: {at}: names undeclared op {from}` |  |  | An op derived from an undeclared op, or an identity / role source naming one. Placeholders: {file}, {at}, {from}. |
+| `harness.err_derive_class` | `{file}: op {op}: derives from {from}, which is unclassified or more destructive` |  |  | A derived op whose base is more destructive than it (by harness_ops class) or has no safety row. Placeholders: {file}, {op}, {from}. |
+| `harness.err_derive_cycle` | `{file}: op {op}: derive chain loops back to {from}` |  |  | An op whose derive chain comes back to an op already on it. Placeholders: {file}, {op}, {from}. |
+| `harness.err_derive_depth` | `op {op}: harness {name}: derive chain too deep (a loop)` |  |  | A derived op whose chain is longer than its file has ops (a loop the validator missed). Placeholders: {op}, {name}. |
+| `harness.err_error_rule` | `{file}: {at}: an error rule needs one matcher (exit, exit_nonzero, stderr_re ...` |  |  | An error rule without exactly one matcher and exactly one outcome (a kind or map, or ok = true). Placeholders: {file}, {at}. |
+| `harness.err_failed` | `host call failed (status {status}): {stderr}` |  |  | A host call that failed without a matching error rule. Placeholders: {status}, {stderr}. |
+| `harness.err_guards_cli` | `{file}: [guards] has rules but no cli_verbs` |  |  | Guard rules without cli_verbs (no command to anchor them to). Placeholders: {file}. |
+| `harness.err_guards_entry` | `{file}: [guards] {key}: entry {entry} must be plain words` |  |  | An empty or blank [guards] entry, or one with a shell metacharacter or a path separator. Placeholders: {file}, {key}, {entry}. |
+| `harness.err_guards_flag` | `{file}: [guards] {key}: {entry} is not a flag` |  |  | A flag-list entry (harness.guard_flag_keys) that is not a flag (a word starting with a dash). Placeholders: {file}, {key}, {entry}. |
+| `harness.err_guards_key` | `{file}: [guards] {key} is not a guards key` |  |  | A [guards] key outside harness.guard_keys. Placeholders: {file}, {key}. |
+| `harness.err_ident` | `{file}: source {source}: identifier {name} may not hold a quote or a NUL` |  |  | A SQLite identifier holding a quote or NUL. Placeholders: {file}, {source}, {name}. |
+| `harness.err_identity` | `{file}: {at}: needs `env`, or `op` with `field`` |  |  | An identity or role source that names neither an env variable nor an op with a field. Placeholders: {file}, {at}. |
+| `harness.err_inactive` | `harness {name} is inactive` |  |  | A call to an inactive harness. Placeholder: {name}. |
+| `harness.err_logic` | `{file}: derive script {path} must live under {prefix}` |  |  | A derive script outside the allowed directory. Placeholders: {file}, {path}, {prefix}. |
+| `harness.err_lookup_class` | `op {op}: a lookup reaches read ops only` |  |  | An identity / role lookup that reached an op whose safety class is not read. Placeholder: {op}. |
+| `harness.err_lookup_op` | `{file}: {at}: names op {op}, which is not a read op in harness_ops.ops` |  |  | An identity or role source naming an op whose safety class is not read. Placeholders: {file}, {at}, {op}. |
+| `harness.err_missing_arg` | `op {op}: required value {name} is missing` |  |  | A required placeholder with no value. Placeholders: {op}, {name}. |
+| `harness.err_name` | `{file}: [harness].name {name} differs from the file name` |  |  | A harness file whose [harness].name differs from its file name. Placeholders: {file}, {name}. |
+| `harness.err_no_bin` | `harness CLI {name} not found` |  |  | A host CLI that cannot be found. Placeholder: {name}. |
+| `harness.err_no_db` | `no database file found` |  |  | A source whose database file is not there. |
+| `harness.err_no_row` | `op {op}: not in the engine safety table (harness_ops.ops); it never runs` |  |  | An op without a row in the engine safety table: never runnable. Placeholder: {op}. |
+| `harness.err_none` | `no harness serves this call ({why})` |  |  | Why a host call did not run: no harness serves it ({why}: none / a tie). |
+| `harness.err_nonscalar` | `op {op}: default of {name} is not a scalar` |  |  | A placeholder whose default is not a scalar. Placeholders: {op}, {name}. |
+| `harness.err_ok_not_bool` | ``{path}`: `ok` must be a JSON boolean` |  |  | A strict mapping whose ok_when field is missing or is not a JSON boolean. Placeholders: {path}. |
+| `harness.err_output` | `op {op}: output did not parse as {format}: {detail}; sample: {sample}` |  |  | An output that does not read as declared. Placeholders: {op}, {format}, {detail}, {sample}. |
+| `harness.err_owner_destructive` | `op {op}: owner-destructive, the owner's own request only (caller: {kind})` |  |  | An owner-destructive op called by anyone but the owner (an agent, a lookup or an automatic kind). Placeholders: {op}, {kind} (the caller). |
+| `harness.err_parse` | `{file}: not a valid harness file: {detail}` |  |  | A harness file that is not valid TOML or not the schema. Placeholders: {file}, {detail}. |
+| `harness.err_passthrough` | `op {op}: passthrough arguments are not allowed for this op` |  |  | Passthrough arguments for an op the safety table does not allow them on. Placeholder: {op}. |
+| `harness.err_placeholder` | `{file}: op {op}: argv element {elem} mixes a placeholder with text (a placeho...` |  |  | An argv element that mixes a placeholder with text. Placeholders: {file}, {op}, {elem}. |
+| `harness.err_regex` | `{file}: {at}: bad regular expression: {detail}` |  |  | A regular expression that does not compile. Placeholders: {file}, {at}, {detail}. |
+| `harness.err_rows_not_list` | ``{path}`: `{key}` is present but is not a list` |  |  | A rows path whose field is present but is not a list. Placeholders: {path}, {key}. |
+| `harness.err_source` | `{file}: op {op}: parse source {source} is not a declared [sources] entry` |  |  | A sqlite parse that names no declared source. Placeholders: {file}, {op}, {source}. |
+| `harness.err_sql` | `source {source}: {detail}` |  |  | A source read that failed. Placeholders: {source}, {detail}. |
+| `harness.err_target_absent` | `{file}: op {op}: target {target} does not appear in argv` |  |  | A target that does not appear in argv. Placeholders: {file}, {op}, {target}. |
+| `harness.err_target_dash` | `{file}: op {op}: the target {name} may not be in allow_dash` |  |  | An op that lists its target slot in allow_dash (a target must never read as a flag). Placeholders: {file}, {op}, {name}. |
+| `harness.err_target_default` | `{file}: op {op}: the target {name} may not have a default` |  |  | An op that gives its target slot a default (a missing target would silently act on that one). Placeholders: {file}, {op}, {name}. |
+| `harness.err_target_missing` | `{file}: op {op}: a targeted op needs `target` and its placeholder in argv` |  |  | An op the safety table marks as targeted, without a target. Placeholders: {file}, {op}. |
+| `harness.err_target_optional` | `{file}: op {op}: the target {target} may not be optional` |  |  | A target slot written as optional. Placeholders: {file}, {op}, {target}. |
+| `harness.err_unavailable` | `op {op}: harness {name} declares it unavailable` |  |  | An op the harness declares unavailable. Placeholders: {op}, {name}. |
+| `harness.err_undeclared` | `op {op}: not declared by harness {name}` |  |  | An op the harness file does not map. Placeholders: {op}, {name}. |
+| `harness.err_untrusted` | `op {op}: held: harness {name} differs from its pristine copy or has none; the...` |  |  | An op held by the trust gate (reachable from an automatic kind, destructive_read or owner_destructive, or a lookup). Placeholders: {op}, {name}. |
+| `harness.err_version` | `{file}: schema_version {have} is not supported (this engine reads {want})` |  |  | A harness file in a format this engine does not read. Placeholders: {file}, {have}, {want}. |
+| `harness.err_version_low` | `op {op}: needs host version {want}, found {have}` |  |  | An op that needs a newer host. Placeholders: {op}, {want}, {have}. |
+| `harness.err_wait_arg` | `{file}: op {op}: wait.arg {arg} must be a placeholder of argv and unit_ms at ...` |  |  | A `wait` whose arg is no placeholder of the op's argv, or whose unit_ms is 0. Placeholders: {file}, {op}, {arg}. |
+| `harness.err_wait_missing` | `{file}: op {op}: a wait op needs a `wait` table (arg, unit_ms) or `timeout_ms...` |  |  | A wait op (the safety table marks it `wait`) with neither `wait` nor `timeout_ms`. Placeholders: {file}, {op}. |
+| `harness.err_wait_value` | `op {op}: wait argument {name} = {value} is not a whole number` |  |  | The value of a wait op's wait argument is not a whole number. Placeholders: {op}, {name}, {value}. |
+| `harness.events_file` | `harness/events.ndjson` |  |  | One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory. |
+| `harness.events_keep` | `3` |  |  | How many rotated generations of the harness events file are kept. |
+| `harness.events_max_bytes` | `1048576` |  |  | Size past which the harness events file is rotated before an event is appended. |
+| `harness.fail_exit` | `1` |  |  | Exit status of `harness trust` that could not record. |
+| `harness.fallback` | `devswarm` |  |  | The harness a call uses when harness.active is auto and detection finds none (no host marker in the request environment, e.g. a daemon duty): today's DevSwarm behaviour. TODO(#1106): the per-project record of plan §5 replaces this fallback. Empty: no fallback (core anti-hall only). |
+| `harness.field_repo_id` | `repo_id` |  |  | The uniform identity field (ah.harness.identity) that holds the repository id of the caller's session. |
+| `harness.field_source_branch` | `source_branch` |  |  | The uniform identity field (ah.harness.identity) that holds the source branch of the caller's workspace. |
+| `harness.field_workspace_id` | `workspace_id` |  |  | The uniform identity field (ah.harness.identity) that holds the caller's own workspace id: what a child workspace may act on. |
+| `harness.file_ext` | `.toml` |  |  | The extension of a harness mapping file. |
+| `harness.fill_sections` | `sources, record` |  |  | The top-level harness-file sections whose missing keys an edited or last-known-good harness file takes from its pristine twin on load (purely additive data, so a pre-upgrade edited file still gets the new entries). Every other section (ops, guards, detect, legacy, ...) is the owner's as written: a key the owner deleted there stays deleted. The trust hash of a filled file covers the filled values too. |
+| `harness.forward_deny` | `8 items` |  |  | Glob patterns (`*` = any run) of environment names the harness seam never adds to the request-environment allowlist, whatever a harness file declares: secret-shaped names. Names in request_env.presence_only are dropped as well. Only a trusted harness file contributes names at all. |
+| `harness.guard_cli_key` | `cli_verbs` |  |  | The [guards] key that names the CLI verbs a guarded command starts with. |
+| `harness.guard_flag_keys` | `consuming_read_safe_flags, value_flags` |  |  | The [guards] keys whose entries must be flags (a word starting with a dash): the safe flags of a consuming read and the flags that take a separate value. |
+| `harness.guard_keys` | `consuming_read, consuming_read_safe_flags, value_flags, destructive, focus_st...` |  |  | The keys a harness file's [guards] may hold: the verb lists of the command-text guards, the safe flags of a consuming read, the flags that take a separate value and the CLI verbs a guarded command starts with. |
+| `harness.guard_rule_keys` | `consuming_read, destructive, focus_steal` |  |  | The [guards] keys whose entries are verb phrases a command is matched against (each needs cli_verbs). |
+| `harness.home_prefix` | `~/` |  |  | The prefix that stands for the home directory in a harness file path. |
+| `harness.layer_edited` | `edited` |  |  | The word of the editable layer (engine/defaults/harness/). |
+| `harness.layer_lkg` | `lkg` |  |  | The word of the last-known-good layer. |
+| `harness.layer_pristine` | `pristine` |  |  | The word of the pristine layer (engine/defaults.pristine/harness/). |
+| `harness.lkg_subdir` | `harness` |  |  | The subdirectory of the engine's last-known-good directory that keeps the last edited copy of each harness file that validated in full. |
+| `harness.logic_prefix` | `logic/harness/` |  |  | Where a harness derive script must live (relative to engine/); a [logic] path elsewhere is rejected. |
+| `harness.notice_code` | `harness` |  |  | The event-log code of a harness notice. |
+| `harness.notice_disabled` | `harness {name}: off until its file is fixed: {detail}` |  |  | A harness file rejected with no copy to fall back to: that harness is off. Placeholders: {name}, {detail}. |
+| `harness.notice_event` | `harness_notice` |  |  | The event-log kind of a harness notice (a fallback or a disabled harness file). |
+| `harness.notice_fallback` | `harness {name}: the edited file was rejected ({detail}); using the {layer} copy` |  |  | An edited harness file rejected; another layer answers. Placeholders: {name}, {layer}, {detail}. |
+| `harness.notice_fill_failed` | `harness {name}: the pristine fill was rejected ({detail}); using the file as ...` |  |  | The pristine fill of a harness file failed validation; the owner's file loads as written, unfilled. Placeholders: {name}, {detail}. |
+| `harness.notice_filled` | `harness {name}: filled missing sections from pristine: {sections}` |  |  | Missing harness table keys supplied by the current pristine twin. Placeholders: {name}, {sections}. |
+| `harness.notice_no_verified_twin` | `harness {name}: no verified pristine twin (missing or stale); using the file ...` |  |  | A shipped harness file was edited but its pristine twin is missing or does not match the manifest SHA: the owner's file loads as written, unfilled, never filled from unverified bytes. Placeholder: {name}. |
+| `harness.notice_none` | `no harness serves this call: none was detected from the environment or the ho...` |  |  | No harness serves a call (none detected from its environment or the host's files, or harness.active says none). Placeholder: {env}. |
+| `harness.notice_tie` | `harnesses {names} were all detected; none is used until harness.active (or {e...` |  |  | More than one harness detected for one call. Placeholders: {names}, {env}. |
+| `harness.ops_line` | `{op}: class {class}, automatic {auto}, passthrough {passthrough}, target {tar...` |  |  | One line of `harness ops`. Placeholders: {op}, {class}, {auto}, {passthrough}, {target}. |
+| `harness.parse_sample_chars` | `300` |  |  | Most characters of an unparsable output kept in the error (a capped sample, never the whole output). |
+| `harness.path_env` | `PATH` |  |  | The search-path variable a harness CLI name is looked up on. |
+| `harness.probe_cache_file` | `harness/probe-cache.json` |  |  | The capability-probe cache (keyed on the resolved CLI path, its mtime and size), relative to the engine state directory. |
+| `harness.probe_timeout_ms` | `5000` |  | ms | Timeout of a capability probe. |
+| `harness.record_derive_key` | `lifecycle_derive` |  |  | The [record] entry that names a derive script instead of a host field. |
+| `harness.record_map_name` | `record` |  |  | The parse map name that means: use this harness's [record] table. |
+| `harness.role_child` | `child` |  |  | The role name a caller inside a child workspace reports (ah.harness.role). |
+| `harness.role_primary` | `primary` |  |  | The role name the Primary (and any caller no harness serves) reports (ah.harness.role). |
+| `harness.role_unresolved` | `unresolved` |  |  | The role name when a harness requires lookup evidence that is unavailable. |
+| `harness.schema_version` | `1` |  |  | The harness file format version this engine reads; a file declaring another version is rejected (and falls back to its twin). |
+| `harness.shell_bins` | `36 items` |  |  | Program names never accepted as a harness CLI, compared case-insensitively: shells and interpreters run their arguments as code, so a harness file naming one (or an override / saved path resolving to one) could run anything. A harness file whose [harness.bin].name is one of these is rejected; a resolved CLI path with one of these names is skipped. |
+| `harness.state_loaded` | `loaded` |  |  | The state word of a harness that loaded. |
+| `harness.state_off` | `off` |  |  | The state word of a harness that is off. |
+| `harness.status_line` | `{name}: {state} (layer {layer}, active {active}, trusted {trusted}, detected ...` |  |  | One line of `harness status`. Placeholders: {name}, {state}, {layer}, {active}, {trusted}, {detected}, {bin}. |
+| `harness.status_none` | `no harness files` |  |  | `harness status` with no harness file. |
+| `harness.status_off_line` | `{name}: {state}: {why}` |  |  | One line of `harness status` for a harness that is off. Placeholders: {name}, {state}, {why}. |
+| `harness.sub_ops` | `ops` |  |  | The subcommand that prints the engine-owned safety table. |
+| `harness.sub_status` | `status` |  |  | The subcommand that lists the harness files and their state. |
+| `harness.sub_trust` | `trust` |  |  | The subcommand that records the owner's consent for one harness file. |
+| `harness.trust_failed` | `could not record the trust: {err}` |  |  | `harness trust` could not write its record. Placeholder: {err}. |
+| `harness.trust_file` | `harness/trust.json` |  |  | The owner's trust records (harness name -> sha256 of the file the owner accepted), relative to the engine state directory. |
+| `harness.trust_not_loaded` | `harness {name}: trust not recorded: the {layer} copy is loaded, not the edite...` |  |  | `harness trust` refused: the copy that loaded is not the edited file on disk, so its hash is not what the owner reviewed. Placeholders: {name}, {layer}, {detail}. |
+| `harness.trust_ok` | `harness {name} trusted (sha256 {hash}); any edit re-arms the hold` |  |  | `harness trust` recorded. Placeholders: {name}, {hash}. |
+| `harness.trust_stale` | `the edited file is missing or changed since it loaded` |  |  | The {detail} of harness.trust_not_loaded when the edited file is missing or changed since it loaded. |
+| `harness.trust_unknown` | `no loaded harness named {name}` |  |  | `harness trust` for a name with no loaded file. Placeholder: {name}. |
+| `harness.usage` | `usage: ah-engine harness <status\|ops\|trust <name>> [--json]` |  |  | The usage line of `harness`. |
+| `harness.usage_exit` | `64` |  |  | Exit status of `harness` with a wrong argument. |
+| `harness.wait_margin_ms` | `15000` |  | ms | Added to the host wait of a wait op (its `wait` argument x unit_ms) for the call's timeout, so the host can answer after its own wait ends. |
+| `harness.word_auto` | `auto` |  |  | The harness.active word for per-call detection. |
+| `harness.word_none` | `none` |  |  | The harness.active word for no harness. |
+| `harness.word_ok` | `ok` |  |  | The outcome word of an op that succeeded. |
+
+### harness_ops.toml / harness_ops
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `harness_ops.deny_argv` | `--force, --delete-branch, --allow-failed-archive-hook, --run-hooks, --activat...` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
+| `harness_ops.ops` | `19 entries` |  |  | Per uniform op: `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
 
 ## Messages
 

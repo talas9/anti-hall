@@ -144,6 +144,63 @@ pub fn capacity_norm_cfg(cfg: &defaults::V) -> Option<shellwords::Cfg> {
     })
 }
 
+/// The wrapper-option grammar (`shell.wrapper_grammar`, cap `shell.wrapper_grammar_max_cands`), built from the effective values
+/// (the owner's overlay included) once per defaults generation; a malformed row is skipped (the loader's shape check rejects one
+/// earlier).
+pub fn wrapper_grammar() -> std::sync::Arc<shellwords::Grammar> {
+    static CACHE: std::sync::Mutex<Option<(u64, std::sync::Arc<shellwords::Grammar>)>> = std::sync::Mutex::new(None);
+    let gen_now = defaults::generation();
+    let mut held = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, built)) = held.as_ref().filter(|(g, _)| *g == gen_now) {
+        return built.clone();
+    }
+    let built = std::sync::Arc::new(build_wrapper_grammar());
+    *held = Some((gen_now, built.clone()));
+    built
+}
+
+fn build_wrapper_grammar() -> shellwords::Grammar {
+    let strs = |v: Option<&'static defaults::V>| -> Vec<String> {
+        v.and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).map(str::to_string).collect()).unwrap_or_default()
+    };
+    let rows = defaults::raw("shell.wrapper_grammar")
+        .as_table()
+        .map(|t| {
+            t.iter()
+                .map(|(name, r)| {
+                    let one = |k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+                    let count = |k: &str| r.get(k).and_then(|v| v.as_integer()).and_then(|v| usize::try_from(v).ok()).unwrap_or_default();
+                    let flag = |k: &str| r.get(k).and_then(|v| v.as_bool()).unwrap_or_default();
+                    let row = shellwords::WrapperRow {
+                        short_flag: one("short_flag"),
+                        short_req: one("short_req"),
+                        short_opt: one("short_opt"),
+                        short_split: one("short_split"),
+                        short_amb: one("short_amb"),
+                        long_flag: strs(r.get("long_flag")),
+                        long_req: strs(r.get("long_req")),
+                        long_opt: strs(r.get("long_opt")),
+                        long_split: strs(r.get("long_split")),
+                        long_amb: strs(r.get("long_amb")),
+                        positional: count("positional"),
+                        assign: flag("assign"),
+                        num_opt: flag("num_opt"),
+                        abbrev: flag("abbrev"),
+                        abbrev_min: count("abbrev_min"),
+                        post_split: strs(r.get("post_split")),
+                        repl: strs(r.get("repl")),
+                        repl_default: one("repl_default"),
+                        dash_alone: one("dash_alone"),
+                    };
+                    (name.to_ascii_lowercase(), row)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let cap = |key: &str| usize::try_from(defaults::num(key)).unwrap_or(usize::MAX);
+    shellwords::Grammar { rows, max_cands: cap("shell.wrapper_grammar_max_cands"), max_depth: cap("shell.wrapper_grammar_max_depth") }
+}
+
 /// The risk class a guard call falls in when no check could decide it for lack of capacity (`dispatch.capacity_hold`): `Some(rule)`
 /// when its shell command matches a hold rule (an irreversible or shared-remote action: a push, a merge, a recursive delete, a deploy,
 /// a publish), which is held with a reason and a retry hint; `None` for anything else (read-only or a reversible local change), which

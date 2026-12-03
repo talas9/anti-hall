@@ -2,7 +2,7 @@
 // standing rule to the question call, `block` refuses it unless the first question starts with DESTRUCTIVE: or CREDENTIAL: (then
 // the use is appended to the marker log). Independent of that mode, guards.questionAgentsNote adds one line naming the
 // background agents the transcript proves are still in flight. In a DevSwarm child workspace the advice and the block point at
-// the parent. A relative transcript path is read from the hook process's directory (lib/78-hook-proc.js); a transcript line the
+// the parent. A relative transcript path is read from the hook process's directory (lib/73-state.js (78-hook-proc)); a transcript line the
 // host cannot read exactly as JavaScript would leaves the agents note out (counted); a home that is not an absolute path leaves the
 // marker line unwritten (logged), which does not change the decision.
 // Mirrors hooks/ask-guard.js. Keys and texts: agent_controls.toml (ask_guard.*).
@@ -46,10 +46,8 @@ function askAgentsNote(p) {
 // 'child' (a DevSwarm workspace), 'primary' (under DevSwarm, not a workspace) or null (an ordinary session, which may ask). A read that throws is no kind: fail open.
 function askSessionKind() {
   try {
-    var child = ah.env.get(ah.cfg('ask_guard.child_env'));
-    if (child !== null && child.trim() !== '') return 'child';
-    var dev = ah.env.get(ah.cfg('ask_guard.primary_env'));
-    return dev !== null && dev.trim() !== '' ? 'primary' : null;
+    if (spawn.childWorkspace(ah.cfg('ask_guard.child_env'))) return 'child';
+    return spawn.repoMarked(ah.cfg('ask_guard.primary_env')) ? 'primary' : null;
   } catch (e) { return null; }
 }
 
@@ -71,8 +69,7 @@ function decide(p) {
     return { exact: { code: 2, out: text.blockJson(denial), err: '' } };
   }
   if (mode === 'off' && !ah.settings.bool('ask_guard.note_setting')) return 'allow';
-  var child = ah.env.get(ah.cfg('ask_guard.child_env'));
-  var suffix = child !== null && child.trim() !== '' ? ah.cfg('ask_guard.child_text') : '';
+  var suffix = spawn.childWorkspace(ah.cfg('ask_guard.child_env')) ? ah.cfg('ask_guard.child_text') : '';
   var marker = null;
   if (mode === 'block') {
     marker = askMarkerOf(p.tool_input);

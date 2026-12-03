@@ -85,6 +85,30 @@ pub fn exe(_pid: u32) -> Option<PathBuf> {
     None
 }
 
+/// Whether an ancestor process of this one is an agent harness (`mesh_identity.agent_ancestor_names`, at most
+/// `mesh_identity.agent_ancestor_depth` parents up). The environment can be stripped (`env -i`); the parentage cannot. Unit tests run
+/// under whatever started them, so an isolated process never reads the real ancestry (tests go through [`has_agent_ancestor`]).
+pub fn agent_ancestor() -> bool {
+    !crate::testkit::isolated()
+        && has_agent_ancestor(std::process::id(), &parent, &|pid| exe(pid).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())))
+}
+
+/// The ancestry walk of [`agent_ancestor`] from `start`, over the given parent and executable-name lookups.
+pub fn has_agent_ancestor(start: u32, parent: &dyn Fn(u32) -> Option<u32>, name: &dyn Fn(u32) -> Option<String>) -> bool {
+    let names = crate::defaults::list("mesh_identity.agent_ancestor_names");
+    let mut cur = start;
+    for _ in 0..crate::defaults::num("mesh_identity.agent_ancestor_depth") {
+        match parent(cur).filter(|p| *p > 1) {
+            Some(p) => cur = p,
+            None => return false,
+        }
+        if name(cur).is_some_and(|n| names.contains(&n.as_str())) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Send `sig` to `pid` only when `verify` (run as late as possible) accepts it; true once delivered. On Linux the process is pinned
 /// by a pidfd before `verify` runs, so the signal reaches the generation `verify` saw or none (`ESRCH` once it exited); on an old
 /// kernel without pidfd (`ENOSYS`, before 5.3) it falls back to the macOS order; any other `pidfd_open` error declines.

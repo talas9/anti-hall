@@ -581,6 +581,67 @@ pub(crate) fn env_nonempty<'a>(env: &'a Env, name: &str) -> Option<&'a str> {
     env.get(name).map(String::as_str).filter(|s| !s.is_empty())
 }
 
+/// The harness that serves a mesh verb's request environment (T-119 #1106): the per-request resolver the guards use. Role and
+/// identity come from its file (`[role]`, `[identity]`, `[paths]`), never from a host variable read here; none serving is the
+/// Primary with no identity (plan §4: an unknown role is the Primary).
+pub fn harness_of(env: &Env) -> crate::harness::detect::RequestHarness {
+    let state = crate::dsact::runner::state_dir_of(env);
+    crate::harness::detect::for_request(&crate::dsact::runner::registry(state.as_deref()), env)
+}
+
+/// The caller's identity field `field` (a `harness.field_*` name) from the serving harness, non-blank.
+pub fn caller_field(env: &Env, field: &str) -> Option<String> {
+    harness_of(env).identity.get(defaults::text(field)).cloned().flatten().filter(|v| !crate::checks::guardkit::text::js_trim(v).is_empty())
+}
+
+/// The caller's own mesh workspace id selected by the serving harness, non-blank.
+pub fn caller_workspace_id(env: &Env) -> Option<String> {
+    harness_of(env).workspace_id().map(str::to_string).filter(|id| !crate::checks::guardkit::text::js_trim(id).is_empty())
+}
+
+/// Whether the caller is a child workspace: the serving harness's role rule (as the role guards read it; a source branch of only
+/// whitespace counts as a child there too).
+pub fn caller_is_child(env: &Env) -> bool {
+    harness_of(env).is_child
+}
+
+/// Whether the serving harness positively resolved the caller as the Primary (`main` only on positive evidence): false for a child
+/// AND for an unresolved role. With no harness, or DevSwarm, this is exactly `!caller_is_child`.
+pub fn caller_is_primary(env: &Env) -> bool {
+    harness_of(env).is_primary()
+}
+
+/// Whether the serving harness requires role evidence it could not read (the caller is neither Primary nor child).
+pub fn caller_role_unresolved(env: &Env) -> bool {
+    harness_of(env).role_unresolved
+}
+
+/// `isChildWorkspaceCorroborated(env, home, cwd)`: the harness says child AND the disk agrees, a registered descriptor of the
+/// caller's workspace id (one this process cannot see counts: fail toward gating) or a cwd inside the harness's workspace root
+/// (`[paths]`). Any doubt reads as not corroborated.
+pub fn child_corroborated(env: &Env, home: &Path, cwd: &str) -> bool {
+    let h = harness_of(env);
+    if !h.is_child {
+        return false;
+    }
+    let id = h.workspace_id().map(str::to_string).filter(|b| crate::meshw::idlock::is_safe_id(b));
+    if let Some(id) = id {
+        let desc = crate::meshw::idlock::devswarm_root(home)
+            .join(defaults::text("mesh_write.dir_workspaces"))
+            .join(format!("{id}{}", defaults::text("mesh_write.json_suffix")));
+        match std::fs::metadata(&desc) {
+            Ok(m) if m.is_file() => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return true,
+            _ => {}
+        }
+    }
+    if cwd.is_empty() || !std::fs::metadata(cwd).is_ok_and(|m| m.is_dir()) {
+        return false;
+    }
+    let cwd_real = realpath(cwd).unwrap_or_else(|| resolve_abs(cwd));
+    h.in_workspace(&format!("{cwd_real}/"))
+}
+
 /// `{ identity, kind }` of `callerIdentityDetailed`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
@@ -643,7 +704,8 @@ pub fn registry_mesh_id(rows: &[Row], p: &str) -> R<Option<String>> {
 /// when its descriptor names such a path and the caller's directory is at or under it. The root's own workspace (the Primary) has a
 /// descriptor at the root itself, so it is never taken for this child.
 pub fn subdir_child_id(env: &Env, cwd: &str, home: &Path) -> R<Option<(String, String)>> {
-    let Some(bid) = env_nonempty(env, defaults::text("mesh_write.env_builder_id")) else { return Ok(None) };
+    let Some(bid) = caller_workspace_id(env) else { return Ok(None) };
+    let bid = bid.as_str();
     if !crate::meshw::idlock::is_safe_id(bid) {
         return Ok(None);
     }
@@ -659,7 +721,8 @@ pub fn subdir_child_id(env: &Env, cwd: &str, home: &Path) -> R<Option<(String, S
 /// worktree path is that checkout), else `None`. Its worktree label (`primary-<hash>`) names the same workspace; a report shows
 /// the builder id so a child never reads its own label as the Primary's id (#844 item 3).
 pub fn root_child_id(env: &Env, cwd: &str, home: &Path) -> R<Option<String>> {
-    let Some(bid) = env_nonempty(env, defaults::text("mesh_write.env_builder_id")) else { return Ok(None) };
+    let Some(bid) = caller_workspace_id(env) else { return Ok(None) };
+    let bid = bid.as_str();
     if !crate::meshw::idlock::is_safe_id(bid) {
         return Ok(None);
     }
@@ -688,8 +751,8 @@ pub fn caller_identity_detailed(env: &Env, cwd: &str) -> R<Caller> {
     if let Some(wt) = resolve_caller_worktree(cwd)? {
         return Ok(Caller { identity: primary_workspace_id(&wt)?, kind: defaults::text("mesh_write.kind_resolved").into(), mesh_id: None });
     }
-    if let Some(bid) = env_nonempty(env, defaults::text("mesh_write.env_builder_id")) {
-        return Ok(Caller { identity: bid.to_string(), kind: defaults::text("mesh_write.kind_declared").into(), mesh_id: None });
+    if let Some(bid) = caller_workspace_id(env) {
+        return Ok(Caller { identity: bid, kind: defaults::text("mesh_write.kind_declared").into(), mesh_id: None });
     }
     Ok(Caller { identity: primary_workspace_id(cwd)?, kind: defaults::text("mesh_write.kind_unresolvable").into(), mesh_id: None })
 }
@@ -722,8 +785,8 @@ pub fn project_cwd_for(home: &Path, env: &Env, cwd: &str) -> R<String> {
     if resolve_caller_worktree(cwd)?.is_some() {
         return Ok(cwd.to_string());
     }
-    if let Some(bid) = env_nonempty(env, defaults::text("mesh_write.env_builder_id"))
-        && let Some(d) = read_descriptor(home, bid)
+    if let Some(bid) = caller_workspace_id(env)
+        && let Some(d) = read_descriptor(home, &bid)
         && let Some(wt) = str_field(&d, defaults::text("mesh_write.field_worktree_path")).filter(|s| !s.is_empty())
         && wt.starts_with('/')
         && Path::new(&wt).exists()
@@ -773,7 +836,8 @@ pub fn rows_of(roster: &[serde_json::Value]) -> Vec<Row> {
 
 /// `declaredSelfId(env, cwd, registry)`.
 pub fn declared_self_id(env: &Env, cwd: &str, rows: &[Row]) -> R<Option<String>> {
-    let Some(bid) = env_nonempty(env, defaults::text("mesh_write.env_builder_id")) else { return Ok(None) };
+    let Some(bid) = caller_workspace_id(env) else { return Ok(None) };
+    let bid = bid.as_str();
     let Some(wt) = resolve_caller_worktree(cwd)? else { return Ok(None) };
     let Some(caller_wt) = canonical_worktree_real_path(&wt)? else { return Ok(None) };
     let Some(row) = rows.iter().find(|r| r.id == bid) else { return Ok(None) };
@@ -848,33 +912,40 @@ pub fn builder_for_worktree(home: &Path, env: &Env, worktree: &str) -> R<Option<
     }
     // read only and never waiting for a lock, like Node's node:sqlite: a locked database reads as unavailable
     let Some(conn) = crate::meshw::appdb::open(&file) else { return Ok(None) };
-    let cols: Vec<String> = match conn.prepare(crate::sql::MESHW_APP_BUILDER_COLUMNS) {
-        Ok(mut st) => st.query_map([], |r| r.get::<_, String>(1)).map(|it| it.flatten().collect()).unwrap_or_default(),
-        Err(_) => return Ok(None),
-    };
+    let Some(src) = crate::meshw::appdb::source("mesh_write.app_src_builders") else { return Ok(None) };
+    let Ok(cols) = crate::harness::sql::table_columns(&conn, &src.table) else { return Ok(None) };
+    let has = |f: &str| src.columns.get(f).is_some_and(|c| cols.iter().any(|x| x == c));
     for core in defaults::list("mesh_write.app_core_columns") {
-        if !cols.iter().any(|c| c == core) {
+        if !has(core) {
             return Ok(None);
         }
     }
-    let has = |c: &str| cols.iter().any(|x| x == c);
-    let wt_col = if has(defaults::text("mesh_write.app_col_worktree")) { crate::sql::MESHW_APP_COL_WORKTREE } else { crate::sql::MESHW_APP_COL_NULL };
-    let type_col = if has(defaults::text("mesh_write.app_col_builder_type")) { crate::sql::MESHW_APP_COL_BUILDER_TYPE } else { crate::sql::MESHW_APP_COL_NULL };
-    let q = format!("{}{wt_col}, {type_col}{}", crate::sql::MESHW_APP_BUILDERS_SELECT, crate::sql::MESHW_APP_BUILDERS_FROM);
-    let Ok(mut st) = conn.prepare(&q) else { return Ok(None) };
-    let Ok(mut rows) = st.query([]) else { return Ok(None) };
+    // id and active flag, then the worktree and type: a column the table lacks reads as null (`selectPresent`)
+    let want = [
+        defaults::text("mesh_write.app_col_id"),
+        defaults::text("mesh_write.app_col_active"),
+        defaults::text("mesh_write.app_col_worktree"),
+        defaults::text("mesh_write.app_col_builder_type"),
+    ];
+    let Some(pk) = crate::harness::sql::pick(&src, &want, &cols, &[]) else { return Ok(None) };
+    let at = |f: &str| pk.fields.iter().position(|x| x == f);
+    let [w_id, w_active, w_wt, w_bt] = &want;
+    let (i_id, i_active, i_wt, i_bt) = (at(w_id), at(w_active), at(w_wt), at(w_bt));
+    let Ok(mut st) = conn.prepare(&pk.sql) else { return Ok(None) };
+    let Ok(mut rows) = st.query(rusqlite::params_from_iter(pk.binds.iter())) else { return Ok(None) };
     // Map(id -> state): a repeated id keeps its first position with the last values (JavaScript Map.set)
     let mut order: Vec<String> = Vec::new();
     let mut map: HashMap<String, (bool, Option<String>, Option<String>)> = HashMap::new();
     while let Ok(Some(r)) = rows.next() {
-        let Ok(idv) = r.get_ref(0) else { return Ok(None) };
+        let cell = |i: Option<usize>| i.map_or(Ok(ValueRef::Null), |i| r.get_ref(i));
+        let Ok(idv) = cell(i_id) else { return Ok(None) };
         let Some(id) = js_str(idv) else { continue };
-        let active = r.get_ref(1).map(js_num).unwrap_or(f64::NAN) == 1.0;
-        let wt = match r.get_ref(2).ok().and_then(|v| if let ValueRef::Text(t) = v { Some(String::from_utf8_lossy(t).into_owned()) } else { None }) {
+        let active = cell(i_active).map(js_num).unwrap_or(f64::NAN) == 1.0;
+        let wt = match cell(i_wt).ok().and_then(|v| if let ValueRef::Text(t) = v { Some(String::from_utf8_lossy(t).into_owned()) } else { None }) {
             Some(s) => norm_path(&s)?,
             None => None,
         };
-        let bt = r.get_ref(3).ok().and_then(js_str);
+        let bt = cell(i_bt).ok().and_then(js_str);
         if !map.contains_key(&id) {
             order.push(id.clone());
         }
@@ -1146,6 +1217,30 @@ mod tests {
     use super::fifo_kit::*;
     use super::*;
 
+    /// `main` only on positive evidence: an Orca caller whose role lookup cannot answer is neither Primary nor child, and DevSwarm /
+    /// no-harness callers keep exactly `!child` as their Primary answer (the DevSwarm parity of every site that asks).
+    #[test]
+    fn an_unresolved_orca_role_is_never_primary_and_devswarm_keeps_not_child_as_primary() {
+        if !crate::harness_fixture::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
+        defaults::init().unwrap();
+        let env = |pairs: &[(&str, &str)]| -> Env { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        // a test build never reaches the real Orca host, so its lookup cannot answer
+        let orca = env(&[("ORCA_AGENT_SESSION_ID", "chat-1")]);
+        assert!(caller_role_unresolved(&orca) && !caller_is_primary(&orca) && !caller_is_child(&orca));
+        let tied = env(&[("ORCA_TERMINAL_HANDLE", "t-1"), ("DEVSWARM_REPO_ID", "r1")]);
+        assert!(caller_role_unresolved(&tied) && !caller_is_primary(&tied), "a detection tie stays unresolved");
+        for branch in ["", " ", "feat/child"] {
+            let e = env(&[("DEVSWARM_REPO_ID", "r"), ("DEVSWARM_BUILDER_ID", "b"), ("DEVSWARM_SOURCE_BRANCH", branch)]);
+            assert!(!caller_role_unresolved(&e), "DevSwarm never leaves a role unresolved");
+            assert_eq!(caller_is_primary(&e), !caller_is_child(&e), "DevSwarm branch {branch:?}");
+            assert_eq!(caller_is_primary(&e), branch.is_empty());
+        }
+        let none = env(&[]);
+        assert!(caller_is_primary(&none) && !caller_is_child(&none) && !caller_role_unresolved(&none), "no harness: the legacy Primary answer");
+    }
+
     /// The kernel lookups that replaced `ps` answer as `ps` does: the parent of this process, and its start to the second.
     #[test]
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1167,6 +1262,34 @@ mod tests {
         };
         assert_eq!(native_start_ms(me), via_ps);
         assert_eq!(parent_of(i64::from(i32::MAX), &mut table), None, "a process that does not exist has no parent");
+    }
+
+    /// The harness says child AND the disk agrees: a registered descriptor of the caller's workspace id, or a cwd inside the
+    /// harness's workspace root (`[paths]`). The harness's own kill variable switches the whole path off.
+    #[test]
+    fn a_child_is_corroborated_by_its_descriptor_or_its_workspace_root_and_not_under_the_kill_variable() {
+        crate::defaults::init().unwrap();
+        let home = scratch("corroborated");
+        let reg_dir = home.join(".anti-hall/devswarm/workspaces");
+        std::fs::create_dir_all(&reg_dir).unwrap();
+        let wt = home.join("x/.devswarm/repos/r1/wt-1");
+        std::fs::create_dir_all(&wt).unwrap();
+        let elsewhere = home.join("plain");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let env = |extra: &[(&str, &str)]| -> Env {
+            let mut e: Env = [("HOME", home.to_str().unwrap()), ("DEVSWARM_SOURCE_BRANCH", "main"), ("DEVSWARM_BUILDER_ID", "ws-9")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            e.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+            e
+        };
+        let (cwd_wt, cwd_plain) = (wt.to_str().unwrap(), elsewhere.to_str().unwrap());
+        assert!(!child_corroborated(&env(&[]), &home, cwd_plain), "a child with no descriptor and a cwd outside the workspace root is not corroborated");
+        assert!(child_corroborated(&env(&[]), &home, cwd_wt), "a cwd inside the harness's workspace root corroborates");
+        std::fs::write(reg_dir.join("ws-9.json"), "{}").unwrap();
+        assert!(child_corroborated(&env(&[]), &home, cwd_plain), "a registered descriptor corroborates");
+        let kill = "DISABLE_ANTIHALL_DEVSWARM"; // the shipped devswarm.toml [detect] kill_env
+        assert!(!child_corroborated(&env(&[(kill, "1")]), &home, cwd_wt), "the kill variable switches the harness off: nothing to corroborate");
+        let primary: Env = env(&[]).into_iter().filter(|(k, _)| k != "DEVSWARM_SOURCE_BRANCH").collect();
+        assert!(!child_corroborated(&primary, &home, cwd_wt), "a Primary is never a child");
     }
 
     #[test]

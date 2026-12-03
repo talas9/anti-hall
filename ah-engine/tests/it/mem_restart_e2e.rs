@@ -22,7 +22,7 @@ fn copy_dir(from: &Path, to: &Path) {
 
 fn lower(plugin: &Path, dir: &str) {
     let p = plugin.join("engine").join(dir).join("mem.toml");
-    let text = std::fs::read_to_string(&p).unwrap();
+    let text = crate::common::defaults_text(plugin, dir, "mem.toml");
     let text = text
         .replace(&format!("value = {}", ah_engine::defaults::num("mem.global_hard_bytes")), "value = 1048576") // mem.global_hard_bytes
         .replace(&format!("value = {}", ah_engine::defaults::num("mem.global_soft_bytes")), "value = 1048576") // mem.global_soft_bytes
@@ -33,7 +33,7 @@ fn lower(plugin: &Path, dir: &str) {
     // line, whatever the drain was doing. This test is about the CLEAN drain and its recorded reason, so the grace is made longer
     // than any drain on a loaded machine; the shipped value is the daemon's own contract and is exercised by the drain tests.
     let p = plugin.join("engine").join(dir).join("engine.toml");
-    let text = std::fs::read_to_string(&p).unwrap();
+    let text = crate::common::defaults_text(plugin, dir, "engine.toml");
     let head = "[daemon.drain_grace_ms]";
     let at = text.find(head).expect("daemon.drain_grace_ms is shipped");
     let rest = &text[at..];

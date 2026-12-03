@@ -129,7 +129,7 @@ function isUnderTmpRoot(p) {
   return resolved === root || resolved.startsWith(root + path.sep);
 }
 
-// Output paths named by a session's ONE user request (mirrors engine/logic/lib/72-workdetect.js requestedPaths; patterns are
+// Output paths named by a session's ONE user request (mirrors engine/logic/lib/60-guards.js (72-workdetect) requestedPaths; patterns are
 // workdetect.request_* in task_guards.toml). `lines` are the transcript lines; `complete` false (the window clipped the transcript)
 // means the request count is unknown, so nothing is exempt. Returns [{ raw, abs }]: [] with 0 or 2+ requests.
 const REQUEST_SKIP = ['<task-notification', '<system-reminder', '<command-', '<local-command', 'Caveat:', '[Request interrupted'];

@@ -53,6 +53,8 @@ fn runs(scratch: &Path) -> Vec<(&'static str, Vec<String>)> {
         ("mesh", vec!["roster".into(), "--db".into(), scratch.join("none.db").display().to_string()]),
         ("telemetry", s(&[])),
         ("telemetry", s(&["summary"])),
+        ("harness", s(&["status"])),
+        ("harness", s(&["ops"])),
         ("fallback", s(&["status"])),
         ("shadow-compare", s(&[])),
         ("schedule", s(&["list"])),

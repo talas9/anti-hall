@@ -134,31 +134,20 @@ pub fn parse_iso_ms(s: &str) -> Option<i64> {
     crate::transcript::jsonl::parse_iso_ms(s).ok().flatten().map(|f| f as i64)
 }
 
-fn have_cols(conn: &rusqlite::Connection, table: &str) -> Option<Vec<String>> {
-    let q = format!("{}{table}{}", crate::sql::MESHW_APP_TABLE_INFO_OPEN, crate::sql::MESHW_APP_TABLE_INFO_CLOSE);
-    let mut st = conn.prepare(&q).ok()?;
-    let cols: Vec<String> = st.query_map([], |r| r.get::<_, String>(1)).ok()?.collect::<Result<_, _>>().ok()?;
-    (!cols.is_empty()).then_some(cols)
-}
-
-/// Rows of the wanted columns that the table has, as `(column -> value)` readers. `None` when the table or a read fails.
-fn rows(conn: &rusqlite::Connection, table: &str, want: &[&str]) -> Option<(Vec<String>, Vec<Vec<rusqlite::types::Value>>)> {
-    let have = have_cols(conn, table)?;
-    let present: Vec<String> = want.iter().filter(|w| have.iter().any(|h| h == *w)).map(|w| (*w).to_string()).collect();
-    if present.is_empty() {
-        return None;
-    }
-    let q = crate::sql::MESHW_APP_QUOTE;
-    let list: Vec<String> = present.iter().map(|c| format!("{q}{c}{q}")).collect();
-    let sel = format!("{}{}{}{q}{table}{q}", crate::sql::MESHW_APP_SELECT, list.join(crate::sql::MESHW_APP_LIST_SEP), crate::sql::MESHW_APP_FROM);
-    let mut st = conn.prepare(&sel).ok()?;
-    let mut rs = st.query([]).ok()?;
+/// Rows of the wanted fields of app source `key` that its table has, read through the seam's SELECT. `None` when the source, the
+/// table or a read fails.
+fn rows(conn: &rusqlite::Connection, key: &str, want: &[&str]) -> Option<(Vec<String>, Vec<Vec<rusqlite::types::Value>>)> {
+    let src = appdb::source(key)?;
+    let have = crate::harness::sql::table_columns(conn, &src.table).ok().filter(|c| !c.is_empty())?;
+    let pk = crate::harness::sql::pick(&src, want, &have, &[])?;
+    let mut st = conn.prepare(&pk.sql).ok()?;
+    let mut rs = st.query(rusqlite::params_from_iter(pk.binds.iter())).ok()?;
     let mut out = Vec::new();
     loop {
         match rs.next() {
             Ok(Some(r)) => {
-                let mut row = Vec::with_capacity(present.len());
-                for i in 0..present.len() {
+                let mut row = Vec::with_capacity(pk.fields.len());
+                for i in 0..pk.fields.len() {
                     row.push(r.get::<_, rusqlite::types::Value>(i).ok()?);
                 }
                 out.push(row);
@@ -167,7 +156,7 @@ fn rows(conn: &rusqlite::Connection, table: &str, want: &[&str]) -> Option<(Vec<
             Err(_) => return None,
         }
     }
-    Some((present, out))
+    Some((pk.fields, out))
 }
 
 fn cell<'a>(cols: &[String], row: &'a [rusqlite::types::Value], name: &str) -> Option<ValueRef<'a>> {
@@ -212,7 +201,7 @@ pub fn read_app(file: &Path) -> Option<AppRead> {
         c("devswarm_rt.col_pr"),
         c("devswarm_rt.col_parent"),
     ];
-    let (cols, brows) = rows(&conn, c("mesh_write.app_table_builders"), &bcols)?;
+    let (cols, brows) = rows(&conn, "mesh_write.app_src_builders", &bcols)?;
     if !cols.iter().any(|x| x == c("mesh_write.app_col_id")) || !cols.iter().any(|x| x == c("mesh_write.app_col_active")) {
         return None;
     }
@@ -234,7 +223,7 @@ pub fn read_app(file: &Path) -> Option<AppRead> {
         });
     }
     let tcols = [c("devswarm_rt.col_term_builder"), c("devswarm_rt.col_term_panel"), c("devswarm_rt.col_term_active")];
-    let terminals = rows(&conn, c("mesh_write.app_table_terminals"), &tcols).map(|(cols, rs)| {
+    let terminals = rows(&conn, "mesh_write.app_src_terminals", &tcols).map(|(cols, rs)| {
         rs.iter()
             .filter_map(|r| {
                 let get = |k: &str| cell(&cols, r, c(k));
@@ -253,7 +242,7 @@ pub fn read_app(file: &Path) -> Option<AppRead> {
         c("devswarm_rt.col_pr_checks"),
         c("devswarm_rt.col_pr_synced"),
     ];
-    let prs = rows(&conn, c("mesh_write.app_table_pull_requests"), &pcols).map(|(cols, rs)| {
+    let prs = rows(&conn, "mesh_write.app_src_pull_requests", &pcols).map(|(cols, rs)| {
         rs.iter()
             .filter_map(|r| {
                 let get = |k: &str| cell(&cols, r, c(k));

@@ -2,7 +2,7 @@
 //! decision stays in the plugin's files (the scripts and `engine/defaults`).
 //!
 //! The raw functions are installed as the global object `ahHost`; the friendly `ah` object scripts use is built from them
-//! by the plugin's own `engine/logic/lib/00-ah.js`, so even the API's shape is editable.
+//! by the plugin's own `engine/logic/lib/00-core.js (00-ah)`, so even the API's shape is editable.
 //!
 //! | raw function | what it does |
 //! |---|---|

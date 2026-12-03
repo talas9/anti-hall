@@ -6,7 +6,7 @@
 // end, so a case that cannot be settled writes nothing. A Stop blocks with {"decision":"block","reason":...}. The home is
 // Node's os.homedir() (hookProc.adoptHome: HOME unset adopts the passwd home); a relative transcript path is opened from the payload cwd
 // or the stand-in directory; what the engine cannot reproduce exactly says nothing (counted, native_unable). Mirrors
-// hooks/auto-handover-pause-nag.js and hooks/lib/auto-handover-*.js, handover-freshness.js (lib/75-ctxbudget.js).
+// hooks/auto-handover-pause-nag.js and hooks/lib/auto-handover-*.js, handover-freshness.js (lib/73-state.js (75-ctxbudget)).
 // Keys and texts: ctxbudget.toml (ctxbudget.*).
 'use strict';
 

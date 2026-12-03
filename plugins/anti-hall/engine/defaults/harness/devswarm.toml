@@ -1,0 +1,158 @@
+# DevSwarm harness (T-119 #1106, plan .anti-hall/plans/harness-adapter.md §3). P2a SKELETON: every value is COPIED from today's
+# engine config (devswarm_act / devswarm_cli / devswarm_recon / devswarm_ingest / devswarm_gates / mesh_write /
+# agent_tracker.native_wake / roles / refresh [devswarm_compat.*]); the lifecycle (archive, delete, wake), read and wake
+# paths run their ops from this file; the poke runs the engine's own argv (`devswarm_act.argv_poke`, admitted by admit_engine_argv), not
+# a declared op here; spawn and merge still read those keys. The argv of every op equals today's template for the same inputs (golden: tests/it/harness_seam.rs).
+# Safety classes, automatic reach, passthrough and the argv deny-list are NOT here: they are the engine's harness_ops.toml.
+
+[harness]
+name = "devswarm"
+schema_version = 1
+state_subdir = "devswarm"
+
+[harness.bin]
+name = "hivecontrol"                                  # devswarm_act.hc_bin, mesh_write.hivecontrol_bin
+env_override = "ANTIHALL_DEVSWARM_HIVECONTROL"        # devswarm_compat.paths "executable override"
+saved_path_file = "~/.anti-hall/devswarm/hivecontrol-path.json"   # devswarm_compat.paths
+saved_path_field = "hivecontrol"
+
+[detect]
+# DEVSWARM_REPO_ID / DEVSWARM_BUILDER_ID are set inside DevSwarm terminals (devswarm_compat.environment); the app database
+# marks an installed DevSwarm (devswarm_compat.paths, macOS and Linux defaults); a non-default database is named by ANTIHALL_DEVSWARM_APP_DB,
+# so setting it detects DevSwarm too.
+env_nonblank = ["DEVSWARM_REPO_ID", "DEVSWARM_BUILDER_ID", "DEVSWARM_SOURCE_BRANCH"]
+env_set_unless = [{ var = "ANTIHALL_DEVSWARM_APP_DB", value = "off" }]   # mesh_write.app_db_off: `off` disables the app database, it is not a marker
+file_exists = ["~/Library/Application Support/DevSwarm/devswarm.db", "~/.config/DevSwarm/devswarm.db"]
+kill_env = "DISABLE_ANTIHALL_DEVSWARM"
+
+[env_forward]
+names = ["DEVSWARM_AI_AGENT", "DEVSWARM_BUILDER_ID", "DEVSWARM_BUILDER_NAME", "DEVSWARM_BUILDER_TERMINAL_GENERATION", "DEVSWARM_BUILDER_TERMINAL_ID", "DEVSWARM_DEFAULT_BRANCH", "DEVSWARM_REPO_ID", "DEVSWARM_REPO_KEY", "DEVSWARM_SOURCE_BRANCH", "ANTIHALL_DEVSWARM_HIVECONTROL", "ANTIHALL_DEVSWARM_APP_DB"]
+
+[identity]
+workspace_id  = { env = "DEVSWARM_BUILDER_ID" }
+terminal_id   = { env = "DEVSWARM_BUILDER_TERMINAL_ID" }
+repo_key      = { env = "DEVSWARM_REPO_KEY" }
+repo_id       = { env = "DEVSWARM_REPO_ID" }
+source_branch = { env = "DEVSWARM_SOURCE_BRANCH" }
+project_key   = { env = "DEVSWARM_REPO_KEY" }
+
+[role]
+# roles.branch_env: NON-EMPTY (not trimmed: a whitespace-only value is still a child, the stricter reading roles.rs has today)
+# in a workspace child, empty in a Primary. `(?s).` matches any one character, so only the empty string fails.
+child_when_any = [{ env = "DEVSWARM_SOURCE_BRANCH", matches = "(?s)." }]
+
+[paths]
+workspace_root_markers = ["/.devswarm/repos/"]
+
+[capabilities]
+probe_argv = ["--version"]                            # devswarm_act.argv_version
+format = "version"
+cache_key = ["bin_path", "bin_mtime", "bin_size"]
+
+[record]
+id = "id"
+path = "worktreePath|path"
+branch = "branch|branchName"
+parent = "sourceBranch|parentBranch"
+
+# ---------------- ops (argv = today's templates) ----------------
+
+[ops."workspace.archive"]
+target = "{id}"
+argv = ["workspace", "archive", "{id}"]               # devswarm_act.argv_archive
+min_version = "2.5.3"                                 # devswarm_act.verbs archive:2.5.3
+
+[ops."workspace.delete"]
+target = "{id}"
+argv = ["workspace", "delete", "{id}"]                # devswarm_act.argv_delete
+min_version = "2.5.3"                                 # devswarm_act.verbs delete:2.5.3
+
+[ops."workspace.create"]
+argv = ["workspace", "create"]                        # devswarm_act.argv_create; the owner's arguments follow (passthrough)
+strip = ["--from-local"]                              # devswarm_act.create_strip
+parse = { format = "json", rows = "workspace|[]", map = "record" }
+
+[ops."workspace.set_title"]
+argv = ["workspace", "update-title", "-b", "{branch}", "{title}"]   # devswarm_act.argv_title
+
+[ops."workspace.merge_check"]
+argv = ["workspace", "check-merge"]                   # devswarm_act.argv_check_merge
+parse = { format = "json", map = { mergeable = "isMergeable", conflicts = "hasConflicts" }, rows = "[]" }
+
+[ops."workspace.merge"]
+argv = ["workspace", "merge-into-source"]             # devswarm_act.argv_merge; the owner's arguments follow (passthrough)
+
+[ops."workspace.list"]
+argv = ["workspace", "list", "{scope}"]               # devswarm_cli.rr_list_args / devswarm_recon.list_all_args (all), mesh_write.roster_children_args (children)
+defaults = { scope = "all" }
+parse = { format = "json", rows = "[]|workspaces[]|children[]", map = "record" }
+
+[ops."workspace.info"]
+argv = ["workspace", "info", "{id?}"]                 # devswarm_recon.probe_args (current workspace) / the native wake (agent_tracker.native_wake_op_info) + id
+timeout_ms = 15000                                    # the native wake's bound per step
+parse = { format = "json", rows = "", map = "record" }   # one object (hivecontrol 2.5.7 `workspace info --help`)
+
+[ops."workspace.wake"]
+target = "{branch}"
+argv = ["workspace", "reactivate-child", "{branch}", "{prompt}"]   # the native wake (agent_tracker.native_wake_op_wake)
+timeout_ms = 15000                                    # the native wake's bound per step
+
+[ops."msg.count"]
+argv = ["workspace", "message-count"]                 # devswarm_gates.cg_probe_args; mesh_write.op_msg_count names this op
+timeout_ms = 5000                                     # mesh_write.hivecontrol_timeout_ms
+parse = { format = "json", rows = "", map = { count = "count|unread|unreadCount|total|pending" } }   # one object `{count}`
+
+[ops."msg.peek"]
+# DevSwarm 2.5.7 read-messages does not consume (refresh.toml [devswarm_compat.*]); the mesh pull still logs its raw bytes durably
+# before parsing them, as for a destructive read
+argv = ["workspace", "read-messages"]                 # mesh_write.op_msg_peek names this op
+timeout_ms = 10000                                    # the bound of the pull's one read
+
+[ops."msg.watch"]
+# The native drain's ONE destructive read (dssup/ingest/monitor.rs): hivecontrol long-polls -t seconds and exits. What a killed child
+# printed is kept (Outcome.raw) and goes to the delivery WAL before it is parsed; the drain dedupes and folds it into the mesh.
+argv = ["workspace", "monitor", "-i", "{interval}", "-t", "{timeout}"]
+wait = { arg = "timeout", unit_ms = 1000, margin_ms = 10000 }   # -t is seconds; the engine kills its own child margin_ms past it (a hivecontrol that ignores its timeout must not park the drain)
+timeout_ms = 11000                                    # the least bound (-t 1 plus the margin): the wait always decides
+cap_bytes = 67108864                                  # far above any real batch: the read is destructive; an overflow is logged and kept up to this size
+scrub_env = ["DEVSWARM_"]                             # a daemon started inside a workspace never reads the queue as that workspace
+errors = [{ exit_nonzero = true, ok = true }]         # a non-zero exit is still a successful poll (Node)
+
+[ops."probe.capabilities"]
+argv = ["--version"]                                  # devswarm_act.argv_version
+
+# ---------------- sources: the DevSwarm app database (read-only; the engine builds every SELECT, quoted) ----------------
+# The engine's app-database readers (snapshot, archive verdict, reconcile, worktree lookup, spawn source note, viewed gate) read
+# these tables through the seam (`harness::sql::pick`): only the columns the database has are selected, so an older app schema
+# reads its missing columns as absent. They locate the database with mesh_write.app_db_* (and ANTIHALL_DEVSWARM_APP_DB / `off`).
+# Field names are the app's own column names; a field reads its column.
+
+[sources.app_builders]
+table = "builders"
+columns = { id = "id", repositoryId = "repositoryId", sourceBranch = "sourceBranch", branchName = "branchName", worktreePath = "worktreePath", terminalId = "terminalId", label = "label", createdAt = "createdAt", lastAccessed = "lastAccessed", rank = "rank", isHidden = "isHidden", pullRequestId = "pullRequestId", builderType = "builderType", isPinned = "isPinned", isActive = "isActive", lastSelectedAt = "lastSelectedAt", parentBuilderId = "parentBuilderId" }
+
+[sources.app_terminals]
+table = "builder_terminals"
+columns = { id = "id", builderId = "builderId", terminalId = "terminalId", terminalType = "terminalType", aiAgent = "aiAgent", ai_session_config = "ai_session_config", isActive = "isActive", panelStatus = "panelStatus", createdAt = "createdAt", lastViewedAt = "lastViewedAt", initialPrompt = "initialPrompt", initialPromptDeliveredAt = "initialPromptDeliveredAt", initialPromptWithheldAt = "initialPromptWithheldAt" }
+length_of = ["initialPrompt"]                         # the prompt is only weighed, never read
+
+[sources.app_pull_requests]
+table = "pull_requests"
+columns = { id = "id", repositoryId = "repositoryId", branchName = "branchName", number = "number", state = "state", isDraft = "isDraft", url = "url", checkStatus = "checkStatus", reviewStatus = "reviewStatus", lastSyncedAt = "lastSyncedAt" }
+
+[sources.app_repositories]
+table = "repositories"
+columns = { id = "id", path = "path", name = "name", defaultBaseBranch = "defaultBaseBranch" }
+
+[sources.app_messages]
+table = "workspace_messages"                          # schema-checked only (the snapshot reports its missing columns)
+columns = { repositoryId = "repositoryId", toBranch = "toBranch", createdAt = "createdAt" }
+
+[guards]
+# command-text guards: the native queue verbs an agent must not run by hand (P2b moves the guard lists here)
+consuming_read = ["workspace read-messages", "workspace monitor"]
+destructive = ["workspace delete"]
+cli_verbs = ["hivecontrol", "devswarm"]
+
+[legacy]
+ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"

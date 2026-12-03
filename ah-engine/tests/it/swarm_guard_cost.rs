@@ -331,8 +331,14 @@ fn an_over_cap_spawn_is_still_refused_when_the_engine_runs_on_the_pristine_copy(
     copy_tree(&src.join("hooks"), &plugin.join("hooks"));
     let pristine = std::fs::read_to_string(plugin.join("engine/defaults.pristine/script.toml")).unwrap();
     assert!(!pristine.contains("shared_includes"), "the pinned pristine script.toml predates the shared-include settings");
-    let shared = std::fs::read_to_string(plugin.join("engine/defaults.pristine/script_shared.toml")).unwrap();
+    let shared = String::from_utf8(crate::common::pristine_bytes(&plugin, "script_shared.toml")).unwrap();
     assert!(shared.contains("script.shared_includes"), "the pristine copy carries the shared-include settings in script_shared.toml");
+    for key in ["script.lib_section_open", "script.lib_section_close", "script.msg_stale_lib", "doctor_msg.head_stale_lib", "doctor_msg.stale_lib"] {
+        let (table, name) = key.split_once('.').unwrap();
+        let header = format!("[{table}.{name}]");
+        assert!(shared.contains(&header), "the pristine script_shared.toml carries {key}, so the script layer loads on the failover copy");
+        assert!(!pristine.contains(&header), "{key} must not be in the pinned pristine script.toml");
+    }
     std::fs::write(plugin.join("engine/defaults/script.toml"), "[script\nnot toml").unwrap();
     let root = plugin.to_string_lossy().into_owned();
     let (code, out, err) = run(

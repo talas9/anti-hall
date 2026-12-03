@@ -119,6 +119,7 @@ fn measure(backend: &str, poll_ms: u64) -> (f64, Duration, Duration, Duration) {
 
 #[test]
 fn bench_events_and_poll_latency_p95_and_idle_cpu_against_the_targets() {
+    ah_engine::testkit::isolate(); // #1106: never write the real home's state dir
     ah_engine::init();
     defaults::init().expect("defaults load in a test");
     let shipped = Config::load();
@@ -138,6 +139,7 @@ fn bench_events_and_poll_latency_p95_and_idle_cpu_against_the_targets() {
 /// reported (a file may be reported more than once, never zero times), and the last append of a file is reported after it was written.
 #[test]
 fn bench_events_miss_nothing_over_thousands_of_writes() {
+    ah_engine::testkit::isolate(); // #1106: never write the real home's state dir
     ah_engine::init();
     defaults::init().expect("defaults load in a test");
     let t = Tmp::new("miss");

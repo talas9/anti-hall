@@ -33,6 +33,11 @@ use std::path::{Path, PathBuf};
 /// (file suffix, substring of the offending line, reason it is structural).
 const ALLOW: &[(&str, &str, &str)] = &[
     (
+        "dsact/runner.rs",
+        "static TEST_REGISTRY",
+        "a test build's per-thread harness registry override (an edited, untrusted harness file cannot otherwise be reached): test plumbing, absent from the release binary, not a tunable",
+    ),
+    (
         "src/lib.rs",
         "static ENGINE_INIT_BEFORE_MAIN",
         "the pre-main hook of the lib unit-test processes (a function pointer in the init section): test plumbing, not a tunable",
@@ -382,6 +387,7 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ("src/script/host_mesh.rs", "static ROSTERS", "a thread-local map of the roster rows this call read, initialised empty and cleared per call: state, not a tunable"),
     ("src/script/host_parentinbox.rs", "static APP_STATES", "a thread-local slot for the app-database states read this call, initialised empty (None): state, not a tunable"),
     ("src/script/host_parentinbox.rs", "static MARKERS", "a thread-local slot for the archived-marker index listed this call, initialised empty (None): state, not a tunable"),
+    ("src/script/host_seat.rs", "static INFO", "a thread-local slot for the harness answer of this call, initialised empty (None) and cleared per call: state, not a tunable"),
     ("src/script/host_childturn.rs", "static PLANNED", "a thread-local slot for the registration the call planned, initialised empty: state, not a tunable"),
     (
         "src/script/host_parentinbox.rs",
@@ -1063,4 +1069,59 @@ fn no_new_hardcoded_literals() {
         gone.len(),
         gone.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n")
     );
+}
+
+// ---- harness seam ratchets (T-119 #1106, plan §2.4) ------------------------------------------------------------------------
+// Two counts that may only go down until P2 exit takes them to zero: string literals naming a host orchestrator in engine code
+// (outside `#[cfg(test)]` modules, test files and comments), and process spawns that are not git. Each is held per file
+// against a baseline (`<file>\t<count>`); a file over its count fails, and so does a count that went down without the
+// baseline being lowered (keep it tight). Re-bless with `AH_BLESS_BASELINE=1` (review the diff: it must only shrink).
+
+/// Literal markers of a host orchestrator in engine code (the harness files are where these belong).
+const HOST_MARKERS: &[&str] = &["hivecontrol", "DEVSWARM_", "orca"];
+
+fn per_file_counts(count: impl Fn(&str) -> usize) -> std::collections::BTreeMap<String, usize> {
+    let mut files = Vec::new();
+    crate::common::srcroots::walk_roots(&mut files, 450, rust_files);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut out = std::collections::BTreeMap::new();
+    for f in &files {
+        let text = fs::read_to_string(f).unwrap();
+        let n: usize = code_lines(&text).iter().map(|(_, l)| count(l)).sum();
+        if n > 0 {
+            out.insert(f.strip_prefix(root).unwrap_or(f).to_string_lossy().into_owned(), n);
+        }
+    }
+    out
+}
+
+fn ratchet_per_file(baseline: &str, now: std::collections::BTreeMap<String, usize>, what: &str) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it").join(baseline);
+    if std::env::var("AH_BLESS_BASELINE").is_ok() {
+        fs::write(&path, now.iter().map(|(f, n)| format!("{f}\t{n}\n")).collect::<String>()).unwrap();
+        return;
+    }
+    let known: std::collections::BTreeMap<String, usize> = fs::read_to_string(&path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('\t').map(|(f, n)| (f.to_string(), n.parse().unwrap())))
+        .collect();
+    let grew: Vec<String> = now.iter().filter(|(f, n)| known.get(*f).is_none_or(|k| *n > k)).map(|(f, n)| format!("{f}: {n} (baseline {})", known.get(f).copied().unwrap_or(0))).collect();
+    assert!(grew.is_empty(), "{what} grew (route it through the harness seam instead):\n{}", grew.join("\n"));
+    let shrank: Vec<String> = known.iter().filter(|(f, k)| now.get(*f).copied().unwrap_or(0) < **k).map(|(f, k)| format!("{f}: {} (baseline {k})", now.get(f).copied().unwrap_or(0))).collect();
+    assert!(shrank.is_empty(), "{what} went down: lower tests/it/{baseline} (good):\n{}", shrank.join("\n"));
+}
+
+#[test]
+fn host_literal_ratchet() {
+    let now = per_file_counts(|l| string_literals(l).iter().filter(|s| HOST_MARKERS.iter().any(|m| s.contains(m))).count());
+    ratchet_per_file("host_literal_baseline.txt", now, "host-orchestrator string literals in engine code");
+}
+
+#[test]
+fn non_git_spawn_ratchet() {
+    let now = per_file_counts(|l| {
+        l.match_indices("Command::new(").filter(|(i, _)| !l[i + "Command::new(".len()..].split(')').next().unwrap_or("").to_ascii_lowercase().contains("git")).count()
+    });
+    ratchet_per_file("command_new_baseline.txt", now, "non-git Command::new sites in engine code");
 }

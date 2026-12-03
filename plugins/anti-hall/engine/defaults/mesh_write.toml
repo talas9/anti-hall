@@ -497,6 +497,14 @@ value = "h"
 doc = "The `-h` word."
 value = "-h"
 
+[mesh_write.roles_json_flag]
+doc = "The output flag the command line strips before the store reader takes its id word; the self-only check strips it the same way."
+value = "--json"
+
+[mesh_write.roles_self_positional]
+doc = "Per self-only engine verb: the mesh words that take a workspace id as a bare word, and its place among the words after the verb (a flag and its value do not count; 0 is the mesh word itself). A workspace child may only name itself there, as for roles.self_flags. `read` is both the store reader's word and a mesh verb; `inbox`, `plan` and `scope` take a subcommand first, so their id is the third word."
+value = { mesh = { read = 1, ensure = 1, register = 1, done = 1, archive-request = 1, nudge = 1, archive = 1, unarchive = 1, respawn = 1, correct = 1, archive-ignore = 1, archive-unignore = 1, wake-directive = 1, gate = 1, heartbeat = 1, inbox = 2, plan = 2, scope = 2 } }
+
 [mesh_write.flag_json]
 doc = "Raw JSON output flag."
 value = "json"
@@ -1255,21 +1263,29 @@ value = "isActive"
 doc = "The `builders` hidden flag column (archived = hidden and not active)."
 value = "isHidden"
 
-[mesh_write.app_table_builders]
-doc = "The app's builder (workspace) table."
-value = "builders"
+[mesh_write.app_harness]
+doc = "The harness whose `[sources]` describe the DevSwarm app database (tables and columns); the app-database readers build every SELECT from them through the harness seam."
+value = "devswarm"
 
-[mesh_write.app_table_terminals]
-doc = "The app's terminal table, read by the snapshot besides `builders`."
-value = "builder_terminals"
+[mesh_write.app_src_builders]
+doc = "The source (in the app harness's `[sources]`) of the app's builder (workspace) table."
+value = "app_builders"
 
-[mesh_write.app_table_pull_requests]
-doc = "The app's pull-request table, read by the snapshot."
-value = "pull_requests"
+[mesh_write.app_src_terminals]
+doc = "The source of the app's terminal table, read by the snapshot besides the builders; its prompt field is read as a length only."
+value = "app_terminals"
 
-[mesh_write.app_table_repositories]
-doc = "The app's repository table, read by the snapshot (a failed read of any of the three makes the snapshot null, as in Node)."
-value = "repositories"
+[mesh_write.app_src_pull_requests]
+doc = "The source of the app's pull-request table, read by the snapshot."
+value = "app_pull_requests"
+
+[mesh_write.app_src_repositories]
+doc = "The source of the app's repository table, read by the snapshot (a failed read of any of the three makes the snapshot null, as in Node)."
+value = "app_repositories"
+
+[mesh_write.app_src_messages]
+doc = "The source of the app's workspace-message table, only schema-checked by the snapshot."
+value = "app_messages"
 
 [mesh_write.app_cols_builders]
 doc = "Every `builders` column the snapshot reads (SCHEMA.builders)."
@@ -1286,10 +1302,6 @@ value = ["id", "repositoryId", "branchName", "number", "state", "isDraft", "url"
 [mesh_write.app_cols_repositories]
 doc = "Every `repositories` column the snapshot reads (SCHEMA.repositories)."
 value = ["id", "path", "name", "defaultBaseBranch"]
-
-[mesh_write.app_prompt_column]
-doc = "The terminal column read as its length only (never its text)."
-value = "initialPrompt"
 
 [mesh_write.app_cache_dir]
 doc = "Directory under the DevSwarm root of the cross-invocation archived-verdict cache."
@@ -1829,19 +1841,21 @@ value = 5
 min = 1
 max = 1000
 
-[mesh_write.pull_read_timeout_ms]
-doc = "How long the ONE bounded `hivecontrol workspace read-messages` of a pull may run."
-value = 10000
-min = 1000
-max = 600000
+[mesh_write.identity_workspace]
+doc = "The uniform identity field (the harness file's [identity]) naming the caller's host workspace: a pull's descriptor session falls back to it, and a sender carrying one other than the identity it declares is an agent (T-119 #1106)."
+value = "workspace_id"
 
-[mesh_write.hc_message_count]
-doc = "The hivecontrol arguments of the non-destructive count of unread native messages."
-value = ["workspace", "message-count"]
+[mesh_write.identity_repo]
+doc = "The uniform identity field naming the caller's host repository; a descriptor a pull writes records it."
+value = "repo_id"
 
-[mesh_write.hc_read_messages]
-doc = "The hivecontrol arguments of the destructive read of the native queue (it marks what it prints as read)."
-value = ["workspace", "read-messages"]
+[mesh_write.op_msg_count]
+doc = "The harness op of the non-destructive count of unread native messages (its argv and timeout are the harness file's, engine/defaults/harness/<name>.toml)."
+value = "msg.count"
+
+[mesh_write.op_msg_peek]
+doc = "The harness op of the ONE bounded read of the native queue in a pull (its argv and timeout are the harness file's); its raw bytes are logged durably before they are parsed, as for a destructive read."
+value = "msg.peek"
 
 [mesh_write.pull_count_keys]
 doc = "The keys of a `message-count` answer that may hold the count, in the order devswarm-pull.js parseCount tries them."
@@ -2446,10 +2460,6 @@ value = "ok:false {error}"
 [mesh_write.id_mismatch_warning]
 doc = "The stderr warning of warnIdMismatch: a child workspace addressing an id other than its own builder id; `{id}` is the addressed id, `{env_id}` its builder id."
 value = "⚠️ anti-hall · devswarm: addressing id \"{id}\" but this workspace's real DEVSWARM_BUILDER_ID is \"{env_id}\" — addressing the meshId row counts the wrong partition; use \"{env_id}\" unless you deliberately mean a different workspace"
-
-[mesh_write.child_repos_dir]
-doc = "The DevSwarm worktree layout under the home directory: a cwd below it corroborates a child workspace."
-value = ".devswarm/repos"
 
 [mesh_write.anchor_reason_unknown]
 doc = "The reason a refused anchor refresh reports when the registration named none."
@@ -3173,3 +3183,27 @@ value = "mm-warn-"
 [metric.mesh_read_peek_mismatch]
 doc = "Reads or peeks that returned no message while reporting a non-zero unread count (the #615 disagreement), by reason."
 value = { kind = "counter", unit = "reads", labels = ["reason"] }
+
+[mesh_write.roles_msg_agent_owner_lock]
+doc = "The refusal of an owner-level engine verb to an agent caller of a harness that locks owner verbs against agents (`[role] owner_agent_lock`, Orca) until a non-spoofable Primary proof exists; {verb} is filled in. The owner runs it from a plain terminal."
+value = "{verb} is an owner-level verb: under this harness every agent caller is refused it until a non-spoofable Primary proof exists. Run it yourself from a plain terminal."
+
+[mesh_write.roles_guarded_env]
+doc = "Variables an engine call under a harness with `owner_agent_lock` may not assign or unset inline (`NAME=x ah-engine ...`, `export`, `env`, `unset`, `env -u`): a name, or a prefix ending in `*`. They steer harness detection, the role lookup and the role guard itself, so an agent that sets them could forge a Primary."
+value = ["ANTIHALL_HARNESS", "DISABLE_ANTIHALL_*", "ORCA_*", "ANTIHALL_ROLE_GUARD"]
+
+[mesh_write.roles_msg_env_refused]
+doc = "The refusal of an engine call that assigns or unsets a guarded variable (`roles_guarded_env`); {name} is the variable."
+value = "refused: this engine call assigns or unsets {name}, which steers harness detection and the role guard. Run the engine with the environment you were given."
+
+[mesh_write.field_mailbox_handle]
+doc = "A descriptor's recorded mailbox handle (the Orca terminal handle or chat session id of the caller that registered it)."
+value = "mailboxHandle"
+
+[mesh_write.msg_pull_mailbox_mismatch]
+doc = "The refusal of an Orca pull whose caller's mailbox or workspace id is not the mailbox handle recorded in the target descriptor at register time; {id} is the target."
+value = "pull refused: the caller's mailbox does not match the mailbox handle recorded for {id} at register time (or none was recorded). Re-register the workspace from its own terminal."
+
+[mesh_write.native_harness]
+doc = "The harness whose pulls read a native mailbox bound to the caller (the one `native_message_op` binds and a pull refuses a foreign mailbox for)."
+value = "orca"

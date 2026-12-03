@@ -78,28 +78,20 @@ pub struct Found {
     pub cache: Option<CacheWrite>,
 }
 
-pub(crate) fn col_set(conn: &rusqlite::Connection, table: &str) -> Option<Vec<String>> {
-    let q = format!("{}{table}{}", crate::sql::MESHW_APP_TABLE_INFO_OPEN, crate::sql::MESHW_APP_TABLE_INFO_CLOSE);
-    let mut st = conn.prepare(&q).ok()?;
-    let cols: Vec<String> = st.query_map([], |r| r.get::<_, String>(1)).ok()?.collect::<Result<_, _>>().ok()?;
-    (!cols.is_empty()).then_some(cols)
+/// A source of the app harness (`mesh_write.app_harness`) that `key` (a `mesh_write.app_src_*` setting) names: the table and
+/// columns of one app-database table. `None`: that harness or source is not there (the reader then has no opinion).
+pub fn source(key: &str) -> Option<crate::harness::schema::SqlSource> {
+    crate::harness::load::current().get(defaults::text("mesh_write.app_harness"))?.file.sources.get(defaults::text(key)).cloned()
 }
 
-/// `selectPresent`'s select list: the SCHEMA columns the table has, the prompt column as its length.
-pub(crate) fn select_for(table: &str, schema: &[&str], have: &[String]) -> Option<String> {
-    let q = crate::sql::MESHW_APP_QUOTE;
-    let list: Vec<String> = schema
-        .iter()
-        .filter(|c| have.iter().any(|h| h == *c))
-        .map(|c| {
-            if *c == defaults::text("mesh_write.app_prompt_column") {
-                format!("{}{c}{}", crate::sql::MESHW_APP_LENGTH_OPEN, crate::sql::MESHW_APP_LENGTH_CLOSE)
-            } else {
-                format!("{q}{c}{q}")
-            }
-        })
-        .collect();
-    (!list.is_empty()).then(|| format!("{}{}{}{table}", crate::sql::MESHW_APP_SELECT, list.join(crate::sql::MESHW_APP_LIST_SEP), crate::sql::MESHW_APP_FROM))
+/// The columns `table` has (through the seam); `None` when the table is not there or the database could not be asked.
+pub(crate) fn col_set(conn: &rusqlite::Connection, table: &str) -> Option<Vec<String>> {
+    crate::harness::sql::table_columns(conn, table).ok().filter(|c| !c.is_empty())
+}
+
+/// `selectPresent`'s SELECT through the seam: the SCHEMA fields the table has, in schema order, the prompt field as its length.
+pub(crate) fn select_for(src: &crate::harness::schema::SqlSource, schema: &[&str], have: &[String]) -> Option<crate::harness::sql::Picked> {
+    crate::harness::sql::pick(src, schema, have, &[])
 }
 
 /// Read one cell the way a snapshot does, so a damaged page fails here as it would in Node; `Err` = Node throws. `node:sqlite`
@@ -174,25 +166,27 @@ pub fn read_states(file: &str) -> R<Option<Vec<State>>> {
         return Ok(None);
     }
     let Some(conn) = open(file) else { return Ok(None) };
-    let Some(bcols) = col_set(&conn, defaults::text("mesh_write.app_table_builders")) else { return Ok(None) };
+    let Some(bsrc) = source("mesh_write.app_src_builders") else { return Ok(None) };
+    let Some(bcols) = col_set(&conn, &bsrc.table) else { return Ok(None) };
     for core in defaults::list("mesh_write.app_core_columns") {
-        if !bcols.iter().any(|c| c == core) {
+        if !bsrc.columns.get(core).is_some_and(|c| bcols.iter().any(|h| h == c)) {
             return Ok(None);
         }
     }
     let schema = |key: &str| -> Vec<&'static str> { defaults::list(key) };
     // the other tables: a failed read of any of them makes Node's snapshot null
     let others = [
-        (defaults::text("mesh_write.app_table_terminals"), defaults::list("mesh_write.app_cols_builder_terminals")),
-        (defaults::text("mesh_write.app_table_pull_requests"), defaults::list("mesh_write.app_cols_pull_requests")),
-        (defaults::text("mesh_write.app_table_repositories"), defaults::list("mesh_write.app_cols_repositories")),
+        ("mesh_write.app_src_terminals", defaults::list("mesh_write.app_cols_builder_terminals")),
+        ("mesh_write.app_src_pull_requests", defaults::list("mesh_write.app_cols_pull_requests")),
+        ("mesh_write.app_src_repositories", defaults::list("mesh_write.app_cols_repositories")),
     ];
-    for (table, cols) in others {
-        let Some(have) = col_set(&conn, table) else { continue };
-        let Some(q) = select_for(table, &cols, &have) else { continue };
-        let width = cols.iter().filter(|c| have.iter().any(|h| h == *c)).count();
-        let Ok(mut st) = conn.prepare(&q) else { return Ok(None) };
-        let Ok(mut rows) = st.query([]) else { return Ok(None) };
+    for (key, cols) in others {
+        let Some(src) = source(key) else { continue };
+        let Some(have) = col_set(&conn, &src.table) else { continue };
+        let Some(pk) = select_for(&src, &cols, &have) else { continue };
+        let width = pk.fields.len();
+        let Ok(mut st) = conn.prepare(&pk.sql) else { return Ok(None) };
+        let Ok(mut rows) = st.query(rusqlite::params_from_iter(pk.binds.iter())) else { return Ok(None) };
         loop {
             match rows.next() {
                 Ok(Some(r)) => {
@@ -206,9 +200,9 @@ pub fn read_states(file: &str) -> R<Option<Vec<State>>> {
         }
     }
     let cols = schema("mesh_write.app_cols_builders");
-    let Some(q) = select_for(defaults::text("mesh_write.app_table_builders"), &cols, &bcols) else { return Ok(None) };
-    let present: Vec<&str> = cols.iter().copied().filter(|c| bcols.iter().any(|h| h == c)).collect();
-    let idx = |name: &str| present.iter().position(|c| *c == name);
+    let Some(pk) = select_for(&bsrc, &cols, &bcols) else { return Ok(None) };
+    let present = &pk.fields;
+    let idx = |name: &str| present.iter().position(|c| c == name);
     let (i_id, i_active) = (idx(defaults::text("mesh_write.app_col_id")), idx(defaults::text("mesh_write.app_col_active")));
     let (i_hidden, i_wt, i_bt) = (
         idx(defaults::text("mesh_write.app_col_hidden")),
@@ -218,8 +212,8 @@ pub fn read_states(file: &str) -> R<Option<Vec<State>>> {
     let i_branch = idx(defaults::text("mesh_write.app_col_branch"));
     let i_label = idx(defaults::text("mesh_write.app_col_label"));
     let (Some(i_id), Some(i_active)) = (i_id, i_active) else { return Ok(None) };
-    let Ok(mut st) = conn.prepare(&q) else { return Ok(None) };
-    let Ok(mut rows) = st.query([]) else { return Ok(None) };
+    let Ok(mut st) = conn.prepare(&pk.sql) else { return Ok(None) };
+    let Ok(mut rows) = st.query(rusqlite::params_from_iter(pk.binds.iter())) else { return Ok(None) };
     // Map(id -> state): a repeated id keeps its first position with the last values (JavaScript Map.set)
     let mut out: Vec<State> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
@@ -464,6 +458,114 @@ mod tests {
             "CREATE TABLE builders (id TEXT, isActive INTEGER, rank INTEGER); INSERT INTO builders VALUES ('a', 0, 9007199254740991)",
         );
         assert_eq!(read_states(&ok).unwrap().map(|s| s.len()), Some(1));
+    }
+
+    /// Parity of every app-database reader (T-119 #1106, harness L2b): the snapshot, the builder states, the reconcile read and the
+    /// worktree lookup give byte-identical answers on fixture databases of the full schema, an older schema missing columns and a
+    /// table, a column spelled in another case, and odd cell types. The golden was captured from the readers before their SQL moved
+    /// into the harness file's `[sources]`; re-bless with `AH_BLESS_APPDB_PARITY=1` only for an intended change.
+    #[test]
+    fn every_app_database_reader_answers_the_same_on_fixture_databases() {
+        let full = "CREATE TABLE builders (id TEXT, repositoryId TEXT, sourceBranch TEXT, branchName TEXT, worktreePath TEXT, terminalId TEXT, label TEXT, createdAt TEXT, lastAccessed TEXT, rank INTEGER, isHidden INTEGER, pullRequestId TEXT, builderType TEXT, isPinned INTEGER, isActive INTEGER, lastSelectedAt TEXT, parentBuilderId TEXT);
+             INSERT INTO builders VALUES ('p', 'r1', NULL, 'main', '/nonexistent/repo', 't0', 'Primary', '2026-01-01T00:00:00Z', NULL, 0, 0, NULL, 'primary', 1, 1, '2026-01-02T00:00:00.000Z', NULL),
+                                         ('c', 'r1', 'main', 'feat/x', '/nonexistent/wt/c', 't1', 'Child', '2026-01-01T00:00:00Z', NULL, 1, 0, 'pr1', 'standard', 0, 1, NULL, 'p'),
+                                         ('z', 'r1', 'main', 'feat/z', '/nonexistent/wt/z', 't2', 'Gone', '2026-01-01T00:00:00Z', NULL, 2, 1, NULL, 'standard', 0, 0, '', 'p');
+             CREATE TABLE builder_terminals (id TEXT, builderId TEXT, terminalId TEXT, terminalType TEXT, aiAgent TEXT, ai_session_config TEXT, isActive INTEGER, panelStatus TEXT, createdAt TEXT, lastViewedAt TEXT, initialPrompt TEXT, initialPromptDeliveredAt TEXT, initialPromptWithheldAt TEXT);
+             INSERT INTO builder_terminals VALUES ('t1', 'c', 't1', 'ai', 'claude', '{}', 1, 'open', '2026-01-01T00:00:00Z', NULL, 'do the thing', '2026-01-01T00:01:00Z', NULL),
+                                                  ('t2', 'z', 't2', 'ai', 'claude', NULL, 0, 'closed', '2026-01-01T00:00:00Z', NULL, NULL, NULL, NULL);
+             CREATE TABLE pull_requests (id TEXT, repositoryId TEXT, branchName TEXT, number INTEGER, state TEXT, isDraft INTEGER, url TEXT, checkStatus TEXT, reviewStatus TEXT, lastSyncedAt TEXT);
+             INSERT INTO pull_requests VALUES ('pr1', 'r1', 'feat/x', 7, 'open', 0, 'http://x/7', 'passing', NULL, '2026-01-01T00:02:00Z');
+             CREATE TABLE repositories (id TEXT, path TEXT, name TEXT, defaultBaseBranch TEXT);
+             INSERT INTO repositories VALUES ('r1', '/nonexistent/repo', 'repo', 'main');
+             CREATE TABLE workspace_messages (repositoryId TEXT, toBranch TEXT, createdAt TEXT);";
+        let older = "CREATE TABLE builders (id TEXT, isActive INTEGER, label TEXT);
+             INSERT INTO builders VALUES ('a', 1, 'A'), ('b', 0, 'B');
+             CREATE TABLE builder_terminals (id TEXT, builderId TEXT, isActive INTEGER);
+             INSERT INTO builder_terminals VALUES ('t', 'a', 1);
+             CREATE TABLE repositories (id TEXT, path TEXT);";
+        let cased = "CREATE TABLE builders (id TEXT, ISACTIVE INTEGER, isHidden INTEGER, WorktreePath TEXT, builderType TEXT);
+             INSERT INTO builders VALUES ('a', 1, 0, '/nonexistent/wt/a', 'standard');";
+        let odd = "CREATE TABLE builders (id, isActive, isHidden, worktreePath, builderType, branchName, label);
+             INSERT INTO builders VALUES ('a', '1', 0, '/nonexistent/wt/a', x'6869', 2.5, 7), (3, 1, NULL, '/nonexistent/wt/a', NULL, NULL, NULL);
+             CREATE TABLE builder_terminals (id, builderId, isActive, panelStatus, initialPrompt);
+             INSERT INTO builder_terminals VALUES ('t', 'a', 1.0, x'00', x'0102');
+             CREATE TABLE pull_requests (id, number, state, checkStatus, lastSyncedAt);
+             INSERT INTO pull_requests VALUES ('p', '7', 1, NULL, 'not a date');";
+        let bigpr = "CREATE TABLE builders (id TEXT, isActive INTEGER); INSERT INTO builders VALUES ('a', 1);
+             CREATE TABLE pull_requests (id TEXT, number INTEGER); INSERT INTO pull_requests VALUES ('p', 9007199254740993);";
+        let mut out = String::new();
+        for (tag, sql) in [("full", full), ("older", older), ("cased", cased), ("odd", odd), ("bigpr", bigpr)] {
+            let dir = scratch(&format!("parity-{tag}"));
+            let file = db(&dir, sql);
+            let states = read_states(&file).unwrap();
+            let snap = crate::dssup::appsync::snap::read(&file).unwrap();
+            let app = crate::devswarm_rt::sources::read_app(Path::new(&file)).map(|mut a| {
+                a.sig = String::new();
+                a
+            });
+            let env: Env = [(defaults::text("mesh_write.env_app_db").to_string(), file.clone())].into_iter().collect();
+            let wt = ident::builder_for_worktree(&dir, &env, "/nonexistent/wt/a").unwrap();
+            let wt_c = ident::builder_for_worktree(&dir, &env, "/nonexistent/wt/c").unwrap();
+            out.push_str(&format!("== {tag}\nstates {states:?}\nsnap {snap:?}\napp {app:?}\nwt_a {wt:?}\nwt_c {wt_c:?}\n"));
+        }
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/meshw/appdb_parity.golden");
+        if std::env::var("AH_BLESS_APPDB_PARITY").is_ok() {
+            std::fs::write(&golden, &out).unwrap();
+        }
+        assert_eq!(out, std::fs::read_to_string(&golden).unwrap(), "an app-database reader changed its answer");
+    }
+
+    /// The statements that used to be written out (the spawn source note's two reads, the viewed gate's `lastSelectedAt` read and the
+    /// gap report's message window) and the seam's SELECT of the same fields from the harness file's sources return the same rows,
+    /// and a table missing one of the columns is no read in both.
+    #[test]
+    fn the_seam_select_returns_what_the_old_statements_returned() {
+        use crate::harness::sql::{Cmp, pick, table_columns};
+        let dir = scratch("oldsql");
+        let file = db(
+            &dir,
+            "CREATE TABLE builders (id TEXT, branchName TEXT, repositoryId TEXT, worktreePath TEXT, isActive INTEGER, lastSelectedAt TEXT);
+             INSERT INTO builders VALUES ('a', 'feat/a', 'r1', '/w/a', 1, '2026-01-02T00:00:00Z'), ('b', NULL, 'r1', '', 0, NULL), ('c', 'x', 7, x'00', 1, '');
+             CREATE TABLE repositories (id TEXT, path TEXT, name TEXT); INSERT INTO repositories VALUES ('r1', '/repo', 'n'), (2, NULL, NULL);
+             CREATE TABLE workspace_messages (repositoryId TEXT, toBranch TEXT, createdAt TEXT);
+             INSERT INTO workspace_messages VALUES ('r1', 'feat/a', '1970-01-01T00:00:00.000Z'), ('r1', 'm', '2026-01-01T00:00:00.000Z'), ('r2', 'z', '2026-02-01T00:00:00.000Z'), ('r1', 'q', '1969-12-31T00:00:00.000Z');
+             CREATE TABLE old_builders (id TEXT, repositoryId TEXT);",
+        );
+        let conn = open(&file).unwrap();
+        let all = |sql: &str, binds: &[&str]| -> Vec<Vec<rusqlite::types::Value>> {
+            let mut st = conn.prepare(sql).unwrap();
+            let n = st.column_count();
+            st.query_map(rusqlite::params_from_iter(binds.iter()), |r| (0..n).map(|i| r.get(i)).collect()).unwrap().map(Result::unwrap).collect()
+        };
+        let seam = |key: &str, want: &[&str], cond: &[(&str, Cmp)], extra: &[&str]| -> Option<Vec<Vec<rusqlite::types::Value>>> {
+            let src = source(key).unwrap();
+            let have = table_columns(&conn, &src.table).unwrap();
+            let pk = pick(&src, want, &have, cond).filter(|p| p.fields.len() == want.len())?;
+            let binds: Vec<&str> = pk.binds.iter().map(String::as_str).chain(extra.iter().copied()).collect();
+            Some(all(&pk.sql, &binds))
+        };
+        assert_eq!(seam("mesh_write.app_src_repositories", &["id", "path"], &[], &[]).unwrap(), all("SELECT id, path FROM repositories", &[]));
+        assert_eq!(
+            seam("mesh_write.app_src_builders", &["branchName", "repositoryId", "worktreePath"], &[], &[]).unwrap(),
+            all("SELECT branchName, repositoryId, worktreePath FROM builders", &[])
+        );
+        for id in ["a", "b", "c", "nobody"] {
+            assert_eq!(
+                seam("mesh_write.app_src_builders", &["lastSelectedAt"], &[("id", Cmp::Eq)], &[id]).unwrap(),
+                all("SELECT lastSelectedAt FROM builders WHERE id = ?1", &[id])
+            );
+        }
+        let window = [("createdAt", Cmp::Ge), ("createdAt", Cmp::Lt)];
+        let (since, until) = ("1970-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z");
+        let got = seam("mesh_write.app_src_messages", &["repositoryId", "toBranch", "createdAt"], &window, &[since, until]).unwrap();
+        assert_eq!(got, all("SELECT repositoryId, toBranch, createdAt FROM workspace_messages WHERE createdAt >= ?1 AND createdAt < ?2", &[since, until]));
+        assert_eq!(got.len(), 2, "the window is half open and starts at the epoch");
+        // a table without one of the columns: the old statement fails to prepare, the seam selects nothing
+        let mut old = source("mesh_write.app_src_builders").unwrap();
+        old.table = "old_builders".into();
+        let have = table_columns(&conn, &old.table).unwrap();
+        assert!(conn.prepare("SELECT branchName, repositoryId, worktreePath FROM old_builders").is_err());
+        assert!(pick(&old, &["branchName", "repositoryId", "worktreePath"], &have, &[]).is_none_or(|p| p.fields.len() != 3));
     }
 
     /// `path.resolve(p)` against the working directory, then the real path.

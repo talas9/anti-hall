@@ -1,0 +1,116 @@
+//! The capability probe (plan §3 `[capabilities]`): the probe argv (and the version argv, when separate) run once per CLI
+//! build; the answer is cached keyed on what `cache_key` names (the resolved path, its mtime, its size), so a moved or updated
+//! CLI is probed again and an unchanged one never is. The cache is a JSON file in the engine state directory.
+use super::load::Harness;
+use super::runner::{RunSpec, Runner, parse_version};
+use super::schema::{CacheKey, ProbeFormat};
+use crate::{bootstrap, defaults};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+/// A probe's answer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Probe {
+    /// The probe's stdout.
+    pub raw: String,
+    /// The host version, when one was printed.
+    pub version: Option<Vec<u64>>,
+    /// Answered from the cache (no process started).
+    pub cached: bool,
+}
+
+fn cache_path() -> Option<PathBuf> {
+    bootstrap::state_dir().map(|d| d.join(defaults::text("harness.probe_cache_file")))
+}
+
+/// The cache key of `h`'s probe for the CLI at `bin`.
+pub fn key(h: &Harness, bin: &Path) -> Option<String> {
+    let caps = h.file.capabilities.as_ref()?;
+    let meta = std::fs::metadata(bin).ok()?;
+    let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    let mut parts = vec![h.name.clone()];
+    for k in &caps.cache_key {
+        parts.push(match k {
+            CacheKey::BinPath => std::fs::canonicalize(bin).unwrap_or_else(|_| bin.to_path_buf()).display().to_string(),
+            CacheKey::BinMtime => mtime.to_string(),
+            CacheKey::BinSize => meta.len().to_string(),
+        });
+    }
+    Some(parts.join("\t"))
+}
+
+fn run(runner: &dyn Runner, bin: &Path, argv: &[String]) -> Option<String> {
+    let r = runner.run(&RunSpec { bin: Some(bin.display().to_string()), args: argv.to_vec(), timeout_ms: defaults::num("harness.probe_timeout_ms"), ..RunSpec::default() });
+    r.ok.then_some(r.stdout)
+}
+
+/// Probe `h`'s CLI at `bin` (from the cache when the key matches). `None`: no `[capabilities]`, or the probe failed.
+pub fn probe(h: &Harness, bin: &Path, runner: &dyn Runner) -> Option<Probe> {
+    let caps = h.file.capabilities.as_ref()?;
+    let k = key(h, bin)?;
+    let path = cache_path();
+    let mut cache: Value = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}));
+    if let Some(hit) = cache.get(&k) {
+        let raw = hit.get("raw").and_then(Value::as_str).unwrap_or_default().to_string();
+        let version = hit.get("version").and_then(Value::as_str).and_then(parse_version);
+        return Some(Probe { raw, version, cached: true });
+    }
+    let raw = run(runner, bin, &caps.probe_argv)?;
+    let version_text = match (&caps.version_argv, caps.format) {
+        (Some(v), _) => run(runner, bin, v).unwrap_or_default(),
+        (None, ProbeFormat::Version) => raw.clone(),
+        (None, _) => String::new(),
+    };
+    if let (Some(p), Some(obj)) = (&path, cache.as_object_mut()) {
+        obj.insert(k, json!({"raw": raw, "version": version_text}));
+        if let Some(d) = p.parent() {
+            crate::discard::harmless(std::fs::create_dir_all(d)); // keep: a cache that cannot be written only costs a probe next time
+        }
+        crate::discard::harmless(crate::atomic::write(p, cache.to_string())); // keep: as above
+    }
+    Some(Probe { version: parse_version(&version_text), raw, cached: false })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness::load::{Layer, read_text};
+    use crate::harness::runner::RunResult;
+    use std::sync::Mutex;
+
+    struct Count(Mutex<Vec<Vec<String>>>);
+    impl Runner for Count {
+        fn run(&self, spec: &RunSpec) -> RunResult {
+            self.0.lock().unwrap().push(spec.args.clone());
+            RunResult { ok: true, status: Some(0), stdout: format!("tcli {}", if spec.args == ["--version"] { "2.5.7" } else { "{}" }), ..RunResult::default() }
+        }
+    }
+
+    fn harness(name: &str, extra: &str) -> Harness {
+        let text = format!("[harness]\nname = \"{name}\"\nschema_version = 1\n[harness.bin]\nname = \"tcli\"\n[capabilities]\n{extra}cache_key = [\"bin_path\", \"bin_mtime\", \"bin_size\"]\n");
+        Harness { name: name.into(), file: read_text(name, &text).unwrap(), layer: Layer::Edited, sha256: String::new(), fill: String::new(), pristine_identical: true, rejected: None }
+    }
+
+    #[test]
+    fn a_probe_runs_once_per_cli_build_and_again_when_the_cli_changes() {
+        crate::defaults::init().unwrap();
+        let dir = crate::testtmp::path(format!("harness-probe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("tcli");
+        std::fs::write(&bin, "v1").unwrap();
+        let h = harness(&format!("p{}", std::process::id()), "probe_argv = [\"--version\"]\nformat = \"version\"\n");
+        let r = Count(Mutex::new(Vec::new()));
+        let first = probe(&h, &bin, &r).unwrap();
+        assert_eq!((first.cached, first.version.clone()), (false, Some(vec![2, 5, 7])));
+        let second = probe(&h, &bin, &r).unwrap();
+        assert_eq!((second.cached, second.version), (true, Some(vec![2, 5, 7])));
+        assert_eq!(r.0.lock().unwrap().len(), 1, "the cache answered the second time");
+        std::fs::write(&bin, "a larger v2").unwrap();
+        assert!(!probe(&h, &bin, &r).unwrap().cached, "a changed CLI is probed again");
+        // a separate version argv is used when the probe itself prints no version
+        let h2 = harness(&format!("q{}", std::process::id()), "probe_argv = [\"agent-context\", \"--json\"]\nformat = \"agent_context\"\nversion_argv = [\"--version\"]\n");
+        let p = probe(&h2, &bin, &r).unwrap();
+        assert_eq!(p.version, Some(vec![2, 5, 7]));
+        assert!(r.0.lock().unwrap().iter().any(|a| a == &["agent-context", "--json"]));
+    }
+}

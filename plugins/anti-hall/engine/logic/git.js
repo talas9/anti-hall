@@ -6,7 +6,7 @@
 // only the file system, `git` process, settings and Jev primitives (`ah.*`).
 //
 // A script failure (an exception, a stack overflow on a pathological command, the time limit) is the engine's fail-open/fail-closed policy, never a hand-back.
-// What the Node hook read from its own process (its working directory) is answered by lib/78-hook-proc.js; a file over one read is
+// What the Node hook read from its own process (its working directory) is answered by lib/73-state.js (78-hook-proc); a file over one read is
 // scanned at its head and tail; a Jev consult gets the time the request has left.
 'use strict';
 
@@ -942,40 +942,8 @@ function extractEnvSPayload(segment) {
 // runners: xargs, find -exec, parallel
 
 function xargsCommandTokens(args) {
-  let i = 0;
-  const repls = [];
-  const longReq = TB.xargsLongReq, longOther = TB.xargsLongOther;
-  while (i < args.length) {
-    const w = args[i].text;
-    if (w === '--') { i++; break; }
-    if (w === '-' || !w.startsWith('-')) break;
-    i++;
-    if (w.startsWith('--')) {
-      if (w.startsWith('--replace')) repls.push(w.startsWith('--replace=') ? w.slice(10) : '{}');
-      if (w.indexOf('=') >= 0) continue;
-      const name = w.slice(2);
-      if (longOther.includes(name) || longReq.includes(name)) {
-        if (longReq.includes(name)) i++;
-        continue;
-      }
-      if (longReq.some((o) => o.startsWith(name)) && !longOther.some((o) => o.startsWith(name))) i++;
-      continue;
-    }
-    for (let k = 1; k < w.length; k++) {
-      const ch = w[k];
-      if (TB.xargsShortOpt.includes(ch)) {
-        if (ch === 'i') repls.push(w.slice(k + 1) || '{}');
-        break;
-      }
-      if (TB.xargsShortReq.includes(ch)) {
-        const val = k < w.length - 1 ? w.slice(k + 1) : (args[i] ? args[i].text : '');
-        if (k === w.length - 1) i++;
-        if ((ch === 'I' || ch === 'J') && val) repls.push(val);
-        break;
-      }
-    }
-  }
-  return { tokens: args.slice(i), repls: repls };
+  const r = xargsOptionEnd(args.map((a) => a.text), { shortReq: TB.xargsShortReq, shortOpt: TB.xargsShortOpt, longReq: TB.xargsLongReq, longOther: TB.xargsLongOther });
+  return { tokens: args.slice(r.idx), repls: r.repls };
 }
 
 function xargsGitVerdict(ev, d, cmd, heredocBodies, cwd, useJev) {
@@ -3586,7 +3554,7 @@ function decideScan(p, opts, event) {
   if (ah.settings.skipped(ah.cfg('git.guard_name'))) return 'allow';
   const cmd = ti.command;
   if (cmd === '') return 'allow';
-  // `payload.cwd || process.cwd()`: without one, the hook process's own directory (lib/78-hook-proc.js)
+  // `payload.cwd || process.cwd()`: without one, the hook process's own directory (lib/73-state.js (78-hook-proc))
   // a relative payload cwd resolves against the stand-in for the hook process's directory (counted)
   if (typeof p.cwd === 'string' && p.cwd !== '' && p.cwd.charAt(0) !== '/') ah.unable('git:relative_cwd'); // resolved against the stand-in directory (hookProc.cwd)
   const cwdIn = hookProc.cwd(p);

@@ -8,6 +8,9 @@
 //! | `meshSeat(cwd, session, now)` | the seat verdict `{state, id, worktree, holder, handover, stale, reason?, descriptorPath?, evidence?}` (read-only) |
 //! | `meshAdoptSeat(cwd, session, now, realDevswarm)` | `{verdict, adopted}`: the seat taken over from a closed holder (or registered for the first time under real DevSwarm) through `register-primary` |
 //! | `fileExec(rel)` | marks a file under the script write root executable (a stable launcher) |
+//! | `harnessInfo()` | the harness serving this request `{name, tie, isChild, role, identity, workspaceId, ownerAgentLock, guards}`: one resolve per script call, its read-only lookup ops (trust-gated) run at most once (#1106) |
+//! | `harnessGuards()` | the `[guards]` verb lists of the serving harness: no op lookup |
+//! | `harnessInWorkspace(path)` | whether `path` lies inside a child workspace of the serving harness: no op lookup |
 use super::host::with_settings;
 use crate::checks::guardkit::ojson::OVal;
 use crate::defaults;
@@ -91,6 +94,40 @@ fn exec_bit(rel: &str) -> bool {
     .unwrap_or(false)
 }
 
+thread_local! {
+    /// The `harnessInfo` answer of this script call: identity() and role() share one resolve (one lookup op run), not one each.
+    static INFO: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A new script call starts: the request's harness is resolved afresh.
+pub fn reset_call() {
+    INFO.with(|i| *i.borrow_mut() = None);
+}
+
+fn info_json(r: &crate::harness::detect::RequestHarness) -> String {
+    json!({"name": r.name, "tie": r.tie, "isChild": r.is_child, "role": r.role(), "identity": r.identity, "workspaceId": r.workspace_id(), "ownerAgentLock": r.owner_agent_lock, "guards": r.guards}).to_string()
+}
+
+/// The call's cached answer, computed by `resolve` on the first ask only.
+fn cached_info(resolve: impl FnOnce() -> String) -> String {
+    if let Some(held) = INFO.with(|i| i.borrow().clone()) {
+        return held;
+    }
+    let fresh = resolve();
+    INFO.with(|i| *i.borrow_mut() = Some(fresh.clone()));
+    fresh
+}
+
+/// `harnessInfo`: the request's harness, resolved once per script call (its trust-gated read-only lookup ops run at most once).
+fn harness_info() -> rquickjs::Result<String> {
+    with_settings(|st| cached_info(|| info_json(&crate::harness::detect::for_request_current_in(&st.env, crate::script::call_cwd().as_deref()))))
+}
+
+/// `harnessGuards`: the serving harness's `[guards]`, with no op lookup.
+fn harness_guards() -> rquickjs::Result<String> {
+    with_settings(|st| json!(crate::harness::detect::for_request_static_current(&st.env).guards).to_string())
+}
+
 /// Install the functions on `h`.
 pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set(
@@ -111,6 +148,12 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
             })
         })?,
     )?;
+    h.set("harnessInfo", Function::new(c.clone(), harness_info)?)?;
+    h.set("harnessGuards", Function::new(c.clone(), harness_guards)?)?;
+    h.set(
+        "harnessInWorkspace",
+        Function::new(c.clone(), |path: String| -> rquickjs::Result<bool> { with_settings(|st| crate::harness::detect::for_request_static_current(&st.env).in_workspace(&path)) })?,
+    )?;
     h.set("fileExec", Function::new(c.clone(), |rel: String| -> rquickjs::Result<bool> { Ok(exec_bit(&rel)) })?)?;
     Ok(())
 }
@@ -126,5 +169,483 @@ mod tests {
         assert_eq!(js_text(Some(&OVal::Arr(vec![OVal::Num(1.0), OVal::Num(2.0)]))).as_deref(), Some("1,2"));
         assert_eq!(js_text(Some(&OVal::Obj(Vec::new()))).as_deref(), Some(defaults::text("devswarm_parent.js_object_text")));
         assert_eq!((js_text(Some(&OVal::Bool(false))), js_text(Some(&OVal::Num(0.0))), js_text(Some(&OVal::Null)), js_text(None)), (None, None, None, None));
+    }
+
+    /// One resolve per script call: identity() and role() share it (the lookup op runs once), guards() and inWorkspace() never run an op.
+    #[test]
+    fn a_script_calling_all_four_harness_getters_runs_the_lookup_op_at_most_once() {
+        use crate::harness::runner::{RunResult, RunSpec, Runner};
+        use crate::harness::tele::MemSink;
+        struct Scripted(std::cell::Cell<usize>);
+        impl Runner for Scripted {
+            fn run(&self, _: &RunSpec) -> RunResult {
+                self.0.set(self.0.get() + 1);
+                RunResult { ok: true, status: Some(0), stdout: r#"{"ok":true,"result":{"worktree":{"id":"r::/w","projectId":"github:o/r","parentWorktreeId":"wt-parent"}}}"#.into(), ..RunResult::default() }
+            }
+        }
+        crate::defaults::init().unwrap();
+        let bindir = crate::testtmp::path(format!("host-seat-harness-{}", std::process::id()));
+        std::fs::create_dir_all(&bindir).unwrap();
+        std::fs::write(bindir.join("orca"), "").unwrap();
+        let mut live = (*crate::harness::load::current()).clone();
+        live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.active = true;
+        let env: std::collections::HashMap<String, String> =
+            [("ORCA_AGENT_SESSION_ID", "s-1"), ("PATH", bindir.to_str().unwrap()), ("HOME", "/nonexistent-home")].map(|(k, v)| (k.to_string(), v.to_string())).into();
+        let runner = Scripted(Default::default());
+        reset_call();
+        // guards() and inWorkspace() first: the static path, no op
+        let guards = crate::harness::detect::for_request_static(&live, &env);
+        assert_eq!(guards.name.as_deref(), Some("orca"));
+        let _ = guards.in_workspace("/x");
+        assert_eq!(runner.0.get(), 0, "guards() and inWorkspace() never reach the op lookup");
+        // identity() and role() share one resolve
+        let resolve = || info_json(&crate::harness::detect::for_request_with(&live, &env, &runner, &MemSink::default()));
+        let (identity, role) = (cached_info(resolve), cached_info(|| unreachable!("a second resolve")));
+        assert_eq!(identity, role);
+        assert!(identity.contains(r#""role":"child""#) && identity.contains("github:o/r"), "{identity}");
+        let resolved: serde_json::Value = serde_json::from_str(&identity).unwrap();
+        assert_eq!(resolved["workspaceId"], resolved["identity"]["mesh_workspace_id"]);
+        assert_eq!(resolved["workspaceId"].as_str().unwrap().len(), 64);
+        assert_eq!(runner.0.get(), 1, "identity() + role() ran the lookup op once");
+        reset_call();
+        assert!(INFO.with(|i| i.borrow().is_none()), "a new call resolves afresh");
+    }
+
+    /// L3 B5 (#1106): the host-command guard reads the serving harness's `[guards]` (orca set active in the registry) and is flag-aware.
+    #[test]
+    fn the_host_command_guard_holds_orca_consuming_reads_destructive_and_focus_verbs_and_lets_peeks_through() {
+        crate::defaults::init().unwrap();
+        let bindir = crate::testtmp::path(format!("host-guard-{}", std::process::id()));
+        std::fs::create_dir_all(&bindir).unwrap();
+        std::fs::write(bindir.join("orca"), "").unwrap();
+        let mut live = (*crate::harness::load::current()).clone();
+        live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.active = true;
+        let env: std::collections::HashMap<String, String> =
+            [("ORCA_AGENT_SESSION_ID", "s-1"), ("PATH", bindir.to_str().unwrap()), ("HOME", "/nonexistent-home")].map(|(k, v)| (k.to_string(), v.to_string())).into();
+        let guards = crate::harness::detect::for_request_static(&live, &env).guards;
+        assert!(guards.contains_key("consuming_read_safe_flags") && guards.contains_key("cli_verbs"));
+        let table = [
+            ("orca orchestration check", Some("consuming_read")),
+            ("orca orchestration check --peek", None),
+            ("orca orchestration check --all", None),
+            ("orca orchestration check --peek --wait", None),
+            ("orca orchestration check --unread", Some("consuming_read")),
+            ("orca orchestration check --ack x", Some("consuming_read")),
+            ("orca worktree rm --worktree x", Some("destructive")),
+            ("orca open", Some("focus_steal")),
+            ("orca --help", None),
+            ("orca orchestration check --help", None),
+            ("orca worktree rm --help", None),
+            ("orca worktree rm -h", None),
+            ("orca worktree rm --body --help --worktree x", Some("destructive")),
+            ("orca orchestration check --ack --help", Some("consuming_read")),
+            ("orca worktree rm --worktree x -- --help", Some("destructive")),
+            ("xargs -n 1 printf %s", None),
+            ("env -u VAR orca worktree rm --worktree x", Some("destructive")),
+            ("env -C /tmp -u VAR orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -n 1 orca worktree rm --worktree x", Some("destructive")),
+            ("env -P /usr/bin orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -J % orca worktree rm --worktree %", Some("destructive")),
+            ("xargs -R 1 orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -i orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -l orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -e orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -I {} orca worktree rm --worktree {}", Some("destructive")),
+            ("xargs --replace orca worktree rm --worktree x", Some("destructive")),
+            ("xargs --process-slot-var V orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -0I {} orca worktree rm --worktree {}", Some("destructive")),
+            ("xargs -tn 1 orca worktree rm --worktree x", Some("destructive")),
+            ("xargs --max-lines=1 orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -I{} orca worktree rm --worktree {}", Some("destructive")),
+            ("env -S 'orca worktree rm --worktree x'", Some("destructive")),
+            ("env --split-string='orca worktree rm --worktree x'", Some("destructive")),
+            ("env -S'orca worktree rm --worktree x'", Some("destructive")),
+            ("env -S 'orca worktree list'", None),
+            ("'orca' worktree rm --worktree x", Some("destructive")),
+            ("true && env -u X orca worktree rm --worktree y", Some("destructive")),
+            ("/Applications/Orca.app/Contents/Resources/bin/orca --json orchestration check", Some("consuming_read")),
+            ("bash -c 'orca worktree rm --worktree x'", Some("destructive")),
+            ("grep 'orca orchestration check' docs/KB.md", None),
+            ("echo ok; orca orchestration check", Some("consuming_read")),
+            ("orca orchestration send --to x", None),
+            ("orca worktree list", None),
+            ("orca orchestration check --all --ack x", Some("consuming_read")),
+            ("orca orchestration check --peek=false", Some("consuming_read")),
+            ("orca orchestration check --peek=0", Some("consuming_read")),
+            ("orca orchestration check -- --peek", Some("consuming_read")),
+            ("orca orchestration check --types --peek", Some("consuming_read")),
+            ("orca orchestration check --types a,b --peek", None),
+            ("orca orchestration check --json --peek", None),
+            (r#"orca orchestration send --to x --body "don't run orca worktree rm""#, None),
+            (r#"orca orchestration send --to x --body "please orca open the file""#, None),
+            ("orca orchestration check --peek --wait", None),
+            ("ORCA_HOME=/x/orca orca worktree rm --worktree x", Some("destructive")),
+            ("sudo -u orca orca worktree rm --worktree x", Some("destructive")),
+            ("orca orchestration check --terminal -- --peek", Some("consuming_read")),
+            (r#"orca orchestration send --to x --body "--activate""#, None),
+        ];
+        let cmds: Vec<&str> = table.iter().map(|(c, _)| *c).collect();
+        let got = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": cmds, "rules": guards})).expect("hostGuardCases answered");
+        for (i, (cmd, want)) in table.iter().enumerate() {
+            assert_eq!(got[i]["kind"].as_str(), *want, "{cmd}: {}", got[i]);
+        }
+        // DevSwarm's own verbs stay with the DevSwarm detectors: the generic matcher is never anchored there by the dispatch
+        let reg = crate::harness::load::current();
+        let ds = &reg.get("devswarm").unwrap().file.guards;
+        assert!(ds.get("cli_verbs").is_some_and(|v| v.iter().any(|x| x == "hivecontrol")));
+        // ...so the generic matcher skips a DevSwarm command here (its cli verb is not in orca's cli_verbs): the mainFlow skip is proven by the null
+        let skipped = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": ["hivecontrol workspace message-parent --body x"], "rules": guards})).expect("answered");
+        assert!(skipped[0].is_null(), "{}", skipped[0]);
+    }
+
+    // ---- wrapper-option grammar conformance (T-162 PR A): the Rust and the JS parser read the same rows --------------------------
+
+    /// A command line as `(dequoted, raw)` words, split on unquoted spaces (a test-only reader: both parsers get the same words).
+    fn wg_words(cmd: &str) -> Vec<(String, String)> {
+        let (mut out, mut text, mut raw, mut q, mut live) = (Vec::new(), String::new(), String::new(), None::<char>, false);
+        let mut chars = cmd.chars();
+        while let Some(c) = chars.next() {
+            match (q, c) {
+                (None, ' ') => {
+                    if live {
+                        out.push((std::mem::take(&mut text), std::mem::take(&mut raw)));
+                        live = false;
+                    }
+                    continue;
+                }
+                (None, '\\') => {
+                    // an escape keeps the backslash in the raw form and the next character in the text
+                    raw.push(c);
+                    if let Some(n) = chars.next() {
+                        text.push(n);
+                        raw.push(n);
+                    }
+                    live = true;
+                    continue;
+                }
+                (None, '\'' | '"') => (q, live) = (Some(c), true),
+                (Some(open), _) if c == open => q = None,
+                _ => {
+                    text.push(c);
+                    live = true;
+                }
+            }
+            raw.push(c);
+        }
+        if live {
+            out.push((text, raw));
+        }
+        out
+    }
+
+    fn wg_json(p: &crate::dispatch::shellwords::Parsed) -> Value {
+        let cands: Vec<Value> = p
+            .cands
+            .iter()
+            .map(|c| {
+                let opts: Vec<Value> = c.opts.iter().map(|o| json!({"name": o.name, "valIdx": o.val_idx, "attached": o.attached})).collect();
+                json!({"idx": c.idx, "wrapper": c.wrapper, "chain": c.chain, "opts": opts, "assigns": c.assigns, "pos": c.pos, "splits": c.splits, "repls": c.repls})
+            })
+            .collect();
+        json!({"cands": cands, "overflow": p.overflow})
+    }
+
+    /// One short line per reading: `idx o=opts p=positionals a=assigns s=splits r=repls c=chain` (a part only when it has something),
+    /// readings joined by ` ; `, `!` after an overflow. An option reads `name`, `name@valueIdx` or `name=attached`.
+    fn wg_sum(v: &Value) -> String {
+        let list = |c: &Value, k: &str, f: &dyn Fn(&Value) -> String, sep: &str| -> Option<String> {
+            let a = c[k].as_array().filter(|a| !a.is_empty())?;
+            Some(a.iter().map(f).collect::<Vec<_>>().join(sep))
+        };
+        let cands: Vec<String> = v["cands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                let opt = |o: &Value| match (o["valIdx"].as_u64(), o["attached"].as_str()) {
+                    (Some(i), _) => format!("{}@{i}", o["name"].as_str().unwrap()),
+                    (None, Some(a)) => format!("{}={a}", o["name"].as_str().unwrap()),
+                    _ => o["name"].as_str().unwrap().to_string(),
+                };
+                let (num, txt) = (|x: &Value| x.to_string(), |x: &Value| x.as_str().unwrap().to_string());
+                let chain = c["chain"].as_array().filter(|a| a.len() > 1).map(|_| list(c, "chain", &txt, ">").unwrap());
+                let parts = [
+                    list(c, "opts", &opt, ",").map(|s| format!(" o={s}")),
+                    list(c, "pos", &num, ",").map(|s| format!(" p={s}")),
+                    list(c, "assigns", &num, ",").map(|s| format!(" a={s}")),
+                    list(c, "splits", &txt, "|").map(|s| format!(" s={s}")),
+                    list(c, "repls", &txt, "|").map(|s| format!(" r={s}")),
+                    chain.map(|s| format!(" c={s}")),
+                ];
+                format!("{}{}", c["idx"], parts.into_iter().flatten().collect::<String>())
+            })
+            .collect();
+        format!("{}{}", cands.join(" ; "), if v["overflow"].as_bool().unwrap() { " !" } else { "" })
+    }
+
+    /// Expected values are written from the plan's rules (not copied from a run): indexes are words of the command line, counted from 0.
+    /// The cap is 4 (`shell.wrapper_grammar_max_cands`).
+    #[test]
+    fn the_wrapper_option_grammar_reads_every_row_family_the_same_in_rust_and_in_the_script() {
+        use crate::dispatch::shellwords::{Word, wrapper_option_end};
+        crate::defaults::init().unwrap();
+        // (command line, index of the wrapper word, the readings)
+        let rows: &[(&str, usize, &str)] = &[
+            // bundles, `=`, `--`, a separate value, quoted options, redirections (a bare operator takes its target along)
+            ("sudo -u bob rm f", 0, "3 o=-u@2"),
+            ("sudo -Eu bob rm f", 0, "3 o=-E,-u@2"),
+            ("sudo -ubob rm f", 0, "2 o=-u=bob"),
+            ("sudo --user=bob rm f", 0, "2 o=--user=bob"),
+            ("sudo --user bob rm f", 0, "3 o=--user@2"),
+            ("sudo -- rm -rf x", 0, "2"),
+            ("sudo --preserve-env rm x", 0, "2 o=--preserve-env"),
+            ("sudo --preserve-env=PATH rm x", 0, "2 o=--preserve-env=PATH"),
+            ("sudo '-u' bob rm f", 0, "3 o=-u@2"),
+            ("sudo > /tmp/x -u bob rm f", 0, "5 o=-u@4"),
+            ("sudo 2>&1 -u bob rm f", 0, "4 o=-u@3"),
+            ("sudo >/dev/null rm f", 0, "2"),
+            ("/usr/bin/SUDO -u bob rm f", 0, "3 o=-u@2"),
+            ("sudo FOO=1 rm f", 0, "2 a=1"),
+            // nice -NUM, a separate value
+            ("nice -10 rm x", 0, "2 o=-10"),
+            ("nice -n 10 rm x", 0, "3 o=-n@2"),
+            ("nice --adjustment=5 rm x", 0, "2 o=--adjustment=5"),
+            ("nice --adjustment 5 rm x", 0, "2 o=--adjustment ; 3 o=--adjustment@2"),
+            // timeout: DURATION positional, abbreviations, -f and -p (the v1 gaps)
+            ("timeout 5 pkill x", 0, "2 p=1"),
+            ("timeout -s KILL 5 pkill x", 0, "4 o=-s@2 p=3"),
+            ("timeout --signal=KILL 5 pkill x", 0, "3 o=--signal=KILL p=2"),
+            ("timeout --sig KILL 5 pkill x", 0, "4 o=--signal@2 p=3"),
+            ("timeout --kill-a 3 5 cmd", 0, "4 o=--kill-after@2 p=3"),
+            ("timeout -f 5 pkill x", 0, "3 o=-f p=2"),
+            ("timeout -p 5 pkill x", 0, "3 o=-p p=2"),
+            ("timeout 5 >/dev/null cmd", 0, "3 p=1"),
+            // an unsure option forks: read as a flag, then as one that takes a word
+            ("timeout --x 5 cmd", 0, "3 o=--x p=2 ; 4 o=--x@2 p=3"),
+            ("timeout --x", 0, "2 o=--x"),
+            ("timeout --a --b cmd x", 0, "4 o=--a,--b p=3 ; 5 o=--a,--b@3 p=4 ; 4 o=--a@2 p=3"),
+            ("sudo -r admin rm x", 0, "2 o=-r ; 3 o=-r@2"),
+            ("sudo -radmin rm x", 0, "2 o=-r=admin"),
+            ("sudo -Z rm x", 0, "2 o=-Z ; 3 o=-Z@2"),
+            ("sudo --role admin rm x", 0, "2 o=--role ; 3 o=--role@2"),
+            ("time -f x cmd", 0, "2 o=-f ; 3 o=-f@2"),
+            ("time -p cmd", 0, "2 o=-p"),
+            // a missing final value: no command
+            ("sudo -u", 0, "2 o=-u"),
+            ("sudo", 0, ""),
+            // the cap: four readings are in range, the fifth fork sets overflow
+            ("timeout --a --b --c cmd", 0, "5 o=--a,--b,--c p=4 ; 5 o=--a,--b,--c@4 ; 5 o=--a,--b@3 p=4 ; 5 o=--a@2,--c p=4 !"),
+            // env: a bare `-` and every long option are unsure; -i, -u and -S are known
+            ("env - git push", 0, "2 o=- ; 3 o=-@2"),
+            ("env -i A=1 git push", 0, "3 o=-i a=2"),
+            ("env -u X git push -f", 0, "3 o=-u@2"),
+            ("env \"-u\" X git push -f", 0, "3 o=-u@2"),
+            ("env -S 'git push'", 0, "3 o=-S@2 s='git push'"),
+            ("env -S'git push -f'", 0, "2 o=-S=git push -f s=git push -f"),
+            ("env --unset X git", 0, "2 o=--unset ; 3 o=--unset@2"),
+            ("env -- A=1 cmd", 0, "3 a=2"),
+            // flock: -c, -nc, --command, --command=, --comm, and the split options after the file
+            ("flock /tmp/l -c 'git push'", 0, "4 o=-c@3 p=1 s='git push'"),
+            ("flock -n /tmp/l -c 'git push'", 0, "5 o=-n,-c@4 p=2 s='git push'"),
+            ("flock -nc 'git push' /tmp/l", 0, "4 o=-n,-c@2 p=3 s='git push'"),
+            ("flock --command 'git push' /tmp/l", 0, "4 o=--command@2 p=3 s='git push'"),
+            ("flock --command=true /tmp/l", 0, "3 o=--command=true p=2 s=true"),
+            ("flock --comm 'git push' /tmp/l", 0, "4 o=--command@2 p=3 s='git push'"),
+            ("flock /tmp/l --command 'git push'", 0, "4 o=--command@3 p=1 s='git push'"),
+            ("flock /tmp/l --command=true", 0, "3 o=--command=true p=1 s=true"),
+            ("flock /tmp/l --comm 'git push'", 0, "4 o=--command@3 p=1 s='git push'"),
+            ("flock -w 5 /tmp/l git push", 0, "4 o=-w@2 p=3"),
+            ("flock -F /tmp/l git push", 0, "3 o=-F p=2 ; 4 o=-F@2 p=3"),
+            // xargs replacement options, lockf, exec, command, taskpolicy
+            ("xargs -I{} rm {}", 0, "2 o=-I={} r={}"),
+            ("xargs -I X rm X", 0, "3 o=-I@2 r=X"),
+            ("xargs -n1 -t rm", 0, "3 o=-n=1,-t"),
+            ("xargs --max-args 1 rm", 0, "3 o=--max-args@2"),
+            ("xargs -i rm {}", 0, "2 o=-i ; 3 o=-i@2"),
+            ("lockf -t 5 /tmp/f cmd", 0, "4 o=-t@2 p=3"),
+            ("exec -a name cmd", 0, "3 o=-a@2"),
+            ("command -v git", 0, "2 o=-v"),
+            ("taskpolicy -c utility cmd", 0, "3 o=-c@2"),
+            ("nohup -- git push", 0, "2"),
+            // nested wrappers chain, a wrapper with no row skips dash words, a wrapper in the middle of the words
+            ("sudo env -u X nice -n 5 rm x", 0, "7 o=-u@3,-n@6 c=sudo>env>nice"),
+            ("timeout 5 sudo -u x rm", 0, "5 o=-u@4 p=1 c=timeout>sudo"),
+            ("foo -x bar baz", 0, "2"),
+            ("git push; sudo -u bob rm", 2, "5 o=-u@4"),
+            // a redirection between an option and its value: the value is the next real word (original indexes kept)
+            ("sudo -u > /tmp/x bob rm f", 0, "5 o=-u@4"),
+            ("sudo -u 2>&1 bob rm f", 0, "4 o=-u@3"),
+            ("sudo --user > /tmp/x bob rm f", 0, "5 o=--user@4"),
+            ("sudo -r > /tmp/x admin rm x", 0, "4 o=-r ; 5 o=-r@4"),
+            ("sudo -u > /tmp/x", 0, "4 o=-u"),
+            ("timeout -s > /tmp/x KILL 5 cmd", 0, "6 o=-s@4 p=5"),
+            // a quoted or escaped `>` is a literal word, not a redirection
+            ("sudo '>' rm x", 0, "1"),
+            ("sudo \">/tmp/x\" rm x", 0, "1"),
+            ("sudo \\> rm x", 0, "1"),
+            ("sudo -u '>' rm f", 0, "3 o=-u@2"),
+            ("timeout 5 '>' x", 0, "2 p=1"),
+            ("timeout 5 \\> x", 0, "2 p=1"),
+            // env --split-string keeps its payload in `splits`, attached or separate (and abbreviated); the -S forms too
+            ("env --split-string 'git push'", 0, "3 o=--split-string@2 s='git push'"),
+            ("env --split-string='git push -f'", 0, "2 o=--split-string=git push -f s=git push -f"),
+            ("env --split 'git push'", 0, "3 o=--split-string@2 s='git push'"),
+            ("env -iS 'git push'", 0, "3 o=-i,-S@2 s='git push'"),
+            // names fold ASCII only: a Kelvin sign (U+212A) is not a K, for the outer and for a nested wrapper
+            ("loc\u{212A}f lockfile echo", 0, "1"),
+            ("sudo loc\u{212A}f lockfile echo", 0, "1"),
+            // pending forks are bounded before they are explored: the fifth nested fork (cap 4) overflows with no reading
+            ("timeout --a --b --c --d --e cmd", 0, " !"),
+        ];
+        let grammar = crate::capcore::wrapper_grammar();
+        assert_eq!(grammar.max_cands, 4);
+        let parse = |g: &crate::dispatch::shellwords::Grammar, cmd: &str, i: usize| {
+            let w = wg_words(cmd);
+            let ws: Vec<Word> = w.iter().map(|(t, r)| Word { text: t, raw: r }).collect();
+            wg_json(&wrapper_option_end(&ws, i, g))
+        };
+        let rust: Vec<Value> = rows.iter().map(|(c, i, _)| parse(&grammar, c, *i)).collect();
+        let js_rows: Vec<Value> = rows
+            .iter()
+            .map(|(c, i, _)| {
+                let w = wg_words(c);
+                json!({"words": w.iter().map(|x| &x.0).collect::<Vec<_>>(), "raws": w.iter().map(|x| &x.1).collect::<Vec<_>>(), "i": i})
+            })
+            .collect();
+        let js = crate::script::call_fn("command", "wrapperGrammarCases", &json!({"rows": js_rows})).expect("wrapperGrammarCases answered");
+        for (n, (cmd, _, want)) in rows.iter().enumerate() {
+            assert_eq!(wg_sum(&rust[n]), *want, "rust: {cmd}");
+            assert_eq!(js[n], rust[n], "the script and Rust read `{cmd}` differently");
+        }
+    }
+
+    /// An exact name beats a prefix, an ambiguous prefix is unsure, a prefix shorter than `abbrev_min` is unknown, the cap is the
+    /// table's: all on a table of the test's own, given to both parsers.
+    #[test]
+    fn the_wrapper_option_grammar_prefers_an_exact_name_and_forks_on_an_ambiguous_prefix() {
+        use crate::dispatch::shellwords::{Grammar, WrapperRow, Word, wrapper_option_end};
+        crate::defaults::init().unwrap();
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let row = WrapperRow {
+            long_flag: names(&["v", "verbose", "version"]),
+            long_req: names(&["value"]),
+            abbrev: true,
+            abbrev_min: 2,
+            ..WrapperRow::default()
+        };
+        let g = Grammar { rows: [("tool".to_string(), row)].into(), max_cands: 2, max_depth: 8 };
+        let table = json!({"tool": {
+            "short_flag": "", "short_req": "", "short_opt": "", "short_split": "", "short_amb": "",
+            "long_flag": ["v", "verbose", "version"], "long_req": ["value"], "long_opt": [], "long_split": [], "long_amb": [],
+            "positional": 0, "assign": false, "num_opt": false, "abbrev": true, "abbrev_min": 2, "post_split": [], "repl": [], "repl_default": "", "dash_alone": ""
+        }});
+        // (command line, readings)
+        let rows: &[(&str, &str)] = &[
+            ("tool --v x", "2 o=--v"),
+            ("tool --verb x", "2 o=--verbose"),
+            ("tool --val x", "3 o=--value@2"),
+            ("tool --ver x", "2 o=--ver ; 3 o=--ver@2"),
+            ("tool --va=1 x", "2 o=--value=1"),
+            ("tool --ve --ver x", "3 o=--ve,--ver ; 4 o=--ve,--ver@3 !"),
+        ];
+        let rust: Vec<Value> = rows
+            .iter()
+            .map(|(c, _)| {
+                let w = wg_words(c);
+                let ws: Vec<Word> = w.iter().map(|(t, r)| Word { text: t, raw: r }).collect();
+                wg_json(&wrapper_option_end(&ws, 0, &g))
+            })
+            .collect();
+        let js_rows: Vec<Value> = rows
+            .iter()
+            .map(|(c, _)| {
+                let w = wg_words(c);
+                json!({"words": w.iter().map(|x| &x.0).collect::<Vec<_>>(), "raws": w.iter().map(|x| &x.1).collect::<Vec<_>>(), "i": 0})
+            })
+            .collect();
+        let js = crate::script::call_fn("command", "wrapperGrammarCases", &json!({"rows": js_rows, "grammar": table, "max": 2, "maxDepth": 8})).expect("answered");
+        for (n, (cmd, want)) in rows.iter().enumerate() {
+            assert_eq!(wg_sum(&rust[n]), *want, "rust: {cmd}");
+            assert_eq!(js[n], rust[n], "the script and Rust read `{cmd}` differently");
+        }
+    }
+
+    /// An overlay table of the test's own, given to both parsers: colliding post-operand prefixes are neither absent nor one option
+    /// (overflow), the replacement fallback is the row's `repl_default`, a chain deeper than `max_depth` overflows, and the pending
+    /// forks are bounded by the cap before they are explored.
+    #[test]
+    fn the_wrapper_option_grammar_follows_an_overlay_table_for_post_operand_prefixes_the_replacement_fallback_and_the_bounds() {
+        use crate::dispatch::shellwords::{Grammar, WrapperRow, Word, wrapper_option_end};
+        crate::defaults::init().unwrap();
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let tool = WrapperRow {
+            long_split: names(&["command", "commit"]),
+            long_req: names(&["rep"]),
+            long_flag: names(&["éclair"]),
+            positional: 1,
+            abbrev: true,
+            abbrev_min: 2,
+            post_split: names(&["command", "commit"]),
+            repl: names(&["rep"]),
+            repl_default: "@@".to_string(),
+            ..WrapperRow::default()
+        };
+        let w = WrapperRow { ..WrapperRow::default() };
+        let g = Grammar { rows: [("tool".to_string(), tool), ("w".to_string(), w)].into(), max_cands: 2, max_depth: 2 };
+        let empty = |extra: Value| {
+            let mut r = json!({
+                "short_flag": "", "short_req": "", "short_opt": "", "short_split": "", "short_amb": "",
+                "long_flag": [], "long_req": [], "long_opt": [], "long_split": [], "long_amb": [],
+                "positional": 0, "assign": false, "num_opt": false, "abbrev": false, "abbrev_min": 0, "post_split": [], "repl": [], "repl_default": "", "dash_alone": ""
+            });
+            for (k, v) in extra.as_object().unwrap() {
+                r[k] = v.clone();
+            }
+            r
+        };
+        let table = json!({
+            "tool": empty(json!({"long_split": ["command", "commit"], "long_req": ["rep"], "long_flag": ["éclair"], "positional": 1, "abbrev": true, "abbrev_min": 2, "post_split": ["command", "commit"], "repl": ["rep"], "repl_default": "@@"})),
+            "w": empty(json!({}))
+        });
+        // (command line, readings)
+        let rows: &[(&str, &str)] = &[
+            // `--com` is a prefix of both split options: not absent (the word is not the command) and not one option
+            ("tool f --com x", " !"),
+            ("tool f --zzz x", "2 p=1"),
+            ("tool f --comma x", "4 o=--command@3 p=1 s=x"),
+            ("tool f --commi=x y", "3 o=--commit=x p=1 s=x"),
+            // abbrev_min counts code points in both parsers: `é` is one letter (two UTF-8 bytes, one UTF-16 unit), so it is under 2; `éc` is two
+            ("tool --é x", "3 o=--é p=2 ; 3 o=--é@2"),
+            ("tool --éc x", "3 o=--éclair p=2"),
+            // the replacement fallback comes from the row
+            ("tool --rep= x", "3 o=--rep= p=2 r=@@"),
+            ("tool --rep v x", "4 o=--rep@2 p=3 r=v"),
+            // a chain past max_depth (2) overflows; a chain of two is in range
+            ("w w x", "2 c=w>w"),
+            ("w w w x", " !"),
+            // the third unsure option would be a third pending fork under the cap of 2: the parse stops before exploring it
+            ("tool --a --b --c x", " !"),
+            ("tool --a --b x", "4 o=--a,--b p=3 ; 4 o=--a,--b@3 !"),
+        ];
+        let rust: Vec<Value> = rows
+            .iter()
+            .map(|(c, _)| {
+                let ws = wg_words(c);
+                let ws: Vec<Word> = ws.iter().map(|(t, r)| Word { text: t, raw: r }).collect();
+                wg_json(&wrapper_option_end(&ws, 0, &g))
+            })
+            .collect();
+        let js_rows: Vec<Value> = rows
+            .iter()
+            .map(|(c, _)| {
+                let w = wg_words(c);
+                json!({"words": w.iter().map(|x| &x.0).collect::<Vec<_>>(), "raws": w.iter().map(|x| &x.1).collect::<Vec<_>>(), "i": 0})
+            })
+            .collect();
+        let js = crate::script::call_fn("command", "wrapperGrammarCases", &json!({"rows": js_rows, "grammar": table, "max": 2, "maxDepth": 2})).expect("answered");
+        for (n, (cmd, want)) in rows.iter().enumerate() {
+            assert_eq!(wg_sum(&rust[n]), *want, "rust: {cmd}");
+            assert_eq!(js[n], rust[n], "the script and Rust read `{cmd}` differently");
+        }
     }
 }

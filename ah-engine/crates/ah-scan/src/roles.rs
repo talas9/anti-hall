@@ -7,6 +7,7 @@
 //! declare a narrower role in `ANTIHALL_ROLE`; it can never widen what the environment allows.
 use crate::defaults::{self, V};
 use crate::reqenv::RequestEnv;
+use ah_harness::harness::detect::{RequestHarness, for_request_current};
 
 /// One verb's row of the matrix.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,13 +20,15 @@ pub struct Row {
     pub self_only: Vec<&'static str>,
     /// Arguments that make a run owner-level.
     pub owner_args: Vec<&'static str>,
+    /// Owner arguments count only as the first bare word (the verb), not anywhere in the command.
+    pub owner_first_word: bool,
 }
 
 /// The row of `verb`, if the matrix has one.
 pub fn row(verb: &str) -> Option<Row> {
     let r = defaults::raw("roles.matrix").get(verb)?;
     let list = |k: &str| r.get(k).map(V::strings).unwrap_or_default();
-    Some(Row { group: r.str_field("group"), roles: list("roles"), self_only: list("self_only"), owner_args: list("owner_args") })
+    Some(Row { group: r.str_field("group"), roles: list("roles"), self_only: list("self_only"), owner_args: list("owner_args"), owner_first_word: r.get("owner_first_word").and_then(V::as_bool).unwrap_or(false) })
 }
 
 /// Every verb the matrix names, in file order.
@@ -38,11 +41,40 @@ pub fn names() -> Vec<&'static str> {
     defaults::list("roles.names")
 }
 
+/// What the harness serving this request says about the caller. Role and identity come from the harness file (#1106); an op-backed
+/// answer runs the seam's read-only lookup, an env-only one (DevSwarm) runs no op.
+fn resolve(env: &RequestEnv) -> RequestHarness {
+    for_request_current(&env.to_map())
+}
+
+/// Whether the caller is inside a child workspace: the serving harness's answer, or, when no harness serves the call (none
+/// detected, switched off, a tie, nothing loaded), the legacy branch variable (kept readable: a non-empty value is a child).
+fn in_workspace(env: &RequestEnv, h: &RequestHarness) -> bool {
+    if h.name.is_some() { h.is_child } else { env.get(defaults::text("roles.branch_env")).is_some_and(|v| !v.is_empty()) }
+}
+
+/// The caller's own workspace id: the serving harness's uniform field when one serves the call (no DevSwarm builder id is
+/// invented for another harness, as `builder_id_for` in the wake watcher), else the legacy builder variable.
+fn own_id(env: &RequestEnv, h: &RequestHarness) -> String {
+    if h.name.is_some() {
+        h.workspace_id().filter(|v| !v.trim().is_empty()).unwrap_or_default().to_string()
+    } else {
+        env.get(defaults::text("roles.builder_env")).map(str::to_string).unwrap_or_default()
+    }
+}
+
 /// The role of a command-line caller, from its environment.
 pub fn role_from_env(env: &RequestEnv) -> &'static str {
+    role_for(env, &resolve(env))
+}
+
+/// [`role_from_env`] for an already resolved harness (the pure core; tests drive it with a scripted lookup).
+pub fn role_for(env: &RequestEnv, h: &RequestHarness) -> &'static str {
+    if h.role_unresolved {
+        return h.role();
+    }
     let names = names();
-    let in_workspace = env.get(defaults::text("roles.branch_env")).is_some_and(|v| !v.is_empty());
-    let floor = if in_workspace { "workspace" } else { "main" };
+    let floor = if in_workspace(env, h) { "workspace" } else { "main" };
     // a declared role may only narrow: it counts when it is at least as specific as what the environment proves
     match env.get(defaults::text("roles.declared_env")).and_then(|d| names.iter().copied().find(|n| *n == d)) {
         Some(d) if names.iter().position(|n| *n == d) <= names.iter().position(|n| *n == floor) => d,
@@ -50,44 +82,145 @@ pub fn role_from_env(env: &RequestEnv) -> &'static str {
     }
 }
 
+fn has_owner_argument(r: &Row, args: &[String]) -> bool {
+    let is_owner_arg = |a: &str| r.owner_args.contains(&a);
+    // `owner_first_word`: the verb is the first word once the JSON flag (which `mesh` strips before it picks its verb) and a bare `--` are
+    // set aside; a word after a flag (`mesh --id x dump`) is not the verb the mesh command runs
+    let json = defaults::text("mesh_write.roles_json_flag");
+    if r.owner_first_word { args.iter().find(|a| *a != json && *a != "--").is_some_and(|w| is_owner_arg(w)) } else { args.iter().any(|a| is_owner_arg(a)) }
+}
+
+fn owner_level(r: &Row, args: &[String]) -> bool {
+    let owner_roles = defaults::list("roles.owner_roles");
+    has_owner_argument(r, args) || r.roles.iter().all(|role| owner_roles.contains(role))
+}
+
 /// Whether `role` may run `verb` with `args`, and the refusal text when not. A verb with no row is not this module's to
 /// judge (an unknown verb fails elsewhere); the switch `context.roleGuard` is read by the caller.
 pub fn check(role: &str, verb: &str, args: &[String], env: &RequestEnv) -> Result<(), String> {
+    check_for(role, verb, args, env, &resolve(env))
+}
+
+/// [`check`] for an already resolved harness (the gate resolves once and passes it to both the role and the check).
+pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness) -> Result<(), String> {
     let Some(r) = row(verb) else { return Ok(()) };
-    let owner = args.iter().any(|a| r.owner_args.iter().any(|o| o == a));
+    let owner = has_owner_argument(&r, args);
     let owner_roles = defaults::list("roles.owner_roles");
     let allowed_list = |owner_level: bool| {
         let pool: Vec<&str> = if owner_level { r.roles.iter().copied().filter(|x| owner_roles.contains(x)).collect() } else { r.roles.clone() };
         pool.join(", ")
     };
-    if !r.roles.contains(&role) || (owner && !owner_roles.contains(&role)) {
+    let owner_level = owner_level(&r, args);
+    if !r.roles.contains(&role) || (owner && !owner_roles.contains(&role)) || (owner_level && h.require_resolved_lookup && !h.is_primary()) {
         let why = if owner { defaults::text("roles.msg_why_owner") } else { defaults::text("roles.msg_why_other") };
         return Err(defaults::render("roles.msg_refuse", &[("verb", &verb), ("role", &role), ("allowed", &allowed_list(owner)), ("why", &why)]));
     }
     if r.self_only.contains(&role) {
-        let me = env.get(defaults::text("roles.builder_env")).unwrap_or_default();
+        let me = own_id(env, h);
+        let me = me.as_str();
         let flags = defaults::list("roles.self_flags");
         for (i, a) in args.iter().enumerate() {
-            if flags.contains(&a.as_str())
-                && let Some(t) = args.get(i + 1)
+            // `--id ws-2` and `--id=ws-2`
+            let named = match a.split_once('=') {
+                Some((k, v)) if flags.contains(&k) => Some(v),
+                _ if flags.contains(&a.as_str()) => args.get(i + 1).map(String::as_str),
+                _ => None,
+            };
+            if let Some(t) = named
                 && t != me
             {
-                return Err(defaults::render("roles.msg_refuse_self", &[("verb", &verb), ("target", t), ("self", &me)]));
+                return Err(defaults::render("roles.msg_refuse_self", &[("verb", &verb), ("target", &t), ("self", &me)]));
             }
+        }
+        // the same check for a workspace id given as a bare word (`mesh read ws-2`)
+        if let Some(t) = positional_targets(verb, args).into_iter().find(|t| t != me) {
+            return Err(defaults::render("roles.msg_refuse_self", &[("verb", &verb), ("target", &t), ("self", &me)]));
         }
     }
     Ok(())
 }
 
+/// The words of `args` that are not flags, split as the mesh command line splits them (`mesh_write.value_required_flags` and
+/// `boolean_only_flags`: a flag takes the next word unless that one is itself a flag).
+fn bare_words(args: &[String]) -> Vec<&str> {
+    let required = defaults::list("mesh_write.value_required_flags");
+    let boolean = defaults::list("mesh_write.boolean_only_flags");
+    let (mut words, mut rest) = (Vec::new(), args.iter());
+    while let Some(arg) = rest.next() {
+        match arg.strip_prefix("--") {
+            Some(name) => {
+                if !name.contains('=')
+                    && !boolean.contains(&name)
+                    && let Some(next) = rest.as_slice().first()
+                    && (required.contains(&name) || !next.starts_with("--"))
+                {
+                    rest.next();
+                }
+            }
+            None => words.push(arg.as_str()),
+        }
+    }
+    words
+}
+
+/// The workspace ids `args` name as a bare word for `verb` (`mesh_write.roles_self_positional`). The store reader's words
+/// (`mesh.store_reader_verbs`) read their id as the second word whatever flags precede it, so both readings are returned.
+fn positional_targets(verb: &str, args: &[String]) -> Vec<String> {
+    let Some(place) = defaults::raw("mesh_write.roles_self_positional").get(verb) else { return Vec::new() };
+    let words = bare_words(args);
+    let Some(word) = words.first().copied() else { return Vec::new() };
+    let Some(at) = place.get(word).and_then(V::as_integer) else { return Vec::new() };
+    let mut found: Vec<String> = words.get(at as usize).map(|w| w.to_string()).into_iter().collect();
+    // the reader sees the command line with the JSON flag removed (`mesh read --json ws-2`)
+    let json = defaults::text("mesh_write.roles_json_flag");
+    if defaults::list("mesh.store_reader_verbs").contains(&word)
+        && let Some(w) = args.iter().filter(|a| *a != json).nth(1).filter(|w| !w.starts_with('-'))
+    {
+        found.push(w.clone());
+    }
+    found
+}
+
+/// Whether the caller is an agent: an environment marker (`mesh_identity.agent_env_markers`, asked of `has`) or an agent harness among
+/// its ancestor processes (`mesh_identity.agent_ancestor_names`), the checks a declared mesh sender is held to. A human at a plain
+/// terminal is neither.
+pub fn caller_is_agent_with(has: &dyn Fn(&str) -> bool) -> bool {
+    defaults::list("mesh_identity.agent_env_markers").iter().any(|k| has(k)) || crate::procid::agent_ancestor()
+}
+
+/// [`caller_is_agent_with`] over a request environment (which carries only the allowlisted names: the command line asks the process
+/// environment itself, see [`gate`]).
+pub fn caller_is_agent(env: &RequestEnv) -> bool {
+    caller_is_agent_with(&|k| env.get(k).is_some())
+}
+
+/// Whether `verb` with `args` is owner-level and the serving harness refuses owner-level verbs to agents (`[role] owner_agent_lock`).
+fn agent_owner_locked(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> bool {
+    h.owner_agent_lock && agent && row(verb).is_some_and(|r| owner_level(&r, args))
+}
+
+/// Refuses an owner-level verb to an agent caller of a harness that locks them until a non-spoofable Primary proof exists. A human
+/// operator (`agent` false) keeps them.
+pub fn check_agent_owner_lock(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> Result<(), String> {
+    if agent_owner_locked(verb, args, h, agent) { Err(defaults::render("mesh_write.roles_msg_agent_owner_lock", &[("verb", &verb)])) } else { Ok(()) }
+}
+
 /// The command-line gate: `Ok` to run, or the exit status and message to refuse with.
 pub fn gate(verb: &str, args: &[String]) -> Result<(), (i32, String)> {
     let env = RequestEnv::capture();
+    let h = resolve(&env);
+    // asked only where the serving harness locks owner verbs (no ancestry walk for anyone else); the process's own environment: the request one drops most markers
+    let agent = h.owner_agent_lock && caller_is_agent_with(&RequestEnv::process_has);
+    let refuse = |m: String| (defaults::num("roles.refuse_exit") as i32, m);
     // the switch is the setting context.roleGuard; the command line reads it from the environment override only
     if let Some(sw) = defaults::get("roles.sw_guard")
         && let Some(name) = sw.value.get("env").and_then(V::as_str)
         && env.get(name) == Some("0")
+        && !(h.require_resolved_lookup && !h.is_primary() && row(verb).is_some_and(|r| owner_level(&r, args)))
+        && !agent_owner_locked(verb, args, &h, agent)
     {
         return Ok(());
     }
-    check(role_from_env(&env), verb, args, &env).map_err(|m| (defaults::num("roles.refuse_exit") as i32, m))
+    check_for(role_for(&env, &h), verb, args, &env, &h).map_err(refuse)?;
+    check_agent_owner_lock(verb, args, &h, agent).map_err(refuse)
 }

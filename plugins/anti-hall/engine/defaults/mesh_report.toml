@@ -13,10 +13,6 @@ value = "unknown mesh subcommand: {sub} (read|history)"
 doc = "The stderr warning of a heartbeat from a child workspace that addresses an id other than its own DEVSWARM_BUILDER_ID; {id} and {env_id} are JSON strings."
 value = "⚠️ anti-hall · devswarm: addressing id {id} but this workspace's real DEVSWARM_BUILDER_ID is {env_id} — addressing the meshId row counts the wrong partition; use {env_id} unless you deliberately mean a different workspace"
 
-[mesh_write.hb_app_repos_rel]
-doc = "The DevSwarm app's worktree tree under the home; a cwd inside it corroborates a child workspace."
-value = ".devswarm/repos"
-
 [mesh_write.hb_journal_dir]
 doc = "The directory of a store held in the journal backend, under the store's directory."
 value = "journal"

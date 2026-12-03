@@ -2694,12 +2694,6 @@ value = "register-primary refused: worktree {worktree} already has a LIVE Primar
 doc = "The variable that names a child's own builder id; register-primary falls back to it for the session."
 value = "DEVSWARM_BUILDER_ID"
 
-[devswarm_cli.regprim_child_env]
-doc = "The variable DevSwarm sets only on a child workspace."
-value = "DEVSWARM_SOURCE_BRANCH"
-
-# ---- diagnose, healthcheck ----------------------------------------------------------------------------------------------
-
 [devswarm_cli.verb_diagnose]
 doc = "The verb that projects the mesh's health (rows, partitions, orphans)."
 value = "diagnose"
@@ -3711,10 +3705,6 @@ value = ["-t", "--title"]
 doc = "The short and long forms of the create option that carries the brief."
 value = ["-p", "--prompt"]
 
-[devswarm_cli.sp_env_repo_id]
-doc = "The variable DevSwarm sets inside a workspace: the create then branches from the caller's current branch when no source is given."
-value = "DEVSWARM_REPO_ID"
-
 [devswarm_cli.sp_env_default_sources]
 doc = "The variables hivecontrol reads, in order, for the source branch outside DevSwarm when no source is given."
 value = ["DEVSWARM_DEFAULT_BRANCH", "DEVSWARM_SOURCE_BRANCH"]
@@ -4224,14 +4214,6 @@ value = "{count} of the workspace's submodule worktree(s) failed to create — s
 [devswarm_cli.sp_source_note]
 doc = "The note when the named source branch already has a workspace in the app. {source}."
 value = "note: --source {source} already has a workspace; the DevSwarm app may show the new workspace nested under it."
-
-[devswarm_cli.sp_appdb_repos]
-doc = "The app-database query of the repositories (id, path)."
-value = "SELECT id, path FROM repositories"
-
-[devswarm_cli.sp_appdb_builders]
-doc = "The app-database query of the workspaces (branch, repository, worktree)."
-value = "SELECT branchName, repositoryId, worktreePath FROM builders"
 
 [devswarm_cli.sp_log_op]
 doc = "The central-log operation of a spawn's timings."
@@ -5013,3 +4995,11 @@ value = "refused to archive {id}: {wt} holds {what}. Have it commit and push (an
 doc = "What an archive-request answer says it still needs: the request only posts a message, it archives nothing. Placeholder: {id} the workspace."
 value = "NOT archived yet: the child must confirm with its user and run `archive {id}`. A merged, idle child with nothing unpushed can be archived at once with `archive {id}`; the Primary is re-ordered about it until it is archived."
 
+
+[devswarm_cli.msg_regprim_unresolved]
+doc = "The refusal of register-primary when the serving harness could not resolve the caller's role (never a Primary on a guess)."
+value = "register-primary refused: the caller's role could not be resolved by its harness, so it is not proven to be the Primary. Retry once the harness answers."
+
+[devswarm_cli.reason_role_unresolved]
+doc = "The reason register-primary is refused for an unresolved role."
+value = "role-unresolved"

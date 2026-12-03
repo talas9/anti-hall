@@ -9,7 +9,7 @@
 // the recommendations shown, the dedupe records and the demand record. Nothing is handed back to Node: a payload, state file or
 // transcript timestamp in a shape only V8 reads exactly is counted (native_unable at `task-tracker.*`) and decided natively. The two
 // state tables (the open-tasks line and the DISPATCH NOW line) reach the model only when their content changed (advisory.toml,
-// lib/79-advisory.js), with a per-session cap per kind. The transcript scans that would not fit the script's time
+// lib/73-state.js (79-advisory)), with a per-session cap per kind. The transcript scans that would not fit the script's time
 // (the delivery search of the dedupe store, the spawn and dispatch searches, the running-agent proof) are host primitives. Mirrors
 // hooks/task-tracker.js `main`, `pickMessage` and `freshnessNote`, hooks/lib/dispatch-demand.js and hooks/lib/dispatch-tier.js. Keys, texts, limits and switches:
 // task_tracker.toml (task_tracker.*), task_guards.toml (taskstate.*, dispatch_tier.*).

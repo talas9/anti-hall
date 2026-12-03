@@ -39,7 +39,7 @@ impl Env {
         copy_tree(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine"), &plugin.join("engine"));
         for d in ["engine/defaults", "engine/defaults.pristine"] {
             let f = plugin.join(d).join("git.toml");
-            let text = std::fs::read_to_string(&f).unwrap();
+            let text = crate::common::defaults_text(&plugin, d, "git.toml");
             let at = text.find(&format!("[git.{key}]")).unwrap();
             let v = at + text[at..].find("\nvalue = ").unwrap() + "\nvalue = ".len();
             let end = v + text[v..].find('\n').unwrap();

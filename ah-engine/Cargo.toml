@@ -1,6 +1,6 @@
 [package]
 name = "ah-engine"
-version = "0.3.40"
+version = "0.3.41"
 edition.workspace = true
 default-run = "ah-engine"
 license.workspace = true
@@ -13,6 +13,7 @@ ah-agents = { path = "crates/ah-agents" }
 ah-script = { path = "crates/ah-script" }
 ah-tasks = { path = "crates/ah-tasks" }
 ah-mesh = { path = "crates/ah-mesh" }
+ah-harness = { path = "crates/ah-harness" }
 ah-ipc = { path = "crates/ah-ipc" }
 ah-jev = { path = "crates/ah-jev" }
 ah-scan = { path = "crates/ah-scan" }
@@ -54,6 +55,7 @@ ah-store = { path = "crates/ah-store", features = ["test-hooks"] }
 ah-scan = { path = "crates/ah-scan", features = ["test-hooks"] }
 ah-jev = { path = "crates/ah-jev", features = ["test-hooks"] }
 ah-mesh = { path = "crates/ah-mesh", features = ["test-hooks"] }
+ah-harness = { path = "crates/ah-harness", features = ["test-hooks"] }
 ah-tasks = { path = "crates/ah-tasks", features = ["test-hooks"] }
 ah-script = { path = "crates/ah-script", features = ["test-hooks"] }
 ah-agents = { path = "crates/ah-agents", features = ["test-hooks"] }

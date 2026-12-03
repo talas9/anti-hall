@@ -3,7 +3,7 @@
 // ones with the file effects Node has there (the progress directory made, the progress and history indexes kept, the one
 // resume-verification nudge and its marker), the plan-mode advisory, and the block itself with its loop state, dedupe and cap,
 // handover advisories, stop-policy budget, acknowledgement and Jev consult. The task part of the transcript pass is the engine's
-// (ah.transcript.tasks, variant scan); the work counting is wd (lib/72-workdetect.js). Nothing is handed back to Node: a case this
+// (ah.transcript.tasks, variant scan); the work counting is wd (lib/60-guards.js (72-workdetect)). Nothing is handed back to Node: a case this
 // script cannot model exactly (a form only V8 reads, a cut through a surrogate pair, a relative working directory) is counted
 // (native_unable at `tasklist-guard.*`) and decided natively before the first effect, towards the same block or a stricter one when
 // the unreadable part is the evidence for a block, and towards a quiet Stop when it is the evidence of a stall. The fixed stderr notes

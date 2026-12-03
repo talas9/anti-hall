@@ -46,6 +46,9 @@ Generated from the same config the engine reads. Tier: essential rules are also 
 - `command.rawread_inbox` (skill): a shell read of the raw DevSwarm inbox file is blocked. Why: It bypasses the durable cursor, so messages get re-processed or skipped. Instead: read the inbox through the mesh CLI.
 - `command.dsread_monitor` (skill): `hivecontrol workspace monitor` is blocked. Why: It is a long-poll with no default timeout: it hangs the shell until a message arrives and consumes the queue.
 - `command.dsread_rm` (skill): `hivecontrol workspace read-messages` is blocked. Why: It mark-reads and drains the native queue, losing messages the durable inbox still needs.
+- `command.hostcmd_consuming` (skill): `...` consumes the host's message queue. Why: It marks messages read, so the durable inbox loses them. Instead: read the inbox through the mesh CLI, or add the host's peek flag (a bare flag, placed before any `--`).
+- `command.hostcmd_destructive` (skill): `...` is blocked. Why: It removes or interrupts live work and cannot be undone. Instead: leave live work running; ask the owner before removing or interrupting it.
+- `command.hostcmd_focus` (skill): `...` is blocked. Why: It pulls the host window to the front and interrupts the owner. Instead: work headless; ask the owner before bringing a host window to the front.
 - `ctxbudget.lc` (skill): limit conservation is active (...). Why: Usage is near a plan limit. Instead: route routine execution to Codex or cheaper Claude helpers.
 - `ctxbudget.ah_tokens` (skill): context is ~...K tokens, past your autoHandover.maxTokens ceiling...: write a handover now.
 - `ctxbudget.ah_pct` (skill): context is at ~...%...: write a handover now.

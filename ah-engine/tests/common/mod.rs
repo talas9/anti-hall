@@ -14,6 +14,7 @@
 #[cfg_attr(any(target_os = "linux", target_os = "android"), unsafe(link_section = ".init_array"))]
 static ENGINE_INIT_BEFORE_MAIN: extern "C" fn() = {
     extern "C" fn run() {
+        ah_engine::testkit::isolate(); // #1106: no it test writes the real home's state dir (harness LKG copies, harness events); one that needs its own sets AH_ENGINE_DIR
         ah_engine::init();
     }
     run
@@ -27,6 +28,28 @@ pub mod testtmp;
 /// test resolves defaults through $HOME (the installed plugin, a snapshot cache or an install record there). #910
 pub fn plugin_root() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("plugins/anti-hall")
+}
+
+/// Locate pristine bytes through the same SHA verification as the runtime.
+pub fn pristine_bytes(root: &std::path::Path, file: &str) -> Vec<u8> {
+    ah_engine::defaults::Manifest::load(root).unwrap().verified_twin(file).unwrap_or_else(|| panic!("no verified pristine {file}"))
+}
+
+/// Read one of the two defaults copies, including bundled pristine entries.
+pub fn defaults_text(root: &std::path::Path, dir: &str, file: &str) -> String {
+    let bytes = if dir.ends_with("defaults.pristine") {
+        pristine_bytes(root, file)
+    } else {
+        std::fs::read(root.join("engine/defaults").join(file)).unwrap()
+    };
+    String::from_utf8(bytes).unwrap()
+}
+
+/// Keep a fixture's deliberately altered loose twin as its sole fallback source.
+pub fn remove_pristine_bundles(root: &std::path::Path) {
+    for path in ah_engine::defaults::bundle::paths(root) {
+        std::fs::remove_file(path).unwrap();
+    }
 }
 
 /// The built thin client (`ah-launcher`, binary `ah-hook`): AH_HOOK_BIN, else its release or debug build in this checkout. The

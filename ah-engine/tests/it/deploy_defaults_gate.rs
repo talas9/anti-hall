@@ -94,12 +94,13 @@ fn assert_previous_install_intact(l: &Lab) {
 fn drop_key_everywhere(l: &Lab, file: &str, key: &str) {
     for d in ["engine/defaults", "engine/defaults.pristine"] {
         let p = l.root.join(d).join(file);
-        let text = std::fs::read_to_string(&p).unwrap();
+        let text = crate::common::defaults_text(&l.root, d, file);
         let head = format!("[{key}]");
         let start = text.find(&head).unwrap_or_else(|| panic!("{key} not in {file}"));
         let end = text[start + head.len()..].find("\n[").map_or(text.len(), |i| start + head.len() + i + 1);
         std::fs::write(&p, format!("{}{}", &text[..start], &text[end..])).unwrap();
     }
+    crate::common::remove_pristine_bundles(&l.root);
 }
 
 fn rejected(l: &Lab, what: &str) {
@@ -131,13 +132,14 @@ fn defaults_of_another_engine_version_swapped_in_are_rejected_before_any_replace
     // another release's set: a key the new binary reads has changed type (a string where a number is read)
     for d in ["engine/defaults", "engine/defaults.pristine"] {
         let p = l.root.join(d).join("routine.toml");
-        let text = std::fs::read_to_string(&p).unwrap();
+        let text = crate::common::defaults_text(&l.root, d, "routine.toml");
         let head = "[routine.call_timeout_s]";
         let at = text.find(head).unwrap();
         let v = at + text[at..].find("value =").unwrap();
         let eol = v + text[v..].find('\n').unwrap();
         std::fs::write(&p, format!("{}value = \"swapped\"{}", &text[..v], &text[eol..])).unwrap();
     }
+    crate::common::remove_pristine_bundles(&l.root);
     rejected(&l, "swapped defaults");
 }
 

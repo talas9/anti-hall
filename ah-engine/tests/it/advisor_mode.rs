@@ -690,7 +690,7 @@ fn phase3_rows_are_wired_never_shed_and_fail_open() {
     assert!(shed.contains(r#""advisor-guard" = "#), "advisor-guard is never shed");
     assert!(read("script.toml").contains(r#"advisor-guard = "open""#), "advisor-guard fails open");
     for f in ["advisor.toml", "advisory.toml", "dispatch.toml", "diagnostics.toml"] {
-        let pristine = std::fs::read_to_string(plugin().join("engine/defaults.pristine").join(f)).unwrap();
+        let pristine = String::from_utf8(crate::common::pristine_bytes(&plugin(), f)).unwrap();
         assert_eq!(read(f), pristine, "{f}: defaults and defaults.pristine are byte-identical");
     }
 }

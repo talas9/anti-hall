@@ -82,7 +82,7 @@ pub struct Pool {
     checks: HashMap<String, Fingerprint>,
     /// The shared includes (`script.shared_includes`) compiled once into this runtime, by script name, with the file version each
     /// was built from. Every check built on one evaluates its own files inside that module's scope instead of carrying a copy.
-    modules: HashMap<String, (PathBuf, u64, u128)>,
+    modules: HashMap<String, Fingerprint>,
     /// Entries the memory limit unloaded, so a rebuild of one of them is counted as a reload (`script.toml` telemetry).
     evicted: std::collections::HashSet<String>,
     /// What the memory limit did on this runtime so far (the process-wide counters feed telemetry; this one is for tests and `pool_usage`).
@@ -467,11 +467,91 @@ fn lib_listing(d: &Path, ext: &str, ttl: std::time::Duration) -> LibListing {
 fn lib_fingerprint(ds: &[PathBuf], ext: &str) -> Fingerprint {
     let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
     let mut libs: std::collections::BTreeMap<String, (PathBuf, u64, u128)> = std::collections::BTreeMap::new();
+    let shipped = shipped_logic_dir();
+    let mut stale: Vec<String> = Vec::new();
     // the shipped directory last, so an override of the same file name wins
     for d in ds.iter().rev() {
-        libs.extend(lib_listing(d, ext, ttl));
+        let mut listing = lib_listing(d, ext, ttl);
+        if shipped.as_deref() != Some(d.as_path()) {
+            // an override named after a module the plugin merged away would be evaluated in the shared context next to the merged files
+            // and redeclare their top-level names: every scripted check would defer. Skip it, say so.
+            if !listing.is_empty() {
+                let retired = retired_lib_names(ext, ttl);
+                listing.retain(|(n, _)| {
+                    let stale_name = retired.contains(n);
+                    if stale_name {
+                        stale.push(n.clone());
+                    }
+                    !stale_name
+                });
+            }
+        }
+        libs.extend(listing);
+    }
+    if !stale.is_empty() {
+        crate::discard::note("script_stale_lib_override", &defaults::render("script.msg_stale_lib", &[("files", &stale.join(", ")), ("shipped", &shipped_lib_names())]));
     }
     libs.into_values().collect()
+}
+
+/// The shipped logic directory (`script.logic_dir` under the plugin root), when the plugin root is known.
+fn shipped_logic_dir() -> Option<PathBuf> {
+    defaults::root().map(|r| r.join(defaults::text("script.logic_dir")))
+}
+
+/// File names of lib modules the plugin merged into its shipped lib files: the names in their `script.lib_section_marker` lines, as
+/// `<name><ext>`, minus any name a shipped lib file really has. Derived from the shipped files (nothing is listed in the engine), kept
+/// until the shipped fingerprint changes.
+fn retired_lib_names(ext: &str, ttl: std::time::Duration) -> std::collections::BTreeSet<String> {
+    type Memo = Option<(Vec<(String, (PathBuf, u64, u128))>, std::collections::BTreeSet<String>)>;
+    static MEMO: std::sync::Mutex<Memo> = std::sync::Mutex::new(None);
+    let Some(shipped) = shipped_logic_dir() else { return Default::default() };
+    let listing = lib_listing(&shipped, ext, ttl);
+    if let Some((fp, names)) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && *fp == listing
+    {
+        return names.clone();
+    }
+    let (open, close) = (defaults::text("script.lib_section_open"), defaults::text("script.lib_section_close"));
+    let own: std::collections::BTreeSet<&str> = listing.iter().map(|(n, _)| n.as_str()).collect();
+    let mut names = std::collections::BTreeSet::new();
+    for (_, (path, ..)) in &listing {
+        let Ok(text) = std::fs::read_to_string(path) else { continue };
+        for line in text.lines() {
+            if let Some(name) = line.strip_prefix(open).and_then(|r| r.strip_suffix(close)) {
+                let file = format!("{}{ext}", name.trim());
+                if !own.contains(file.as_str()) {
+                    names.insert(file);
+                }
+            }
+        }
+    }
+    *MEMO.lock().unwrap_or_else(|e| e.into_inner()) = Some((listing, names.clone()));
+    names
+}
+
+/// The lib files of the owner's override directory under `home` that carry the name of a module the plugin merged away: `(file name,
+/// path)`. The loader skips them (see [`lib_fingerprint`]); `doctor` lists them with the fix.
+pub fn stale_lib_overrides(home: &str) -> Vec<(String, PathBuf)> {
+    let ext = defaults::text("script.ext");
+    let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
+    let retired = retired_lib_names(ext, ttl);
+    let shipped = shipped_logic_dir();
+    dirs(home)
+        .into_iter()
+        .filter(|d| shipped.as_deref() != Some(d.as_path()))
+        .flat_map(|d| lib_listing(&d, ext, ttl))
+        .filter(|(n, _)| retired.contains(n))
+        .map(|(n, (p, ..))| (n, p))
+        .collect()
+}
+
+/// The shipped lib file names, comma-joined (what a stale override should be merged into).
+pub fn shipped_lib_names() -> String {
+    let ttl = std::time::Duration::from_millis(defaults::num("script.fingerprint_ttl_ms"));
+    shipped_logic_dir()
+        .map(|d| lib_listing(&d, defaults::text("script.ext"), ttl).into_iter().map(|(n, _)| n).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", "))
+        .unwrap_or_default()
 }
 
 /// `file_id` of `path` in logic directory `d`. The shipped directory (the plugin's own files, replaced only by a plugin update) is
@@ -517,9 +597,28 @@ fn resolve(name: &str, home: &str) -> Option<(Fingerprint, Fingerprint)> {
     let includes: Vec<String> = defaults::raw("script.includes").get(name).map(|v| v.strings().into_iter().map(str::to_string).collect()).unwrap_or_default();
     for inc in includes {
         fp.push(ds.iter().find_map(|d| script_id(d, &d.join(format!("{inc}{ext}"))))?);
+        push_module_parts(&ds, ext, &inc, &mut fp)?;
     }
     fp.push(script);
+    push_module_parts(&ds, ext, name, &mut fp)?;
     Some((libs, fp))
+}
+
+/// The extra scripts of shared include `module` (`script.module_parts`), which the engine appends to the module's source: pushed right after
+/// the module's own file, so a change to any of them is a change to the check's fingerprint. `None` when one of them does not exist.
+fn push_module_parts(ds: &[PathBuf], ext: &str, module: &str, fp: &mut Fingerprint) -> Option<()> {
+    for part in module_parts(module) {
+        fp.push(ds.iter().find_map(|d| script_id(d, &d.join(format!("{part}{ext}"))))?);
+    }
+    Some(())
+}
+
+/// The script names `script.module_parts` lists for shared include `module`; none for a script that is not a shared include.
+fn module_parts(module: &str) -> Vec<String> {
+    if !defaults::raw("script.shared_includes").strings().contains(&module) {
+        return Vec::new();
+    }
+    defaults::raw("script.module_parts").get(module).map(|v| v.strings().into_iter().map(str::to_string).collect()).unwrap_or_default()
 }
 
 /// Build the shared context: the host bindings, then the lib files of `libs`. `Err` carries the reason.
@@ -539,14 +638,16 @@ fn load_libs(pool: &Pool, libs: &Fingerprint) -> Result<Context, String> {
 
 /// Evaluate check `name`'s own files `own` in the shared context, inside `script.check_scope`, and register the entry it
 /// defines. `Err` carries the reason (an unreadable file, an exception, no entry function).
-fn load_check(ctx: &Context, modules: &mut HashMap<String, (PathBuf, u64, u128)>, name: &str, own: &Fingerprint, entry: &str) -> Result<bool, String> {
+fn load_check(ctx: &Context, modules: &mut HashMap<String, Fingerprint>, name: &str, own: &Fingerprint, entry: &str) -> Result<bool, String> {
     // a check built on a shared include (`script.shared_includes`, the first of its own files) evaluates the rest inside that
     // include's module scope, compiled once per runtime, instead of carrying its own copy of the include
     let shared = own.first().and_then(|(path, ..)| {
         let stem = path.file_stem()?.to_str()?.to_string();
         defaults::raw("script.shared_includes").strings().contains(&stem.as_str()).then_some(stem)
     });
-    let rest: &[(PathBuf, u64, u128)] = if shared.is_some() { &own[1..] } else { &own[..] };
+    // the module's own file and its parts (`script.module_parts`) come first; the rest is the check's own
+    let module_len = shared.as_deref().map_or(0, |m| 1 + module_parts(m).len()).min(own.len());
+    let rest: &[(PathBuf, u64, u128)] = &own[module_len..];
     let mut src = String::new();
     for (path, _, _) in rest {
         src.push_str(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?);
@@ -563,7 +664,7 @@ fn load_check(ctx: &Context, modules: &mut HashMap<String, (PathBuf, u64, u128)>
         let f: JsValue = match &shared {
             None => c.eval(body).catch(&c).map_err(|e| format!("{name}: {e}"))?,
             Some(module) => {
-                let (eval, fresh) = ensure_module(&c, modules, module, &own[0])?;
+                let (eval, fresh) = ensure_module(&c, modules, module, &own[..module_len])?;
                 compiled = fresh;
                 eval.call((body,)).catch(&c).map_err(|e| format!("{name}: {e}"))?
             }
@@ -582,9 +683,9 @@ fn load_check(ctx: &Context, modules: &mut HashMap<String, (PathBuf, u64, u128)>
 /// include, with live bindings, exactly as if the include were spliced in front of it.
 fn ensure_module<'js>(
     c: &rquickjs::Ctx<'js>,
-    modules: &mut HashMap<String, (PathBuf, u64, u128)>,
+    modules: &mut HashMap<String, Fingerprint>,
     module: &str,
-    file: &(PathBuf, u64, u128),
+    files: &[(PathBuf, u64, u128)],
 ) -> Result<(Function<'js>, bool), String> {
     let reg: rquickjs::Object = match c.globals().get(defaults::text("script.modules_global")) {
         Ok(o) => o,
@@ -594,17 +695,21 @@ fn ensure_module<'js>(
             o
         }
     };
-    if modules.get(module) == Some(file)
+    if modules.get(module).map(Vec::as_slice) == Some(files)
         && let Ok(f) = reg.get::<_, Function>(module)
     {
         return Ok((f, false));
     }
-    let text = std::fs::read_to_string(&file.0).map_err(|e| format!("{}: {e}", file.0.display()))?;
+    let mut text = String::new();
+    for (path, ..) in files {
+        text.push_str(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?);
+        text.push('\n');
+    }
     let scope = defaults::render("script.module_scope", &[("source", &text)]);
     let f: JsValue = c.eval(scope).catch(c).map_err(|e| format!("{module}: {e}"))?;
     let f = f.into_function().ok_or_else(|| defaults::render("script.msg_no_evaluator", &[("module", &module)]))?;
     reg.set(module, f.clone()).map_err(|e| e.to_string())?;
-    modules.insert(module.to_string(), file.clone());
+    modules.insert(module.to_string(), files.to_vec());
     Ok((f, true))
 }
 
@@ -701,6 +806,8 @@ thread_local! {
     /// The tool call the request on this thread is deciding (its `tool_name` and `tool_input`), set by [`set_call`]; `None` when the
     /// payload is no tool call. Read by [`read_only_call`] so a closed guard that cannot answer is told what the call was.
     static CALL: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+    /// The working directory carried by this request, independent of the daemon process directory.
+    static CALL_CWD: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     /// The environment of the request on this thread ([`set_call_env`]): the hold reader's home and PATH lookups read it, never the
     /// daemon's own (D76). Unset it is an incomplete environment, so a call is held as one that cannot be read, never passed unchecked.
     static CALL_ENV: std::cell::RefCell<crate::reqenv::RequestEnv> = std::cell::RefCell::new(crate::reqenv::RequestEnv::incomplete());
@@ -709,8 +816,14 @@ thread_local! {
 /// Names the tool call the request on this thread is deciding (a payload without a `tool_name` clears it), so a guard that cannot
 /// answer can tell a read-only call from a risky one ([`read_only_call`]).
 pub fn set_call(payload: &Value) {
+    CALL_CWD.with(|c| *c.borrow_mut() = payload.get("cwd").and_then(Value::as_str).map(str::to_string));
     let call = payload.get("tool_name").map(|t| serde_json::json!({"tool_name": t, "tool_input": payload.get("tool_input").cloned().unwrap_or(Value::Null)}));
     CALL.with(|c| *c.borrow_mut() = call);
+}
+
+/// The working directory of the current request, when the caller supplied one.
+pub fn call_cwd() -> Option<String> {
+    CALL_CWD.with(|c| c.borrow().clone())
 }
 
 /// Names the environment of the request on this thread, with [`set_call`]: what the hold reader reads its home and PATH from.
@@ -1434,5 +1547,18 @@ mod stat_cache_tests {
         assert!(r.is_err());
         assert_eq!(crate::checks::guardkit::settings::read_object(&st, rel).unwrap()["v"], 2, "no stale cache outlives the unwound call");
         std::fs::remove_dir_all(&home).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod request_cwd_tests {
+    #[test]
+    fn the_request_cwd_is_kept_and_cleared_when_the_next_request_has_none() {
+        super::set_call(&serde_json::json!({"cwd": "/request/checkout"}));
+        assert_eq!(super::call_cwd().as_deref(), Some("/request/checkout"));
+        super::set_call(&serde_json::json!({}));
+        assert_eq!(super::call_cwd(), None);
+        super::set_call(&serde_json::Value::Null);
+        assert_eq!(super::call_cwd(), None);
     }
 }

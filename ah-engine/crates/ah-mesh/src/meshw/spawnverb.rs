@@ -150,6 +150,7 @@ fn git_in(runner: &dyn Runner, dir: &str, args: &[&str], timeout_ms: u64) -> G {
         timeout_ms,
         cap_bytes: tnum("devswarm_cli.sp_git_out_cap_bytes"),
         scrub_env: vec![],
+        stdin: None,
     });
     let error = if r.timed_out || r.truncated || r.missing { Some(r.error.clone().unwrap_or_default()) } else { r.error.clone() };
     G { status: r.status, stdout: r.stdout, stderr: r.stderr, error }
@@ -224,7 +225,7 @@ fn source_freshness(inv: &Inv, runner: &dyn Runner, rest: &[&str]) -> SourceChec
     let quick = tnum("devswarm_cli.sp_git_timeout_ms");
     let source: Option<String> = match flag_value(rest, &tl("devswarm_cli.sp_flag_source")).filter(|v| !v.is_empty()) {
         Some(v) => Some(v),
-        None if inv.env.get(t("devswarm_cli.sp_env_repo_id")).is_some_and(|v| !v.is_empty()) => git(&tl("devswarm_cli.sp_git_current_branch"), quick).out(),
+        None if ident::caller_field(&inv.env, "harness.field_repo_id").is_some() => git(&tl("devswarm_cli.sp_git_current_branch"), quick).out(),
         None => Some(
             tl("devswarm_cli.sp_env_default_sources")
                 .iter()
@@ -845,7 +846,7 @@ fn gated_call(inv: &Inv, runner: &dyn Runner, verb: &str, args: &[&str], timeout
         let error = defaults::render("devswarm_recon.msg_capability_dormant", &[("name", &name), ("reason", &reason)]);
         return hivecontrol::Full { call: hivecontrol::Call { error, ..hivecontrol::Call::default() }, ..hivecontrol::Full::default() };
     }
-    hivecontrol::call_full(args, &inv.env, Some(&inv.cwd), timeout)
+    hivecontrol::call_op(args, &inv.env, Some(&inv.cwd), timeout, crate::harness::safety::Caller::Agent)
 }
 
 // ---- after the create ----------------------------------------------------------------------------------------------------
@@ -1091,15 +1092,34 @@ fn source_note(inv: &Inv, runner: &dyn Runner, rest: &[&str]) -> Option<String> 
             _ => None,
         }
     };
+    // the app-database SELECT of exactly these fields, built by the seam: a table or column the app lacks reads as no note
+    let select = |key: &str, want: &[&str]| -> Option<crate::harness::sql::Picked> {
+        let mut src = crate::meshw::appdb::source(key)?;
+        let have = crate::harness::sql::table_columns(&conn, &src.table).ok()?;
+        // This reader historically used SQLite's ASCII case-insensitive identifier matching.
+        for column in src.columns.values_mut() {
+            if let Some(actual) = have.iter().find(|actual| actual.eq_ignore_ascii_case(column)) {
+                column.clone_from(actual);
+            }
+        }
+        crate::harness::sql::pick(&src, want, &have, &[]).filter(|p| p.fields.len() == want.len())
+    };
     let repos: Vec<(String, Option<String>)> = {
-        let mut st = conn.prepare(t("devswarm_cli.sp_appdb_repos")).ok()?;
-        let rows = st.query_map([], |r| Ok((r.get::<_, rusqlite::types::Value>(0)?, r.get::<_, rusqlite::types::Value>(1)?))).ok()?;
+        let pk = select("mesh_write.app_src_repositories", &[t("devswarm_sup.as_c_id"), t("devswarm_sup.as_c_path")])?;
+        let mut st = conn.prepare(&pk.sql).ok()?;
+        let rows = st
+            .query_map(rusqlite::params_from_iter(pk.binds.iter()), |r| Ok((r.get::<_, rusqlite::types::Value>(0)?, r.get::<_, rusqlite::types::Value>(1)?)))
+            .ok()?;
         rows.flatten().filter_map(|(id, p)| Some((text_of(id)?, text_of(p).filter(|x| !x.is_empty()).map(|x| norm(&x))))).collect()
     };
     let builders: Vec<(Option<String>, Option<String>, Option<String>)> = {
-        let mut st = conn.prepare(t("devswarm_cli.sp_appdb_builders")).ok()?;
+        let want = [t("mesh_write.app_col_branch"), t("devswarm_rt.col_repo"), t("mesh_write.app_col_worktree")];
+        let pk = select("mesh_write.app_src_builders", &want)?;
+        let mut st = conn.prepare(&pk.sql).ok()?;
         let rows = st
-            .query_map([], |r| Ok((r.get::<_, rusqlite::types::Value>(0)?, r.get::<_, rusqlite::types::Value>(1)?, r.get::<_, rusqlite::types::Value>(2)?)))
+            .query_map(rusqlite::params_from_iter(pk.binds.iter()), |r| {
+                Ok((r.get::<_, rusqlite::types::Value>(0)?, r.get::<_, rusqlite::types::Value>(1)?, r.get::<_, rusqlite::types::Value>(2)?))
+            })
             .ok()?;
         rows.flatten().map(|(b, rid, w)| (text_of(b), text_of(rid), text_of(w).filter(|x| !x.is_empty()).map(|x| norm(&x)))).collect()
     };
@@ -1114,7 +1134,7 @@ fn source_note(inv: &Inv, runner: &dyn Runner, rest: &[&str]) -> Option<String> 
 
 /// The wake-path warning after a spawn (`noWakePathLine(wakeCoverage(...))`): only a Claude Primary with no recent mailbox tick.
 fn wake_warning(inv: &Inv, now: i64) -> Option<String> {
-    if inv.env.get(defaults::text("mesh_write.env_source_branch")).is_some_and(|v| !js_trim(v).is_empty()) {
+    if !ident::caller_is_primary(&inv.env) {
         return None;
     }
     let agent = inv.env.get(defaults::text("devswarm_role.agent_env")).map(|v| js_trim(v).to_lowercase()).unwrap_or_default();
@@ -1282,9 +1302,10 @@ fn shell_word(a: &str) -> String {
 }
 
 /// Is it PROVEN that a failed create made nothing: the CLI ran and exited with a non-zero code. A signal, an overflow past the output
-/// limit (the process may have exited 0), a timeout or a spawn error prove nothing.
+/// limit (the process may have exited 0), a timeout or a spawn error prove nothing. A call the harness REFUSED (a denied flag, an
+/// untrusted or missing harness) never started a process, so that proves it too.
 fn proved_nothing_created(f: &hivecontrol::Full) -> bool {
-    !f.call.ok && !f.call.timed_out && !f.overflow && f.signal.is_none() && f.spawn_failed.is_none() && f.code.is_some_and(|c| c != 0)
+    !f.call.ok && (f.refused || !f.call.timed_out && !f.overflow && f.signal.is_none() && f.spawn_failed.is_none() && f.code.is_some_and(|c| c != 0))
 }
 
 /// The answer of a spawn that created nothing: `ok:false`, `created:false`, exit 2, an error that opens with the verdict and a `retry`

@@ -15,6 +15,32 @@ pub fn which(name: &str, path: &str) -> Option<PathBuf> {
         .find(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & defaults::num("doctor.exec_bit") as u32 != 0))
 }
 
+/// One warning per harness whose loaded file is an edited copy the owner has not trusted: its archive, auto-archive, delete and poke
+/// ops are held until `ah-engine harness trust <name>` (silent when every loaded harness is trusted). `trusted` is the trust check.
+pub fn harness_findings(reg: &ah_mesh::harness::Registry, trusted: &dyn Fn(&ah_mesh::harness::Harness) -> bool) -> Vec<String> {
+    reg.harnesses.iter().filter(|h| !trusted(h)).map(|h| defaults::render("doctor_msg.harness_untrusted", &[("name", &h.name)])).collect()
+}
+
+/// The harness trust section of the report: nothing unless a loaded harness file is edited and untrusted.
+pub fn harness_section(doc: &mut Doc) {
+    if let Some(root) = defaults::root() {
+        harness_section_at(doc, &root, ah_core::bootstrap::lkg_dir().as_deref());
+    }
+}
+
+/// [`harness_section`] for the plugin at `root`. Doctor is read-only: this loads without caching, without refreshing the
+/// last-known-good copies and without logging harness notices to health.
+fn harness_section_at(doc: &mut Doc, root: &Path, lkg_base: Option<&Path>) {
+    let found = harness_findings(&ah_mesh::harness::load::load_readonly(root, lkg_base), &ah_mesh::harness::safety::trusted);
+    if found.is_empty() {
+        return;
+    }
+    doc.head(defaults::text("doctor_msg.head_harness"));
+    for f in found {
+        doc.warnl(f);
+    }
+}
+
 /// Run `program args` bounded; its first stdout line, or why it failed.
 fn probe(program: &Path, args: &[&str]) -> Result<String, String> {
     let mut cmd = std::process::Command::new(program);
@@ -347,6 +373,58 @@ mod tests {
         assert!(path_findings(Some("/usr/bin::/bin")).iter().any(|f| f.1.contains("empty")));
         assert!(path_findings(Some("/opt/x")).iter().any(|f| f.1.contains("/usr/bin")));
         assert!(path_findings(Some("/usr/bin:/bin")).is_empty());
+    }
+
+    /// An edited, unreviewed harness file is reported with its trust command; a file matching its shipped manifest SHA is silent.
+    #[test]
+    fn an_edited_untrusted_harness_is_a_warning_and_a_pristine_one_is_silent() {
+        use ah_mesh::harness::{load, safety};
+        crate::defaults::init().unwrap();
+        let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/anti-hall");
+        let good_dir = load::dirs(&shipped).0;
+        let good = std::fs::read_to_string(good_dir.join("devswarm.toml")).unwrap();
+        let root = crate::testtmp::path(format!("doctor-harness-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (e, p) = load::dirs(&root);
+        for d in [&e, &p] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::copy(defaults::Manifest::path(&shipped), defaults::Manifest::path(&root)).unwrap();
+        std::fs::write(e.join("devswarm.toml"), &good).unwrap();
+        let reg = load::load_readonly(&root, None);
+        assert!(harness_findings(&reg, &safety::trusted).is_empty(), "matches its manifest SHA: trusted, no finding");
+        std::fs::write(e.join("devswarm.toml"), good.replace("state_subdir = \"devswarm\"", "state_subdir = \"devswarm-x\"")).unwrap();
+        let reg = load::load_readonly(&root, None);
+        let found = harness_findings(&reg, &|_| false);
+        assert_eq!(
+            found,
+            vec!["harness devswarm edited and untrusted: archive/auto-archive/delete/poke held; run `ah-engine harness trust devswarm`".to_string()]
+        );
+        assert!(harness_findings(&reg, &|_| true).is_empty(), "trusted: no finding");
+    }
+
+    /// The doctor harness section never writes: a valid edited harness file that differs from its twin leaves the LKG dir empty.
+    #[test]
+    fn harness_section_is_read_only() {
+        use ah_mesh::harness::load;
+        crate::defaults::init().unwrap();
+        let shipped = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/anti-hall");
+        let good = std::fs::read_to_string(load::dirs(&shipped).0.join("devswarm.toml")).unwrap();
+        let root = crate::testtmp::path(format!("doctor-harness-ro-{}", std::process::id()));
+        let lkg = crate::testtmp::path(format!("doctor-harness-ro-lkg-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(&lkg).ok();
+        std::fs::create_dir_all(&lkg).unwrap();
+        let (e, p) = load::dirs(&root);
+        for d in [&e, &p] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(p.join("devswarm.toml"), &good).unwrap();
+        std::fs::write(e.join("devswarm.toml"), good.replace("state_subdir = \"devswarm\"", "state_subdir = \"devswarm-x\"")).unwrap();
+        let mut doc = Doc::default();
+        harness_section_at(&mut doc, &root, Some(&lkg));
+        assert_eq!(std::fs::read_dir(&lkg).unwrap().count(), 0, "doctor wrote into the LKG dir");
+        assert_eq!(doc.warn, 1, "the edited file is still reported");
     }
 
     #[test]

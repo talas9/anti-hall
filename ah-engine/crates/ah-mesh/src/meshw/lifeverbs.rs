@@ -381,6 +381,12 @@ fn build_descriptor(inv: &Inv, id: &str, f: &RegFlags, existing: Option<&OVal>) 
     if let Some(x) = &f.cursor {
         base.set("cursorPath", s_val(x));
     }
+    // an Orca registration records the caller's mailbox handle, once: an already recorded handle is never replaced
+    if let Some(handle) = crate::meshw::pull::env_mailbox(inv)
+        && matches!(base.get(defaults::text("mesh_write.field_mailbox_handle")), None | Some(OVal::Null))
+    {
+        base.set(defaults::text("mesh_write.field_mailbox_handle"), s_val(&handle));
+    }
     if !f.nudge.is_empty() {
         base.set("nudgeCommand", OVal::Arr(f.nudge.iter().map(|x| s_val(x)).collect()));
     }
@@ -938,33 +944,7 @@ pub fn register(inv: &Inv, a: &Args) -> R<Answer> {
 /// `isChildWorkspaceCorroborated(env, home, cwd)`: the child-workspace variable is set AND the disk agrees (a registered descriptor
 /// of the builder id, or the cwd under the DevSwarm worktree layout). Fail-open: any doubt reads as not corroborated.
 fn child_workspace_corroborated(inv: &Inv) -> bool {
-    let name = |k: &str| defaults::text(k);
-    if !inv.env.get(name("devswarm_cli.regprim_child_env")).is_some_and(|v| !crate::checks::guardkit::text::js_trim(v).is_empty()) {
-        return false;
-    }
-    // signal 1: a registered descriptor for the builder id (a descriptor this process cannot see counts: fail toward gating)
-    if let Some(bid) = inv.env.get(name("devswarm_cli.regprim_builder_env"))
-        && !crate::checks::guardkit::text::js_trim(bid).is_empty()
-        && !bid.contains("..")
-        && bid.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-    {
-        let desc = idlock::devswarm_root(&inv.home).join(name("mesh_write.dir_workspaces")).join(format!("{bid}{}", name("mesh_write.json_suffix")));
-        match std::fs::metadata(desc) {
-            Ok(m) if m.is_file() => return true,
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return true,
-            _ => {}
-        }
-    }
-    // signal 2: the cwd sits under the real DevSwarm worktree layout
-    let cwd = if inv.cwd.is_empty() { return false } else { inv.cwd.as_str() };
-    if !std::fs::metadata(cwd).is_ok_and(|m| m.is_dir()) {
-        return false;
-    }
-    let repos = inv.home.join(name("devswarm_gates.cg_repos_dir"));
-    let repos = repos.to_string_lossy().into_owned();
-    let repos_real = ident::realpath(&repos).unwrap_or_else(|| ident::resolve_abs(&repos));
-    let cwd_real = ident::realpath(cwd).unwrap_or_else(|| ident::resolve_abs(cwd));
-    format!("{cwd_real}/").starts_with(&format!("{repos_real}/"))
+    ident::child_corroborated(&inv.env, &inv.home, &inv.cwd)
 }
 
 /// `appSessionOnWorktree(home, env, session, worktree)`: `(verdict, terminalActive)` when the DevSwarm app database maps the session
@@ -997,6 +977,13 @@ fn app_session_terminal(inv: &Inv, session: &str, worktree: &str) -> Option<(boo
 /// under the Primary id's lock.
 pub fn register_primary(inv: &Inv, a: &Args) -> R<Answer> {
     let name = |k: &str| defaults::text(k);
+    // a Primary seat is never adopted on a guess: a harness that could not resolve the caller's role refuses it, --force included
+    if ident::caller_role_unresolved(&inv.env) {
+        return Ok(fail_with(&[
+            ("reason", s(name("devswarm_cli.reason_role_unresolved"))),
+            ("error", s(name("devswarm_cli.msg_regprim_unresolved"))),
+        ]));
+    }
     let f = reg_flags(a);
     let force = a.has(name("devswarm_cli.flag_force"));
     let wt_flag = filled(&f.worktree).map(str::to_string);
@@ -1677,6 +1664,60 @@ mod tests {
         assert_eq!(a.code, 2);
         assert_eq!(json(&a).get("lockBusy"), Some(&OVal::Bool(true)));
         held.release();
+    }
+
+    /// A Primary seat is never adopted on a guess: an Orca caller whose role the host could not answer is refused (`--force` too),
+    /// before any lock or write; a DevSwarm caller is not touched by that gate.
+    #[test]
+    fn register_primary_refuses_an_unresolved_orca_role_and_leaves_devswarm_alone() {
+        if !crate::harness_fixture::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
+        let home = scratch("regprim-unresolved");
+        let wt = home.join("wt-primary");
+        std::fs::create_dir_all(&wt).unwrap();
+        let wt = wt.to_string_lossy().into_owned();
+        let pid = ident::primary_workspace_id(&wt).expect("an id");
+        for words in [&["register-primary", "--worktree", wt.as_str()][..], &["register-primary", "--worktree", wt.as_str(), "--force"]] {
+            let mut i = inv(&home);
+            i.env.insert("ORCA_AGENT_SESSION_ID".into(), "chat-1".into());
+            let a = register_primary(&i, &argv(words)).expect("answered");
+            assert_ne!(a.code, 0, "{words:?}");
+            let j = json(&a);
+            assert_eq!(j.get("reason"), Some(&s(defaults::text("devswarm_cli.reason_role_unresolved"))), "{words:?}");
+            assert!(!home.join(format!(".anti-hall/devswarm/workspaces/{pid}.json")).exists(), "nothing was written");
+        }
+        let ds_home = scratch("regprim-devswarm");
+        let mut ds = inv(&ds_home);
+        for (k, v) in [("DEVSWARM_REPO_ID", "r"), ("DEVSWARM_BUILDER_ID", "b"), ("DEVSWARM_SOURCE_BRANCH", "")] {
+            ds.env.insert(k.into(), v.into());
+        }
+        let a = register_primary(&ds, &argv(&["register-primary", "--worktree", wt.as_str(), "--force"])).expect("answered");
+        assert_ne!(json(&a).get("reason"), Some(&s(defaults::text("devswarm_cli.reason_role_unresolved"))), "DevSwarm is not held by the unresolved-role gate");
+    }
+
+    /// An Orca registration records the caller's mailbox handle once; an already recorded handle is kept; a DevSwarm registration
+    /// writes no such field (its descriptors are unchanged).
+    #[test]
+    fn register_records_the_orca_mailbox_handle_once_and_devswarm_descriptors_gain_no_field() {
+        if !crate::harness_fixture::activate_orca() {
+            return; // ran in a child with orca active and trusted through the owner's override
+        }
+        crate::defaults::init().unwrap();
+        let field = defaults::text("mesh_write.field_mailbox_handle");
+        let home = scratch("mailbox-record");
+        let mut orca = inv(&home);
+        orca.env.insert("ORCA_TERMINAL_HANDLE".into(), "term-1".into());
+        let flags = reg_flags(&argv(&["register", "w-1", "--worktree", "/x/y", "--session", "s"]));
+        let built = build_descriptor(&orca, "w-1", &flags, None);
+        assert_eq!(built.get(field), Some(&s("term-1")));
+        let mut other = inv(&home);
+        other.env.insert("ORCA_TERMINAL_HANDLE".into(), "term-2".into());
+        let kept = build_descriptor(&other, "w-1", &flags, Some(&built));
+        assert_eq!(kept.get(field), Some(&s("term-1")), "a recorded handle is never replaced");
+        let mut ds = inv(&home);
+        ds.env.insert(defaults::text("mesh_write.env_builder_id").into(), "child-1".into());
+        assert!(build_descriptor(&ds, "w-1", &flags, None).get(field).is_none(), "DevSwarm descriptors are byte-identical");
     }
 
     // ---- migrate-owner-keys: the shapes that used to be Node's ----

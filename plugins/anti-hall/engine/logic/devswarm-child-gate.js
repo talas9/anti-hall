@@ -19,7 +19,8 @@
 'use strict';
 
 function dgNonEmpty(name) { var v = ah.env.get(name); return v !== null && v.trim() !== ''; }
-function dgChild() { return dgNonEmpty(ah.cfg('devswarm_gates.source_branch_env')); }
+// The same child definition as the parent gate (spawn.childWorkspace), so exactly one of the two applies to a Stop event.
+function dgChild() { return spawn.childWorkspace(ah.cfg('devswarm_gates.source_branch_env')); }
 
 function dgActive() {
   if (ah.env.get(ah.cfg('devswarm_gates.kill_env')) === ah.cfg('devswarm_gates.kill_env_value')) return false;
@@ -229,9 +230,11 @@ function cgCorroborated(ctx) {
     if (ah.fs.isFile(p)) return true;
     if (ah.fs.lstat(p) !== null) ah.unable('devswarm-child-gate:descriptor_not_file'); // there but no readable file: not a descriptor
   }
-  var reposDir = ctx.home + '/' + ah.cfg('devswarm_gates.cg_repos_dir');
+  var cwd = hookProc.cwd(ctx.p), cwdReal = ah.fs.realpath(cwd) || cwd;
+  if (ah.harness.inWorkspace(cwdReal)) return true; // the serving harness's own workspace markers (none serving: false)
+  var reposDir = ctx.home + '/' + ah.cfg('devswarm_gates.cg_repos_dir'); // the legacy DevSwarm layout, always also checked
   if (ah.fs.lstat(reposDir) === null) return false;
-  var rootReal = ah.fs.realpath(reposDir) || reposDir, cwd = hookProc.cwd(ctx.p), cwdReal = ah.fs.realpath(cwd) || cwd;
+  var rootReal = ah.fs.realpath(reposDir) || reposDir;
   return (cwdReal + '/').indexOf(rootReal + '/') === 0;
 }
 

@@ -8,8 +8,8 @@ Four components, each with its own semver. Versions read from `origin/dev`.
 
 | Component | What it is | Single file that sets the version | Current | Tag / release |
 |---|---|---|---|---|
-| plugin | The Claude plugin and its Codex port (hooks config, skills, docs, engine defaults) | `plugins/anti-hall/.claude-plugin/plugin.json`; the Codex manifest `plugins/anti-hall/.codex-plugin/plugin.json`, root `package.json` and both fields in `package-lock.json` track it | 0.307.5 (all four files) | `v<ver>` (latest pushed tag: `v0.307.4`) |
-| engine (`ah-engine`) | The Rust daemon that decides every hook | `ah-engine/Cargo.toml` (the binary reads `CARGO_PKG_VERSION`) | 0.3.40 | `ah-engine-v<ver>` (latest pushed tag: `ah-engine-v0.3.39`); pinned by `ah-engine.lock` |
+| plugin | The Claude plugin and its Codex port (hooks config, skills, docs, engine defaults) | `plugins/anti-hall/.claude-plugin/plugin.json`; the Codex manifest `plugins/anti-hall/.codex-plugin/plugin.json`, root `package.json` and both fields in `package-lock.json` track it | 0.308.0 (all four files) | `v<ver>` (latest pushed tag: `v0.307.5`) |
+| engine (`ah-engine`) | The Rust daemon that decides every hook | `ah-engine/Cargo.toml` (the binary reads `CARGO_PKG_VERSION`) | 0.3.41 | `ah-engine-v<ver>` (latest pushed tag: `ah-engine-v0.3.40`); pinned by `ah-engine.lock` |
 | hook client (`ah-hook`) | The thin client every hook entry runs | `ah-launcher/Cargo.toml` | 0.3.1 | no tag of its own; ships inside the engine release archive |
 | dashboard (`ah-web`) | The local web dashboard | `ah-web/Cargo.toml` | 0.2.0 | no tag of its own; ships inside the engine release archive |
 
@@ -30,7 +30,7 @@ Where each is declared:
 
 | Row | Declared in |
 |---|---|
-| plugin | `[compat.engine_min]`, `[compat.hook_min]`, `[compat.web_min]` in `plugins/anti-hall/engine/defaults/engine.toml` (and the same keys in `plugins/anti-hall/engine/defaults.pristine/engine.toml`). Data, read at run time: no rebuild. |
+| plugin | `[compat.engine_min]`, `[compat.hook_min]`, `[compat.web_min]` in `plugins/anti-hall/engine/defaults/engine.toml`; run `cargo run -q --bin ah-regen` from `ah-engine/` to regenerate the pristine bundles in `plugins/anti-hall/engine/defaults.pristine/` and their SHA manifest `index.sha256`. A pristine entry is a fallback only while its SHA-256 matches the manifest. Data is read at run time and needs no rebuild. |
 | engine | `PLUGIN_MIN`, `HOOK_MIN`, `WEB_MIN` in `ah-engine/src/compat.rs` (constants of the build). |
 | hook client | `ENGINE_MIN` in `ah-launcher/src/compat.rs`; sent to the engine with each request (`env.hook_engine_min`). |
 | dashboard | `ENGINE_MIN` in `ah-web/src/compat.rs`; shown on the Updates page. |
@@ -55,7 +55,8 @@ Where each is declared:
    - [ ] `llms.txt` — hooks list, skills, disciplines, docs list.
    - [ ] `README.md` (root) and `plugins/anti-hall/README.md` — only if the change touches what they cover (overview, privacy/network table, escape hatch).
    - [ ] relevant other `docs/*.md` (and `docs/KB.md` topic map).
-4. - [ ] Verify: `cargo check` and a release build, then `~/.anti-hall/ah-engine/bin/ah-hook doctor --check` (a check of the local install: anti-hall ACTIVE). Never claim done without these THIS change.
+4. - [ ] Regenerate every generated file, including the pristine bundles and SHA manifest in `plugins/anti-hall/engine/defaults.pristine/`. Run `cargo run -q --bin ah-regen` from `ah-engine/` after edits to `engine/defaults/`. The generator sorts paths and greedily packs non-pinned defaults into bounded bundles. Keep the four pinned `flags.toml`, `roles.toml`, `script.toml` and `telemetry.toml` copies and `index.toml` as loose files. Bundle layout and version come from bootstrap constants. `cargo run -q --bin ah-regen -- --check` must print `0/<n> stale`. Each fallback entry must match its pinned or shipped SHA in `index.sha256`; stale or corrupt entries are ignored.
+   Verify: `cargo check` and a release build, then `~/.anti-hall/ah-engine/bin/ah-hook doctor --check` (a check of the local install: anti-hall ACTIVE), and `sh ah-engine/tests/plugin-dir-limits.sh .` (the Claude plugin directory limits: tracked-file count and non-image file size; `ah-engine/test.sh` runs it first and always, with `tests/wrapper.sh` and `tests/bootstrap.sh`). Never claim done without these THIS change.
 5. - [ ] Commit on the release branch (NO AI-credit / Co-Authored-By trailer — git-guard blocks them), open a pull request into `dev` and merge it once `privacy-scan` is green (`gh pr merge --merge`, never `--auto` or `--admin`).
 6. - [ ] **Optional full gate on `dev`.** `ah-engine.yml` runs on pushes to `engine-proto`, `dev` and `main`, on pull requests, on the nightly and weekly schedules, on manual dispatch, and among tags only on `v*` (full tier, nightly test profile); an `rc-v*` tag triggers nothing. A push to `dev` already runs the full pack, so this optional gate is mostly redundant once the pull request has merged. For a candidate gate, label the pull request into `dev` `full-ci` or dispatch `ah-engine.yml` on the branch. The older candidate-tag recipe below does NOT start CI and is kept only for naming:
    - `git tag rc-v<version>` then `git push origin rc-v<version>`

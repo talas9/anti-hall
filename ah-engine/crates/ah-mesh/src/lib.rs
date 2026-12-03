@@ -12,12 +12,12 @@ pub use ah_store::*;
 pub use ah_scan::*;
 pub use ah_ipc::*;
 pub use ah_jev::*;
+pub use ah_harness::*;
 pub mod devswarm_rt;
 pub mod dsact;
 pub mod dssup;
 pub mod dswire;
 pub mod ghrt;
-pub mod hcguard;
 pub mod mesh;
 pub mod meshup;
 pub mod meshw;
@@ -30,11 +30,17 @@ pub mod wakew;
 #[path = "../../../tests/common/testtmp.rs"]
 pub(crate) mod testtmp;
 
+/// Unit tests only: the fixture that activates a shipped-inactive harness through the owner's trusted override.
+#[cfg(test)]
+#[path = "../../../tests/common/harness_fixture.rs"]
+pub(crate) mod harness_fixture;
+
 /// Fills the registry slots of the lower layers that this crate's code provides (#848): the lower crates' own first, then this one's.
 /// Idempotent. The facade's `init()` calls the top crate's; a crate's unit tests call their own before `main`.
 pub fn install_layer() {
     static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     ONCE.get_or_init(|| {
+        ah_harness::install_layer();
         ah_ipc::install_layer();
         ah_jev::install_layer();
         jev::sweep::install_host(dswire::jevhost::host());

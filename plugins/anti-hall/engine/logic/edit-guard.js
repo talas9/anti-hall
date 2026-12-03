@@ -3,7 +3,7 @@
 // every call that is not the main thread passes; on the main thread the verdict on each target is the one of hooks/edit-guard.js
 // (`editVerdict`: the coordinator allowlist with its symlink / hard-link honesty walk, the project root, the trusted per-repository
 // edit allowlist, the harness plan file, the session scratchpad, handover documents, plan mode), and a Codex patch is parsed with the
-// shared apply_patch parser (lib/77-apply-patch.js; a patch it rejects is blocked on the main thread, as in Node).
+// shared apply_patch parser (lib/73-state.js (77-apply-patch); a patch it rejects is blocked on the main thread, as in Node).
 //
 // The verdict code is command-guard's port of the same Node functions (command.js, which this script builds on: script.includes), so
 // the Bash edit parity and this guard cannot drift apart. Mirrors hooks/edit-guard.js `main`, hooks/lib/devswarm-role.js

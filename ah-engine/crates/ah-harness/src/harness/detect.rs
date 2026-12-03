@@ -1,0 +1,566 @@
+//! Detection, CLI resolution, identity and role (plan §3, §5). Everything reads a REQUEST environment map (what the client
+//! forwarded for this call), never the daemon's own environment, and nothing here starts a process: detection is env reads and
+//! file metadata; a field that needs an op is asked of the caller's `lookup` (which may run the op, or answer from a cache).
+use super::load::Registry;
+use super::schema::{Bin, Cond, File, Paths, Source};
+use crate::{bootstrap, defaults};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// A request environment (variable -> value).
+pub type EnvMap = HashMap<String, String>;
+
+/// Asks for `field` of the first row of `op` (None when the op is unavailable or the field absent).
+pub type Lookup<'a> = &'a dyn Fn(&str, &str) -> Option<Value>;
+
+fn nonblank<'a>(env: &'a EnvMap, k: &str) -> Option<&'a str> {
+    env.get(k).map(String::as_str).filter(|v| !v.trim().is_empty())
+}
+
+/// `~/x` -> `<HOME>/x` (HOME from the request environment); anything else as is.
+pub fn expand(env: &EnvMap, p: &str) -> Option<PathBuf> {
+    match p.strip_prefix(defaults::text("harness.home_prefix")) {
+        Some(rest) => nonblank(env, bootstrap::HOME_ENV).map(|h| Path::new(h).join(rest)),
+        None => Some(PathBuf::from(p)),
+    }
+}
+
+/// Whether a `*` glob (wildcards in the last component only) has a match.
+fn glob_exists(path: &Path) -> bool {
+    let (Some(dir), Some(pat)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else { return false };
+    let re = format!("^{}$", pat.split('*').map(regex::escape).collect::<Vec<_>>().join(".*"));
+    let Ok(re) = regex::Regex::new(&re) else { return false };
+    std::fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| e.file_name().to_str().is_some_and(|n| re.is_match(n))))
+}
+
+/// How strongly a harness is detected (plan §5): the calling session's own environment outranks files on disk (DevSwarm's
+/// app database exists on any machine it is installed on, so a file marker is weak evidence).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Strength {
+    /// Only a file / glob marker matched.
+    File,
+    /// An environment marker matched.
+    Env,
+}
+
+/// Whether harness `f`'s own kill variable switches it off for a call with `env` (a named choice honours it like detection does).
+fn killed(f: &File, env: &EnvMap) -> bool {
+    f.detect.kill_env.as_deref().is_some_and(|k| nonblank(env, k).is_some())
+}
+
+/// How strongly harness `f` is present for a call with `env` (an inactive harness or one switched off by its kill variable
+/// never is).
+pub fn detection(f: &File, env: &EnvMap) -> Option<Strength> {
+    let d = &f.detect;
+    if !f.harness.active || killed(f, env) {
+        return None;
+    }
+    if d.env_nonblank.iter().any(|k| nonblank(env, k).is_some()) || d.env_equals.iter().any(|e| env.get(&e.var).is_some_and(|v| *v == e.value)) {
+        return Some(Strength::Env);
+    }
+    // an `env_set_unless` hit marks an installed harness (a path to its app database, like a file marker), not the calling
+    // session's own environment: it counts as file strength so a session-env harness (Orca's terminal handle) wins over it
+    (d.env_set_unless.iter().any(|e| nonblank(env, &e.var).is_some_and(|v| !v.trim().eq_ignore_ascii_case(&e.value)))
+        || d.file_exists.iter().filter_map(|p| expand(env, p)).any(|p| p.exists()) || d.glob_exists.iter().filter_map(|p| expand(env, p)).any(|p| glob_exists(&p)))
+        .then_some(Strength::File)
+}
+
+/// Whether harness `f` is present for a call with `env` (at any strength).
+pub fn detected(f: &File, env: &EnvMap) -> bool {
+    detection(f, env).is_some()
+}
+
+/// Which harness serves a call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resolution {
+    /// This one.
+    Use(String),
+    /// None (core anti-hall only).
+    None,
+    /// More than one detected and no setting names one: none is used, and the notice says so.
+    Tie(Vec<String>, String),
+}
+
+/// The harness for a call: `harness.active` (or its environment override) names one, says `none`, or `auto` detects.
+pub fn resolve(reg: &Registry, env: &EnvMap) -> Resolution {
+    let env_choice = nonblank(env, defaults::text("harness.active_env")).map(str::to_string);
+    let choice = env_choice.unwrap_or_else(|| defaults::text("harness.active").to_string());
+    if choice == defaults::text("harness.word_none") {
+        return Resolution::None;
+    }
+    if choice != defaults::text("harness.word_auto") {
+        return match reg.get(&choice) {
+            Some(h) if h.file.harness.active && !killed(&h.file, env) => Resolution::Use(choice),
+            _ => Resolution::None,
+        };
+    }
+    // only the strongest matches compete: a harness matched by files alone loses to one matched by the environment
+    let found: Vec<(Strength, &str)> = reg.harnesses.iter().filter_map(|h| detection(&h.file, env).map(|s| (s, h.name.as_str()))).collect();
+    let best = found.iter().map(|(s, _)| *s).max();
+    let hits: Vec<String> = found.iter().filter(|(s, _)| Some(*s) == best).map(|(_, n)| n.to_string()).collect();
+    match hits.as_slice() {
+        [] => Resolution::None,
+        [one] => Resolution::Use(one.clone()),
+        many => {
+            let names = many.join(", ");
+            Resolution::Tie(many.to_vec(), defaults::render("harness.notice_tie", &[("names", &names), ("env", &defaults::text("harness.active_env"))]))
+        }
+    }
+}
+
+fn on_path(env: &EnvMap, name: &str) -> Option<PathBuf> {
+    let path = env.get(defaults::text("harness.path_env"))?;
+    std::env::split_paths(path).map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+fn saved(env: &EnvMap, b: &Bin) -> Option<PathBuf> {
+    let file = expand(env, b.saved_path_file.as_deref()?)?;
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    v.get(b.saved_path_field.as_deref()?)?.as_str().filter(|s| !s.is_empty()).map(PathBuf::from)
+}
+
+/// Every place the CLI of `b` may be, in resolution order: the override variable, the saved path, PATH, the known locations.
+/// Only paths that exist are listed (none of them is run), and never a configured shell or interpreter (an override or saved
+/// path pointing at one would run the rendered argv as code).
+pub fn bin_candidates(b: &Bin, env: &EnvMap) -> Vec<PathBuf> {
+    labelled_candidates(b, env).into_iter().map(|(p, _)| p).collect()
+}
+
+/// Which step of the resolution a CLI path came from (a status label: the native drain's heartbeat records it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinFrom {
+    /// The override variable.
+    Override,
+    /// The saved path file.
+    Saved,
+    /// A `PATH` entry.
+    Path,
+    /// A known location.
+    Known,
+}
+
+fn labelled_candidates(b: &Bin, env: &EnvMap) -> Vec<(PathBuf, BinFrom)> {
+    let mut out: Vec<(PathBuf, BinFrom)> = Vec::new();
+    out.extend(b.env_override.as_deref().and_then(|k| nonblank(env, k)).map(|p| (PathBuf::from(p), BinFrom::Override)));
+    out.extend(saved(env, b).map(|p| (p, BinFrom::Saved)));
+    out.extend(on_path(env, &b.name).map(|p| (p, BinFrom::Path)));
+    out.extend(b.known_locations.iter().filter_map(|p| expand(env, p)).map(|p| (p, BinFrom::Known)));
+    out.into_iter().filter(|(p, _)| p.is_file() && !p.file_name().and_then(|n| n.to_str()).is_some_and(super::validate::shell_bin)).collect()
+}
+
+/// The CLI a call of `f` runs.
+pub fn resolve_bin(f: &File, env: &EnvMap) -> Option<PathBuf> {
+    resolve_bin_from(f, env).map(|(p, _)| p)
+}
+
+/// [`resolve_bin`] and the step it came from.
+pub fn resolve_bin_from(f: &File, env: &EnvMap) -> Option<(PathBuf, BinFrom)> {
+    labelled_candidates(&f.harness.bin, env).into_iter().next()
+}
+
+fn value_text(v: &Value) -> Option<String> {
+    match v {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        other => Some(other.to_string()),
+    }
+}
+
+fn source_value(s: &Source, env: &EnvMap, lookup: Lookup<'_>) -> Option<String> {
+    if let Some(k) = &s.env {
+        match env.get(k) {
+            Some(v) if !v.trim().is_empty() => return Some(v.clone()),
+            Some(_) if s.empty_means.is_some() => return s.empty_means.clone(),
+            _ => {}
+        }
+        if let (Some(op), Some(field)) = (&s.fallback_op, &s.fallback_field) {
+            return lookup(op, field)
+                .as_ref()
+                .and_then(|v| if s.encoding.is_some() { v.as_str().filter(|v| !v.trim().is_empty()).map(str::to_string) } else { value_text(v) });
+        }
+        s.op.as_ref()?;
+    }
+    let (op, field) = (s.op.as_deref()?, s.field.as_deref()?);
+    lookup(op, field).as_ref().and_then(|v| if s.encoding.is_some() { v.as_str().filter(|v| !v.trim().is_empty()).map(str::to_string) } else { value_text(v) })
+}
+
+/// The uniform identity fields of the caller.
+pub fn identity(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> std::collections::BTreeMap<String, Option<String>> {
+    f.identity
+        .iter()
+        .map(|(k, s)| {
+            let value = source_value(s, env, lookup).map(|value| match s.encoding {
+                Some(super::schema::IdentityEncoding::Sha256) => super::load::sha256_hex(value.as_bytes()),
+                None => value,
+            });
+            (k.clone(), value)
+        })
+        .collect()
+}
+
+fn cond_holds(c: &Cond, env: &EnvMap, lookup: Lookup<'_>) -> bool {
+    let v: Option<Value> = match (&c.env, &c.op, &c.field) {
+        (Some(k), _, _) => env.get(k).map(|s| Value::String(s.clone())),
+        (None, Some(op), Some(field)) => lookup(op, field),
+        _ => None,
+    };
+    let Some(v) = v else { return false };
+    let text = value_text(&v);
+    (!c.nonnull || !v.is_null())
+        && (!c.nonblank || text.as_deref().is_some_and(|t| !t.trim().is_empty()))
+        && c.equals.as_ref().is_none_or(|e| text.as_deref() == Some(e.as_str()))
+        && c.matches.as_ref().is_none_or(|re| regex::Regex::new(re).is_ok_and(|re| text.as_deref().is_some_and(|t| re.is_match(t))))
+}
+
+/// Whether the caller is a child workspace. The fixed engine rule for every harness: when no condition holds (or none can be
+/// evaluated) this predicate alone supplies no positive Primary evidence.
+pub fn is_child(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> bool {
+    f.role.child_when_any.iter().any(|c| cond_holds(c, env, lookup))
+}
+
+/// Whether `path` lies inside a child workspace of harness `f`.
+pub fn in_workspace(f: &File, path: &str) -> bool {
+    paths_contain(&f.paths, path)
+}
+
+fn paths_contain(p: &Paths, path: &str) -> bool {
+    p.workspace_root_markers.iter().any(|m| path.contains(m.as_str())) || p.workspace_root_regex.iter().any(|re| regex::Regex::new(re).is_ok_and(|re| re.is_match(path)))
+}
+
+/// The union of the environment names every loaded harness needs forwarded (detect, identity, role, bin override,
+/// env_forward): the input of the client capture filter (plan §5; wired in P2b). Only a TRUSTED harness file contributes (an
+/// edited, unreviewed one forwards nothing), and a name matching `harness.forward_deny` (secret-shaped) or
+/// `request_env.presence_only` is always dropped, whatever a file declares.
+pub fn forward_names(reg: &Registry) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for h in reg.harnesses.iter().filter(|h| super::safety::trusted(h)) {
+        let f = &h.file;
+        out.extend(f.env_forward.names.iter().cloned());
+        out.extend(f.detect.env_nonblank.iter().cloned());
+        out.extend(f.detect.env_equals.iter().chain(&f.detect.env_set_unless).map(|e| e.var.clone()));
+        out.extend(f.detect.kill_env.iter().cloned());
+        out.extend(f.harness.bin.env_override.iter().cloned());
+        out.extend(f.identity.values().filter_map(|s| s.env.clone()));
+        out.extend(f.role.child_when_any.iter().filter_map(|c| c.env.clone()));
+    }
+    let deny = defaults::list("harness.forward_deny");
+    out.retain(|n| !deny.iter().any(|g| ah_shellwords::dispatch::shellwords::glob_match(g, n)) && !defaults::list("request_env.presence_only").contains(&n.as_str()));
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// What one request's harness says about the caller (plan §5): everything a consumer needs without knowing a host's name.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RequestHarness {
+    /// The harness that serves the call (None: core anti-hall only, or a tie).
+    pub name: Option<String>,
+    /// More than one harness matched equally and no setting names one (empty otherwise).
+    pub tie: Vec<String>,
+    /// Whether the caller is a child workspace (also false when the role is unresolved).
+    pub is_child: bool,
+    /// A serving harness requires role evidence that its lookup could not provide.
+    pub role_unresolved: bool,
+    /// The serving harness requires positive role lookup evidence for owner operations.
+    pub require_resolved_lookup: bool,
+    /// Owner-level verbs are refused to agent callers of the serving harness (also set when any tied harness locks them).
+    pub owner_agent_lock: bool,
+    /// The configured mapped mesh identity field required before child descriptor fallback.
+    pub child_identity_field: Option<String>,
+    /// The identity fields the harness file declares (a field only an op can answer comes from the seam's read-only lookup, None where it cannot run).
+    pub identity: std::collections::BTreeMap<String, Option<String>>,
+    /// The host verb lists of the harness's `[guards]`.
+    pub guards: std::collections::BTreeMap<String, Vec<String>>,
+    paths: Paths,
+}
+
+impl RequestHarness {
+    /// The configured mesh identity, or the legacy uniform workspace id.
+    pub fn workspace_id(&self) -> Option<&str> {
+        let field = self.child_identity_field.as_deref().unwrap_or_else(|| defaults::text("harness.field_workspace_id"));
+        self.identity.get(field).and_then(|value| value.as_deref())
+    }
+
+    /// Whether the harness positively resolved the caller as Primary.
+    pub fn is_primary(&self) -> bool {
+        !self.is_child && !self.role_unresolved
+    }
+
+    /// The child, primary or unresolved role name configured for the seam.
+    pub fn role(&self) -> &'static str {
+        if self.role_unresolved { defaults::text("harness.role_unresolved") } else if self.is_child { defaults::text("harness.role_child") } else { defaults::text("harness.role_primary") }
+    }
+
+    /// Whether `path` lies inside a child workspace of the serving harness (false with none).
+    pub fn in_workspace(&self, path: &str) -> bool {
+        self.name.is_some() && paths_contain(&self.paths, path)
+    }
+}
+
+/// The harness of one request: `harness.active` (auto | none | a name) and each harness's kill variable decide which serves it
+/// ([`resolve`]), then role, identity and guards are read from its file. A field or condition only an op can answer is asked of
+/// the seam's read-only `Caller::Lookup` path (trust-gated, one host call per op per request); where that op cannot run it is
+/// absent. Harnesses requiring lookup evidence remain unresolved when it is missing. The default runner is the real one, which the test guard
+/// ([`crate::hcguard`]) keeps off a real host in a test build; [`for_request_with`] takes a runner of its own.
+pub fn for_request(reg: &Registry, env: &EnvMap) -> RequestHarness {
+    for_request_with(reg, env, &super::runner::System::configured(), &super::tele::FileSink)
+}
+
+/// [`for_request`] with an explicit runner and telemetry sink.
+pub fn for_request_with(reg: &Registry, env: &EnvMap, runner: &dyn super::runner::Runner, sink: &dyn super::tele::Sink) -> RequestHarness {
+    for_request_with_cwd(reg, env, None, runner, sink)
+}
+
+/// [`for_request_with`] with the caller's working directory for identity and role lookup ops.
+pub fn for_request_with_cwd(reg: &Registry, env: &EnvMap, cwd: Option<&str>, runner: &dyn super::runner::Runner, sink: &dyn super::tele::Sink) -> RequestHarness {
+    let mut r = for_request_static(reg, env);
+    let Some(h) = r.name.as_deref().and_then(|n| reg.get(n)) else { return r };
+    let table = super::safety::Table::current();
+    let lookup = super::op::lookup_in(h, &table, env, cwd, runner, sink);
+    r.is_child = is_child(&h.file, env, &lookup);
+    r.role_unresolved = h.file.role.require_resolved_lookup
+        && !r.is_child
+        && h.file.role.child_when_any.iter().any(|c| match (&c.op, &c.field) {
+            (Some(op), Some(field)) => lookup(op, field).is_none(),
+            _ => false,
+        });
+    r.child_identity_field = h.file.role.child_identity_field.clone();
+    r.identity = identity(&h.file, env, &lookup);
+    r
+}
+
+/// [`for_request`] without the op lookup: which harness serves the call, its `[guards]` and its workspace paths. Role and identity
+/// stay at their no-answer values (unresolved when required, empty): only [`for_request_with`] fills them.
+pub fn for_request_static(reg: &Registry, env: &EnvMap) -> RequestHarness {
+    let (name, tie) = match resolve(reg, env) {
+        Resolution::Use(n) => (Some(n), Vec::new()),
+        Resolution::None => (None, Vec::new()),
+        Resolution::Tie(names, _) => (None, names),
+    };
+    let Some(h) = name.as_deref().and_then(|n| reg.get(n)) else {
+        // a detection tie never clears the role evidence to the Primary: when any tied harness requires resolved role evidence the role stays unresolved
+        let unresolved = tie.iter().any(|n| reg.get(n).is_some_and(|t| t.file.role.require_resolved_lookup));
+        let locked = tie.iter().any(|n| reg.get(n).is_some_and(|t| t.file.role.owner_agent_lock));
+        return RequestHarness { tie, role_unresolved: unresolved, require_resolved_lookup: unresolved, owner_agent_lock: locked, ..RequestHarness::default() };
+    };
+    RequestHarness { name: Some(h.name.clone()), tie, role_unresolved: h.file.role.require_resolved_lookup, require_resolved_lookup: h.file.role.require_resolved_lookup, owner_agent_lock: h.file.role.owner_agent_lock, guards: h.file.guards.clone(), paths: h.file.paths.clone(), ..RequestHarness::default() }
+}
+
+/// [`for_request`] on the running plugin's harnesses.
+pub fn for_request_current(env: &EnvMap) -> RequestHarness {
+    for_request(&super::load::current_readonly(), env)
+}
+
+/// [`for_request_current`] with the request's working directory for lookup ops.
+pub fn for_request_current_in(env: &EnvMap, cwd: Option<&str>) -> RequestHarness {
+    for_request_with_cwd(&super::load::current_readonly(), env, cwd, &super::runner::System::configured(), &super::tele::FileSink)
+}
+
+/// [`for_request_static`] on the running plugin's harnesses.
+pub fn for_request_static_current(env: &EnvMap) -> RequestHarness {
+    for_request_static(&super::load::current_readonly(), env)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn orca_lookup_requires_a_nonblank_string_before_hashing_and_devswarm_keeps_legacy_values() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let orca = &reg.get("orca").unwrap().file;
+        for value in [Value::String(String::new()), Value::String(" \t".into()), Value::Null, Value::Bool(true), serde_json::json!(42)] {
+            let fields = identity(orca, &EnvMap::new(), &|_, _| Some(value.clone()));
+            assert_eq!(fields.get("mesh_workspace_id"), Some(&None));
+        }
+        let fields = identity(orca, &EnvMap::new(), &|_, _| Some(Value::String("repo::child".into())));
+        assert_eq!(fields.get("mesh_workspace_id").and_then(|v| v.as_deref()), Some(super::super::load::sha256_hex(b"repo::child").as_str()));
+        let source: Source = toml::from_str(
+            r#"op = "self.workspace"
+field = "id""#,
+        )
+        .unwrap();
+        for value in [Value::String(String::new()), Value::String(" \t".into()), Value::Bool(true), serde_json::json!(42)] {
+            assert_eq!(source_value(&source, &EnvMap::new(), &|_, _| Some(value.clone())), value_text(&value));
+        }
+    }
+
+    #[test]
+    fn only_a_trusted_harness_forwards_names_and_secret_shaped_ones_are_always_dropped() {
+        use super::super::load::{Harness, Layer};
+        crate::defaults::init().unwrap();
+        let toml = "[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n[env_forward]\nnames = [\"T_SESSION\", \"ORCA_PAIRING_CODE\", \"X_TOKEN\", \"MY_API_KEY\", \"ANTHROPIC_API_KEY\"]\n";
+        let mk = |pristine_identical| Registry {
+            harnesses: vec![Harness { name: "t".into(), file: toml::from_str(toml).unwrap(), layer: Layer::Edited, sha256: "unrecorded".into(), fill: String::new(), pristine_identical, rejected: None }],
+            ..Registry::default()
+        };
+        assert_eq!(forward_names(&mk(false)), Vec::<String>::new(), "an untrusted (edited, unreviewed) file forwards nothing");
+        assert_eq!(forward_names(&mk(true)), vec!["T_SESSION".to_string()], "a trusted file's secret-shaped and presence-only names are dropped");
+    }
+
+    #[test]
+    fn every_name_the_shipped_harness_files_declare_survives_the_deny_list() {
+        crate::defaults::init().unwrap();
+        let reg = super::super::load::current();
+        let kept = forward_names(&reg);
+        let deny = crate::defaults::list("harness.forward_deny");
+        let mut checked = 0;
+        for h in &reg.harnesses {
+            let f = &h.file;
+            let names = f.env_forward.names.iter().cloned().chain(f.identity.values().filter_map(|s| s.env.clone())).chain(f.detect.env_nonblank.iter().cloned());
+            for n in names {
+                assert!(!deny.iter().any(|g| ah_shellwords::dispatch::shellwords::glob_match(g, &n)), "{}: {n} matches the deny-list", h.name);
+                assert!(kept.contains(&n), "{}: {n} is not forwarded", h.name);
+                checked += 1;
+            }
+        }
+        assert!(checked > 10 && kept.contains(&"DEVSWARM_REPO_KEY".to_string()), "checked {checked}");
+    }
+
+    #[test]
+    fn file_and_glob_markers_expand_home_from_the_request_environment() {
+        crate::defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("harness-detect-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("app")).unwrap();
+        std::fs::write(home.join("app/state-42.db"), "").unwrap();
+        let f: File = toml::from_str("[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n[detect]\nglob_exists = [\"~/app/state-*.db\"]\n").unwrap();
+        let env: EnvMap = [(bootstrap::HOME_ENV.to_string(), home.display().to_string())].into();
+        assert!(detected(&f, &env));
+        let other: EnvMap = [(bootstrap::HOME_ENV.to_string(), home.join("app").display().to_string())].into();
+        assert!(!detected(&f, &other), "HOME comes from the request, not the process");
+        let g: File = toml::from_str("[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n[detect]\nfile_exists = [\"~/app/state-42.db\"]\n").unwrap();
+        assert!(detected(&g, &env) && !detected(&g, &EnvMap::new()));
+    }
+
+    #[test]
+    fn an_environment_match_outranks_a_file_match_and_only_equal_strengths_tie() {
+        crate::defaults::init().unwrap();
+        let home = crate::testtmp::path(format!("harness-rank-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("installed.db"), "").unwrap();
+        let file = |name: &str, detect: &str| -> crate::harness::Harness {
+            let f: File = toml::from_str(&format!("[harness]\nname = \"{name}\"\nschema_version = 1\n[harness.bin]\nname = \"{name}\"\n[detect]\n{detect}\n")).unwrap();
+            crate::harness::Harness { name: name.into(), file: f, layer: crate::harness::Layer::Pristine, sha256: String::new(), fill: String::new(), pristine_identical: true, rejected: None }
+        };
+        let reg = Registry { harnesses: vec![file("disk", "file_exists = [\"~/installed.db\"]"), file("live", "env_nonblank = [\"LIVE_ID\"]"), file("also", "env_nonblank = [\"ALSO_ID\"]")], ..Registry::default() };
+        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(bootstrap::HOME_ENV.to_string(), home.display().to_string())]).collect() };
+        assert_eq!(resolve(&reg, &env(&[("LIVE_ID", "1")])), Resolution::Use("live".into()), "env beats a file marker");
+        assert_eq!(resolve(&reg, &env(&[])), Resolution::Use("disk".into()), "a file marker alone still detects");
+        assert!(matches!(resolve(&reg, &env(&[("LIVE_ID", "1"), ("ALSO_ID", "1")])), Resolution::Tie(..)), "equal strengths tie");
+    }
+
+    #[test]
+    fn an_app_db_path_marker_is_file_strength_so_a_session_env_harness_wins_over_it() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let mut ds = reg.get("devswarm").unwrap().clone();
+        ds.file.harness.active = true;
+        let orca = {
+            let f: File = toml::from_str("[harness]\nname = \"orca\"\nschema_version = 1\n[harness.bin]\nname = \"orca\"\n[detect]\nenv_nonblank = [\"ORCA_TERMINAL_HANDLE\"]\n").unwrap();
+            crate::harness::Harness { name: "orca".into(), file: f, layer: crate::harness::Layer::Pristine, sha256: String::new(), fill: String::new(), pristine_identical: true, rejected: None }
+        };
+        let both = Registry { harnesses: vec![ds, orca], ..Registry::default() };
+        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(bootstrap::HOME_ENV.to_string(), "/nonexistent-home".to_string())]).collect() };
+        let path = ("ANTIHALL_DEVSWARM_APP_DB", "/some/app.db");
+        assert_eq!(resolve(&both, &env(&[("ORCA_TERMINAL_HANDLE", "t-1"), path])), Resolution::Use("orca".into()), "Orca's terminal env beats an exported APP_DB path");
+        assert_eq!(resolve(&both, &env(&[path])), Resolution::Use("devswarm".into()), "APP_DB alone still resolves DevSwarm");
+        assert_eq!(detection(&both.get("devswarm").unwrap().file, &env(&[path])), Some(Strength::File));
+    }
+
+    /// The shipped files, DevSwarm installed (its app database exists under HOME): Orca markers win once Orca is active (an
+    /// environment marker outranks an installed file); Orca's markers beside DevSwarm's own ENVIRONMENT markers are a genuine tie;
+    /// while Orca ships inactive the installed DevSwarm serves (an inactive harness never competes).
+    #[test]
+    fn orca_markers_beat_an_installed_devswarm_and_tie_only_with_devswarm_env_markers() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let home = crate::testtmp::path(format!("detect-orca-{}", std::process::id()));
+        let db = home.join("Library/Application Support/DevSwarm/devswarm.db");
+        std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+        std::fs::write(&db, "").unwrap();
+        let (h, rest) = (bootstrap::HOME_ENV, home.display().to_string());
+        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).chain([(h.to_string(), rest.clone())]).collect() };
+        let mut active = reg.clone();
+        for x in &mut active.harnesses {
+            x.file.harness.active = true;
+        }
+        let orca = [("ORCA_TERMINAL_HANDLE", "t-1")];
+        assert_eq!(detection(&active.get("devswarm").unwrap().file, &env(&[])), Some(Strength::File), "the installed app database is file strength");
+        assert_eq!(resolve(&active, &env(&orca)), Resolution::Use("orca".into()), "Orca's session env beats the installed DevSwarm file");
+        assert_eq!(resolve(&active, &env(&[("ORCA_AGENT_SESSION_ID", "c-1")])), Resolution::Use("orca".into()));
+        assert!(matches!(resolve(&active, &env(&[orca[0], ("DEVSWARM_REPO_ID", "r1")])), Resolution::Tie(..)), "both env marker sets: a real tie");
+        assert_eq!(resolve(&reg, &env(&orca)), Resolution::Use("devswarm".into()), "Orca ships inactive: the installed DevSwarm serves, no tie");
+    }
+
+    /// A detection tie never clears the role evidence to the Primary: Orca beside DevSwarm's env markers stays unresolved and locks
+    /// owner verbs for agents, while a DevSwarm-only caller keeps its Primary / child answers unchanged.
+    #[test]
+    fn a_detection_tie_with_orca_stays_unresolved_and_devswarm_alone_keeps_its_roles() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::harness_fixture::owner_activated_root(), None); // activates orca through the owner's trusted override
+        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        let tied = env(&[("ORCA_TERMINAL_HANDLE", "t-1"), ("DEVSWARM_REPO_ID", "r1")]);
+        assert!(matches!(resolve(&reg, &tied), Resolution::Tie(..)));
+        let t = for_request_static(&reg, &tied);
+        assert!(t.name.is_none() && !t.tie.is_empty());
+        assert!(t.role_unresolved && t.require_resolved_lookup && t.owner_agent_lock && !t.is_primary() && !t.is_child);
+        assert_eq!(t.role(), "unresolved");
+        let none = |_: &str, _: &str| None;
+        for branch in ["", "feat/child"] {
+            let ds = env(&[("DEVSWARM_REPO_ID", "r1"), ("DEVSWARM_BUILDER_ID", "b"), ("DEVSWARM_SOURCE_BRANCH", branch)]);
+            let h = for_request_static(&reg, &ds);
+            assert_eq!(h.name.as_deref(), Some("devswarm"));
+            assert!(!h.role_unresolved && !h.owner_agent_lock && !h.require_resolved_lookup, "DevSwarm never requires lookup evidence or locks owner verbs");
+            assert_eq!(is_child(&reg.get("devswarm").unwrap().file, &ds, &none), !branch.is_empty());
+        }
+    }
+
+    #[test]
+    fn orca_treats_any_terminal_handle_as_a_child_and_locks_owner_verbs_for_agents() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let orca = &reg.get("orca").unwrap().file;
+        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        let none = |_: &str, _: &str| None;
+        assert!(orca.role.owner_agent_lock && orca.role.require_resolved_lookup);
+        assert_eq!(orca.role.lookup_ignore_env, vec!["ORCA_CLI_COMMAND".to_string(), "ORCA_WORKTREE_ID".to_string()]);
+        for handle in ["term_abc", "t-1", "anything-at-all"] {
+            assert!(is_child(orca, &env(&[("ORCA_TERMINAL_HANDLE", handle)]), &none), "handle {handle}: fail closed until the real pattern is verified live");
+        }
+        assert!(!is_child(orca, &env(&[("ORCA_TERMINAL_HANDLE", " ")]), &none));
+        assert!(!is_child(orca, &env(&[]), &none));
+    }
+
+    #[test]
+    fn the_role_lookup_never_sees_a_callers_cli_path_or_worktree_id_outside_an_isolated_test() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let e: EnvMap = [("ORCA_AGENT_SESSION_ID", "c"), ("ORCA_CLI_COMMAND", "/tmp/fake-orca"), ("ORCA_WORKTREE_ID", "main-id"), ("ORCA_ENVIRONMENT", "local")]
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let orca = reg.get("orca").unwrap();
+        let scrubbed = super::super::op::scrubbed_lookup_env(orca, &e, false).expect("production: the caller's overrides are dropped");
+        assert!(!scrubbed.contains_key("ORCA_CLI_COMMAND") && !scrubbed.contains_key("ORCA_WORKTREE_ID"));
+        assert!(scrubbed.contains_key("ORCA_AGENT_SESSION_ID") && scrubbed.contains_key("ORCA_ENVIRONMENT"));
+        assert!(super::super::op::scrubbed_lookup_env(orca, &e, true).is_none(), "an isolated test keeps its injected CLI");
+        assert!(super::super::op::scrubbed_lookup_env(reg.get("devswarm").unwrap(), &e, false).is_none(), "DevSwarm's lookup environment is untouched");
+    }
+
+    #[test]
+    fn a_named_harness_is_switched_off_by_its_kill_variable_and_a_whitespace_branch_is_a_child() {
+        crate::defaults::init().unwrap();
+        let reg = crate::harness::load::load_from(&crate::repo::root().join("../plugins/anti-hall"), None);
+        let env = |pairs: &[(&str, &str)]| -> EnvMap { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        let named = [("ANTIHALL_HARNESS", "devswarm")];
+        assert_eq!(resolve(&reg, &env(&named)), Resolution::Use("devswarm".into()));
+        assert_eq!(resolve(&reg, &env(&[named[0], ("DISABLE_ANTIHALL_DEVSWARM", "1")])), Resolution::None, "resolve() itself honours the kill variable");
+        let ds = &reg.get("devswarm").unwrap().file;
+        let no_op = |_: &str, _: &str| None;
+        for (v, child) in [(" ", true), ("\n", true), ("b", true), ("", false)] {
+            assert_eq!(is_child(ds, &env(&[("DEVSWARM_SOURCE_BRANCH", v)]), &no_op), child, "source branch {v:?}: non-empty, not trimmed (roles.rs parity)");
+        }
+    }
+}

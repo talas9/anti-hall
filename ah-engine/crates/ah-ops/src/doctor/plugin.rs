@@ -44,7 +44,8 @@ pub fn config_section(doc: &mut Doc, fixes: &mut Vec<Fix>, ctx: &Ctx) {
     }
     let pristine = root.join(crate::bootstrap::PRISTINE_DIR);
     let edited = root.join(crate::bootstrap::DEFAULTS_DIR);
-    if !pristine.join(crate::bootstrap::INDEX_FILE).is_file() {
+    let manifest = defaults::Manifest::load(&root);
+    if manifest.as_ref().and_then(|m| m.verified_twin(crate::bootstrap::INDEX_FILE)).is_none() {
         clean = false;
         doc.warnl(defaults::render("doctor_msg.config_no_pristine", &[("dir", &pristine.display())]));
     } else if let Ok(rd) = std::fs::read_dir(&edited) {
@@ -53,7 +54,11 @@ pub fn config_section(doc: &mut Doc, fixes: &mut Vec<Fix>, ctx: &Ctx) {
             if !name.ends_with(defaults::text("doctor.toml_ext")) || defaults::list("doctor.pristine_pinned").contains(&name.as_str()) {
                 continue;
             }
-            let (Ok(mine), Ok(theirs)) = (std::fs::read_to_string(e.path()), std::fs::read_to_string(pristine.join(&name))) else { continue };
+            let (Ok(mine), Some(theirs)) =
+                (std::fs::read_to_string(e.path()), manifest.as_ref().and_then(|m| m.read_fallback(&name)).and_then(|bytes| String::from_utf8(bytes).ok()))
+            else {
+                continue;
+            };
             let extra: Vec<String> = headers(&mine).difference(&headers(&theirs)).cloned().collect();
             if !extra.is_empty() {
                 doc.infol(defaults::render("doctor_msg.config_unknown", &[("file", &name), ("keys", &extra.join(", "))]));

@@ -25,6 +25,7 @@ toml = { version = "1.1.6", default-features = false, features = ["parse", "serd
 
 # unit tests read the load stand-in (no load) instead of this machine's: a loaded test machine moves no deadline
 [dev-dependencies]
+ah-core = { path = "../ah-engine/crates/ah-core" }
 ah-loadscale = { path = "../ah-engine/crates/ah-loadscale", features = ["test-hooks"] }
 
 # the integrity verbs hash the whole engine binary: keep the hash fast in debug builds (the tests) too

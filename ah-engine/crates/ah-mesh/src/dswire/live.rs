@@ -51,14 +51,14 @@ impl RtLive<'_> {
     fn last_selected(&self, id: &str) -> Option<Option<Value>> {
         let file = self.rt.detection().app_db.as_deref()?.to_str()?;
         let conn = crate::meshw::appdb::open(file)?;
-        let table = defaults::text("mesh_write.app_table_builders");
+        let src = crate::meshw::appdb::source("mesh_write.app_src_builders")?;
+        let have = crate::harness::sql::table_columns(&conn, &src.table).ok()?;
+        // the seam's SELECT of that one field, keyed by the id (`None` when the app has no such column)
         let col = defaults::text("devswarm_wire.col_last_selected");
-        let has = conn.prepare(&format!("PRAGMA table_info({table})")).ok()?.query_map([], |r| r.get::<_, String>(1)).ok()?.flatten().any(|c| c == col);
-        if !has {
-            return None;
-        }
-        let sql = defaults::render("devswarm_wire.sql_last_selected", &[("col", &col), ("table", &table), ("id", &defaults::text("mesh_write.app_col_id"))]);
-        let raw: Option<String> = conn.query_row(&sql, [id], |r| r.get::<_, Option<String>>(0)).ok().flatten().filter(|s| !s.is_empty());
+        let pk = crate::harness::sql::pick(&src, &[col], &have, &[(defaults::text("mesh_write.app_col_id"), crate::harness::sql::Cmp::Eq)])?;
+        let binds: Vec<&str> = pk.binds.iter().map(String::as_str).chain(std::iter::once(id)).collect();
+        let raw: Option<String> =
+            conn.query_row(&pk.sql, rusqlite::params_from_iter(binds.iter()), |r| r.get::<_, Option<String>>(0)).ok().flatten().filter(|s| !s.is_empty());
         Some(raw.map(|s| sources::parse_iso_ms(&s).map_or(Value::String(s), |ms| json!(ms))))
     }
 

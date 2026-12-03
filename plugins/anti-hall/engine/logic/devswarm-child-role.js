@@ -22,7 +22,6 @@ function dwUsableHome() {
 }
 
 function dwJudgeChild() { return ah.env.get(ah.cfg('devswarm_role.judge_env')) === '1'; }
-function dwNonBlank(name) { var v = ah.env.get(name); return v !== null && v.trim() !== ''; }
 
 // `isDevswarmActive(env)`: the kill switch, then the supervisor mode (`on`, `off` or detect from the environment).
 function dwActive() {
@@ -30,7 +29,7 @@ function dwActive() {
   var mode = ah.settings.enum('devswarm_role.sw_supervisor_mode');
   if (mode === 'off') return false;
   if (mode === 'on') return true;
-  return dwNonBlank(ah.cfg('devswarm_role.repo_env'));
+  return spawn.repoMarked(ah.cfg('devswarm_role.repo_env'));
 }
 
 // The real path of the plugin root's parent of `hooks`, which is where a Node hook's `path.join(__dirname, '..')` points.
@@ -103,6 +102,7 @@ function dwSeatNotices(v, adopted, cli, cur) {
 
 function dwPrimarySeat(p, cli, real) {
   var none = { notices: [], id: null };
+  if (!spawn.primary(ah.cfg('devswarm_role.branch_env'))) return none; // no seat adoption without positive Primary evidence
   var sid = jx.isObj(p) && typeof p.session_id === 'string' ? p.session_id : '';
   if (sid === '') return none;
   var cwd = jx.isObj(p) && typeof p.cwd === 'string' && p.cwd !== '' ? p.cwd : hookProc.cwd(p); // Node's own working directory: the stand-in
@@ -208,12 +208,13 @@ function decide(p, opts, event) {
   var l = dwLaunchersNative(root, true);
   if (l === null) { ah.unable('devswarm-child-role:no_home_or_root', 'abandoned'); return 'allow'; } // no usable home or plugin root: no launcher can be named
   if (!ah.settings.bool('devswarm_role.sw_child_role') || !dwActive()) return 'allow';
-  var child = dwNonBlank(ah.cfg('devswarm_role.branch_env'));
-  var seat = child ? { notices: [], id: null } : dwPrimarySeat(p, l.cli, dwNonBlank(ah.cfg('devswarm_role.repo_env')));
+  // the Primary's seat, inbox and wording only on positive Primary evidence: a child AND an unresolved role take the child's side
+  var child = !spawn.primary(ah.cfg('devswarm_role.branch_env'));
+  var seat = child ? { notices: [], id: null } : dwPrimarySeat(p, l.cli, spawn.repoMarked(ah.cfg('devswarm_role.repo_env')));
   var agentRaw = ah.env.get(ah.cfg('devswarm_role.agent_env')) || '';
   if (/[^\x00-\x7f]/.test(agentRaw)) ah.unable('devswarm-child-role:agent_non_ascii'); // only the ASCII letters are lower-cased: the agent name is matched as given
   var agent = agentRaw.trim().replace(/[A-Z]/g, function (c) { return c.toLowerCase(); });
-  var rawId = ah.env.get(ah.cfg('devswarm_role.builder_env')), extra = ah.cfg('devswarm_role.id_extra_chars');
+  var rawId = spawn.harness() === null ? ah.env.get(ah.cfg('devswarm_role.builder_env')) : ah.harness.workspaceId(), extra = ah.cfg('devswarm_role.id_extra_chars');
   var id = rawId !== null && rawId !== '' && rawId.split('').every(function (c) { return /[A-Za-z0-9]/.test(c) || extra.indexOf(c) >= 0; }) ? rawId : ah.cfg('devswarm_role.id_placeholder');
   // a Primary names its registered `primary-<hash>` id in the wake commands (the one the store and the watcher key on)
   if (seat.id !== null && /^[A-Za-z0-9._-]+$/.test(seat.id)) id = seat.id;

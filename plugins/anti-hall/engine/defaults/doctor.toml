@@ -2266,6 +2266,14 @@ value = "mailbox-cron-missing warnings shown: {n} (cron-missing-warned.jsonl —
 doc = "The heading of the Jev health section (shown only when Jev is enabled)."
 value = "Jev"
 
+[doctor_msg.head_harness]
+doc = "The heading of the harness trust section (shown only when a loaded harness file is edited and untrusted)."
+value = "Harness"
+
+[doctor_msg.harness_untrusted]
+doc = "One warning per harness whose loaded file is an edited copy the owner has not trusted (its archive, auto-archive, delete and poke ops are held). Placeholder: {name}."
+value = "harness {name} edited and untrusted: archive/auto-archive/delete/poke held; run `ah-engine harness trust {name}`"
+
 [doctor_msg.jev_model]
 doc = "Finding: the model id each Jev vendor is sent. Placeholders: {models} (vendor=model pairs, primary first). An alias (jev-latest) is flagged by the doctor as moving."
 value = "Jev model: {models}"
@@ -2690,3 +2698,21 @@ value = "stray submodule history: {path} (left unchanged; history belongs at the
 [doctor_msg.witness_live_root]
 doc = "A host hook registration runs from a plugin root other than the deployed one. Placeholders: {live}, {deployed}."
 value = "a live hook runs hooks from {live}, not the deployed plugin {deployed} - Fix: re-register the hooks (codex-install) from the deployed plugin"
+
+[doctor.pristine_bundle_bytes]
+doc = "The maximum generated pristine bundle size in bytes, including headers. Keeps each bundle below the published plugin file limit with headroom."
+value = 245760
+min = 1
+unit = "bytes"
+
+[doctor_msg.pristine_bundle_invalid_path]
+doc = "The regeneration error for a shipped relative path that cannot be represented safely in a pristine bundle."
+value = "bundle path {path}: invalid"
+
+[doctor_msg.pristine_bundle_overflow]
+doc = "The regeneration error when a pristine entry's header and payload length overflow the addressable size."
+value = "bundle entry {path}: size overflow"
+
+[doctor_msg.pristine_bundle_too_large]
+doc = "The regeneration error for a pristine entry larger than the configured bundle ceiling, including its header."
+value = "bundle entry {path}: exceeds {bytes} bytes"

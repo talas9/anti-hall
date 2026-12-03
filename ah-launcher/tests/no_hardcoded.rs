@@ -34,6 +34,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
     ),
     (
         "src/limits.rs",
+        "static MUTED",
+        "the initial state of a per-thread mute flag (not a tunable): a language construct for peeking at a decision without counting it",
+    ),
+    (
+        "src/limits.rs",
         "const NCTR",
         "the length of the counter table: the number of variants of the Ctr enum",
     ),
@@ -521,7 +526,7 @@ fn both_defaults_copies_are_byte_identical() {
     for f in ["engine.toml", "messages.toml", "dispatch.toml"] {
         assert_eq!(
             fs::read(base.join("defaults").join(f)).unwrap(),
-            fs::read(base.join("defaults.pristine").join(f)).unwrap(),
+            ah_core::defaults::Manifest::load(base.parent().unwrap()).unwrap().verified_twin(f).unwrap(),
             "{f}"
         );
     }

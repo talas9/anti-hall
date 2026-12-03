@@ -27,6 +27,16 @@ pub const DEFAULTS_DIR: &str = "engine/defaults";
 /// The pristine copy of the shipped defaults, relative to the plugin root: a read-only sibling of [`DEFAULTS_DIR`],
 /// byte-identical to it as shipped (a test keeps them equal), the last layer the loader falls back to before Node.
 pub const PRISTINE_DIR: &str = "engine/defaults.pristine";
+/// Versioned wire header of a pristine defaults bundle, needed before defaults can load.
+pub const PRISTINE_BUNDLE_MAGIC: &str = "AH-PRISTINE\t2\n";
+/// A record delimiter starts with this prefix, then a decimal discriminator and newline.
+pub const PRISTINE_BUNDLE_ENTRY_PREFIX: &str = "|AH-ENTRY-";
+/// A record ends with this marker immediately after its declared payload.
+pub const PRISTINE_BUNDLE_ENTRY_END: &str = "|AH-END\n";
+/// Prefix of the numbered pristine bundle files inside [`PRISTINE_DIR`].
+pub const PRISTINE_BUNDLE_PREFIX: &str = "BUNDLE-";
+/// Decimal ordinal width in generated bundle filenames (part of the on-disk layout).
+pub const PRISTINE_BUNDLE_NUMBER_WIDTH: usize = 4;
 /// The plugin's manifest, relative to the plugin root: its `version` keys the last-known-good copy of the defaults.
 pub const PLUGIN_MANIFEST: &str = ".claude-plugin/plugin.json";
 /// The last-known-good copies of the defaults inside the state directory (one subdirectory per stamp).
@@ -85,6 +95,19 @@ pub fn state_dir() -> Option<PathBuf> {
 /// The base directory of the last-known-good copies.
 pub fn lkg_dir() -> Option<PathBuf> {
     state_dir().map(|d| d.join(LKG_DIR))
+}
+
+/// [`state_dir`] for a request whose home is `home` (the REQUEST environment's HOME, not this process's): the explicit engine dir,
+/// the test scratch dir, else `<home>/.anti-hall/ah-engine`. A mesh verb run for a caller writes the caller's engine state.
+pub fn state_dir_for_home(home: Option<&str>) -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os(STATE_ENV).filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(d));
+    }
+    if crate::testkit::isolated() {
+        return Some(crate::repo::root().join("target").join("test-state"));
+    }
+    let home = home.filter(|h| !h.is_empty())?;
+    Some(STATE_REL.iter().fold(PathBuf::from(home), |p, s| p.join(s)))
 }
 
 /// The snapshot cache path.

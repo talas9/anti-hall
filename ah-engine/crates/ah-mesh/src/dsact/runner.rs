@@ -1,284 +1,171 @@
-//! The bounded subprocess every DevSwarm action runs through. One call: a wall-clock timeout (only the engine's own child is
-//! killed), a stdout cap, no stdin, a missing binary reported as such (never retried here). Behind a trait so the tests use a
-//! scripted runner; [`System`] is the real one.
+//! The bounded subprocess every DevSwarm action runs through, and the entry from the engine's lifecycle callers into the harness
+//! seam. The runner moved to `ah-harness` (`harness::runner`, T-119 #1106) and is re-exported here so the existing callers keep
+//! compiling. [`host_op`] runs one uniform op (`workspace.archive`, ...) of the harness that serves the call: the engine's safety
+//! table and trust gate admit it, the harness file renders its argv (target slots, no dash values, deny-list), the caller's
+//! runner runs it, and one telemetry event is written. The caller keeps its own capability gate in front (its refusal lines are
+//! user-visible), so the op runs the runner's own configured binary ([`op::Request::own_bin`]).
+pub use crate::harness::runner::*;
 use crate::defaults;
-use std::io::Read;
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use crate::harness::detect::{self, EnvMap, Resolution};
+use crate::harness::op::{self, Outcome};
+use crate::harness::safety::{self, Caller, Table};
+use crate::harness::{ErrorKind, Harness, load, render, tele};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 
-/// What to run. `bin` is the executable; `None` means the configured hivecontrol.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct RunSpec {
-    /// The bin.
-    pub bin: Option<String>,
-    /// The args.
-    pub args: Vec<String>,
-    /// The cwd.
+/// The harness that serves a call with request environment `env`: the one `harness.active` names or detection finds; with `auto`
+/// and nothing detected, `harness.fallback` (TODO(#1106): the per-project record of plan §5 replaces the fallback for daemon
+/// duties). `Err` says why none does (`none`, a tie, or no file of that name).
+pub fn harness_for(env: &EnvMap, state_dir: Option<&std::path::Path>) -> Result<Harness, String> {
+    let reg = registry(state_dir);
+    let auto = detect::resolve(&reg, env);
+    let name = match auto {
+        Resolution::Use(n) => n,
+        Resolution::Tie(_, why) => return Err(defaults::render("harness.err_none", &[("why", &why)])),
+        Resolution::None => {
+            let chosen = env.get(defaults::text("harness.active_env")).map(String::as_str).filter(|v| !v.trim().is_empty()).unwrap_or(defaults::text("harness.active"));
+            let fallback = defaults::text("harness.fallback");
+            if chosen != defaults::text("harness.word_auto") || fallback.is_empty() {
+                return Err(defaults::render("harness.err_none", &[("why", &chosen)]));
+            }
+            fallback.to_string()
+        }
+    };
+    // a harness switched off by its own kill variable never serves, the fallback included (as detection and for_request read it)
+    let killed = |h: &Harness| h.file.detect.kill_env.as_deref().is_some_and(|k| env.get(k).is_some_and(|v| !v.trim().is_empty()));
+    reg.get(&name).filter(|h| h.file.harness.active && !killed(h)).cloned().ok_or_else(|| defaults::render("harness.err_none", &[("why", &name)]))
+}
+
+/// The harness files of the running plugin, their last-known-good copies kept under `state_dir` (the caller's own engine state, so a
+/// call made for a request, or by a test with its own scratch state, never writes another engine's).
+pub fn registry(state_dir: Option<&std::path::Path>) -> std::sync::Arc<crate::harness::Registry> {
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(r) = TEST_REGISTRY.with(|c| c.borrow().clone()) {
+        return r;
+    }
+    match defaults::root() {
+        Some(root) => load::current_readonly_for(&root, state_dir.map(|d| d.join(crate::bootstrap::LKG_DIR)).as_deref()),
+        None => std::sync::Arc::new(crate::harness::Registry::default()),
+    }
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    static TEST_REGISTRY: RefCell<Option<std::sync::Arc<crate::harness::Registry>>> = Default::default();
+}
+
+/// Run `f` with `reg` serving as this thread's harness registry (a test of a held or edited harness file: the shipped files are
+/// always trusted, so the trust gate cannot otherwise be reached). Test builds only; the previous registry is restored after.
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn with_registry<T>(reg: std::sync::Arc<crate::harness::Registry>, f: impl FnOnce() -> T) -> T {
+    let prev = TEST_REGISTRY.with(|c| c.borrow_mut().replace(reg));
+    let out = f();
+    TEST_REGISTRY.with(|c| *c.borrow_mut() = prev);
+    out
+}
+
+/// The engine state directory of a request: the explicit engine dir, else under the request environment's HOME.
+pub fn state_dir_of(env: &EnvMap) -> Option<std::path::PathBuf> {
+    crate::bootstrap::state_dir_for_home(env.get(crate::bootstrap::HOME_ENV).map(String::as_str))
+}
+
+/// One host call: the uniform op, its placeholder values, the caller's trailing arguments, who started it and where it runs.
+#[derive(Debug, Clone)]
+pub struct HostCall {
+    /// The uniform op.
+    pub op: String,
+    /// Placeholder values.
+    pub args: BTreeMap<String, String>,
+    /// The caller's own trailing arguments (only where the safety table allows them).
+    pub passthrough: Vec<String>,
+    /// Who started it.
+    pub caller: Caller,
+    /// The working directory.
     pub cwd: Option<String>,
-    /// The timeout ms.
-    pub timeout_ms: u64,
-    /// Most bytes of stdout kept; 0 is the configured default. A destructive read sets it high, and checks [`RunResult::truncated`].
-    pub cap_bytes: u64,
-    /// Environment variables whose NAME starts with one of these are removed from the child's environment (so a daemon started from
-    /// a workspace never hands its workspace identity to a child that must act as the project).
-    pub scrub_env: Vec<String>,
 }
 
-/// What came back.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct RunResult {
-    /// The ok.
-    pub ok: bool,
-    /// The status.
-    pub status: Option<i32>,
-    /// The stdout.
-    pub stdout: String,
-    /// The stderr.
-    pub stderr: String,
-    /// The timed out.
-    pub timed_out: bool,
-    /// The executable does not exist (or may not be run): DevSwarm is not installed.
-    pub missing: bool,
-    /// More stdout was written than the cap kept (the rest was read and dropped).
-    pub truncated: bool,
-    /// The error.
-    pub error: Option<String>,
-}
-
-/// Runs one command.
-pub trait Runner {
-    /// The run.
-    fn run(&self, spec: &RunSpec) -> RunResult;
-}
-
-/// The real runner.
-pub struct System {
-    /// The hivecontrol executable (the configured name, or an absolute path in tests).
-    pub hc: String,
-}
-
-impl System {
-    /// The configured hivecontrol.
-    pub fn configured() -> System {
-        System { hc: defaults::text("devswarm_act.hc_bin").to_string() }
-    }
-}
-
-/// A pipe being read on its own thread. What was read so far is always available: a grandchild that keeps the pipe open after the
-/// child was killed must not make the output the child already printed disappear (a destructive read cannot be repeated).
-struct Drained {
-    buf: Arc<Mutex<(Vec<u8>, bool)>>,
-    done: mpsc::Receiver<()>,
-}
-
-impl Drained {
-    /// Wait up to `grace` for the end of the stream, then take what was read (and whether more than the cap was dropped).
-    fn finish(self, grace: Duration) -> (Vec<u8>, bool) {
-        let _wait = self.done.recv_timeout(grace); // keep: a timeout just means a holder of the pipe is still alive; what is read so far is taken
-        self.buf.lock().map(|g| g.clone()).unwrap_or_default()
-    }
-}
-
-fn drain(mut r: impl Read + Send + 'static, cap: usize) -> Drained {
-    let buf = Arc::new(Mutex::new((Vec::new(), false)));
-    let (tx, rx) = mpsc::channel();
-    let shared = buf.clone();
-    let reader = std::thread::Builder::new().name(defaults::text("devswarm_act.pipe_thread_name").to_string()).spawn(move || {
-        let mut chunk: Vec<u8> = std::iter::repeat_n(0, defaults::num("devswarm_act.read_chunk_bytes") as usize).collect();
-        loop {
-            match r.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    // keep reading past the cap so the child never blocks on a full pipe
-                    if let Ok(mut g) = shared.lock() {
-                        let room = cap.saturating_sub(g.0.len());
-                        g.1 |= n > room;
-                        g.0.extend_from_slice(chunk.get(..n.min(room)).unwrap_or_default());
-                    }
-                }
-            }
+impl HostCall {
+    /// The call that runs exactly `argv` as harness op `op`: `argv` is bound to the op's template (see [`render::bind`]), and the
+    /// harness must render it back to the same argv, so the call can never run something else. `Err` says why not.
+    pub fn bound(h: &Harness, op: &str, argv: &[String], caller: Caller, cwd: Option<String>) -> Result<HostCall, (ErrorKind, String)> {
+        let unavailable = || (ErrorKind::Unavailable, defaults::render("harness.err_undeclared", &[("op", &op), ("name", &h.name)]));
+        let decl = h.file.ops.get(op).filter(|d| d.derive.is_none() && !d.unavailable).ok_or_else(unavailable)?;
+        let (args, passthrough) = render::bind(decl, argv).ok_or_else(|| (ErrorKind::Refused, defaults::render("harness.err_bind", &[("op", &op), ("argv", &argv.join(" "))])))?;
+        let call = HostCall { op: op.to_string(), args, passthrough, caller, cwd };
+        let rendered = call.admit(h)?;
+        if rendered != argv {
+            return Err((ErrorKind::Refused, defaults::render("harness.err_bind", &[("op", &op), ("argv", &argv.join(" "))])));
         }
-        let _sent = tx.send(()); // keep: the receiver is gone only after its own timeout
-    });
-    // a thread the system will not start reads nothing: the stream then ends at once for the caller, who takes what was read (nothing)
-    crate::discard::logged_ok("hc_pipe_thread", reader);
-    Drained { buf, done: rx }
+        Ok(call)
+    }
+
+    /// Whether the call may run (safety table, trust gate) and the argv it would run, without running anything: callers that claim
+    /// a ledger key check this first, so a refusal never leaves a claimed key behind.
+    pub fn admit(&self, h: &Harness) -> Result<Vec<String>, (ErrorKind, String)> {
+        let table = Table::current();
+        safety::admit(&table, h, &self.op, &self.caller)?;
+        let decl = h.file.ops.get(&self.op).ok_or_else(|| (ErrorKind::Unavailable, defaults::render("harness.err_undeclared", &[("op", &self.op), ("name", &h.name)])))?;
+        render::render(&table, &self.op, decl, &self.args, &self.passthrough).map(|r| r.argv)
+    }
 }
 
-impl Runner for System {
+/// Run `call` against harness `h` with `runner` (its own configured binary), writing one telemetry event to `sink`.
+pub fn host_op(h: &Harness, env: &EnvMap, call: &HostCall, runner: &dyn Runner, sink: &dyn tele::Sink) -> Outcome {
+    let req = op::Request { op: &call.op, args: call.args.clone(), passthrough: call.passthrough.clone(), caller: call.caller.clone(), env, cwd: call.cwd.clone(), own_bin: true };
+    op::run(h, &Table::current(), &req, runner, sink)
+}
+
+/// The admission of an argv the ENGINE built (the poke template `devswarm_act.argv_poke`, not a harness op yet): the safety table
+/// row of `op` for `caller` (and its trust gate) and the deny-list on the whole argv. TODO(#1106): the poke becomes a declared
+/// harness op once a host's poke verb is verified; until then no shipped harness file declares `workspace.poke`.
+pub fn admit_engine_argv(env: &EnvMap, state_dir: Option<&std::path::Path>, op: &str, argv: &[String], caller: &Caller) -> Result<(), String> {
+    let h = harness_for(env, state_dir)?;
+    let table = Table::current();
+    safety::admit(&table, &h, op, caller).map_err(|(_, why)| why)?;
+    match safety::denied(&table, argv) {
+        Some(bad) => Err(defaults::render("harness.err_denied", &[("op", &op), ("arg", &bad)])),
+        None => Ok(()),
+    }
+}
+
+/// The op `devswarm_act.host_ops` names for `key` (a hivecontrol verb, or the poke kind).
+pub fn op_for(key: &str) -> Option<&'static str> {
+    Some(defaults::raw("devswarm_act.host_ops").str_field(key)).filter(|o| !o.is_empty())
+}
+
+/// A runner that keeps the last raw result of the runner it wraps: the action layer's checks read the process's own stdout, exit
+/// and stderr, which the op's [`Outcome`] does not carry.
+pub struct Recorder<'a> {
+    inner: &'a dyn Runner,
+    last: RefCell<Option<RunResult>>,
+    timeout_ms: Option<u64>,
+}
+
+impl<'a> Recorder<'a> {
+    /// Wrap `inner`.
+    pub fn new(inner: &'a dyn Runner) -> Recorder<'a> {
+        Recorder { inner, last: RefCell::new(None), timeout_ms: None }
+    }
+
+    /// Bound every call by the caller's own `timeout_ms` (a user setting) instead of the op's.
+    pub fn bounded(mut self, timeout_ms: u64) -> Recorder<'a> {
+        self.timeout_ms = Some(timeout_ms);
+        self
+    }
+
+    /// The last result (taken), or one built from `out` when nothing ran (the op was refused before a process started).
+    pub fn take(&self, out: &Outcome) -> RunResult {
+        self.last.borrow_mut().take().unwrap_or_else(|| RunResult { error: Some(out.detail.clone()), ..RunResult::default() })
+    }
+}
+
+impl Runner for Recorder<'_> {
     fn run(&self, spec: &RunSpec) -> RunResult {
-        let bin = spec.bin.clone().unwrap_or_else(|| self.hc.clone());
-        // a test build never reaches the real DevSwarm CLI (src/hcguard.rs): a refused call reads as a missing binary
-        if let Err(why) = crate::hcguard::permit(&bin, None) {
-            return RunResult { missing: true, error: Some(why), ..RunResult::default() };
-        }
-        let mut cmd = Command::new(&bin);
-        cmd.args(&spec.args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        if !spec.scrub_env.is_empty() {
-            for (k, _) in std::env::vars_os() {
-                if k.to_str().is_some_and(|k| spec.scrub_env.iter().any(|p| k.starts_with(p.as_str()))) {
-                    cmd.env_remove(&k);
-                }
-            }
-        }
-        if let Some(c) = &spec.cwd {
-            cmd.current_dir(c);
-        }
-        crate::proc::apply_git_env(&mut cmd);
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                let missing = matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied);
-                return RunResult { missing, error: Some(e.to_string()), ..RunResult::default() };
-            }
+        let r = match self.timeout_ms {
+            Some(t) => self.inner.run(&RunSpec { timeout_ms: t, ..spec.clone() }),
+            None => self.inner.run(spec),
         };
-        let cap = if spec.cap_bytes > 0 { spec.cap_bytes as usize } else { defaults::num("devswarm_act.output_cap_bytes") as usize };
-        let out_rx = child.stdout.take().map(|s| drain(s, cap));
-        let err_rx = child.stderr.take().map(|s| drain(s, cap));
-        let started = Instant::now();
-        let limit = Duration::from_millis(spec.timeout_ms);
-        let poll = Duration::from_millis(defaults::num("devswarm_act.poll_ms"));
-        // a call that outlives `poll_fast_ms` is a long poll (the ingest monitor waits up to 30 s for a message): checking it every
-        // `poll_ms` was a hundred wake-ups a second per running drain for the whole wait, so past that window it is checked every `poll_slow_ms`
-        let (fast, slow) =
-            (Duration::from_millis(defaults::num("devswarm_act.poll_fast_ms")), Duration::from_millis(defaults::num("devswarm_act.poll_slow_ms")));
-        let mut timed_out = false;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(s)) => break Some(s),
-                Ok(None) => {}
-                Err(_) => break None,
-            }
-            if started.elapsed() >= limit {
-                timed_out = true;
-                crate::discard::harmless(child.kill()); // keep: the child may have exited between the check and the kill
-                break child.wait().ok();
-            }
-            std::thread::sleep(nap_for(started.elapsed(), limit, poll, fast, slow));
-        };
-        // a grandchild may hold the pipe open: wait a bounded while for what was written
-        let grace = poll.saturating_mul(defaults::num("devswarm_act.poll_ms").max(1) as u32);
-        let text = |rx: Option<Drained>| rx.map(|r| r.finish(grace)).map(|(b, d)| (String::from_utf8_lossy(&b).into_owned(), d)).unwrap_or_default();
-        let ((stdout, truncated), (stderr, _)) = (text(out_rx), text(err_rx));
-        let code = status.and_then(|s| s.code());
-        RunResult {
-            ok: !timed_out && status.is_some_and(|s| s.success()),
-            status: code,
-            stdout,
-            stderr,
-            timed_out,
-            missing: false,
-            truncated,
-            error: timed_out.then(|| defaults::render("devswarm_act.msg_timeout", &[("ms", &spec.timeout_ms)])),
-        }
-    }
-}
-
-/// How long the wait loop sleeps before looking at the child again: `poll` while the call is younger than `fast`, `slow` (never less
-/// than `poll`) after, and never past the timeout of the call.
-fn nap_for(elapsed: Duration, limit: Duration, poll: Duration, fast: Duration, slow: Duration) -> Duration {
-    let nap = if elapsed < fast { poll } else { slow.max(poll) };
-    nap.min(limit.saturating_sub(elapsed))
-}
-
-/// The first `major.minor.patch` in `text`, as numbers (`hivecontrol 2.5.3` -> [2,5,3]); `None` when there is none.
-pub fn parse_version(text: &str) -> Option<Vec<u64>> {
-    let need = defaults::num("devswarm_act.version_min_parts") as usize;
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i].is_ascii_digit() {
-            let start = i;
-            while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
-                i += 1;
-            }
-            let parts: Vec<u64> = text[start..i].split('.').filter(|p| !p.is_empty()).filter_map(|p| p.parse().ok()).collect();
-            if parts.len() >= need {
-                return Some(parts);
-            }
-        } else {
-            i += 1;
-        }
-    }
-    None
-}
-
-/// `have >= want`, part by part (missing parts count as 0).
-pub fn at_least(have: &[u64], want: &[u64]) -> bool {
-    for i in 0..have.len().max(want.len()) {
-        let (h, w) = (have.get(i).copied().unwrap_or(0), want.get(i).copied().unwrap_or(0));
-        if h != w {
-            return h > w;
-        }
-    }
-    true
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sh(script: &str, timeout_ms: u64) -> RunSpec {
-        RunSpec { bin: Some("/bin/sh".into()), args: vec!["-c".into(), script.into()], cwd: None, timeout_ms, cap_bytes: 0, scrub_env: Vec::new() }
-    }
-
-    #[test]
-    fn a_short_call_is_noticed_within_the_fast_poll() {
-        crate::defaults::init().unwrap();
-        let started = Instant::now();
-        let r = System::configured().run(&sh("echo hi; exit 3", 10_000));
-        assert_eq!((r.status, r.stdout.as_str(), r.ok, r.timed_out), (Some(3), "hi\n", false, false));
-        assert!(started.elapsed() < Duration::from_millis(1500), "{:?}", started.elapsed());
-    }
-
-    #[test]
-    fn a_long_call_is_noticed_soon_after_it_ends_and_its_output_is_whole() {
-        crate::defaults::init().unwrap();
-        let started = Instant::now();
-        let r = System::configured().run(&sh("sleep 1; echo done", 10_000));
-        assert_eq!((r.status, r.stdout.as_str(), r.ok), (Some(0), "done\n", true));
-        let slow = Duration::from_millis(defaults::num("devswarm_act.poll_slow_ms"));
-        assert!(started.elapsed() < Duration::from_secs(1) + slow + Duration::from_millis(1500), "{:?}", started.elapsed());
-    }
-
-    #[test]
-    fn the_timeout_still_kills_a_long_call_on_time() {
-        crate::defaults::init().unwrap();
-        let started = Instant::now();
-        let r = System::configured().run(&sh("sleep 30", 800));
-        assert!(r.timed_out && !r.ok, "{r:?}");
-        assert!(
-            started.elapsed() < Duration::from_millis(800) + Duration::from_millis(defaults::num("devswarm_act.poll_slow_ms")) + Duration::from_millis(1500),
-            "{:?}",
-            started.elapsed()
-        );
-    }
-
-    /// The wait for a long call costs the waiting thread's CPU in proportion to its wake-ups: checked every 10 ms for the whole wait
-    /// it was a hundred wake-ups a second per running drain. The wake-ups are counted off the real schedule ([`nap_for`]) rather than
-    /// read from thread CPU, which on a loaded or fast-wake machine is dominated by the fixed cost of starting the child.
-    #[test]
-    fn waiting_for_a_long_call_wakes_the_thread_far_less_than_polling_it_every_poll_ms() {
-        let wakes = |poll_ms: u64, fast_ms: u64, slow_ms: u64| {
-            let (limit, poll, fast, slow) =
-                (Duration::from_secs(10), Duration::from_millis(poll_ms), Duration::from_millis(fast_ms), Duration::from_millis(slow_ms));
-            let (mut at, mut n) = (Duration::ZERO, 0u32);
-            while at < Duration::from_secs(3) {
-                at += nap_for(at, limit, poll, fast, slow);
-                n += 1;
-            }
-            n
-        };
-        crate::defaults::init().unwrap();
-        let (poll_ms, slow_ms) = (defaults::num("devswarm_act.poll_ms"), defaults::num("devswarm_act.poll_slow_ms"));
-        let polled = wakes(poll_ms, 0, poll_ms);
-        let backed_off = wakes(poll_ms, 0, slow_ms);
-        assert!(backed_off * 10 < polled, "every 10 ms {polled} wake-ups, every 250 ms {backed_off}");
-        // the timeout still bounds the last nap
-        assert_eq!(
-            nap_for(Duration::from_millis(950), Duration::from_secs(1), Duration::from_millis(10), Duration::ZERO, Duration::from_millis(250)),
-            Duration::from_millis(50)
-        );
+        *self.last.borrow_mut() = Some(r.clone());
+        r
     }
 }

@@ -60,6 +60,32 @@ fn repo(exists: Vec<&'static str>, remote: i32) -> Repo {
     Repo { exists, remote, ls_out, head_ok: true, calls: RefCell::new(Vec::new()) }
 }
 
+#[test]
+fn source_note_matches_app_columns_case_insensitively() {
+    defaults::init().unwrap();
+    let home = crate::testtmp::path(format!("ah-source-note-case-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let db = home.join("app.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch("CREATE TABLE repositories(ID TEXT, PATH TEXT); CREATE TABLE builders(branchname TEXT, repositoryid TEXT, worktreepath TEXT);").unwrap();
+    conn.execute("INSERT INTO repositories VALUES(?1, ?2)", rusqlite::params!["repo", home.to_str().unwrap()]).unwrap();
+    conn.execute("INSERT INTO builders VALUES('feature', 'repo', NULL)", []).unwrap();
+    drop(conn);
+    let env = [(defaults::text("mesh_write.env_app_db").to_string(), db.to_string_lossy().into_owned())].into();
+    let inv = Inv {
+        home: home.clone(),
+        write_home: home.clone(),
+        env,
+        cwd: home.to_string_lossy().into_owned(),
+        now: 1,
+        stdin: None,
+        store_override: None,
+    };
+    let runner = repo(vec!["feature"], 0);
+    assert_eq!(source_note(&inv, &runner, &["-s", "feature"]), Some(tpl("devswarm_cli.sp_source_note", &[("source", "feature")])));
+    assert_eq!(source_note(&inv, &runner, &["-s", "other"]), None);
+}
+
 fn str_at<'a>(v: &'a OVal, path: &[&str]) -> Option<&'a str> {
     let mut cur = v;
     for k in path {
@@ -140,6 +166,10 @@ fn only_a_clean_nonzero_exit_proves_nothing_was_created() {
     assert!(!proved_nothing_created(&Full { signal: Some(9), code: None, ..exited(1) }));
     assert!(!proved_nothing_created(&Full { spawn_failed: Some(std::io::ErrorKind::NotFound), code: None, ..exited(1) }));
     assert!(!proved_nothing_created(&Full { call: Call { timed_out: true, ..exited(1).call }, ..exited(1) }));
+    // a call the harness refused (a denied flag, an untrusted or missing harness) never started a process: proven, with no code at all
+    let refused = Full { call: Call { error: "refused".into(), ..Call::default() }, refused: true, ..Full::default() };
+    assert!(proved_nothing_created(&refused));
+    assert!(!proved_nothing_created(&Full { call: Call { ok: true, ..refused.call.clone() }, ..refused }), "a call that succeeded made something");
 }
 
 /// A create that failed without a proven non-zero exit (here: the CLI could not be started) keeps the old, non-claiming shape.
@@ -151,6 +181,19 @@ fn a_failure_without_proof_does_not_claim_nothing_was_created() {
     assert_eq!(out.get("ok"), Some(&OVal::Bool(false)));
     assert!(out.get("created").is_none() && out.get("retry").is_none(), "{}", out.stringify());
     assert!(!str_at(&out, &["error"]).unwrap_or_default().contains("NOTHING CREATED"));
+}
+
+/// A create the harness refuses before any process starts (here a denied flag) is PROVEN to have made nothing: the answer is the
+/// loud nothing-created one with the refusal's reason and an exact retry line, not "may have left a partial workspace".
+#[test]
+fn a_harness_refusal_of_the_create_proves_nothing_was_created() {
+    let r = repo(vec![], 2);
+    let (code, out) = run(Some("dev"), &["-p", "go", "--force"], &r, &[]);
+    assert_eq!(code, 2);
+    let error = str_at(&out, &["error"]).unwrap_or_default();
+    assert!(error.starts_with("NOTHING CREATED"), "{}", out.stringify());
+    assert_eq!(out.get("created"), Some(&OVal::Bool(false)), "{}", out.stringify());
+    assert!(str_at(&out, &["retry"]).is_some_and(|r| r.contains("ah-engine mesh spawn")), "{}", out.stringify());
 }
 
 /// A configured source that is absent while the default branch is unknown creates nothing: no base is guessed.

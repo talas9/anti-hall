@@ -129,7 +129,6 @@ impl Sc {
         copy_dir(&real.join("engine"), &p.join("engine"));
         copy_dir(&real.join("hooks"), &p.join("hooks"));
         copy_dir(&real.join(".claude-plugin"), &p.join(".claude-plugin"));
-        copy_dir(&real.join("statusline"), &p.join("statusline"));
         // the libraries the DevSwarm hook self-tests run through: read-only links to the real ones (a test that edits one copies it first)
         for dir in ["scripts", "skills", "agents", "assets", "monitors", "docs"] {
             symlink(real.join(dir), p.join(dir)).unwrap();
@@ -612,7 +611,7 @@ fn wait_for<F: FnMut() -> bool>(label: &str, timeout: std::time::Duration, mut f
 fn fast_orphan_checks(sc: &Sc) {
     for dir in ["engine/defaults", "engine/defaults.pristine"] {
         let f = sc.plugin.join(dir).join("engine.toml");
-        let mut text = fs::read_to_string(&f).unwrap();
+        let mut text = crate::common::defaults_text(&sc.plugin, dir, "engine.toml");
         let at = text.find("[daemon.orphan_check_ms]").unwrap();
         let rel = text[at..].find("value = 2000").unwrap();
         text.replace_range(at + rel..at + rel + "value = 2000".len(), "value = 100");
@@ -1058,6 +1057,18 @@ fn cf_04_pristine_copy_missing() {
 }
 
 #[test]
+fn cf_04_a_corrupt_pinned_index_is_reported_with_an_intact_edited_index() {
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    let pristine = sc.plugin.join("engine/defaults.pristine/index.toml");
+    let mut text = fs::read_to_string(&pristine).unwrap();
+    text.push_str("\n# altered pinned index bytes\n");
+    fs::write(&pristine, text).unwrap();
+    let d = sc.doctor(&[]);
+    d.has("warn", &["engine/defaults.pristine", "no last-resort copy"]);
+}
+
+#[test]
 fn cf_05_unknown_settings_are_reported_not_failed() {
     let mut sc = Sc::new();
     sc.own_plugin();
@@ -1069,6 +1080,24 @@ fn cf_05_unknown_settings_are_reported_not_failed() {
     let d = sc.doctor(&[]);
     d.has("info", &["doctor.toml: unknown setting(s) doctor.not_a_real_key", "a typo?"]);
     assert_eq!(d.code, 0);
+}
+
+#[test]
+fn cf_05_a_stale_twin_is_ignored_as_the_unknown_settings_reference() {
+    let mut sc = Sc::new();
+    sc.own_plugin();
+    let file = sc.plugin.join("engine/defaults/doctor.toml");
+    let mut text = fs::read_to_string(&file).unwrap();
+    text.push_str("\n[doctor.not_a_real_key]\ndoc = \"a typo.\"\nvalue = 1\n");
+    fs::write(file, text).unwrap();
+    // a twin left from another release (SHA mismatch) is no reference: nothing to compare against, nothing reported
+    let twin = sc.plugin.join("engine/defaults.pristine/doctor.toml");
+    let mut stale = String::from_utf8(crate::common::pristine_bytes(&sc.plugin, "doctor.toml")).unwrap();
+    crate::common::remove_pristine_bundles(&sc.plugin);
+    stale.push_str("\n# a twin from another release\n");
+    fs::write(twin, stale).unwrap();
+    let d = sc.doctor(&[]);
+    d.lacks("doctor.toml: unknown setting(s)");
 }
 
 #[test]
@@ -1898,7 +1927,11 @@ fn foreign_observer_hooks_are_info_and_a_blocking_gate_still_warns() {
     d.has("info", &["Stop observer", "claude-session-driver", "emit-event.cjs"]);
     d.has("info", &["Stop gate", "codex", "stop-review-gate-hook.mjs", "only while its own review gate"]);
     d.has("warn", &["foreign Stop hook", "rival", "rival-stop-guard.mjs"]);
-    assert!(!d.text.lines().any(|l| l.starts_with("  ⚠️ ") && l.contains("foreign Stop hook") && l.contains("stop-review-gate-hook.mjs")), "a gate that is off by default is information\n{}", d.text);
+    assert!(
+        !d.text.lines().any(|l| l.starts_with("  ⚠️ ") && l.contains("foreign Stop hook") && l.contains("stop-review-gate-hook.mjs")),
+        "a gate that is off by default is information\n{}",
+        d.text
+    );
     d.has("warn", &["foreign PreToolUse hook on Bash", "codex", "stop-review-gate-hook.mjs"]);
     assert!(!d.text.lines().any(|l| l.starts_with("  ⚠️ ") && l.contains("emit-event.cjs")), "the observer is never a warning\n{}", d.text);
 }

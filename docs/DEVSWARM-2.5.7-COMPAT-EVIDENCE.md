@@ -25,12 +25,12 @@ Scope: shared native engine integration for Claude/OMC and Codex/OMX. No app mut
 | Linux/XDG path; ANTIHALL_DEVSWARM_APP_DB override | Engine path contract inspected; Linux runtime unverified | ident.rs701–714; defaults mesh_write.app_db_linux/env_app_db |
 | hivecontrol executable, alias, path cache | Installed alias source-confirmed; cache not read | Installed cli/hivecontrol1–6 execs sibling devswarm; ingest/monitor.rs25–39 reads configured override/cache `hivecontrol` field |
 | Workspace descriptors and fields | Consumer contract source-confirmed; producer/current records unverified | dswire/facts.rs21–58; manifest inventory lists fields; no live descriptors touched |
-| Version-change detection / once-only warning | Implemented full-version patch advisory + persisted warning key | logic/devswarm-version.js exact:true; lib/72-session.js patch handling; refresh/mod.rs preserves lastAdvised instead of replacing cache |
+| Version-change detection / once-only warning | Implemented full-version patch advisory + persisted warning key | logic/devswarm-version.js exact:true; lib/60-guards.js (72-session) patch handling; refresh/mod.rs preserves lastAdvised instead of replacing cache |
 | Dependency probe/reporting | Implemented advisory cached probe; authorized release build passed | refresh/devswarm_compat.rs; status +doctor read cached results only; manifest in refresh.toml and defaults.pristine |
 
 No read-only help/version/schema probe failed. No renamed required key was proven broken. Full runtime compatibility is **not certified**, because the installed source proves messaging semantic differences and operational calls were intentionally not executed.
 
-The probe is native background refresh requested by SessionStart (lib/72-session.js requestRefresh), not a foreground hook subprocess. An explicit refresh CLI call is foreground. Each help command uses a TOML3s timeout and remaining TOML20s total budget; unexecuted dependencies remain unverified. Same full version+manifest skips repeat probes; missing/unparseable version caches make prior results unverified. Probe diagnostics never block runtime gates. Warning state survives refresh.
+The probe is native background refresh requested by SessionStart (lib/60-guards.js (72-session) requestRefresh), not a foreground hook subprocess. An explicit refresh CLI call is foreground. Each help command uses a TOML3s timeout and remaining TOML20s total budget; unexecuted dependencies remain unverified. Same full version+manifest skips repeat probes; missing/unparseable version caches make prior results unverified. Probe diagnostics never block runtime gates. Warning state survives refresh.
 
 All dependency lists, help markers, semantic conflict markers, budgets and cache paths are plugin TOML values mirrored byte-for-byte to defaults.pristine at edit time. Native engine/JS runtime is shared by both platform variations; no separate Claude/Codex implementation was added.
 

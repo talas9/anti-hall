@@ -1,5 +1,5 @@
 // check = "emit-dedupe-reset" (SessionStart, every source). The UserPromptSubmit hooks suppress blocks the model already received
-// (lib/74-emit-dedupe.js). After a context loss (/compact keeps the same session id; /clear, resume and startup begin a new context)
+// (lib/73-state.js (74-emit-dedupe)). After a context loss (/compact keeps the same session id; /clear, resume and startup begin a new context)
 // the model no longer holds those blocks, so this check writes a per-session reset marker { resetAt, lastSeenAt } and every record
 // emitted before it counts as absent. State only: it says nothing. A request without an absolute HOME writes nothing (counted). Mirrors hooks/emit-dedupe-reset.js.
 // Keys: prompt_emit.toml (emit_dedupe.*).

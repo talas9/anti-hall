@@ -519,8 +519,8 @@ doc = "The error text of a drain refused because another pull holds the lock."
 value = 'holds the lock'
 
 [devswarm_recon.re_hc_missing]
-doc = "The error text of a drain whose hivecontrol binary is absent (an environment fact, not a failure)."
-value = '^spawnSync\s+\S*hivecontrol\S*\s+(ENOENT|EACCES|ENOTDIR)\b'
+doc = "The error text of a drain whose hivecontrol binary is absent, or that no harness serves (harness.notice_none: nothing detected, an environment fact, not a failure). A tie notice (harness.notice_tie) is deliberately not matched: it needs the owner to name a harness, so it stays an error."
+value = '^(spawnSync\s+\S*hivecontrol\S*\s+(ENOENT|EACCES|ENOTDIR)\b|no harness serves this call\b)'
 
 [devswarm_recon.re_rejected]
 doc = "The error text of a drain refused because the workspace belongs to another project."
@@ -1033,10 +1033,6 @@ value = "capability dormant: {name} — {reason}"
 [devswarm_recon.cursor_log_older_suffix]
 doc = "The suffix of the file a rotated cursor journal's older records move to."
 value = ".1"
-
-[devswarm_recon.cp_version_args]
-doc = "The arguments that print the hivecontrol build's version (the capability probe)."
-value = ["--version"]
 
 [devswarm_recon.cp_help_args]
 doc = "The arguments that print the build's workspace commands (the capability probe)."

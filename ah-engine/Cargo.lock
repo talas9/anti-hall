@@ -128,12 +128,13 @@ dependencies = [
 
 [[package]]
 name = "ah-engine"
-version = "0.3.40"
+version = "0.3.41"
 dependencies = [
  "ah-agents",
  "ah-checks",
  "ah-core",
  "ah-daemon",
+ "ah-harness",
  "ah-ipc",
  "ah-jev",
  "ah-loadscale",
@@ -165,6 +166,22 @@ dependencies = [
  "toml",
  "unicode-normalization",
  "ureq",
+]
+
+[[package]]
+name = "ah-harness"
+version = "0.0.0"
+dependencies = [
+ "ah-core",
+ "ah-loadscale",
+ "ah-shellwords",
+ "libc",
+ "regex",
+ "ring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]
@@ -224,6 +241,7 @@ name = "ah-mesh"
 version = "0.0.0"
 dependencies = [
  "ah-core",
+ "ah-harness",
  "ah-ipc",
  "ah-jev",
  "ah-loadscale",
@@ -280,6 +298,7 @@ name = "ah-scan"
 version = "0.0.0"
 dependencies = [
  "ah-core",
+ "ah-harness",
  "ah-loadscale",
  "ah-shellwords",
  "ah-store",
