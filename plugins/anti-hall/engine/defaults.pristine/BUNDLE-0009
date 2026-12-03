@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	25813	82db53ef40c4d7e71bffc9729c95c6596646fa7e0bd7e0efab039a57c1172a23
+harness.toml	29677	58d118376e820c5c24752eb1ae3a6a696de97f5a551dbf2e9a2af425f79500b1
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -96,6 +96,30 @@ value = "lifecycle_derive"
 doc = "The parse map name that means: use this harness's [record] table."
 value = "record"
 
+[harness.script_dir]
+doc = "The script-name prefix of a harness derive script (engine/logic/harness/<stem>.js is the script `harness/<stem>`)."
+value = "harness/"
+
+[harness.record_derive_fn]
+doc = "The entry function of a harness derive script: it takes {record, row, words} and answers the uniform fields the mapping alone cannot (lifecycle, is_primary, ...)."
+value = "deriveRecord"
+
+[harness.derive_in_record]
+doc = "The derive script's input field that holds the row mapped by the harness's [record] table."
+value = "record"
+
+[harness.derive_in_row]
+doc = "The derive script's input field that holds the host row as read (only the fields the host had)."
+value = "row"
+
+[harness.derive_in_words]
+doc = "The derive script's input field that holds the harness's [record_words] table."
+value = "words"
+
+[harness.record_role_key]
+doc = "The record field that carries the role answer: the derive script's output key, and the mapped key a derive script overrides."
+value = "is_primary"
+
 # ---- resolution ---------------------------------------------------------------------------------------------------------
 
 [harness.active]
@@ -130,6 +154,10 @@ value = "none"
 doc = "The search-path variable a harness CLI name is looked up on."
 value = "PATH"
 
+[harness.lookup_path]
+doc = "The PATH used by role / identity lookup ops (#1166). A script CLI interpreter (`#!/usr/bin/env bash`) resolves here. HOME is the account's passwd home and no request variable is forwarded to the process. The request cwd is caller-chosen and the lookup answers for it (#1173). The pinned binary remains account-writable, and its bundle seal and Team ID are not verified (#1174)."
+value = "/usr/bin:/bin"
+
 [harness.role_child]
 doc = "The role name a caller inside a child workspace reports (ah.harness.role)."
 value = "child"
@@ -158,6 +186,12 @@ value = "source_branch"
 
 [harness.default_timeout_ms]
 doc = "Timeout of an op whose harness file names none."
+value = 15000
+min = 100
+unit = "ms"
+
+[harness.script_timeout_max_ms]
+doc = "Longest time one op run by a check script (ah.harness.run) may take: the script's own bound, the op's timeout_ms and this ceiling, whichever is least."
 value = 15000
 min = 100
 unit = "ms"
@@ -215,7 +249,7 @@ value = ["sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "csh", "tcsh", "ash
 
 [harness.fill_sections]
 doc = "The top-level harness-file sections whose missing keys an edited or last-known-good harness file takes from its pristine twin on load (purely additive data, so a pre-upgrade edited file still gets the new entries). Every other section (ops, guards, detect, legacy, ...) is the owner's as written: a key the owner deleted there stays deleted. The trust hash of a filled file covers the filled values too."
-value = ["sources", "record"]
+value = ["sources", "record", "record_words"]
 
 # ---- texts --------------------------------------------------------------------------------------------------------------
 
@@ -419,6 +453,46 @@ value = "op {op}: not declared by harness {name}"
 doc = "An op the harness declares unavailable. Placeholders: {op}, {name}."
 value = "op {op}: harness {name} declares it unavailable"
 
+[harness.err_script_none]
+doc = "A check script asked to run an op while no harness serves the call (nothing ran)."
+value = "no harness serves this call"
+
+[harness.err_script_args]
+doc = "A check script's op arguments were not an object of text values. Placeholder: {op}."
+value = "op {op}: arguments must be an object of text values"
+
+[harness.err_script_budget]
+doc = "A check script spent its script.exec_max_calls host runs (ah.exec and ah.harness.run share them)."
+value = "no host runs left in this script call"
+
+[harness.err_script_deadline]
+doc = "The deadline of a script's op call was spent before a process could start."
+value = "the call's deadline is spent"
+
+[harness.err_script_stdin]
+doc = "A script's op call carries a body for stdin, which no script run takes. Placeholder: {bin}."
+value = "a script run of {bin} takes no stdin body"
+
+[harness.err_script_bin]
+doc = "A script named a CLI that is not an absolute path to an executable file named like the serving harness's declared CLI. Placeholders: {op}, {name}."
+value = "op {op}: only an executable file of the declared CLI of harness {name} may be named"
+
+[harness.err_script_sqlite]
+doc = "A script asked for an op that reads a SQLite source (no deadline, no byte cap): refused. Placeholder: {op}."
+value = "op {op}: a SQLite-backed op cannot run for a script"
+
+[harness.field_terminal_handle]
+doc = "The uniform identity field (ah.harness.identity) that holds the terminal handle of the caller's mailbox (the Orca terminal a count is read from)."
+value = "terminal_handle"
+
+[harness.err_script_version]
+doc = "A version-gated op a script asked for, whose host version check did not succeed (or is too old): refused. Placeholder: {op}."
+value = "op {op}: the host version could not be confirmed"
+
+[harness.err_script_incomplete]
+doc = "A script's op answered with output cut at the cap, or without the list its count is taken from: no answer. Placeholder: {op}."
+value = "op {op}: the host's answer is incomplete"
+
 [harness.err_inactive]
 doc = "A call to an inactive harness. Placeholder: {name}."
 value = "harness {name} is inactive"
@@ -434,6 +508,10 @@ value = "op {op}: output did not parse as {format}: {detail}; sample: {sample}"
 [harness.err_rows_not_list]
 doc = "A rows path whose field is present but is not a list. Placeholders: {path}, {key}."
 value = "`{path}`: `{key}` is present but is not a list"
+
+[harness.err_row_not_object]
+doc = "A strict mapping whose rows list holds an element that is not an object (null, a number, a string, a list). Placeholders: {path}."
+value = "`{path}`: every row must be an object"
 
 [harness.err_ok_not_bool]
 doc = "A strict mapping whose ok_when field is missing or is not a JSON boolean. Placeholders: {path}."
@@ -548,7 +626,7 @@ doc = "Exit status of `harness trust` that could not record."
 value = 1
 |AH-END
 |AH-ENTRY-0
-harness/devswarm.toml	9962	fc679599bb83c02941924e706c333cccd70abe4884477f1342169f0cce22faaa
+harness/devswarm.toml	10526	214aa97c2639666d1c78b0b99392ecd121141ef5e79e613e3b9772ee6bf15c6e
 # DevSwarm harness (T-119 #1106, plan .anti-hall/plans/harness-adapter.md §3). P2a SKELETON: every value is COPIED from today's
 # engine config (devswarm_act / devswarm_cli / devswarm_recon / devswarm_ingest / devswarm_gates / mesh_write /
 # agent_tracker.native_wake / roles / refresh [devswarm_compat.*]); the lifecycle (archive, delete, wake), read and wake
@@ -601,10 +679,15 @@ format = "version"
 cache_key = ["bin_path", "bin_mtime", "bin_size"]
 
 [record]
+# One table for the CLI rows (workspace list / info / create) and the app-database builder rows (sources.app_builders: a field
+# is the app's column name). lifecycle, is_primary and paused come from the derive script: no one column says them.
 id = "id"
 path = "worktreePath|path"
 branch = "branch|branchName"
+title = "label|title"
 parent = "sourceBranch|parentBranch"
+pr = "pullRequestId"                                  # the app's own pull request id (the pull_requests row), not a number
+lifecycle_derive = "logic/harness/devswarm-derive.js" # isActive / isHidden -> lifecycle (the snapshot's rule); builderType -> is_primary (null = unresolved, never a Primary)
 
 # ---------------- ops (argv = today's templates) ----------------
 
@@ -709,7 +792,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	13744	1386e5cadf5e30f4ed0813feae002b085fdaf5abb6fe836befc7461ea9ff7450
+harness/orca.toml	14878	de64a74dda376c881d3fbd910b9a9ca434681be2c5c77c0e7b22f76edc331562
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Experimental: Orca opt-in stays experimental until a non-spoofable Primary proof (#1141) and a hardened envelope decoder (#1144) land; together they gate default-on.
 # Ships INACTIVE (`active = false`); an owner opts in through the trusted override (live harness run: Orca 1.4.287, 2026-12-03).
@@ -733,7 +816,7 @@ state_subdir = "orca"
 
 [harness.bin]
 name = "orca"
-env_override = "ORCA_CLI_COMMAND"    # set in chats; DELETED in macOS/Linux terminals (SRC assembly.ts:304) -> PATH lookup
+env_override = "ORCA_CLI_COMMAND"    # ordinary ops only; role and identity lookups use known_locations
 known_locations = ["/Applications/Orca.app/Contents/Resources/bin/orca"]
 # The bin is a bash wrapper. hcguard must guard its RESOLVED path (§2.4). UNVERIFIED: real-binary path behind the wrapper.
 # LIVE: the bin works with a stripped env (env -i HOME PATH USER) and from a cwd outside Orca -> usable from the daemon.
@@ -764,11 +847,15 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller until a non-spoofable Primary proof exists (a human in a plain terminal keeps them).
 owner_agent_lock = true
-# The role and identity lookups run the trusted resolved CLI against the host: a caller's own CLI path or worktree id never answers its role.
+# Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
+# The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
+# The pinned file remains writable by the account. The bundle seal and Team ID are not verified (#1174).
+# Ignore these direct identity env sources as well. Worktree identity comes from self.workspace.
 lookup_ignore_env = ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID"]
 child_identity_field = "mesh_workspace_id"
 child_when_any = [
   { op = "self.workspace", field = "parentWorktreeId", nonnull = true },  # LIVE field (null on main)
+  { op = "self.workspace", field = "lineage.parentWorktreeId|parentWorktreeId", nonnull = true },  # a lineage-only row is a child; a null lineage falls back to parentWorktreeId (null on main), so main stays resolved
   # TODO(verify live): the real worker terminal-handle pattern is unverified (SRC-only). Until it is, ANY terminal-handle caller is a child (fail closed).
   { env = "ORCA_TERMINAL_HANDLE", nonblank = true },
 ]
@@ -787,14 +874,23 @@ version_argv = ["--version"]
 # The uniform workspace record (§4) comes from the worktree JSON (LIVE, 1.4.285).
 id        = "id"                 # "<repoId>::<path>"
 path      = "path"
-branch    = "branch"             # "refs/heads/<name>": strip the prefix in derive
+branch    = "branch"             # "refs/heads/<name>": the derive script strips the prefix (record_words.branch_prefix)
 title     = "displayName"
-parent    = "parentWorktreeId"
-is_primary = "isMainWorktree"    # UNVERIFIED: "primary" in anti-hall means the Primary SESSION, not the git main worktree; derive from [role] instead
+parent    = "parentWorktreeId"   # the derive script falls back to lineage.parentWorktreeId
 pr        = "linkedPR"
-# lifecycle: archived if isArchived or workspaceStatus == "completed"; otherwise active. No idle/paused source in the worktree JSON.
-# Agent state lives in `agent list` (.state working|done). Join on worktreeId in derive.
-lifecycle_derive = "logic/harness/orca-derive.js"   # UNVERIFIED: whether a derive file is needed or a [record] rule suffices
+# No is_primary mapping: isMainWorktree is the git main checkout, not the Primary SESSION. The derive script reads a parent as child
+# (parentWorktreeId, or lineage.parentWorktreeId), and [role] child_when_any reads the same two fields (its second condition falls back
+# from a null lineage to parentWorktreeId, so a main caller stays resolved): record and role agree on lineage. isMainWorktree with no
+# parent gives is_primary true, a protected-workspace flag and not a role or privilege proof until #1141; anything else is unresolved
+# (never a Primary).
+# A leftover is_primary mapping in an old owner copy is ignored by the engine whenever a derive script is named.
+# lifecycle: archived if isArchived or workspaceStatus is record_words.archived_status; otherwise active. No idle / paused source
+# in the worktree JSON (agent state lives in `agent list`).
+lifecycle_derive = "logic/harness/orca-derive.js"
+
+[record_words]
+archived_status = "completed"    # LIVE: `worktree set --workspace-status completed` leaves isArchived false
+branch_prefix   = "refs/heads/"
 
 # ---------------- ops ----------------
 # Envelope for every --json op except agent-context: {"id","ok","result",_meta} (LIVE).

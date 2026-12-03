@@ -51,7 +51,8 @@ fn context(tag: &str, c: &Case) -> String {
     }
     let transcript = home.join("t.jsonl");
     std::fs::write(&transcript, &c.transcript).unwrap();
-    let payload = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": c.prompt, "cwd": home.join("proj"), "transcript_path": transcript});
+    let payload =
+        json!({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": c.prompt, "cwd": home.join("proj"), "transcript_path": transcript});
     let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(["check", "task-tracker"])
         .env_clear()

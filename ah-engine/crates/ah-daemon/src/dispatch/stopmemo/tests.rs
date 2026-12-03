@@ -95,7 +95,10 @@ fn a_block_is_never_remembered() {
     let m = meta();
     let k = key(&m, &p);
     store(&m, &p, k, &quiet_answers());
-    let blocked = vec![("a".to_string(), Answer::Decided(crate::dispatch::combine::HookResult { id: "a".into(), code: Some(2), out: String::new(), err: "no\n".into() }, Vec::new()))];
+    let blocked = vec![(
+        "a".to_string(),
+        Answer::Decided(crate::dispatch::combine::HookResult { id: "a".into(), code: Some(2), out: String::new(), err: "no\n".into() }, Vec::new()),
+    )];
     store(&m, &p, k, &blocked);
     assert!(recall(&m, &p, k).is_none(), "a block forgets the entry, so a repeated block runs again");
 }

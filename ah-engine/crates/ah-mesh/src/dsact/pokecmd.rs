@@ -41,9 +41,11 @@ pub fn note_legacy(home: &Path, id: &str, fields: &[&str], now: i64) {
     }
     let file = devswarm_root(home).join(defaults::text("devswarm_act.legacy_command_log"));
     let kind = defaults::text("devswarm_act.legacy_command_event");
-    let seen = std::fs::read_to_string(&file).unwrap_or_default().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).any(|r| {
-        r.get("kind").and_then(Value::as_str) == Some(kind) && r.get("details").and_then(|d| d.get("id")).and_then(Value::as_str) == Some(id)
-    });
+    let seen = std::fs::read_to_string(&file)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .any(|r| r.get("kind").and_then(Value::as_str) == Some(kind) && r.get("details").and_then(|d| d.get("id")).and_then(Value::as_str) == Some(id));
     if !seen {
         append_line(&file, &json!({"ts": now, "kind": kind, "details": {"id": id, "fields": fields}}));
     }

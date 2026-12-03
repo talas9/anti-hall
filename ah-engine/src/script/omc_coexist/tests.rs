@@ -2,7 +2,7 @@
 
 use crate::checks::Verdict;
 use crate::reqenv::RequestEnv;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn home(tag: &str) -> String {
     let d = crate::tmpsweep::scratch("ah-omc-", tag); // removed when the test process exits
@@ -89,7 +89,11 @@ mod handover_redirect {
         std::fs::write(format!("{h}/.codex/config.toml"), "# oh-my-codex top-level settings (must be before any [table])\nmodel = \"x\"\n").unwrap();
         let (code, out) = run("edit-guard", "PreToolUse", write(&h, &file), &[]);
         assert_eq!(code, 0, "OMX on: its own hand-off folder is left alone: {out}");
-        assert_eq!(run("edit-guard", "PreToolUse", write(&h, &format!("{h}/.omx/handoffs/HANDOVER.md")), &[]).0, 2, "an ownerless HANDOVER*.md is still redirected");
+        assert_eq!(
+            run("edit-guard", "PreToolUse", write(&h, &format!("{h}/.omx/handoffs/HANDOVER.md")), &[]).0,
+            2,
+            "an ownerless HANDOVER*.md is still redirected"
+        );
     }
 
     /// The Bash route: a heredoc into `.omc/handoffs/` is no notes write any more.
@@ -280,7 +284,11 @@ mod usage_source {
     fn the_statusline_snapshot_is_a_usage_source() {
         let now = crate::checks::taskkit::time::now_ms();
         let snap = |h: &str| {
-            std::fs::write(format!("{h}/.anti-hall/usage-statusline.json"), json!({"timestamp": now, "source": "statusline", "data": {"weeklyPercent": 90}}).to_string()).unwrap();
+            std::fs::write(
+                format!("{h}/.anti-hall/usage-statusline.json"),
+                json!({"timestamp": now, "source": "statusline", "data": {"weeklyPercent": 90}}).to_string(),
+            )
+            .unwrap();
         };
         let auto = home("usage-auto");
         omc_cache(&auto, 2 * 86_400_000, 10);

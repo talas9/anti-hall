@@ -164,7 +164,14 @@ pub fn parse(f: &File, p: &Parse, stdout: &str) -> Result<Parsed, String> {
                 return Err(defaults::render("harness.err_ok_not_bool", &[("path", &k)]));
             }
             let rows = match p.rows.as_deref() {
-                Some(r) if p.strict_rows => at_checked(&doc, r)?,
+                Some(r) if p.strict_rows => {
+                    let rows = at_checked(&doc, r)?;
+                    // a strict row is an object: `[null]` or a scalar is a malformed answer, never an all-null message
+                    if rows.iter().any(|row| !row.is_object()) {
+                        return Err(defaults::render("harness.err_row_not_object", &[("path", &r)]));
+                    }
+                    rows
+                }
                 Some(r) => at(&doc, r),
                 None => Vec::new(),
             };
@@ -186,7 +193,9 @@ pub fn parse(f: &File, p: &Parse, stdout: &str) -> Result<Parsed, String> {
             let names: Vec<&str> = re.capture_names().flatten().collect();
             let rows: Vec<Value> = re
                 .captures_iter(stdout)
-                .map(|c| Value::Object(names.iter().map(|n| (n.to_string(), c.name(n).map_or(Value::Null, |m| Value::String(m.as_str().to_string())))).collect()))
+                .map(|c| {
+                    Value::Object(names.iter().map(|n| (n.to_string(), c.name(n).map_or(Value::Null, |m| Value::String(m.as_str().to_string())))).collect())
+                })
                 .collect();
             Ok(finish(f, p, Value::Array(rows.clone()), rows))
         }
@@ -217,7 +226,8 @@ mod tests {
     fn a_present_non_list_rows_field_is_malformed_while_missing_or_empty_is_an_empty_answer() {
         crate::defaults::init().unwrap();
         let json: Parse = toml::from_str("format = \"json\"\nstrict_rows = true\nrows = \"result.messages[]\"").unwrap();
-        for bad in [r#"{"result":{"messages":{"id":1}}}"#, r#"{"result":{"messages":"x"}}"#, r#"{"result":{"messages":3}}"#, r#"{"result":{"messages":null}}"#] {
+        for bad in [r#"{"result":{"messages":{"id":1}}}"#, r#"{"result":{"messages":"x"}}"#, r#"{"result":{"messages":3}}"#, r#"{"result":{"messages":null}}"#]
+        {
             assert!(parse(&file(), &json, bad).is_err(), "{bad}");
         }
         for empty in [r#"{"result":{"messages":[]}}"#, r#"{"result":{}}"#, r#"{}"#] {
@@ -227,10 +237,33 @@ mod tests {
     }
 
     #[test]
+    fn a_strict_mapping_refuses_a_non_object_row_while_lenient_keeps_it() {
+        crate::defaults::init().unwrap();
+        let strict: Parse = toml::from_str("format = \"json\"\nstrict_rows = true\nrows = \"result.messages[]\"").unwrap();
+        for bad in [
+            r#"{"result":{"messages":[null]}}"#,
+            r#"{"result":{"messages":[1]}}"#,
+            r#"{"result":{"messages":["x"]}}"#,
+            r#"{"result":{"messages":[{"id":1},null]}}"#,
+            r#"{"result":{"messages":[[]]}}"#,
+        ] {
+            assert!(parse(&file(), &strict, bad).is_err(), "{bad}");
+        }
+        let lenient: Parse = toml::from_str("format = \"json\"\nrows = \"result.messages[]\"").unwrap();
+        assert_eq!(parse(&file(), &lenient, r#"{"result":{"messages":[null]}}"#).unwrap().rows.len(), 1);
+    }
+
+    #[test]
     fn a_strict_mapping_needs_ok_to_be_a_real_json_boolean() {
         crate::defaults::init().unwrap();
         let strict: Parse = toml::from_str("format = \"json\"\nok_when = \"ok\"\nstrict_rows = true\nrows = \"result.messages[]\"").unwrap();
-        for bad in [r#"{"ok":"false","result":{"messages":[{"id":1}]}}"#, r#"{"ok":"true","result":{"messages":[{"id":1}]}}"#, r#"{"ok":1,"result":{"messages":[{"id":1}]}}"#, r#"{"ok":null,"result":{"messages":[{"id":1}]}}"#, r#"{"result":{"messages":[{"id":1}]}}"#] {
+        for bad in [
+            r#"{"ok":"false","result":{"messages":[{"id":1}]}}"#,
+            r#"{"ok":"true","result":{"messages":[{"id":1}]}}"#,
+            r#"{"ok":1,"result":{"messages":[{"id":1}]}}"#,
+            r#"{"ok":null,"result":{"messages":[{"id":1}]}}"#,
+            r#"{"result":{"messages":[{"id":1}]}}"#,
+        ] {
             assert!(parse(&file(), &strict, bad).is_err(), "{bad}");
         }
         let t = parse(&file(), &strict, r#"{"ok":true,"result":{"messages":[{"id":1}]}}"#).unwrap();

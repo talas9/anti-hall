@@ -13,6 +13,7 @@ const ORDER: &str = "the owner broadcast to every workspace";
 struct Child {
     dir: PathBuf,
     repo: PathBuf,
+    plugin: PathBuf,
     /// The child's own linked worktree of `repo` (the Primary is `repo` itself).
     child: PathBuf,
 }
@@ -32,12 +33,33 @@ impl Child {
         git(&["commit", "-q", "--allow-empty", "-m", "init"]);
         let child = dir.join("child");
         git(&["worktree", "add", "-q", child.to_str().unwrap(), "-b", "feat/x"]);
-        Child { dir, repo, child }
+        let plugin = dir.join("plugin");
+        copy_plugin(&crate::common::plugin_root(), &plugin);
+        let fixture = Child { dir, repo, plugin, child };
+        fixture.agent_matchers("anti-hall-owner-broadcast-fixture-agent");
+        fixture
+    }
+
+    /// Keep real Claude/Codex runners outside the fixture's agent identities. Only the scratch copy changes.
+    fn agent_matchers(&self, name: &str) {
+        let file = self.plugin.join("engine/defaults/mesh_identity.toml");
+        let mut config = std::fs::read_to_string(&file).unwrap();
+        for (key, value) in [
+            ("agent_ancestor_names", format!("[{}]", serde_json::to_string(name).unwrap())),
+            ("agent_ancestor_path_patterns", r#"["/anti-hall-owner-broadcast-fixture-agent/"]"#.into()),
+            ("agent_ancestor_signing_ids", r#"{ FIXTURE = ["fixture.agent"] }"#.into()),
+        ] {
+            let section = config.find(&format!("[mesh_identity.{key}]\n")).unwrap();
+            let start = section + config[section..].find("\nvalue = ").unwrap() + 1;
+            let end = start + config[start..].find('\n').unwrap();
+            config.replace_range(start..end, &format!("value = {value}"));
+        }
+        std::fs::write(file, config).unwrap();
     }
 
     fn base(&self, c: &mut Command) {
         c.env_clear()
-            .env("AH_ENGINE_PLUGIN_ROOT", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
+            .env("AH_ENGINE_PLUGIN_ROOT", &self.plugin)
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", &self.dir)
             .env("AH_ENGINE_DIR", self.dir.join(".anti-hall/ah-engine"));
@@ -117,7 +139,10 @@ impl Child {
         std::fs::write(&t, "").unwrap();
         let details = self.dir.join(".anti-hall/block-details/devswarm-parent-gate-session.md");
         ah_engine::discard::harmless(std::fs::remove_file(&details));
-        let out = self.primary_check("devswarm-parent-gate", serde_json::json!({"hook_event_name":"Stop","session_id":"p1","cwd":self.repo,"transcript_path":t,"stop_hook_active":false}));
+        let out = self.primary_check(
+            "devswarm-parent-gate",
+            serde_json::json!({"hook_event_name":"Stop","session_id":"p1","cwd":self.repo,"transcript_path":t,"stop_hook_active":false}),
+        );
         format!("{out}{}", std::fs::read_to_string(&details).unwrap_or_default())
     }
 
@@ -164,6 +189,35 @@ impl Child {
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(self.dir.join("t.jsonl")).unwrap();
         writeln!(f, "{line}").unwrap();
     }
+}
+
+fn copy_plugin(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let dest = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_plugin(&entry.path(), &dest);
+        } else {
+            std::fs::copy(entry.path(), dest).unwrap();
+        }
+    }
+}
+
+/// A matched parent denies the owner identity even with all agent environment markers cleared.
+#[test]
+fn a_matched_agent_ancestor_cannot_send_as_admin() {
+    let c = Child::new("agent-refused");
+    let runner = std::env::current_exe().unwrap();
+    c.agent_matchers(runner.file_name().unwrap().to_str().unwrap());
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    command.args(["mesh", "send", "--as", "admin", "--broadcast", "--message", "refused owner impersonation"]).current_dir(&c.repo);
+    c.base(&mut command);
+    let out = command.output().unwrap();
+    let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{result}");
+    assert_eq!(result["ok"], false);
+    assert_eq!(result["error"], ah_engine::defaults::render("mesh_identity.msg_agent_refused", &[("name", &"admin")]));
 }
 
 impl Drop for Child {

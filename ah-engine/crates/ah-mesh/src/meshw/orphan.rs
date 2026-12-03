@@ -112,6 +112,22 @@ fn mtime(p: &Path) -> Option<std::time::SystemTime> {
 
 impl<'a> Classifier<'a> {
     /// `worktrees`: the worktree path of every registry row that names one. Without a store the forwarded-drained proof is not made.
+    /// The environment and cwd are the CALLER's (`inv`, the request's when a script host reached it), never the daemon's own.
+    pub(crate) fn for_caller(home: &Path, inv: &Inv, worktrees: Vec<String>) -> Classifier<'a> {
+        let inv = Inv {
+            home: home.to_path_buf(),
+            write_home: home.to_path_buf(),
+            env: inv.env.clone(),
+            cwd: inv.cwd.clone(),
+            now: crate::meshw::common::now_ms(),
+            stdin: None,
+            store_override: None,
+        };
+        Classifier { home: home.to_path_buf(), inv, worktrees, store: None, index: None, families: None, registry: None, survivors: HashMap::new() }
+    }
+
+    /// The tests' classifier, built from the test process's own environment.
+    #[cfg(test)]
     pub(crate) fn new(home: &Path, worktrees: Vec<String>) -> Classifier<'a> {
         let env: ident::Env = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect();
         let cwd = std::env::current_dir().ok().and_then(|c| c.to_str().map(str::to_string)).unwrap_or_default();
@@ -120,7 +136,7 @@ impl<'a> Classifier<'a> {
         Classifier { home: home.to_path_buf(), inv, worktrees, store: None, index: None, families: None, registry: None, survivors: HashMap::new() }
     }
 
-    /// [`Classifier::new`] with the store of the projection and its invocation: the forwarded-drained proof is made too.
+    /// [`Classifier::for_caller`] with the store of the projection and its invocation: the forwarded-drained proof is made too.
     #[cfg(test)] // only the tests build a classifier with a store
     pub(crate) fn with_store(inv: &Inv, store: &'a MeshStore, worktrees: Vec<String>) -> Classifier<'a> {
         Classifier {
@@ -388,6 +404,28 @@ mod tests {
         assert_eq!(class(&h, "w1"), Class::Stranded, "7 and \"7\" are one session: the leftover descriptor of the archived workspace");
         put(&h, AR, "w1", r#"{"sessionId":[7]}"#);
         assert_eq!(class(&h, "w1"), Class::Stranded, "String([7]) is \"7\"");
+    }
+
+    #[test]
+    fn for_caller_uses_the_callers_env_and_cwd_not_the_daemons() {
+        let h = home("caller");
+        let cwd = h.join("callercwd");
+        std::fs::create_dir_all(cwd.join("rel")).unwrap();
+        let inv = Inv {
+            home: h.clone(),
+            write_home: h.clone(),
+            env: [("AH_ORPHAN_CALLER_ONLY".to_string(), "1".to_string())].into(),
+            cwd: cwd.to_string_lossy().into_owned(),
+            now: 1,
+            stdin: None,
+            store_override: None,
+        };
+        let c = Classifier::for_caller(&h, &inv, vec![]);
+        assert_eq!(c.inv.env.get("AH_ORPHAN_CALLER_ONLY").map(String::as_str), Some("1"));
+        assert_eq!(c.inv.env.len(), 1, "no daemon variable leaks in");
+        // a relative worktree resolves against the caller's cwd (it exists there); the daemon's cwd has no such directory
+        assert_eq!(c.real_or_raw("rel"), cwd.join("rel").canonicalize().unwrap().to_string_lossy());
+        assert_eq!(Classifier::new(&h, vec![]).real_or_raw("rel"), "rel", "the process cwd is not the caller's");
     }
 
     #[test]

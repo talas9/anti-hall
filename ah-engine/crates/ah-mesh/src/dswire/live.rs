@@ -28,7 +28,8 @@ pub struct RtLive<'a> {
     pub now: i64,
 }
 
-fn is_primary(b: &AppBuilder) -> bool {
+/// Whether the reader treats builder `b` as a Primary (an unknown type reads as one, so it is never archived or deleted).
+pub fn is_primary(b: &AppBuilder) -> bool {
     // Node falls back to a checkout identity probe when the column is absent; the engine does not port it, so an unknown type
     // reads as primary (never archived, never deleted)
     b.builder_type.as_deref().map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty()).is_none_or(|t| t == "primary")
@@ -178,8 +179,10 @@ impl RtLive<'_> {
     fn nudge_facts(&self, id: &str) -> Option<Value> {
         let desc: Desc = facts::descriptors(&self.home).into_iter().find(|d| d.id == id)?;
         let keys = defaults::raw("devswarm_wire.desc_keys");
-        let legacy: Vec<&str> =
-            [(desc.nudge.is_some(), keys.str_field("nudge")), (desc.escalate.is_some(), keys.str_field("escalate"))].into_iter().filter_map(|(on, k)| on.then_some(k)).collect();
+        let legacy: Vec<&str> = [(desc.nudge.is_some(), keys.str_field("nudge")), (desc.escalate.is_some(), keys.str_field("escalate"))]
+            .into_iter()
+            .filter_map(|(on, k)| on.then_some(k))
+            .collect();
         crate::dsact::pokecmd::note_legacy(&self.home, id, &legacy, self.now);
         let nudge = desc.nudge.as_ref().and_then(|_| crate::dsact::pokecmd::poke_argv(id));
         let escalate: Option<Vec<String>> = None;

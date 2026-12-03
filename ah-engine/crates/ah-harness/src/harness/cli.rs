@@ -25,7 +25,15 @@ fn status(reg: &Registry, env: &EnvMap, json_out: bool) -> i32 {
         let state = defaults::text("harness.state_loaded");
         lines.push(defaults::render(
             "harness.status_line",
-            &[("name", &h.name), ("state", &state), ("layer", &h.layer.code()), ("active", &h.file.harness.active), ("trusted", &trusted), ("detected", &detected), ("bin", &bin)],
+            &[
+                ("name", &h.name),
+                ("state", &state),
+                ("layer", &h.layer.code()),
+                ("active", &h.file.harness.active),
+                ("trusted", &trusted),
+                ("detected", &detected),
+                ("bin", &bin),
+            ],
         ));
         rows.push(json!({"name": h.name, "state": state, "layer": h.layer.code(), "active": h.file.harness.active, "trusted": trusted, "detected": detected, "bin": bin, "sha256": h.sha256}));
     }
@@ -48,7 +56,10 @@ fn ops(table: &Table, json_out: bool) -> i32 {
         .iter()
         .map(|(op, r)| {
             let class = json!(r.class).as_str().unwrap_or_default().to_string();
-            defaults::render("harness.ops_line", &[("op", op), ("class", &class), ("auto", &r.auto.join(",")), ("passthrough", &r.passthrough), ("target", &r.target)])
+            defaults::render(
+                "harness.ops_line",
+                &[("op", op), ("class", &class), ("auto", &r.auto.join(",")), ("passthrough", &r.passthrough), ("target", &r.target)],
+            )
         })
         .collect();
     print(json_out, &lines.join("\n"), &json!({"ops": table.ops, "deny_argv": table.deny}));

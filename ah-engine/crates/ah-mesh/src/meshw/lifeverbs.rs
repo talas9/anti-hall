@@ -979,10 +979,7 @@ pub fn register_primary(inv: &Inv, a: &Args) -> R<Answer> {
     let name = |k: &str| defaults::text(k);
     // a Primary seat is never adopted on a guess: a harness that could not resolve the caller's role refuses it, --force included
     if ident::caller_role_unresolved(&inv.env) {
-        return Ok(fail_with(&[
-            ("reason", s(name("devswarm_cli.reason_role_unresolved"))),
-            ("error", s(name("devswarm_cli.msg_regprim_unresolved"))),
-        ]));
+        return Ok(fail_with(&[("reason", s(name("devswarm_cli.reason_role_unresolved"))), ("error", s(name("devswarm_cli.msg_regprim_unresolved")))]));
     }
     let f = reg_flags(a);
     let force = a.has(name("devswarm_cli.flag_force"));

@@ -19,9 +19,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report, and E2 exempts tests
 #![allow(clippy::panic, clippy::unreachable)] // integration tests: a panic is the failure report; production crates deny these in Cargo.toml
 
+use crate::common::srcroots;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use crate::common::srcroots;
 
 fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {

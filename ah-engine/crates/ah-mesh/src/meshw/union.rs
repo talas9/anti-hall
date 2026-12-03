@@ -78,7 +78,13 @@ pub fn provenance_of(st: &crate::checks::git::util::Settings) -> bool {
 /// [`provenance_of`] for a read no request drives (the engine's own reconcile, live and wake probes): the settings file under `home`
 /// and this process's environment, which are that read's own settings.
 pub fn provenance_of_process(home: &Path) -> bool {
-    let env: HashMap<String, String> = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect();
+    provenance_with(home, &crate::reqenv::RequestEnv::capture())
+}
+
+/// [`provenance_of_process`] over a given capture: the allowlisted environment (the setting's own variable
+/// `ANTIHALL_DEVSWARM_NOISE_PROVENANCE` and the plugin root are on `request_env.allow`).
+fn provenance_with(home: &Path, captured: &crate::reqenv::RequestEnv) -> bool {
+    let env = captured.to_map();
     provenance_of(&crate::checks::git::util::Settings { home: home.to_string_lossy().into_owned(), env })
 }
 
@@ -97,10 +103,8 @@ pub fn is_wake_row(row: &Value) -> bool {
     let prefixed = row.get("body").and_then(Value::as_str).is_some_and(|b| b.starts_with(defaults::text("agent_tracker.wake_prefix")));
     // a row the engine itself sent under its identity carries an mtype like any `mesh send`, but its STORED kind says who sent it
     // (never the sender's name): a proxy's wake prompt is a wake row, not mail (GH #845 phase 2)
-    let from_engine = row[defaults::text("mesh_identity.row_kind_field")]
-        .as_str()
-        .and_then(crate::meshw::senders::by_kind)
-        .is_some_and(|d| d.on_behalf_of.is_some());
+    let from_engine =
+        row[defaults::text("mesh_identity.row_kind_field")].as_str().and_then(crate::meshw::senders::by_kind).is_some_and(|d| d.on_behalf_of.is_some());
     prefixed && (row.get("mtype").is_none_or(Value::is_null) || from_engine)
 }
 
@@ -586,6 +590,26 @@ mod tests {
         let c = std::ffi::CString::new(p.to_string_lossy().as_bytes()).unwrap();
         // SAFETY: `c` is a NUL-terminated path that outlives the call; mkfifo only creates the node.
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0, "mkfifo");
+    }
+
+    #[test]
+    fn the_noise_provenance_variable_survives_the_request_env_capture_into_the_process_provenance() {
+        let dir = scratch("provenv");
+        let var = "ANTIHALL_DEVSWARM_NOISE_PROVENANCE";
+        let cap = |v: &str| crate::reqenv::RequestEnv::capture_from([("HOME".into(), "/h".into()), (var.into(), v.into())]);
+        let off = provenance_with(&dir, &cap("false"));
+        let on = provenance_with(&dir, &cap("true"));
+        assert!(!off, "the variable set to false survives RequestEnv::capture_from into the setting");
+        assert!(on, "and set to true it reads as on");
+    }
+
+    #[test]
+    fn the_process_provenance_reads_the_settings_file_under_the_home() {
+        let dir = scratch("prov");
+        assert!(provenance_of_process(&dir), "no settings file: the default is on");
+        std::fs::create_dir_all(dir.join(".anti-hall")).unwrap();
+        std::fs::write(dir.join(".anti-hall/settings.json"), r#"{"devswarm":{"noiseProvenance":false}}"#).unwrap();
+        assert!(!provenance_of_process(&dir), "the file's off reads as off");
     }
 
     #[test]

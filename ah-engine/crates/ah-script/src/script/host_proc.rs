@@ -285,14 +285,16 @@ pub fn proc_ages(pids_json: &str) -> rquickjs::Result<String> {
 /// `parseLaunchctlListOutput(stdout)`: the pids the service manager owns.
 fn parse_launchctl(out: &str) -> Option<Vec<f64>> {
     let header = re_of("hostproc.service_header_re", true)?;
-    Some(out.split('\n')
-        .map(js_trim)
-        .filter(|t| !t.is_empty() && !header.is_match(t))
-        .filter_map(|t| {
-            let n = number_of_str(t.split(is_js_space).next().unwrap_or(""));
-            (n.is_finite() && n > 0.0).then_some(n)
-        })
-        .collect())
+    Some(
+        out.split('\n')
+            .map(js_trim)
+            .filter(|t| !t.is_empty() && !header.is_match(t))
+            .filter_map(|t| {
+                let n = number_of_str(t.split(is_js_space).next().unwrap_or(""));
+                (n.is_finite() && n > 0.0).then_some(n)
+            })
+            .collect(),
+    )
 }
 
 /// `procManaged(pids)`: see the module table.

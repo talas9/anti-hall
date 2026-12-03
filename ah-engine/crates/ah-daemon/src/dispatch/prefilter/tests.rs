@@ -279,7 +279,6 @@ fn both_hosts_run_the_git_check_on_bash_pretooluse() {
 
 use crate::dispatch::combine::HookResult;
 
-
 /// Measurement over a recorded corpus of real Bash calls (a JSON array of command strings named by `AH_PREFILTER_CORPUS`, at most
 /// `AH_PREFILTER_SAMPLE` of them): the share the prefilter passes, a git-check run on every passed one (each must be a quiet allow:
 /// real-traffic parity), and the git entry's thread CPU per call with and without the prefilter. Ignored by default.
@@ -302,7 +301,12 @@ fn measure_prefilter_over_a_recorded_corpus() {
         let pass = why.is_none();
         *reasons.entry(why.unwrap_or("pass")).or_insert(0usize) += 1;
         if let Some(w) = why.filter(|w| *w == "lead" || *w == "cmd") {
-            let lead = c.split([';', '&', '|']).flat_map(|el| el.split_whitespace().next()).find(|l| !["cd", "ls", "cat", "grep", "head", "tail", "echo", "wc", "git"].contains(l)).unwrap_or("").to_string();
+            let lead = c
+                .split([';', '&', '|'])
+                .flat_map(|el| el.split_whitespace().next())
+                .find(|l| !["cd", "ls", "cat", "grep", "head", "tail", "echo", "wc", "git"].contains(l))
+                .unwrap_or("")
+                .to_string();
             *leads_off.entry(format!("{w}:{lead}")).or_insert(0usize) += 1;
         }
         let t1 = crate::limits::thread_cpu_us();
@@ -343,7 +347,6 @@ fn measure_prefilter_over_a_recorded_corpus() {
     }
     assert!(disagree.is_empty(), "the prefilter passed calls the git check spoke on: {disagree:?}");
 }
-
 
 #[test]
 fn an_incomplete_request_environment_runs_the_check() {

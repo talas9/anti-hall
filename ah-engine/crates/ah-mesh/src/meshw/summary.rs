@@ -1020,7 +1020,10 @@ pub fn compute(st: &MeshStore, inv: &Inv, _touched: Option<&str>) -> R<OVal> {
                 }
                 let mut body: String = r.body.chars().take(body_max).collect();
                 if r.body.chars().count() > body_max {
-                    body.push_str(&defaults::render("mesh_write.owner_bc_truncated", &[("seq", &r.store_seq.map_or(String::new(), |q| (q as i64).to_string()))]));
+                    body.push_str(&defaults::render(
+                        "mesh_write.owner_bc_truncated",
+                        &[("seq", &r.store_seq.map_or(String::new(), |q| (q as i64).to_string()))],
+                    ));
                 }
                 owner_bc.push(OVal::Obj(vec![
                     ("from".into(), s_or_null(r.sender.as_deref())),
@@ -1153,10 +1156,15 @@ pub fn compute(st: &MeshStore, inv: &Inv, _touched: Option<&str>) -> R<OVal> {
     // forwarded-drained, owner-held, plain). The archive gate's liveness proof and the forwarded-drained proof stay with Node.
     let candidates: Vec<String> = st.reader().workspace_ids();
     let (mut orphans, mut stranded, mut held_out): (Vec<OVal>, Vec<OVal>, Vec<OVal>) = (Vec::new(), Vec::new(), Vec::new());
-    let mut sorter = crate::meshw::orphan::Classifier::new(home, rows.iter().filter_map(|r| r.worktree_path.clone()).filter(|w| !w.is_empty()).collect());
+    let mut sorter =
+        crate::meshw::orphan::Classifier::for_caller(home, inv, rows.iter().filter_map(|r| r.worktree_path.clone()).filter(|w| !w.is_empty()).collect());
     for id in &candidates {
         // a declared human identity (the owner's `admin` mailbox) is read in the owner's room, never by a workspace
-        if id == bpart || registry_ids.contains(id) || !is_safe_id(id) || crate::meshw::senders::declared(id).is_some_and(|d| d.kind == defaults::text("mesh_identity.kind_human")) {
+        if id == bpart
+            || registry_ids.contains(id)
+            || !is_safe_id(id)
+            || crate::meshw::senders::declared(id).is_some_and(|d| d.kind == defaults::text("mesh_identity.kind_human"))
+        {
             continue;
         }
         let total = st.reader().message_count(id).unwrap_or_else(|e| soft("count", e)) as f64;
@@ -1452,7 +1460,14 @@ mod tests {
         let dir = scratch("longbc");
         let st = MeshStore::open(&dir.join(defaults::text("mesh_write.store_file"))).unwrap();
         for id in ["X", "Y"] {
-            let row = RegistryRow { id: id.into(), worktree_path: Some(format!("/w/{id}")), session_id: None, inbox_path: None, cursor_path: None, nudge_command: None };
+            let row = RegistryRow {
+                id: id.into(),
+                worktree_path: Some(format!("/w/{id}")),
+                session_id: None,
+                inbox_path: None,
+                cursor_path: None,
+                nudge_command: None,
+            };
             st.upsert_registry(&row, 1, |a, b| a == b).unwrap();
         }
         for i in 0..200i64 {

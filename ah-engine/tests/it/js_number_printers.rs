@@ -3,8 +3,6 @@
 //! halfway ties where two shortest candidates are equally close), and fails when a new ad-hoc f64 formatter appears.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-
-
 /// A second `String(number)` implementation (a `{:e}` digit-layout routine) or a bare float `Display` in a byte-compat
 /// path would reintroduce the halfway-tie bug. Only `jsport/num.rs` may format a double's digits.
 #[test]

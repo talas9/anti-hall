@@ -42,6 +42,7 @@ fn classify(v: Option<Verdict>) -> Got {
 /// Run the named check on a payload the way the dispatcher would, with `env` as the request's environment.
 pub(super) fn evaluate(name: &str, payload: &Value, env: BTreeMap<String, String>) -> Option<Got> {
     let check = checks::get(name)?;
+    crate::script::set_call(payload);
     let null = Value::Null;
     let subject = Subject {
         event: payload.get("hook_event_name").and_then(Value::as_str).unwrap_or(defaults::text("doctor.default_event")),

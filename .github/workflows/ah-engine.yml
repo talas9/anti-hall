@@ -6,11 +6,14 @@ name: ah-engine
 # entries so they can return. Non-product plumbing (`changes`, `nightly-report`, `supply-chain`, `plugin-validate`, `tests-passed`)
 # stays on ubuntu runners: it builds and tests nothing of the product's platform behaviour.
 # The one CI workflow of the repository (the old test.yml stub and no-node.yml are folded in). Two tiers:
-# - the QUICK gate (a push to engine-proto, a pull request into dev): `fmt`, `lint` (clippy) and `quick` (the `quick` nextest
-#   profile of ah-engine/.config/nextest.toml on one macOS job, built with the ci-test profile). Target: a few minutes, with a warm cache;
-# - the FULL pack (a pull request into main, a push to main or dev, or a version tag, the nightly schedule, a manual dispatch, or a pull
+# MINIMUM TEST SET (owner decision 2026-12-03): no nightly or weekly schedule, no engine-proto trigger, and no run on a push to dev (the pull request already ran the quick tier). The schedule-guarded conditions below are kept but can never be true now (harmless).
+# - the QUICK gate (a pull request into dev): `fmt`, `lint` (clippy) and `quick` (the `quick` nextest
+#   profile of ah-engine/.config/nextest.toml on macOS, built with the ci-test profile). `select` (.github/scripts/quick-select.sh) decides
+#   from the changed paths whether tests run: a docs-only or workflow-only change runs none, anything else runs the root package's quick
+#   set split over three hash partitions. Target: under 10 minutes, with a warm cache;
+# - the FULL pack (a pull request into main, a push to main, a version tag, a manual dispatch, or a pull
 #   request into dev carrying the label `full-ci`): fmt, the thin client, the `ci` profile gate on macOS Apple silicon (Linux: dispatch or tag only; the
-#   `nightly` profile on the schedule, a dispatch and a tag), the no-Node harness, doc-check, and the supply-chain audit.
+#   `nightly` profile on a dispatch and a tag), the no-Node harness, doc-check, and the supply-chain audit.
 # A pull request that changes only docs (`docs/**` and `*.md` outside ah-engine/, plugins/ and .github/, except docs/AH-ENGINE.md and
 # docs/DEVELOPMENT.md, which tests read) skips every Rust job. Because the paths are decided by the `changes` job and not by a
 # workflow-level `paths:` filter, the workflow always starts and `tests-passed` (the required check of the dev and main rulesets)
@@ -19,13 +22,10 @@ name: ah-engine
 # succeeded: a job skipped by mistake does not count as a pass.
 on:
   push:
-    branches: [engine-proto, dev, main]
+    branches: [main]
     tags: ['v*']
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  schedule:
-    - cron: '17 3 * * *' # nightly: the full suite (macOS Apple silicon)
-    - cron: '47 4 * * 1' # weekly: the full doc-check (macOS Apple silicon)
   workflow_dispatch:
 
 permissions:
@@ -66,8 +66,8 @@ jobs:
           set -eu
           code=true; full=false; devdocs=false
           case "$EVENT" in
-            schedule|workflow_dispatch) full=true ;;
-            push) case "$REF" in refs/heads/main|refs/heads/dev|refs/tags/*) full=true ;; esac ;;
+            workflow_dispatch) full=true ;;
+            push) case "$REF" in refs/heads/main|refs/tags/*) full=true ;; esac ;;
             pull_request)
               [ "$BASE" = main ] && full=true
               # current labels, not the event payload: a re-run after adding `full-ci` sees it
@@ -86,6 +86,50 @@ jobs:
           esac
           echo "code=$code full=$full devdocs=$devdocs"
           { echo "code=$code"; echo "full=$full"; echo "devdocs=$devdocs"; } >> "$GITHUB_OUTPUT"
+
+  # Quick tier only: decides which tests the pull request can break (what a change selects: .github/scripts/quick-select.sh). Outputs:
+  # run (any test job at all), filter (the nextest filterset: the root package), parts (the partitions of the matrix).
+  select:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.s.outputs.run }}
+      filter: ${{ steps.s.outputs.filter }}
+      parts: ${{ steps.s.outputs.parts }}
+      reason: ${{ steps.s.outputs.reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain
+        working-directory: ah-engine
+        run: rustup show active-toolchain || rustup toolchain install --profile minimal
+      - id: s
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # the changed paths of the pull request (both names of a rename), the same list the `changes` job reads
+          gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)' > changed.txt
+          echo "changed files: $(wc -l < changed.txt)"
+          # pipefail: a failing script fails this step even through tee
+          .github/scripts/quick-select.sh changed.txt | tee sel.txt
+          run=$(sed -n 's/^run=//p' sel.txt); filter=$(sed -n 's/^filter=//p' sel.txt); reason=$(sed -n 's/^reason=//p' sel.txt)
+          case "$run" in true|false) ;; *) echo "select: no run=true|false from quick-select.sh" >&2; exit 1 ;; esac
+          if [ "$run" = true ]; then
+            [ -n "$filter" ] || { echo "select: run=true with an empty filter" >&2; exit 1; }
+            parts='["1/3","2/3","3/3"]'
+          else
+            parts='[]'
+          fi
+          { echo "run=$run"; echo "filter=$filter"; echo "parts=$parts"; echo "reason=$reason"; } >> "$GITHUB_OUTPUT"
+          { echo "quick tier: run=$run parts=$parts"; echo "reason: $reason"; echo "filter: \`$filter\`"; } >> "$GITHUB_STEP_SUMMARY"
 
   fmt:
     needs: changes
@@ -125,12 +169,19 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/engine-proto' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
       - run: cargo clippy --locked --all-targets -- -D warnings
 
-  # Quick tier only: the deterministic unit / invariant / golden tests (nextest profile `quick`) on one macOS (Apple silicon) job.
+  # Quick tier only: the deterministic unit / invariant / golden tests (nextest profile `quick`) on macOS (Apple silicon): the root package's
+  # set (lib, test binaries and `it`), split over three hash partitions, unless only docs or workflow files changed.
+  # Every partition restores the same rust-cache entry (the key of the full pack's `rust` job, which a push to main saves), so each builds only
+  # what changed on top of it. A pull request that changes only docs or workflow files runs no test job (fmt and lint still run).
   quick:
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full != 'true'
+    needs: [changes, select]
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full != 'true' && needs.select.outputs.run == 'true'
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.select.outputs.parts) }}
     defaults:
       run:
         working-directory: ah-engine
@@ -151,6 +202,7 @@ jobs:
           workspaces: |
             ah-engine
             ah-launcher
+          shared-key: engine-${{ runner.os }}
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/engine-proto' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
       - name: Cache result
@@ -166,13 +218,15 @@ jobs:
           start=$(date +%s)
           cargo nextest run --cargo-profile ci-test --profile quick --no-run
           echo "test build: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Run the quick pack
-        run: cargo nextest run --cargo-profile ci-test --profile quick
+      - name: Run the quick pack (partition ${{ matrix.part }})
+        env:
+          FILTER: ${{ needs.select.outputs.filter }}
+        run: cargo nextest run --cargo-profile ci-test --profile quick -E "$FILTER" --partition hash:${{ matrix.part }}
       - name: Upload generated reference on mismatch
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ah-engine-generated-reference-quick
+          name: ah-engine-generated-reference-quick-${{ strategy.job-index }}
           path: ${{ runner.temp }}/ah-engine-generated-reference.md
           retention-days: 7
           if-no-files-found: ignore
@@ -524,7 +578,7 @@ jobs:
   # aggregate of the legs that exist, so tests-passed needs no per-OS condition and never waits for an absent Linux leg.
   tests-passed:
     name: tests-passed
-    needs: [changes, fmt, lint, quick, launcher, rust, no-node, doc-check, supply-chain]
+    needs: [changes, select, fmt, lint, quick, launcher, rust, no-node, doc-check, supply-chain]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -535,12 +589,13 @@ jobs:
           EVENT: ${{ github.event_name }}
           CODE: ${{ needs.changes.outputs.code }}
           FULL: ${{ needs.changes.outputs.full }}
+          RUNQUICK: ${{ needs.select.outputs.run }}
         run: |
           set -eu
           r() { printf '%s' "$NEEDS" | jq -r --arg j "$1" '.[$j].result'; }
           bad=0
           [ "$(r changes)" = success ] || { echo "changes: $(r changes)"; bad=1; }
-          for j in fmt lint quick launcher rust no-node doc-check supply-chain; do
+          for j in select fmt lint quick launcher rust no-node doc-check supply-chain; do
             res=$(r "$j")
             case "$res" in failure|cancelled) echo "$j: $res"; bad=1 ;; esac
           done
@@ -548,7 +603,7 @@ jobs:
           if [ "$EVENT" = pull_request ] || [ "$EVENT" = push ]; then
             if [ "$CODE" = true ]; then
               want="fmt"
-              if [ "$FULL" = true ]; then want="$want launcher rust no-node supply-chain"; else want="$want lint quick"; fi
+              if [ "$FULL" = true ]; then want="$want launcher rust no-node supply-chain"; else want="$want select lint"; [ "$RUNQUICK" = true ] && want="$want quick"; fi
               for j in $want; do
                 [ "$(r "$j")" = success ] || { echo "$j should have run and succeeded: $(r "$j")"; bad=1; }
               done

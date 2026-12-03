@@ -464,6 +464,42 @@ fn read_with(file: &str, source: impl Fn(&str) -> Option<crate::harness::schema:
     Ok(Some(Snap { app_version: version, missing, delivery_tracked_since, repositories, workspaces }))
 }
 
+/// A cell as the JSON a harness derive script reads (a blob as its comma-joined bytes, as JavaScript prints it).
+fn j_json(j: &J) -> serde_json::Value {
+    match j {
+        J::Null => serde_json::Value::Null,
+        J::Num(n) => serde_json::Number::from_f64(*n).map_or(serde_json::Value::Null, serde_json::Value::Number),
+        J::Str(s) | J::Blob(s) => serde_json::Value::String(s.clone()),
+    }
+}
+
+/// The uniform workspace records of the app database's builders, built from the app harness's `[record]` mapping and its derive
+/// script. A row carries only the columns the database has, so the derive can tell a missing column from a NULL cell. `Ok(None)`:
+/// the database, the app harness or its builders source is not there. A row the derive script does not answer (scripts off) maps
+/// without it. Not used by the snapshot readers: they keep their own reads, which this record is tested to agree with.
+pub fn records(file: &str) -> R<Option<Vec<crate::harness::record::WorkspaceRecord>>> {
+    let Some(harness) = crate::harness::load::current().get(defaults::text("mesh_write.app_harness")).cloned() else { return Ok(None) };
+    let Some(bsrc) = source("mesh_write.app_src_builders") else { return Ok(None) };
+    if !std::fs::metadata(file).is_ok_and(|m| m.is_file()) {
+        return Ok(None);
+    }
+    let Some(conn) = open(file) else { return Ok(None) };
+    let mut missing = Vec::new();
+    let Some(rows) = table_rows(&conn, "mesh_write.app_src_builders", Some(bsrc), &defaults::list("mesh_write.app_cols_builders"), &mut missing)? else {
+        return Ok(None);
+    };
+    let func = defaults::text("harness.record_derive_fn");
+    let derive = |script: &str, input: &serde_json::Value| crate::scriptrun::call_fn(script, func, input);
+    Ok(Some(
+        rows.iter()
+            .filter_map(|r| {
+                let row: serde_json::Map<String, serde_json::Value> = r.iter().map(|(k, v)| (k.clone(), j_json(v))).collect();
+                crate::harness::record::build(&harness.file, &serde_json::Value::Object(row), &derive)
+            })
+            .collect(),
+    ))
+}
+
 fn c_active() -> &'static str {
     defaults::text("devswarm_sup.as_c_is_active")
 }

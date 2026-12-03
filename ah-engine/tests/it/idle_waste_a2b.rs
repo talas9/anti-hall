@@ -142,7 +142,10 @@ fn the_missing_cron_order_is_given_once_when_the_cron_list_shows_it_missing() {
     let first = gate(&h, Some(serde_json::json!([])), &CHILD_ENV);
     assert!(first.contains("has no `inbox tick` cron"), "the first Stop is told: {first}");
     let again = gate(&h, Some(serde_json::json!([])), &CHILD_ENV);
-    assert!(!again.contains("Mailbox cron missing") && !again.contains("has no `inbox tick` cron"), "the same list at the next Stop is not told the cron order again: {again}");
+    assert!(
+        !again.contains("Mailbox cron missing") && !again.contains("has no `inbox tick` cron"),
+        "the same list at the next Stop is not told the cron order again: {again}"
+    );
     // no list in the payload: the age-based text repeats up to its cap (it cannot see the list)
     let h2 = stale_child("cron-repeat-age");
     let a = gate(&h2, None, &CHILD_ENV);
@@ -540,7 +543,10 @@ fn real_workspace_stop_gate_releases_unchanged_blocks_and_preserves_switch_off()
     let p = stop(&h, Some(serde_json::json!([])));
     assert!(h.raw("devswarm-child-gate", &p, &env).contains("block"), "the cron order, once");
     assert!(h.raw("devswarm-child-gate", &p, &env).contains("block"), "distinct heartbeat/inbox duty still fires after the once-only cron order");
-    assert!(!h.raw("devswarm-child-gate", &p, &env).contains("block"), "the unchanged new duty honors the breaker (cap 0): real workspace gate must honor the cap");
+    assert!(
+        !h.raw("devswarm-child-gate", &p, &env).contains("block"),
+        "the unchanged new duty honors the breaker (cap 0): real workspace gate must honor the cap"
+    );
     let off = stale_child("gap-workspace-switch-off");
     let off_payload = stop(&off, Some(serde_json::json!([])));
     assert!(off.raw("devswarm-child-gate", &off_payload, &env).contains("block"));

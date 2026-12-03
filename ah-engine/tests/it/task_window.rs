@@ -68,7 +68,8 @@ impl Scratch {
 
     /// A store file for session `sid` with (n, p, title, state) items.
     fn seed_store(&self, sid: &str, items: &[(u32, u32, &str, &str)]) {
-        let tasks: Vec<Value> = items.iter().map(|(n, p, t, st)| json!({"n": n, "p": p, "title": t, "state": st, "id": "", "owner": "", "blockedOn": "", "at": 1})).collect();
+        let tasks: Vec<Value> =
+            items.iter().map(|(n, p, t, st)| json!({"n": n, "p": p, "title": t, "state": st, "id": "", "owner": "", "blockedOn": "", "at": 1})).collect();
         let v = json!({"format": 1, "session": sid, "from": "", "resumed": false, "tasks": tasks});
         std::fs::create_dir_all(self.store_path(sid).parent().unwrap()).unwrap();
         std::fs::write(self.store_path(sid), v.to_string()).unwrap();
@@ -142,7 +143,9 @@ impl Scratch {
         let mut t = std::fs::read_to_string(self.transcript()).unwrap();
         for (i, n) in names.iter().enumerate() {
             let launch = json!({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": format!("toolu_ag{i}"), "name": "Agent", "input": {"description": format!("{n} work"), "name": n, "prompt": "p", "run_in_background": true}}]}, "timestamp": ts});
-            let text = format!("Async agent launched successfully. (internal metadata)\nagentId: a00000000000000{i} (internal ID)\nThe agent is working in the background.\noutput_file: /tmp/x/a00000000000000{i}.output\n");
+            let text = format!(
+                "Async agent launched successfully. (internal metadata)\nagentId: a00000000000000{i} (internal ID)\nThe agent is working in the background.\noutput_file: /tmp/x/a00000000000000{i}.output\n"
+            );
             let res = json!({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": format!("toolu_ag{i}"), "type": "tool_result", "content": [{"type": "text", "text": text}]}]}, "timestamp": ts});
             t.push_str(&format!("{launch}\n{res}\n"));
         }
@@ -158,7 +161,8 @@ impl Scratch {
             let id = format!("a00000000000000{i}");
             let rel = format!(".claude/projects/p/{SID}/subagents/agent-{id}.jsonl");
             std::fs::create_dir_all(home.join(&rel).parent().unwrap()).unwrap();
-            std::fs::write(home.join(&rel), format!("{}\n", json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "working"}]}}))).unwrap();
+            std::fs::write(home.join(&rel), format!("{}\n", json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "working"}]}})))
+                .unwrap();
             let a = ah_engine::agents::Agent {
                 id: id.clone(),
                 kind: "subagent".into(),
@@ -253,7 +257,11 @@ fn a_teammate_idle_past_the_cover_bound_is_still_named_by_the_idle_sweep() {
     ];
     std::fs::write(s.transcript(), lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
     s.track_idle_teammate("mate-a", 50);
-    let out = s.run_check("idle-agent-sweep", &json!({"hook_event_name": "UserPromptSubmit", "session_id": SID, "cwd": s.proj(), "transcript_path": s.transcript(), "prompt": "go"}), &[]);
+    let out = s.run_check(
+        "idle-agent-sweep",
+        &json!({"hook_event_name": "UserPromptSubmit", "session_id": SID, "cwd": s.proj(), "transcript_path": s.transcript(), "prompt": "go"}),
+        &[],
+    );
     assert!(out.contains("mate-a"), "the sweep names the long-idle teammate: {out}");
 }
 
@@ -301,7 +309,10 @@ fn a_resumed_markdown_snapshot_blocks_creates_until_reconciled() {
     let dir = s.resumed_from(OLD);
     std::fs::write(dir.join("state.md"), "# State\n\n## Task list snapshot\n| id | subject | status | priority | blocked-by |\n|---|---|---|---|---|\n| 1 | Ship it | pending | P0 | |\n\n## Commands\n").unwrap();
     let out = s.create("T-1 [P0] Ship it");
-    assert!(blocked(&out) && out.contains("tasks-reconcile") && out.contains("TaskCreate its window tasks yourself"), "import ordered, with a path that needs no skill: {out}");
+    assert!(
+        blocked(&out) && out.contains("tasks-reconcile") && out.contains("TaskCreate its window tasks yourself"),
+        "import ordered, with a path that needs no skill: {out}"
+    );
     let d = s.details();
     assert!(d.contains("TaskCreate each window task") && d.contains("state.md"), "the details name the snapshot and the by-hand path: {d}");
     assert!(!s.store_path(SID).exists(), "nothing written before the import");
@@ -329,7 +340,12 @@ fn a_full_window_saves_the_task_to_the_backlog_and_blocks() {
 fn parallel_creates_cannot_overfill_the_window() {
     let s = Scratch::new("race");
     let outs: Vec<String> = std::thread::scope(|sc| {
-        let hs: Vec<_> = (1..=7).map(|n| { let s = &s; sc.spawn(move || s.create(&format!("T-{n} [P1] Task {n}"))) }).collect();
+        let hs: Vec<_> = (1..=7)
+            .map(|n| {
+                let s = &s;
+                sc.spawn(move || s.create(&format!("T-{n} [P1] Task {n}")))
+            })
+            .collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
     let refused = outs.iter().filter(|o| blocked(o)).count();
@@ -394,7 +410,10 @@ fn a_blocked_task_stays_visible_up_to_the_cap_and_is_ordered_out_past_it() {
     s.post_update(json!({"taskId": "2", "status": "deleted"}));
     assert_eq!(item(&s.store(), 2)["state"], "blocked");
     // cap 0 restores the old answer for every blocked task
-    let out = s.run(&s.payload("PreToolUse", "TaskUpdate", json!({"taskId": "3", "metadata": {"blockedOn": "waiting on legal"}})), &[("ANTIHALL_TASK_WINDOW_BLOCKED_KEEP", "0")]);
+    let out = s.run(
+        &s.payload("PreToolUse", "TaskUpdate", json!({"taskId": "3", "metadata": {"blockedOn": "waiting on legal"}})),
+        &[("ANTIHALL_TASK_WINDOW_BLOCKED_KEEP", "0")],
+    );
     assert!(blocked(&out) && out.contains("taskId=3 status=deleted"), "{out}");
 }
 
@@ -476,7 +495,13 @@ fn a_save_onto_a_done_rows_number_archives_it_and_writes_a_new_row() {
     let old: Vec<Value> = st["tasks"].as_array().unwrap().iter().filter(|t| t["title"] == "Groups re-formation").cloned().collect();
     assert_eq!((old.len(), old[0]["state"].as_str(), old[0]["archived"].as_bool()), (1, Some("done"), Some(true)), "kept, archived: {st}");
     // the freed slot names the NEW task, never the archived P0 one
-    s.live(&[("1", "T-1 [P0] Ship the release", "in_progress", "main"), ("2", "T-2 [P0] Fix the deploy", "pending", ""), ("3", "T-3 [P1] Review the plan", "pending", ""), ("4", "T-4 [P1] Docs sweep", "pending", ""), ("5", "T-5 [P2] CPU profile", "completed", "")]);
+    s.live(&[
+        ("1", "T-1 [P0] Ship the release", "in_progress", "main"),
+        ("2", "T-2 [P0] Fix the deploy", "pending", ""),
+        ("3", "T-3 [P1] Review the plan", "pending", ""),
+        ("4", "T-4 [P1] Docs sweep", "pending", ""),
+        ("5", "T-5 [P2] CPU profile", "completed", ""),
+    ]);
     let out = s.post_update(json!({"taskId": "5", "status": "deleted"}));
     assert!(!out.contains("Groups re-formation"), "{out}");
 }
@@ -532,14 +557,18 @@ fn a_taken_number_orders_renaming_the_live_holder() {
 fn tasks_owned_by_live_agents_take_no_window_slot() {
     let s = Scratch::new("agents6");
     let names = ["lane-a", "lane-b", "lane-c", "lane-d", "lane-e", "lane-f"];
-    let tasks: Vec<(String, String, String, String)> = names.iter().enumerate().map(|(i, n)| ((i + 1).to_string(), format!("T-{} [P1] Work {n}", i + 1), "in_progress".to_string(), n.to_string())).collect();
+    let tasks: Vec<(String, String, String, String)> =
+        names.iter().enumerate().map(|(i, n)| ((i + 1).to_string(), format!("T-{} [P1] Work {n}", i + 1), "in_progress".to_string(), n.to_string())).collect();
     let refs: Vec<(&str, &str, &str, &str)> = tasks.iter().map(|(a, b, c, d)| (a.as_str(), b.as_str(), c.as_str(), d.as_str())).collect();
     s.live(&refs);
     s.launch(&names);
     s.track(&names);
     let out = s.create("T-7 [P1] Pairing task");
     assert!(!blocked(&out), "six live agents own six tasks: the seventh create is not refused: {out}");
-    let off = s.run(&s.payload("PreToolUse", "TaskCreate", json!({"subject": "T-8 [P1] Another", "description": "d"})), &[("ANTIHALL_TASK_WINDOW_AGENT_OWNED_FREE", "0")]);
+    let off = s.run(
+        &s.payload("PreToolUse", "TaskCreate", json!({"subject": "T-8 [P1] Another", "description": "d"})),
+        &[("ANTIHALL_TASK_WINDOW_AGENT_OWNED_FREE", "0")],
+    );
     assert!(blocked(&off) && off.contains("window full"), "switch off: the old count: {off}");
 }
 
@@ -561,7 +590,13 @@ fn one_owner_frees_one_task_and_unknown_liveness_frees_none() {
     let out = s.create("T-7 [P1] More");
     assert!(blocked(&out) && out.contains("window full (5/5)"), "four tasks of one live owner free exactly one: {out}");
     let s2 = Scratch::new("unknownlive");
-    s2.live(&[("1", "T-1 [P1] A one", "in_progress", "lane-a"), ("2", "T-2 [P1] B", "pending", ""), ("3", "T-3 [P1] C", "pending", ""), ("4", "T-4 [P1] D", "pending", ""), ("5", "T-5 [P1] E", "pending", "")]);
+    s2.live(&[
+        ("1", "T-1 [P1] A one", "in_progress", "lane-a"),
+        ("2", "T-2 [P1] B", "pending", ""),
+        ("3", "T-3 [P1] C", "pending", ""),
+        ("4", "T-4 [P1] D", "pending", ""),
+        ("5", "T-5 [P1] E", "pending", ""),
+    ]);
     s2.launch(&["lane-a"]);
     let out2 = s2.create("T-6 [P1] More");
     assert!(blocked(&out2), "a transcript-only (unknown liveness) owner frees nothing: {out2}");
@@ -653,7 +688,12 @@ fn the_skills_hold_the_configured_rules_text() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall");
     let cfg: toml::Value = toml::from_str(&std::fs::read_to_string(root.join("engine/defaults/task_guards.toml")).unwrap()).unwrap();
     let rules = cfg["task_window"]["skill_rules"]["value"].as_str().unwrap();
-    for f in ["skills/tasks-reconcile/SKILL.md", "skills/handover/SKILL.md", "codex/skills/anti-hall-tasks-reconcile/SKILL.md", "codex/skills/anti-hall-handover/SKILL.md"] {
+    for f in [
+        "skills/tasks-reconcile/SKILL.md",
+        "skills/handover/SKILL.md",
+        "codex/skills/anti-hall-tasks-reconcile/SKILL.md",
+        "codex/skills/anti-hall-handover/SKILL.md",
+    ] {
         let body = std::fs::read_to_string(root.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
         assert!(body.contains(rules), "{f} must hold task_window.skill_rules verbatim");
     }

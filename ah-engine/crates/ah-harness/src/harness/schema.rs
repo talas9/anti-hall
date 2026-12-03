@@ -36,6 +36,9 @@ pub struct File {
     /// Uniform workspace record field -> host field (plan §4); `lifecycle_derive` names a derive script.
     #[serde(default)]
     pub record: BTreeMap<String, String>,
+    /// Words the derive script reads (a status that means archived, a branch prefix to strip): its rules stay in the file.
+    #[serde(default)]
+    pub record_words: BTreeMap<String, String>,
     /// The ops this harness maps (`[ops."<op>"]`).
     #[serde(default)]
     pub ops: BTreeMap<String, Op>,
@@ -188,8 +191,8 @@ pub struct Role {
     /// (a human operator in a plain terminal keeps them).
     #[serde(default)]
     pub owner_agent_lock: bool,
-    /// Request variables the role and identity lookup ops never see (a caller-chosen CLI path or worktree id would let a caller
-    /// answer its own role); the lookup runs the trusted resolved CLI against the host. Honoured again only in an isolated test.
+    /// Request variables excluded as direct identity sources. A denied source uses its declared lookup fallback.
+    /// Lookup ops receive only the engine lookup environment, independent of this list.
     #[serde(default)]
     pub lookup_ignore_env: Vec<String>,
     /// The mapped mesh identity field a child must resolve before using any descriptor.

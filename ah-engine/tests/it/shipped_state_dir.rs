@@ -22,12 +22,18 @@ fn the_binary_under_test_keeps_its_state_under_home() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let payload = serde_json::json!({"hook_event_name": "PreToolUse", "session_id": "s", "cwd": home.join("proj"), "tool_name": "Bash", "tool_input": {"command": "ls"}});
+    let payload =
+        serde_json::json!({"hook_event_name": "PreToolUse", "session_id": "s", "cwd": home.join("proj"), "tool_name": "Bash", "tool_input": {"command": "ls"}});
     ch.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
     let out = ch.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(0), "a call with no daemon fails open: {}", String::from_utf8_lossy(&out.stderr));
     let state = home.join(".anti-hall").join("ah-engine");
     let log = state.join("ah-engine.log");
-    assert!(log.is_file(), "the shipped binary wrote no event log under HOME ({}): {:?}", log.display(), std::fs::read_dir(&state).map(|d| d.flatten().map(|e| e.file_name()).collect::<Vec<_>>()));
+    assert!(
+        log.is_file(),
+        "the shipped binary wrote no event log under HOME ({}): {:?}",
+        log.display(),
+        std::fs::read_dir(&state).map(|d| d.flatten().map(|e| e.file_name()).collect::<Vec<_>>())
+    );
     assert!(std::fs::read_to_string(&log).unwrap().lines().count() > 0, "the event log under HOME is empty");
 }

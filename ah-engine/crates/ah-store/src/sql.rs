@@ -354,7 +354,8 @@ pub const MESH_MAX_SEQ_OF: &str = "SELECT MAX(seq) AS m FROM messages WHERE work
 /// The body of the newest heartbeat each sender left in one partition (a workspace's `working_on` line), by sender.
 pub const MESH_LAST_HEARTBEATS_OF: &str = "SELECT sender, body FROM messages WHERE workspace_id = ?1 AND is_heartbeat = 1 AND sender IS NOT NULL AND id IN (SELECT MAX(id) FROM messages WHERE workspace_id = ?1 AND is_heartbeat = 1 AND sender IS NOT NULL GROUP BY sender)";
 /// [`MESH_SENDER_KINDS_OF`] for the rows past store seq `?3` only.
-pub const MESH_SENDER_KINDS_AFTER_SEQ: &str = "SELECT seq, sender_kind FROM messages WHERE workspace_id = ?1 AND sender_kind IS NOT NULL AND sender_kind <> ?2 AND seq > ?3";
+pub const MESH_SENDER_KINDS_AFTER_SEQ: &str =
+    "SELECT seq, sender_kind FROM messages WHERE workspace_id = ?1 AND sender_kind IS NOT NULL AND sender_kind <> ?2 AND seq > ?3";
 /// GH #845 review P1-4: the seq and hash of every row of a partition with chat kind `?2` (the explicit acks a tick does not wake on).
 pub const MESH_ROWS_OF_KIND: &str = "SELECT seq, hash FROM messages WHERE workspace_id = ?1 AND chat_kind = ?2";
 /// The GH #845 columns of one workspace's rows past seq `?2` that have any (fails on a store without them).
@@ -507,7 +508,6 @@ pub const MESHW_COUNT_AFTER_ID: &str = "SELECT COUNT(*) FROM messages WHERE id >
 pub const MESHW_ROW_BY_HASH: &str = "SELECT workspace_id, ts, hash, body, sender, recipient, mtype, urgency, is_heartbeat, needs_reply, orig_hash, instance_nonce, seq FROM messages WHERE hash = ?1";
 /// A row's timestamp by hash (the shadow replays Node's clock).
 pub const MESHW_TS_BY_HASH: &str = "SELECT ts FROM messages WHERE hash = ?1";
-
 
 // ---- retention (src/dssup/retention): the statements of `companion/lib/devswarm-retention.js`, verbatim where Node's text is
 // one fixed statement ----

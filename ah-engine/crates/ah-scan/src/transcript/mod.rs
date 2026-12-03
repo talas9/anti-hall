@@ -19,9 +19,9 @@
 //! (see its header). The consumers migrate onto it lane by lane; [`index`] goes when the last one has.
 pub mod agent_state;
 pub mod dedupe_tail;
+pub mod facts;
 pub mod idle_codex;
 pub mod idle_scan;
-pub mod facts;
 pub mod index;
 pub mod jsonl;
 pub mod persist;

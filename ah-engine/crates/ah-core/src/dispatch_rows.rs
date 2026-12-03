@@ -20,7 +20,6 @@ pub fn rows_of(v: &'static V) -> Option<&'static [V]> {
     a.iter().all(|e| e.as_table().is_some() && e.get("id").and_then(V::as_str).is_some() && e.get("command").is_none_or(|c| c.as_str().is_some())).then_some(a)
 }
 
-
 /// Every event the table lists for `host`, in file order.
 pub(crate) fn table_events(host: &str) -> Vec<&'static str> {
     let prefix = key(host, "");
@@ -43,7 +42,11 @@ pub fn thin_events(host: &str) -> Vec<&'static str> {
 /// A missing or malformed row has no entries.
 pub fn thin_event_timeout(host: &str, event: &str) -> u64 {
     let rows = defaults::get(&key(host, event)).and_then(|e| rows_of(&e.value)).unwrap_or(&[]);
-    rows.iter().map(|e| e.get("timeout").and_then(V::as_integer).unwrap_or(0).max(0) as u64).max().filter(|t| *t > 0).unwrap_or_else(|| defaults::num("dispatch.thin_timeout_s"))
+    rows.iter()
+        .map(|e| e.get("timeout").and_then(V::as_integer).unwrap_or(0).max(0) as u64)
+        .max()
+        .filter(|t| *t > 0)
+        .unwrap_or_else(|| defaults::num("dispatch.thin_timeout_s"))
 }
 
 /// What the wrapper's fallback list says about one event.

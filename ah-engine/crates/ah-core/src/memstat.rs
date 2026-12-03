@@ -355,7 +355,6 @@ pub fn note_burst(peak: u64) {
     }
 }
 
-
 /// Allocator figures in bytes; `None` where the build has no jemalloc statistics.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Alloc {
@@ -513,7 +512,6 @@ pub fn note_check_mem(id: &str, peak: u64, alloc: u64) {
         });
     }
 }
-
 
 #[cfg(test)]
 mod tests {

@@ -39,9 +39,7 @@ fn advise(home: &Path, sid: &str, cwd: &str) -> Verdict {
 
 fn text_of(v: &Verdict) -> String {
     match v {
-        Verdict::Advisory(t) => {
-            serde_json::from_str::<Value>(t).unwrap()["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_string()
-        }
+        Verdict::Advisory(t) => serde_json::from_str::<Value>(t).unwrap()["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_string(),
         other => format!("{other:?}"),
     }
 }

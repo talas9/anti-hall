@@ -360,9 +360,7 @@ fn drift(a: &Agent, st: &State, tasks: &[Task]) -> Option<Raised> {
     let task = (!a.step_task.is_empty()).then(|| tasks.iter().find(|t| t.id == a.step_task)).flatten();
     if let Some(t) = task
         && !t.owner.is_empty()
-        && st.agents.values().any(|o| {
-            super::is_child(o) && o.parent == a.id && !o.gone && !o.dead && !o.finished && (o.name == t.owner || o.id == t.owner)
-        })
+        && st.agents.values().any(|o| super::is_child(o) && o.parent == a.id && !o.gone && !o.dead && !o.finished && (o.name == t.owner || o.id == t.owner))
     {
         crate::metrics::bump("agent_signal_exempt", &[("signal", "drift"), ("reason", "step_owned_elsewhere")]);
         return None;
@@ -526,16 +524,24 @@ fn watcher_missing(env: &Env, a: &Agent, now: u64) -> Option<Raised> {
     let stamp_end = crate::checks::agent_scan::mtime_ms(&sinks::WakeFeed::stamp(env, &a.id)).map_or(0, |m| m as u64 + lim("stale_lock_ms"));
     let since = a.first_seen.max(stamp_end).max(a.armed_until);
     let gone = now.saturating_sub(since);
-    (gone >= defaults::raw("nudges.watcher").get("missing_ms").and_then(V::as_integer).unwrap_or(0).max(0) as u64).then_some((gone / fmtn("ms_per_s"), String::new()))
+    (gone >= defaults::raw("nudges.watcher").get("missing_ms").and_then(V::as_integer).unwrap_or(0).max(0) as u64)
+        .then_some((gone / fmtn("ms_per_s"), String::new()))
 }
 
 /// The reminder text of `watcher_missing`: advice first, the order once `order_after` reminders went out unanswered.
 fn watcher_text(a: &Agent, evidence: u64) -> String {
     let w = defaults::raw("nudges.watcher");
     let sent = a.sent_log.iter().filter(|(s, _)| s == "watcher_missing").count() as u64;
-    let key = if sent >= w.get("order_after").and_then(V::as_integer).unwrap_or(0).max(0) as u64 { "msg.agent_watcher_missing_order" } else { "msg.agent_watcher_missing" };
+    let key = if sent >= w.get("order_after").and_then(V::as_integer).unwrap_or(0).max(0) as u64 {
+        "msg.agent_watcher_missing_order"
+    } else {
+        "msg.agent_watcher_missing"
+    };
     let command = if a.ws.is_some() { defaults::text("agent_tracker.wake_command") } else { defaults::text("agent_tracker.wake_command_agents") };
-    defaults::render(key, &[("command", &command), ("timeout", &defaults::num("agent_tracker.wake_timeout_ms")), ("missing", &age(evidence * fmtn("ms_per_s"))), ("sent", &sent)])
+    defaults::render(
+        key,
+        &[("command", &command), ("timeout", &defaults::num("agent_tracker.wake_timeout_ms")), ("missing", &age(evidence * fmtn("ms_per_s"))), ("sent", &sent)],
+    )
 }
 
 // ---- nudge signals (GH #515, #517, #518): every threshold, list and text is in nudges.toml / agent_tracker.toml ----------------
@@ -1017,12 +1023,10 @@ fn text_for(a: &Agent, sig: &str, f: &Flag, now: u64) -> String {
             let e = defaults::raw(wake_switch_key(a));
             defaults::render("msg.agent_monitor_off", &[("setting", &format!("{}.{}", e.str_field("section"), e.str_field("key")))])
         }
-        _ if a.ws.as_ref().is_some_and(|w| w.armed == Some(false)) => {
-            defaults::render(
-                "msg.agent_monitor_unarmed_devswarm",
-                &[("command", &defaults::text("agent_tracker.wake_command")), ("timeout", &defaults::num("agent_tracker.wake_timeout_ms"))],
-            )
-        }
+        _ if a.ws.as_ref().is_some_and(|w| w.armed == Some(false)) => defaults::render(
+            "msg.agent_monitor_unarmed_devswarm",
+            &[("command", &defaults::text("agent_tracker.wake_command")), ("timeout", &defaults::num("agent_tracker.wake_timeout_ms"))],
+        ),
         _ => defaults::render(
             "msg.agent_monitor_unarmed",
             &[("command", &defaults::text("agent_tracker.wake_command_agents")), ("timeout", &defaults::num("agent_tracker.wake_timeout_ms"))],

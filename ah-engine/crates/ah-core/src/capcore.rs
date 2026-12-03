@@ -265,7 +265,9 @@ pub fn capacity_decide_in(payload: &Value, env: &crate::reqenv::RequestEnv) -> D
     if masked.is_some() {
         exempt.push("parsed_mask");
         norm = ncfg.as_ref().and_then(|c| shellwords::normalise(command, c));
-        if capacity_read_only(cfg, norm.as_ref().map_or(command, |n| n.text.as_str())) || ncfg.as_ref().is_some_and(|c| capacity_parsed_read(cfg, command, c, env)) {
+        if capacity_read_only(cfg, norm.as_ref().map_or(command, |n| n.text.as_str()))
+            || ncfg.as_ref().is_some_and(|c| capacity_parsed_read(cfg, command, c, env))
+        {
             return Decision { exempt, ..none };
         }
     }
@@ -617,10 +619,8 @@ pub fn capacity_part_ok(cfg: &defaults::V, part: &shellwords::Part) -> bool {
 pub fn capacity_mask(cfg: &defaults::V, command: &str, ncfg: &shellwords::Cfg, env: &crate::reqenv::RequestEnv) -> Option<String> {
     let mask = cfg.get("parsed").and_then(|p| p.get("mask")).and_then(|v| v.as_str()).filter(|m| !m.is_empty())?;
     let home = env_os(env, &ncfg.ro_home);
-    let spans: Vec<_> = shellwords::local_spans(command, ncfg, home)?
-        .into_iter()
-        .filter(|(_, p)| capacity_part_ok(cfg, p) && !capacity_writes(cfg, p))
-        .collect();
+    let spans: Vec<_> =
+        shellwords::local_spans(command, ncfg, home)?.into_iter().filter(|(_, p)| capacity_part_ok(cfg, p) && !capacity_writes(cfg, p)).collect();
     if spans.is_empty() {
         return None;
     }
@@ -639,9 +639,7 @@ pub fn capacity_redir_ok(cfg: &defaults::V, redir: &str) -> bool {
     let pat = |k: &str| cfg.get("parsed").and_then(|p| p.get(k)).and_then(|v| v.as_str()).unwrap_or_default();
     let re = |p: &str| regex::bytes::RegexBuilder::new(p).unicode(false).case_insensitive(true).build();
     let (ok, unless) = (pat("redirs"), pat("redirs_unless"));
-    !ok.is_empty()
-        && re(ok).is_ok_and(|r| r.is_match(redir.as_bytes()))
-        && (unless.is_empty() || re(unless).is_ok_and(|r| !r.is_match(redir.as_bytes())))
+    !ok.is_empty() && re(ok).is_ok_and(|r| r.is_match(redir.as_bytes())) && (unless.is_empty() || re(unless).is_ok_and(|r| !r.is_match(redir.as_bytes())))
 }
 
 /// #971 review: whether an engine-local call writes a file ([`capacity_redir_writes`]): it is never masked, since what it wrote
@@ -683,7 +681,6 @@ pub fn capacity_held(event: &str, payload: &Value) -> Option<Outcome> {
     let msg = defaults::render(key, &[("tool", &tool), ("rule", &rule)]);
     Some(Outcome { out: String::new(), code: 2, err: format!("{msg}\n") })
 }
-
 
 /// A guard event let through on the capacity path: counted (`dispatch:capacity`, a telemetry `dispatcher-capacity` allow) and
 /// logged (`dispatch_no_node_open`), as any path the engine could not decide; the caller tells the session once.
