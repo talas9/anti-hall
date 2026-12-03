@@ -5,7 +5,8 @@
 
 use crate::builtin;
 use crate::util::fill;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 #[derive(Default)]
 pub struct Cfg {
@@ -40,7 +41,9 @@ impl Cfg {
 pub struct Settings {
     engine: Cfg,
     dispatch: Cfg,
-    routine: Cfg,
+    /// Shared release ownership is needed only by updates and bootstrap parity checks.
+    routine: OnceLock<Cfg>,
+    routine_file: PathBuf,
     messages: Cfg,
     /// `doctor.toml`, loaded only by the doctor (`with_doctor`): the hook path never pays for parsing it.
     doctor: Cfg,
@@ -56,7 +59,7 @@ fn nonneg(v: &toml::Value) -> Option<u64> {
 }
 
 impl Settings {
-    /// Reads the core files of `dir`. An empty `dir` (no plugin root found) is all built-in.
+    /// Reads the three core files of `dir`. An empty `dir` (no plugin root found) is all built-in.
     pub fn load(dir: &Path) -> Settings {
         let mut bad = Vec::new();
         let mut why = Vec::new();
@@ -70,11 +73,11 @@ impl Settings {
         let engine = one(builtin::CFG_ENGINE_FILE);
         let dispatch = one(builtin::CFG_DISPATCH_FILE);
         let messages = one(builtin::CFG_MESSAGES_FILE);
-        let routine = one(builtin::CFG_ROUTINE_FILE);
         Settings {
             engine,
             dispatch,
-            routine,
+            routine: OnceLock::new(),
+            routine_file: dir.join(builtin::CFG_ROUTINE_FILE),
             messages,
             doctor: Cfg::default(),
             nodeback: Cfg::default(),
@@ -114,7 +117,9 @@ impl Settings {
         match key.split('.').next() {
             Some("nodeback") => &self.nodeback,
             Some("dispatch") => &self.dispatch,
-            Some("routine") => &self.routine,
+            Some("routine") => self
+                .routine
+                .get_or_init(|| Cfg::load_why(&self.routine_file).unwrap_or_default()),
             Some("msg") => &self.messages,
             Some("doctor") | Some("doctor_msg") | Some("doctor_l") => &self.doctor,
             _ => &self.engine,
@@ -258,13 +263,30 @@ mod tests {
     #[test]
     fn missing_dir_is_all_builtin() {
         let s = Settings::load(Path::new(""));
-        assert_eq!(s.bad_files.len(), 4);
+        assert_eq!(s.bad_files.len(), 3);
         assert_eq!(
             s.num("client.deadline_ms"),
             builtin::num("client.deadline_ms").unwrap()
         );
         assert!(!s.text("msg.launcher_internal").is_empty());
         assert_eq!(s.list("launcher.hosts"), vec!["claude", "codex"]);
+    }
+
+    #[test]
+    fn routine_is_read_only_when_release_ownership_is_requested() {
+        let d = tempdir("routine-lazy");
+        let s = Settings::load(&d);
+        assert!(s.routine.get().is_none());
+        assert!(!s.text("msg.launcher_internal").is_empty());
+        assert!(s.routine.get().is_none());
+        // A file created after hook settings load must be seen by the first updater read.
+        std::fs::write(
+            d.join(builtin::CFG_ROUTINE_FILE),
+            "[routine.release_owned_trees]\nvalue = [\"owned-test\"]\n",
+        )
+        .unwrap();
+        assert_eq!(s.list("routine.release_owned_trees"), vec!["owned-test"]);
+        assert!(s.routine.get().is_some());
     }
 
     #[test]
