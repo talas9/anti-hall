@@ -36,6 +36,9 @@ pub struct File {
     /// Uniform workspace record field -> host field (plan §4); `lifecycle_derive` names a derive script.
     #[serde(default)]
     pub record: BTreeMap<String, String>,
+    /// Words the derive script reads (a status that means archived, a branch prefix to strip): its rules stay in the file.
+    #[serde(default)]
+    pub record_words: BTreeMap<String, String>,
     /// The ops this harness maps (`[ops."<op>"]`).
     #[serde(default)]
     pub ops: BTreeMap<String, Op>,

@@ -368,6 +368,7 @@ function pullOnce(opts) {
     // batch, append the new rows to the durable inbox NDJSON (idempotent by
     // content hash) and fsync it, then the best-effort store parity feed.
     // THROWS when the durable append fails (the WAL entry then stays pending).
+    // Only untagged (DevSwarm) batches reach here: the replay loop leaves every harness-tagged entry to the Rust engine.
     const ingestRaw = (raw) => {
       const messages = normalizeMonitorPayload(raw);
       const seen = collectExistingHashes(F, inboxPath);
@@ -468,18 +469,21 @@ function pullOnce(opts) {
     let replayImported = 0;
     let pendingEntries;
     try {
-      pendingEntries = walPending(F, wal).map((b) => ({ file: wal, e: b.e, raw: b.raw }))
+      pendingEntries = walPending(F, wal).map((b) => ({ file: wal, e: b.e, raw: b.raw, harness: b.harness }))
         .concat(readWal.adoptForWorktree(F, home, 'pull', walMeta.worktree, wal,
           // the prior reader's own pull lock: never claim a WAL mid-pull
           (base) => acquireExclLock(pullLockPath(home, base.slice('pull-'.length)), io, PULL_LOCK_STALE_MS)));
     } catch (e) {
       return { ok: false, locked: true, walBlocked: true, error: 'delivery WAL unreadable (' + String((e && e.code) || e) + '): ' + wal, walPath: wal };
     }
-    for (const entry of pendingEntries) {
+    // A pending entry with a non-null producer tag belongs to the Rust engine (it hashes and decodes harness rows its own way):
+    // Node leaves it pending and untouched - no import, no quarantine, no close - so a later Rust pull still owns it.
+    const nodeEntries = pendingEntries.filter((b) => !b.harness);
+    for (const entry of nodeEntries) {
       let r;
       try { r = ingestRaw(entry.raw); } catch (e) {
         return {
-          ok: false, locked: true, walPath: wal, walPending: pendingEntries.length - replayed,
+          ok: false, locked: true, walPath: wal, walPending: nodeEntries.length - replayed,
           error: 'WAL replay failed (batch kept pending, no new native read): ' + String((e && e.message) || e),
         };
       }

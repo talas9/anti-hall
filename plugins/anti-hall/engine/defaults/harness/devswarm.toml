@@ -50,10 +50,15 @@ format = "version"
 cache_key = ["bin_path", "bin_mtime", "bin_size"]
 
 [record]
+# One table for the CLI rows (workspace list / info / create) and the app-database builder rows (sources.app_builders: a field
+# is the app's column name). lifecycle, is_primary and paused come from the derive script: no one column says them.
 id = "id"
 path = "worktreePath|path"
 branch = "branch|branchName"
+title = "label|title"
 parent = "sourceBranch|parentBranch"
+pr = "pullRequestId"                                  # the app's own pull request id (the pull_requests row), not a number
+lifecycle_derive = "logic/harness/devswarm-derive.js" # isActive / isHidden -> lifecycle (the snapshot's rule); builderType -> is_primary (null = unresolved, never a Primary)
 
 # ---------------- ops (argv = today's templates) ----------------
 
