@@ -1002,6 +1002,8 @@ CLI `hivecontrol` (override `ANTIHALL_DEVSWARM_HIVECONTROL`). Detected by `DEVSW
 
 ### Orca (inactive by default)
 
+**Experimental:** Orca opt-in stays experimental until a non-spoofable Primary proof (#1141) and a hardened envelope decoder (#1144) land; together they gate default-on.
+
 Ships inactive (`active = false`); an owner opts in through the trusted override. Verified by the Orca 1.4.287 live run on 2026-12-03. The file encodes:
 
 - **Detect:** any of `ORCA_AGENT_SESSION_ID`, `ORCA_TERMINAL_HANDLE`, `ORCA_STRUCTURED_SESSION=1`. Not `ORCA_CLI_COMMAND` (deleted in macOS terminals).

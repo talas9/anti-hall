@@ -709,8 +709,9 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	13576	627b019a26d44b5309e34759e8e9cdad02408c9da99a9d8e611cd2d369b42653
+harness/orca.toml	13744	1386e5cadf5e30f4ed0813feae002b085fdaf5abb6fe836befc7461ea9ff7450
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
+# Experimental: Orca opt-in stays experimental until a non-spoofable Primary proof (#1141) and a hardened envelope decoder (#1144) land; together they gate default-on.
 # Ships INACTIVE (`active = false`); an owner opts in through the trusted override (live harness run: Orca 1.4.287, 2026-12-03).
 # Evidence: harness-adapter-orca-findings.md (LIVE = Orca 1.4.285; SRC = orca-src @ 1.4.214).
 # Usage strings below were copied live from `orca agent-context --json` on 2026-12-02.
