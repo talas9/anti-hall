@@ -608,11 +608,12 @@ pub fn peer_progress(pid: u32) -> Option<Duration> {
     let p = state_file("heartbeat_peers");
     let raw = std::fs::read_to_string(&p).ok()?;
     let age = std::fs::metadata(&p).and_then(|m| m.modified()).ok()?.elapsed().unwrap_or_default();
-    raw.lines().find_map(|l| {
-        let (who, ms) = l.split_once(' ')?;
-        (who.trim().parse::<u32>().ok()? == pid).then(|| ms.trim().parse::<u64>().ok()).flatten()
-    })
-    .map(|ms| Duration::from_millis(ms) + age)
+    raw.lines()
+        .find_map(|l| {
+            let (who, ms) = l.split_once(' ')?;
+            (who.trim().parse::<u32>().ok()? == pid).then(|| ms.trim().parse::<u64>().ok()).flatten()
+        })
+        .map(|ms| Duration::from_millis(ms) + age)
 }
 
 /// One reading of the daemon's heartbeat.

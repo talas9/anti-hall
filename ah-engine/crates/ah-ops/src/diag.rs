@@ -67,6 +67,7 @@ pub fn heap(payloads: &[Value], env: &RequestEnv) -> BTreeMap<String, Row> {
     let null = Value::Null;
     let mut rows: BTreeMap<String, Row> = BTreeMap::new();
     for p in payloads {
+        crate::script::set_call(p);
         let subject = Subject {
             event: p.get("hook_event_name").and_then(Value::as_str).unwrap_or("PreToolUse"),
             tool: p.get("tool_name").and_then(Value::as_str),

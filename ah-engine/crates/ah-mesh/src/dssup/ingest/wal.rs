@@ -216,7 +216,8 @@ pub fn capture_raw_for_harness(file: &Path, raw: &str, now: i64, worktree: Optio
     let spilled = std::fs::create_dir_all(&dir).and_then(|()| {
         let e = new_entry_id(now);
         let out = dir.join(format!("{e}{}", defaults::text("devswarm_ingest.json_suffix")));
-        write_new(&out, &format!("{{\"e\":{},\"ts\":{now},\"raw\":{},\"worktree\":{}{host}}}", q(&e), q(raw), worktree.map_or("null".to_string(), q))).map(|()| out)
+        write_new(&out, &format!("{{\"e\":{},\"ts\":{now},\"raw\":{},\"worktree\":{}{host}}}", q(&e), q(raw), worktree.map_or("null".to_string(), q)))
+            .map(|()| out)
     });
     match spilled {
         Ok(p) => return Capture::Spilled(p, why),

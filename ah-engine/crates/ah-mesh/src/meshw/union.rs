@@ -103,10 +103,8 @@ pub fn is_wake_row(row: &Value) -> bool {
     let prefixed = row.get("body").and_then(Value::as_str).is_some_and(|b| b.starts_with(defaults::text("agent_tracker.wake_prefix")));
     // a row the engine itself sent under its identity carries an mtype like any `mesh send`, but its STORED kind says who sent it
     // (never the sender's name): a proxy's wake prompt is a wake row, not mail (GH #845 phase 2)
-    let from_engine = row[defaults::text("mesh_identity.row_kind_field")]
-        .as_str()
-        .and_then(crate::meshw::senders::by_kind)
-        .is_some_and(|d| d.on_behalf_of.is_some());
+    let from_engine =
+        row[defaults::text("mesh_identity.row_kind_field")].as_str().and_then(crate::meshw::senders::by_kind).is_some_and(|d| d.on_behalf_of.is_some());
     prefixed && (row.get("mtype").is_none_or(Value::is_null) || from_engine)
 }
 

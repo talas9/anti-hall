@@ -23,6 +23,15 @@ mod ladder_kinds;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+#[path = "golden_d6/tests.rs"]
+mod tests_golden_d6;
+#[cfg(test)]
+#[path = "golden_e/tests.rs"]
+mod tests_golden_e;
+#[cfg(test)]
+#[path = "golden_f/tests.rs"]
+mod tests_golden_f;
+#[cfg(test)]
 #[path = "host_tests/tests.rs"]
 mod tests_host;
 #[cfg(test)]
@@ -32,20 +41,11 @@ mod tests_host_d;
 #[path = "host_tests_e/tests.rs"]
 mod tests_host_e;
 #[cfg(test)]
-#[path = "tests_scan_turn/tests.rs"]
-mod tests_scan_turn;
-#[cfg(test)]
-#[path = "golden_e/tests.rs"]
-mod tests_golden_e;
-#[cfg(test)]
-#[path = "golden_f/tests.rs"]
-mod tests_golden_f;
-#[cfg(test)]
-#[path = "golden_d6/tests.rs"]
-mod tests_golden_d6;
+#[path = "host_tests_f/tests.rs"]
+mod tests_host_f;
 #[cfg(test)]
 #[path = "omc_coexist/tests.rs"]
 mod tests_omc_coexist;
 #[cfg(test)]
-#[path = "host_tests_f/tests.rs"]
-mod tests_host_f;
+#[path = "tests_scan_turn/tests.rs"]
+mod tests_scan_turn;

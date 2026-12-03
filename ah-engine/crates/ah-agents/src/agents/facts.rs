@@ -588,9 +588,8 @@ fn tool_use(a: &mut Agent, b: &Value, ts: u64, cwd: &str) {
         // (agent_tracker.ran_delims.before: never `||`) and every one after it needs it to succeed (ran_delims.after: `&&`), #972 round 2
         let rd = defaults::raw("agent_tracker.ran_delims");
         let (before, after) = (rd.get("before").map(V::strings).unwrap_or_default(), rd.get("after").map(V::strings).unwrap_or_default());
-        let ran = |i: usize| {
-            delims.iter().take(i).all(|d| before.contains(d)) && delims.iter().take(segs.len().saturating_sub(1)).skip(i).all(|d| after.contains(d))
-        };
+        let ran =
+            |i: usize| delims.iter().take(i).all(|d| before.contains(d)) && delims.iter().take(segs.len().saturating_sub(1)).skip(i).all(|d| after.contains(d));
         let ran_hit = |k: &str| pat(k).is_some_and(|r| unq.iter().enumerate().any(|(i, s)| r.is_match(s) && ran(i)));
         push = seg_hit("push");
         if seg_hit("commit") {

@@ -95,7 +95,8 @@ impl Run {
     }
 
     fn start(&mut self, flush_ms: &str) {
-        let child = crate::common::Daemon::new(self.cmd(flush_ms).arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+        let child =
+            crate::common::Daemon::new(self.cmd(flush_ms).arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
         self.daemon = Some(child);
         let t = Instant::now();
         while t.elapsed() < Duration::from_secs(5) {

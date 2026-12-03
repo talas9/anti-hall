@@ -862,7 +862,7 @@ doc = "Reason: a rule with a new id has no action (only a rule that changes a lo
 value = "rule {id}: a new rule needs an action"
 |AH-END
 |AH-ENTRY-0
-limits.toml	9835	ab9621223cc73d49ccbe957e456158c5ddb88c601a2268d31252a5d965a40def
+limits.toml	10347	78c6f014af7664ffe35fb516f3e5d6b1b357be3a738f92edc8c77be26af86f54
 # Limits, sizes, phrases and short texts that were literals in the engine's source (D17 amendment: nothing is compiled in).
 # Each entry sits next to the section it belongs to by name; the file is only a place to keep the late additions together.
 
@@ -1123,6 +1123,20 @@ value = ["reason", "error"]
 doc = "How many times devswarm_parent.drift_cache_keys_max the per-file cwd cache may hold before it is emptied."
 value = 64
 min = 1
+
+[limits.passwd_buf_bytes]
+doc = "Initial getpwuid_r buffer size when sysconf(_SC_GETPW_R_SIZE_MAX) reports no positive size. ERANGE retries grow the buffer up to limits.passwd_buf_cap_bytes."
+value = 16384
+unit = "bytes"
+min = 1024
+max = 1048576
+
+[limits.passwd_buf_cap_bytes]
+doc = "Maximum getpwuid_r buffer allocation. The initial system or fallback size is capped here, and ERANGE retries double the allocation up to this cap before failing closed."
+value = 1048576
+unit = "bytes"
+min = 1024
+max = 16777216
 |AH-END
 |AH-ENTRY-0
 mcp_reaper.toml	15677	0041ae621b5c3da4b1f8a8f81c2ae11471bd3865647bffe16faced7a368a325d

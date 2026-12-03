@@ -5,7 +5,8 @@ fn file(record: &str, words: &str) -> File {
     toml::from_str(&format!("[harness]\nname = \"t\"\nschema_version = 1\n[harness.bin]\nname = \"t\"\n[record]\n{record}\n[record_words]\n{words}\n")).unwrap()
 }
 
-const MAP: &str = "id = \"id\"\npath = \"path\"\nbranch = \"branch\"\ntitle = \"title\"\nparent = \"parent\"\npr = \"pr\"\nlifecycle_derive = \"logic/harness/t-derive.js\"";
+const MAP: &str =
+    "id = \"id\"\npath = \"path\"\nbranch = \"branch\"\ntitle = \"title\"\nparent = \"parent\"\npr = \"pr\"\nlifecycle_derive = \"logic/harness/t-derive.js\"";
 
 fn none(_: &str, _: &Value) -> Option<Value> {
     None
@@ -17,7 +18,10 @@ fn the_mapping_alone_fills_the_fields_and_names_the_derive_script() {
     let f = file(MAP, "");
     assert_eq!(derive_script(&f).as_deref(), Some("harness/t-derive"));
     let r = build(&f, &json!({"id": "w1", "path": "/p", "branch": "b", "title": "T", "parent": "w0", "pr": 7}), &none).unwrap();
-    assert_eq!((r.id.as_str(), r.path.as_deref(), r.branch.as_deref(), r.title.as_deref(), r.parent.as_deref()), ("w1", Some("/p"), Some("b"), Some("T"), Some("w0")));
+    assert_eq!(
+        (r.id.as_str(), r.path.as_deref(), r.branch.as_deref(), r.title.as_deref(), r.parent.as_deref()),
+        ("w1", Some("/p"), Some("b"), Some("T"), Some("w0"))
+    );
     assert_eq!(r.pr, Some(json!(7)));
     assert!(!r.paused);
 }
@@ -51,7 +55,9 @@ fn the_derive_script_gets_the_mapped_record_the_row_and_the_words_and_its_answer
 fn an_unresolved_role_is_not_a_primary_and_is_never_archived_or_deleting() {
     crate::defaults::init().unwrap();
     let f = file(MAP, "");
-    for answer in [json!({"lifecycle": "archived", "is_primary": null}), json!({"lifecycle": "deleting"}), json!({"lifecycle": "archived", "is_primary": "maybe"})] {
+    for answer in
+        [json!({"lifecycle": "archived", "is_primary": null}), json!({"lifecycle": "deleting"}), json!({"lifecycle": "archived", "is_primary": "maybe"})]
+    {
         let a = answer.clone();
         let r = build(&f, &json!({"id": "w1"}), &move |_: &str, _: &Value| Some(a.clone())).unwrap();
         assert!(!r.is_primary && r.lifecycle == Lifecycle::Active, "{answer}: {r:?}");
@@ -112,7 +118,12 @@ fn every_shipped_harness_names_a_derive_script_that_exists_under_the_logic_prefi
 fn the_record_carries_the_tri_state_role_and_is_primary_is_derived_from_it() {
     crate::defaults::init().unwrap();
     let f = file(MAP, "");
-    for (answer, role, primary) in [(json!(true), Role::Primary, true), (json!(false), Role::Child, false), (Value::Null, Role::Unresolved, false), (json!("maybe"), Role::Unresolved, false)] {
+    for (answer, role, primary) in [
+        (json!(true), Role::Primary, true),
+        (json!(false), Role::Child, false),
+        (Value::Null, Role::Unresolved, false),
+        (json!("maybe"), Role::Unresolved, false),
+    ] {
         let r = build(&f, &json!({"id": "w1"}), &|_: &str, _: &Value| Some(json!({ crate::defaults::text("harness.record_role_key"): answer }))).unwrap();
         assert_eq!((r.role, r.is_primary), (role, primary), "{answer}");
     }

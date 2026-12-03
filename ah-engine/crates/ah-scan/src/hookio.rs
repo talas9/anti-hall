@@ -15,11 +15,11 @@
 // - an absent field is the empty value
 // A failure that must be seen goes through `crate::discard` instead.
 
+use crate::checks::runner::get;
+use crate::checks::runner::run_env_guarded;
 use crate::checks::verdict::Exact;
 use crate::checks::verdict::RouteMeta;
 use crate::checks::verdict::Verdict;
-use crate::checks::runner::get;
-use crate::checks::runner::run_env_guarded;
 use crate::defaults;
 use crate::reqenv::RequestEnv;
 use crate::rules::{Action, Budget, RuleSet, Subject};

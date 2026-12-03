@@ -163,8 +163,7 @@ fn ident_ok(file: &str, source: &str, name: &str) -> Result<(), String> {
 
 /// A guard entry is plain words (letters, digits, `-`, `_`, `.`, `:`, `=`) separated by single spaces: it is matched against argv words.
 fn guard_words_ok(entry: &str) -> bool {
-    !entry.is_empty()
-        && entry.split(' ').all(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '=')))
+    !entry.is_empty() && entry.split(' ').all(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '=')))
 }
 
 fn guards_ok(file: &str, g: &std::collections::BTreeMap<String, Vec<String>>) -> Result<(), String> {
@@ -213,7 +212,9 @@ pub fn check(file: &str, name: &str, f: &File, table: &Table) -> Result<(), Stri
     let names_op = |at: &str, op: &Option<String>, field: &Option<String>| -> Result<(), String> {
         match op {
             Some(o) if !f.ops.contains_key(o) => Err(defaults::render("harness.err_derive", &[("file", &file), ("at", &at), ("from", o)])),
-            Some(o) if table.row(o).is_none_or(|r| r.class != Class::Read) => Err(defaults::render("harness.err_lookup_op", &[("file", &file), ("at", &at), ("op", o)])),
+            Some(o) if table.row(o).is_none_or(|r| r.class != Class::Read) => {
+                Err(defaults::render("harness.err_lookup_op", &[("file", &file), ("at", &at), ("op", o)]))
+            }
             Some(_) if field.is_none() => Err(defaults::render("harness.err_identity", &[("file", &file), ("at", &at)])),
             _ => Ok(()),
         }

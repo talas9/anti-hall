@@ -36,6 +36,9 @@ pub struct Request<'a> {
     /// the caller keeps its own capability gate in front of the op (the DevSwarm action layer and the mesh verbs, whose refusal
     /// lines are user-visible). Everything else (safety table, trust, rendering, deny-list, parsing, error kinds) still applies.
     pub own_bin: bool,
+    /// Resolve the CLI from the harness file's known locations only ([`detect::resolve_known_bin`]), never from the override
+    /// variable, the saved path or `PATH`: set by the role / identity lookup alone (#1166), whose answer a caller must not pick.
+    pub known_bin_only: bool,
 }
 
 /// What an op answered.
@@ -139,7 +142,11 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
     if let Some(p) = op.parse.as_ref().filter(|p| p.format == Format::Sqlite) {
         let src = p.source.clone().unwrap_or_default();
         return match f.sources.get(&src).map(|s| sql::read(&src, s, req.env)) {
-            Some(Ok(rows)) => Outcome { ok: true, rows: rows.iter().map(|r| parse::map_row(r, &p.map.as_ref().map(|m| parse::map_of(f, m)).unwrap_or_default())).collect(), ..Outcome::default() },
+            Some(Ok(rows)) => Outcome {
+                ok: true,
+                rows: rows.iter().map(|r| parse::map_row(r, &p.map.as_ref().map(|m| parse::map_of(f, m)).unwrap_or_default())).collect(),
+                ..Outcome::default()
+            },
             Some(Err(e)) => err(ErrorKind::Unavailable, e),
             None => err(ErrorKind::Parse, src),
         };
@@ -151,7 +158,8 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
     let bin = if req.own_bin {
         None
     } else {
-        let Some(bin) = detect::resolve_bin(f, req.env) else {
+        let found = if req.known_bin_only { detect::resolve_known_bin(&f.harness.bin, req.env) } else { detect::resolve_bin(f, req.env) };
+        let Some(bin) = found else {
             return Outcome { argv: rendered.argv, ..err(ErrorKind::Unavailable, defaults::render("harness.err_no_bin", &[("name", &f.harness.bin.name)])) };
         };
         Some(bin)
@@ -162,24 +170,42 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
         let have = probe::probe(h, bin, runner).and_then(|p| p.version);
         if let Some(have) = have.filter(|v| !at_least(v, &want)) {
             let (w, hv) = (op.min_version.clone().unwrap_or_default(), have.iter().map(u64::to_string).collect::<Vec<_>>().join("."));
-            return Outcome { argv: rendered.argv, ..err(ErrorKind::Unsupported, defaults::render("harness.err_version_low", &[("op", &name), ("want", &w), ("have", &hv)])) };
+            return Outcome {
+                argv: rendered.argv,
+                ..err(ErrorKind::Unsupported, defaults::render("harness.err_version_low", &[("op", &name), ("want", &w), ("have", &hv)]))
+            };
         }
     }
-    let res = runner.run_env(&RunSpec {
-        bin: bin.map(|b| b.display().to_string()),
-        args: rendered.argv.clone(),
-        cwd: req.cwd.clone(),
-        timeout_ms: rendered.timeout_ms,
-        stdin: rendered.stdin.clone(),
-        cap_bytes: op.cap_bytes.unwrap_or(0),
-        scrub_env: op.scrub_env.clone(),
-    }, req.env);
+    let res = runner.run_env(
+        &RunSpec {
+            bin: bin.map(|b| b.display().to_string()),
+            args: rendered.argv.clone(),
+            cwd: req.cwd.clone(),
+            timeout_ms: rendered.timeout_ms,
+            stdin: rendered.stdin.clone(),
+            cap_bytes: op.cap_bytes.unwrap_or(0),
+            scrub_env: op.scrub_env.clone(),
+        },
+        req.env,
+    );
     // a killed child's output is parsed too (a destructive read cannot be repeated: what it printed is all there is); the kind
     // stays the kill's (`timeout` / `in_doubt`), so a parsed partial answer never reads as a success
-    let parsed: Option<Result<Parsed, String>> = op.parse.as_ref().filter(|_| !res.missing && !res.stdout.trim().is_empty()).map(|p| parse::parse(f, p, &res.stdout));
+    let parsed: Option<Result<Parsed, String>> =
+        op.parse.as_ref().filter(|_| !res.missing && !res.stdout.trim().is_empty()).map(|p| parse::parse(f, p, &res.stdout));
     let doc = parsed.as_ref().and_then(|p| p.as_ref().ok()).and_then(|p| p.doc.clone());
     let mut kind = errors::classify(class, &op.errors, &f.errors, &res, doc.as_ref());
-    let mut out = Outcome { argv: rendered.argv, raw: res.stdout.clone(), stderr: res.stderr.clone(), status: res.status, signal: res.signal, capped: res.truncated, stderr_capped: res.stderr_truncated, killed: res.timed_out, timeout_ms: rendered.timeout_ms, ..Outcome::default() };
+    let mut out = Outcome {
+        argv: rendered.argv,
+        raw: res.stdout.clone(),
+        stderr: res.stderr.clone(),
+        status: res.status,
+        signal: res.signal,
+        capped: res.truncated,
+        stderr_capped: res.stderr_truncated,
+        killed: res.timed_out,
+        timeout_ms: rendered.timeout_ms,
+        ..Outcome::default()
+    };
     match parsed {
         Some(Ok(p)) => {
             if kind.is_none() && !p.ok {
@@ -197,7 +223,9 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
         _ => {}
     }
     if kind.is_some() && out.detail.is_empty() {
-        out.detail = res.error.clone().unwrap_or_else(|| defaults::render("harness.err_failed", &[("status", &res.status.map_or_else(String::new, |s| s.to_string())), ("stderr", &res.stderr.trim())]));
+        out.detail = res.error.clone().unwrap_or_else(|| {
+            defaults::render("harness.err_failed", &[("status", &res.status.map_or_else(String::new, |s| s.to_string())), ("stderr", &res.stderr.trim())])
+        });
     }
     Outcome { ok: kind.is_none(), kind, ..out }
 }
@@ -205,30 +233,53 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
 /// A [`detect::Lookup`] that answers a field of an op's first row by running the op as a [`Caller::Lookup`] (read ops only,
 /// held on an untrusted harness file). One op runs at most once per lookup closure (its first row, or its failure, is kept), so
 /// the several identity / role fields of one request that read the same op cost one host call.
-pub fn lookup<'a>(h: &'a Harness, table: &'a Table, env: &'a EnvMap, runner: &'a dyn Runner, sink: &'a dyn Sink) -> impl Fn(&str, &str) -> Option<Value> + 'a {
-    lookup_in(h, table, env, None, runner, sink)
+pub fn lookup<'a>(h: &'a Harness, table: &'a Table, runner: &'a dyn Runner, sink: &'a dyn Sink) -> impl Fn(&str, &str) -> Option<Value> + 'a {
+    lookup_in(h, table, None, runner, sink)
 }
 
-/// The request environment a role / identity lookup runs with, when it differs from the caller's: the caller's own CLI path and
-/// worktree id (`[role] lookup_ignore_env`) never answer its role, so they are dropped and the trusted resolved CLI runs against
-/// the host. An isolated test keeps them (its lookup tests inject their CLI that way); a production process is never isolated.
-pub(crate) fn scrubbed_lookup_env(h: &Harness, env: &EnvMap, isolated: bool) -> Option<EnvMap> {
-    (!h.file.role.lookup_ignore_env.is_empty() && !isolated)
-        .then(|| env.iter().filter(|(k, _)| !h.file.role.lookup_ignore_env.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect())
+/// The environment role / identity lookup ops run with (#1166). PATH is `harness.lookup_path`, so a script CLI's
+/// interpreter resolves there. HOME is the account's passwd home, also used for known-location `~/` expansion.
+/// No request variable is forwarded to the process. Direct identity env sources separately honour `role.lookup_ignore_env`.
+/// The caller still chooses the cwd, and the known-location binary's bundle seal and Team ID are not verified (#1173, #1174).
+/// Without a passwd home the lookup does not run, and a role requiring lookup evidence stays unresolved.
+pub fn lookup_env() -> Option<EnvMap> {
+    static HOME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let home = HOME.get_or_init(crate::limits::passwd_home).clone()?;
+    Some(
+        [(defaults::text("harness.path_env").to_string(), defaults::text("harness.lookup_path").to_string()), (crate::bootstrap::HOME_ENV.to_string(), home)]
+            .into_iter()
+            .collect(),
+    )
 }
 
-/// [`lookup`] in the request's working directory, inherited by every identity and role op.
-pub fn lookup_in<'a>(h: &'a Harness, table: &'a Table, env: &'a EnvMap, cwd: Option<&str>, runner: &'a dyn Runner, sink: &'a dyn Sink) -> impl Fn(&str, &str) -> Option<Value> + 'a {
+/// [`lookup`] in the request's working directory, inherited by every identity and role op. The request environment is never
+/// an input: the op runs the known-location CLI ([`Request::known_bin_only`]) under [`lookup_env`].
+pub fn lookup_in<'a>(
+    h: &'a Harness,
+    table: &'a Table,
+    cwd: Option<&str>,
+    runner: &'a dyn Runner,
+    sink: &'a dyn Sink,
+) -> impl Fn(&str, &str) -> Option<Value> + 'a {
     let cwd = cwd.map(str::to_string);
-    let scrubbed = scrubbed_lookup_env(h, env, crate::testkit::isolated());
+    let own = lookup_env();
     let rows: RefCell<BTreeMap<String, Option<Value>>> = RefCell::new(BTreeMap::new());
     move |op: &str, field: &str| {
-        let env = scrubbed.as_ref().unwrap_or(env);
+        let env = own.as_ref()?;
         let row = rows
             .borrow_mut()
             .entry(op.to_string())
             .or_insert_with(|| {
-                let req = Request { op, args: BTreeMap::new(), passthrough: Vec::new(), caller: Caller::Lookup, env, cwd: cwd.clone(), own_bin: false };
+                let req = Request {
+                    op,
+                    args: BTreeMap::new(),
+                    passthrough: Vec::new(),
+                    caller: Caller::Lookup,
+                    env,
+                    cwd: cwd.clone(),
+                    own_bin: false,
+                    known_bin_only: true,
+                };
                 let out = run(h, table, &req, runner, sink);
                 out.ok.then(|| out.rows.into_iter().next()).flatten()
             })

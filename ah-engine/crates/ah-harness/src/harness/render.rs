@@ -4,10 +4,10 @@
 //! one that starts with `-` is refused (it would read as a flag) unless the op lists the name in `allow_dash`. The body goes
 //! through stdin. Passthrough arguments follow only where the engine's safety table allows them, minus the op's `strip` list,
 //! and the deny-list is applied to the whole result.
+use super::ErrorKind;
 use super::safety::{self, Table};
 use super::schema::{BodyVia, Op};
 use super::validate::placeholder;
-use super::ErrorKind;
 use crate::defaults;
 use std::collections::BTreeMap;
 

@@ -578,7 +578,6 @@ fn replies_to_the_owner_land_in_the_admin_mailbox_and_wake_nobody() {
     assert_ne!(send::run(&primary, &argv(&["send", "--reply-to", &seq.to_string(), "--to", "child-1", "--message", "x"])).unwrap().code, 0, "two targets");
 }
 
-
 /// GH #862: the owner's chat reaches a Primary as an order, never as the advisory roster feed: an `admin` broadcast and an `admin` direct
 /// are pendingQuestions flagged `owner` (with the text as a preview), they are left out of recent[], and a child's broadcast stays in it.
 #[test]

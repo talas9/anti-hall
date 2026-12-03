@@ -157,7 +157,6 @@ pub fn write_atomic(path: &Path, text: &str) {
     crate::discard::harmless(write(path, text)); // keep: best effort, and the atomic writer removes its own staged temp on failure
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

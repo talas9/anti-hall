@@ -5,8 +5,8 @@
 use super::native::{Answer, Meta};
 use crate::defaults;
 use serde_json::Value;
-use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::Mutex;
@@ -19,7 +19,10 @@ static MEMO: Mutex<Option<HashMap<String, Remembered>>> = Mutex::new(None);
 
 /// Whether the memo applies to this dispatch.
 pub fn applies(meta: &Meta, p: &Value) -> bool {
-    defaults::num("stopmemo.enabled") == 1 && !meta.env.is_incomplete() && defaults::list("stopmemo.events").contains(&meta.event.as_str()) && session(p).is_some()
+    defaults::num("stopmemo.enabled") == 1
+        && !meta.env.is_incomplete()
+        && defaults::list("stopmemo.events").contains(&meta.event.as_str())
+        && session(p).is_some()
 }
 
 fn session(p: &Value) -> Option<&str> {
@@ -90,7 +93,8 @@ pub(crate) fn key(meta: &Meta, p: &Value) -> u64 {
 }
 
 fn quiet(a: &Answers) -> bool {
-    a.iter().all(|(_, a)| matches!(a, Answer::Decided(r, routes) if matches!(r.code, None | Some(0)) && r.out.is_empty() && r.err.is_empty() && routes.is_empty()))
+    a.iter()
+        .all(|(_, a)| matches!(a, Answer::Decided(r, routes) if matches!(r.code, None | Some(0)) && r.out.is_empty() && r.err.is_empty() && routes.is_empty()))
 }
 
 fn count(event: &str, outcome_key: &str) {
@@ -100,7 +104,13 @@ fn count(event: &str, outcome_key: &str) {
 /// The remembered answers for this request, if its key is unchanged and still inside the ttl.
 pub fn recall(meta: &Meta, p: &Value, k: u64) -> Option<Answers> {
     let sid = session(p)?;
-    let hit = MEMO.lock().ok()?.as_ref()?.get(sid).filter(|(key, at, _)| *key == k && at.elapsed().as_millis() as u64 <= defaults::num("stopmemo.ttl_ms")).map(|(_, _, a)| a.clone());
+    let hit = MEMO
+        .lock()
+        .ok()?
+        .as_ref()?
+        .get(sid)
+        .filter(|(key, at, _)| *key == k && at.elapsed().as_millis() as u64 <= defaults::num("stopmemo.ttl_ms"))
+        .map(|(_, _, a)| a.clone());
     count(&meta.event, if hit.is_some() { "stopmemo.outcome_hit" } else { "stopmemo.outcome_miss" });
     hit
 }
@@ -115,7 +125,10 @@ pub fn store(meta: &Meta, p: &Value, k: u64, answers: &Answers) {
         return;
     }
     let max = defaults::num("stopmemo.max_sessions") as usize;
-    if map.len() >= max && !map.contains_key(sid) && let Some(old) = map.iter().min_by_key(|(_, (_, at, _))| *at).map(|(s, _)| s.clone()) {
+    if map.len() >= max
+        && !map.contains_key(sid)
+        && let Some(old) = map.iter().min_by_key(|(_, (_, at, _))| *at).map(|(s, _)| s.clone())
+    {
         map.remove(&old);
     }
     map.insert(sid.to_string(), (k, Instant::now(), answers.clone()));

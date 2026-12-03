@@ -405,7 +405,9 @@ mod tests {
         assert_eq!(message_sender(&message, &r).as_deref(), Some("c1"), "legacy branch attribution keeps precedence");
         let peer = OVal::parse(r#"{"from":"peer-session"}"#).unwrap();
         assert_eq!(message_sender(&peer, &r).as_deref(), Some("peer-session"));
-        for raw in [r#"{"fromBranch":"unknown","from":"peer-session"}"#, r#"{"fromBranch":"same-dir","from":"peer-session"}"#, r#"{"from":42}"#, r#"{"from":"  "}"#] {
+        for raw in
+            [r#"{"fromBranch":"unknown","from":"peer-session"}"#, r#"{"fromBranch":"same-dir","from":"peer-session"}"#, r#"{"from":42}"#, r#"{"from":"  "}"#]
+        {
             assert_eq!(message_sender(&OVal::parse(raw).unwrap(), &r), None);
         }
         let null_branch = OVal::parse(r#"{"fromBranch":null,"from":"peer-session"}"#).unwrap();

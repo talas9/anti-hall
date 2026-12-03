@@ -18,10 +18,7 @@ fn graph_for(target: Option<&str>) -> BTreeSet<String> {
     if let Some(t) = target {
         cmd.args(["--target", t]);
     }
-    let out = cmd
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .expect("cargo tree runs");
+    let out = cmd.current_dir(env!("CARGO_MANIFEST_DIR")).output().expect("cargo tree runs");
     assert!(out.status.success(), "cargo tree failed: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout)
         .lines()

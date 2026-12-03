@@ -188,7 +188,6 @@ fn resolve_installed(rx: &Rx, paths: &Paths, chan: Option<&Chan>) -> Option<Stri
     cache.or(json).or_else(|| version_from_marketplace(rx, &paths.plugin_json))
 }
 
-
 /// The registry and the cache both read, and disagree.
 fn installed_version_lag(rx: &Rx, paths: &Paths, chan: &Chan) -> Option<(String, String)> {
     let cache = newest_cache_version(rx, &chan.cache_root)?;

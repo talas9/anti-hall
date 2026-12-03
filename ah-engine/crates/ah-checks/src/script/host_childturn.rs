@@ -686,7 +686,8 @@ mod tests {
         let key = crate::meshw::plan::key_for_worktree(&wt).unwrap().unwrap();
         let plans = devswarm_root(&fx.inv.home).join(defaults::text("mesh_write.dir_plans"));
         std::fs::create_dir_all(&plans).unwrap();
-        std::fs::write(plans.join(format!("{key}{}", json_suffix())), r#"{"steps":[{"n":1,"text":"a","status":"done"},{"n":2,"text":"b","status":"doing"}]}"#).unwrap();
+        std::fs::write(plans.join(format!("{key}{}", json_suffix())), r#"{"steps":[{"n":1,"text":"a","status":"done"},{"n":2,"text":"b","status":"doing"}]}"#)
+            .unwrap();
         let got = find_plan(&fx.inv, ID, &fx.repo).unwrap();
         assert!(got["plan"].as_str().is_some_and(|p| p.contains("\"doing\"")), "{got}");
         assert_eq!(find_plan(&fx.inv, "child-2", &fx.repo).unwrap(), json!({"plan": null}));

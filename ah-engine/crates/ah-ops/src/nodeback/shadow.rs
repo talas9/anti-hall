@@ -6,9 +6,9 @@
 //! inherited pipes), which runs the event's Node hooks one after the other in a scratch home and writes the engine rows and the node
 //! rows to the ledger. Nothing in here can change the verdict already printed.
 use super::ledger::{self, Row, ident};
-use crate::hookcfg::combine::Outcome;
 use crate::defaults;
 use crate::hookcfg::combine::HookResult;
+use crate::hookcfg::combine::Outcome;
 use crate::hookcfg::table::Entry;
 use crate::obs::counters::{self, Outcome as Acct};
 use serde_json::{Value, json};
@@ -112,14 +112,7 @@ pub fn begin(host: &str, event: &str, tool: Option<&str>) -> Option<Armed> {
         return None;
     }
     CAPTURE.with(|c| *c.borrow_mut() = Some(Vec::new()));
-    Some(Armed {
-        inv: new_inv(),
-        host: ident(host),
-        event: ident(event),
-        tool: tool.map(ident).unwrap_or_default(),
-        sampled,
-        started: Instant::now(),
-    })
+    Some(Armed { inv: new_inv(), host: ident(host), event: ident(event), tool: tool.map(ident).unwrap_or_default(), sampled, started: Instant::now() })
 }
 
 /// The dispatcher reports the checks the engine answered (`results[i]` for `entries[i]`; a `shadow[i]` entry is only measured).

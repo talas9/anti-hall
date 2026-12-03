@@ -14,14 +14,14 @@
 // - a file that is absent or unparsable is the absent value
 use super::import::{self, Imported, Refused};
 use super::monitor::{self, Breaker, Hc, Poll};
-use crate::harness::detect::EnvMap;
-use crate::harness::tele::{DirSink, FileSink, Sink};
 use super::wal::{self, Capture};
 use crate::checks::git::util::Settings;
 use crate::checks::guardkit::nodelock::{self, Refresh};
 use crate::checks::guardkit::ojson::OVal;
 use crate::defaults;
 use crate::dsact::runner::{RunSpec, Runner};
+use crate::harness::detect::EnvMap;
+use crate::harness::tele::{DirSink, FileSink, Sink};
 use crate::meshw::common::{Inv, Obj, n, s, s_or_null};
 use crate::meshw::ident;
 use crate::meshw::idlock::devswarm_root;
@@ -103,11 +103,7 @@ impl Cfg {
             .filter(|t| *t > 0.0)
             .unwrap_or_else(|| entry.get("default").and_then(crate::defaults::V::as_integer).unwrap_or(0) as f64);
         let timeout_sec = t.floor().max(1.0) as u64;
-        Cfg {
-            interval_sec: defaults::num("devswarm_ingest.interval_sec"),
-            timeout_sec,
-            base_backoff_ms: defaults::num("devswarm_ingest.backoff_base_ms"),
-        }
+        Cfg { interval_sec: defaults::num("devswarm_ingest.interval_sec"), timeout_sec, base_backoff_ms: defaults::num("devswarm_ingest.backoff_base_ms") }
     }
 }
 
@@ -848,7 +844,8 @@ mod tests {
 
     #[test]
     fn a_killed_child_reaches_the_wal_and_the_importer_and_reads_as_a_timeout() {
-        let killed = RunResult { timed_out: true, signal: Some(9), stdout: "{\"partial\":1}\n".into(), error: Some("timed out".into()), ..RunResult::default() };
+        let killed =
+            RunResult { timed_out: true, signal: Some(9), stdout: "{\"partial\":1}\n".into(), error: Some("timed out".into()), ..RunResult::default() };
         let r = Scripted { reply: killed, calls: Mutex::new(0) };
         let mut d = drainer("killed");
         let p = d.poll(&r);
@@ -886,7 +883,11 @@ mod tests {
 
     #[test]
     fn status_carries_no_monitor_error_before_any_failure() {
-        let d = Drainer::new(&crate::testtmp::path(format!("ah-drain-fresh-{}", std::process::id())), &Settings::from_env(&crate::reqenv::RequestEnv::capture()), Project { worktree: "/w".into(), repo_key: "k".into(), workspace_id: "primary-t".into() });
+        let d = Drainer::new(
+            &crate::testtmp::path(format!("ah-drain-fresh-{}", std::process::id())),
+            &Settings::from_env(&crate::reqenv::RequestEnv::capture()),
+            Project { worktree: "/w".into(), repo_key: "k".into(), workspace_id: "primary-t".into() },
+        );
         let st = d.status();
         assert!(st["lastMonitorErrorCode"].is_null() && st["lastMonitorError"].is_null());
     }

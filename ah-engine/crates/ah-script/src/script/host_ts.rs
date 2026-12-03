@@ -293,8 +293,11 @@ pub fn features(path: &str, window: f64, spec: &str) -> rquickjs::Result<String>
         let r: Vec<Value> = res
             .iter()
             .map(|re| {
-                let spans: Option<Vec<Option<(usize, usize)>>> = re.searched(|r| r.captures(line).map(|c| c.iter().map(|g| g.map(|g| (g.start(), g.end()))).collect()));
-                spans.map_or(Value::Null, |v| Value::Array(v.into_iter().map(|g| g.map_or(Value::Null, |(a, b)| json!(line.get(a..b).unwrap_or_default()))).collect()))
+                let spans: Option<Vec<Option<(usize, usize)>>> =
+                    re.searched(|r| r.captures(line).map(|c| c.iter().map(|g| g.map(|g| (g.start(), g.end()))).collect()));
+                spans.map_or(Value::Null, |v| {
+                    Value::Array(v.into_iter().map(|g| g.map_or(Value::Null, |(a, b)| json!(line.get(a..b).unwrap_or_default()))).collect())
+                })
             })
             .collect();
         let mut p = serde_json::Map::new();

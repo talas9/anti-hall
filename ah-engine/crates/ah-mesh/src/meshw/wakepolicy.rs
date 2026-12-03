@@ -334,7 +334,11 @@ mod tests {
     }
 
     fn room(members: &[&str], wake: &[&str]) -> Audience {
-        Audience::Room(Room { room: "lab".into(), members: members.iter().map(|x| x.to_string()).collect(), wake: wake.iter().map(|x| x.to_string()).collect() })
+        Audience::Room(Room {
+            room: "lab".into(),
+            members: members.iter().map(|x| x.to_string()).collect(),
+            wake: wake.iter().map(|x| x.to_string()).collect(),
+        })
     }
 
     /// GH #845 phase 2a: a room message wakes only the members it names, whatever the legacy switches say: a Primary reader that is
@@ -356,7 +360,15 @@ mod tests {
     fn mentions_narrow_a_room_wake_to_mentioned_members_and_the_sender_never_wakes() {
         let members: Vec<String> = vec![B.into(), A.into(), pm()];
         let all = room_audience("lab", &members, &Audience::Nobody, B);
-        assert_eq!(all.wake, { let mut v = vec![A.to_string(), pm()]; v.sort(); v }, "no mention: every member but the sender");
+        assert_eq!(
+            all.wake,
+            {
+                let mut v = vec![A.to_string(), pm()];
+                v.sort();
+                v
+            },
+            "no mention: every member but the sender"
+        );
         let narrowed = room_audience("lab", &members, &Audience::Ids(vec![A.into(), A2.into()]), B);
         assert_eq!(narrowed.wake, vec![A.to_string()], "a mentioned non-member (A2) is not added");
         assert_eq!(room_audience("lab", &members, &Audience::All, B).wake.len(), 2);

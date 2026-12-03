@@ -399,8 +399,13 @@ pub(super) fn scan_back(path: &str, size: u64, window: u64, wanted: &[(String, N
     let reach = window.saturating_add(defaults::num("taskstate.backfill_prefix_scan_bytes")).saturating_add(max_scan).saturating_add(chunk);
     let q = crate::transcript::view::DigestQuery { key: "backfill", window: reach, crlf: false, line_max: 0, digest: &digest_back };
     let Ok(Some(found)) = crate::transcript::view::digests(path, &q) else { return Err(Unsure) };
-    let before: Vec<(u64, &Result<Line, Unsure>)> =
-        found.starts.iter().zip(&found.items).filter(|(s, _)| **s < pos0).filter_map(|(s, i)| i.downcast_ref::<Result<Line, Unsure>>().map(|l| (*s, l))).collect();
+    let before: Vec<(u64, &Result<Line, Unsure>)> = found
+        .starts
+        .iter()
+        .zip(&found.items)
+        .filter(|(s, _)| **s < pos0)
+        .filter_map(|(s, i)| i.downcast_ref::<Result<Line, Unsure>>().map(|l| (*s, l)))
+        .collect();
     let mut next = before.len();
     let mut min_created = first;
     let mut group_id: Option<String> = None;
@@ -711,5 +716,3 @@ pub(super) fn scan_back_reference(path: &str, size: u64, window: u64, wanted: &[
     let _ = exhausted;
     Ok(recs)
 }
-
-

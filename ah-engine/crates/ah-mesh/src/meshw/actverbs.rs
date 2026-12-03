@@ -1216,11 +1216,20 @@ fn fire_poke(inv: &Inv, id: &str) -> bool {
     // the same gates as every other host action (#1107 review): the safety table row of the poke op for an agent's own command
     // (trust gate, deny-list on the whole argv) and the capability of its verb (present, new enough)
     let op = crate::dsact::runner::op_for(defaults::list("devswarm_act.automatic_kinds")[1]).unwrap_or_default();
-    if crate::dsact::runner::admit_engine_argv(&inv.env, crate::dsact::runner::state_dir_of(&inv.env).as_deref(), op, &args, &crate::harness::safety::Caller::Agent).is_err() {
+    if crate::dsact::runner::admit_engine_argv(
+        &inv.env,
+        crate::dsact::runner::state_dir_of(&inv.env).as_deref(),
+        op,
+        &args,
+        &crate::harness::safety::Caller::Agent,
+    )
+    .is_err()
+    {
         return false;
     }
     let verb = args[1].as_str();
-    let min = defaults::list("devswarm_act.verbs").into_iter().find_map(|e| e.split_once(':').filter(|(v, _)| *v == verb).map(|(_, m)| m)).filter(|m| !m.is_empty());
+    let min =
+        defaults::list("devswarm_act.verbs").into_iter().find_map(|e| e.split_once(':').filter(|(v, _)| *v == verb).map(|(_, m)| m)).filter(|m| !m.is_empty());
     let mut cap = cap_verb(&inv.env, &inv.home, verb, min, None);
     if cap == Cap::Probe {
         crate::dssup::recon::capprobe::ensure(&inv.home, inv.now, &inv.env, &System::configured(), verb);
@@ -1257,11 +1266,7 @@ fn poke_or_escalate(inv: &Inv, id: &str, desc: &OVal) -> OVal {
     let field = |k: &str| desc.get(k).is_some_and(|v| matches!(v, OVal::Arr(a) if !a.is_empty()));
     let legacy: Vec<&str> = [nudge_key, escalate_key].into_iter().filter(|k| field(k)).collect();
     crate::dsact::pokecmd::note_legacy(&inv.home, id, &legacy, now);
-    if field(nudge_key)
-        && attempts < defaults::num("devswarm_cli.act_nudge_max_attempts") as f64
-        && cooldown_elapsed
-        && fire_poke(inv, id)
-    {
+    if field(nudge_key) && attempts < defaults::num("devswarm_cli.act_nudge_max_attempts") as f64 && cooldown_elapsed && fire_poke(inv, id) {
         verdict::mirror_poke(&inv.home, id, attempts as u64 + 1, now);
         out.put("action", s(defaults::text("devswarm_cli.act_nudge_word_nudged"))).put("attempt", n(attempts + 1.0)).put("nudgeError", OVal::Null);
         return out.done();
@@ -1333,6 +1338,7 @@ pub fn nudge(inv: &Inv, a: &Args) -> R<Answer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dsact::runner::RunResult;
 
     #[test]
     fn a_receipt_id_is_an_r_and_alphanumerics() {
@@ -1364,12 +1370,17 @@ mod tests {
         std::fs::write(&script, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
         std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let s_ = script.to_string_lossy().to_string();
-        let desc = OVal::Obj(vec![
-            ("id".into(), s("ws-1")),
-            ("nudgeCommand".into(), OVal::Arr(vec![s(&s_)])),
-            ("escalateCommand".into(), OVal::Arr(vec![s(&s_)])),
-        ]);
-        let inv = Inv { home: home.clone(), write_home: home.clone(), env: Default::default(), cwd: home.to_string_lossy().into(), now: 1_000_000, stdin: None, store_override: None };
+        let desc =
+            OVal::Obj(vec![("id".into(), s("ws-1")), ("nudgeCommand".into(), OVal::Arr(vec![s(&s_)])), ("escalateCommand".into(), OVal::Arr(vec![s(&s_)]))]);
+        let inv = Inv {
+            home: home.clone(),
+            write_home: home.clone(),
+            env: Default::default(),
+            cwd: home.to_string_lossy().into(),
+            now: 1_000_000,
+            stdin: None,
+            store_override: None,
+        };
         let first = poke_or_escalate(&inv, "ws-1", &desc).stringify();
         let again = poke_or_escalate(&inv, "ws-1", &desc).stringify();
         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -1379,5 +1390,21 @@ mod tests {
         assert_eq!(log.lines().count(), 1, "noted once: {log}");
         assert!(!log.contains("mark.sh"), "the record names the fields, never their content: {log}");
         let _gone = std::fs::remove_dir_all(&home); // keep: scratch cleanup
+    }
+
+    /// A real child that answers and exits 0 while a helper it left behind keeps its stdout and stderr open longer than the drain grace
+    /// (what an inherited pipe looks like): the answer stands, the run only reports the streams did not end.
+    struct OpenPipe(&'static str);
+    impl Runner for OpenPipe {
+        fn run(&self, spec: &RunSpec) -> RunResult {
+            let script = format!("{}; sleep 2 &", self.0);
+            System::configured().run(&RunSpec { bin: Some("/bin/sh".into()), args: vec!["-c".into(), script], ..spec.clone() })
+        }
+    }
+
+    #[test]
+    fn a_head_read_whose_child_exited_ok_but_left_its_pipes_open_returns_the_sha() {
+        crate::defaults::init().unwrap();
+        assert_eq!(git_head(&OpenPipe("echo abc123"), "/").as_deref(), Some("abc123"));
     }
 }

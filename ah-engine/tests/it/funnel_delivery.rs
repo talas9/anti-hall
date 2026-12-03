@@ -27,11 +27,7 @@ fn past_the_series_cap_no_count_is_lost_and_the_overflow_bucket_is_reported_and_
     let flat = t.funnel_json("", "");
     for c in checks {
         let row = flat["funnel"]["rows"].as_array().unwrap().iter().find(|r| r["check"] == c).unwrap();
-        assert_eq!(
-            (status["per_check"][c]["decided"].as_u64(), status["per_check"][c]["delivered"].as_u64()),
-            (Some(each), Some(each)),
-            "{c}: unsplit ledger"
-        );
+        assert_eq!((status["per_check"][c]["decided"].as_u64(), status["per_check"][c]["delivered"].as_u64()), (Some(each), Some(each)), "{c}: unsplit ledger");
         assert_eq!((row["decided"].as_u64(), row["delivered"].as_u64()), (Some(each), Some(each)), "{c}: the funnel equals the per-check ledger: {row}");
         assert_eq!(row["channels"].as_object().map(|o| o.len()), Some(0), "no channel was used");
     }
@@ -70,10 +66,7 @@ fn the_funnel_counters_survive_an_engine_restart_with_the_other_counters_and_a_w
     let all = t.funnel_json("model,project", "");
     let row = &all["funnel"]["rows"][0];
     assert_eq!((row["check"].as_str(), row["model"].as_str(), row["project"].as_str()), (Some("silent-agent-nudge"), Some("opus"), Some("pa")));
-    assert_eq!(
-        (row["decided"].as_u64(), row["delivered"].as_u64(), row["acted_on"].as_u64(), row["ignored"].as_u64()),
-        (Some(1), Some(1), Some(1), Some(0))
-    );
+    assert_eq!((row["decided"].as_u64(), row["delivered"].as_u64(), row["acted_on"].as_u64(), row["ignored"].as_u64()), (Some(1), Some(1), Some(1), Some(0)));
     assert_eq!(row["acted_on_rate"], json!(1.0));
     // more activity after the restart adds to the restored figures; a window starting after the snapshot sees only the new ones
     delivery::decided(&t, "s-restart-2", "silent-agent-nudge", &who);

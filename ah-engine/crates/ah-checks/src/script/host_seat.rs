@@ -10,6 +10,10 @@
 //! | `fileExec(rel)` | marks a file under the script write root executable (a stable launcher) |
 //! | `harnessInfo()` | the harness serving this request `{name, tie, isChild, role, identity, workspaceId, ownerAgentLock, guards}`: one resolve per script call, its read-only lookup ops (trust-gated) run at most once (#1106) |
 //! | `harnessGuards()` | the `[guards]` verb lists of the serving harness: no op lookup |
+//! | `harnessName()` | the serving harness's name (JSON text, `null` when none): static detection only, no process |
+//! | `harnessEnvIdentity(field)` | one identity field the serving harness's file takes from the request environment (JSON text, `null` when none): no lookup op, no process |
+//! | `harnessRun(op, argsJson, timeoutMs, bin)` | one READ op of the serving harness through the seam as a lookup caller (the safety table refuses anything else), bounded by the script's timeout, the op's and a config ceiling: `{served, ok, rows, error, absent, ran, raw, status, truncated, killed, harness}`; shares `ah.exec`'s per-call budget |
+//! | `harnessOpIs(op, program, argsJson)` | whether the serving harness's op `op` is exactly the CLI `program` run with those literal args (JSON text `true`/`false`): static, no process |
 //! | `harnessInWorkspace(path)` | whether `path` lies inside a child workspace of the serving harness: no op lookup |
 use super::host::with_settings;
 use crate::checks::guardkit::ojson::OVal;
@@ -128,6 +132,66 @@ fn harness_guards() -> rquickjs::Result<String> {
     with_settings(|st| json!(crate::harness::detect::for_request_static_current(&st.env).guards).to_string())
 }
 
+/// The name of the harness serving a call with `env` in `reg`, from static detection only: no op lookup, no process (the full
+/// `harnessInfo` resolve may run a trust-gated lookup op, which a script asking only for the name must not start).
+fn serving_name(reg: &crate::harness::Registry, env: &std::collections::HashMap<String, String>) -> String {
+    json!(crate::harness::detect::for_request_static(reg, env).name).to_string()
+}
+
+/// `harnessName`: the serving harness's name (JSON text; `null` when none serves), through [`serving_name`].
+fn harness_name() -> rquickjs::Result<String> {
+    with_settings(|st| serving_name(&crate::harness::load::current_readonly(), &st.env))
+}
+
+/// `harnessEnvIdentity`: one identity field of the serving harness that its file takes from the request environment (JSON text; `null`
+/// when none serves, the field has no environment source or the variable is blank). No lookup op runs: the other fields stay unresolved.
+fn harness_env_identity(field: String) -> rquickjs::Result<String> {
+    with_settings(|st| {
+        let reg = crate::harness::load::current_readonly();
+        let found = crate::harness::detect::for_request_static(&reg, &st.env)
+            .name
+            .and_then(|n| reg.get(&n).and_then(|h| crate::harness::detect::env_identity(&h.file, &st.env, &field)));
+        json!(found).to_string()
+    })
+}
+
+/// `harnessOpIs`: whether the serving harness's `op` runs exactly `program` with the literal `args` (see `scriptop::op_runs`).
+fn harness_op_is(op: String, program: String, args_json: String) -> rquickjs::Result<String> {
+    let args: Vec<String> = serde_json::from_str(&args_json).unwrap_or_default();
+    with_settings(|st| {
+        json!(!args.is_empty() && crate::harness::scriptop::op_runs(&crate::harness::load::current_readonly(), &st.env, &op, &program, &args)).to_string()
+    })
+}
+
+/// The script's `timeoutMs` as `scriptop::Call` takes it, the same rule as `ah.harness.run` (60-guards.js): ONLY the exact sentinel `-1`
+/// (what the script side sends for an absent or undefined value) is "no ask" (the op's own bound applies); every other value is an
+/// explicit ask, and one that is not a positive finite number (0, a negative, NaN, either infinity) asks for no time: nothing starts.
+fn timeout_ask(timeout_ms: f64) -> Option<u64> {
+    if timeout_ms == -1.0 {
+        return None;
+    }
+    Some(if timeout_ms.is_finite() && timeout_ms > 0.0 { timeout_ms as u64 } else { 0 })
+}
+
+/// `harnessRun`: run one read op of the serving harness for a script (see `harness::scriptop::run`). Spends one of the call's
+/// `script.exec_max_calls` host runs. `timeout_ms`: the sentinel -1 is the script's "no ask" (the op's own bound applies); any other
+/// non-positive or non-finite value is an explicit ask for no time, so nothing starts (`scriptop::run`); see [`timeout_ask`]. `bin` (empty: none) names the declared CLI
+/// the script has already chosen.
+fn harness_run(op: String, args: String, timeout_ms: f64, bin: String) -> rquickjs::Result<String> {
+    if !super::host::take_exec_budget() {
+        return Ok(json!({"served": true, "ok": false, "rows": [], "error": defaults::text("harness.err_script_budget"), "absent": false, "ran": false, "raw": "", "status": null, "truncated": false, "killed": false, "harness": null}).to_string());
+    }
+    let started = std::time::Instant::now();
+    let asked = timeout_ask(timeout_ms);
+    let out = with_settings(|st| {
+        let runner = crate::harness::scriptop::ScriptRunner { env: &st.env };
+        let call = crate::harness::scriptop::Call { op: &op, args: &args, timeout_ms: asked, bin: Some(bin.as_str()).filter(|b| !b.is_empty()) };
+        crate::harness::scriptop::run(&crate::harness::load::current_readonly(), &st.env, &call, &runner, &crate::harness::tele::FileSink).to_string()
+    });
+    super::host::credit_blocking(started); // the host CLI's wait is not script time
+    out
+}
+
 /// Install the functions on `h`.
 pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     h.set(
@@ -150,6 +214,10 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
     )?;
     h.set("harnessInfo", Function::new(c.clone(), harness_info)?)?;
     h.set("harnessGuards", Function::new(c.clone(), harness_guards)?)?;
+    h.set("harnessName", Function::new(c.clone(), harness_name)?)?;
+    h.set("harnessEnvIdentity", Function::new(c.clone(), harness_env_identity)?)?;
+    h.set("harnessOpIs", Function::new(c.clone(), harness_op_is)?)?;
+    h.set("harnessRun", Function::new(c.clone(), harness_run)?)?;
     h.set(
         "harnessInWorkspace",
         Function::new(c.clone(), |path: String| -> rquickjs::Result<bool> {
@@ -163,6 +231,15 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_absent_sentinel_takes_the_ops_own_bound_every_other_timeout_is_an_explicit_ask() {
+        assert_eq!(timeout_ask(-1.0), None, "absent");
+        assert_eq!(timeout_ask(2500.0), Some(2500));
+        for none in [0.0, -2.0, -0.5, f64::NEG_INFINITY, f64::INFINITY, f64::NAN, -1e9] {
+            assert_eq!(timeout_ask(none), Some(0), "{none} spawns nothing");
+        }
+    }
 
     /// The seat holder is `desc.sessionId && !String(...).startsWith(...) ? String(...) : ''`: truthy `true`, arrays and objects have text.
     #[test]
@@ -195,7 +272,9 @@ mod tests {
         std::fs::create_dir_all(&bindir).unwrap();
         std::fs::write(bindir.join("orca"), "").unwrap();
         let mut live = (*crate::harness::load::current()).clone();
-        live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.active = true;
+        let orca = live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
+        orca.file.harness.active = true;
+        orca.file.harness.bin.known_locations = vec![bindir.join("orca").display().to_string()]; // the lookup's CLI (#1166)
         let env: std::collections::HashMap<String, String> =
             [("ORCA_AGENT_SESSION_ID", "s-1"), ("PATH", bindir.to_str().unwrap()), ("HOME", "/nonexistent-home")]
                 .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -310,6 +389,26 @@ mod tests {
         let skipped = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": ["hivecontrol workspace message-parent --body x"], "rules": guards}))
             .expect("answered");
         assert!(skipped[0].is_null(), "{}", skipped[0]);
+    }
+
+    /// `name()` is static detection: a cold Orca (an op-sourced identity no lookup has answered) is named with no op lookup, no process and
+    /// nothing in the per-call resolve cache that identity() and role() fill.
+    #[test]
+    fn the_harness_name_is_static_detection_and_starts_no_lookup_op() {
+        crate::defaults::init().unwrap();
+        let bindir = crate::testtmp::path(format!("host-seat-name-{}", std::process::id()));
+        std::fs::create_dir_all(&bindir).unwrap();
+        std::fs::write(bindir.join("orca"), "").unwrap();
+        let mut live = (*crate::harness::load::current()).clone();
+        live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.active = true;
+        let env: std::collections::HashMap<String, String> =
+            [("ORCA_AGENT_SESSION_ID", "s-1"), ("PATH", bindir.to_str().unwrap()), ("HOME", "/nonexistent-home")]
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .into();
+        reset_call();
+        assert_eq!(serving_name(&live, &env), "\"orca\"");
+        assert!(INFO.with(|i| i.borrow().is_none()), "the full resolve (and its lookup ops) never ran: nothing is cached for identity()/role()");
+        assert_eq!(serving_name(&live, &std::collections::HashMap::new()), "null", "no evidence: no harness");
     }
 
     // ---- wrapper-option grammar conformance (T-162 PR A): the Rust and the JS parser read the same rows --------------------------

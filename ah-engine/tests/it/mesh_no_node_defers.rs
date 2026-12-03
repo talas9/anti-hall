@@ -4,7 +4,6 @@
 //! rise, and the allow-list below is the whole of what remains, each with the reason it is not Node's to answer.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test crate: a panic is the failure report, and E2 exempts tests
 
-
 /// `(file, allowed call sites, why)`.
 /// Nothing is allowed: a FIFO, socket or device read as a mesh file is the verb's own refusal (`not-a-regular-file`).
 const ALLOWED: &[(&str, usize, &str)] = &[];

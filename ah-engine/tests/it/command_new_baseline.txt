@@ -40,5 +40,7 @@ crates/ah-ops/src/setup/units.rs	1
 crates/ah-ops/src/web/actions.rs	1
 crates/ah-ops/src/webcli.rs	2
 crates/ah-scan/src/binguard.rs	1
+crates/ah-script/src/script/host.rs	1
+crates/ah-script/src/script/host_proc.rs	1
 crates/ah-script/src/script/host_spawn.rs	1
 crates/ah-script/src/script/sysmem.rs	1

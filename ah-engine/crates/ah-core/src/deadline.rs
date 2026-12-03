@@ -485,14 +485,17 @@ mod tests {
         assert_eq!(ceiling_ms("Stop"), crate::loadscale::scale(base("Stop"), max));
         assert_eq!(ceiling_ms("SessionEnd"), base("SessionEnd"), "an event not listed keeps its ceiling");
         assert_eq!(load_factor(""), 1000);
-        let hooks: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(crate::repo::plugin().join("hooks/hooks.json")).unwrap()).unwrap();
+        let hooks: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::repo::plugin().join("hooks/hooks.json")).unwrap()).unwrap();
         let num = crate::defaults::num;
         let (grace, margin) = (num("diagnostics.deadline_grace_cap_ms"), num("client.slow_wait_margin_ms"));
         // what the ah-hook launcher fits the factor into: the event's outer bound, min(hooks.json timeout, the wrapper cap), less the
         // cold-start wait, both kill graces and the wall margin (launcher.rs, the wall-clock backstop)
-        let (cap_ms, cold, kill, wall) =
-            (num("client.wrapper_default_timeout_s") * 1000, num("client.cold_guard_wait_ms"), num("client.wrapper_kill_grace_ms"), num("launcher.wall_hard_margin_ms"));
+        let (cap_ms, cold, kill, wall) = (
+            num("client.wrapper_default_timeout_s") * 1000,
+            num("client.cold_guard_wait_ms"),
+            num("client.wrapper_kill_grace_ms"),
+            num("launcher.wall_hard_margin_ms"),
+        );
         for ev in crate::defaults::list("daemon.load_scale_events") {
             let slow_base = crate::defaults::num_for_event("client.slow_fallback_max_ms", "client.slow_fallback_event_ms", ev);
             let timeout_ms = hooks["hooks"][ev]

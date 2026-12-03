@@ -256,11 +256,8 @@ impl Shared {
         let workers = self.busy_since.len();
         let lim = lk(&self.limiter).clone();
         let by_rank = lk(&self.queue).by_rank();
-        let queued: serde_json::Map<String, serde_json::Value> = crate::overload::classes()
-            .iter()
-            .enumerate()
-            .map(|(r, c)| ((*c).to_string(), serde_json::json!(by_rank.get(r).copied().unwrap_or(0))))
-            .collect();
+        let queued: serde_json::Map<String, serde_json::Value> =
+            crate::overload::classes().iter().enumerate().map(|(r, c)| ((*c).to_string(), serde_json::json!(by_rank.get(r).copied().unwrap_or(0)))).collect();
         serde_json::json!({
             "enabled": crate::overload::enabled(),
             "limit": lim.limit(workers),
@@ -384,9 +381,12 @@ impl Shared {
             return v;
         }
         let check = kv(args, "check");
-        let mut gauges =
-            vec![("rss_kb", limits::rss_kb() as f64), ("queue_depth", self.depth.load(SeqCst) as f64), ("uptime_s", self.started.elapsed().as_secs() as f64),
-                 ("recorder_queue_depth", crate::dispatch::recorders::depth() as f64)];
+        let mut gauges = vec![
+            ("rss_kb", limits::rss_kb() as f64),
+            ("queue_depth", self.depth.load(SeqCst) as f64),
+            ("uptime_s", self.started.elapsed().as_secs() as f64),
+            ("recorder_queue_depth", crate::dispatch::recorders::depth() as f64),
+        ];
         let gs = crate::gate::global().stats();
         gauges.extend([
             ("inject_gate_sessions", gs.sessions as f64),
@@ -1190,6 +1190,7 @@ fn hook(body: &str, env: &crate::reqenv::RequestEnv, sh: &Shared, cfg: &Config) 
         );
         return Reply::Busy;
     }
+    crate::script::set_call(&p);
     let rules = sh.rules.read().unwrap_or_else(|e| e.into_inner()).clone();
     let rules = crate::layers::rules_for(p.get("cwd").and_then(|v| v.as_str()).unwrap_or(""), &rules); // the project's rules, tighten-only
     let (start, budget) = cpu_budget(cfg);
@@ -2204,7 +2205,8 @@ fn watchdog(sh: Arc<Shared>) {
         // under load is logged as a load exit, which never counts toward the crash-loop rule
         let load = crate::loadscale::per_core();
         let factor = watchdog_factor(load);
-        let (stall_ms, stuck_ms) = (crate::loadscale::scale(cfg.stall.as_millis() as u64, factor), crate::loadscale::scale(cfg.stuck.as_millis() as u64, factor));
+        let (stall_ms, stuck_ms) =
+            (crate::loadscale::scale(cfg.stall.as_millis() as u64, factor), crate::loadscale::scale(cfg.stuck.as_millis() as u64, factor));
         let start_stall_ms = crate::loadscale::scale(cfg.start_stall.as_millis() as u64, factor);
         if loop_stalled(sh.loop_beat.load(SeqCst), sh.loop_ended.load(SeqCst), now, stall_ms, start_stall_ms) {
             let kind = watchdog_exit(load, "stall", defaults::text("msg.log_stall"), defaults::text("msg.failure_stall"));
@@ -3058,7 +3060,10 @@ fn accept_loop(sh: &Arc<Shared>, listener: &UnixListener) {
             let mut q = lk(&sh.queue);
             // requests ahead of this one: the queued ones and those a worker is serving now
             let in_flight = q.len() as u64 + sh.busy_since.iter().filter(|b| b.load(SeqCst) != 0).count() as u64;
-            let item = crate::overload::Item { conn: s, at: Instant::now(), in_flight,
+            let item = crate::overload::Item {
+                conn: s,
+                at: Instant::now(),
+                in_flight,
                 class,
                 event,
                 limited: false,

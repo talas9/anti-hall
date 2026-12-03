@@ -179,8 +179,10 @@ impl RtLive<'_> {
     fn nudge_facts(&self, id: &str) -> Option<Value> {
         let desc: Desc = facts::descriptors(&self.home).into_iter().find(|d| d.id == id)?;
         let keys = defaults::raw("devswarm_wire.desc_keys");
-        let legacy: Vec<&str> =
-            [(desc.nudge.is_some(), keys.str_field("nudge")), (desc.escalate.is_some(), keys.str_field("escalate"))].into_iter().filter_map(|(on, k)| on.then_some(k)).collect();
+        let legacy: Vec<&str> = [(desc.nudge.is_some(), keys.str_field("nudge")), (desc.escalate.is_some(), keys.str_field("escalate"))]
+            .into_iter()
+            .filter_map(|(on, k)| on.then_some(k))
+            .collect();
         crate::dsact::pokecmd::note_legacy(&self.home, id, &legacy, self.now);
         let nudge = desc.nudge.as_ref().and_then(|_| crate::dsact::pokecmd::poke_argv(id));
         let escalate: Option<Vec<String>> = None;

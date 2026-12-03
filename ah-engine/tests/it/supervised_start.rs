@@ -25,7 +25,9 @@ fn cmd(root: &Path) -> Command {
 }
 
 fn serve(root: &Path, reason: &str) -> crate::common::Daemon {
-    crate::common::Daemon::new(cmd(root).args(["serve", "--start-reason", reason]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap())
+    crate::common::Daemon::new(
+        cmd(root).args(["serve", "--start-reason", reason]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(),
+    )
 }
 
 /// True when the event log (a tab-separated line `ts kind code detail`) holds an event of `kind`.
