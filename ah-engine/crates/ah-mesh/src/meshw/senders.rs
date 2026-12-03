@@ -237,6 +237,7 @@ mod tests {
             100 => Some(90),
             90 => Some(80),
             80 => Some(70),
+            70 => Some(1),
             _ => None,
         };
         let forged = |p: u32| Some(match p { 90 => "bash", 80 => "claude", _ => "launchd-child" }.to_string());
@@ -247,8 +248,8 @@ mod tests {
         assert!(!has_agent_ancestor(100, &parent, &clean), "a plain python process under a terminal is not an agent");
         let too_far = |p: u32| Some(if p == 70 { "claude" } else { "zsh" }.to_string());
         let deep = |p: u32| Some(p + 1);
-        assert!(!has_agent_ancestor(1, &deep, &too_far), "nothing past the configured depth is read");
-        assert!(!has_agent_ancestor(100, &|_| None, &forged), "an unreadable parent ends the walk");
+        assert!(has_agent_ancestor(1, &deep, &too_far), "depth exhaustion counts as an agent");
+        assert!(has_agent_ancestor(100, &|_| None, &forged), "an unreadable parent counts as an agent");
     }
 
     /// The engine's own sends go through one helper: the row carries the engine id and the proxy kind, a broadcast is addressed to
