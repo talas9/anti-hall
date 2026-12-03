@@ -80,7 +80,8 @@ title     = "displayName"
 parent    = "parentWorktreeId"   # the derive script falls back to lineage.parentWorktreeId
 pr        = "linkedPR"
 # No is_primary mapping: isMainWorktree is the git main checkout, not the Primary SESSION. The derive script reads the same
-# evidence [role] does (a parent means child; no role evidence at all means unknown = Primary) and treats isMainWorktree as Primary.
+# evidence [role] does: a parent means child; isMainWorktree with no parent means Primary; anything else is unresolved (never a Primary).
+# A leftover is_primary mapping in an old owner copy is ignored by the engine whenever a derive script is named.
 # lifecycle: archived if isArchived or workspaceStatus is record_words.archived_status; otherwise active. No idle / paused source
 # in the worktree JSON (agent state lives in `agent list`).
 lifecycle_derive = "logic/harness/orca-derive.js"

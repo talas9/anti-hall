@@ -48,23 +48,42 @@ fn the_derive_script_gets_the_mapped_record_the_row_and_the_words_and_its_answer
 }
 
 #[test]
-fn an_unknown_role_is_a_primary_and_is_never_archived_or_deleting() {
+fn an_unresolved_role_is_not_a_primary_and_is_never_archived_or_deleting() {
     crate::defaults::init().unwrap();
     let f = file(MAP, "");
     for answer in [json!({"lifecycle": "archived", "is_primary": null}), json!({"lifecycle": "deleting"}), json!({"lifecycle": "archived", "is_primary": "maybe"})] {
         let a = answer.clone();
         let r = build(&f, &json!({"id": "w1"}), &move |_: &str, _: &Value| Some(a.clone())).unwrap();
-        assert!(r.is_primary && r.lifecycle == Lifecycle::Active, "{answer}: {r:?}");
+        assert!(!r.is_primary && r.lifecycle == Lifecycle::Active, "{answer}: {r:?}");
     }
     // no derive answer at all: the same
     let r = build(&f, &json!({"id": "w1"}), &none).unwrap();
-    assert!(r.is_primary && r.lifecycle == Lifecycle::Active);
-    // a known child keeps its lifecycle, a known Primary keeps what the host says
+    assert!(!r.is_primary && r.lifecycle == Lifecycle::Active);
+    // a known child keeps its lifecycle
     let r = build(&f, &json!({"id": "w1"}), &|_: &str, _: &Value| Some(json!({"lifecycle": "deleting", "is_primary": false}))).unwrap();
     assert!(!r.is_primary && r.lifecycle == Lifecycle::Deleting);
-    // an idle unknown stays idle
+    // a positive Primary answer is the only way to be one
+    let r = build(&f, &json!({"id": "w1"}), &|_: &str, _: &Value| Some(json!({"is_primary": true}))).unwrap();
+    assert!(r.is_primary);
+    // an idle unresolved stays idle
     let r = build(&f, &json!({"id": "w1"}), &|_: &str, _: &Value| Some(json!({"lifecycle": "idle"}))).unwrap();
     assert_eq!(r.lifecycle, Lifecycle::Idle);
+}
+
+#[test]
+fn with_a_derive_script_a_mapped_is_primary_never_claims_primary() {
+    crate::defaults::init().unwrap();
+    // an old owner copy that still maps is_primary
+    let f = file(&format!("{MAP}\nis_primary = \"isMain\""), "");
+    let r = build(&f, &json!({"id": "w1", "isMain": true}), &none).unwrap();
+    assert!(!r.is_primary, "{r:?}");
+}
+
+#[test]
+fn an_empty_record_map_never_lets_the_raw_host_row_become_the_record() {
+    crate::defaults::init().unwrap();
+    let f = file("", "");
+    assert!(build(&f, &json!({"id": "w1", "is_primary": true, "path": "/p"}), &none).is_none());
 }
 
 #[test]
@@ -82,6 +101,9 @@ fn every_shipped_harness_names_a_derive_script_that_exists_under_the_logic_prefi
         let f: File = toml::from_str(&std::fs::read_to_string(dir.join("defaults/harness").join(format!("{name}.toml"))).unwrap()).unwrap();
         let path = f.record.get(crate::defaults::text("harness.record_derive_key")).unwrap_or_else(|| panic!("{name}: no derive script"));
         assert!(dir.join(path).is_file(), "{name}: {path} is missing");
-        assert!(derive_script(&f).is_some(), "{name}");
+        // script_dir and logic_prefix must agree: the script name the runner gets resolves to a file under logic/
+        let script = derive_script(&f).unwrap_or_else(|| panic!("{name}"));
+        let ext = crate::defaults::text("script.ext");
+        assert!(dir.join("logic").join(format!("{script}{ext}")).is_file(), "{name}: script {script} does not resolve under logic/");
     }
 }

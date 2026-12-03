@@ -568,7 +568,7 @@ doc = "Exit status of `harness trust` that could not record."
 value = 1
 |AH-END
 |AH-ENTRY-0
-harness/devswarm.toml	10516	10eebc5d13af6667b106695e9410b896c104779e5cb53f7a24f5df309e9d7078
+harness/devswarm.toml	10526	214aa97c2639666d1c78b0b99392ecd121141ef5e79e613e3b9772ee6bf15c6e
 # DevSwarm harness (T-119 #1106, plan .anti-hall/plans/harness-adapter.md §3). P2a SKELETON: every value is COPIED from today's
 # engine config (devswarm_act / devswarm_cli / devswarm_recon / devswarm_ingest / devswarm_gates / mesh_write /
 # agent_tracker.native_wake / roles / refresh [devswarm_compat.*]); the lifecycle (archive, delete, wake), read and wake
@@ -629,7 +629,7 @@ branch = "branch|branchName"
 title = "label|title"
 parent = "sourceBranch|parentBranch"
 pr = "pullRequestId"                                  # the app's own pull request id (the pull_requests row), not a number
-lifecycle_derive = "logic/harness/devswarm-derive.js" # isActive / isHidden -> lifecycle (the snapshot's rule); builderType -> is_primary (null = unknown = Primary)
+lifecycle_derive = "logic/harness/devswarm-derive.js" # isActive / isHidden -> lifecycle (the snapshot's rule); builderType -> is_primary (null = unresolved, never a Primary)
 
 # ---------------- ops (argv = today's templates) ----------------
 
@@ -734,7 +734,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	13998	03e5e52a268f999dba0ae59ff7ff151ad16ab57cd8711b52734fd3d3e3e9ce88
+harness/orca.toml	14116	173a9f6272ea55f4dd8cacd9f95f6f0a047492f72c87f882e900e9719add3213
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Experimental: Orca opt-in stays experimental until a non-spoofable Primary proof (#1141) and a hardened envelope decoder (#1144) land; together they gate default-on.
 # Ships INACTIVE (`active = false`); an owner opts in through the trusted override (live harness run: Orca 1.4.287, 2026-12-03).
@@ -817,7 +817,8 @@ title     = "displayName"
 parent    = "parentWorktreeId"   # the derive script falls back to lineage.parentWorktreeId
 pr        = "linkedPR"
 # No is_primary mapping: isMainWorktree is the git main checkout, not the Primary SESSION. The derive script reads the same
-# evidence [role] does (a parent means child; no role evidence at all means unknown = Primary) and treats isMainWorktree as Primary.
+# evidence [role] does: a parent means child; isMainWorktree with no parent means Primary; anything else is unresolved (never a Primary).
+# A leftover is_primary mapping in an old owner copy is ignored by the engine whenever a derive script is named.
 # lifecycle: archived if isArchived or workspaceStatus is record_words.archived_status; otherwise active. No idle / paused source
 # in the worktree JSON (agent state lives in `agent list`).
 lifecycle_derive = "logic/harness/orca-derive.js"

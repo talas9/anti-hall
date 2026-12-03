@@ -58,7 +58,7 @@ branch = "branch|branchName"
 title = "label|title"
 parent = "sourceBranch|parentBranch"
 pr = "pullRequestId"                                  # the app's own pull request id (the pull_requests row), not a number
-lifecycle_derive = "logic/harness/devswarm-derive.js" # isActive / isHidden -> lifecycle (the snapshot's rule); builderType -> is_primary (null = unknown = Primary)
+lifecycle_derive = "logic/harness/devswarm-derive.js" # isActive / isHidden -> lifecycle (the snapshot's rule); builderType -> is_primary (null = unresolved, never a Primary)
 
 # ---------------- ops (argv = today's templates) ----------------
 

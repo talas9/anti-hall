@@ -3,9 +3,10 @@
 //! onto uniform ones ([`parse::map_of`]), and the derive script named by `[record] lifecycle_derive` decides what no single
 //! host field says (lifecycle, role, a branch with its prefix stripped). The engine holds no host name and no host value.
 //!
-//! One rule is fixed for every harness and applied LAST, in Rust, so no harness file and no script can override it: a record
-//! whose role is unknown (the script answered no boolean) is a Primary, and a Primary of unknown role is never archived or
-//! deleting. A host that cannot say who a workspace is must never get it archived or deleted on that account.
+//! One rule is fixed for every harness and applied LAST, in Rust, so no harness file and no script can override it: the role is
+//! tri-state ([`Role`]). `is_primary` is true only on positive evidence (the script answered `true`); a record whose role is
+//! unresolved (no answer, or no boolean) is not a Primary and is never archived or deleting. A host that cannot say who a
+//! workspace is must never get it archived or deleted on that account. Same shape as `RequestHarness` (`role_unresolved`).
 use super::parse::{map_of, map_row};
 use super::schema::{File, MapSpec};
 use crate::defaults;
@@ -26,6 +27,27 @@ pub enum Lifecycle {
     Deleting,
 }
 
+/// What the evidence says about who a workspace is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// Positive evidence: a Primary.
+    Primary,
+    /// Positive evidence: a child.
+    Child,
+    /// No evidence (no answer, or not a boolean).
+    Unresolved,
+}
+
+impl Role {
+    fn of(v: &Value) -> Self {
+        match v.as_bool() {
+            Some(true) => Self::Primary,
+            Some(false) => Self::Child,
+            None => Self::Unresolved,
+        }
+    }
+}
+
 /// The uniform workspace record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkspaceRecord {
@@ -39,7 +61,7 @@ pub struct WorkspaceRecord {
     pub title: Option<String>,
     /// Where it is in its life.
     pub lifecycle: Lifecycle,
-    /// A Primary (not a child). An unknown role is a Primary.
+    /// A Primary: true only on positive evidence. An unresolved role is not a Primary (and is never archived or deleting).
     pub is_primary: bool,
     /// The workspace it was created from.
     pub parent: Option<String>,
@@ -92,19 +114,28 @@ pub fn derive_input(f: &File, mapped: &Value, row: &Value) -> Value {
 /// The uniform record of one host `row`. `derive(script, input)` runs the harness's derive script (`None`: it did not answer,
 /// and the mapped fields stand alone). `None` when the row has no id: it names no workspace.
 pub fn build(f: &File, row: &Value, derive: &dyn Fn(&str, &Value) -> Option<Value>) -> Option<WorkspaceRecord> {
-    let mapped = map_row(row, &map_of(f, &MapSpec::Named(defaults::text("harness.record_map_name").to_string())));
+    let map = map_of(f, &MapSpec::Named(defaults::text("harness.record_map_name").to_string()));
+    // an empty [record] map maps nothing: the raw host row is never the record
+    let mut mapped = if map.is_empty() { Value::Object(Map::new()) } else { map_row(row, &map) };
+    let script = derive_script(f);
+    if script.is_some()
+        && let Some(m) = mapped.as_object_mut()
+    {
+        // with a derive script the role comes from its answer alone: a stale owner-copy mapping of is_primary never claims Primary
+        m.remove("is_primary");
+    }
     let mut merged = mapped.as_object().cloned().unwrap_or_default();
-    if let Some(script) = derive_script(f)
+    if let Some(script) = script
         && let Some(Value::Object(answer)) = derive(&script, &derive_input(f, &mapped, row))
     {
         merged.extend(answer);
     }
     let w: Wire = serde_json::from_value(Value::Object(merged)).unwrap_or_default();
     let id = text(&w.id)?;
-    let known_role = w.is_primary.as_bool();
+    let role = Role::of(&w.is_primary);
     let mut lifecycle = serde_json::from_value(w.lifecycle).unwrap_or(Lifecycle::Active);
-    // the fixed rule: an unknown role is a Primary, and is never archived or deleting
-    if known_role.is_none() && matches!(lifecycle, Lifecycle::Archived | Lifecycle::Deleting) {
+    // the fixed rule: an unresolved role is never archived or deleting
+    if role == Role::Unresolved && matches!(lifecycle, Lifecycle::Archived | Lifecycle::Deleting) {
         lifecycle = Lifecycle::Active;
     }
     Some(WorkspaceRecord {
@@ -113,7 +144,7 @@ pub fn build(f: &File, row: &Value, derive: &dyn Fn(&str, &Value) -> Option<Valu
         branch: text(&w.branch),
         title: text(&w.title),
         lifecycle,
-        is_primary: known_role.unwrap_or(true),
+        is_primary: role == Role::Primary,
         parent: text(&w.parent),
         paused: w.paused.as_bool().unwrap_or(false),
         pr: Some(w.pr).filter(|p| !p.is_null()),

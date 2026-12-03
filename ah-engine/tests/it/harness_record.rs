@@ -6,6 +6,7 @@
 use ah_engine::defaults;
 use ah_engine::dssup::appsync::snap;
 use ah_engine::harness::record::{self, Lifecycle, WorkspaceRecord};
+use ah_engine::devswarm_rt::sources::AppBuilder;
 use serde_json::{Value, json};
 
 fn derive(script: &str, input: &Value) -> Option<Value> {
@@ -30,6 +31,9 @@ fn db(name: &str, with_hidden: bool) -> std::path::PathBuf {
         ("primary", Some("primary"), Some(1), Some(0)),
         ("no-type", None::<&str>, Some(0), Some(1)),
         ("empty-type", Some(""), Some(0), Some(0)),
+        ("blank-type", Some("  "), Some(0), Some(0)),
+        ("cap-primary", Some("Primary"), Some(1), Some(0)),
+        ("space-primary", Some(" primary"), Some(1), Some(0)),
     ];
     for (id, ty, active, hid) in rows {
         let cols = if with_hidden { "id, repositoryId, branchName, worktreePath, label, sourceBranch, builderType, isActive, isHidden" } else { "id, repositoryId, branchName, worktreePath, label, sourceBranch, builderType, isActive" };
@@ -53,15 +57,19 @@ fn devswarm_records_agree_with_the_snapshot_readers_with_and_without_the_hidden_
         let recs = snap::records(file).unwrap().expect("records");
         let snapshot = snap::read(file).unwrap().expect("snapshot");
         assert_eq!(recs.len(), snapshot.workspaces.len());
-        let primary = defaults::text("mesh_write.builder_type_primary");
         for w in &snapshot.workspaces {
             let r = by_id(&recs, &w.id);
             let want = if w.active { Lifecycle::Active } else if w.archived { Lifecycle::Archived } else { Lifecycle::Idle };
-            let unknown = w.builder_type.as_deref().is_none_or(str::is_empty);
-            let (want_primary, clamped) = (unknown || w.builder_type.as_deref() == Some(primary), unknown && want == Lifecycle::Archived);
-            assert_eq!(r.is_primary, want_primary, "{} (hidden column {with_hidden}): role", w.id);
-            // an unknown role is never archived: the fixed rule, not the snapshot's, decides it
-            assert_eq!(r.lifecycle, if clamped { Lifecycle::Active } else { want }, "{} (hidden column {with_hidden}): lifecycle", w.id);
+            // the reader's own answer (dswire live): an unresolved type reads there as a Primary; the record is stricter and says not-Primary
+            let reader = ah_engine::dswire::live::is_primary(&AppBuilder { builder_type: w.builder_type.clone(), ..Default::default() });
+            let unresolved = w.builder_type.as_deref().is_none_or(|t| t.trim().is_empty());
+            if unresolved {
+                assert!(reader && !r.is_primary, "{} (hidden column {with_hidden}): an unresolved role is never a record Primary", w.id);
+            } else {
+                assert_eq!(r.is_primary, reader, "{} (hidden column {with_hidden}): role", w.id);
+            }
+            // an unresolved role is never archived: the fixed rule, not the snapshot's, decides it
+            assert_eq!(r.lifecycle, if unresolved && want == Lifecycle::Archived { Lifecycle::Active } else { want }, "{} (hidden column {with_hidden}): lifecycle", w.id);
             assert_eq!((r.path.as_deref(), r.branch.as_deref(), r.title.as_deref(), r.parent.as_deref()), (w.worktree_path_raw.as_deref(), w.branch_name.as_deref(), w.label.as_deref(), Some("main")));
         }
     }
@@ -72,7 +80,7 @@ fn devswarm_records_pin_the_documented_cases() {
     ah_engine::init();
     defaults::init().unwrap();
     let recs = snap::records(db("pinned", true).to_str().unwrap()).unwrap().unwrap();
-    let want = [("open", Lifecycle::Active, false), ("hidden", Lifecycle::Archived, false), ("closed-visible", Lifecycle::Idle, false), ("null-hidden", Lifecycle::Idle, false), ("null-active", Lifecycle::Archived, false), ("primary", Lifecycle::Active, true), ("no-type", Lifecycle::Active, true), ("empty-type", Lifecycle::Idle, true)];
+    let want = [("open", Lifecycle::Active, false), ("hidden", Lifecycle::Archived, false), ("closed-visible", Lifecycle::Idle, false), ("null-hidden", Lifecycle::Idle, false), ("null-active", Lifecycle::Archived, false), ("primary", Lifecycle::Active, true), ("no-type", Lifecycle::Active, false), ("empty-type", Lifecycle::Idle, false), ("blank-type", Lifecycle::Idle, false), ("cap-primary", Lifecycle::Active, true), ("space-primary", Lifecycle::Active, true)];
     for (id, lc, prim) in want {
         let r = by_id(&recs, id);
         assert_eq!((r.lifecycle, r.is_primary), (lc, prim), "{id}");
@@ -106,16 +114,17 @@ fn orca_records_map_a_captured_worktree_list() {
     // the parent only in the lineage still makes a child
     let l = get("lineage-only");
     assert!(!l.is_primary && l.parent.as_deref() == Some("repo-1::/work/proj/main"));
-    assert!(get("second-root").is_primary);
+    // no parent and not the main worktree: no role evidence, so not a Primary
+    assert!(!get("second-root").is_primary);
     assert_eq!(a.id, "repo-1::/work/proj/feat-a");
 }
 
 #[test]
-fn an_orca_row_that_names_no_role_is_a_primary_and_never_archived() {
+fn an_orca_row_that_names_no_role_is_unresolved_not_a_primary_and_never_archived() {
     ah_engine::init();
     defaults::init().unwrap();
     let f = orca_file();
     let r = record::build(&f, &json!({"id": "x::/w", "path": "/w", "workspaceStatus": "completed", "isArchived": true}), &derive).unwrap();
-    assert!(r.is_primary);
+    assert!(!r.is_primary);
     assert_eq!(r.lifecycle, Lifecycle::Active);
 }
