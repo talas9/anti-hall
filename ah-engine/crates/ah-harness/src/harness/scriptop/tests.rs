@@ -566,8 +566,16 @@ fn the_path_search_skips_a_file_this_process_cannot_run_and_every_relative_entry
     let key = defaults::text("devswarm_act.hc_guard_path_env").to_string();
     let mut e = EnvMap::new();
     e.insert(key.clone(), format!("{}:{}", root.join("shadow").display(), root.join("real").display()));
-    assert_eq!(find_on_path("ah-findpath-cli", &e), Some(real.clone()), "the 0601 file is skipped, the later executable found");
-    let _ = shadow;
+    // the precondition: a process with CAP_DAC_OVERRIDE (root) may execute the 0601 file through the other-execute bit alone, so for
+    // it the file IS executable and may be chosen; anyone else cannot run it and the search goes on past it
+    let c = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(shadow.as_os_str())).unwrap();
+    // SAFETY: `c` is a valid NUL-terminated path that outlives the call; faccessat only reads it.
+    let may_run_shadow = unsafe { libc::faccessat(libc::AT_FDCWD, c.as_ptr(), libc::X_OK, libc::AT_EACCESS) } == 0;
+    if may_run_shadow {
+        assert_eq!(find_on_path("ah-findpath-cli", &e), Some(shadow.clone()), "this process may run the 0601 file, so the first runnable file is chosen");
+    } else {
+        assert_eq!(find_on_path("ah-findpath-cli", &e), Some(real.clone()), "the 0601 file is skipped, the later executable found");
+    }
     // a relative entry that would resolve against the process directory is skipped, even when it holds an executable
     let rel = pathdiff_from_cwd(&root.join("real"));
     e.insert(key, rel);

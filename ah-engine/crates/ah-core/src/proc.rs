@@ -459,12 +459,23 @@ mod tests {
         // mode 0601: an execute bit exists, but only for others, and the caller owns the file
         let shadow = mkexe(&root.join("shadow"), "ah-xaccess-prog", 0o601);
         let real = mkexe(&root.join("real"), "ah-xaccess-prog", 0o755);
-        assert!(!is_exec_file(&shadow) && is_exec_file(&real));
+        // the precondition: a process with CAP_DAC_OVERRIDE (root) may execute a file through the other-execute bit alone, so the
+        // 0601 file IS executable for it and the search rightly takes it; anyone else cannot, and the search goes on past it
+        let c = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(shadow.as_os_str())).unwrap();
+        // SAFETY: `c` is a valid NUL-terminated path that outlives the call; faccessat only reads it.
+        let may_run_shadow = unsafe { libc::faccessat(libc::AT_FDCWD, c.as_ptr(), libc::X_OK, libc::AT_EACCESS) } == 0;
         let path = format!("{}:{}", root.join("shadow").display(), root.join("real").display());
-        assert_eq!(resolve_program("ah-xaccess-prog", Some(&path)).as_deref(), real.to_str());
-        // the git resolver finds the same file: with that file listed as the shim, it is the one replaced
         let cand = mkexe(&root.join("cand"), "realgit", 0o755);
-        assert_eq!(resolve_in("ah-xaccess-prog", Some(&path), &[real.to_str().unwrap()], &[cand.to_str().unwrap()]), cand.to_str().unwrap());
+        if may_run_shadow {
+            assert!(is_exec_file(&shadow) && is_exec_file(&real), "this process may run the 0601 file, so it counts");
+            assert_eq!(resolve_program("ah-xaccess-prog", Some(&path)).as_deref(), shadow.to_str(), "the first runnable file on the path is chosen");
+            assert_eq!(resolve_in("ah-xaccess-prog", Some(&path), &[shadow.to_str().unwrap()], &[cand.to_str().unwrap()]), cand.to_str().unwrap());
+        } else {
+            assert!(!is_exec_file(&shadow) && is_exec_file(&real));
+            assert_eq!(resolve_program("ah-xaccess-prog", Some(&path)).as_deref(), real.to_str());
+            // the git resolver finds the same file: with that file listed as the shim, it is the one replaced
+            assert_eq!(resolve_in("ah-xaccess-prog", Some(&path), &[real.to_str().unwrap()], &[cand.to_str().unwrap()]), cand.to_str().unwrap());
+        }
         // a directory is no program
         assert!(!is_exec_file(&root));
     }
