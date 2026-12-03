@@ -41,7 +41,8 @@ pub fn key(h: &Harness, bin: &Path) -> Option<String> {
 
 fn run(runner: &dyn Runner, bin: &Path, argv: &[String]) -> Option<String> {
     let r = runner.run(&RunSpec { bin: Some(bin.display().to_string()), args: argv.to_vec(), timeout_ms: defaults::num("harness.probe_timeout_ms"), ..RunSpec::default() });
-    r.ok.then_some(r.stdout)
+    // output cut at the cap is not a complete answer: a prefix of it never authorizes or gets cached
+    (r.ok && !r.truncated).then_some(r.stdout)
 }
 
 /// Probe `h`'s CLI at `bin` (from the cache when the key matches). `None`: no `[capabilities]`, or the probe failed.
@@ -66,6 +67,11 @@ pub fn probe(h: &Harness, bin: &Path, runner: &dyn Runner) -> Option<Probe> {
         (None, ProbeFormat::Version) => raw.clone(),
         (None, _) => String::new(),
     };
+    let version = parse_version(&version_text);
+    // a probe that should name a version and does not (unparseable output) is incomplete: answered once, never cached
+    if version.is_none() && (caps.version_argv.is_some() || caps.format == ProbeFormat::Version) {
+        return Some(Probe { version, raw, cached: false });
+    }
     if let (Some(p), Some(obj)) = (&path, cache.as_object_mut()) {
         obj.insert(k, json!({"raw": raw, "version": version_text}));
         if let Some(d) = p.parent() {
@@ -73,7 +79,7 @@ pub fn probe(h: &Harness, bin: &Path, runner: &dyn Runner) -> Option<Probe> {
         }
         crate::discard::harmless(crate::atomic::write(p, cache.to_string())); // keep: as above
     }
-    Some(Probe { version: parse_version(&version_text), raw, cached: false })
+    Some(Probe { version, raw, cached: false })
 }
 
 #[cfg(test)]
@@ -142,5 +148,36 @@ mod tests {
         let second = probe(&h, &bin, &r).unwrap();
         assert!(!second.cached, "the incomplete probe was not kept");
         assert_eq!(*r.0.lock().unwrap(), 4, "both calls ran the probe and the version command");
+    }
+
+    /// A truncated probe output, or a version that does not parse, is incomplete: it is never cached and carries no authorizing version.
+    #[test]
+    fn a_truncated_or_unparseable_probe_is_not_cached_and_names_no_version() {
+        crate::defaults::init().unwrap();
+        struct Odd(Mutex<usize>, bool);
+        impl Runner for Odd {
+            fn run(&self, spec: &RunSpec) -> RunResult {
+                *self.0.lock().unwrap() += 1;
+                let version = spec.args == ["--version"];
+                match (version, self.1) {
+                    (true, true) => RunResult { ok: true, status: Some(0), stdout: "tcli 2.5.7".into(), truncated: true, ..RunResult::default() },
+                    (true, false) => RunResult { ok: true, status: Some(0), stdout: "no version".into(), ..RunResult::default() },
+                    _ => RunResult { ok: true, status: Some(0), stdout: "{}".into(), ..RunResult::default() },
+                }
+            }
+        }
+        let dir = crate::testtmp::path(format!("harness-probe-odd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("tcli");
+        std::fs::write(&bin, "v1").unwrap();
+        for (tag, truncated) in [("t", true), ("u", false)] {
+            let h = harness(&format!("odd{tag}{}", std::process::id()), "probe_argv = [\"agent-context\", \"--json\"]\nformat = \"agent_context\"\nversion_argv = [\"--version\"]\n");
+            let r = Odd(Mutex::new(0), truncated);
+            let first = probe(&h, &bin, &r);
+            assert!(first.as_ref().is_none_or(|p| p.version.is_none() && !p.cached), "{tag}: {first:?}");
+            let second = probe(&h, &bin, &r);
+            assert!(second.as_ref().is_none_or(|p| p.version.is_none() && !p.cached), "{tag}: asked again, never cached: {second:?}");
+            assert_eq!(*r.0.lock().unwrap(), 4, "{tag}: both calls ran the probe and the version command");
+        }
     }
 }
