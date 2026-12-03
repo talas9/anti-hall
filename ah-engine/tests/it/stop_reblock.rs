@@ -1168,3 +1168,18 @@ fn child_gate_path_search_skips_an_empty_component_never_the_current_directory()
     let out = w.child_stop_path(&format!(":{}", empty.display()), &[]);
     assert_eq!(native_verdict(&w, &out), "none", "no hivecontrol on a PATH of an empty component and an empty directory: absent: {out}");
 }
+
+/// A RELATIVE PATH component is skipped by the gate's search like an empty one (the engine resolves a relative component against the
+/// daemon's directory, the gate against the hook's: one binary must never be checked and another run): a hivecontrol that only a
+/// relative entry reaches is no hivecontrol, so the native queue adds nothing.
+#[test]
+fn child_gate_path_search_skips_a_relative_component_even_when_it_holds_the_cli() {
+    let w = World::new("native-relative-path");
+    let dir = w.stub_dir("rel", "printf '{\"count\":3}'");
+    let rel = std::path::Path::new(&dir).file_name().unwrap().to_string_lossy().into_owned();
+    let out = w.child_stop_path(&rel, &[]);
+    assert_eq!(native_verdict(&w, &out), "none", "a relative PATH entry is never searched, so no hivecontrol: absent: {out}");
+    // the same directory as an absolute entry IS found (the stub's count is unread)
+    let out = w.child_stop_path(&format!("{rel}:{dir}"), &[]);
+    assert_eq!(native_verdict(&w, &out), "unread", "the absolute entry after it still serves: {out}");
+}

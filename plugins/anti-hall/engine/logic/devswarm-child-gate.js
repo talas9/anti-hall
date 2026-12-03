@@ -417,8 +417,9 @@ function cgNative(ctx) {
 function cgNativePath(ctx) {
   var path = ah.env.get(ah.cfg('devswarm_gates.cg_path_env')), prog = ah.cfg('devswarm_gates.cg_probe_program');
   if (path === null || path === '') { ah.unable('devswarm-child-gate:no_path'); ctx.native = 'absent'; return ctx.native; } // nothing to search: no hivecontrol
-  // an EMPTY component is skipped, never read as the current directory (the harness path's PATH search skips it too: one executable on both)
-  var dirs = path.split(':').filter(function (d) { return d !== ''; }).map(function (d) { if (d.charAt(0) === '/') return d; ah.unable('devswarm-child-gate:path_entry'); return hookProc.base() + '/' + d; });
+  // an EMPTY or RELATIVE component is skipped, never read as the current directory or anchored to the hook's (the harness path's PATH search
+  // skips both too: the file checked here is the one the engine runs, not one the daemon's directory would read differently)
+  var dirs = path.split(':').filter(function (d) { if (d === '') return false; if (d.charAt(0) === '/') return true; ah.unable('devswarm-child-gate:path_entry'); return false; });
   var found = false;
   for (var i = 0; i < dirs.length && !found; i++) {
     var c = dirs[i] + '/' + prog;
