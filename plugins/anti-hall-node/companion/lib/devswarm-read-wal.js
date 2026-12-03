@@ -295,6 +295,10 @@ function adoptForWorktree(F, home, kind, worktree, selfFile, lockFor) {
     let open;
     try { open = pending(F, file); } catch (_) { continue; }
     if (!open.length || !open.every((b) => b.worktree && b.worktree === String(worktree))) continue;
+    // A harness-tagged open entry belongs to the Rust engine, which reads only
+    // adopted/<its own stem>/. Claiming (renaming) the file would strand it, so
+    // leave the whole file in place for Rust.
+    if (open.some((b) => b.harness)) continue;
     const release = lockFor ? lockFor(path.basename(n, '.ndjson')) : () => {};
     if (!release) continue;
     try {
@@ -328,9 +332,19 @@ function health(F, home, now) {
   let tmpNames = [];
   try { tmpNames = F.readdirSync(os.tmpdir()).filter((n) => n.startsWith('anti-hall-wal-lastresort-')); } catch (_) { tmpNames = []; }
   const out = [];
-  for (const n of names.sort()) {
-    if (!n.endsWith('.ndjson')) continue;
-    const file = path.join(dir, n);
+  // wal/*.ndjson plus claimed files in wal/adopted/<stem>/*.ndjson (a tagged entry
+  // can sit pending there until the Rust engine pulls as that reader).
+  const files = [];
+  for (const n of names.sort()) if (n.endsWith('.ndjson')) files.push(path.join(dir, n));
+  try {
+    const adoptedRoot = path.join(dir, 'adopted');
+    for (const stem of F.readdirSync(adoptedRoot).sort()) {
+      let inner = [];
+      try { inner = F.readdirSync(path.join(adoptedRoot, stem)); } catch (_) { inner = []; }
+      for (const n of inner.sort()) if (n.endsWith('.ndjson')) files.push(path.join(adoptedRoot, stem, n));
+    }
+  } catch (_) { /* no adopted dir */ }
+  for (const file of files) {
     let open;
     try { open = pending(F, file); } catch (e) {
       out.push({ file, pending: null, oldestTs: null, pendingBytes: null, spilled: spillPending(F, file, tmpNames).length, alert: true, reason: 'unreadable (' + ((e && e.code) || e) + ')' });

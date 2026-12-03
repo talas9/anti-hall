@@ -60,3 +60,36 @@ test('pullOnce replay leaves every tagged entry pending and processes the untagg
   assert.ok(/devswarm row/.test(rows), 'untagged entry imported');
   assert.ok(!/legacy|"hi"|\bhi\b/.test(rows), 'no tagged row imported');
 });
+
+test('adoptForWorktree leaves a foreign WAL with any tagged open entry in place; an all-untagged one still adopts', () => {
+  const home = mkHome();
+  const wdir = path.join(home, '.anti-hall', 'devswarm', 'wal');
+  fs.mkdirSync(wdir, { recursive: true });
+  const self = path.join(wdir, 'pull-self.ndjson');
+  const tagged = path.join(wdir, 'pull-tagged.ndjson');
+  readWal.appendBatch(fs, tagged, '{"ok":true}', 1, { worktree: '/w', harness: 'orca' }, 'e-tag');
+  readWal.appendBatch(fs, tagged, '[]', 2, { worktree: '/w' }, 'e-plain');
+  let got = readWal.adoptForWorktree(fs, home, 'pull', '/w', self);
+  assert.deepStrictEqual(got, [], 'nothing claimed while a tagged entry is open');
+  assert.ok(fs.existsSync(tagged), 'tagged foreign WAL not renamed');
+  assert.ok(!fs.existsSync(path.join(wdir, 'adopted')), 'no adopted dir created');
+
+  const plain = path.join(wdir, 'pull-plain.ndjson');
+  readWal.appendBatch(fs, plain, '[]', 3, { worktree: '/w' }, 'p1');
+  got = readWal.adoptForWorktree(fs, home, 'pull', '/w', self);
+  assert.deepStrictEqual(got.map((b) => b.e), ['p1']);
+  assert.ok(!fs.existsSync(plain), 'untagged foreign WAL claimed');
+  assert.ok(fs.existsSync(tagged), 'tagged one still in place');
+});
+
+test('health scans wal/adopted/*/ so a pending adopted entry shows in doctor', () => {
+  const home = mkHome();
+  const adopted = path.join(home, '.anti-hall', 'devswarm', 'wal', 'adopted', 'pull-x');
+  fs.mkdirSync(adopted, { recursive: true });
+  const f = path.join(adopted, 'pull-old.1.2.ndjson');
+  readWal.appendBatch(fs, f, '{"ok":true}', 1, { worktree: '/w', harness: 'orca' }, 'a1');
+  const rows = readWal.health(fs, home, 2);
+  const r = rows.find((x) => x.file === f);
+  assert.ok(r, JSON.stringify(rows));
+  assert.strictEqual(r.pending, 1);
+});
