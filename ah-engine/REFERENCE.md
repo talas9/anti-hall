@@ -16874,6 +16874,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `regex_scratch_trim_freed_bytes` | counter | bytes |  | Accounting bytes the regex cache stopped reporting because of trims: the reported weight of the trimmed patterns before minus after (a trimmed pattern reports the estimate until its searches are measured). |
 | `regex_scratch_trims` | counter | patterns |  | Cached `ah.re.*` patterns whose lazy-DFA scratch was dropped on a memory shrink or recycle (mem.regex_trim_scratch) instead of evicting the pattern. |
 | `rejected_peers` | counter | connections |  | Connections dropped because the peer uid was not ours. |
+| `request_env_non_utf8` | counter | variables |  | Captures where an allowlisted environment variable (request_env.allow) held a value that is not UTF-8: it cannot be forwarded, so the capture is flagged incomplete and the checks take their failure policy instead of reading it as unset. |
 | `requests` | counter | requests |  | Requests the daemon handled, any type. |
 | `rss_kb` | gauge | KB |  | Resident set of the daemon, sampled when status or metrics is read. |
 | `rule_hits` | counter | matches | action | Regex rule matches, by action (deny, warn, context). |
