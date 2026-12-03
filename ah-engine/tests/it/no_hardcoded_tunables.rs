@@ -1155,12 +1155,54 @@ fn host_literal_ratchet() {
     ratchet_per_file("host_literal_baseline.txt", now, "host-orchestrator string literals in engine code");
 }
 
+/// The whole argument expression of every `Command::new(..)` that runs ONLY git: the literal `"git"`, the gitcache limit field, or a
+/// setting read by NAME (`GIT_ONLY_SPAWN_KEYS`, each of whose shipped values is checked to be the literal `git` by
+/// `git_only_spawn_keys_all_default_to_git`). Matched exactly on the whole expression (the balanced text up to the call's closing
+/// paren), never by a prefix or a substring: a generic spawn that merely mentions git (a script's program resolved through the git shim
+/// swap) is a non-git spawn and is counted.
+const GIT_ONLY_SPAWN_EXPRS: &[&str] = &["\"git\"", "&self.lim.git_binary"]; // the latter is filled from `gitcache.git_binary` (listed below)
+
+/// The settings whose default is the literal `git`, named (not copied): read through `defaults::text(..)` or the `t(..)` helper.
+const GIT_ONLY_SPAWN_KEYS: &[&str] = &[
+    "devswarm_recon.git_bin",
+    "setup.git_binary",
+    "engine_currency.git_program",
+    "defect.git_bin",
+    "statusline.git_bin",
+    "slcfg.git_program",
+    "codex_handover.git_binary",
+    "gitcache.git_binary", // spawned as `self.lim.git_binary`, a field loaded from this key (ah-daemon gitcache/mod.rs)
+];
+
+/// The balanced argument text after `Command::new(` starting at byte `at`: up to the paren that closes the call (None: unbalanced line).
+fn spawn_arg(rest: &str) -> Option<&str> {
+    let mut depth = 0usize;
+    for (i, c) in rest.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(rest[..i].trim()),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn is_git_only_arg(arg: &str) -> bool {
+    GIT_ONLY_SPAWN_EXPRS.contains(&arg) || GIT_ONLY_SPAWN_KEYS.iter().any(|k| arg == format!("defaults::text(\"{k}\")") || arg == format!("t(\"{k}\")"))
+}
+
+#[test]
+fn git_only_spawn_keys_all_default_to_git() {
+    ah_engine::defaults::init().unwrap();
+    for k in GIT_ONLY_SPAWN_KEYS {
+        assert_eq!(ah_engine::defaults::text(k), "git", "{k} is allowlisted as a git-only spawn, so its shipped value must be the literal git");
+    }
+}
+
 #[test]
 fn non_git_spawn_ratchet() {
-    let now = per_file_counts(|l| {
-        l.match_indices("Command::new(")
-            .filter(|(i, _)| !l[i + "Command::new(".len()..].split(')').next().unwrap_or("").to_ascii_lowercase().contains("git"))
-            .count()
-    });
+    let now =
+        per_file_counts(|l| l.match_indices("Command::new(").filter(|(i, _)| !spawn_arg(&l[i + "Command::new(".len()..]).is_some_and(is_git_only_arg)).count());
     ratchet_per_file("command_new_baseline.txt", now, "non-git Command::new sites in engine code");
 }
