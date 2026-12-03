@@ -1080,12 +1080,14 @@ fn normalized_pull_raw_for(h: Option<&crate::harness::Harness>, raw: &str) -> Op
 #[cfg(test)]
 pub(crate) fn preview(p: &Plan, raws: &[&str]) -> (usize, usize, usize) {
     let batches: Vec<(&str, Option<&str>)> = raws.iter().map(|r| (*r, p.native_producer())).collect();
-    preview_batches(p, &batches)
+    preview_batches(p, &batches).expect("every producer in the preview is deliverable")
 }
 
 /// [`preview`] with each batch read by its OWN producer, as replay reads it (`None`: the legacy DevSwarm payload; a named harness:
-/// its peek decoder; an unknown producer imports nothing). The new read's producer is the plan's own.
-pub(crate) fn preview_batches(p: &Plan, batches: &[(&str, Option<&str>)]) -> (usize, usize, usize) {
+/// its peek decoder). The new read's producer is the plan's own. A producer replay cannot deliver (not in the registry, no peek
+/// decoder, or bytes its decoder cannot read) is an `Err` naming it, exactly where `ingest_pending` stops, so a preview never
+/// reports counts `apply_pull` cannot deliver.
+pub(crate) fn preview_batches(p: &Plan, batches: &[(&str, Option<&str>)]) -> Result<(usize, usize, usize), String> {
     let mut seen = inbox_hashes(&p.inbox).unwrap_or_default();
     let mut last = (0, 0, 0);
     let registry = crate::harness::load::current_readonly();
@@ -1093,28 +1095,29 @@ pub(crate) fn preview_batches(p: &Plan, batches: &[(&str, Option<&str>)]) -> (us
     for (raw, producer) in batches {
         let normalized = match producer {
             None => None,
-            Some(name) => match registry.get(name) {
-                None => {
-                    last = (0, 0, 0);
-                    continue;
+            Some(name) => {
+                let h = registry.get(name).ok_or_else(|| name.to_string())?;
+                h.file.ops.get(defaults::text("mesh_write.op_msg_peek")).and_then(|op| op.parse.as_ref()).ok_or_else(|| name.to_string())?;
+                if *name == orca {
+                    match normalized_pull_raw_for(Some(h), raw) {
+                        Some(n) => Some(n),
+                        None => {
+                            last = (0, 0, 0);
+                            continue;
+                        }
+                    }
+                } else if import::parse_batch(raw).recognized {
+                    None
+                } else {
+                    return Err(name.to_string());
                 }
-                Some(h) if *name == orca => normalized_pull_raw_for(Some(h), raw),
-                Some(_) if import::parse_batch(raw).recognized => None,
-                Some(_) => {
-                    last = (0, 0, 0);
-                    continue;
-                }
-            },
+            }
         };
-        if normalized.is_none() && *producer == Some(orca) {
-            last = (0, 0, 0);
-            continue;
-        }
         let batch = import::parse_batch(normalized.as_deref().unwrap_or(raw));
         let (_, imported, duplicate) = batch_lines(p, &batch, normalized.is_some(), &mut seen);
         last = (imported, duplicate, batch.messages.len());
     }
-    last
+    Ok(last)
 }
 
 /// `ingestRaw(raw)`: parse one raw native batch, append the new rows to the durable inbox (idempotent by the embedded content
@@ -2127,9 +2130,23 @@ mod tests {
         let registry = crate::harness::load::current_readonly();
         let rows = normalized_pull_raw_for(registry.get(orca), envelope).expect("the envelope decodes");
         // the open batch is Orca's; the new read is the plan's own (DevSwarm) and carries the same message: a duplicate
-        assert_eq!(preview_batches(&p, &[(envelope, Some(orca)), (&rows, None)]), (0, 1, 1));
-        // read with the current plan's producer for every batch (the old preview) the open Orca batch is lost and the count disagrees
-        assert_eq!(preview_batches(&p, &[(envelope, None), (&rows, None)]), (1, 0, 1));
+        assert_eq!(preview_batches(&p, &[(envelope, Some(orca)), (&rows, None)]), Ok((0, 1, 1)));
+        // read with the plan's producer for every batch (the old preview) the open Orca batch contributes no row to the seen set, so
+        // the new read counts as imported (1, 0, 1) where replay delivers it as a duplicate (0, 1, 1)
+        assert_eq!(preview_batches(&p, &[(envelope, None), (&rows, None)]), Ok((1, 0, 1)));
+    }
+
+    /// A producer replay cannot deliver (unknown to the registry) makes the preview an `Err`, as `ingest_pending` is, so the
+    /// reconciliation never reports counts `apply_pull` cannot deliver.
+    #[test]
+    fn preview_blocks_on_an_unknown_producer_like_replay() {
+        crate::defaults::init().unwrap();
+        let mut inv = count_inv("unknown-producer-preview", "hivecontrol", "#!/bin/sh\nexit 1\n");
+        inv.env.insert(defaults::text("mesh_write.env_builder_id").into(), "child-1".into());
+        let p = message_plan(&inv);
+        let raw = r#"[{"message":"x","fromBranch":"b"}]"#;
+        assert_eq!(preview_batches(&p, &[(raw, Some("no-such-harness")), (raw, None)]), Err("no-such-harness".to_string()));
+        assert!(preview_batches(&p, &[(raw, None)]).is_ok());
     }
 
     /// Under Orca `result.messages` is authoritative: top-level legacy rows are never read, on fresh ingest and on replay, and an
