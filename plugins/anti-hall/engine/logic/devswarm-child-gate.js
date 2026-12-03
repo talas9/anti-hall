@@ -376,7 +376,8 @@ function cgDurable(ctx) {
 // `probeNativeMessageCount`: a count, 'absent' (no hivecontrol on the PATH) or null (it failed: unknown). A PATH the engine cannot
 // search exactly as Node's spawn does, and a probe that does not finish, give an unknown count (counted).
 // The probe runs by the ABSOLUTE file this search found, never by name (no second PATH search): through the serving harness's msg.count
-// op (ah.harness.run, opts.bin) when that op IS the configured probe, else by the allowlisted direct ah.exec. A harness the gate does
+// op (ah.harness.run, opts.bin) when that op IS the configured probe, else by the allowlisted direct ah.exec; a harness that did not run
+// the probe (and was not killed) falls back to dev's bare-name ah.exec. A harness the gate does
 // not own (devswarm_gates.cg_probe_harnesses) answers with its op's normalized count instead (cgNativeOther).
 function cgNative(ctx) {
   if (ctx.native !== undefined) return ctx.native;
@@ -398,8 +399,11 @@ function cgNative(ctx) {
   if (hn !== null && ah.harness.opIs(ah.cfg('mesh_write.op_msg_count'), prog, args)) {
     opts.bin = found;
     var h = ah.harness.run(ah.cfg('mesh_write.op_msg_count'), {}, opts);
-    // refused, not startable or killed at the timeout: no finished run (an output past the cap is truncated below)
-    r = h.ran && !h.killed ? { status: h.status, stdout: h.raw, truncated: h.truncated } : null;
+    // killed at the timeout: no finished run (an output past the cap is truncated below). The harness path did not run the probe at all
+    // (the op was refused, e.g. an edited, unreviewed harness file, or `found` is not executable while a later PATH entry is): dev's own
+    // direct path, the probe by bare name through the allowlisted ah.exec, so the verdict equals dev's.
+    if (h.served && h.ran) r = h.killed ? null : { status: h.status, stdout: h.raw, truncated: h.truncated };
+    else r = h.killed ? null : ah.exec(prog, args, { timeoutMs: opts.timeoutMs });
   } else r = ah.exec(found, args, opts);
   if (r === null || r.truncated) { ah.unable('devswarm-child-gate:probe_unfinished'); ctx.native = null; return null; } // it did not finish: an unknown count
   var n = null;

@@ -1190,3 +1190,34 @@ fn child_gate_path_search_verdicts_match_dev() {
     let out = w.child_stop_path(&w.stub_dir("runnable", "printf '{\"count\":3}'"), &[]);
     assert_eq!(native_verdict(&w, &out), "unread", "a runnable probe gives its count: {out}");
 }
+
+/// When the harness path did not run the probe (the op refused, e.g. an edited unreviewed harness file), the gate falls back to dev's own
+/// direct path: the probe by bare name. A killed or timed-out run stays unknown.
+#[test]
+fn child_gate_native_count_falls_back_to_dev_direct_probe_when_the_harness_did_not_run_it() {
+    for (i, (killed, want)) in [(false, "unread"), (true, "unknown")].into_iter().enumerate() {
+        let w = World::new(&format!("native-fallback-{i}"));
+        let dir = w.stub_dir("fallback", "printf '{\"count\":3}'");
+        w.fixture(&format!(
+            "ahHost.harnessRun = function () {{ return JSON.stringify({{ served: {s}, ok: false, rows: [], error: 'refused', absent: false, ran: false, raw: '', status: 0, truncated: false, killed: {killed}, harness: 'devswarm' }}); }};\n",
+            s = !killed
+        ));
+        let out = w.child_stop_path(&dir, &[]);
+        assert_eq!(native_verdict(&w, &out), want, "harness refused, killed={killed}: {out}");
+    }
+}
+
+/// A first non-executable `hivecontrol` regular file before an executable one: dev ran the probe by bare name (execvp skips the first)
+/// and got the count; the harness refuses the first file, so the gate falls back to the same bare-name run.
+#[test]
+fn child_gate_native_count_skips_a_non_executable_first_hivecontrol_as_dev_did() {
+    let w = World::new("native-nonexec-first");
+    let first = w.home.join("stub-nonexec");
+    std::fs::create_dir_all(&first).unwrap();
+    let f = first.join("hivecontrol");
+    std::fs::write(&f, "#!/bin/sh\nprintf '{\"count\":0}'\n").unwrap();
+    std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    let path = format!("{}:{}", first.display(), w.stub_dir("exec-second", "printf '{\"count\":3}'"));
+    let out = w.child_stop_path(&path, &[]);
+    assert_eq!(native_verdict(&w, &out), "unread", "the later executable probe answered, as on dev: {out}");
+}
