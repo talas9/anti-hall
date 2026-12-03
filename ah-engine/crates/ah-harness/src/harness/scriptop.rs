@@ -152,7 +152,10 @@ impl Runner for ScriptRunner<'_> {
 /// literals: an element shaped like a placeholder (`{x}`, `{x?}`) is rendered by the op (replaced, or dropped), so the op would run
 /// a different command than the configured probe; such a probe keeps its own direct run. A script whose configured probe differs keeps its own direct run; static, no process.
 pub fn op_runs(reg: &Registry, env: &EnvMap, op_name: &str, program: &str, args: &[String]) -> bool {
-    detect::for_request_static(reg, env).name.and_then(|n| reg.get(&n)).is_some_and(|h| h.file.harness.bin.name == program && h.file.ops.get(op_name).is_some_and(|o| o.derive.is_none() && o.argv == args && !args.iter().any(|a| placeholder(a).is_some())))
+    detect::for_request_static(reg, env).name.and_then(|n| reg.get(&n)).is_some_and(|h| {
+        h.file.harness.bin.name == program
+            && h.file.ops.get(op_name).is_some_and(|o| o.derive.is_none() && o.argv == args && !args.iter().any(|a| placeholder(a).is_some()))
+    })
 }
 
 /// One script op call: the op, its arguments (a JSON object of text values), the script's own time bound and the CLI it chose.
@@ -184,7 +187,9 @@ pub struct Call<'a> {
 ///   placeholder such as Orca's mailbox), the CLI could not be started or its output was cut short: an unknown answer, never a zero.
 pub fn run(reg: &Registry, env: &EnvMap, call: &Call<'_>, runner: &dyn Runner, sink: &dyn Sink) -> Value {
     let Call { op: op_name, args, timeout_ms, bin } = *call;
-    let Some(h) = detect::for_request_static(reg, env).name.and_then(|n| reg.get(&n)) else { return answer(false, defaults::text("harness.err_script_none").to_string()) };
+    let Some(h) = detect::for_request_static(reg, env).name.and_then(|n| reg.get(&n)) else {
+        return answer(false, defaults::text("harness.err_script_none").to_string());
+    };
     let Some(args) = parse_args(args) else { return answer(true, defaults::render("harness.err_script_args", &[("op", &op_name)])) };
     if bin.is_some_and(|b| !named_bin_ok(b, &h.file.harness.bin.name)) {
         return answer(true, defaults::render("harness.err_script_bin", &[("op", &op_name), ("name", &h.name)]));
@@ -213,7 +218,9 @@ pub fn run(reg: &Registry, env: &EnvMap, call: &Call<'_>, runner: &dyn Runner, s
     // capability probe and the run all use that one file
     let mut env = env.clone();
     if let Some(found) = bin {
-        let Some(var) = h.file.harness.bin.env_override.clone() else { return answer(true, defaults::render("harness.err_script_bin", &[("op", &op_name), ("name", &h.name)])) };
+        let Some(var) = h.file.harness.bin.env_override.clone() else {
+            return answer(true, defaults::render("harness.err_script_bin", &[("op", &op_name), ("name", &h.name)]));
+        };
         env.insert(var, found.to_string());
     }
     let env = &env;

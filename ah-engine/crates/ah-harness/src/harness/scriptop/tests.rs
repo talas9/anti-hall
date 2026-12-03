@@ -92,13 +92,18 @@ fn a_missing_cli_is_absent_and_a_failing_one_ran_with_its_status_and_is_not_ok()
     assert!(r.seen.lock().unwrap().is_empty(), "nothing started");
     let e = env("fails", &["hivecontrol"], &CHILD);
     let out = go(&reg, &e, "msg.count", "{}", None, &says(2, "boom"));
-    assert_eq!((out["absent"].as_bool(), out["ok"].as_bool(), out["ran"].as_bool(), out["status"].as_i64()), (Some(false), Some(false), Some(true), Some(2)), "{out}");
+    assert_eq!(
+        (out["absent"].as_bool(), out["ok"].as_bool(), out["ran"].as_bool(), out["status"].as_i64()),
+        (Some(false), Some(false), Some(true), Some(2)),
+        "{out}"
+    );
     // a host that was stopped at the timeout
     let killed = Scripted { reply: RunResult { timed_out: true, stdout: "3".into(), ..RunResult::default() }, seen: Mutex::new(Vec::new()) };
     let out = go(&reg, &e, "msg.count", "{}", None, &killed);
     assert_eq!((out["ok"].as_bool(), out["killed"].as_bool(), out["ran"].as_bool()), (Some(false), Some(true), Some(true)), "{out}");
     // more output than the cap
-    let big = Scripted { reply: RunResult { ok: true, status: Some(0), truncated: true, stdout: "3".into(), ..RunResult::default() }, seen: Mutex::new(Vec::new()) };
+    let big =
+        Scripted { reply: RunResult { ok: true, status: Some(0), truncated: true, stdout: "3".into(), ..RunResult::default() }, seen: Mutex::new(Vec::new()) };
     assert_eq!(go(&reg, &e, "msg.count", "{}", None, &big)["truncated"], json!(true));
 }
 
@@ -187,7 +192,14 @@ fn one_scaled_deadline_covers_the_op_chain_and_every_process_is_clamped_to_what_
     assert_eq!(at(24_999, &spec).unwrap().timeout_ms, 1);
     assert!(at(25_000, &spec).is_none() && at(99_000, &spec).is_none(), "nothing starts at or past the deadline");
     assert_eq!(at(0, &RunSpec { timeout_ms: 200, ..spec.clone() }).unwrap().timeout_ms, 1000, "a probe's own (scaled) bound still applies");
-    assert_eq!((at(0, &spec).unwrap().cap_bytes, at(0, &RunSpec { cap_bytes: 5000, ..spec.clone() }).unwrap().cap_bytes, at(0, &RunSpec { cap_bytes: 7, ..spec.clone() }).unwrap().cap_bytes), (100, 100, 7));
+    assert_eq!(
+        (
+            at(0, &spec).unwrap().cap_bytes,
+            at(0, &RunSpec { cap_bytes: 5000, ..spec.clone() }).unwrap().cap_bytes,
+            at(0, &RunSpec { cap_bytes: 7, ..spec.clone() }).unwrap().cap_bytes
+        ),
+        (100, 100, 7)
+    );
     let spent = Bounded { budget: Duration::ZERO, ..b };
     let r = spent.run(&spec);
     assert!(r.timed_out && inner.seen.lock().unwrap().is_empty(), "a spent deadline starts no process");
@@ -256,7 +268,11 @@ fn a_named_cli_is_the_file_the_script_found_not_an_override_or_saved_binary() {
     e.insert(bin.env_override.clone().unwrap(), format!("{}/hivecontrol", second.display()));
     let saved_home = crate::testtmp::path(format!("scriptop-conflict-home-{}", std::process::id()));
     std::fs::create_dir_all(saved_home.join(".anti-hall/devswarm")).unwrap();
-    std::fs::write(saved_home.join(".anti-hall/devswarm/hivecontrol-path.json"), json!({"hivecontrol": format!("{}/hivecontrol", second.display())}).to_string()).unwrap();
+    std::fs::write(
+        saved_home.join(".anti-hall/devswarm/hivecontrol-path.json"),
+        json!({"hivecontrol": format!("{}/hivecontrol", second.display())}).to_string(),
+    )
+    .unwrap();
     e.insert("HOME".into(), saved_home.display().to_string());
     assert_eq!(
         crate::harness::detect::resolve_bin(&reg.get("devswarm").unwrap().file, &e).unwrap(),
@@ -332,7 +348,11 @@ fn under_orca_a_count_with_no_mailbox_is_refused_never_zero_and_with_one_it_coun
     let e = env("orca", &["orca"], &[("ORCA_AGENT_SESSION_ID", "s-1"), ("ORCA_STRUCTURED_SESSION", "1"), ("ORCA_ENVIRONMENT", "")]);
     let r = says(0, r#"{"ok":true,"result":{"messages":[{"id":"m1"},{"id":"m2"}]}}"#);
     let out = go(&reg, &e, "msg.count", "{}", Some(5000), &r);
-    assert_eq!((out["harness"].as_str(), out["ok"].as_bool(), out["ran"].as_bool(), out["absent"].as_bool()), (Some("orca"), Some(false), Some(false), Some(false)), "{out}");
+    assert_eq!(
+        (out["harness"].as_str(), out["ok"].as_bool(), out["ran"].as_bool(), out["absent"].as_bool()),
+        (Some("orca"), Some(false), Some(false), Some(false)),
+        "{out}"
+    );
     assert!(out["rows"].as_array().unwrap().is_empty());
     assert!(r.seen.lock().unwrap().is_empty());
     let out = go(&reg, &e, "msg.count", r#"{"mailbox":"term_1"}"#, Some(1000), &r);
@@ -370,7 +390,8 @@ fn a_cli_that_leaves_a_helper_on_stdout_is_not_a_run_through_the_whole_call() {
     e.insert("PATH".into(), dir.display().to_string());
     let started = Instant::now();
     let named = f.display().to_string();
-    let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some(named.as_str()) }, &ScriptRunner { env: &e }, &MemSink::default());
+    let out =
+        run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some(named.as_str()) }, &ScriptRunner { env: &e }, &MemSink::default());
     assert_eq!((out["ran"].as_bool(), out["raw"].as_str(), out["status"].as_i64()), (Some(false), Some(""), None), "{out} after {:?}", started.elapsed());
 }
 
@@ -425,14 +446,22 @@ fn a_count_needs_a_complete_answer_with_a_real_messages_array_and_only_an_empty_
     let reg = registry();
     let e = env("orca-complete", &["orca"], &[("ORCA_AGENT_SESSION_ID", "s-1"), ("ORCA_STRUCTURED_SESSION", "1"), ("ORCA_ENVIRONMENT", "")]);
     let count = |stdout: &str, truncated: bool| {
-        let r = Scripted { reply: RunResult { ok: true, status: Some(0), truncated, stdout: stdout.into(), ..RunResult::default() }, seen: Mutex::new(Vec::new()) };
+        let r =
+            Scripted { reply: RunResult { ok: true, status: Some(0), truncated, stdout: stdout.into(), ..RunResult::default() }, seen: Mutex::new(Vec::new()) };
         go(&reg, &e, "msg.count", r#"{"mailbox":"term_1"}"#, Some(5000), &r)
     };
     let zero = count(r#"{"ok":true,"result":{"messages":[]}}"#, false);
     assert_eq!((zero["ok"].as_bool(), zero["rows"][0]["count"].as_i64()), (Some(true), Some(0)), "an explicit empty array is 0: {zero}");
     let two = count(r#"{"ok":true,"result":{"messages":[{"id":"a"},{"id":"b"}]}}"#, false);
     assert_eq!(two["rows"][0]["count"].as_i64(), Some(2), "{two}");
-    for bad in [r#"{"ok":true,"result":{}}"#, r#"{"ok":true,"result":{"messages":null}}"#, r#"{"ok":true,"result":{"messages":"none"}}"#, r#"{"ok":true,"result":{"messages":{"id":"a"}}}"#, r#"{"ok":true}"#, "not json"] {
+    for bad in [
+        r#"{"ok":true,"result":{}}"#,
+        r#"{"ok":true,"result":{"messages":null}}"#,
+        r#"{"ok":true,"result":{"messages":"none"}}"#,
+        r#"{"ok":true,"result":{"messages":{"id":"a"}}}"#,
+        r#"{"ok":true}"#,
+        "not json",
+    ] {
         let out = count(bad, false);
         assert_eq!(out["ok"].as_bool(), Some(false), "{bad} is unknown, never 0: {out}");
         assert!(out["rows"].as_array().unwrap().is_empty(), "{bad}: no normalized row is handed out: {out}");
@@ -454,7 +483,8 @@ fn a_named_cli_that_fails_to_start_is_not_absent() {
     let mut e = env("nostart", &[], &CHILD);
     e.insert("PATH".into(), dir.display().to_string());
     let exe = f.display().to_string();
-    let named = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some(exe.as_str()) }, &ScriptRunner { env: &e }, &MemSink::default());
+    let named =
+        run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some(exe.as_str()) }, &ScriptRunner { env: &e }, &MemSink::default());
     assert_eq!((named["ok"].as_bool(), named["absent"].as_bool(), named["ran"].as_bool()), (Some(false), Some(false), Some(false)), "{named}");
 }
 
@@ -474,7 +504,8 @@ fn a_cli_that_outlives_the_one_deadline_is_killed_and_is_no_answer() {
     let ask = 300;
     let t = Instant::now();
     let named = f.display().to_string();
-    let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(ask), bin: Some(named.as_str()) }, &ScriptRunner { env: &e }, &MemSink::default());
+    let out =
+        run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(ask), bin: Some(named.as_str()) }, &ScriptRunner { env: &e }, &MemSink::default());
     assert_eq!((out["ok"].as_bool(), out["killed"].as_bool(), out["raw"].as_str()), (Some(false), Some(true), Some("")), "{out}");
     assert!(t.elapsed() < Duration::from_millis(ask * scale + 3000), "stopped at the scaled deadline, not the sleep: {:?}", t.elapsed());
 }
@@ -505,7 +536,11 @@ fn a_refused_parent_never_reaches_the_version_check_of_its_gated_base() {
         ds.file.ops.insert("zz.parent".into(), parent);
     }
     let e = env("refused-parent", &["hivecontrol"], &CHILD);
-    let r = ByArgs { version: Some((0, "hivecontrol 2.6.0")), count: RunResult { ok: true, status: Some(0), stdout: "{}".into(), ..RunResult::default() }, seen: Mutex::new(Vec::new()) };
+    let r = ByArgs {
+        version: Some((0, "hivecontrol 2.6.0")),
+        count: RunResult { ok: true, status: Some(0), stdout: "{}".into(), ..RunResult::default() },
+        seen: Mutex::new(Vec::new()),
+    };
     let exe = format!("{}/hivecontrol", e["PATH"]);
     let out = run(&reg, &e, &Call { op: "zz.parent", args: "{}", timeout_ms: Some(5000), bin: Some(exe.as_str()) }, &r, &MemSink::default());
     assert_eq!((out["ok"].as_bool(), out["ran"].as_bool()), (Some(false), Some(false)), "{out}");
@@ -525,7 +560,11 @@ fn an_unavailable_parent_never_reaches_the_version_probe_of_its_gated_base() {
         parent.unavailable = true;
     }
     let e = env("unavailable-parent", &["hivecontrol"], &CHILD);
-    let r = ByArgs { version: Some((0, "hivecontrol 2.6.0")), count: RunResult { ok: true, status: Some(0), stdout: "{}".into(), ..RunResult::default() }, seen: Mutex::new(Vec::new()) };
+    let r = ByArgs {
+        version: Some((0, "hivecontrol 2.6.0")),
+        count: RunResult { ok: true, status: Some(0), stdout: "{}".into(), ..RunResult::default() },
+        seen: Mutex::new(Vec::new()),
+    };
     let exe = format!("{}/hivecontrol", e["PATH"]);
     let out = run(&reg, &e, &Call { op: "msg.count", args: "{}", timeout_ms: Some(5000), bin: Some(exe.as_str()) }, &r, &MemSink::default());
     assert_eq!((out["ok"].as_bool(), out["ran"].as_bool()), (Some(false), Some(false)), "{out}");

@@ -211,10 +211,14 @@ impl System {
                     ..RunResult::default()
                 }
             }
-            Err(crate::proc::Error::Timeout) => RunResult { timed_out: true, error: Some(defaults::render("devswarm_act.msg_timeout", &[("ms", &spec.timeout_ms)])), ..RunResult::default() },
-            Err(crate::proc::Error::Spawn(e)) => {
-                RunResult { missing: matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied), error: Some(e.to_string()), ..RunResult::default() }
+            Err(crate::proc::Error::Timeout) => {
+                RunResult { timed_out: true, error: Some(defaults::render("devswarm_act.msg_timeout", &[("ms", &spec.timeout_ms)])), ..RunResult::default() }
             }
+            Err(crate::proc::Error::Spawn(e)) => RunResult {
+                missing: matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied),
+                error: Some(e.to_string()),
+                ..RunResult::default()
+            },
             // its output was not complete (a helper kept a pipe open) or its state could not be read: no answer, never a short one
             Err(e) => RunResult { error: Some(e.into_io().to_string()), ..RunResult::default() },
         }

@@ -1029,9 +1029,15 @@ impl World {
 #[test]
 fn child_gate_native_count_for_another_harness_is_the_ops_count_or_unknown_never_zero() {
     let other = "ah.harness.name = function () { return 'other'; };\n";
-    for (i, (stdout, code, want)) in [(r#"{"count":2}"#, 0, "unread"), (r#"{"count":0}"#, 0, "none"), (r#"{"messages":1,"total":0}"#, 0, "none"), ("4", 0, "unknown"), (r#"{"count":2}"#, 1, "unknown")]
-        .into_iter()
-        .enumerate()
+    for (i, (stdout, code, want)) in [
+        (r#"{"count":2}"#, 0, "unread"),
+        (r#"{"count":0}"#, 0, "none"),
+        (r#"{"messages":1,"total":0}"#, 0, "none"),
+        ("4", 0, "unknown"),
+        (r#"{"count":2}"#, 1, "unknown"),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let w = World::new(&format!("native-other-{i}"));
         let out = w.child_stop_with(other, Some((stdout, code)));
@@ -1051,7 +1057,13 @@ impl World {
     fn child_stop_path(&self, path: &str, extra: &[(&str, &str)]) -> String {
         self.write(".anti-hall/devswarm/workspaces/b-1.json", json!({}));
         let p = json!({"hook_event_name":"Stop","session_id":"parent","cwd":self.home});
-        let mut env = vec![("DEVSWARM_REPO_ID", "r1"), ("DEVSWARM_SOURCE_BRANCH", "feat/x"), ("DEVSWARM_BUILDER_ID", "b-1"), ("DEVSWARM_AI_AGENT", "claude"), ("PATH", path)];
+        let mut env = vec![
+            ("DEVSWARM_REPO_ID", "r1"),
+            ("DEVSWARM_SOURCE_BRANCH", "feat/x"),
+            ("DEVSWARM_BUILDER_ID", "b-1"),
+            ("DEVSWARM_AI_AGENT", "claude"),
+            ("PATH", path),
+        ];
         env.extend_from_slice(extra);
         self.check("devswarm-child-gate", p, &env)
     }
@@ -1128,7 +1140,8 @@ fn child_gate_native_count_truncated_or_unstartable_is_unknown_not_zero_or_absen
 /// is asked with the configured args, as on dev. The stub answers 3 only to `--json`; the op's fixed argv would read 0.
 #[test]
 fn child_gate_native_count_honours_a_non_default_configured_probe() {
-    let cfg = "var cfg0 = ah.cfg;\nah.cfg = function (k) { return k === 'devswarm_gates.cg_probe_args' ? ['workspace', 'message-count', '--json'] : cfg0(k); };\n";
+    let cfg =
+        "var cfg0 = ah.cfg;\nah.cfg = function (k) { return k === 'devswarm_gates.cg_probe_args' ? ['workspace', 'message-count', '--json'] : cfg0(k); };\n";
     let w = World::new("native-configured");
     let dir = w.stub_dir("configured", "if [ \"$3\" = \"--json\" ]; then printf '{\"count\":3}'; else printf '{\"count\":0}'; fi");
     w.fixture(cfg);
@@ -1145,7 +1158,9 @@ fn child_gate_native_count_honours_a_non_default_configured_probe() {
 /// nothing starts), a positive number as itself. The host stub answers a count of 0 for t === 0, 3 for the absent ask and 5 for others.
 #[test]
 fn child_gate_harness_run_maps_timeout_ms_absent_vs_zero_consistently() {
-    for (i, (ask, want)) in [("undefined", "unread"), ("0", "none"), ("-5", "none"), ("NaN", "none"), ("Infinity", "none"), ("250", "unread")].into_iter().enumerate() {
+    for (i, (ask, want)) in
+        [("undefined", "unread"), ("0", "none"), ("-5", "none"), ("NaN", "none"), ("Infinity", "none"), ("250", "unread")].into_iter().enumerate()
+    {
         let w = World::new(&format!("native-timeout-{i}"));
         let fx = format!(
             "ah.harness.name = function () {{ return 'other'; }};\nvar realRun = ah.harness.run;\nah.harness.run = function (op, args, opts) {{ return realRun(op, args, {ask} === undefined ? {{}} : {{ timeoutMs: {ask} }}); }};\nahHost.harnessRun = function (op, args, t, b) {{ var n = t === 0 ? 0 : t === -1 ? 3 : 5; return JSON.stringify({{ served: true, ok: true, rows: [{{ count: n }}], error: '', absent: false, ran: true, raw: '', status: 0, truncated: false, killed: false, harness: 'other' }}); }};\n"
@@ -1160,7 +1175,8 @@ fn child_gate_harness_run_maps_timeout_ms_absent_vs_zero_consistently() {
 /// gate's file reads "unread", through the harness's msg.count op (shipped config) and through the direct ah.exec (a configured probe).
 #[test]
 fn child_gate_runs_the_probe_by_the_absolute_path_its_own_search_found() {
-    let configured = "var cfg0 = ah.cfg;\nah.cfg = function (k) { return k === 'devswarm_gates.cg_probe_args' ? ['workspace', 'message-count', '--json'] : cfg0(k); };\n";
+    let configured =
+        "var cfg0 = ah.cfg;\nah.cfg = function (k) { return k === 'devswarm_gates.cg_probe_args' ? ['workspace', 'message-count', '--json'] : cfg0(k); };\n";
     for (i, extra) in ["", configured].into_iter().enumerate() {
         let w = World::new(&format!("native-abs-{i}"));
         let gate = w.stub_dir("gate", "printf '{\"count\":3}'");

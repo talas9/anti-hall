@@ -1355,7 +1355,9 @@ pub fn exec(prog: &str, args: &[String], cwd: Option<&str>, env_pairs: &[String]
     let absolute = prog.starts_with('/');
     let allowed = if absolute {
         let probe = defaults::text("devswarm_gates.cg_probe_program");
-        defaults::list("script.exec_programs").contains(&probe) && std::path::Path::new(prog).file_name().is_some_and(|n| n == probe) && crate::proc::is_exec(prog)
+        defaults::list("script.exec_programs").contains(&probe)
+            && std::path::Path::new(prog).file_name().is_some_and(|n| n == probe)
+            && crate::proc::is_exec(prog)
     } else {
         defaults::list("script.exec_programs").contains(&prog)
     };
