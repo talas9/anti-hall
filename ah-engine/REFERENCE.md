@@ -1402,7 +1402,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `git.word_alias` | `alias` |  |  | The word for a shell alias in notes. |
 | `git.word_function` | `function` |  |  | The word for a shell function in notes. |
 | `git.wrapper_value_opts` | `3 entries` |  |  | Options of the sudo, timeout and nice wrappers that take a value, so the word after them is not the wrapped command (git-guard.js SUDO_VAL and the timeout and nice branches). |
-| `git.wrappers` | `18 items` |  |  | Words that run another command and are looked through when finding what a segment really executes. |
+| `git.wrappers` | `26 items` |  |  | Words that run another command and are looked through when finding what a segment really executes. |
 | `git.xargs_long_other` | `12 items` |  |  | xargs long options without a value. |
 | `git.xargs_long_req` | `arg-file, delimiter, max-args, max-procs, max-chars, process-slot-var` |  |  | xargs long options that take a value. |
 | `git.xargs_short_opt` | `eil` |  |  | xargs short options with an optional attached value. |
@@ -1446,6 +1446,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `shell.wrapper_grammar` | `22 entries` |  |  | The one option grammar of every command that runs another command (`sudo -u bob rm f`, `timeout -s KILL 5 cmd`), by lower-case name; a wrapper with no row here keeps the old rule (a dash word is skipped and takes no value). Every row carries every field. short_flag / short_req / short_opt / short_split / short_amb: letters of the short options that take no value / take the attached rest or else the next word / take an attached value only / are a req whose value is a command line / are unsure (read as a flag and as a req, both ways). long_flag / long_req / long_opt / long_split / long_amb: the same classes for `--name` (`--name=v` always attaches the value). positional: plain words before the command (timeout DURATION, flock FILE). assign: NAME=VAL words may stand before the command. num_opt: `-NUM` is one option (`nice -10`). abbrev: a unique prefix of a long option, at least abbrev_min letters, names it (an exact name beats a prefix). post_split: split options still read after the operands (a one-letter name is a short option, any other a long one: `flock /tmp/l -c cmd`). repl: the options whose value is a replacement string (xargs -I); repl_default: the replacement string such an option declares when its value is empty or missing (xargs: `{}`). dash_alone: what a bare `-` is: empty = no option, `flag` = a flag, `amb` = unsure. A row an owner overlay sets must keep every field; an owner cannot add a new wrapper row. |
 | `shell.wrapper_grammar_max_cands` | `4` |  |  | The most candidates (alternative readings) the wrapper-option parser returns for one command word when an option is unsure (an unlisted letter, an ambiguous prefix, an option of the `amb` classes with no attached value): the next fork past this count makes the parse report overflow, which a guard treats as unsure (a deny guard blocks, the capacity hold holds). Read with `shell.wrapper_grammar`. |
 | `shell.wrapper_grammar_max_depth` | `8` |  |  | The most wrappers one chain may walk through for one command (`sudo env nice timeout cmd` is four); a deeper chain makes the wrapper-option parse report overflow, which a guard treats as unsure. Read with `shell.wrapper_grammar`. |
+| `shell.wrapper_split_append` | `env` |  |  | Wrappers whose split option inserts the command before the remaining argv. Other split wrappers pass their payload to a shell with trailing positional parameters. |
 
 ### command.toml / command
 
@@ -1627,6 +1628,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.msg_stash_scope_subagent` | `a subagent (workers must never touch the coordinator's working tree via stash)` |  |  | Scope text for a subagent. |
 | `command.msg_stash_what` | ``git stash {sub}` is blocked for {scope}.` |  |  | Heading of the git stash block ({sub} is the subcommand, {scope} the next two texts). |
 | `command.msg_stash_why` | `A stash can swallow another agent's protected WIP (defect b08b26566b92).` |  |  | Why a stash is blocked. |
+| `command.msg_wrapper_ambiguous` | ` wrapper parse ambiguous.` |  |  | Additional denial text when wrapper-option readings exceed the configured candidate or nesting cap. |
 | `command.name_segment_setting` | `7 entries` |  |  | Name the heavy segment in command blocks. Off switch (guards.commandNameSegment, default on): a heavy-command block in a chain names the heavy segment and says the other segments are fine to run on their own. |
 | `command.nice_value_flags` | `-n, --adjustment` |  |  | nice options that take a value. |
 | `command.node_eval_deny` | `8 items` |  |  | Patterns that make a `node -e` payload unsafe (command-guard.js NODE_EVAL_UNSAFE_RE, NODE_EVAL_BRACKET_ACCESS_RE and the inline denials of isSafeNodeEvalPayload). |
@@ -6483,11 +6485,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `lane_waste.loop_closer` | `done` |  |  | The shell word that closes a loop. |
 | `lane_waste.loop_openers` | `while, until, for` |  |  | Shell words that open a loop; a command inside one runs repeatedly. |
 | `lane_waste.max_depth` | `4` |  |  | How deep the guards follow nested sh -c scripts before they stop looking. |
+| `lane_waste.msg_wrapper_ambiguous` | `wrapper parse ambiguous: {cmd}` |  |  | Block heading when wrapper candidates exceed the configured cap. Placeholder: {cmd}. |
 | `lane_waste.poll_openers` | `while, until` |  |  | Loop openers whose loop runs until a condition holds, so its length is unknown (a poll). A sleep inside one is judged by the loop's bound (a timeout wrapper or the Bash tool timeout); a sleep inside any other loop (a for over a list) is judged by its own length. |
 | `lane_waste.prefix_words` | `10 items` |  |  | Shell keywords and punctuation that can stand before a command in the same simple command (a group, a negation, a loop or branch). |
 | `lane_waste.script_flag_re` | `^-[A-Za-z]*c[A-Za-z]*$` |  |  | The flag word that tells a shell its next word is a script (sh -c '...'). Regular expression (Rust syntax). |
 | `lane_waste.shells` | `sh, bash, zsh, dash, ksh, su` |  |  | Shell interpreters (and su) whose -c argument is itself a script, so a command inside it still counts. |
 | `lane_waste.wrapper_positional` | `3 entries` |  |  | Per wrapper, how many plain words follow its flags before the command (timeout takes a duration, lockf and flock a lock file). |
+| `lane_waste.wrapper_words` | `17 items` |  |  | Wrapper names recognized by this guard. Their option grammar is shell.wrapper_grammar. |
 | `lane_waste.wrappers` | `17 entries` |  |  | Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (nice -n 10 cargo ..., lockf <file> cargo ...). |
 
 ### lane_waste.toml / queued_wait
@@ -6517,7 +6521,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `queued_wait.sleep_max_s` | `30` |  | s | A plain sleep of more than this many seconds is blocked (the agent is paying to wait; wait on an event or run the command in the foreground). |
 | `queued_wait.summary` | `Block background builds and busy polling. PreToolUse on Bash, subagents only:...` |  |  | One-line description of the queued-wait-guard check in the generated reference. |
 | `queued_wait.sw` | `6 entries` |  |  | Off lets a subagent poll background work with sleep loops. |
-| `queued_wait.timeout_commands` | `timeout` |  |  | Wrapper commands that bound the wait of the command after them (`timeout 170 gh pr checks --watch`); their duration word is read as the bound. Flags that take a value are read from lane_waste.wrappers. |
+| `queued_wait.timeout_commands` | `timeout` |  |  | Wrapper commands that bound the wait of the command after them (`timeout 170 gh pr checks --watch`); their duration word is read as the bound. Options and duration operands are read from shell.wrapper_grammar. |
 | `queued_wait.timeout_kill_flags` | `-k, --kill-after` |  |  | The `timeout` flags that add a follow-up kill after the limit (-k, --kill-after); with one, even a non-terminating first signal still ends the command, so the timeout bounds it. |
 | `queued_wait.timeout_signal_flags` | `-s, --signal` |  |  | The `timeout` flags that choose the signal it sends at the limit (-s, --signal). |
 | `queued_wait.timeout_silent_signals` | `19 items` |  |  | Signals (names without SIG, or numbers) that do not terminate the command: `timeout -s 0` sends nothing, CONT/STOP/TSTP/CHLD/WINCH/URG only resume, suspend or notify. A `timeout` that sends one of them bounds nothing unless it also has --kill-after. Numbers cover Linux and macOS. |
@@ -6687,6 +6691,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `broad_kill.max_depth` | `5` |  |  | How deep the guard follows nested scripts and command substitutions (sh -c, eval, $(...), heredocs read by a shell) before it stops looking. |
 | `broad_kill.msg_instead` | `check the target process and stop only its PID.` |  |  | What to do instead. |
 | `broad_kill.msg_override` | `the user turns the guard off with `guards.broadKill` (a locked safety switch)...` |  |  | How the user can lift the block (shown on the last line). |
+| `broad_kill.msg_what_ambiguous` | `wrapper parse ambiguous: {cmd}` |  |  | Block heading when wrapper candidates exceed the configured cap. Placeholder: {cmd}. |
 | `broad_kill.msg_what_everyone` | ``{cmd}` is blocked: it signals every process you own, or your whole process g...` |  |  | Heading of the block on `kill -1` / `kill 0`. Placeholders: {cmd} the command as it was written. |
 | `broad_kill.msg_what_lookup` | ``{cmd}` is blocked: it kills whatever a name or port lookup returns, not a pr...` |  |  | Heading of the block on a kill fed by a process or port lookup. Placeholders: {cmd} the command as it was written. |
 | `broad_kill.msg_what_pattern` | ``{cmd}` is blocked: it kills every process that matches a name or pattern, no...` |  |  | Heading of the block on a name or pattern kill. Placeholders: {cmd} the command as it was written. |
@@ -6700,6 +6705,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `broad_kill.summary` | `Block broad or unscoped process kills. PreToolUse on Bash, every agent: block...` |  |  | One-line description of the broad-kill-guard check in the generated reference. |
 | `broad_kill.sw` | `5 entries` |  |  | Switch for the broad-kill guard. Switch guards.broadKill (default on, a locked safety switch): off lets every agent run pkill, killall and the other broad kills. |
 | `broad_kill.wrapper_positional` | `2 entries` |  |  | Per wrapper, how many plain words follow its flags before the command (timeout takes a duration). |
+| `broad_kill.wrapper_words` | `14 items` |  |  | Wrapper names recognized by this guard. Their option grammar is shell.wrapper_grammar. |
 | `broad_kill.wrappers` | `14 entries` |  |  | Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (sudo pkill, env X=1 killall, nohup pkill). |
 | `broad_kill.xargs_commands` | `xargs` |  |  | Commands that run another command with arguments read from standard input. |
 | `broad_kill.xargs_value_flags` | `13 items` |  |  | Flags of xargs that take the next word as their value (so it is not the command it runs). |
@@ -16624,6 +16630,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `git.msg_runner_push` | Block: a push through xargs or parallel. Placeholder: {runner}. |
 | `git.msg_script_credit` | Block: a Bash call runs a script whose text carries an AI credit line. Placeholders: {file} (the script path), {line} (the first line with the credit). |
 | `git.msg_trailer_remap` | Block: a trailer remap to an AI self-credit key. |
+| `git.msg_wrapper_ambiguous` | Block: the wrapper option readings exceeded the configured candidate or depth cap. |
 | `msg.cfg_err_hooks` | A hook configuration section ([events.*], [entries.*]) is invalid (D87). |
 | `msg.cfg_err_io` | A config file could not be read. |
 | `msg.cfg_err_locked` | A config file sets a setting listed in config.locked. |

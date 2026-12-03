@@ -275,3 +275,56 @@ fn git_commands_count_only_the_files_they_name() {
         assert_eq!(blocked, blocks, "{row}: {out}");
     }
 }
+
+#[test]
+fn workdetect_wrapper_candidates_count_writes_and_hold_unknown_directories() {
+    for (row, blocks) in [
+        ("sudo '-u' bob rm src/f{i}.js", true),
+        ("env \"-u\" X rm src/f{i}.js", true),
+        ("command -p nice -n 3 rm src/f{i}.js", true),
+        ("sudo --mystery rm src/f{i}.js", true),
+        ("sudo --x --y --z --q echo f{i}", true),
+        ("xargs -n 1 sed -i s/a/b/", true),
+        ("xargs --mystery sed -i s/a/b/", true),
+        ("parallel -j 2 sed -i s/a/b/", true),
+        ("xargs --x --y --z --q echo f{i}", true),
+        ("sudo --mystery cd nested; touch src/f{i}.js", true),
+        ("sudo -u bob cat src/f{i}.js", false),
+        ("xargs -n 1 sed -n 1p", false),
+    ] {
+        let h = home("tl-wrapper-candidates");
+        let proj = project(&h);
+        let lines: Vec<String> = (0..3).map(|i| bash_use(i, &row.replace("{i}", &i.to_string()))).collect();
+        let (out, blocked) = text_of(stop(&h, &proj, &lines, &[]));
+        assert_eq!(blocked, blocks, "{row}: {out}");
+    }
+}
+
+#[test]
+fn command_wrapper_grammar_checks_every_candidate_and_split_tail() {
+    let h = home("command-wrapper-grammar");
+    for row in [
+        "sudo '-u' bob npm test",
+        "timeout --mystery 5 npm test",
+        "sudo --mystery ignored npm test",
+        "sudo --x --y --z --q echo harmless",
+        "sudo -u bob env -S 'npm' test",
+        "env --split-string='npm' test",
+        "env -S 'sudo -u bob npm' test",
+        "sudo --mystery ignored bash -c 'npm test'",
+        "sudo --mystery ignored eval 'npm test'",
+    ] {
+        let (out, blocked) = command(&h, row);
+        assert!(blocked, "{row}: {out}");
+        if row == "sudo --x --y --z --q echo harmless" {
+            assert!(out.contains("wrapper parse ambiguous"), "{out}");
+        }
+    }
+    let (out, blocked) = command(&h, "npm test");
+    assert!(blocked, "{out}");
+    assert!(!out.contains("wrapper parse ambiguous"), "overflow state leaked into the next request: {out}");
+    for row in ["sudo '-u' bob echo harmless", "env -S 'echo' harmless", "nice -n 3 cat README.md"] {
+        let (out, blocked) = command(&h, row);
+        assert!(!blocked, "{row}: {out}");
+    }
+}

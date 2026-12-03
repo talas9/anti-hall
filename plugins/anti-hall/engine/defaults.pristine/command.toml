@@ -395,6 +395,10 @@ value = "a sub-agent (spawn_agent)"
 doc = "How the block messages name the cheap worker on Codex."
 value = "a sub-agent (spawn_agent, fast-tier model)"
 
+[command.msg_wrapper_ambiguous]
+doc = "Additional denial text when wrapper-option readings exceed the configured candidate or nesting cap."
+value = " wrapper parse ambiguous."
+
 [command.msg_heavy_what]
 doc = "Heading of the heavy-command block ({kind} and {detail} are the next two texts)."
 value = "{kind}{detail} can't run in the main thread."

@@ -585,10 +585,15 @@ impl L {
         // #907: the command read the way the shell reads it (in-word quotes and backslashes gone, only an unquoted separator splits,
         // the free text of a gh pr/issue/release command blanked), as dispatch::capacity_decide; a command it can not balance is held
         // under `unreadable` (#918 review: the quote-blind raw text alone would let any such tail switch the reading off)
-        let ncfg = Self::capacity_norm_cfg(cfg);
+        let ncfg = self.capacity_norm_cfg(cfg);
         let mut norm = ncfg
             .as_ref()
             .and_then(|c| shellwords::normalise(command, c));
+        let wrappers_read = norm.as_ref().is_none_or(|n| {
+            !n.wrapper_unsure
+                && n.wrapper_reads.iter().all(|text| self.capacity_read_only(cfg, text))
+        });
+        let wrappers_exempt = wrappers_read && norm.as_ref().is_none_or(|n| n.wrapper_scripts.is_empty());
         if let Some(n) = norm.as_ref().filter(|n| n.opt_skips > 0) {
             for _ in 0..n.opt_skips {
                 limits::bump(Ctr::CapacityWrapperOpt);
@@ -597,6 +602,7 @@ impl L {
         // #901/#904: a plain read that only names the words passes (read_only, minus read_only_unless), as
         // dispatch::capacity_read_only; a broken or empty exemption exempts nothing
         if listed
+            && wrappers_exempt
             && self.capacity_read_only(cfg, norm.as_ref().map_or(command, |n| n.text.as_str()))
         {
             return false;
@@ -604,6 +610,7 @@ impl L {
         // the parsed read exemption: a list of plain reads and engine-local verbs read word by word, as
         // dispatch::capacity_decide
         if listed
+            && wrappers_exempt
             && ncfg
                 .as_ref()
                 .is_some_and(|c| self.capacity_parsed_read(cfg, command, c))
@@ -615,7 +622,7 @@ impl L {
         // of it is decided as it would be without them, as dispatch::capacity_decide
         let masked = ncfg
             .as_ref()
-            .filter(|_| listed)
+            .filter(|_| listed && wrappers_exempt)
             .and_then(|c| self.capacity_mask(cfg, command, c));
         let command = masked.as_deref().unwrap_or(command);
         if masked.is_some() {
@@ -774,6 +781,10 @@ impl L {
                 via_norm |= via.is_some();
             }
         }
+        if listed && rule.is_none() && !wrappers_read {
+            via_norm = true;
+            rule = Some(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default().to_string());
+        }
         if listed
             && rule.is_none()
             && ncfg.is_some()
@@ -887,23 +898,31 @@ impl L {
             .unwrap_or_default();
         let mut unread = false;
         let mut seen: Vec<String> = Vec::new();
-        let mut queue: std::collections::VecDeque<(String, usize)> = n
+        let mut queue: std::collections::VecDeque<(String, usize, bool)> = n
             .scripts
             .iter()
             .chain(local)
-            .map(|p| (p.clone(), 0))
+            .map(|p| (p.clone(), 0, n.wrapper_scripts.contains(p)))
             .collect();
-        while let Some((path, depth)) = queue.pop_front() {
+        let mut inspected = Vec::new();
+        while let Some((path, depth, required)) = queue.pop_front() {
             if seen.contains(&path) {
+                if required && !inspected.contains(&path) {
+                    return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
+                }
                 continue;
             }
             if seen.len() >= int("max_refs") {
+                if required || queue.iter().any(|(_, _, required)| *required) {
+                    return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
+                }
                 break;
             }
             seen.push(path.clone());
             // #969: the engine's own binary is no script (far over the read cap: it would be held as unread)
             if shellwords::is_engine_program(&path, ncfg, home.as_deref()) {
                 limits::bump(Ctr::CapacityEngineProgram);
+                inspected.push(path.clone());
                 continue;
             }
             // #928: a script on the trusted list (its repo-relative path matches an entry's glob AND its content hash is the entry's)
@@ -927,6 +946,7 @@ impl L {
                     .any(|(g, h)| shellwords::glob_match(g, &rel) && h.eq_ignore_ascii_case(&sha))
                 {
                     limits::bump(Ctr::CapacityTrustedScript);
+                    inspected.push(path.clone());
                     continue;
                 }
             }
@@ -939,6 +959,9 @@ impl L {
             ) {
                 shellwords::Script::Text(body) => {
                     let norm = shellwords::normalise(&body, ncfg);
+                    if required && norm.is_none() {
+                        return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
+                    }
                     let texts: Vec<&str> = match &norm {
                         Some(nb) => std::iter::once(nb.text.as_str())
                             .chain(nb.extra.iter().map(String::as_str))
@@ -971,6 +994,11 @@ impl L {
                             return held(name);
                         }
                     }
+                    if norm.as_ref().is_some_and(|nb| {
+                        nb.wrapper_unsure || nb.wrapper_reads.iter().any(|command| !self.capacity_read_only(cfg, command))
+                    }) {
+                        return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
+                    }
                     // #969 review: an engine call in the script is held as one at the top level is (engine-unlisted), unless the
                     // whole body is a list the parsed read exemption passes; only a command word counts
                     let unlisted = cfg
@@ -993,12 +1021,18 @@ impl L {
                     if depth < int("depth") {
                         queue.extend(
                             norm.iter().flat_map(|nb| {
-                                nb.scripts.iter().map(move |p| (p.clone(), depth + 1))
+                                nb.scripts.iter().map(move |p| (p.clone(), depth + 1, required || nb.wrapper_scripts.contains(p)))
                             }),
                         );
+                    } else if norm.as_ref().is_some_and(|nb| (required && !nb.scripts.is_empty()) || !nb.wrapper_scripts.is_empty()) {
+                        return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
                     }
+                    inspected.push(path.clone());
                 }
                 shellwords::Script::Large(body) => {
+                    if required {
+                        return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
+                    }
                     for (name, pat) in rules
                         .iter()
                         .filter(|(name, _)| scan_rules.contains(&name.as_str()))
@@ -1012,6 +1046,9 @@ impl L {
                         }
                     }
                 }
+                shellwords::Script::Unread | shellwords::Script::Skip if required => {
+                    return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
+                }
                 shellwords::Script::Unread => unread = true,
                 shellwords::Script::Skip => {}
             }
@@ -1022,9 +1059,56 @@ impl L {
             .then(|| (rule.to_string(), Ctr::CapacityScriptUnread))
     }
 
+    // Read the same grammar schema as the engine from the launcher's shipped settings.
+    fn wrapper_grammar(&self) -> shellwords::Grammar {
+        let strs = |v: Option<&toml::Value>| -> Vec<String> {
+            v.and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).map(str::to_string).collect()).unwrap_or_default()
+        };
+        let rows = self.s.shipped("shell.wrapper_grammar")
+            .and_then(|v| v.as_table())
+            .map(|t| {
+                t.iter()
+                    .map(|(name, r)| {
+                        let one = |k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+                        let count = |k: &str| r.get(k).and_then(|v| v.as_integer()).and_then(|v| usize::try_from(v).ok()).unwrap_or_default();
+                        let flag = |k: &str| r.get(k).and_then(|v| v.as_bool()).unwrap_or_default();
+                        let row = shellwords::WrapperRow {
+                            short_flag: one("short_flag"),
+                            short_req: one("short_req"),
+                            short_opt: one("short_opt"),
+                            short_split: one("short_split"),
+                            short_amb: one("short_amb"),
+                            long_flag: strs(r.get("long_flag")),
+                            long_req: strs(r.get("long_req")),
+                            long_opt: strs(r.get("long_opt")),
+                            long_split: strs(r.get("long_split")),
+                            long_amb: strs(r.get("long_amb")),
+                            positional: count("positional"),
+                            assign: flag("assign"),
+                            num_opt: flag("num_opt"),
+                            abbrev: flag("abbrev"),
+                            abbrev_min: count("abbrev_min"),
+                            post_split: strs(r.get("post_split")),
+                            repl: strs(r.get("repl")),
+                            repl_default: one("repl_default"),
+                            dash_alone: one("dash_alone"),
+                        };
+                        (name.to_ascii_lowercase(), row)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let cap = |key: &str| usize::try_from(self.s.num(key)).unwrap_or(usize::MAX);
+        let grammar = shellwords::Grammar { rows, max_cands: cap("shell.wrapper_grammar_max_cands"), max_depth: cap("shell.wrapper_grammar_max_depth") };
+        if let Some(error) = self.s.wrapper_error() {
+            self.log_line(&format!("capacity_hold_rule wrapper_grammar: {error}"));
+        }
+        grammar
+    }
+
     /// #907: the word lists of the shell-word normaliser from `dispatch.capacity_hold` (`normalise` 0 switches it off: the raw text
     /// alone is matched), as the engine's dispatch::capacity_norm_cfg.
-    fn capacity_norm_cfg(cfg: &toml::Value) -> Option<shellwords::Cfg> {
+    fn capacity_norm_cfg(&self, cfg: &toml::Value) -> Option<shellwords::Cfg> {
         if cfg.get("normalise").and_then(|v| v.as_integer()) == Some(0) {
             return None;
         }
@@ -1069,30 +1153,15 @@ impl L {
             script_interps: strs(cfg.get("script").and_then(|s| s.get("interpreters"))),
             script_inline_flags: strs(cfg.get("script").and_then(|s| s.get("inline_flags"))),
             cmd_wrappers: strs(cfg.get("script").and_then(|s| s.get("wrappers"))),
+            cmd_keyword_prefixes: strs(cfg.get("script").and_then(|s| s.get("keyword_prefixes"))),
             cmd_markers: strs(cfg.get("script").and_then(|s| s.get("markers"))),
             cd_cmds: strs(cfg.get("script").and_then(|s| s.get("cd_commands"))),
             local_dirs: strs(cfg.get("unknown").and_then(|u| u.get("local_dirs"))),
             repo_marker: one(cfg.get("unknown").and_then(|u| u.get("repo_marker"))),
-            wrapper_opts: cfg
-                .get("script")
-                .and_then(|s| s.get("wrapper_opts"))
-                .and_then(|t| t.as_table())
-                .map(|t| {
-                    t.iter()
-                        .map(|(k, v)| (k.to_string(), strs(Some(v))))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            wrapper_split_opts: cfg
-                .get("script")
-                .and_then(|s| s.get("wrapper_split_opts"))
-                .and_then(|t| t.as_table())
-                .map(|t| {
-                    t.iter()
-                        .map(|(k, v)| (k.to_string(), strs(Some(v))))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            wrapper_grammar: Some(std::sync::Arc::new(self.wrapper_grammar())),
+            wrapper_split_append: strs(self.s.shipped("shell.wrapper_split_append")),
+            wrapper_opts: Vec::new(),
+            wrapper_split_opts: Vec::new(),
             ro_seps: strs(cfg.get("parsed").and_then(|p| p.get("seps"))),
             ro_skip: strs(cfg.get("parsed").and_then(|p| p.get("skip"))),
             ro_vars: strs(cfg.get("parsed").and_then(|p| p.get("vars"))),
@@ -1106,7 +1175,7 @@ impl L {
             ro_text_opts: strs(cfg.get("parsed").and_then(|p| p.get("text_opts"))),
             ro_bin_dirs: strs(cfg.get("parsed").and_then(|p| p.get("bin_dirs"))),
             ro_inert: strs(cfg.get("parsed").and_then(|p| p.get("inert"))),
-        })
+        }.without_keyword_wrappers())
     }
 
     /// The parsed read exemption (`dispatch.capacity_hold` `parsed`), as the engine's dispatch::capacity_parsed_read: each pipeline

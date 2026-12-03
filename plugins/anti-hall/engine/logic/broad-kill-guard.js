@@ -10,12 +10,13 @@
 // Splits `cmd` into simple commands: { words: [string], sep: the operator before it, bodies: [heredoc body] }. A word keeps its
 // quotes removed and its $(...) / `...` text in place; a substitution's own text is also returned as a nested script.
 function bkParse(cmd) {
-  var segs = [], words = [], bodies = [], subs = [], cur = [], has = false, sep = ';', skips = [], i = 0, n = cmd.length;
-  function endWord() { if (has) words.push(cur.join('')); cur = []; has = false; }
+  var segs = [], words = [], raws = [], bodies = [], subs = [], cur = [], has = false, rawStart = 0, sep = ';', skips = [], i = 0, n = cmd.length;
+  function beginWord() { if (!has) rawStart = i; has = true; }
+  function endWord() { if (has) { words.push(cur.join('')); raws.push(cmd.slice(rawStart, i)); } cur = []; has = false; }
   function endSeg(nextSep) {
     endWord();
-    if (words.length > 0 || bodies.length > 0) segs.push({ words: words, sep: sep, bodies: bodies });
-    words = []; bodies = []; sep = nextSep;
+    if (words.length > 0 || bodies.length > 0) segs.push({ words: words, raws: raws, sep: sep, bodies: bodies });
+    words = []; raws = []; bodies = []; sep = nextSep;
   }
   function skipQuote(from, q) {
     var k = from + 1;
@@ -40,11 +41,11 @@ function bkParse(cmd) {
     var skip = skips.length > 0 && skips[0].at <= i ? skips.shift() : null;
     if (skip) { i = Math.max(i, skip.to); endSeg(';'); continue; }
     var c = cmd[i];
-    if (c === '\\') { if (i + 1 < n) { cur.push(cmd[i + 1]); has = true; } i += 2; continue; }
-    if (c === "'") { var e1 = skipQuote(i, "'"); cur.push(cmd.slice(i + 1, e1)); has = true; i = e1 + 1; continue; }
+    if (c === '\\') { if (i + 1 < n) { cur.push(cmd[i + 1]); beginWord(); } i += 2; continue; }
+    if (c === "'") { var e1 = skipQuote(i, "'"); cur.push(cmd.slice(i + 1, e1)); beginWord(); i = e1 + 1; continue; }
     if (c === '"') {
       var e2 = skipQuote(i, '"'), inner = cmd.slice(i + 1, e2), j = 0;
-      cur.push(inner); has = true;
+      cur.push(inner); beginWord();
       while ((j = inner.indexOf('$(', j)) >= 0) {
         var pe = skipParen2(inner, j);
         subs.push(inner.slice(j + 2, pe)); j = pe + 1;
@@ -59,11 +60,11 @@ function bkParse(cmd) {
     }
     if (c === '$' && cmd[i + 1] === '(') {
       var pe2 = skipParen(i);
-      cur.push(cmd.slice(i, Math.min(pe2 + 1, n))); has = true; sub(i + 2, pe2); i = pe2 + 1; continue;
+      cur.push(cmd.slice(i, Math.min(pe2 + 1, n))); beginWord(); sub(i + 2, pe2); i = pe2 + 1; continue;
     }
     if (c === '`') {
       var e3 = cmd.indexOf('`', i + 1); if (e3 < 0) e3 = n;
-      cur.push(cmd.slice(i, Math.min(e3 + 1, n))); has = true; sub(i + 1, e3); i = e3 + 1; continue;
+      cur.push(cmd.slice(i, Math.min(e3 + 1, n))); beginWord(); sub(i + 1, e3); i = e3 + 1; continue;
     }
     if (c === '#' && !has) { var nl = cmd.indexOf('\n', i); i = nl < 0 ? n : nl; continue; }
     if (c === '<' && cmd[i + 1] === '<' && cmd[i + 2] !== '<') {
@@ -76,12 +77,12 @@ function bkParse(cmd) {
     }
     if (c === ';' || c === '\n' || c === '(' || c === ')') { endSeg(';'); i++; continue; }
     if (c === '&') {
-      if (cmd[i - 1] === '>' || cmd[i - 1] === '<' || cmd[i + 1] === '>') { cur.push(c); has = true; i++; continue; }
+      if (cmd[i - 1] === '>' || cmd[i - 1] === '<' || cmd[i + 1] === '>') { cur.push(c); beginWord(); i++; continue; }
       endSeg(';'); i += cmd[i + 1] === '&' ? 2 : 1; continue;
     }
     if (c === '|') { endSeg(cmd[i + 1] === '|' ? ';' : '|'); i += cmd[i + 1] === '|' || cmd[i + 1] === '&' ? 2 : 1; continue; }
     if (c === ' ' || c === '\t' || c === '\r') { endWord(); i++; continue; }
-    cur.push(c); has = true; i++;
+    cur.push(c); beginWord(); i++;
   }
   endSeg(';');
   return { segs: segs, subs: subs };
@@ -99,33 +100,15 @@ function skipParen2(t, from) {
 
 function bkBase(w) { return shellScan.basename(w); }
 
-// Skips wrappers, assignments and keywords before the command; returns the index of the command word, or -1.
-function bkCommandAt(words, from) {
-  var wr = ah.cfg('broad_kill.wrappers'), pos = ah.cfg('broad_kill.wrapper_positional'), kw = ah.cfg('broad_kill.prefix_words');
-  var i = from;
-  while (i < words.length) {
-    var w = words[i];
-    if (kw.indexOf(w) >= 0 || /^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { i++; continue; }
-    var b = bkBase(w);
-    if (!Object.prototype.hasOwnProperty.call(wr, b)) return i;
-    var vals = wr[b], plain = Object.prototype.hasOwnProperty.call(pos, b) ? pos[b] : 0;
-    i++;
-    while (i < words.length) {
-      var x = words[i];
-      if (x === '--') { i++; break; }
-      if (x.charAt(0) === '-' && x.length > 1) { i += vals.indexOf(x) >= 0 ? 2 : 1; continue; }
-      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(x) && b === 'env') { i++; continue; }
-      if (plain > 0) { plain--; i++; continue; }
-      break;
-    }
-  }
-  return -1;
+// Every possible command after this guard's wrappers, assignments and keywords.
+function bkCommandAt(words, from, raws) {
+  return wrapperCommands(words, from, ah.cfg('broad_kill.wrapper_words'), ah.cfg('broad_kill.prefix_words'), raws);
 }
 
 function bkIsLookupName(b) { return ah.cfg('broad_kill.lookup_commands').indexOf(b) >= 0; }
 
 // The kind of broad kill a simple command is ('pattern' | 'everyone' | 'lookup'), or null. `segs`/`idx` give the pipeline before it.
-function bkClassify(segs, idx, words, at) {
+function bkClassify(segs, idx, words, at, budget) {
   var cmdName = bkBase(words[at]), args = words.slice(at + 1), k;
   if (ah.cfg('broad_kill.blocked_commands').indexOf(cmdName) >= 0) {
     var scoped = ah.cfg('broad_kill.scoped_commands'), flags = Object.prototype.hasOwnProperty.call(scoped, cmdName) ? scoped[cmdName] : [];
@@ -149,21 +132,29 @@ function bkClassify(segs, idx, words, at) {
   }
   if (ah.cfg('broad_kill.kill_commands').indexOf(cmdName) >= 0) return bkKillTargets(args);
   if (ah.cfg('broad_kill.xargs_commands').indexOf(cmdName) >= 0) {
-    var xv = ah.cfg('broad_kill.xargs_value_flags'), j = 0;
-    while (j < args.length && args[j].charAt(0) === '-' && args[j].length > 1) { if (args[j] === '--') { j++; break; } j += xv.indexOf(args[j]) >= 0 ? 2 : 1; }
-    var at2 = bkCommandAt(args, j);
-    if (at2 < 0) return null;
-    var inner = bkBase(args[at2]), isKill = ah.cfg('broad_kill.kill_commands').indexOf(inner) >= 0;
-    if (ah.cfg('broad_kill.blocked_commands').indexOf(inner) >= 0) return 'pattern';
-    if (!isKill) return null;
-    for (var p = idx - 1; p >= 0; p--) {
-      var prev = segs[p + 1].sep === '|' ? segs[p] : null;
-      if (prev === null) break;
-      var pat = bkCommandAt(prev.words, 0);
-      if (pat >= 0 && bkIsLookupName(bkBase(prev.words[pat]))) return 'lookup';
+    var parsed = wrapperOptionEnd(words, at, segs[idx].raws, ah.cfg('broad_kill.wrapper_words'));
+    budget.count += parsed.cands.length - 1;
+    if (parsed.overflow || budget.count > ah.cfgNum('shell.wrapper_grammar_max_cands')) return 'ambiguous';
+    for (var c = 0; c < parsed.cands.length; c++) {
+      var at2 = parsed.cands[c].idx;
+      if (at2 >= words.length) continue;
+      var inner = bkBase(words[at2]), isKill = ah.cfg('broad_kill.kill_commands').indexOf(inner) >= 0;
+      if (ah.cfg('broad_kill.blocked_commands').indexOf(inner) >= 0) return 'pattern';
+      if (!isKill) continue;
+      for (var p = idx - 1; p >= 0; p--) {
+        var prev = segs[p + 1].sep === '|' ? segs[p] : null;
+        if (prev === null) break;
+        var lookups = bkCommandAt(prev.words, 0, prev.raws);
+        if (lookups.overflow) return 'ambiguous';
+        for (var l = 0; l < lookups.cands.length; l++) {
+          var pat = lookups.cands[l].idx;
+          if (pat < prev.words.length && bkIsLookupName(bkBase(prev.words[pat]))) return 'lookup';
+        }
+      }
+      var tgt = bkKillTargets(words.slice(at2 + 1));
+      if (tgt === 'everyone') return 'everyone';
     }
-    var tgt = bkKillTargets(args.slice(at2 + 1));
-    return tgt === 'everyone' ? 'everyone' : null;
+    return null;
   }
   return null;
 }
@@ -196,18 +187,23 @@ function bkScan(cmd, depth) {
   var parsed = bkParse(cmd), shells = shellScan.shellVerbs(), extra = ah.cfg('broad_kill.script_words'), flagRe = ah.cfg('broad_kill.script_flag_re');
   var found = null;
   for (var s = 0; s < parsed.segs.length && found === null; s++) {
-    var seg = parsed.segs[s], at = bkCommandAt(seg.words, 0);
-    if (at < 0) continue;
-    var kind = bkClassify(parsed.segs, s, seg.words, at);
-    if (kind !== null) return { kind: kind, cmd: seg.words.slice(at).join(' ') };
-    var b = bkBase(seg.words[at]), args = seg.words.slice(at + 1);
-    if (shells.has(b)) {
-      for (var a = 0; a < args.length && found === null; a++) {
-        if (ah.re.test(flagRe, 'r', args[a]) && a + 1 < args.length) found = bkScan(args[a + 1], depth + 1);
+    var seg = parsed.segs[s], commands = bkCommandAt(seg.words, 0, seg.raws);
+    if (commands.overflow) return { kind: 'ambiguous', cmd: seg.words.join(' ') };
+    var budget = { count: commands.cands.length };
+    for (var c = 0; c < commands.cands.length && found === null; c++) {
+      var at = commands.cands[c].idx;
+      if (at >= seg.words.length) continue;
+      var kind = bkClassify(parsed.segs, s, seg.words, at, budget);
+      if (kind !== null) return { kind: kind, cmd: seg.words.slice(at).join(' ') };
+      var b = bkBase(seg.words[at]), args = seg.words.slice(at + 1);
+      if (shells.has(b)) {
+        for (var a = 0; a < args.length && found === null; a++) {
+          if (ah.re.test(flagRe, 'r', args[a]) && a + 1 < args.length) found = bkScan(args[a + 1], depth + 1);
+        }
+        for (var h = 0; h < seg.bodies.length && found === null; h++) found = bkScan(seg.bodies[h], depth + 1);
+      } else if (extra.indexOf(b) >= 0) {
+        found = bkScan(args.join(' '), depth + 1);
       }
-      for (var h = 0; h < seg.bodies.length && found === null; h++) found = bkScan(seg.bodies[h], depth + 1);
-    } else if (extra.indexOf(b) >= 0) {
-      found = bkScan(args.join(' '), depth + 1);
     }
   }
   for (var u = 0; u < parsed.subs.length && found === null; u++) found = bkScan(parsed.subs[u], depth + 1);
@@ -215,7 +211,7 @@ function bkScan(cmd, depth) {
 }
 
 // One shipped key per kind of broad kill (full literals, so the defaults-keys gate sees every read).
-var WHAT_KEY = { pattern: 'broad_kill.msg_what_pattern', everyone: 'broad_kill.msg_what_everyone', lookup: 'broad_kill.msg_what_lookup' };
+var WHAT_KEY = { pattern: 'broad_kill.msg_what_pattern', everyone: 'broad_kill.msg_what_everyone', lookup: 'broad_kill.msg_what_lookup', ambiguous: 'broad_kill.msg_what_ambiguous' };
 
 function decide(p, opts) {
   if (!ah.settings.bool('broad_kill.sw') || ah.settings.skipped(ah.cfg('broad_kill.guard_name'))) return 'allow';

@@ -41,6 +41,10 @@ pub struct Settings {
     engine: Cfg,
     dispatch: Cfg,
     messages: Cfg,
+    /// Shared wrapper grammar. Missing grammar remains empty and capacity checks fail closed.
+    wrappers: std::sync::OnceLock<Cfg>,
+    wrappers_path: std::path::PathBuf,
+    wrappers_error: std::sync::OnceLock<String>,
     /// `doctor.toml`, loaded only by the doctor (`with_doctor`): the hook path never pays for parsing it.
     doctor: Cfg,
     /// `nodeback.toml`, loaded only by the Node fallback (`with_nodeback`).
@@ -69,10 +73,14 @@ impl Settings {
         let engine = one(builtin::CFG_ENGINE_FILE);
         let dispatch = one(builtin::CFG_DISPATCH_FILE);
         let messages = one(builtin::CFG_MESSAGES_FILE);
+        let wrappers_path = dir.join(builtin::CFG_WRAPPER_FILE);
         Settings {
             engine,
             dispatch,
             messages,
+            wrappers: std::sync::OnceLock::new(),
+            wrappers_path,
+            wrappers_error: std::sync::OnceLock::new(),
             doctor: Cfg::default(),
             nodeback: Cfg::default(),
             bad_files: bad,
@@ -111,6 +119,12 @@ impl Settings {
         match key.split('.').next() {
             Some("nodeback") => &self.nodeback,
             Some("dispatch") => &self.dispatch,
+            Some("shell") => self.wrappers.get_or_init(|| {
+                Cfg::load_why(&self.wrappers_path).unwrap_or_else(|error| {
+                    let _ = self.wrappers_error.set(error);
+                    Cfg::default()
+                })
+            }),
             Some("msg") => &self.messages,
             Some("doctor") | Some("doctor_msg") | Some("doctor_l") => &self.doctor,
             _ => &self.engine,
@@ -120,6 +134,11 @@ impl Settings {
     /// The shipped value of `key` only (no built-in fallback): for the parity test and the selftest.
     pub fn shipped(&self, key: &str) -> Option<&toml::Value> {
         self.table(key).value(key)
+    }
+
+    /// A failed lazy grammar read, if capacity checks have tried to load it.
+    pub fn wrapper_error(&self) -> Option<&str> {
+        self.wrappers_error.get().map(String::as_str)
     }
 
     /// The environment override of a numeric key (all digits), when the key names one and it is set.

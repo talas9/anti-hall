@@ -58,6 +58,12 @@ fn test_guard(cmd: &str, who: &str, env_pairs: &[(&str, &str)]) -> (i32, String,
 fn suite_table() -> Vec<(&'static str, Option<&'static str>)> {
     vec![
         ("cargo test", Some("cargo test")),
+        ("sudo '-u' root cargo test", Some("cargo test")),
+        ("sudo -u '>' cargo test", Some("cargo test")),
+        ("> /tmp/wrapper-log A=1 sudo -u root cargo test", Some("cargo test")),
+        ("sudo --unknown cargo test", Some("cargo test")),
+        ("sudo --unknown ignored cargo test", Some("cargo test")),
+        ("time -o /tmp/timing cargo test", Some("cargo test")),
         ("cargo test --workspace", Some("cargo test")),
         ("cargo test -p ah-engine", Some("cargo test")),
         ("cargo test -j4", Some("cargo test")),
@@ -100,6 +106,15 @@ fn suite_table() -> Vec<(&'static str, Option<&'static str>)> {
         ("git status", None),
         ("ls ah-engine", None),
     ]
+}
+
+#[test]
+fn wrapper_candidate_overflow_blocks_a_subagent_on_both_hosts() {
+    for who in ["subagent", "codex-subagent"] {
+        let (code, out, _) = test_guard("sudo --a --b --c --d --e cargo test", who, &[]);
+        assert_eq!(code, 2, "{who}: wrapper overflow must block: {out}");
+        assert!(out.contains("wrapper parse ambiguous"), "{who}: {out}");
+    }
 }
 
 #[test]
@@ -337,6 +352,8 @@ fn a_bounded_watch_within_the_limit_is_allowed_for_a_subagent() {
             "timeout 3m gh pr checks --watch",
             "timeout -k 5 170 bash -c 'while ! test -f /tmp/done; do sleep 10; done'",
             "timeout 100 sleep 100",
+            "timeout -p 100 sleep 100",
+            "timeout -f 100 sleep 100",
         ] {
             let (code, out, _) = wait_guard(cmd, who, false, &[]);
             assert_eq!(code, 0, "{who}: {cmd} must be allowed: {out}");
@@ -353,6 +370,7 @@ fn a_timeout_that_does_not_bound_the_whole_wait_does_not_allow_it() {
         "until false; do timeout 5 sleep 60; done",
         "while true; do timeout 5 bash -c 'sleep 60'; done",
         "timeout 0 sleep 99999",
+        "timeout --unknown 5 sleep 99999",
         "timeout 0s sleep 99999",
         "timeout 0m sleep 99999",
         "timeout 0.0 sleep 99999",

@@ -525,7 +525,7 @@ mod tests {
         let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let row = WrapperRow {
             long_flag: names(&["v", "verbose", "version"]),
-            long_req: names(&["value"]),
+            long_req: names(&["value", "😀value"]),
             abbrev: true,
             abbrev_min: 2,
             ..WrapperRow::default()
@@ -533,13 +533,15 @@ mod tests {
         let g = Grammar { rows: [("tool".to_string(), row)].into(), max_cands: 2, max_depth: 8 };
         let table = json!({"tool": {
             "short_flag": "", "short_req": "", "short_opt": "", "short_split": "", "short_amb": "",
-            "long_flag": ["v", "verbose", "version"], "long_req": ["value"], "long_opt": [], "long_split": [], "long_amb": [],
+            "long_flag": ["v", "verbose", "version"], "long_req": ["value", "😀value"], "long_opt": [], "long_split": [], "long_amb": [],
             "positional": 0, "assign": false, "num_opt": false, "abbrev": true, "abbrev_min": 2, "post_split": [], "repl": [], "repl_default": "", "dash_alone": ""
         }});
         // (command line, readings)
         let rows: &[(&str, &str)] = &[
             ("tool --v x", "2 o=--v"),
             ("tool --verb x", "2 o=--verbose"),
+            ("tool --😀 x", "2 o=--😀 ; 3 o=--😀@2"),
+            ("tool --😀v x", "3 o=--😀value@2"),
             ("tool --val x", "3 o=--value@2"),
             ("tool --ver x", "2 o=--ver ; 3 o=--ver@2"),
             ("tool --va=1 x", "2 o=--value=1"),
@@ -564,6 +566,143 @@ mod tests {
         for (n, (cmd, want)) in rows.iter().enumerate() {
             assert_eq!(wg_sum(&rust[n]), *want, "rust: {cmd}");
             assert_eq!(js[n], rust[n], "the script and Rust read `{cmd}` differently");
+        }
+    }
+
+    #[test]
+    fn the_wrapper_option_grammar_keeps_split_payloads_and_their_trailing_argv_at_the_site_boundary() {
+        use crate::dispatch::shellwords::{Word, wrapper_option_end_in};
+        crate::defaults::init().unwrap();
+        let grammar = crate::capcore::wrapper_grammar();
+        let names: Vec<String> = grammar.rows.keys().cloned().collect();
+        let append: Vec<String> = crate::defaults::list("shell.wrapper_split_append").iter().map(|name| name.to_string()).collect();
+        let rows = [
+            ("xargs -i rm {}", "2 o=-i r={} ; 3 o=-i@2 r=rm"),
+            ("xargs -i X rm X", "2 o=-i r={} ; 3 o=-i@2 r=X"),
+            ("xargs -iX rm X", "2 o=-i=X r=X"),
+            ("xargs --replace rm {}", "2 o=--replace r={} ; 3 o=--replace@2 r=rm"),
+            ("xargs --replace X rm X", "2 o=--replace r={} ; 3 o=--replace@2 r=X"),
+            ("xargs --replace=X rm X", "2 o=--replace=X r=X"),
+            ("env -S 'git' status", "3 o=-S@2 s='git'"),
+            ("env -S 'printf' sudo -u bob", "3 o=-S@2 s='printf'"),
+            ("env -S 'printf' -u bob", "3 o=-S@2 s='printf'"),
+            ("sudo env -S 'git status' --short", "4 o=-S@3 s='git status' c=sudo>env"),
+            ("flock -c 'git status' /tmp/l sudo -u bob", "4 o=-c@2 p=3 s='git status'"),
+            ("flock /tmp/l -c 'git status' sudo -u bob", "4 o=-c@3 p=1 s='git status'"),
+        ];
+        let rust: Vec<Value> = rows.iter().map(|(command, _)| {
+            let words = wg_words(command);
+            let words: Vec<Word> = words.iter().map(|(text, raw)| Word { text, raw }).collect();
+            wg_json(&wrapper_option_end_in(&words, 0, &grammar, Some(&names), true, &append))
+        }).collect();
+        let js_rows: Vec<Value> = rows.iter().map(|(command, _)| {
+            let words = wg_words(command);
+            json!({"words": words.iter().map(|w| &w.0).collect::<Vec<_>>(), "raws": words.iter().map(|w| &w.1).collect::<Vec<_>>(), "i": 0, "wrappers": names, "stopAtSplit": true})
+        }).collect();
+        let js = crate::script::call_fn("command", "wrapperGrammarCases", &json!({"rows": js_rows})).expect("answered");
+        for (i, (command, want)) in rows.iter().enumerate() {
+            assert_eq!(wg_sum(&rust[i]), *want, "rust: {command}");
+            assert_eq!(js[i], rust[i], "the script and Rust read `{command}` differently");
+        }
+    }
+
+    #[test]
+    fn the_wrapper_option_grammar_keeps_control_prefixes_out_of_wrapper_read_checks() {
+        crate::defaults::init().unwrap();
+        let env = crate::reqenv::RequestEnv::from(std::collections::BTreeMap::from([
+            ("HOME".to_string(), "/nonexistent-home".to_string()),
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+        ]));
+        let decide = |command: &str| crate::capcore::capacity_decide_in(&json!({"tool_name": "Bash", "tool_input": {"command": command}}), &env);
+        for command in [
+            "for f in a b; do echo $f; done",
+            "if true; then ls; fi",
+            "if true; then zzalias920; fi",
+            "case x in x) echo x;; esac",
+        ] {
+            assert!(decide(command).rule.is_none(), "control syntax: {command}");
+        }
+        for command in [
+            "if true; then sudo touch x; fi",
+            "for f in a b; do sudo touch x; done",
+            "while true; do sudo --a --b --c --d ls; done",
+        ] {
+            let got = decide(command);
+            assert!(got.rule.is_some(), "wrapped command: {command}");
+            assert_eq!(got.via, Some("wrapper_unsure"), "{command}");
+        }
+    }
+
+    #[test]
+    fn the_wrapper_option_grammar_capacity_requires_every_command_reading_to_be_read_only() {
+        crate::defaults::init().unwrap();
+        let env = crate::reqenv::RequestEnv::from(std::collections::BTreeMap::from([
+            ("HOME".to_string(), "/nonexistent-home".to_string()),
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+        ]));
+        let decide = |command: &str| crate::capcore::capacity_decide_in(&json!({"tool_name": "Bash", "tool_input": {"command": command}}), &env);
+        for command in [
+            "sudo '-u' bob ls",
+            "sudo --mystery ls echo",
+            "env -S 'git status'",
+            "env -S 'git' status",
+            "env -S 'git status' --short",
+            "env -S 'printf' sudo -u bob",
+            "env -S 'sudo' -u bob ls",
+            "flock -c 'git status' /tmp/l",
+            "flock /tmp/l -c 'git status'",
+            "flock /tmp/l -c 'sudo ls; echo x'",
+            "echo \"$(sudo ls)\"",
+            "echo '$(sudo touch x)'",
+            "echo 'sudo touch x'",
+        ] {
+            assert!(decide(command).rule.is_none(), "read: {command}");
+        }
+        for command in [
+            "sudo --mystery ls touch x",
+            "sudo -u",
+            "sudo --a --b --c --d ls",
+            "sudo touch x",
+            "env -S 'touch x'",
+            "env -S 'git log' --output=/tmp/x",
+            "env -S 'sudo' -u bob touch x",
+            "flock -c 'touch x' /tmp/l",
+            "flock /tmp/l -c 'sudo ls; touch x'",
+            "flock /tmp/l -c 'sudo ls | touch x'",
+            "echo \"$(sudo touch x)\"",
+            "echo \"`sudo touch x`\"",
+            "env -S \"echo '\"",
+        ] {
+            let got = decide(command);
+            assert!(got.rule.is_some(), "hold: {command}");
+            assert_eq!(got.via, Some("wrapper_unsure"), "{command}");
+        }
+    }
+
+    #[test]
+    fn the_wrapper_option_grammar_split_scripts_use_the_existing_content_reader() {
+        crate::defaults::init().unwrap();
+        let env = crate::reqenv::RequestEnv::from(std::collections::BTreeMap::from([
+            ("HOME".to_string(), "/nonexistent-home".to_string()),
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+        ]));
+        let fixtures = crate::repo::root().join("tests/fixtures/capacity_scripts");
+        let decide = |command: &str| crate::capcore::capacity_decide_in(&json!({"tool_name": "Bash", "tool_input": {"command": command}}), &env);
+        let clean = fixtures.join("clean.sh");
+        for command in [
+            format!("cd '{}' && env -S ./clean.sh", fixtures.display()),
+            format!("env -S '{}'", clean.display()),
+            format!("env -S 'bash {}'", clean.display()),
+        ] {
+            assert!(decide(&command).rule.is_none(), "readable script: {command}");
+        }
+        for command in [
+            format!("env -S '{}'", fixtures.join("push.sh").display()),
+            format!("env -S '{}'", fixtures.join("missing-wrapper-script.sh").display()),
+            "env -S './$WRAPPER_SCRIPT'".to_string(),
+            format!("env -S '{}; touch x'", clean.display()),
+        ] {
+            assert!(decide(&command).rule.is_some(), "unsafe or unresolved script: {command}");
         }
     }
 

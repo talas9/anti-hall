@@ -216,6 +216,57 @@ fn the_capacity_hold_corpus_is_held_and_passed_by_the_launcher_too() {
 }
 
 #[test]
+fn capacity_wrappers_require_every_candidate_and_split_command_to_be_read_only() {
+    let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 600_000;
+    let env = Env::new("e-wrapper-candidates");
+    env.set("client.risky_wait_ms", "0");
+    let p = engine(&env, "echo should-not-run");
+    std::fs::create_dir_all(&env.state).unwrap();
+    std::fs::write(env.state.join("daemon.slow.until"), until.to_string()).unwrap();
+    for (cmd, want) in [
+        ("sudo '-u' bob ls", 0),
+        ("sudo --mystery ls echo", 0),
+        ("sudo --mystery ls touch x", 2),
+        ("sudo --a --b --c --d ls", 2),
+        ("sudo -u", 2),
+        ("env -S 'git' status", 0),
+        ("env -S 'sudo' -u bob ls", 0),
+        ("env -S 'sudo' -u bob touch x", 2),
+        ("flock /tmp/l -c 'sudo ls; echo x'", 0),
+        ("flock /tmp/l -c 'sudo ls; touch x'", 2),
+    ] {
+        let payload = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":cmd}});
+        let out = env.run("PreToolUse", payload.to_string().as_bytes(), Some(&p), &[]);
+        assert_eq!(out.code, want, "{cmd}: {}", out.err);
+        assert!(out.out.is_empty(), "the engine must be skipped: {cmd}");
+    }
+}
+
+#[test]
+fn capacity_split_scripts_reach_the_existing_content_reader() {
+    let env = Env::new("e-wrapper-script-reader");
+    env.set("client.risky_wait_ms", "0");
+    let p = engine(&env, "echo should-not-run");
+    let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 600_000;
+    std::fs::create_dir_all(&env.state).unwrap();
+    std::fs::write(env.state.join("daemon.slow.until"), until.to_string()).unwrap();
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ah-engine/tests/fixtures/capacity_scripts");
+    for (command, want) in [
+        (format!("cd '{}' && env -S ./clean.sh", fixtures.display()), 0),
+        (format!("env -S '{}'", fixtures.join("clean.sh").display()), 0),
+        (format!("env -S 'bash {}'", fixtures.join("clean.sh").display()), 0),
+        (format!("env -S '{}'", fixtures.join("push.sh").display()), 2),
+        (format!("env -S '{}'", fixtures.join("missing-wrapper-script.sh").display()), 2),
+        ("env -S './$WRAPPER_SCRIPT'".to_string(), 2),
+        (format!("env -S '{}; touch x'", fixtures.join("clean.sh").display()), 2),
+    ] {
+        let payload = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":command}});
+        let out = env.run("PreToolUse", payload.to_string().as_bytes(), Some(&p), &[]);
+        assert_eq!(out.code, want, "{command}: {}", out.err);
+    }
+}
+
+#[test]
 fn engine_not_executable_is_treated_as_missing() {
     let env = Env::new("e-noexec");
     let p = env.path("engine");

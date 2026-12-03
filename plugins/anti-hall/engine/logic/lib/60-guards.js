@@ -1577,11 +1577,11 @@ var tp = {
   },
   // the command word (past leading NAME=value words and wrappers) and its non-option words, of one command part
   parts: function (seg) {
-    var ws = wd.words(seg).words, wr = ah.cfg('workdetect.bash_wrappers'), at = 0;
-    while (at < ws.length && (/^[A-Za-z_]\w*=/.test(ws[at]) || wr.indexOf(ws[at]) >= 0)) at++;
-    if (at >= ws.length) return null;
-    var args = ws.slice(at + 1);
-    return { verb: ws[at].slice(ws[at].lastIndexOf('/') + 1), args: args, plain: args.filter(function (a) { return a !== '' && a !== '--' && a.charAt(0) !== '-'; }) };
+    var ws = wd.words(seg).words, parsed = wrapperCommands(ws, 0, ah.cfg('workdetect.bash_wrappers'));
+    return { overflow: parsed.overflow, cands: parsed.cands.filter(function (c) { return c.idx < ws.length; }).map(function (c) {
+      var args = ws.slice(c.idx + 1);
+      return { verb: wd.base(ws[c.idx]), args: args, plain: args.filter(function (a) { return a !== '' && a !== '--' && a.charAt(0) !== '-'; }) };
+    }) };
   },
   // whether a folder directly holds a protected file (a project folder holds its transcripts; a memory folder holds notes)
   holds: function (dir, pat) {
@@ -1593,42 +1593,47 @@ var tp = {
   // that holds the projects) is a way round this check: a later write through it reaches a transcript (the link does not exist yet when the
   // command is judged). A link to a memory folder, or a link made elsewhere to something else, is not.
   linksTo: function (seg, pat) {
-    var p = tp.parts(seg);
-    if (p === null || p.plain.length < 2) return false;
-    var link = wd.expand(p.plain[p.plain.length - 1], {}), srcs = p.plain.slice(0, -1), i;
-    if (link !== null && link.charAt(0) === '/') {
-      var la = ah.path.resolveAbs(link), dir = /\/$/.test(p.plain[p.plain.length - 1]) || ah.fs.isDir(la);
-      if (tp.isProtected(la, pat)) return true;
-      if (dir) for (i = 0; i < srcs.length; i++) if (tp.isProtected(la + '/' + srcs[i].replace(/\/+$/, '').replace(/^.*\//, ''), pat)) return true;
-    }
-    for (i = 0; i < srcs.length; i++) {
-      var e = wd.expand(srcs[i], {});
-      if (e === null || e.charAt(0) !== '/') continue;
-      var abs = ah.path.resolveAbs(e);
-      if (tp.isProtected(abs, pat) || tp.isParent(abs, pat)) return true;
-      if (tp.insideRoot(abs, pat) && ah.fs.isDir(abs) && tp.holds(abs, pat)) return true;
-    }
-    return false;
+    var parsed = tp.parts(seg);
+    if (parsed.overflow) return true;
+    return parsed.cands.some(function (p) {
+      if (p.plain.length < 2) return false;
+      var link = wd.expand(p.plain[p.plain.length - 1], {}), srcs = p.plain.slice(0, -1), i;
+      if (link !== null && link.charAt(0) === '/') {
+        var la = ah.path.resolveAbs(link), dir = /\/$/.test(p.plain[p.plain.length - 1]) || ah.fs.isDir(la);
+        if (tp.isProtected(la, pat)) return true;
+        if (dir) for (i = 0; i < srcs.length; i++) if (tp.isProtected(la + '/' + srcs[i].replace(/\/+$/, '').replace(/^.*\//, ''), pat)) return true;
+      }
+      for (i = 0; i < srcs.length; i++) {
+        var e = wd.expand(srcs[i], {});
+        if (e === null || e.charAt(0) !== '/') continue;
+        var abs = ah.path.resolveAbs(e);
+        if (tp.isProtected(abs, pat) || tp.isParent(abs, pat)) return true;
+        if (tp.insideRoot(abs, pat) && ah.fs.isDir(abs) && tp.holds(abs, pat)) return true;
+      }
+      return false;
+    });
   },
   // `cp`/`mv`/`rsync`/`ditto <sources> <folder>/` and `tar -x -C <folder>` / `unzip -d <folder>`: a file that lands IN a protected folder under
   // its own name. `w` is the last write the parser named in this command part: the destination.
   dirDest: function (seg, w, pat) {
-    var p = tp.parts(seg);
-    if (p === null) return false;
-    var probe = w.abs + '/' + ah.cfg('transcript_protect.probe_name'), joined = [p.verb].concat(p.args).join(' ');
-    if (ah.cfg('transcript_protect.extract_res').some(function (r) { return new RegExp(r).test(joined); })) return tp.isProtected(probe, pat);
-    if (ah.cfg('transcript_protect.copy_verbs').indexOf(p.verb) < 0 || p.plain.length < 2) return false;
-    // `cp -t DIR files`: the parser already names each file under DIR
-    if (p.verb !== 'rsync' && p.args.some(function (a) { return a === '-t' || a.indexOf('--target-directory') === 0; })) return false;
-    var dest = p.plain[p.plain.length - 1], srcs = p.plain.slice(0, -1);
-    if (wd.remoteTarget(dest) || !(/(?:^|\/)\.?\/?$/.test(dest) || ah.fs.isDir(w.abs))) return false;
-    var rec = ah.cfg('transcript_protect.recursive_opt_res').map(function (r) { return new RegExp(r); });
-    if (p.args.some(function (a) { return a.charAt(0) === '-' && rec.some(function (r) { return r.test(a); }); }) || srcs.some(function (x) { return /(?:^|\/)\.?\/?$/.test(x); })) return tp.isProtected(probe, pat);
-    for (var i = 0; i < srcs.length; i++) {
-      var base = srcs[i].replace(/\/+$/, '').replace(/^.*\//, '');
-      if (base !== '' && tp.isProtected(w.abs + '/' + base, pat)) return true;
-    }
-    return false;
+    var parsed = tp.parts(seg);
+    if (parsed.overflow) return true;
+    return parsed.cands.some(function (p) {
+      var probe = w.abs + '/' + ah.cfg('transcript_protect.probe_name'), joined = [p.verb].concat(p.args).join(' ');
+      if (ah.cfg('transcript_protect.extract_res').some(function (r) { return new RegExp(r).test(joined); })) return tp.isProtected(probe, pat);
+      if (ah.cfg('transcript_protect.copy_verbs').indexOf(p.verb) < 0 || p.plain.length < 2) return false;
+      // `cp -t DIR files`: the parser already names each file under DIR
+      if (p.verb !== 'rsync' && p.args.some(function (a) { return a === '-t' || a.indexOf('--target-directory') === 0; })) return false;
+      var dest = p.plain[p.plain.length - 1], srcs = p.plain.slice(0, -1);
+      if (wd.remoteTarget(dest) || !(/(?:^|\/)\.?\/?$/.test(dest) || ah.fs.isDir(w.abs))) return false;
+      var rec = ah.cfg('transcript_protect.recursive_opt_res').map(function (r) { return new RegExp(r); });
+      if (p.args.some(function (a) { return a.charAt(0) === '-' && rec.some(function (r) { return r.test(a); }); }) || srcs.some(function (x) { return /(?:^|\/)\.?\/?$/.test(x); })) return tp.isProtected(probe, pat);
+      for (var i = 0; i < srcs.length; i++) {
+        var base = srcs[i].replace(/\/+$/, '').replace(/^.*\//, '');
+        if (base !== '' && tp.isProtected(w.abs + '/' + base, pat)) return true;
+      }
+      return false;
+    });
   },
   // A write whose target the parser cannot name (`perl -pi`, `find -delete`, `truncate $(...)`): blocked when a word of its command part
   // names a protected folder mention (transcript_protect.anchors) that is, or holds, a protected path, or cannot be resolved (a glob, an
@@ -2274,38 +2279,42 @@ var wd = {
   // does not name. Returns what `unknownWrite` returns.
   indirectWrite: function (verb, rest) {
     var verbs = ah.cfg('workdetect.bash_write_verbs'), execs = ah.cfg('workdetect.indirect_exec_words'), flags = ah.cfg('workdetect.indirect_write_flags');
-    var ends = ah.cfg('workdetect.indirect_end_words'), skip = ah.cfg('workdetect.indirect_skip_words'), starts = [], i;
+    var ends = ah.cfg('workdetect.indirect_end_words'), skip = ah.cfg('workdetect.indirect_skip_words'), starts = [], found = false, unknown = false, targets = [], i;
     if (wd.has(flags, verb) && rest.some(function (a) { return flags[verb].indexOf(a) >= 0; })) return { targets: [] };
     if (wd.has(execs, verb)) {
       for (i = 0; i + 1 < rest.length; i++) if (execs[verb].indexOf(rest[i]) >= 0) starts.push(i + 1);
     } else {
-      var optargs = wd.has(ah.cfg('workdetect.indirect_option_args'), verb) ? ah.cfg('workdetect.indirect_option_args')[verb] : [];
-      i = 0;
-      while (i < rest.length && rest[i].length > 1 && rest[i].charAt(0) === '-') {
-        if (rest[i] === '--') { i++; break; }
-        i += optargs.indexOf(rest[i]) >= 0 ? 2 : 1;
-      }
-      if (i < rest.length) starts.push(i);
+      var parsed = wrapperOptionEnd([verb].concat(rest), 0, null, ah.cfg('workdetect.bash_wrappers'));
+      if (parsed.overflow) return { targets: [] };
+      parsed.cands.forEach(function (c) { if (c.idx > 0 && c.idx <= rest.length) starts.push(c.idx - 1); });
     }
     for (var s = 0; s < starts.length; s++) {
       var end = starts[s];
       while (end < rest.length && ends.indexOf(rest[end]) < 0) end++;
-      var sub = rest.slice(starts[s], end), v = wd.base(sub[0]);
-      if (!wd.has(verbs, v)) {
-        var inner = wd.unknownWrite(sub);
-        if (inner !== null) return inner;
-        continue;
+      var sub = rest.slice(starts[s], end);
+      var commands = wrapperCommands(sub, 0, ah.cfg('workdetect.bash_wrappers'));
+      if (commands.overflow) return { targets: [] };
+      for (var c = 0; c < commands.cands.length; c++) {
+        var cw = sub.slice(commands.cands[c].idx);
+        if (cw.length === 0) continue;
+        var v = wd.base(cw[0]);
+        if (!wd.has(verbs, v)) {
+          var inner = wd.unknownWrite(cw);
+          if (inner !== null) { found = true; if (inner.targets.length === 0) unknown = true; targets = targets.concat(inner.targets); }
+          continue;
+        }
+        var args = cw.slice(1);
+        if (verbs[v] === 'sed' && !args.some(function (a) { return /^-[A-Za-z]*i/.test(a) || a.indexOf('--in-place') === 0; })) continue;
+        // `find -exec cp {} DEST \;`: the destination of a `last`-mode verb is named by the command that follows the verb
+        if (verbs[v] === 'last') {
+          var tail = args.filter(function (a) { return a !== '' && a.charAt(0) !== '-' && skip.indexOf(a) < 0; });
+          if (tail.length > 0) { found = true; targets.push(tail[tail.length - 1]); continue; }
+        }
+        found = true;
+        unknown = true;
       }
-      var args = sub.slice(1);
-      if (verbs[v] === 'sed' && !args.some(function (a) { return /^-[A-Za-z]*i/.test(a) || a.indexOf('--in-place') === 0; })) continue;
-      // `find -exec cp {} DEST \;`: the destination of a `last`-mode verb is named by the command that follows the verb
-      if (verbs[v] === 'last') {
-        var tail = args.filter(function (a) { return a !== '' && a.charAt(0) !== '-' && skip.indexOf(a) < 0; });
-        if (tail.length > 0) return { targets: [tail[tail.length - 1]] };
-      }
-      return { targets: [] };
     }
-    return null;
+    return found ? { targets: unknown ? [] : targets } : null;
   },
   // Whether a simple command (its words from the command word on) writes files it does not name: an indirect runner over a write verb, a
   // file-changing git subcommand, or a command of workdetect.unknown_write_res (matched case-sensitively: `-I` is not `-i`, `-C` is not `-c`),
@@ -2373,79 +2382,85 @@ var wd = {
         } else if (at < words.length && builtins.indexOf(words[at]) >= 0) at++;
         else break;
       }
-      while (at < words.length && wrappers.indexOf(words[at]) >= 0) at++;
-      // `cd <dir>`: the segments after it run there (null when the directory cannot be told: a relative path is then not named)
-      if (at < words.length && words[at] === 'cd') {
-        var cdArg = words.slice(at + 1).filter(function (a) { return a.charAt(0) !== '-' || a === '-'; })[0];
+      var parsed = wrapperCommands(words, at, wrappers), beforeCd = dir, cdDirs = [];
+      parsed.cands.forEach(function (c) {
+        if (c.idx >= words.length || wd.base(words[c.idx]) !== 'cd') { cdDirs.push(beforeCd); return; }
+        var cdArg = words.slice(c.idx + 1).filter(function (a) { return a.charAt(0) !== '-' || a === '-'; })[0];
         var cdTo = cdArg === undefined ? null : wd.expand(cdArg, vars);
-        if (cdTo === null || cdTo === '-') dir = null;
-        else if (cdTo.charAt(0) === '/') dir = ah.path.resolveAbs(cdTo);
-        else dir = dir ? ah.path.resolve(dir, cdTo) : null;
-        continue;
-      }
-      var unknown = false, nested = null;
-      if (at >= words.length) targets.forEach(function (x) { x.kind = 'redirect_empty'; }); // a bare `> f` truncates
-      if (at < words.length) {
-        var verb = words[at].slice(words[at].lastIndexOf('/') + 1), mode = Object.prototype.hasOwnProperty.call(verbs, verb) ? verbs[verb] : '';
-        var args = words.slice(at + 1);
-        if (rw.redirects.length > 0 && (emptyVerbs.indexOf(verb) >= 0)) targets.forEach(function (x) { x.kind = 'redirect_empty'; });
-        if (shells.indexOf(verb) >= 0) {
-          // `bash -c 'cmd'`: the script is read for its own writes (down to shell_depth_max levels), else it counts as one unknown file
-          var ci = -1;
-          for (var q = 0; q < args.length; q++) if (/^-[A-Za-z]*c[A-Za-z]*$/.test(args[q])) { ci = q; break; }
-          if (ci >= 0 && ci + 1 < args.length) {
-            if (level < ah.cfgNum('workdetect.shell_depth_max')) nested = wd.bashWrites(args[ci + 1], { cwd: dir }, level + 1);
-            else unknown = true;
-          }
-        } else if (mode === 'sed') {
-          var inplace = args.some(function (a) { return /^-[A-Za-z]*i/.test(a) || a.indexOf('--in-place') === 0; });
-          if (!inplace) mode = '';
-          else {
-            var scripted = false, rest = [];
-            for (var k = 0; k < args.length; k++) {
-              if (args[k] === '-e' || args[k] === '-f' || args[k] === '--expression' || args[k] === '--file') { scripted = true; k++; continue; }
-              if (args[k] !== '' && (args[k].charAt(0) !== '-' || args[k] === '-')) rest.push(args[k]);
+        if (cdTo === null || cdTo === '-') cdDirs.push(null);
+        else if (cdTo.charAt(0) === '/') cdDirs.push(ah.path.resolveAbs(cdTo));
+        else cdDirs.push(beforeCd ? ah.path.resolve(beforeCd, cdTo) : null);
+      });
+      if (parsed.overflow || cdDirs.some(function (d) { return d !== cdDirs[0]; })) dir = null;
+      else if (cdDirs.length > 0) dir = cdDirs[0];
+      var unknown = parsed.overflow, nested = null, nestedWrites = [];
+      if (parsed.cands.every(function (c) { return c.idx >= words.length || emptyVerbs.indexOf(wd.base(words[c.idx])) >= 0; })) targets.forEach(function (x) { x.kind = 'redirect_empty'; });
+      for (var candidate = 0; candidate < parsed.cands.length; candidate++) {
+        at = parsed.cands[candidate].idx;
+        nested = null;
+        if (at < words.length && wd.base(words[at]) !== 'cd') {
+          var verb = words[at].slice(words[at].lastIndexOf('/') + 1), mode = Object.prototype.hasOwnProperty.call(verbs, verb) ? verbs[verb] : '';
+          var args = words.slice(at + 1);
+          if (shells.indexOf(verb) >= 0) {
+            // `bash -c 'cmd'`: the script is read for its own writes (down to shell_depth_max levels), else it counts as one unknown file
+            var ci = -1;
+            for (var q = 0; q < args.length; q++) if (/^-[A-Za-z]*c[A-Za-z]*$/.test(args[q])) { ci = q; break; }
+            if (ci >= 0 && ci + 1 < args.length) {
+              if (level < ah.cfgNum('workdetect.shell_depth_max')) nested = wd.bashWrites(args[ci + 1], { cwd: dir }, level + 1);
+              else unknown = true;
             }
-            args = scripted ? rest : rest.slice(1);
-            mode = 'all';
+          } else if (mode === 'sed') {
+            var inplace = args.some(function (a) { return /^-[A-Za-z]*i/.test(a) || a.indexOf('--in-place') === 0; });
+            if (!inplace) mode = '';
+            else {
+              var scripted = false, rest = [];
+              for (var k = 0; k < args.length; k++) {
+                if (args[k] === '-e' || args[k] === '-f' || args[k] === '--expression' || args[k] === '--file') { scripted = true; k++; continue; }
+                if (args[k] !== '' && (args[k].charAt(0) !== '-' || args[k] === '-')) rest.push(args[k]);
+              }
+              args = scripted ? rest : rest.slice(1);
+              mode = 'all';
+            }
+          } else if (mode !== '') {
+            // `cp -t DIR files`: the destination is the directory named by the option, not the last argument
+            var tdir = null;
+            if (mode === 'last') {
+              for (var m = 0; m < args.length; m++) {
+                if ((args[m] === '-t' || args[m] === '--target-directory') && m + 1 < args.length) { tdir = args[m + 1]; break; }
+                if (args[m].indexOf('--target-directory=') === 0) { tdir = args[m].slice('--target-directory='.length); break; }
+              }
+            }
+            args = args.filter(function (a) { return a !== '--' && !(a.charAt(0) === '-' && a.length > 1); });
+            if (tdir !== null) {
+              // each source lands in the directory under its own name: N files are N writes
+              var srcs = args.filter(function (a) { return a !== tdir; }), base = tdir.replace(/\/+$/, '');
+              args = srcs.length > 0 ? srcs.map(function (a) { return base + '/' + a.slice(a.lastIndexOf('/') + 1); }) : [tdir];
+            }
+            else if (mode === 'last') args = args.slice(-1);
+            else if (mode === 'rest') args = args.slice(1);
           }
-        } else if (mode !== '') {
-          // `cp -t DIR files`: the destination is the directory named by the option, not the last argument
-          var tdir = null;
-          if (mode === 'last') {
-            for (var m = 0; m < args.length; m++) {
-              if ((args[m] === '-t' || args[m] === '--target-directory') && m + 1 < args.length) { tdir = args[m + 1]; break; }
-              if (args[m].indexOf('--target-directory=') === 0) { tdir = args[m].slice('--target-directory='.length); break; }
+          if (mode !== '' && nested === null) {
+            var destVerb = ah.cfg('workdetect.progress_dest_verbs').indexOf(verb) >= 0;
+            args.forEach(function (a, idx) { targets.push({ t: a, kind: verb === 'tee' ? 'tee' : destVerb && idx === args.length - 1 ? 'dest' : 'verb' }); });
+          }
+          else if (verb === 'git') wd.gitWrites(args, dir, vars).forEach(function (a) { targets.push({ t: a, kind: 'verb' }); });
+          else if (nested === null && mode === '') {
+            var uw = wd.unknownWrite(words.slice(at));
+            if (uw !== null) {
+              // an extraction that names no destination lands in the working directory: one that is scratch or temp space is no project work
+              // (only when no destination option is present in a form the target parse did not read, e.g. `--directory=DIR` or `-CDIR`)
+              var destOpts = (ah.cfg('workdetect.unknown_write_targets')[verb] || []).filter(function (k) { return k !== 'last'; });
+              var destGiven = words.slice(at + 1).some(function (w) { return destOpts.some(function (o) { return w.indexOf(o) === 0; }); });
+              if (uw.targets.length === 0 && dir && !destGiven && ah.cfg('workdetect.unknown_write_cwd_verbs').indexOf(verb) >= 0 && !wd.countablePath(dir + '/', cx)) { /* counts nothing */ }
+              else if (uw.targets.length === 0) unknown = true;
+              else uw.targets.forEach(function (a) { targets.push({ t: a, kind: 'verb' }); });
             }
           }
-          args = args.filter(function (a) { return a !== '--' && !(a.charAt(0) === '-' && a.length > 1); });
-          if (tdir !== null) {
-            // each source lands in the directory under its own name: N files are N writes
-            var srcs = args.filter(function (a) { return a !== tdir; }), base = tdir.replace(/\/+$/, '');
-            args = srcs.length > 0 ? srcs.map(function (a) { return base + '/' + a.slice(a.lastIndexOf('/') + 1); }) : [tdir];
-          }
-          else if (mode === 'last') args = args.slice(-1);
-          else if (mode === 'rest') args = args.slice(1);
+          if (verb === 'git' && wd.gitUnknown(args) && targets.length === rw.redirects.length) unknown = true;
         }
-        if (mode !== '' && nested === null) {
-          var destVerb = ah.cfg('workdetect.progress_dest_verbs').indexOf(verb) >= 0;
-          args.forEach(function (a, idx) { targets.push({ t: a, kind: verb === 'tee' ? 'tee' : destVerb && idx === args.length - 1 ? 'dest' : 'verb' }); });
-        }
-        else if (verb === 'git') wd.gitWrites(args, dir, vars).forEach(function (a) { targets.push({ t: a, kind: 'verb' }); });
-        else if (nested === null && mode === '') {
-          var uw = wd.unknownWrite(words.slice(at));
-          if (uw !== null) {
-            // an extraction that names no destination lands in the working directory: one that is scratch or temp space is no project work
-            // (only when no destination option is present in a form the target parse did not read, e.g. `--directory=DIR` or `-CDIR`)
-            var destOpts = (ah.cfg('workdetect.unknown_write_targets')[verb] || []).filter(function (k) { return k !== 'last'; });
-            var destGiven = words.slice(at + 1).some(function (w) { return destOpts.some(function (o) { return w.indexOf(o) === 0; }); });
-            if (uw.targets.length === 0 && dir && !destGiven && ah.cfg('workdetect.unknown_write_cwd_verbs').indexOf(verb) >= 0 && !wd.countablePath(dir + '/', cx)) { /* counts nothing */ }
-            else if (uw.targets.length === 0) unknown = true;
-            else uw.targets.forEach(function (a) { targets.push({ t: a, kind: 'verb' }); });
-          }
-        }
-        if (verb === 'git' && wd.gitUnknown(args) && targets.length === rw.redirects.length) unknown = true;
+        if (nested !== null) nested.forEach(function (w) { if (!nestedWrites.some(function (x) { return x.abs === w.abs && x.kind === w.kind && x.seg === w.seg; })) nestedWrites.push(w); });
       }
+      targets = targets.filter(function (t, idx) { return !targets.slice(0, idx).some(function (x) { return x.t === t.t && x.kind === t.kind; }); });
       var named = 0;
       for (var j = 0; j < targets.length; j++) {
         var e = wd.expand(targets[j].t, vars);
@@ -2458,7 +2473,7 @@ var wd = {
         out.push({ abs: abs, seg: seg.trim(), kind: targets[j].kind });
         named++;
       }
-      if (nested !== null) nested.forEach(function (w) { out.push(w); });
+      nestedWrites.forEach(function (w) { out.push(w); });
       if (unknown) out.push({ abs: null, seg: seg.trim(), kind: 'unknown' });
     }
     return out;

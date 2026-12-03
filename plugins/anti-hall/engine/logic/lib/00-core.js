@@ -1248,36 +1248,42 @@ var laneWaste = {
     var segs = laneWaste.split(cmd);
     var shells = ah.cfg('lane_waste.shells'), flagRe = ah.cfg('lane_waste.script_flag_re');
     for (var s = 0; s < segs.length; s++) {
-      var at = laneWaste.commandAt(segs[s].words);
-      if (at < 0) continue;
-      var words = segs[s].words.slice(at), pre = segs[s].words.slice(0, at);
-      // a wrapper inside a loop bounds one iteration only, so it does not count
-      var ownOk = !segs[s].inLoop;
-      var det = laneWaste.segDetach(segs[s], pre, words, depth);
-      out.push({ words: words, inLoop: segs[s].inLoop, poll: segs[s].poll, pre: pre, bound: ownOk ? pre : [], det: det });
-      // `eval 'script'` runs its words as a script: read it like `sh -c`, the eval word standing for the shell
-      if (ah.cfg('lane_waste.eval_words').indexOf(shellScan.basename(words[0])) >= 0 && words.length > 1) {
-        var ev = laneWaste.commands(words.slice(1).join(' '), depth + 1);
-        for (var e = 0; e < ev.length; e++) {
-          ev[e].bound = !ownOk ? [] : pre.concat(words.slice(0, 1), ev[e].bound);
-          ev[e].inLoop = ev[e].inLoop || segs[s].inLoop;
-          ev[e].poll = ev[e].poll || segs[s].poll;
-          ev[e].det = ev[e].det || det;
-          ev[e].pre = pre.concat(words.slice(0, 1), ev[e].pre);
-          out.push(ev[e]);
+      var parsed = laneWaste.commandAt(segs[s].words, segs[s].raws);
+      out.overflow = out.overflow || parsed.overflow;
+      for (var candidate = 0; candidate < parsed.cands.length; candidate++) {
+        var at = parsed.cands[candidate].idx;
+        if (at >= segs[s].words.length) continue;
+        var words = segs[s].words.slice(at), pre = segs[s].words.slice(0, at);
+        // a wrapper inside a loop bounds one iteration only, so it does not count
+        var ownOk = !segs[s].inLoop;
+        var det = laneWaste.segDetach(segs[s], pre, words, depth);
+        out.push({ words: words, inLoop: segs[s].inLoop, poll: segs[s].poll, pre: pre, bound: ownOk ? pre : [], det: det });
+        // `eval 'script'` runs its words as a script: read it like `sh -c`, the eval word standing for the shell
+        if (ah.cfg('lane_waste.eval_words').indexOf(shellScan.basename(words[0])) >= 0 && words.length > 1) {
+          var ev = laneWaste.commands(words.slice(1).join(' '), depth + 1);
+          out.overflow = out.overflow || ev.overflow;
+          for (var e = 0; e < ev.length; e++) {
+            ev[e].bound = !ownOk ? [] : pre.concat(words.slice(0, 1), ev[e].bound);
+            ev[e].inLoop = ev[e].inLoop || segs[s].inLoop;
+            ev[e].poll = ev[e].poll || segs[s].poll;
+            ev[e].det = ev[e].det || det;
+            ev[e].pre = pre.concat(words.slice(0, 1), ev[e].pre);
+            out.push(ev[e]);
+          }
         }
-      }
-      if (shells.indexOf(shellScan.basename(words[0])) >= 0) {
-        for (var a = 1; a + 1 < words.length; a++) {
-          if (ah.re.test(flagRe, 'r', words[a])) {
-            var inner = laneWaste.commands(words[a + 1], depth + 1);
-            for (var k = 0; k < inner.length; k++) {
-              inner[k].bound = !ownOk ? [] : pre.concat(words.slice(0, a + 1), inner[k].bound);
-              inner[k].inLoop = inner[k].inLoop || segs[s].inLoop;
-              inner[k].poll = inner[k].poll || segs[s].poll;
-              inner[k].det = inner[k].det || det;
-              inner[k].pre = pre.concat(words.slice(0, a + 1), inner[k].pre);
-              out.push(inner[k]);
+        if (shells.indexOf(shellScan.basename(words[0])) >= 0) {
+          for (var a = 1; a + 1 < words.length; a++) {
+            if (ah.re.test(flagRe, 'r', words[a])) {
+              var inner = laneWaste.commands(words[a + 1], depth + 1);
+              out.overflow = out.overflow || inner.overflow;
+              for (var k = 0; k < inner.length; k++) {
+                inner[k].bound = !ownOk ? [] : pre.concat(words.slice(0, a + 1), inner[k].bound);
+                inner[k].inLoop = inner[k].inLoop || segs[s].inLoop;
+                inner[k].poll = inner[k].poll || segs[s].poll;
+                inner[k].det = inner[k].det || det;
+                inner[k].pre = pre.concat(words.slice(0, a + 1), inner[k].pre);
+                out.push(inner[k]);
+              }
             }
           }
         }
@@ -1309,19 +1315,20 @@ var laneWaste = {
   },
   // `cmd` cut at ; & | newline into { words, inLoop, poll }. A word keeps its quotes removed; a $( ... ) stays in its word.
   split: function (cmd) {
-    var segs = [], words = [], cur = [], has = false, i = 0, n = cmd.length, loops = [], listStart = 0, procNext = false;
+    var segs = [], words = [], raws = [], cur = [], has = false, rawStart = 0, i = 0, n = cmd.length, loops = [], listStart = 0, procNext = false;
     var openers = ah.cfg('lane_waste.loop_openers'), closer = ah.cfg('lane_waste.loop_closer'), polls = ah.cfg('lane_waste.poll_openers');
     function polling() { for (var p = 0; p < loops.length; p++) if (polls.indexOf(loops[p]) >= 0) return true; return false; }
-    function endWord() { if (has) words.push(cur.join('')); cur = []; has = false; }
+    function beginWord() { if (!has) rawStart = i; has = true; }
+    function endWord() { if (has) { words.push(cur.join('')); raws.push(cmd.slice(rawStart, i)); } cur = []; has = false; }
     function endSeg() {
       endWord();
       if (words.length > 0) {
         var first = words[0];
         if (first === closer && loops.length > 0) loops.pop();
         if (openers.indexOf(first) >= 0) loops.push(first);
-        segs.push({ words: words, inLoop: loops.length > 0, poll: polling(), amp: false, proc: procNext });
+        segs.push({ words: words, raws: raws, inLoop: loops.length > 0, poll: polling(), amp: false, proc: procNext });
       }
-      words = []; procNext = false;
+      words = []; raws = []; procNext = false;
     }
     function skipQuote(from, q) {
       var k = from + 1;
@@ -1330,9 +1337,9 @@ var laneWaste = {
     }
     while (i < n) {
       var c = cmd[i];
-      if (c === '\\') { if (i + 1 < n) { cur.push(cmd[i + 1]); has = true; } i += 2; continue; }
-      if (c === "'") { var e1 = skipQuote(i, "'"); cur.push(cmd.slice(i + 1, e1)); has = true; i = e1 + 1; continue; }
-      if (c === '"') { var e2 = skipQuote(i, '"'); cur.push(cmd.slice(i + 1, e2)); has = true; i = e2 + 1; continue; }
+      if (c === '\\') { if (i + 1 < n) { cur.push(cmd[i + 1]); beginWord(); } i += 2; continue; }
+      if (c === "'") { var e1 = skipQuote(i, "'"); cur.push(cmd.slice(i + 1, e1)); beginWord(); i = e1 + 1; continue; }
+      if (c === '"') { var e2 = skipQuote(i, '"'); cur.push(cmd.slice(i + 1, e2)); beginWord(); i = e2 + 1; continue; }
       if (c === '$' && cmd[i + 1] === '(') {
         var depth = 0, k2 = i + 1;
         while (k2 < n) {
@@ -1340,7 +1347,7 @@ var laneWaste = {
           else if (cmd[k2] === ')') { depth--; if (depth === 0) break; }
           k2++;
         }
-        cur.push(cmd.slice(i, Math.min(k2 + 1, n))); has = true; i = k2 + 1; continue;
+        cur.push(cmd.slice(i, Math.min(k2 + 1, n))); beginWord(); i = k2 + 1; continue;
       }
       if (c === '#' && !has) { var nl = cmd.indexOf('\n', i); i = nl < 0 ? n : nl; continue; }
       if (c === '(' || c === ')' || c === ';' || c === '\n') {
@@ -1348,7 +1355,7 @@ var laneWaste = {
         endSeg(); listStart = segs.length; i++; continue;
       }
       if (c === '&') {
-        if (cmd[i - 1] === '>' || cmd[i - 1] === '<' || cmd[i + 1] === '>') { cur.push(c); has = true; i++; continue; }
+        if (cmd[i - 1] === '>' || cmd[i - 1] === '<' || cmd[i + 1] === '>') { cur.push(c); beginWord(); i++; continue; }
         endSeg();
         // a lone & sends the whole list element (and-or chain, pipeline) to the background
         if (cmd[i + 1] !== '&') {
@@ -1360,34 +1367,21 @@ var laneWaste = {
       }
       if (c === '|') { endSeg(); i += cmd[i + 1] === '|' || cmd[i + 1] === '&' ? 2 : 1; continue; }
       if (c === ' ' || c === '\t' || c === '\r') { endWord(); i++; continue; }
-      cur.push(c); has = true; i++;
+      cur.push(c); beginWord(); i++;
     }
     endSeg();
     return segs;
   },
-  // The index of the command word after wrappers, assignments and shell keywords, or -1.
-  commandAt: function (words) {
-    var wr = ah.cfg('lane_waste.wrappers'), pos = ah.cfg('lane_waste.wrapper_positional'), kw = ah.cfg('lane_waste.prefix_words');
-    var i = 0;
-    while (i < words.length) {
-      var w = words[i];
-      if (kw.indexOf(w) >= 0 || /^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { i++; continue; }
-      var b = shellScan.basename(w);
-      if (!Object.prototype.hasOwnProperty.call(wr, b)) return i;
-      var vals = wr[b], plain = Object.prototype.hasOwnProperty.call(pos, b) ? pos[b] : 0;
-      i++;
-      // `coproc NAME { ...; }`: the name is not the command
-      if (ah.cfg('lane_waste.coproc_words').indexOf(b) >= 0 && i + 1 < words.length && words[i + 1] === ah.cfg('lane_waste.group_opener')) i++;
-      while (i < words.length) {
-        var x = words[i];
-        if (x === '--') { i++; break; }
-        if (x.charAt(0) === '-' && x.length > 1) { i += vals.indexOf(x) >= 0 ? 2 : 1; continue; }
-        if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(x) && b === 'env') { i++; continue; }
-        if (plain > 0) { plain--; i++; continue; }
-        break;
-      }
+  // Every possible command after the lane's wrappers, assignments and keywords.
+  commandAt: function (words, raws) {
+    var names = ah.cfg('lane_waste.wrapper_words'), kw = ah.cfg('lane_waste.prefix_words');
+    // `coproc NAME { ...; }`: preserve its shell-only name operand.
+    var copy = words.slice();
+    for (var i = 0; i + 2 < copy.length; i++) {
+      if (ah.cfg('lane_waste.coproc_words').indexOf(shellScan.basename(copy[i])) >= 0 && copy[i + 2] === ah.cfg('lane_waste.group_opener')) copy[i + 1] = ah.cfg('lane_waste.group_opener');
     }
-    return -1;
+    var parsed = wrapperCommands(copy, 0, names, kw, raws);
+    return parsed;
   },
   // ---- wait-duration readers shared by queued-wait-guard and cache-ttl-wait-guard (lists and units: queued_wait.* in lane_waste.toml) ----
   // The seconds a `sleep` argument list spells (each argument a number with an optional s/m/h/d suffix, or an infinity word), or null
@@ -1428,32 +1422,26 @@ var laneWaste = {
   },
   // The seconds of the tightest `timeout [flags] N` (N above 0) among the wrapper words `pre` that bound a command, or null when none does.
   timeoutSeconds: function (pre) {
-    var names = ah.cfg('queued_wait.timeout_commands'), valued = ah.cfg('lane_waste.wrappers'), best = null;
+    var names = ah.cfg('queued_wait.timeout_commands'), best = null;
     for (var i = 0; i < pre.length; i++) {
-      var b = shellScan.basename(pre[i]);
-      if (names.indexOf(b) < 0) continue;
-      var vals = Object.prototype.hasOwnProperty.call(valued, b) ? valued[b] : [], j = i + 1, silent = false, killSecs = 0;
+      if (names.indexOf(shellScan.basename(pre[i])) < 0) continue;
+      var parsed = wrapperOptionEnd(pre, i, null, []), agreed;
+      if (parsed.overflow) return null;
       var sigFlags = ah.cfg('queued_wait.timeout_signal_flags'), killFlags = ah.cfg('queued_wait.timeout_kill_flags');
-      while (j < pre.length && pre[j].charAt(0) === '-' && pre[j].length > 1) {
-        var fl = pre[j], val = null, eq = fl.indexOf('=');
-        var name = fl.charAt(1) === '-' ? (eq > 0 ? fl.slice(0, eq) : fl) : fl.slice(0, 2);
-        if (fl.charAt(1) === '-' && eq > 0) val = fl.slice(eq + 1);
-        else if (fl.charAt(1) !== '-' && fl.length > 2) val = fl.slice(2);
-        else if (vals.indexOf(fl) >= 0) { val = j + 1 < pre.length ? pre[j + 1] : null; j++; }
-        j++;
-        if (sigFlags.indexOf(name) >= 0 && val !== null && laneWaste.silentSignal(val)) silent = true;
-        // a kill-after of 0 (GNU: no follow-up kill) or one that does not parse adds no escalation
-        if (killFlags.indexOf(name) >= 0 && val !== null) { var ks = laneWaste.sleepSeconds([val]); killSecs = ks !== null && ks > 0 ? ks : 0; }
+      for (var c = 0; c < parsed.cands.length; c++) {
+        var cand = parsed.cands[c], silent = false, killSecs = 0;
+        for (var o = 0; o < cand.opts.length; o++) {
+          var opt = cand.opts[o], val = opt.attached !== null ? opt.attached : opt.valIdx !== null ? pre[opt.valIdx] : null;
+          if (sigFlags.indexOf(opt.name) >= 0 && val !== null && laneWaste.silentSignal(val)) silent = true;
+          if (killFlags.indexOf(opt.name) >= 0 && val !== null) { var ks = laneWaste.sleepSeconds([val]); killSecs = ks !== null && ks > 0 ? ks : 0; }
+        }
+        var secs = cand.pos.length > 0 ? laneWaste.sleepSeconds([pre[cand.pos[0]]]) : null;
+        if (secs === null || secs <= 0 || (silent && killSecs <= 0)) secs = null;
+        else if (silent) secs += Math.max(0, killSecs - ah.cfgNum('queued_wait.kill_after_grace_s'));
+        if (c === 0) agreed = secs;
+        else if (agreed !== secs) return null;
       }
-      // a signal that does not terminate (0, CONT, STOP, ...) never ends the command; only a positive --kill-after still bounds it, and
-      // then the command lives for the duration plus the kill-after (a kill-after within the grace margin counts as part of the duration)
-      if (silent && killSecs <= 0) continue;
-      var secs = j < pre.length ? laneWaste.sleepSeconds([pre[j]]) : null;
-      // the duration itself must be positive (0 disables the timer, whatever the kill-after says)
-      if (secs === null || secs <= 0) continue;
-      if (secs !== null && silent) secs += Math.max(0, killSecs - ah.cfgNum('queued_wait.kill_after_grace_s'));
-      // timeout 0 (or a negative number) disables the limit (GNU), so it bounds nothing
-      if (secs !== null && secs > 0 && (best === null || secs < best)) best = secs;
+      if (agreed !== undefined && agreed !== null && (best === null || agreed < best)) best = agreed;
     }
     return best;
   },
@@ -2012,54 +2000,24 @@ var wideWalk = {
 // per-file size limit (ah-engine/tests/plugin-dir-limits.toml). Globals of the shared context, like the other lib files.
 'use strict';
 
-// The shared xargs option model (git.xargs_* keys): walks the option words of an xargs call and returns the index of the first
-// word of the command it runs plus the replacement strings it declares. Used by git.js and command.js so both read the same options.
-function xargsOptionEnd(words, m) {
-  let i = 0;
-  const repls = [];
-  while (i < words.length) {
-    const w = words[i];
-    if (w === '--') { i++; break; }
-    if (w === '-' || !w.startsWith('-')) break;
-    i++;
-    if (w.startsWith('--')) {
-      if (w.startsWith('--replace')) repls.push(w.startsWith('--replace=') ? w.slice(10) : '{}');
-      if (w.indexOf('=') >= 0) continue;
-      const name = w.slice(2);
-      if (m.longOther.includes(name) || m.longReq.includes(name)) {
-        if (m.longReq.includes(name)) i++;
-        continue;
-      }
-      if (m.longReq.some((o) => o.startsWith(name)) && !m.longOther.some((o) => o.startsWith(name))) i++;
-      continue;
-    }
-    for (let k = 1; k < w.length; k++) {
-      const ch = w[k];
-      if (m.shortOpt.includes(ch)) {
-        if (ch === 'i') repls.push(w.slice(k + 1) || '{}');
-        break;
-      }
-      if (m.shortReq.includes(ch)) {
-        const val = k < w.length - 1 ? w.slice(k + 1) : (words[i] || '');
-        if (k === w.length - 1) i++;
-        if ((ch === 'I' || ch === 'J') && val) repls.push(val);
-        break;
-      }
-    }
-  }
-  return { idx: i, repls: repls };
+// The xargs adapter preserves every reading and its replacement strings using the shared grammar.
+function xargsOptionEnd(words) {
+  const parsed = wrapperOptionEnd(['xargs'].concat(words), 0, null, []);
+  return { cands: parsed.cands.map(function (cand) {
+    return { idx: Math.max(0, cand.idx - 1), repls: cand.repls };
+  }), overflow: parsed.overflow };
 }
 // The shared wrapper-option grammar (`shell.wrapper_grammar`, cap `shell.wrapper_grammar_max_cands`): the twin of ah-shellwords'
 // `wrapper_option_end`, which reads the same table. `words` are the caller's dequoted words, `raws` the same words as written
 // (default: the same), `i` the index of a wrapper word. Returns {cands, overflow}; every index points into `words`. See the
-// Rust fn for the rules; the conformance rows in host_seat.rs hold the two equal. No site calls this yet.
+// Rust fn for the rules; the conformance rows in host_seat.rs hold the two equal.
 var wgCache = { gen: -1, g: null };
 // ASCII-only lower case, as the Rust twin folds (toLowerCase would read U+212A as `k`).
 function wgFold(s) { return s.replace(/[A-Z]/g, function (c) { return c.toLowerCase(); }); }
 function wgGrammar() {
   const gen = ah.cfgGen();
   if (wgCache.gen === gen && wgCache.g !== null) return wgCache.g;
-  const rows = ah.cfg('shell.wrapper_grammar'), g = { rows: new Map(), max: ah.cfgNum('shell.wrapper_grammar_max_cands'), maxDepth: ah.cfgNum('shell.wrapper_grammar_max_depth') };
+  const rows = ah.cfg('shell.wrapper_grammar'), g = { splitAppend: ah.cfg('shell.wrapper_split_append'), rows: new Map(), max: ah.cfgNum('shell.wrapper_grammar_max_cands'), maxDepth: ah.cfgNum('shell.wrapper_grammar_max_depth') };
   Object.keys(rows).forEach(function (n) { g.rows.set(wgFold(n), rows[n]); });
   wgCache = { gen: gen, g: g };
   return g;
@@ -2114,7 +2072,7 @@ function wgClone(st) {
   const a = st.acc;
   return { i: st.i, optsDone: st.optsDone, posLeft: st.posLeft, name: st.name, acc: { idx: a.idx, wrapper: a.wrapper, chain: a.chain.slice(), opts: a.opts.map(function (o) { return { name: o.name, valIdx: o.valIdx, attached: o.attached }; }), assigns: a.assigns.slice(), pos: a.pos.slice(), splits: a.splits.slice(), repls: a.repls.slice() } };
 }
-function wrapperOptionEnd(words, i, raws) {
+function wrapperOptionEnd(words, i, raws, wrapperNames, prefixes, stopAtSplit) {
   const g = wgGrammar(), ws = words, rw = raws || words, out = { cands: [], overflow: false };
   let pending = 0;
   if (i < 0 || i >= ws.length || i + 1 >= ws.length) return out;
@@ -2125,12 +2083,13 @@ function wrapperOptionEnd(words, i, raws) {
   // The command word is at `idx`: a wrapper with a row is walked through too, in place, up to maxDepth wrappers (deeper: overflow).
   // 'entered' (state moved into the nested wrapper), 'stop' (overflow) or 'no'.
   const nest = function (st, idx) {
+    if (stopAtSplit && st.acc.splits.length) return 'no';
     if (!(idx < ws.length && idx + 1 < ws.length)) return 'no';
     const n = wgFold(wgBase(ws[idx]));
-    if (!g.rows.has(n)) return 'no';
+    if (wrapperNames ? wrapperNames.indexOf(n) < 0 : !g.rows.has(n)) return 'no';
     if (st.acc.chain.length >= g.maxDepth) { out.overflow = true; return 'stop'; }
     st.acc.chain.push(n);
-    st.posLeft = g.rows.get(n).positional;
+    st.posLeft = g.rows.has(n) ? g.rows.get(n).positional : 0;
     st.name = n;
     st.i = idx + 1;
     st.optsDone = false;
@@ -2218,6 +2177,7 @@ function wrapperOptionEnd(words, i, raws) {
   };
   // The command word is at `at`: nest or emit. true = the walk is over, false = go on in the nested wrapper.
   const finish = function (st, at) {
+    while (at < ws.length && prefixes && prefixes.indexOf(ws[at]) >= 0 && (!wrapperNames || wrapperNames.indexOf(wgFold(wgBase(ws[at]))) < 0)) at++;
     const n = nest(st, at);
     if (n === 'entered') return false;
     if (n === 'no') emit(st, at);
@@ -2239,19 +2199,32 @@ function wrapperOptionEnd(words, i, raws) {
           continue;
         }
         const s = option(st, row);
-        if (s.r === 'done') continue;
+        if (s.r === 'done') {
+          if (stopAtSplit && g.splitAppend.indexOf(st.name) >= 0 && st.acc.splits.length) { emit(st, Math.min(st.i, ws.length)); return; }
+          continue;
+        }
         if (s.r === 'unsure') {
           const at = st.i;
           // the pending forks are bounded before this one descends: the readings already out plus the suspended parents plus this one must fit the cap
           if (out.cands.length + pending + 1 > g.max) { out.overflow = true; return; }
+          const key = s.name.startsWith('--') ? s.name.slice(2) : s.name.slice(1);
+          // The generic PR A projection keeps its original unsure-option metadata.
+          // Site-aware reads additionally retain the replacement semantics needed by deny guards.
+          const replacement = wrapperNames !== undefined && wrapperNames !== null && row.repl.indexOf(key) >= 0;
           const a = wgClone(st);
           a.acc.opts.push({ name: s.name, valIdx: null, attached: null });
+          if (replacement) a.acc.repls.push(row.repl_default);
           a.i = at + 1;
           const vi = wgSkipRedirs(rw, at + 1);
           pending++;
           walk(a);
           pending--;
-          if (vi < ws.length) { st.acc.opts.push({ name: s.name, valIdx: vi, attached: null }); st.i = vi + 1; continue; }
+          if (vi < ws.length) {
+            st.acc.opts.push({ name: s.name, valIdx: vi, attached: null });
+            if (replacement) st.acc.repls.push(ws[vi] || row.repl_default);
+            st.i = vi + 1;
+            continue;
+          }
           return;
         }
       }
@@ -2266,10 +2239,18 @@ function wrapperOptionEnd(words, i, raws) {
   walk({ i: i + 1, optsDone: false, posLeft: g.rows.has(name) ? g.rows.get(name).positional : 0, name: name, acc: { idx: 0, wrapper: name, chain: [name], opts: [], assigns: [], pos: [], splits: [], repls: [] } });
   return out;
 }
-function xargsModel() {
-  return { shortReq: ah.cfg('git.xargs_short_req'), shortOpt: ah.cfg('git.xargs_short_opt'), longReq: ah.cfg('git.xargs_long_req'), longOther: ah.cfg('git.xargs_long_other') };
+// Resolve only the wrapper names owned by the caller, retaining all unsure candidates.
+function wrapperCommands(words, from, names, prefixes, raws, stopAtSplit) {
+  var i = from, kw = prefixes || [];
+  for (;;) {
+    i = wgSkipRedirs(raws || words, i);
+    if (i >= words.length || !((kw.indexOf(words[i]) >= 0 && names.indexOf(wgFold(wgBase(words[i]))) < 0) || wgIsAssign(words[i]))) break;
+    i++;
+  }
+  if (i >= words.length) return { cands: [], overflow: false };
+  if (names.indexOf(wgFold(wgBase(words[i]))) >= 0) return wrapperOptionEnd(words, i, raws, names, kw, stopAtSplit);
+  return { cands: [{ idx: i, wrapper: '', chain: [], opts: [], assigns: [], pos: [], splits: [], repls: [] }], overflow: false };
 }
-
 function cmdSet(k) { return new Set(ah.cfg(k)); }
 
 function cmdRe(src, flags) {
@@ -2307,8 +2288,7 @@ function cmdBuildTables() {
   t.ackFlag = RX2; t.meshSafe = RX3; t.rosterAck = RX4;
   t.stashGlobalValue = cmdSet('command.stash_global_value_opts'); t.stashPushValue = cmdSet('command.stash_push_value_flags');
   t.fileReadVerbs = cmdSet('command.file_read_verbs'); t.patternFirstVerbs = cmdSet('command.pattern_first_verbs');
-  t.wrappers = cmdSet('command.wrappers'); t.sudoValue = cmdSet('command.sudo_value_flags'); t.timeoutValue = cmdSet('command.timeout_value_flags');
-  t.envValue = cmdSet('command.env_value_flags'); t.niceValue = cmdSet('command.nice_value_flags'); t.taskpolicyValue = cmdSet('command.taskpolicy_value_flags');
+  t.wrappers = cmdSet('command.wrappers');
   t.shellVerbs = cmdSet('command.shell_verbs'); t.testKeywords = cmdSet('command.test_keywords');
   t.nodeEvalFlags = cmdSet('command.node_eval_flags'); t.nodeEvalDeny = ah.cfg('command.node_eval_deny').map(function (s) { return cmdRe(s); });
   t.nodeSafeBracket = new RegExp(ah.cfg('command.node_eval_safe_bracket'), 'g'); t.nodeFsCall = new RegExp(ah.cfg('command.node_fs_method_call'), 'g'); t.nodeFsRead = cmdSet('command.node_fs_read_allowlist');

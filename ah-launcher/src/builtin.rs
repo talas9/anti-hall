@@ -407,6 +407,7 @@ pub const CFG_MARKER_FILE: &str = "index.toml";
 pub const CFG_ENGINE_FILE: &str = "engine.toml";
 pub const CFG_DISPATCH_FILE: &str = "dispatch.toml";
 pub const CFG_MESSAGES_FILE: &str = "messages.toml";
+pub const CFG_WRAPPER_FILE: &str = "git.toml";
 pub const CFG_DOCTOR_FILE: &str = "doctor.toml";
 pub const CFG_NODEBACK_FILE: &str = "nodeback.toml";
 /// The install record in the state directory and its plugin-root field (read before any settings exist, like the file names above).
