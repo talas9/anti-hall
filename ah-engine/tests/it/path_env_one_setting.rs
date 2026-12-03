@@ -47,26 +47,40 @@ fn verdict(home: &std::path::Path, fixture: &str, vars: &[(&str, &str)]) -> &'st
     }
 }
 
+const CHILD: &str = "ANTIHALL_TEST_PATHENV_CHILD";
+
 /// The owner's config.toml names the variable: the effective value `defaults::*` answers (the harness, the direct exec) and the layered
-/// read a script does (`ah.cfgLive`, the child gate's search) both come from it.
+/// read a script does (`ah.cfgLive`, the child gate's search) both come from it. Runs in the child only; its env came from `isolated`.
 fn configure() {
     ah_engine::init();
-    let dir = ah_engine::tmpsweep::scratch("ah-pathenv-", "cfg");
-    let toml = dir.join("config.toml");
-    std::fs::write(&toml, format!("[devswarm_act]\nhc_guard_path_env = \"{VAR}\"\n")).unwrap();
-    // SAFETY: nextest runs each test in its own process, and these are set before any thread reads them.
-    unsafe {
-        std::env::set_var("HOME", &dir);
-        std::env::set_var("AH_ENGINE_DIR", dir.join("state"));
-        std::env::set_var(ah_engine::defaults::env_name("config"), &toml);
-    }
     ah_engine::defaults::init().unwrap();
     ah_engine::cfgstore::install_process_overlay();
     assert_eq!(ah_engine::defaults::text("devswarm_act.hc_guard_path_env"), VAR, "the configured name is the effective value");
 }
 
+/// Re-runs test `name` in a child process whose HOME / AH_ENGINE_DIR / config env var are set on the child alone, so the shared `it`
+/// binary's other tests never see them. In the child (marker set) it runs `body` directly.
+fn isolated(name: &str, body: fn()) {
+    if std::env::var_os(CHILD).is_some() {
+        return body();
+    }
+    let dir = ah_engine::tmpsweep::scratch("ah-pathenv-", name);
+    let toml = dir.join("config.toml");
+    std::fs::write(&toml, format!("[devswarm_act]\nhc_guard_path_env = \"{VAR}\"\n")).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([&format!("path_env_one_setting::{name}"), "--exact", "--test-threads=1", "--nocapture"])
+        .env(CHILD, "1")
+        .env("HOME", &dir)
+        .env("AH_ENGINE_DIR", dir.join("state"))
+        .env(ah_engine::defaults::env_name("config"), &toml)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "child {name} failed:\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}
+
 #[test]
 fn a_configured_path_variable_is_the_one_all_three_lookups_read() {
+    isolated("a_configured_path_variable_is_the_one_all_three_lookups_read", || {
     configure();
     // `harness` is the op path (the script's search, then the harness resolver); `direct` forces the script host's own exec
     for (name, fixture) in [("harness", ""), ("direct", "ah.harness.name = function () { return null; };\n")] {
@@ -77,14 +91,17 @@ fn a_configured_path_variable_is_the_one_all_three_lookups_read() {
         assert_eq!(verdict(&home, fixture, &[("PATH", &empty), (VAR, &with_cli)]), "unread", "{name}: the CLI only the configured variable reaches runs");
         assert_eq!(verdict(&home, fixture, &[("PATH", &with_cli), (VAR, &empty)]), "none", "{name}: PATH is not consulted once another variable is configured");
     }
+    });
 }
 
 #[test]
 fn the_override_is_for_the_probe_only_so_another_exec_still_resolves_through_path() {
+    isolated("the_override_is_for_the_probe_only_so_another_exec_still_resolves_through_path", || {
     configure();
     let home = world("nonprobe");
     let with_cli = stub(&home, "cli", 0);
     // the probe's own call also runs `git` (not the probe) and reports 3 only when git ran: PATH holds git alone, the override variable holds the probe alone
     let fx = "ah.harness.name = function () { return null; };\nvar realExec = ah.exec;\nah.exec = function (prog, args, o) { var g = realExec('git', ['--version'], o); return { status: 0, stdout: g !== null && g.status === 0 ? '{\"count\":3}' : '{\"count\":0}', stderr: '', truncated: false }; };\n";
     assert_eq!(verdict(&home, fx, &[("PATH", "/usr/bin:/bin"), (VAR, &with_cli)]), "unread", "git resolves through PATH, not the hivecontrol-only override");
+    });
 }
