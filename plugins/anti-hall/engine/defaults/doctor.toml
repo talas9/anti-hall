@@ -2698,3 +2698,9 @@ value = "stray submodule history: {path} (left unchanged; history belongs at the
 [doctor_msg.witness_live_root]
 doc = "A host hook registration runs from a plugin root other than the deployed one. Placeholders: {live}, {deployed}."
 value = "a live hook runs hooks from {live}, not the deployed plugin {deployed} - Fix: re-register the hooks (codex-install) from the deployed plugin"
+
+[doctor.pristine_bundle_bytes]
+doc = "The maximum generated pristine bundle size in bytes, including headers. Keeps each bundle below the published plugin file limit with headroom."
+value = 245760
+min = 1
+unit = "bytes"

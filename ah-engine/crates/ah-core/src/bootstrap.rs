@@ -27,6 +27,12 @@ pub const DEFAULTS_DIR: &str = "engine/defaults";
 /// The pristine copy of the shipped defaults, relative to the plugin root: a read-only sibling of [`DEFAULTS_DIR`],
 /// byte-identical to it as shipped (a test keeps them equal), the last layer the loader falls back to before Node.
 pub const PRISTINE_DIR: &str = "engine/defaults.pristine";
+/// Versioned wire header of a pristine defaults bundle, needed before defaults can load.
+pub const PRISTINE_BUNDLE_MAGIC: &str = "AH-PRISTINE\t1\n";
+/// Prefix of the numbered pristine bundle files inside [`PRISTINE_DIR`].
+pub const PRISTINE_BUNDLE_PREFIX: &str = "BUNDLE-";
+/// Decimal ordinal width in generated bundle filenames (part of the on-disk layout).
+pub const PRISTINE_BUNDLE_NUMBER_WIDTH: usize = 4;
 /// The plugin's manifest, relative to the plugin root: its `version` keys the last-known-good copy of the defaults.
 pub const PLUGIN_MANIFEST: &str = ".claude-plugin/plugin.json";
 /// The last-known-good copies of the defaults inside the state directory (one subdirectory per stamp).

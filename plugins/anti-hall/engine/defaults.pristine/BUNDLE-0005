@@ -1,0 +1,3777 @@
+AH-PRISTINE	1
+devswarm_sup.toml	88572	8ad678d38377afed4e9653128adef4a3ef383598375826664a6970b83f4065c9
+# ah-engine shipped defaults for the DevSwarm supervisor duties (lane l7, `src/dssup`): everything the old Node liveness supervisor
+# (run by launchd / systemd / cron every 60-120 s) did besides auto-archive, so the engine's
+# scheduler can take them over and the Node job can be switched off as a whole. Format: see the header of engine.toml. Every key
+# can be overridden in the `devswarm_sup` section of settings.json. Nothing here is compiled into the binary.
+#
+# THE SWITCH: `devswarm_sup.mode`. `engine` (the default) makes the engine's scheduler job `devswarm_supervisor` run the duties
+# below; `off` runs none of them (a diagnostic: the tick is counted as `disabled`). In engine mode the engine also takes
+# poke and escalate (their executors default to `auto`, which follows this mode) and refuses to act while the Node supervisor is
+# still running (the double-run guard). The go-live steps are in docs/AH-ENGINE.md, "DevSwarm supervisor cutover".
+
+[devswarm_sup.mode]
+doc = "Whether the engine runs the supervisor duties: engine (the default: the engine's scheduler runs them, poke and escalate follow; while a Node supervisor job is still installed and running the engine stands down, so there is never a second actor) | off (the diagnostic switch: the engine runs none of them; each tick is counted as disabled). Anything else reads as off, so a typo never starts a second actor. The engine never edits any settings file or any launchd / systemd unit."
+value = "engine"
+
+[devswarm_sup.reconcile_mode]
+doc = "Whether the reconcile sweep duty runs while devswarm_sup.mode is `engine`: engine (the default: the engine reconciles each project natively and folds its duplicate mesh rows; the active-workspace probe and start-up sampling of Node's sweep are held) | off (the duty is disabled: counted, nothing run). Anything else reads as off."
+value = "engine"
+
+[devswarm_sup.reconcile_mode_words]
+doc = "The words of devswarm_sup.reconcile_mode, in the order off, engine."
+value = ["off", "engine"]
+
+[devswarm_sup.mode_words]
+doc = "The words of devswarm_sup.mode, in the order off, engine."
+value = ["off", "engine"]
+
+[devswarm_sup.tick_ms]
+doc = "How often the scheduler job `devswarm_supervisor` runs while the mode is `engine` (Node's installer sweeps every 60-120 s). The job does nothing where DevSwarm is absent or the mode is witness."
+value = 60000
+min = 10000
+max = 3600000
+unit = "ms"
+
+[devswarm_sup.tick_budget_ms]
+doc = "Most time one tick spends starting duties; a duty not yet started when it is spent waits for the next tick. Each duty is also bounded by its own timeout_ms."
+value = 900000
+min = 1000
+max = 3600000
+unit = "ms"
+
+# ---- the double-run guard --------------------------------------------------------------------------------------------------
+
+[devswarm_sup.guard_ms]
+doc = "The Node supervisor counts as running when its log (or the rotated copy) was written within this long. While it runs, the engine's supervisor duties AND the engine's poke / escalate stand down, so two actors never run one duty. Node writes one line per sweep and sweeps at least every 120 s."
+value = 360000
+min = 60000
+max = 86400000
+unit = "ms"
+
+[devswarm_sup.node_log]
+doc = "The Node supervisor's log, relative to the home directory (the launchd / systemd / cron job writes its sweep line there)."
+value = ".anti-hall/devswarm-supervisor.log"
+
+[devswarm_sup.log_backup_suffix]
+doc = "The suffix of the one rotated generation of a log."
+value = ".1"
+
+[devswarm_sup.reason_no_log]
+doc = "The rotation answer when the log does not exist yet (Node's words, so the two reports read alike)."
+value = "no log file yet"
+
+[devswarm_sup.reason_under]
+doc = "The rotation answer when the log is not over the threshold."
+value = "under threshold"
+
+[devswarm_sup.reason_rotated]
+doc = "The rotation answer after a rotation. {backup} is the rotated file."
+value = "rotated to {backup}"
+
+[devswarm_sup.reason_rotate_failed]
+doc = "The rotation answer when the rename failed. {err}."
+value = "rotation failed: {err}"
+
+[devswarm_sup.engine_log]
+doc = "The engine's own record of its ticks (one JSON line each), relative to the home directory. Kept apart from the Node log so the engine never trips its own guard."
+value = ".anti-hall/logs/devswarm-supervisor-engine.ndjson"
+
+[devswarm_sup.lock_file]
+doc = "The single-flight sweep lock, relative to the DevSwarm state directory: the Node supervisor's own file, taken the same way (a dead holder or one older than lock_stale_ms is taken over), so while a tick runs a Node sweep exits at once."
+value = "locks/sweep.lock"
+
+[devswarm_sup.lock_stale_ms]
+doc = "A sweep lock older than this is taken over (Node: SWEEP_LOCK_STALE_MS)."
+value = 300000
+min = 1000
+max = 86400000
+unit = "ms"
+
+# ---- settings Node reads for these duties (same keys, tiers and defaults) --------------------------------------------------
+
+[devswarm_sup.set_log_rotate_bytes]
+doc = "Size above which the supervisor log is rotated to its .1 copy. Node: devswarm.supervisorLogRotateBytes."
+value = { type = "number", section = "devswarm", key = "supervisorLogRotateBytes", env = "ANTIHALL_DEVSWARM_SUPERVISOR_LOG_ROTATE_BYTES", min = 1, max = 1099511627776, default = 10485760 }
+
+[devswarm_sup.set_reconcile_mode]
+doc = "Reconcile sweep switch: auto / on / off. Node: devswarm.reconcileSweep."
+value = { type = "enum", section = "devswarm", key = "reconcileSweep", env = "ANTIHALL_DEVSWARM_RECONCILE_SWEEP", values = ["auto", "on", "off"], default = "auto" }
+
+[devswarm_sup.set_reconcile_sec]
+doc = "Least time between two reconcile sweeps. Node: devswarm.reconcileSweepSec (floor 300)."
+value = { type = "number", section = "devswarm", key = "reconcileSweepSec", env = "ANTIHALL_DEVSWARM_RECONCILE_SWEEP_SEC", min = 300, max = 100000000, default = 900 }
+
+[devswarm_sup.sweep_tail_mode]
+doc = "Whether the engine decides the sweep tail (archived registry rows, twin descriptors, the deferred post-update stages and the reconcile-family update stages): engine (the default) | off (those steps are disabled: counted, nothing run)."
+value = { type = "enum", section = "devswarm", key = "sweepTailMode", env = "ANTIHALL_DEVSWARM_SWEEP_TAIL_MODE", values = ["off", "engine"], default = "engine" }
+
+[devswarm_sup.set_housekeeping_mode]
+doc = "Housekeeping sweep switch: auto / on / off. Node: devswarm.housekeepingSweep."
+value = { type = "enum", section = "devswarm", key = "housekeepingSweep", env = "ANTIHALL_DEVSWARM_HOUSEKEEPING_SWEEP", values = ["auto", "on", "off"], default = "auto" }
+
+[devswarm_sup.set_housekeeping_sec]
+doc = "Least time between two housekeeping sweeps. Node: devswarm.housekeepingSweepSec (floor 300)."
+value = { type = "number", section = "devswarm", key = "housekeepingSweepSec", env = "ANTIHALL_DEVSWARM_HOUSEKEEPING_SWEEP_SEC", min = 300, max = 100000000, default = 3600 }
+
+[devswarm_sup.set_sweep_budget_ms]
+doc = "Time budget for one deferred stage of the sweep tail (one stage per tick). Node: devswarm.supervisorSweepBudgetMs."
+value = { type = "number", section = "devswarm", key = "supervisorSweepBudgetMs", env = "ANTIHALL_SUPERVISOR_SWEEP_BUDGET_MS", min = 0, max = 86400000, default = 20000 }
+
+[devswarm_sup.set_max_recoveries]
+doc = "Most kill-and-resume recoveries of one workspace. Node: devswarm.maxRecoveries."
+value = { type = "number", section = "devswarm", key = "maxRecoveries", env = "ANTIHALL_DEVSWARM_MAX_RECOVERIES", min = 1, max = 20, default = 3 }
+
+# ---- input gates ---------------------------------------------------------------------------------------------------------------
+# A gated duty is not run while the stat data of its inputs is unchanged since its last run, for at most gate_max_unchanged_ms.
+# The gate only delays a duty by that bound; a tick that runs recomputes from fresh inputs.
+
+[devswarm_sup.gate_duties]
+doc = "The duties the input gate applies to (each needs entries in gate_inputs and gate_max_unchanged_ms). An empty list runs every duty on every tick."
+value = ["verdicts", "app_sync", "retention"]
+
+[devswarm_sup.gate_max_unchanged_ms]
+doc = "Per gated duty, the longest it goes unrun while its inputs are unchanged (0 = never skipped). Past it the duty runs again whatever the stat data says; it bounds what an input the gate cannot see (a transcript being written, a process, the clock) can delay."
+value = { verdicts = 120000, app_sync = 300000, retention = 600000 }
+
+[devswarm_sup.gate_inputs]
+doc = "Per gated duty, what its signature covers: appdb (the app database and its -wal), ds-dir:<dir> / ds-tree:<dir> (a directory under the DevSwarm state directory, tree = one level of subdirectories too), home-dir:<dir> / home-tree:<dir> / home-file:<file> (under the home directory). Outputs of the duties are not listed. A duty is only armed by a quiet run: the liveness sweep with a stale workspace, a forced notice or a parked notice keeps running every tick (nudge windows and retries are not file changes). verdicts leaves the heartbeats out on purpose (every working child rewrites its beat every few seconds, so the gate would never skip); a beat is picked up within gate_max_unchanged_ms."
+value = { verdicts = ["ds-dir:workspaces", "ds-dir:plans", "ds-dir:escalation-pending", "ds-tree:store", "home-dir:.claude/sessions", "home-file:.anti-hall/state/jev-triage-pending.json", "home-file:.anti-hall/settings.json"], app_sync = ["appdb", "ds-dir:workspaces", "home-file:.anti-hall/settings.json"], retention = ["ds-tree:store", "home-file:.anti-hall/settings.json"] }
+
+[devswarm_sup.gate_subdir_depth]
+doc = "The gate_inputs kinds that also list one level of subdirectories."
+value = ["ds-tree", "home-tree"]
+
+[devswarm_sup.gate_env_prefix]
+doc = "Environment variables whose names start with this are part of a gated duty's signature (the supervisor's switches and thresholds are read from them), so a changed switch runs the duty at once. The settings in force (a config reload) and who pokes are always part of it."
+value = "ANTIHALL_"
+
+[devswarm_sup.gate_ignore_suffixes]
+doc = "File-name suffixes the gate ignores in a listing: a SQLite -shm index changes whenever any process opens the database, even a reader, and holds no data."
+value = ["-shm"]
+
+[devswarm_sup.msg_gate_unchanged]
+doc = "The reason recorded for a gated duty that was not run. {age} seconds since its last run, {max} the bound."
+value = "inputs unchanged for {age} s (bound {max} s)"
+
+# ---- the duties ------------------------------------------------------------------------------------------------------------
+# One table per duty, run in this order by the tick. Every duty is native (`kind`): the engine owns the schedule, the cool-down gate,
+# the lock and the record, and writes the files Node wrote (byte for byte). gate `tick` runs on every tick, gate `cooldown` only when
+# its state file's lastRunAt plus the `sec` setting has passed and the `mode` setting is not off.
+
+[devswarm_sup.duties]
+doc = "The duties of one tick, in order (the order of Node's main(): log rotation, the liveness sweep, reconcile, deferred stage, app sync, retention, housekeeping; auto-archive is the engine's own action layer and poke / escalate its action sweeps)."
+value = ["log_rotate", "verdicts", "reconcile", "deferred", "app_sync", "retention", "housekeeping"]
+
+[devswarm_sup."duty.log_rotate"]
+doc = "Rotate the supervisor log (and the engine's own tick log) to one .1 generation when it passes set_log_rotate_bytes. Native. Only the supervisor's own bounded log is touched."
+value = { kind = "native", gate = "tick" }
+
+[devswarm_sup."duty.verdicts"]
+doc = "The liveness sweep: compute and write every workspace's liveness verdict file natively, send the forced parent notice and re-send parked escalation notices when the engine owns poke and escalate. The per-workspace tail work (Jev blocker label, straying signals) and a workspace the engine cannot prove it decides like Node are held (counted native_unable, named in the record)."
+value = { kind = "native", gate = "tick" }
+
+[devswarm_sup."duty.reconcile"]
+doc = "The reconcile sweep: drain stranded per-worktree queues into the shared store (reconcile) and fold duplicate mesh rows, project by project, natively. The active-workspace probe and start-up sampling of Node's sweep have no native port and are held. Node's state file reconcile-sweep-state.json keeps the cool-down."
+value = { kind = "native", gate = "cooldown", state = "reconcile-sweep-state.json", sec = "devswarm_sup.set_reconcile_sec", mode = "devswarm_sup.set_reconcile_mode" }
+
+[devswarm_sup."duty.deferred"]
+doc = "One stage of the deferred post-update sweep per tick (fold-all-stores, heal-orphan-partitions, fold-archived-rows, heal-registry-rows, in rotation), only when its marker says work is pending. The rotation cursor (deferred-sweep-state.json), the marker peek and the stage itself (the engine's recon ports) are native; a stage the engine does not take is held and comes round again."
+value = { kind = "native", gate = "tick" }
+
+[devswarm_sup."duty.app_sync"]
+doc = "Sync the DevSwarm app state (archived markers, titles, message gaps) into app-state.json and the names cache. Native: one read of the app database per tick, no process on a quiet tick; a marker is written from the engine's own plan. Retiring a stale marker (restoring a descriptor) has no native port and is held."
+value = { kind = "native", gate = "tick" }
+
+[devswarm_sup."duty.retention"]
+doc = "Bounded growth of the message stores: archive-first tombstoning of old, fully read message bodies (never a row delete; positions and dedupe depend on every row staying). The engine plans twice and writes only when the plans are identical. The journal fold and the archive-cap eviction remove data for good and are owner-gated (rt_fold_alone, rt_cap_alone, both off by default: held)."
+value = { kind = "native", gate = "tick" }
+
+[devswarm_sup."duty.housekeeping"]
+doc = "Disk hygiene: sweep the reaped-workspace logs and the child-gate files by the doctor's repair rules. Node's housekeeping-sweep-state.json keeps the cool-down. Native: removes only files older than the retention window, one directory level, only the sweep's own suffix."
+value = { kind = "native", gate = "cooldown", state = "housekeeping-sweep-state.json", sec = "devswarm_sup.set_housekeeping_sec", mode = "devswarm_sup.set_housekeeping_mode" }
+
+[devswarm_sup.duties_off]
+doc = "The diagnostic switch of each duty: a duty named here (log_rotate, verdicts, reconcile, deferred, app_sync, retention, housekeeping, or recover for the on-demand recovery) does nothing, and says so: its record is `disabled` (a recover request is `refused`), logged and counted. Empty (the default): every duty runs natively."
+value = []
+
+[devswarm_sup.msg_duty_off]
+doc = "The reason in the record of a duty that is switched off (devswarm_sup.duties_off or its mode setting)."
+value = "switched off (devswarm_sup.duties_off or the duty's mode)"
+
+[devswarm_sup.msg_duty_unknown]
+doc = "The reason in the record of a duty name the engine has no native implementation of."
+value = "no native implementation of this duty"
+
+[devswarm_sup.tick_name]
+doc = "The accounting name of the whole supervisor tick when it is switched off (devswarm_sup.mode off)."
+value = "supervisor_tick"
+
+[devswarm_sup.ds_why_cursor]
+doc = "Why the deferred duty holds its tick: the rotation cursor is a value JavaScript would index differently."
+value = "the rotation cursor cannot be read exactly like JavaScript"
+
+[devswarm_sup.ds_why_stage]
+doc = "Why the deferred duty holds a stage the engine does not take now (an unusable marker or an unknown stage). Placeholder: {stage}."
+value = "stage {stage} not taken: marker unusable or stage unknown; it comes round again"
+
+[devswarm_sup.lv_why_full]
+doc = "Why the verdicts duty holds a workspace the engine cannot prove it decides like Node (a field of an unexpected type, a store it will not read exactly like Node)."
+value = "workspace not decided natively (unexpected data); no verdict written this tick"
+
+[devswarm_sup.rt_held_backoff_ms]
+doc = "A store whose plan moved under the retention comparison (unstable) is not tried again before this long has passed."
+value = 21600000
+min = 1000
+max = 31536000000
+unit = "ms"
+
+[devswarm_sup.set_rt_fold_alone]
+doc = "Owner-gated (OFF by default). Fold a store's legacy journal (compress it, then REMOVE the raw journal file) on the engine's own plan. Off: the fold is held (counted `held`, nothing removed, named in the record). Node's merge check that used to agree to it is gone."
+value = { type = "bool", section = "devswarm_sup", key = "retention.foldAlone", env = "ANTIHALL_DEVSWARM_SUP_RETENTION_FOLD_ALONE", default = false }
+
+[devswarm_sup.set_rt_cap_alone]
+doc = "Owner-gated (OFF by default). Evict archive month files over the archive size cap (archived message bodies are REMOVED for good) on the engine's own list. Off: the eviction is held (counted `held`, nothing removed, named in the record)."
+value = { type = "bool", section = "devswarm_sup", key = "retention.capAlone", env = "ANTIHALL_DEVSWARM_SUP_RETENTION_CAP_ALONE", default = false }
+
+[devswarm_sup.rt_step_fold]
+doc = "The accounting name of the owner-gated journal fold."
+value = "retention_fold"
+
+[devswarm_sup.rt_step_cap]
+doc = "The accounting name of the owner-gated archive-cap eviction."
+value = "retention_cap"
+
+[devswarm_sup.rt_fold_not_sqlite]
+doc = "Why a journal is not folded: the store's chosen backend is not sqlite, or its database is empty (foldLegacyJournal reason)."
+value = "not-sqlite-store"
+
+[devswarm_sup.rt_fold_merge_not_recorded]
+doc = "Why a journal is not folded: no merge marker records that the journal was merged into sqlite (foldLegacyJournal reason)."
+value = "merge-not-recorded"
+
+[devswarm_sup.rt_fold_merge_check_failed]
+doc = "Why a journal is not folded: the dry run of the merge could not be made (foldLegacyJournal reason)."
+value = "merge-check-failed"
+
+[devswarm_sup.rt_fold_merge_pending]
+doc = "Why a journal is not folded: the journal side holds messages or registry rows sqlite lacks, so removing it would lose them (foldLegacyJournal reason)."
+value = "merge-pending"
+
+[devswarm_sup.rt_why_fold_off]
+doc = "Why the journal fold is held: removing the raw journal needs devswarm_sup.rt_fold_alone, which is off."
+value = "held: the journal fold removes raw files and is owner-gated (devswarm_sup.rt_fold_alone is off)"
+
+[devswarm_sup.rt_why_cap_off]
+doc = "Why the archive-cap eviction is held: removing archived bodies needs devswarm_sup.rt_cap_alone, which is off."
+value = "held: the archive-cap eviction removes archived bodies and is owner-gated (devswarm_sup.rt_cap_alone is off)"
+
+[devswarm_sup.msg_recover_native_refused]
+doc = "Printed when a recovery request passed every check and is refused all the same: the engine never kills or resumes a session (owner decision F)."
+value = "recover is refused: the engine does not kill or resume a session, and there is no rollback of a kill; use the on-demand Node recovery (devswarm-recover) for a confirmed wedge"
+
+# ---- the native result log ----------------------------------------------------------------------------------------------------
+# The non-acting Node witness is gone; the native results of the duties that act on user data are logged to witness_file instead.
+
+[devswarm_sup.witness_file]
+doc = "The log of the native duties' results (retention plans and holds, app-sync marks), one JSON line each (`native`: true), relative to the home directory."
+value = ".anti-hall/logs/devswarm-sup-witness.ndjson"
+
+[devswarm_sup.action_log]
+doc = "The action ledger of the supervisor, one JSON line per action it took (kind = action_kind: feature, action, target, inputs, outcome, reason, latency_ms, action_id) and per mistake signal found later (kind = mistake_kind, naming the action_id), relative to the home directory. Each line also goes to telemetry as a `cmd` event (h = the action, e = the outcome), counted in `ah-engine telemetry summary` under detail.cmd."
+value = ".anti-hall/logs/devswarm-sup-actions.ndjson"
+
+[devswarm_sup.action_kind]
+doc = "The kind of an action line of the action ledger."
+value = "action"
+
+[devswarm_sup.mistake_kind]
+doc = "The kind of a mistake line of the action ledger."
+value = "mistake"
+
+[devswarm_sup.action_feature]
+doc = "The feature name of the supervisor's action lines."
+value = "devswarm-supervisor"
+
+[devswarm_sup.action_success]
+doc = "The outcomes that count as success in telemetry; any other counts as an error (a notice that had to be parked, a write that failed)."
+value = ["ok", "ran", "marked", "retired", "pruned"]
+
+[devswarm_sup.act_skip_outcomes]
+doc = "The outcome words that count as a skip (not applicable, nothing done) in an act telemetry event of the supervisor; a word in action_success is an allow, one in act_block_outcomes a block, any other an error."
+value = ["skipped"]
+
+[devswarm_sup.act_block_outcomes]
+doc = "The outcome words that count as a refusal (block) in an act telemetry event of the supervisor (a recover request the engine refused)."
+value = ["refused"]
+
+[devswarm_sup.act_duty]
+doc = "The action word of the act telemetry event of one duty's tick outcome ({duty} = the duty name)."
+value = "duty-{duty}"
+
+[devswarm_sup.act_recover_reasons]
+doc = "The reason word of the act telemetry event for each way a recover request is refused (caller, id, request, duplicate, descriptor, max, switched_off, native_refused)."
+value = { caller = "caller", id = "bad-id", request = "no-request", duplicate = "duplicate", descriptor = "no-descriptor", max = "max-recoveries", switched_off = "switched-off", native_refused = "native-refused" }
+
+[devswarm_sup.env_disable]
+doc = "The environment variable that is the hard kill switch of every DevSwarm job (Node: DISABLE_ANTIHALL_DEVSWARM)."
+value = "DISABLE_ANTIHALL_DEVSWARM"
+
+[devswarm_sup.env_disable_on]
+doc = "The value of the kill switch that disables."
+value = "1"
+
+[devswarm_sup.env_supervisor]
+doc = "The environment variable that switches the supervisor off (Node: ANTIHALL_DEVSWARM_SUPERVISOR)."
+value = "ANTIHALL_DEVSWARM_SUPERVISOR"
+
+[devswarm_sup.env_supervisor_off]
+doc = "The value of the supervisor switch that disables."
+value = "off"
+
+# ---- housekeeping (native) ---------------------------------------------------------------------------------------------------
+
+[devswarm_sup.hk_sweeps]
+doc = "The age sweeps of the housekeeping duty, in order: name (the key in the result), dir (under the DevSwarm state directory), suffix (only files ending so are touched) and days (the setting holding the retention window in days)."
+value = [
+  { name = "reapedLogs", dir = "reaped", suffix = ".ndjson", days = "devswarm_sup.set_reaped_days" },
+  { name = "childGate", dir = "child-gate", suffix = ".json", days = "devswarm_sup.set_child_gate_days" },
+]
+
+[devswarm_sup.set_reaped_days]
+doc = "Days a reaped-workspace log is kept before the housekeeping sweep removes it. Node: devswarm.reapedRetentionDays. A value that is not a positive number reads as the default."
+value = { type = "number", section = "devswarm", key = "reapedRetentionDays", env = "ANTIHALL_DEVSWARM_REAPED_RETENTION_DAYS", default = 30 }
+
+[devswarm_sup.set_child_gate_days]
+doc = "Days a per-session child-gate state file is kept before the housekeeping sweep removes it. Node: devswarm.childGateRetentionDays. A value that is not a positive number reads as the default."
+value = { type = "number", section = "devswarm", key = "childGateRetentionDays", env = "ANTIHALL_DEVSWARM_CHILD_GATE_RETENTION_DAYS", default = 14 }
+
+[devswarm_sup.hk_beat_retired_dir]
+doc = "Directory under the DevSwarm state directory that stale workspace heartbeats are moved to by the housekeeping duty (moved, never deleted), outside the heartbeats directory the realtime watcher watches (GH #912)."
+value = "heartbeats-retired"
+
+[devswarm_sup.hk_beat_retire_ms]
+doc = "A workspace heartbeat older than this (by modification time) whose workspace has no descriptor in the workspaces directory is moved out of the heartbeats directory by the housekeeping duty. A live workspace or ingest daemon rewrites its beat every few seconds; an active workspace's beat is never moved, however old."
+value = 604800000
+min = 3600000
+unit = "ms"
+
+[devswarm_sup.hk_beat_retire_max]
+doc = "The most heartbeats one housekeeping pass moves, so a large backlog is worked off over several passes."
+value = 500
+min = 1
+
+[devswarm_sup.hk_beat_result]
+doc = "The key of the heartbeat retirement rows in the housekeeping result."
+value = "heartbeatsRetired"
+
+[devswarm_sup.hk_beat_counter]
+doc = "The work counter (status --threads tally) of heartbeats the housekeeping duty moved."
+value = "hk_beats_retired"
+
+[devswarm_sup.hk_msg_retired]
+doc = "Housekeeping row: a stale heartbeat was moved. {file} {to} {days}."
+value = "moved stale heartbeat {file} to {to} ({days} days old, no active workspace)"
+
+[devswarm_sup.hk_msg_retire_failed]
+doc = "Housekeeping row: a stale heartbeat could not be moved. {file} {err}."
+value = "could not move stale heartbeat {file}: {err}"
+
+[devswarm_sup.hk_day_ms]
+doc = "Milliseconds in the retention sweep's day."
+value = 86400000
+min = 1000
+max = 86400000
+
+[devswarm_sup.hk_max_depth]
+doc = "How many directory levels below the swept directory the age sweep looks (one: a date-partitioned directory). Bounds the walk against a link loop."
+value = 1
+min = 0
+max = 4
+
+[devswarm_sup.hk_state]
+doc = "The housekeeping cool-down state file, relative to the DevSwarm state directory (Node's file: {lastRunAt}). Written before the sweep runs."
+value = "housekeeping-sweep-state.json"
+
+[devswarm_sup.hk_status_fixed]
+doc = "The result status of a removed file (doctor-repair's word)."
+value = "fixed"
+
+[devswarm_sup.hk_status_failed]
+doc = "The result status of a file or directory the sweep could not handle."
+value = "failed"
+
+[devswarm_sup.hk_msg_removed]
+doc = "The result message of a removed file. {file}, {days} (its age in days, rounded)."
+value = "removed {file} (age {days}d)"
+
+[devswarm_sup.hk_msg_remove_failed]
+doc = "The result message of a file that could not be removed. {file} {err}."
+value = "could not remove {file}: {err}"
+
+[devswarm_sup.hk_msg_list_failed]
+doc = "The result message of a directory that could not be listed. {dir} {err}."
+value = "could not list {dir}: {err}"
+
+[devswarm_sup.esc_intent_keys]
+doc = "The fields of an escalation notice (recovery.js notifyParentEscalation intent, parked as escalation-pending/<child>.json), in Node's order: childId, parentId, repoKey, row, delivered, deliveredAt, lastStatus, lastAttemptAt."
+value = ["childId", "parentId", "repoKey", "row", "delivered", "deliveredAt", "lastStatus", "lastAttemptAt"]
+
+[devswarm_sup.esc_row_keys]
+doc = "The fields of the notice's store row, in Node's order: workspaceId (the parent), ts, sender, hash, body."
+value = ["workspaceId", "ts", "sender", "hash", "body"]
+
+[devswarm_sup.esc_status_words]
+doc = "The delivery statuses of a notice (appendIntoPartition), in the order ok, busy (the parent's id lock), gone (the parent is not registered in its store), error (any other failure; also a notice without a project store key)."
+value = ["ok", "busy", "gone", "error"]
+
+[devswarm_sup.esc_sender]
+doc = "The sender of the notice row: a synthetic name no real workspace id can be."
+value = "system"
+
+[devswarm_sup.esc_hash]
+doc = "The notice row's dedupe hash: one row per escalation, whoever sends it how often."
+value = "escalate:{id}:{since}"
+
+[devswarm_sup.esc_since_none]
+doc = "What stands for the stale-since time in the hash when the verdict has none."
+value = "x"
+
+[devswarm_sup.esc_body]
+doc = "The notice text the parent reads. {id} = the child workspace, {idle} = esc_idle or nothing."
+value = "child {id} idle{idle} — pokes exhausted, a human must click/continue the workspace in the DevSwarm app (or reassign/archive it)"
+
+[devswarm_sup.esc_idle]
+doc = "The idle part of the notice text, in whole minutes since the workspace went stale."
+value = " {min}m"
+
+[devswarm_sup.esc_minute_ms]
+doc = "Milliseconds per minute of the idle part."
+value = 60000
+min = 1
+max = 60000
+unit = "ms"
+
+[devswarm_sup.esc_why_no_worktree]
+doc = "Why no notice is sent: the workspace has no worktree to name its parent from."
+value = "no-worktree"
+
+[devswarm_sup.esc_why_unsafe_parent]
+doc = "Why no notice is sent: the parent id is not a safe file name."
+value = "unsafe-parent-id"
+
+[devswarm_sup.esc_why_self]
+doc = "Why no notice is sent: the parent is the workspace itself (never notify self)."
+value = "self"
+
+[devswarm_sup.esc_why_no_descriptor]
+doc = "Why no notice is sent after an escalation: the workspace has no readable descriptor."
+value = "no-descriptor"
+
+[devswarm_sup.esc_skipped]
+doc = "The outcome word of a notice that was not built."
+value = "skipped"
+
+[devswarm_sup.esc_action]
+doc = "The action word of the one-time notice after an engine escalation (action ledger, telemetry `cmd` h)."
+value = "dssup-escalation-notice"
+
+[devswarm_sup.esc_action_forced]
+doc = "The action word of the forced notice for a stale workspace with an urgent mesh unread."
+value = "dssup-forced-notice"
+
+[devswarm_sup.esc_action_drain]
+doc = "The action word of a parked notice delivered by a later sweep."
+value = "dssup-notice-drained"
+
+# ---- the worker process ----------------------------------------------------------------------------------------------------
+
+[devswarm_sup.liveness_dir]
+doc = "The liveness verdict files, relative to the DevSwarm state directory (Node: livenessPathFor)."
+value = "liveness"
+
+[devswarm_sup.verdict_fields]
+doc = "The fields of a liveness verdict Node's recovery keeps across an update, in its order (PRESERVED_VERDICT_FIELDS); a nudge or an escalation rewrites the file as status + these + the new fields."
+value = ["recoveries", "recoveredAt", "nudgeAttempts", "nudgedAt", "staleSince", "lastOutboundTs", "lastNudgeError"]
+
+[devswarm_sup.verdict_zero_fields]
+doc = "The preserved verdict fields whose value before the first write is 0, not null (Node: recoveries and nudgeAttempts)."
+value = ["recoveries", "nudgeAttempts"]
+
+[devswarm_sup.status_nudged]
+doc = "The verdict status after a poke."
+value = "nudged"
+
+[devswarm_sup.status_escalated]
+doc = "The verdict status after an escalation."
+value = "escalated"
+
+[devswarm_sup.recovery_log]
+doc = "Node's recovery log (one JSON line per poke / escalation / recovery step), relative to the DevSwarm state directory."
+value = "recovery.log"
+
+[devswarm_sup.reason_exhausted]
+doc = "The reason Node records when an escalation follows used-up pokes."
+value = "poke-exhausted"
+
+# ---- recover (on demand only) ----------------------------------------------------------------------------------------------
+
+[devswarm_sup.recover_ledger]
+doc = "The record of recover requests already run, under the engine state directory: a request id is never run twice."
+value = "rt-recover.ndjson"
+
+[devswarm_sup.recover_descriptor_keys]
+doc = "The descriptor fields a recovery needs: worktree path and session id."
+value = { worktree = "worktreePath", session = "sessionId" }
+
+[devswarm_sup.msg_recover_caller]
+doc = "Printed when an automated caller asks for a recovery. {caller}."
+value = "recover is for the owner's own session; refused for the {caller} caller"
+
+[devswarm_sup.msg_recover_id]
+doc = "Printed when the workspace id is missing or not a safe name."
+value = "recover needs --id <workspace> (a plain workspace id)"
+
+[devswarm_sup.msg_recover_request]
+doc = "Printed when the request id is missing."
+value = "recover needs --request <id> (the same request is never run twice)"
+
+[devswarm_sup.msg_recover_duplicate]
+doc = "Printed for a request id that already ran. {request}."
+value = "recover request {request} already ran; use a new request id for a new recovery"
+
+[devswarm_sup.msg_recover_descriptor]
+doc = "Printed when the workspace has no readable descriptor with a worktree and a session. {id}."
+value = "no usable descriptor for workspace {id} (needs worktreePath and sessionId)"
+
+[devswarm_sup.msg_recover_max]
+doc = "Printed when the workspace was already recovered the most times allowed. {id} {n} {max}."
+value = "workspace {id} was already recovered {n} time(s) (limit {max}); needs a manual continue in the DevSwarm app"
+
+# ---- recover, native ---------------------------------------------------------------------------------------------------------
+# The kill-and-resume of ONE workspace's session (src/dssup/kill.rs): target-session.js and recovery.js `recover` in Rust. Node's
+# `devswarm_sup.duties_off` naming `recover` switches the recovery off (there is no Node rollback of the kill).
+
+
+[devswarm_sup.recover_duty]
+doc = "The name `recover` goes by in devswarm_sup.duties_off and in the accounting."
+value = "recover"
+
+[devswarm_sup.set_grace_sec]
+doc = "How long after SIGTERM the engine waits before it checks whether the process is still there. Node: devswarm.graceSec."
+value = "{ type = \"number\", section = \"devswarm\", key = \"graceSec\", env = \"ANTIHALL_DEVSWARM_GRACE_SEC\", min = 1, max = 60, default = 5 }"
+
+
+[devswarm_sup.kill_no_target]
+doc = "The abstain reason when there is no target."
+value = "no-target"
+
+[devswarm_sup.kill_status_ambiguous]
+doc = "The liveness verdict status after an abstain."
+value = "ambiguous"
+
+[devswarm_sup.kill_status_recovering]
+doc = "The liveness verdict status while a recovery runs and after a resume."
+value = "recovering"
+
+[devswarm_sup.kill_no_conversation]
+doc = "What the resumed session prints when the conversation no longer exists (a handled failure: escalate)."
+value = "No conversation found"
+
+[devswarm_sup.kill_resume_guardrail]
+doc = "Prepended to every resume prompt: the interrupted session must check with a read-only command whether a side-effecting step already completed before it repeats it."
+value = "You were interrupted mid-task and resumed. Before re-running ANY command with side effects (git push, deploy, file writes), FIRST verify via a read-only check (git status/log, file mtime, log tail) whether it already completed. Do NOT blindly re-run a mutating command just because you don't see its result."
+
+[devswarm_sup.kill_claude_re]
+doc = "Matches a `claude` invocation in a command line (case-insensitive, a whole word)."
+value = "(?i)(^|[\\s/])claude(\\s|$)"
+
+[devswarm_sup.kill_session_re]
+doc = "Captures the session id after --session-id or --resume."
+value = "(?:--session-id|--resume)\\s+([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
+
+[devswarm_sup.kill_headless_re]
+doc = "Matches the headless flag (-p or --print) as a token of the command line."
+value = "(^|\\s)(-p|--print)(\\s|=|$)"
+
+[devswarm_sup.kill_ps_line_re]
+doc = "Captures pid, parent pid and command from a line of the process table."
+value = "^\\s*(\\d+)\\s+(\\d+)\\s+(.*)$"
+
+[devswarm_sup.kill_ps_bin]
+doc = "The process-table executable."
+value = "ps"
+
+[devswarm_sup.kill_ps_args]
+doc = "Its arguments (the same on macOS and Linux)."
+value = ["-axo", "pid=,ppid=,command="]
+
+[devswarm_sup.kill_lsof_bin]
+doc = "The executable that reports a process's working directory where /proc is not available (macOS)."
+value = "lsof"
+
+[devswarm_sup.kill_lsof_args]
+doc = "Its arguments; {pid} is the process."
+value = ["-p", "{pid}", "-a", "-d", "cwd", "-Fn"]
+
+[devswarm_sup.kill_lsof_name_prefix]
+doc = "The prefix of the output line that names the directory."
+value = "n"
+
+[devswarm_sup.kill_proc_cwd]
+doc = "The Linux link to a process's working directory; {pid}."
+value = "/proc/{pid}/cwd"
+
+[devswarm_sup.kill_probe_timeout_ms]
+doc = "Bound of one process-table or working-directory probe; a probe that times out yields no data and the gate abstains."
+value = 4000
+min = 500
+max = 60000
+unit = "ms"
+
+[devswarm_sup.kill_ps_cap_bytes]
+doc = "Most bytes of the process table read; a longer one is treated as unreadable (the gate abstains)."
+value = 33554432
+min = 1048576
+max = 1073741824
+
+[devswarm_sup.kill_claude_dir]
+doc = "The Claude state directory under the home directory."
+value = ".claude"
+
+[devswarm_sup.kill_projects_dir]
+doc = "The directory of session transcripts under it."
+value = "projects"
+
+[devswarm_sup.kill_transcript_suffix]
+doc = "The suffix of a session's transcript file."
+value = ".jsonl"
+
+[devswarm_sup.kill_claude_bin]
+doc = "The Claude Code executable the resume starts."
+value = "claude"
+
+[devswarm_sup.kill_claude_dirs]
+doc = "Directories searched for it after PATH (`~/` is the home directory); the daemon's PATH is often minimal."
+value = ["~/.local/bin", "~/.claude/local", "/opt/homebrew/bin", "/usr/local/bin"]
+
+[devswarm_sup.kill_resume_args]
+doc = "The arguments of the resume; {uuid} is the session."
+value = ["-p", "--resume", "{uuid}", "--dangerously-skip-permissions"]
+
+[devswarm_sup.kill_resume_log_prefix]
+doc = "The start of the temporary file the resumed session's first output goes to."
+value = "antihall-resume-"
+
+[devswarm_sup.kill_poll_ms]
+doc = "How often the readiness watch checks whether the resumed session has exited."
+value = 100
+min = 10
+max = 5000
+unit = "ms"
+
+# ---- the supervisor verb ---------------------------------------------------------------------------------------------------
+
+[devswarm_sup.msg_witness]
+doc = "The tick's answer while the mode is off (the diagnostic switch)."
+value = "devswarm_sup.mode is off: the supervisor duties are switched off (counted as disabled)"
+
+[devswarm_sup.msg_inert]
+doc = "The tick's answer where DevSwarm is absent."
+value = "DevSwarm is not installed or the realtime layer is off"
+
+[devswarm_sup.msg_guard]
+doc = "The tick's answer while the Node supervisor is still running. {age} is how long ago its log was written, in seconds."
+value = "the Node supervisor is still running (its log was written {age} s ago); the engine stands down. Switch it off, then this tick runs."
+
+[devswarm_sup.msg_locked]
+doc = "The tick's answer when another sweep holds the sweep lock."
+value = "another sweep holds the sweep lock; this tick is skipped"
+
+[devswarm_sup.msg_budget]
+doc = "The reason a duty was not started because the tick's time was spent."
+value = "tick budget spent"
+
+[devswarm_sup.msg_cooldown]
+doc = "The reason a cool-down duty was not started."
+value = "cooldown"
+
+[devswarm_sup.msg_disabled]
+doc = "The reason a duty was not started because its switch is off."
+value = "disabled"
+
+
+# ---- the liveness sweep, native (src/dssup/liveness.rs) ----------------------------------------------------------------------
+# computeLiveness + writeVerdict of companion/lib/liveness.js for every workspace descriptor. A workspace the engine cannot
+# prove it decides exactly like Node (a stale verdict, a Jev blocker or a step plan to look at, an unexpected field or store
+# shape) is handed to Node's own sweepOnce, restricted to it. Naming `verdicts` in duties_off switches the sweep off.
+
+[devswarm_sup.set_idle_sec]
+doc = "How long a workspace's transcript and worktree must both be quiet before an unread mailbox makes it stale. Node: devswarm.idleSec (floor 60)."
+value = { type = "number", section = "devswarm", key = "idleSec", env = "ANTIHALL_DEVSWARM_IDLE_SEC", min = 60, max = 100000000, default = 900 }
+
+[devswarm_sup.set_nudge_window_sec]
+doc = "How long a poke stays in effect before the sweep decides again. Node: devswarm.nudgeWindowSec (floor 1)."
+value = { type = "number", section = "devswarm", key = "nudgeWindowSec", env = "ANTIHALL_DEVSWARM_NUDGE_WINDOW_SEC", min = 1, max = 100000000, default = 180 }
+
+[devswarm_sup.set_dry_run_verdicts]
+doc = "Liveness sweep dry run (writes nothing). Use it to preview the engine's decisions."
+value = { type = "bool", section = "devswarm_sup", key = "dryRun.verdicts", env = "ANTIHALL_DEVSWARM_SUP_DRYRUN_VERDICTS", default = false }
+
+[devswarm_sup.lv_ms_per_sec]
+doc = "Milliseconds in a second (the thresholds are set in seconds, the verdicts hold milliseconds)."
+value = 1000
+min = 1
+max = 1000
+
+[devswarm_sup.lv_heartbeat_fresh_ms]
+doc = "How recent a heartbeat must be to count as proof the workspace is alive (liveness.js DEFAULT_HEARTBEAT_FRESH_MS, 15 minutes)."
+value = 900000
+min = 1000
+max = 86400000
+unit = "ms"
+
+[devswarm_sup.lv_never_launched_ms]
+doc = "How long a registered workspace may have no transcript at all before it counts as never launched (liveness.js DEFAULT_NEVER_LAUNCHED_MS, 6 hours)."
+value = 21600000
+min = 1000
+max = 604800000
+unit = "ms"
+
+[devswarm_sup.lv_git_timeout_ms]
+doc = "Bound of the git call that reads a worktree's last commit time."
+value = 4000
+min = 100
+max = 600000
+unit = "ms"
+
+[devswarm_sup.lv_git_sig_files]
+doc = "Files of a worktree's git directory that change when its HEAD moves (a checkout rewrites HEAD, a commit appends to its reflog). The last-commit-time answer is remembered while their size and modification time are unchanged."
+value = ["HEAD", "logs/HEAD"]
+
+[devswarm_sup.lv_git_cache_max_ms]
+doc = "The longest a remembered last-commit time is kept without asking git again, whatever the files say (a safety net for a repository that keeps no reflog)."
+value = 600000
+min = 1000
+max = 86400000
+unit = "ms"
+
+[devswarm_sup.lv_git_cache_max_entries]
+doc = "Most worktrees whose last-commit time is remembered; past it the memory is cleared and refilled by the next sweep."
+value = 4096
+min = 16
+max = 1000000
+
+[devswarm_sup.lv_git_bin]
+doc = "The git executable (resolved on PATH)."
+value = "git"
+
+[devswarm_sup.lv_git_args]
+doc = "The arguments of the last-commit-time call; {worktree} is the workspace's worktree."
+value = ["-C", "{worktree}", "log", "-1", "--format=%ct"]
+
+[devswarm_sup.lv_projects_dir]
+doc = "The directory of the Claude session transcripts under ~/.claude."
+value = "projects"
+
+[devswarm_sup.lv_transcript_ext]
+doc = "The extension of a session transcript file."
+value = ".jsonl"
+
+[devswarm_sup.lv_encode_chars]
+doc = "The characters of a worktree path that become the replacement in the transcript directory's name (target-session.js encodeWorktreePath: slash, backslash, colon, dot)."
+value = "/\\:."
+
+[devswarm_sup.lv_encode_to]
+doc = "What each of those characters becomes."
+value = "-"
+
+[devswarm_sup.lv_keys]
+doc = "The fields of a liveness verdict, in the order Node writes them: status, lastOutboundTs, staleSince, nudgeAttempts, nudgedAt, pending, notDraining, oldestUnreadAgeMs."
+value = ["status", "lastOutboundTs", "staleSince", "nudgeAttempts", "nudgedAt", "pending", "notDraining", "oldestUnreadAgeMs"]
+
+[devswarm_sup.lv_status_alive]
+doc = "The verdict status of a workspace that is not stale."
+value = "alive"
+
+[devswarm_sup.lv_status_stale]
+doc = "The verdict status of a workspace whose transcript and worktree are both idle (or that never launched) while inbound mail waits: the poke / escalate candidate the action layer reads."
+value = "stale"
+
+[devswarm_sup.lv_grace_skew_ms]
+doc = "A descriptor written up to this far in the future (clock jitter) still counts as just spawned (Node SKEW_TOLERANCE_MS)."
+value = 5000
+min = 0
+max = 600000
+unit = "ms"
+
+[devswarm_sup.set_post_spawn_grace_sec]
+doc = "Right after a child workspace is spawned it is not force-notified as stale for this long. Node: devswarm.postSpawnGraceSec."
+value = { type = "number", section = "devswarm", key = "postSpawnGraceSec", env = "ANTIHALL_DEVSWARM_POST_SPAWN_GRACE_SEC", min = 0, max = 1800, default = 120 }
+
+[devswarm_sup.lv_summary_workspaces]
+doc = "The member of a project summary (summaries/<repoKey>.json) that maps workspace ids to their entries."
+value = "workspaces"
+
+[devswarm_sup.lv_field_archive_ready]
+doc = "The summary entry field that says a workspace is done and ready to archive (it is then never force-notified)."
+value = "archive_ready"
+
+[devswarm_sup.lv_urgency_fields]
+doc = "The summary entry fields holding the highest unread urgency, direct then broadcast (readMeshUrgency)."
+value = ["urgencyMax", "broadcastUrgencyMax"]
+
+[devswarm_sup.lv_urgent_tiers]
+doc = "The urgency words that force a parent notice for a stale workspace at once (Node URGENT_TIERS)."
+value = ["high", "urgent"]
+
+[devswarm_sup.lv_suppress_reasons]
+doc = "Why a stale workspace is not force-notified, in Node's order: post-spawn grace, archive-ready, a live session, the Primary's own row."
+value = ["post-spawn-grace", "archive-ready", "idle-alive", "primary-row-not-nudgeable"]
+
+[devswarm_sup.lv_not_urgent]
+doc = "The forced-notice outcome of a stale workspace without an urgent unread."
+value = "not-urgent"
+
+[devswarm_sup.lv_field_ts]
+doc = "The field of a heartbeat record that holds its time."
+value = "ts"
+
+[devswarm_sup.lv_field_pid]
+doc = "The field of a session record that holds the process id."
+value = "pid"
+
+[devswarm_sup.lv_log_cleared_action]
+doc = "The recovery-log action when a sticky escalation is cleared because the session is alive."
+value = "cleared"
+
+[devswarm_sup.lv_log_cleared_reason]
+doc = "The recovery-log reason of that action."
+value = "session-alive"
+
+[devswarm_sup.lv_jev_key_sep]
+doc = "The separator in the keys of Jev's pending-labels file between the recipient and the sender (the key ends with this and the child id)."
+value = "\u0001"
+
+[devswarm_sup.lv_escalation_dir]
+doc = "Parked escalation notices, under the DevSwarm state directory (recovery.js escalation-pending)."
+value = "escalation-pending"
+
+[devswarm_sup.lv_field_parent]
+doc = "The field of a parked notice that names the parent."
+value = "parentId"
+
+[devswarm_sup.lv_field_row]
+doc = "The field of a parked notice that holds the message row."
+value = "row"
+
+[devswarm_sup.lv_field_delivered]
+doc = "The field of a parked notice that marks it delivered."
+value = "delivered"
+
+# ---- retention, native (src/dssup/retention) ---------------------------------------------------------------------------------
+# The settings are Node's (devswarm.retention.*), read exactly (no rounding of a fractional value). Everything below the settings is
+# a rule or a name of Node's retention module, kept here so none is compiled into the binary.
+
+[devswarm_sup.set_rt_days]
+doc = "Days of message bodies kept before they are archived and tombstoned; 0 switches retention off. Node: devswarm.retention.days."
+value = { type = "number", section = "devswarm", key = "retention.days", env = "ANTIHALL_DEVSWARM_RETENTION_DAYS", min = 0, default = 30, exact = true }
+
+[devswarm_sup.set_rt_max_store_mb]
+doc = "Store size limit in MB: above it the oldest eligible bodies are tombstoned whatever their age; 0 = no limit. Node: devswarm.retention.maxStoreMB."
+value = { type = "number", section = "devswarm", key = "retention.maxStoreMB", env = "ANTIHALL_DEVSWARM_RETENTION_MAX_STORE_MB", min = 0, default = 100, exact = true }
+
+[devswarm_sup.set_rt_keep]
+doc = "The newest messages of each partition that are never tombstoned (by age or by size). Node: devswarm.retention.keepPerPartition."
+value = { type = "number", section = "devswarm", key = "retention.keepPerPartition", env = "ANTIHALL_DEVSWARM_RETENTION_KEEP_PER_PARTITION", min = 0, default = 200, exact = true }
+
+[devswarm_sup.set_rt_archive]
+doc = "Write a body to the gzip archive before tombstoning it (restorable). Off means a tombstoned body is gone. Node: devswarm.retention.archive."
+value = { type = "bool", section = "devswarm", key = "retention.archive", env = "ANTIHALL_DEVSWARM_RETENTION_ARCHIVE", default = true }
+
+[devswarm_sup.set_rt_archive_max_mb]
+doc = "Archive size cap in MB; 0 = never evict an archive month. Node: devswarm.retention.archiveMaxMB."
+value = { type = "number", section = "devswarm", key = "retention.archiveMaxMB", env = "ANTIHALL_DEVSWARM_RETENTION_ARCHIVE_MAX_MB", min = 0, default = 0, exact = true }
+
+[devswarm_sup.set_rt_budget_ms]
+doc = "Time budget of one store's tombstoning batches (environment only, as in Node: ANTIHALL_DEVSWARM_RETENTION_BUDGET_MS)."
+value = { type = "number", section = "devswarm_sup_env", key = "retention_budget_ms", env = "ANTIHALL_DEVSWARM_RETENTION_BUDGET_MS", min = 0, default = 5000, exact = true }
+
+[devswarm_sup.set_dry_run_retention]
+doc = "Retention dry run (writes nothing)."
+value = { type = "bool", section = "devswarm_sup", key = "dryRun.retention", env = "ANTIHALL_DEVSWARM_SUP_DRYRUN_RETENTION", default = false }
+
+
+[devswarm_sup.rt_action]
+doc = "The action word of a retention pass that tombstoned rows of a store (action ledger, telemetry `cmd` h; the target is the store hash)."
+value = "dssup-retention-tombstone"
+
+[devswarm_sup.rt_action_pruned]
+doc = "The outcome word of a retention pass that tombstoned rows."
+value = "pruned"
+
+[devswarm_sup.rt_day_ms]
+doc = "Milliseconds in the retention window's day."
+value = 86400000
+min = 1000
+max = 86400000
+
+[devswarm_sup.rt_mb]
+doc = "Bytes in a megabyte of the size limits."
+value = 1048576
+min = 1024
+max = 1073741824
+
+[devswarm_sup.rt_batch_rows]
+doc = "Rows archived and tombstoned per transaction."
+value = 500
+min = 1
+max = 100000
+
+[devswarm_sup.rt_recent_runs]
+doc = "Runs of identical broadcasts at the end of the broadcast partition that stay readable (the store's recent-broadcast cap plus the boundary run)."
+value = 51
+min = 1
+max = 10000
+
+[devswarm_sup.rt_vacuum_ratio]
+doc = "Reclaim space (VACUUM) when the freelist, or the bytes tombstoned this run, exceed this share of the file; always when enforcing the size limit."
+value = "0.2"
+
+[devswarm_sup.rt_store_min_interval_ms]
+doc = "A store is revisited by the sweep at most this often."
+value = 21600000
+min = 60000
+max = 31536000000
+unit = "ms"
+
+[devswarm_sup.rt_lock_stale_ms]
+doc = "A retention lock older than this is taken over (Node: LOCK_STALE_MS)."
+value = 600000
+min = 1000
+max = 86400000
+unit = "ms"
+
+[devswarm_sup.rt_size_rounds]
+doc = "Most rounds of size-limit pruning in one visit of a store."
+value = 3
+min = 1
+max = 100
+
+[devswarm_sup.rt_busy_ms]
+doc = "How long a store opened by the retention waits for another writer (Node: PRAGMA busy_timeout)."
+value = 3000
+min = 0
+max = 600000
+unit = "ms"
+
+[devswarm_sup.rt_short_len]
+doc = "Length of the hexadecimal short id in a legacy instance cursor file name."
+value = 6
+min = 1
+max = 64
+
+[devswarm_sup.rt_db_file]
+doc = "A store's sqlite file name."
+value = "devswarm.db"
+
+[devswarm_sup.rt_store_dir]
+doc = "The stores directory under the DevSwarm state directory."
+value = "store"
+
+[devswarm_sup.rt_cursors_dir]
+doc = "The legacy cursor files under the DevSwarm state directory."
+value = "cursors"
+
+[devswarm_sup.rt_state_file]
+doc = "Retention's state file under the DevSwarm state directory (Node's retention-state.json)."
+value = "retention-state.json"
+
+[devswarm_sup.rt_lock_file]
+doc = "Retention's lock file under the DevSwarm state directory."
+value = "locks/retention.lock"
+
+[devswarm_sup.rt_archive_dir]
+doc = "The archive of tombstoned bodies under the DevSwarm state directory."
+value = "archive"
+
+[devswarm_sup.rt_log_file]
+doc = "Retention's event log, relative to the home directory (Node's file; the engine appends the same events)."
+value = ".anti-hall/logs/devswarm-retention.ndjson"
+
+[devswarm_sup.rt_held_file]
+doc = "When each store last had a comparison that held its tombstoning back (a JSON object store -> ms), relative to the home directory."
+value = ".anti-hall/logs/devswarm-retention-held.json"
+
+[devswarm_sup.rt_backend_marker]
+doc = "The file in a store directory that names its backend."
+value = "BACKEND"
+
+[devswarm_sup.rt_backend_journal]
+doc = "The backend word of a journal store (retention skips it)."
+value = "journal"
+
+[devswarm_sup.rt_wal_suffix]
+doc = "The suffix of a sqlite file's write-ahead log."
+value = "-wal"
+
+[devswarm_sup.rt_archive_ext]
+doc = "The extension of an archive month file."
+value = ".ndjson.gz"
+
+[devswarm_sup.rt_journal_dir]
+doc = "A store's legacy journal directory."
+value = "journal"
+
+[devswarm_sup.rt_journal_ext]
+doc = "The extension of a raw journal file."
+value = ".ndjson"
+
+[devswarm_sup.rt_hash_sep]
+doc = "In a partition id, the character that marks a legacy cursor artefact (such an id has no legacy cursor files of its own)."
+value = "#"
+
+[devswarm_sup.rt_seen_marker]
+doc = "In a partition id, the marker of a legacy seen-file."
+value = ".seen-"
+
+[devswarm_sup.rt_base_marker]
+doc = "The infix of a partition's legacy base cursor file (<id>#base.json)."
+value = "#base"
+
+[devswarm_sup.rt_inst_marker]
+doc = "The infix of a partition's legacy instance cursor files (<id>#inst-<short>.json)."
+value = "#inst-"
+
+[devswarm_sup.rt_broadcast_partition]
+doc = "The id of the shared broadcast partition."
+value = "*mesh-broadcast*"
+
+[devswarm_sup.rt_row_cols]
+doc = "The columns of an archived row, in the order Node writes them."
+value = ["id", "workspace_id", "ts", "hash", "body", "sender", "recipient", "mtype", "urgency", "is_heartbeat", "needs_reply", "orig_hash", "instance_nonce", "seq"]
+
+[devswarm_sup.rt_archived_at]
+doc = "The field added to an archived row: when it was archived."
+value = "archivedAt"
+
+[devswarm_sup.rt_gzip_bin]
+doc = "The gzip executable (resolved on PATH). Without one the engine declines and Node's own function archives."
+value = "gzip"
+
+[devswarm_sup.rt_gzip_args]
+doc = "Arguments that make gzip compress stdin to stdout without a name or timestamp."
+value = ["-c", "-n"]
+
+[devswarm_sup.rt_gunzip_args]
+doc = "Arguments that make gzip decompress stdin to stdout."
+value = ["-d", "-c"]
+
+[devswarm_sup.rt_hash_re_legacy]
+doc = "The shape of a legacy store directory name (eight hexadecimal digits)."
+value = "^[0-9a-fA-F]{8}$"
+
+[devswarm_sup.rt_hash_re_repokey]
+doc = "The shape of a repoKey store directory name."
+value = "^[a-z0-9-]{1,40}-[0-9a-f]{6}$"
+
+[devswarm_sup.rt_state_stores]
+doc = "The state key that holds each store's last run."
+value = "stores"
+
+[devswarm_sup.rt_state_holds]
+doc = "The state key that holds the restore holds."
+value = "holds"
+
+[devswarm_sup.rt_state_phase]
+doc = "The state key that holds the phase."
+value = "phase"
+
+[devswarm_sup.rt_state_tombstoned]
+doc = "The store-record key that counts the rows tombstoned in total."
+value = "tombstoned"
+
+[devswarm_sup.rt_state_max_archived]
+doc = "The store-record key that holds the highest archived row id."
+value = "maxArchivedId"
+
+[devswarm_sup.rt_phase_armed]
+doc = "The phase in which sweeps act."
+value = "armed"
+
+[devswarm_sup.rt_phase_dry]
+doc = "The phase of a machine's first run (a dry-run report only)."
+value = "dry-run"
+
+[devswarm_sup.rt_ev_prune_batch]
+doc = "The log event of one committed batch."
+value = "prune-batch"
+
+[devswarm_sup.rt_ev_over_limit]
+doc = "The log event of a store still over its limit after a visit."
+value = "over-limit"
+
+[devswarm_sup.rt_err_gzip]
+doc = "The error of a failed gzip step of the retention archive (spawn, pipe, exit status). Placeholder: {why}."
+value = "gzip failed: {why}"
+
+[devswarm_sup.rt_err_gzip_stdin]
+doc = "The gzip failure detail when the child's input pipe is missing."
+value = "no input pipe"
+
+[devswarm_sup.rt_err_gzip_feeder]
+doc = "The gzip failure detail when the thread feeding gzip panicked."
+value = "input writer failed"
+
+[devswarm_sup.rt_err_gzip_roundtrip]
+doc = "The gzip failure detail when a compressed archive member does not inflate back to the bytes it was made from."
+value = "the compressed member does not match its source"
+
+[devswarm_sup.rt_ev_prune_error]
+doc = "The log event of a store whose sweep failed (Node: prune-error); the store's result carries ok false and the error text."
+value = "prune-error"
+
+[devswarm_sup.rt_ev_over_limit_protected]
+doc = "The log event of a store over its limit with nothing more that may be pruned."
+value = "over-limit-protected"
+
+[devswarm_sup.rt_reason_lock_busy]
+doc = "The answer when another retention run holds the lock."
+value = "lock-busy"
+
+[devswarm_sup.rt_no_table_text]
+doc = "The text of SQLite's error for a table an older store does not have yet (such a store has no reader cursors: no rows, not an error)."
+value = "no such table"
+
+
+[devswarm_sup.rt_msg_unstable]
+doc = "Why nothing was tombstoned: the store changed while the plan was compared."
+value = "the store changed during the comparison"
+
+# ---- the dry-run report phase, the journal fold and the archive cap, native (src/dssup/retention/{dry,fold,cap}.rs) -----------------
+
+[devswarm_sup.rt_dry_report_file]
+doc = "The first-run dry-run report under the DevSwarm state directory (Node's retention-dry-run.json)."
+value = "retention-dry-run.json"
+
+[devswarm_sup.rt_dry_completed_key]
+doc = "The retention state key that records when the first-run dry-run report was completed."
+value = "dryRunCompletedAt"
+
+[devswarm_sup.rt_ev_dry_complete]
+doc = "The retention log event written when the first-run dry-run report covers every store."
+value = "dry-run-complete"
+
+[devswarm_sup.rt_ev_legacy_archived]
+doc = "The retention log event written for each legacy journal file folded into the archive."
+value = "legacy-journal-archived"
+
+[devswarm_sup.rt_ev_archive_evict]
+doc = "The retention log event written for each archive month file evicted by the archive size cap."
+value = "archive-evict"
+
+[devswarm_sup.rt_legacy_dir]
+doc = "The archive subdirectory (per store) that holds folded legacy journals."
+value = "legacy-journal"
+
+[devswarm_sup.rt_gz_ext]
+doc = "The extension of a folded journal's archive file."
+value = ".ndjson.gz"
+
+[devswarm_sup.rt_tmp_suffix]
+doc = "The suffix of the temporary file an archive file is written to before it is renamed into place."
+value = ".tmp"
+
+[devswarm_sup.rt_cap_month_re]
+doc = "The name of an archive month file; its first group is the month that orders eviction (older months go first)."
+value = '^(\d{4}-\d{2})\.ndjson\.gz$'
+
+[devswarm_sup.rt_protected_names]
+doc = "The protection rules a first-run dry-run summary counts, in the order of its `protected` object (Node: tooNew, keepLast, unread, question, ndjson, broadcast, held)."
+value = ["tooNew", "keepLast", "unread", "question", "ndjson", "broadcast", "held"]
+
+
+[devswarm_sup.rt_msg_fold_changed]
+doc = "Why a folded journal file was kept: it changed after it was read."
+value = "changed while it was archived"
+
+
+[devswarm_sup.rt_msg_report_shape]
+doc = "The sweep error when the existing dry-run report is a scalar: Node cannot set `stores` on it and the sweep answers `{ran: false, error}`."
+value = "Cannot create property 'stores' on a dry-run report that is not an object"
+
+
+# ---- the app sync, native (src/dssup/appsync/) ------------------------------------------------------------------------------------
+
+[devswarm_sup.set_app_sync]
+doc = "Sync the DevSwarm desktop app's state (archived flags, titles, message gaps) into anti-hall every tick. Node: devswarm.appSync."
+value = { type = "bool", section = "devswarm", key = "appSync", env = "ANTIHALL_DEVSWARM_APP_SYNC", default = true }
+
+[devswarm_sup.as_missing_table]
+doc = "The text added to a table name when the app database has no such table (the snapshot's `missing` list)."
+value = " (table)"
+
+[devswarm_sup.as_c_prompt]
+doc = "The logical initial prompt field whose length is exposed as as_prompt_len."
+value = "initialPrompt"
+
+[devswarm_sup.as_prompt_len]
+doc = "The select-list alias of the initial prompt's length (its text is never read)."
+value = "initialPromptLen"
+
+[devswarm_sup.as_scrollback_id_re]
+doc = "The shape of a terminal id the scrollback log of which may be looked up."
+value = "^[A-Za-z0-9._-]+$"
+
+[devswarm_sup.as_scrollback_dir]
+doc = "The app's terminal scrollback directory beside its database."
+value = "terminal-scrollback"
+
+[devswarm_sup.as_scrollback_ext]
+doc = "The extension of a scrollback log."
+value = ".log"
+
+[devswarm_sup.as_sentry_dir]
+doc = "The app's crash-report directory beside its database."
+value = "sentry"
+
+[devswarm_sup.as_sentry_file]
+doc = "The crash-report session file that names the app version."
+value = "session.json"
+
+[devswarm_sup.as_sentry_key]
+doc = "The key of the session file that holds the app version."
+value = "release"
+
+[devswarm_sup.as_c_id]
+doc = "The id column / descriptor key."
+value = "id"
+
+[devswarm_sup.as_c_repository_id]
+doc = "The repository id column."
+value = "repositoryId"
+
+[devswarm_sup.as_c_path]
+doc = "The repository path column."
+value = "path"
+
+[devswarm_sup.as_c_name]
+doc = "The repository name column."
+value = "name"
+
+[devswarm_sup.as_c_number]
+doc = "The pull request number column."
+value = "number"
+
+[devswarm_sup.as_c_state]
+doc = "The pull request state column."
+value = "state"
+
+[devswarm_sup.as_c_is_draft]
+doc = "The pull request draft flag column."
+value = "isDraft"
+
+[devswarm_sup.as_c_check_status]
+doc = "The pull request check status column."
+value = "checkStatus"
+
+[devswarm_sup.as_c_last_synced]
+doc = "The pull request last sync time column."
+value = "lastSyncedAt"
+
+[devswarm_sup.as_c_branch_name]
+doc = "The branch name column."
+value = "branchName"
+
+[devswarm_sup.as_c_builder_id]
+doc = "The terminal's builder id column."
+value = "builderId"
+
+[devswarm_sup.as_c_delivered]
+doc = "The initial prompt delivery time column."
+value = "initialPromptDeliveredAt"
+
+[devswarm_sup.as_c_terminal_id]
+doc = "The terminal id column."
+value = "terminalId"
+
+[devswarm_sup.as_c_terminal_type]
+doc = "The terminal type column."
+value = "terminalType"
+
+[devswarm_sup.as_c_session_config]
+doc = "The AI session configuration column."
+value = "ai_session_config"
+
+[devswarm_sup.as_c_panel_status]
+doc = "The terminal panel status column."
+value = "panelStatus"
+
+[devswarm_sup.as_c_created_at]
+doc = "The creation time column."
+value = "createdAt"
+
+[devswarm_sup.as_c_withheld]
+doc = "The initial prompt withheld time column."
+value = "initialPromptWithheldAt"
+
+[devswarm_sup.as_c_is_hidden]
+doc = "The builder hidden flag column."
+value = "isHidden"
+
+[devswarm_sup.as_c_is_active]
+doc = "The active flag column."
+value = "isActive"
+
+[devswarm_sup.as_c_pull_request_id]
+doc = "The builder's pull request id column."
+value = "pullRequestId"
+
+[devswarm_sup.as_c_worktree_path]
+doc = "The worktree path column / descriptor key."
+value = "worktreePath"
+
+[devswarm_sup.as_c_rank]
+doc = "The builder rank column."
+value = "rank"
+
+[devswarm_sup.as_c_label]
+doc = "The builder label column."
+value = "label"
+
+[devswarm_sup.as_c_builder_type]
+doc = "The builder type column."
+value = "builderType"
+
+[devswarm_sup.as_c_is_pinned]
+doc = "The pinned flag column."
+value = "isPinned"
+
+[devswarm_sup.as_c_last_selected]
+doc = "The last selected time column."
+value = "lastSelectedAt"
+
+[devswarm_sup.as_key_sep]
+doc = "The separator inside the pull request by repository and branch key."
+value = "\u0000"
+
+[devswarm_sup.as_ai_type]
+doc = "The terminal type of an AI terminal."
+value = "ai"
+
+[devswarm_sup.as_primary_type]
+doc = "The builder type of the Primary checkout."
+value = "primary"
+
+[devswarm_sup.as_brief_pending]
+doc = "The brief delivery status of a prompt not yet delivered and not yet late."
+value = "pending"
+
+[devswarm_sup.as_brief_not_delivered]
+doc = "The brief delivery status of a prompt not delivered within the grace."
+value = "not-delivered"
+
+[devswarm_sup.as_brief_withheld]
+doc = "The brief delivery status of a prompt the app withheld."
+value = "withheld"
+
+[devswarm_sup.as_git_entry]
+doc = "A worktree's git entry (a file in a linked worktree)."
+value = ".git"
+
+[devswarm_sup.as_gitdir_re]
+doc = "The line of a linked worktree's `.git` file that names its git directory."
+value = '(?m)^gitdir:\s*(.+)\s*$'
+
+[devswarm_sup.as_commondir_file]
+doc = "The file in a linked worktree's git directory that names the common directory."
+value = "commondir"
+
+[devswarm_sup.as_refs_dir]
+doc = "The directory of branch refs under the common git directory."
+value = "refs/heads"
+
+[devswarm_sup.as_pr_word]
+doc = "The word that starts a finish signal."
+value = "PR"
+
+[devswarm_sup.as_draft_suffix]
+doc = "The finish signal's suffix for a draft pull request."
+value = " (draft)"
+
+[devswarm_sup.as_fail_word]
+doc = "A check status containing this word reads as failed."
+value = "fail"
+
+[devswarm_sup.as_checks_failed]
+doc = "The finish signal's suffix for failed checks."
+value = ", checks failed"
+
+[devswarm_sup.as_sid_re]
+doc = "The shape of a session id whose transcript may be read."
+value = "^[A-Za-z0-9-]+$"
+
+[devswarm_sup.as_projects_dir]
+doc = "Claude Code's transcript projects directory, relative to the home directory."
+value = ".claude/projects"
+
+[devswarm_sup.as_transcript_ext]
+doc = "The extension of a transcript file."
+value = ".jsonl"
+
+[devswarm_sup.as_cwd_re]
+doc = "The first recorded working directory in a transcript prefix (a JSON string)."
+value = '"cwd"\s*:\s*("(?:[^"\\]|\\.)*")'
+
+[devswarm_sup.as_json_ext]
+doc = "The extension of a descriptor, marker and cache file."
+value = ".json"
+
+[devswarm_sup.as_dir_workspaces]
+doc = "The registered workspaces' descriptor directory."
+value = "workspaces"
+
+[devswarm_sup.as_dir_archived]
+doc = "The archived markers directory."
+value = "archived"
+
+[devswarm_sup.as_dir_names]
+doc = "The workspace title cache directory."
+value = "names"
+
+[devswarm_sup.as_builder_re]
+doc = "The shape of a DevSwarm builder id."
+value = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+
+[devswarm_sup.as_marker_app]
+doc = "The `archivedBy` of a marker written because the app shows the workspace archived."
+value = "devswarm-app"
+
+[devswarm_sup.as_marker_deleted]
+doc = "The `archivedBy` of a marker written because the app deleted the workspace."
+value = "devswarm-app-deleted"
+
+[devswarm_sup.as_msg_archived_dir]
+doc = "Why a marker was not written: the archived directory is a link or a file."
+value = "archived path is not a real directory"
+
+[devswarm_sup.as_tmp_suffix]
+doc = "The suffix of a marker's temporary file."
+value = ".tmp"
+
+[devswarm_sup.as_native_like]
+doc = "The hash pattern of the app messages the ingest stored."
+value = "native:%"
+
+[devswarm_sup.as_proto_key]
+doc = "A branch or session name JavaScript would not store as an ordinary object key."
+value = "__proto__"
+
+[devswarm_sup.as_reason_no_store]
+doc = "The gap report's reason for a repository without a message store."
+value = "no-store"
+
+[devswarm_sup.as_reason_unreadable]
+doc = "The gap report's reason for a message store that cannot be read."
+value = "store-unreadable"
+
+[devswarm_sup.as_reason_no_db]
+doc = "The state file's reason when the app database cannot be read."
+value = "app-db-unavailable"
+
+[devswarm_sup.as_reason_disabled]
+doc = "The answer when the app sync is switched off."
+value = "app-sync-disabled"
+
+[devswarm_sup.as_state_file]
+doc = "The app sync's state file under the DevSwarm state directory."
+value = "app-state.json"
+
+[devswarm_sup.as_scheduled_dir]
+doc = "The app's scheduled-for-deletion directory, relative to the home directory."
+value = ".devswarm/scheduled-for-deletion"
+
+[devswarm_sup.as_archive_cmd]
+doc = "The command shown for a workspace archived here but still open in the app."
+value = "hivecontrol workspace archive "
+
+[devswarm_sup.as_env_dry]
+doc = "The environment variable that makes the app sync compute and write nothing."
+value = "ANTIHALL_INGEST_DRY_RUN"
+
+[devswarm_sup.as_env_dry_on]
+doc = "Its value for dry."
+value = "1"
+
+
+[devswarm_sup.as_focus_ms]
+doc = "How recent the app's last selection must be for a workspace to count as focused."
+value = 120000
+min = 1000
+max = 86400000
+unit = "ms"
+
+[devswarm_sup.as_brief_grace_ms]
+doc = "How long an undelivered initial prompt may wait before it reads as not delivered."
+value = 180000
+min = 1000
+max = 86400000
+unit = "ms"
+
+[devswarm_sup.as_retire_grace_ms]
+doc = "How old an app-written marker must be before the app showing the workspace open retires it."
+value = 600000
+min = 1000
+max = 86400000
+unit = "ms"
+
+[devswarm_sup.as_age_1h]
+doc = "The first age bucket of the message gap report."
+value = 3600000
+min = 1000
+max = 86400000
+unit = "ms"
+
+[devswarm_sup.as_age_1d]
+doc = "The second age bucket."
+value = 86400000
+min = 1000
+max = 864000000
+unit = "ms"
+
+[devswarm_sup.as_age_7d]
+doc = "The third age bucket."
+value = 604800000
+min = 1000
+max = 8640000000
+unit = "ms"
+
+[devswarm_sup.as_settle_ms]
+doc = "App messages younger than this are not yet expected in the store."
+value = 120000
+min = 0
+max = 86400000
+unit = "ms"
+
+[devswarm_sup.as_gap_cooldown_ms]
+doc = "Least time between two message gap scans."
+value = 900000
+min = 1000
+max = 86400000
+unit = "ms"
+
+[devswarm_sup.as_transcript_bytes]
+doc = "How much of a transcript's start is read to find its working directory."
+value = 65536
+min = 1024
+max = 16777216
+unit = "ms"
+
+[devswarm_sup.as_msg_cols]
+doc = "The app message fields the gap report reads, in this order: the repository, the target branch and the creation time (the field the read window [since, until) applies to)."
+value = ["repositoryId", "toBranch", "createdAt"]
+
+[devswarm_sup.as_markers_app]
+doc = "The `archivedBy` values that mark a marker as written from the app's own state (those the app showing open again may retire)."
+value = ["devswarm-app", "devswarm-app-deleted", "devswarm-ui-sync"]
+
+[devswarm_sup.as_action_mark]
+doc = "The action word of an archived marker the app sync wrote (action ledger, telemetry `cmd` h). Without any Node on the machine the engine writes markers on its own plan; with Node present it still writes only when Node's dry run names the same workspaces."
+value = "dssup-app-archived-marker"
+
+[devswarm_sup.as_action_marked]
+doc = "The outcome word of a marker written."
+value = "marked"
+
+[devswarm_sup.as_action_failed]
+doc = "The outcome word of a marker that could not be written."
+value = "failed"
+
+[devswarm_sup.as_dir_retired]
+doc = "The directory a retired stale marker is moved to (never deleted)."
+value = "archived-retired"
+
+[devswarm_sup.as_msg_retired_dir]
+doc = "Why a marker was not retired: the retired directory is a link or a file."
+value = "retired dir is not a real directory"
+
+[devswarm_sup.as_why_lock_busy]
+doc = "Why a stale marker was left: another actor holds the workspace's lock (tried again next sweep)."
+value = "lock-busy"
+
+[devswarm_sup.as_why_restore_failed]
+doc = "Why a stale marker was left: the descriptor or registry row could not be restored first. Placeholder: {error}."
+value = "restore-failed: {error}"
+
+[devswarm_sup.as_why_retired_exists]
+doc = "Why a stale marker was left: the retired file for this id and second already exists (never overwritten)."
+value = "retired-exists"
+
+[devswarm_sup.as_retired_raw]
+doc = "The field that carries the marker's bytes when they are not a JSON object."
+value = "raw"
+
+[devswarm_sup.as_retired_field]
+doc = "The field a retired marker gets, holding the retire record."
+value = "retired"
+
+[devswarm_sup.as_retired_at]
+doc = "The retire record's time field (epoch ms)."
+value = "at"
+
+[devswarm_sup.as_retired_by]
+doc = "The retire record's actor field."
+value = "by"
+
+[devswarm_sup.as_retired_reason]
+doc = "The retire record's reason field."
+value = "reason"
+
+[devswarm_sup.as_retired_builder]
+doc = "The retire record's app builder id field."
+value = "builderId"
+
+[devswarm_sup.as_retired_restored]
+doc = "The retire record's field saying the workspace was restored to active."
+value = "restored"
+
+[devswarm_sup.as_retired_by_value]
+doc = "Who retired the marker (the retire record's actor)."
+value = "devswarm-app-sync"
+
+[devswarm_sup.as_retired_reason_value]
+doc = "Why the marker was retired (the retire record's reason)."
+value = "open in the DevSwarm app (isActive=1, isHidden=0); workspace restored to active"
+
+[devswarm_sup.as_action_retire]
+doc = "The action word of a stale marker retire (action ledger)."
+value = "dssup-app-retire-marker"
+
+[devswarm_sup.as_action_retired]
+doc = "The outcome word of a marker retired."
+value = "retired"
+
+[devswarm_sup.as_action_left]
+doc = "The outcome word of a marker left in place (the reason is in the ledger row)."
+value = "left"
+
+
+# ---- the deferred stage, native (src/dssup/deferred.rs) --------------------------------------------------------------------------
+
+[devswarm_sup.ds_stages]
+doc = "The deferred post-update stages, in rotation order (Node: DEFERRED_SWEEP_STAGES)."
+value = ["fold-all-stores", "heal-orphan-partitions", "fold-archived-rows", "heal-registry-rows"]
+
+[devswarm_sup.ds_stage_keys]
+doc = "For the stages whose marker lives in the update sweep state: the key of the stage's entry there."
+value = { fold-all-stores = "foldAllStores", heal-orphan-partitions = "healOrphanPartitions", heal-registry-rows = "healRegistry" }
+
+[devswarm_sup.ds_state_file]
+doc = "The rotation cursor under the DevSwarm state directory (Node's deferred-sweep-state.json)."
+value = "deferred-sweep-state.json"
+
+[devswarm_sup.ds_cursor_key]
+doc = "The cursor file's key: the index of the stage taken next."
+value = "nextStageIndex"
+
+[devswarm_sup.ds_update_state]
+doc = "The update sweep state, relative to the home directory (migrations.js update-sweep-state.json)."
+value = ".anti-hall/update-sweep-state.json"
+
+[devswarm_sup.ds_pending_version]
+doc = "The key of a stage entry that names the version a deferred pass is pending for."
+value = "pendingVersion"
+
+[devswarm_sup.ds_pending_hashes]
+doc = "The key of a stage entry that lists the stores still to do."
+value = "pendingHashes"
+
+[devswarm_sup.ds_resume_file]
+doc = "The archived-row fold's resume marker under the DevSwarm state directory."
+value = "fold-archived-resume.json"
+
+[devswarm_sup.ds_family_file]
+doc = "The archived-row fold's family resume marker under the DevSwarm state directory."
+value = "fold-archived-family-resume.json"
+
+[devswarm_sup.ds_buckets_key]
+doc = "The key of the resume marker that maps each store bucket to its archived ids still to do."
+value = "buckets"
+
+[devswarm_sup.ds_ids_key]
+doc = "The key of the family resume marker that lists the ids still to do."
+value = "ids"
+
+[devswarm_sup.ds_reason_no_marker]
+doc = "The answer of a tick whose stage has nothing deferred."
+value = "no-marker"
+
+# ---- who runs the sweep tail (reconcile port) ----------------------------------------------------------------------------------
+
+# ---- the per-workspace tail of the verdicts duty (src/dssup/tail.rs) -------------------------------------------------------------
+
+[devswarm_sup.tl_ask_dir]
+doc = "The directory, under the DevSwarm state directory, holding the blocker label's per-workspace ask state."
+value = "blocker-label-ask"
+
+[devswarm_sup.tl_reask_default_sec]
+doc = "The blocker label's re-ask interval when the setting is not a positive number."
+value = 21600
+min = 60
+max = 8640000
+unit = "s"
+
+[devswarm_sup.tl_set_reask_sec]
+doc = "Seconds a blocker label decision is not asked or logged again while its input (workspace, kind, time) is unchanged. Node: devswarm.supervisorBlockerLabelReaskSec."
+value = { section = "devswarm", key = "supervisorBlockerLabelReaskSec", env = "ANTIHALL_DEVSWARM_SUPERVISOR_BLOCKER_LABEL_REASK_SEC", option = "devswarm_supervisor_blocker_label_reask_sec", default = 21600, min = 60 }
+
+[devswarm_sup.tl_integration]
+doc = "The Jev integration id of the blocker label."
+value = "supervisorBlockerLabel"
+
+[devswarm_sup.tl_kind_blocker]
+doc = "The triage kind that reads as a blocker."
+value = "blocker"
+
+[devswarm_sup.tl_kind_question]
+doc = "The triage kind that reads as a question the Primary has not answered."
+value = "question-needs-answer"
+
+[devswarm_sup.tl_label_wedged]
+doc = "The blocker label of a blocker."
+value = "wedged"
+
+[devswarm_sup.tl_label_waiting]
+doc = "The blocker label of an unanswered question."
+value = "waiting-on-parent"
+
+[devswarm_sup.tl_changed]
+doc = "The decision row's direction word for an advisory label."
+value = "changed"
+
+[devswarm_sup.tl_backend_cache]
+doc = "The decision row's backend and cost source of a label re-read from the triage cache."
+value = "cache"
+
+[devswarm_sup.tl_derived_from]
+doc = "The decision row's `derivedFrom` of the blocker label: it re-reads the triage label, it is not an independent Jev decision."
+value = "triage"
+
+[devswarm_sup.tl_project_unknown]
+doc = "The decision row's project when the working directory has no name."
+value = "unknown"
+
+[devswarm_sup.tl_usage_dir]
+doc = "The directory, under the DevSwarm state directory, holding the per-plan token-usage state."
+value = "token-usage"
+
+[devswarm_sup.tl_usage_read_max]
+doc = "Most bytes of a child's transcript read in one pass (the rest is read on the next)."
+value = 8388608
+min = 4096
+max = 1073741824
+unit = "bytes"
+
+[devswarm_sup.tl_usage_seen_keep]
+doc = "How many assistant message ids are remembered, so a message written as several transcript entries counts once."
+value = 32
+min = 1
+max = 10000
+
+[devswarm_sup.tl_usage_marker]
+doc = "The text a transcript line must hold to be parsed as a usage record."
+value = '"usage"'
+
+[devswarm_sup.tl_assistant]
+doc = "The transcript entry type that carries token usage."
+value = "assistant"
+
+[devswarm_sup.tl_step_done]
+doc = "The status of a finished plan step."
+value = "done"
+
+[devswarm_sup.tl_status_nudged]
+doc = "The verdict status of a workspace that has been nudged."
+value = "nudged"
+
+[devswarm_sup.tl_status_escalated]
+doc = "The verdict status of a workspace that has been escalated."
+value = "escalated"
+
+[devswarm_sup.tl_reason_idle]
+doc = "The start of the idle signal's reason (followed by how long)."
+value = "idle "
+
+[devswarm_sup.tl_reason_stall]
+doc = "The start of the stall signal's reason (followed by how long)."
+value = "no step progress "
+
+[devswarm_sup.tl_reason_burn]
+doc = "The burn signal's reason. Placeholders: {used} (tokens, abbreviated) and {step}."
+value = "used {used} tokens since step {step} last moved"
+
+[devswarm_sup.tl_reason_off_scope]
+doc = "The start of the off-scope signal's reason (followed by the first files)."
+value = "off-scope "
+
+[devswarm_sup.tl_reason_more]
+doc = "Added to the off-scope reason when more files are outside than are listed. Placeholder: {n}."
+value = " (+{n} more)"
+
+[devswarm_sup.tl_files_shown]
+doc = "How many off-scope files the signal's reason names."
+value = 5
+min = 1
+max = 100
+
+[devswarm_sup.tl_files_kept]
+doc = "How many off-scope files the signal keeps in the stray state."
+value = 50
+min = 1
+max = 1000
+
+[devswarm_sup.tl_default_base]
+doc = "The base the off-scope check compares a child's commits to when its plan names none."
+value = "origin/HEAD"
+
+[devswarm_sup.tl_diff_unknown]
+doc = "The reason the ready check gives when it could not read the diff (the off-scope check then says nothing)."
+value = "diff-unknown"
+
+[devswarm_sup.tl_stray_dir]
+doc = "The directory, under the DevSwarm state directory, holding the straying state per plan (the parent Stop gate reads it)."
+value = "stray"
+
+[devswarm_sup.tl_warned_keep]
+doc = "How many warned signal episodes the stray state keeps per plan (the oldest are dropped first)."
+value = 100
+min = 1
+max = 100000
+
+[devswarm_sup.tl_ev_tokens]
+doc = "The supervision log event written when a plan step's token period closes."
+value = "tokens"
+
+[devswarm_sup.tl_ev_warn]
+doc = "The supervision log event written when a straying warning is issued."
+value = "warn"
+
+[devswarm_sup.tl_alert_component]
+doc = "The component of the central-log alert for a straying warning."
+value = "devswarm-supervisor"
+
+[devswarm_sup.tl_alert_op]
+doc = "The operation of the straying alert."
+value = "straying"
+
+[devswarm_sup.tl_alert_level]
+doc = "The level of the straying alert."
+value = "warn"
+
+[devswarm_sup.tl_alert_msg]
+doc = "The text of the straying alert."
+value = "DEVSWARM STRAYING"
+
+[devswarm_sup.tl_alert_kind]
+doc = "The stable alert kind of a straying warning (the workspace id rides in the details, never in the kind)."
+value = "devswarm-straying"
+
+[devswarm_sup.tl_set_plan_tracking]
+doc = "Whether step plans are tracked, and with them the straying signals. Node: devswarm.planTracking."
+value = { section = "devswarm", key = "planTracking", env = "ANTIHALL_DEVSWARM_PLAN_TRACKING", option = "devswarm_plan_tracking", default = true }
+
+[devswarm_sup.tl_set_burn_warn]
+doc = "Weighted tokens a child may spend since its last step progress before the burn signal (0 turns it off). Node: devswarm.burnTokensWarn."
+value = { section = "devswarm", key = "burnTokensWarn", env = "ANTIHALL_DEVSWARM_BURN_TOKENS_WARN", option = "devswarm_burn_tokens_warn", default = 2000000, min = 0 }
+
+[devswarm_sup.tl_set_burn_cache_pct]
+doc = "How much a cached-input read counts toward the burn, in percent of a fresh input token. Node: devswarm.burnCacheReadPct."
+value = { section = "devswarm", key = "burnCacheReadPct", env = "ANTIHALL_DEVSWARM_BURN_CACHE_READ_PCT", option = "devswarm_burn_cache_read_pct", default = 10, min = 0, max = 100 }
+
+[devswarm_sup.tl_set_dormant_ms]
+doc = "How long a workspace whose session transcript resolves may stay silent before the stray signals treat it as dormant. Node: devswarm.dormantMs."
+value = { section = "devswarm", key = "dormantMs", env = "ANTIHALL_DEVSWARM_DORMANT_MS", default = 1800000 }
+
+[devswarm_sup.tl_dormant_default_ms]
+doc = "The dormancy window when the setting is not a positive number."
+value = 1800000
+min = 1000
+max = 8640000000
+unit = "ms"
+
+[devswarm_sup.tl_env_idle_ms]
+doc = "The environment variable that sets the wide idle window of a workspace whose transcript does not resolve."
+value = "ANTIHALL_DEVSWARM_IDLE_MS"
+
+[devswarm_sup.tl_idle_default_ms]
+doc = "The wide idle window when the variable above is absent, not a number or not positive."
+value = 21600000
+min = 1000
+max = 8640000000
+unit = "ms"
+
+[devswarm_sup.tl_ms_per_minute]
+doc = "Milliseconds in a minute (the stall window is configured in minutes)."
+value = 60000
+min = 1
+max = 1000000
+
+[devswarm_sup.tl_ready_args]
+doc = "The arguments of the read-only ready check that lists a child's files outside its plan's scope. Placeholders: {base} (the plan's base) and {allow} (the scope globs and extras, comma separated)."
+value = ["ready-check", "HEAD", "--base", "{base}", "--allow", "{allow}"]
+
+[devswarm_sup.tl_digest_len]
+doc = "How many hex digits of the SHA-1 of the off-scope file list name an off-scope episode."
+value = 10
+min = 4
+max = 40
+
+[devswarm_sup.sl_day_start]
+doc = "The time of day appended to a UTC day (YYYY-MM-DD) to read the day's first instant when a supervision roll-up is written."
+value = "T00:00:00Z"
+
+[devswarm_sup.jv_state_dir]
+doc = "The directory under the DevSwarm root that keeps, per plan, when each supervision Jev question was last asked and which answer was counted."
+value = "supervision-jev"
+
+[devswarm_sup.jv_on_brief]
+doc = "The off-scope question `devswarmOnBrief`: is the work outside the scope off the child's brief. `cap` limits the scrubbed state in characters; `state` is its template ({step} {scope} {summaries} {commits} {files}); `note_true` / `note_false` are the verdicts attached to the warning for each answer; `min_pct` is the floor of the confidence threshold in percent (0 = the configured threshold alone)."
+value = { id = "devswarmOnBrief", cap = 1500, min_pct = 0, instructions = "A child workspace was given a step plan and a file scope. Is the work described below OFF its brief (not needed for any of its steps)?", when_true = "off the brief", when_false = "on the brief (needed for its steps)", state = "{step}\nscope: {scope}\nrecent summaries: {summaries}\nrecent commits: {commits}\nfiles outside scope: {files}", note_true = "off-brief", note_false = "on-brief" }
+
+[devswarm_sup.jv_extra]
+doc = "The off-scope question `devswarmExtraSanctioned`: did the user ask for the extra work (as `jv_on_brief`; the state template takes {prompts} and {files})."
+value = { id = "devswarmExtraSanctioned", cap = 1000, min_pct = 90, instructions = "A child workspace changed files outside its assigned scope. Given the user prompts it received, is this extra work UNSANCTIONED (the user did not ask for it)?", when_true = "unsanctioned: the user did not ask for it", when_false = "the user asked for this work", state = "user prompts: {prompts}\nfiles outside scope: {files}", note_true = "not requested by the user", note_false = "the user asked for this" }
+
+[devswarm_sup.jv_step_line]
+doc = "The current step as the on-brief question shows it. {n} {done} {total} {text} {blocked}."
+value = "latest touched step {n} ({done}/{total} done): {text}{blocked}"
+
+[devswarm_sup.jv_blocked]
+doc = "Appended to the step line when the current step is blocked."
+value = " (blocked)"
+
+[devswarm_sup.jv_join_list]
+doc = "The separator of the scope globs and the off-scope files in the question."
+value = ", "
+
+[devswarm_sup.jv_join_item]
+doc = "The separator of the summaries, commit subjects and user prompts in the question."
+value = " | "
+
+[devswarm_sup.jv_ellipsis]
+doc = "The mark that ends a question text cut at its limit."
+value = "…"
+
+[devswarm_sup.jv_files_shown]
+doc = "How many off-scope files go into a question."
+value = 20
+min = 1
+max = 1000
+
+[devswarm_sup.jv_summaries_key]
+doc = "The plan field that holds the child's step summaries, and the field of each that holds its text."
+value = ["summaries", "text"]
+
+[devswarm_sup.jv_scope_key]
+doc = "The plan field that holds the scope globs."
+value = "scope_globs"
+
+[devswarm_sup.jv_git_bin]
+doc = "The executable that lists a child's recent commits."
+value = "git"
+
+[devswarm_sup.jv_git_args]
+doc = "The arguments that list the subjects of a child's last commits, each followed by its files. {wt} is the worktree; the subject starts after a 0x01 mark."
+value = ["-C", "{wt}", "log", "-10", "--format=%x01%s", "--name-only"]
+
+[devswarm_sup.jv_git_mark]
+doc = "The mark in the commit listing that starts each commit."
+value = "\u0001"
+
+[devswarm_sup.jv_git_timeout_ms]
+doc = "The longest the commit listing may take."
+value = 3000
+min = 100
+max = 60000
+
+[devswarm_sup.jv_commits_max]
+doc = "How many commit subjects go into the on-brief question."
+value = 5
+min = 1
+max = 50
+
+[devswarm_sup.jv_prompts_read_max]
+doc = "How many bytes from the end of the child's transcript are read for the user's prompts."
+value = 262144
+min = 1024
+max = 16777216
+
+[devswarm_sup.jv_prompts_keep]
+doc = "How many of the child's last user prompts go into the question."
+value = 3
+min = 1
+max = 20
+
+[devswarm_sup.jv_prompt_cap]
+doc = "The most characters of one user prompt in the question."
+value = 400
+min = 10
+max = 5000
+
+[devswarm_sup.jv_prompt_marker]
+doc = "A transcript line is looked at as a prompt only when it holds this text."
+value = "\"user\""
+
+[devswarm_sup.jv_prompt_skip_re]
+doc = "A user message that starts like this (after trimming) is the harness speaking, not a prompt."
+value = "^<(command|local-command|task-notification|system-reminder)"
+
+[devswarm_sup.jv_trig_keep]
+doc = "How many trigger marks a plan's Jev state keeps per question before the oldest is dropped."
+value = 20
+min = 2
+max = 1000
+
+[devswarm_sup.jv_ev_answer]
+doc = "The supervision log event written once per cached answer the supervisor first reads."
+value = "jev"
+
+[devswarm_sup.jv_ev_trigger]
+doc = "The supervision log event written once per trigger of a question."
+value = "jev-trigger"
+
+[devswarm_sup.jv_outcome_seen]
+doc = "The trigger outcome: the question's precondition held."
+value = "seen"
+
+[devswarm_sup.jv_outcome_skipped]
+doc = "The trigger outcome: the precondition held but nothing was asked."
+value = "skipped"
+
+[devswarm_sup.jv_skip_reason]
+doc = "Why nothing was asked: the question's mode is off, or Jev is disabled."
+value = "mode-off-or-jev-disabled"
+
+[devswarm_sup.jv_default_trigger]
+doc = "The trigger key of an off-scope signal that has neither a key nor a step."
+value = "off-scope"
+
+[metric.dssup_appdb_date_unread]
+doc = "Dates read from the DevSwarm app database that are a form Date.parse accepts but the engine does not reproduce: that stamp counts as absent (the row is otherwise read in full)."
+value = { kind = "counter", unit = "dates", labels = [] }
+
+[devswarm_sup.as_js_null]
+doc = "JavaScript's String(null), the text of a descriptor's null id."
+value = "null"
+
+[devswarm_sup.as_js_object]
+doc = "JavaScript's String({}), the text of an object where an id or path is expected."
+value = "[object Object]"
+
+[devswarm_sup.as_collate_order]
+doc = "The order in which ICU's root collation (Intl.Collator, the default of localeCompare) ranks the ASCII characters that are not letters: space, punctuation and symbols, then digits, then letters (case-folded here; at the same letter lower case sorts before upper)."
+value = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789abcdefghijklmnopqrstuvwxyz"
+
+[devswarm_sup.as_err_reduce_undefined]
+doc = "The error of the gap total when the kept gaps carry no repos (TypeError text of JavaScript)."
+value = "Cannot read properties of undefined (reading 'reduce')"
+
+[devswarm_sup.as_err_reduce_null]
+doc = "The error of the gap total when the kept gaps' repos is null."
+value = "Cannot read properties of null (reading 'reduce')"
+
+[devswarm_sup.as_err_reduce_fn]
+doc = "The error of the gap total when the kept gaps' repos is no array."
+value = "gaps.repos.reduce is not a function"
+
+[devswarm_sup.as_err_read_gap_null]
+doc = "The error of the gap total when a kept repos row is null."
+value = "Cannot read properties of null (reading 'gap')"
+devswarm_wire.toml	30094	9072354b7767c8a66382e5ec3ace61f6d281761ba7efbed045410ec72e417927
+# ah-engine shipped defaults for the DevSwarm wiring (lane dswire, `src/dswire`): the daemon thread that keeps the realtime state
+# live from file events, the triggers of the DevSwarm actions, the consumers (advisory, statusline line, Jev dirty flags), the
+# per-action cutover switch and the role matrix of the owner verbs. Format: see the header of engine.toml. Every key can be
+# overridden in the `devswarm_wire` / `devswarm_rt` sections of settings.json.
+
+# ---- cutover: who runs each action ------------------------------------------------------------------------------------------
+# `engine` (the default for auto-archive, owner 2026-10-08: the engine is always live) runs the action in the daemon; poke and escalate default to `node`.
+# `node` leaves it to the Node supervisor (the engine stands down and counts it). `off` runs it nowhere. `auto` (poke and escalate)
+# is `engine` when devswarm_sup.mode is `engine`, else `node`. When the engine owns an action the Node supervisor job must be off
+# (see docs/AH-ENGINE.md, "DevSwarm supervisor cutover"); the double-run guard holds poke and escalate back while it is not.
+
+[devswarm_rt."act.auto_archive.executor"]
+doc = "Who runs the automatic archive of finished workspaces: engine | node | off. The engine honours the Node setting devswarm.autoArchive.{mode,idleMin,maxPerSweep,ignorePings} unchanged. With `engine` the Node supervisor's autoArchive must be switched off for the same machine (ANTIHALL_DEVSWARM_AUTO_ARCHIVE_MODE=off in the supervisor job's environment); the durable auto-archived.json still stops either side from repeating an archive at one HEAD."
+value = "engine"
+
+[devswarm_rt."act.poke.executor"]
+doc = "Who pokes a stale workspace that opted in (its descriptor's nudgeCommand, never run: the poke is devswarm_act.argv_poke): auto | engine | node | off. Default auto: the engine once devswarm_sup.mode is `engine` (the engine owns every supervisor duty and the Node supervisor job is off), otherwise node. An explicit `engine` while the Node supervisor still runs is held back by the double-run guard (devswarm_sup.guard_ms)."
+value = "auto"
+
+[devswarm_rt."act.escalate.executor"]
+doc = "Who escalates a stale workspace once its pokes are used up (the verdict and the one-time notice to the parent; no command is run, a descriptor's escalateCommand never): auto | engine | node | off. Same default and guard as poke."
+value = "auto"
+
+[devswarm_wire.executor_auto]
+doc = "The executor word that follows devswarm_sup.mode (poke and escalate only; auto-archive has no auto word)."
+value = "auto"
+
+[devswarm_wire.executor_words]
+doc = "The words of the executor settings, in the order engine, node, off. Anything else reads as node (the engine stands down)."
+value = ["engine", "node", "off"]
+
+[devswarm_wire.act_kinds]
+doc = "The automatic action kinds that have an executor switch, in the order auto_archive, poke, escalate (the key segment under devswarm_rt.act)."
+value = ["auto_archive", "poke", "escalate"]
+
+# ---- the daemon thread ------------------------------------------------------------------------------------------------------
+
+[devswarm_wire.wait_ms]
+doc = "The longest the DevSwarm thread sleeps. It sleeps until the next thing is due (a file event, a deferred reconcile, a store poll, a gate deadline, an action or stall deadline), and never longer than this, so the daemon's drain and a change of devswarm_rt.mode are noticed within it."
+value = 2000
+min = 10
+max = 60000
+unit = "ms"
+
+[devswarm_wire.min_sleep_ms]
+doc = "The shortest sleep of the DevSwarm thread: a deadline that is already due is handled at once, but never busy-waits."
+value = 10
+min = 1
+max = 1000
+unit = "ms"
+
+[devswarm_wire.store_poll_ms]
+doc = "How often the held connection of each active mesh store, and of the app database, is asked `PRAGMA data_version` (it changes when another process commits). This replaces watching the SQLite files, which a reader's own open touches."
+value = 500
+min = 50
+max = 60000
+unit = "ms"
+
+[devswarm_wire.transcript_min_interval_ms]
+doc = "The least time between two reactions to one workspace's transcript growing (a Jev sweep mark and a stuck re-check). The gate only stats the transcript files (inode, size): growth inside the interval is acted on once, when the interval ends."
+value = 5000
+min = 0
+max = 3600000
+unit = "ms"
+
+[devswarm_wire.jev_dirty_flush_ms]
+doc = "How often the in-memory Jev dirty queue is written to its file when it changed (it is also written when the thread stops). A crash loses at most this much of queue changes; the scheduled sweep still covers every workspace."
+value = 5000
+min = 100
+max = 600000
+unit = "ms"
+
+[devswarm_wire.events_recheck_ms]
+doc = "How long the event-driven auto-archive waits before looking at its dirty workspaces again when it cannot act (the event trigger is off or the engine is not the executor)."
+value = 30000
+min = 1000
+max = 3600000
+unit = "ms"
+
+[devswarm_wire.reconcile_min_gap_ms]
+doc = "The least time between two reconciles the file events ask for. Changes inside the gap are folded into one reconcile at its end (none is lost), so a burst of changes, or a source that changes all the time, costs at most one reconcile per gap. 0 reconciles on every batch."
+value = 1000
+min = 0
+max = 600000
+unit = "ms"
+
+[devswarm_wire.periodic_full_sweep_ms]
+doc = "The longest the periodic reconcile goes without a full action sweep (every workspace's git facts, the mistake scan, the nag pass). In between it sweeps in full only when the reconcile saw a change in the DevSwarm state; edges are acted on through the event path either way."
+value = 300000
+min = 0
+max = 86400000
+unit = "ms"
+
+[devswarm_wire.act_min_gap_ms]
+doc = "The least time between two action sweeps (auto-archive, poke/escalate). An event burst triggers at most one sweep per gap; the periodic reconcile always triggers one."
+value = 5000
+min = 0
+max = 3600000
+unit = "ms"
+
+[devswarm_wire.act_edge_kinds]
+doc = "The kinds of state change that trigger an action sweep right away (the others wait for the periodic reconcile)."
+value = ["lifecycle", "activity", "pr", "unread"]
+
+[devswarm_wire.git_timeout_ms]
+doc = "Time limit of each git call that reads a workspace's facts (HEAD, status, merge proof). A call over the limit is killed and the fact counts as not proven."
+value = 4000
+min = 100
+max = 600000
+unit = "ms"
+
+[devswarm_wire.git_bin]
+doc = "The git executable the fact readers run."
+value = "git"
+
+[devswarm_wire.git_commondir_file]
+doc = "The file in a linked worktree's git directory that names the repository's common directory (where the refs and packed-refs live)."
+value = "commondir"
+
+[devswarm_wire.git_cache_exit_codes]
+doc = "The exit statuses of `git status` and `git rev-parse HEAD` that are an answer worth remembering; any other (a locked index, a missing repository) is asked again at the next call."
+value = ["0"]
+
+[devswarm_wire.git_cache_proof_exit_codes]
+doc = "The exit statuses of the merge and pushed proofs that are an answer worth remembering: 0, and 1 (`git merge-base --is-ancestor` answers a proven 'not merged' with it); any other is asked again at the next call."
+value = ["0", "1"]
+
+[devswarm_wire.git_cache_max_entries]
+doc = "Most git answers remembered at once (workspace x call); past it the memory is cleared and refilled by the next reconcile."
+value = 4096
+min = 16
+max = 1000000
+
+[devswarm_wire.git_cache_status_wt]
+doc = "Paths in the worktree whose change makes a remembered `git status` stale ('.' is the top directory: a file added or removed there). Edits to tracked files are caught by the age limits below, since they move no git file until staged."
+value = ["."]
+
+[devswarm_wire.git_cache_status_gitdir]
+doc = "Files of the worktree's git directory whose change makes a remembered `git status` stale (staging writes the index; a commit or checkout moves HEAD and appends to its reflog)."
+value = ["index", "HEAD", "logs/HEAD"]
+
+[devswarm_wire.git_cache_status_common]
+doc = "Files of the repository's common directory whose change makes a remembered `git status` stale."
+value = []
+
+[devswarm_wire.git_cache_status_max_ms]
+doc = "The longest a remembered CLEAN `git status` is kept while its files are unchanged. A clean tree turns dirty by an edit that moves no git file, so this is the staleness bound of the clean answer."
+value = 120000
+min = 1000
+max = 86400000
+unit = "ms"
+
+[devswarm_wire.git_cache_status_dirty_max_ms]
+doc = "The longest a remembered DIRTY `git status` is kept while its files are unchanged. A dirty tree turns clean only by staging, a commit or a checkout, each of which moves a signature file, so this is a safety net and the answer errs towards 'not clean'."
+value = 600000
+min = 1000
+max = 86400000
+unit = "ms"
+
+[devswarm_wire.git_cache_ref_wt]
+doc = "Paths in the worktree whose change makes a remembered HEAD stale."
+value = []
+
+[devswarm_wire.git_cache_ref_gitdir]
+doc = "Files of the worktree's git directory whose change makes a remembered HEAD stale."
+value = ["HEAD", "logs/HEAD"]
+
+[devswarm_wire.git_cache_ref_common]
+doc = "Files of the repository's common directory whose change makes a remembered HEAD stale."
+value = []
+
+[devswarm_wire.git_cache_ref_max_ms]
+doc = "The longest a remembered HEAD is kept while its files are unchanged (a safety net for a repository that keeps no reflog)."
+value = 600000
+min = 1000
+max = 86400000
+unit = "ms"
+
+[devswarm_wire.git_cache_proof_wt]
+doc = "Paths in the worktree whose change makes a remembered merge or pushed proof stale."
+value = []
+
+[devswarm_wire.git_cache_proof_gitdir]
+doc = "Files of the worktree's git directory whose change makes a remembered merge or pushed proof stale."
+value = ["HEAD", "logs/HEAD"]
+
+[devswarm_wire.git_cache_proof_common]
+doc = "Files of the repository's common directory whose change makes a remembered merge or pushed proof stale (a fetch moves the remote branches; the top directory of a remote catches a ref written in it)."
+value = ["packed-refs", "refs/remotes/origin", "refs/remotes/origin/HEAD"]
+
+[devswarm_wire.git_cache_proof_max_ms]
+doc = "The longest a remembered merge or pushed proof is kept while its files are unchanged (a remote branch in a sub-directory moves no signature file; a later merge is then seen at most this late)."
+value = 300000
+min = 1000
+max = 86400000
+unit = "ms"
+
+[devswarm_wire.watch_state_dirs]
+doc = "Directories under the DevSwarm state directory whose changes are hints for a reconcile (each key is a mesh_write.* setting that names the directory)."
+value = ["mesh_write.dir_heartbeats", "mesh_write.dir_plans", "mesh_write.dir_workspaces", "mesh_write.dir_summaries", "mesh_write.dir_archived"]
+
+[devswarm_wire.state_ignore_prefixes]
+doc = "File-name prefixes in the watched state directories that are not hints for a reconcile (each key is a setting that names the prefix). The ingest daemons' heartbeats (ingest-*.json, written every ~2 s) are never a reconcile input; without this they drove most reconciles."
+value = ["mesh_write.ingest_beat_prefix"]
+
+[devswarm_wire.state_ignore_contains]
+doc = "Name fragments in the watched state directories that are not hints for a reconcile (each key is a setting that names the fragment). A writer stages a file as `<name>.json.tmp.<pid>` and renames it; the rename is the event, the staged name is noise (Node's heartbeat and plan writers made several hints per write)."
+value = ["mesh_write.tmp_suffix"]
+
+[devswarm_wire.beat_dir_key]
+doc = "The mesh_write.* setting that names the heartbeats directory, whose files are workspace heartbeats: the beat of a workspace the state calls working is not a hint to reconcile (see devswarm_rt.stall_ms: the deadline check re-reads it when the silence clock runs out); every other beat is."
+value = "mesh_write.dir_heartbeats"
+
+[devswarm_wire.watch_git_names]
+doc = "Files of a worktree's git directory whose change means a commit or a checkout happened (a Jev hint for that workspace)."
+value = ["HEAD", "index", "ORIG_HEAD", "FETCH_HEAD"]
+
+[devswarm_wire.git_dir_file]
+doc = "The file a linked worktree has in place of a .git directory, and the prefix of its one line."
+value = { file = ".git", prefix = "gitdir:" }
+
+[devswarm_wire.transcript_dir]
+doc = "Where Claude Code keeps session transcripts, relative to the home directory; a worktree's directory is its path with the characters in transcript_encode replaced by '-'."
+value = ".claude/projects"
+
+[devswarm_wire.transcript_encode]
+doc = "The characters of a worktree path replaced by '-' to name its transcript directory."
+value = "/\\:."
+
+[devswarm_wire.transcript_ext]
+doc = "The extension of a session transcript file."
+value = ".jsonl"
+
+# ---- consumers --------------------------------------------------------------------------------------------------------------
+
+[devswarm_wire.idle_tail_bytes]
+doc = "How much of the end of a candidate's transcript the idle check reads."
+value = 2097152
+unit = "bytes"
+
+[devswarm_wire.idle_background_marker]
+doc = "Text in a transcript's tail that shows the child launched background work; the idle check then holds the workspace, because Node waits for that work to report."
+value = "\"run_in_background\":true"
+
+[devswarm_wire.idle_type_assistant]
+doc = "The transcript entry type of the model's turn."
+value = "assistant"
+
+[devswarm_wire.idle_type_user]
+doc = "The transcript entry type of a prompt or a tool result."
+value = "user"
+
+[devswarm_wire.idle_stop_pointer]
+doc = "Where an assistant entry records why it stopped."
+value = "/message/stop_reason"
+
+[devswarm_wire.idle_stop_end_turn]
+doc = "The stop reason of an assistant entry that finished its turn."
+value = "end_turn"
+
+[devswarm_wire.msg_idle_uncertain]
+doc = "The log line when an auto-archive candidate is held because its idleness cannot be proven. {id}."
+value = "auto-archive candidate {id} held: idle uncertain"
+
+[devswarm_wire.advisory_enabled]
+doc = "Inject a one-paragraph note of the DevSwarm workspace changes a session has not seen yet (the `devswarm-rt-advisory` hook check). Off turns the injection off; the state is still kept."
+value = true
+
+[devswarm_wire.advisory_max_chars]
+doc = "Most characters of one advisory; older changes are summarised as a count when it would be longer."
+value = 600
+min = 80
+max = 8000
+
+[devswarm_wire.advisory_max_edges]
+doc = "Most changes listed by name in one advisory."
+value = 8
+min = 1
+max = 100
+
+[devswarm_wire.advisory_kinds]
+doc = "The kinds of change an advisory mentions (lifecycle, paused, activity, unread, plan_step, pr, checks)."
+value = ["lifecycle", "paused", "activity", "pr", "checks"]
+
+[devswarm_wire.advisory_dir]
+doc = "The directory (under the engine state directory) holding, per session, the newest change generation that session was told about."
+value = "rt-advisory"
+
+[devswarm_wire.advisory_session_max]
+doc = "Longest session id (characters) used as a file name; a longer or unsafe id gets no advisory."
+value = 128
+min = 8
+max = 255
+
+[devswarm_wire.advisory_prune_ms]
+doc = "A session's seen-generation file untouched for this long is removed when the next advisory is written."
+value = 604800000
+min = 60000
+unit = "ms"
+
+[devswarm_wire.msg_advisory]
+doc = "The advisory text. {changes} is the list of changes, {more} the note about changes left out, {generation} the state generation."
+value = "DevSwarm: {changes}{more} (state generation {generation})"
+
+[devswarm_wire.msg_edge]
+doc = "One change in an advisory. {ws} the workspace label or id, {kind} what changed, {from} and {to} the old and new value."
+value = "{ws} {kind} {from} -> {to}"
+
+[devswarm_wire.msg_edge_new]
+doc = "One change whose old value is empty (a workspace appeared, a PR was linked)."
+value = "{ws} {kind} {to}"
+
+[devswarm_wire.msg_more]
+doc = "The note appended when changes were left out. {n} is how many."
+value = "; and {n} more"
+
+[devswarm_wire.msg_separator]
+doc = "Between two changes in an advisory."
+value = "; "
+
+[devswarm_wire.msg_line]
+doc = "The statusline segment. {active} workspaces in progress, {stuck} stuck, {unread} unread mail, {gen} state generation."
+value = "ws {active} active, {stuck} stuck, {unread} unread"
+
+[devswarm_wire.msg_line_stale]
+doc = "The statusline segment when the app database could not be read (the state is unknown, not empty)."
+value = "ws state unknown"
+
+[devswarm_wire.jev_dirty_kinds]
+doc = "The kinds of state change that mark a workspace's Jev data dirty and queue a sweep of just that workspace."
+value = ["plan_step", "activity", "pr", "checks"]
+
+[devswarm_wire.jev_dirty_file]
+doc = "The file (under the engine state directory) the in-memory queue of workspaces whose Jev sweep is queued is saved to (every devswarm_wire.jev_dirty_flush_ms when it changed, and at shutdown), so a restart does not lose the queue."
+value = "rt-jev-dirty.json"
+
+[devswarm_wire.jev_dirty_cap]
+doc = "Most workspaces held in the Jev dirty queue; past it the oldest entries are dropped (the slow scheduled sweep still covers them)."
+value = 256
+min = 1
+max = 100000
+
+# ---- owner verbs and roles --------------------------------------------------------------------------------------------------
+
+[devswarm_wire.owner_verbs]
+doc = "The `ah-engine devswarm <verb>` verbs and what each does: status, line, advisory, supervisor, ingest and ledger (the action audit: per-feature counts, success rate, refusals by reason, mistake rate, in-doubt keys, witness agreement) read the state; archive, plan-prune and prune act at the owner's request; recover is always refused (the engine never kills or resumes a session: the on-demand kill is Node's recovery code); wake-watch runs the idle-wake Monitor until the session ends. `create` and `merge` are ah-engine mesh verbs (compat_verbs): `create` is `spawn` (the source-freshness check, the hivecontrol create, the registry seed, title, plan and launch check), `merge` runs the hivecontrol merge itself."
+value = ["status", "line", "advisory", "supervisor", "ingest", "ledger", "archive", "plan-prune", "prune", "recover", "create", "merge", "wake-watch"]
+
+[devswarm_wire.compat_verbs]
+doc = "The `ah-engine devswarm <verb> <args>` verbs that take exactly the arguments of `ah-engine mesh <verb>` and print its output (lane l8; ported in `src/meshw/simple.rs`). They run under the role matrix like the owner verbs, then through the same front as `ah-engine mesh <mesh verb argv>`: `mesh.engine_writes` off sends them to Node, on makes the engine answer and Node the cases it defers (exit 75 only when Node cannot run either)."
+value = ["create", "help", "skip", "archive-ignore", "archive-unignore", "gate-intent", "notice", "plan", "scope", "gate", "workspaces", "logs", "wake-directive", "ready-check", "app-state", "app-sync", "done", "primary", "relay", "archive-request", "nudge", "supervision-report", "sync-ui", "retention", "unarchive", "migrate-owner-keys", "ensure", "register", "correct", "reap-orphans", "register-primary", "diagnose", "healthcheck", "merge", "spawn", "respawn", "reconcile-registry", "reap-stale", "reconcile-active", "auto-archive"]
+
+[devswarm_wire.command_word]
+doc = "The registered name of the command (`ah-engine devswarm ...`), used to find the verb's own arguments on the process command line."
+value = "devswarm"
+
+[devswarm_wire.role_words]
+doc = "The roles a caller can have, in this order: main (the interactive main session), child (a DevSwarm workspace child), subagent (a spawned agent or any automated caller), codex (a Codex session)."
+value = ["main", "child", "subagent", "codex"]
+
+[devswarm_wire.role_matrix]
+doc = "Which roles may run each verb (the permission matrix). Reads are open to every role; the verbs that act (including skip, which switches a guard off, and the notice verb, whose --post is an act) are for the main session only."
+value = { status = ["main", "child", "subagent", "codex"], line = ["main", "child", "subagent", "codex"], supervisor = ["main", "child", "subagent", "codex"], ingest = ["main", "child", "subagent", "codex"], ledger = ["main", "child", "subagent", "codex"], recover = ["main"], advisory = ["main", "child", "subagent", "codex"], archive = ["main"], plan-prune = ["main"], prune = ["main"], create = ["main"], merge = ["main"], help = ["main", "child", "subagent", "codex"], skip = ["main"], archive-ignore = ["main"], archive-unignore = ["main"], gate-intent = ["main"], notice = ["main"], plan = ["main", "child"], scope = ["main", "child"], gate = ["main", "child"], workspaces = ["main", "child", "subagent", "codex"], logs = ["main", "child", "subagent", "codex"], wake-directive = ["main", "child", "subagent", "codex"], ready-check = ["main", "child", "subagent", "codex"], app-state = ["main", "child", "subagent", "codex"], app-sync = ["main"], done = ["main", "child"], primary = ["main"], relay = ["main", "child"], archive-request = ["main"], nudge = ["main"], supervision-report = ["main", "child", "subagent", "codex"], sync-ui = ["main"], retention = ["main"], unarchive = ["main"], migrate-owner-keys = ["main"], ensure = ["main", "child"], register = ["main", "child"], correct = ["main"], reap-orphans = ["main"], wake-watch = ["main", "child"], register-primary = ["main"], diagnose = ["main", "child", "subagent", "codex"], healthcheck = ["main", "child", "subagent", "codex"], spawn = ["main"], respawn = ["main"], reconcile-registry = ["main", "child", "subagent", "codex"], reap-stale = ["main"], reconcile-active = ["main"], auto-archive = ["main", "child", "subagent", "codex"] }
+
+[devswarm_wire.role_codex_env]
+doc = "Environment variables whose presence marks a Codex session (empty: no Codex marker is known)."
+value = []
+
+[devswarm_wire.role_child_env]
+doc = "The environment variable whose non-blank value marks a DevSwarm workspace child."
+value = "ANTIHALL_DEVSWARM_SOURCE_BRANCH"
+
+[devswarm_wire.msg_role_refused]
+doc = "Printed when the caller's role may not run the verb. {verb} {role}."
+value = "devswarm {verb} is not allowed for the {role} role (main session only)"
+
+[devswarm_wire.msg_unknown_verb]
+doc = "Printed for an unknown verb. {verb}."
+value = "unknown devswarm verb {verb}"
+
+[devswarm_wire.not_ported_verbs]
+doc = "Owner verbs the engine does not implement (their checks are not reproduced): they fail with devswarm_wire.msg_not_ported and devswarm_wire.not_ported_exit. Empty: every owner verb runs in the engine."
+value = []
+
+[devswarm_wire.msg_not_ported]
+doc = "Printed for a verb the engine does not implement. Nothing was done. {verb}."
+value = "devswarm {verb} is not available in this engine build and was not run (nothing was done)."
+
+[devswarm_wire.msg_missing_arg]
+doc = "Printed when a verb lacks a required flag. {flag}."
+value = "missing required flag {flag}"
+
+[devswarm_wire.msg_inert]
+doc = "Printed by the verbs that need the live state when DevSwarm is absent."
+value = "DevSwarm is not installed or the realtime layer is off"
+
+[devswarm_wire.request_flag]
+doc = "The flag that carries an owner request's own id (the idempotency key's last part)."
+value = "--request"
+
+[devswarm_wire.id_flag]
+doc = "The flag that names the workspace."
+value = "--id"
+
+[devswarm_wire.session_flag]
+doc = "The flag that names the session an advisory is for."
+value = "--session"
+
+[devswarm_wire.days_flag]
+doc = "The flag of plan-prune that sets the minimum archive age in days."
+value = "--older-than"
+
+[devswarm_wire.ids_flag]
+doc = "The flag of prune that lists the approved ids (comma separated)."
+value = "--confirm-ids"
+
+[devswarm_wire.plan_flag]
+doc = "The flag of prune that names the plan."
+value = "--plan"
+
+[devswarm_wire.usage_exit]
+doc = "Exit code for a refused or malformed owner verb."
+value = 64
+
+[devswarm_wire.not_ported_exit]
+doc = "Exit code for a verb the engine does not implement (nothing was done): sysexits EX_UNAVAILABLE, never the 75 of a deferral."
+value = 69
+
+# ---- fact readers (the archive, prune and poke decisions) -------------------------------------------------------------------
+
+[devswarm_wire.archive_log_name]
+doc = "Node's auto-archive log under the home directory's logs directory; the newest ok line for a workspace dates its archive."
+value = ".anti-hall/logs/devswarm-auto-archive.ndjson"
+
+[devswarm_wire.day_ms]
+doc = "Milliseconds in a day (archive age in whole days)."
+value = 86400000
+
+[devswarm_wire.desc_keys]
+doc = "The descriptor fields the fact readers use: worktree path, session id, nudge command, escalate command, id."
+value = { worktree = "worktreePath", session = "sessionId", nudge = "nudgeCommand", escalate = "escalateCommand", id = "id" }
+
+[devswarm_wire.nudge_state_file]
+doc = "The engine's own record of pokes made (attempts, last time, escalated), under the engine state directory."
+value = "rt-nudges.json"
+
+[metric.dswire_actions]
+doc = "DevSwarm actions the engine ran or declined from a state change, by kind and outcome."
+value = { kind = "counter", unit = "actions", labels = ["kind", "outcome"] }
+
+[metric.dswire_mode_change]
+doc = "Times the DevSwarm layer's mode (devswarm_rt.mode) changed while the daemon ran, by the new mode."
+value = { kind = "counter", unit = "changes", labels = ["mode"] }
+
+[metric.dswire_standdown]
+doc = "Action sweeps the engine skipped because the action's executor is not the engine."
+value = { kind = "counter", unit = "sweeps", labels = ["kind"] }
+
+[metric.dswire_full_sweeps]
+doc = "Full action sweeps (every workspace's facts read, plus the mistake scan and the nag pass) run by the DevSwarm layer."
+value = { kind = "counter", unit = "sweeps", labels = [] }
+
+[metric.dswire_advisory]
+doc = "Advisories injected into a session."
+value = { kind = "counter", unit = "advisories", labels = [] }
+
+[metric.dswire_jev_dirty]
+doc = "Workspaces marked dirty for a per-child Jev sweep."
+value = { kind = "counter", unit = "marks", labels = [] }
+
+[metric.dswire_jev_threads]
+doc = "Threads started for a per-child Jev sweep (one per sweep that found queued workspaces and no sweep running)."
+value = { kind = "counter", unit = "threads", labels = [] }
+
+[metric.dswire_jev_coalesced]
+doc = "Jev sweep requests folded into the queue because a sweep was already running."
+value = { kind = "counter", unit = "requests", labels = [] }
+
+[metric.dswire_reconcile_cpu_us]
+doc = "CPU microseconds of the calling thread spent in a DevSwarm reconcile, by cause (startup, event, periodic, overflow) and phase (derive: read and diff the sources; sweep: the action sweeps that follow)."
+value = { kind = "counter", unit = "us", labels = ["cause", "phase"] }
+
+[metric.dswire_reconcile_runs]
+doc = "DevSwarm reconciles by cause and outcome (noop: no state change found; changed: edges found)."
+value = { kind = "counter", unit = "runs", labels = ["cause", "outcome"] }
+
+[devswarm_wire.col_last_selected]
+doc = "The builders column holding when the owner last selected the workspace in the DevSwarm app (ISO text); the viewed gate of the auto-archive reads it."
+value = "lastSelectedAt"
+
+[devswarm_wire.check_summary]
+doc = "The one-line description of the devswarm-rt-advisory hook check in the generated reference."
+value = "Tells the main session which DevSwarm workspace changes (stuck, CI, PR, lifecycle) it has not seen yet; engine-only."
+
+[devswarm_wire.check_event]
+doc = "The hook event the devswarm-rt-advisory check answers."
+value = "UserPromptSubmit"
+
+[devswarm_wire.ctl_advisory]
+doc = "The control request the `advisory` verb sends the daemon. {session} is the session id."
+value = "devswarm advisory session={session}"
+
+[devswarm_wire.ctl_advisory_word]
+doc = "The first word of the control request that asks for an advisory (the other request is the state summary)."
+value = "advisory"
+
+[devswarm_wire.ctl_kv]
+doc = "How a control argument is introduced; {name} is the argument name."
+value = "{name}="
+
+[devswarm_wire.ctl_none]
+doc = "The control answer meaning 'nothing to say' (no advisory, or the layer is not running)."
+value = "-"
+
+[devswarm_wire.label_chars]
+doc = "How many characters of a workspace id stand in for a missing label in an advisory."
+value = 8
+min = 1
+max = 64
+
+[devswarm_wire.check_script]
+doc = "The name of the plugin script (engine/logic/<name>.js) that decides the advisory."
+value = "devswarm-rt-advisory"
+
+[metric.dswire_stall_actions]
+doc = "Pokes and escalations of silent workspaces the engine ran or refused (feature 5), by kind (poke, escalate) and outcome (ok, failed, refused); the same actions, their inputs and the mistake signals found later are in the action log (`ah-engine telemetry actions stall`)."
+value = { kind = "counter", unit = "actions", labels = ["kind", "outcome"] }
+
+[devswarm_wire.batch_role_dirs]
+doc = "The DevSwarm state directories a watcher batch is classified by, as defaults keys; the same position in `batch_role_names` is the role."
+value = ["mesh_write.dir_heartbeats", "mesh_write.dir_workspaces", "mesh_write.dir_summaries", "mesh_write.dir_plans"]
+
+[devswarm_wire.batch_role_names]
+doc = "The role label (work counter `dswire_batches.<role>`) of each directory in `batch_role_dirs`."
+value = ["heartbeat", "descriptor", "summary", "plan"]
+
+[devswarm_wire.batch_role_mixed]
+doc = "The role label of a watcher batch whose paths fall in different state directories."
+value = "mixed"
+
+[devswarm_wire.batch_role_other]
+doc = "The role label of a watcher batch with paths outside the state directories (transcripts, repositories)."
+value = "other"
+
+[devswarm_wire.probe_site_default]
+doc = "The site label of a probe read made outside any attributed code path (work counter `probe_reads.<site>.<cause>`)."
+value = "other"
+
+[devswarm_wire.probe_cause_default]
+doc = "The cause label of a probe read made outside any reconcile (work counter `probe_reads.<site>.<cause>`)."
+value = "none"
+
+[devswarm_wire.advisory_act_key]
+doc = "The key of the per-session advisory marker that holds, per workspace, when its activity change was last told (the activity hysteresis)."
+value = "act"
+
+[devswarm_wire.advisory_pending_key]
+doc = "The key of the per-session advisory marker that holds, per workspace, the net activity change (from, to, at_ms, count) the hysteresis held back: it is told once the dwell since the last telling has passed, even if no later change arrives."
+value = "pend"
+diagnostics.toml	60206	bc270d7e691c6b475b3881ec3ea5dc3d0543258893cf9eed17149c3f28f2ff45
+# ah-engine shipped defaults for memory diagnostics (issue #21). Format: see the header of engine.toml.
+#
+# Two files in the state directory answer "where does the daemon's memory go": a per-request NDJSON log (resident set and allocator
+# figures before and after each request) and one snapshot written when the resident-set cap trips. `ah-engine status --memory`
+# prints the latest snapshot and a summary of the log. Nothing here changes what a hook decides.
+
+[diagnostics.mem_log]
+doc = "Append one NDJSON line per served request to the memory log: time, request kind, event, the checks that ran, resident set and allocator figures before and after, and the size of the transcript file. Costs a few microseconds and one small append per request; turn it off once the memory question is closed."
+value = true
+
+[diagnostics.allocator]
+doc = "Allocator for the daemon the client spawns: jemalloc (default) or system. The client passes it on as AH_ENGINE_ALLOCATOR unless that is already set. Changing it requires a daemon restart."
+value = "jemalloc"
+
+[diagnostics.allocator_env]
+doc = "Environment variable the client sets on the daemon it spawns to select the allocator (the daemon reads it before its first allocation). An existing value in the client's own environment wins."
+value = "AH_ENGINE_ALLOCATOR"
+
+[diagnostics.allocator_choices]
+doc = "Allocator names the client accepts from diagnostics.allocator; any other value is logged and the daemon starts with jemalloc."
+value = ["jemalloc", "system"]
+
+[diagnostics.mem_log_max_bytes]
+doc = "Size at which the memory log is rotated (the old file is kept once, as <name>.1, replacing the previous one), so the log never holds more than twice this."
+value = 4194304
+min = 4096
+unit = "bytes"
+
+[diagnostics.mem_snapshot]
+doc = "When the resident-set cap trips, write one snapshot before the daemon exits: allocator figures, thread count, the interpreters and caches of every worker, and the platform's own memory map of the process."
+value = true
+
+[diagnostics.mem_snapshot_max_bytes]
+doc = "Largest the snapshot file may be; the platform memory-map text is cut to fit."
+value = 262144
+min = 4096
+unit = "bytes"
+
+[diagnostics.mem_snapshot_wait_ms]
+doc = "Longest the snapshot waits for every worker to report its interpreter and caches (a busy worker reports after its request); workers that have not reported by then are listed as missing."
+value = 3000
+min = 0
+unit = "ms"
+
+[diagnostics.mem_snapshot_probe]
+doc = "Command whose output goes into the snapshot as the platform's memory map of the daemon (macOS: vmmap summary); the program, then its arguments with `{pid}` substituted. Where /proc/<pid>/smaps_rollup exists it is used instead. An empty list or a missing program leaves the field empty."
+value = ["vmmap", "--summary", "{pid}"]
+
+[diagnostics.mem_snapshot_probe_ms]
+doc = "Longest the memory-map command may run."
+value = 4000
+min = 1
+unit = "ms"
+
+[diagnostics.summary_top]
+doc = "Rows shown per ranking (events, checks) in the memory summary of `ah-engine status --memory`."
+value = 10
+min = 1
+
+[diagnostics.summary_read_bytes]
+doc = "Most of the memory log (newest part) `status --memory` reads to build its summary."
+value = 8388608
+min = 4096
+unit = "bytes"
+
+[diagnostics.malloc_stack_logging]
+doc = "Diagnostic label for an operator-run macOS `MallocStackLogging` repro (`lite` or empty). The engine only accepts and reports it; the OS facility must be enabled in the process environment before start."
+value = ""
+
+[diagnostics.threads_flag]
+doc = "The `ah-engine status` flag that reports the live daemon's per-thread CPU and work counters over a short window (`status --threads [--json]`)."
+value = "--threads"
+
+[diagnostics.threads_ctl]
+doc = "The control request that asks the daemon for one snapshot of every thread's CPU time and the work counters (the client asks twice, the window apart, and reports the difference)."
+value = "threads"
+
+[diagnostics.threads_window_ms]
+doc = "The window of `status --threads`: per-thread CPU % and counters per second are measured over this long."
+value = 1000
+min = 100
+max = 60000
+unit = "ms"
+env = "AH_ENGINE_THREADS_WINDOW_MS"
+
+[diagnostics.threads_proc_dir]
+doc = "Linux: the directory listing this process's threads (each has a `stat` file with its CPU ticks and name)."
+value = "/proc/self/task"
+
+[diagnostics.threads_proc_stat]
+doc = "Linux: the per-thread file holding the CPU ticks (fields 14 and 15) and the name."
+value = "stat"
+
+[diagnostics.threads_name_max]
+doc = "macOS: the size of the buffer a thread name is read into (the OS limit, MAXTHREADNAMESIZE)."
+value = 64
+min = 16
+max = 1024
+
+[files.mem_log]
+doc = "Per-request memory log file name (state directory)."
+value = "mem.ndjson"
+
+[files.mem_snapshot]
+doc = "Cap-trip memory snapshot file name (state directory)."
+value = "mem-snapshot.json"
+
+# ---- debug mode (one build, two runtime modes) ---------------------------------------------------------------------------------------
+
+[diagnostics.debug_mode]
+doc = "Debug mode: the same binary also writes verbose per-module logs to the debug log (files.debug_log), checks runtime invariants (a violation is logged and counted, never fatal), samples per-thread CPU every diagnostics.debug_thread_sample_ms and writes a memory line every diagnostics.debug_mem_snapshot_ms. Off in normal use; the cost of the switch while off is one atomic load per call site. The environment variable env.debug or the --debug flag (diagnostics.debug_flag) of `serve` and `hook` turns it on for that process regardless of this setting; this setting is read again on every change of the config files, so a running daemon follows it without a restart."
+value = false
+
+[diagnostics.debug_flag]
+doc = "The command-line flag that turns debug mode on for one `serve` or `hook` process."
+value = "--debug"
+
+[diagnostics.debug_modules]
+doc = "Modules whose debug log lines are written (a module name such as `daemon/queue`, or a prefix ending in a slash such as `daemon/`). An empty list means every module."
+value = []
+
+[diagnostics.debug_log_max_bytes]
+doc = "Size at which the debug log is rotated (the old file is kept once, as <name>.1, replacing the previous one), so it never holds more than twice this."
+value = 8388608
+min = 4096
+unit = "bytes"
+
+[diagnostics.debug_thread_sample_ms]
+doc = "In debug mode, how often the watchdog samples every thread's CPU time and logs the busiest threads and the work counters per second over that interval."
+value = 5000
+min = 500
+unit = "ms"
+
+[diagnostics.debug_thread_top]
+doc = "Threads (grouped by name) listed per per-thread CPU sample in the debug log."
+value = 8
+min = 1
+max = 64
+
+[diagnostics.debug_mem_snapshot_ms]
+doc = "In debug mode, how often the watchdog writes a memory line (resident set, footprint, allocator and component sizes) to the debug log; in normal mode memory is only snapshotted when the resident-set cap trips."
+value = 30000
+min = 1000
+unit = "ms"
+
+# ---- resource budgets (reported in `status`, the health event and the health log) ---------------------------------------------------------
+
+[diagnostics.budget_cpu_pct]
+doc = "SOFT CPU limit of the daemon (10 percent of one core; was 5 until 2026-11-21, when a day of engine-log windows (n=729, 30 s each) showed p50 6.7, p90 16.2, p95 19.3, p99 25.8 percent, so 5 sat inside normal load; the 20 percent hard bar is web.pulse_cpu_bad_permille). A limit, not a target. CPU budget of the daemon, percent of one core. A breach is reported when the CPU over diagnostics.budget_cpu_windows consecutive daemon.cpu_check_ms windows stays at or above it; 0 turns the CPU budget off."
+value = 10
+min = 0
+unit = "%"
+
+[diagnostics.budget_cpu_hard_pct]
+doc = "HARD CPU limit of the daemon, percent of one core (20; was 10 until 2026-11-21: over a day of engine-log windows (n=729) p50 was 6.7, p90 16.2, p95 19.3, p99 25.8 percent, and 10 was crossed in more than 10 percent of normal windows, which shed work), measured over the same daemon.cpu_check_ms windows and the same diagnostics.budget_cpu_windows count as the soft bar (diagnostics.budget_cpu_pct, which only warns and counts). Once it is crossed the daemon sheds OPTIONAL work and nothing else: scheduled and background duties are delayed (the schedule.cpu_backoff_ms backoff, renewed every window), the checks of events that cannot block (everything outside dispatch.guard_events) are not run only when diagnostics.shed_checks is 1 (shipped 0), and Jev is not consulted (every caller gets its baseline). Guards and block decisions never stop. The event is logged and counted (status budget: cpu_hard_breaches, shed_skipped). Shedding ends by itself on the first window under the soft limit (10). 0 turns the hard limit off."
+value = 20
+min = 0
+unit = "%"
+
+[diagnostics.shed_checks]
+doc = "1 (shipped) = past the HARD CPU limit (diagnostics.budget_cpu_hard_pct) the PURE-ADVICE checks of events that cannot block are not run (their answers are dropped, counted as answers_dropped reason `shed`). Checks listed in diagnostics.shed_never always run, and so do all checks of guard events. 0 = nothing is shed."
+value = 1
+min = 0
+max = 1
+
+[diagnostics.shed_never]
+doc = "Checks that are never shed past the HARD CPU limit, with the reason for each: bookkeeping, recorders and deliveries that later guards or the user's agents depend on (shedding them loses state or messages). Any check of a non-guard event not listed here is pure advice and is shed. #312: the essential reminders (task tracker, task list, workspace inbox and child gate) are listed, and so are the checks whose non-guard half carries an enforcement rule (afk-mode, advisor-guard); `status` delivery.essential_shed counts how many answers of the checks listed here were shed anyway (it must stay 0)."
+value = { "merge-side-pick" = "PostToolUse recorder: the merge guard reads what it recorded.", "git-audit" = "PostToolUse audit of git calls (git-guard:audit); later git guards read it.", "output-verify-guard" = "PostToolUse recorder of tool output the verify guard checks later.", "devswarm-parent-reply-tracker" = "Records parent replies; the parent gate decides from them.", "devswarm-child-drain" = "Drains a child's mail; skipping it strands messages.", "coordinator-work-guard" = "PostToolUse half records coordinator work the PreToolUse half judges.", "agent-reminders" = "Delivers the stale-agent nudges and reminders the tracker queued.", "task-tracker" = "Keeps the task state the Stop guards read.", "task-lifecycle-log" = "Task create/complete log other guards read.", "devswarm-parent-inbox" = "Delivers a parent's inbox.", "devswarm-child-turn" = "Per-turn child bookkeeping.", "devswarm-child-role" = "Seats a child in its role.", "auto-handover" = "Triggers the handover at the context threshold.", "handover-resume" = "Restores a session from its handover.", "codex-quota-detect" = "Records the quota state later routing reads.", "dispatch-tier" = "Records the dispatch tier later guards read.", "precompact-snapshot" = "Takes the pre-compaction snapshot.", "session-end-mcp-reaper" = "Cleans up the session's MCP processes.", "emit-dedupe-reset" = "Resets the emit dedupe state of a session.", "progress-prune" = "Prunes progress files; state upkeep.", "repair-on-reload" = "Repairs state after a reload.", "verify-first-full" = "Session-start verify-first protocol text.", "verify-first-orch" = "Session-start orchestration reminder.", "verify-first-orch-codex" = "Codex session-start orchestration reminder.", "verify-first-subagent" = "Verify-first text a subagent starts with.", "tasklist-guard" = "Task-list Stop guard (a guard event is never shed; listed so the audit counts it as essential).", "devswarm-child-gate" = "Workspace child gate (Stop guard; listed so the audit counts it as essential).", "devswarm-rt-advisory" = "Workspace runtime notice a Primary acts on.", "idle-agent-sweep" = "Idle-agent nudge the owner relies on: names idle teammates the parent must stop or message (#764).", "gh-rt-advisory" = "GitHub runtime notice the agent acts on.", "procwatch-advisory" = "Runaway-process notice the agent acts on.", "switch-notice" = "Notice that a setting switch changed under the agent.", "limit-conserve-inject" = "Usage-limit conservation rule injected into the prompt.", "afk-mode" = "Enforcement: its prompt half handles the owner's typed afk/back and records owner presence, its post/start halves inject the AFK rule; shedding it leaves AFK on (questions denied) or the rule unsaid.", "advisor-guard" = "Enforcement: its PostToolUse/PostToolUseFailure halves arm and disarm the retry rule its PreToolUse half blocks on; shedding them skips or strands that block." }
+
+[diagnostics.deadline_grace_ms]
+doc = "Per check, how many milliseconds PAST the hard request deadline (daemon.request_hard_ms) the check may still start, so a slow request does not drop an essential reminder that is cheap to run (#312: 56 non-guard and 16 guard answers were dropped to shedding or the deadline in the audit window). A check without a row has no grace. Capped by diagnostics.deadline_grace_cap_ms. The same grace delays the cut of a scripted check already running (script.cut_at_request_deadline); #463 added the Stop guards silent-agent-nudge and compact-advice-guard and auto-handover, cut 13 times each in the 2026-10-30 audit while they cost 1-15 ms."
+value = { "task-tracker" = 400, "tasklist-guard" = 400, "devswarm-parent-inbox" = 400, "devswarm-child-gate" = 400, "devswarm-child-turn" = 400, "agent-reminders" = 400, "silent-agent-nudge" = 400, "compact-advice-guard" = 400, "auto-handover" = 400 }
+
+[diagnostics.deadline_grace_cap_ms]
+doc = "Upper bound of any diagnostics.deadline_grace_ms row. The hard deadline plus this must stay inside what the client waits for a late reply (client.slow_fallback_max_ms less client.slow_wait_margin_ms), or the grace would only produce a reply nobody reads."
+value = 500
+unit = "ms"
+min = 0
+max = 600
+
+[delivery.stage_decided]
+doc = "Stage label (status delivery, metric delivery_stage): a check answered with a message or a block."
+value = "decided"
+
+[delivery.stage_delivered]
+doc = "Stage label: the reply carrying the answer was written to the hook client in time."
+value = "delivered"
+
+[delivery.stage_complied]
+doc = "Stage label: the agent made one of the check's `delivery.react` tool calls within the window after a delivered answer."
+value = "complied"
+
+[delivery.stage_ignored]
+doc = "Stage label: the window after a delivered answer ended without one of the check's `delivery.react` tool calls."
+value = "ignored"
+
+[delivery.reason_undelivered]
+doc = "Reason label (metric delivery_lost) of an answer the check made but the reply carrying it was not written in time or not at all."
+value = "undelivered"
+
+[delivery.reason_shed]
+doc = "The answers_dropped reason that status delivery reports as `shed` (the others are reported as `lost`). Must equal the reason budget::note_dropped is given when the CPU hard limit sheds a check."
+value = "shed"
+
+[delivery.pct_decimals]
+doc = "Decimal places of the shares `status` delivery shows per check and in its summary (dropped_pct, dropped_max_pct, ignored_pct)."
+value = 1
+min = 0
+max = 4
+
+[delivery.react_event]
+doc = "The hook event whose tool calls are watched for an agent's reaction to a delivered answer (one call of it is one step of the window)."
+value = "PreToolUse"
+
+[delivery.react]
+doc = "Per check, the tool names whose use within the window counts as the agent reacting to the check's delivered answer (`complied`). Only a check with a row here has a compliance figure; a reaction that is not a tool call (answering in text, changing a plan) cannot be seen, so those checks show null. Tool names are the host's. verify-first has no row: it is a per-prompt reminder with nothing to act on, so its compliance reads null. task-tracker: a task-list change. tasklist-guard: a task-list change or a write of the progress file (Write, Edit, MultiEdit; Codex reports edits as apply_patch). devswarm-parent-inbox and devswarm-child-gate: a message or a mail read."
+value = { "task-tracker" = ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TodoWrite"], "tasklist-guard" = ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TodoWrite", "Write", "Edit", "MultiEdit", "apply_patch"], "devswarm-parent-inbox" = ["SendMessage", "Read"], "devswarm-child-gate" = ["SendMessage", "Read"] }
+
+[delivery.command_tool]
+doc = "The tool whose command text a `delivery.act` row's `command_re` is matched against (the host's shell tool)."
+value = "Bash"
+
+[delivery.log_kind]
+doc = "The kind label of the engine log lines the delivery ledger writes."
+value = "delivery"
+
+[delivery.code_bad_command_re]
+doc = "The code of the log line written once per pattern when a `delivery.act` row's `command_re` is not a valid regular expression (the row then counts no shell command, so its acted_on is lower than the agent's real compliance)."
+value = "bad_command_re"
+
+[delivery.msg_bad_command_re]
+doc = "Detail of that log line. Placeholders: {pattern}, {why}."
+value = "delivery.act command_re is not a valid regex and matches nothing: {pattern} ({why})"
+
+[delivery.react_window_calls]
+doc = "Tool calls of the session after a delivered answer within which a reaction counts. 0 turns compliance tracking off (decided, delivered and lost are still counted)."
+value = 8
+min = 0
+max = 1000
+
+[delivery.react_window_ms]
+doc = "Longest wait for a reaction after a delivered answer; a window older than this ends as `ignored` at the next tool call."
+value = 600000
+unit = "ms"
+min = 1000
+
+[delivery.pending_sessions_max]
+doc = "Sessions whose armed checks the compliance tracker holds; a new session past it makes room by dropping the one armed longest ago (its open windows are not counted)."
+value = 256
+min = 1
+
+[delivery.pending_per_session_max]
+doc = "Armed checks held per session."
+value = 16
+min = 1
+
+[answer_drop.kind_guard]
+doc = "Label of a dropped answer that belongs to a guard event (answers_dropped metric kind, status answers_dropped.this_daemon)."
+value = "guard"
+
+[answer_drop.kind_optional]
+doc = "Label of a dropped answer that belongs to an event that cannot block."
+value = "optional"
+
+[answer_drop.dropped_keys_max]
+doc = "Most distinct kind:reason keys the this-daemon dropped-answer table holds; a further new key is only counted in the lifetime metric."
+value = 32
+min = 4
+
+[diagnostics.budget_cpu_windows]
+doc = "Consecutive daemon.cpu_check_ms windows over the CPU budget that make a breach (one busy window is a burst, not a breach)."
+value = 2
+min = 1
+max = 100
+
+[diagnostics.budget_mem_mb]
+doc = "SOFT memory limit of the daemon (150 MB, the same figure as mem.global_soft_bytes; hard is mem.global_hard_bytes). Memory budget of the daemon in MB, measured with the figure daemon.mem_metric selects. A breach is reported while the daemon is over it; 0 turns the memory budget off."
+value = 150
+min = 0
+unit = "MB"
+
+[diagnostics.mem_target_mb]
+doc = "The owner's memory target of the daemon in MB (footprint, the figure daemon.mem_metric selects). It is only REPORTED (status budget: mem_target_mb and over_target); nothing is shrunk or restarted at it, the enforced limits are diagnostics.budget_mem_mb and mem.global_hard_bytes. 0 hides it."
+value = 100
+min = 0
+unit = "MB"
+
+[files.debug_log]
+doc = "Debug log file name (state directory): one NDJSON line per debug event, written only in debug mode."
+value = "debug.ndjson"
+
+[diagnostics.mem_log_checks_cap]
+doc = "Most checks whose per-call memory (`check_mem`: check, peak, allocated bytes) one request line of the memory log lists; further checks of the same request are left off the line."
+value = 64
+min = 1
+
+[diagnostics.check_mem]
+doc = "Measure the bytes each check allocates (total, peak growth, kept) from per-thread counters in the counting allocator. Off also stops the counting in the allocator. Cost is a few nanoseconds per allocation."
+value = true
+
+[diagnostics.check_mem_sample_every]
+doc = "Measure every Nth check call (1 = every call). Raise it only if the measured cost of the per-thread counters becomes a problem."
+value = 1
+min = 1
+
+[diagnostics.tally_soft_keys]
+doc = "Soft limit on the labelled work counters `status --threads` carries (and on exited-thread names): past it every further new key adds one to `tally_soft_hits`."
+value = 64
+min = 8
+
+[diagnostics.tally_hard_keys]
+doc = "Hard limit on the labelled work counters (and on exited-thread names): a new key past it is dropped and counted in `tally_dropped`; the existing keys keep counting."
+value = 256
+min = 16
+
+# ---- observability contract (v0.301 W1): switchable profiling, shipped diag verbs, trace ring, uniform accounting, per-site counters ----
+
+[diagnostics.profile]
+doc = "Baseline profiling mode: off (default; the cost is one atomic load per call), sample (record one call in diagnostics.profile_sample_every) or full (record every call). Per-check CPU and allocation spans go to the bounded file diagnostics.profile_file. `ah-engine ctl profile on --for <dur>` raises the mode for a limited time and falls back to this value when the time is up."
+value = "off"
+
+[diagnostics.profile_sample_every]
+doc = "In `sample` mode one check call in this many is recorded."
+value = 10
+min = 1
+
+[diagnostics.profile_on_mode]
+doc = "Mode `ctl profile on` switches to when none is named: sample or full."
+value = "full"
+
+[diagnostics.profile_file]
+doc = "Name (in the state directory) of the profile span file: one JSON line per recorded check call."
+value = "profile.jsonl"
+
+[diagnostics.profile_max_bytes]
+doc = "Size limit of the profile span file. When it is reached recording stops and the mode falls back to off (counted and logged); the file is never rotated or grown past this."
+value = 4194304
+min = 4096
+unit = "bytes"
+
+[diagnostics.profile_max_secs]
+doc = "Longest a runtime `ctl profile on` stays on; a longer `--for` is cut to this, and an `on` without `--for` runs this long."
+value = 600
+min = 1
+unit = "s"
+
+[diagnostics.duration_units]
+doc = "Suffixes the `--for` duration of `ctl profile on` accepts, each with its length in milliseconds (a bare number is seconds)."
+value = { ms = 1, s = 1000, m = 60000, h = 3600000 }
+
+[diagnostics.diag_topics]
+doc = "The topics of `ah-engine diag <topic>`: read-only reports over state the engine already keeps (not feature-gated). `trace` dumps the always-on trace ring; `burst-dump` lists the burst dumps and, with the symbolize flag, names the frames of one."
+value = ["cpu", "mem", "threads", "hooks", "mesh", "jev", "fs", "locks", "trace", "file", "integrity", "burst-dump"]
+
+[diagnostics.diag_top]
+doc = "Rows shown per ranking in `diag hooks` and `diag fs`."
+value = 15
+min = 1
+
+[diagnostics.trace_entries]
+doc = "Size of the always-on trace ring (the most recent check, duty, stage and hand-back records kept in memory). Dumped by `diag trace` and written to diagnostics.trace_dump_file when a hard limit trips. Read at daemon start."
+value = 512
+min = 16
+max = 65536
+
+[diagnostics.trace_dump_file]
+doc = "Name (in the state directory) of the file the trace ring is written to when a hard limit trips; each dump replaces the previous one."
+value = "trace-dump.jsonl"
+
+[diagnostics.marker_counter_kind]
+doc = "The journal kind under which the client's marker writes (#905) are counted: per marker (down, slow) and reason (down: no_socket, no_process, no_lock_holder, spawn, unchecked, hold_expired; slow: failed, hung, slow_streak). The counter report shows them under client_markers."
+value = "client_marker"
+
+[diagnostics.advisory_counter_kind]
+doc = "The journal kind under which the advisory counters (flagged, asked, confirmed, injected, suppressed, jev_error per advisory kind) are kept in the shared counter journal."
+value = "advisory"
+
+[diagnostics.counters_file]
+doc = "Name (in the state directory) of the shared counter journal: processes that are not the daemon (hook calls, one-shot commands, post-update stages) append their hand-back and accounting counts here, and `status` folds them in. Never created by a read-only command."
+value = "obs-counters.log"
+
+[diagnostics.abandoned_log_interval_ms]
+doc = "Per site, the least time between two event-log lines for an abandoned decision (every one is still counted; the line names the site, the reason and the key inputs, and says how many were counted since the last line). 0 logs every one."
+value = 60000
+min = 0
+
+[diagnostics.abandoned_log_keys_max]
+doc = "How many (site, reason) pairs the abandoned-decision log limiter remembers before it forgets them all (bounds its memory; a forgotten pair logs once more)."
+value = 256
+min = 1
+
+[diagnostics.abandoned_no_reason]
+doc = "The reason shown in the event-log line of an abandoned decision whose site gave none (the site name still says where)."
+value = "the site gave no reason"
+
+[diagnostics.msg_abandoned]
+doc = "The event-log line for an abandoned decision. {site} is the counted site, {why} the reason with its key inputs, {n} how many were counted at the site since the last line."
+value = "abandoned at {site} (x{n}): {why}"
+
+[diagnostics.durable_counter_kinds]
+doc = "Counter kinds the daemon writes to the shared journal like every other process, instead of keeping them in memory, so they survive a daemon restart (GH #404: the advisory counters, which the advisor adherence report reads, were lost on every restart). One append per event; the journal is folded at diagnostics.counters_max_bytes."
+value = ["advisory"]
+
+[diagnostics.advisory_ratios]
+doc = "Ratios derived in the advisory report (status `advisory.<kind>.<name>`): name = { kind, num, den }, num / den of two counters of that kind, three decimals, absent while den is 0. consult_rate: thinking dispatches (fix, design, investigate, root cause, plan, review) of a non-flagship main that had an advisor call since the owner's last message, over all such dispatches."
+value = { consult_rate = { kind = "advisor_thinking", num = "consulted_before", den = "dispatch" } }
+
+[diagnostics.counters_max_bytes]
+doc = "Size at which the counter journal is folded into one line per counter (atomically, under the journal lock), so it never grows without bound."
+value = 262144
+min = 4096
+unit = "bytes"
+
+[diagnostics.counters_soft_keys]
+doc = "Soft limit on distinct counters (kind, key and outcome) the journal fold keeps; past it each new counter adds one to `counters_soft_hits`."
+value = 512
+min = 8
+
+[diagnostics.counters_hard_keys]
+doc = "Hard limit on distinct counters in the journal fold: a new counter past it is folded into `other` and counted in `counters_dropped`."
+value = 2048
+min = 16
+
+[diagnostics.counters_other_key]
+doc = "The key under which counters past diagnostics.counters_hard_keys are folded."
+value = "other"
+
+[diagnostics.outcome_map]
+doc = "How a duty or stage record's own outcome word maps onto the five accounting outcomes (ok, error, disabled, held, refused). A record that also names a gate is looked up as `<word>+gate`. A word not listed here counts as `error` so a new outcome cannot hide."
+value = { ran = "ok", ok = "ok", "skipped+gate" = "ok", skipped = "disabled", disabled = "disabled", failed = "error", error = "error", held = "held", deferred = "held", refused = "refused" }
+
+
+[diagnostics.counter_name_max]
+doc = "Longest site, duty or stage name kept in the counter journal (characters); longer names are cut. Whitespace and control characters in a name become `_`."
+value = 96
+min = 8
+
+[diagnostics.fd_dir]
+doc = "Directory that lists this process's open file descriptors (`diag fs` counts its entries)."
+value = "/dev/fd"
+
+[diagnostics.trace_dump_min_ms]
+doc = "Shortest time between two automatic trace-ring dumps (a hard limit that trips again inside this time does not rewrite the file)."
+value = 60000
+min = 0
+unit = "ms"
+
+[diagnostics.trace_reason_mem]
+doc = "Reason recorded in a trace-ring dump taken when the memory registry's hard limit trips."
+value = "memory-hard-limit"
+
+[diagnostics.trace_reason_rss]
+doc = "Reason recorded in a trace-ring dump taken when the resident-set cap trips."
+value = "rss-cap"
+
+[diagnostics.trace_reason_cpu]
+doc = "Reason recorded in a trace-ring dump taken when a request trips its CPU budget."
+value = "cpu-budget"
+
+[diagnostics.file_max_bytes]
+doc = "Most bytes `diag file <id>` reads from the end of a file."
+value = 65536
+min = 1024
+
+[diagnostics.file_tail_lines]
+doc = "Most lines `diag file <id>` returns (the last ones), each scrubbed of the home path and secrets."
+value = 200
+min = 1
+
+[diagnostics.file_prefix_state]
+doc = "Id prefix of a file in the state directory (`diag file state:<name>`); the name is a plain file name, never a path, and a database is refused."
+value = "state:"
+
+[diagnostics.file_prefix_defaults]
+doc = "Id prefix of a shipped defaults file (`diag file defaults:<name>.toml`)."
+value = "defaults:"
+
+[diagnostics.file_prefix_transcript]
+doc = "Id prefix of an agent's transcript (`diag file transcript:<agent id>`), found through the tracker state."
+value = "transcript:"
+
+[diagnostics.file_refuse_ext]
+doc = "File name endings `diag file` refuses (databases and their journals, key material)."
+value = [".db", ".db-wal", ".db-shm", ".sock", ".key", ".pem"]
+
+[diagnostics.integrity_stores]
+doc = "The databases `diag integrity <store>` checks, by file name in the state directory."
+value = ["hot.db", "archive.db"]
+
+[diagnostics.msg_file_usage]
+doc = "Usage of `diag file`."
+value = "usage: ah-engine diag file <state:NAME|defaults:NAME.toml|transcript:AGENT>"
+
+[diagnostics.msg_file_refused]
+doc = "Said when `diag file` refuses an id: {why}."
+value = "refused: {why}"
+
+[diagnostics.why_not_plain_name]
+doc = "Reason: the id names a path, not a plain file name."
+value = "the name must be a plain file name"
+
+[diagnostics.why_ext]
+doc = "Reason: the file's kind is never shown."
+value = "this kind of file is never shown"
+
+[diagnostics.why_unknown_id]
+doc = "Reason: the id has no known prefix."
+value = "unknown id"
+
+[diagnostics.why_not_found]
+doc = "Reason: the file does not exist."
+value = "not found"
+
+[diagnostics.msg_integrity_usage]
+doc = "Usage of `diag integrity`: {stores} is diagnostics.integrity_stores."
+value = "usage: ah-engine diag integrity <{stores}>"
+
+[diagnostics.shed_tier_by_check]
+doc = "Shed tier per check (#464). Past the HARD CPU limit only a check of tier diagnostics.shed_tier_optional is shed; every other tier (`reminder`, the default) keeps running, so the rule reminders the agent needs are never dropped. The reminders shed most in the 2026-10-30 audit cost almost nothing (switch-notice about 1 us, procwatch-advisory 0.4 ms, limit-conserve-inject 0.6 ms, gh-rt-advisory 1 ms, idle-agent-sweep 7.9 ms mean): shedding them saved no CPU. The optional tier is status and version notices whose loss costs the agent no rule. diagnostics.shed_never still wins."
+value = { claude-cli-version = "optional", codex-availability = "optional", devswarm-version = "optional", fable-availability = "optional", jev-weekly-scorecard = "optional", jev-review-reminder = "optional", repo-self-drift = "optional", defect-nudge = "optional" }
+
+[diagnostics.shed_tier_default]
+doc = "Shed tier of a check not listed in diagnostics.shed_tier_by_check (`reminder`: never shed)."
+value = "reminder"
+
+[diagnostics.shed_tier_optional]
+doc = "The diagnostics.shed_tier_by_check tier that may be shed past the HARD CPU limit."
+value = "optional"
+
+[diagnostics.shed_sessions_max]
+doc = "Sessions kept in the per-session shed report (status budget.shed_by_session: session -> check -> answers shed); the first-named session is evicted when full."
+value = 64
+min = 1
+max = 4096
+
+[diagnostics.shed_session_unknown]
+doc = "Session key of a shed answer whose request named no session, in status budget.shed_by_session."
+value = "-"
+
+[diagnostics.deadline_policy_by_check]
+doc = "Per check, what happens to a call still running (or not yet started) when its request's client deadline passes (#463): `cut` interrupts it there (after its diagnostics.deadline_grace_ms) and the check answers by its failure policy (script.failure_mode_by_check), counted at status advisory deadline_cut.<check>.<outcome>; `finish` never cuts it at the request deadline, it runs to its own script limits. sibling-sweep is `finish`: about 1.6 ms a call, yet it was the most-cut check (3,515 queued soft-deadline lines and 17 deadline cuts in the 2026-10-30 audit) because its SubagentStop/Stop requests waited in the queue, not because it is slow. A check not listed takes diagnostics.deadline_policy_default."
+value = { sibling-sweep = "finish" }
+
+[diagnostics.deadline_policy_default]
+doc = "Deadline policy of a check not listed in diagnostics.deadline_policy_by_check."
+value = "cut"
+
+[diagnostics.deadline_policy_finish]
+doc = "The diagnostics.deadline_policy_by_check value that is never cut at the request deadline (any other value is cut)."
+value = "finish"
+
+[diagnostics.deadline_cut_counter]
+doc = "Status advisory counter kind of a deadline cut, keyed <check>.<outcome> (outcome: diagnostics.deadline_cut_outcome_*). A cut answers by the check's failure policy; there is no Node hook to defer to (#463)."
+value = "deadline_cut"
+
+[diagnostics.deadline_cut_outcome_block]
+doc = "Outcome word of a deadline cut that blocked (a `closed` check on a guard event)."
+value = "block"
+
+[diagnostics.deadline_cut_outcome_notice]
+doc = "Outcome word of a deadline cut that allowed and told the user (the once-per-session guard-down notice)."
+value = "allow_notice"
+
+[diagnostics.deadline_cut_outcome_unsure]
+doc = "Outcome word of a cut at the check's own cap (daemon.check_reserve_ms, #763): the check did not answer, so whatever its failure policy let through is not counted as its allow."
+value = "unsure"
+
+[diagnostics.drop_reason_check_cut]
+doc = "Drop reason (delivery_lost{check,reason}, answers_dropped, guard_answer_dropped) of an entry whose check was cut at its own cap (daemon.check_reserve_ms, #763): the check gave no answer, so its entry is a drop, not an allow."
+value = "check_cut"
+
+[diagnostics.deadline_cut_outcome_allow]
+doc = "Outcome word of a deadline cut that allowed (the session was already told, or there is no session)."
+value = "allow"
+
+[delivery.funnel_enabled]
+doc = "Per-rule funnel (B1, plan v2 section 6): 1 splits the delivery stages (decided, delivered, acted_on, ignored, lost, shed, suppressed) and the output channels of every check by the session's model family and the project, in the metrics delivery_funnel and delivery_channel (`telemetry funnel`). It only counts: no answer changes. 0 stops the split (what was recorded stays); the unsplit delivery_stage and delivery_lost counters are unaffected. On by default because it changes no behaviour and the baseline window needs its data."
+value = 1
+min = 0
+max = 1
+
+[delivery.stage_acted_on]
+doc = "Funnel stage label for a delivered answer whose acted-on condition (delivery.act, else delivery.react) was met within its window. The unsplit delivery_stage counter keeps the older label `complied` (delivery.stage_complied) so restored counters stay valid."
+value = "acted_on"
+
+[delivery.stage_lost]
+doc = "Funnel stage label for an answer that did not reach the agent for a reason other than shedding (hard_deadline, cpu_budget, client_gone, check_deferred, undelivered)."
+value = "lost"
+
+[delivery.stage_undelivered]
+doc = "Funnel stage label for the answers of delivery.stage_lost that the check made and the reply never carried (reason delivery.reason_undelivered): counted with the same session model and project as the answer's decided, so it is never more than decided. The rest of lost are runs dropped before the check answered (not_run)."
+value = "undelivered"
+
+[delivery.stage_suppressed]
+doc = "Stage label for an answer a check made that the client's hook configuration never emits (the entry's mode is shadow: it runs and is measured, its answer is dropped). Counted as decided and as suppressed, never as delivered, in an output channel, or armed for a reaction."
+value = "suppressed"
+
+[delivery.stage_shed]
+doc = "Funnel stage label for an answer shed by the CPU hard limit (the reason named in delivery.reason_shed)."
+value = "shed"
+
+[delivery.act]
+doc = """Per check, its acted-on condition (B1). A row: tools = the host tool names that count; polarity = "do" (one of the tools within the window is the reaction, none is ignored) or "avoid" (none within the window is the reaction, one is ignored); window = how many occurrences of window_event the window lasts (its age is also capped by delivery.react_window_ms); window_event = the hook event that advances the window (a tool call = PreToolUse, a turn end = Stop, a user prompt = UserPromptSubmit); reply_re (optional) = a regular expression matched against the reply (last_assistant_message) of a Stop that is the row's window_event: a match counts as the reaction (text the tool calls cannot show). command_re (optional) = a regular expression: a call of delivery.command_tool (Bash) whose command text matches it also counts as one of the tools (compliance run through the shell commands the message prescribes). Tools are always matched on delivery.react_event. A check with no row here but a delivery.react row uses that row (polarity do, window delivery.react_window_calls tool calls); a check with neither has no acted-on figure. The conditions are by tool class only: they prove the agent did the kind of thing the rule asks for, not that it did it because of the rule or on the named object (the task ids or agent ids in the message are not compared), so acted_on is an upper bound.
+swarm-guard: after a blocked spawn the agent starts no further agent within 3 tool calls (avoid). task-guard and task-tracker: a spawn, task change or message within 8 tool calls of the idle-task block (do). idle-agent-sweep: TaskStop or SendMessage within 8 tool calls (do). claim-evidence-guard: a read, search, web lookup or shell check before the next Stop (do; a reply at that Stop that restates the claim as unverified, matching the row's `reply_re`, counts too). silent-agent-nudge: SendMessage or TaskStop, or a Bash `ah-engine agents nudge/send`, within 8 tool calls (do). devswarm-child-gate: SendMessage, Read, or a Bash `ah-engine mesh heartbeat/inbox/send/done/gate`, within 8 tool calls (do). coordinator-work-guard: an agent spawn within 8 tool calls of the main-thread work block (do). command (the command-guard hook) and edit-guard (a main-thread edit stopped): an agent spawn within 8 tool calls of the block (do; the hand-off the block asks for). A row may carry `variants`, a list of { when_re, tools, command_re, polarity, window, window_event }: the first whose when_re matches the delivered block text replaces those fields for that delivery, so one check is judged per block reason. command: a heavy command or Bash file write = the agent spawn; git-stash-guard = a Bash `git commit` (the WIP commit it asks for); devswarm-mesh-only = a Bash `ah-engine mesh send/inbox` (the mesh send it asks for). task-pair-guard (R-pair): a task change or an agent spawn within 3 tool calls of the pairing block or advisory (do; the TaskUpdate owner or the named respawn it asks for). tasklist-hygiene (the completed-task order, GH #762: `TaskUpdate status=deleted`): a TaskUpdate within 8 tool calls (do; a TaskUpdate of any status counts, so acted_on is an upper bound). devswarm-parent-inbox (the idle-workspace and mailbox-cron orders: ask a child, `CronDelete` the mailbox job): SendMessage, CronList or CronDelete within 8 tool calls (do; a Bash call whose command matches the row's `command_re`, e.g. `ah-engine mesh inbox …`, `mesh send`, `archive-request`, counts too). output-verify-guard (the pass-and-fail test-output advisory: read the real counts): a Read, Grep or Glob within 3 tool calls (do; a re-run through Bash cannot be told from any other Bash call, so it shows as ignored); the reaction is also written as the outcome of the outputVerifyGuard Jev decision (`delivery.jev`). nudge-ladder (R-stuck: the ladder's Stop block, whose stalled_agents kind asks to message, stop or re-dispatch the stalled agent): SendMessage, TaskStop or an agent spawn within 8 tool calls (do).
+Not covered by this table: reply style (R-style, reply-length-guard). A shorter next reply is not a tool reaction, so R-style is measured by reply_style_fired{again} and reply_style_observed."""
+value = { swarm-guard = { tools = ["Agent", "Task"], polarity = "avoid", window = 3, window_event = "PreToolUse" }, task-guard = { tools = ["Agent", "Task", "TaskCreate", "TaskUpdate", "SendMessage"], polarity = "do", window = 8, window_event = "PreToolUse" }, task-tracker = { tools = ["Agent", "Task", "TaskCreate", "TaskUpdate", "SendMessage", "TaskList", "TaskGet", "TodoWrite"], polarity = "do", window = 8, window_event = "PreToolUse" }, idle-agent-sweep = { tools = ["TaskStop", "SendMessage"], polarity = "do", window = 8, window_event = "PreToolUse" }, claim-evidence-guard = { tools = ["Read", "Grep", "Glob", "Bash", "WebFetch", "WebSearch"], polarity = "do", window = 1, window_event = "Stop", reply_re = "(?i)\\b(not verified|unverified|(have not|haven.t|did not|didn.t|never) (verified|checked|confirmed)|cannot confirm|can.t confirm|correction:|retract)" }, silent-agent-nudge = { tools = ["SendMessage", "TaskStop"], polarity = "do", window = 8, window_event = "PreToolUse", command_re = "\\b(ah-engine|ah-hook)\\b[^|;&\\n]*\\b(mesh|agents|devswarm)\\b[^|;&\\n]*\\b(nudge|send)\\b" }, coordinator-work-guard = { tools = ["Agent", "Task"], polarity = "do", window = 8, window_event = "PreToolUse" }, command = { tools = ["Agent", "Task"], polarity = "do", window = 8, window_event = "PreToolUse", variants = [{ when_re = "git stash", tools = [], command_re = "\\bgit\\b[^|;&\\n]*\\bcommit\\b" }, { when_re = "hivecontrol workspace", tools = [], command_re = "\\b(ah-engine|ah-hook)\\b[^|;&\\n]*\\b(mesh|agents|devswarm)\\b[^|;&\\n]*\\b(send|inbox|relay)\\b|devswarm\\.js\\s+send" }] }, edit-guard = { tools = ["Agent", "Task"], polarity = "do", window = 8, window_event = "PreToolUse" }, task-pair-guard = { tools = ["TaskUpdate", "TaskCreate", "Agent", "Task"], polarity = "do", window = 3, window_event = "PreToolUse" }, nudge-ladder = { tools = ["SendMessage", "TaskStop", "Agent", "Task"], polarity = "do", window = 8, window_event = "PreToolUse" }, tasklist-hygiene = { tools = ["TaskUpdate"], polarity = "do", window = 8, window_event = "PreToolUse" }, devswarm-parent-inbox = { tools = ["SendMessage", "CronList", "CronDelete"], polarity = "do", window = 8, window_event = "PreToolUse", command_re = "\\b(ah-engine|ah-hook)\\b[^|;&\\n]*\\b(mesh|agents|devswarm)\\b[^|;&\\n]*\\b(inbox|send|relay|archive-request|nudge)\\b|devswarm\\.js\\s+send" }, devswarm-child-gate = { tools = ["SendMessage", "Read"], polarity = "do", window = 8, window_event = "PreToolUse", command_re = "\\b(ah-engine|ah-hook)\\b[^|;&\\n]*\\b(mesh|agents|devswarm)\\b[^|;&\\n]*\\b(heartbeat|inbox|send|done|gate)\\b" }, output-verify-guard = { tools = ["Read", "Grep", "Glob"], polarity = "do", window = 3, window_event = "PreToolUse" } }
+
+[delivery.channel_label]
+doc = "The output channel labels of metric delivery_channel, by the channel the dispatcher classified an answer into: block (exit 2, or a JSON block decision outside a Stop event), soft_block (a Stop-class event answer that blocks through JSON, or one that carries additionalContext), advisory (additionalContext on any other event), system_message (a systemMessage field: shown to the user, not read by the model), stderr (stderr text on an exit-0 answer: not read by the model), plain (plain stdout text on an event whose stdout is context). An answer that uses several channels counts once in each."
+value = { block = "block", soft_block = "soft_block", advisory = "advisory", system_message = "system_message", stderr = "stderr", plain = "plain" }
+
+[delivery.model_keys]
+doc = "Top-level hook payload fields that name the session's model, first present one wins (Codex payloads carry `model`)."
+value = ["model", "parent_model"]
+
+[delivery.model_families]
+doc = "Model families the funnel splits by, matched in order as a substring of the lower-cased model id; the first match is the label. Other ids are labelled delivery.model_unknown. Add the family of a new model here (Claude: fable, opus, sonnet, haiku; Codex: gpt and codex)."
+value = ["fable", "opus", "sonnet", "haiku", "gpt", "codex"]
+
+[delivery.model_unknown]
+doc = "Funnel model label of a session whose model could not be read from the payload or the transcript tail."
+value = "unknown"
+
+[delivery.model_retry_max]
+doc = "Times the funnel reads a session's transcript tail looking for its model before it settles on delivery.model_unknown for that session (each read is bounded by the model_routing.session_model_* limits)."
+value = 3
+min = 1
+max = 20
+
+[delivery.session_models_max]
+doc = "Sessions whose resolved model the funnel remembers; past it the oldest is forgotten (and resolved again if it reappears)."
+value = 256
+min = 1
+
+[delivery.project_slots]
+doc = "Distinct project labels the funnel keeps; further projects are counted under delivery.project_other, so the split stays bounded."
+value = 32
+min = 1
+
+[delivery.project_other]
+doc = "Funnel project label for every project past delivery.project_slots."
+value = "other"
+
+[delivery.report_dims]
+doc = "The dimensions `telemetry funnel --by` accepts (comma list); each is a label of delivery_funnel and delivery_channel."
+value = ["model", "project"]
+
+[delivery.report_stages]
+doc = "The funnel stages the report lists, in order; each names a `delivery.stage_<name>` label."
+value = ["decided", "delivered", "acted_on", "ignored", "lost", "undelivered", "shed", "suppressed"]
+
+[delivery.report_note_overflow]
+doc = "Printed in the funnel report's window.overflow when some counts sit in the overflow bucket (a series past telemetry.max_series_by_metric kept its check and stage and folded its model and project into the overflow label), and on each row that is such a bucket. Placeholders: {counts}."
+value = "{counts} counts sit in the overflow bucket (model and project folded into `other`); their check and stage are exact, so the totals are complete."
+
+[delivery.report_overflow_stage]
+doc = "Report key for answers counted under a stage label the report does not list (an older series whose stage label was folded into the overflow label): they stay in the row and the totals under this key instead of being dropped."
+value = "unlisted"
+
+[delivery.report_bad_dim]
+doc = "Printed by `telemetry funnel` for a --by word it does not know. Placeholders: {dim}, {dims}."
+value = "telemetry funnel: cannot split by {dim}; use a comma list of: {dims}"
+
+[delivery.report_note_lifetime]
+doc = "Printed in the funnel report's window block when no window was asked: the counters are lifetime."
+value = "lifetime counters since the funnel metrics were first recorded"
+
+[delivery.report_note_partial]
+doc = "Printed in the funnel report's window block when no metrics snapshot is as old as the window: the figures cover only what the oldest snapshot and the live counters hold."
+value = "the oldest metrics snapshot is newer than the window start, so the figures cover less than the window"
+
+[delivery.polarity_avoid]
+doc = "The `polarity` value of a delivery.act row whose reaction is NOT calling one of its tools within the window (any other value means the call is the reaction)."
+value = "avoid"
+
+[delivery.report_verb]
+doc = "The `telemetry` subcommand that prints the funnel (`ah-engine telemetry funnel --by model,project --window 7d`; `--since` is accepted for `--window`)."
+value = "funnel"
+
+[delivery.report_rollup]
+doc = "The metrics rollup resolution (telemetry.rollups) whose stored snapshots give the start of a windowed funnel report."
+value = "hour"
+
+[delivery.report_no_daemon]
+doc = "Printed by `telemetry funnel` when no engine daemon answers: the funnel counters are in the daemon's metrics and their window baseline in its stored snapshots."
+value = "telemetry funnel needs the running engine (start it with `ah-engine status` or a hook call); no daemon answered"
+
+[delivery.model_transcript_keep]
+doc = "The projection the funnel asks `tailEntries` for when it looks up a session's model in the transcript tail (JSON text: a list of key paths): each line's `type` and `message.model`."
+value = '[["type"], ["message", "model"]]'
+
+# ---- burst allocation-site profile ---------------------------------------------------------------------------------------------------
+
+[diagnostics.burst_profile]
+doc = "Sampled allocation-site profile: every diagnostics.burst_sample_kb of allocation volume on a thread the allocating stack is captured, and when the counted heap grows by more than diagnostics.burst_dump_mb inside diagnostics.burst_window_ms one dump naming the allocating functions, the event and the checks is written to files.burst_dumps_dir. Cost while on: one thread-local add per allocation and one stack capture per sample interval."
+value = true
+
+[diagnostics.burst_sample_kb]
+doc = "Allocation volume (KiB) between two captured stacks on one thread; smaller finds smaller sites and costs more CPU."
+value = 4096
+min = 1
+unit = "KiB"
+
+[diagnostics.burst_dump_mb]
+doc = "Heap growth (MB), measured on the counted heap's high-water mark since the window began and read when each request ends, that triggers one dump."
+value = 24
+min = 1
+unit = "MB"
+
+[diagnostics.burst_window_ms]
+doc = "Length of the window the growth is measured over; the sampled-site table is cleared with every new window, so a dump holds the sites of the burst only."
+value = 500
+min = 10
+unit = "ms"
+
+[diagnostics.burst_dump_max_per_hour]
+doc = "Most burst dumps written per hour; a burst past the limit is counted as burst_dumps_suppressed. 0 writes none."
+value = 4
+min = 0
+
+[diagnostics.burst_window_max_ms]
+doc = "Oldest a measuring window may be when a request begins. A window older than this (an idle gap, with only slow heap growth in it) is opened again at the heap as it is before the request, so growth spread over minutes is never reported as one burst. Never below diagnostics.burst_window_ms."
+value = 5000
+min = 10
+unit = "ms"
+
+[diagnostics.burst_dump_keep]
+doc = "Dump files kept: a ring of this many names, the oldest overwritten."
+value = 8
+min = 1
+
+[diagnostics.burst_sites_max]
+doc = "Distinct allocation stacks the sample table holds (fixed when the profile is first enabled; a restart applies a change). Sampled bytes of further stacks are added to unrecorded_sampled_bytes."
+value = 512
+min = 8
+
+[diagnostics.burst_frames_max]
+doc = "Stack frames kept per sampled site (at most 64)."
+value = 24
+min = 4
+max = 64
+
+[diagnostics.burst_dump_sites]
+doc = "Sites (largest sampled bytes first) listed in one dump."
+value = 24
+min = 1
+
+[diagnostics.burst_recent_max]
+doc = "Recent requests (event, checks and their peaks) remembered for a dump, so a burst caused by an overlapping request still names its checks."
+value = 16
+min = 1
+
+[files.burst_dumps_dir]
+doc = "Directory (in the state directory) holding the burst dumps, burst-<n>.json."
+value = "burst-dumps"
+
+[diagnostics.burst_rate_window_ms]
+doc = "The window diagnostics.burst_dump_max_per_hour counts dumps over (an hour by default)."
+value = 3600000
+min = 1000
+unit = "ms"
+
+[diagnostics.burst_dump_note]
+doc = "Reading note written into every burst dump."
+value = "sampled_bytes is allocation volume (freed or not) attributed to the stack; where `function` is null the binary is stripped: run `ah-engine diag burst-dump --symbolize <this file>` (it finds the symbol file of `build.build_id` and names the frames), or resolve `ip` / `offset` by hand with `atos -o <dSYM>/Contents/Resources/DWARF/ah-engine -arch arm64 -l <build.image_base> <ip>` (macOS) or `addr2line -f -C -p -e <debug file> <offset>` (Linux)"
+
+# ---- burst dump symbols --------------------------------------------------------------------------------------------------------------
+
+[files.symbols_dir]
+doc = "Directory (in the state directory) holding the separate symbol files of installed builds, one directory per build id: <symbols_dir>/<build id>/ah-engine.dSYM (macOS) or the debug file (Linux). the local build script copies the symbols of every local release build here, so a burst dump of the installed binary can be named later even after the build tree is cleaned. A downloaded release symbol archive unpacked anywhere under it is found too."
+value = "symbols"
+
+[diagnostics.burst_dump_topic]
+doc = "The `ah-engine diag` topic that lists the burst dumps and symbolizes one."
+value = "burst-dump"
+
+[diagnostics.symbolize_flag]
+doc = "The flag of `diag burst-dump` that names the frames of a dump (`--symbolize [<dump file>]`; the newest dump when no file is named)."
+value = "--symbolize"
+
+[diagnostics.burst_dump_ext]
+doc = "File extension of a burst dump. The dump writer and `diag burst-dump` both read this key, so changing it renames new dumps and the listing follows."
+value = "json"
+
+[diagnostics.burst_dump_prefix]
+doc = "Start of a burst dump's file name; the ring slot number and diagnostics.burst_dump_ext follow it (burst-0.json, burst-1.json, ...)."
+value = "burst-"
+
+[diagnostics.burst_internal_frames]
+doc = "Fragments of function names that belong to the allocation profiler itself (the allocator hook and the sampler). A dump drops leading frames whose symbol contains one of them, so the first frame shown is the code that allocated."
+value = ["burst::", "memstat::", "__rust_alloc", "alloc::alloc::", "GlobalAlloc"]
+
+[diagnostics.symbols_suffixes]
+doc = "Name endings of a separate symbol file: beside the binary a dump names (<binary>.dSYM, <binary>.debug) and in the symbols directory. Every candidate is verified by the build id inside it, never by its name."
+value = [".dSYM", ".debug"]
+
+[diagnostics.symbols_dsym_dwarf]
+doc = "Where the DWARF file sits inside a dSYM bundle."
+value = "Contents/Resources/DWARF"
+
+[diagnostics.symbols_scan_depth]
+doc = "Directories below files.symbols_dir that are searched for a symbol file whose build id matches (2 finds an unpacked release archive: <dir>/<archive>/ah-engine.dSYM)."
+value = 2
+min = 0
+max = 8
+
+[diagnostics.symbols_scan_max]
+doc = "Most directory entries visited per search for a symbol file."
+value = 2000
+min = 10
+
+[diagnostics.symbols_read_cap_bytes]
+doc = "Most bytes of a binary's load commands or notes read when its build id is taken (a corrupt size cannot make the read unbounded)."
+value = 1048576
+min = 4096
+unit = "bytes"
+
+[diagnostics.symbolize_cmd_macos]
+doc = "Resolver run over the unresolved frames of a dump on macOS: the program, then its arguments. {file} = the DWARF file of the matching dSYM, {arch} = the architecture name (diagnostics.symbolize_arch), {base} = the dump's build.image_base, {ips} = every call-site address, one argument each. It prints one entry per address (atos is given neither -a nor -i: no header line, one frame per address)."
+value = ["atos", "-o", "{file}", "-arch", "{arch}", "-l", "{base}", "{ips}"]
+
+[diagnostics.symbolize_cmd_linux]
+doc = "Resolver run over the unresolved frames of a dump on Linux (same placeholders; {offsets} = every call-site offset into the image). It prints one entry per address: with -a a header line, with -i the inlined callers after it (the engine joins them, innermost first)."
+value = ["addr2line", "-a", "-f", "-C", "-p", "-i", "-e", "{file}", "{offsets}"]
+
+[diagnostics.symbolize_arch]
+doc = "Rust architecture name = the name the macOS resolver takes."
+value = ["aarch64=arm64", "x86_64=x86_64"]
+
+[diagnostics.symbolize_ms]
+doc = "Longest the resolver may run."
+value = 20000
+min = 100
+unit = "ms"
+
+[diagnostics.msg_symbolize_how]
+doc = "Footer of `diag burst-dump`; {flag} is diagnostics.symbolize_flag."
+value = "name the frames of a dump: ah-engine diag burst-dump {flag} [<dump file>]"
+
+[diagnostics.msg_symbolize_no_dump]
+doc = "Printed when `diag burst-dump --symbolize` finds no dump to read; {dir} is the dumps directory."
+value = "no burst dump in {dir}"
+
+[diagnostics.msg_symbolize_bad_dump]
+doc = "Printed when the named dump cannot be read as JSON; {file} is its path."
+value = "cannot read {file} as a burst dump"
+
+[diagnostics.msg_symbolize_no_symbols]
+doc = "Printed when no symbol file carries the dump's build id; {id} is the id, {version} the engine version of the dump, {dir} the symbols directory."
+value = "no symbol file for build {id} (engine {version}): unpack the release's symbols-v{version}-<triple> archive under {dir}, or rebuild locally (the build script keeps the symbols of every local build there)"
+
+[diagnostics.msg_symbolize_no_tool]
+doc = "Printed when no resolver command is set for the dump's operating system {os}."
+value = "no resolver command for {os} (diagnostics.symbolize_cmd_{os})"
+
+[diagnostics.msg_symbolize_failed]
+doc = "Printed when the resolver could not run; {tool} is its program, {err} the reason."
+value = "{tool} failed: {err}"
+
+[diagnostics.msg_symbolize_unreadable]
+doc = "Printed when the symbol file that matches the dump holds no readable DWARF image; {file} is its path."
+value = "cannot read the symbol file {file}"
+
+# ---- the memory gate (tests/mem_gate.rs, scripts/mem-gate.sh): pass criteria of the D acceptance gate --------------------
+
+[mem_gate.run_secs]
+doc = "How long each phase of the memory gate (the big transcripts, then the 5 MB control) replays hook payloads."
+value = 600
+min = 10
+unit = "s"
+
+[mem_gate.sessions]
+doc = "How many sessions (clones of the largest transcript) the memory gate drives at once, one stream of UserPromptSubmit and Stop payloads each."
+value = 4
+min = 1
+unit = "count"
+
+[mem_gate.size_delta_mb]
+doc = "Gate bar: the peak heap with the big transcripts minus the peak heap with the 5 MB control must stay under this. The difference isolates the term that grows with the transcript size from the non-transcript peaks."
+value = 8
+min = 0
+unit = "MB"
+
+[mem_gate.peak_footprint_mb]
+doc = "Gate bar: the peak physical footprint of the scratch daemon during the gate (under the 200 MB rss_cap)."
+value = 150
+min = 1
+unit = "MB"
+
+[mem_gate.parse_ratio_max_permille]
+doc = "Gate bar: bytes the transcript store parsed divided by bytes appended to the transcripts, in permille (1000 = every byte parsed once)."
+value = 1050
+min = 1000
+unit = "permille"
+
+[mem_gate.burst_bytes]
+doc = "A heap burst (heap_burst_total) is a rise of the live heap by more than this within mem_gate.burst_window_ms (counted in heap_burst_total)."
+value = 20971520
+min = 4096
+unit = "bytes"
+
+[mem_gate.burst_sample_ms]
+doc = "The burst detector looks at the heap at most this often while checks run (a check finishing sooner after the last look skips it); the allocator keeps the peak between looks, so a spike is still seen."
+value = 50
+min = 1
+unit = "ms"
+
+[mem_gate.burst_window_ms]
+doc = "Window within which a rise of the live heap by mem_gate.burst_bytes counts as a burst."
+value = 1000
+min = 10
+unit = "ms"
+
+[mem_gate.ci_enforce]
+doc = "1 makes the memory gate on a generated transcript (tests/mem_gate.rs, part of the regular test job) fail the build when a bar is missed; 0 only reports the numbers. Flip it to 1 in the change that moves the last transcript reader onto the store."
+value = 0
+min = 0
+max = 1
+
+[mem_gate.synth_mb]
+doc = "Size of the generated transcript the CI memory gate builds at test time (nothing is committed)."
+value = 300
+min = 10
+unit = "MB"
+
+[mem_gate.ci_run_secs]
+doc = "How long each phase of the CI memory gate replays hook payloads."
+value = 40
+min = 5
+unit = "s"
+
+[delivery.jev]
+doc = "Per Jev integration id, the check whose delivered answer it decided. When that check's answer is acted on or ignored (`delivery.act`), the reaction is written as an outcome row against the Jev decision made for it, so the Jev report can grade the integration."
+value = { outputVerifyGuard = "output-verify-guard" }
+
+[delivery.jev_outcome_acted]
+doc = "The Jev outcome written when the agent reacted to the delivered answer."
+value = "acted"
+
+[delivery.jev_outcome_ignored]
+doc = "The Jev outcome written when the agent did not react inside the window."
+value = "ignored"
+
+[delivery.jev_outcome_source]
+doc = "The `source` of the Jev outcome rows the delivery ledger writes."
+value = "delivery"
+disk_watch.toml	10302	6357aa57f624f7796c696a4cae8a86cfdf09d578bce9a1ed8a44dded8544e290
+# ah-engine shipped defaults for the disk watch: a soft warning when the volumes Claude sessions write to run low on free space
+# (docs/AH-ENGINE.md, "Process watch"). Format: see the header of engine.toml. It never deletes anything. At the critical floor a
+# PreToolUse advisory warns before heavy commands; blocking them is an opt-in setting.
+#
+# Free space is the space available to this user (statvfs f_bavail). On macOS several APFS volumes share one container's free
+# space, so two paths on different volumes can show the same number; volumes are told apart by device id, not by path. tmpfs
+# mounts report their own limit. The volumes watched are the session's project directory, HOME and the temp directory.
+
+[disk_watch.sw_enabled]
+doc = "Where the disk watch's on/off switch is read from (diskWatch.enabled, default on)."
+value = { section = "diskWatch", key = "enabled", env = "ANTIHALL_DISK_WATCH", aliases = [], option = "", default = true }
+
+[disk_watch.warn_gb]
+doc = "Warn when a watched volume has less than this free, in GB (diskWatch.warnGb; 0 = not used)."
+value = { section = "diskWatch", key = "warnGb", env = "ANTIHALL_DISK_WATCH_WARN_GB", aliases = [], option = "", default = 20, min = 0 }
+
+[disk_watch.warn_pct]
+doc = "Warn when a watched volume has less than this percent free (diskWatch.warnPercent; 0 = not used)."
+value = { section = "diskWatch", key = "warnPercent", env = "ANTIHALL_DISK_WATCH_WARN_PCT", aliases = [], option = "", default = 10, min = 0 }
+
+[disk_watch.critical_gb]
+doc = "Critical when a watched volume has less than this free, in GB (diskWatch.criticalGb; 0 = not used)."
+value = { section = "diskWatch", key = "criticalGb", env = "ANTIHALL_DISK_WATCH_CRITICAL_GB", aliases = [], option = "", default = 5, min = 0 }
+
+[disk_watch.critical_pct]
+doc = "Critical when a watched volume has less than this percent free (diskWatch.criticalPercent; 0 = not used)."
+value = { section = "diskWatch", key = "criticalPercent", env = "ANTIHALL_DISK_WATCH_CRITICAL_PCT", aliases = [], option = "", default = 3, min = 0 }
+
+[disk_watch.cooldown_s]
+doc = "Least time before the same volume is warned about again at the same level (diskWatch.cooldownSeconds); a worse level is never held back."
+value = { section = "diskWatch", key = "cooldownSeconds", env = "ANTIHALL_DISK_WATCH_COOLDOWN", aliases = [], option = "", default = 1800, min = 0 }
+
+[disk_watch.sw_repeat_on_change_only]
+doc = "Switch diskWatch.repeatOnChangeOnly (default on): the low-space warning is shown again only when a volume's level changed, its free space fell by diskWatch.repeatDropGb since the last warning, or diskWatch.repeatSeconds passed. Off restores one warning per cooldown at an unchanged level."
+value = { section = "diskWatch", key = "repeatOnChangeOnly", env = "ANTIHALL_DISK_WATCH_REPEAT_ON_CHANGE_ONLY", aliases = [], option = "", default = true }
+
+[disk_watch.num_repeat_drop_gb]
+doc = "Free space (GB) a low volume must lose since its last warning for the same level to warn again (diskWatch.repeatDropGb; used while diskWatch.repeatOnChangeOnly is on)."
+value = { section = "diskWatch", key = "repeatDropGb", env = "ANTIHALL_DISK_WATCH_REPEAT_DROP_GB", aliases = [], option = "", default = 5, min = 0 }
+
+[disk_watch.num_repeat_s]
+doc = "Reminder floor (diskWatch.repeatSeconds): an unchanged low-space warning is shown again after this many seconds; 0 = never repeat an unchanged one (used while diskWatch.repeatOnChangeOnly is on)."
+value = { section = "diskWatch", key = "repeatSeconds", env = "ANTIHALL_DISK_WATCH_REPEAT_S", aliases = [], option = "", default = 21600, min = 0 }
+
+[disk_watch.num_quiet_s]
+doc = "Quiet window (diskWatch.quietSeconds) after a low-space warning was shown: no warning again inside it unless the level got worse (warn to critical), whatever the volume does in between (a volume hovering at a floor, or a recovery and relapse, no longer warns every turn). 0 = no quiet window. Used while diskWatch.repeatOnChangeOnly is on."
+value = { section = "diskWatch", key = "quietSeconds", env = "ANTIHALL_DISK_WATCH_QUIET_S", aliases = [], option = "", default = 3600, min = 0 }
+
+[disk_watch.level_rank]
+doc = "The levels of a volume, mildest first: a level later in the list is worse (it is never held back by the quiet window)."
+value = ["warn", "critical"]
+
+[disk_watch.block_at_critical]
+doc = "Opt-in (default off): at the critical level, block heavy commands instead of only warning (diskWatch.blockAtCritical)."
+value = { section = "diskWatch", key = "blockAtCritical", env = "ANTIHALL_DISK_WATCH_BLOCK", aliases = [], option = "", default = false }
+
+[disk_watch.heavy_command_re]
+doc = "Regular expression (JavaScript source, matched case-insensitively) of the shell commands that write a lot of data: the ones warned about at the critical level."
+value = '(^|[;&|\s])(cargo +(build|test|check|bench|install)|npm +(ci|install|i)\b|yarn +(install|add)|pnpm +(install|i|add)|pip3? +install|git +(clone|worktree +add)|flutter +build|gradlew? |xcodebuild|docker +(build|pull)|make\b|cmake +--build|go +(build|test)|bundle +install|pod +install)'
+
+[disk_watch.growth_names]
+doc = "Directory names counted as build or cache growth in the suggestion."
+value = ["target", "node_modules", "build", "dist", ".gradle", "DerivedData", ".next", ".dart_tool", "Pods", ".venv", "venv", ".worktrees"]
+
+[disk_watch.growth_depth]
+doc = "How deep under a watched root the growth scan looks for those directory names."
+value = 3
+
+[disk_watch.growth_max_entries]
+doc = "The growth scan stops after visiting this many directory entries (a size is then 'at least')."
+value = 30000
+
+[disk_watch.growth_budget_ms]
+doc = "The growth scan stops after this long."
+value = 400
+unit = "ms"
+
+[disk_watch.reclaim_locations]
+doc = "Known-reclaimable locations the low-space advisory names with their sizes (scanned only while a volume is low, within the growth scan's entry and time budget, reused for growth_every_s). Each row: path = relative to the home directory, a segment may use `*`; cmd = the command that frees it, `{path}` the directory (omitted: the owner's own tool clears it, so none is named). Regenerable caches and build output, and the host's pile of archived worktrees awaiting deletion. Nothing is deleted by the watch; empty = none."
+value = [
+  { path = "Library/Developer/Xcode/DerivedData", cmd = "rm -rf {path}" },
+  { path = "Library/Developer/CoreSimulator/Caches", cmd = "rm -rf {path}" },
+  { path = "Library/Caches/Homebrew", cmd = "rm -rf {path}" },
+  { path = ".cargo/registry/cache", cmd = "rm -rf {path}" },
+  { path = ".cargo/git/checkouts", cmd = "rm -rf {path}" },
+  { path = ".npm/_cacache", cmd = "rm -rf {path}" },
+  { path = ".gradle/caches", cmd = "rm -rf {path}" },
+  { path = ".cache/pip", cmd = "rm -rf {path}" },
+  { path = ".devswarm/scheduled-for-deletion" },
+]
+
+[disk_watch.reclaim_top]
+doc = "The most reclaimable locations an advisory names."
+value = 4
+
+[disk_watch.growth_top]
+doc = "The most growth directories an advisory names."
+value = 3
+
+[disk_watch.growth_min_mb]
+doc = "A directory smaller than this is not named."
+value = 500
+
+[disk_watch.temp_default]
+doc = "The temp directory when the TMPDIR variable of the process is unset."
+value = "/tmp"
+
+[disk_watch.msg_vol]
+doc = "One volume line; {path} a path on it, {free} free, {pct} percent free, {level} warn or critical."
+value = "{path}: {free} free ({pct}%), {level}"
+
+[disk_watch.msg_what]
+doc = "Advisory first line; {list} the volume lines."
+value = "Low disk space: {list}."
+
+[disk_watch.msg_why]
+doc = "Why it matters."
+value = "A full disk fails builds and writes."
+
+[disk_watch.msg_instead]
+doc = "What to do; {growth} names the biggest growth or is empty, {reclaim} the known-reclaimable locations (msg_reclaim) or is empty."
+value = "Free space before starting more builds, clones or worktrees; nothing was deleted.{growth}{reclaim}"
+
+[disk_watch.msg_growth]
+doc = "Growth suggestion; {list} the directories with sizes."
+value = " Biggest build or cache directories under the watched paths: {list} (suggestion only)."
+
+[disk_watch.msg_reclaim]
+doc = "Reclaimable locations; {list} the items joined by msg_reclaim_sep."
+value = " Reclaimable, biggest first: {list} (the commands are yours to run, nothing runs by itself)."
+
+[disk_watch.msg_reclaim_item]
+doc = "One reclaimable location; {path}, {size}, {cmd} (msg_reclaim_cmd, or empty when none)."
+value = "{path} ({size}){cmd}"
+
+[disk_watch.msg_reclaim_cmd]
+doc = "The command of a reclaimable location; {cmd} the command."
+value = ": `{cmd}`"
+
+[disk_watch.msg_reclaim_sep]
+doc = "Between reclaimable locations."
+value = "; "
+
+[disk_watch.msg_heavy]
+doc = "Line added at the critical level before a heavy command."
+value = "This command writes a lot of data."
+
+[disk_watch.msg_blocked]
+doc = "Block reason when diskWatch.blockAtCritical is on; {list} the volume lines."
+value = "this command is blocked: disk space is critical ({list}). Free some space, or ask the user to set diskWatch.blockAtCritical=false."
+
+[disk_watch.impact_kind]
+doc = "Impact kind recorded for every disk warning."
+value = "disk_warning"
+
+[disk_watch.growth_every_s]
+doc = "Least time between two growth scans (a scan runs only while a volume is low, and its result is reused in between)."
+value = 600
+unit = "s"
+
+[disk_watch.bytes_per_gb]
+doc = "Bytes in a gigabyte (binary), for the floors and the sizes shown."
+value = 1073741824
+
+[disk_watch.bytes_per_mb]
+doc = "Bytes in a megabyte (binary)."
+value = 1048576
+
+[disk_watch.percent_base]
+doc = "The whole in a percentage."
+value = 100
+
+[disk_watch.tmp_sweep_max_age_s]
+doc = "Start-up sweep of the temp directory: an entry named with one of disk_watch.tmp_sweep_prefixes and last changed at least this many seconds ago is removed (default 3600 = 1 h; 0 turns the sweep off). Anything else in the temp directory is never touched."
+value = 3600
+min = 0
+
+[disk_watch.tmp_sweep_prefixes]
+doc = "Name prefixes of the engine's own temp-directory entries (its test scratch directories and the status verb's scratch) that the start-up sweep may remove once older than disk_watch.tmp_sweep_max_age_s. An entry that matches none is never touched."
+value = ["ah-script-", "ah-reblock-", "ah-golden-", "ah-arrival-", "ah-jev-shared-", "ahd-", "ah-ingest-status-", "antihall-judge-", "ah-hostd-"]
