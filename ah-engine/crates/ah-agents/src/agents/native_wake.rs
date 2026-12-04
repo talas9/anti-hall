@@ -37,36 +37,42 @@ fn why(f: &hivecontrol::Full) -> String {
 
 /// Resolve the mesh digest back to the host id. Only a registered mailbox also present in
 /// that workspace's agent view may receive the prompt.
-fn orca_wake(mesh_id: &str, mailbox: Option<&str>, prompt: &str, call: &impl Fn(&str, &[(&str, &str)]) -> hivecontrol::Full) -> Option<hivecontrol::Full> {
+fn orca_wake(
+    mesh_id: &str,
+    mailbox: Option<&str>,
+    prompt: &str,
+    call: &impl Fn(&str, &[(&str, &str)]) -> hivecontrol::Full,
+) -> Result<hivecontrol::Full, (&'static str, String)> {
     let cfg = defaults::raw("agent_tracker.chat_wake");
-    let target = |row: &Value| row["id"].as_str().is_some_and(|id| crate::harness::load::sha256_hex(id.as_bytes()) == mesh_id);
+    let id_field = cfg.str_field("workspace_id");
+    let target = |row: &Value| row[id_field].as_str().filter(|id| crate::harness::load::sha256_hex(id.as_bytes()) == mesh_id).map(str::to_owned);
     let prefix = cfg.str_field("chat_prefix");
     let mailbox = mailbox.map(|m| m.strip_prefix(prefix).unwrap_or(m)).filter(|m| !m.is_empty());
     let matches = |agents: &[Value], field: &str| mailbox.filter(|m| agents.iter().any(|a| a[field].as_str() == Some(*m)));
     let view = call(cfg.str_field("view"), &[]);
-    let row = view.rows.iter().find(|r| view.call.ok && target(r));
-    let id = if let Some(row) = row {
-        row["id"].as_str()?.to_owned()
+    let matched = view.rows.iter().filter(|_| view.call.ok).find_map(|row| target(row).map(|id| (Some(row), id)));
+    let (row, id) = if let Some(pair) = matched {
+        pair
     } else {
         let workspaces = call(cfg.str_field("workspaces"), &[]);
-        workspaces.rows.iter().find(|r| workspaces.call.ok && target(r))?["id"].as_str()?.to_owned()
+        if !workspaces.call.ok {
+            return Err(("workspace_list_failed", why(&workspaces)));
+        }
+        let id =
+            workspaces.rows.iter().find_map(target).ok_or_else(|| ("workspace_not_found", defaults::text("msg.chat_wake_workspace_missing").to_owned()))?;
+        (None, id)
     };
     let selector = format!("{}{id}", cfg.str_field("workspace_prefix"));
-    let chat = mailbox.and_then(|_| {
-        row.and_then(|r| r["agents"].as_array()).and_then(|agents| matches(agents, cfg.str_field("ps_session"))).or_else(|| {
-            let agents = call(cfg.str_field("agents"), &[("worktree", &selector)]);
-            agents.call.ok.then(|| matches(&agents.rows, cfg.str_field("session"))).flatten()
+    let chat = mailbox
+        .and_then(|_| {
+            row.and_then(|r| r[cfg.str_field("ps_agents")].as_array()).and_then(|agents| matches(agents, cfg.str_field("ps_session"))).or_else(|| {
+                let agents = call(cfg.str_field("agents"), &[(cfg.str_field("worktree_arg"), &selector)]);
+                agents.call.ok.then(|| matches(&agents.rows, cfg.str_field("session"))).flatten()
+            })
         })
-    });
-    if let Some(chat) = chat {
-        let sent = call(cfg.str_field("poke"), &[("id", &format!("{prefix}{chat}")), ("prompt", prompt)]);
-        if sent.call.ok {
-            // An accepted send is never repeated. Only agent wait's successful exit proves turn end.
-            let receipt = sent.rows.first().and_then(|r| r[cfg.str_field("request")].as_str()).unwrap_or_default();
-            return Some(call(cfg.str_field("wait"), &[("request_id", receipt)]));
-        }
-    }
-    Some(call(defaults::text("agent_tracker.native_wake_op_wake"), &[("id", &selector)]))
+        .ok_or_else(|| ("chat_not_found", defaults::text("msg.chat_wake_chat_missing").to_owned()))?;
+    let sent = call(cfg.str_field("poke"), &[(cfg.str_field("target_arg"), &format!("{prefix}{chat}")), (cfg.str_field("prompt_arg"), prompt)]);
+    if sent.call.ok { Ok(sent) } else { Err(("send_failed", why(&sent))) }
 }
 
 /// Wake workspace `who` (its id or its session id) when the tracker reads it as idle. `env` and `cwd` are the caller's: DevSwarm
@@ -108,40 +114,54 @@ pub fn wake(home: &std::path::Path, who: &str, preview: &str, env: &HashMap<Stri
         "msg.native_wake_prompt",
         &[("prefix", &defaults::text("agent_tracker.wake_prefix")), ("id", &desc.id), ("text", &super::cap(preview, num("text_cap")))],
     );
-    let (branch, done) = if hivecontrol::harness_for(env).is_some_and(|h| h.name == defaults::text("mesh_write.native_harness")) {
+    if hivecontrol::harness_for(env).is_some_and(|h| h.name == defaults::text("mesh_write.native_harness")) {
         let descriptor = crate::meshw::ident::read_descriptor(home, &desc.id);
         let handle = descriptor.as_ref().and_then(|d| d.get(defaults::text("mesh_write.field_mailbox_handle"))).and_then(|v| match v {
             crate::checks::guardkit::ojson::OVal::Str(s) => Some(s.as_str()),
             _ => None,
         });
-        (None, orca_wake(&desc.id, handle, &prompt, &call)?)
-    } else {
-        let info = call(defaults::text("agent_tracker.native_wake_op_info"), &[("id", desc.id.as_str())]);
-        // the uniform workspace record (plan §4): the harness file's `[record]` maps the host's own field names onto `branch`
-        let field = defaults::text("agent_tracker.native_wake_branch_field");
-        let branch = info.rows.first().and_then(|r| r.get(field)).and_then(Value::as_str).map(str::to_string).filter(|b| !b.is_empty());
-        let Some(branch) = branch else {
-            return Some(json!({"workspace": desc.id, "woken": false, "step": "info", "error": why(&info)}));
-        };
-        let done = call(defaults::text("agent_tracker.native_wake_op_wake"), &[("branch", branch.as_str()), ("prompt", prompt.as_str())]);
-        (Some(branch), done)
+        return Some(orca_outcome(&tr, &desc.id, idle_ms, orca_wake(&desc.id, handle, &prompt, &call)));
+    }
+    let info = call(defaults::text("agent_tracker.native_wake_op_info"), &[("id", desc.id.as_str())]);
+    // the uniform workspace record (plan §4): the harness file's `[record]` maps the host's own field names onto `branch`
+    let field = defaults::text("agent_tracker.native_wake_branch_field");
+    let branch = info.rows.first().and_then(|r| r.get(field)).and_then(Value::as_str).map(str::to_string).filter(|b| !b.is_empty());
+    let Some(branch) = branch else {
+        return Some(json!({"workspace": desc.id, "woken": false, "step": "info", "error": why(&info)}));
     };
+    let done = call(defaults::text("agent_tracker.native_wake_op_wake"), &[("branch", branch.as_str()), ("prompt", prompt.as_str())]);
+    Some(wake_outcome(&tr, &desc.id, idle_ms, Some(branch), done))
+}
+
+// The direct mesh row (or agents send reminder) already feeds the ordinary watcher. A failed native poke leaves it eligible.
+fn orca_outcome(tr: &Env, id: &str, idle_ms: u64, sent: Result<hivecontrol::Full, (&str, String)>) -> Value {
+    match sent {
+        Ok(done) => wake_outcome(tr, id, idle_ms, None, done),
+        Err((reason, error)) => {
+            crate::metrics::bump_shared("native_wake_fallback", &[("reason", reason)]);
+            eprintln!("{}", defaults::render("msg.chat_wake_failure", &[("id", &id), ("reason", &reason), ("error", &error)]));
+            json!({"workspace": id, "idle_ms": idle_ms, "woken": false, "step": reason, "error": error})
+        }
+    }
+}
+
+fn wake_outcome(tr: &Env, id: &str, idle_ms: u64, branch: Option<String>, done: hivecontrol::Full) -> Value {
     let woken = done.call.ok;
     if woken {
         let stamp = json!({"ts": tr.now_ms}).to_string();
-        let path = stamp_file(&tr, &desc.id);
+        let path = stamp_file(tr, id);
         if let Some(d) = path.parent() {
             crate::discard::harmless(std::fs::create_dir_all(d)); // keep: the write below reports a missing directory
         }
         crate::discard::harmless(crate::atomic::write(path, stamp)); // keep: a missed stamp only allows an earlier second wake
     }
-    let mut out = json!({"workspace": desc.id, "branch": branch, "woken": woken, "idle_ms": idle_ms});
+    let mut out = json!({"workspace": id, "branch": branch, "woken": woken, "idle_ms": idle_ms});
     if woken {
         out["result"] = serde_json::from_str(&done.call.raw).unwrap_or(Value::Null);
     } else {
         out["error"] = json!(why(&done));
     }
-    Some(out)
+    out
 }
 
 #[cfg(test)]
@@ -157,23 +177,20 @@ mod argv_tests {
     }
 
     #[test]
-    fn orca_wake_uses_the_scoped_chat_and_keeps_the_fallbacks() {
+    fn orca_wake_stamps_only_accepted_queued_sends() {
         use super::*;
         use std::os::unix::fs::PermissionsExt;
         let prompt = "check the mesh inbox";
         let ps = "worktree ps --json";
         let list = "worktree list --json";
         let agents = "agent list --worktree id:repo::child --json";
-        let send = "agent send orca_session_id:chat check the mesh inbox --now --json";
-        let wait = "agent wait receipt --timeout 60 --json";
-        let wake = "worktree activate --worktree id:repo::child --json";
-        for (mode, expected, ok) in [
-            ("native", vec![ps, send, wait], true),
-            ("no-ps", vec![ps, list, agents, send, wait], true),
-            ("missing-chat", vec![ps, agents, wake], true),
-            ("send-failed", vec![ps, send, wake], true),
-            ("wait-failed", vec![ps, send, wait], false),
-            ("activate-failed", vec![ps, agents, wake], false),
+        let send = "agent send orca_session_id:chat check the mesh inbox --json";
+        for (mode, expected, failure) in [
+            ("wait-times-out", vec![ps, send], None),
+            ("no-ps", vec![ps, list, agents, send], None),
+            ("missing-chat", vec![ps, agents], Some("chat_not_found")),
+            ("send-failed", vec![ps, send], Some("send_failed")),
+            ("missing-workspace", vec![ps, list], Some("workspace_not_found")),
         ] {
             let dir = crate::tmpsweep::scratch("ah-orca-wake-", mode);
             let bin = dir.join("orca");
@@ -184,19 +201,19 @@ mod argv_tests {
 echo "$*" >> calls
 case "$1 $2" in
   'worktree ps')
-    [ "$MODE" != no-ps ] || exit 1
+    case "$MODE" in no-ps|missing-workspace) exit 1;; esac
     chat=chat
-    case "$MODE" in missing-chat|activate-failed) chat=other;; esac
+    case "$MODE" in missing-chat) chat=other;; esac
     printf '{"ok":true,"result":{"worktrees":[{"worktreeId":"repo::child","agents":[{"orcaSessionId":"%s"}]}]}}' "$chat";;
-  'worktree list') echo '{"ok":true,"result":{"worktrees":[{"id":"repo::child"}]}}';;
+  'worktree list') if [ "$MODE" = missing-workspace ]; then echo '{"ok":true,"result":{"worktrees":[]}}'; exit 0; fi
+    echo '{"ok":true,"result":{"worktrees":[{"id":"repo::child"}]}}';;
   'agent list')
-    case "$MODE" in missing-chat|activate-failed) echo '{"ok":true,"result":{"agents":[]}}';;
+    case "$MODE" in missing-chat) echo '{"ok":true,"result":{"agents":[]}}';;
       *) echo '{"ok":true,"result":{"agents":[{"orcaSessionId":"chat"}]}}';; esac;;
   'agent send')
-    [ "$#" = 6 ] && [ "$4" = 'check the mesh inbox' ] && [ "$MODE" != send-failed ] || exit 1
+    [ "$#" = 5 ] && [ "$4" = 'check the mesh inbox' ] && [ "$MODE" != send-failed ] || exit 1
     echo '{"ok":true,"result":{"status":"accepted","receipt":{"requestId":"receipt"}}}';;
-  'agent wait') [ "$MODE" != wait-failed ] || exit 2; echo '{"ok":true,"result":{}}';;
-  'worktree activate') [ "$MODE" != activate-failed ] || exit 1; echo '{"ok":true,"result":{}}';;
+  'agent wait') echo '{"status":"timed_out"}'; exit 2;;
   *) exit 3;;
 esac
 "#,
@@ -211,7 +228,16 @@ esac
             let digest = crate::harness::load::sha256_hex(b"repo::child");
             let result = orca_wake(&digest, Some("chat"), prompt, &|op, args| hivecontrol::op_full(op, args, &env, dir.to_str(), Caller::Agent));
             assert_eq!(std::fs::read_to_string(dir.join("calls")).unwrap().lines().collect::<Vec<_>>(), expected, "{mode}");
-            assert_eq!(result.unwrap().call.ok, ok, "{mode}");
+            let mut tr = Env::current().unwrap();
+            tr.home = dir;
+            crate::metrics::reset_this_thread();
+            let out = orca_outcome(&tr, &digest, 0, result);
+            assert_eq!(out["woken"], failure.is_none(), "{mode}");
+            assert_eq!(last_wake(&tr, &digest), if failure.is_none() { tr.now_ms } else { 0 }, "{mode}");
+            if let Some(reason) = failure {
+                assert_eq!(out["step"], reason);
+                assert_eq!(crate::metrics::bumped_on_this_thread("native_wake_fallback", &[("reason", reason)]), 1);
+            }
         }
     }
 

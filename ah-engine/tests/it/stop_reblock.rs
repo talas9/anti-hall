@@ -1252,7 +1252,7 @@ fn child_gate_native_count_skips_a_non_executable_first_hivecontrol_as_dev_did()
 #[test]
 fn harness_orca_child_checks_its_inbox_then_uses_the_old_peek_on_failure() {
     use std::os::unix::fs::PermissionsExt;
-    for (mode, fallback, verdict) in [("unread", false, "unread"), ("chat", false, "unread"), ("read", true, "none"), ("failed", true, "none")] {
+    for (mode, fallback, verdict) in [("unread", false, "unread"), ("chat", false, "unknown"), ("read", true, "none"), ("failed", true, "none")] {
         let w = World::new(&format!("orca-inbox-{mode}"));
         w.fixture("spawn.harness = function () { return {child:true, identity:{}}; }; ah.harness.workspaceId = function () { return 'child'; };");
         w.write(".anti-hall/devswarm/workspaces/child.json", json!({}));
@@ -1264,9 +1264,9 @@ fn harness_orca_child_checks_its_inbox_then_uses_the_old_peek_on_failure() {
                 r#"#!/bin/sh
 echo "$*" >> '{}'
 case "$*" in
-  'orchestration inbox --terminal terminal --json'|'orchestration inbox --terminal orca_session_id:child-chat --json')
+  'orchestration inbox --terminal terminal --json')
     case '{}' in
-      unread|chat) echo '{{"ok":true,"result":{{"messages":[{{"handled":false}}]}}}}';;
+      unread) echo '{{"ok":true,"result":{{"messages":[{{"handled":false}}]}}}}';;
       read) echo '{{"ok":true,"result":{{"messages":[{{"handled":true}}]}}}}';;
       *) exit 1;;
     esac;;
@@ -1283,11 +1283,7 @@ esac
         let p = json!({"hook_event_name":"Stop","session_id":"parent","cwd":w.home});
         let identity = if mode == "chat" { ("ORCA_AGENT_SESSION_ID", "child-chat") } else { ("ORCA_TERMINAL_HANDLE", "terminal") };
         let out = w.check("devswarm-child-gate", p, &[identity, ("ORCA_CLI_COMMAND", bin.to_str().unwrap())]);
-        let mut expected = vec![if mode == "chat" {
-            "orchestration inbox --terminal orca_session_id:child-chat --json"
-        } else {
-            "orchestration inbox --terminal terminal --json"
-        }];
+        let mut expected = if mode == "chat" { vec![] } else { vec!["orchestration inbox --terminal terminal --json"] };
         if fallback {
             expected.push("orchestration check --peek --terminal terminal --json");
         }

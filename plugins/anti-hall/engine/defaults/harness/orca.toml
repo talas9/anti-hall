@@ -157,7 +157,7 @@ parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.wo
 
 [ops."workspace.poke"]
 target = "{id}"
-argv = ["agent", "send", "{id}", "{prompt}", "--now", "--json"]
+argv = ["agent", "send", "{id}", "{prompt}", "--json"]
 parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
 
 [ops."agent.wait"]
@@ -168,9 +168,7 @@ wait = { arg = "timeout", unit_ms = 1000 }
 parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result" }
 
 [ops."workspace.wake"]
-target = "{id}"
-argv = ["worktree", "activate", "--worktree", "{id}", "--json"]
-parse = { format = "json", ok_when = "ok", strict_rows = true }
+unavailable = true
 
 [ops."agent.list"]
 argv = ["agent", "list", "--worktree", "{worktree?}", "--state", "{state?}", "--json"]
@@ -246,8 +244,8 @@ kind = "unsupported"
 # Command-text guards: host verbs an agent or engine-side watcher must not run by hand.
 # The matcher must be flag-aware: `orchestration check` with --peek/--all is a read; without them it consumes.
 consuming_read = ["orchestration check --ack", "orchestration check"]
-destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close --all", "orchestration reset", "orchestration worker-stop"]
-focus_steal = ["open", "--activate", "--focus", "terminal switch", "terminal focus", "--run-hooks"]
+destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon"]
+focus_steal = ["open", "worktree activate", "--activate", "--focus", "terminal switch", "terminal focus", "--run-hooks"]
 # Flags that make a consuming read a pure peek (a flag-bearing entry above, such as `--ack`, holds whatever else is present; `--unread` is NOT safe).
 consuming_read_safe_flags = ["--peek", "--all"]
 # Flags that take a separate value (`--types --peek`: --peek is that value, not a peek). A flag only counts outside such a slot and before a `--` separator.

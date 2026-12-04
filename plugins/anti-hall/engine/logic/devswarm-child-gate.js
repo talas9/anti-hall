@@ -430,15 +430,9 @@ function cgNative(ctx) {
 function cgNativeOther(ctx) {
   var args = {}, mb = ah.harness.envIdentity(ah.cfg('harness.field_terminal_handle')); // the env-backed handle only: no other identity field is resolved
   if (mb !== null) args[ah.cfg('devswarm_gates.cg_probe_mailbox_arg')] = mb;
-  if (ah.harness.name() === ah.cfg('mesh_write.native_harness')) {
-    var selector = mb;
-    if (selector === null) {
-      var chat = ah.cfg('agent_tracker.chat_wake'), sid = ah.harness.envIdentity(chat.session);
-      if (sid !== null) selector = chat.chat_prefix + sid;
-    }
-    var inboxArgs = {};
-    if (selector !== null) inboxArgs[ah.cfg('devswarm_gates.cg_probe_mailbox_arg')] = selector;
-    var inbox = selector === null ? null : ah.harness.run(ah.cfg('devswarm_gates.cg_inbox_op'), inboxArgs, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
+  // A chat session id cannot address an inbox. Without a terminal handle use the normal count probe below.
+  if (mb !== null && ah.harness.name() === ah.cfg('mesh_write.native_harness')) {
+    var inbox = ah.harness.run(ah.cfg('devswarm_gates.cg_inbox_op'), args, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
     var field = ah.cfg('devswarm_gates.cg_inbox_read_field');
     if (inbox && inbox.ok && !inbox.truncated && inbox.rows.some(function (row) { return row[field] === false || row[field] === 0; })) {
       ctx.native = 1; // cgHasUnread only needs evidence of one unread message
