@@ -43,13 +43,14 @@ impl Source {
                 let mut cols = line.split('\t');
                 let ts = cols.next()?.parse().ok()?;
                 let kind = cols.next()?.trim();
-                cols.next()?;
+                let code = cols.next()?.trim();
                 cols.next()?;
                 if kind.is_empty() {
                     return None;
                 }
-                let level = kinds.get(kind).copied().or_else(|| family.is_match(kind).then(|| severity("family")));
-                if level.is_none() && routine.contains(&kind) {
+                let by_code = defaults::raw("diagnostics.errors_engine_codes").get(kind).and_then(|codes| codes.get(code)).and_then(defaults::V::as_str);
+                let level = by_code.or_else(|| kinds.get(kind).copied()).or_else(|| family.is_match(kind).then(|| severity("family")));
+                if level.is_some_and(|level| level == severity("routine")) || (level.is_none() && routine.contains(&kind)) {
                     return Some(Record::Ignored);
                 }
                 (ts, kind.into(), level.unwrap_or_else(|| severity("unknown")))
@@ -291,13 +292,25 @@ mod tests {
     #[test]
     fn unknown_engine_kind_retains_count_and_latest_sample() {
         let dir = crate::db::TempDir::new("unknown-engine-kind");
-        std::fs::write(dir.0.join("ah-engine.log"), "9000\tschedule\tc\tjob\n9000\tfuture_kind\tc\tfirst\n9999\tfuture_kind\tc\tsecond\n").unwrap();
+        std::fs::write(dir.0.join("ah-engine.log"), "9000\tschedule\tskipped\tjob\n9000\tdebug\ton\tx\n9000\tfuture_kind\tc\tfirst\n9999\tfuture_kind\tc\tsecond\n").unwrap();
         let report = run(&dir.0, 1000, 10000).unwrap();
-        assert_eq!(report.kinds.len(), 1);
+        assert_eq!(report.kinds.len(), 1, "a routine code and a routine kind are omitted");
         let row = &report.kinds["future_kind"]["unclassified"];
         assert_eq!(row.count, 2);
         assert!(row.sample.ends_with("second"));
         assert!(report.human().contains("unclassified future_kind: 2"));
+    }
+
+    #[test]
+    fn schedule_failures_report_as_errors_by_code() {
+        let dir = crate::db::TempDir::new("schedule-failures");
+        let lines = "9000\tschedule\tfailed\tx\n9000\tschedule\ttimeout\tjob timed out\n9000\tschedule\tunknown_action\tjob y\n9000\tschedule\tskipped\tjob z\n9000\tschedule\tfuture_code\tjob w\n";
+        std::fs::write(dir.0.join("ah-engine.log"), lines).unwrap();
+        let report = run(&dir.0, 1000, 10000).unwrap();
+        let levels = &report.kinds["schedule"];
+        assert_eq!(levels["error"].count, 3, "failed, timeout and unknown_action");
+        assert_eq!(levels["unclassified"].count, 1, "a code not configured stays visible");
+        assert_eq!(levels.len(), 2, "skipped is routine");
     }
 
     #[test]

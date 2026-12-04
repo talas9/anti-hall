@@ -966,8 +966,12 @@ doc = "Severity by engine kind. Explicit entries override health.crashy_kinds, h
 value = { check_cut = "warn", client_slow = "warn", client_late = "noise", crashloop = "error", breaker_open = "error", client_fail = "error", client_hung_kill = "error", defaults_invalid = "error", sqlite = "error", storage = "error", dispatch_stop_open = "error", config_invalid = "error", defaults_lkg_failed = "error", dispatch_no_node_open = "error", dispatch_spill_failed = "error", watchdog_load = "error", rss_load = "error" }
 
 [diagnostics.errors_engine_routine]
-doc = "Informational engine kinds omitted unless classified explicitly. All other unmatched kinds retain a count and sample."
-value = ["schedule", "dispatch_plan", "debug", "retention", "restore", "dispatch_spill_sweep", "dispatch_spool_sweep", "supervised_start"]
+doc = "Engine kinds that never carry a failure, omitted whatever their code unless classified explicitly. A kind that logs failures and routine events under one kind is classified per code in diagnostics.errors_engine_codes instead. All other unmatched kinds retain a count and sample."
+value = ["dispatch_plan", "debug", "retention", "restore", "dispatch_spill_sweep", "dispatch_spool_sweep", "supervised_start"]
+
+[diagnostics.errors_engine_codes]
+doc = "Severity by engine kind and code (the third log column), checked before every other engine rule. The routine severity (diagnostics.errors_source_severity.routine) omits the line. A code not listed falls through to diagnostics.errors_engine_kinds, the failure families, diagnostics.errors_engine_routine and then unclassified, so a new failure code is never silently dropped."
+value = { schedule = { failed = "error", timeout = "error", unknown_action = "error", skipped = "routine" } }
 
 [diagnostics.errors_severity_order]
 doc = "Preferred display order. Additional severities present in the report follow alphabetically."
@@ -982,8 +986,8 @@ doc = "Exceptions to the failure-only launcher log severity."
 value = { soft_limit = "warn" }
 
 [diagnostics.errors_source_severity]
-doc = "Severity names: the failure-only launcher log default, unclassified engine kinds, retry noise, crash-loop kinds, degraded kinds, engine failure families, wrapper failures, defaults failures, integrity events, failed harness calls and timestamped unit stderr."
-value = { launcher = "error", unknown = "unclassified", noise = "noise", crashy = "error", degraded = "warn", family = "error", wrapper = "error", defaults = "error", integrity = "error", harness = "error", stderr = "error" }
+doc = "Severity names: the failure-only launcher log default, unclassified engine kinds, routine engine codes (omitted), retry noise, crash-loop kinds, degraded kinds, engine failure families, wrapper failures, defaults failures, integrity events, failed harness calls and timestamped unit stderr."
+value = { launcher = "error", unknown = "unclassified", routine = "routine", noise = "noise", crashy = "error", degraded = "warn", family = "error", wrapper = "error", defaults = "error", integrity = "error", harness = "error", stderr = "error" }
 
 [diagnostics.errors_generations]
 doc = "Number of rotated generations read after the active file. Harness rotation follows harness.events_keep."
