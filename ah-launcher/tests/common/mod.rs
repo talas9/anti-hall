@@ -67,6 +67,7 @@ impl Env {
             "dispatch.toml",
             "messages.toml",
             "git.toml",
+            "wire.toml",
             "doctor.toml",
             "nodeback.toml",
         ] {

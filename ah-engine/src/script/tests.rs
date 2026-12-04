@@ -342,7 +342,12 @@ fn a_call_past_its_request_deadline_is_cut_and_answers_by_its_policy_without_cou
     let v = v.flatten().expect("an answer");
     assert_ne!(v, Verdict::Defer, "a cut never defers: no Node hook runs");
     assert_eq!(v, Verdict::Allow, "switch-notice is `open` and advisory on UserPromptSubmit: a cut allows and tells the user nothing (#953)");
-    assert!(evs.is_empty(), "a cut is not a script error: {evs:?}");
+    use crate::telemetry::event::{Kind, Outcome};
+    assert!(
+        matches!(evs.as_slice(), [ev] if (ev.kind, ev.h.as_str(), ev.e.as_str(), ev.o, ev.ib)
+            == (Kind::Counter, "fail_open_by_check", "switch-notice", Outcome::Advise, 1)),
+        "a cut emits only the fail-open counter for its check: {evs:?}"
+    );
     assert!(took < std::time::Duration::from_millis(defaults::num("script.time_limit_ms") * defaults::num("script.wall_limit_factor")), "{took:?}");
     // the cut is counted per check under the outcome it answered with
     assert_eq!(super::cut_outcome(&v), defaults::text("diagnostics.deadline_cut_outcome_allow"));
@@ -5295,9 +5300,17 @@ mod afk_mode {
         let _g = COUNTS.write().unwrap_or_else(|e| e.into_inner());
         let h = home("afk-back-forms");
         drained();
+        for typed in [" AFK ON ", "Start Afk"] {
+            run(&h, "UserPromptSubmit", json!({"prompt": typed}), &[]);
+            assert_eq!(flag(&h)["on"], true);
+            run(&h, "UserPromptSubmit", json!({"prompt": "please stop afk later"}), &[]);
+            assert_eq!(flag(&h)["on"], true);
+            run(&h, "UserPromptSubmit", json!({"prompt": "back"}), &[]);
+        }
         let fp = format!("{h}/.anti-hall/afk.json");
         let on = json!({"on": true, "how": "manual", "since": 1, "epoch": "1", "counted": true}).to_string();
-        for typed in ["  BACK \n", "Back", "back"] {
+        for typed in ["  BACK \n", "Back", "back", "  STOP AFK ", "afk off", "end afk", "exit afk", "i'm back", "im back", "i’m back", "i‘m back", "stop  afk"]
+        {
             std::fs::write(&fp, &on).unwrap();
             run(&h, "UserPromptSubmit", json!({"prompt": typed}), &[]);
             assert_eq!(flag(&h)["on"], json!(false), "{typed:?} ends AFK");

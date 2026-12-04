@@ -176,6 +176,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn defaults_error_writer_matches_the_diagnostic_reader() {
+        assert_eq!(crate::defaults::text("install.file_defaults_error"), ERROR_FILE);
+    }
+
+    #[test]
     fn the_state_dir_matches_the_shipped_path_settings() {
         // single-threaded env mutation is fine: these names are not read by another in-process test
         let home = crate::defaults::env_var("home");

@@ -353,6 +353,23 @@ fn bin_02_a_directory_and_a_dangling_symlink() {
 }
 
 #[test]
+fn afk_path_link_report_and_no_clobber_repair() {
+    let sc = Sc::new();
+    let bin = sc.install_bin(&native_fixture(), 0o755);
+    let local = sc.home.join(".local/bin");
+    fs::create_dir_all(&local).unwrap();
+    let hook = sc.put(".anti-hall/ah-engine/bin/ah-hook", b"installed");
+    let foreign = local.join("ah-hook");
+    std::os::unix::fs::symlink(hook.with_extension("foreign"), &foreign).unwrap();
+    let cmd = format!("ln -s '{}' '{}'/", bin.display(), local.display());
+    sc.doctor_raw(&[]).has("warn", &[&cmd]);
+    assert!(!local.join("ah-engine").exists());
+    sc.doctor_raw(&["--repair", "--only", "path-link"]);
+    assert_eq!(fs::read_link(local.join("ah-engine")).unwrap(), bin);
+    assert_eq!(fs::read_link(foreign).unwrap(), hook.with_extension("foreign"));
+}
+
+#[test]
 fn bin_03_not_executable_and_the_repair() {
     let mut sc = Sc::new();
     sc.own_plugin();

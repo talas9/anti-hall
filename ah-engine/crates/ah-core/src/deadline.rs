@@ -28,6 +28,7 @@ type Staged = (PathBuf, PathBuf, crate::atomic::Style);
 /// The deadlines of the request on this thread.
 #[derive(Clone, Copy)]
 struct Req {
+    id: u64,
     arrived: Instant,
     /// When the client's fail-fast wait ends (after the reply slack): warn only.
     soft: Option<Instant>,
@@ -262,12 +263,20 @@ pub fn discard_staged_since(mark: usize) {
     }
 }
 
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+/// A process-qualified sequence number shared by all log records for this request.
+pub fn request_id() -> String {
+    let seq = REQ.get().map_or_else(|| NEXT_ID.fetch_add(1, Ordering::Relaxed), |r| r.id);
+    format!("{}-{seq}", std::process::id())
+}
+
 /// A request that arrived at `arrived` starts on this thread; its deadline is the defaults' client deadline until the
 /// request names its own ([`client_deadline`]).
 pub fn begin(arrived: Instant) {
     discard_staged(); // nothing a previous request left can belong to this one
     EVENT.with(|e| *e.borrow_mut() = None);
-    REQ.with(|r| r.set(Some(Req { arrived, soft: None, hard: None, noted: false, cut: false })));
+    REQ.with(|r| r.set(Some(Req { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), arrived, soft: None, hard: None, noted: false, cut: false })));
     client_window(crate::defaults::num("client.deadline_ms"));
 }
 

@@ -301,6 +301,8 @@ pub const STRS: &[(&str, &str)] = &[
     ("env.home", "HOME"),
     ("env.tmpdir", "TMPDIR"),
     ("paths.base_dir", ".anti-hall"),
+    ("paths.link_setting", "install.pathLinks"),
+    ("paths.local_bin", ".local/bin"),
     ("paths.state_dir", "ah-engine"),
     ("config.user_file", "config.toml"),
     ("config.settings_file", "settings.json"),
@@ -517,6 +519,7 @@ pub const INSTALL_CHECK_FILE: &str = "engine/install-check.toml";
 pub const RELEASE_INVENTORY_FILE: &str = "engine/release-inventory.json";
 pub const CFG_MARKER_FILE: &str = "index.toml";
 pub const CFG_ENGINE_FILE: &str = "engine.toml";
+pub const CFG_WIRE_FILE: &str = "wire.toml";
 pub const CFG_ROUTINE_FILE: &str = "routine.toml";
 pub const CFG_DISPATCH_FILE: &str = "dispatch.toml";
 pub const CFG_MESSAGES_FILE: &str = "messages.toml";

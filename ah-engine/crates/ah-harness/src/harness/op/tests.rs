@@ -38,6 +38,8 @@ parse = { format = "json", ok_when = "ok", rows = "result.messages[]", map = { i
 argv = ["send", "--to", "{to}", "--type", "{type?}", "--body-file", "-", "--json"]
 body_via = "stdin"
 parse = { format = "json", ok_when = "ok", warnings = "result.warnings[]", held_when_warning = "recipient_delivery_held" }
+[ops."workspace.list"]
+argv = ["workspace", "list", "all"]
 [ops."workspace.archive"]
 target = "{id}"
 argv = ["w", "archive", "{id}"]
@@ -517,4 +519,19 @@ fn hook_workspace_lookup_counts_and_fail_closed_roles() {
     let denied = with_hook(cwd.to_str(), || resolve(&reg, &session, &cwd, &runner));
     assert!(denied.role_unresolved && !denied.is_primary());
     assert_eq!(denied.workspace_id(), None);
+}
+
+#[test]
+fn failed_workspace_list_records_bounded_stderr_or_runner_error() {
+    let (h, env) = setup("list-error", true);
+    let cap = defaults::num("harness.event_error_chars") as usize;
+    for (stderr, expected) in [("é".repeat(cap + 1), "é".repeat(cap)), (String::new(), "poll unavailable".into())] {
+        let mut runner = scripted(false, "");
+        runner.reply.stderr = stderr;
+        runner.reply.error = Some("poll unavailable".into());
+        let sink = MemSink::default();
+        let out = run(&h, &Table::current(), &req("workspace.list", &[], Caller::Agent, &env), &runner, &sink);
+        assert!(!out.ok);
+        assert_eq!(sink.0.lock().unwrap()[0]["error"], expected);
+    }
 }

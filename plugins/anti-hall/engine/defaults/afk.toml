@@ -180,11 +180,11 @@ value = "idle"
 
 [afk.words_on]
 doc = "Prompts (trimmed, compared case-insensitively) that start AFK mode."
-value = ["afk"]
+value = ["afk", "afk on", "start afk"]
 
 [afk.words_off]
 doc = "Prompts that end AFK mode and print the digest."
-value = ["back"]
+value = ["back", "stop afk", "afk off", "end afk", "exit afk", "i'm back", "im back"]
 
 [afk.words_progress]
 doc = "Prompts that print the digest without changing the mode."
