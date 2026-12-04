@@ -4298,7 +4298,7 @@ doc = "A release predating the install-check contract uses the routine's guard a
 value = "post-install doctor skipped for {root}: release has no install-check contract"
 |AH-END
 |AH-ENTRY-0
-schedules.toml	10528	66a23c8838fb2ffe0c156eae4402af47c06580ab14ae5f42916d21117885f82d
+schedules.toml	10545	a8df7b1bdc72f39d1b5e5c99cdfc6453860b32e66d9c22fc79ee3fc644be4fa9
 # ah-engine shipped schedules and scheduler settings (D33, D44, D51, D24, D26, D27). Format: see the header of engine.toml.
 #
 # The engine's own ticker runs these; nothing outside the engine has to trigger them (D33). A job is a table
@@ -4414,7 +4414,7 @@ unit = "ms"
 
 [schedule.actions]
 doc = "Actions a job may name; anything else in a user override is refused and logged."
-value = ["maintain", "backup", "metrics_snapshot", "spool_drain", "telemetry_rollup", "jev_sweep", "jev_arrival", "handovers", "procwatch", "agent_tick", "gh_poll", "devswarm_reconcile", "devswarm_supervisor", "refresh", "mcp_reaper", "engine_update", "engine_currency", "noop"]
+value = ["maintain", "backup", "metrics_snapshot", "spool_drain", "telemetry_rollup", "jev_sweep", "jev_arrival", "handovers", "procwatch", "agent_tick", "gh_poll", "devswarm_reconcile", "devswarm_supervisor", "refresh", "mcp_reaper", "engine_update", "engine_currency", "shadow_report", "noop"]
 [schedule.subprocess_actions]
 doc = "Actions that run as an `ah-engine <action> --json` subprocess in its own process group, so a timeout kills it and everything it started."
 value = ["maintain", "backup", "jev_sweep", "jev_arrival", "handovers", "agent_tick", "gh_poll", "refresh", "mcp_reaper", "engine_update"]

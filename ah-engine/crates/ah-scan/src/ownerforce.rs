@@ -155,7 +155,16 @@ impl Book {
 
     /// [`Book::mint`] with strict mode (`owner_force.require_prompt_mention`) given.
     #[allow(clippy::too_many_arguments)]
-    pub fn mint_with(&mut self, session: &str, verb: &str, args: &[String], cwd: &str, anchor: Option<Anchor>, now: u64, strict: bool) -> Result<(), MintRefusal> {
+    pub fn mint_with(
+        &mut self,
+        session: &str,
+        verb: &str,
+        args: &[String],
+        cwd: &str,
+        anchor: Option<Anchor>,
+        now: u64,
+        strict: bool,
+    ) -> Result<(), MintRefusal> {
         self.prune(now);
         if !verb_covered(verb) {
             return Err(MintRefusal::Verb);
@@ -246,10 +255,7 @@ fn audit(code_key: &str, verb: &str, args: &[String], cwd: &str, session: &str, 
     crate::health::log_event(defaults::text("owner_force.log_kind"), defaults::text(code_key), &detail);
     crate::metrics::bump(metric, &[]);
     if let Some(n) = NOTIFIER.get() {
-        let body = defaults::render(
-            "owner_force.msg_notice",
-            &[("what", &defaults::text(code_key)), ("call", &call), ("cwd", &cwd), ("session", &session)],
-        );
+        let body = defaults::render("owner_force.msg_notice", &[("what", &defaults::text(code_key)), ("call", &call), ("cwd", &cwd), ("session", &session)]);
         n(cwd, &body);
     }
 }

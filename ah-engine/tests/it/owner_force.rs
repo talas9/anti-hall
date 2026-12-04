@@ -105,10 +105,7 @@ fn every_matrix_verb_on_every_refusal_path_passes_with_a_fresh_prompt_and_the_fl
     }
     for verb in ["update", "config", "codex-activate", "devswarm", "settings", "harness"] {
         let forms = owner_forms(verb);
-        assert!(
-            forms.iter().any(|a| paths().iter().any(|(_, e, h, ag)| roles::gate_for(verb, a, e, h, *ag).is_err())),
-            "{verb} is reached by the table"
-        );
+        assert!(forms.iter().any(|a| paths().iter().any(|(_, e, h, ag)| roles::gate_for(verb, a, e, h, *ag).is_err())), "{verb} is reached by the table");
     }
 }
 
