@@ -16395,9 +16395,13 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `workspace.done` | `workspace {verb}: done ({harness})` |  |  | The plain output of a verb that succeeded with no rows. Placeholders: {verb}, {harness}. |
 | `workspace.err_missing_id` | `workspace {verb} needs {flag} <id>` |  |  | A verb that needs a workspace id got none. Placeholders: {verb}, {flag}. |
 | `workspace.err_unavailable` | `workspace {verb} is unavailable on {harness}: {detail}` |  |  | The serving harness has no op for the verb (or no CLI). Placeholders: {verb}, {harness}, {detail}. |
+| `workspace.guard_op` | `workspace.info` |  |  | The read op that looks up the target of an owner write (`workspace` archive, unarchive) so the Primary guard can read its role. |
 | `workspace.id_flag` | `--id` |  |  | The flag that names the workspace. |
 | `workspace.id_verbs` | `info, archive, unarchive` |  |  | The verbs that need `--id` (a write names its workspace: a host may otherwise act on the current one). |
 | `workspace.owner_verbs` | `archive, unarchive` |  |  | The verbs that count as the owner's own request for the safety table (the others run as an agent's command: reads only). |
+| `workspace.refuse_primary` | `refused: {id} is a Primary workspace; a Primary is never archived` |  |  | The guard stopped a write on a Primary (the main checkout or the Primary seat): a Primary is never archived. Placeholder: {id}. |
+| `workspace.refuse_self` | `refused: {id} is this session's own workspace` |  |  | The guard stopped a write on the caller's own workspace. Placeholder: {id}. |
+| `workspace.refuse_unresolved` | `refused: could not confirm {id} is a child workspace (lookup unresolved)` |  |  | The guard could not prove the target is a child workspace (no lookup answer, no role evidence, or the caller's own role is unresolved), so it refuses. Placeholder: {id}. |
 | `workspace.row_key` | `id` |  |  | A result row with this field is printed as a workspace line (workspace.row_line); any other row is printed as JSON. |
 | `workspace.row_line` | `{id}  {lifecycle}  {branch}  {title}` |  |  | One workspace in the plain output. Placeholders: {id}, {lifecycle}, {branch}, {title}. |
 | `workspace.usage` | `usage: ah-engine workspace <list\|info\|archive\|unarchive\|ps> [--id <id>] [--json]` |  |  | The usage line of `workspace`. |

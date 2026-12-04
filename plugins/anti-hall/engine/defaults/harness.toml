@@ -710,3 +710,19 @@ value = "workspace {verb} needs {flag} <id>"
 [workspace.err_unavailable]
 doc = "The serving harness has no op for the verb (or no CLI). Placeholders: {verb}, {harness}, {detail}."
 value = "workspace {verb} is unavailable on {harness}: {detail}"
+
+[workspace.guard_op]
+doc = "The read op that looks up the target of an owner write (`workspace` archive, unarchive) so the Primary guard can read its role."
+value = "workspace.info"
+
+[workspace.refuse_primary]
+doc = "The guard stopped a write on a Primary (the main checkout or the Primary seat): a Primary is never archived. Placeholder: {id}."
+value = "refused: {id} is a Primary workspace; a Primary is never archived"
+
+[workspace.refuse_self]
+doc = "The guard stopped a write on the caller's own workspace. Placeholder: {id}."
+value = "refused: {id} is this session's own workspace"
+
+[workspace.refuse_unresolved]
+doc = "The guard could not prove the target is a child workspace (no lookup answer, no role evidence, or the caller's own role is unresolved), so it refuses. Placeholder: {id}."
+value = "refused: could not confirm {id} is a child workspace (lookup unresolved)"

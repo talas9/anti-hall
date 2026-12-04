@@ -105,7 +105,8 @@ fn handlers() -> &'static [(&'static str, Handler)] {
 
 /// `workspace <list|info|archive|unarchive|ps>`: the harness-neutral workspace ops (crate ah-harness).
 fn cmd_workspace(p: &Parsed) -> i32 {
-    crate::harness::wscli::run(&p.rest, p.json)
+    let func = defaults::text("harness.record_derive_fn");
+    crate::harness::wscli::run(&p.rest, p.json, &|script, input| crate::scriptrun::call_fn(script, func, input))
 }
 
 /// `harness <status|ops|trust <name>>`: the host-orchestrator seam (crate ah-harness).

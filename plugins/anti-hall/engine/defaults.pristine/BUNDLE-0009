@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	33831	8dab361ca35e8f3e0e4082de37acecdd2ca0b4519738d6f135baa2ccf731b8d1
+harness.toml	34711	6e0ce585e1d2b597faec1d85971c05180e9803948d50145aa308a5d859537728
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -714,6 +714,22 @@ value = "workspace {verb} needs {flag} <id>"
 [workspace.err_unavailable]
 doc = "The serving harness has no op for the verb (or no CLI). Placeholders: {verb}, {harness}, {detail}."
 value = "workspace {verb} is unavailable on {harness}: {detail}"
+
+[workspace.guard_op]
+doc = "The read op that looks up the target of an owner write (`workspace` archive, unarchive) so the Primary guard can read its role."
+value = "workspace.info"
+
+[workspace.refuse_primary]
+doc = "The guard stopped a write on a Primary (the main checkout or the Primary seat): a Primary is never archived. Placeholder: {id}."
+value = "refused: {id} is a Primary workspace; a Primary is never archived"
+
+[workspace.refuse_self]
+doc = "The guard stopped a write on the caller's own workspace. Placeholder: {id}."
+value = "refused: {id} is this session's own workspace"
+
+[workspace.refuse_unresolved]
+doc = "The guard could not prove the target is a child workspace (no lookup answer, no role evidence, or the caller's own role is unresolved), so it refuses. Placeholder: {id}."
+value = "refused: could not confirm {id} is a child workspace (lookup unresolved)"
 |AH-END
 |AH-ENTRY-0
 harness/devswarm.toml	10526	214aa97c2639666d1c78b0b99392ecd121141ef5e79e613e3b9772ee6bf15c6e

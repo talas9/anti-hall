@@ -4,6 +4,7 @@
 //! and safety admission as every other op, so no host name appears in the command.
 use super::detect::{self, EnvMap, Resolution};
 use super::op::{self, Request};
+use super::record::{self, Role, WorkspaceRecord};
 use super::runner::System;
 use super::safety::{Caller, Table};
 use super::tele::FileSink;
@@ -46,8 +47,44 @@ fn row_line(row: &Value) -> String {
     }
 }
 
+/// The derive-script runner of a harness's record (`script, input -> answer`), given by the command's caller.
+pub type Derive<'a> = &'a dyn Fn(&str, &Value) -> Option<Value>;
+
+/// The settings key of the refusal text for why the Primary guard stops a write on `id`, or `None` when it may go ahead. A
+/// target is allowed only on positive evidence that it is a child workspace: a Primary (the main checkout or the registered
+/// seat), an unresolved record or no record at all refuses (fail closed), and so does the caller's own workspace.
+fn verdict(rec: Option<&WorkspaceRecord>, self_id: Option<&str>, id: &str) -> Option<&'static str> {
+    if self_id == Some(id) {
+        return Some("workspace.refuse_self");
+    }
+    match rec.map(|r| r.role) {
+        Some(Role::Child) => None,
+        Some(Role::Primary) => Some("workspace.refuse_primary"),
+        _ => Some("workspace.refuse_unresolved"),
+    }
+}
+
+/// Why a write on workspace `id` is refused (the text), or `None` when the guard lets it through.
+fn guard(h: &super::Harness, reg: &load::Registry, env: &EnvMap, id: &str, derive: Derive<'_>) -> Option<String> {
+    let me = detect::for_request(reg, env);
+    if me.role_unresolved {
+        return Some(defaults::render("workspace.refuse_unresolved", &[("id", &id)]));
+    }
+    let info = defaults::raw("workspace.guard_op").as_str().unwrap_or_default().to_string();
+    let args = BTreeMap::from([("id".to_string(), id.to_string())]);
+    let req = Request { op: &info, args, passthrough: Vec::new(), caller: Caller::Agent, env, cwd: None, own_bin: false, known_bin_only: false };
+    let out = op::run(h, &Table::current(), &req, &System::configured(), &FileSink);
+    let rec = if out.ok {
+        let rows = h.file.ops.get(&info).and_then(|o| o.parse.as_ref()).and_then(|p| p.rows.clone()).unwrap_or_default();
+        serde_json::from_str::<Value>(&out.raw).ok().and_then(|doc| super::parse::first(&doc, &rows)).and_then(|row| record::build(&h.file, &row, derive))
+    } else {
+        None
+    };
+    verdict(rec.as_ref(), me.workspace_id(), id).map(|key| defaults::render(key, &[("id", &id)]))
+}
+
 /// Run `workspace` with the words after it.
-pub fn run(rest: &[String], json_out: bool) -> i32 {
+pub fn run(rest: &[String], json_out: bool, derive: Derive<'_>) -> i32 {
     let usage = defaults::num("harness.usage_exit") as i32;
     let failed = defaults::num("harness.fail_exit") as i32;
     let verb = rest.first().map(String::as_str).unwrap_or_default();
@@ -70,6 +107,10 @@ pub fn run(rest: &[String], json_out: bool) -> i32 {
         Resolution::Tie(_, notice) => return fail(json_out, &notice, failed),
         Resolution::None => return fail(json_out, &none(), failed),
     };
+    // the Primary guard: an owner write on a named workspace is checked before its op is rendered
+    if let Some(why) = id.as_deref().filter(|_| owner).and_then(|id| guard(&h, &reg, &env, id, derive)) {
+        return fail(json_out, &why, failed);
+    }
     let mut args: BTreeMap<String, String> = BTreeMap::new();
     if let Some(id) = id {
         args.insert("id".to_string(), id);
@@ -94,4 +135,34 @@ pub fn run(rest: &[String], json_out: bool) -> i32 {
     };
     emit(json_out, &text, &json!({"ok": true, "harness": h.name, "op": op_name, "rows": out.rows, "warnings": out.warnings, "truncated": out.truncated}));
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness::record::Lifecycle;
+
+    fn rec(role: Role) -> WorkspaceRecord {
+        WorkspaceRecord {
+            id: "w".into(),
+            path: None,
+            branch: None,
+            title: None,
+            lifecycle: Lifecycle::Active,
+            role,
+            is_primary: role == Role::Primary,
+            parent: None,
+            paused: false,
+            pr: None,
+        }
+    }
+
+    #[test]
+    fn guard_refuses_main_self_and_unresolved_but_allows_a_child() {
+        assert_eq!(verdict(Some(&rec(Role::Primary)), None, "w"), Some("workspace.refuse_primary"));
+        assert_eq!(verdict(Some(&rec(Role::Child)), None, "w"), None);
+        assert_eq!(verdict(Some(&rec(Role::Child)), Some("w"), "w"), Some("workspace.refuse_self"));
+        assert_eq!(verdict(Some(&rec(Role::Unresolved)), None, "w"), Some("workspace.refuse_unresolved"));
+        assert_eq!(verdict(None, None, "w"), Some("workspace.refuse_unresolved"));
+    }
 }
