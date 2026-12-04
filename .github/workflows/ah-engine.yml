@@ -320,6 +320,10 @@ jobs:
       # session (#183). Pure shell against a scratch HOME and a file:// release; runs in every tier.
       - name: install.sh tests
         run: sh "$GITHUB_WORKSPACE/tests/install/install-sh.sh"
+      # dep_budget inspects the Linux graph offline. A macOS build only populates its host dependencies.
+      - name: Fetch the locked Linux dependency graph
+        if: matrix.os == 'macos-latest'
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu
       # The gate on macOS Apple silicon (Linux is paused until release: owner decision 2026-11-10 / #708): test.sh (release clippy -D warnings,
       # the `ci` nextest profile, doctests, the release mem_reload guard, the wrapper and bootstrap shell tests, the daemon-survivor check).
       # Clippy runs only here, once. The bulk builds on the `ci-test` Cargo profile (LTO-linking ~36 release test binaries took 106-111 min
