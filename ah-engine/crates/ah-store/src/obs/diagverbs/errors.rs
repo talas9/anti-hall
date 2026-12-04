@@ -313,7 +313,11 @@ mod tests {
     #[test]
     fn unknown_engine_kind_retains_count_and_latest_sample() {
         let dir = crate::db::TempDir::new("unknown-engine-kind");
-        std::fs::write(dir.0.join("ah-engine.log"), "9000\tschedule\tskipped\tjob\n9000\tdebug\ton\tx\n9000\tfuture_kind\tc\tfirst\n9999\tfuture_kind\tc\tsecond\n").unwrap();
+        std::fs::write(
+            dir.0.join("ah-engine.log"),
+            "9000\tschedule\tskipped\tjob\n9000\tdebug\ton\tx\n9000\tfuture_kind\tc\tfirst\n9999\tfuture_kind\tc\tsecond\n",
+        )
+        .unwrap();
         let report = run(&dir.0, 1000, 10000).unwrap();
         assert_eq!(report.kinds.len(), 1, "a routine code and a routine kind are omitted");
         let row = &report.kinds["future_kind"]["unclassified"];

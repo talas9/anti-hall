@@ -440,7 +440,10 @@ mod tests {
         assert!(t.notable());
         assert_eq!(t.code(), "shadowed");
         let d = t.detail("Stop");
-        assert!(d.contains("event=Stop") && d.contains("cfg=abc") && d.contains("ran=[a]") && d.contains("skipped_predicate=[b]") && d.contains("shadowed=[c]"), "{d}");
+        assert!(
+            d.contains("event=Stop") && d.contains("cfg=abc") && d.contains("ran=[a]") && d.contains("skipped_predicate=[b]") && d.contains("shadowed=[c]"),
+            "{d}"
+        );
         assert!(!Tele { outcomes: vec![("a".into(), Outcome::Ran)], cfg_hash: String::new(), notice: None }.notable());
     }
 
