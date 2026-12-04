@@ -13,6 +13,9 @@ mkdir -p "$tmp"
 HOME=$tmp/homefile/h
 export HOME
 unset XDG_RUNTIME_DIR
+# hooks/install.sh:29 prefers AH_ENGINE_PLUGIN_ROOT over its own directory, so an inherited value makes the scratch-plugin
+# tests read the real lock and engine.toml instead of the copies they build.
+unset AH_ENGINE_PLUGIN_ROOT
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
 # AH_STAT_SHIM=gnu runs the whole suite with a GNU-semantics `stat` first on PATH (real gstat when installed, else a mimic

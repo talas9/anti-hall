@@ -1638,7 +1638,7 @@ function scannersWith(cmds, fns) {
     return { segments: sp.segments, delims: sp.delims, tokens: sp.segments.map(fns.tok), subs: subs };
   });
 }
-function scannersReference(args) { return scannersWith(args.cmds, { split: splitSegmentsDetailedJs, subs: extractSubstitutionsJs, tok: tokenizeQuotedJs }); }
+function scannersReference(args) { return scannersWith(args.cmds, { split: splitSegmentsDetailedJs, subs: extractSubstitutionsJs, tok: function (s) { return tokenizeQuotedJs(s); } }); }
 function scannersNative(args) { return scannersWith(args.cmds, { split: splitSegmentsDetailedRaw, subs: extractSubstitutionsRaw, tok: tokenizeQuotedRaw }); }
 
 // basename() is imported from ./lib/shell-scan.js (shared with git-guard.js).

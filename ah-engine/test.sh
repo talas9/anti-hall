@@ -44,23 +44,26 @@ if cargo nextest --version >/dev/null 2>&1; then
   # may set it); any other value names a cargo profile. Only the targets that hold the timed tests are selected (the lib's unit
   # tests carry schedule:: / spool::, `it` carries reliability:: / memory_soak::). Unset, everything runs on release as before.
   fast="${AH_TEST_CARGO_PROFILE:-}"
+  # --workspace on every nextest pass: Cargo.toml has no default-members, so without it only the root package's tests run and the
+  # crates/* tests (ah-daemon schedule::, ah-store spool::, ...) never do. The timed passes need it too: `$timed` excludes those
+  # crates' wall-clock tests from the bulk run.
   if [ -n "$fast" ]; then
     timed="$timed | binary(watch_bench) | test(the_thread_stays_inside_its_budget_at_scale)"
-    cargo nextest run --cargo-profile "$fast" --profile "$profile" -E "not ($timed)" "$@"
+    cargo nextest run --cargo-profile "$fast" --profile "$profile" --workspace -E "not ($timed)" "$@"
     rc=$?
     timed_profile="${AH_TEST_TIMED_PROFILE:-$fast}"
     if [ "$timed_profile" = release ]; then timed_flag="--release"; else timed_flag="--cargo-profile $timed_profile"; fi
     # shellcheck disable=SC2086 # timed_flag is deliberately split into its two words
-    cargo nextest run $timed_flag --profile "$profile" -j 1 --no-tests=pass --lib --test it --test script_latency \
+    cargo nextest run $timed_flag --profile "$profile" -j 1 --no-tests=pass --workspace --lib --test it --test script_latency \
       --test telemetry_overhead --test watch_bench -E "$timed" "$@" || rc=1
     # the task_stop_cost bench is #[ignore]d (it builds a 200 MB transcript): named here, so only this timed pass runs it, and not
     # under the `ci` profile (the pull-request gate; the nightly tier sets AH_TEST_PROFILE=nightly)
     # shellcheck disable=SC2086
     [ "$profile" = ci ] || cargo nextest run $timed_flag --profile "$profile" -j 1 --no-tests=pass --test it -E 'test(/^task_stop_cost::/)' --run-ignored only "$@" || rc=1
   else
-    cargo nextest run --release --profile "$profile" -E "not ($timed)" "$@"
+    cargo nextest run --release --profile "$profile" --workspace -E "not ($timed)" "$@"
     rc=$?
-    cargo nextest run --release --profile "$profile" -j 1 --no-tests=pass -E "$timed" "$@" || rc=1
+    cargo nextest run --release --profile "$profile" -j 1 --no-tests=pass --workspace -E "$timed" "$@" || rc=1
     # the task_stop_cost bench is #[ignore]d (it builds a 200 MB transcript): named here, so only this timed pass runs it, and not
     # under the `ci` profile (the pull-request gate; the nightly tier sets AH_TEST_PROFILE=nightly)
     [ "$profile" = ci ] || cargo nextest run --release --profile "$profile" -j 1 --no-tests=pass --test it -E 'test(/^task_stop_cost::/)' --run-ignored only "$@" || rc=1
@@ -71,7 +74,7 @@ if cargo nextest --version >/dev/null 2>&1; then
   fi
 else
   echo "note: cargo-nextest not found, falling back to cargo test (install: cargo install --locked cargo-nextest, or taiki-e/install-action in CI)" >&2
-  cargo test --release "$@"
+  cargo test --release --workspace "$@"
   rc=$?
 fi
 # The reload-memory guard (tests/it/mem_reload.rs) has a release-build heap cap and is ignored in debug builds: run it here, in
