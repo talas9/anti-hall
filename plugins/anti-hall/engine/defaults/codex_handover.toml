@@ -473,7 +473,7 @@ value = "codex:codex-rescue reported quota exhaustion ({reason})."
 
 [codex_handover.quota_why]
 doc = "Reason line of the quota advisory; {until} is an ISO time or the cooldown label."
-value = "Recorded in ~/.anti-hall/codex-availability.json until {until}; Codex is unavailable until then."
+value = "Recorded to ~/.anti-hall/codex-availability.json until {until}; Codex is unavailable until then."
 
 [codex_handover.rescue_re]
 doc = "JavaScript source (flag i) of the agent type of the Codex rescue seat."

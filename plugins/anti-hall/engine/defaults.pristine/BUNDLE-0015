@@ -2252,7 +2252,7 @@ doc = "The largest distance from the epoch a JavaScript date can hold (TimeClip)
 value = "8.64e15"
 |AH-END
 |AH-ENTRY-0
-small_guards.toml	153356	8d8e01125283cc203e45c6ca1f806fbf1758bc1e3f13f3a25ce7f34f9ad1af82
+small_guards.toml	153357	63765b2b157187890fb8ac75c06714531e5730bf49d2886a8300deb8ccdd3bb4
 # ah-engine shipped defaults for the small Bash guards ported from Node (merge-side-pick, ship-it-guard,
 # scan-throttle, coordinator-work-guard, compact-declaration-guard) and the helpers they share (D17, D30).
 #
@@ -3237,7 +3237,7 @@ value = "execution-shaped spawn with no explicit model is blocked (strict defaul
 
 [model_routing.msg_row2_block_why]
 doc = "Row-2 strict block reason."
-value = "An omitted model inherits the orchestrator's; on a flagship orchestrator that silently makes an all-flagship swarm."
+value = "An omitted model inherits the orchestrator's; on a flagship orchestrator that makes an all-flagship swarm."
 
 [model_routing.msg_row2_block_instead]
 doc = "Row-2 strict block advice."
@@ -3915,7 +3915,7 @@ value = "Too much hands-on work in the main thread. Not a question for the user;
 
 [coordinator_work.block_instead]
 doc = "What to do instead of a blocked work call. {clear_min} is the minutes until the window clears."
-value = "hand the rest to a helper agent."
+value = "hand the remaining work to a helper agent."
 
 [coordinator_work.block_allowed]
 doc = "What stays allowed past the block threshold."

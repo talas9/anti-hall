@@ -982,7 +982,7 @@ value = "execution-shaped spawn with no explicit model is blocked (strict defaul
 
 [model_routing.msg_row2_block_why]
 doc = "Row-2 strict block reason."
-value = "An omitted model inherits the orchestrator's; on a flagship orchestrator that silently makes an all-flagship swarm."
+value = "An omitted model inherits the orchestrator's; on a flagship orchestrator that makes an all-flagship swarm."
 
 [model_routing.msg_row2_block_instead]
 doc = "Row-2 strict block advice."
@@ -1660,7 +1660,7 @@ value = "Too much hands-on work in the main thread. Not a question for the user;
 
 [coordinator_work.block_instead]
 doc = "What to do instead of a blocked work call. {clear_min} is the minutes until the window clears."
-value = "hand the rest to a helper agent."
+value = "hand the remaining work to a helper agent."
 
 [coordinator_work.block_allowed]
 doc = "What stays allowed past the block threshold."

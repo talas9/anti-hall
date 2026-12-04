@@ -65,7 +65,7 @@ value = 120
 min = 8
 |AH-END
 |AH-ENTRY-0
-advisor.toml	31954	657723fdf009ae60679a896fc5e92d7cd038ff1a2784dc7ccd4b7567db83a1b7
+advisor.toml	31946	95cd78cd0f16e4aefa0a1f168633829668a2faabd645eef13d18f5b4c205e671
 # Advisor mode (GH #404, phase 1): keeps the hard decisions on the advisor model when the session has an `advisor` tool.
 # Three rules, each with its own switch (guards.advisorReview, guards.advisorPlan, guards.advisorRetry), each silent unless the
 # session shows the advisor tool (an `advisor` tool_use in its transcript, or the tool listed in the hook payload), each blocking
@@ -577,7 +577,7 @@ value = "Plans without failure paths ship broken."
 
 [advisor.msg_scen_instead]
 doc = "What to do instead for the plan-scenarios rule (the advisory's order, the owner-approved wording)."
-value = "Do now: before finalizing, simulate what could break the plan: concurrency and ordering, boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy), failure mid-way (crash, timeout, half-written state), interaction with other rules and agents. For each, give the expected outcome AND its error handling: detection, the code's response (retry, fail closed or open, roll back), what the user or agent sees, how state recovers. Scale depth with blast radius; name what you skipped and why."
+value = "Do now: before finalizing, simulate what could break the plan: concurrency and ordering, boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy), failure mid-way (crash, timeout, half-written state), interaction with other rules and agents. For each, give the expected outcome AND its error handling: detection, the code's response (retry, fail closed or open, roll back), what the user or agent sees, how state recovers. Scale depth with blast radius; name what you skipped."
 |AH-END
 |AH-ENTRY-0
 advisory.toml	5589	ae28564f1f5fc09d6e637255082534e0696d039203b49f4a945003523e0146a9

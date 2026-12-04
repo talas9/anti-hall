@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-git.toml	93806	64ee60f144fba75b1a5e3991b6acae3a05280cedcb624619cccac14d325fbdcf
+git.toml	93814	e8cc4135b261dfe45b2bcb5e3fe4a4703583977ea66e4954098056edada5b215
 # ah-engine shipped defaults for the built-in `git` check (a port of the git-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, limit, timeout, setting name and block-message text of the check lives
@@ -1070,7 +1070,7 @@ value = "<<<"
 
 [git.msg_push_same_call]
 doc = "Block: one Bash call creates a commit whose message layer 1 cannot read and pushes. Placeholder: {sub} (the subcommand)."
-value = { what = "this call creates a commit whose message the guard cannot read (git {sub}) and pushes in the same call.", why = "A credit line in that message would be published unchecked, and a published commit cannot be reworded without a force push.", instead = "split it: commit in one call, push in another (the push is checked on what git stored)." }
+value = { what = "this call creates a commit whose message the guard cannot read (git {sub}) and pushes in the same call.", why = "A credit line in that message would be published unchecked, and a published commit cannot be reworded without a force push.", instead = "split it: commit in one call, push in a separate call (the push is checked on what git stored)." }
 
 [git.script_run_verbs]
 doc = "Commands whose first argument is a script file run in the current shell (source, .); the file is scanned like a script run by path (msg_script_credit)."

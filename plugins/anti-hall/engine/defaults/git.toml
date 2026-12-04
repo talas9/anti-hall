@@ -1066,7 +1066,7 @@ value = "<<<"
 
 [git.msg_push_same_call]
 doc = "Block: one Bash call creates a commit whose message layer 1 cannot read and pushes. Placeholder: {sub} (the subcommand)."
-value = { what = "this call creates a commit whose message the guard cannot read (git {sub}) and pushes in the same call.", why = "A credit line in that message would be published unchecked, and a published commit cannot be reworded without a force push.", instead = "split it: commit in one call, push in another (the push is checked on what git stored)." }
+value = { what = "this call creates a commit whose message the guard cannot read (git {sub}) and pushes in the same call.", why = "A credit line in that message would be published unchecked, and a published commit cannot be reworded without a force push.", instead = "split it: commit in one call, push in a separate call (the push is checked on what git stored)." }
 
 [git.script_run_verbs]
 doc = "Commands whose first argument is a script file run in the current shell (source, .); the file is scanned like a script run by path (msg_script_credit)."

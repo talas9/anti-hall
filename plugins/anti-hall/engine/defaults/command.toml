@@ -759,7 +759,7 @@ value = "a helper tried to drain the DevSwarm mailbox."
 
 [command.msg_mailbox_why]
 doc = "Why a subagent may not touch the mailbox."
-value = "A subagent that acks or reads advances the shared cursor, so the main thread misses mail."
+value = "A subagent that acks or reads advances the shared cursor, so the main thread silently misses mail."
 
 [command.msg_mailbox_instead]
 doc = "What to do instead."

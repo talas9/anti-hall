@@ -1157,7 +1157,7 @@ doc = "The cell separator a table header row must contain."
 value = "|"
 |AH-END
 |AH-ENTRY-0
-codex_handover.toml	35983	1dedaad6c520a56d16ed973712b439b594996e6a5e9a34049b6fdc0f233d5269
+codex_handover.toml	35983	e0b975b1c5497317ffccb20e2e52d6dc048260b6082f1bb260575b78f53976d9
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
 #
@@ -1633,7 +1633,7 @@ value = "codex:codex-rescue reported quota exhaustion ({reason})."
 
 [codex_handover.quota_why]
 doc = "Reason line of the quota advisory; {until} is an ISO time or the cooldown label."
-value = "Recorded in ~/.anti-hall/codex-availability.json until {until}; Codex is unavailable until then."
+value = "Recorded to ~/.anti-hall/codex-availability.json until {until}; Codex is unavailable until then."
 
 [codex_handover.rescue_re]
 doc = "JavaScript source (flag i) of the agent type of the Codex rescue seat."
@@ -2067,7 +2067,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	57401	64180f194719993735eafdc31976ca48e575bb89996c4565833776dfe07846fc
+command.toml	57410	ff5cef118c668f6c05d3c11e13ee85705b66d4baaf39db1c171ab88a9efa96de
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -2829,7 +2829,7 @@ value = "a helper tried to drain the DevSwarm mailbox."
 
 [command.msg_mailbox_why]
 doc = "Why a subagent may not touch the mailbox."
-value = "A subagent that acks or reads advances the shared cursor, so the main thread misses mail."
+value = "A subagent that acks or reads advances the shared cursor, so the main thread silently misses mail."
 
 [command.msg_mailbox_instead]
 doc = "What to do instead."
