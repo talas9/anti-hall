@@ -151,11 +151,15 @@ doc = "The search-path variable a harness CLI name is looked up on."
 value = "PATH"
 
 [harness.lookup_cache_ttl_ms]
-doc = "Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Zero disables reuse between hooks."
+doc = "Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Changes to Orca workspace metadata may go unseen for this window (5000 ms by default, up to 60000 ms). Zero disables reuse between hooks."
 value = 5000
 min = 0
 max = 60000
 unit = "ms"
+
+[metric.harness_lookup_cache]
+doc = "Admitted self.workspace cache requests by result. A hit reuses a hook or session row. A miss invokes the lookup."
+value = { kind = "counter", unit = "lookups", labels = ["result"] }
 
 [harness.lookup_cache_max_entries]
 doc = "Maximum number of completed workspace lookups retained across sessions. At capacity the least recently used row is evicted."

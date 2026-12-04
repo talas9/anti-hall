@@ -3281,13 +3281,20 @@ mod tests {
         let meta = serde_json::from_value(meta).unwrap();
         let answers = crate::dispatch::native::evaluate(&meta, &payload, &|_| false, &|_, _, _| {});
         assert_eq!(answers.len(), 2);
+        let cache_counts = || {
+            let result = |label| crate::metrics::bumped_on_this_thread("harness_lookup_cache", &[("result", label)]);
+            (result("hit"), result("miss"))
+        };
+        assert_eq!(cache_counts(), (0, 0));
         let uncached = count();
         assert_eq!(uncached - baseline, 2);
         assert!(matches!(dispatch(&body, &sh, &Config::from_env()), Reply::Ok(_)));
         let cold = count();
         assert_eq!(cold - uncached, 1);
+        assert_eq!(cache_counts(), (1, 1));
         assert!(matches!(dispatch(&body, &sh, &Config::from_env()), Reply::Ok(_)));
         assert_eq!(count() - cold, 0);
+        assert_eq!(cache_counts(), (3, 1));
     }
 
     /// A rules edit that lands while `Shared::reload` reads the files is not stamped as seen: the next check differs and reloads it.

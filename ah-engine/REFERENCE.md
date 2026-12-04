@@ -16305,7 +16305,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.lkg_subdir` | `harness` |  |  | The subdirectory of the engine's last-known-good directory that keeps the last edited copy of each harness file that validated in full. |
 | `harness.logic_prefix` | `logic/harness/` |  |  | Where a harness derive script must live (relative to engine/); a [logic] path elsewhere is rejected. |
 | `harness.lookup_cache_max_entries` | `256` |  |  | Maximum number of completed workspace lookups retained across sessions. At capacity the least recently used row is evicted. |
-| `harness.lookup_cache_ttl_ms` | `5000` |  | ms | Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Zero disables reuse between hooks. |
+| `harness.lookup_cache_ttl_ms` | `5000` |  | ms | Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Changes to Orca workspace metadata may go unseen for this window (5000 ms by default, up to 60000 ms). Zero disables reuse between hooks. |
 | `harness.lookup_path` | `/usr/bin:/bin` |  |  | The PATH used by role / identity lookup ops (#1166). A script CLI interpreter (`#!/usr/bin/env bash`) resolves here. HOME is the account's passwd home and no request variable is forwarded to the process. The request cwd is caller-chosen and the lookup answers for it (#1173). The pinned binary remains account-writable, and its bundle seal and Team ID are not verified (#1174). |
 | `harness.notice_code` | `harness` |  |  | The event-log code of a harness notice. |
 | `harness.notice_disabled` | `harness {name}: off until its file is fixed: {detail}` |  |  | A harness file rejected with no copy to fall back to: that harness is off. Placeholders: {name}, {detail}. |
@@ -17292,6 +17292,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `mesh_chat_ack` | counter | messages |  | Sends stored as an explicit ack (chat_kind = ack). |
 | `mesh_room_ops` | counter | ops | op, outcome | `mesh room` commands, by subcommand and outcome (changed, unchanged, refused). |
 | `mesh_room_sends` | counter | messages | wake | Room messages stored, by whether the body narrowed the wake to mentioned members (mentions) or woke every member (members). |
+| `harness_lookup_cache` | counter | lookups | result | Admitted self.workspace cache requests by result. A hit reuses a hook or session row. A miss invokes the lookup. |
 
 ## Impact kinds
 
