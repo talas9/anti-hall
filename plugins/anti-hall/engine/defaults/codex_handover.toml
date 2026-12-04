@@ -51,7 +51,7 @@ value = "Codex binary detected on PATH (per a SessionStart PATH probe)."
 
 [codex_handover.avail_why]
 doc = "Reason line of the availability tip."
-value = "Necessary, not sufficient: it does not prove Codex is authenticated or working, only that a spawn is worth trying. If a Codex spawn returns null, take the Opus or Fable fallback."
+value = "Necessary, not sufficient: it does not prove Codex is authenticated, only that a spawn is worth trying. If a spawn returns null, take the Opus or Fable fallback."
 
 [codex_handover.availability_file]
 doc = "The shared Codex availability and quota file, relative to the home directory."
@@ -254,7 +254,7 @@ value = "No session handover found under .anti-hall/handovers/."
 
 [codex_handover.neg_why]
 doc = "Reason line when no handover exists at all."
-value = "If one was written this session, it may be in the wrong location."
+value = "If one was written this session, it may be misplaced."
 
 [codex_handover.not_typed_re]
 doc = "JavaScript source of the harness-injected user entries that are not something the user typed."
@@ -719,7 +719,7 @@ value = "a snapshot exists, but no session handover was saved."
 
 [codex_handover.snaponly_why]
 doc = "Reason line when only a snapshot exists."
-value = "It holds git state, a task-list snapshot and the last user messages, which may carry rules the summary dropped. A crash dump, not a handover."
+value = "It holds git state, a task-list snapshot and the last user messages, which may carry dropped rules. A crash dump, not a handover."
 
 [codex_handover.state_dir]
 doc = "The per-user state directory, relative to the home directory."

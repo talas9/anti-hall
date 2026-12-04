@@ -61,9 +61,12 @@ impl Env {
         for f in [
             "index.toml",
             "engine.toml",
+            "config.toml",
+            "command.toml",
             "routine.toml",
             "dispatch.toml",
             "messages.toml",
+            "git.toml",
             "doctor.toml",
             "nodeback.toml",
         ] {

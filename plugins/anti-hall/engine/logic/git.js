@@ -22,13 +22,8 @@ function gitBuildTables() {
   const set = (a) => new Set(a);
   const words = (s) => set(s.split(/\s+/).filter(Boolean));
   const t = {};
-  t.wrappers = set(c('wrappers'));
-  const wv = c('wrapper_value_opts');
-  t.sudoVal = set(wv.sudo); t.timeoutVal = set(wv.timeout); t.niceVal = set(wv.nice);
+  t.wrappers = c('wrappers');
   t.shellVerbs = set(c('shell_verbs'));
-  t.optWrappers = new Map(Object.entries(c('opt_wrappers')).map(([k, v]) => [k, { s: v.s, v: v.v, l: v.l, L: v.big_l, ops: v.ops }]));
-  t.xargsShortReq = c('xargs_short_req'); t.xargsShortOpt = c('xargs_short_opt');
-  t.xargsLongReq = c('xargs_long_req'); t.xargsLongOther = c('xargs_long_other');
   t.findExec = set(c('find_exec_flags')); t.parallelSep = set(c('parallel_separators'));
   t.copyVerbs = set(c('copy_verbs')); t.gitBuiltins = set(c('git_builtins')); t.gitOptsWithValue = set(c('git_opts_with_value'));
   t.pushLongOpts = c('push_long_opts'); t.commitCreating = set(c('commit_creating'));
@@ -122,7 +117,7 @@ var TB = null;
 
 function gitFreshState(raw, cwd, session) {
   return {
-    raw: raw, procCwd: cwd, session: session, home: '', overflow: false, repls: [],
+    raw: raw, procCwd: cwd, session: session, home: '', overflow: false, wrapperUnsure: false, repls: [],
     launcherFsBudget: ah.cfg('git.budget_launcher_fs'), launcherCmdText: '',
     handoverQueryBudget: ah.cfg('git.budget_handover_queries'), handoverSkipped: 0, handoverEvalBudget: ah.cfg('git.budget_handover_evals'),
     handoverQueryCache: new Map(), handoverAdds: [], handoverOn: null,
@@ -156,13 +151,15 @@ function skipCmd(k) {
 const CMDSUBST_SENTINEL = '\x00CMDSUBST\x00';
 
 // tokenize and splitSegments are pure in their argument and the scan asks for the same segments again and again (aliases, backstops,
-// runners, shell definitions): the answers are kept for the call (decide clears them) and a copy is handed out, because a caller
-// replaces elements of what it gets.
-var TOK_MEMO = new Map(), SEG_MEMO = new Map();
+// runners, shell definitions): the answers are kept for the call (decide clears them) and token arrays are shared with the wrapper parser.
+// Callers that replace tokens must copy the array first.
+var TOK_MEMO = new Map(), SEG_MEMO = new Map(), WRAPPER_MEMO = new Map(), ENV_MEMO = new Map(), XARGS_MEMO = new Map();
 function tokenize(segment) {
+  // The backstop strips leading whitespace that the segment scan keeps. These four characters are ignored by tokenizeUncached.
+  segment = segment.replace(/^[ \t\r\n]+/, '');
   let r = TOK_MEMO.get(segment);
   if (r === undefined) { r = tokenizeUncached(segment); TOK_MEMO.set(segment, r); }
-  return r.slice();
+  return r;
 }
 function tokenizeUncached(segment) {
   const tokens = [];
@@ -359,108 +356,36 @@ function splitSegmentsUncached(cmd) {
   return segments;
 }
 
-function skipOptWrapper(tokens, idx, g) {
-  while (idx < tokens.length && !tokens[idx].quotedOnly && tokens[idx].text.startsWith('-') && tokens[idx].text !== '-') {
-    const w = tokens[idx++].text;
-    if (w === '--') break;
-    if (w.startsWith('--')) {
-      if (w.indexOf('=') < 0 && g.L.includes(w.slice(2))) idx++;
-      continue;
-    }
-    for (let k = 1; k < w.length; k++) {
-      if (g.v.includes(w[k])) { if (k === w.length - 1) idx++; break; }
-    }
-  }
-  return idx + g.ops;
-}
-
-// the command token flock hands to `sh -c`, or null
-function flockCommand(tokens, i) {
-  const g = TB.optWrappers.get('flock');
-  const isCmd = (n) => n.length >= 3 && 'command'.startsWith(n);
-  const attached = (text) => ({ text: text, quotedOnly: false });
-  let afterFile = false;
-  for (; i < tokens.length; i++) {
-    const w = tokens[i].text;
-    if (afterFile) {
-      if (w === '-c') return tokens[i + 1] || null;
-      const m = /^--([^=]*)(=([\s\S]*))?$/.exec(w);
-      if (m && isCmd(m[1])) return m[2] ? attached(m[3]) : (tokens[i + 1] || null);
-      return null;
-    }
-    if (w === '--') { i++; afterFile = true; continue; }
-    if (!w.startsWith('-') || w === '-') { afterFile = true; continue; }
-    if (w.startsWith('--')) {
-      const eq = w.indexOf('=');
-      const name = eq < 0 ? w.slice(2) : w.slice(2, eq);
-      if (isCmd(name)) return eq < 0 ? (tokens[i + 1] || null) : attached(w.slice(eq + 1));
-      if (eq < 0 && g.L.includes(name)) i++;
-      continue;
-    }
-    for (let k = 1; k < w.length; k++) {
-      if (w[k] === 'c') return k < w.length - 1 ? attached(w.slice(k + 1)) : (tokens[i + 1] || null);
-      if (g.v.includes(w[k])) { if (k === w.length - 1) i++; break; }
-    }
-  }
-  return null;
-}
-
-function effectiveVerb(tokens) {
-  let idx = 0;
-  while (idx < tokens.length) {
-    const t = tokens[idx];
-    if (!t.quotedOnly && /^[A-Za-z_][A-Za-z0-9_]*=/.test(t.text)) { idx++; continue; }
-    break;
-  }
-  while (idx < tokens.length) {
-    const t = tokens[idx];
-    const word = t.text;
-    if (!t.quotedOnly && TB.optWrappers.has(word)) {
-      const fc = word === 'flock' ? flockCommand(tokens, idx + 1) : null;
-      if (fc) return { verb: 'sh', args: [{ text: '-c', quotedOnly: false }, fc] };
-      idx = skipOptWrapper(tokens, idx + 1, TB.optWrappers.get(word));
-      continue;
-    }
-    if (!t.quotedOnly && TB.wrappers.has(word)) {
-      idx++;
-      if (word === 'sudo') {
-        while (idx < tokens.length && !tokens[idx].quotedOnly && tokens[idx].text.startsWith('-')) {
-          const f = tokens[idx].text;
-          idx++;
-          if (f === '--') break;
-          if (TB.sudoVal.has(f) && idx < tokens.length && !tokens[idx].quotedOnly && !tokens[idx].text.startsWith('-')) idx++;
-        }
-      } else if (word === 'env') {
-        while (idx < tokens.length) {
-          const e = tokens[idx];
-          if (!e.quotedOnly && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(e.text) || e.text.startsWith('-'))) { idx++; continue; }
-          break;
-        }
-      } else if (word === 'timeout') {
-        while (idx < tokens.length && !tokens[idx].quotedOnly && tokens[idx].text.startsWith('-')) {
-          const f = tokens[idx].text;
-          idx++;
-          if (TB.timeoutVal.has(f) && idx < tokens.length && !tokens[idx].quotedOnly && !tokens[idx].text.startsWith('-')) idx++;
-        }
-        if (idx < tokens.length && !tokens[idx].quotedOnly) idx++; // the DURATION operand
-      } else if (word === 'time' || word === 'command') {
-        if (idx < tokens.length && !tokens[idx].quotedOnly && tokens[idx].text === '-p') idx++;
-      } else if (word === 'nice') {
-        while (idx < tokens.length && !tokens[idx].quotedOnly && tokens[idx].text.startsWith('-')) {
-          const f = tokens[idx].text;
-          idx++;
-          if (TB.niceVal.has(f) && idx < tokens.length && !tokens[idx].quotedOnly && !tokens[idx].text.startsWith('-')) idx++;
-        }
+function wrapperReadings(tokens) {
+  const cached = WRAPPER_MEMO.get(tokens);
+  if (cached !== undefined) return cached;
+  const parsed = wrapperCommands(tokens.map((t) => t.text), 0, TB.wrappers, null,
+    tokens.map((t) => typeof t.raw === 'string' ? t.raw : t.text), true);
+  if (parsed.overflow) S.wrapperUnsure = true;
+  const verbs = [], envPayloads = [];
+  for (const cand of parsed.cands) {
+    if (cand.splits.length) {
+      const append = wgGrammar().splitAppend.indexOf(cand.chain[cand.chain.length - 1]) >= 0;
+      const tail = append ? tokens.slice(cand.idx).map((t) => typeof t.raw === 'string' ? t.raw : t.text).join(' ') : '';
+      for (const split of cand.splits) {
+        const words = tokenize(split);
+        const body = words.length === 1 && words[0].quotedOnly ? words[0].text : split;
+        const payload = body + (tail ? ' ' + tail : '');
+        if (append) envPayloads.push(payload);
+        verbs.push({ verb: 'sh', args: [{ text: '-c', quotedOnly: false }, { text: payload, quotedOnly: false }] });
       }
-      continue;
+    } else if (cand.idx < tokens.length && !tokens[cand.idx].quotedOnly) {
+      const verbTok = tokens[cand.idx];
+      verbs.push({ verb: shellScan.basename(verbTok.text), args: tokens.slice(cand.idx + 1), verbTok: verbTok });
     }
-    break;
   }
-  if (idx >= tokens.length) return null;
-  const verbTok = tokens[idx];
-  if (verbTok.quotedOnly) return null; // a fully-quoted token is data, not a verb
-  return { verb: shellScan.basename(verbTok.text), args: tokens.slice(idx + 1), verbTok: verbTok };
+  const result = { verbs: verbs, envPayload: envPayloads.join('\n') };
+  WRAPPER_MEMO.set(tokens, result);
+  return result;
 }
+
+function effectiveVerbs(tokens) { return wrapperReadings(tokens).verbs; }
+function effectiveVerb(tokens) { return effectiveVerbs(tokens)[0] || null; }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // git subcommand, force push, ref deletion
@@ -909,6 +834,9 @@ function forwardPositional(script, pos) {
 function extractShellCPayload(segment) {
   const ev = effectiveVerb(tokenize(segment));
   if (!ev || !TB.shellVerbs.has(ev.verb.toLowerCase())) return '';
+  return shellPayloadOf(ev);
+}
+function shellPayloadOf(ev) {
   const args = ev.args;
   for (let i = 0; i < args.length; i++) {
     const t = args[i].text;
@@ -921,34 +849,24 @@ function extractShellCPayload(segment) {
   return '';
 }
 
-function extractEnvSPayload(segment) {
-  const tokens = tokenize(segment);
-  let idx = 0;
-  while (idx < tokens.length && !tokens[idx].quotedOnly && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx].text)) idx++;
-  if (idx >= tokens.length || tokens[idx].quotedOnly || tokens[idx].text !== 'env') return '';
-  idx++;
-  while (idx < tokens.length) {
-    const t = tokens[idx];
-    const w = t.quotedOnly ? '' : t.text;
-    if (w === '-S' || w === '--split-string') return idx + 1 < tokens.length ? tokens[idx + 1].text : '';
-    if (w.startsWith('--split-string=')) return w.slice('--split-string='.length);
-    if (w && (w.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(w))) { idx++; continue; }
-    break;
-  }
-  return '';
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // runners: xargs, find -exec, parallel
 
-function xargsCommandTokens(args) {
-  const r = xargsOptionEnd(args.map((a) => a.text), { shortReq: TB.xargsShortReq, shortOpt: TB.xargsShortOpt, longReq: TB.xargsLongReq, longOther: TB.xargsLongOther });
-  return { tokens: args.slice(r.idx), repls: r.repls };
-}
-
 function xargsGitVerdict(ev, d, cmd, heredocBodies, cwd, useJev) {
-  const x = xargsCommandTokens(ev.args);
-  return runnerVerdict(x.tokens, 'xargs', d, cmd, heredocBodies, cwd, useJev, x.repls);
+  let parsed = XARGS_MEMO.get(ev.args);
+  if (parsed === undefined) {
+    const tokens = [{ text: ev.verb, quotedOnly: false }].concat(ev.args);
+    const options = wrapperOptionEnd(tokens.map((t) => t.text), 0,
+      tokens.map((t) => typeof t.raw === 'string' ? t.raw : t.text), []);
+    parsed = { overflow: options.overflow, commands: options.cands.map((c) => ({ tokens: tokens.slice(c.idx), repls: c.repls })) };
+    XARGS_MEMO.set(ev.args, parsed);
+  }
+  if (parsed.overflow) return gmKey('msg_wrapper_ambiguous');
+  for (const cand of parsed.commands) {
+    const hit = runnerVerdict(cand.tokens, 'xargs', d, cmd, heredocBodies, cwd, useJev, cand.repls);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 function findExecVerdict(ev, d, cmd, heredocBodies, cwd, useJev) {
@@ -1069,8 +987,13 @@ function runnerVerdict(cmdTokens, runner, d, cmd, heredocBodies, cwd, useJev, re
 
 function runnerVerdictIn(cmdTokens, runner, d, cmd, heredocBodies, cwd, useJev) {
   if (!cmdTokens.length) return null;
-  const innerEv = effectiveVerb(cmdTokens);
-  if (!innerEv) return null;
+  for (const innerEv of effectiveVerbs(cmdTokens)) {
+    const hit = runnerCandidateVerdict(innerEv, cmdTokens, runner, d, cmd, heredocBodies, cwd, useJev);
+    if (hit) return hit;
+  }
+  return null;
+}
+function runnerCandidateVerdict(innerEv, cmdTokens, runner, d, cmd, heredocBodies, cwd, useJev) {
   const pv = placeholderVerdict(innerEv, S.repls);
   if (pv) return pv;
   const appends = runner === 'xargs' || runner === 'parallel';
@@ -2442,24 +2365,23 @@ function forEachGitCommand(cmd, base, depth, visit) {
     Object.assign(persist, se.persist);
     for (const n of Object.keys(se.persist)) delete persistDyn[n];
     for (const d of se.persistDyn || []) persistDyn[d.name] = d.raw;
-    const ev = effectiveVerb(tokens);
-    if (!ev) continue;
-    ev.env = env;
-    ev.dynEnv = Object.keys(persistDyn).filter((n) => !(n in se.inline)).map((n) => persistDyn[n]).concat((se.inlineDyn || []).map((d) => d.raw));
-    if (ev.verb === ah.cfg('git_audit.cd_verb')) {
-      const dirTok = ev.args.find((t) => !t.text.startsWith('-'));
-      if (dirTok) cdDir = posix.resolveIn(S.procCwd, [cdDir, dirTok.text]);
-      continue;
+    for (const ev of effectiveVerbs(tokens)) {
+      if (ev.verb === ah.cfg('git_audit.cd_verb')) {
+        const dirTok = ev.args.find((t) => !t.text.startsWith('-'));
+        if (dirTok) cdDir = posix.resolveIn(S.procCwd, [cdDir, dirTok.text]);
+        continue;
+      }
+      const isEval = ev.verb === ah.cfg('git_audit.eval_verb');
+      if (depth < ah.cfg('git_audit.max_depth') && (isEval || TB.shellVerbs.has(ev.verb.toLowerCase()))) {
+        const payload = isEval ? ev.args.map((t) => t.text).join(' ') : shellPayloadOf(ev);
+        if (payload) forEachGitCommand(payload, cdDir, depth + 1, visit);
+        continue;
+      }
+      if (ev.verb !== ah.cfg('git_audit.git_verb')) continue;
+      const { sub, rest } = gitSubcommand(ev.args);
+      const dynEnv = Object.keys(persistDyn).filter((n) => !(n in se.inline)).map((n) => persistDyn[n]).concat((se.inlineDyn || []).map((d) => d.raw));
+      visit({ ...ev, env: env, dynEnv: dynEnv }, sub, rest, cdDir, seg);
     }
-    const isEval = ev.verb === ah.cfg('git_audit.eval_verb');
-    if (depth < ah.cfg('git_audit.max_depth') && (isEval || TB.shellVerbs.has(ev.verb.toLowerCase()))) {
-      const payload = isEval ? extractEvalPayload(seg) : extractShellCPayload(seg);
-      if (payload) forEachGitCommand(payload, cdDir, depth + 1, visit);
-      continue;
-    }
-    if (ev.verb !== ah.cfg('git_audit.git_verb')) continue;
-    const { sub, rest } = gitSubcommand(ev.args);
-    visit(ev, sub, rest, cdDir, seg);
   }
 }
 
@@ -2701,6 +2623,11 @@ function dynamicRepoEnv(tokens) {
 }
 
 function segmentEnv(tokens) {
+  let env = ENV_MEMO.get(tokens);
+  if (env === undefined) { env = readSegmentEnv(tokens); ENV_MEMO.set(tokens, env); }
+  return env;
+}
+function readSegmentEnv(tokens) {
   try {
     const gi = tokens.findIndex((t) => !t.quotedOnly && t.text === 'git');
     if (gi >= 0) return { inline: forwardable(tokens.slice(0, gi)), persist: {}, inlineDyn: dynamicRepoEnv(tokens.slice(0, gi)) };
@@ -3060,111 +2987,111 @@ function scanCommand(cmd, depth, baseCwd) {
       }
     }
 
-    const ev = effectiveVerb(tokens);
-    if (!ev) continue;
-    ev.env = gitEnv;
+    for (const reading of effectiveVerbs(tokens)) {
+      const ev = { ...reading, env: gitEnv };
 
-    const aliasDef = shellDefinitionVerdict(tokens, ev, (c) => scanCommand(c, d + 1, lastCdDir), d, S.raw);
-    if (aliasDef) return aliasDef;
+      const aliasDef = shellDefinitionVerdict(tokens, ev, (c) => scanCommand(c, d + 1, lastCdDir), d, S.raw);
+      if (aliasDef) return aliasDef;
 
-    const pv = placeholderVerdict(ev, S.repls);
-    if (pv) return pv;
+      const pv = placeholderVerdict(ev, S.repls);
+      if (pv) return pv;
 
-    if (writesLauncherDir(tokens, ev, lastCdDir)) return gmKey('msg_launcher');
+      if (writesLauncherDir(tokens, ev, lastCdDir)) return gmKey('msg_launcher');
 
-    if (ev.verb === 'echo' || ev.verb === 'printf') {
-      const text0 = ev.args.map((t) => t.text).join(' ').replace(/\\[nt]/g, '\n');
-      const hit = scanConfigLines(text0, d);
-      if (hit) return hit;
-      continue;
-    }
-
-    if (ev.verb === 'cd' || ev.verb === 'pushd') {
-      const dirTok = ev.args.find((t) => !t.text.startsWith('-'));
-      if (dirTok) {
-        if (lastCdDir && (lastCdDir.length > TB.cdMaxChars || lastCdDir.split('/').length > ah.cfg('git.cd_max_segments'))) lastCdDir = null;
-        else lastCdDir = normalizeGuardPath(dirTok.text, lastCdDir) || dirTok.text;
+      if (ev.verb === 'echo' || ev.verb === 'printf') {
+        const text0 = ev.args.map((t) => t.text).join(' ').replace(/\\[nt]/g, '\n');
+        const hit = scanConfigLines(text0, d);
+        if (hit) return hit;
+        continue;
       }
-      continue;
-    }
 
-    if (ev.verb === 'eval') {
-      if (d < TB.inlineDepth) {
-        const payload = extractEvalPayload(seg);
-        if (payload) {
-          const nested = scanCommand(payload, d + 1, lastCdDir);
-          if (nested) return nested;
+      if (ev.verb === 'cd' || ev.verb === 'pushd') {
+        const dirTok = ev.args.find((t) => !t.text.startsWith('-'));
+        if (dirTok) {
+          if (lastCdDir && (lastCdDir.length > TB.cdMaxChars || lastCdDir.split('/').length > ah.cfg('git.cd_max_segments'))) lastCdDir = null;
+          else lastCdDir = normalizeGuardPath(dirTok.text, lastCdDir) || dirTok.text;
         }
+        continue;
       }
-      continue;
-    }
 
-    if (TB.shellVerbs.has(ev.verb.toLowerCase())) {
-      if (d < TB.inlineDepth) {
-        const payload = extractShellCPayload(seg);
-        if (payload) {
-          const nested = scanCommand(payload, d + 1, lastCdDir);
-          if (nested) return nested;
-        } else if (shellScriptIsInput(tokens, [])) {
-          const sv = stdinScriptVerdict(cmd, d, lastCdDir);
-          if (sv) return sv;
-        } else {
-          const fv = scriptFileVerdict(scriptArgOf(ev.args), lastCdDir, false);
+      if (ev.verb === 'eval') {
+        if (d < TB.inlineDepth) {
+          const payload = ev.args.map((t) => t.text).filter(Boolean).join(' ');
+          if (payload) {
+            const nested = scanCommand(payload, d + 1, lastCdDir);
+            if (nested) return nested;
+          }
+        }
+        continue;
+      }
+
+      if (TB.shellVerbs.has(ev.verb.toLowerCase())) {
+        if (d < TB.inlineDepth) {
+          const payload = shellPayloadOf(ev);
+          if (payload) {
+            const nested = scanCommand(payload, d + 1, lastCdDir);
+            if (nested) return nested;
+          } else if (shellScriptIsInput(tokens, [])) {
+            const sv = stdinScriptVerdict(cmd, d, lastCdDir);
+            if (sv) return sv;
+          } else {
+            const fv = scriptFileVerdict(scriptArgOf(ev.args), lastCdDir, false);
+            if (fv) return fv;
+          }
+        }
+        continue;
+      }
+
+      if (TB.scriptRunVerbs.has(ev.verb)) {
+        const fv = scriptFileVerdict(scriptArgOf(ev.args), lastCdDir, false);
+        if (fv) return fv;
+        continue;
+      }
+
+      if (ev.verb === 'gh') {
+        const ghMsg = ghSelfCreditMessage(ev.args);
+        if (ghMsg) return ghMsg;
+        continue;
+      }
+
+      if (ev.verb === 'xargs') {
+        const xv = xargsGitVerdict(ev, d, cmd, heredocBodies, lastCdDir, true);
+        if (xv) return xv;
+        continue;
+      }
+      if (ev.verb === 'find') {
+        const fv = findExecVerdict(ev, d, cmd, heredocBodies, lastCdDir, true);
+        if (fv) return fv;
+        continue;
+      }
+      if (ev.verb === 'parallel') {
+        const pa = parallelVerdict(ev, d, cmd, heredocBodies, lastCdDir, true);
+        if (pa) return pa;
+        continue;
+      }
+
+      if (ev.verb !== 'git') {
+        if (ev.verbTok && ev.verbTok.text.indexOf('/') !== -1) {
+          const fv = scriptFileVerdict(ev.verbTok, lastCdDir, true);
           if (fv) return fv;
         }
+        continue;
       }
-      continue;
-    }
 
-    if (TB.scriptRunVerbs.has(ev.verb)) {
-      const fv = scriptFileVerdict(scriptArgOf(ev.args), lastCdDir, false);
-      if (fv) return fv;
-      continue;
-    }
-
-    if (ev.verb === 'gh') {
-      const ghMsg = ghSelfCreditMessage(ev.args);
-      if (ghMsg) return ghMsg;
-      continue;
-    }
-
-    if (ev.verb === 'xargs') {
-      const xv = xargsGitVerdict(ev, d, cmd, heredocBodies, lastCdDir, true);
-      if (xv) return xv;
-      continue;
-    }
-    if (ev.verb === 'find') {
-      const fv = findExecVerdict(ev, d, cmd, heredocBodies, lastCdDir, true);
-      if (fv) return fv;
-      continue;
-    }
-    if (ev.verb === 'parallel') {
-      const pa = parallelVerdict(ev, d, cmd, heredocBodies, lastCdDir, true);
-      if (pa) return pa;
-      continue;
-    }
-
-    if (ev.verb !== 'git') {
-      if (ev.verbTok && ev.verbTok.text.indexOf('/') !== -1) {
-        const fv = scriptFileVerdict(ev.verbTok, lastCdDir, true);
-        if (fv) return fv;
+      const gv = gitVerdict(ev, d, cmd, heredocBodies, lastCdDir, true);
+      if (gv) return gv;
+      if (S.handoverAdds.length < TB.handoverAddsMax && ev.args.some((t) => t.text === 'add')) {
+        const { sub: addSub, rest: addRest } = gitSubcommand(ev.args);
+        if (addSub === 'add') {
+          const specs = addRest.filter((t) => !t.text.startsWith('-') || t.text === '--').map((t) => t.text).filter((x) => x !== '--');
+          const broad = !specs.length || addRest.some((t) => /^-(?:[A-Za-z]*[Au][A-Za-z]*|-all|-update)$/.test(t.text));
+          if (broad) S.handoverAdds.push('.');
+          for (const s of specs) S.handoverAdds.push(s.replace(/^\.\//, '') || '.');
+        }
       }
-      continue;
+      const hv = handoverCommitVerdict(ev, lastCdDir);
+      if (hv) return hv;
     }
-
-    const gv = gitVerdict(ev, d, cmd, heredocBodies, lastCdDir, true);
-    if (gv) return gv;
-    if (S.handoverAdds.length < TB.handoverAddsMax && ev.args.some((t) => t.text === 'add')) {
-      const { sub: addSub, rest: addRest } = gitSubcommand(ev.args);
-      if (addSub === 'add') {
-        const specs = addRest.filter((t) => !t.text.startsWith('-') || t.text === '--').map((t) => t.text).filter((x) => x !== '--');
-        const broad = !specs.length || addRest.some((t) => /^-(?:[A-Za-z]*[Au][A-Za-z]*|-all|-update)$/.test(t.text));
-        if (broad) S.handoverAdds.push('.');
-        for (const s of specs) S.handoverAdds.push(s.replace(/^\.\//, '') || '.');
-      }
-    }
-    const hv = handoverCommitVerdict(ev, lastCdDir);
-    if (hv) return hv;
   }
   if (d === 0) {
     const lb = launcherBackstop(scanText, baseCwd);
@@ -3187,17 +3114,17 @@ function launcherBackstop(rawCmd, baseCwd) {
     for (const v of variants) {
       const tokens = tokenize(v);
       if (!tokens.length) continue;
-      const ev = backstopVerb(v);
-      if (!ev) continue;
-      if (ev.verb === 'cd' || ev.verb === 'pushd') {
-        const dirTok = ev.args.find((t) => !t.text.startsWith('-'));
-        if (dirTok) {
-          cdDir = (cdDir && (cdDir.length > TB.cdMaxChars || cdDir.split('/').length > ah.cfg('git.cd_max_segments')))
-            ? null : (normalizeGuardPath(dirTok.text, cdDir) || dirTok.text);
+      for (const ev of backstopVerbs(v)) {
+        if (ev.verb === 'cd' || ev.verb === 'pushd') {
+          const dirTok = ev.args.find((t) => !t.text.startsWith('-'));
+          if (dirTok) {
+            cdDir = (cdDir && (cdDir.length > TB.cdMaxChars || cdDir.split('/').length > ah.cfg('git.cd_max_segments')))
+              ? null : (normalizeGuardPath(dirTok.text, cdDir) || dirTok.text);
+          }
+          continue;
         }
-        continue;
+        if (writesLauncherDir(tokens, ev, cdDir)) return msg();
       }
-      if (writesLauncherDir(tokens, ev, cdDir)) return msg();
     }
   }
   for (const w of redirectWords(cmd)) {
@@ -3341,12 +3268,15 @@ function backstopPieces(cmd) {
   return out;
 }
 
-function backstopVerb(text0) {
-  const tokens = tokenize(text0.replace(/^(?:\s*[{}!](?=\s|$))+/, ''));
+function backstopVerbs(text0) {
+  let tokens = tokenize(text0.replace(/^(?:\s*[{}!](?=\s|$))+/, ''));
   let idx = 0;
   while (idx < tokens.length && !tokens[idx].quotedOnly && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx].text)) idx++;
-  if (idx < tokens.length && tokens[idx].quotedOnly) tokens[idx] = { text: tokens[idx].text, quotedOnly: false };
-  return effectiveVerb(tokens);
+  if (idx < tokens.length && tokens[idx].quotedOnly) {
+    tokens = tokens.slice();
+    tokens[idx] = { text: tokens[idx].text, quotedOnly: false };
+  }
+  return effectiveVerbs(tokens);
 }
 
 function backstopEnv(cmd) {
@@ -3413,15 +3343,14 @@ function gitBackstopLines(cmd, d, heredocBodies, cwd) {
     for (const seg of splitSegments(line)) {
       const tokens = tokenize(seg);
       if (!tokens.length) continue;
-      const ev = effectiveVerb(tokens);
-      if (!ev) continue;
-      if (ev.verb === 'xargs') { const xv = xargsGitVerdict(ev, d, cmd, heredocBodies, cwd, false); if (xv) return xv; continue; }
-      if (ev.verb === 'find') { const fv = findExecVerdict(ev, d, cmd, heredocBodies, cwd, false); if (fv) return fv; continue; }
-      if (ev.verb === 'parallel') { const pa = parallelVerdict(ev, d, cmd, heredocBodies, cwd, false); if (pa) return pa; continue; }
-      if (ev.verb !== 'git') continue;
-      ev.env = benv;
-      const hit = gitVerdict(ev, d, cmd, heredocBodies, cwd, false);
-      if (hit) return hit;
+      for (const ev of effectiveVerbs(tokens)) {
+        if (ev.verb === 'xargs') { const xv = xargsGitVerdict(ev, d, cmd, heredocBodies, cwd, false); if (xv) return xv; continue; }
+        if (ev.verb === 'find') { const fv = findExecVerdict(ev, d, cmd, heredocBodies, cwd, false); if (fv) return fv; continue; }
+        if (ev.verb === 'parallel') { const pa = parallelVerdict(ev, d, cmd, heredocBodies, cwd, false); if (pa) return pa; continue; }
+        if (ev.verb !== 'git') continue;
+        const hit = gitVerdict({ ...ev, env: benv }, d, cmd, heredocBodies, cwd, false);
+        if (hit) return hit;
+      }
     }
   }
   return null;
@@ -3478,24 +3407,23 @@ function gitBackstop(cmd, d, heredocBodies, baseCwd) {
     if (/^["']/.test(trimmed)) variants.push(trimmed.replace(/^["']+/, ''));
     for (const v of variants) {
       if (d < TB.inlineDepth) {
-        const envPayload = extractEnvSPayload(v);
+        const envPayload = wrapperReadings(tokenize(v)).envPayload;
         if (envPayload) {
           const hit = gitBackstop(envPayload, d + 1, extractHeredocBodies(envPayload), cwd);
           if (hit) return hit;
           continue;
         }
       }
-      const ev = backstopVerb(v);
-      if (!ev) continue;
-      if (ev.verb === 'git') {
-        ev.env = benv;
-        const hit = gitVerdict(ev, d, cmd, heredocBodies, cwd, false);
-        if (hit) return hit;
-      } else if (d < TB.inlineDepth && (ev.verb === 'eval' || TB.shellVerbs.has(ev.verb.toLowerCase()))) {
-        const payload = ev.verb === 'eval' ? extractEvalPayload(v) : extractShellCPayload(v);
-        if (payload) {
-          const hit = gitBackstop(payload, d + 1, extractHeredocBodies(payload), cwd);
+      for (const ev of backstopVerbs(v)) {
+        if (ev.verb === 'git') {
+          const hit = gitVerdict({ ...ev, env: benv }, d, cmd, heredocBodies, cwd, false);
           if (hit) return hit;
+        } else if (d < TB.inlineDepth && (ev.verb === 'eval' || TB.shellVerbs.has(ev.verb.toLowerCase()))) {
+          const payload = ev.verb === 'eval' ? ev.args.map((t) => t.text).join(' ') : shellPayloadOf(ev);
+          if (payload) {
+            const hit = gitBackstop(payload, d + 1, extractHeredocBodies(payload), cwd);
+            if (hit) return hit;
+          }
         }
       }
     }
@@ -3543,7 +3471,7 @@ function badExpansionAdvisory(session, bad) {
 }
 
 function decide(p, opts, event) {
-  try { return decideScan(p, opts, event); } finally { TOK_MEMO.clear(); SEG_MEMO.clear(); }
+  try { return decideScan(p, opts, event); } finally { TOK_MEMO.clear(); SEG_MEMO.clear(); WRAPPER_MEMO.clear(); ENV_MEMO.clear(); XARGS_MEMO.clear(); }
 }
 function decideScan(p, opts, event) {
   if (event !== 'PreToolUse' || !p || p.tool_name !== 'Bash') return null;
@@ -3566,7 +3494,8 @@ function decideScan(p, opts, event) {
   S.abs = (q) => (q.charAt(0) === '/' ? q : posix.resolveIn(cwdIn, [q]));
   S.pluginRoot = (opts && typeof opts.plugin_root === 'string' && opts.plugin_root) || ah.env.get(ah.cfg('env.plugin_root')) || '';
   shellScan.reset();
-  const hit = pushPrepass(cmd, cwdIn) || scanCommand(cmd, 0, cwdIn);
+  const scannedHit = pushPrepass(cmd, cwdIn) || scanCommand(cmd, 0, cwdIn);
+  const hit = S.wrapperUnsure ? gmKey('msg_wrapper_ambiguous') : scannedHit;
   if (hit) countBlock(hit);
   if (hit) return { block: looksLikeFileWriteShape(cmd) ? hit + ah.cfg('git.file_write_tip') : hit };
   const notes = [];

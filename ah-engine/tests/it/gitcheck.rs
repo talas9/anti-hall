@@ -1950,3 +1950,39 @@ fn gh_text_values_are_data_not_commands() {
         assert_eq!(code, 2, "{blocked}: {err}");
     }
 }
+
+#[test]
+fn git_wrapper_grammar_checks_every_candidate_and_split_tail() {
+    let e = Env::new("wrapper-grammar");
+    for row in [
+        format!("sudo '-u' bob git {P} --force"),
+        format!("timeout --mystery 5 git {P} --force"),
+        format!("sudo --mystery ignored git {P} --force"),
+        "sudo --x --y --z --q echo harmless".to_string(),
+        format!("flock /tmp/l --comm 'git {P} --force'"),
+        format!("sudo -u bob env -S 'git' {P} --force"),
+        format!("env --split-string='git' {P} --force"),
+        format!("xargs -I{{}} sudo -u bob git {P} --force"),
+        format!("echo b | xargs -i git {P} origin {{}}"),
+        format!(r#"xargs -i sh -c "git {P} --force origin main""#),
+        "xargs -i git {} --force".to_string(),
+        "xargs --replace git {} -f".to_string(),
+        "xargs -iXX git XX --force".to_string(),
+        "xargs --replace=XX git XX -f".to_string(),
+        format!("env -S 'sudo' -u bob git {P} --force"),
+        format!("env FOO=1 flock /tmp/l -c 'git {P} --force' ignored"),
+    ] {
+        let (_, err, code) = e.hook(&row);
+        assert_eq!(code, 2, "{row}: {err}");
+    }
+    for row in [
+        "sudo '-u' bob git status",
+        "flock /tmp/l --comm 'git status'",
+        "env -S 'git' status",
+        "flock /tmp/l -c 'git status' --force",
+        "env FOO=1 flock /tmp/l -c 'git status' --force",
+    ] {
+        let (_, err, code) = e.hook(row);
+        assert_eq!(code, 0, "{row}: {err}");
+    }
+}

@@ -301,7 +301,7 @@ value = [
 
 |AH-END
 |AH-ENTRY-0
-spawn_guards.toml	40011	9ea9fd0aba0808328480cebef961c1789623bf476bfbe0ec25b4f94aed5ace4f
+spawn_guards.toml	40003	e3e92a377ceed0d210522c989ec41bc5966e0d485927558bf428e081a35a9b5d
 # ah-engine shipped defaults for the spawn and comms guards ported from Node: swarm-guard and
 # devswarm-comms-guard. Format: see the header of engine.toml. Regex sources use
 # JavaScript syntax (the Node guards are the authority) and are translated by `checks::guardkit::jsre`.
@@ -835,7 +835,7 @@ value = "{n} agents are running (limit {cap}, your guards.maxConcurrentAgents ca
 
 [spawn_ceiling.msg_cap_instead]
 doc = "What to do instead of spawning past the owner's cap."
-value = "wait for one of them to finish or stop one you no longer need, then spawn. The cap is guards.maxConcurrentAgents (0 turns it off); to lift it now, tell the agent \"skip spawn-ceiling\"."
+value = "wait for one to finish or stop one you no longer need, then spawn. The cap is guards.maxConcurrentAgents (0 turns it off); to lift it now, tell the agent \"skip spawn-ceiling\"."
 
 [spawn_ceiling.reservation_file]
 doc = "The open spawn reservations of the concurrent-agent cap (GH #494), under swarm_guard.state_dir: one row per allowed spawn whose launch is not yet in the transcript, {id (the tool call id), session, at}."
@@ -1523,7 +1523,7 @@ doc = "SQLite allocator routing attempts at daemon start (storage.sqlite_use_glo
 value = { kind = "counter", unit = "starts", labels = ["result"] }
 |AH-END
 |AH-ENTRY-0
-task_guards.toml	139492	d51cea2105c3f18695578972477d28de0a6004d2321c6652bf9087dc4e48a03e
+task_guards.toml	139687	5f67d5af717c898883264e7be65e5ac06c6e1d226aee852181aa062355ce2c92
 # ah-engine shipped defaults for the task fact model and task Stop gates ported from Node (task-lifecycle-log,
 # dispatch-tier, task-tracker, task-guard, tasklist-guard) and the helpers they share (checks::taskkit) (D17, D30, D74).
 # Format: see the header of engine.toml. Regex sources use JavaScript syntax and are translated by checks::guardkit::jsre.
@@ -2542,11 +2542,11 @@ doc = "The words of the command an indirect runner runs that are placeholders fo
 value = ["{}"]
 
 [workdetect.indirect_exec_words]
-doc = "For a runner that runs a command per found file, the words after which that command starts: `find -exec CMD ... \\;`. A write verb is looked for only at the start of such a command (`find . -name cp` and `find . -iname '*.js' -exec sed -n 1p {} \\;` write nothing). A runner not listed here (`xargs`, `parallel`) starts its command after its own options (workdetect.indirect_option_args)."
+doc = "For a runner that runs a command per found file, the words after which that command starts: `find -exec CMD ... \\;`. A write verb is looked for only at the start of such a command (`find . -name cp` and `find . -iname '*.js' -exec sed -n 1p {} \\;` write nothing). A runner not listed here (`xargs`, `parallel`) starts its command after the options described by shell.wrapper_grammar."
 value = { find = ["-exec", "-execdir", "-ok", "-okdir"] }
 
 [workdetect.indirect_option_args]
-doc = "The options of `xargs`/`parallel` that take the NEXT word as their argument, so the command is not mistaken for it (`xargs -I {} cp {} dest`, `xargs -n 1 grep rm`). A glued form (`-I{}`, `--max-args=1`) is one word and needs no entry."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: The options of `xargs`/`parallel` that take the NEXT word as their argument, so the command is not mistaken for it (`xargs -I {} cp {} dest`, `xargs -n 1 grep rm`). A glued form (`-I{}`, `--max-args=1`) is one word and needs no entry."
 value = { xargs = ["-I", "-J", "-L", "-n", "-P", "-s", "-E", "-a", "-d", "--max-args", "--max-procs", "--max-lines", "--delimiter", "--arg-file", "--eof"], parallel = ["-j", "-n", "-N", "-a", "-S", "--jobs", "--max-args", "--arg-file", "--sshlogin"] }
 
 [workdetect.indirect_write_flags]
@@ -4464,73 +4464,4 @@ value = { section = "context", key = "taskTrackerSkipScheduled", env = "ANTIHALL
 [task_tracker.skip_scheduled_source]
 doc = "The `source` label of the waste counters when the tracker is skipped on an unchanged scheduled turn."
 value = "tracker_scheduled"
-|AH-END
-|AH-ENTRY-0
-tool_advisory.toml	6673	8cc9c86e17fa114e8fa30f127fa205c8fa8eed4574e3b3f68e3339e43e5b90f4
-# State fingerprints for tool-hook advisory text only (#709). Blocks never enter this store.
-# New file keeps SHA-pinned pristine defaults unchanged.
-
-[tool_advisory.profiles]
-doc = "Per-source fingerprint switches and reminder settings. Each source stores its last observed state, including silent recovery; an A to B to A transition emits again. Subagent protocol is scoped to the receiving child, orchestration to the session."
-value = { usage = { setting = "tool_advisory.sw_usage", repeat = "tool_advisory.repeat_usage" }, pair = { setting = "tool_advisory.sw_pair", repeat = "tool_advisory.repeat_pair" }, disk = { setting = "tool_advisory.sw_disk", repeat = "tool_advisory.repeat_disk" }, subagent = { setting = "tool_advisory.sw_subagent", repeat = "tool_advisory.repeat_subagent", session_only = true }, orchestration = { setting = "tool_advisory.sw_orchestration", repeat = "tool_advisory.repeat_orchestration", session_only = true }, handover_gate = { setting = "tool_advisory.sw_handover_gate", repeat = "tool_advisory.repeat_handover_gate" } }
-
-[tool_advisory.sw_usage]
-doc = "Emit usage advisories on change. Switch guards.usageAdvisoryOnChange: suppress unchanged usage advisory text; off restores the source behavior. Changes always speak; blocks are unaffected."
-value = { section = "guards", key = "usageAdvisoryOnChange", env = "ANTIHALL_USAGE_ADVISORY_ON_CHANGE", default = true }
-
-[tool_advisory.repeat_usage]
-doc = "Unchanged usage reminder interval, seconds. Reminder cooldown in seconds for unchanged usage advisory text (guards.usageAdvisoryOnChangeRepeatS); zero means no periodic reminder."
-value = { section = "guards", key = "usageAdvisoryOnChangeRepeatS", env = "ANTIHALL_USAGE_ADVISORY_ON_CHANGE_REPEAT_S", default = 7200, min = 0 }
-
-[tool_advisory.sw_pair]
-doc = "Emit pair advisories on change. Switch guards.pairAdvisoryOnChange: suppress unchanged pair advisory text; off restores the source behavior. Changes always speak; blocks are unaffected."
-value = { section = "guards", key = "pairAdvisoryOnChange", env = "ANTIHALL_PAIR_ADVISORY_ON_CHANGE", default = true }
-
-[tool_advisory.repeat_pair]
-doc = "Unchanged pair reminder interval, seconds. Reminder cooldown in seconds for unchanged pair advisory text (guards.pairAdvisoryOnChangeRepeatS); zero means no periodic reminder."
-value = { section = "guards", key = "pairAdvisoryOnChangeRepeatS", env = "ANTIHALL_PAIR_ADVISORY_ON_CHANGE_REPEAT_S", default = 7200, min = 0 }
-
-[tool_advisory.sw_disk]
-doc = "Emit disk advisories on change. Switch guards.diskToolAdvisoryOnChange: suppress unchanged disk advisory text; off restores the source behavior. Changes always speak; blocks are unaffected."
-value = { section = "guards", key = "diskToolAdvisoryOnChange", env = "ANTIHALL_DISK_TOOL_ADVISORY_ON_CHANGE", default = true }
-
-[tool_advisory.repeat_disk]
-doc = "Unchanged disk reminder interval, seconds. Reminder cooldown in seconds for unchanged disk advisory text (guards.diskToolAdvisoryOnChangeRepeatS); zero means no periodic reminder."
-value = { section = "guards", key = "diskToolAdvisoryOnChangeRepeatS", env = "ANTIHALL_DISK_TOOL_ADVISORY_ON_CHANGE_REPEAT_S", default = 21600, min = 0 }
-
-[tool_advisory.sw_subagent]
-doc = "Emit subagent protocol on change. Switch guards.subagentProtocolOnChange: suppress unchanged subagent advisory text; off restores the source behavior. Changes always speak; blocks are unaffected."
-value = { section = "guards", key = "subagentProtocolOnChange", env = "ANTIHALL_SUBAGENT_PROTOCOL_ON_CHANGE", default = true }
-
-[tool_advisory.repeat_subagent]
-doc = "Unchanged subagent reminder interval, seconds. Reminder cooldown in seconds for unchanged subagent advisory text (guards.subagentProtocolOnChangeRepeatS); zero means no periodic reminder."
-value = { section = "guards", key = "subagentProtocolOnChangeRepeatS", env = "ANTIHALL_SUBAGENT_PROTOCOL_ON_CHANGE_REPEAT_S", default = 0, min = 0 }
-
-[tool_advisory.sw_orchestration]
-doc = "Emit orchestration rules on context change. Switch guards.orchestrationOncePerSession: suppress unchanged orchestration advisory text; off restores the source behavior. Changes always speak; blocks are unaffected."
-value = { section = "guards", key = "orchestrationOncePerSession", env = "ANTIHALL_ORCHESTRATION_ONCE_PER_SESSION", default = true }
-
-[tool_advisory.repeat_orchestration]
-doc = "Unchanged orchestration reminder interval, seconds. Reminder cooldown in seconds for unchanged orchestration advisory text (guards.orchestrationOncePerSessionRepeatS); zero means no periodic reminder."
-value = { section = "guards", key = "orchestrationOncePerSessionRepeatS", env = "ANTIHALL_ORCHESTRATION_ONCE_PER_SESSION_REPEAT_S", default = 0, min = 0 }
-
-[tool_advisory.sw_handover_gate]
-doc = "Send the post-handover gate on change. Switch guards.handoverGateOnChange (default on; GH #894): auto-handover's post-handover new-work gate is sent when its state changes (the handover point, or the context band of autoHandover.nagStepPct points) and again only after the repeat interval, instead of on every prompt; suppressed repeats are counted (emit-dedupe suppressed, waste repeated_advisory). The backstop, the fire directive and the milestone nag always speak. Off restores a gate on every prompt. Claude and Codex."
-value = { section = "guards", key = "handoverGateOnChange", env = "ANTIHALL_HANDOVER_GATE_ON_CHANGE", default = true }
-
-[tool_advisory.repeat_handover_gate]
-doc = "Unchanged post-handover gate reminder interval, seconds. Reminder cooldown in seconds for an unchanged post-handover gate (guards.handoverGateOnChangeRepeatS); zero means no periodic reminder."
-value = { section = "guards", key = "handoverGateOnChangeRepeatS", env = "ANTIHALL_HANDOVER_GATE_ON_CHANGE_REPEAT_S", default = 1800, min = 0 }
-
-[tool_advisory.key_prefix]
-doc = "Namespace of tool-hook fingerprints in the existing per-session emit-dedupe store."
-value = "tool-advisory:"
-
-[tool_advisory.usage_bucket_pct]
-doc = "Usage percentage bucket width. Usage percentage bucket width (guards.usageAdvisoryBucketPct); changing the fullest limit, bucket or reset time speaks immediately."
-value = { section = "guards", key = "usageAdvisoryBucketPct", env = "ANTIHALL_USAGE_ADVISORY_BUCKET_PCT", default = 5, min = 1 }
-
-[tool_advisory.pair_authoritative_store]
-doc = "Use authoritative tasks for post-tool pairing. Switch guards.pairPostAuthoritativeTasks: PostToolUse owner checks read the named task list first, as spawn-by-task-id does; avoids warning from a stale transcript after its owner was set."
-value = { section = "guards", key = "pairPostAuthoritativeTasks", env = "ANTIHALL_PAIR_POST_AUTHORITATIVE_TASKS", default = true }
 |AH-END

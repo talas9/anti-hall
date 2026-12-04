@@ -726,29 +726,38 @@ pub fn toml_to_json(path: &Path, key: &str, v: &toml::Value) -> Result<Json, Con
 
 /// Walk a TOML table: a path that is a shipped setting takes the whole value, any other table is descended into, and
 /// anything else is an unknown key.
+#[path = "owner_schema.rs"]
+mod owner_schema;
+
 pub(crate) fn flatten(path: &Path, prefix: &str, t: &toml::Table, out: &mut BTreeMap<String, Json>) -> Result<(), ConfigError> {
-    for (k, v) in t {
-        let full = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
-        if let Some(e) = defaults::get(&full) {
-            if locked(&full) {
-                return Err(ConfigError::Locked { path: path.to_path_buf(), key: full });
+    let mut values = BTreeMap::new();
+    let mut schema = |key: &str| {
+        defaults::get(key)
+            .map(|e| {
+                Ok(owner_schema::Schema {
+                    value: toml::Value::try_from(e.value.to_json()).map_err(|e| e.to_string())?,
+                    min: e.min,
+                    max: e.max,
+                    locked: locked(key),
+                })
+            })
+            .transpose()
+    };
+    owner_schema::flatten(prefix, t, &mut values, &mut schema, &defaults::list("config.retired_keys")).map_err(|e| {
+        let path = path.to_path_buf();
+        match e {
+            owner_schema::Error::Unknown(key) => ConfigError::UnknownKey { path, key },
+            owner_schema::Error::Locked(key) => ConfigError::Locked { path, key },
+            owner_schema::Error::Type { key, expected, found } => {
+                ConfigError::Type { path, key, expected: defaults::text(expected.message_key()), found: defaults::text(found.message_key()) }
             }
-            let j = toml_to_json(path, &full, v)?;
-            shape(path, &full, &e.value, &j)?;
-            if let (V::Int(_), Some(n)) = (&e.value, j.as_i64()) {
-                let (min, max) = (e.min.unwrap_or(i64::MIN), e.max.unwrap_or(i64::MAX));
-                if n < min || n > max {
-                    return Err(ConfigError::Range { path: path.to_path_buf(), key: full, value: n, min, max });
-                }
-            }
-            out.insert(full, j);
-        } else if let toml::Value::Table(sub) = v {
-            flatten(path, &full, sub, out)?;
-        } else if defaults::list("config.retired_keys").contains(&full.as_str()) {
-            continue; // a setting a release retired: the file still loads, the key does nothing
-        } else {
-            return Err(ConfigError::UnknownKey { path: path.to_path_buf(), key: full });
+            owner_schema::Error::Range { key, value, min, max } => ConfigError::Range { path, key, value, min, max },
+            owner_schema::Error::Unsupported(key) => ConfigError::Unsupported { path, key },
+            owner_schema::Error::Schema(message) => ConfigError::Parse { path, message },
         }
+    })?;
+    for (key, value) in values {
+        out.insert(key.clone(), toml_to_json(path, &key, &value)?);
     }
     Ok(())
 }

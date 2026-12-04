@@ -1314,7 +1314,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `git.note_git_alias_use` | `via git alias `{chain}`:` |  |  | Note on a block reached through a git alias chain. Placeholder: {chain}. |
 | `git.note_shell_alias_def` | `defining shell alias `{name}` to run a blocked command:` |  |  | Note on a block found inside a shell alias definition. Placeholder: {name}. |
 | `git.note_shell_def_use` | `via shell {kind} `{name}`:` |  |  | Note on a block reached through a shell alias or function. Placeholders: {kind}, {name}. |
-| `git.opt_wrappers` | `8 entries` |  |  | Option grammar of wrappers with options: s = short flags without a value, v = short flags with a value, l = long flags without a value, big_l = long flags with a value, ops = operands consumed before the wrapped command. |
+| `git.opt_wrappers` | `8 entries` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Option grammar of wrappers with options: s = short flags without a value, v = short flags with a value, l = long flags without a value, big_l = long flags with a value, ops = operands consumed before the wrapped command. |
 | `git.origin_amend` | `HEAD (`--amend` reuses it)` |  |  | Where a reused message came from: an amend. |
 | `git.origin_commit` | `commit `{ref}`` |  |  | Where a reused message came from: a named commit. Placeholder: {ref}. |
 | `git.origin_template` | `the commit template` |  |  | Where a reused message came from: the commit template. |
@@ -1416,12 +1416,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `git.var_hops` | `4` |  |  | Most variable indirections (`$A` naming `$B` ...) followed when deciding whether a path variable names the hook launcher. The minimum is the shipped value: a security scan must not be loosened below its pre-config literal; raising is allowed. |
 | `git.word_alias` | `alias` |  |  | The word for a shell alias in notes. |
 | `git.word_function` | `function` |  |  | The word for a shell function in notes. |
-| `git.wrapper_value_opts` | `3 entries` |  |  | Options of the sudo, timeout and nice wrappers that take a value, so the word after them is not the wrapped command (git-guard.js SUDO_VAL and the timeout and nice branches). |
-| `git.wrappers` | `18 items` |  |  | Words that run another command and are looked through when finding what a segment really executes. |
-| `git.xargs_long_other` | `12 items` |  |  | xargs long options without a value. |
-| `git.xargs_long_req` | `arg-file, delimiter, max-args, max-procs, max-chars, process-slot-var` |  |  | xargs long options that take a value. |
-| `git.xargs_short_opt` | `eil` |  |  | xargs short options with an optional attached value. |
-| `git.xargs_short_req` | `adEILnPsJRS` |  |  | xargs short options that take a value. |
+| `git.wrapper_value_opts` | `3 entries` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Options of the sudo, timeout and nice wrappers that take a value, so the word after them is not the wrapped command (git-guard.js SUDO_VAL and the timeout and nice branches). |
+| `git.wrappers` | `26 items` |  |  | Words that run another command and are looked through when finding what a segment really executes. |
+| `git.xargs_long_other` | `12 items` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: xargs long options without a value. |
+| `git.xargs_long_req` | `arg-file, delimiter, max-args, max-procs, max-chars, process-slot-var` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: xargs long options that take a value. |
+| `git.xargs_short_opt` | `eil` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: xargs short options with an optional attached value. |
+| `git.xargs_short_req` | `adEILnPsJRS` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: xargs short options that take a value. |
 
 ### git.toml / git_audit
 
@@ -1458,9 +1458,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `shell.wrapper_grammar` | `22 entries` |  |  | The one option grammar of every command that runs another command (`sudo -u bob rm f`, `timeout -s KILL 5 cmd`), by lower-case name; a wrapper with no row here keeps the old rule (a dash word is skipped and takes no value). Every row carries every field. short_flag / short_req / short_opt / short_split / short_amb: letters of the short options that take no value / take the attached rest or else the next word / take an attached value only / are a req whose value is a command line / are unsure (read as a flag and as a req, both ways). long_flag / long_req / long_opt / long_split / long_amb: the same classes for `--name` (`--name=v` always attaches the value). positional: plain words before the command (timeout DURATION, flock FILE). assign: NAME=VAL words may stand before the command. num_opt: `-NUM` is one option (`nice -10`). abbrev: a unique prefix of a long option, at least abbrev_min letters, names it (an exact name beats a prefix). post_split: split options still read after the operands (a one-letter name is a short option, any other a long one: `flock /tmp/l -c cmd`). repl: the options whose value is a replacement string (xargs -I); repl_default: the replacement string such an option declares when its value is empty or missing (xargs: `{}`). dash_alone: what a bare `-` is: empty = no option, `flag` = a flag, `amb` = unsure. A row an owner overlay sets must keep every field; an owner cannot add a new wrapper row. |
+| `shell.wrapper_grammar` | `22 entries` |  |  | The one option grammar of every command that runs another command (`sudo -u bob rm f`, `timeout -s KILL 5 cmd`), by lower-case name; a wrapper with no row here keeps the old rule (a dash word is skipped and takes no value). Every row carries every field. privileged: the wrapper changes the inner command's privilege, so every inner reading must be read-only under the capacity hold, even when there is only one. operand: what the plain words before the command must be (empty = anything, `duration` = a number with an optional s, m, h or d: `timeout 30s ..`); a word that is not one makes the capacity hold read the wrapper as unparsable (`timeout banana cargo test` is held). short_flag / short_req / short_opt / short_split / short_amb: letters of the short options that take no value / take the attached rest or else the next word / take an attached value only / are a req whose value is a command line / are unsure (read as a flag and as a req, both ways). long_flag / long_req / long_opt / long_split / long_amb: the same classes for `--name` (`--name=v` always attaches the value). positional: plain words before the command (timeout DURATION, flock FILE). assign: NAME=VAL words may stand before the command. num_opt: `-NUM` is one option (`nice -10`). abbrev: a unique prefix of a long option, at least abbrev_min letters, names it (an exact name beats a prefix). post_split: split options still read after the operands (a one-letter name is a short option, any other a long one: `flock /tmp/l -c cmd`). repl: the options whose value is a replacement string (xargs -I); repl_optional: short replacement options for which deny guards retain both the no-value and next-word readings, without changing the canonical option parse. repl_default: the replacement string such an option declares when its value is empty or missing (xargs: `{}`). dash_alone: what a bare `-` is: empty = no option, `flag` = a flag, `amb` = unsure. A row an owner overlay sets must keep every field; an owner cannot add a new wrapper row. |
 | `shell.wrapper_grammar_max_cands` | `4` |  |  | The most candidates (alternative readings) the wrapper-option parser returns for one command word when an option is unsure (an unlisted letter, an ambiguous prefix, an option of the `amb` classes with no attached value): the next fork past this count makes the parse report overflow, which a guard treats as unsure (a deny guard blocks, the capacity hold holds). Read with `shell.wrapper_grammar`. |
 | `shell.wrapper_grammar_max_depth` | `8` |  |  | The most wrappers one chain may walk through for one command (`sudo env nice timeout cmd` is four); a deeper chain makes the wrapper-option parse report overflow, which a guard treats as unsure. Read with `shell.wrapper_grammar`. |
+| `shell.wrapper_split_append` | `env` |  |  | Wrappers whose split option inserts the command before the remaining argv. Other split wrappers pass their payload to a shell with trailing positional parameters. |
 
 ### command.toml / command
 
@@ -1518,7 +1519,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.eg_plan_mode` | `plan` |  |  | The permission mode in which non-source files may be edited. |
 | `command.eg_plans_rel` | `.claude/plans` |  |  | The host's plan directory under the home directory. |
 | `command.eg_project_deny_segments` | `.git, .anti-hall, .claude, .codex, .husky, .githooks` |  |  | Path segments the per-project edit allowlist never reaches. |
-| `command.env_value_flags` | `7 items` |  |  | env options that take a separate value. |
+| `command.env_value_flags` | `7 items` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: env options that take a separate value. |
 | `command.file_read_verbs` | `12 items` |  |  | Verbs that read file contents (the raw DevSwarm inbox read guard). |
 | `command.gcloud_boolean_flags` | `--quiet, --uri` |  |  | gcloud flags without a value the read-only grammar accepts. |
 | `command.gcloud_inspect_verbs` | `describe, list, get, get-value, view, read` |  |  | gcloud command-path verbs that read only. |
@@ -1610,7 +1611,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.msg_heavy_why` | `Its raw output would flood the main conversation.` |  |  | Why a heavy command is blocked. |
 | `command.msg_hostcmd_consuming_instead` | `read the inbox through the mesh CLI, or add the host's peek flag (a bare flag...` |  |  | What to do instead of a blocked consuming read of the host's queue. |
 | `command.msg_hostcmd_consuming_what` | ``{cmd}` consumes the host's message queue.` |  |  | Heading of the consuming-read block of the host-command guard. {cmd} is the matched verb phrase. |
-| `command.msg_hostcmd_consuming_why` | `It marks messages read, so the durable inbox loses them.` |  |  | Why a consuming read is blocked. |
+| `command.msg_hostcmd_consuming_why` | `It marks messages read, losing them from the durable inbox.` |  |  | Why a consuming read is blocked. |
 | `command.msg_hostcmd_destructive_instead` | `leave live work running; ask the owner before removing or interrupting it.` |  |  | What to do instead of a blocked destructive host command. |
 | `command.msg_hostcmd_destructive_what` | ``{cmd}` is blocked.` |  |  | Heading of the destructive block of the host-command guard. {cmd} is the matched verb phrase. |
 | `command.msg_hostcmd_destructive_why` | `It removes or interrupts live work and cannot be undone.` |  |  | Why a destructive host command is blocked. |
@@ -1642,8 +1643,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.msg_stash_scope_subagent` | `a subagent (workers must never touch the coordinator's working tree via stash)` |  |  | Scope text for a subagent. |
 | `command.msg_stash_what` | ``git stash {sub}` is blocked for {scope}.` |  |  | Heading of the git stash block ({sub} is the subcommand, {scope} the next two texts). |
 | `command.msg_stash_why` | `A stash can swallow another agent's protected WIP (defect b08b26566b92).` |  |  | Why a stash is blocked. |
+| `command.msg_wrapper_ambiguous` | ` wrapper parse ambiguous.` |  |  | Additional denial text when wrapper-option readings exceed the configured candidate or nesting cap. |
 | `command.name_segment_setting` | `7 entries` |  |  | Name the heavy segment in command blocks. Off switch (guards.commandNameSegment, default on): a heavy-command block in a chain names the heavy segment and says the other segments are fine to run on their own. |
-| `command.nice_value_flags` | `-n, --adjustment` |  |  | nice options that take a value. |
+| `command.nice_value_flags` | `-n, --adjustment` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: nice options that take a value. |
 | `command.node_eval_deny` | `8 items` |  |  | Patterns that make a `node -e` payload unsafe (command-guard.js NODE_EVAL_UNSAFE_RE, NODE_EVAL_BRACKET_ACCESS_RE and the inline denials of isSafeNodeEvalPayload). |
 | `command.node_eval_flags` | `-e, --eval` |  |  | node options whose next word is inline code. |
 | `command.node_eval_safe_bracket` | `\[\s*(['"])[^'"\\\]]*[^A-Za-z0-9_$'"\\\]][^'"\\\]]*\1\s*\]` |  |  | A bracket access with one plain quoted key that holds a character no JavaScript method name has (a dash, an at sign, a dot, a slash): data access, removed from a `node -e` payload before the deny patterns run (JavaScript regex, global). |
@@ -1702,9 +1704,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.stash_push_value_flags` | `-m, --message` |  |  | git stash push flags that take a value. |
 | `command.stash_read_subs` | `list, show, branch` |  |  | git stash subcommands that never mutate. |
 | `command.store_deny_patterns` | `9 items` |  |  | Paths under the store directory that are raw store files. A raw store read depends on the store module being present, so the engine defers it. |
-| `command.sudo_value_flags` | `16 items` |  |  | sudo options that take a value. |
+| `command.sudo_value_flags` | `16 items` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: sudo options that take a value. |
 | `command.sw_resolve_wrapper_scripts` | `6 entries` |  |  | Judge shell wrappers by their script body. Default on: a `sh\|bash <script>` run in the main thread is judged by the script's body (read up to script.read_max_bytes), the same verdict as the raw command (#547); off judges the wrapper as written. |
-| `command.taskpolicy_value_flags` | `-c, -t, -p` |  |  | taskpolicy options that take a value. |
+| `command.taskpolicy_value_flags` | `-c, -t, -p` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: taskpolicy options that take a value. |
 | `command.test_keywords` | `7 items` |  |  | Words after which a `[[` or `((` is at command position, so its `<`/`>` are comparisons, not redirects. |
 | `command.tier_detect_setting` | `7 entries` |  |  | jev.dispatchTierDetectNoWorkspaces: also read CLAUDE.md and AGENTS.md for the no-workspaces rule (default on). |
 | `command.tier_doc_files` | `CLAUDE.md, AGENTS.md` |  |  | The repository docs searched for the no-workspaces rule. |
@@ -1713,7 +1715,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.tier_repos_setting` | `6 entries` |  |  | jev.dispatchTierNoWorkspaceRepos: repositories where workspaces are off-limits (comma separated, empty by default). |
 | `command.tier_text_setting` | `7 entries` |  |  | devswarm.dispatchTierText: the DevSwarm Primary dispatch-tier text (default on). |
 | `command.timeout_prefix` | `^\s*timeout\s+(?:-[ks]\s+\S+\s+\|-\S+\s+)*\d+[smhd]?\s+` |  |  | A leading `timeout [opts] N` stripped for the light-exception test. |
-| `command.timeout_value_flags` | `-s, --signal, -k, --kill-after` |  |  | timeout options that take a value. |
+| `command.timeout_value_flags` | `-s, --signal, -k, --kill-after` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: timeout options that take a value. |
 | `command.tmp_default` | `/tmp` |  |  | os.tmpdir() when none is set. |
 | `command.tmp_env_names` | `TMPDIR, TMP, TEMP` |  |  | The variables os.tmpdir() reads, in order. |
 | `command.tmp_fixed_roots` | `/tmp, /private/tmp` |  |  | The tmp roots added after os.tmpdir(). |
@@ -1727,7 +1729,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `docs.external_flags` | `34 items` |  |  | Flags that appear as string literals in the engine's source but belong to other programs it runs (git, gh, cargo, node, claude, hivecontrol) or to the thin client (`ah-hook`), so the flag drift test does not ask for a `[flag.*]` entry. |
+| `docs.external_flags` | `35 items` |  |  | Flags that appear as string literals in the engine's source but belong to other programs it runs (git, gh, cargo, node, claude, hivecontrol), to the thin client (`ah-hook`), or to synthetic external wrappers in parser conformance fixtures, so the flag drift test does not ask for a `[flag.*]` entry. |
 
 ### telemetry.toml / telemetry
 
@@ -2357,7 +2359,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `edit_guard.msg_launcher_allowed` | `the rest of .anti-hall/** (handovers, progress, history, state).` |  |  | What stays allowed next to the launcher directory. |
 | `edit_guard.msg_launcher_instead` | `leave that folder alone.` |  |  | Launcher-directory block advice. |
 | `edit_guard.msg_launcher_what` | `an edit to the managed launcher folder was stopped.` |  |  | Launcher-directory block headline; {tool} is the tool name. |
-| `edit_guard.msg_launcher_why` | `anti-hall manages those files itself; overwriting one could run unwanted code...` |  |  | Launcher-directory block reason. |
+| `edit_guard.msg_launcher_why` | `anti-hall manages those files; overwriting one could run unwanted code under ...` |  |  | Launcher-directory block reason. |
 | `edit_guard.msg_read_only_instead` | `report the finding to the lead and let anti-hall:AH-worker make the change.` |  |  | Read-only agent fence block advice. |
 | `edit_guard.msg_read_only_what` | `{agent} is a read-only role: the {tool} call was stopped.` |  |  | Read-only agent fence block headline; {agent} is the agent type, {tool} the tool name. |
 | `edit_guard.msg_read_only_why` | `Read-only roles report findings; changing files is the worker's job.` |  |  | Read-only agent fence block reason. |
@@ -2618,14 +2620,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `model_routing.msg_row1_role_instead` | `if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'...` |  |  | Row-1 role-exempt advisory advice. |
 | `model_routing.msg_row1_role_what` | `flagship spawn allowed for a debate role.` |  |  | Row-1 role-exempt advisory headline. |
 | `model_routing.msg_row1_what` | `routine execution was assigned to a flagship model.` |  |  | Row-1 block headline. |
-| `model_routing.msg_row1_why` | `This hook cannot see the parent model; execution-only work needs an explicit ...` |  |  | Row-1 block reason. |
+| `model_routing.msg_row1_why` | `Execution work needs an explicit cheap model.` |  |  | Row-1 block reason. |
 | `model_routing.msg_row2_adv_instead` | `use anti-hall:AH-mechanic (mechanical) or anti-hall:AH-worker (code); else mo...` |  |  | Row-2 advisory advice. |
 | `model_routing.msg_row2_adv_what` | `execution-shaped spawn sets no explicit model.` |  |  | Row-2 advisory headline. |
 | `model_routing.msg_row2_adv_why` | `An omitted model inherits the orchestrator's, so mechanical work may run on a...` |  |  | Row-2 advisory reason. |
 | `model_routing.msg_row2_block_instead` | `use anti-hall:AH-mechanic (mechanical) or anti-hall:AH-worker (code); else mo...` |  |  | Row-2 strict block advice. |
 | `model_routing.msg_row2_block_override` | `set ANTIHALL_MODEL_ROUTING=advisory to downgrade this block to an advisory` |  |  | Row-2 strict block override text. |
 | `model_routing.msg_row2_block_what` | `execution-shaped spawn with no explicit model is blocked (strict default).` |  |  | Row-2 strict block headline. |
-| `model_routing.msg_row2_block_why` | `An omitted model inherits the orchestrator's and cannot be verified; on a fla...` |  |  | Row-2 strict block reason. |
+| `model_routing.msg_row2_block_why` | `An omitted model inherits the orchestrator's; on a flagship orchestrator that...` |  |  | Row-2 strict block reason. |
 | `model_routing.msg_row2_jev_instead` | `if it is mechanical work, use anti-hall:AH-mechanic (if installed) or model:'...` |  |  | Row-2 Jev relaxation advisory advice. |
 | `model_routing.msg_row2_jev_what` | `default-model spawn allowed after a non-mechanical verdict.` |  |  | Row-2 Jev relaxation advisory headline. |
 | `model_routing.msg_row3_instead` | `use a cheaper model (anti-hall:AH-mechanic haiku, AH-worker sonnet) unless th...` |  |  | Row-3 advisory advice. |
@@ -3532,7 +3534,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `guard_rules.problem_stale_allow` | `{id}: has an instead text now, remove it from guard_rules.no_step_allow` |  |  | Registry problem: an id in guard_rules.no_step_allow now has an instead text. Placeholder: {id}. |
 | `guard_rules.problem_tier` | `{id}: tier {tier} is not one of {tiers}` |  |  | Registry problem: a tier that is not in guard_rules.tiers. Placeholders: {id}, {tier}, {tiers}. |
 | `guard_rules.problem_unregistered` | `{key}: a block text with no rule row (add it to guard_rules.rules with a tier...` |  |  | Registry problem: a block text has no rule row. Placeholder: {key}. |
-| `guard_rules.rules` | `204 items` |  |  | Every rule the engine enforces, one row each: id, setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
+| `guard_rules.rules` | `206 items` |  |  | Every rule the engine enforces, one row each: id, setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test. |
 | `guard_rules.sessions_keep` | `50` |  |  | How many sessions the session list keeps (the newest by start time). |
 | `guard_rules.sessions_key` | `sessions` |  |  | State key of the session list (a JSON array of [session, start_ms]). |
 | `guard_rules.sessions_ns` | `guard-rules` |  |  | State namespace of the session list the banner and the summary keep: each session's first-seen start time, so the previous session is known even when it recorded no block. |
@@ -3755,7 +3757,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `waste.level_multipliers` | `1, 4, 16` |  |  | The waste levels as multiples of guards.wasteWarnTokens: level n is reached when the window holds at least the n-th multiple of tokens. |
 | `waste.max_events` | `200` |  |  | Most events kept per category in the session's waste record (older ones are dropped first). |
 | `waste.ms_per_minute` | `60000` |  | ms | Milliseconds in a minute (the window is set in minutes). |
-| `waste.msg_instead` | `end turns that have no new state; delete a cron only when nothing is running ...` |  |  | The order that follows the waste advisory. |
+| `waste.msg_instead` | `end turns that have no new state; delete a cron only when nothing is running:...` |  |  | The order that follows the waste advisory. |
 | `waste.msg_what` | `idle waste: ~{tokens} tokens saved in {m} min by {cat} rules (level {level}/{...` |  |  | The waste advisory when a category's level rose: {tokens} (estimated tokens saved in the window), {cat}, {m} (window minutes), {level} and {levels}. |
 | `waste.num_level_tokens` | `6 entries` |  |  | First saved-token warning threshold. The tokens saved in one window at which the first waste level is reached (guards.wasteWarnTokens); the later levels are waste.level_multipliers times it. |
 | `waste.num_window_min` | `6 entries` |  |  | Saved-token warning window, minutes. The rolling window (minutes) of the waste warning (guards.wasteWarnWindowMin). |
@@ -3812,7 +3814,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_heading_next` | `Next action` |  |  | The handover section whose done-word marks the task complete. |
 | `ctxbudget.ah_heading_open` | `Open items` |  |  | The handover section whose emptiness marks the task complete. |
 | `ctxbudget.ah_housekeeping` | `inbox tick, peer check, BROADCAST bug sweep` |  |  | The built-in markers (case-insensitive substrings) of a scheduled housekeeping prompt that never gets the new-work gate. |
-| `ctxbudget.ah_instead_workspace` | `(1) finish and push the current PR (or its current step) first; (2) write an ...` |  |  | The instructions of the workspace ceiling order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty). |
+| `ctxbudget.ah_instead_workspace` | `(1) finish and push the current PR (or step); (2) write an anti-hall session ...` |  |  | The instructions of the workspace ceiling order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty). |
 | `ctxbudget.ah_jev_false` | `needs more than the remaining budget` |  |  | The label of a Jev answer that the request needs more than the budget. |
 | `ctxbudget.ah_jev_id` | `postHandoverGate` |  |  | The Jev integration the post-handover gate consults (detached, never changes the injected text). |
 | `ctxbudget.ah_jev_instructions` | `The session is past its auto-handover threshold and a handover is saved. Does...` |  |  | The question put to Jev about the user's request; {b} is the budget percent and {tok} the token estimate text. |
@@ -3856,7 +3858,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.ah_what_pct` | `context is at ~{pct}%{label}: write a handover now.` |  |  | The fire directive's first line for a percent crossing; {pct} is the rounded percent, {label} the estimate clause. |
 | `ctxbudget.ah_what_tokens` | `context is ~{usedK}K tokens, past your autoHandover.maxTokens ceiling{ceiling...` |  |  | The fire directive's first line for a token-ceiling crossing; {usedK} is the tokens in thousands, {ceiling} the ceiling clause. |
 | `ctxbudget.ah_what_workspace` | `start the next PR in a fresh session: this workspace's context is ~{usedK}K t...` |  |  | The first line of the workspace ceiling order; {usedK} is the context in thousands of tokens, {k} the ceiling in thousands. |
-| `ctxbudget.ah_why_workspace` | `Carrying one PR's context into the next costs tokens every turn; a fresh sess...` |  |  | The Why line of the workspace ceiling order. |
+| `ctxbudget.ah_why_workspace` | `Carrying one PR's context on costs tokens every turn.` |  |  | The Why line of the workspace ceiling order. |
 | `ctxbudget.ca_ctx_low` | `low` |  |  | The context clause of the instructions when the percent is unknown. |
 | `ctxbudget.ca_ctx_pct` | `{pct}%` |  |  | The context clause of the instructions when the percent is known ({pct} rounded). |
 | `ctxbudget.ca_guard` | `compact-advice-guard` |  |  | The guard name of the compact-advice block. |
@@ -3887,7 +3889,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `ctxbudget.hb_tasks_done` | `{n} finished tasks are still in the task list` |  |  | Reason: {n} finished tasks are still in the session task list. |
 | `ctxbudget.hb_tasks_over` | `the task list holds {n} active tasks (budget {max})` |  |  | Reason: the session task list holds {n} active tasks, more than the {max} budget (handover.taskListBudget). |
 | `ctxbudget.hb_what` | `your reply declares ready to compact/restart ("{phrase}") but the handover is...` |  |  | The first line of the handover-budget block; {phrase} is the declaration, {why} the breaches. |
-| `ctxbudget.hb_why` | `A restart-ready declaration needs a consolidated task list and memory index, ...` |  |  | The Why line of the handover-budget block. |
+| `ctxbudget.hb_why` | `A restart-ready declaration needs a consolidated task list and memory index.` |  |  | The Why line of the handover-budget block. |
 | `ctxbudget.inferred_suffix` | `.inferred-1m.json` |  |  | File name suffix of the inferred one-million-token window latch next to a session's context reading. |
 | `ctxbudget.inferred_window` | `1000000` |  | tokens | The window assumed once the observed usage has exceeded the default window, in tokens. |
 | `ctxbudget.json_null` | `null` |  |  | The JSON literal null. |
@@ -4401,7 +4403,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `claim_evidence.mention_span_re` | `"[^"\n]{1,200}"\|“[^”\n]{1,200}”\|\B\x27[^\x27\n]{1,200}\x27\B\|‘[^’\n]{1,200}’` |  |  | A quoted span (double or single quotes, straight or curly marks, one line, up to 200 characters; a single quote counts only at a word edge, so an apostrophe inside a word opens none) that may be a MENTION of a claim phrase rather than a claim (Rust syntax). It is blanked before claims are looked for only when a noun from mention_before_re or mention_after_re stands next to it. |
 | `claim_evidence.modal_res` | `\b(?:will\\|would\\|shall\\|going to\\|gonna\\|should\\|might\\|may\\|must\\|can\\|coul...` |  |  | A modal or future marker on the claim's own verb (rule 1): 'must have been merged', 'will have been deployed'. Reach claim_evidence.reach_verb, so 'We must hurry because PR #405 is merged' and 'We will celebrate given that ...' stay claims. Regular expressions, case-insensitive, matched against the clause before the claim. |
 | `claim_evidence.mode` | `block` |  |  | What a hit does: block (the Stop is held once per reply, the reply is asked to run the check or label the claim) or log (the hit is only written to the engine log, for measuring noise before it acts). |
-| `claim_evidence.msg_claim_instead` | `run the check and show its result, or say it was not verified.` |  |  | Rule 1 advice. |
+| `claim_evidence.msg_claim_instead` | `run the check and show the result, or say it was not verified.` |  |  | Rule 1 advice. |
 | `claim_evidence.msg_claim_what` | `"{quote}" ({claim}) has no matching check run this turn.` |  |  | Rule 1 headline. Placeholders: {claim} the claim kind, {quote} the words found. |
 | `claim_evidence.msg_pushed_instead` | `check the run (gh run list, gh pr checks), or report it as pushed, not done.` |  |  | Rule 2 advice. |
 | `claim_evidence.msg_pushed_what` | `pushed this turn, then called done, but CI and merge state were never checked.` |  |  | Rule 2 headline. |
@@ -4905,7 +4907,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `spawn_ceiling.join` | `; ` |  |  | The separator between the listed agent names. |
 | `spawn_ceiling.list_max` | `8` |  |  | How many running agents the block message names. |
 | `spawn_ceiling.max_concurrent_setting` | `9 entries` |  |  | Cap on agents running at once (default 6, 0 = no cap). A spawn over it is denied. Unlike the usage-scaled ceiling below, an agent of unknown liveness counts as running until the session proves it ended (GH #484). |
-| `spawn_ceiling.msg_cap_instead` | `wait for one of them to finish or stop one you no longer need, then spawn. Th...` |  |  | What to do instead of spawning past the owner's cap. |
+| `spawn_ceiling.msg_cap_instead` | `wait for one to finish or stop one you no longer need, then spawn. The cap is...` |  |  | What to do instead of spawning past the owner's cap. |
 | `spawn_ceiling.msg_cap_what` | `{n} agents are running (limit {cap}, your guards.maxConcurrentAgents cap): {n...` |  |  | What the concurrency-cap block says; {n} running, {cap} the owner's cap, {names} the listed agents, {more} the remainder clause. |
 | `spawn_ceiling.msg_instead` | `wait for a running agent to finish.` |  |  | What to do instead of spawning past the ceiling. |
 | `spawn_ceiling.msg_more` | ` and {n} more` |  |  | The remainder clause when more agents run than are listed; {n} is how many are not listed. |
@@ -5165,7 +5167,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.avail_tier_claude` | `an Opus or Fable agent` |  |  | Where a Claude session routes review while Codex is unavailable (a flagship seat: reviews never run on Sonnet or Haiku). |
 | `codex_handover.avail_tier_codex` | `a lower gpt tier` |  |  | Where a Codex session routes review while Codex is unavailable. |
 | `codex_handover.avail_what` | `Codex binary detected on PATH (per a SessionStart PATH probe).` |  |  | Headline of the availability tip when the Codex binary is on PATH. |
-| `codex_handover.avail_why` | `Necessary, not sufficient: it does not prove Codex is authenticated or workin...` |  |  | Reason line of the availability tip. |
+| `codex_handover.avail_why` | `Necessary, not sufficient: it does not prove Codex is authenticated, only tha...` |  |  | Reason line of the availability tip. |
 | `codex_handover.availability_file` | `.anti-hall/codex-availability.json` |  |  | The shared Codex availability and quota file, relative to the home directory. |
 | `codex_handover.branch_prefix` | `## ` |  |  | The prefix of the branch line of `git status --porcelain --branch`. |
 | `codex_handover.branch_unknown` | `(unknown)` |  |  | The branch shown when git gives no branch line. |
@@ -5214,7 +5216,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.months` | `12 items` |  |  | Month names, lower case, in calendar order (a date string may use the full name or its first three letters). |
 | `codex_handover.neg_instead` | `the handover skill writes under .anti-hall/handovers/; check there.` |  |  | Advice line when no handover exists at all. |
 | `codex_handover.neg_what` | `No session handover found under .anti-hall/handovers/.` |  |  | Headline when no handover exists at all. |
-| `codex_handover.neg_why` | `If one was written this session, it may be in the wrong location.` |  |  | Reason line when no handover exists at all. |
+| `codex_handover.neg_why` | `If one was written this session, it may be misplaced.` |  |  | Reason line when no handover exists at all. |
 | `codex_handover.not_typed_re` | `^<(task-notification\|local-command-\|system-reminder\|bash-std(out\|err)\|command...` |  |  | JavaScript source of the harness-injected user entries that are not something the user typed. |
 | `codex_handover.nudge_agent_re` | `^codex\b\|^codex:` |  |  | JavaScript source (flag i) of an agent type that is a Codex agent. |
 | `codex_handover.nudge_agent_tools` | `Agent, Task` |  |  | Tool names that spawn an agent. |
@@ -5934,8 +5936,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `workdetect.git_write_subcommands` | `4 entries` |  |  | The git subcommands that change working-tree files by name, and how the files are named: `all` (every non-flag argument: `git rm`, `git mv`, `git restore`) and `dashes` (`git checkout`: the arguments after `--`, or, with no `--`, the arguments that are existing files, since a branch or ref is not one). Any other git command (commit, merge, rebase, stash, apply, push) names no file and counts nothing. |
 | `workdetect.heredoc_delimiter` | `^<<-?\s*((?:[^\s;&\|()<>'"\\]\|'[^'\n]*'\|"[^"\n]*"\|\\[^\n])+)` |  |  | Regex source of a heredoc operator and its delimiter word, which may be partly quoted or escaped; group 1 is the word. |
 | `workdetect.indirect_end_words` | `\, ;, +, :::` |  |  | The words that end the command an indirect runner (`find -exec`, `xargs`) runs: a `;` (the `\;` of `find -exec` reaches the count as a lone `\`) or a `+`; `:::` ends the command of `parallel` (the words after it are its inputs). |
-| `workdetect.indirect_exec_words` | `1 entries` |  |  | For a runner that runs a command per found file, the words after which that command starts: `find -exec CMD ... \;`. A write verb is looked for only at the start of such a command (`find . -name cp` and `find . -iname '*.js' -exec sed -n 1p {} \;` write nothing). A runner not listed here (`xargs`, `parallel`) starts its command after its own options (workdetect.indirect_option_args). |
-| `workdetect.indirect_option_args` | `2 entries` |  |  | The options of `xargs`/`parallel` that take the NEXT word as their argument, so the command is not mistaken for it (`xargs -I {} cp {} dest`, `xargs -n 1 grep rm`). A glued form (`-I{}`, `--max-args=1`) is one word and needs no entry. |
+| `workdetect.indirect_exec_words` | `1 entries` |  |  | For a runner that runs a command per found file, the words after which that command starts: `find -exec CMD ... \;`. A write verb is looked for only at the start of such a command (`find . -name cp` and `find . -iname '*.js' -exec sed -n 1p {} \;` write nothing). A runner not listed here (`xargs`, `parallel`) starts its command after the options described by shell.wrapper_grammar. |
+| `workdetect.indirect_option_args` | `2 entries` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: The options of `xargs`/`parallel` that take the NEXT word as their argument, so the command is not mistaken for it (`xargs -I {} cp {} dest`, `xargs -n 1 grep rm`). A glued form (`-I{}`, `--max-args=1`) is one word and needs no entry. |
 | `workdetect.indirect_skip_words` | `{}` |  |  | The words of the command an indirect runner runs that are placeholders for the found file (`find -exec cp {} DEST \;`), not a destination. |
 | `workdetect.indirect_verbs` | `xargs, find, parallel` |  |  | Commands that run another command over files they find or read (`xargs sed -i`, `find -exec rm`): when a word after them is a write verb (workdetect.bash_write_verbs; `sed` only with an in-place flag) and no file was named, the command counts as one unknown project file. |
 | `workdetect.indirect_write_flags` | `1 entries` |  |  | Words of an indirect runner that make it delete or change files it does not name: `find -delete`. The command counts as one unknown project file. |
@@ -6035,7 +6037,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `transcript_protect.link_re` | `(?:^\|[\s;&\|(])ln(?:\s\|$)` |  |  | Pattern (case-insensitive) for a command part that makes a link (`ln`): a link whose source is a protected path is blocked, because a later write through the link would reach the transcript (the link does not exist yet when the command is judged). |
 | `transcript_protect.msg_instead` | `keep notes in the session's progress file, not in the transcript.` |  |  | What to do instead of writing to a session transcript. |
 | `transcript_protect.msg_what` | `that write to a session transcript was stopped: transcripts are append-only f...` |  |  | The one-line block text, for a Bash command and for an edit. |
-| `transcript_protect.msg_why` | `The transcript is the harness's record; an agent write corrupts it.` |  |  | Why a write to a session transcript is stopped. |
+| `transcript_protect.msg_why` | `An agent write corrupts it.` |  |  | Why a write to a session transcript is stopped. |
 | `transcript_protect.path_calls` | `25 items` |  |  | Calls that pass a path on (or open a file on one): a variable assigned a value whose every call is one of these is that path (`p = os.path.expanduser('~/.claude/projects/..')`, `f = open(T, 'r+')`). A value that calls anything else (`df = pd.read_json(T)`, `q = T.replace('.jsonl', '.md')`) is data read from the path, or another path, and a write through it (`df.rename(columns=..)`) is not tied to the transcript. |
 | `transcript_protect.path_join_re` | `(?:\+\|/\|,)\s*[fFrRbB]?['"`]$` |  |  | Pattern (matched at the end of the code before a string that opens with an anchor fragment) for the operator that joins it to a folder expression: `<expr> + '/.claude/...'`, `<expr> / '.claude/...'` (pathlib), `join(<expr>, '.claude/...')`. Without one the string is a path of its own (relative to the cwd). |
 | `transcript_protect.probe_name` | `probe.jsonl` |  |  | File name used to ask whether an unknown file could land in a folder as a protected path (`<folder>/<this>` against transcript_protect.globs): a recursive copy or an extraction into a protected folder. |
@@ -6523,12 +6525,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `lane_waste.loop_closer` | `done` |  |  | The shell word that closes a loop. |
 | `lane_waste.loop_openers` | `while, until, for` |  |  | Shell words that open a loop; a command inside one runs repeatedly. |
 | `lane_waste.max_depth` | `4` |  |  | How deep the guards follow nested sh -c scripts before they stop looking. |
+| `lane_waste.msg_wrapper_ambiguous` | `wrapper parse ambiguous: {cmd}` |  |  | Block heading when wrapper candidates exceed the configured cap. Placeholder: {cmd}. |
 | `lane_waste.poll_openers` | `while, until` |  |  | Loop openers whose loop runs until a condition holds, so its length is unknown (a poll). A sleep inside one is judged by the loop's bound (a timeout wrapper or the Bash tool timeout); a sleep inside any other loop (a for over a list) is judged by its own length. |
 | `lane_waste.prefix_words` | `10 items` |  |  | Shell keywords and punctuation that can stand before a command in the same simple command (a group, a negation, a loop or branch). |
 | `lane_waste.script_flag_re` | `^-[A-Za-z]*c[A-Za-z]*$` |  |  | The flag word that tells a shell its next word is a script (sh -c '...'). Regular expression (Rust syntax). |
 | `lane_waste.shells` | `sh, bash, zsh, dash, ksh, su` |  |  | Shell interpreters (and su) whose -c argument is itself a script, so a command inside it still counts. |
-| `lane_waste.wrapper_positional` | `3 entries` |  |  | Per wrapper, how many plain words follow its flags before the command (timeout takes a duration, lockf and flock a lock file). |
-| `lane_waste.wrappers` | `17 entries` |  |  | Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (nice -n 10 cargo ..., lockf <file> cargo ...). |
+| `lane_waste.wrapper_positional` | `3 entries` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Per wrapper, how many plain words follow its flags before the command (timeout takes a duration, lockf and flock a lock file). |
+| `lane_waste.wrapper_words` | `17 items` |  |  | Wrapper names recognized by this guard. Their option grammar is shell.wrapper_grammar. |
+| `lane_waste.wrappers` | `17 entries` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (nice -n 10 cargo ..., lockf <file> cargo ...). |
 
 ### lane_waste.toml / queued_wait
 
@@ -6557,7 +6561,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `queued_wait.sleep_max_s` | `30` |  | s | A plain sleep of more than this many seconds is blocked (the agent is paying to wait; wait on an event or run the command in the foreground). |
 | `queued_wait.summary` | `Block background builds and busy polling. PreToolUse on Bash, subagents only:...` |  |  | One-line description of the queued-wait-guard check in the generated reference. |
 | `queued_wait.sw` | `6 entries` |  |  | Off lets a subagent poll background work with sleep loops. |
-| `queued_wait.timeout_commands` | `timeout` |  |  | Wrapper commands that bound the wait of the command after them (`timeout 170 gh pr checks --watch`); their duration word is read as the bound. Flags that take a value are read from lane_waste.wrappers. |
+| `queued_wait.timeout_commands` | `timeout` |  |  | Wrapper commands that bound the wait of the command after them (`timeout 170 gh pr checks --watch`); their duration word is read as the bound. Options and duration operands are read from shell.wrapper_grammar. |
 | `queued_wait.timeout_kill_flags` | `-k, --kill-after` |  |  | The `timeout` flags that add a follow-up kill after the limit (-k, --kill-after); with one, even a non-terminating first signal still ends the command, so the timeout bounds it. |
 | `queued_wait.timeout_signal_flags` | `-s, --signal` |  |  | The `timeout` flags that choose the signal it sends at the limit (-s, --signal). |
 | `queued_wait.timeout_silent_signals` | `19 items` |  |  | Signals (names without SIG, or numbers) that do not terminate the command: `timeout -s 0` sends nothing, CONT/STOP/TSTP/CHLD/WINCH/URG only resume, suspend or notify. A `timeout` that sends one of them bounds nothing unless it also has --kill-after. Numbers cover Linux and macOS. |
@@ -6661,10 +6665,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `advisor.msg_say_do_what` | `This turn says it will ask the advisor, but no advisor call followed.` |  |  | Block text of the say-do rule. |
 | `advisor.msg_scen_instead` | `Do now: before finalizing, simulate what could break the plan: concurrency an...` |  |  | What to do instead for the plan-scenarios rule (the advisory's order, the owner-approved wording). |
 | `advisor.msg_scen_what` | `A plan is being finalized with no scenarios and error-handling section.` |  |  | Rule text (engine-rules skill) and advisory fact of the plan-scenarios advisory. |
-| `advisor.msg_scen_why` | `Plans that skip failure paths ship broken.` |  |  | Why line of the plan-scenarios rule. |
-| `advisor.msg_second_instead` | `Call the advisor on why the first attempt missed, then dispatch. Blocked once...` |  |  | What to do instead for the second-attempt rule. |
+| `advisor.msg_scen_why` | `Plans without failure paths ship broken.` |  |  | Why line of the plan-scenarios rule. |
+| `advisor.msg_second_instead` | `Call the advisor on why the first try missed, then dispatch. Blocked once per...` |  |  | What to do instead for the second-attempt rule. |
 | `advisor.msg_second_what` | `A second fix dispatch for {key} from a non-flagship main, with no advisor cal...` |  |  | Block text of the second-attempt rule. Placeholder: {key}. |
-| `advisor.msg_thinking_instead` | `Call the advisor tool now, then dispatch. This is blocked once per task; the ...` |  |  | What to do instead for the thinking rule. |
+| `advisor.msg_thinking_instead` | `Call the advisor tool now, then dispatch. Blocked once per task; the next dis...` |  |  | What to do instead for the thinking rule. |
 | `advisor.msg_thinking_nudge` | `Advisor first: this {type} dispatch runs from a {model} main with no advisor ...` |  |  | Advisory text of the thinking rule's first hit. Placeholders: {type}, {model}. |
 | `advisor.msg_thinking_what` | `A second {type} dispatch from a {model} main, still with no advisor call sinc...` |  |  | Block text of the thinking rule's second hit (once per task). Placeholders: {type}, {model}. |
 | `advisor.msg_why` | `Hard decisions (review, plan, retry after a failure) belong to the advisor mo...` |  |  | The reason line shared by the three rules. |
@@ -6726,11 +6730,14 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `broad_kill.lookup_re` | `(?:^\|[^A-Za-z0-9_./-])(?:pgrep\|pidof\|pstree\|lsof\|fuser\|netstat\|ss\|ps)(?:$\|[^A...` |  |  | A command that finds processes by name, pattern or port. In a command substitution that feeds kill, or earlier in a pipeline that feeds xargs kill, it makes the kill a pattern kill. Regular expression (Rust syntax), matched against the substitution text or the command name. |
 | `broad_kill.max_depth` | `5` |  |  | How deep the guard follows nested scripts and command substitutions (sh -c, eval, $(...), heredocs read by a shell) before it stops looking. |
 | `broad_kill.msg_instead` | `check the target process and stop only its PID.` |  |  | What to do instead. |
+| `broad_kill.msg_instead_ambiguous` | `use explicit wrapper options and command arguments.` |  |  | The step that clears an ambiguous wrapper parse block. |
 | `broad_kill.msg_override` | `the user turns the guard off with `guards.broadKill` (a locked safety switch)...` |  |  | How the user can lift the block (shown on the last line). |
+| `broad_kill.msg_what_ambiguous` | `wrapper parse ambiguous: {cmd}` |  |  | Block heading when wrapper candidates exceed the configured cap. Placeholder: {cmd}. |
 | `broad_kill.msg_what_everyone` | ``{cmd}` is blocked: it signals every process you own, or your whole process g...` |  |  | Heading of the block on `kill -1` / `kill 0`. Placeholders: {cmd} the command as it was written. |
 | `broad_kill.msg_what_lookup` | ``{cmd}` is blocked: it kills whatever a name or port lookup returns, not a pr...` |  |  | Heading of the block on a kill fed by a process or port lookup. Placeholders: {cmd} the command as it was written. |
 | `broad_kill.msg_what_pattern` | ``{cmd}` is blocked: it kills every process that matches a name or pattern, no...` |  |  | Heading of the block on a name or pattern kill. Placeholders: {cmd} the command as it was written. |
 | `broad_kill.msg_why` | `Other processes run on this machine under the same user (the user's dev serve...` |  |  | Why the broad kills are blocked. |
+| `broad_kill.msg_why_ambiguous` | `The wrapper grammar cannot bound every command within its limits.` |  |  | Why a wrapper parse beyond the configured candidate or depth limit is blocked. |
 | `broad_kill.prefix_words` | `10 items` |  |  | Shell keywords and punctuation that can stand before a command in the same simple command (a group, a negation, a loop or branch). |
 | `broad_kill.scope_ok_re` | `^(?:\$\$\|\$BASHPID\|\$\{BASHPID\}\|[2-9]\|[1-9][0-9]+)$` |  |  | Values a scoping flag may take: $$, $BASHPID or an explicit PID of 2 or more (parent 1 is every orphaned process, so it is not a scope). Regular expression (Rust syntax). |
 | `broad_kill.scoped_commands` | `1 entries` |  |  | Per blocked command, the flags that narrow it to the children of one explicit process (pkill -P <pid>). The value of such a flag must match broad_kill.scope_ok_re; with it the call is allowed, without it the call is blocked. |
@@ -6739,10 +6746,11 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `broad_kill.signal_value_flags` | `-s, -n, --signal` |  |  | Flags of kill that take the next word as their value (the signal), so that word is not a target. |
 | `broad_kill.summary` | `Block broad or unscoped process kills. PreToolUse on Bash, every agent: block...` |  |  | One-line description of the broad-kill-guard check in the generated reference. |
 | `broad_kill.sw` | `5 entries` |  |  | Switch for the broad-kill guard. Switch guards.broadKill (default on, a locked safety switch): off lets every agent run pkill, killall and the other broad kills. |
-| `broad_kill.wrapper_positional` | `2 entries` |  |  | Per wrapper, how many plain words follow its flags before the command (timeout takes a duration). |
-| `broad_kill.wrappers` | `14 entries` |  |  | Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (sudo pkill, env X=1 killall, nohup pkill). |
+| `broad_kill.wrapper_positional` | `2 entries` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Per wrapper, how many plain words follow its flags before the command (timeout takes a duration). |
+| `broad_kill.wrapper_words` | `14 items` |  |  | Wrapper names recognized by this guard. Their option grammar is shell.wrapper_grammar. |
+| `broad_kill.wrappers` | `14 entries` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (sudo pkill, env X=1 killall, nohup pkill). |
 | `broad_kill.xargs_commands` | `xargs` |  |  | Commands that run another command with arguments read from standard input. |
-| `broad_kill.xargs_value_flags` | `13 items` |  |  | Flags of xargs that take the next word as their value (so it is not the command it runs). |
+| `broad_kill.xargs_value_flags` | `13 items` |  |  | Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Flags of xargs that take the next word as their value (so it is not the command it runs). |
 
 ### burn.toml / burn
 
@@ -6779,7 +6787,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `burn.msg_soft` | `agent tracker: {kind} {agent} spent about {tokens} tokens in the last {window...` |  |  | Soft advisory, delivered to the agent at its next tool call and to the coordinator's wake feed. Placeholders: {agent}, {kind}, {tokens}, {window}. |
 | `burn.msg_what` | `this tool call is paused after work with no recorded outcome.` |  |  | Heading of the block. Placeholders: {tokens} the tokens spent since the last outcome. |
 | `burn.msg_what_waste` | `this tool call is paused after repeated work with no outcome.` |  |  | Heading of the block when the waste sensor (agent_waste.toml) holds the hard mark rather than the token line. Placeholders: {score} the waste score (thousands of tokens per outcome unit), {hard} the hard threshold, {tokens} the tokens of the window, {reason} the sensor's own reason. |
-| `burn.msg_why` | `Tokens spent with nothing to show for them are wasted budget; running agents ...` |  |  | Why the breaker blocks. |
+| `burn.msg_why` | `Tokens spent with nothing to show are wasted; parallel agents are fine.` |  |  | Why the breaker blocks. |
 | `burn.quote_char_re` | `[\x27\x22]` |  |  | A quote character left in a command after its balanced quoted strings are blanked: the quotes are unbalanced, so the command is not judged and not allowed. Regular expression (Rust syntax). |
 | `burn.quoted_re` | `\x27[^\x27]*\x27\|\x22[^\x22]*\x22` |  |  | A quoted string (single or double; the command has no backslash, backtick or dollar by then, so a quote cannot be escaped and nothing inside expands): blanked before the separator split and the hidden-command check, so a message may hold `;` or `&`. Regular expression (Rust syntax). |
 | `burn.reject_re` | `[\\`$]\|<<\|<\(\|>\(` |  |  | On the inspect, report, send and fallback paths (NOT the commit/restore exemption, burn.exempt, PR #472): what rejects the whole command up front, before any quote handling: a backslash, a backtick, a dollar sign (so no `$(`, `${` or `$VAR`), a heredoc `<<`, and process substitution `<(` or `>(`. Regular expression (Rust syntax). |
@@ -10929,7 +10937,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `disk_watch.msg_reclaim_sep` | `; ` |  |  | Between reclaimable locations. |
 | `disk_watch.msg_vol` | `{path}: {free} free ({pct}%), {level}` |  |  | One volume line; {path} a path on it, {free} free, {pct} percent free, {level} warn or critical. |
 | `disk_watch.msg_what` | `Low disk space: {list}.` |  |  | Advisory first line; {list} the volume lines. |
-| `disk_watch.msg_why` | `A full disk fails builds and writes.` |  |  | Why it matters. |
+| `disk_watch.msg_why` | `A full disk fails builds.` |  |  | Why it matters. |
 | `disk_watch.num_quiet_s` | `7 entries` |  |  | Quiet window (diskWatch.quietSeconds) after a low-space warning was shown: no warning again inside it unless the level got worse (warn to critical), whatever the volume does in between (a volume hovering at a floor, or a recovery and relapse, no longer warns every turn). 0 = no quiet window. Used while diskWatch.repeatOnChangeOnly is on. |
 | `disk_watch.num_repeat_drop_gb` | `7 entries` |  |  | Free space (GB) a low volume must lose since its last warning for the same level to warn again (diskWatch.repeatDropGb; used while diskWatch.repeatOnChangeOnly is on). |
 | `disk_watch.num_repeat_s` | `7 entries` |  |  | Reminder floor (diskWatch.repeatSeconds): an unchanged low-space warning is shown again after this many seconds; 0 = never repeat an unchanged one (used while diskWatch.repeatOnChangeOnly is on). |
@@ -16781,6 +16789,7 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `git.msg_runner_push` | Block: a push through xargs or parallel. Placeholder: {runner}. |
 | `git.msg_script_credit` | Block: a Bash call runs a script whose text carries an AI credit line. Placeholders: {file} (the script path), {line} (the first line with the credit). |
 | `git.msg_trailer_remap` | Block: a trailer remap to an AI self-credit key. |
+| `git.msg_wrapper_ambiguous` | Block: the wrapper option readings exceeded the configured candidate or depth cap. |
 | `msg.cfg_err_hooks` | A hook configuration section ([events.*], [entries.*]) is invalid (D87). |
 | `msg.cfg_err_io` | A config file could not be read. |
 | `msg.cfg_err_locked` | A config file sets a setting listed in config.locked. |

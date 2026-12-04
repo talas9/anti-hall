@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-lane_waste.toml	44029	9750a083b784bf89ba936fad5660984cd72bab8359c7bffa0fde2c7717a9c3d2
+lane_waste.toml	44902	c733be8e1442ad768ec555ac66b469ca39c22d8025206b2909b43cc01b5e58c2
 # Token-waste guards for subagents (GH #270), PreToolUse on Bash, Claude and Codex, engine-only (no Node twin): lane-test-guard keeps
 # a subagent from running suite-scale tests, queued-wait-guard keeps it from queueing heavy commands in the background and from
 # poll/sleep loops. Both judge SUBAGENTS only (the main session and a workspace child are never blocked). The decision logic is
@@ -10,12 +10,16 @@ lane_waste.toml	44029	9750a083b784bf89ba936fad5660984cd72bab8359c7bffa0fde2c7717
 
 # ---- shared: the command parser ----------------------------------------------------------------------------
 
+[lane_waste.wrapper_words]
+doc = "Wrapper names recognized by this guard. Their option grammar is shell.wrapper_grammar."
+value = ["sudo", "env", "nohup", "command", "builtin", "exec", "time", "nice", "ionice", "timeout", "stdbuf", "setsid", "coproc", "caffeinate", "lockf", "flock", "taskpolicy"]
+
 [lane_waste.wrappers]
-doc = "Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (nice -n 10 cargo ..., lockf <file> cargo ...)."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (nice -n 10 cargo ..., lockf <file> cargo ...)."
 value = { sudo = ["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"], env = ["-u", "-C", "-S"], nohup = [], command = [], builtin = [], exec = ["-a"], time = ["-f", "-o"], nice = ["-n"], ionice = ["-c", "-n", "-p"], timeout = ["-s", "-k", "--signal", "--kill-after"], stdbuf = ["-i", "-o", "-e"], setsid = [], coproc = [], caffeinate = ["-t", "-w"], lockf = ["-t", "-s", "-k"], flock = ["-w", "-E", "-c"], taskpolicy = ["-c", "-b", "-d", "-g", "-p"] }
 
 [lane_waste.wrapper_positional]
-doc = "Per wrapper, how many plain words follow its flags before the command (timeout takes a duration, lockf and flock a lock file)."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Per wrapper, how many plain words follow its flags before the command (timeout takes a duration, lockf and flock a lock file)."
 value = { timeout = 1, lockf = 1, flock = 1 }
 
 [lane_waste.prefix_words]
@@ -301,7 +305,7 @@ min = 1
 max = 600
 
 [queued_wait.timeout_commands]
-doc = "Wrapper commands that bound the wait of the command after them (`timeout 170 gh pr checks --watch`); their duration word is read as the bound. Flags that take a value are read from lane_waste.wrappers."
+doc = "Wrapper commands that bound the wait of the command after them (`timeout 170 gh pr checks --watch`); their duration word is read as the bound. Options and duration operands are read from shell.wrapper_grammar."
 value = ["timeout"]
 
 [queued_wait.timeout_signal_flags]
@@ -625,6 +629,10 @@ value = "an unbounded time"
 [cache_wait.msg_instead]
 doc = "The action of the order. Placeholders: {max} the part length (cache_wait.split_s). Kept under 115 characters so it stays inline."
 value = "Split it into waits of {max}s or less and re-issue until done."
+
+[lane_waste.msg_wrapper_ambiguous]
+doc = "Block heading when wrapper candidates exceed the configured cap. Placeholder: {cmd}."
+value = "wrapper parse ambiguous: {cmd}"
 |AH-END
 |AH-ENTRY-0
 layers.toml	9864	cca67a5a975aec2b095777632170338c5ef7f2208bfd98b72fe43fa06e52069d

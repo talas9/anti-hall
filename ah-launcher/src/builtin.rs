@@ -291,6 +291,8 @@ pub const STRS: &[(&str, &str)] = &[
     ),
     ("msg.launcher_selftest_fail", "FAIL {check}: {why}"),
     ("env.dir", "AH_ENGINE_DIR"),
+    ("env.config", "AH_ENGINE_CONFIG"),
+    ("env.settings", "AH_ENGINE_SETTINGS"),
     ("env.done_file", "AH_ENGINE_DONE_FILE"),
     ("env.wait_file", "AH_ENGINE_WAIT_FILE"),
     ("env.fail_open_file", "AH_ENGINE_FAIL_OPEN_FILE"),
@@ -300,6 +302,8 @@ pub const STRS: &[(&str, &str)] = &[
     ("env.tmpdir", "TMPDIR"),
     ("paths.base_dir", ".anti-hall"),
     ("paths.state_dir", "ah-engine"),
+    ("config.user_file", "config.toml"),
+    ("config.settings_file", "settings.json"),
     ("paths.socket_file", "e.sock"),
     ("paths.fallback_tmp", "/tmp"),
     ("paths.private_dir_prefix", "anti-hall-"),
@@ -516,6 +520,8 @@ pub const CFG_ENGINE_FILE: &str = "engine.toml";
 pub const CFG_ROUTINE_FILE: &str = "routine.toml";
 pub const CFG_DISPATCH_FILE: &str = "dispatch.toml";
 pub const CFG_MESSAGES_FILE: &str = "messages.toml";
+pub const CFG_WRAPPER_FILE: &str = "git.toml";
+pub const CFG_CONFIG_FILE: &str = "config.toml";
 pub const CFG_DOCTOR_FILE: &str = "doctor.toml";
 pub const CFG_NODEBACK_FILE: &str = "nodeback.toml";
 /// The install record in the state directory and its plugin-root field (read before any settings exist, like the file names above).
