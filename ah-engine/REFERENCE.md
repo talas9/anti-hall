@@ -75,6 +75,7 @@ Every command accepts `--json`. Read-only commands never change state.
 | `codex-activate` | `` | no | implemented | Write the advisory Codex activation marker ~/.anti-hall/codex-activated.json ({activatedAt, scope = the working directory}) that the anti-hall-activate skill leaves after installing the hooks; it changes no real configuration and deleting it is harmless. |
 | `codex-limit-status` | `` | yes | implemented | Print whether limit conservation is active, as JSON (active, reason, weekly, fiveHour, sonnetWeekly, source, stale, resetsAt): the Codex skill anti-hall-context-conserve runs it. Same decision as the limit-conserve-inject hook: the limitConserve.mode setting (on, off, auto), else the OMC usage cache with the threshold, the reset-aware and snapshot-age rules and the account-switch guard. Read-only apart from the account-switch state file the hook keeps current. Fail-open: an unreadable cache is inactive. |
 | `harness` | `<status\|ops\|trust <name>>` | no | implemented | The host-orchestrator seam (harness files in engine/defaults/harness/). `status` lists each harness file: the layer it loaded from (edited, lkg, pristine) or why it is off, whether it is active, trusted and detected for this call, and its resolved CLI path (resolved without running it). `ops` prints the engine-owned safety table (harness_ops.toml): each op's class, the automatic kinds that may reach it and whether it takes passthrough arguments. `trust <name>` is the owner's consent for an edited or user-added harness file: it records the file's hash, so the held ops run again (those automatic kinds reach, destructive_read and owner_destructive ops, and identity / role lookups); any later edit re-arms the hold. |
+| `workspace` | `<list\|info\|archive\|unarchive\|ps> [--id <id>] [--json]` | no | implemented | The harness-neutral front of the adapter's workspace ops: runs the op on the harness that serves this call (any host: no host name in the command), through the op runner with its safety admission. `list` and `ps` read the workspaces, `info --id <id>` one workspace, `archive --id <id>` marks it finished and `unarchive --id <id>` brings it back (a host with no such op reports it unavailable). `archive` and `unarchive` are owner-level. |
 
 ## Flags
 
@@ -123,10 +124,10 @@ Every flag in a command's arguments, with the commands that take it. A flag shar
 | `--home` | `audit`, `doctor`, `migrate`, `refresh` | Home directory to use instead of the real one (scratch-HOME runs). |
 | `--hook-bin` | `update` | Use this ah-hook binary for an operator routine. |
 | `--host` | `docs`, `gen-hooks`, `hook` | The host the output is for: `claude` or `codex`. |
-| `--id` | `devswarm` | Workspace id (`devswarm`, `mesh`). |
+| `--id` | `devswarm`, `workspace` | Workspace id (`devswarm`, `mesh`). |
 | `--into` |  | Target branch for a mesh merge. |
 | `--job` | `schedule` | Name of one scheduled job (`schedule`). |
-| `--json` | `agents`, `audit`, `auto-handover-config`, `capacity-hashes`, `coordinator-work-baseline`, `defect`, `devswarm`, `diag`, `dispatch-report`, `jev-report`, `proc`, `settings`, `web` | Print machine-readable JSON instead of text. Accepted by every command. |
+| `--json` | `agents`, `audit`, `auto-handover-config`, `capacity-hashes`, `coordinator-work-baseline`, `defect`, `devswarm`, `diag`, `dispatch-report`, `jev-report`, `proc`, `settings`, `web`, `workspace` | Print machine-readable JSON instead of text. Accepted by every command. |
 | `--key` | `config` | Limit the history to one setting key (`config history`). |
 | `--kind` | `gen-hooks`, `impact`, `telemetry` | Limit the output to one kind (an impact kind, a telemetry kind, or the generated file kind for `gen-hooks`). |
 | `--last` | `mesh` | Only the last N entries (`mesh`). |
@@ -6412,7 +6413,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `roles.guard_name` | `engine-role-guard` |  |  | The guard id the role guard answers to in skip.json and in its messages. |
 | `roles.line_max` | `100` |  |  | Longest one-line description of a verb or guard in a skill, in characters (longer ones are cut at a word with an ellipsis; the generated reference has the full text). |
 | `roles.main_skill` | `3 entries` |  |  | The main skill: its name, its description (when to load it) and its intro line. |
-| `roles.matrix` | `67 entries` |  |  | Per engine verb: its feature area (`group`, a key of roles.groups), the roles that may run it (`roles`), the roles limited to acting on themselves (`self_only`: a --id or --workspace naming another workspace is refused) and the arguments that make a run owner-level (`owner_args`: with one of them only the roles in `owner_roles` may run it; `mesh dump` is one, it shows every workspace; a row with `owner_first_word = true` matches them only against the verb, the first word once `--json` and a bare `--` are set aside, so `mesh send --message dump` is not owner-level). Every implemented command has a row; a test fails otherwise. Owner-level work (settings changes, restore, stop, go-live and rollback, reaper kill, update, DevSwarm archive, delete, recover and merge) is main (and the Codex main seat) only. |
+| `roles.matrix` | `68 entries` |  |  | Per engine verb: its feature area (`group`, a key of roles.groups), the roles that may run it (`roles`), the roles limited to acting on themselves (`self_only`: a --id or --workspace naming another workspace is refused) and the arguments that make a run owner-level (`owner_args`: with one of them only the roles in `owner_roles` may run it; `mesh dump` is one, it shows every workspace; a row with `owner_first_word = true` matches them only against the verb, the first word once `--json` and a bare `--` are set aside, so `mesh send --message dump` is not owner-level). Every implemented command has a row; a test fails otherwise. Owner-level work (settings changes, restore, stop, go-live and rollback, reaper kill, update, DevSwarm archive, delete, recover and merge) is main (and the Codex main seat) only. |
 | `roles.msg_none` | `none` |  |  | The verb list in the note when the role may run none. |
 | `roles.msg_note` | `anti-hall engine: you are {what} (role: {role}). Engine verbs you may run: {v...` |  |  | The role note injected at SessionStart / SubagentStart. Placeholders: {role}, {what}, {verbs}, {more}, {skill}. |
 | `roles.msg_note_more` | ` (+{n} more, see the guide)` |  |  | Added to the note when the verb list was shortened. Placeholder: {n}. |
@@ -11270,7 +11271,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_act.nag_digest_text` | `still open: workspace "{label}" ({id}) is done (merged: {via}), idle {idle}m....` |  |  | Nag text for a workspace that stays done and open. Placeholders as nag_edge_text. |
 | `devswarm_act.nag_done_requires` | `merged` |  |  | What must hold for a workspace to count as done for the nag, all of them: merged (merge proof), pushed (its branch is pushed), validated (a done report bound to HEAD). |
 | `devswarm_act.nag_edge_text` | `workspace "{label}" ({id}) is done (merged: {via}), clean, no unread mail, id...` |  |  | Nag text for a workspace that just became done. Placeholders: {label}, {id}, {via}, {idle}, {hint}. |
-| `devswarm_act.nag_hint` | `archive it: ah-engine devswarm archive --id {id} --request nag-{id}` |  |  | The one-command archive hint appended to a nag. Placeholder: {id}. |
+| `devswarm_act.nag_hint` | `archive it: ah-engine workspace archive --id {id}` |  |  | The one-command archive hint appended to a nag. Placeholder: {id}. |
 | `devswarm_act.nag_hour_ms` | `3600000` |  |  | The rolling window of the nag hourly cap. |
 | `devswarm_act.nag_ignored_cycles` | `6` |  |  | A workspace nagged this many times at one HEAD and still open is recorded as a mistake signal (the nag was ignored). |
 | `devswarm_act.nag_kind` | `nag` |  |  | The kind word of a nag in the ledger and the logs. |
@@ -16387,12 +16388,31 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.word_none` | `none` |  |  | The harness.active word for no harness. |
 | `harness.word_ok` | `ok` |  |  | The outcome word of an op that succeeded. |
 
+### harness.toml / workspace
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `workspace.done` | `workspace {verb}: done ({harness})` |  |  | The plain output of a verb that succeeded with no rows. Placeholders: {verb}, {harness}. |
+| `workspace.err_missing_id` | `workspace {verb} needs {flag} <id>` |  |  | A verb that needs a workspace id got none. Placeholders: {verb}, {flag}. |
+| `workspace.err_unavailable` | `workspace {verb} is unavailable on {harness}: {detail}` |  |  | The serving harness has no op for the verb (or no CLI). Placeholders: {verb}, {harness}, {detail}. |
+| `workspace.guard_op` | `workspace.info` |  |  | The read op that looks up the target of an owner write (`workspace` archive, unarchive) so the Primary guard can read its role. |
+| `workspace.id_flag` | `--id` |  |  | The flag that names the workspace. |
+| `workspace.id_verbs` | `info, archive, unarchive` |  |  | The verbs that need `--id` (a write names its workspace: a host may otherwise act on the current one). |
+| `workspace.owner_verbs` | `archive, unarchive` |  |  | The verbs that count as the owner's own request for the safety table (the others run as an agent's command: reads only). |
+| `workspace.refuse_primary` | `refused: {id} is a Primary workspace; a Primary is never archived` |  |  | The guard stopped a write on a Primary (the main checkout or the Primary seat): a Primary is never archived. Placeholder: {id}. |
+| `workspace.refuse_self` | `refused: {id} is this session's own workspace` |  |  | The guard stopped a write on the caller's own workspace. Placeholder: {id}. |
+| `workspace.refuse_unresolved` | `refused: could not confirm {id} is a child workspace (lookup unresolved)` |  |  | The guard could not prove the target is a child workspace (no lookup answer, no role evidence, or the caller's own role is unresolved), so it refuses. Placeholder: {id}. |
+| `workspace.row_key` | `id` |  |  | A result row with this field is printed as a workspace line (workspace.row_line); any other row is printed as JSON. |
+| `workspace.row_line` | `{id}  {lifecycle}  {branch}  {title}` |  |  | One workspace in the plain output. Placeholders: {id}, {lifecycle}, {branch}, {title}. |
+| `workspace.usage` | `usage: ah-engine workspace <list\|info\|archive\|unarchive\|ps> [--id <id>] [--json]` |  |  | The usage line of `workspace`. |
+| `workspace.verbs` | `5 entries` |  |  | The verbs of `workspace` and the uniform harness op each one runs (the op's argv is in the harness file). |
+
 ### harness_ops.toml / harness_ops
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `harness_ops.deny_argv` | `--force, --delete-branch, --allow-failed-archive-hook, --run-hooks, --activat...` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
-| `harness_ops.ops` | `22 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
+| `harness_ops.ops` | `23 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
 
 ## Messages
 

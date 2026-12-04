@@ -53,7 +53,7 @@ require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller until a non-spoofable Primary proof exists (a human in a plain terminal keeps them).
 owner_agent_lock = true
 # Reversible owner forms ("verb subverb") a RESOLVED Primary agent may still run under the lock (`devswarm archive` has `unarchive`). A child, an unresolved caller and every unlisted owner verb stay refused. #1141 (process-based proof) is the hardening that would let the lock go.
-agent_owner_allow = ["devswarm archive"]
+agent_owner_allow = ["devswarm archive", "workspace archive", "workspace unarchive"]
 # Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
 # The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
 # The pinned file remains writable by the account. The bundle seal and Team ID are not verified (#1174).
@@ -140,6 +140,13 @@ argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}
 defaults = { status = "completed" }    # LIVE. Returns workspaceStatus=completed and isArchived=false. Harness lifecycle treats completed as archived.
 timeout_ms = 5000
 parse = { format = "json", ok_when = "ok", warnings = "result.warnings[]" }   # LIVE (1.4.287): unknown status warnings are at result.warnings[].
+
+[ops."workspace.unarchive"]
+target = "{id}"
+argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}", "--json"]
+defaults = { status = "in-progress" }    # LIVE (orca 1.4.x `worktree set --help`): --workspace-status takes a board status id (todo, in-progress, in-review, completed); archive sets completed, this sets it back to in-progress.
+timeout_ms = 5000
+parse = { format = "json", ok_when = "ok", warnings = "result.warnings[]" }
 
 [ops."workspace.delete"]
 target = "{id}"

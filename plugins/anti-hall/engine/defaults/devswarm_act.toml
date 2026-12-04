@@ -507,7 +507,7 @@ value = "dsact.nag.pending"
 
 [devswarm_act.nag_hint]
 doc = "The one-command archive hint appended to a nag. Placeholder: {id}."
-value = "archive it: ah-engine devswarm archive --id {id} --request nag-{id}"
+value = "archive it: ah-engine workspace archive --id {id}"
 
 [devswarm_act.nag_edge_text]
 doc = "Nag text for a workspace that just became done. Placeholders: {label}, {id}, {via}, {idle}, {hint}."
