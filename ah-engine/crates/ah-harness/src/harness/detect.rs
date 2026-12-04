@@ -407,6 +407,103 @@ pub fn for_request_static_current(env: &EnvMap) -> RequestHarness {
 mod tests {
     use super::*;
 
+    const ROLE_FIXTURE: &str = r#"
+[harness]
+name = "test"
+schema_version = 1
+[harness.bin]
+name = "test"
+[detect]
+env_nonblank = ["TEST_HOST"]
+[role]
+owner_agent_lock = true
+child_when_any = [{ env = "TEST_CHILD", nonblank = true }]
+"#;
+
+    #[test]
+    fn primary_proof_defaults_to_none_and_unknown_modes_reject_the_file() {
+        use crate::harness::schema::PrimaryProof;
+        let absent: File = toml::from_str(ROLE_FIXTURE).unwrap();
+        assert_eq!(absent.role.primary_proof, PrimaryProof::None);
+        assert!(absent.role.proof.is_none());
+        let invalid = format!("{ROLE_FIXTURE}primary_proof = 'unknown'");
+        assert!(toml::from_str::<File>(&invalid).unwrap_err().to_string().contains("unknown variant"));
+    }
+
+    #[test]
+    fn lineage_parses_the_host_proof_parameters() {
+        use crate::harness::schema::PrimaryProof;
+        let config = r#"
+primary_proof = "lineage"
+[role.proof]
+proof_agents = ["agent"]
+launcher_exe = "/launcher"
+launcher_sig = { team = "LT", identifier = "launcher" }
+launcher_hops = []
+anchor_op = "anchor"
+anchor_field = "pid"
+anchor_exe_glob = "/hosts/*"
+anchor_sig = { team = "AT", identifier = "host" }
+anchor_ppid = 1
+session_exec_env = "SESSION"
+structured_exec_env = { var = "STRUCTURED", value = "yes" }
+child_exec_env = ["CHILD"]
+session_op = "sessions"
+session_match = "id"
+session_worktree_field = "workspace"
+root_when = { op = "workspace", field = "parent", null = true }
+hop_allow = ["/shell"]
+seat_scope = "project"
+seat_key_field = "project_id"
+seat_rule = "refuse_ambiguous"
+seat_first = "human"
+seat_pin = "session"
+seat_reseat = "same_session"
+takeover = "human"
+seat_audit_path = "test/audit"
+seat_audit_required = true
+seat_notify = "admin"
+seat_notify_required = false
+seat_ack_verb = "test ack"
+seat_unacked_doctor = true
+seat_unacked_statusline = true
+"#;
+        let file: File = toml::from_str(&format!("{ROLE_FIXTURE}{config}")).unwrap();
+        assert_eq!(file.role.primary_proof, PrimaryProof::Lineage);
+        let proof = file.role.proof.unwrap();
+        assert_eq!(proof.anchor_sig.team, "AT");
+        assert!(proof.root_when.null && proof.seat_audit_required);
+    }
+
+    #[test]
+    fn absent_and_explicit_none_keep_role_resolution_and_the_owner_lock() {
+        crate::defaults::init().unwrap();
+        for mode in ["", "primary_proof = 'none'"] {
+            for (lookup, child, role) in [(false, "", "primary"), (false, "child", "child"), (true, "", "unresolved")] {
+                let mut file: File = toml::from_str(&format!("{ROLE_FIXTURE}{mode}")).unwrap();
+                if lookup {
+                    file.role.require_resolved_lookup = true;
+                    file.role.child_when_any.push(Cond { op: Some("missing".into()), field: Some("parent".into()), nonnull: true, ..Cond::default() });
+                }
+                let harness = crate::harness::Harness {
+                    name: file.harness.name.clone(),
+                    file,
+                    layer: crate::harness::Layer::Edited,
+                    sha256: String::new(),
+                    fill: String::new(),
+                    pristine_identical: false,
+                    rejected: None,
+                };
+                let registry = Registry { harnesses: vec![harness], ..Registry::default() };
+                let env = [("TEST_HOST".into(), "yes".into()), ("TEST_CHILD".into(), child.into())].into();
+                let resolved = for_request(&registry, &env);
+                assert_eq!(resolved.name.as_deref(), Some("test"));
+                assert_eq!(resolved.role(), role);
+                assert!(resolved.owner_agent_lock);
+            }
+        }
+    }
+
     #[test]
     fn env_identity_reads_only_a_variable_backed_field_and_starts_no_op() {
         crate::defaults::init().unwrap();
