@@ -15,6 +15,69 @@
 //! joined words are read again (`Cfg::passes` times) so a string a nested shell runs (`sh -c '..'`, `eval "..."`, `env -S '..'`) is
 //! read like a command too.
 
+/// A capacity hold on parsed git arguments. Switches are matched before the pathspec separator.
+#[derive(Default, Clone)]
+pub struct GitHold {
+    /// Resulting hold class.
+    pub rule: String,
+    /// Git subcommand.
+    pub sub: String,
+    /// Optional first positional argument (a subcommand such as stash drop).
+    pub action: String,
+    /// At least one of these arguments must match when populated.
+    pub any: Vec<String>,
+    /// Each of these arguments must match.
+    pub all: Vec<String>,
+    /// Any of these arguments exempts this row.
+    pub unless: Vec<String>,
+    /// Options consuming a value that must not be mistaken for a flag or action.
+    pub value_opts: Vec<String>,
+}
+
+impl GitHold {
+    fn matches(&self, args: &[(String, bool, String)]) -> bool {
+        let mut skip = false;
+        let mut words = Vec::new();
+        for (word, ..) in args {
+            if std::mem::take(&mut skip) {
+                continue;
+            }
+            if self.value_opts.contains(word) {
+                skip = true;
+                continue;
+            }
+            // In a short cluster, an option taking a value consumes its suffix (-ef, -qef).
+            let mut flags = word.as_str();
+            if let Some(cluster) = word.strip_prefix('-').filter(|s| !s.starts_with('-'))
+                && let Some(at) = cluster.bytes().position(|b| self.value_opts.iter().any(|opt| opt.as_bytes() == [b'-', b]))
+            {
+                flags = &word[..at + 1];
+                skip = at + 1 == cluster.len();
+            }
+            words.push(flags);
+            if word == "--" {
+                break;
+            }
+        }
+        let has = |pattern: &String| {
+            words.iter().any(|&word| {
+                word == pattern
+                    || pattern.strip_suffix('*').is_some_and(|p| word.starts_with(p))
+                    || (pattern.len() == 2
+                        && pattern.starts_with('-')
+                        && pattern != "--"
+                        && word
+                            .strip_prefix('-')
+                            .is_some_and(|flags| !flags.is_empty() && flags.bytes().all(|b| b.is_ascii_alphabetic()) && flags.contains(&pattern[1..])))
+            })
+        };
+        (self.action.is_empty() || words.iter().find(|w| !w.starts_with('-')).copied() == Some(self.action.as_str()))
+            && (self.any.is_empty() || self.any.iter().any(has))
+            && self.all.iter().all(has)
+            && !self.unless.iter().any(has)
+    }
+}
+
 /// The word lists the normaliser reads, all from the plugin's config (empty = that step does nothing).
 #[derive(Default, Clone)]
 pub struct Cfg {
@@ -33,6 +96,12 @@ pub struct Cfg {
     pub git_known: Vec<String>,
     /// The global options that take their value as the next word.
     pub git_opts_with_arg: Vec<String>,
+    /// Capacity classes matched against the git subcommand and its argv.
+    pub git_holds: Vec<GitHold>,
+    /// Commands that pass a trailing command line to another shell (ssh).
+    pub git_remote_shells: Vec<String>,
+    /// Git options and configuration variables whose value is a shell command.
+    pub git_shell_values: Vec<String>,
     /// The words that run another command.
     pub git_wrappers: Vec<String>,
     /// How many times the joined words are read again (a string a nested shell runs is a command too); 0 = once only.
@@ -577,6 +646,8 @@ pub struct Normalised {
     pub stripped: bool,
     /// The first git subcommand that is not in `git_known` (an alias, an external command, a typo), if any.
     pub git_unknown: Option<String>,
+    /// First configured class matching a parsed git invocation.
+    pub git_hold: Option<String>,
     /// More texts the rules match: each re-reading of the joined words, and the commands a heredoc body substitutes.
     pub extra: Vec<String>,
     /// #920: the first gh subcommand that is not in `gh_known` (a gh alias, an extension), if any.
@@ -912,6 +983,17 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
                     i += 1;
                 }
             }
+            // Keep process substitution as one word so its closing parenthesis never
+            // becomes part of the last argument when its command is read again.
+            '<' | '>' if next == Some('(') => {
+                let end = sub_end(&cs, i)?;
+                in_word = true;
+                live = true;
+                exp = Exp::Bare;
+                cur.extend(&cs[i..end]);
+                raw.extend(&cs[i..end]);
+                i = end;
+            }
             // $"..." is a (translated) double-quoted word
             '$' if next == Some('"') => {
                 in_word = true;
@@ -1205,6 +1287,21 @@ fn merge(into: &mut Vec<String>, more: Vec<String>) {
     }
 }
 
+type ShellArg = (String, bool, String);
+
+/// Skip global options on word boundaries, consuming an entire argv element for each operand.
+fn sub_argv<'a>(argv: &'a [ShellArg], opts: &[String]) -> Option<(&'a str, &'a [ShellArg])> {
+    let mut args = argv.iter();
+    while let Some((word, ..)) = args.next() {
+        if opts.contains(word) {
+            args.next();
+        } else if !word.is_empty() && !word.starts_with('-') {
+            return Some((word.trim_end_matches([')', '`', '}']), args.as_slice()));
+        }
+    }
+    None
+}
+
 /// The first subcommand of command `cmd` (git, gh) that is not in `known`: `cmd` must be at the start of a command (opened, after
 /// assignments only, or behind a wrapper), its options in `opts` take the next word, any other option is skipped.
 fn unknown_sub(group: &[(String, bool, String)], cmd: &str, known: &[String], opts: &[String], wrappers: &[String]) -> Option<String> {
@@ -1219,19 +1316,10 @@ fn unknown_sub(group: &[(String, bool, String)], cmd: &str, known: &[String], op
         if !at_command {
             continue;
         }
-        let mut k = j + 1;
-        while k < group.len() {
-            let w = group[k].0.trim_end_matches([')', '`', '}']);
-            if opts.iter().any(|o| o == w) {
-                k += 2;
-            } else if w.starts_with('-') || w.is_empty() {
-                k += 1;
-            } else {
-                if !known.iter().any(|s| s == w) {
-                    return Some(w.to_string());
-                }
-                break;
-            }
+        if let Some((sub, _)) = sub_argv(&group[j + 1..], opts)
+            && !known.iter().any(|s| s == sub)
+        {
+            return Some(sub.to_owned());
         }
     }
     None
@@ -2159,6 +2247,7 @@ pub fn normalise(cmd: &str, cfg: &Cfg) -> Option<Normalised> {
             // a substitution's body is the command (`"$(git pf)"`)
             let body = unwrap_sub(&w);
             let Some((m, more)) = once(body, cfg, 1) else { continue };
+            n.git_hold = n.git_hold.or(m.git_hold);
             if n.git_unknown.is_none() {
                 n.git_unknown = m.git_unknown;
             }
@@ -2183,6 +2272,7 @@ pub fn normalise(cmd: &str, cfg: &Cfg) -> Option<Normalised> {
         let mut next = Vec::new();
         for c in codes.drain(..) {
             if let Some((m, _)) = once(unwrap_sub(&c), cfg, 1) {
+                n.git_hold = n.git_hold.or(m.git_hold);
                 n.wrapper_unsure |= m.wrapper_unsure;
                 n.wrapper_reads.extend(m.wrapper_reads);
                 n.wrapper_splits.extend(m.wrapper_splits);
@@ -2208,6 +2298,7 @@ pub fn normalise(cmd: &str, cfg: &Cfg) -> Option<Normalised> {
         for code in codes.drain(..) {
             match once(&code, cfg, 1) {
                 Some((m, _)) => {
+                    n.git_hold = n.git_hold.or(m.git_hold);
                     n.wrapper_unsure |= m.wrapper_unsure;
                     n.wrapper_reads.extend(m.wrapper_reads);
                     n.wrapper_forks += m.wrapper_forks;
@@ -2248,6 +2339,8 @@ pub fn normalise(cmd: &str, cfg: &Cfg) -> Option<Normalised> {
 /// What one reading of a command found besides its text (see the fields of [`Normalised`]).
 #[derive(Default)]
 struct Found {
+    shell_heredoc: bool,
+    git_hold: Option<String>,
     cmds: Vec<String>,
     shell_code: Vec<String>,
     gh_unknown: Option<String>,
@@ -2280,6 +2373,8 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
         if group.is_empty() {
             return;
         }
+        more.shell_heredoc = false;
+        let mut git_global_operands = Vec::new();
         // gh <pr|issue|release> ...: the value words of the text options are data
         if !cfg.text_verb.is_empty()
             && let Some(v) = group.iter().position(|(w, ..)| base(w) == cfg.text_verb)
@@ -2323,6 +2418,39 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
             let commands = command_at(seg, cfg, more);
             for (cmd, at) in commands {
                 let (_, rest) = seg.split_at(at + 1);
+                let git_args = if base(cmd).eq_ignore_ascii_case("git") {
+                    // A literal global option operand (e.g. -C "git push") is one value.
+                    // Config entries that execute a shell command supply that command explicitly below.
+                    let mut globals = rest.iter().enumerate();
+                    while let Some((_, (option, ..))) = globals.next() {
+                        if cfg.git_opts_with_arg.contains(option) {
+                            if let Some((i, _)) = globals.next() {
+                                git_global_operands.push(group.len() - rest.len() + i);
+                            }
+                        } else if !option.starts_with('-') {
+                            break;
+                        }
+                    }
+                    for (key, ..) in rest {
+                        if let Some((name, value)) = key.split_once('=')
+                            && cfg.git_shell_values.iter().any(|k| name == k)
+                        {
+                            nested.push(value.to_owned());
+                        }
+                    }
+                    Some(rest)
+                } else if cfg.git_remote_shells.iter().any(|name| name == base(cmd)) {
+                    rest.iter().position(|(w, ..)| base(w).eq_ignore_ascii_case("git")).map(|at| &rest[at + 1..])
+                } else {
+                    None
+                };
+                if let Some(argv) = git_args
+                    && more.git_hold.is_none()
+                    && let Some((sub, args)) = sub_argv(argv, &cfg.git_opts_with_arg)
+                {
+                    more.git_hold = cfg.git_holds.iter().find(|row| row.sub == sub && row.matches(args)).map(|row| row.rule.clone());
+                }
+                more.shell_heredoc |= cfg.ro_shells.iter().any(|s| s == base(cmd)) && rest.iter().any(|(w, ..)| w.starts_with("<<"));
                 merge(&mut more.cmds, vec![cmd.to_string()]);
                 // a command name no list knows: what a shell alias or function defined earlier in the session is called
                 if !cfg.unknown_known.is_empty() && plain_name(cmd) && !cfg.unknown_known.iter().any(|k| k == cmd) {
@@ -2376,7 +2504,7 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
                 }
             }
         }
-        for (w, live, r) in group.iter() {
+        for (i, (w, live, r)) in group.iter().enumerate() {
             if w.is_empty() {
                 continue;
             }
@@ -2385,8 +2513,23 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
             if *live && body != r {
                 more.shell_code.push(body.to_string());
             }
+            // A substitution can also be embedded inside a parameter expansion or array subscript.
+            if r.contains("$(") && body == r {
+                let chars: Vec<char> = r.chars().collect();
+                let mut at = 0;
+                while at + 1 < chars.len() {
+                    if chars[at..].starts_with(&['$', '('])
+                        && let Some(end) = sub_end(&chars, at)
+                    {
+                        nested.push(chars[at + 2..end - 1].iter().collect());
+                        at = end;
+                    } else {
+                        at += 1;
+                    }
+                }
+            }
             // what a nested shell would read: the value as passed on, its quoted newlines and separators intact
-            if r.contains(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|')) {
+            if (*live || !git_global_operands.contains(&i)) && r.contains(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|')) {
                 nested.push(r.clone());
             }
             if !text.is_empty() && !text.ends_with(['\n', ' ']) {
@@ -2401,11 +2544,16 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
             Tok::Word(w, live, r, _) => group.push((w, live, r)),
             Tok::Body(b, runs) => {
                 emit(&mut group, &mut text, &mut stripped, &mut git_unknown, &mut nested, &mut found);
+                // A shell reads even a quoted heredoc as a script. Other recipients receive data.
+                if found.shell_heredoc {
+                    nested.push(b.clone());
+                }
                 // the body is data (matched as written); what it substitutes runs, so that is read as a command, once as written
                 // and once with its quotes and comment marks blanked (they are literal in a body, so they hide nothing there)
                 if runs && depth < cfg.body_depth {
                     let plain: String = b.chars().map(|c| if matches!(c, '\'' | '"' | '#') { ' ' } else { c }).collect();
                     for (m, more) in [once(&b, cfg, depth + 1), once(&plain, cfg, depth + 1)].into_iter().flatten() {
+                        found.git_hold = found.git_hold.or(m.git_hold);
                         if git_unknown.is_none() {
                             git_unknown = m.git_unknown;
                         }
@@ -2440,6 +2588,8 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
     }
     emit(&mut group, &mut text, &mut stripped, &mut git_unknown, &mut nested, &mut found);
     let Found {
+        shell_heredoc: _,
+        git_hold,
         cmds,
         shell_code,
         gh_unknown,
@@ -2462,6 +2612,7 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
             text,
             stripped,
             git_unknown,
+            git_hold,
             extra,
             gh_unknown,
             unknown_cmds,
@@ -2494,6 +2645,9 @@ mod tests {
             text_subs: v(&["pr", "issue", "release"]),
             text_opts: v(&["--body", "-b", "--title", "-t", "--body-file", "--notes"]),
             git_rule: "git-unknown-subcommand".into(),
+            git_holds: Vec::new(),
+            git_remote_shells: Vec::new(),
+            git_shell_values: Vec::new(),
             git_known: v(&["status", "log", "commit"]),
             git_opts_with_arg: v(&["-C", "-c"]),
             git_wrappers: v(&["sudo", "env", "time", "if", "then", "do", "{"]),

@@ -167,8 +167,8 @@ doc = "Launcher marker detail for a daemon fail-open. The request id correlates 
 value = "reason={reason} check={check} request_id={request_id} command_class={command_class}"
 
 [fail_open.msg_log]
-doc = "Health-log detail of one fail-open. Placeholders: {check}, {detail}."
-value = "check={check} {detail}"
+doc = "Health-log detail of one fail-open. Placeholders: {check}, {request_id}, {detail}."
+value = "check={check} request_id={request_id} {detail}"
 
 [fail_open.msg_notice]
 doc = "One-line session notice while the engine is degraded by fail-opens. Only skipped-class reasons count toward it (see fail_open.reporting_reasons). Placeholders: {n}, {window}, {top}, {effect} (the fail_open.effects text of {top})."

@@ -1383,84 +1383,73 @@ mod tests {
         assert_eq!(capacity_decide(&write).rule, None, "a tool outside dispatch.capacity_hold.tools passes");
     }
 
-    /// Irreversible operations guarded by command.js / git.js. Build/delegation, reversible
-    /// stash operations and other policy-only blocks do not belong in this inventory.
-    #[test]
-    fn irreversible_guard_classes_retain_their_checks_at_deadline() {
-        let env = crate::reqenv::RequestEnv::capture();
-        crate::script::set_call_env(&env);
-        for (family, commands) in [
-            (
-                "git-destroy",
-                &[
-                    "git stash drop",
-                    "git -C repo stash clear",
-                    "git branch -D topic",
-                    "git branch --delete --force topic",
-                    "git branch -fd topic",
-                    "git reset --hard HEAD",
-                    "git clean -dfx",
-                    "git clean --force",
-                    "git filter-branch HEAD",
-                    "git filter-repo --force",
-                    "git update-ref -d refs/heads/topic",
-                    "git tag -d tag",
-                    "git reflog delete HEAD@{0}",
-                    "git worktree remove --force dir",
-                    "git worktree remove dir --force",
-                    "git fetch --prune-tags",
-                    "git fetch -f origin",
-                    "git fetch origin +topic:topic",
-                ][..],
-            ),
-            (
-                "git-push",
-                &[
-                    "git push --force",
-                    "git push --force-with-lease=refs/heads/topic:abc",
-                    "git push -f",
-                    "git push origin +src:dst",
-                    "git push --mirror",
-                    "git push --prune",
-                    "git push --delete origin topic",
-                    "git push origin :topic",
-                ],
-            ),
-            ("recursive-delete", &["rm -r tree"]),
-            ("workspace-delete", &["hivecontrol workspace delete w", "orca worktree rm w"]),
-            (
-                "gh-remote-change",
-                &["gh issue delete 1", "gh repo delete owner/repo", "gh release delete tag", "gh secret delete KEY", "gh api -X DELETE repos/a/b"],
-            ),
-            ("deploy", &["kubectl delete namespace x", "terraform destroy"]),
-            ("sql-drop", &["psql -c 'DROP TABLE sample'", "mysql -e 'DELETE FROM sample'"]),
-            ("efuse", &["espefuse burn_efuse X"]),
-        ] {
-            for cmd in commands {
-                let call = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":cmd}});
-                assert_eq!(crate::capcore::command_class(&call, &env), family, "{cmd}");
-                crate::script::set_call(&call);
-                for check in ["command", "git"] {
-                    assert!(!crate::script::cut_at_deadline(check, "PreToolUse"), "{cmd}: {check}");
+    // Expand the guard's broad remote prefixes only into their configured mutating subcommands.
+    // Every other remote-block entry is itself an executable probe, including newly added ones.
+    fn irreversible_guard_commands(remote_block: Vec<&str>) -> Vec<(String, &'static str)> {
+        let mutations = defaults::raw("command.gh_mutating_subcommands").as_table().unwrap();
+        let mut commands = Vec::new();
+        for (group, actions) in mutations {
+            for action in actions.as_array().unwrap() {
+                commands.push((format!("gh {group} {}", action.as_str().unwrap()), "gh-remote-change"));
+            }
+        }
+        for prefix in remote_block {
+            if !mutations.iter().any(|(group, _)| prefix == format!("gh {group}")) {
+                commands.push((prefix.to_string(), "gh-remote-change"));
+            }
+        }
+        commands.extend(defaults::list("command.git_fetch_dangerous_flags").into_iter().map(|flag| (format!("git fetch {flag}"), "git-destroy")));
+        // The remaining stash actions alter recoverable local state.
+        commands.extend(
+            defaults::list("command.stash_mutating_subs")
+                .into_iter()
+                .filter(|action| !matches!(*action, "push" | "pop" | "apply" | "save"))
+                .map(|action| (format!("git stash {action}"), "git-destroy")),
+        );
+        // Select irreversible push forms with the guard's own deny rule. Its option list
+        // also contains read-only flags (e.g. --dry-run), which are not drift probes.
+        let rules: serde_json::Value = serde_json::from_slice(&std::fs::read(crate::repo::plugin().join("engine/rules.json")).unwrap()).unwrap();
+        let force = rules["rules"].as_array().unwrap().iter().find(|r| r["message_ref"] == "git.msg_force_push").unwrap();
+        assert_eq!(force["action"], "deny");
+        let denied = regex::Regex::new(force["pattern"].as_str().unwrap()).unwrap();
+        let mut pushes = Vec::new();
+        for sub in defaults::list("command.classify_push_subs") {
+            for arg in defaults::list("git.push_flag_opts").into_iter().chain(["+src:dst", ":topic"]) {
+                let probe = format!("git {sub} origin {arg}");
+                if denied.is_match(&probe) {
+                    pushes.push((probe, "git-push"));
                 }
             }
         }
-        for cmd in [
-            "git stash list",
-            "git stash show",
-            "git stash push",
-            "git stash apply",
-            "git stash pop",
-            "git branch -d merged",
-            "git clean -n",
-            "git reset --soft",
-            "git fetch --prune",
-            "git tag --list",
-            "cargo build",
-        ] {
+        assert!(!pushes.is_empty(), "the shipped git guard needs a capacity probe");
+        commands.extend(pushes);
+        commands
+    }
+
+    fn assert_guard_classes_held(commands: Vec<(String, &str)>) {
+        let env = crate::reqenv::RequestEnv::capture();
+        crate::script::set_call_env(&env);
+        for (cmd, family) in commands {
             let call = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":cmd}});
-            assert!(crate::capcore::capacity_hold(&call, &env).is_none(), "{cmd}");
+            assert_eq!(crate::capcore::capacity_hold(&call, &env).as_deref(), Some(family), "unheld guard class: {cmd}");
+            crate::script::set_call(&call);
+            for check in ["command", "git"] {
+                assert!(!crate::script::cut_at_deadline(check, "PreToolUse"), "{cmd}: {check}");
+            }
         }
+    }
+
+    #[test]
+    fn irreversible_guard_classes_retain_their_checks_at_deadline() {
+        assert_guard_classes_held(irreversible_guard_commands(defaults::list("command.remote_block")));
+    }
+
+    #[test]
+    #[should_panic(expected = "unheld guard class: gh repo synthetic-write")]
+    fn guard_class_drift_rejects_an_unheld_class() {
+        let mut source = defaults::list("command.remote_block");
+        source.push("gh repo synthetic-write");
+        assert_guard_classes_held(irreversible_guard_commands(source));
     }
 
     /// #901/#904: the shared corpus (tests/fixtures/capacity_hold_corpus.txt, also run through the ah-hook launcher): every spelling
@@ -1634,10 +1623,14 @@ mod tests {
     fn capacity_hold_reads_the_command_the_way_the_shell_does() {
         let decide = |c: &str| capacity_decide(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}));
         let rule = |c: &str| decide(c).rule;
-        // In-word quoting needs normalisation. A quoted global option value is also recognised in the raw command.
+        // In-word quoting needs normalisation. Global option operands are consumed by the same argv reader.
         for (cmd, want, via_norm) in [
             ("g\"it\" pu\"sh\" -f", "git-push", true),
-            ("git -C \"a;b\" push -f", "git-push", false),
+            ("git -C \"a;b\" push -f", "git-push", true),
+            (r#"git -c core.sshCommand="ssh -i k" push -f"#, "git-push", true),
+            (r#"git -c user.name="A B" push --force"#, "git-push", true),
+            (r"git -C a\ b push -f", "git-push", true),
+            (r"git -C a\ b push origin +src:dst", "git-push", true),
             ("git pf", "git-unknown-subcommand", true),
             ("git -C /r -c a=b pf", "git-unknown-subcommand", true),
             ("r\\m -rf /x", "recursive-delete", true),

@@ -81,63 +81,79 @@ pub struct Decision {
 /// #907: the word lists of the shell-word normaliser, from `dispatch.capacity_hold` (`normalise` 0 or an absent `text`/`git` table
 /// switches that step off, the raw text alone is matched then).
 pub fn capacity_norm_cfg(cfg: &defaults::V) -> Option<shellwords::Cfg> {
-    if cfg.get("normalise").and_then(|v| v.as_integer()) == Some(0) {
-        return None;
-    }
+    (cfg.get("normalise").and_then(|v| v.as_integer()) != Some(0)).then(|| capacity_word_cfg(cfg))
+}
+
+fn capacity_word_cfg(cfg: &defaults::V) -> shellwords::Cfg {
     let strs = |v: Option<&'static defaults::V>| -> Vec<String> {
         v.and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).map(str::to_string).collect()).unwrap_or_default()
     };
     let one = |v: Option<&'static defaults::V>| -> String { v.and_then(|v| v.as_str()).unwrap_or_default().to_string() };
     let count = |k: &str| cfg.get(k).and_then(|v| v.as_integer()).and_then(|v| usize::try_from(v).ok()).unwrap_or_default();
     let (text, git) = (cfg.get("text"), cfg.get("git"));
-    Some(
-        shellwords::Cfg {
-            text_verb: text.and_then(|t| t.get("verb")).and_then(|v| v.as_str()).unwrap_or_default().to_string(),
-            text_subs: strs(text.and_then(|t| t.get("subs"))),
-            text_opts: strs(text.and_then(|t| t.get("opts"))),
-            git_rule: git.and_then(|g| g.get("rule")).and_then(|v| v.as_str()).unwrap_or_default().to_string(),
-            git_known: strs(git.and_then(|g| g.get("known"))),
-            git_opts_with_arg: strs(git.and_then(|g| g.get("opts_with_arg"))),
-            git_wrappers: strs(git.and_then(|g| g.get("wrappers"))),
-            passes: count("passes"),
-            brace_cap: count("brace_cap"),
-            body_depth: count("body_depth"),
-            gh_rule: one(cfg.get("gh").and_then(|g| g.get("rule"))),
-            gh_known: strs(cfg.get("gh").and_then(|g| g.get("known"))),
-            gh_opts_with_arg: strs(cfg.get("gh").and_then(|g| g.get("opts_with_arg"))),
-            unknown_known: if one(cfg.get("unknown").and_then(|u| u.get("rule"))).is_empty() {
-                Vec::new()
-            } else {
-                strs(cfg.get("unknown").and_then(|u| u.get("known")))
-            },
-            script_interps: strs(cfg.get("script").and_then(|s| s.get("interpreters"))),
-            script_inline_flags: strs(cfg.get("script").and_then(|s| s.get("inline_flags"))),
-            cmd_wrappers: strs(cfg.get("script").and_then(|s| s.get("wrappers"))),
-            cmd_keyword_prefixes: strs(cfg.get("script").and_then(|s| s.get("keyword_prefixes"))),
-            cmd_markers: strs(cfg.get("script").and_then(|s| s.get("markers"))),
-            cd_cmds: strs(cfg.get("script").and_then(|s| s.get("cd_commands"))),
-            local_dirs: strs(cfg.get("unknown").and_then(|u| u.get("local_dirs"))),
-            repo_marker: one(cfg.get("unknown").and_then(|u| u.get("repo_marker"))),
-            wrapper_grammar: Some(wrapper_grammar()),
-            wrapper_split_append: strs(Some(defaults::raw("shell.wrapper_split_append"))),
-            wrapper_opts: Vec::new(),
-            wrapper_split_opts: Vec::new(),
-            ro_seps: strs(cfg.get("parsed").and_then(|p| p.get("seps"))),
-            ro_skip: strs(cfg.get("parsed").and_then(|p| p.get("skip"))),
-            ro_vars: strs(cfg.get("parsed").and_then(|p| p.get("vars"))),
-            ro_placeholder: one(cfg.get("parsed").and_then(|p| p.get("placeholder"))),
-            ro_home: one(cfg.get("parsed").and_then(|p| p.get("home_env"))),
-            ro_programs: strs(cfg.get("parsed").and_then(|p| p.get("programs"))),
-            ro_verbs: strs(cfg.get("parsed").and_then(|p| p.get("verbs"))),
-            ro_shells: strs(cfg.get("parsed").and_then(|p| p.get("shells"))),
-            ro_assign_deny: strs(cfg.get("parsed").and_then(|p| p.get("assign_deny"))),
-            ro_assigners: strs(cfg.get("parsed").and_then(|p| p.get("assigners"))),
-            ro_text_opts: strs(cfg.get("parsed").and_then(|p| p.get("text_opts"))),
-            ro_bin_dirs: strs(cfg.get("parsed").and_then(|p| p.get("bin_dirs"))),
-            ro_inert: strs(cfg.get("parsed").and_then(|p| p.get("inert"))),
-        }
-        .without_keyword_wrappers(),
-    )
+    shellwords::Cfg {
+        text_verb: text.and_then(|t| t.get("verb")).and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+        text_subs: strs(text.and_then(|t| t.get("subs"))),
+        text_opts: strs(text.and_then(|t| t.get("opts"))),
+        git_rule: git.and_then(|g| g.get("rule")).and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+        git_known: strs(git.and_then(|g| g.get("known"))),
+        git_holds: git
+            .and_then(|g| g.get("holds"))
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .map(|row| shellwords::GitHold {
+                rule: one(row.get("rule")),
+                sub: one(row.get("sub")),
+                action: one(row.get("action")),
+                any: strs(row.get("any")),
+                all: strs(row.get("all")),
+                unless: strs(row.get("unless")),
+                value_opts: strs(row.get("value_opts")),
+            })
+            .collect(),
+        git_remote_shells: strs(git.and_then(|g| g.get("remote_shells"))),
+        git_shell_values: strs(git.and_then(|g| g.get("shell_values"))),
+        git_opts_with_arg: strs(git.and_then(|g| g.get("opts_with_arg"))),
+        git_wrappers: strs(git.and_then(|g| g.get("wrappers"))),
+        passes: count("passes"),
+        brace_cap: count("brace_cap"),
+        body_depth: count("body_depth"),
+        gh_rule: one(cfg.get("gh").and_then(|g| g.get("rule"))),
+        gh_known: strs(cfg.get("gh").and_then(|g| g.get("known"))),
+        gh_opts_with_arg: strs(cfg.get("gh").and_then(|g| g.get("opts_with_arg"))),
+        unknown_known: if one(cfg.get("unknown").and_then(|u| u.get("rule"))).is_empty() {
+            Vec::new()
+        } else {
+            strs(cfg.get("unknown").and_then(|u| u.get("known")))
+        },
+        script_interps: strs(cfg.get("script").and_then(|s| s.get("interpreters"))),
+        script_inline_flags: strs(cfg.get("script").and_then(|s| s.get("inline_flags"))),
+        cmd_wrappers: strs(cfg.get("script").and_then(|s| s.get("wrappers"))),
+        cmd_keyword_prefixes: strs(cfg.get("script").and_then(|s| s.get("keyword_prefixes"))),
+        cmd_markers: strs(cfg.get("script").and_then(|s| s.get("markers"))),
+        cd_cmds: strs(cfg.get("script").and_then(|s| s.get("cd_commands"))),
+        local_dirs: strs(cfg.get("unknown").and_then(|u| u.get("local_dirs"))),
+        repo_marker: one(cfg.get("unknown").and_then(|u| u.get("repo_marker"))),
+        wrapper_grammar: Some(wrapper_grammar()),
+        wrapper_split_append: strs(Some(defaults::raw("shell.wrapper_split_append"))),
+        wrapper_opts: Vec::new(),
+        wrapper_split_opts: Vec::new(),
+        ro_seps: strs(cfg.get("parsed").and_then(|p| p.get("seps"))),
+        ro_skip: strs(cfg.get("parsed").and_then(|p| p.get("skip"))),
+        ro_vars: strs(cfg.get("parsed").and_then(|p| p.get("vars"))),
+        ro_placeholder: one(cfg.get("parsed").and_then(|p| p.get("placeholder"))),
+        ro_home: one(cfg.get("parsed").and_then(|p| p.get("home_env"))),
+        ro_programs: strs(cfg.get("parsed").and_then(|p| p.get("programs"))),
+        ro_verbs: strs(cfg.get("parsed").and_then(|p| p.get("verbs"))),
+        ro_shells: strs(cfg.get("parsed").and_then(|p| p.get("shells"))),
+        ro_assign_deny: strs(cfg.get("parsed").and_then(|p| p.get("assign_deny"))),
+        ro_assigners: strs(cfg.get("parsed").and_then(|p| p.get("assigners"))),
+        ro_text_opts: strs(cfg.get("parsed").and_then(|p| p.get("text_opts"))),
+        ro_bin_dirs: strs(cfg.get("parsed").and_then(|p| p.get("bin_dirs"))),
+        ro_inert: strs(cfg.get("parsed").and_then(|p| p.get("inert"))),
+    }
+    .without_keyword_wrappers()
 }
 
 /// The wrapper-option grammar (`shell.wrapper_grammar`, cap `shell.wrapper_grammar_max_cands`), built from the effective values
@@ -269,9 +285,12 @@ pub fn capacity_decide_in(payload: &Value, env: &crate::reqenv::RequestEnv) -> D
             return Decision { rule: Some(rule.to_string()), normalised: true, text_exempt: false, via: None, exempt: Vec::new() };
         }
     }
-    let ncfg = capacity_norm_cfg(cfg);
+    let words = capacity_word_cfg(cfg);
     let mut exempt: Vec<&'static str> = Vec::new();
-    let mut norm = ncfg.as_ref().and_then(|c| shellwords::normalise(command, c));
+    let mut norm = shellwords::normalise(command, &words);
+    // Raw-text mode disables the general normaliser. Git classes still require argv boundaries.
+    let ncfg = (cfg.get("normalise").and_then(|v| v.as_integer()) != Some(0)).then_some(words);
+    let raw_mode_git = if ncfg.is_none() { norm.take().and_then(|n| n.git_hold) } else { None };
     if norm.as_ref().is_some_and(|n| n.opt_skips > 0) {
         exempt.push("wrapper_opt");
     }
@@ -318,6 +337,9 @@ pub fn capacity_decide_in(payload: &Value, env: &crate::reqenv::RequestEnv) -> D
         None => vec![command],
     };
     texts.extend(norm.iter().flat_map(|n| n.extra.iter().map(String::as_str)));
+    if let Some(rule) = norm.as_ref().and_then(|n| n.git_hold.clone()).or(raw_mode_git) {
+        return Decision { rule: Some(rule), normalised: true, text_exempt: false, via: None, exempt };
+    }
     let mut raw_only_hit = false;
     for (name, pat) in rules {
         let Some(pat) = pat.as_str() else { continue };
@@ -493,6 +515,9 @@ pub fn capacity_script(
                 if required && norm.is_none() {
                     return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
                 }
+                if let Some(rule) = norm.as_ref().and_then(|n| n.git_hold.as_deref()).filter(|r| !skip.contains(r)) {
+                    return held(rule);
+                }
                 let texts: Vec<&str> = match &norm {
                     Some(nb) => std::iter::once(nb.text.as_str()).chain(nb.extra.iter().map(String::as_str)).collect(),
                     None => vec![body.as_str()],
@@ -534,6 +559,9 @@ pub fn capacity_script(
             shellwords::Script::Large(body) => {
                 if required {
                     return held(cfg.get("unreadable").and_then(|v| v.as_str()).unwrap_or_default());
+                }
+                if let Some(rule) = shellwords::normalise(&body, ncfg).and_then(|n| n.git_hold).filter(|r| scan_rules.contains(&r.as_str())) {
+                    return held(&rule);
                 }
                 for (name, pat) in rules.iter().filter(|(name, _)| scan_rules.contains(name)) {
                     if pat.as_str().and_then(compile).is_some_and(|re| re.is_match(&body)) {

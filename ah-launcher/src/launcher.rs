@@ -592,10 +592,15 @@ impl L {
         // #907: the command read the way the shell reads it (in-word quotes and backslashes gone, only an unquoted separator splits,
         // the free text of a gh pr/issue/release command blanked), as dispatch::capacity_decide; a command it can not balance is held
         // under `unreadable` (#918 review: the quote-blind raw text alone would let any such tail switch the reading off)
-        let ncfg = self.capacity_norm_cfg(cfg, owner);
-        let mut norm = ncfg
-            .as_ref()
-            .and_then(|c| shellwords::normalise(command, c));
+        let words = self.capacity_word_cfg(cfg, owner);
+        let mut norm = shellwords::normalise(command, &words);
+        // Raw-text mode disables the general normaliser. Git classes still require argv boundaries.
+        let ncfg = (cfg.get("normalise").and_then(|v| v.as_integer()) != Some(0)).then_some(words);
+        let raw_mode_git = if ncfg.is_none() {
+            norm.take().and_then(|n| n.git_hold)
+        } else {
+            None
+        };
         let wrappers_read = self.s.wrapper_error().is_none()
             && norm.as_ref().is_none_or(|n| {
                 !n.wrapper_unsure
@@ -661,7 +666,18 @@ impl L {
         let mut via: Option<Ctr> = None; // #920: the class the hold falls in beyond its rule (counted)
         let mut engine_call = false; // #969: held as an engine call off the local list (its own message)
         if listed {
+            if let Some(held) = norm
+                .as_ref()
+                .and_then(|n| n.git_hold.clone())
+                .or(raw_mode_git)
+            {
+                rule = Some(held);
+                via_norm = true;
+            }
             for (name, pat) in rules {
+                if rule.is_some() {
+                    break;
+                }
                 let Some(pat) = pat.as_str() else { continue };
                 // ASCII classes (\b, \s, case folding) on bytes: the launcher's regex is built without the Unicode tables
                 match regex::bytes::RegexBuilder::new(pat)
@@ -988,6 +1004,13 @@ impl L {
                                 .unwrap_or_default(),
                         );
                     }
+                    if let Some(rule) = norm
+                        .as_ref()
+                        .and_then(|n| n.git_hold.as_deref())
+                        .filter(|r| !skip.contains(r))
+                    {
+                        return held(rule);
+                    }
                     let texts: Vec<&str> = match &norm {
                         Some(nb) => std::iter::once(nb.text.as_str())
                             .chain(nb.extra.iter().map(String::as_str))
@@ -1080,6 +1103,12 @@ impl L {
                                 .and_then(|v| v.as_str())
                                 .unwrap_or_default(),
                         );
+                    }
+                    if let Some(rule) = shellwords::normalise(&body, ncfg)
+                        .and_then(|n| n.git_hold)
+                        .filter(|r| scan_rules.contains(&r.as_str()))
+                    {
+                        return held(&rule);
                     }
                     for (name, pat) in rules
                         .iter()
@@ -1186,10 +1215,7 @@ impl L {
 
     /// #907: the word lists of the shell-word normaliser from `dispatch.capacity_hold` (`normalise` 0 switches it off: the raw text
     /// alone is matched), as the engine's dispatch::capacity_norm_cfg.
-    fn capacity_norm_cfg(&self, cfg: &toml::Value, owner: bool) -> Option<shellwords::Cfg> {
-        if cfg.get("normalise").and_then(|v| v.as_integer()) == Some(0) {
-            return None;
-        }
+    fn capacity_word_cfg(&self, cfg: &toml::Value, owner: bool) -> shellwords::Cfg {
         let strs = |v: Option<&toml::Value>| -> Vec<String> {
             v.and_then(|v| v.as_array())
                 .map(|a| {
@@ -1209,58 +1235,69 @@ impl L {
                 .unwrap_or_default()
         };
         let (text, git) = (cfg.get("text"), cfg.get("git"));
-        Some(
-            shellwords::Cfg {
-                text_verb: one(text.and_then(|t| t.get("verb"))),
-                text_subs: strs(text.and_then(|t| t.get("subs"))),
-                text_opts: strs(text.and_then(|t| t.get("opts"))),
-                git_rule: one(git.and_then(|g| g.get("rule"))),
-                git_known: strs(git.and_then(|g| g.get("known"))),
-                git_opts_with_arg: strs(git.and_then(|g| g.get("opts_with_arg"))),
-                git_wrappers: strs(git.and_then(|g| g.get("wrappers"))),
-                passes: count("passes"),
-                brace_cap: count("brace_cap"),
-                body_depth: count("body_depth"),
-                gh_rule: one(cfg.get("gh").and_then(|g| g.get("rule"))),
-                gh_known: strs(cfg.get("gh").and_then(|g| g.get("known"))),
-                gh_opts_with_arg: strs(cfg.get("gh").and_then(|g| g.get("opts_with_arg"))),
-                unknown_known: if one(cfg.get("unknown").and_then(|u| u.get("rule"))).is_empty() {
-                    Vec::new()
-                } else {
-                    strs(cfg.get("unknown").and_then(|u| u.get("known")))
-                },
-                script_interps: strs(cfg.get("script").and_then(|s| s.get("interpreters"))),
-                script_inline_flags: strs(cfg.get("script").and_then(|s| s.get("inline_flags"))),
-                cmd_wrappers: strs(cfg.get("script").and_then(|s| s.get("wrappers"))),
-                cmd_keyword_prefixes: strs(
-                    cfg.get("script").and_then(|s| s.get("keyword_prefixes")),
-                ),
-                cmd_markers: strs(cfg.get("script").and_then(|s| s.get("markers"))),
-                cd_cmds: strs(cfg.get("script").and_then(|s| s.get("cd_commands"))),
-                local_dirs: strs(cfg.get("unknown").and_then(|u| u.get("local_dirs"))),
-                repo_marker: one(cfg.get("unknown").and_then(|u| u.get("repo_marker"))),
-                wrapper_grammar: Some(std::sync::Arc::new(self.wrapper_grammar(owner))),
-                wrapper_split_append: strs(
-                    self.s.wrapper_value("shell.wrapper_split_append", owner),
-                ),
-                wrapper_opts: Vec::new(),
-                wrapper_split_opts: Vec::new(),
-                ro_seps: strs(cfg.get("parsed").and_then(|p| p.get("seps"))),
-                ro_skip: strs(cfg.get("parsed").and_then(|p| p.get("skip"))),
-                ro_vars: strs(cfg.get("parsed").and_then(|p| p.get("vars"))),
-                ro_placeholder: one(cfg.get("parsed").and_then(|p| p.get("placeholder"))),
-                ro_home: one(cfg.get("parsed").and_then(|p| p.get("home_env"))),
-                ro_programs: strs(cfg.get("parsed").and_then(|p| p.get("programs"))),
-                ro_verbs: strs(cfg.get("parsed").and_then(|p| p.get("verbs"))),
-                ro_shells: strs(cfg.get("parsed").and_then(|p| p.get("shells"))),
-                ro_assign_deny: strs(cfg.get("parsed").and_then(|p| p.get("assign_deny"))),
-                ro_assigners: strs(cfg.get("parsed").and_then(|p| p.get("assigners"))),
-                ro_text_opts: strs(cfg.get("parsed").and_then(|p| p.get("text_opts"))),
-                ro_bin_dirs: strs(cfg.get("parsed").and_then(|p| p.get("bin_dirs"))),
-                ro_inert: strs(cfg.get("parsed").and_then(|p| p.get("inert"))),
-            }
-            .without_keyword_wrappers(),
-        )
+        shellwords::Cfg {
+            text_verb: one(text.and_then(|t| t.get("verb"))),
+            text_subs: strs(text.and_then(|t| t.get("subs"))),
+            text_opts: strs(text.and_then(|t| t.get("opts"))),
+            git_rule: one(git.and_then(|g| g.get("rule"))),
+            git_known: strs(git.and_then(|g| g.get("known"))),
+            git_holds: git
+                .and_then(|g| g.get("holds"))
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+                .map(|row| shellwords::GitHold {
+                    rule: one(row.get("rule")),
+                    sub: one(row.get("sub")),
+                    action: one(row.get("action")),
+                    any: strs(row.get("any")),
+                    all: strs(row.get("all")),
+                    unless: strs(row.get("unless")),
+                    value_opts: strs(row.get("value_opts")),
+                })
+                .collect(),
+            git_remote_shells: strs(git.and_then(|g| g.get("remote_shells"))),
+            git_shell_values: strs(git.and_then(|g| g.get("shell_values"))),
+            git_opts_with_arg: strs(git.and_then(|g| g.get("opts_with_arg"))),
+            git_wrappers: strs(git.and_then(|g| g.get("wrappers"))),
+            passes: count("passes"),
+            brace_cap: count("brace_cap"),
+            body_depth: count("body_depth"),
+            gh_rule: one(cfg.get("gh").and_then(|g| g.get("rule"))),
+            gh_known: strs(cfg.get("gh").and_then(|g| g.get("known"))),
+            gh_opts_with_arg: strs(cfg.get("gh").and_then(|g| g.get("opts_with_arg"))),
+            unknown_known: if one(cfg.get("unknown").and_then(|u| u.get("rule"))).is_empty() {
+                Vec::new()
+            } else {
+                strs(cfg.get("unknown").and_then(|u| u.get("known")))
+            },
+            script_interps: strs(cfg.get("script").and_then(|s| s.get("interpreters"))),
+            script_inline_flags: strs(cfg.get("script").and_then(|s| s.get("inline_flags"))),
+            cmd_wrappers: strs(cfg.get("script").and_then(|s| s.get("wrappers"))),
+            cmd_keyword_prefixes: strs(cfg.get("script").and_then(|s| s.get("keyword_prefixes"))),
+            cmd_markers: strs(cfg.get("script").and_then(|s| s.get("markers"))),
+            cd_cmds: strs(cfg.get("script").and_then(|s| s.get("cd_commands"))),
+            local_dirs: strs(cfg.get("unknown").and_then(|u| u.get("local_dirs"))),
+            repo_marker: one(cfg.get("unknown").and_then(|u| u.get("repo_marker"))),
+            wrapper_grammar: Some(std::sync::Arc::new(self.wrapper_grammar(owner))),
+            wrapper_split_append: strs(self.s.wrapper_value("shell.wrapper_split_append", owner)),
+            wrapper_opts: Vec::new(),
+            wrapper_split_opts: Vec::new(),
+            ro_seps: strs(cfg.get("parsed").and_then(|p| p.get("seps"))),
+            ro_skip: strs(cfg.get("parsed").and_then(|p| p.get("skip"))),
+            ro_vars: strs(cfg.get("parsed").and_then(|p| p.get("vars"))),
+            ro_placeholder: one(cfg.get("parsed").and_then(|p| p.get("placeholder"))),
+            ro_home: one(cfg.get("parsed").and_then(|p| p.get("home_env"))),
+            ro_programs: strs(cfg.get("parsed").and_then(|p| p.get("programs"))),
+            ro_verbs: strs(cfg.get("parsed").and_then(|p| p.get("verbs"))),
+            ro_shells: strs(cfg.get("parsed").and_then(|p| p.get("shells"))),
+            ro_assign_deny: strs(cfg.get("parsed").and_then(|p| p.get("assign_deny"))),
+            ro_assigners: strs(cfg.get("parsed").and_then(|p| p.get("assigners"))),
+            ro_text_opts: strs(cfg.get("parsed").and_then(|p| p.get("text_opts"))),
+            ro_bin_dirs: strs(cfg.get("parsed").and_then(|p| p.get("bin_dirs"))),
+            ro_inert: strs(cfg.get("parsed").and_then(|p| p.get("inert"))),
+        }
+        .without_keyword_wrappers()
     }
 
     /// The parsed read exemption (`dispatch.capacity_hold` `parsed`), as the engine's dispatch::capacity_parsed_read: each pipeline
@@ -1708,23 +1745,41 @@ impl L {
         if let Ok(f) = std::fs::File::open(path) {
             let _ = f.take(cap).read_to_string(&mut text); // best effort: an unreadable marker is no fail-open
         }
+        if text.is_empty() {
+            return;
+        }
+        let template = self.s.text("fail_open.marker_line");
         for line in text.lines().filter(|l| !l.is_empty()) {
             limits::bump(Ctr::FailOpen);
             // Older clients only wrote reason and check. Recover the class from this launch's payload.
-            let field = |prefix| {
+            if template.is_empty() {
+                self.log_line(&format!("engine_fail_open event={} {line}", self.event));
+                continue;
+            }
+            let field = |placeholder| {
+                let prefix = template
+                    .split_ascii_whitespace()
+                    .find_map(|word| word.strip_suffix(placeholder))?;
                 line.split_ascii_whitespace()
-                    .find_map(|w| w.strip_prefix(prefix))
+                    .find_map(|word| word.strip_prefix(prefix))
             };
-            let request_id = field("request_id=")
+            let request_id = field("{request_id}")
                 .map(str::to_owned)
                 .unwrap_or_else(|| std::process::id().to_string());
-            let class = field("command_class=")
+            let class = field("{command_class}")
                 .map(str::to_owned)
-                .or_else(|| limits::muted(|| self.capacity_decide_with_wrappers(true, true)));
-            self.log_line(&format!(
-                "engine_fail_open event={} reason={} check={} request_id={request_id} command_class={}",
-                self.event, field("reason=").unwrap_or_default(), field("check=").unwrap_or_default(), class.as_deref().unwrap_or("none")
-            ));
+                .or_else(|| limits::muted(|| self.capacity_decide_with_wrappers(true, true)))
+                .unwrap_or_else(|| self.s.text("fail_open.class_none"));
+            let detail = crate::util::fill(
+                &template,
+                &[
+                    ("reason", field("{reason}").unwrap_or_default()),
+                    ("check", field("{check}").unwrap_or_default()),
+                    ("request_id", &request_id),
+                    ("command_class", &class),
+                ],
+            );
+            self.log_line(&format!("engine_fail_open event={} {detail}", self.event));
         }
     }
 

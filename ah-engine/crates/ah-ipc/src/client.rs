@@ -346,9 +346,9 @@ pub fn finish_ack() {
 
 /// The daemon said the reply is a fail-open: log it, and hand it to the launcher through the file it named (`env.fail_open_file`).
 fn note_reply_fail_open(reason: &str, check: &str, request_id: Option<String>, class: Option<String>, payload: &[u8]) {
-    health::log_event("client_fail_open", reason, check);
+    let request_id = request_id.unwrap_or_else(crate::deadline::request_id);
+    health::log_event("client_fail_open", reason, &defaults::render("fail_open.msg_log", &[("check", &check), ("request_id", &request_id), ("detail", &"")]));
     if let Some(p) = defaults::env_var("fail_open_file").filter(|p| !p.is_empty()) {
-        let request_id = request_id.unwrap_or_else(crate::deadline::request_id);
         let class = class.unwrap_or_else(|| crate::capcore::request_command_class(payload));
         let mut line =
             defaults::render("fail_open.marker_line", &[("reason", &reason), ("check", &check), ("request_id", &request_id), ("command_class", &class)]);
@@ -1846,6 +1846,7 @@ mod tests {
         let (head, phases) = h.join().unwrap();
         assert!(head.starts_with("V 0.1.0-w1."), "{head}");
         assert_eq!(std::fs::read_to_string(marker).unwrap(), "reason=deadline_cut check=command request_id=123-4 command_class=git-destroy\n");
+        assert!(health::events().iter().any(|e| e.kind == "client_fail_open" && e.detail.contains("request_id=123-4")));
         // SAFETY: the peer was joined and the test owns this environment.
         unsafe { std::env::remove_var(key) };
         assert_eq!(phases.retries, 0);

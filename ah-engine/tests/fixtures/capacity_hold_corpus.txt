@@ -188,7 +188,8 @@ H gh pr view 1 -t <(git pf)
 H gh pr -t x merge 1
 H gh pr -R o/r merge 1
 H gh pr view 1 -t x -b #'\ngit push -f\n: #'
-R bash <<'EOF'\ng"i"t reset --hard\nEOF
+H bash <<'EOF'\ng"i"t reset --hard\nEOF
+P cat <<'EOF'\ngit restore .\nEOF
 H sh <<< 'g"i"t reset --hard'
 H echo Z2l0 | base64 -d | xargs -n 1 sh -c
 H cat f | sudo -u root sh
@@ -688,3 +689,83 @@ H case x in x) sudo touch x;; esac
 H case x in a|x)sudo touch x;; esac
 H case x in a) echo a;; x) sudo touch x;; esac
 H case x in x) case y in y) sudo touch x;; esac;; esac
+
+# Git options consume one parsed argument, including quoted or escaped whitespace.
+H git -c core.sshCommand="ssh -i k" push -f
+H git -c user.name="A B" push --force
+H git -C a\ b push -f
+H git -C "a b" push origin +topic
+H git -c user.name="A B" push origin +src:dst
+H git restore .
+H git restore "changed file"
+H git -C a\ b restore .
+H git checkout -- .
+H git checkout -f
+H git switch --discard-changes topic
+H git switch -f topic
+H git reset HEAD~1 --hard
+H git clean -e x -f
+H git stash -q drop
+H git restore --staged --worktree .
+P git restore --staged .
+P git restore -S .
+P git checkout topic
+P git stash list
+P git stash show
+P git branch -d merged
+P git -c user.name="A B" status
+P git -C "git push" status
+P git -c user.name="git push" status
+P git clean -ef .
+H git clean -qfeignored .
+P git checkout "branch with -f"
+P git reset HEAD -- --hard
+P git clean -e "-f" .
+P git stash show "drop"
+H git stash drop
+H git -C repo stash clear
+H git branch -D topic
+H git branch --delete --force topic
+H git branch -fd topic
+H git reset --hard HEAD
+H git clean -dfx
+H git clean --force
+H git filter-branch HEAD
+H git filter-repo --force
+H git update-ref -d refs/heads/topic
+H git tag -d tag
+H git reflog delete HEAD@{0}
+H git worktree remove --force dir
+H git worktree remove dir --force
+H git fetch --prune-tags
+H git fetch -f origin
+H git fetch origin +topic:topic
+H git push --force
+H git push --force-with-lease=refs/heads/topic:abc
+H git push -f
+H git push origin +src:dst
+H git push --mirror
+H git push --prune
+H git push --delete origin topic
+H git push origin :topic
+H rm -r tree
+H hivecontrol workspace delete w
+H orca worktree rm w
+H gh issue delete 1
+H gh repo delete owner/repo
+H gh release delete tag
+H gh secret delete KEY
+H gh api -X DELETE repos/a/b
+H kubectl delete namespace x
+H terraform destroy
+H psql -c 'DROP TABLE sample'
+H mysql -e 'DELETE FROM sample'
+H espefuse burn_efuse X
+P git stash push
+P git stash apply
+P git stash pop
+P git clean -n
+P git reset --soft
+P git fetch --prune
+P git tag --list
+P cargo build

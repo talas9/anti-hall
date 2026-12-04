@@ -735,6 +735,19 @@ fn a_fail_open_the_engine_reported_in_its_reply_is_counted_and_logged() {
     );
 }
 
+#[test]
+fn fail_open_markers_follow_the_shipped_template_and_empty_class() {
+    let env = Env::new("custom-marker");
+    env.edit_toml("wire.toml", |text| text.replace("value = \"none\"", "value = \"read\"")
+        .replace("reason={reason} check={check} request_id={request_id} command_class={command_class}",
+                 "why={reason} guard={check} id={request_id} class={command_class}"));
+    let custom = env.script("custom-fo.sh",
+        "cat >/dev/null\nprintf 'guard=command why=busy id=42\\n' >> \"$AH_ENGINE_FAIL_OPEN_FILE\"\n: > \"$AH_ENGINE_DONE_FILE\"\nexit 0");
+    let result = env.run("PreToolUse", br#"{"tool_name":"Bash","tool_input":{"command":"git status"}}"#, Some(&custom), &[]);
+    assert_eq!(result.code, 0);
+    assert!(env.log().contains("why=busy guard=command id=42 class=read"), "{} {} {}", env.log(), result.err, env.diag());
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------
 // 7. --selftest
 // ---------------------------------------------------------------------------------------------------------------------------

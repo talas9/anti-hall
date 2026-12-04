@@ -2587,7 +2587,7 @@ doc = "The environment variable naming who asked for a write (the web server set
 value = "AH_WEB_ACTOR"
 |AH-END
 |AH-ENTRY-0
-wire.toml	12105	40cfa65e2670ecf8cb3b99a8494568c93ce72216b85bd03d5bf83d0ee6ba0e64
+wire.toml	12143	6e10191972824ac984f09bce654c2775b8ed1f0e17ab5d5c9a91f9e791a6bcc5
 # The ack protocol between the hook client (the process the launcher starts) and the daemon, and the phase telemetry it carries.
 # A request that opts in sends its byte length in the head line's pre-release suffix (old daemons ignore everything after the first `-`
 # of the version, so they stay compatible); the daemon answers ACK(req) as soon as the request is read and parsed, the client answers
@@ -2757,8 +2757,8 @@ doc = "Launcher marker detail for a daemon fail-open. The request id correlates 
 value = "reason={reason} check={check} request_id={request_id} command_class={command_class}"
 
 [fail_open.msg_log]
-doc = "Health-log detail of one fail-open. Placeholders: {check}, {detail}."
-value = "check={check} {detail}"
+doc = "Health-log detail of one fail-open. Placeholders: {check}, {request_id}, {detail}."
+value = "check={check} request_id={request_id} {detail}"
 
 [fail_open.msg_notice]
 doc = "One-line session notice while the engine is degraded by fail-opens. Only skipped-class reasons count toward it (see fail_open.reporting_reasons). Placeholders: {n}, {window}, {top}, {effect} (the fail_open.effects text of {top})."
