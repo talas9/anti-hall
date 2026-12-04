@@ -416,3 +416,66 @@ printf '{{"ok":true,"result":{{"worktree":{{"id":"%s","projectId":"request-proje
     assert_eq!(failed.identity["worktree_id"], None, "a failed chdir must not run the lookup in the process checkout");
     assert_eq!(failed.identity["mesh_workspace_id"], None);
 }
+
+#[test]
+fn hook_workspace_lookup_counts_and_fail_closed_roles() {
+    use crate::harness::{detect::for_request_with_cwd, lookup_cache::with_hook};
+    crate::defaults::init().unwrap();
+    let mut reg = crate::harness::load::load_from(&crate::harness_fixture::owner_activated_root(), None);
+    let cwd = crate::testtmp::path("workspace-cache");
+    let other = cwd.join("child");
+    std::fs::create_dir_all(&other).unwrap();
+    let bin = cwd.join("host");
+    std::fs::write(&bin, "").unwrap();
+    let h = reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
+    h.file.harness.bin.known_locations = vec![bin.display().to_string()];
+    let session: EnvMap = [("ORCA_AGENT_SESSION_ID".into(), "cache-count".into())].into();
+    let runner = scripted(true, r#"{"ok":true,"result":{"worktree":{"id":"w","parentWorktreeId":null}}}"#);
+    let failed = scripted(false, "");
+    let sink = MemSink::default();
+    let resolve =
+        |reg: &crate::harness::Registry, env: &EnvMap, path: &std::path::Path, runner: &Scripted| for_request_with_cwd(reg, env, path.to_str(), runner, &sink);
+    let twice = || {
+        for _ in 0..2 {
+            assert!(resolve(&reg, &session, &cwd, &runner).is_primary());
+        }
+    };
+    twice(); // two script-check resolves before dispatch shared their row
+    assert_eq!(runner.seen.lock().unwrap().len(), 2);
+    with_hook(cwd.to_str(), twice);
+    assert_eq!(runner.seen.lock().unwrap().len(), 3, "one cold lookup for two checks");
+    with_hook(cwd.to_str(), twice);
+    assert_eq!(runner.seen.lock().unwrap().len(), 3, "zero warm lookups");
+
+    let fail = || resolve(&reg, &session, &other, &failed);
+    with_hook(cwd.to_str(), || {
+        assert!(fail().role_unresolved);
+        assert!(!fail().is_primary());
+    });
+    assert_eq!(failed.seen.lock().unwrap().len(), 1, "cwd miss; both checks share the failure");
+    assert!(with_hook(cwd.to_str(), fail).role_unresolved);
+    assert_eq!(failed.seen.lock().unwrap().len(), 2, "the next hook retries");
+    assert!(with_hook(cwd.to_str(), || resolve(&reg, &session, &cwd, &failed)).role_unresolved, "returning to the first cwd cannot restore its Primary");
+
+    let partial = scripted(true, r#"{"ok":true,"result":{"worktree":{"id":"partial"}}}"#);
+    for _ in 0..2 {
+        assert!(with_hook(cwd.to_str(), || resolve(&reg, &session, &cwd, &partial)).role_unresolved);
+    }
+    assert_eq!(partial.seen.lock().unwrap().len(), 2, "incomplete evidence is retried");
+    let terminal = [("ORCA_TERMINAL_HANDLE".to_string(), "cache-count".to_string())].into();
+    assert!(with_hook(cwd.to_str(), || resolve(&reg, &terminal, &cwd, &runner)).is_child);
+    assert!(with_hook(cwd.to_str(), || resolve(&reg, &terminal, &cwd, &runner)).is_child);
+    assert_eq!(runner.seen.lock().unwrap().len(), 4, "terminal fallback also hits");
+
+    let mut moved = terminal.clone();
+    moved.insert("ORCA_WORKTREE_ID".into(), "new".into());
+    assert!(with_hook(cwd.to_str(), || resolve(&reg, &moved, &cwd, &runner)).is_child);
+    assert_eq!(runner.seen.lock().unwrap().len(), 5, "a worktree hint can only invalidate");
+    assert!(with_hook(cwd.to_str(), || resolve(&reg, &session, &cwd, &runner)).is_primary());
+    let h = reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
+    h.pristine_identical = false;
+    h.sha256.push_str("-untrusted-edit");
+    let denied = with_hook(cwd.to_str(), || resolve(&reg, &session, &cwd, &runner));
+    assert!(denied.role_unresolved && !denied.is_primary());
+    assert_eq!(denied.workspace_id(), None);
+}

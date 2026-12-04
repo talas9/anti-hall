@@ -349,7 +349,7 @@ pub fn for_request_with_cwd(
     let mut r = for_request_static(reg, env);
     let Some(h) = r.name.as_deref().and_then(|n| reg.get(n)) else { return r };
     let table = super::safety::Table::current();
-    let lookup = super::op::lookup_in(h, &table, cwd, runner, sink);
+    let lookup = super::op::lookup_fields(h, &table, cwd, Some(env), runner, sink);
     r.is_child = is_child(&h.file, env, &lookup);
     r.role_unresolved = h.file.role.require_resolved_lookup
         && !r.is_child

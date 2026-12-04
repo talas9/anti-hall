@@ -407,6 +407,7 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "static MARKERS",
         "a thread-local slot for the archived-marker index listed this call, initialised empty (None): state, not a tunable",
     ),
+    ("src/harness/lookup_cache.rs", "static HOOK:", "thread-local state of the current daemon dispatch, cleared on return or unwind"),
     (
         "src/script/host_seat.rs",
         "static INFO",

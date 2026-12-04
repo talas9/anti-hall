@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	29677	58d118376e820c5c24752eb1ae3a6a696de97f5a551dbf2e9a2af425f79500b1
+harness.toml	29877	710b0ed17c63f66f9a581d8fa0b223b73e34e5451fdb0b1b8fbce7c215ef8df2
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -153,6 +153,11 @@ value = "none"
 [harness.path_env]
 doc = "The search-path variable a harness CLI name is looked up on."
 value = "PATH"
+
+[harness.lookup_cache_ttl_ms]
+doc = "Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Zero disables reuse between hooks."
+value = 5000
+min = 0
 
 [harness.lookup_path]
 doc = "The PATH used by role / identity lookup ops (#1166). A script CLI interpreter (`#!/usr/bin/env bash`) resolves here. HOME is the account's passwd home and no request variable is forwarded to the process. The request cwd is caller-chosen and the lookup answers for it (#1173). The pinned binary remains account-writable, and its bundle seal and Team ID are not verified (#1174)."
