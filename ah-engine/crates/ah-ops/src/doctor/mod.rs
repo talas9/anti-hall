@@ -63,6 +63,8 @@ pub enum Level {
 /// A safe, idempotent repair (never a delete) that `--repair` may apply for a finding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fix {
+    /// Link an installed command into an existing user bin directory.
+    PathLink(PathBuf, PathBuf),
     /// Set the owner execute bit on the engine binary.
     MakeExecutable(PathBuf),
     /// Remove the macOS quarantine attribute from the verified engine binary.
@@ -372,6 +374,11 @@ fn apply_fix(fix: &Fix, dry: bool, root: Option<&Path>) -> (&'static str, Result
         std::fs::set_permissions(p, std::fs::Permissions::from_mode(cur | add))
     };
     match fix {
+        Fix::PathLink(source, link) => {
+            let msg = link.display().to_string();
+            let result = if dry { Ok(msg) } else { std::os::unix::fs::symlink(source, link).map(|()| msg).map_err(|e| e.to_string()) };
+            (defaults::raw("doctor.fix_ids").str_field("link"), result)
+        }
         Fix::MakeExecutable(p) => {
             let id = defaults::raw("doctor.fix_ids").str_field("exec");
             let msg = defaults::render("doctor_msg.fix_exec", &[("path", &p.display())]);

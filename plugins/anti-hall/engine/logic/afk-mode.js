@@ -311,7 +311,7 @@ function afkPrompt(p, f, now, owner) {
   var prompt = typeof p.prompt === 'string' ? p.prompt : '';
   if (!owner) return null;
   afkPresent(now);
-  var word = prompt.trim().toLowerCase(), reply = null;
+  var word = prompt.trim().toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' '), reply = null;
   if (ah.settings.bool('afk.set_prompt_commands')) {
     if (afkWordIn(ah.cfg('afk.words_on'), word)) {
       if (afkOn(f)) reply = afkR(ah.cfg('afk.msg_already'), { how: f.how, since: afkFmt(f.since) });

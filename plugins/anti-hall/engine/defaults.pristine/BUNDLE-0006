@@ -841,7 +841,7 @@ doc = "The status counter group (status.advisory.<group>.<check>) that counts a 
 value = "risk_open"
 |AH-END
 |AH-ENTRY-0
-doctor.toml	121917	20a315e5a78a70f4e9a25fa4adcb149cff3fde6d66138bbe4b0f9a94822f8614
+doctor.toml	122120	ff407791eef9768298714efb5c8a3a880ca8b9dfa12c32a6aaf03dab64e200ad
 # ah-engine shipped defaults for `ah-engine doctor` (D81): the health check and repair of anti-hall as the engine runs it. The
 # finding texts are the Node doctor's, byte for byte, for every check the engine also makes, so the two
 # reports can be read side by side (tests/doctor_parity.rs compares them). Format: see the header of engine.toml.
@@ -2100,6 +2100,10 @@ value = "the witness log has not changed for {days} days - Fix: check that node 
 doc = "SH-02. Placeholders: {mb}, {n}."
 value = "Node witness installed ({n} hook entries, log {mb} MB)"
 
+[doctor_msg.path_link]
+doc = "Copyable command to create a missing owner CLI link. Both shell arguments are quoted."
+value = "Missing command link. Run: ln -s {source} {directory}/"
+
 [doctor_msg.fix_exec]
 doc = "Repair row. Placeholder: {path}."
 value = "made {path} executable"
@@ -2309,7 +2313,7 @@ value = ["flags.toml", "roles.toml", "script.toml", "telemetry.toml"]
 
 [doctor.fix_ids]
 doc = "The id of each repair step: the id in the repair report and the name `--only <id>` takes. The units heal has its own, units.doctor_id."
-value = { exec = "engine-binary-exec", quarantine = "engine-binary-quarantine", mkdir = "state-dir-create", private = "state-dir-private", heal = "config-heal" }
+value = { link = "path-link", exec = "engine-binary-exec", quarantine = "engine-binary-quarantine", mkdir = "state-dir-create", private = "state-dir-private", heal = "config-heal" }
 
 [doctor.repair_only_flag]
 doc = "The flag that limits `doctor --repair` to ONE repair step, named by its id (`--only units-heal`). Nothing else is repaired, migrated or swept."
