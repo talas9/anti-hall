@@ -2093,7 +2093,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
 | `schedule.action_args` | `4 entries` |  |  | The command line (after the program name, before --json) of a subprocess action whose command is not just its name. |
-| `schedule.actions` | `18 items` |  |  | Actions a job may name; anything else in a user override is refused and logged. |
+| `schedule.actions` | `19 items` |  |  | Actions a job may name; anything else in a user override is refused and logged. |
 | `schedule.backoff_shift_max` | `30` |  |  | The largest doubling exponent of a failed job's retry delay (backoff_ms times 2^(failures-1), at most this power), before the job's backoff_max_ms cap; it keeps the shift from overflowing. |
 | `schedule.backup_ms` | `0` | `AH_ENGINE_BACKUP_MS` | ms | Interval of the backup job (D27); 0 (the default) turns it off. |
 | `schedule.child_counts_env` | `AH_ENGINE_CHILD_COUNTS` |  |  | Name of the environment variable through which the daemon names the counts file of a scheduled subprocess job to the job (`files.telemetry_child_counts`). Its value is `<daemon pid>:<path>`; the job accepts it only while its parent process is that pid, so a process the job starts in turn ignores it. |
