@@ -111,6 +111,7 @@ impl Win {
 /// Count and log one fail-open and remember it in the window and for the request in progress on this thread. The counter is added
 /// to the telemetry by [`drain_into`], so a site needs no handle.
 pub fn note(reason: &str, check: &str, detail: &str) {
+    crate::metrics::bump_shared("fail_open_by_check", &[("check", check)]);
     {
         let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
         if (p.len() as u64) < defaults::num("fail_open.pending_max") {
@@ -285,6 +286,16 @@ mod tests {
         assert_eq!(st, defaults::text("fail_open.state_soft"), "only the skipped class counts");
         let text = notice.expect("a notice");
         assert!(text.contains("busy") && !text.contains("undelivered_verdict"), "{text}");
+    }
+
+    #[test]
+    fn fail_opens_with_different_reasons_count_under_the_same_check() {
+        let labels = [("check", "command")];
+        let count = || crate::metrics::bumped_on_this_thread("fail_open_by_check", &labels);
+        let before = count();
+        note("deadline_cut", "command", "PreToolUse");
+        note("script_timeout", "command", "PreToolUse");
+        assert_eq!(count() - before, 2);
     }
 
     #[test]

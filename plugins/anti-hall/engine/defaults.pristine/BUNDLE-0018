@@ -2587,7 +2587,7 @@ doc = "The environment variable naming who asked for a write (the web server set
 value = "AH_WEB_ACTOR"
 |AH-END
 |AH-ENTRY-0
-wire.toml	11703	f75f628a8d379291b42b6a8e115824447151f5e9caa040af3a680d9ee8e7a5c3
+wire.toml	12105	40cfa65e2670ecf8cb3b99a8494568c93ce72216b85bd03d5bf83d0ee6ba0e64
 # The ack protocol between the hook client (the process the launcher starts) and the daemon, and the phase telemetry it carries.
 # A request that opts in sends its byte length in the head line's pre-release suffix (old daemons ignore everything after the first `-`
 # of the version, so they stay compatible); the daemon answers ACK(req) as soon as the request is read and parsed, the client answers
@@ -2748,6 +2748,14 @@ value = 200
 unit = "chars"
 min = 20
 
+[fail_open.class_none]
+doc = "Redacted command class when no capacity hold family matched."
+value = "none"
+
+[fail_open.marker_line]
+doc = "Launcher marker detail for a daemon fail-open. The request id correlates the check cut and the command class is a configured hold family."
+value = "reason={reason} check={check} request_id={request_id} command_class={command_class}"
+
 [fail_open.msg_log]
 doc = "Health-log detail of one fail-open. Placeholders: {check}, {detail}."
 value = "check={check} {detail}"
@@ -2802,7 +2810,7 @@ value = 1024
 min = 16
 
 [wire.fo_word]
-doc = "Second word of the line that carries a fail-open to an ack-mode client: `AHK1 FO <reason> <check>`, sent just before the reply frame."
+doc = "Second word of the line that carries a fail-open to an ack-mode client: `AHK1 FO <reason> <check> <request_id> <command_class>`, sent just before the reply frame."
 value = "FO"
 
 [fail_open.notice_file]

@@ -2961,8 +2961,10 @@ fn an_engine_fail_open_reaches_the_ack_client_the_counters_and_the_degraded_stat
             if let ah_engine::wire::AckSeen::Req { len, .. } = ah_engine::wire::parse_ack_req(&buf) {
                 buf.drain(..len);
             }
-            if let ah_engine::wire::FoSeen::Fo { len, reason, check } = ah_engine::wire::parse_fail_open(&buf) {
+            if let ah_engine::wire::FoSeen::Fo { len, reason, check, request_id, command_class } = ah_engine::wire::parse_fail_open(&buf) {
                 buf.drain(..len);
+                assert!(request_id.is_some_and(|id| !id.is_empty()));
+                assert_eq!(command_class.as_deref(), Some("none"));
                 seen = Some((reason, check));
             }
             if ah_engine::frame::total_len(&buf).is_some_and(|t| buf.len() >= t) {
@@ -3028,6 +3030,30 @@ fn a_stop_call_to_a_daemon_with_no_busy_worker_fails_open_within_the_progress_bo
         assert_eq!((code, out.as_str()), (0, ""), "{name}: fail open: {}", e.health_log());
         let bound = ah_engine::defaults::num("client.progress_stale_ms") + ah_engine::defaults::num("client.heartbeat_poll_ms") + 300;
         assert!(dt < common::scaled(Duration::from_millis(bound)), "{name}: Stop waited {dt:?}, the bound is {bound} ms");
+    }
+}
+
+/// Fresh idle beats can mean the request is queued. Both client entry points must
+/// still apply the configured hold rules, even after the continuous slow timer.
+#[test]
+fn idle_queue_applies_the_hold_class_in_both_clients() {
+    let _timing = wrapper_timing_lock();
+    for dispatch in [false, true] {
+        let e = Env::new(if dispatch { "idled" } else { "idlev" }, &[("AH_ENGINE_NOSPAWN", "1")]);
+        let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
+        fake_heartbeat_line(&e, stand_in.id(), true, "iiiiiiiiii\n");
+        fake_server(&e, || None);
+        for (cmd, want) in [("git stash clear", 2), ("git stash show", 0)] {
+            let now = ah_engine::health::now_ms();
+            let max = ah_engine::defaults::num("client.load_hold_max_ms");
+            std::fs::write(e.eng().join(ah_engine::defaults::text("files.load_hold_since")), format!("{} {now}", now - max - 1)).unwrap();
+            let input = serde_json::json!({"hook_event_name":"PreToolUse", "tool_name":"Bash","session_id":"idle", "tool_input":{"command":cmd}}).to_string();
+            let code = if dispatch { e.dispatch("PreToolUse", &input).2 } else { e.hook(&input, false).2 };
+            assert_eq!(code, want, "{cmd}: {}", e.health_log());
+            assert!(e.health_log().contains("progress age idle"), "{}", e.health_log());
+        }
+        ah_engine::discard::harmless(stand_in.kill());
+        ah_engine::discard::harmless(stand_in.wait());
     }
 }
 

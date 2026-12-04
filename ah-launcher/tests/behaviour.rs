@@ -695,18 +695,32 @@ fn the_failure_path_appends_a_bounded_log_line() {
 #[test]
 fn a_fail_open_the_engine_reported_in_its_reply_is_counted_and_logged() {
     let env = Env::new("foreply");
-    // the engine client appends `reason=.. check=..` to the file the launcher named when the daemon's reply was a fail-open
+    // A rolling upgrade can deliver either marker format. Keep the daemon ID when supplied.
     let e = env.script(
         "fo.sh",
-        "cat >/dev/null\nprintf 'reason=deadline_cut check=agent-scan\\n' >> \"$AH_ENGINE_FAIL_OPEN_FILE\"\n: > \"$AH_ENGINE_DONE_FILE\"\nexit 0",
+        "cat >/dev/null\nprintf 'reason=deadline_cut check=agent-scan\\nreason=deadline_cut check=command request_id=123-4 command_class=git-destroy\\n' >> \"$AH_ENGINE_FAIL_OPEN_FILE\"\n: > \"$AH_ENGINE_DONE_FILE\"\nexit 0",
     );
-    let o = env.run("UserPromptSubmit", PAYLOAD, Some(&e), &[]);
+    let o = env.run(
+        "PreToolUse",
+        br#"{"tool_name":"Bash","tool_input":{"command":"git stash clear"}}"#,
+        Some(&e),
+        &[],
+    );
     assert_eq!(o.code, 0, "{}", o.err);
+    let log = env.log();
+    let legacy = log
+        .lines()
+        .find(|l| l.contains("engine_fail_open") && l.contains("check=agent-scan"))
+        .unwrap();
     assert!(
-        env.log().contains("engine_fail_open") && env.log().contains("reason=deadline_cut"),
-        "{}",
-        env.log()
+        legacy.contains("request_id=") && legacy.ends_with("command_class=git-destroy"),
+        "{legacy}"
     );
+    assert!(
+        log.contains("check=command request_id=123-4 command_class=git-destroy"),
+        "{log}"
+    );
+    assert!(!log.contains("stash clear"), "{log}");
     // and nothing is left behind in the run directory
     let quiet = env.script(
         "quiet.sh",

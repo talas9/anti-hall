@@ -208,6 +208,33 @@ pub fn capacity_hold(payload: &Value, env: &crate::reqenv::RequestEnv) -> Option
     capacity_decide_in(payload, env).rule
 }
 
+/// Log only the configured family. A command and its operands never become telemetry labels.
+pub fn command_class(payload: &Value, env: &crate::reqenv::RequestEnv) -> String {
+    capacity_hold(payload, env).unwrap_or_else(|| defaults::text("fail_open.class_none").into())
+}
+
+/// Decode the submitted call only on the fail-open path, including requests shed before any check ran.
+pub fn request_command_class(req: &[u8]) -> String {
+    #[derive(serde::Deserialize)]
+    struct RequestMeta {
+        #[serde(default = "crate::reqenv::RequestEnv::incomplete")]
+        env: crate::reqenv::RequestEnv,
+    }
+    let call = std::str::from_utf8(req).ok().and_then(|text| {
+        let (head, body) = text.split_once('\n')?;
+        let (env, raw) = if head.starts_with("D ") {
+            let (meta, raw) = body.split_once('\n')?;
+            (serde_json::from_str::<RequestMeta>(meta).ok()?.env, raw)
+        } else if head.starts_with("V ") {
+            crate::reqenv::split_request(body)
+        } else {
+            return None;
+        };
+        Some((env, serde_json::from_str(raw).ok()?))
+    });
+    call.map_or_else(|| defaults::text("fail_open.class_none").into(), |(env, payload)| crate::capcore::command_class(&payload, &env))
+}
+
 /// [`capacity_decide_in`] with the environment of this process, for tests only: the engine answers a request with the request's own
 /// environment (D76), never the process's.
 #[cfg(any(test, feature = "test-hooks"))]

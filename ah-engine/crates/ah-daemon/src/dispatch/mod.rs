@@ -1383,6 +1383,86 @@ mod tests {
         assert_eq!(capacity_decide(&write).rule, None, "a tool outside dispatch.capacity_hold.tools passes");
     }
 
+    /// Irreversible operations guarded by command.js / git.js. Build/delegation, reversible
+    /// stash operations and other policy-only blocks do not belong in this inventory.
+    #[test]
+    fn irreversible_guard_classes_retain_their_checks_at_deadline() {
+        let env = crate::reqenv::RequestEnv::capture();
+        crate::script::set_call_env(&env);
+        for (family, commands) in [
+            (
+                "git-destroy",
+                &[
+                    "git stash drop",
+                    "git -C repo stash clear",
+                    "git branch -D topic",
+                    "git branch --delete --force topic",
+                    "git branch -fd topic",
+                    "git reset --hard HEAD",
+                    "git clean -dfx",
+                    "git clean --force",
+                    "git filter-branch HEAD",
+                    "git filter-repo --force",
+                    "git update-ref -d refs/heads/topic",
+                    "git tag -d tag",
+                    "git reflog delete HEAD@{0}",
+                    "git worktree remove --force dir",
+                    "git worktree remove dir --force",
+                    "git fetch --prune-tags",
+                    "git fetch -f origin",
+                    "git fetch origin +topic:topic",
+                ][..],
+            ),
+            (
+                "git-push",
+                &[
+                    "git push --force",
+                    "git push --force-with-lease=refs/heads/topic:abc",
+                    "git push -f",
+                    "git push origin +src:dst",
+                    "git push --mirror",
+                    "git push --prune",
+                    "git push --delete origin topic",
+                    "git push origin :topic",
+                ],
+            ),
+            ("recursive-delete", &["rm -r tree"]),
+            ("workspace-delete", &["hivecontrol workspace delete w", "orca worktree rm w"]),
+            (
+                "gh-remote-change",
+                &["gh issue delete 1", "gh repo delete owner/repo", "gh release delete tag", "gh secret delete KEY", "gh api -X DELETE repos/a/b"],
+            ),
+            ("deploy", &["kubectl delete namespace x", "terraform destroy"]),
+            ("sql-drop", &["psql -c 'DROP TABLE sample'", "mysql -e 'DELETE FROM sample'"]),
+            ("efuse", &["espefuse burn_efuse X"]),
+        ] {
+            for cmd in commands {
+                let call = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":cmd}});
+                assert_eq!(crate::capcore::command_class(&call, &env), family, "{cmd}");
+                crate::script::set_call(&call);
+                for check in ["command", "git"] {
+                    assert!(!crate::script::cut_at_deadline(check, "PreToolUse"), "{cmd}: {check}");
+                }
+            }
+        }
+        for cmd in [
+            "git stash list",
+            "git stash show",
+            "git stash push",
+            "git stash apply",
+            "git stash pop",
+            "git branch -d merged",
+            "git clean -n",
+            "git reset --soft",
+            "git fetch --prune",
+            "git tag --list",
+            "cargo build",
+        ] {
+            let call = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":cmd}});
+            assert!(crate::capcore::capacity_hold(&call, &env).is_none(), "{cmd}");
+        }
+    }
+
     /// #901/#904: the shared corpus (tests/fixtures/capacity_hold_corpus.txt, also run through the ah-hook launcher): every spelling
     /// the security review of #904 found an allowed-prefix anchor let through, and every edge of the read exemption, is held; a
     /// plain read that only names the words passes. A held case that passes is a fail-open.
@@ -1554,10 +1634,10 @@ mod tests {
     fn capacity_hold_reads_the_command_the_way_the_shell_does() {
         let decide = |c: &str| capacity_decide(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}));
         let rule = |c: &str| decide(c).rule;
-        // in-word quoting and a quoted separator: held by the rule they always meant, found only through the normalised text
+        // In-word quoting needs normalisation. A quoted global option value is also recognised in the raw command.
         for (cmd, want, via_norm) in [
             ("g\"it\" pu\"sh\" -f", "git-push", true),
-            ("git -C \"a;b\" push -f", "git-push", true),
+            ("git -C \"a;b\" push -f", "git-push", false),
             ("git pf", "git-unknown-subcommand", true),
             ("git -C /r -c a=b pf", "git-unknown-subcommand", true),
             ("r\\m -rf /x", "recursive-delete", true),

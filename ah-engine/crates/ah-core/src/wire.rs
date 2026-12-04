@@ -49,10 +49,19 @@ pub fn ack_req(wait_us: u64) -> Vec<u8> {
 }
 
 /// The line that carries an engine-level fail-open to an ack-mode client, just before the reply frame (GitHub #201). `reason` and
-/// `check` are single words: anything else becomes `_`.
-pub fn fail_open_line(reason: &str, check: &str) -> Vec<u8> {
+/// `check` and the two correlation fields are single words. Whitespace in a field becomes `_`.
+pub fn fail_open_line(reason: &str, check: &str, request_id: &str, command_class: &str) -> Vec<u8> {
     let word = |t: &str| -> String { t.chars().map(|c| if c.is_whitespace() || c.is_control() { '_' } else { c }).collect() };
-    format!("{} {} {} {}\n", defaults::text("wire.ack_magic"), defaults::text("wire.fo_word"), word(reason), word(check)).into_bytes()
+    format!(
+        "{} {} {} {} {} {}\n",
+        defaults::text("wire.ack_magic"),
+        defaults::text("wire.fo_word"),
+        word(reason),
+        word(check),
+        word(request_id),
+        word(command_class)
+    )
+    .into_bytes()
 }
 
 /// What the start of a read buffer says about a fail-open line.
@@ -70,6 +79,10 @@ pub enum FoSeen {
         reason: String,
         /// The check it concerned.
         check: String,
+        /// Absent on replies from a daemon predating request correlation.
+        request_id: Option<String>,
+        /// Configured hold family. Absent on older replies.
+        command_class: Option<String>,
     },
 }
 
@@ -83,8 +96,15 @@ pub fn parse_fail_open(buf: &[u8]) -> FoSeen {
     }
     let Some(nl) = buf.iter().position(|&b| b == b'\n') else { return FoSeen::Need };
     let rest = String::from_utf8_lossy(buf.get(p.len().min(nl)..nl).unwrap_or_default()).into_owned();
-    match rest.split_once(' ') {
-        Some((reason, check)) if buf.len() >= p.len() => FoSeen::Fo { len: nl + 1, reason: reason.to_string(), check: check.to_string() },
+    let mut fields = rest.split_whitespace();
+    match (fields.next(), fields.next()) {
+        (Some(reason), Some(check)) if buf.len() >= p.len() => FoSeen::Fo {
+            len: nl + 1,
+            reason: reason.into(),
+            check: check.into(),
+            request_id: fields.next().map(str::to_owned),
+            command_class: fields.next().map(str::to_owned),
+        },
         _ => FoSeen::No,
     }
 }
@@ -244,8 +264,19 @@ mod tests {
 
     #[test]
     fn a_fail_open_line_round_trips_and_partial_prefixes_wait() {
-        let l = fail_open_line("deadline cut", "agent scan");
-        assert_eq!(parse_fail_open(&l), FoSeen::Fo { len: l.len(), reason: "deadline_cut".into(), check: "agent_scan".into() });
+        let l = fail_open_line("deadline cut", "agent scan", "123-4", "git-destroy");
+        assert_eq!(
+            parse_fail_open(&l),
+            FoSeen::Fo {
+                len: l.len(),
+                reason: "deadline_cut".into(),
+                check: "agent_scan".into(),
+                request_id: Some("123-4".into()),
+                command_class: Some("git-destroy".into())
+            }
+        );
+        let legacy = b"AHK1 FO deadline_cut command\n";
+        assert!(matches!(parse_fail_open(legacy), FoSeen::Fo { request_id: None, command_class: None, .. }));
         for cut in 0..l.len() - 1 {
             assert_eq!(parse_fail_open(&l[..cut]), FoSeen::Need, "cut {cut}");
         }

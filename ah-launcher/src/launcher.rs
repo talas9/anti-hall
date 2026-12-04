@@ -548,10 +548,10 @@ impl L {
 
     /// The hold decision of [`Self::capacity_held`]; `peek` answers it without the hold's counters, log line and output.
     fn capacity_decide(&self, peek: bool) -> bool {
-        self.capacity_decide_with_wrappers(peek, true)
+        self.capacity_decide_with_wrappers(peek, true).is_some()
     }
 
-    fn capacity_decide_with_wrappers(&self, peek: bool, owner: bool) -> bool {
+    fn capacity_decide_with_wrappers(&self, peek: bool, owner: bool) -> Option<String> {
         let open = self
             .s
             .shipped("dispatch.failure_mode")
@@ -559,17 +559,13 @@ impl L {
             .and_then(|v| v.as_str())
             == Some("open");
         if !self.guard || !open {
-            return false;
+            return None;
         }
-        let Some(cfg) = self.s.shipped("dispatch.capacity_hold") else {
-            return false;
-        };
+        let cfg = self.s.shipped("dispatch.capacity_hold")?;
         let Ok(p) = serde_json::from_slice::<serde_json::Value>(&self.payload) else {
-            return false;
+            return None;
         };
-        let Some(tool) = p.get("tool_name").and_then(|v| v.as_str()) else {
-            return false;
-        };
+        let tool = p.get("tool_name").and_then(|v| v.as_str())?;
         let listed = cfg
             .get("tools")
             .and_then(|v| v.as_array())
@@ -584,12 +580,12 @@ impl L {
                 .and_then(|v| v.as_str()),
             cfg.get("rules").and_then(|v| v.as_table()),
         ) else {
-            return false;
+            return None;
         };
         if owner
             && listed
             && self.s.wrapper_user_uncertain()
-            && limits::muted(|| self.capacity_decide_with_wrappers(true, false))
+            && limits::muted(|| self.capacity_decide_with_wrappers(true, false).is_some())
         {
             return self.capacity_decide_with_wrappers(peek, false);
         }
@@ -620,7 +616,7 @@ impl L {
             && wrappers_exempt
             && self.capacity_read_only(cfg, norm.as_ref().map_or(command, |n| n.text.as_str()))
         {
-            return false;
+            return None;
         }
         // the parsed read exemption: a list of plain reads and engine-local verbs read word by word, as
         // dispatch::capacity_decide
@@ -631,7 +627,7 @@ impl L {
                 .is_some_and(|c| self.capacity_parsed_read(cfg, command, c))
         {
             limits::bump(Ctr::CapacityParsedRead);
-            return false;
+            return None;
         }
         // #971: a list the exemption could not pass as a whole has its engine-local calls masked out (`parsed.mask`), so the rest
         // of it is decided as it would be without them, as dispatch::capacity_decide
@@ -650,7 +646,7 @@ impl L {
                     .as_ref()
                     .is_some_and(|c| self.capacity_parsed_read(cfg, command, c))
             {
-                return false;
+                return None;
             }
         }
         // a blanked gh text value leaves only the normalised text to match: the raw text still holds the words that were data
@@ -820,11 +816,9 @@ impl L {
         if rule.is_none() && raw_only_hit {
             limits::bump(Ctr::CapacityTextExempt);
         }
-        let Some(rule) = rule else {
-            return false;
-        };
+        let rule = rule?;
         if peek {
-            return true;
+            return Some(rule);
         }
         if via_norm {
             limits::bump(Ctr::CapacityHoldNormalised);
@@ -841,7 +835,7 @@ impl L {
         };
         let msg = self.s.msg(key, &[("tool", tool), ("rule", &rule)]);
         write_out(b"", format!("{msg}\n").as_bytes());
-        true
+        Some(rule)
     }
 
     /// #920: the scripts a command runs by path (at most `script.max_refs` read in all), read when at most `script.max_bytes` and
@@ -1716,7 +1710,21 @@ impl L {
         }
         for line in text.lines().filter(|l| !l.is_empty()) {
             limits::bump(Ctr::FailOpen);
-            self.log_line(&format!("engine_fail_open event={} {line}", self.event));
+            // Older clients only wrote reason and check. Recover the class from this launch's payload.
+            let field = |prefix| {
+                line.split_ascii_whitespace()
+                    .find_map(|w| w.strip_prefix(prefix))
+            };
+            let request_id = field("request_id=")
+                .map(str::to_owned)
+                .unwrap_or_else(|| std::process::id().to_string());
+            let class = field("command_class=")
+                .map(str::to_owned)
+                .or_else(|| limits::muted(|| self.capacity_decide_with_wrappers(true, true)));
+            self.log_line(&format!(
+                "engine_fail_open event={} reason={} check={} request_id={request_id} command_class={}",
+                self.event, field("reason=").unwrap_or_default(), field("check=").unwrap_or_default(), class.as_deref().unwrap_or("none")
+            ));
         }
     }
 

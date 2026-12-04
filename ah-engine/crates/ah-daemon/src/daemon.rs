@@ -1807,7 +1807,13 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
         ),
         _ => {}
     }
-    let fo_line = wire.then(|| crate::failopen::take_request().map(|(r, c)| crate::wire::fail_open_line(&r, &c))).flatten().unwrap_or_default();
+    let fo_line = wire
+        .then(|| {
+            crate::failopen::take_request()
+                .map(|(r, c)| crate::wire::fail_open_line(&r, &c, &crate::deadline::request_id(), &crate::capcore::request_command_class(&req)))
+        })
+        .flatten()
+        .unwrap_or_default();
     let late = crate::deadline::soft_remaining() == Some(Duration::ZERO);
     let delivered = write_reply_after(&mut s, &fo_line, &reply, &cfg);
     if delivered {
