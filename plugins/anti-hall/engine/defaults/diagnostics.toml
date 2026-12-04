@@ -967,11 +967,11 @@ value = { check_cut = "warn", client_slow = "warn", client_late = "noise", crash
 
 [diagnostics.errors_engine_routine]
 doc = "Engine kinds that never carry a failure, omitted whatever their code unless classified explicitly. A kind that logs failures and routine events under one kind is classified per code in diagnostics.errors_engine_codes instead. All other unmatched kinds retain a count and sample."
-value = ["dispatch_plan", "debug", "retention", "restore", "dispatch_spill_sweep", "dispatch_spool_sweep", "supervised_start"]
+value = ["debug", "retention", "restore", "dispatch_spill_sweep", "dispatch_spool_sweep", "supervised_start"]
 
 [diagnostics.errors_engine_codes]
 doc = "Severity by engine kind and code (the third log column), checked before every other engine rule. The routine severity (diagnostics.errors_source_severity.routine) omits the line. A code not listed falls through to diagnostics.errors_engine_kinds, the failure families, diagnostics.errors_engine_routine and then unclassified, so a new failure code is never silently dropped."
-value = { schedule = { failed = "error", timeout = "error", unknown_action = "error", skipped = "routine" }, dispatch_plan = { skipped_budget = "warn", skipped_max_rules = "warn" } }
+value = { schedule = { failed = "error", timeout = "error", unknown_action = "error", skipped = "routine" }, dispatch_plan = { ran = "routine", skipped_predicate = "routine", shadowed = "routine", off = "routine", skipped_budget = "warn", skipped_max_rules = "warn" } }
 
 [diagnostics.errors_severity_order]
 doc = "Preferred display order. Additional severities present in the report follow alphabetically."

@@ -341,11 +341,12 @@ mod tests {
     #[test]
     fn dispatch_plan_budget_and_max_rules_cuts_surface() {
         let dir = crate::db::TempDir::new("plan-cuts");
-        let lines = "9000\tdispatch_plan\tskipped_budget\tevent=Stop\n9000\tdispatch_plan\tskipped_max_rules\tevent=Stop\n9000\tdispatch_plan\tskipped_predicate\tevent=Stop\n9000\tdispatch_plan\tshadowed\tevent=Stop\n9000\tdispatch_plan\tran\tcfg=abc\n";
+        let lines = "9000\tdispatch_plan\tskipped_budget\tevent=Stop\n9000\tdispatch_plan\tskipped_max_rules\tevent=Stop\n9000\tdispatch_plan\tskipped_predicate\tevent=Stop\n9000\tdispatch_plan\tshadowed\tevent=Stop\n9000\tdispatch_plan\tran\tcfg=abc\n9000\tdispatch_plan\toff\tevent=Stop\n9000\tdispatch_plan\tfuture_cut\tevent=Stop\n";
         std::fs::write(dir.0.join("ah-engine.log"), lines).unwrap();
         let report = run(&dir.0, 1000, 10000).unwrap();
         let levels = &report.kinds["dispatch_plan"];
-        assert_eq!((levels.len(), levels["warn"].count), (1, 2), "only the budget and max_rules cuts are reported");
+        assert_eq!((levels.len(), levels["warn"].count), (2, 2), "the budget and max_rules cuts are reported");
+        assert_eq!(levels["unclassified"].count, 1, "a code not configured stays visible");
     }
 
     #[test]
@@ -376,7 +377,7 @@ mod tests {
         let write = |file: &str, content: &str| std::fs::write(d.join(file), content).unwrap();
         write(
             "ah-engine.log",
-            "10000\tcheck_cut\tc\tnewest\n9000\tcheck_cut\tc\tolder\n8999\tcheck_cut\tc\toutside\n9000\tclient_fail_open\tc\tx\n9000\tclient_late\tc\tx\n9000\tclient_slow\tc\tx\n9000\tthread_panic\tc\tx\n9000\tdispatch_plan\tc\tpanic\n9000\tpanic\n",
+            "10000\tcheck_cut\tc\tnewest\n9000\tcheck_cut\tc\tolder\n8999\tcheck_cut\tc\toutside\n9000\tclient_fail_open\tc\tx\n9000\tclient_late\tc\tx\n9000\tclient_slow\tc\tx\n9000\tthread_panic\tc\tx\n9000\tdispatch_plan\tran\tpanic\n9000\tpanic\n",
         );
         write("launcher.log", "9000 hard_limit x\n9000 soft_limit x\n9000 engine_handed_back event=Stop\n");
         write("launcher.log.1", "9000 engine_fail_open x\n9000 cold_guard_gave_up event=Stop\n");

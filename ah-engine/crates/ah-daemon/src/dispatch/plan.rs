@@ -261,10 +261,16 @@ impl Tele {
         !self.cfg_hash.is_empty() || self.outcomes.iter().any(|(_, o)| *o != Outcome::Ran)
     }
 
-    /// The event-log code: the most significant outcome word the dispatch had (`hooks.plan_event_code_order`).
+    /// The event-log code: the most significant outcome word the dispatch had (`hooks.plan_event_code_order`). A word missing from that
+    /// order falls back to the first outcome that is not ran, so `diag errors` reports it as unclassified instead of dropping it as ran.
     pub fn code(&self) -> &'static str {
         let order = defaults::list("hooks.plan_event_code_order");
-        order.into_iter().find(|&word| self.outcomes.iter().any(|(_, o)| o.word() == word)).unwrap_or_else(|| Outcome::Ran.word())
+        let words = || self.outcomes.iter().map(|(_, o)| o.word());
+        order
+            .into_iter()
+            .find(|&word| words().any(|w| w == word))
+            .or_else(|| words().find(|&w| w != Outcome::Ran.word()))
+            .unwrap_or_else(|| Outcome::Ran.word())
     }
 
     /// The event-log detail.
@@ -455,6 +461,14 @@ mod tests {
         assert_eq!(tele(&[Outcome::Ran, Outcome::SkippedPredicate]).code(), "skipped_predicate");
         assert_eq!(tele(&[Outcome::Ran]).code(), "ran");
         assert_eq!(tele(&[]).code(), "ran");
+    }
+
+    #[test]
+    fn every_outcome_word_has_a_place_in_the_plan_event_code_order() {
+        let order = defaults::list("hooks.plan_event_code_order");
+        for word in defaults::list("hooks.outcomes") {
+            assert!(order.contains(&word), "hooks.outcomes word {word} is missing from hooks.plan_event_code_order");
+        }
     }
 
     fn notice_plan(on: bool, prompt: &str) -> Plan {
