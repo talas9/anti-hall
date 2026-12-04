@@ -4955,7 +4955,8 @@ fn rt_steps_climb_extend_moves_on_and_block_gates_the_stop() {
         std::fs::read_to_string(h.join(".anti-hall/agent-tracker/runtime-escalations.json")).map_or(true, |b| !b.contains("abc")),
         "no block before step 3"
     );
-    at(&mut st, 123);
+    let block_env = at(&mut st, 123);
+    assert!(rt_escalation_rows(&block_env).iter().any(|r| r["child"] == "abc" && r["last_sent"] == block_env.now_ms));
     assert_eq!(rt_fired("block"), 1, "step 3 fires at 120 minutes");
     let last = rt_texts(&h).last().cloned().unwrap_or_default();
     assert!(last.starts_with("⛔") && last.contains("Do now: stop it, or extend it with a stated reason"), "{last}");
@@ -7510,8 +7511,11 @@ fn n862_a_snooze_without_progress_is_refused_with_a_commit_it_stands() {
     let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
     let (h, n, child, mut st) = rt_open_nudge("n862-progress");
     let e = rt_tick(&h, &child, &mut st, n + 47 * MIN, 3);
+    let before = wake_rows(&h, "parent");
     answer_snooze_reason(&e, 30, "still working on it");
     rt_tick(&h, &child, &mut st, n + 48 * MIN, 4);
+    assert!(rt_texts(&h).iter().any(|text| text.contains("request stop") && !text.contains("stop ends it")), "the nudge describes a host stop request");
+    assert_eq!(wake_rows(&h, "parent"), before, "a refused answer must not wake the coordinator");
     let nd = st.nudges.get("abc").expect("still open");
     assert_eq!((nd.snoozes, nd.snooze_until), (0, 0), "no progress since the nudge: the snooze is refused");
     assert!(st.nudge_snooze.is_empty(), "nothing kept per child and trigger");
@@ -7522,11 +7526,13 @@ fn n862_a_snooze_without_progress_is_refused_with_a_commit_it_stands() {
     append(&child, &commit);
     rt_tick(&h, &child, &mut st, n + 50 * MIN, 5);
     let e = rt_tick(&h, &child, &mut st, n + 51 * MIN, 6);
+    let before = wake_rows(&h, "parent");
     answer_snooze_reason(&e, 30, "second attempt after a commit");
     rt_tick(&h, &child, &mut st, n + 52 * MIN, 7);
     let nd = st.nudges.get("abc").expect("still open");
+    assert_eq!(wake_rows(&h, "parent"), before, "an accepted answer must not wake the coordinator");
     assert_eq!(nd.snoozes, 1, "progress since the nudge: the snooze stands");
-    assert!(nd.snooze_until > n + 52 * MIN);
+    assert_eq!(nd.snooze_until, e.now_ms + 30 * MIN, "the hold starts when the answer is recorded");
 }
 
 /// #862 item 2: at most `snooze_max` snoozes per agent; past the cap the nudge is a coordinator Stop block naming the agent, and a

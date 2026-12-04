@@ -386,6 +386,70 @@ fn runtime_owner_answers_hold_for_promised_windows_then_reblock() {
     }
 }
 #[test]
+fn issue_430_first_stop_after_a_cli_hold_uses_the_send_time_in_main_and_workspace_sessions() {
+    use ah_engine::agents::{Agent, State, nudge::Nudge};
+    for workspace in [false, true] {
+        let w = World::new(if workspace { "430-workspace" } else { "430-main" });
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        let sent = now - 120_000;
+        let mut st = State::default();
+        let mut parent = Agent { id: "parent".into(), kind: if workspace { "workspace" } else { "main" }.into(), ..Agent::default() };
+        if workspace {
+            parent.parent = parent.id.clone();
+        }
+        st.agents.insert(parent.id.clone(), parent);
+        st.agents.insert("child".into(), Agent { id: "child".into(), parent: "parent".into(), running: true, ..Agent::default() });
+        st.nudges.insert(
+            "child".into(),
+            Nudge { child: "child".into(), child_name: "worker".into(), parent: "parent".into(), sent_at: sent, last_sent: sent, ..Nudge::default() },
+        );
+        let command = || {
+            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+            cmd.env_clear()
+                .env("HOME", &w.home)
+                .env("PATH", std::env::var_os("PATH").unwrap())
+                .env("AH_ENGINE_PLUGIN_ROOT", PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall"))
+                .args(["agents", "nudge", "worker"]);
+            if workspace {
+                cmd.args(["other", "building"]);
+            } else {
+                cmd.args(["snooze", "45", "building"]);
+            }
+            cmd.output().unwrap()
+        };
+        w.write(".anti-hall/agent-tracker/state.json", serde_json::to_value(&st).unwrap());
+        let refused = command();
+        assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("snooze refused"));
+        let ledger = w.home.join(".anti-hall/agent-tracker/nudge-answers.ndjson");
+        assert!(!ledger.exists());
+        st.agents.get_mut("child").unwrap().progress = 1;
+        w.write(".anti-hall/agent-tracker/state.json", serde_json::to_value(&st).unwrap());
+        let accepted = command();
+        assert!(accepted.status.success(), "{}", String::from_utf8_lossy(&accepted.stderr));
+        let row: Value = serde_json::from_str(&std::fs::read_to_string(ledger).unwrap()).unwrap();
+        assert_eq!(row["child"], "child");
+        let ts = row["ts"].as_u64().unwrap();
+        w.oversized_tracker();
+        w.write(
+            ".anti-hall/agent-tracker/runtime-escalations.json",
+            json!({"rows":[{"session":"parent","child":"child","name":"worker","block":true,"reminders":3,"last_sent":sent}]}),
+        );
+        let env = [("DEVSWARM_REPO_ID", "repo"), ("DEVSWARM_BUILDER_ID", "workspace"), ("DEVSWARM_SOURCE_BRANCH", "feat/x")];
+        w.fixture("ah.clock.now=function(){return JSON.parse(ah.fs.readText(ah.env.get(ah.cfg('env.home'))+'/clock.json'));};");
+        let duration = (if workspace { 30 } else { 45 }) * 60_000;
+        for (offset, blocked) in [(1, false), (duration - 1, false), (duration, true)] {
+            w.write("clock.json", json!(ts + offset));
+            let verdict = w.stop_env(if workspace { &env } else { &[] });
+            if blocked {
+                assert!(verdict.contains("decision\\\":\\\"block"), "{verdict}");
+            } else {
+                assert!(verdict.contains("Allow"), "{verdict}");
+            }
+        }
+    }
+}
+
+#[test]
 fn ancestor_routed_runtime_answers_release_or_hold_then_reblock() {
     for (answer, minutes, age, blocked) in [
         ("stop", 0, 1000, false),

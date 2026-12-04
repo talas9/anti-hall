@@ -1073,10 +1073,10 @@ fn publish_escalations(env: &Env, st: &State) {
     let rows: Vec<Value> = st
         .nudges
         .values()
-        .filter(|n| n.runtime_escalated || rt_blocking(n, now) || hard_blocking(st, n, now))
+        .filter(|n| (n.runtime_escalated && n.snooze_until <= now) || rt_blocking(n, now) || hard_blocking(st, n, now))
         .map(|n| {
             let hard = hard_blocking(st, n, now);
-            json!({"session": n.parent, "child": n.child, "name": n.child_name, "dur_ms": n.ev_dur_ms + now.saturating_sub(n.sent_at), "reminders": n.reminders, "block": rt_blocking(n, now) || hard, "hard": hard})
+            json!({"session": n.parent, "child": n.child, "name": n.child_name, "last_sent": n.last_sent, "dur_ms": n.ev_dur_ms + now.saturating_sub(n.sent_at), "reminders": n.reminders, "block": rt_blocking(n, now) || hard, "hard": hard})
         })
         .collect();
     let path = env.dir().join(defaults::raw("agent_nudge.runtime_escalation").str_field("file"));
@@ -1164,6 +1164,9 @@ fn follow_nudges(env: &Env, st: &mut State) {
         if runtime && !env.switch("agent_nudge.runtime_setting") {
             close(env, st, &id, out("acted_progress")); // the steps were switched off: an open runtime nudge is dropped, not reminded as an unhealthy one
             continue;
+        }
+        if n.snooze_until > 0 && n.snooze_until <= now && n.snoozes >= lim("snoozes_escalate") {
+            escalate_now(env, st, &mut n, defaults::text("agent_nudge.why_snoozed"));
         }
         if runtime {
             rt_follow(env, st, &a, &mut n);
@@ -1316,6 +1319,27 @@ fn dead_notices(env: &Env, st: &mut State) {
     }
 }
 
+fn answer_key<'a>(st: &'a State, child: &str) -> Option<&'a str> {
+    st.nudges
+        .get_key_value(child)
+        .or_else(|| st.nudges.iter().find(|(_, n)| !n.ref_id.is_empty() && n.ref_id.eq_ignore_ascii_case(child)))
+        .or_else(|| st.nudges.iter().find(|(_, n)| n.child_name == child))
+        .map(|(key, _)| key.as_str())
+}
+
+fn refusal_text(n: &Nudge, msg_key: &str) -> String {
+    defaults::render(
+        msg_key,
+        &[
+            ("kind", &n.child_kind),
+            ("name", &n.child_name),
+            ("child", &n.child),
+            ("cmd", &defaults::text("agent_nudge.cmd")),
+            ("max", &budget_num("snooze_max")),
+        ],
+    )
+}
+
 /// The answers the verb appended since the last tick.
 fn take_answers(env: &Env, st: &mut State) {
     let Ok(t) = std::fs::read_to_string(env.dir().join(defaults::raw("agent_nudge.paths").str_field("answers"))) else { return };
@@ -1325,22 +1349,24 @@ fn take_answers(env: &Env, st: &mut State) {
         st.nudge_answer_lines += 1;
         let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
         let child = v["child"].as_str().unwrap_or("");
-        let key = st
-            .nudges
-            .keys()
-            .find(|k| *k == child)
-            .cloned()
-            .or_else(|| st.nudges.iter().find(|(_, n)| !n.ref_id.is_empty() && n.ref_id.eq_ignore_ascii_case(child)).map(|(k, _)| k.clone()))
-            .or_else(|| st.nudges.iter().find(|(_, n)| n.child_name == child).map(|(k, _)| k.clone()));
-        let Some(key) = key else { continue };
+        let Some(key) = answer_key(st, child).map(str::to_owned) else { continue };
+        if v["nudge_at"].as_u64().is_some_and(|at| at != st.nudges[&key].sent_at || v["session"].as_str() != Some(st.nudges[&key].parent.as_str())) {
+            continue; // the child has a different nudge now
+        }
         let (class, text) = (v["answer"].as_str().unwrap_or("").to_string(), v["text"].as_str().unwrap_or("").to_string());
-        record(env, st, &key, class, text, v["min"].as_u64().unwrap_or(0), src("verb"));
+        let at = v["ts"].as_u64().filter(|at| *at > 0 && *at <= env.now_ms).unwrap_or(env.now_ms);
+        record(env, st, &key, class, text, HoldRequest { at, minutes: v["min"].as_u64().unwrap_or(0) }, src("verb"));
     }
+}
+
+struct HoldRequest {
+    at: u64,
+    minutes: u64,
 }
 
 /// Take one answer for the nudge about `key`: `class` is an answer word, or the prose word (classified by the nudgeReply judge, no
 /// verdict = no answer). `source` says where it came from (verb, tool, prose).
-fn record(env: &Env, st: &mut State, key: &str, mut class: String, text: String, asked_min: u64, source: &str) {
+fn record(env: &Env, st: &mut State, key: &str, mut class: String, text: String, hold: HoldRequest, source: &str) {
     let now = env.now_ms;
     let Some(mut n) = st.nudges.get(key).cloned() else { return };
     let key = key.to_string();
@@ -1378,14 +1404,17 @@ fn record(env: &Env, st: &mut State, key: &str, mut class: String, text: String,
         crate::metrics::bump("agent_nudge_snooze_refused", &[("why", why)]);
         n.reason.clone_from(&text);
         n.answer_class.clear();
-        let cmd = defaults::text("agent_nudge.cmd");
-        let said = defaults::render(
-            msg_key,
-            &[("kind", &n.child_kind), ("name", &n.child_name), ("child", &n.child), ("cmd", &cmd), ("max", &budget_num("snooze_max"))],
-        );
         if live(st, &n.parent) {
-            let to = n.parent.clone();
-            n.path = send_to(env, &to, &n, said);
+            let refusal = Reminder {
+                id: format!("{}-{}", n.id, n.reminders),
+                ts: now,
+                signal: word("signal").into(),
+                agent: n.child.clone(),
+                text: refusal_text(&n, msg_key),
+            };
+            if SessionQueue.deliver(env, &n.parent, &refusal).is_err() {
+                delivery_failed("queue");
+            }
         }
         emit(env, word("ev_answered"), &n);
         st.nudges.insert(key, n);
@@ -1417,7 +1446,7 @@ fn record(env: &Env, st: &mut State, key: &str, mut class: String, text: String,
         } else if runtime {
             n.reason.clear(); // a stale reason from an earlier message must not stand in for the one this extension did not give
         }
-        let asked = Some(asked_min).filter(|m| *m > 0 && class == ans("snooze")).unwrap_or(lim("snooze_default_min"));
+        let asked = Some(hold.minutes).filter(|m| *m > 0 && class == ans("snooze")).unwrap_or(lim("snooze_default_min"));
         let mut min = asked.clamp(lim("snooze_min_min"), lim("snooze_max_min"));
         if runtime {
             n.rt_acked = n.rt_level; // the agent moves on to the next step, never back to zero
@@ -1444,7 +1473,7 @@ fn record(env: &Env, st: &mut State, key: &str, mut class: String, text: String,
         n.snoozes += 1;
         (n.prog_mark, n.commit_mark) = (a.progress, a.commits); // the next snooze needs progress after this one
         *st.nudge_snooze_total.entry(n.child.clone()).or_default() += 1;
-        n.snooze_until = now + min * super::fmtn("ms_per_s") * 60;
+        n.snooze_until = hold.at + min * super::fmtn("ms_per_s") * 60;
         if env.switch("agent_nudge.snooze_setting") && !n.trigger.is_empty() {
             let s = st.nudge_snooze.entry(snooze_key(&n.child, &n.trigger)).or_default();
             (s.until, s.snoozes, s.min, s.held) = (n.snooze_until, n.snoozes, min, 0);
@@ -1452,9 +1481,6 @@ fn record(env: &Env, st: &mut State, key: &str, mut class: String, text: String,
         n.last_sent = now;
         n.answer_class.clear(); // a snooze ends in a reminder, not a verification
         n.outcome = out("snoozed").into();
-        if n.snoozes >= lim("snoozes_escalate") {
-            escalate_now(env, st, &mut n, defaults::text("agent_nudge.why_snoozed"));
-        }
     }
     emit(env, word("ev_answered"), &n);
     st.nudges.insert(key, n);
@@ -1628,7 +1654,7 @@ fn take_turns(env: &Env, st: &mut State) {
             if class == ans("prose") {
                 budget -= 1;
             }
-            record(env, st, &id, class, super::cap(&text, lim("reason_cap")), min, src("ref"));
+            record(env, st, &id, class, super::cap(&text, lim("reason_cap")), HoldRequest { at: env.now_ms, minutes: min }, src("ref"));
             continue;
         }
         let tool = new
@@ -1636,7 +1662,7 @@ fn take_turns(env: &Env, st: &mut State) {
             .filter(|t| t.1 == defaults::text("agent_nudge.match_tool_kind"))
             .find_map(|t| tool_answer(&n, &t.2).map(|c| (c, t.2.replace('\t', " "))));
         if let Some((class, text)) = tool {
-            record(env, st, &id, class.into(), super::cap(&text, lim("reason_cap")), 0, src("tool"));
+            record(env, st, &id, class.into(), super::cap(&text, lim("reason_cap")), HoldRequest { at: env.now_ms, minutes: 0 }, src("tool"));
             continue;
         }
         // a reply that does not name the child still counts when this parent has just this one nudge open
@@ -1647,7 +1673,7 @@ fn take_turns(env: &Env, st: &mut State) {
         });
         if let Some(t) = prose.filter(|_| budget > 0) {
             budget -= 1;
-            record(env, st, &id, ans("prose").into(), super::cap(&t.2, lim("reason_cap")), 0, src("prose"));
+            record(env, st, &id, ans("prose").into(), super::cap(&t.2, lim("reason_cap")), HoldRequest { at: env.now_ms, minutes: 0 }, src("prose"));
         }
     }
 }
@@ -1770,6 +1796,21 @@ pub fn run_answer(p: &Parsed) -> i32 {
         }
     }
     let mut row = json!({"ts": env.now_ms, "child": child, "answer": answer, "text": super::cap(&text, lim("reason_cap")), "min": min});
+    if answer == ans("snooze") || answer == ans("other") {
+        let st = super::load_state(&env);
+        if let Some(key) = answer_key(&st, child) {
+            let n = &st.nudges[key];
+            let a = st.agents.get(key).cloned().unwrap_or_default();
+            let refused = if over_hard(&a) { Some("msg.agent_nudge_snooze_hard") } else { snooze_refusal(&st, n, &a, env.now_ms).map(|(_, msg)| msg) };
+            if let Some(msg) = refused {
+                eprintln!("{}", refusal_text(n, msg));
+                return 1;
+            }
+            row["child"] = json!(key);
+            row["session"] = json!(n.parent);
+            row["nudge_at"] = json!(n.sent_at);
+        }
+    }
     if !note.is_empty() {
         row["asked"] = json!(asked);
         row["clamped"] = json!(true);

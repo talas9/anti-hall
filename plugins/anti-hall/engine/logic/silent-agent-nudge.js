@@ -203,7 +203,7 @@ function snRuntimeRead(path, budget) {
   return raw;
 }
 
-// Publisher rows have no timestamp. A kernel lock serializes the entire read/merge/write:
+// Older publisher rows have no timestamp. A kernel lock serializes the entire read/merge/write:
 // no stale-lock takeover can let a delayed writer publish after its successor. Re-read the
 // publisher under the lock as well: an old caller must not prune a newer escalation's anchor.
 // Missing/expired anchors start now; unavailable locks/inputs/writes yield no release.
@@ -279,6 +279,9 @@ function snRuntimeFirstSeen(home, rows, now, state) {
         if (snNum(ls) && ls > floor && ls <= now && (!valid || ls > prior.at)) at = ls;
         provisional = ls === null;
       }
+      // Current publishers stamp the send in the row itself. It remains authoritative when the
+      // tracker is too large to read, including an answer before this session's first Stop.
+      if (snNum(r.last_sent) && r.last_sent > 0 && r.last_sent <= now) { at = r.last_sent; provisional = false; }
       // Invalid future clocks are missing, not a lower bound to preserve indefinitely.
       seen[key] = { at: at, reminders: reminders, block: r.block === true, prev: prev };
       if (provisional) {
@@ -317,6 +320,7 @@ function snRuntimeEvidence(p, home, budget, rows) {
   if (answers !== null) answers.forEach(function (line) {
     var a; try { a = JSON.parse(line); } catch (e) { return; }
     if (!a || typeof a.child !== 'string' || !snNum(a.ts) || [words.stop, words.acted, words.msg, words.snooze, words.other].indexOf(a.answer) < 0) return;
+    if (typeof a.session === 'string' && a.session !== p.session_id) return;
     var key = a.child;
     if (!nudges[key] && !(state.agents && state.agents[key])) {
       var refs = Object.keys(nudges).filter(function (id) { var n = nudges[id]; return n && typeof n.ref_id === 'string' && n.ref_id && n.ref_id.toLowerCase() === a.child.toLowerCase(); });
@@ -332,7 +336,7 @@ function snRuntimeEvidence(p, home, budget, rows) {
       if (matches.length === 1) key = matches[0];
     }
     var n = nudges[key], agent = state.agents && state.agents[key];
-    var owner = n && n.parent || agent && agent.parent;
+    var owner = n && n.parent || a.session || agent && agent.parent;
     if (owner && owner !== p.session_id) return;
     if (!answersByChild[key] || a.ts >= answersByChild[key].ts) answersByChild[key] = a;
   });
@@ -375,7 +379,10 @@ function snRuntimeVerdict(child, name, session, evidence, blockRow, hardRow) {
   // Never subtract clock skew: that admits an answer from before this escalation.
   // Unknown candidate clocks also start now; stored anchors have a bounded future allowance.
   if (evidence.firstSeen) since = snNum(firstSeen) ? Math.max(since, firstSeen) : evidence.now;
-  else if (since === 0) since = evidence.now;
+  else if (since === 0) {
+    var bound = evidence.answers[child];
+    since = bound && bound.session === session && snNum(bound.nudge_at) && bound.nudge_at > 0 ? bound.nudge_at : evidence.now;
+  }
   var answer = evidence.answers[child];
   var ttl = ah.cfgLive('silent_nudge.rt_repair').ttl_ms;
   if ((!evidence.firstSeen || snNum(firstSeen)) && answer && answer.ts > 0 && answer.ts >= since && answer.ts <= evidence.now) {
