@@ -1319,12 +1319,12 @@ fn dead_notices(env: &Env, st: &mut State) {
     }
 }
 
-fn answer_key<'a>(st: &'a State, child: &str) -> Option<&'a str> {
+fn answer_key<'a>(st: &'a State, child: &str) -> Option<(&'a str, &'a Nudge)> {
     st.nudges
         .get_key_value(child)
         .or_else(|| st.nudges.iter().find(|(_, n)| !n.ref_id.is_empty() && n.ref_id.eq_ignore_ascii_case(child)))
         .or_else(|| st.nudges.iter().find(|(_, n)| n.child_name == child))
-        .map(|(key, _)| key.as_str())
+        .map(|(key, n)| (key.as_str(), n))
 }
 
 fn refusal_text(n: &Nudge, msg_key: &str) -> String {
@@ -1349,10 +1349,11 @@ fn take_answers(env: &Env, st: &mut State) {
         st.nudge_answer_lines += 1;
         let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
         let child = v["child"].as_str().unwrap_or("");
-        let Some(key) = answer_key(st, child).map(str::to_owned) else { continue };
-        if v["nudge_at"].as_u64().is_some_and(|at| at != st.nudges[&key].sent_at || v["session"].as_str() != Some(st.nudges[&key].parent.as_str())) {
+        let Some((key, n)) = answer_key(st, child) else { continue };
+        if v["nudge_at"].as_u64().is_some_and(|at| at != n.sent_at || v["session"].as_str() != Some(n.parent.as_str())) {
             continue; // the child has a different nudge now
         }
+        let key = key.to_owned();
         let (class, text) = (v["answer"].as_str().unwrap_or("").to_string(), v["text"].as_str().unwrap_or("").to_string());
         let at = v["ts"].as_u64().filter(|at| *at > 0 && *at <= env.now_ms).unwrap_or(env.now_ms);
         record(env, st, &key, class, text, HoldRequest { at, minutes: v["min"].as_u64().unwrap_or(0) }, src("verb"));
@@ -1798,8 +1799,7 @@ pub fn run_answer(p: &Parsed) -> i32 {
     let mut row = json!({"ts": env.now_ms, "child": child, "answer": answer, "text": super::cap(&text, lim("reason_cap")), "min": min});
     if answer == ans("snooze") || answer == ans("other") {
         let st = super::load_state(&env);
-        if let Some(key) = answer_key(&st, child) {
-            let n = &st.nudges[key];
+        if let Some((key, n)) = answer_key(&st, child) {
             let a = st.agents.get(key).cloned().unwrap_or_default();
             let refused = if over_hard(&a) { Some("msg.agent_nudge_snooze_hard") } else { snooze_refusal(&st, n, &a, env.now_ms).map(|(_, msg)| msg) };
             if let Some(msg) = refused {
