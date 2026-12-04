@@ -97,7 +97,6 @@ impl Source {
 
 #[derive(Default, Serialize)]
 struct Sample {
-    severity: &'static str,
     count: u64,
     latest_ms: u64,
     sample: String,
@@ -113,7 +112,8 @@ struct SourceCounts {
 #[derive(Default, Serialize)]
 pub struct Report {
     window_ms: u64,
-    kinds: BTreeMap<String, Sample>,
+    /// Kind, then severity: the same kind can carry different severities in a mixed log and a failure-only log.
+    kinds: BTreeMap<String, BTreeMap<&'static str, Sample>>,
     noise: u64,
     sources: BTreeMap<String, SourceCounts>,
     read_errors: BTreeMap<String, String>,
@@ -123,13 +123,13 @@ impl Report {
     /// Severity-ordered text, with one combined noise count.
     pub fn human(&self) -> String {
         let mut lines = Vec::new();
-        let mut rows: Vec<_> = self.kinds.iter().collect();
+        let mut rows: Vec<_> = self.kinds.iter().flat_map(|(kind, levels)| levels.iter().map(move |(level, row)| (kind, *level, row))).collect();
         let order = defaults::list("diagnostics.errors_severity_order");
-        rows.sort_by_key(|(_, row)| (order.iter().position(|&level| level == row.severity).unwrap_or(order.len()), row.severity));
-        for (kind, row) in rows {
+        rows.sort_by_key(|&(_, level, _)| (order.iter().position(|&l| l == level).unwrap_or(order.len()), level));
+        for (kind, level, row) in rows {
             lines.push(defaults::render(
                 "diagnostics.errors_row",
-                &[("severity", &row.severity), ("kind", kind), ("count", &row.count), ("latest_ms", &row.latest_ms), ("sample", &row.sample)],
+                &[("severity", &level), ("kind", kind), ("count", &row.count), ("latest_ms", &row.latest_ms), ("sample", &row.sample)],
             ));
         }
         lines.push(defaults::render("diagnostics.errors_noise", &[("severity", &severity("noise")), ("count", &self.noise)]));
@@ -163,10 +163,7 @@ impl Report {
                         self.noise += 1;
                         continue;
                     }
-                    // The same kind can have different severity in a mixed log and a failure-only log.
-                    let key = if self.kinds.get(kind.as_ref()).is_some_and(|row| row.severity != level) { format!("{file}/{kind}") } else { kind.into_owned() };
-                    let row = self.kinds.entry(key).or_default();
-                    row.severity = level;
+                    let row = self.kinds.entry(kind.into_owned()).or_default().entry(level).or_default();
                     row.count += 1;
                     if ts >= row.latest_ms {
                         row.latest_ms = ts;
@@ -231,7 +228,7 @@ pub fn run(dir: &Path, window_ms: u64, now: u64) -> Result<Report, String> {
             }
         }
     }
-    for row in report.kinds.values_mut() {
+    for row in report.kinds.values_mut().flat_map(BTreeMap::values_mut) {
         row.sample = health::scrub(&row.sample);
     }
     Ok(report)
@@ -241,6 +238,25 @@ pub fn run(dir: &Path, window_ms: u64, now: u64) -> Result<Report, String> {
 mod tests {
     use super::*;
 
+    /// The one severity row a kind has.
+    fn only<'a>(report: &'a Report, kind: &str) -> &'a Sample {
+        let levels = &report.kinds[kind];
+        assert_eq!(levels.len(), 1, "{kind}");
+        levels.values().next().unwrap()
+    }
+
+    #[test]
+    fn one_kind_keeps_a_row_per_severity() {
+        let dir = crate::db::TempDir::new("kind-per-severity");
+        std::fs::write(dir.0.join("ah-engine.log"), "9000\tengine_timed\tc\tmixed\n").unwrap();
+        std::fs::write(dir.0.join("launcher.log"), "9000 engine_timed failure-only\n9001 engine_timed again\n").unwrap();
+        let report = run(&dir.0, 1000, 10000).unwrap();
+        let levels = &report.kinds["engine_timed"];
+        assert_eq!((levels["unclassified"].count, levels["error"].count), (1, 2));
+        let text = report.human();
+        assert!(text.contains("error engine_timed: 2") && text.contains("unclassified engine_timed: 1"), "{text}");
+    }
+
     macro_rules! engine_kind {
         ($($kind:ident => $level:literal),+ $(,)?) => {$(
             #[test]
@@ -249,8 +265,7 @@ mod tests {
                 let kind = stringify!($kind);
                 std::fs::write(dir.0.join("ah-engine.log"), format!("9000\t{kind}\tcode\tdetail\n")).unwrap();
                 let report = run(&dir.0, 1000, 10000).unwrap();
-                assert_eq!(report.kinds[kind].severity, $level);
-                assert_eq!(report.kinds[kind].count, 1);
+                assert_eq!(report.kinds[kind][$level].count, 1);
             }
         )+};
     }
@@ -269,8 +284,7 @@ mod tests {
         std::fs::write(dir.0.join("launcher.log"), lines).unwrap();
         let report = run(&dir.0, 1000, 10000).unwrap();
         for kind in kinds {
-            assert_eq!(report.kinds[kind].severity, "error");
-            assert_eq!(report.kinds[kind].count, 1);
+            assert_eq!(report.kinds[kind]["error"].count, 1);
         }
     }
 
@@ -280,8 +294,8 @@ mod tests {
         std::fs::write(dir.0.join("ah-engine.log"), "9000\tschedule\tc\tjob\n9000\tfuture_kind\tc\tfirst\n9999\tfuture_kind\tc\tsecond\n").unwrap();
         let report = run(&dir.0, 1000, 10000).unwrap();
         assert_eq!(report.kinds.len(), 1);
-        let row = &report.kinds["future_kind"];
-        assert_eq!((row.severity, row.count), ("unclassified", 2));
+        let row = &report.kinds["future_kind"]["unclassified"];
+        assert_eq!(row.count, 2);
         assert!(row.sample.ends_with("second"));
         assert!(report.human().contains("unclassified future_kind: 2"));
     }
@@ -289,7 +303,7 @@ mod tests {
     #[test]
     fn text_includes_a_severity_outside_the_preferred_order() {
         let mut report = Report::default();
-        report.kinds.insert("custom_kind".into(), Sample { severity: "notice", count: 1, ..Default::default() });
+        report.kinds.entry("custom_kind".into()).or_default().insert("notice", Sample { count: 1, ..Default::default() });
         assert!(report.human().contains("notice custom_kind: 1"));
     }
 
@@ -335,12 +349,12 @@ mod tests {
             "devswarm.workspace.list.failed",
             "unit.stderr.log",
         ] {
-            assert_eq!(report.kinds[kind].count, 1, "{kind}");
+            assert_eq!(only(&report, kind).count, 1, "{kind}");
         }
         assert_eq!(report.kinds.len(), 14);
-        assert_eq!(report.kinds["check_cut"].count, 2);
-        assert!(report.kinds["check_cut"].sample.contains("newest"));
-        assert!(report.kinds["devswarm.workspace.list.failed"].sample.contains("poll failed"));
+        assert_eq!(only(&report, "check_cut").count, 2);
+        assert!(only(&report, "check_cut").sample.contains("newest"));
+        assert!(only(&report, "devswarm.workspace.list.failed").sample.contains("poll failed"));
         assert_eq!(report.sources["unit.stderr.log"].undated, 2);
         assert_eq!(report.sources["wrapper.fails"].unparsed, 2);
         assert_eq!(report.sources["ah-engine.log"].unparsed, 1);
