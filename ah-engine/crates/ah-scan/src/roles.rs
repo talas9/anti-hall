@@ -102,9 +102,9 @@ fn owner_level(r: &Row, args: &[String]) -> bool {
 }
 
 fn owner_hint(verb: &str, mut refusal: String) -> String {
-    if defaults::list("roles.afk_hint_verbs").contains(&verb) {
+    if defaults::list("mesh_write.roles_afk_hint_verbs").contains(&verb) {
         refusal.push(' ');
-        refusal.push_str(defaults::text("roles.msg_afk_hint"));
+        refusal.push_str(defaults::text("mesh_write.roles_msg_afk_hint"));
     }
     refusal
 }
