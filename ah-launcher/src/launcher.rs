@@ -94,6 +94,11 @@ impl L {
         }
     }
 
+    fn log_cold_expiry(&self, line: &str) {
+        self.log_line(line);
+        self.diag(line);
+    }
+
     fn diag(&self, line: &str) {
         if !self.test {
             return;
@@ -495,7 +500,7 @@ impl L {
             });
             match r {
                 Run::TimedOut => {
-                    self.diag(&format!(
+                    self.log_cold_expiry(&format!(
                         "cold_guard_gave_up event={} cap_ms={cap} kick_cut=1",
                         self.event
                     ));
@@ -519,7 +524,7 @@ impl L {
             }
             std::thread::sleep(Duration::from_millis(poll));
         }
-        self.diag(&format!(
+        self.log_cold_expiry(&format!(
             "cold_guard_gave_up event={} cap_ms={cap}",
             self.event
         ));

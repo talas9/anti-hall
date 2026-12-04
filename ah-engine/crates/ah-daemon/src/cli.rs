@@ -498,6 +498,25 @@ fn cmd_diag(p: &Parsed) -> i32 {
         emit(p, msg.clone(), json!({"error": msg}));
         return 64;
     }
+    if topic == defaults::text("diagnostics.errors_topic") {
+        use crate::obs::diagverbs::errors;
+        let Some(window) = errors::window(p.rest.get(1..).unwrap_or_default()) else {
+            let usage = defaults::text("diagnostics.errors_usage");
+            emit(p, usage.into(), json!({"error": usage}));
+            return 64;
+        };
+        return match errors::run(&crate::paths::dir(), window, health::now_ms()) {
+            Ok(report) => {
+                if p.json {
+                    println!("{}", json!(report));
+                } else {
+                    println!("{}", report.human());
+                }
+                0
+            }
+            Err(e) => report_result(p, Err(e)),
+        };
+    }
     if topic == defaults::text("diagnostics.burst_dump_topic") {
         let v = crate::burstsym::run(&p.rest[1..]);
         let failed = v.get("error").is_some();

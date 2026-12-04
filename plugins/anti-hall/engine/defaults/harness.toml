@@ -54,6 +54,11 @@ value = "harness/probe-cache.json"
 doc = "One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory."
 value = "harness/events.ndjson"
 
+[harness.event_error_chars]
+doc = "Maximum characters of scrubbed stderr or failure detail kept in a failed harness event."
+value = 512
+min = 1
+
 [harness.events_max_bytes]
 doc = "Size past which the harness events file is rotated before an event is appended."
 value = 1048576

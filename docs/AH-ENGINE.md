@@ -527,6 +527,7 @@ arguments, is in the generated reference.
 | `ah-engine version` | yes | The version this build reports. |
 | `ah-engine ctl <verb> [args]` | no | `ping`, `reload` (also re-reads the config files), `stop`, `status`, `config`, and `profile on [sample\|full] [--for <dur>]` / `profile off` / `profile status`: per-check CPU and allocation spans to a bounded file (`diagnostics.profile*` keys), off by default (one atomic load per call), auto-expiring when switched on at run time. |
 | `ah-engine diag <topic>` | yes | Read-only reports over state the engine already keeps, not feature-gated: `cpu`, `mem`, `threads`, `hooks`, `mesh`, `jev` (from the daemon), `fs` and `locks` (the state directory; they work with the daemon down) and `trace` (the always-on ring of the latest check, duty, stage and hand-back records; also written to `diagnostics.trace_dump_file` when a hard limit trips). The heap-replay `diag heap` stays behind `--features diag`. |
+| `ah-engine diag errors [--since <duration>] [--json]` | yes | Shows counts and latest samples by severity, plus a single noise count. Failure-only logs default to error. Engine lines are classified by kind and code, so a kind that logs both failures and routine events (such as `schedule`: `failed`, `timeout` and `unknown_action` are errors, `skipped` is routine) never hides its failures; a code not configured appears as unclassified. Unrecognized engine kinds appear as unclassified unless configured as routine. A kind seen with two severities keeps one row per severity. Sources include engine, launcher, wrapper failures, defaults, integrity, harness and unit stderr. The window defaults to one hour and accepts days (e.g. `2d`). Undated stderr and unparsed records are counted separately by source across the retained files, and launcher log lines dropped at its hard size (`launcher.drops`, a lifetime count) appear as that source's dropped count. Rotated launcher and harness logs are included while retained. Failed harness calls carry bounded, scrubbed stderr or failure detail. |
 | `ah-engine stop` | no | Drain and exit. |
 | `ah-engine reset` | no | Clear the breaker, crash-loop stop and failure record. |
 | `ah-engine maintain` | no | Size control: move inactive rows to `archive.db`, prune derived bookkeeping, checkpoint and VACUUM; prints a report. |
@@ -1776,7 +1777,8 @@ side of that is wired when a real entry first uses them). Predicates are not att
 **The plan and its telemetry.** For each occurrence the plan applies, in order: the event's mode, its `order`, each entry's
 mode, its `when`, then `max_rules`. Every entry is counted under one outcome: `ran`, `skipped_predicate`, `skipped_max_rules`,
 `skipped_budget`, `shadowed` or `off`. A dispatch that skipped, shadowed or turned anything off, or ran under a non-default
-config, writes one `dispatch_plan` event (with the config hash); the counters are the `dispatch_entries` metric, by event,
+config, writes one `dispatch_plan` event (with the event and the config hash; its code is the most significant outcome, by
+`hooks.plan_event_code_order`, so `diag errors` reports a budget or `max_rules` cut as a warning); the counters are the `dispatch_entries` metric, by event,
 entry and outcome, and `config --json` reports the hash of the user file's hook sections (`hooks_hash`).
 
 **The environment (D76).** A hook runs in its host's environment, not the daemon's. The client forwards the variables on
