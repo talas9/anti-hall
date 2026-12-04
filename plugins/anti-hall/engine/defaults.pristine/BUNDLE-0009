@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	30588	3b69cfc9536d1b2b70f4c4636269795f79676aa0ab542453f306f9272c9d4848
+harness.toml	31237	abe65a8d436418c00f3f75650a806bc242bb3af23acbf2b7394308f66a2ddd41
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -507,6 +507,22 @@ value = "op {op}: a SQLite-backed op cannot run for a script"
 [harness.field_terminal_handle]
 doc = "The uniform identity field (ah.harness.identity) that holds the terminal handle of the caller's mailbox (the Orca terminal a count is read from)."
 value = "terminal_handle"
+
+[harness.field_session_id]
+doc = "The caller's session identity field used to check a session-addressed mailbox."
+value = "session_id"
+
+[harness.own_mailbox_cli]
+doc = "The canonical CLI basename and serving harness name required for a direct check of the caller's mailbox."
+value = "orca"
+
+[harness.mailbox_cli_aliases]
+doc = "Additional CLI basenames subject to the same command guards as own_mailbox_cli. Only the canonical CLI qualifies for the caller's mailbox exception."
+value = ["orca-dev"]
+
+[harness.mailbox_session_prefix]
+doc = "The terminal selector prefix for addressing the caller's mailbox by session ID."
+value = "orca_session_id:"
 
 [harness.err_script_version]
 doc = "A version-gated op a script asked for, whose host version check did not succeed (or is too old): refused. Placeholder: {op}."

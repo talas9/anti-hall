@@ -32,6 +32,7 @@ allow = ["BSL-1.0"]
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+allow-wildcard-paths = true
 
 [advisories]
 # Fail on any RustSec advisory, including unmaintained and yanked crates.
