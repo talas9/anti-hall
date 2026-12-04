@@ -328,6 +328,41 @@ pub fn agent_ancestor_from(pid: u32) -> bool {
     !crate::testkit::isolated() && classify_ancestry_read(pid, &read_hop, &probe).is_agent()
 }
 
+/// The nearest agent-harness ancestor of `pid` as `(pid, start)`: the process an owner-force grant is bound to (the hook client
+/// and the command a Bash tool runs share it; a subagent runs inside it). `None` when the walk finds none or cannot finish (fail
+/// closed: no grant is minted or used without one). An isolated test process reads no real ancestry.
+pub fn agent_anchor_from(pid: u32) -> Option<(u32, u64)> {
+    if crate::testkit::isolated() {
+        return None;
+    }
+    anchor_walk(pid, &|p| read_hop(p).ok(), &probe)
+}
+
+/// [`agent_anchor_from`] over injected lookups: the first ancestor (never `start` itself) that classifies as an agent harness,
+/// with its start time, read the same way and guarded against pid reuse the same way as [`walk_ancestry`].
+pub fn anchor_walk(start: u32, info: &dyn Fn(u32) -> Option<Hop>, probe: &dyn Fn(u32) -> Option<Probe>) -> Option<(u32, u64)> {
+    let mut child = info(start)?;
+    for _ in 0..crate::defaults::num("mesh_identity.agent_ancestor_depth") {
+        let next = child.ppid;
+        if next <= 1 {
+            return None;
+        }
+        let before = info(next)?;
+        if before.start > child.start {
+            return None;
+        }
+        let seen = probe(next)?;
+        if info(next)?.start != before.start {
+            return None;
+        }
+        if matches!(classify_process(&seen), Classification::Agent(_)) {
+            return Some((next, before.start));
+        }
+        child = before;
+    }
+    None
+}
+
 /// The real ancestry walk of this process, whatever the isolation (the live opt-in test asks it directly).
 fn live_agent_ancestor() -> bool {
     classify_ancestry_read(std::process::id(), &read_hop, &probe).is_agent()

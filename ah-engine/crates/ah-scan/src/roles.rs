@@ -247,22 +247,57 @@ pub fn check_agent_owner_lock(verb: &str, args: &[String], h: &RequestHarness, a
     }
 }
 
-/// The command-line gate: `Ok` to run, or the exit status and message to refuse with.
-pub fn gate(verb: &str, args: &[String]) -> Result<(), (i32, String)> {
+/// The command-line gate: `Ok` to run, or the exit status and message to refuse with. The owner-force flag (`owner_force.flag`) is
+/// removed before anything is judged (`mesh --owner-force dump` is the owner-level `dump`, never a verb word of its own); when a role
+/// gate refuses a call that carried it, `consume` asks the daemon for the one-shot grant the PreToolUse guard minted for this exact
+/// call ([`crate::ownerforce`]), and the call runs only with one. The caller runs the verb with the flag removed.
+pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bool) -> Result<(), (i32, String)> {
+    let forced = crate::ownerforce::has_flag(args);
+    let args = crate::ownerforce::strip_flag(args);
     let env = RequestEnv::capture();
     let h = resolve(&env);
     // asked only where the serving harness locks owner verbs (no ancestry walk for anyone else); the process's own environment: the request one drops most markers
     let agent = h.owner_agent_lock && caller_is_agent_with(&RequestEnv::process_has);
+    forced_gate(verb, &args, forced, gate_for(verb, &args, &env, &h, agent), consume)
+}
+
+/// What the gate answers once the role gates answered `judged` for `args` (the flag already removed): a refusal of a forced call
+/// stands aside only for a grant `consume` finds; every refusal names the owner-force path.
+pub fn forced_gate(
+    verb: &str,
+    args: &[String],
+    forced: bool,
+    judged: Result<(), (i32, String)>,
+    consume: &dyn Fn(&str, &[String]) -> bool,
+) -> Result<(), (i32, String)> {
+    match judged {
+        Ok(()) => Ok(()),
+        Err(_) if forced && crate::ownerforce::verb_covered(verb) && consume(verb, args) => Ok(()),
+        Err((code, msg)) => {
+            let key = if forced { "owner_force.msg_no_grant" } else { "owner_force.msg_hint" };
+            Err((code, format!("{msg} {}", force_text(key))))
+        }
+    }
+}
+
+/// An owner-force text with the flag and the window filled in.
+pub fn force_text(key: &str) -> String {
+    let minutes = defaults::num("owner_force.prompt_window_ms") / defaults::num("owner_force.ms_per_minute").max(1);
+    defaults::render(key, &[("flag", &crate::ownerforce::flag()), ("minutes", &minutes)])
+}
+
+/// The role gates for an already resolved caller (the pure core of [`gate`]; tests drive it with a scripted harness).
+pub fn gate_for(verb: &str, args: &[String], env: &RequestEnv, h: &RequestHarness, agent: bool) -> Result<(), (i32, String)> {
     let refuse = |m: String| (defaults::num("roles.refuse_exit") as i32, m);
     // the switch is the setting context.roleGuard; the command line reads it from the environment override only
     if let Some(sw) = defaults::get("roles.sw_guard")
         && let Some(name) = sw.value.get("env").and_then(V::as_str)
         && env.get(name) == Some("0")
         && !(h.require_resolved_lookup && !h.is_primary() && row(verb).is_some_and(|r| owner_level(&r, args)))
-        && !agent_owner_locked(verb, args, &h, agent)
+        && !agent_owner_locked(verb, args, h, agent)
     {
         return Ok(());
     }
-    check_for(role_for(&env, &h), verb, args, &env, &h).map_err(refuse)?;
-    check_agent_owner_lock(verb, args, &h, agent).map_err(refuse)
+    check_for(role_for(env, h), verb, args, env, h).map_err(refuse)?;
+    check_agent_owner_lock(verb, args, h, agent).map_err(refuse)
 }

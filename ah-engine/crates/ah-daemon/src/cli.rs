@@ -253,13 +253,23 @@ pub fn run(args: &[String]) -> i32 {
         return 64;
     }
     // role gate (owner feature 22), on the words as typed (`--json` in place: mesh parses the whole line); the hook path is every role's plumbing and stays out of it
-    if !hook && let Err((code, msg)) = crate::roles::gate(&p.command, &p.raw) {
-        if p.json {
-            println!("{}", json!({"error": msg}));
-        } else {
-            eprintln!("{msg}");
+    // owner force: a refused call that carries the flag runs only with the one-shot grant the daemon minted for it; the verb then
+    // runs with the flag removed (no daemon, no grant: the refusal stands)
+    if !hook {
+        let consume = |verb: &str, args: &[String]| {
+            let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+            client::ctl(&crate::ownerforce::ctl_request(verb, args, &cwd)).is_some_and(|r| r.trim() == defaults::text("owner_force.reply_ok"))
+        };
+        if let Err((code, msg)) = crate::roles::gate(&p.command, &p.raw, &consume) {
+            if p.json {
+                println!("{}", json!({"error": msg}));
+            } else {
+                eprintln!("{msg}");
+            }
+            return code;
         }
-        return code;
+        p.raw = crate::ownerforce::strip_flag(&p.raw);
+        p.rest = crate::ownerforce::strip_flag(&p.rest);
     }
     // a read-only command (or form) writes nothing, not even the telemetry its in-process checks would leave in the state directory
     if read_only_form(info, &p.rest) {

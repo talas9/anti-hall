@@ -894,7 +894,7 @@ value = "update.js runs migrations and the main session must judge the result."
 
 [model_routing.msg_update_instead]
 doc = "Update-in-session block advice."
-value = "run `ah-engine update ...` directly in the main session."
+value = "ask the owner; once they ask for the update in chat, run `ah-engine update ... --owner-force` in the main session yourself (or the owner runs `ah-engine update` from a plain terminal)."
 
 [model_routing.msg_handover_what]
 doc = "Handover-delegation advisory headline."

@@ -177,3 +177,167 @@ value = { roles_head = "Roles", verbs_head = "Verbs", guards_head = "Guards", se
 [metric.role_note_emitted]
 doc = "Role notes sent, by form (emitted_short: the one-line note; emitted_full: the full note with the verb list)."
 value = { kind = "counter", unit = "notes", labels = ["form"] }
+
+# Owner force (owner order 2026-12-05): an engine refusal never locks the owner out of a request they made in chat. A typed prompt
+# is the session's consent; the PreToolUse engine-role-guard mints a one-shot grant for the exact forced call; the command line
+# consumes it from the daemon. Mechanism: ah-engine crates/ah-scan/src/ownerforce.rs.
+
+[owner_force.sw_main]
+doc = "Switch context.ownerForce (default on): a refused engine call that carries owner_force.flag runs once when the owner typed a prompt in that session within owner_force.prompt_window_ms (the PreToolUse guard mints a one-shot grant, the command line uses it). Off: every role refusal stands. No environment override: a variable an agent sets cannot turn it on."
+value = { section = "context", key = "ownerForce", env = "", option = "", default = true }
+
+[owner_force.flag]
+doc = "The flag an agent adds to an engine call the owner asked for in chat (after the verb). Distinct from every verb's own flags (`register-primary --force`, `handovers --force`); it is removed before the call is judged or run."
+value = "--owner-force"
+
+[owner_force.prompt_window_ms]
+doc = "How long a typed prompt of a session counts as the owner's consent for a forced call of that session (ms)."
+value = 600000
+min = 1000
+max = 86400000
+
+[owner_force.grant_ttl_ms]
+doc = "How long a minted grant waits for the command line to use it (ms); it is used once."
+value = 60000
+min = 1000
+max = 3600000
+
+[owner_force.require_prompt_mention]
+doc = "Strict mode: 1 = the typed prompt must name the verb as a word (`update`, `config`) for a grant; 0 (the default) = any typed prompt of the session within the window."
+value = 0
+min = 0
+max = 1
+
+[owner_force.verbs]
+doc = "The engine verbs owner force may cover; owner_force.verbs_all means every verb (the default, owner 2026-12-05: the owner can ask anything)."
+value = ["*"]
+
+[owner_force.verbs_all]
+doc = "The owner_force.verbs entry that means every verb."
+value = "*"
+
+[owner_force.prompt_events]
+doc = "The hook events whose prompt is the owner typing (a notice turn of notice_turn.kinds is not); the PreToolUse guard also refuses an agent's `ah-engine hook` call naming one (forged consent)."
+value = ["UserPromptSubmit"]
+
+[owner_force.hook_verb]
+doc = "The engine verb that feeds a hook event to the engine (refused from an agent's Bash call when it names a prompt event)."
+value = "hook"
+
+[owner_force.prompt_keep_chars]
+doc = "How much of a typed prompt the daemon keeps for strict mode (characters)."
+value = 4000
+min = 64
+max = 100000
+
+[owner_force.max_sessions]
+doc = "Sessions whose consent the daemon holds at once (the oldest leaves first)."
+value = 256
+min = 1
+max = 100000
+
+[owner_force.max_grants]
+doc = "Unused grants the daemon holds at once (the oldest leaves first)."
+value = 64
+min = 1
+max = 10000
+
+[owner_force.ms_per_minute]
+doc = "Milliseconds in a minute (the window shown in the hint)."
+value = 60000
+
+[owner_force.ctl_verb]
+doc = "The daemon control verb the command line sends to use its grant (`CTL <verb> <json>`)."
+value = "owner-force"
+
+[owner_force.reply_ok]
+doc = "The daemon's answer when a grant was used."
+value = "granted"
+
+[owner_force.reply_no]
+doc = "The daemon's answer when no grant matched."
+value = "refused"
+
+[owner_force.log_kind]
+doc = "The engine-log kind of every owner-force line."
+value = "owner_force"
+
+[owner_force.code_minted]
+doc = "The engine-log code (and mailbox notice word) of a grant minted."
+value = "minted"
+
+[owner_force.code_used]
+doc = "The engine-log code (and mailbox notice word) of a grant used."
+value = "used"
+
+[owner_force.code_notice_failed]
+doc = "The engine-log code when the mailbox notice could not be written."
+value = "notice_failed"
+
+[owner_force.notice_to]
+doc = "The mailbox identity (mesh_identity.identities) every grant minted and used is posted to."
+value = "admin"
+
+[owner_force.notice_urgency]
+doc = "The urgency of the mailbox notice."
+value = "normal"
+
+[owner_force.reason_unarmed]
+doc = "Refusal label: not the daemon (an in-process hook or `ah-engine check`)."
+value = "unarmed"
+
+[owner_force.reason_verb]
+doc = "Refusal label: the verb is not in owner_force.verbs."
+value = "verb"
+
+[owner_force.reason_no_prompt]
+doc = "Refusal label: no typed prompt of the session within the window."
+value = "no_prompt"
+
+[owner_force.reason_not_mentioned]
+doc = "Refusal label: strict mode and the prompt does not name the verb."
+value = "not_mentioned"
+
+[owner_force.reason_no_anchor]
+doc = "Refusal label: the agent-harness process of the request could not be found."
+value = "no_anchor"
+
+[owner_force.reason_no_grant]
+doc = "Refusal label: the command line found no grant for its call."
+value = "no_grant"
+
+[owner_force.reason_notice_turn]
+doc = "Refusal label: a prompt event that was a notice turn (a wake, a notification, a teammate), not consent."
+value = "notice_turn"
+
+[owner_force.msg_log]
+doc = "Engine-log detail of an owner-force line. Placeholders: {call} (the verb and arguments as a JSON list), {cwd}, {session}."
+value = "{call} in {cwd} (session {session})"
+
+[owner_force.msg_notice]
+doc = "The owner's mailbox notice of a grant minted or used. Placeholders: {what} (owner_force.code_minted or code_used), {call}, {cwd}, {session}."
+value = "owner force {what}: {call} in {cwd} (session {session})"
+
+[owner_force.msg_hint]
+doc = "Appended to every engine role refusal: the working path. Placeholders: {flag}, {minutes}."
+value = "If the owner asked for this in chat, re-run the same command with {flag} after the verb (one use, within {minutes} min of their message; no `cd` or variables in front of it). Otherwise ask the owner, or the owner runs it from a plain terminal."
+
+[owner_force.msg_no_grant]
+doc = "Appended to a refusal of a forced call that found no grant. Placeholders: {flag}, {minutes}."
+value = "{flag} found no grant: it needs a message the owner typed in this session within {minutes} min, the exact same command from the session's working directory, and a running engine daemon. Ask the owner in chat, then re-run it once; or the owner runs it from a plain terminal."
+
+[owner_force.msg_hook_refused]
+doc = "The refusal of an agent's `ah-engine hook` call that names a prompt event (it would forge the owner's consent)."
+value = "An agent may not feed the engine a prompt event: owner consent comes only from a message the owner types in chat."
+
+[metric.owner_force_minted]
+doc = "Owner-force grants minted (the PreToolUse guard, a typed prompt of the session within the window)."
+value = { kind = "counter", unit = "grants", labels = [] }
+
+[metric.owner_force_used]
+doc = "Owner-force grants used by the command line."
+value = { kind = "counter", unit = "grants", labels = [] }
+
+[metric.owner_force_refused]
+doc = "Owner-force mints or uses refused, by reason (owner_force.reason_*)."
+value = { kind = "counter", unit = "asks", labels = ["reason"] }

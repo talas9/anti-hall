@@ -14,6 +14,7 @@
 //! | `harnessEnvIdentity(field)` | one identity field the serving harness's file takes from the request environment (JSON text, `null` when none): no lookup op, no process |
 //! | `harnessRun(op, argsJson, timeoutMs, bin)` | one READ op of the serving harness through the seam as a lookup caller (the safety table refuses anything else), bounded by the script's timeout, the op's and a config ceiling: `{served, ok, rows, error, absent, ran, raw, status, truncated, killed, harness}`; shares `ah.exec`'s per-call budget |
 //! | `harnessOpIs(op, program, argsJson)` | whether the serving harness's op `op` is exactly the CLI `program` run with those literal args (JSON text `true`/`false`): static, no process |
+//! | `ownerForceMint(session, verb, argsJson, cwd)` | owner force: mint the one-shot grant for this call of the payload's session when its typed-prompt consent holds (`true` = minted); only the armed daemon mints |
 //! | `harnessInWorkspace(path)` | whether `path` lies inside a child workspace of the serving harness: no op lookup |
 use super::host::with_settings;
 use crate::checks::guardkit::ojson::OVal;
@@ -222,6 +223,13 @@ pub fn install<'js>(c: &Ctx<'js>, h: &Object<'js>) -> rquickjs::Result<()> {
         "harnessInWorkspace",
         Function::new(c.clone(), |path: String| -> rquickjs::Result<bool> {
             with_settings(|st| crate::harness::detect::for_request_static_current(&st.env).in_workspace(&path))
+        })?,
+    )?;
+    h.set(
+        "ownerForceMint",
+        Function::new(c.clone(), |session: String, verb: String, args_json: String, cwd: String| -> rquickjs::Result<bool> {
+            let args: Vec<String> = serde_json::from_str(&args_json).unwrap_or_default();
+            Ok(crate::ownerforce::mint(&session, &verb, &args, &cwd))
         })?,
     )?;
     h.set("fileExec", Function::new(c.clone(), |rel: String| -> rquickjs::Result<bool> { Ok(exec_bit(&rel)) })?)?;

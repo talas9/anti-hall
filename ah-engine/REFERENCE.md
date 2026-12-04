@@ -643,7 +643,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `defaults_load.msg_heal_failed` | `defaults {file}: could not add missing {keys}: {err}` |  |  | Event-log detail (and `config heal` output) when missing settings could not be added. Placeholders: {file}, {keys}, {err}. |
 | `defaults_load.msg_heal_held` | `defaults {file}: missing keys {keys}: not written during a deploy hold; the n...` |  |  | Event-log detail when missing settings were not written because a deploy hold (the daemon-down marker) is active: a deploy is replacing the plugin files, and a heal from the binary being replaced would write into the half-synced defaults. Placeholders: {file}, {keys}. |
 | `defaults_load.msg_heal_none` | `nothing to heal: the edited defaults have every setting of the pristine copy` |  |  | Printed by `config heal` when no edited defaults file lacks a setting of the pristine copy. |
-| `defaults_load.msg_heal_skipped` | `defaults {file}: missing keys {keys}: run `ah-engine config heal` to add them` |  |  | Event-log detail when missing settings were not written because the plugin root is a version-controlled checkout. Placeholders: {file}, {keys}. |
+| `defaults_load.msg_heal_skipped` | `defaults {file}: missing keys {keys}: to add them, ask the owner; once they a...` |  |  | Event-log detail when missing settings were not written because the plugin root is a version-controlled checkout. Placeholders: {file}, {keys}. |
 | `defaults_load.msg_lkg_failed` | `could not write the last-known-good defaults: {err}` |  |  | Event-log detail when the last-known-good copy of the defaults could not be written. Placeholder: {err}. |
 | `defaults_load.vcs_markers` | `.git` |  |  | Entries (a directory or a file) that mark a version-controlled checkout: when the plugin root or a directory above it holds one, missing settings are never written into its files automatically (only `ah-engine config heal` writes there). |
 
@@ -2642,7 +2642,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `model_routing.msg_steer_instead` | `spawn {agent}: its tools are fenced to the job and it sets its own model.` |  |  | Role-steer advisory advice. Placeholder: {agent}. |
 | `model_routing.msg_steer_what` | `this brief fits the dedicated role agent {agent}, not {from}.` |  |  | Role-steer advisory headline. Placeholders: {agent}, {from}. |
 | `model_routing.msg_steer_why` | `The shipped role agents carry the right tools and model for this work; a gene...` |  |  | Role-steer advisory reason. |
-| `model_routing.msg_update_instead` | `run `ah-engine update ...` directly in the main session.` |  |  | Update-in-session block advice. |
+| `model_routing.msg_update_instead` | `ask the owner; once they ask for the update in chat, run `ah-engine update .....` |  |  | Update-in-session block advice. |
 | `model_routing.msg_update_what` | `a subagent spawn that runs the anti-hall update is blocked.` |  |  | Update-in-session block headline. |
 | `model_routing.msg_update_why` | `update.js runs migrations and the main session must judge the result.` |  |  | Update-in-session block reason. |
 | `model_routing.negated_commit_re` | `\b(?:do\s+not\|don'?t\|never\|without\|no)\s+(?:\w+\s+){0,3}?(?:git\s+)?(?:commit...` |  |  | Regex (case-insensitive, global) of a negated commit, push or worktree instruction ('never commit', 'do not push'); removed from the brief before commit_phrase_re is tested. |
@@ -6393,6 +6393,45 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `devswarm_role.wake_child_flag` | ` --child` |  |  | The child-mode suffix of the inbox tick command in live-watcher SessionStart instructions. |
 | `devswarm_role.watcher_verb` | `devswarm wake-watch --auto` |  |  | The verbs after the engine binary for the mailbox watcher (the {wverb} part; the {watcher} text is the shell-quoted binary path then these verbs). |
 
+### roles.toml / owner_force
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `owner_force.code_minted` | `minted` |  |  | The engine-log code (and mailbox notice word) of a grant minted. |
+| `owner_force.code_notice_failed` | `notice_failed` |  |  | The engine-log code when the mailbox notice could not be written. |
+| `owner_force.code_used` | `used` |  |  | The engine-log code (and mailbox notice word) of a grant used. |
+| `owner_force.ctl_verb` | `owner-force` |  |  | The daemon control verb the command line sends to use its grant (`CTL <verb> <json>`). |
+| `owner_force.flag` | `--owner-force` |  |  | The flag an agent adds to an engine call the owner asked for in chat (after the verb). Distinct from every verb's own flags (`register-primary --force`, `handovers --force`); it is removed before the call is judged or run. |
+| `owner_force.grant_ttl_ms` | `60000` |  |  | How long a minted grant waits for the command line to use it (ms); it is used once. |
+| `owner_force.hook_verb` | `hook` |  |  | The engine verb that feeds a hook event to the engine (refused from an agent's Bash call when it names a prompt event). |
+| `owner_force.log_kind` | `owner_force` |  |  | The engine-log kind of every owner-force line. |
+| `owner_force.max_grants` | `64` |  |  | Unused grants the daemon holds at once (the oldest leaves first). |
+| `owner_force.max_sessions` | `256` |  |  | Sessions whose consent the daemon holds at once (the oldest leaves first). |
+| `owner_force.ms_per_minute` | `60000` |  |  | Milliseconds in a minute (the window shown in the hint). |
+| `owner_force.msg_hint` | `If the owner asked for this in chat, re-run the same command with {flag} afte...` |  |  | Appended to every engine role refusal: the working path. Placeholders: {flag}, {minutes}. |
+| `owner_force.msg_hook_refused` | `An agent may not feed the engine a prompt event: owner consent comes only fro...` |  |  | The refusal of an agent's `ah-engine hook` call that names a prompt event (it would forge the owner's consent). |
+| `owner_force.msg_log` | `{call} in {cwd} (session {session})` |  |  | Engine-log detail of an owner-force line. Placeholders: {call} (the verb and arguments as a JSON list), {cwd}, {session}. |
+| `owner_force.msg_no_grant` | `{flag} found no grant: it needs a message the owner typed in this session wit...` |  |  | Appended to a refusal of a forced call that found no grant. Placeholders: {flag}, {minutes}. |
+| `owner_force.msg_notice` | `owner force {what}: {call} in {cwd} (session {session})` |  |  | The owner's mailbox notice of a grant minted or used. Placeholders: {what} (owner_force.code_minted or code_used), {call}, {cwd}, {session}. |
+| `owner_force.notice_to` | `admin` |  |  | The mailbox identity (mesh_identity.identities) every grant minted and used is posted to. |
+| `owner_force.notice_urgency` | `normal` |  |  | The urgency of the mailbox notice. |
+| `owner_force.prompt_events` | `UserPromptSubmit` |  |  | The hook events whose prompt is the owner typing (a notice turn of notice_turn.kinds is not); the PreToolUse guard also refuses an agent's `ah-engine hook` call naming one (forged consent). |
+| `owner_force.prompt_keep_chars` | `4000` |  |  | How much of a typed prompt the daemon keeps for strict mode (characters). |
+| `owner_force.prompt_window_ms` | `600000` |  |  | How long a typed prompt of a session counts as the owner's consent for a forced call of that session (ms). |
+| `owner_force.reason_no_anchor` | `no_anchor` |  |  | Refusal label: the agent-harness process of the request could not be found. |
+| `owner_force.reason_no_grant` | `no_grant` |  |  | Refusal label: the command line found no grant for its call. |
+| `owner_force.reason_no_prompt` | `no_prompt` |  |  | Refusal label: no typed prompt of the session within the window. |
+| `owner_force.reason_not_mentioned` | `not_mentioned` |  |  | Refusal label: strict mode and the prompt does not name the verb. |
+| `owner_force.reason_notice_turn` | `notice_turn` |  |  | Refusal label: a prompt event that was a notice turn (a wake, a notification, a teammate), not consent. |
+| `owner_force.reason_unarmed` | `unarmed` |  |  | Refusal label: not the daemon (an in-process hook or `ah-engine check`). |
+| `owner_force.reason_verb` | `verb` |  |  | Refusal label: the verb is not in owner_force.verbs. |
+| `owner_force.reply_no` | `refused` |  |  | The daemon's answer when no grant matched. |
+| `owner_force.reply_ok` | `granted` |  |  | The daemon's answer when a grant was used. |
+| `owner_force.require_prompt_mention` | `0` |  |  | Strict mode: 1 = the typed prompt must name the verb as a word (`update`, `config`) for a grant; 0 (the default) = any typed prompt of the session within the window. |
+| `owner_force.sw_main` | `5 entries` |  |  | Switch context.ownerForce (default on): a refused engine call that carries owner_force.flag runs once when the owner typed a prompt in that session within owner_force.prompt_window_ms (the PreToolUse guard mints a one-shot grant, the command line uses it). Off: every role refusal stands. No environment override: a variable an agent sets cannot turn it on. |
+| `owner_force.verbs` | `*` |  |  | The engine verbs owner force may cover; owner_force.verbs_all means every verb (the default, owner 2026-12-05: the owner can ask anything). |
+| `owner_force.verbs_all` | `*` |  |  | The owner_force.verbs entry that means every verb. |
+
 ### roles.toml / roles
 
 | Key | Default | Env override | Unit | What it is |
@@ -8793,7 +8832,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.roles_guarded_env` | `ANTIHALL_HARNESS, DISABLE_ANTIHALL_*, ORCA_*, ANTIHALL_ROLE_GUARD` |  |  | Variables an engine call under a harness with `owner_agent_lock` may not assign or unset inline (`NAME=x ah-engine ...`, `export`, `env`, `unset`, `env -u`): a name, or a prefix ending in `*`. They steer harness detection, the role lookup and the role guard itself, so an agent that sets them could forge a Primary. |
 | `mesh_write.roles_json_flag` | `--json` |  |  | The output flag the command line strips before the store reader takes its id word; the self-only check strips it the same way. |
 | `mesh_write.roles_msg_afk_hint` | `To end AFK, type `back` as the whole chat prompt. For terminal commands, use ...` |  |  | Owner recovery paths appended to the role refusal of a verb in `roles_afk_hint_verbs`. |
-| `mesh_write.roles_msg_agent_owner_lock` | `{verb} is an owner-level verb: under this harness every agent caller is refus...` |  |  | The refusal of an owner-level engine verb to an agent caller of a harness that locks owner verbs against agents (`[role] owner_agent_lock`, Orca) until a non-spoofable Primary proof exists; {verb} is filled in. The owner runs it from a plain terminal. |
+| `mesh_write.roles_msg_agent_owner_lock` | `{verb} is an owner-level verb: under this harness an agent caller runs it onl...` |  |  | The refusal of an owner-level engine verb to an agent caller of a harness that locks owner verbs against agents (`[role] owner_agent_lock`, Orca) until a non-spoofable Primary proof exists; {verb} is filled in. The owner-force hint (owner_force.msg_hint) is appended: re-run with the flag once the owner asked in chat, or the owner runs it from a plain terminal. |
 | `mesh_write.roles_msg_env_refused` | `refused: this engine call assigns or unsets {name}, which steers harness dete...` |  |  | The refusal of an engine call that assigns or unsets a guarded variable (`roles_guarded_env`); {name} is the variable. |
 | `mesh_write.roles_self_positional` | `1 entries` |  |  | Per self-only engine verb: the mesh words that take a workspace id as a bare word, and its place among the words after the verb (a flag and its value do not count; 0 is the mesh word itself). A workspace child may only name itself there, as for roles.self_flags. `read` is both the store reader's word and a mesh verb; `inbox`, `plan` and `scope` take a subcommand first, so their id is the third word. |
 | `mesh_write.roster_children_args` | `workspace, list, children` |  |  | The hivecontrol arguments roster uses to list the native children (LIST_CHILDREN). |
@@ -9680,7 +9719,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `496 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `497 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
 | `settings_cli.sections` | `24 items` |  |  | The settings sections in display order: key, label, description. |
 
@@ -17222,6 +17261,9 @@ Text lives in `messages.toml` (and `git.toml` for the git check's block messages
 | `devswarm_parent_gate_suppressed` | counter | passes | reason | Parent-gate passes that did not block or dropped a count, by reason (escalated_quiet, drain, guard_held, version_stale, own_send, wake: an engine wake prompt in a child inbox, shared_count: a child count capped by the shared peek-primary count). |
 | `mesh_noise_lookalike_kept` | counter | rows | kind | Rows or lines that start with a system prefix (poke, wake) but carry a mail provenance (an mtype, or a non-Primary sender), so they were counted as unread mail, by kind. |
 | `mesh_unread_position_unknown` | counter | counts | site | Unread counts reported unknown because the saved store read position was past the partition's message count, by site (count_for, union_of, shared_unread). |
+| `owner_force_minted` | counter | grants |  | Owner-force grants minted (the PreToolUse guard, a typed prompt of the session within the window). |
+| `owner_force_refused` | counter | asks | reason | Owner-force mints or uses refused, by reason (owner_force.reason_*). |
+| `owner_force_used` | counter | grants |  | Owner-force grants used by the command line. |
 | `role_note_emitted` | counter | notes | form | Role notes sent, by form (emitted_short: the one-line note; emitted_full: the full note with the verb list). |
 | `lane_test_block` | counter | blocks | label, shared_lock | Suite-scale test runs blocked for a subagent by lane-test-guard, by runner label and whether the runner queues behind the shared build lock (#621). |
 | `lane_test_lockfree_allowed` | counter | calls | label | Suite-scale runs of a lock-free runner allowed because lane_test.sw_lock_bound_only is on, by runner label (#621). |

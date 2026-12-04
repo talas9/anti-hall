@@ -892,7 +892,10 @@ pub fn handle_request_with(req: &[u8], sh: &Shared, cfg: &crate::cfgstore::Snaps
         return (reply, if newer { After::Exit } else { After::Continue });
     }
     if let Some(v) = head.strip_prefix("D ") {
+        // owner force: the grant a check mints is bound to the harness process of this request's sender (the socket peer)
+        crate::ownerforce::set_request_peer(REQUEST_PEER.with(std::cell::Cell::get));
         let reply = dispatch(body, sh, cfg);
+        crate::ownerforce::set_request_peer(None);
         let newer = crate::component_cmp(v.trim(), &sh.own) == std::cmp::Ordering::Greater;
         return (reply, if newer { After::Exit } else { After::Continue });
     }
@@ -908,6 +911,13 @@ pub fn handle_request_with(req: &[u8], sh: &Shared, cfg: &crate::cfgstore::Snaps
     let (verb, args) = ctl.map(|c| c.split_once(' ').unwrap_or((c, ""))).unwrap_or(("", ""));
     if let Some(reply) = ctl.and_then(|_| crate::web::dispatch(verb, args)) {
         return (Reply::Ok(reply), After::Continue);
+    }
+    if ctl.is_some() && verb == defaults::text("owner_force.ctl_verb") {
+        // the command line asks for its grant: the harness process is the socket peer's, never something the request says
+        crate::ownerforce::set_request_peer(REQUEST_PEER.with(std::cell::Cell::get));
+        let answer = crate::ownerforce::ctl_answer(args);
+        crate::ownerforce::set_request_peer(None);
+        return (Reply::Ok(answer.into()), After::Continue);
     }
     match ctl.map(|_| verb) {
         Some("metrics") => (Reply::Ok(sh.metrics_json(args).to_string()), After::Continue),
@@ -1215,6 +1225,42 @@ fn hook(body: &str, env: &crate::reqenv::RequestEnv, sh: &Shared, cfg: &Config) 
 
 /// `D <client-version>\n<meta JSON>\n<payload>`: the built-in checks of one event's dispatch table (D58), under the
 /// same rate limits and telemetry as a hook request. The reply lists each check's answer; the client runs the rest.
+/// Owner force: a typed prompt (an event of `owner_force.prompt_events` whose prompt is no notice turn: not a wake, a task
+/// notification, a teammate or another session's message) is the owner's consent for its session, recorded in daemon memory only.
+fn owner_consent(meta: &crate::dispatch::native::Meta, p: &serde_json::Value) {
+    if !defaults::list("owner_force.prompt_events").contains(&meta.event.as_str()) {
+        return;
+    }
+    let (Some(session), Some(prompt)) = (p.get("session_id").and_then(|v| v.as_str()), p.get("prompt").and_then(|v| v.as_str())) else { return };
+    if crate::dispatch::notice::kind_of(&meta.event, p).is_some() {
+        crate::metrics::bump("owner_force_refused", &[("reason", defaults::text("owner_force.reason_notice_turn"))]);
+        return;
+    }
+    crate::ownerforce::record_prompt(session, prompt);
+}
+
+/// Owner force: post an audit line to the owner's mailbox (`owner_force.notice_to`) in the mesh store of `cwd`'s project, as the
+/// engine. Best effort: the engine log line is already written.
+fn owner_force_notice(cwd: &str, body: &str) {
+    let Some(home) = crate::limits::passwd_home().map(std::path::PathBuf::from) else { return };
+    let env: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let inv = crate::meshw::common::Inv {
+        home: home.clone(),
+        env,
+        cwd: cwd.to_string(),
+        now: crate::health::now_ms() as i64,
+        stdin: None,
+        write_home: home,
+        store_override: None,
+    };
+    let Some(repo_key) = crate::meshw::ident::resolve_context(cwd, true).ok().and_then(|c| c.repo_key) else { return };
+    let Ok(st) = crate::meshw::common::open_store(&inv, &repo_key) else { return };
+    let to = defaults::text("owner_force.notice_to");
+    if let Err(e) = crate::meshw::senders::append_as_engine(&st, Some(to), body, defaults::text("owner_force.notice_urgency"), inv.now) {
+        crate::health::log_event(defaults::text("owner_force.log_kind"), defaults::text("owner_force.code_notice_failed"), &e);
+    }
+}
+
 fn dispatch(body: &str, sh: &Shared, cfg: &Config) -> Reply {
     let started = Instant::now();
     let (meta, raw) = body.split_once('\n').unwrap_or((body, ""));
@@ -1236,6 +1282,7 @@ fn dispatch(body: &str, sh: &Shared, cfg: &Config) -> Reply {
         crate::deadline::client_window(ms);
     }
     crate::deadline::set_event(&meta.event);
+    owner_consent(&meta, &p);
     let session = p.get("session_id").and_then(|v| v.as_str()).unwrap_or("-");
     crate::load::note_request(&meta.event, p.get("session_id").and_then(|v| v.as_str()));
     crate::memdiag::note_payload(&p);
@@ -2730,6 +2777,8 @@ pub fn serve(start_reason: &str) -> i32 {
         let s = sh.clone();
         spawn_service(&sh, "telemetry_flusher", Arc::new(move || telemetry_flusher(s.clone())));
     }
+    // owner force: only this process records consent, mints and consumes grants
+    crate::ownerforce::arm(Some(owner_force_notice));
     accept_loop(&sh, &listener);
     sh.loop_ended.store(true, SeqCst); // the shutdown tail below is bounded by the drain timer, not judged as a stalled loop
     crate::wire::withdraw();
