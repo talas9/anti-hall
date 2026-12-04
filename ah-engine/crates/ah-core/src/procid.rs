@@ -755,4 +755,50 @@ mod tests {
         assert!(std::env::vars_os().all(|(k, _)| k != "CLAUDECODE" && k != "CODEX_THREAD_ID"), "not an env -i child");
         assert!(live_agent_ancestor(), "the real ancestry walk found no agent harness");
     }
+
+    /// Owner force (review P2): the anchor walk over injected hops. The anchor is the nearest ancestor (never the start process
+    /// itself) that classifies as an agent harness, with its start time; a reused pid (a parent that started after its child, or a
+    /// start time that changes between the two reads), a probe that returns nothing, pid 1, and the depth limit all give no anchor.
+    #[test]
+    fn anchor_walk_finds_the_nearest_agent_ancestor_and_fails_closed() {
+        use std::collections::HashMap;
+        crate::defaults::init().unwrap();
+        let hop = |ppid: u32, start: u64| Hop { ppid, start };
+        let shell = || Some(at("/bin/zsh"));
+        let claude = || Some(at("/Users/u/.local/share/claude/versions/2.1.335"));
+        // 300 (the hook client) -> 200 (a shell) -> 100 (claude) -> 1
+        let hops: HashMap<u32, Hop> = HashMap::from([(300, hop(200, 30)), (200, hop(100, 20)), (100, hop(1, 10))]);
+        let info = |p: u32| hops.get(&p).copied();
+        let probe = |p: u32| if p == 100 { claude() } else { shell() };
+        assert_eq!(anchor_walk(300, &info, &probe), Some((100, 10)), "an agent two hops up, with its start time");
+        assert_eq!(anchor_walk(100, &info, &probe), None, "the start process itself never counts, and pid 1 ends the walk");
+        assert_eq!(anchor_walk(999, &info, &probe), None, "the start process cannot be read");
+        // a reused pid: the parent started after its child
+        let reused: HashMap<u32, Hop> = HashMap::from([(300, hop(200, 30)), (200, hop(100, 40)), (100, hop(1, 10))]);
+        assert_eq!(anchor_walk(300, &|p| reused.get(&p).copied(), &probe), None, "a parent younger than its child");
+        // a reused pid between the two reads of one hop (it died and its pid was given to a new process while it was probed)
+        let reads = std::cell::Cell::new(0u32);
+        let racing = |p: u32| {
+            if p == 100 {
+                reads.set(reads.get() + 1);
+                return Some(hop(1, if reads.get() >= 2 { 11 } else { 10 }));
+            }
+            hops.get(&p).copied()
+        };
+        assert_eq!(anchor_walk(300, &racing, &probe), None, "the start time changed between the reads");
+        // a probe that returns nothing for a hop on the way
+        assert_eq!(anchor_walk(300, &info, &|p| if p == 200 { None } else { probe(p) }), None, "an unreadable hop");
+        assert_eq!(anchor_walk(300, &info, &|_| shell()), None, "no agent up to pid 1");
+        // the depth limit: a chain longer than mesh_identity.agent_ancestor_depth with the agent past it
+        let depth = crate::defaults::num("mesh_identity.agent_ancestor_depth") as u32;
+        let top = 1000 + depth + 1;
+        let long: HashMap<u32, Hop> = (1000..=top).map(|p| (p, hop(if p == top { 1 } else { p + 1 }, u64::from(5000 - p)))).collect();
+        let agent_at = |n: u32| move |p: u32| if p == n { claude() } else { shell() };
+        assert_eq!(anchor_walk(1000, &|p| long.get(&p).copied(), &agent_at(top)), None, "the agent lies past the depth limit");
+        assert_eq!(
+            anchor_walk(1000, &|p| long.get(&p).copied(), &agent_at(1000 + depth)),
+            Some((1000 + depth, u64::from(5000 - 1000 - depth))),
+            "the last hop within the limit"
+        );
+    }
 }
