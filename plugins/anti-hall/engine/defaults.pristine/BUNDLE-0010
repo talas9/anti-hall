@@ -1438,7 +1438,7 @@ doc = "Printed (stderr) when the reaper script gave no answer (missing, switched
 value = "anti-hall mcp-reaper: the reaper script gave no answer (see the engine log)"
 |AH-END
 |AH-ENTRY-0
-mem.toml	30007	18a2c99505080dc4e4bbb927c795e315356234d1291865afb1f7de42c17d2926
+mem.toml	30488	58238a593ae1e43a79e64621698ca42f61dd10935e0670136f939ed35684b4e2
 # ah-engine shipped defaults for the memory module (issues #21 and #158). Format: see the header of engine.toml.
 #
 # Every long-lived in-memory holder of the daemon registers with the memory registry (src/mem) under a name and gets a SOFT and a
@@ -1706,6 +1706,24 @@ max = 100
 doc = "Spawn-probe answers the cache keeps at most; past it the least recently used is dropped first."
 value = 64
 min = 1
+
+[mem.lookup_cache_soft_bytes]
+doc = "Estimated bytes of cached workspace rows at which the daemon evicts the least recently used rows."
+value = 262144
+min = 4096
+unit = "bytes"
+
+[mem.lookup_cache_hard_bytes]
+doc = "Estimated bytes above which the daemon refuses to cache a workspace row."
+value = 1048576
+min = 4096
+unit = "bytes"
+
+[mem.lookup_cache_low_water_pct]
+doc = "Percentage of the workspace lookup cache soft limit to retain after eviction."
+value = 80
+min = 1
+max = 100
 
 [mem.hook_sessions_soft_bytes]
 doc = "Estimated bytes of hook session condition counters held before idle counters are evicted down to the low-water mark."

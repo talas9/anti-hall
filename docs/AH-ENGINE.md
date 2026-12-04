@@ -2147,7 +2147,7 @@ The shared JS Stop repeat breaker (`agent_controls.toml`, `stop_reblock.*`) cove
 
 Registered impact identifiers: `price_table`, `savings_method`, `estimate_label`, `measured_label`, `routing_how_counted`, `net_how_counted`, `spenders_how_counted`, `avoided_waste`, `benchmarks_how_counted`, `unlinked_how_counted`, `routing_unknown_status`, `recorded_label`.
 
-Claude and Codex hooks share the daemon workspace lookup cache. `harness.lookup_cache_ttl_ms` in `harness.toml` controls how long a successful row can serve the same session and cwd (default 5000 ms, zero disables reuse between hooks).
+Claude and Codex hooks share the daemon workspace lookup cache. `harness.lookup_cache_ttl_ms` in `harness.toml` controls how long a successful row can serve the same session and cwd (default 5000 ms, maximum 60000 ms, zero disables reuse between hooks). `harness.lookup_cache_max_entries` caps retained rows (default 256, range 1–4096). The daemon evicts the least recently used row first. The memory registry also applies `mem.lookup_cache_soft_bytes`, `mem.lookup_cache_hard_bytes` and `mem.lookup_cache_low_water_pct`.
 
 Additional defaults files: `agent_nudge.toml`, `harness.toml`, `entry_audit.toml`, `io.toml`, `jev_arrival.toml`, `mesh_report.toml`, `post_update.toml`, `routine.toml`, `session_switches.toml`, `web.toml`, `web_graph.toml`, `web_manage.toml`, `web_ops.toml`, `web_tel.toml`, `webapi.toml`.
 

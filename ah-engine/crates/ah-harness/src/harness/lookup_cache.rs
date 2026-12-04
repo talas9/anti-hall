@@ -1,13 +1,15 @@
 //! Workspace rows shared by checks of one daemon dispatch and by later calls from the same session.
 use super::{Harness, detect::EnvMap, safety};
-use crate::defaults;
+use crate::{
+    defaults,
+    mem::{self, BoundedCache, Registry, Spec},
+};
 use serde_json::Value;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::fs::Metadata;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -62,33 +64,74 @@ pub fn with_hook<T>(cwd: Option<&str>, checks: impl FnOnce() -> T) -> T {
     checks()
 }
 
-type Slot = Arc<Mutex<Option<(Context, Instant, Value)>>>;
-static SESSIONS: LazyLock<Mutex<HashMap<Session, Slot>>> = LazyLock::new(Default::default);
+struct Sessions {
+    rows: BoundedCache<Session, (Context, Instant, Value)>,
+    flights: Mutex<Flights>,
+    available: Condvar,
+}
 
-fn session_row(session: Session, context: &Context, complete: impl FnOnce(&Value) -> bool, read: impl FnOnce() -> Answer) -> Answer {
-    let ttl = Duration::from_millis(defaults::num("harness.lookup_cache_ttl_ms"));
-    let row = {
-        let mut sessions = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
-        sessions.retain(|_, slot| {
-            Arc::strong_count(slot) > 1 || slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(_, at, _)| at.elapsed() < ttl)
-        });
-        sessions.entry(session).or_default().clone()
-    };
-    // Serialize misses for this session without holding up a lookup for a different session.
-    let mut cached = row.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((key, at, answer)) = cached.as_ref()
-        && key == context
-        && at.elapsed() < ttl
-        && context.directory.is_some()
-    {
-        return Some(answer.clone());
+#[derive(Default)]
+struct Flights {
+    // Only active readers own a key, up to the registry entry cap.
+    keys: Vec<Session>,
+}
+
+struct Flight<'a>(&'a Sessions, &'a Session);
+
+impl Drop for Flight<'_> {
+    fn drop(&mut self) {
+        let mut flights = self.0.flights.lock().unwrap_or_else(|e| e.into_inner());
+        flights.keys.retain(|key| key != self.1);
+        self.0.available.notify_all();
     }
-    *cached = None;
-    let answer = read()?;
-    if context.directory.is_some() && context.binary.is_some() && !ttl.is_zero() && complete(&answer) {
-        *cached = Some((context.clone(), Instant::now(), answer.clone()));
+}
+
+impl Sessions {
+    fn new(reg: &Registry) -> Self {
+        let spec = Spec::new("lookup_cache", "mem.lookup_cache_soft_bytes", "mem.lookup_cache_hard_bytes", "mem.lookup_cache_low_water_pct")
+            .with_entries("harness.lookup_cache_max_entries");
+        Self { rows: BoundedCache::new(reg, spec), flights: Mutex::default(), available: Condvar::new() }
     }
-    Some(answer)
+
+    // Evicting a completed row cannot remove the lock for a lookup still in progress.
+    fn flight<'a>(&'a self, key: &'a Session) -> Flight<'a> {
+        let mut flights = self.flights.lock().unwrap_or_else(|e| e.into_inner());
+        let limit = self.rows.budget().max_entries().max(1);
+        while flights.keys.len() >= limit || flights.keys.contains(key) {
+            flights = self.available.wait(flights).unwrap_or_else(|e| e.into_inner());
+        }
+        flights.keys.push(key.clone());
+        Flight(self, key)
+    }
+
+    fn row(&self, session: Session, context: &Context, complete: impl FnOnce(&Value) -> bool, read: impl FnOnce() -> Answer) -> Answer {
+        let ttl = Duration::from_millis(defaults::num("harness.lookup_cache_ttl_ms"));
+        let _flight = self.flight(&session);
+        if let Some((key, at, answer)) = self.rows.get(&session)
+            && key == *context
+            && at.elapsed() < ttl
+            && context.directory.is_some()
+        {
+            return Some(answer);
+        }
+        self.rows.remove(&session);
+        let answer = read()?;
+        if context.directory.is_some() && context.binary.is_some() && !ttl.is_zero() && complete(&answer) {
+            let key_bytes = session.0.len() + session.1.len() + session.2.len();
+            let bytes = key_bytes * 2
+                + context.hash.len()
+                + context.cwd.as_ref().map_or(0, String::len)
+                + context.worktree.as_ref().map_or(0, String::len)
+                + answer.to_string().len();
+            self.rows.insert(session.clone(), (context.clone(), Instant::now(), answer.clone()), bytes);
+        }
+        Some(answer)
+    }
+}
+
+fn sessions() -> &'static Sessions {
+    static SESSIONS: OnceLock<Sessions> = OnceLock::new();
+    SESSIONS.get_or_init(|| Sessions::new(mem::global()))
 }
 
 pub(super) fn workspace_row(h: &Harness, env: &EnvMap, cwd: Option<&str>, table: &safety::Table, op: &str, read: impl FnOnce() -> Answer) -> Answer {
@@ -113,7 +156,9 @@ pub(super) fn workspace_row(h: &Harness, env: &EnvMap, cwd: Option<&str>, table:
     };
     if safety::admit(table, h, op, &safety::Caller::Lookup).is_err() {
         if let Some(key) = &session {
-            SESSIONS.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+            let sessions = sessions();
+            let _flight = sessions.flight(key);
+            sessions.rows.remove(key);
         }
         HOOK.with_borrow_mut(|h| {
             if let Some(h) = h {
@@ -137,7 +182,7 @@ pub(super) fn workspace_row(h: &Harness, env: &EnvMap, cwd: Option<&str>, table:
             .all(|f| super::parse::first(row, f).is_some())
     };
     let answer = match session.clone() {
-        Some(key) => session_row(key, &context, complete, read),
+        Some(key) => sessions().row(key, &context, complete, read),
         None => read(),
     };
     HOOK.with_borrow_mut(|h| {
@@ -146,4 +191,34 @@ pub(super) fn workspace_row(h: &Harness, env: &EnvMap, cwd: Option<&str>, table:
         }
     });
     answer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oldest_session_is_evicted_at_the_entry_bound() {
+        let reg = Registry::new(Box::new(|key| if key == "harness.lookup_cache_max_entries" { 2 } else { 0 }), Box::new(|_| {}));
+        let cache = Sessions::new(&reg);
+        let context = Context {
+            cwd: None,
+            directory: Some((1, 1)),
+            worktree: None,
+            checkout: None,
+            hash: String::new(),
+            pristine: true,
+            trust: None,
+            binary: Some((1, 1, 0, 0)),
+            generation: 0,
+        };
+        let key = |id: &str| (String::new(), String::new(), id.to_owned());
+        for id in ["first", "second", "third"] {
+            cache.row(key(id), &context, |_| true, || Some(Value::Bool(true)));
+        }
+        assert_eq!(cache.rows.len(), 2);
+        assert!(cache.rows.get(&key("first")).is_none());
+        assert!(cache.rows.get(&key("second")).is_some());
+        assert!(cache.rows.get(&key("third")).is_some());
+    }
 }
