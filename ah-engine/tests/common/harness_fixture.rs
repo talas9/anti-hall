@@ -1,4 +1,4 @@
-//! Test fixture: activate Orca through the owner's trusted override, the opt-in path a user takes (the shipped `orca.toml` is inactive).
+//! Test fixture: activate Orca through the owner's trusted override, the owner-edit path a user takes (the shipped `orca.toml` is active; the edited copy needs the owner record).
 //!
 //! The defaults are process-wide, so an Orca test cannot switch them for itself without changing every other test running beside it.
 //! [`activate_orca`] therefore re-runs the calling test alone in a child process whose plugin root is a scratch copy of the shipped one
@@ -28,8 +28,8 @@ fn scratch_root(workspace_lookup: bool) -> &'static std::path::PathBuf {
         let (edited, _) = crate::harness::load::dirs(&scratch);
         let file = edited.join(format!("orca{}", defaults::text("harness.file_ext")));
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains("\nactive = false\n"), "the shipped orca.toml is inactive");
-        let mut text = text.replacen("\nactive = false\n", "\nactive = true\n", 1);
+        assert!(text.contains("\nactive = true\n"), "the shipped orca.toml is active");
+        let mut text = format!("{text}\n# owner copy\n"); // an edited (owner) layer, so the trust record below is what authorises it
         if workspace_lookup {
             use std::os::unix::fs::PermissionsExt;
             let bin = scratch.join("orca");
@@ -101,16 +101,16 @@ fn activate(workspace_lookup: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    /// The shipped files, read on their own (no process-wide state), resolve Orca as inactive: nothing detects or runs it.
+    /// The shipped files, read on their own (no process-wide state), resolve an Orca environment to Orca: it ships active.
     #[test]
-    fn the_shipped_default_resolves_orca_as_inactive() {
+    fn the_shipped_default_resolves_orca_as_active() {
         crate::defaults::init().unwrap();
         let shipped = crate::repo::root().join("../plugins/anti-hall");
         let registry = crate::harness::load::load_from(&shipped, None);
         let orca = registry.get("orca").expect("orca ships");
-        assert!(!orca.file.harness.active, "orca.toml ships inactive");
+        assert!(orca.file.harness.active, "orca.toml ships active");
         let env: crate::harness::detect::EnvMap =
             [("ORCA_AGENT_SESSION_ID".to_string(), "s".to_string()), ("ORCA_TERMINAL_HANDLE".to_string(), "t".to_string())].into();
-        assert!(!matches!(crate::harness::detect::resolve(&registry, &env), crate::harness::detect::Resolution::Use(n) if n == "orca"));
+        assert!(matches!(crate::harness::detect::resolve(&registry, &env), crate::harness::detect::Resolution::Use(n) if n == "orca"));
     }
 }

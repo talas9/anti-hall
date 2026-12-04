@@ -8,6 +8,7 @@ the update.
 
 ## Unreleased
 
+- The Orca harness now ships active (`active = true` in `harness/orca.toml`), alongside DevSwarm. Each session still picks its harness from its own environment (a session's env beats a file marker; both env-marker sets tie). A non-spoofable Primary proof (#1141) remains open as a known limitation.
 - Release libraries load from the release inventory. Existing extra owner modules in `~/.anti-hall/logic/lib/` migrate once into an `owner_lib_files` snapshot in `~/.anti-hall/owner-lib-files.json`, with explicit `script.owner_lib_files` configuration taking precedence. Doctor reports missing listed libraries and modules that are skipped. This applies to Claude/OMC and Codex/OMX installs.
 
 ## 0.309.0
