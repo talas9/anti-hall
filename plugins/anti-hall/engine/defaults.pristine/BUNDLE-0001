@@ -3201,7 +3201,7 @@ doc = "Heavy-command blocks of a chain that named the heavy segment and said the
 value = { kind = "counter", unit = "blocks", labels = ["kind"] }
 |AH-END
 |AH-ENTRY-0
-commands.toml	34314	50b986f4ad64ac5c75452309db69c5a074d08f34f3ca9b9562cb1da468ebd904
+commands.toml	34471	1d0919b8b834b0a2c4105a76c7c77d491eaa649c34bfb4ce4fa8b7d0de1ace46
 # ah-engine shipped command registry data (D50, D53). Format: see the header of engine.toml.
 #
 # Every command the binary understands has an entry here and a handler in code; a test keeps the two in step.
@@ -3422,8 +3422,8 @@ doc = "The Command Center web dashboard (GH #266): `open` (default) starts the l
 value = { args = "[open|status] [--no-open] [--json]", read_only = false, read_only_args = ["status"], status = "implemented" }
 
 [cmd.diag]
-doc = "Read-only diagnostic reports over state the engine already keeps: cpu, mem, threads, hooks, mesh, jev, fs, locks and the trace ring. Needs no feature flag and changes nothing. `burst-dump [--symbolize [<dump>]]` lists the burst dumps, or names the frames of one from its build's symbol file."
-value = { args = "<cpu|mem|threads|hooks|mesh|jev|fs|locks|trace>", read_only = true, status = "implemented" }
+doc = "Read-only diagnostic reports over state the engine already keeps: cpu, mem, threads, hooks, mesh, jev, fs, locks and the trace ring. `errors [--since <duration>] [--json]` counts recent errors by kind and shows the latest sample. Needs no feature flag and changes nothing. `burst-dump [--symbolize [<dump>]]` lists the burst dumps, or names the frames of one from its build's symbol file."
+value = { args = "<cpu|mem|threads|hooks|mesh|jev|fs|locks|trace|file|integrity|burst-dump|errors> [topic arguments] [--json]", read_only = true, status = "implemented" }
 
 [cmd.describe]
 doc = "The engine's generated self-description for the dashboard and agents: the generated reference (commands, flags, env, metrics, impact kinds) plus the registry settings, config files and keys, checks (bindings, reads, switch, rebindable), event bindings, scripts, Jev integrations, switches, jobs, control verbs and query sources; `--part a,b` limits it, `--coverage` reports the features no screen selector (`web.coverage`) covers, the ones a screen shows but cannot edit, and the selectors that match nothing. Nothing in it is hand-kept."

@@ -350,7 +350,7 @@ value = { ms = 1, s = 1000, m = 60000, h = 3600000 }
 
 [diagnostics.diag_topics]
 doc = "The topics of `ah-engine diag <topic>`: read-only reports over state the engine already keeps (not feature-gated). `trace` dumps the always-on trace ring; `burst-dump` lists the burst dumps and, with the symbolize flag, names the frames of one."
-value = ["cpu", "mem", "threads", "hooks", "mesh", "jev", "fs", "locks", "trace", "file", "integrity", "burst-dump"]
+value = ["cpu", "mem", "threads", "hooks", "mesh", "jev", "fs", "locks", "trace", "file", "integrity", "burst-dump", "errors"]
 
 [diagnostics.diag_top]
 doc = "Rows shown per ranking in `diag hooks` and `diag fs`."
@@ -944,3 +944,39 @@ value = "ignored"
 [delivery.jev_outcome_source]
 doc = "The `source` of the Jev outcome rows the delivery ledger writes."
 value = "delivery"
+
+[diagnostics.errors_topic]
+doc = "Local diag topic for the merged error report."
+value = "errors"
+
+[diagnostics.errors_since_flag]
+doc = "Flag selecting the lookback for diag errors."
+value = "--since"
+
+[diagnostics.errors_window]
+doc = "Default lookback for diag errors, in diagnostics.duration_units."
+value = "1h"
+
+[diagnostics.errors_usage]
+doc = "Usage on a missing or invalid diag errors argument."
+value = "usage: ah-engine diag errors [--since <duration>] [--json]"
+
+[diagnostics.errors_engine_pattern]
+doc = "Capture the error kind in the engine log's tab-separated kind column."
+value = '^\d+\t(check_cut|(?:\w+_)?fail_open|client_(?:slow|late)|(?:\w+_)?panic)\t'
+
+[diagnostics.errors_launcher_pattern]
+doc = "Capture the error kind in the launcher log."
+value = '^\d+\s+(engine_fail_open|soft_limit|hard_limit)\b'
+
+[diagnostics.errors_integrity_benign]
+doc = "Routine integrity records excluded from the report, including the older text format."
+value = '^\S+ (?:event=(?:record|promote|accept|lock_waiting)\b|record: expected sha256 is now |promote: .* ran healthy |accept: the operator vouched |lock: waiting up to )'
+
+[diagnostics.errors_stderr_benign]
+doc = "Whole daemon stderr message for the harmless duplicate startup."
+value = '^ah-engine daemon already running for socket .+; exiting(?: \(holder pid [^)]+\))?$'
+
+[files.defaults_error]
+doc = "Diagnostic source for the bootstrap failure note, relative to the state directory. The bootstrap writer uses this name even when the settings cannot load."
+value = "defaults.error"

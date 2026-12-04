@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	31237	abe65a8d436418c00f3f75650a806bc242bb3af23acbf2b7394308f66a2ddd41
+harness.toml	31382	9580f0b3a669f72a5b82ebc2e04388c140c9f238c58909210d931f21f03e38aa
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -57,6 +57,11 @@ value = "harness/probe-cache.json"
 [harness.events_file]
 doc = "One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory."
 value = "harness/events.ndjson"
+
+[harness.event_error_chars]
+doc = "Maximum characters of scrubbed stderr or failure detail kept in a failed harness event."
+value = 512
+min = 1
 
 [harness.events_max_bytes]
 doc = "Size past which the harness events file is rotated before an event is appended."

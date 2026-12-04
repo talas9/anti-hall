@@ -498,6 +498,9 @@ fn cmd_diag(p: &Parsed) -> i32 {
         emit(p, msg.clone(), json!({"error": msg}));
         return 64;
     }
+    if topic == defaults::text("diagnostics.errors_topic") {
+        return report_result(p, crate::obs::diagverbs::errors::run(&crate::paths::dir(), &p.rest[1..], health::now_ms()));
+    }
     if topic == defaults::text("diagnostics.burst_dump_topic") {
         let v = crate::burstsym::run(&p.rest[1..]);
         let failed = v.get("error").is_some();
