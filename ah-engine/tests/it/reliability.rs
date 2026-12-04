@@ -470,6 +470,16 @@ fn clamped_num(key: &str, value: u64) -> u64 {
     value.max(min).min(max)
 }
 
+/// The fixed text of `msg.client_no_progress` after its last placeholder: what the client logs, and only then, when it stops
+/// waiting for a daemon that shows no progress on the call's request. Read from the config so a reworded message cannot leave a
+/// presence check failing or an absence check passing on text that is no longer logged.
+fn no_progress_note() -> String {
+    let template = ah_engine::defaults::text("msg.client_no_progress");
+    let tail = template.rsplit('}').next().unwrap_or_default().trim().to_string();
+    assert!(tail.len() >= 10, "msg.client_no_progress has no distinctive fixed tail: {template:?}");
+    tail
+}
+
 fn assert_twenty_wrappers_exit(e: &Env) {
     let mut children: Vec<_> = (0..20).map(|_| wrapper_child_in(e, READ_IN)).collect();
     std::thread::sleep(Duration::from_secs(2));
@@ -2289,7 +2299,7 @@ fn a_live_daemon_that_shows_no_progress_fails_the_call_open_within_a_second() {
         assert_eq!(held, 2, "{name}: a force push is held on the ah-hook path: {}", e.health_log());
         assert!(dt < common::scaled(Duration::from_secs(1)), "{name}: failed open after {dt:?}");
         let log = e.health_log();
-        assert!(log.contains("client_slow") && log.contains("not working on the request"), "{name}: the client counted a slow call by itself: {log}");
+        assert!(log.contains("client_slow") && log.contains(&no_progress_note()), "{name}: the client counted a slow call by itself: {log}");
     }
 }
 
@@ -2325,7 +2335,7 @@ fn a_call_whose_own_worker_progresses_is_not_failed_open_by_another_silent_worke
     ah_engine::discard::harmless(stand_in.kill());
     ah_engine::discard::harmless(stand_in.wait());
     assert_eq!(code, 2, "the call's own worker progressed, so its late deny blocks: out={out:?} {}", e.health_log());
-    assert!(!e.health_log().contains("not working on the request"), "no progress-gate fail-open: {}", e.health_log());
+    assert!(!e.health_log().contains(&no_progress_note()), "no progress-gate give-up: {}", e.health_log());
 }
 
 /// #684 (review of #690): the long wait is for Stop and SubagentStop only. SessionEnd (5 s hook timeout) with a daemon that shows
@@ -2961,8 +2971,10 @@ fn an_engine_fail_open_reaches_the_ack_client_the_counters_and_the_degraded_stat
             if let ah_engine::wire::AckSeen::Req { len, .. } = ah_engine::wire::parse_ack_req(&buf) {
                 buf.drain(..len);
             }
-            if let ah_engine::wire::FoSeen::Fo { len, reason, check } = ah_engine::wire::parse_fail_open(&buf) {
+            if let ah_engine::wire::FoSeen::Fo { len, reason, check, request_id, command_class } = ah_engine::wire::parse_fail_open(&buf) {
                 buf.drain(..len);
+                assert!(request_id.is_some_and(|id| !id.is_empty()));
+                assert_eq!(command_class.as_deref(), Some("none"));
                 seen = Some((reason, check));
             }
             if ah_engine::frame::total_len(&buf).is_some_and(|t| buf.len() >= t) {
@@ -3031,6 +3043,30 @@ fn a_stop_call_to_a_daemon_with_no_busy_worker_fails_open_within_the_progress_bo
     }
 }
 
+/// Fresh idle beats can mean the request is queued. Both client entry points must
+/// still apply the configured hold rules, even after the continuous slow timer.
+#[test]
+fn idle_queue_applies_the_hold_class_in_both_clients() {
+    let _timing = wrapper_timing_lock();
+    for dispatch in [false, true] {
+        let e = Env::new(if dispatch { "idled" } else { "idlev" }, &[("AH_ENGINE_NOSPAWN", "1")]);
+        let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
+        fake_heartbeat_line(&e, stand_in.id(), true, "iiiiiiiiii\n");
+        fake_server(&e, || None);
+        for (cmd, want) in [("git stash clear", 2), ("git stash show", 0)] {
+            let now = ah_engine::health::now_ms();
+            let max = ah_engine::defaults::num("client.load_hold_max_ms");
+            std::fs::write(e.eng().join(ah_engine::defaults::text("files.load_hold_since")), format!("{} {now}", now - max - 1)).unwrap();
+            let input = serde_json::json!({"hook_event_name":"PreToolUse", "tool_name":"Bash","session_id":"idle", "tool_input":{"command":cmd}}).to_string();
+            let code = if dispatch { e.dispatch("PreToolUse", &input).2 } else { e.hook(&input, false).2 };
+            assert_eq!(code, want, "{cmd}: {}", e.health_log());
+            assert!(e.health_log().contains("progress age idle"), "{}", e.health_log());
+        }
+        ah_engine::discard::harmless(stand_in.kill());
+        ah_engine::discard::harmless(stand_in.wait());
+    }
+}
+
 /// #684 (review of #690, P1-1): an idle beat written BEFORE a worker picked the request up must not fail the call open. The beat is
 /// fresh and idle when the call is sent, a worker takes the request at once and serves it for 600 ms, and the watchdog's next beat
 /// (now busy) comes 700 ms after the idle one, late as under load. The call waits for the real reply: one idle beat is not progress
@@ -3066,7 +3102,7 @@ fn an_idle_beat_written_before_the_request_was_picked_up_does_not_fail_a_served_
     // the fake's reply is not a dispatch verdict, so the call ends open either way; what matters is WHEN and WHY: it waited for the
     // worker's reply (600 ms), and never gave up on "no worker busy"
     let log = e.health_log();
-    assert!(!log.contains("not working on the request"), "failed open on a stale idle beat: {out:?} {log}");
+    assert!(!log.contains(&no_progress_note()), "gave up on a stale idle beat: {out:?} {log}");
     assert!(dt >= Duration::from_millis(600), "the call returned before the served reply ({dt:?}): {log}");
     assert_eq!(code, 0, "{out}");
 }

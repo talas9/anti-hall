@@ -184,6 +184,11 @@ pub enum IdentityEncoding {
 #[derive(Debug, Clone, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Role {
+    /// Requested Primary proof mode.
+    #[serde(default)]
+    pub primary_proof: PrimaryProof,
+    /// Optional configuration for lineage verification.
+    pub proof: Option<Proof>,
     /// Keep the caller unresolved when an op-backed role condition cannot be evaluated.
     #[serde(default)]
     pub require_resolved_lookup: bool,
@@ -201,6 +206,107 @@ pub struct Role {
     /// Any one holding makes the caller a child.
     #[serde(default)]
     pub child_when_any: Vec<Cond>,
+}
+
+/// Primary proof modes recognized by the harness format.
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PrimaryProof {
+    /// Use existing role resolution and owner authorization.
+    #[default]
+    None,
+    /// Reserved for daemon-verified process lineage.
+    Lineage,
+}
+
+/// Code-signing identity of a process in the lineage.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProofSignature {
+    /// Signing team ID.
+    pub team: String,
+    /// Signing identifier.
+    pub identifier: String,
+}
+
+/// Root worktree lookup used by a lineage proof.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProofRootCondition {
+    /// Workspace lookup operation.
+    pub op: String,
+    /// Field identifying the parent.
+    pub field: String,
+    /// Whether the field must be null.
+    pub null: bool,
+}
+
+/// Host-provided parameters for a lineage proof. Parsed only.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Proof {
+    /// Agents eligible for a proof.
+    pub proof_agents: Vec<String>,
+    /// Expected launcher executable path.
+    pub launcher_exe: String,
+    /// Required launcher signing identity.
+    pub launcher_sig: ProofSignature,
+    /// Allowed executable paths between agent and launcher.
+    pub launcher_hops: Vec<String>,
+    /// Lookup operation that reports the terminal daemon.
+    pub anchor_op: String,
+    /// Field containing the daemon PID.
+    pub anchor_field: String,
+    /// Expected daemon executable path pattern.
+    pub anchor_exe_glob: String,
+    /// Required daemon signing identity.
+    pub anchor_sig: ProofSignature,
+    /// Required daemon parent PID.
+    pub anchor_ppid: u32,
+    /// Launcher environment variable naming the session.
+    pub session_exec_env: String,
+    /// Launcher environment marker for a structured session.
+    pub structured_exec_env: EnvEquals,
+    /// Launcher environment markers identifying a child.
+    pub child_exec_env: Vec<String>,
+    /// Lookup operation that lists sessions.
+    pub session_op: String,
+    /// Session identifier field in the lookup result.
+    pub session_match: String,
+    /// Worktree identifier field in the session row.
+    pub session_worktree_field: String,
+    /// Lookup condition identifying a root worktree.
+    pub root_when: ProofRootCondition,
+    /// Allowed executable paths between caller and agent.
+    pub hop_allow: Vec<String>,
+    /// Scope in which a seat is unique.
+    pub seat_scope: String,
+    /// Workspace field used to key the seat.
+    pub seat_key_field: String,
+    /// Policy for competing seat candidates.
+    pub seat_rule: String,
+    /// Policy for claiming the initial seat.
+    pub seat_first: String,
+    /// Identity to which a seat is pinned.
+    pub seat_pin: String,
+    /// Policy for restoring a pinned seat.
+    pub seat_reseat: String,
+    /// Authority required to take over a seat.
+    pub takeover: String,
+    /// Relative path of the seat audit log.
+    pub seat_audit_path: String,
+    /// Whether a seat change requires a successful audit write.
+    pub seat_audit_required: bool,
+    /// Recipient of seat change notifications.
+    pub seat_notify: String,
+    /// Whether a seat change requires successful notification.
+    pub seat_notify_required: bool,
+    /// Command for acknowledging seat changes.
+    pub seat_ack_verb: String,
+    /// Whether doctor reports unacknowledged changes.
+    pub seat_unacked_doctor: bool,
+    /// Whether the statusline reports unacknowledged changes.
+    pub seat_unacked_statusline: bool,
 }
 
 /// One role condition over a request variable or an op field.

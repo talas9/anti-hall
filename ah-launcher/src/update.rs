@@ -1029,7 +1029,11 @@ impl U<'_> {
         if self.o.rollback {
             return self.rollback();
         }
-        self.update()
+        let status = self.update();
+        if status == 0 && !self.o.dry && self.o.extract_to.is_none() {
+            crate::install::link_installed(self.s, &self.dir, &[&self.bin, &self.hook_bin]);
+        }
+        status
     }
 
     fn live_select(&self) -> String {

@@ -33,7 +33,7 @@ Anything you run by hand must never touch the real home directory or the real `~
 
 ## Adding or changing a guard
 
-1. Implement the check in the engine: its logic in `plugins/anti-hall/engine/logic/<name>.js` (run by the engine's script host) or a Rust built-in under `ah-engine/src/checks/`, with every value and text in `plugins/anti-hall/engine/defaults/*.toml` (both defaults directories). Do not add a Node hook. Register it as a row of the dispatch table in `plugins/anti-hall/engine/defaults/dispatch.toml` (`dispatch.hooks_claude_<Event>`: id, matcher, command, timeout, check). `hooks.json` is one thin trigger per event, generated from that table: run `cargo run --manifest-path ah-engine/Cargo.toml --bin ah-gen-fallback-list -- --repo .` to regenerate it, the per-hook registry (`hooks/hooks.registry.json`, which the Node readers and tests read) and the fallback lists.
+1. Implement the check in the engine: its logic in `plugins/anti-hall/engine/logic/<name>.js` (run by the engine's script host) or a Rust built-in under `ah-engine/crates/ah-checks/src/checks/`, with every value and text in `plugins/anti-hall/engine/defaults/*.toml` (both defaults directories). Do not add a Node hook. Register it as a row of the dispatch table in `plugins/anti-hall/engine/defaults/dispatch.toml` (`dispatch.hooks_claude_<Event>`: id, matcher, command, timeout, check). `hooks.json` is one thin trigger per event, generated from that table: run `cargo run --manifest-path ah-engine/Cargo.toml --bin ah-gen-fallback-list -- --repo .` to regenerate it, the per-hook registry (`hooks/hooks.registry.json`, which the Node readers and tests read) and the fallback lists.
 2. Add the Codex twin as a row of `dispatch.hooks_codex_<Event>` in the same table (and `plugins/anti-hall-node/codex/install-codex.js` where it lists hooks), or state in the PR why Codex does not apply.
 3. Add the user-facing setting to `plugins/anti-hall/engine/defaults/settings_cli.toml`. Give it a `section`, a key and a default, nothing else: it is reachable through `/anti-hall:settings`, grouped by category. Do NOT add a `userConfig` row to `plugins/anti-hall/.claude-plugin/plugin.json`: it declares only the 10 headline switches (`headline: true` in the schema) and the 4 sensitive keys.
 4. Document it: a row in the hook table and the settings table of `docs/GUIDE.md`, the hook in `llms.txt`, and the operator guide `plugins/anti-hall/skills/system-briefing/SKILL.md` (plus its Codex mirror).
@@ -45,7 +45,7 @@ Hooks fail open: a parse, read or state error exits 0 without blocking or wedgin
 
 ### Settings
 
-Settings live in `~/.anti-hall/settings.json` and change only through `/anti-hall:settings` or `ah-hook settings` (`show`, `get`, `set`, `reset`), never by hand ([AGENTS.md](AGENTS.md)). Resolution order: env, file, stored plugin option, legacy, default. Settings readers must honour an injected `HOME` and never fall back to `os.homedir()`; `tests/hygiene/settings-home-injection.test.js` enforces that.
+Settings live in `~/.anti-hall/settings.json` and change only through `/anti-hall:settings` or `ah-hook settings` (`show`, `get`, `set`, `reset`), never by hand ([AGENTS.md](AGENTS.md)). Resolution order: env, file, stored plugin option, legacy, default. Settings readers must honour an injected `HOME` and never fall back to `os.homedir()`.
 
 ## Both ports, always (dual-platform parity)
 

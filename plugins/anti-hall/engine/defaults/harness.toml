@@ -54,6 +54,11 @@ value = "harness/probe-cache.json"
 doc = "One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory."
 value = "harness/events.ndjson"
 
+[harness.event_error_chars]
+doc = "Maximum characters of scrubbed stderr or failure detail kept in a failed harness event."
+value = 512
+min = 1
+
 [harness.events_max_bytes]
 doc = "Size past which the harness events file is rotated before an event is appended."
 value = 1048576
@@ -149,6 +154,12 @@ value = "none"
 [harness.path_env]
 doc = "The search-path variable a harness CLI name is looked up on."
 value = "PATH"
+
+[harness.event_hash_chars]
+doc = "Number of SHA-256 hex characters recorded for session and worktree attribution in harness op events."
+value = 16
+min = 8
+max = 64
 
 [harness.lookup_cache_ttl_ms]
 doc = "Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Changes to Orca workspace metadata may go unseen for this window (5000 ms by default, up to 60000 ms). Zero disables reuse between hooks."
@@ -497,6 +508,22 @@ value = "op {op}: a SQLite-backed op cannot run for a script"
 [harness.field_terminal_handle]
 doc = "The uniform identity field (ah.harness.identity) that holds the terminal handle of the caller's mailbox (the Orca terminal a count is read from)."
 value = "terminal_handle"
+
+[harness.field_session_id]
+doc = "The caller's session identity field used to check a session-addressed mailbox."
+value = "session_id"
+
+[harness.own_mailbox_cli]
+doc = "The canonical CLI basename and serving harness name required for a direct check of the caller's mailbox."
+value = "orca"
+
+[harness.mailbox_cli_aliases]
+doc = "Additional CLI basenames subject to the same command guards as own_mailbox_cli. Only the canonical CLI qualifies for the caller's mailbox exception."
+value = ["orca-dev"]
+
+[harness.mailbox_session_prefix]
+doc = "The terminal selector prefix for addressing the caller's mailbox by session ID."
+value = "orca_session_id:"
 
 [harness.err_script_version]
 doc = "A version-gated op a script asked for, whose host version check did not succeed (or is too old): refused. Placeholder: {op}."

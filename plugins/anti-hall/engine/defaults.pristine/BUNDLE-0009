@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	30423	e9dac00c8fc6a4beb0098303005a52f8b0add6cecb0fe9ca154450139ac6d2fb
+harness.toml	31382	9580f0b3a669f72a5b82ebc2e04388c140c9f238c58909210d931f21f03e38aa
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -57,6 +57,11 @@ value = "harness/probe-cache.json"
 [harness.events_file]
 doc = "One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory."
 value = "harness/events.ndjson"
+
+[harness.event_error_chars]
+doc = "Maximum characters of scrubbed stderr or failure detail kept in a failed harness event."
+value = 512
+min = 1
 
 [harness.events_max_bytes]
 doc = "Size past which the harness events file is rotated before an event is appended."
@@ -153,6 +158,12 @@ value = "none"
 [harness.path_env]
 doc = "The search-path variable a harness CLI name is looked up on."
 value = "PATH"
+
+[harness.event_hash_chars]
+doc = "Number of SHA-256 hex characters recorded for session and worktree attribution in harness op events."
+value = 16
+min = 8
+max = 64
 
 [harness.lookup_cache_ttl_ms]
 doc = "Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Changes to Orca workspace metadata may go unseen for this window (5000 ms by default, up to 60000 ms). Zero disables reuse between hooks."
@@ -501,6 +512,22 @@ value = "op {op}: a SQLite-backed op cannot run for a script"
 [harness.field_terminal_handle]
 doc = "The uniform identity field (ah.harness.identity) that holds the terminal handle of the caller's mailbox (the Orca terminal a count is read from)."
 value = "terminal_handle"
+
+[harness.field_session_id]
+doc = "The caller's session identity field used to check a session-addressed mailbox."
+value = "session_id"
+
+[harness.own_mailbox_cli]
+doc = "The canonical CLI basename and serving harness name required for a direct check of the caller's mailbox."
+value = "orca"
+
+[harness.mailbox_cli_aliases]
+doc = "Additional CLI basenames subject to the same command guards as own_mailbox_cli. Only the canonical CLI qualifies for the caller's mailbox exception."
+value = ["orca-dev"]
+
+[harness.mailbox_session_prefix]
+doc = "The terminal selector prefix for addressing the caller's mailbox by session ID."
+value = "orca_session_id:"
 
 [harness.err_script_version]
 doc = "A version-gated op a script asked for, whose host version check did not succeed (or is too old): refused. Placeholder: {op}."
@@ -1086,7 +1113,7 @@ doc = "Arguments never sent to a host, checked on the FULLY rendered argv (passt
 value = ["--force", "--delete-branch", "--allow-failed-archive-hook", "--run-hooks", "--activate", "--interrupt"]
 |AH-END
 |AH-ENTRY-0
-hooks.toml	15293	40daeb91d328443f997a06bbdb140911f5220783b2f97b07cc1436cc9ecf29ae
+hooks.toml	15936	c9bb7783b304e88fa14480c0d27ae0491be5890de3feb5fd60d496d8fb64facb
 # ah-engine hook configuration defaults (D87): how the dispatcher uses each event and each table entry. Format: see the header
 # of engine.toml.
 #
@@ -1283,8 +1310,12 @@ min = 1
 max = 64
 
 [hooks.msg_plan_event]
-doc = "Event-log detail of a dispatch that skipped, shadowed or cut entries. Placeholders: {cfg} the config hash, {ran}, {predicate}, {max_rules}, {budget}, {shadowed}, {off}: comma lists of entry ids."
-value = "cfg={cfg} ran=[{ran}] skipped_predicate=[{predicate}] skipped_max_rules=[{max_rules}] skipped_budget=[{budget}] shadowed=[{shadowed}] off=[{off}]"
+doc = "Event-log detail of a dispatch that skipped, shadowed or cut entries. Placeholders: {cfg} the config hash, {ran}, {predicate}, {max_rules}, {budget}, {shadowed}, {off}: comma lists of entry ids, {event} the hook event (last, so the health.event_text_max cut takes it before any entry id)."
+value = "cfg={cfg} ran=[{ran}] skipped_predicate=[{predicate}] skipped_max_rules=[{max_rules}] skipped_budget=[{budget}] shadowed=[{shadowed}] off=[{off}] event={event}"
+
+[hooks.plan_event_code_order]
+doc = "The code column of a dispatch_plan event-log line: the first of these hooks.outcomes words that any entry of the dispatch had, most significant first. A word missing here falls back to the first outcome that is not ran (reported as unclassified), and ran only when every entry ran. `diag errors` classifies the line by it (diagnostics.errors_engine_codes), so a budget or max_rules cut stays visible."
+value = ["skipped_budget", "skipped_max_rules", "off", "shadowed", "skipped_predicate", "ran"]
 
 [hooks.msg_shadow_event]
 doc = "Event-log detail when a shadowed built-in check's answer is compared with the Node hook that decided. Placeholders: {id}, {agree}, {engine}, {node}."

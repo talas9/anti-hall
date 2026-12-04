@@ -31,7 +31,7 @@ Where each is declared:
 | Row | Declared in |
 |---|---|
 | plugin | `[compat.engine_min]`, `[compat.hook_min]`, `[compat.web_min]` in `plugins/anti-hall/engine/defaults/engine.toml`; run `cargo run -q --bin ah-regen` from `ah-engine/` to regenerate the pristine bundles in `plugins/anti-hall/engine/defaults.pristine/` and their SHA manifest `index.sha256`. A pristine entry is a fallback only while its SHA-256 matches the manifest. Data is read at run time and needs no rebuild. |
-| engine | `PLUGIN_MIN`, `HOOK_MIN`, `WEB_MIN` in `ah-engine/src/compat.rs` (constants of the build). |
+| engine | `PLUGIN_MIN`, `HOOK_MIN`, `WEB_MIN` in `ah-engine/crates/ah-core/src/compat.rs` (constants of the build). |
 | hook client | `ENGINE_MIN` in `ah-launcher/src/compat.rs`; sent to the engine with each request (`env.hook_engine_min`). |
 | dashboard | `ENGINE_MIN` in `ah-web/src/compat.rs`; shown on the Updates page. |
 

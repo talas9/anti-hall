@@ -50,8 +50,7 @@ addressed as `<section>.<key>` (for example `safety.gitGuard`, `devswarm.autoArc
 
 Of the 333 keys: 176 are `advanced` (hidden from `settings.js show` without `--all`), 253
 have an env override, 14 are `locked` (safety keys), 3 are `homeOnly`. The full list with
-defaults is [GUIDE.md, "Every setting"](./GUIDE.md#every-setting);
-`tests/hygiene/docs-coverage.test.js` fails if any schema key is missing from it.
+defaults is [GUIDE.md, "Every setting"](./GUIDE.md#every-setting).
 
 **Precedence** (the engine settings resolver, `ah-hook settings get`),
 highest first:
@@ -249,8 +248,8 @@ Hooks marked "none (not toggleable)" are listed in `NOT_TOGGLEABLE`
 - **Output cap.** Claude Code caps a hook's model-facing text (`additionalContext`,
   `systemMessage`, Stop `reason`) at 10,000 characters; past that it spills to a file and
   only a preview (the first 2,000 characters) plus the file path arrives inline, and Claude is not asked to read the file (https://code.claude.com/docs/en/hooks, "Output limits"). anti-hall keeps every injecting hook at or under 10,000
-  characters (`tests/hooks/injection-cap.test.js`), and an over-cap payload is split across
-  hooks, never silently shortened. One deliberate exception (cost-trim Phase 3): the default `context.protocolLevel=compact` sends a shorter core that keeps every load-bearing clause inline and points at the generated `PROTOCOL.md` for the rest; `context.protocolLevel=full` restores the complete text byte for byte on every channel (`tests/hygiene/cost-trim-goldens.test.js`).
+  characters, and an over-cap payload is split across
+  hooks, never silently shortened. One deliberate exception (cost-trim Phase 3): the default `context.protocolLevel=compact` sends a shorter core that keeps every load-bearing clause inline and points at the generated `PROTOCOL.md` for the rest; `context.protocolLevel=full` restores the complete text byte for byte on every channel.
 - **Loop-safe Stop gates.** A blocking Stop hook never wedges a session: each dedupes
   or caps its repeats (for example `speculation-guard` blocks once per message hash,
   `codex-nudge` at most twice per session). The four on `stop-policy`
@@ -299,8 +298,7 @@ its location and format may change in any release.
 - **No-delete.** Messages and files are forwarded before a registry row is tombstoned;
   legacy sources are read, never removed (`settings.js` header, `migrate-state.js` header).
 - **All prior forms.** A release that changes a persisted shape also repairs every earlier
-  shape of it, with a seeded-bad-state test (for example `tests/companion/migrations.test.js`,
-  `settings-migration.test.js`, `legacy-plugin-options-migration.test.js`).
+  shape of it, with a seeded-bad-state test.
 - **Fail-open.** A per-store error is counted, never thrown, and leaves the marker unset so
   the next run retries.
 
@@ -312,24 +310,21 @@ scripts** (`codex/hooks/hooks.json` points at `${PLUGIN_ROOT}/hooks/*.js`).
 **Guaranteed identical:**
 
 - **Version.** `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` carry the same
-  version (`tests/hygiene/manifest-drift.test.js`).
-- **Hook set.** Every Claude hook is on Codex too, unless `CLAUDE_ONLY_ALLOWLIST` in
-  `manifest-drift.test.js` gives a reason; stale allowlist entries also fail.
+  version.
+- **Hook set.** Every Claude hook is on Codex too, except the Claude-only hooks listed under
+  "Known differences" below.
 - **Installer.** `install-codex.js` writes the generated Codex `hooks.json` (one wrapper call per event, built from
-  `plugins/anti-hall/engine/defaults/dispatch.toml`) with `${PLUGIN_ROOT}` resolved to the checkout
-  (`tests/codex/codex-hook-parity.test.js`).
-- **Stop behaviour.** The shared Stop hooks run and fail open on a Codex-shaped payload
-  (`tests/codex/codex-jev-hooks-parity.test.js`).
+  `plugins/anti-hall/engine/defaults/dispatch.toml`) with `${PLUGIN_ROOT}` resolved to the checkout.
+- **Stop behaviour.** The shared Stop hooks run and fail open on a Codex-shaped payload.
 - **Settings, CLIs, state.** The schema, precedence, `settings.js`, `ah-hook mesh` and every
   path in section 4 are one code path on both.
-- **Skill paths.** Codex skills resolve the plugin root at run time
-  (`tests/codex/skill-paths.test.js`).
+- **Skill paths.** Codex skills resolve the plugin root at run time.
 
 **Known differences** (allowlisted, `plugins/anti-hall/codex/README.md` "Parity Notes"):
 
 | Difference | Reason |
 |---|---|
-| 18 hooks are Claude-only (the "no" rows in section 3) | Per-hook reasons are in `CLAUDE_ONLY_ALLOWLIST` (`tests/hygiene/manifest-drift.test.js`): `codex-nudge` is self-referential inside Codex, `scan-throttle` is not yet ported, `coordinator-work-guard` waits on a verified Codex PostToolUse payload and coordinator detection, `output-verify-guard` reads Claude's `tool_response` shape. The rest follow from Codex surface gaps: it has no `TaskCreated`/`TaskCompleted`/`SessionEnd`/`PostToolUseFailure` event (it does fire `SubagentStart`, with `agent_id`/`agent_type`: a captured codex-cli 0.160.0 payload and `codex-rs/hooks/src/events/session_start.rs` at rust-v0.160.0; `verify-first-subagent` is not registered there yet because its Codex payload has no tests), reports file edits only as `apply_patch` (edit-guard, api-guard and ship-it-guard's existence gate run there; shell writes bypass them), and has no `Agent`, `Task`, `Read`, `SendMessage`, `AskUserQuestion` or `TaskStop` matcher |
+| 18 hooks are Claude-only (the "no" rows in section 3) | Per-hook reasons: `codex-nudge` is self-referential inside Codex, `scan-throttle` is not yet ported, `coordinator-work-guard` waits on a verified Codex PostToolUse payload and coordinator detection, `output-verify-guard` reads Claude's `tool_response` shape. The rest follow from Codex surface gaps: it has no `TaskCreated`/`TaskCompleted`/`SessionEnd`/`PostToolUseFailure` event (it does fire `SubagentStart`, with `agent_id`/`agent_type`: a captured codex-cli 0.160.0 payload and `codex-rs/hooks/src/events/session_start.rs` at rust-v0.160.0; `verify-first-subagent` is not registered there yet because its Codex payload has no tests), reports file edits only as `apply_patch` (edit-guard, api-guard and ship-it-guard's existence gate run there; shell writes bypass them), and has no `Agent`, `Task`, `Read`, `SendMessage`, `AskUserQuestion` or `TaskStop` matcher |
 | No `/config` on Codex | locked keys use `--confirmed` or the env var |
 | `deadly-loop-multi` is Claude-only | it multiplies the Claude trio |
 | Codex-only skills: `anti-hall-context-conserve`, `anti-hall-model-policy`, `anti-hall-omc`, `anti-hall-omx` | Codex-side orchestration and routing guidance |

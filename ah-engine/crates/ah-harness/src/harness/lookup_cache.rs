@@ -31,7 +31,7 @@ fn stamp(m: Metadata) -> Stamp {
 }
 
 // Keep the source field as well as the value: a terminal handle cannot alias a session id.
-type Session = (String, String, String);
+pub(super) type Session = (String, String, String);
 type Answer = Option<Value>;
 struct HookRow {
     session: Option<Session>,
@@ -134,19 +134,29 @@ fn sessions() -> &'static Sessions {
     SESSIONS.get_or_init(|| Sessions::new(mem::global()))
 }
 
-pub(super) fn workspace_row(h: &Harness, env: &EnvMap, cwd: Option<&str>, table: &safety::Table, op: &str, read: impl FnOnce() -> Answer) -> Answer {
-    if op != "self.workspace" || !HOOK.with_borrow(Option::is_some) {
-        return read();
-    }
-    let field = |name| super::detect::env_identity(&h.file, env, name);
-    let session = ["session_id", defaults::text("harness.field_terminal_handle")]
+pub(super) fn session_key(h: &Harness, env: &EnvMap) -> Option<Session> {
+    ["session_id", defaults::text("harness.field_terminal_handle")]
         .into_iter()
-        .find_map(|name| field(name).map(|id| (h.name.clone(), name.to_string(), id)));
+        .find_map(|name| super::detect::env_identity(&h.file, env, name).map(|id| (h.name.clone(), name.to_string(), id)))
+}
+
+pub(super) fn workspace_row(
+    h: &Harness,
+    env: &EnvMap,
+    cwd: Option<&str>,
+    table: &safety::Table,
+    op: &str,
+    session: Option<&Session>,
+    read: impl FnOnce(&str) -> Answer,
+) -> Answer {
+    if op != "self.workspace" || !HOOK.with_borrow(Option::is_some) {
+        return read("bypass");
+    }
     let directory = cwd.map(Path::new).filter(|p| p.is_absolute());
     let context = Context {
         cwd: cwd.map(str::to_owned),
         directory: directory.and_then(|p| p.metadata().ok()).map(|m| (m.dev(), m.ino())),
-        worktree: field("worktree_id"),
+        worktree: super::detect::env_identity(&h.file, env, "worktree_id"),
         checkout: directory.and_then(|p| p.ancestors().find_map(|d| d.join(defaults::text("gitcache.dot_git")).metadata().ok().map(stamp))),
         binary: super::op::lookup_env().and_then(|own| super::detect::resolve_known_bin(&h.file.harness.bin, &own)).and_then(|p| p.metadata().ok()).map(stamp),
         hash: h.sha256.clone(),
@@ -155,7 +165,7 @@ pub(super) fn workspace_row(h: &Harness, env: &EnvMap, cwd: Option<&str>, table:
         generation: defaults::generation(),
     };
     if safety::admit(table, h, op, &safety::Caller::Lookup).is_err() {
-        if let Some(key) = &session {
+        if let Some(key) = session {
             let sessions = sessions();
             let _flight = sessions.flight(key);
             sessions.rows.remove(key);
@@ -165,9 +175,11 @@ pub(super) fn workspace_row(h: &Harness, env: &EnvMap, cwd: Option<&str>, table:
                 h.row = None;
             }
         });
-        return read(); // keep the ordinary refusal and telemetry
+        return read("bypass"); // keep the ordinary refusal and telemetry
     }
-    if let Some(hit) = HOOK.with_borrow(|hook| hook.as_ref()?.row.as_ref().filter(|r| r.session == session && r.context == context).map(|r| r.answer.clone())) {
+    if let Some(hit) =
+        HOOK.with_borrow(|hook| hook.as_ref()?.row.as_ref().filter(|r| r.session.as_ref() == session && r.context == context).map(|r| r.answer.clone()))
+    {
         crate::metrics::bump("harness_lookup_cache", &[("result", "hit")]);
         return hit;
     }
@@ -184,15 +196,15 @@ pub(super) fn workspace_row(h: &Harness, env: &EnvMap, cwd: Option<&str>, table:
     };
     let read = || {
         crate::metrics::bump("harness_lookup_cache", &[("result", "miss")]);
-        read()
+        read("miss")
     };
-    let answer = match session.clone() {
+    let answer = match session.cloned() {
         Some(key) => sessions().row(key, &context, Duration::from_millis(defaults::num("harness.lookup_cache_ttl_ms")), complete, read),
         None => read(),
     };
     HOOK.with_borrow_mut(|h| {
         if let Some(h) = h {
-            h.row = Some(HookRow { session, context, answer: answer.clone() });
+            h.row = Some(HookRow { session: session.cloned(), context, answer: answer.clone() });
         }
     });
     answer

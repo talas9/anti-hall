@@ -1,6 +1,7 @@
 [package]
 name = "ah-engine"
 version = "0.3.43"
+publish = false
 edition.workspace = true
 default-run = "ah-engine"
 license.workspace = true
@@ -202,7 +203,7 @@ hdrhistogram = { version = "7.6.0", default-features = false }
 # Scripted check logic (D88): an embedded QuickJS-NG interpreter runs the plugin's editable check scripts. Default features
 # off: no module loader, no async, pre-generated bindings. The runtime allocates through the Rust allocator
 # (`Runtime::new_with_alloc`, DECISIONS.md 1.111); QuickJS-NG checks `set_memory_limit` against its own count before calling it.
-rquickjs = { version = "0.14.0", default-features = false }
+rquickjs = { version = "0.15.0", default-features = false }
 # File-change events for the realtime watch facility (src/watch): inotify on Linux through this crate; macOS has its own kqueue backend
 # over libc (src/watch/kq.rs), because the crate's FSEvents backend links CoreServices and CoreFoundation (about a millisecond of dyld
 # work on every short-lived invocation) and its kqueue backend does not report writes to the files of a non-recursively watched

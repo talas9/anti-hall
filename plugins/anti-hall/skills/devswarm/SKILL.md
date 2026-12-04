@@ -1380,6 +1380,8 @@ All under `plugins/anti-hall/engine/`:
 | `defaults/harness_ops.toml` | **Engine-owned** safety table (not editable per harness): each op's class, the automatic kinds that may reach it, whether passthrough args are allowed, and the argv deny-list |
 | `defaults/harness.toml` | The seam's own keys and texts: `harness.active`, timeouts, state file names |
 
+In `[role]`, `primary_proof` accepts `"none"` (the default when omitted) or `"lineage"`. An unknown mode rejects that copy of the harness file. The optional `[role.proof]` table describes the launcher and daemon identities, session and worktree lookups, permitted process paths, and seat and audit policies for lineage verification. Both keys are schema-only in this release. Role resolution and owner authorization continue to use the existing rules.
+
 A harness file supplies argv, parsing and error mapping only. It cannot change an op's safety class, which automatic kinds run it, or passthrough. That is why adding a file is safe.
 
 Shipped: `devswarm.toml` (active; argv copied from today's templates) and `orca.toml` (`active = true`: both ship active; each session resolves its harness from its own environment).

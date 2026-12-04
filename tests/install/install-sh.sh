@@ -72,6 +72,8 @@ t_hook_mode_hands_the_call_to_an_installed_client() {
 }
 t_download_installs_both_binaries() {
   newhome dl; write_lock "$good"
+  mkdir -p "$HOME/.local/bin"
+  ln -s "$HOME/owner-hook" "$HOME/.local/bin/ah-hook"
   mkdir -p "$st/retired/previous"
   printf 'user work' >"$st/retired/previous/owner.txt"
   target=$(printf 'missing\n.'); target=${target%.}
@@ -85,11 +87,30 @@ t_download_installs_both_binaries() {
   [ "$(cat "$st/retired/previous/owner.txt")" = 'user work' ] || return 1
   [ -L "$st/retired/previous/owner-link" ] || return 1
   [ "$("$st/bin/ah-engine")" = "$ver" ] && [ -x "$st/bin/ah-hook" ] || return 1
+  [ "$(readlink "$HOME/.local/bin/ah-hook")" = "$HOME/owner-hook" ] || return 1
+  [ "$(readlink "$HOME/.local/bin/ah-engine")" = "$st/bin/ah-engine" ] || return 1
   set -- $(cat "$st/bootstrap.installed")
   [ "$1 $2" = "$ver $good" ] && [ "$3" = "$(sha "$st/bin/ah-engine")" ] && [ "$4" = "$(sha "$st/bin/ah-hook")" ] || return 1
   cp "$tmp/release-engine.toml" "$plug/engine/defaults/engine.toml"
   grep -q '^doctor --install-check$' "$HOME/engine-checks" || return 1
   grep -q 'integrity record' "$HOME/hook-calls"   # the new client was asked to record the expected sha256
+}
+t_download_respects_path_links_setting() {
+  for enabled in false true; do
+    newhome "links-$enabled"; write_lock "$good"
+    mkdir -p "$HOME/.local/bin" "$HOME/.anti-hall"
+    printf '{
+  "other":{"install":{"pathLinks":false}},
+  "install":{"extra":{"pathLinks":true},"pathLinks":%s}
+}
+' "$enabled" >"$HOME/.anti-hall/settings.json"
+    env_t sh "$plug/hooks/install.sh" --download >/dev/null 2>&1
+    for binary in ah-hook ah-engine; do
+      [ -x "$st/bin/$binary" ] || return 1
+      if [ "$enabled" = true ]; then [ -L "$HOME/.local/bin/$binary" ] || return 1
+      else [ ! -L "$HOME/.local/bin/$binary" ] || return 1; fi
+    done
+  done
 }
 t_download_counts_a_dangling_retired_root_without_following_it() {
   newhome retiredlink; write_lock "$good"
@@ -418,6 +439,7 @@ check t_hook_mode_downloads_nothing_without_opt_in t_hook_mode_downloads_nothing
 check t_hook_mode_opt_in_installs_on_session_start t_hook_mode_opt_in_installs_on_session_start
 check t_hook_mode_setting_opt_in t_hook_mode_setting_opt_in
 check t_hook_mode_hands_the_call_to_an_installed_client t_hook_mode_hands_the_call_to_an_installed_client
+check t_download_respects_path_links_setting t_download_respects_path_links_setting
 check t_download_installs_both_binaries t_download_installs_both_binaries
 check t_download_counts_a_dangling_retired_root_without_following_it t_download_counts_a_dangling_retired_root_without_following_it
 check t_download_refuses_a_wrong_sha t_download_refuses_a_wrong_sha

@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	161723	7ea53fb77cf31a177ab8bb7c27a483a49851636a4b3d709311167addb82f771e
+engine.toml	162007	fda4d4e01ef6b88d224368a43b880d8b3b7acd41fa769059dfca12294a99aef9
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -111,6 +111,14 @@ value = "TMPDIR"
 [paths.base_dir]
 doc = "Directory under the home directory that holds all anti-hall state."
 value = ".anti-hall"
+
+[paths.local_bin]
+doc = "Existing directory relative to the owner's home for command-line links to the installed engine and hook."
+value = ".local/bin"
+
+[paths.link_setting]
+doc = "Boolean owner setting controlling PATH link creation and doctor repairs."
+value = "install.pathLinks"
 
 [paths.state_dir]
 doc = "Engine state directory name inside base_dir (D53)."

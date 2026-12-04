@@ -194,8 +194,12 @@ min = 1
 max = 64
 
 [hooks.msg_plan_event]
-doc = "Event-log detail of a dispatch that skipped, shadowed or cut entries. Placeholders: {cfg} the config hash, {ran}, {predicate}, {max_rules}, {budget}, {shadowed}, {off}: comma lists of entry ids."
-value = "cfg={cfg} ran=[{ran}] skipped_predicate=[{predicate}] skipped_max_rules=[{max_rules}] skipped_budget=[{budget}] shadowed=[{shadowed}] off=[{off}]"
+doc = "Event-log detail of a dispatch that skipped, shadowed or cut entries. Placeholders: {cfg} the config hash, {ran}, {predicate}, {max_rules}, {budget}, {shadowed}, {off}: comma lists of entry ids, {event} the hook event (last, so the health.event_text_max cut takes it before any entry id)."
+value = "cfg={cfg} ran=[{ran}] skipped_predicate=[{predicate}] skipped_max_rules=[{max_rules}] skipped_budget=[{budget}] shadowed=[{shadowed}] off=[{off}] event={event}"
+
+[hooks.plan_event_code_order]
+doc = "The code column of a dispatch_plan event-log line: the first of these hooks.outcomes words that any entry of the dispatch had, most significant first. A word missing here falls back to the first outcome that is not ran (reported as unclassified), and ran only when every entry ran. `diag errors` classifies the line by it (diagnostics.errors_engine_codes), so a budget or max_rules cut stays visible."
+value = ["skipped_budget", "skipped_max_rules", "off", "shadowed", "skipped_predicate", "ran"]
 
 [hooks.msg_shadow_event]
 doc = "Event-log detail when a shadowed built-in check's answer is compared with the Node hook that decided. Placeholders: {id}, {agree}, {engine}, {node}."
