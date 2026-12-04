@@ -9,8 +9,8 @@ name: ah-engine
 # MINIMUM TEST SET (owner decision 2026-12-03): no nightly or weekly schedule, no engine-proto trigger, and no run on a push to dev (the pull request already ran the quick tier). The schedule-guarded conditions below are kept but can never be true now (harmless).
 # - the QUICK gate (a pull request into dev): `fmt`, `lint` (clippy) and `quick` (the `quick` nextest
 #   profile of ah-engine/.config/nextest.toml on macOS, built with the ci-test profile). `select` (.github/scripts/quick-select.sh) decides
-#   from the changed paths whether tests run: a docs-only or workflow-only change runs none, anything else runs the root package's quick
-#   set split over three hash partitions. Target: under 10 minutes, with a warm cache;
+#   from the changed paths whether tests run: a docs-only or workflow-only change runs none, anything else runs the quick set of every
+#   workspace package split over three hash partitions. Target: under 10 minutes, with a warm cache;
 # - the FULL pack (a pull request into main, a push to main, a version tag, a manual dispatch, or a pull
 #   request into dev carrying the label `full-ci`): fmt, the thin client, the `ci` profile gate on macOS Apple silicon (Linux: dispatch or tag only; the
 #   `nightly` profile on a dispatch and a tag), the no-Node harness, doc-check, and the supply-chain audit.
@@ -88,7 +88,7 @@ jobs:
           { echo "code=$code"; echo "full=$full"; echo "devdocs=$devdocs"; } >> "$GITHUB_OUTPUT"
 
   # Quick tier only: decides which tests the pull request can break (what a change selects: .github/scripts/quick-select.sh). Outputs:
-  # run (any test job at all), filter (the nextest filterset: the root package), parts (the partitions of the matrix).
+  # run (any test job at all), filter (the nextest filterset: every workspace package), parts (the partitions of the matrix).
   select:
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full != 'true'
@@ -169,8 +169,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/engine-proto' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' }}
       - run: cargo clippy --locked --all-targets -- -D warnings
 
-  # Quick tier only: the deterministic unit / invariant / golden tests (nextest profile `quick`) on macOS (Apple silicon): the root package's
-  # set (lib, test binaries and `it`), split over three hash partitions, unless only docs or workflow files changed.
+  # Quick tier only: the deterministic unit / invariant / golden tests (nextest profile `quick`) on macOS (Apple silicon): every workspace
+  # package's set (lib, test binaries and `it`), split over three hash partitions, unless only docs or workflow files changed.
   # Every partition restores the same rust-cache entry (the key of the full pack's `rust` job, which a push to main saves), so each builds only
   # what changed on top of it. A pull request that changes only docs or workflow files runs no test job (fmt and lint still run).
   quick:
@@ -216,14 +216,17 @@ jobs:
         working-directory: ah-launcher
         run: cargo build --release --locked
       - name: Build the test binaries
+        # --workspace: ah-engine/Cargo.toml has no default-members, so without it only the root package's binaries are built and the
+        # crates/* tests can never match the filter
         run: |
           start=$(date +%s)
-          cargo nextest run --cargo-profile ci-test --profile quick --no-run
+          cargo nextest run --cargo-profile ci-test --profile quick --workspace --no-run
           echo "test build: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Run the quick pack (partition ${{ matrix.part }})
         env:
           FILTER: ${{ needs.select.outputs.filter }}
-        run: cargo nextest run --cargo-profile ci-test --profile quick -E "$FILTER" --partition hash:${{ matrix.part }}
+        # --workspace: run every member's tests (the filter names them all); the hash partition still splits the whole set
+        run: cargo nextest run --cargo-profile ci-test --profile quick --workspace -E "$FILTER" --partition hash:${{ matrix.part }}
       - name: Upload generated reference on mismatch
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
