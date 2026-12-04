@@ -29,4 +29,4 @@ Before: 7 no, 3 partial (Jev triage x3 unchanged) + roster partial; after: 0 no,
 
 ## worktreePath null cause
 
-`archived_rows()` in `ah-engine/src/meshw/rosterrows.rs` checked the descriptor had a worktreePath, then printed null for `worktreePath` and `meshId` (carried over from a Node bug in `roster-diag.js` ~671-677). Now both are filled; 17 archived rows, 0 null.
+`archived_rows()` in `ah-engine/crates/ah-mesh/src/meshw/rosterrows.rs` checked the descriptor had a worktreePath, then printed null for `worktreePath` and `meshId` (carried over from a Node bug in `roster-diag.js` ~671-677). Now both are filled; 17 archived rows, 0 null.
