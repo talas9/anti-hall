@@ -3437,6 +3437,36 @@ fn repeated_nudges_escalate_a_still_running_child_once() {
     assert!(body.contains("\"reminders\""), "the open escalation is published for the Stop check: {body}");
 }
 
+/// #430: while a recorded snooze holds a runtime-escalated child, the loop does not publish it for the Stop check; once the hold
+/// ends, the row is published again.
+#[test]
+fn issue_430_a_snoozed_escalation_is_not_published_until_the_hold_ends() {
+    let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, n, child) = nudge_home("rt-escalate-snooze");
+    drained();
+    let mut st = State::default();
+    let (commit, spend) = spend_cycle(&child, 0, n);
+    append(&child, &commit);
+    tick(&nudge_env(&h, n + MIN, &[]), &mut st);
+    append(&child, &spend);
+    for m in [18, 34, 50, 66, 82, 98] {
+        tick(&nudge_env(&h, n + m * MIN, &[]), &mut st);
+    }
+    assert!(st.nudges.get("abc").is_some_and(|x| x.runtime_escalated), "the loop escalated the child");
+    let published = |e: &Env| rt_escalation_rows(e).iter().any(|r| r["child"] == "abc");
+    assert!(published(&nudge_env(&h, n + 98 * MIN, &[])), "the open escalation is published before the answer");
+    st.agents.get_mut("abc").expect("tracked").progress += 1; // progress since the nudge, so the snooze is not refused
+    let e = nudge_env(&h, n + 99 * MIN, &[]);
+    answer_snooze_reason(&e, 30, "waiting on a long build");
+    tick(&e, &mut st);
+    let nd = st.nudges.get("abc").expect("still open");
+    assert_eq!(nd.snooze_until, e.now_ms + 30 * MIN, "the snooze stands from the answer");
+    assert!(!published(&e), "a held escalation is not published while the hold runs");
+    let after = nudge_env(&h, e.now_ms + 31 * MIN, &[]);
+    tick(&after, &mut st);
+    assert!(published(&after), "the escalation is published again once the hold ends");
+}
+
 /// Drive the nudge loop until child `abc` of session `parent` is runtime-escalated, so the escalation file is the one the loop wrote.
 fn escalated_home(tag: &str) -> PathBuf {
     let (h, n, child) = nudge_home(tag);
