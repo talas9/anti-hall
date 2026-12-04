@@ -1,113 +1,256 @@
 //! Merge retained local error logs without contacting the daemon.
 use crate::{defaults, health, telemetry::event::parse_rfc3339_ms};
 use regex::Regex;
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
-use std::time::UNIX_EPOCH;
 
 enum Source {
-    Millis(Regex),
-    Seconds,
+    Engine { family: Regex, kinds: BTreeMap<&'static str, &'static str> },
+    Launcher,
+    Defaults,
+    Wrapper,
     Integrity(Regex),
     Harness,
-    Stderr(Regex),
+    Stderr { benign: Regex, epoch_ms: Regex },
+}
+
+enum Record<'a> {
+    Ignored,
+    Undated,
+    Event { ts: u64, kind: Cow<'a, str>, severity: &'static str },
+}
+
+fn severity(source: &str) -> &'static str {
+    defaults::raw("diagnostics.errors_source_severity").str_field(source)
 }
 
 impl Source {
-    fn classify<'a>(&self, line: &'a str, file: &'a str, modified: u64) -> Option<(u64, std::borrow::Cow<'a, str>)> {
-        let stamp = line.split_whitespace().next()?;
-        match self {
-            Self::Millis(pattern) => Some((stamp.parse().ok()?, pattern.captures(line)?.get(1)?.as_str().into())),
-            Self::Seconds => Some((stamp.parse::<u64>().ok()?.checked_mul(1000)?, file.into())),
-            Self::Integrity(benign) => (!benign.is_match(line)).then_some((parse_rfc3339_ms(stamp)?, file.into())),
-            Self::Harness => {
-                let row: Value = serde_json::from_str(line).ok()?;
-                let outcome = row["outcome"].as_str()?;
-                if outcome == defaults::text("harness.word_ok") {
+    // None is malformed input. A recognized, routine event is explicitly Ignored.
+    fn classify<'a>(&self, line: &'a str, file: &'a str) -> Option<Record<'a>> {
+        let mut fields = line.split_whitespace();
+        let stamp = fields.next()?;
+        let (ts, kind, severity) = match self {
+            Self::Engine { family, kinds } => {
+                let mut cols = line.split('\t');
+                let ts = cols.next()?.parse().ok()?;
+                let kind = cols.next()?.trim();
+                cols.next()?;
+                cols.next()?;
+                if kind.is_empty() {
                     return None;
                 }
-                let kind = format!("{}.{}.{}", row["harness"].as_str()?, row["op"].as_str()?, outcome);
-                Some((parse_rfc3339_ms(row["ts"].as_str()?)?, kind.into()))
+                let level = kinds.get(kind).copied().or_else(|| family.is_match(kind).then(|| severity("family")));
+                let Some(level) = level else { return Some(Record::Ignored) };
+                (ts, kind.into(), level)
             }
-            Self::Stderr(benign) => (!benign.is_match(line)).then(|| (stamp.parse().ok().or_else(|| parse_rfc3339_ms(stamp)).unwrap_or(modified), file.into())),
-        }
+            Self::Launcher => {
+                let ts = stamp.parse().ok()?;
+                let kind = fields.next()?;
+                let Some(level) = defaults::raw("diagnostics.errors_launcher_kinds").get(kind) else { return Some(Record::Ignored) };
+                (ts, kind.into(), level.as_str()?)
+            }
+            Self::Wrapper | Self::Defaults => {
+                let ts = stamp.parse::<u64>().ok()?.checked_mul(1000)?;
+                let source = match self {
+                    Self::Wrapper if fields.next().is_none() => "wrapper",
+                    Self::Defaults if fields.next().is_some() => "defaults",
+                    _ => return None,
+                };
+                (ts, file.into(), severity(source))
+            }
+            Self::Integrity(benign) => {
+                let ts = parse_rfc3339_ms(stamp)?;
+                fields.next()?;
+                if benign.is_match(line) {
+                    return Some(Record::Ignored);
+                }
+                (ts, file.into(), severity("integrity"))
+            }
+            Self::Harness => {
+                let row: Value = serde_json::from_str(line).ok()?;
+                let ts = parse_rfc3339_ms(row["ts"].as_str()?)?;
+                let (harness, op, outcome) = (row["harness"].as_str()?, row["op"].as_str()?, row["outcome"].as_str()?);
+                if outcome == defaults::text("harness.word_ok") {
+                    return Some(Record::Ignored);
+                }
+                (ts, format!("{harness}.{op}.{outcome}").into(), severity("harness"))
+            }
+            Self::Stderr { benign, epoch_ms } => {
+                let ts = parse_rfc3339_ms(stamp).or_else(|| epoch_ms.is_match(stamp).then(|| stamp.parse().ok()).flatten());
+                let message = if ts.is_some() { line.strip_prefix(stamp)?.trim_start() } else { line };
+                if benign.is_match(message) {
+                    return Some(Record::Ignored);
+                }
+                let Some(ts) = ts else { return Some(Record::Undated) };
+                (ts, file.into(), severity("stderr"))
+            }
+        };
+        Some(Record::Event { ts, kind, severity })
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize)]
 struct Sample {
+    severity: &'static str,
     count: u64,
-    ts: u64,
-    line: String,
+    latest_ms: u64,
+    sample: String,
 }
 
-fn scan(path: &Path, file: &str, source: &Source, cutoff: u64, rows: &mut BTreeMap<String, Sample>) -> io::Result<()> {
-    let handle = match File::open(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        opened => opened?,
-    };
-    let modified = handle.metadata()?.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-    let mut reader = BufReader::new(handle);
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        if reader.read_until(b'\n', &mut buf)? == 0 {
-            return Ok(());
+#[derive(Default, Serialize)]
+struct SourceCounts {
+    unparsed: u64,
+    undated: u64,
+}
+
+/// Counts and newest samples within the requested window, plus undatable input across retained files.
+#[derive(Default, Serialize)]
+pub struct Report {
+    window_ms: u64,
+    kinds: BTreeMap<String, Sample>,
+    noise: u64,
+    sources: BTreeMap<String, SourceCounts>,
+    read_errors: BTreeMap<String, String>,
+}
+
+impl Report {
+    /// Severity-ordered text, with one combined noise count.
+    pub fn human(&self) -> String {
+        let mut lines = Vec::new();
+        for level in ["error", "warn"] {
+            for (kind, row) in self.kinds.iter().filter(|(_, row)| row.severity == level) {
+                lines.push(defaults::render(
+                    "diagnostics.errors_row",
+                    &[("severity", &level), ("kind", kind), ("count", &row.count), ("latest_ms", &row.latest_ms), ("sample", &row.sample)],
+                ));
+            }
         }
-        let line = String::from_utf8_lossy(&buf);
-        let line = line.trim_end();
-        if let Some((ts, kind)) = source.classify(line, file, modified)
-            && ts >= cutoff
-        {
-            let row = rows.entry(kind.into_owned()).or_default();
-            row.count += 1;
-            if ts >= row.ts {
-                row.ts = ts;
-                line.clone_into(&mut row.line);
+        lines.push(defaults::render("diagnostics.errors_noise", &[("count", &self.noise)]));
+        for (file, counts) in &self.sources {
+            lines.push(format!("{file}: {}", ah_core::clidata::human(&serde_json::json!(counts)).replace('\n', ", ")));
+        }
+        for (file, err) in &self.read_errors {
+            lines.push(format!("{file}: {err}"));
+        }
+        lines.join("\n")
+    }
+
+    fn scan(&mut self, path: &Path, file: &str, source: &Source, cutoff: u64) -> io::Result<()> {
+        let handle = match File::open(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            opened => opened?,
+        };
+        let mut reader = BufReader::new(handle);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            if reader.read_until(b'\n', &mut buf)? == 0 {
+                return Ok(());
+            }
+            let line = std::str::from_utf8(&buf).ok().map(|s| s.trim_end_matches(['\r', '\n']));
+            match line.and_then(|s| source.classify(s, file)) {
+                None => self.sources.entry(file.into()).or_default().unparsed += 1,
+                Some(Record::Undated) => self.sources.entry(file.into()).or_default().undated += 1,
+                Some(Record::Event { ts, kind, severity }) if ts >= cutoff => {
+                    if severity == "noise" {
+                        self.noise += 1;
+                        continue;
+                    }
+                    let row = self.kinds.entry(kind.into_owned()).or_default();
+                    row.severity = severity;
+                    row.count += 1;
+                    if ts >= row.latest_ms {
+                        row.latest_ms = ts;
+                        row.sample = line.unwrap_or_default().into();
+                    }
+                }
+                _ => {}
             }
         }
     }
 }
 
-/// Counts and newest samples from each configured source. Missing files have no events.
-pub fn run(dir: &Path, args: &[String], now: u64) -> Result<Value, String> {
-    let usage = || defaults::text("diagnostics.errors_usage").to_string();
+/// Parse the diagnostic arguments before opening any files.
+pub fn window(args: &[String]) -> Option<u64> {
     let duration = match args {
         [] => defaults::text("diagnostics.errors_window"),
         [flag, duration] if flag == defaults::text("diagnostics.errors_since_flag") => duration,
-        _ => return Err(usage()),
+        _ => return None,
     };
-    let window = super::super::profile::parse_duration(duration).ok_or_else(usage)?;
+    super::super::profile::parse_duration(duration)
+}
+
+/// Read all configured generations. Missing files have no events.
+pub fn run(dir: &Path, window_ms: u64, now: u64) -> Result<Report, String> {
     let regex = |key| Regex::new(defaults::text(key)).map_err(|e| format!("{key}: {e}"));
+    let mut kinds = BTreeMap::new();
+    for kind in defaults::list("health.degraded_kinds") {
+        kinds.insert(kind, severity("degraded"));
+    }
+    for kind in defaults::list("health.crashy_kinds") {
+        kinds.insert(kind, severity("crashy"));
+    }
+    for (kind, level) in defaults::raw("diagnostics.errors_engine_kinds").as_table().unwrap_or_default() {
+        if let Some(level) = level.as_str() {
+            kinds.insert(kind, level);
+        }
+    }
+    let generations = |key| defaults::raw("diagnostics.errors_generations").get(key).and_then(defaults::V::as_integer).unwrap_or_default().max(0) as u64;
     let sources = [
-        (defaults::text("files.log"), Source::Millis(regex("diagnostics.errors_engine_pattern")?), 0),
-        (defaults::text("files.launcher_log"), Source::Millis(regex("diagnostics.errors_launcher_pattern")?), 1),
-        (defaults::text("files.defaults_error"), Source::Seconds, 0),
-        (defaults::text("files.integrity_log"), Source::Integrity(regex("diagnostics.errors_integrity_benign")?), 0),
+        (health::log_name(), Source::Engine { family: regex("diagnostics.errors_engine_pattern")?, kinds }, generations("engine")),
+        (defaults::text("files.launcher_log"), Source::Launcher, generations("launcher")),
+        (defaults::text("install.file_defaults_error"), Source::Defaults, generations("defaults")),
+        (defaults::text("files.wrapper_fail_log"), Source::Wrapper, generations("wrapper")),
+        (defaults::text("files.integrity_log"), Source::Integrity(regex("diagnostics.errors_integrity_benign")?), generations("integrity")),
         (defaults::text("harness.events_file"), Source::Harness, defaults::num("harness.events_keep")),
-        (defaults::text("units.plist_log"), Source::Stderr(regex("diagnostics.errors_stderr_benign")?), 0),
+        (
+            defaults::text("units.plist_log"),
+            Source::Stderr { benign: regex("diagnostics.errors_stderr_benign")?, epoch_ms: regex("diagnostics.errors_stderr_epoch_ms")? },
+            generations("stderr"),
+        ),
     ];
-    let mut rows = BTreeMap::new();
-    let mut read_errors = BTreeMap::new();
+    let mut report = Report { window_ms, ..Default::default() };
     for (file, source, generations) in sources {
         for n in (0..=generations).rev() {
             let name = if n == 0 { file.to_string() } else { format!("{file}.{n}") };
-            if let Err(e) = scan(&dir.join(&name), file, &source, now.saturating_sub(window), &mut rows) {
-                read_errors.insert(name, e.to_string());
+            if let Err(e) = report.scan(&dir.join(&name), file, &source, now.saturating_sub(window_ms)) {
+                report.read_errors.insert(name, e.to_string());
             }
         }
     }
-    let kinds: BTreeMap<_, _> =
-        rows.into_iter().map(|(kind, r)| (kind, json!({"count": r.count, "latest_ms": r.ts, "sample": health::scrub(&r.line)}))).collect();
-    Ok(json!({"window_ms": window, "kinds": kinds, "read_errors": read_errors}))
+    for row in report.kinds.values_mut() {
+        row.sample = health::scrub(&row.sample);
+    }
+    Ok(report)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    macro_rules! engine_kind {
+        ($($kind:ident => $level:literal),+ $(,)?) => {$(
+            #[test]
+            fn $kind() {
+                let dir = crate::db::TempDir::new(stringify!($kind));
+                let kind = stringify!($kind);
+                std::fs::write(dir.0.join("ah-engine.log"), format!("9000\t{kind}\tcode\tdetail\n")).unwrap();
+                let report = run(&dir.0, 1000, 10000).unwrap();
+                assert_eq!(report.kinds[kind].severity, $level);
+                assert_eq!(report.kinds[kind].count, 1);
+            }
+        )+};
+    }
+
+    engine_kind!(start_fail => "error", crash => "error", watchdog => "error", rss => "error",
+        crashloop => "error", breaker_open => "error", client_fail => "error", client_hung_kill => "error",
+        defaults_invalid => "error", sqlite => "error", storage => "error", dispatch_stop_open => "error",
+        defaults_fallback => "warn", defaults_heal_skipped => "warn");
 
     #[test]
     fn merges_sources_by_kind_and_time() {
@@ -116,46 +259,59 @@ mod tests {
         let write = |file: &str, content: &str| std::fs::write(d.join(file), content).unwrap();
         write(
             "ah-engine.log",
-            "10000\tcheck_cut\tnewest\n9000\tcheck_cut\tolder\n8999\tcheck_cut\toutside\n9000\tfail_open\tx\n9000\tclient_late\tx\n9000\tclient_slow\tx\n9000\tpanic\tx\n9000\tdispatch_plan\tpanic\n",
+            "10000\tcheck_cut\tc\tnewest\n9000\tcheck_cut\tc\tolder\n8999\tcheck_cut\tc\toutside\n9000\tclient_fail_open\tc\tx\n9000\tclient_late\tc\tx\n9000\tclient_slow\tc\tx\n9000\tthread_panic\tc\tx\n9000\tdispatch_plan\tc\tpanic\n9000\tpanic\n",
         );
-        write("launcher.log", "9000 hard_limit x\n9000 soft_limit x\n");
-        write("launcher.log.1", "9000 engine_fail_open x\n");
+        write("launcher.log", "9000 hard_limit x\n9000 soft_limit x\n9000 engine_handed_back event=Stop\n");
+        write("launcher.log.1", "9000 engine_fail_open x\n9000 cold_guard_gave_up event=Stop\n");
         write("defaults.error", "8 old\n9 defaults unavailable\n");
+        std::fs::write(d.join("wrapper.fails"), b"8\n9\ninvalid\n9 \xff\n").unwrap();
         write("integrity.log", "1970-01-01T00:00:09Z event=promote\n1970-01-01T00:00:09Z event=rollback_cannot_restore\n");
         std::fs::create_dir(d.join("harness")).unwrap();
         write(
             "harness/events.ndjson.1",
             r#"{"ts":"1970-01-01T00:00:09Z","harness":"devswarm","op":"workspace.list","outcome":"failed","error":"poll failed"}
 {"ts":"1970-01-01T00:00:09Z","harness":"devswarm","op":"workspace.list","outcome":"ok"}
+{"ts":
 "#,
         );
         write(
             "unit.stderr.log",
-            "ah-engine daemon already running for socket /tmp/e.sock; exiting (holder pid 99, live_engine=true, answers=true)\nfatal failure\n",
+            "ah-engine daemon already running for socket /tmp/e.sock; exiting (holder pid 99, live_engine=true, answers=true)\nfatal failure\n404 bad request\n1970-01-01T00:00:09Z dated failure\n",
         );
-        let report = run(d, &["--since".into(), "1s".into()], 10000).unwrap();
-        let kinds = &report["kinds"];
+        let report = run(d, 1000, 10000).unwrap();
         for kind in [
-            "fail_open",
+            "client_fail_open",
             "client_slow",
-            "client_late",
-            "panic",
+            "thread_panic",
             "engine_fail_open",
             "soft_limit",
             "hard_limit",
+            "cold_guard_gave_up",
+            "engine_handed_back",
             "defaults.error",
+            "wrapper.fails",
             "integrity.log",
             "devswarm.workspace.list.failed",
             "unit.stderr.log",
         ] {
-            assert_eq!(kinds[kind]["count"], 1, "{kind}: {report}");
+            assert_eq!(report.kinds[kind].count, 1, "{kind}");
         }
-        assert_eq!(kinds.as_object().unwrap().len(), 12);
-        assert_eq!(kinds["check_cut"]["count"], 2);
-        assert!(kinds["check_cut"]["sample"].as_str().unwrap().contains("newest"));
-        assert!(kinds["devswarm.workspace.list.failed"]["sample"].as_str().unwrap().contains("poll failed"));
-        assert_eq!(kinds["unit.stderr.log"]["sample"], "fatal failure");
-        assert!(run(d, &["--since".into()], 10000).is_err());
-        assert!(run(d, &["--since".into(), "bad".into()], 10000).is_err());
+        assert_eq!(report.kinds.len(), 14);
+        assert_eq!(report.kinds["check_cut"].count, 2);
+        assert!(report.kinds["check_cut"].sample.contains("newest"));
+        assert!(report.kinds["devswarm.workspace.list.failed"].sample.contains("poll failed"));
+        assert_eq!(report.sources["unit.stderr.log"].undated, 2);
+        assert_eq!(report.sources["wrapper.fails"].unparsed, 2);
+        assert_eq!(report.sources["ah-engine.log"].unparsed, 1);
+        assert_eq!(report.sources["harness/events.ndjson"].unparsed, 1);
+        assert_eq!(report.sources.len(), 4);
+        let text = report.human();
+        assert!(text.rfind("error ").unwrap() < text.find("warn ").unwrap());
+        assert!(text.rfind("warn ").unwrap() < text.find("noise: 1").unwrap());
+        assert!(!text.contains("client_late"));
+        assert!(text.contains("unparsed: 2"));
+        assert_eq!(window(&["--since".into(), "1d".into()]), Some(86400000));
+        assert_eq!(window(&["--since".into()]), None);
+        assert_eq!(window(&["--since".into(), "bad".into()]), None);
     }
 }

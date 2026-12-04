@@ -345,8 +345,8 @@ min = 1
 unit = "s"
 
 [diagnostics.duration_units]
-doc = "Suffixes the `--for` duration of `ctl profile on` accepts, each with its length in milliseconds (a bare number is seconds)."
-value = { ms = 1, s = 1000, m = 60000, h = 3600000 }
+doc = "Suffixes accepted by `ctl profile on --for` and `diag errors --since`, each with its length in milliseconds (a bare number is seconds)."
+value = { ms = 1, s = 1000, m = 60000, h = 3600000, d = 86400000 }
 
 [diagnostics.diag_topics]
 doc = "The topics of `ah-engine diag <topic>`: read-only reports over state the engine already keeps (not feature-gated). `trace` dumps the always-on trace ring; `burst-dump` lists the burst dumps and, with the symbolize flag, names the frames of one."
@@ -961,13 +961,37 @@ value = "1h"
 doc = "Usage on a missing or invalid diag errors argument."
 value = "usage: ah-engine diag errors [--since <duration>] [--json]"
 
-[diagnostics.errors_engine_pattern]
-doc = "Capture the error kind in the engine log's tab-separated kind column."
-value = '^\d+\t(check_cut|(?:\w+_)?fail_open|client_(?:slow|late)|(?:\w+_)?panic)\t'
+[diagnostics.errors_engine_kinds]
+doc = "Severity by engine kind. Explicit entries override health.crashy_kinds, health.degraded_kinds and the fail-open/panic family defaults."
+value = { check_cut = "warn", client_slow = "warn", client_late = "noise", crashloop = "error", breaker_open = "error", client_fail = "error", client_hung_kill = "error", defaults_invalid = "error", sqlite = "error", storage = "error", dispatch_stop_open = "error" }
 
-[diagnostics.errors_launcher_pattern]
-doc = "Capture the error kind in the launcher log."
-value = '^\d+\s+(engine_fail_open|soft_limit|hard_limit)\b'
+[diagnostics.errors_engine_pattern]
+doc = "Other failure families matched against the complete engine kind column."
+value = '^(?:\w+_)?(?:fail_open|panic)$'
+
+[diagnostics.errors_launcher_kinds]
+doc = "Severity by kind in the bounded launcher log."
+value = { engine_fail_open = "error", soft_limit = "warn", hard_limit = "error", cold_guard_gave_up = "error", engine_handed_back = "error" }
+
+[diagnostics.errors_source_severity]
+doc = "Severity for crash-loop kinds, degraded kinds, engine failure families, wrapper failures, defaults failures, integrity events, failed harness calls and timestamped unit stderr."
+value = { crashy = "error", degraded = "warn", family = "error", wrapper = "error", defaults = "error", integrity = "error", harness = "error", stderr = "error" }
+
+[diagnostics.errors_generations]
+doc = "Number of rotated generations read after the active file. Harness rotation follows harness.events_keep."
+value = { engine = 0, launcher = 1, wrapper = 0, defaults = 0, integrity = 0, stderr = 0 }
+
+[diagnostics.errors_stderr_epoch_ms]
+doc = "A bare current-era Unix millisecond timestamp on stderr must occupy the whole leading token."
+value = '^[0-9]{13}$'
+
+[diagnostics.errors_row]
+doc = "Human diagnostic row, ordered by severity then kind."
+value = "{severity} {kind}: {count} (latest {latest_ms}) {sample}"
+
+[diagnostics.errors_noise]
+doc = "Single human summary of retry noise across all kinds in the report window."
+value = "noise: {count}"
 
 [diagnostics.errors_integrity_benign]
 doc = "Routine integrity records excluded from the report, including the older text format."
@@ -976,7 +1000,3 @@ value = '^\S+ (?:event=(?:record|promote|accept|lock_waiting)\b|record: expected
 [diagnostics.errors_stderr_benign]
 doc = "Whole daemon stderr message for the harmless duplicate startup."
 value = '^ah-engine daemon already running for socket .+; exiting(?: \(holder pid [^)]+\))?$'
-
-[files.defaults_error]
-doc = "Diagnostic source for the bootstrap failure note, relative to the state directory. The bootstrap writer uses this name even when the settings cannot load."
-value = "defaults.error"

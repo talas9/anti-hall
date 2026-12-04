@@ -279,8 +279,12 @@ pub fn scan_roots(roots: &[PathBuf]) -> BTreeMap<String, Kind> {
         }
     }
     let sections: std::collections::BTreeSet<String> = keys.keys().filter_map(|k| k.split_once('.').map(|(s, _)| s.to_string())).collect();
-    for (_, text) in &texts {
+    for (path, text) in &texts {
         for (_, k) in literals(text) {
+            // The bootstrap install manifest is a filename in a section now also read by the engine.
+            if path.ends_with("/ah-core/src/bootstrap.rs") && k == "install.json" {
+                continue;
+            }
             if is_key(k) && k.split_once('.').is_some_and(|(s, _)| sections.contains(s)) {
                 add(&mut keys, k.to_string(), Kind::Any);
             }
