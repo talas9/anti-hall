@@ -105,7 +105,8 @@ here; this skill is the evidence-and-cause spine, usable with or without it.)
 
 ## Relationship to the always-on hook
 
-The plugin's `verify-first` hook injects a short version of this discipline into
-every turn (no jumping to conclusions, no cause-no-fix, instrument-don't-guess).
+The plugin's verify-first protocol injects a short version of this discipline at
+SessionStart and into every subagent at SubagentStart (no jumping to conclusions,
+no cause-no-fix, instrument-don't-guess).
 This skill is the full protocol you invoke when you are actively hunting a specific
 bug.
