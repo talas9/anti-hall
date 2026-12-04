@@ -519,6 +519,7 @@ pub const INSTALL_CHECK_FILE: &str = "engine/install-check.toml";
 pub const RELEASE_INVENTORY_FILE: &str = "engine/release-inventory.json";
 pub const CFG_MARKER_FILE: &str = "index.toml";
 pub const CFG_ENGINE_FILE: &str = "engine.toml";
+pub const CFG_WIRE_FILE: &str = "wire.toml";
 pub const CFG_ROUTINE_FILE: &str = "routine.toml";
 pub const CFG_DISPATCH_FILE: &str = "dispatch.toml";
 pub const CFG_MESSAGES_FILE: &str = "messages.toml";

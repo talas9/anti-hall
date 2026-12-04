@@ -22,7 +22,8 @@ fn append(path: &std::path::Path, event: &Value) {
     }
     ah_core::rotate::rotate_if_over(path, defaults::num("harness.events_max_bytes"), defaults::num("harness.events_keep"));
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        crate::discard::harmless(writeln!(f, "{event}")); // keep: as above
+        let line = format!("{event}\n");
+        crate::discard::harmless(f.write_all(line.as_bytes())); // keep: as above
     }
 }
 
@@ -61,6 +62,29 @@ impl Sink for MemSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_appends_preserve_every_json_record() {
+        const WRITERS: usize = 8;
+        const EVENTS: usize = 32;
+        let dir = crate::testkit::TempDir::new("concurrent-harness-events");
+        let path = dir.0.join("events.ndjson");
+        let start = std::sync::Barrier::new(WRITERS);
+        std::thread::scope(|scope| {
+            for writer in 0..WRITERS {
+                let (path, start) = (&path, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    for seq in 0..EVENTS {
+                        append(path, &serde_json::json!([writer, seq]));
+                    }
+                });
+            }
+        });
+        let mut records: Vec<(usize, usize)> = std::fs::read_to_string(path).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        records.sort_unstable();
+        assert_eq!(records, (0..WRITERS).flat_map(|w| (0..EVENTS).map(move |seq| (w, seq))).collect::<Vec<_>>());
+    }
 
     #[test]
     fn dir_sink_rotates_and_stays_bounded() {

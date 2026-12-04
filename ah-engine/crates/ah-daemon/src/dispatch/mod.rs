@@ -1383,6 +1383,83 @@ mod tests {
         assert_eq!(capacity_decide(&write).rule, None, "a tool outside dispatch.capacity_hold.tools passes");
     }
 
+    // Expand the guard's broad remote prefixes only into their configured mutating subcommands.
+    // Every other remote-block entry is itself an executable probe, including newly added ones.
+    fn irreversible_guard_commands(remote_block: Vec<&str>, stash_actions: Vec<&str>) -> Vec<(String, &'static str)> {
+        let mutations = defaults::raw("command.gh_mutating_subcommands").as_table().unwrap();
+        let mut commands = Vec::new();
+        for (group, actions) in mutations {
+            for action in actions.as_array().unwrap() {
+                commands.push((format!("gh {group} {}", action.as_str().unwrap()), "gh-remote-change"));
+            }
+        }
+        for prefix in remote_block {
+            if !mutations.iter().any(|(group, _)| prefix == format!("gh {group}")) {
+                commands.push((prefix.to_string(), "gh-remote-change"));
+            }
+        }
+        commands.extend(defaults::list("command.git_fetch_dangerous_flags").into_iter().map(|flag| (format!("git fetch {flag}"), "git-destroy")));
+        // The shared corpus documents recoverable stash actions. Every other action
+        // added to the guard must have a capacity hold, even without a corpus example.
+        let corpus = std::fs::read_to_string(crate::repo::root().join("tests/fixtures/capacity_hold_corpus.txt")).unwrap();
+        let passes: std::collections::HashSet<_> = corpus.lines().filter_map(|line| line.strip_prefix("P ")).collect();
+        commands.extend(
+            stash_actions.into_iter().map(|action| format!("git stash {action}")).filter(|cmd| !passes.contains(cmd.as_str())).map(|cmd| (cmd, "git-destroy")),
+        );
+        // Select irreversible push forms with the guard's own deny rule. Its option list
+        // also contains read-only flags (e.g. --dry-run), which are not drift probes.
+        let rules: serde_json::Value = serde_json::from_slice(&std::fs::read(crate::repo::plugin().join("engine/rules.json")).unwrap()).unwrap();
+        let force = rules["rules"].as_array().unwrap().iter().find(|r| r["message_ref"] == "git.msg_force_push").unwrap();
+        assert_eq!(force["action"], "deny");
+        let denied = regex::Regex::new(force["pattern"].as_str().unwrap()).unwrap();
+        let mut pushes = Vec::new();
+        for sub in defaults::list("command.classify_push_subs") {
+            for arg in defaults::list("git.push_flag_opts").into_iter().chain(corpus.lines().filter_map(|line| line.strip_prefix("H git push origin "))) {
+                let probe = format!("git {sub} origin {arg}");
+                if denied.is_match(&probe) {
+                    pushes.push((probe, "git-push"));
+                }
+            }
+        }
+        assert!(!pushes.is_empty(), "the shipped git guard needs a capacity probe");
+        commands.extend(pushes);
+        commands
+    }
+
+    fn assert_guard_classes_held(commands: Vec<(String, &str)>) {
+        let env = crate::reqenv::RequestEnv::capture();
+        crate::script::set_call_env(&env);
+        for (cmd, family) in commands {
+            let call = serde_json::json!({"tool_name":"Bash", "tool_input":{"command":cmd}});
+            assert_eq!(crate::capcore::capacity_hold(&call, &env).as_deref(), Some(family), "unheld guard class: {cmd}");
+            crate::script::set_call(&call);
+            for check in ["command", "git"] {
+                assert!(!crate::script::cut_at_deadline(check, "PreToolUse"), "{cmd}: {check}");
+            }
+        }
+    }
+
+    #[test]
+    fn irreversible_guard_classes_retain_their_checks_at_deadline() {
+        assert_guard_classes_held(irreversible_guard_commands(defaults::list("command.remote_block"), defaults::list("command.stash_mutating_subs")));
+    }
+
+    #[test]
+    #[should_panic(expected = "unheld guard class: gh repo synthetic-write")]
+    fn guard_class_drift_rejects_an_unheld_class() {
+        let mut source = defaults::list("command.remote_block");
+        source.push("gh repo synthetic-write");
+        assert_guard_classes_held(irreversible_guard_commands(source, defaults::list("command.stash_mutating_subs")));
+    }
+
+    #[test]
+    #[should_panic(expected = "unheld guard class: git stash synthetic-discard")]
+    fn guard_class_drift_rejects_an_unheld_stash_action() {
+        let mut actions = defaults::list("command.stash_mutating_subs");
+        actions.push("synthetic-discard");
+        assert_guard_classes_held(irreversible_guard_commands(Vec::new(), actions));
+    }
+
     /// #901/#904: the shared corpus (tests/fixtures/capacity_hold_corpus.txt, also run through the ah-hook launcher): every spelling
     /// the security review of #904 found an allowed-prefix anchor let through, and every edge of the read exemption, is held; a
     /// plain read that only names the words passes. A held case that passes is a fail-open.
@@ -1554,10 +1631,14 @@ mod tests {
     fn capacity_hold_reads_the_command_the_way_the_shell_does() {
         let decide = |c: &str| capacity_decide(&serde_json::json!({"tool_name": "Bash", "tool_input": {"command": c}}));
         let rule = |c: &str| decide(c).rule;
-        // in-word quoting and a quoted separator: held by the rule they always meant, found only through the normalised text
+        // In-word quoting needs normalisation. Global option operands are consumed by the same argv reader.
         for (cmd, want, via_norm) in [
             ("g\"it\" pu\"sh\" -f", "git-push", true),
             ("git -C \"a;b\" push -f", "git-push", true),
+            (r#"git -c core.sshCommand="ssh -i k" push -f"#, "git-push", true),
+            (r#"git -c user.name="A B" push --force"#, "git-push", true),
+            (r"git -C a\ b push -f", "git-push", true),
+            (r"git -C a\ b push origin +src:dst", "git-push", true),
             ("git pf", "git-unknown-subcommand", true),
             ("git -C /r -c a=b pf", "git-unknown-subcommand", true),
             ("r\\m -rf /x", "recursive-delete", true),
