@@ -58,7 +58,8 @@ fn paths() -> Vec<(&'static str, RequestEnv, RequestHarness, bool)> {
 
 /// A consumer that answers from `book` the way the daemon does (the harness process is the request's).
 fn consumer<'a>(book: &'a RefCell<Book>, cwd: &'a str, now: u64) -> impl Fn(&str, &[String]) -> bool + 'a {
-    move |verb: &str, args: &[String]| book.borrow_mut().consume(verb, args, cwd, Some(ME), now).is_some()
+    let _ = cwd;
+    move |verb: &str, args: &[String]| book.borrow_mut().consume(verb, args, Some(ME), now).is_some()
 }
 
 #[test]
@@ -197,10 +198,21 @@ fn guard_in_process(p: &Value, home: &std::path::Path) -> (bool, String) {
     }
 }
 
+static CAPTURED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn capture(_cwd: &str, body: &str) {
+    CAPTURED.lock().unwrap().push(body.to_string());
+}
+
+/// Arm owner force in this process as the daemon does, with a notifier that keeps every mailbox body.
+fn arm_capturing() {
+    ownerforce::arm(Some(capture));
+}
+
 #[test]
 fn the_pretooluse_guard_mints_only_for_a_typed_prompt_of_the_payload_session_and_the_command_line_uses_it_once() {
     init();
-    ownerforce::arm(None);
+    arm_capturing();
     ownerforce::set_anchor_override(Some(ME));
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("owner-force-guard-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
@@ -227,7 +239,9 @@ fn the_pretooluse_guard_mints_only_for_a_typed_prompt_of_the_payload_session_and
             // the session's subagent (its payload carries the parent session) with a typed prompt: allowed, one grant for the exact call
             let (blocked, text) = guard_in_process(&guard_payload(&forced, &me, &cwd, sub.clone()), &home);
             assert!(!blocked, "{line}: {text}");
-            assert!(!ownerforce::consume(verb, &args, "/somewhere/else"), "{line}: another directory");
+            ownerforce::set_anchor_override(Some((9, 1)));
+            assert!(!ownerforce::consume(verb, &args, &cwd), "{line}: another session's harness process");
+            ownerforce::set_anchor_override(Some(ME));
             let mut other_args = args.clone();
             other_args.push("--extra".into());
             assert!(!ownerforce::consume(verb, &other_args, &cwd), "{line}: another command");
@@ -242,8 +256,38 @@ fn the_pretooluse_guard_mints_only_for_a_typed_prompt_of_the_payload_session_and
     let (blocked, text) = guard_in_process(&guard_payload("ah-engine settings set 'a b' --owner-force", &me, &cwd, sub.clone()), &home);
     assert!(!blocked, "{text}");
     assert!(ownerforce::consume("settings", &["set".to_string(), "a b".to_string()], &cwd));
+    // a forced call this hook already lets through (the main session) still gets its grant: the command line judges on its own
+    let main = format!("{me}-main");
+    ownerforce::record_prompt(&main, "restore it");
+    let (blocked, text) = guard_in_process(&guard_payload("ah-engine restore snap --owner-force", &main, &cwd, json!({})), &home);
+    assert!(!blocked, "{text}");
+    assert!(ownerforce::consume("restore", &["snap".to_string()], &cwd), "minted although the hook allowed it");
+    // the command shapes agents type key the same as the argv the command line receives
+    for (cmd, verb, argv) in [
+        ("ah-engine update --owner-force 2>&1 | tail -5", "update", &[][..]),
+        ("ah-engine config heal --owner-force >/dev/null; echo done", "config", &["heal"][..]),
+        ("~/.anti-hall/ah-engine/bin/ah-engine codex-activate --owner-force && echo ok", "codex-activate", &[][..]),
+        ("ah-engine --json config heal --owner-force", "config", &["heal"][..]),
+        ("ah-engine config heal --json --owner-force", "config", &["heal", "--json"][..]),
+    ] {
+        ownerforce::record_prompt(&me, "go");
+        let (blocked, text) = guard_in_process(&guard_payload(cmd, &me, &cwd, sub.clone()), &home);
+        assert!(!blocked, "{cmd}: {text}");
+        let argv: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
+        assert!(ownerforce::consume(verb, &argv, &cwd), "{cmd}: the command line's argv {argv:?}");
+    }
+    // every grant minted and used is posted to the owner's mailbox (and logged under owner_force.log_kind)
+    let posted = CAPTURED.lock().unwrap().clone();
+    let (minted, used) = (defaults::text("owner_force.code_minted"), defaults::text("owner_force.code_used"));
+    assert!(posted.iter().any(|b| b.contains(&format!(" {minted}:")) && b.contains("restore")), "{posted:?}");
+    assert!(posted.iter().any(|b| b.contains(&format!(" {used}:")) && b.contains("restore")), "{posted:?}");
     // an agent may not feed the engine a prompt event of its own
-    let (blocked, text) = guard_in_process(&guard_payload("ah-engine hook --event UserPromptSubmit", &me, &cwd, json!({})), &home);
-    assert!(blocked && text.contains("prompt event"), "{text}");
+    for forged in
+        ["ah-engine hook --event UserPromptSubmit", "echo '{}' | ~/.anti-hall/ah-engine/bin/ah-hook UserPromptSubmit", "ah-hook UserPromptSubmit < p.json"]
+    {
+        let (blocked, text) = guard_in_process(&guard_payload(forged, &me, &cwd, json!({})), &home);
+        assert!(blocked && text.contains("prompt event"), "{forged}: {text}");
+    }
+    assert!(!guard_in_process(&guard_payload("ah-hook PreToolUse < p.json", &me, &cwd, json!({})), &home).0, "another event is not consent");
     ownerforce::set_anchor_override(None);
 }

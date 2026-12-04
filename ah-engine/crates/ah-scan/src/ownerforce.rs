@@ -177,7 +177,7 @@ impl Book {
         let key = key_of(verb, args);
         let cwd = canonical_cwd(cwd);
         // the same call minted again replaces its grant (a retried hook), it does not stack a second use
-        self.grants.retain(|g| !(g.key == key && g.cwd == cwd && g.anchor == anchor));
+        self.grants.retain(|g| !(g.key == key && g.anchor == anchor));
         if self.grants.len() >= defaults::num("owner_force.max_grants") as usize {
             self.grants.remove(0);
         }
@@ -185,14 +185,16 @@ impl Book {
         Ok(())
     }
 
-    /// Consume the grant for `verb args` in `cwd` under `anchor`: the session it was minted for, or `None` when there is none.
-    pub fn consume(&mut self, verb: &str, args: &[String], cwd: &str, anchor: Option<Anchor>, now: u64) -> Option<String> {
+    /// Consume the grant for `verb args` under `anchor`: `(session, minted cwd)` of the grant, or `None` when there is none. The
+    /// directory is not matched: the harness process already binds the grant (anything under it picks its own directory), and the
+    /// hook payload's `cwd` can differ from the shell's after a `cd`, which would only refuse the owner's own call. It is audited.
+    pub fn consume(&mut self, verb: &str, args: &[String], anchor: Option<Anchor>, now: u64) -> Option<(String, String)> {
         self.prune(now);
         let anchor = anchor?;
         let key = key_of(verb, args);
-        let cwd = canonical_cwd(cwd);
-        let at = self.grants.iter().position(|g| g.key == key && g.cwd == cwd && g.anchor == anchor)?;
-        Some(self.grants.remove(at).session)
+        let at = self.grants.iter().position(|g| g.key == key && g.anchor == anchor)?;
+        let g = self.grants.remove(at);
+        Some((g.session, g.cwd))
     }
 
     /// Unused grants (tests and status).
@@ -287,10 +289,11 @@ pub fn consume(verb: &str, args: &[String], cwd: &str) -> bool {
     if !armed() {
         return false;
     }
-    let used = book().consume(verb, args, cwd, request_anchor(), now_ms());
+    let used = book().consume(verb, args, request_anchor(), now_ms());
     match used {
-        Some(session) => {
-            audit("owner_force.code_used", verb, args, cwd, &session, "owner_force_used");
+        Some((session, minted_cwd)) => {
+            let at = if canonical_cwd(cwd) == minted_cwd { minted_cwd } else { format!("{} <- {minted_cwd}", canonical_cwd(cwd)) };
+            audit("owner_force.code_used", verb, args, &at, &session, "owner_force_used");
             true
         }
         None => {
@@ -348,18 +351,18 @@ mod tests {
     }
 
     #[test]
-    fn a_grant_is_one_shot_bound_to_the_exact_call_the_directory_and_the_harness_process() {
+    fn a_grant_is_one_shot_bound_to_the_exact_call_and_the_harness_process() {
         init();
         let mut b = Book::default();
         b.record_prompt("s1", "go", T0);
         b.mint("s1", "config", &a(&["heal", "--owner-force"]), "/", Some(ME), T0).unwrap();
-        assert_eq!(b.consume("config", &a(&["heal", "--dry"]), "/", Some(ME), T0 + 1), None, "a different call");
-        assert_eq!(b.consume("config", &a(&["heal"]), "/tmp", Some(ME), T0 + 1), None, "a different directory");
-        assert_eq!(b.consume("config", &a(&["heal"]), "/", Some((4242, 78)), T0 + 1), None, "another harness process (a reused pid)");
-        assert_eq!(b.consume("config", &a(&["heal"]), "/", Some((9, 1)), T0 + 1), None, "another session's harness process");
-        assert_eq!(b.consume("config", &a(&["heal"]), "/", None, T0 + 1), None, "no harness process");
-        assert_eq!(b.consume("config", &a(&["heal", "--owner-force"]), "/", Some(ME), T0 + 1).as_deref(), Some("s1"), "the flag is not part of the key");
-        assert_eq!(b.consume("config", &a(&["heal"]), "/", Some(ME), T0 + 2), None, "one shot: the second use is refused");
+        assert_eq!(b.consume("config", &a(&["heal", "--dry"]), Some(ME), T0 + 1), None, "a different call");
+        assert_eq!(b.consume("config", &a(&["heal"]), Some((4242, 78)), T0 + 1), None, "another harness process (a reused pid)");
+        assert_eq!(b.consume("config", &a(&["heal"]), Some((9, 1)), T0 + 1), None, "another session's harness process");
+        assert_eq!(b.consume("config", &a(&["heal"]), None, T0 + 1), None, "no harness process");
+        let used = b.consume("config", &a(&["heal", "--owner-force"]), Some(ME), T0 + 1).unwrap();
+        assert_eq!(used.0, "s1", "the flag is not part of the key");
+        assert_eq!(b.consume("config", &a(&["heal"]), Some(ME), T0 + 2), None, "one shot: the second use is refused");
     }
 
     #[test]
@@ -368,7 +371,7 @@ mod tests {
         let mut b = Book::default();
         b.record_prompt("s1", "go", T0);
         b.mint("s1", "update", &[], "/", Some(ME), T0).unwrap();
-        assert_eq!(b.consume("update", &[], "/", Some(ME), T0 + defaults::num("owner_force.grant_ttl_ms")), None);
+        assert_eq!(b.consume("update", &[], Some(ME), T0 + defaults::num("owner_force.grant_ttl_ms")), None);
         assert_eq!(b.grants(), 0);
     }
 
@@ -379,7 +382,7 @@ mod tests {
         // a subagent's hook payload carries its parent's session id, and it runs inside the parent's harness process
         b.record_prompt("parent", "update it", T0);
         assert_eq!(b.mint("parent", "update", &[], "/", Some(ME), T0 + 3), Ok(()));
-        assert!(b.consume("update", &[], "/", Some(ME), T0 + 4).is_some());
+        assert!(b.consume("update", &[], Some(ME), T0 + 4).is_some());
     }
 
     #[test]

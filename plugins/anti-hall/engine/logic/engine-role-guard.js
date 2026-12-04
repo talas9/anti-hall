@@ -6,6 +6,10 @@
 function decide(p, opts) {
   if (!ah.settings.bool('roles.sw_guard') || ah.settings.skipped(ah.cfg('roles.guard_name'))) return 'allow';
   var cmd = p && p.tool_input && typeof p.tool_input.command === 'string' ? p.tool_input.command : '';
+  // owner force: an agent may not run the hook launcher with a prompt event (a forged typed prompt would be forged owner consent)
+  if (ah.settings.bool('owner_force.sw_main') && ah.re.test(ah.cfg('owner_force.launcher_prompt_re'), 'r', cmd)) {
+    return { exact: { code: 2, out: text.blockJson(ah.cfg('owner_force.msg_hook_refused')), err: '' } };
+  }
   if (cmd.indexOf(ah.cfg('roles.engine_bin')) < 0) return 'allow';
   var role = roles.detect(p, opts && opts.host);
   var calls = roles.invocations(cmd);
@@ -44,6 +48,9 @@ function decide(p, opts) {
   for (var j = 0; j < refusals.length; j++) {
     var r = refusals[j];
     if (r.why !== null && !granted(j)) return block(r.why + ' ' + roles.forceText(r.forced ? 'owner_force.msg_no_grant' : 'owner_force.msg_hint'));
+    // a forced call this hook lets through still gets its grant: the command line resolves its caller on its own (process
+    // environment, real directory, its own lookup) and may refuse what the hook allowed; the grant still needs a typed prompt
+    if (r.forced) granted(j);
   }
   return 'allow';
 }

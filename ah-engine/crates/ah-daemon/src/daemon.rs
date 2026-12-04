@@ -3450,6 +3450,41 @@ mod tests {
         assert_eq!(sh.stats.probes.load(SeqCst), 1, "a hung-up empty connection is a probe");
         assert_eq!(sh.stats.gone_skipped.load(SeqCst), 1, "and not another skipped request");
     }
+    /// Owner force through the daemon's own request path: a notice-turn prompt is no consent, a typed one is; the command line's
+    /// `CTL owner-force` uses the minted grant once.
+    #[test]
+    fn owner_force_consent_comes_from_typed_prompts_on_the_dispatch_path_and_the_ctl_verb_uses_a_grant_once() {
+        crate::ownerforce::arm(None);
+        crate::ownerforce::set_anchor_override(Some((4242, 77)));
+        let sh = shared();
+        let session = format!("of-daemon-{}", std::process::id());
+        let prompt = |text: &str| {
+            let payload = serde_json::json!({"session_id": session, "cwd": "/", "hook_event_name": "UserPromptSubmit", "prompt": text});
+            let req = format!("D 0.1.0\n{}\n{payload}", serde_json::json!({"host": "claude", "event": "UserPromptSubmit"}));
+            handle_request(req.as_bytes(), &sh)
+        };
+        let ctl = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            let req = format!("CTL {}\n", crate::ownerforce::ctl_request("update", &args, "/"));
+            ok(&handle_request(req.as_bytes(), &sh).0).to_string()
+        };
+        let (granted, refused) = (defaults::text("owner_force.reply_ok"), defaults::text("owner_force.reply_no"));
+        for notice in [
+            "<task-notification>\n<task-id>b1</task-id>",
+            "ah-engine mesh inbox tick primary-x --quiet",
+            "<teammate-message teammate_id=\"w\">hi</teammate-message>",
+        ] {
+            prompt(notice);
+            assert!(!crate::ownerforce::mint(&session, "update", &[], "/"), "a notice turn is not consent: {notice}");
+        }
+        assert_eq!(ctl(&["--owner-force"]), refused, "no grant");
+        prompt("please update the engine");
+        assert!(crate::ownerforce::mint(&session, "update", &["--owner-force".to_string()], "/"));
+        assert_eq!(ctl(&["--other"]), refused, "another call");
+        assert_eq!(ctl(&["--owner-force"]), granted);
+        assert_eq!(ctl(&["--owner-force"]), refused, "one shot");
+        crate::ownerforce::set_anchor_override(None);
+    }
     fn call(req: &str, own: &str) -> (Reply, After) {
         let mut sh = shared();
         sh.own = own.into();

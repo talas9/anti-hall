@@ -6405,6 +6405,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `owner_force.flag` | `--owner-force` |  |  | The flag an agent adds to an engine call the owner asked for in chat (after the verb). Distinct from every verb's own flags (`register-primary --force`, `handovers --force`); it is removed before the call is judged or run. |
 | `owner_force.grant_ttl_ms` | `60000` |  |  | How long a minted grant waits for the command line to use it (ms); it is used once. |
 | `owner_force.hook_verb` | `hook` |  |  | The engine verb that feeds a hook event to the engine (refused from an agent's Bash call when it names a prompt event). |
+| `owner_force.launcher_prompt_re` | `(?:^\|[\s/;&\|(`"\x27])ah-hook\b[^;&\|\n]*\bUserPromptSubmit\b` |  |  | A Bash command that runs the hook launcher (the `ah-hook` thin client hooks.json calls) with a prompt event: refused by engine-role-guard, since it would feed the daemon a forged typed prompt. Rust regex syntax. |
 | `owner_force.log_kind` | `owner_force` |  |  | The engine-log kind of every owner-force line. |
 | `owner_force.max_grants` | `64` |  |  | Unused grants the daemon holds at once (the oldest leaves first). |
 | `owner_force.max_sessions` | `256` |  |  | Sessions whose consent the daemon holds at once (the oldest leaves first). |

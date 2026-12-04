@@ -983,6 +983,17 @@ var roles = {
         cur.push(c === '"' ? body.replace(/\\(.)/g, '$1') : body); has = true; i = j + 1; continue;
       }
       if (/[;&|\n)`]/.test(c)) break;
+      // a redirection is the shell's, not an argument: `2>&1`, `>/dev/null`, `< in` (a bare fd number before it goes with it)
+      if (c === '>' || c === '<') {
+        var w = cur.join('');
+        if (has && !/^[0-9]+$/.test(w)) words.push(w);
+        cur = []; has = false; i++;
+        while (i < n && /[<>]/.test(rest.charAt(i))) i++;
+        if (i < n && rest.charAt(i) === '&') { i++; while (i < n && /[0-9-]/.test(rest.charAt(i))) i++; continue; }
+        while (i < n && /[ \t]/.test(rest.charAt(i))) i++;
+        while (i < n && !/[\s;&|)`]/.test(rest.charAt(i))) i++;
+        continue;
+      }
       if (/\s/.test(c)) { if (has) words.push(cur.join('')); cur = []; has = false; i++; continue; }
       cur.push(c); has = true; i++;
     }

@@ -220,6 +220,10 @@ value = "*"
 doc = "The hook events whose prompt is the owner typing (a notice turn of notice_turn.kinds is not); the PreToolUse guard also refuses an agent's `ah-engine hook` call naming one (forged consent)."
 value = ["UserPromptSubmit"]
 
+[owner_force.launcher_prompt_re]
+doc = "A Bash command that runs the hook launcher (the `ah-hook` thin client hooks.json calls) with a prompt event: refused by engine-role-guard, since it would feed the daemon a forged typed prompt. Rust regex syntax."
+value = '(?:^|[\s/;&|(`"\x27])ah-hook\b[^;&|\n]*\bUserPromptSubmit\b'
+
 [owner_force.hook_verb]
 doc = "The engine verb that feeds a hook event to the engine (refused from an agent's Bash call when it names a prompt event)."
 value = "hook"

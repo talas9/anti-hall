@@ -516,6 +516,9 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
     for cmd in ["ah-engine mesh dump --db x", "ah-engine restore snap"] {
         let out = ask(cmd, orca_primary.clone(), &[]).unwrap_or_else(|| panic!("{cmd}: allowed"));
         assert!(out.contains("runs it only on the owner's request") && out.contains("--owner-force"), "{cmd}: {out}");
+        // owner force with no grant (no typed prompt reached this unarmed process): still the lock, with the no-grant path
+        let forced = ask(&format!("{cmd} --owner-force"), orca_primary.clone(), &[]).unwrap_or_else(|| panic!("{cmd} --owner-force: allowed"));
+        assert!(forced.contains("runs it only on the owner's request") && forced.contains("found no grant"), "{cmd}: {forced}");
     }
     // `[role] agent_owner_allow`: a resolved Primary may archive, still not prune or settings set; a child and an unresolved caller may not archive
     let allow = json!(["devswarm archive"]);
@@ -527,6 +530,9 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
     for cmd in ["ah-engine devswarm prune", "ah-engine settings set a b", "ah-engine harness trust orca", "ah-engine devswarm archive prune"] {
         let out = ask(cmd, with_allow(orca_primary.clone()), &[]).unwrap_or_else(|| panic!("{cmd}: allowed"));
         assert!(out.contains("runs it only on the owner's request") && out.contains("--owner-force"), "{cmd}: {out}");
+        // owner force with no grant (no typed prompt reached this unarmed process): still the lock, with the no-grant path
+        let forced = ask(&format!("{cmd} --owner-force"), orca_primary.clone(), &[]).unwrap_or_else(|| panic!("{cmd} --owner-force: allowed"));
+        assert!(forced.contains("runs it only on the owner's request") && forced.contains("found no grant"), "{cmd}: {forced}");
     }
     for info in [orca_child.clone(), orca_unresolved.clone()] {
         assert!(ask("ah-engine devswarm archive --id w", with_allow(info.clone()), &[]).is_some(), "{info}: refused archive");
