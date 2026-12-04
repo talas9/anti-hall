@@ -64,7 +64,7 @@ long_sleep=30
 poll_limit=20
 # Pin a load-proof hook budget for every case: without it the wrapper uses the shipped 560 ms client deadline and a case
 # whose stand-in engine is merely slow to start (loaded machine) is killed and fails open, a different case each run.
-# Cases that need another budget set AH_HOOK_TIMEOUT_S/_MS on their own command line.
+# Engine-timeout cases set AH_HOOK_TIMEOUT_MS inside this outer cap so engine cleanup and the notice can run before SIGALRM.
 AH_HOOK_TIMEOUT_S=$large_timeout
 export AH_HOOK_TIMEOUT_S
 
@@ -380,16 +380,17 @@ test_broken_engine_notice_once_per_session() {
       rh=$tmp/once-home-$label-$mode
       mkdir -p "$rh"
       if [ "$mode" = missing ]; then e=/no/such/engine; else e=$(make_engine "once-$label-$mode" "$mode"); fi
-      to=$large_timeout
-      [ "$mode" = hang ] && to=$short_timeout
+      engine_timeout_s=$large_timeout
+      [ "$mode" = hang ] && engine_timeout_s=$short_timeout
       for round in first repeat other; do
         in=$rp
         [ "$round" = other ] && in=$rp2
         out=$tmp/once-$label-$mode-$round.out
         err=$tmp/once-$label-$mode-$round.err
         set +e
+        # Exercise the engine failure itself. A cold-start kick has its own notice and session tests.
         # shellcheck disable=SC2086 # $extra is a word list on purpose
-        HOME="$rh" AH_STARTED="$tmp/once-$label-$mode.started" AH_SLEEP_S="$long_sleep" AH_ENGINE_BIN="$e" AH_FALLBACK_LIST="$tmp/once.list" AH_HOOK_TIMEOUT_S="$to" sh "$wrapper" "$event" $extra <"$in" >"$out" 2>"$err"
+        HOME="$rh" AH_ENGINE_NOSPAWN=1 AH_STARTED="$tmp/once-$label-$mode.started" AH_SLEEP_S="$long_sleep" AH_ENGINE_BIN="$e" AH_FALLBACK_LIST="$tmp/once.list" AH_HOOK_TIMEOUT_MS="$((engine_timeout_s * 1000))" sh "$wrapper" "$event" $extra <"$in" >"$out" 2>"$err"
         rc=$?
         set -e
         if [ "$rc" -ne 0 ] || [ -s "$out" ]; then
@@ -457,11 +458,11 @@ test_timeout_fallback() {
   started=$tmp/timeout.started
   pidfile=$tmp/timeout.pid
   h=$(hook_script timeout 'printf timeout')
-  printf '@PreToolUse\t%s\nBash\t%s\t%s\n' "$short_timeout" "$large_timeout" "$h" >"$tmp/timeout.list"
+  printf '@PreToolUse\t%s\nBash\t%s\t%s\n' "$large_timeout" "$large_timeout" "$h" >"$tmp/timeout.list"
   e=$(make_engine hang hang)
   out=$tmp/timeout.out
   err=$tmp/timeout.err
-  AH_STARTED="$started" AH_PIDFILE="$pidfile" AH_SLEEP_S="$long_sleep" AH_ENGINE_BIN="$e" AH_FALLBACK_LIST="$tmp/timeout.list" AH_HOOK_TIMEOUT_S="$short_timeout" sh "$wrapper" PreToolUse --tool-from-payload <"$payload" >"$out" 2>"$err" || return 1
+  AH_STARTED="$started" AH_PIDFILE="$pidfile" AH_SLEEP_S="$long_sleep" AH_ENGINE_BIN="$e" AH_FALLBACK_LIST="$tmp/timeout.list" AH_HOOK_TIMEOUT_MS="$((short_timeout * 1000))" sh "$wrapper" PreToolUse --tool-from-payload <"$payload" >"$out" 2>"$err" || return 1
   wait_for_file "$started" "$poll_limit" && wait_for_nonempty_file "$pidfile" "$poll_limit" || return 1
   pid=$(cat "$pidfile")
   wait_for_pids_gone "$poll_limit" "$pid" &&
@@ -474,11 +475,11 @@ test_timeout_kills_engine_process() {
   grand_marker=$tmp/engine-timeout-grand.marker
   pidfile=$tmp/engine-timeout.pid
   h=$(hook_script timeoutkill 'printf fallback')
-  printf '@PreToolUse\t%s\nBash\t%s\t%s\n' "$short_timeout" "$large_timeout" "$h" >"$tmp/timeout-kill.list"
+  printf '@PreToolUse\t%s\nBash\t%s\t%s\n' "$large_timeout" "$large_timeout" "$h" >"$tmp/timeout-kill.list"
   e=$(make_engine late late_marker)
   out=$tmp/timeout-kill.out
   err=$tmp/timeout-kill.err
-  run_with_cap timeout-kill 15 "$out" "$err" env AH_STARTED="$started" AH_SLEEP_S="$long_sleep" AH_MARKER="$marker" AH_GRAND_MARKER="$grand_marker" AH_PIDFILE="$pidfile" AH_ENGINE_BIN="$e" AH_FALLBACK_LIST="$tmp/timeout-kill.list" AH_HOOK_TIMEOUT_S="$short_timeout" sh "$wrapper" PreToolUse --tool-from-payload <"$payload" || return 1
+  run_with_cap timeout-kill 15 "$out" "$err" env AH_STARTED="$started" AH_SLEEP_S="$long_sleep" AH_MARKER="$marker" AH_GRAND_MARKER="$grand_marker" AH_PIDFILE="$pidfile" AH_ENGINE_BIN="$e" AH_FALLBACK_LIST="$tmp/timeout-kill.list" AH_HOOK_TIMEOUT_MS="$((short_timeout * 1000))" sh "$wrapper" PreToolUse --tool-from-payload <"$payload" || return 1
   wait_for_file "$started" "$poll_limit" && wait_for_nonempty_file "$pidfile" "$poll_limit" || return 1
   set -- $(cat "$pidfile")
   wait_for_pids_gone "$poll_limit" "$1" "$2" &&
@@ -745,19 +746,20 @@ test_healthy_engine_returns_immediately_every_shell() {
 }
 
 test_hanging_engine_is_cut_at_timeout_not_before() {
+  cut_ms=2000
   e=$(make_engine cut hang)
   : >"$tmp/cut.list"
   for shname in sh dash bash; do
     command -v "$shname" >/dev/null 2>&1 || continue
     t0=$(now_ms)
     set +e
-    AH_STARTED="$tmp/cut.started" AH_SLEEP_S=30 AH_ENGINE_BIN="$e" AH_FALLBACK_LIST="$tmp/cut.list" AH_HOOK_TIMEOUT_S=2 AH_KILL_GRACE_S=1 "$shname" "$wrapper" Notification --tool-from-payload <"$payload" >"$tmp/cut.out" 2>"$tmp/cut.err"
+    AH_STARTED="$tmp/cut.started" AH_SLEEP_S=30 AH_ENGINE_BIN="$e" AH_FALLBACK_LIST="$tmp/cut.list" AH_HOOK_TIMEOUT_MS="$cut_ms" AH_KILL_GRACE_S=1 "$shname" "$wrapper" Notification --tool-from-payload <"$payload" >"$tmp/cut.out" 2>"$tmp/cut.err"
     rc=$?
     set -e
     t1=$(now_ms)
     ms=$((t1 - t0))
     # Hung engines now fail open without Node handoff, and still return well before the engine's own 30 s sleep.
-    if [ "$rc" -ne 0 ] || [ "$ms" -gt 8000 ] || [ -s "$tmp/cut.out" ] || ! only_notice "$tmp/cut.err"; then
+    if [ "$rc" -ne 0 ] || [ "$ms" -lt "$cut_ms" ] || [ "$ms" -gt 8000 ] || [ -s "$tmp/cut.out" ] || ! only_notice "$tmp/cut.err"; then
       printf 'hanging engine under %s: rc=%s ms=%s out=%s err=%s\n' "$shname" "$rc" "$ms" "$(cat "$tmp/cut.out")" "$(cat "$tmp/cut.err")" >&2
       return 1
     fi
@@ -1110,6 +1112,9 @@ test_cold_guard_does_not_wait_when_no_daemon_can_start() {
 # killed at the shipped 3000 ms bound (fail open, rc 0) but must block once the override raises the bound past the deny.
 sw_setup() {
   cg_setup 0
+  # Exercise the base and overridden windows at the same load factor, including on a busy host.
+  sed '/^\[daemon\.load_scale_max_permille\]/,/^$/s/^value = .*/value = 1000/' "$cg_root/engine/defaults/engine.toml" >"$cg_dir/unscaled.toml"
+  mv "$cg_dir/unscaled.toml" "$cg_root/engine/defaults/engine.toml"
   cat >"$cg_dir/slowdeny.sh" <<'ENG'
 #!/bin/sh
 cat >/dev/null

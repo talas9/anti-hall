@@ -16287,6 +16287,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_wait_arg` | `{file}: op {op}: wait.arg {arg} must be a placeholder of argv and unit_ms at ...` |  |  | A `wait` whose arg is no placeholder of the op's argv, or whose unit_ms is 0. Placeholders: {file}, {op}, {arg}. |
 | `harness.err_wait_missing` | `{file}: op {op}: a wait op needs a `wait` table (arg, unit_ms) or `timeout_ms...` |  |  | A wait op (the safety table marks it `wait`) with neither `wait` nor `timeout_ms`. Placeholders: {file}, {op}. |
 | `harness.err_wait_value` | `op {op}: wait argument {name} = {value} is not a whole number` |  |  | The value of a wait op's wait argument is not a whole number. Placeholders: {op}, {name}, {value}. |
+| `harness.event_hash_chars` | `16` |  |  | Number of SHA-256 hex characters recorded for session and worktree attribution in harness op events. |
 | `harness.events_file` | `harness/events.ndjson` |  |  | One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory. |
 | `harness.events_keep` | `3` |  |  | How many rotated generations of the harness events file are kept. |
 | `harness.events_max_bytes` | `1048576` |  |  | Size past which the harness events file is rotated before an event is appended. |

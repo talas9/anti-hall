@@ -150,6 +150,12 @@ value = "none"
 doc = "The search-path variable a harness CLI name is looked up on."
 value = "PATH"
 
+[harness.event_hash_chars]
+doc = "Number of SHA-256 hex characters recorded for session and worktree attribution in harness op events."
+value = 16
+min = 8
+max = 64
+
 [harness.lookup_cache_ttl_ms]
 doc = "Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Changes to Orca workspace metadata may go unseen for this window (5000 ms by default, up to 60000 ms). Zero disables reuse between hooks."
 value = 5000
