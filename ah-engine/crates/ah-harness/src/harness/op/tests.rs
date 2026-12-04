@@ -109,6 +109,18 @@ fn a_read_renders_whole_elements_parses_rows_and_emits_one_event() {
 }
 
 #[test]
+fn missing_and_relative_cwd_emit_a_null_worktree_hash() {
+    let (h, env) = setup("worktree-hash", true);
+    let runner = scripted(true, r#"{"ok":true,"result":{"messages":[]}}"#);
+    for cwd in [None, Some(".")] {
+        let sink = MemSink::default();
+        let request = Request { cwd: cwd.map(str::to_owned), ..req("msg.peek", &[("mailbox", "term_1")], Caller::Agent, &env) };
+        assert!(run(&h, &Table::current(), &request, &runner, &sink).ok);
+        assert_eq!(sink.0.lock().unwrap()[0].get("worktree_hash"), Some(&Value::Null), "cwd = {cwd:?}");
+    }
+}
+
+#[test]
 fn the_stdout_cap_flag_is_not_set_by_a_capped_stderr_alone() {
     let (h, env) = setup("capflags", true);
     let ok = r#"{"ok":true,"result":{"messages":[]}}"#;
@@ -428,6 +440,7 @@ fn hook_workspace_lookup_counts_and_fail_closed_roles() {
     let cwd = crate::testtmp::path("workspace-cache");
     let other = cwd.join("child");
     std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(cwd.join(".git"), "gitdir: ../linked-worktree").unwrap();
     let bin = cwd.join("host");
     std::fs::write(&bin, "").unwrap();
     let h = reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
@@ -450,12 +463,29 @@ fn hook_workspace_lookup_counts_and_fail_closed_roles() {
     with_hook(cwd.to_str(), twice);
     assert_eq!(runner.seen.lock().unwrap().len(), 3, "zero warm lookups");
 
+    let prefix = defaults::num("harness.event_hash_chars") as usize;
+    let session_hash = crate::hex::sha256_hex(br#"["orca","session_id","cache-count"]"#);
+    let root_hash = crate::hex::sha256_hex(cwd.canonicalize().unwrap().as_os_str().as_encoded_bytes());
+    {
+        let events = sink.0.lock().unwrap();
+        assert_eq!(events.len(), 3, "hits emit no row");
+        for (event, expected) in events.iter().zip(["bypass", "bypass", "miss"]) {
+            assert_eq!(event["cache"], expected);
+            assert_eq!(event["session_key"], &session_hash[..prefix]);
+            assert_eq!(event["worktree_hash"], &root_hash[..prefix]);
+            assert_eq!(event["pid"], std::process::id());
+            let line = event.to_string();
+            assert!(!line.contains("cache-count") && !line.contains(cwd.to_str().unwrap()));
+        }
+    }
+
     let fail = || resolve(&reg, &session, &other, &failed);
     with_hook(cwd.to_str(), || {
         assert!(fail().role_unresolved);
         assert!(!fail().is_primary());
     });
     assert_eq!(failed.seen.lock().unwrap().len(), 1, "cwd miss; both checks share the failure");
+    assert_eq!(sink.0.lock().unwrap().last().unwrap()["worktree_hash"], &root_hash[..prefix], "nested cwd shares its worktree root");
     assert!(with_hook(cwd.to_str(), fail).role_unresolved);
     assert_eq!(failed.seen.lock().unwrap().len(), 2, "the next hook retries");
     with_hook(cwd.to_str(), || {
