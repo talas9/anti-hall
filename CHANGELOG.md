@@ -6,10 +6,29 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
-## Unreleased
+## 0.310.0
 
-- The Orca harness now ships active (`active = true` in `harness/orca.toml`), alongside DevSwarm. Each session still picks its harness from its own environment (a session's env beats a file marker; both env-marker sets tie). A non-spoofable Primary proof (#1141) remains open as a known limitation.
-- Release libraries load from the release inventory. Existing extra owner modules in `~/.anti-hall/logic/lib/` migrate once into an `owner_lib_files` snapshot in `~/.anti-hall/owner-lib-files.json`, with explicit `script.owner_lib_files` configuration taking precedence. Doctor reports missing listed libraries and modules that are skipped. This applies to Claude/OMC and Codex/OMX installs.
+Ships engine 0.3.43. Highlights:
+
+### Harness
+
+- The Orca harness now ships active (`active = true` in `harness/orca.toml`), alongside DevSwarm. Each session still picks its harness from its own environment (a session's env beats a file marker; both env-marker sets tie). A non-spoofable Primary proof (#1141) remains open as a known limitation (#1201).
+- The Orca `self.workspace` lookup is cached per session and working directory, bounded by entry count and memory (`harness.lookup_cache_ttl_ms`, default 5000 ms; `harness.lookup_cache_max_entries`; `mem.lookup_cache_*`). This removes about 0.4 s from each tool call in Orca sessions (#1202).
+
+### Guards
+
+- All command guards use the shared wrapper-option grammar on both the Claude and Codex engine paths; owner wrapper settings also apply to the timeout fallback (#1145).
+
+### Release and install
+
+- Release libraries load from the release inventory. Existing extra owner modules in `~/.anti-hall/logic/lib/` migrate once into an `owner_lib_files` snapshot in `~/.anti-hall/owner-lib-files.json`, with explicit `script.owner_lib_files` configuration taking precedence. Doctor reports missing listed libraries and modules that are skipped. This applies to Claude/OMC and Codex/OMX installs (#1158).
+
+### Fixes and tests
+
+- A TaskCreate at the active-window limit saves the task to the backlog without a denial, and higher-priority tasks stay in the active window (#1186).
+- The silent-agent nudge restores the action text the golden test asserts (#1204).
+- The `stop_reblock` native-count fixture keeps its stdout open across probe deadlines, removing a CI flake (#1198).
+- Engine CI: the quick tier runs only the changed crates, split into three jobs, without `dep_budget`. Merged before 0.309.0 but not listed there (#1190).
 
 ## 0.309.0
 
