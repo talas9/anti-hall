@@ -664,3 +664,49 @@ value = 64
 [harness.fail_exit]
 doc = "Exit status of `harness trust` that could not record."
 value = 1
+
+# ---- workspace: the harness-neutral workspace verb ------------------------------------------------------------------
+
+[cmd.workspace]
+doc = "The harness-neutral front of the adapter's workspace ops: runs the op on the harness that serves this call (any host: no host name in the command), through the op runner with its safety admission. `list` and `ps` read the workspaces, `info --id <id>` one workspace, `archive --id <id>` marks it finished and `unarchive --id <id>` brings it back (a host with no such op reports it unavailable). `archive` and `unarchive` are owner-level."
+value = { args = "<list|info|archive|unarchive|ps> [--id <id>] [--json]", read_only = false, read_only_args = ["list", "info", "ps"], status = "implemented" }
+
+[workspace.verbs]
+doc = "The verbs of `workspace` and the uniform harness op each one runs (the op's argv is in the harness file)."
+value = { list = "workspace.list", info = "workspace.info", archive = "workspace.archive", unarchive = "workspace.unarchive", ps = "workspace.ps" }
+
+[workspace.owner_verbs]
+doc = "The verbs that count as the owner's own request for the safety table (the others run as an agent's command: reads only)."
+value = ["archive", "unarchive"]
+
+[workspace.id_verbs]
+doc = "The verbs that need `--id` (a write names its workspace: a host may otherwise act on the current one)."
+value = ["info", "archive", "unarchive"]
+
+[workspace.id_flag]
+doc = "The flag that names the workspace."
+value = "--id"
+
+[workspace.row_key]
+doc = "A result row with this field is printed as a workspace line (workspace.row_line); any other row is printed as JSON."
+value = "id"
+
+[workspace.row_line]
+doc = "One workspace in the plain output. Placeholders: {id}, {lifecycle}, {branch}, {title}."
+value = "{id}  {lifecycle}  {branch}  {title}"
+
+[workspace.done]
+doc = "The plain output of a verb that succeeded with no rows. Placeholders: {verb}, {harness}."
+value = "workspace {verb}: done ({harness})"
+
+[workspace.usage]
+doc = "The usage line of `workspace`."
+value = "usage: ah-engine workspace <list|info|archive|unarchive|ps> [--id <id>] [--json]"
+
+[workspace.err_missing_id]
+doc = "A verb that needs a workspace id got none. Placeholders: {verb}, {flag}."
+value = "workspace {verb} needs {flag} <id>"
+
+[workspace.err_unavailable]
+doc = "The serving harness has no op for the verb (or no CLI). Placeholders: {verb}, {harness}, {detail}."
+value = "workspace {verb} is unavailable on {harness}: {detail}"

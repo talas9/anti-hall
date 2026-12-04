@@ -25,6 +25,7 @@ pub mod scriptop;
 pub mod sql;
 pub mod tele;
 pub mod validate;
+pub mod wscli;
 
 pub use load::{Harness, Layer, Registry};
 pub use schema::ErrorKind;

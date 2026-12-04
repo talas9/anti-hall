@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	31382	9580f0b3a669f72a5b82ebc2e04388c140c9f238c58909210d931f21f03e38aa
+harness.toml	33831	8dab361ca35e8f3e0e4082de37acecdd2ca0b4519738d6f135baa2ccf731b8d1
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -668,6 +668,52 @@ value = 64
 [harness.fail_exit]
 doc = "Exit status of `harness trust` that could not record."
 value = 1
+
+# ---- workspace: the harness-neutral workspace verb ------------------------------------------------------------------
+
+[cmd.workspace]
+doc = "The harness-neutral front of the adapter's workspace ops: runs the op on the harness that serves this call (any host: no host name in the command), through the op runner with its safety admission. `list` and `ps` read the workspaces, `info --id <id>` one workspace, `archive --id <id>` marks it finished and `unarchive --id <id>` brings it back (a host with no such op reports it unavailable). `archive` and `unarchive` are owner-level."
+value = { args = "<list|info|archive|unarchive|ps> [--id <id>] [--json]", read_only = false, read_only_args = ["list", "info", "ps"], status = "implemented" }
+
+[workspace.verbs]
+doc = "The verbs of `workspace` and the uniform harness op each one runs (the op's argv is in the harness file)."
+value = { list = "workspace.list", info = "workspace.info", archive = "workspace.archive", unarchive = "workspace.unarchive", ps = "workspace.ps" }
+
+[workspace.owner_verbs]
+doc = "The verbs that count as the owner's own request for the safety table (the others run as an agent's command: reads only)."
+value = ["archive", "unarchive"]
+
+[workspace.id_verbs]
+doc = "The verbs that need `--id` (a write names its workspace: a host may otherwise act on the current one)."
+value = ["info", "archive", "unarchive"]
+
+[workspace.id_flag]
+doc = "The flag that names the workspace."
+value = "--id"
+
+[workspace.row_key]
+doc = "A result row with this field is printed as a workspace line (workspace.row_line); any other row is printed as JSON."
+value = "id"
+
+[workspace.row_line]
+doc = "One workspace in the plain output. Placeholders: {id}, {lifecycle}, {branch}, {title}."
+value = "{id}  {lifecycle}  {branch}  {title}"
+
+[workspace.done]
+doc = "The plain output of a verb that succeeded with no rows. Placeholders: {verb}, {harness}."
+value = "workspace {verb}: done ({harness})"
+
+[workspace.usage]
+doc = "The usage line of `workspace`."
+value = "usage: ah-engine workspace <list|info|archive|unarchive|ps> [--id <id>] [--json]"
+
+[workspace.err_missing_id]
+doc = "A verb that needs a workspace id got none. Placeholders: {verb}, {flag}."
+value = "workspace {verb} needs {flag} <id>"
+
+[workspace.err_unavailable]
+doc = "The serving harness has no op for the verb (or no CLI). Placeholders: {verb}, {harness}, {detail}."
+value = "workspace {verb} is unavailable on {harness}: {detail}"
 |AH-END
 |AH-ENTRY-0
 harness/devswarm.toml	10526	214aa97c2639666d1c78b0b99392ecd121141ef5e79e613e3b9772ee6bf15c6e
@@ -836,7 +882,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	16587	085687f0b312acd1e2d726cc9602e3a673a2b215b7cad005a27997c20b3dbaa0
+harness/orca.toml	17091	b524dc5a9829e9a684b7b801c8f2ddb4a8897db3019b6a547871c854d12b062a
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: a non-spoofable Primary proof (#1141) is still open.
@@ -892,7 +938,7 @@ require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller until a non-spoofable Primary proof exists (a human in a plain terminal keeps them).
 owner_agent_lock = true
 # Reversible owner forms ("verb subverb") a RESOLVED Primary agent may still run under the lock (`devswarm archive` has `unarchive`). A child, an unresolved caller and every unlisted owner verb stay refused. #1141 (process-based proof) is the hardening that would let the lock go.
-agent_owner_allow = ["devswarm archive"]
+agent_owner_allow = ["devswarm archive", "workspace archive", "workspace unarchive"]
 # Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
 # The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
 # The pinned file remains writable by the account. The bundle seal and Team ID are not verified (#1174).
@@ -979,6 +1025,13 @@ argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}
 defaults = { status = "completed" }    # LIVE. Returns workspaceStatus=completed and isArchived=false. Harness lifecycle treats completed as archived.
 timeout_ms = 5000
 parse = { format = "json", ok_when = "ok", warnings = "result.warnings[]" }   # LIVE (1.4.287): unknown status warnings are at result.warnings[].
+
+[ops."workspace.unarchive"]
+target = "{id}"
+argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}", "--json"]
+defaults = { status = "in-progress" }    # LIVE (orca 1.4.x `worktree set --help`): --workspace-status takes a board status id (todo, in-progress, in-review, completed); archive sets completed, this sets it back to in-progress.
+timeout_ms = 5000
+parse = { format = "json", ok_when = "ok", warnings = "result.warnings[]" }
 
 [ops."workspace.delete"]
 target = "{id}"
@@ -1101,7 +1154,7 @@ cli_verbs = ["orca"]
 [legacy]
 |AH-END
 |AH-ENTRY-0
-harness_ops.toml	3276	c45144c7a5482e0dd42b0811105dea73e88d5ddabe95af5d252a27a678ebf674
+harness_ops.toml	3341	6e16358ecfacc74cb36c7d4436e821e6f30b5c12f5a9d8b9dd0b396af850f58a
 # ah-engine shipped defaults: the ENGINE-OWNED safety table of the harness seam (T-119 #1106, plan §2.2). A harness file
 # (engine/defaults/harness/<name>.toml) supplies argv, parsing and error mapping only; whether an op reads or writes, which
 # automatic kinds may reach it, whether it takes passthrough arguments and which arguments are never sent are decided HERE,
@@ -1109,7 +1162,7 @@ harness_ops.toml	3276	c45144c7a5482e0dd42b0811105dea73e88d5ddabe95af5d252a27a678
 
 [harness_ops.ops]
 doc = "Per uniform op (`by_harness` overrides the class for the named host): `class` (read | soft_write | destructive_read | owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says."
-value = { "self.workspace" = { class = "read" }, "workspace.list" = { class = "read" }, "workspace.info" = { class = "read" }, "workspace.create" = { class = "soft_write", passthrough = true }, "workspace.set_title" = { class = "soft_write" }, "workspace.archive" = { class = "soft_write", auto = ["auto-archive"], target = true }, "workspace.delete" = { class = "owner_destructive", target = true }, "workspace.merge_check" = { class = "read" }, "workspace.merge" = { class = "soft_write", passthrough = true }, "workspace.wake" = { class = "soft_write", auto = ["poke", "escalate"], target = true }, "workspace.poke" = { class = "soft_write", auto = ["poke"], target = true }, "msg.count" = { class = "read" }, "msg.peek" = { class = "read" }, "msg.watch" = { class = "destructive_read", by_harness = { orca = "read" }, auto = ["ingest"], wait = true }, "msg.take" = { class = "destructive_read" }, "msg.send" = { class = "soft_write", auto = ["poke", "escalate"] }, "msg.reply" = { class = "soft_write" }, "probe.capabilities" = { class = "read" }, "agent.wait" = { class = "read", target = true, wait = true }, "workspace.ps" = { class = "read" }, "msg.inbox" = { class = "read", target = true }, "agent.list" = { class = "read" } }
+value = { "self.workspace" = { class = "read" }, "workspace.list" = { class = "read" }, "workspace.info" = { class = "read" }, "workspace.create" = { class = "soft_write", passthrough = true }, "workspace.set_title" = { class = "soft_write" }, "workspace.archive" = { class = "soft_write", auto = ["auto-archive"], target = true }, "workspace.unarchive" = { class = "soft_write", target = true }, "workspace.delete" = { class = "owner_destructive", target = true }, "workspace.merge_check" = { class = "read" }, "workspace.merge" = { class = "soft_write", passthrough = true }, "workspace.wake" = { class = "soft_write", auto = ["poke", "escalate"], target = true }, "workspace.poke" = { class = "soft_write", auto = ["poke"], target = true }, "msg.count" = { class = "read" }, "msg.peek" = { class = "read" }, "msg.watch" = { class = "destructive_read", by_harness = { orca = "read" }, auto = ["ingest"], wait = true }, "msg.take" = { class = "destructive_read" }, "msg.send" = { class = "soft_write", auto = ["poke", "escalate"] }, "msg.reply" = { class = "soft_write" }, "probe.capabilities" = { class = "read" }, "agent.wait" = { class = "read", target = true, wait = true }, "workspace.ps" = { class = "read" }, "msg.inbox" = { class = "read", target = true }, "agent.list" = { class = "read" } }
 
 [harness_ops.deny_argv]
 doc = "Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet)."

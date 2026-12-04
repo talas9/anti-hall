@@ -99,7 +99,13 @@ fn handlers() -> &'static [(&'static str, Handler)] {
         ("proc", crate::web::actions::run_proc),
         ("audit", crate::audit::run_cmd),
         ("harness", cmd_harness),
+        ("workspace", cmd_workspace),
     ]
+}
+
+/// `workspace <list|info|archive|unarchive|ps>`: the harness-neutral workspace ops (crate ah-harness).
+fn cmd_workspace(p: &Parsed) -> i32 {
+    crate::harness::wscli::run(&p.rest, p.json)
 }
 
 /// `harness <status|ops|trust <name>>`: the host-orchestrator seam (crate ah-harness).
