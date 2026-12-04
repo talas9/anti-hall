@@ -309,17 +309,30 @@ mod tests {
         let mut live = (*crate::harness::load::current()).clone();
         live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.active = true;
         let env: std::collections::HashMap<String, String> =
-            [("ORCA_AGENT_SESSION_ID", "s-1"), ("PATH", bindir.to_str().unwrap()), ("HOME", "/nonexistent-home")]
+            [("ORCA_AGENT_SESSION_ID", "s-1"), ("ORCA_TERMINAL_HANDLE", "term_1"), ("PATH", bindir.to_str().unwrap()), ("HOME", "/nonexistent-home")]
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .into();
-        let guards = crate::harness::detect::for_request_static(&live, &env).guards;
+        let serving = crate::harness::detect::for_request_static(&live, &env);
+        let guards = serving.guards;
+        let field = |name| crate::harness::detect::env_identity(&live.get("orca").unwrap().file, &env, name);
         assert!(guards.contains_key("consuming_read_safe_flags") && guards.contains_key("cli_verbs"));
         let table = [
-            ("orca orchestration check", Some("consuming_read")),
+            ("orca orchestration check", None),
+            ("orca orchestration check --terminal term_1", None),
+            ("orca orchestration check --terminal=orca_session_id:s-1", None),
+            ("orca orchestration check --terminal term_2", Some("consuming_read")),
+            ("orca orchestration check --terminal orca_session_id:s-2", Some("consuming_read")),
+            ("orca orchestration check --run other", Some("consuming_read")),
+            ("orca orchestration check --terminal term_1 --run=other", Some("consuming_read")),
+            ("orca orchestration check --terminal=other --peek", None),
+            ("bash -c 'orca orchestration check'", Some("consuming_read")),
+            ("orca orchestration check | cat", Some("consuming_read")),
+            ("ORCA_AGENT_SESSION_ID=other orca orchestration check", Some("consuming_read")),
+            ("orca --environment remote orchestration check", Some("consuming_read")),
             ("orca orchestration check --peek", None),
             ("orca orchestration check --all", None),
             ("orca orchestration check --peek --wait", None),
-            ("orca orchestration check --unread", Some("consuming_read")),
+            ("orca orchestration check --unread", None),
             ("orca orchestration check --ack x", Some("consuming_read")),
             ("orca worktree rm --worktree x", Some("destructive")),
             ("orca open", Some("focus_steal")),
@@ -355,7 +368,7 @@ mod tests {
             ("env -S 'orca worktree list'", None),
             ("'orca' worktree rm --worktree x", Some("destructive")),
             ("true && env -u X orca worktree rm --worktree y", Some("destructive")),
-            ("/Applications/Orca.app/Contents/Resources/bin/orca --json orchestration check", Some("consuming_read")),
+            ("/Applications/Orca.app/Contents/Resources/bin/orca --json orchestration check", None),
             ("bash -c 'orca worktree rm --worktree x'", Some("destructive")),
             ("grep 'orca orchestration check' docs/KB.md", None),
             ("echo ok; orca orchestration check", Some("consuming_read")),
@@ -377,7 +390,15 @@ mod tests {
             (r#"orca orchestration send --to x --body "--activate""#, None),
         ];
         let cmds: Vec<&str> = table.iter().map(|(c, _)| *c).collect();
-        let got = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": cmds, "rules": guards})).expect("hostGuardCases answered");
+        let got = crate::script::call_fn(
+            "command",
+            "hostGuardCases",
+            &json!({"cmds": cmds, "rules": guards, "name": serving.name, "identity": {"terminal_handle": field("terminal_handle"), "session_id": field("session_id")}}),
+        )
+        .expect("hostGuardCases answered");
+        let other = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": ["orca orchestration check"], "rules": guards, "name": "other"}))
+            .expect("answered");
+        assert_eq!(other[0]["kind"], "consuming_read");
         for (i, (cmd, want)) in table.iter().enumerate() {
             assert_eq!(got[i]["kind"].as_str(), *want, "{cmd}: {}", got[i]);
         }

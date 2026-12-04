@@ -1212,7 +1212,30 @@ function hostGuardHasFlag(toks, flag, valueFlags) {
   }
   return false;
 }
-function detectHostCommandGuard(command, rules, depth) {
+// Only a literal, top-level Orca invocation can claim the caller's mailbox. Never
+// infer ownership for shell expansions, wrappers, remote environments or runs.
+function ownOrcaCheck(command, toks, harness) {
+  if (!harness || /[^a-zA-Z0-9_./:=,@'" \t-]/.test(command) || harness.name() !== 'orca') return false;
+  let terminal = null;
+  for (let i = 0; i < toks.length; i++) {
+    const word = toks[i];
+    if (['orchestration', 'check', '--json', '--format', '--full', '--wait', '--unread'].includes(word)) continue;
+    const eq = word.indexOf('=');
+    const flag = eq < 0 ? word : word.slice(0, eq);
+    if (!['--terminal', '--types', '--timeout-ms', '--retry-request'].includes(flag)) return false;
+    const value = eq < 0 ? toks[++i] : word.slice(eq + 1);
+    if (!value || value[0] === '-') return false;
+    if (flag === '--terminal') {
+      if (terminal !== null) return false;
+      terminal = value;
+    }
+  }
+  if (terminal === null || terminal === harness.envIdentity('terminal_handle')) return true;
+  const session = harness.envIdentity('session_id');
+  return !!session && terminal === 'orca_session_id:' + session;
+}
+
+function detectHostCommandGuard(command, rules, depth, harness) {
   if (typeof command !== 'string' || !command.trim() || !rules || typeof rules !== 'object') return null;
   const cli = Array.isArray(rules.cli_verbs) ? rules.cli_verbs : [];
   if (!cli.length) return null;
@@ -1235,6 +1258,8 @@ function detectHostCommandGuard(command, rules, depth) {
             if (m.pos.length && !hostGuardPhrase(toks, m.pos, valueFlags)) continue;
             if (!m.flags.every((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
             if (kind === 'consuming_read' && !m.flags.length && safe.some((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
+            if (kind === 'consuming_read' && entry === 'orchestration check' && d === 0 && cand.idx === 0
+              && basename(all[0]) === 'orca' && guarded(() => ownOrcaCheck(command, toks, harness))) continue;
             return { kind, entry, flagged: m.flags.length > 0 };
           }
         }
@@ -1256,7 +1281,11 @@ function wrapperGrammarCases(args) {
   if (args.grammar) wgCache = { gen: ah.cfgGen(), g: { splitAppend: args.splitAppend || ah.cfg('shell.wrapper_split_append'), rows: new Map(Object.keys(args.grammar).map((n) => [n, args.grammar[n]])), max: args.max, maxDepth: args.maxDepth } };
   try { return args.rows.map((r) => wrapperOptionEnd(r.words, r.i, r.raws, r.wrappers, r.prefixes, r.stopAtSplit, r.denyOptional)); } finally { wgCache = { gen: -1, g: null }; }
 }
-function hostGuardCases(args) { cmdTables(); return args.cmds.map((c) => detectHostCommandGuard(c, args.rules)); }
+function hostGuardCases(args) {
+  cmdTables();
+  const harness = { name: () => args.name, envIdentity: (field) => (args.identity || {})[field] };
+  return args.cmds.map((c) => detectHostCommandGuard(c, args.rules, 0, harness));
+}
 
 function buildHostCommandReason(hit) {
   const t = hit.kind === 'consuming_read'
@@ -3555,7 +3584,7 @@ function mainFlow(payload) {
     if (!isSkipped(ah.cfg('command.hostcmd_guard'))) {
       const rules = guarded(() => ah.harness.guards());
       // the DevSwarm detectors above own the verbs of command.devswarm_cli_verbs: a harness anchored there is never matched twice
-      const hostHit = rules && !(rules.cli_verbs || []).some((v) => T.devswarmVerbs.has(v)) ? detectHostCommandGuard(command, rules) : null;
+      const hostHit = rules && !(rules.cli_verbs || []).some((v) => T.devswarmVerbs.has(v)) ? detectHostCommandGuard(command, rules, 0, ah.harness) : null;
       if (hostHit) return blockExact(buildHostCommandReason(hostHit));
     }
     return undefined;
