@@ -365,6 +365,8 @@ var text = {
     if (!home) return null;
     var safe = String(session || ah.cfg('guardkit.details_session_default')).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 32);
     var id = String(guard).replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 48);
+    // a caller that has several refusals names which one this file describes, so one refusal never overwrites another's file
+    if (typeof p.detailsKey === 'string' && p.detailsKey !== '') id += '-' + p.detailsKey.replace(/[^A-Za-z0-9_.-]/g, '_');
     var rel = ah.cfg('paths.base_dir') + '/' + ah.cfg('guardkit.details_dir') + '/' + id + '-' + safe + ah.cfg('guardkit.details_ext');
     var lines = [p.what || '', p.why || '', p.instead || '', p.allowed || ''];
     if (p.override) lines.push(ah.cfg('guardkit.msg_labels').override + (typeof p.override === 'string' ? p.override : text.render(ah.cfg('guardkit.override_human'), { guard: guard })));

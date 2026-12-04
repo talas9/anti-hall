@@ -52,6 +52,7 @@ mod host_io;
 pub mod host_proc;
 pub mod host_shell;
 pub mod host_spawn;
+mod host_tasks;
 pub mod host_transcript;
 pub mod host_ts;
 pub mod hostlib;

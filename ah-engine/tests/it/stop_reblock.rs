@@ -1090,7 +1090,11 @@ impl World {
 #[test]
 fn child_gate_native_count_is_unknown_when_a_helper_keeps_stdout_open() {
     let w = World::new("native-unread");
-    let dir = w.stub_dir("unread", "printf 0; /bin/sleep 25 &\nexit 0");
+    // Exercise the real probe and its direct fallback with a short, test-local timeout.
+    w.fixture("var cfgNum = ah.cfgNum; ah.cfgNum = function (key) { return key === 'devswarm_gates.cg_probe_timeout_ms' ? 200 : cfgNum(key); };");
+    // Keep stdout open until the runner kills the group, regardless of the probe's timeout scale.
+    let body = format!("printf 0\nwhile kill -0 {} 2>/dev/null; do /bin/sleep 1; done &\nexit 0", std::process::id());
+    let dir = w.stub_dir("unread", &body);
     let out = w.child_stop_path(&dir, &[]);
     assert_eq!(native_verdict(&w, &out), "unknown", "{out}");
 }

@@ -1810,7 +1810,7 @@ doc = "How merge readiness names itself in the action log: the feature, its two 
 value = { feature = "merge_ready", notify = "notify", merge = "merge", mistake_reverted = "merged_then_reverted", detail_reverted = "a commit on the base branch reverts the merged pull request", mistake_ci = "base_ci_red_after_merge", detail_ci = "checks of the merge commit failed on the base branch", out_of_scope = "not a DevSwarm workspace pull request (github_rt.ready_auto_merge_scope = workspaces)", live_recheck_failed = "a ready condition no longer held at the live re-check", head_moved = "the head commit changed since the ready edge" }
 |AH-END
 |AH-ENTRY-0
-guard_rules.toml	40808	c6966568f16f3d9f1778ed95dfcd83b4fdce61be6b54067b0b3e8e09742bdaea
+guard_rules.toml	41434	c047f7bc83c6ff060c50871fd45c80d6c72de7db1af08061dc9b55d87a3d07f8
 [guard_rules.rules]
 doc = "Every rule the engine enforces, one row each: id, setting (the settings key, section.key, of the switch that turns the rule off, or empty; several joined by guard_rules.setting_sep must all be on; inverted = true: the rule is enforced while that switch is off), hosts (the hosts that run the rule; absent: every digest host), tier (essential: in the session-start digest; skill: in the engine-guards skill only; off: not shown to agents) and source (the defaults key of its what text; its why and instead are the sibling keys with the word what replaced, or the same inline table). An essential rule's digest text is composed from its source entry (guard_rules.digest_entry); there is no separate copy. A block text in the defaults that is neither a row here nor in guard_rules.exempt fails a test."
 value = [
@@ -1975,6 +1975,11 @@ value = [
   { id = "task_window.format", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_format" },
   { id = "task_window.dup", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_dup" },
   { id = "task_window.full", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_full" },
+  { id = "task_window.full_unsaved", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_full_unsaved" },
+  { id = "task_window.existing", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_existing" },
+  { id = "task_window.ranked", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_ranked" },
+  { id = "task_window.projection_failed", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_projection_failed" },
+  { id = "task_window.projection_foreign", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_projection_foreign" },
   { id = "task_window.order", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_order" },
   { id = "task_window.owner", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_owner" },
   { id = "task_window.blocked", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_blocked" },
@@ -2110,7 +2115,7 @@ value = "Rules the engine enforces"
 
 [guard_rules.skill_intro]
 doc = "Lead-in of the rules section in the engine-guards skill."
-value = "Generated from the same config the engine reads. Tier: essential rules are also in the session-start digest."
+value = "Essential rules appear in the session-start digest. The setting beside each tier controls the rule."
 
 [guard_rules.skill_rule]
 doc = "One rule in the skill. Placeholders: {id}, {tier}, {setting}, {what}, {why}, {instead}."
@@ -2118,7 +2123,7 @@ value = "- `{id}` ({tier}{setting}): {what} {why} {instead}"
 
 [guard_rules.skill_setting]
 doc = "Appended to the tier of a rule that has a setting. Placeholder: {setting}."
-value = ", switch `{setting}`"
+value = ", `{setting}`"
 
 [guard_rules.skill_why]
 doc = "Label in front of a rule's why. Placeholder: {why}."
