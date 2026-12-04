@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-mesh_write.toml	129092	9711d5608a8c64d4a12e28a7d1aaefb61f83ffec082769a1ce436afde7b6f452
+mesh_write.toml	129528	49fcca1f236e921ebb135f1fab206df259132429147778010c7e8755e1c04aa9
 # ah-engine shipped mesh-writer defaults (D45, stage 2): the mesh CLI verbs that WRITE the per-repo DevSwarm store
 # (`ah-engine mesh <mesh verb argv>`), with Node's schema, statements, locking and output. Format: see the header of
 # engine.toml. Every name, path, text and limit the mesh write verbs
@@ -3191,6 +3191,14 @@ value = { kind = "counter", unit = "reads", labels = ["reason"] }
 [mesh_write.roles_msg_agent_owner_lock]
 doc = "The refusal of an owner-level engine verb to an agent caller of a harness that locks owner verbs against agents (`[role] owner_agent_lock`, Orca) until a non-spoofable Primary proof exists; {verb} is filled in. The owner runs it from a plain terminal."
 value = "{verb} is an owner-level verb: under this harness every agent caller is refused it until a non-spoofable Primary proof exists. Run it yourself from a plain terminal."
+
+[mesh_write.roles_afk_hint_verbs]
+doc = "Owner verbs whose role refusal includes the AFK prompt and terminal recovery paths (`roles_msg_afk_hint`)."
+value = ["afk", "back"]
+
+[mesh_write.roles_msg_afk_hint]
+doc = "Owner recovery paths appended to the role refusal of a verb in `roles_afk_hint_verbs`."
+value = "To end AFK, type `back` as the whole chat prompt. For terminal commands, use a non-Orca terminal outside the agent session."
 
 [mesh_write.roles_guarded_env]
 doc = "Variables an engine call under a harness with `owner_agent_lock` may not assign or unset inline (`NAME=x ah-engine ...`, `export`, `env`, `unset`, `env -u`): a name, or a prefix ending in `*`. They steer harness detection, the role lookup and the role guard itself, so an agent that sets them could forge a Primary."

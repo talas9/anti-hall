@@ -1015,7 +1015,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `paths.base_dir` | `.anti-hall` |  |  | Directory under the home directory that holds all anti-hall state. |
 | `paths.fallback_tmp` | `/tmp` |  |  | Last-resort base for the short-path socket when TMPDIR is unset or too long. |
+| `paths.link_setting` | `install.pathLinks` |  |  | Boolean owner setting controlling PATH link creation and doctor repairs. |
 | `paths.live_state_dir` | `ah-engine-live` |  |  | Live-kit state directory name inside base_dir; excluded from scratch-daemon parent/socket orphan handling. |
+| `paths.local_bin` | `.local/bin` |  |  | Existing directory relative to the owner's home for command-line links to the installed engine and hook. |
 | `paths.lock_suffix` | `.lock` |  |  | Suffix appended to the socket path for the singleton lock file. |
 | `paths.plugin_rules_file` | `engine/rules.json` |  |  | The shipped rules file, relative to the plugin root (the engine reads it from the plugin, never from its own install). |
 | `paths.private_dir_prefix` | `anti-hall-` |  |  | Prefix of the private per-user directory that holds a short-path socket (the uid is appended). |
@@ -4604,8 +4606,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `afk.where_pre` | `pre` |  |  | Label of metric.afk_question_present_allowed for a question-tool call that passed because the owner is present. |
 | `afk.where_stop` | `stop` |  |  | Label of metric.afk_question_present_allowed for a turn ending on a question that was not held because the owner is present. |
 | `afk.window_bytes` | `2097152` |  |  | Transcript tail window (bytes) read at Stop to find the turn's assistant entries and their usage. |
-| `afk.words_off` | `back` |  |  | Prompts that end AFK mode and print the digest. |
-| `afk.words_on` | `afk` |  |  | Prompts (trimmed, compared case-insensitively) that start AFK mode. |
+| `afk.words_off` | `7 items` |  |  | Prompts that end AFK mode and print the digest. |
+| `afk.words_on` | `afk, afk on, start afk` |  |  | Prompts (trimmed, compared case-insensitively) that start AFK mode. |
 | `afk.words_progress` | `progress` |  |  | Prompts that print the digest without changing the mode. |
 
 ### agent_controls.toml / agent_scan
@@ -7100,7 +7102,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `migrate.settings_schema` | `481 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
+| `migrate.settings_schema` | `482 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
 
 ### doctor.toml / doctor
 
@@ -7199,7 +7201,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor.fat_entry_size` | `20` |  |  | Size in bytes of one entry in a universal Mach-O header. |
 | `doctor.fat_first_offset` | `8` |  |  | Byte offset of the first entry in a universal Mach-O header. |
 | `doctor.fat_max_entries` | `8` |  |  | How many entries of a universal Mach-O header are read. |
-| `doctor.fix_ids` | `5 entries` |  |  | The id of each repair step: the id in the repair report and the name `--only <id>` takes. The units heal has its own, units.doctor_id. |
+| `doctor.fix_ids` | `6 entries` |  |  | The id of each repair step: the id in the repair report and the name `--only <id>` takes. The units heal has its own, units.doctor_id. |
 | `doctor.foreign_additive` | `UserPromptSubmit, SessionStart` |  |  | The hook events where a foreign hook only adds to anti-hall's (reported as information). |
 | `doctor.foreign_bash` | `bash` |  |  | A foreign PreToolUse matcher that contains this (any case) counts as matching the shell tool. |
 | `doctor.foreign_max_bytes` | `524288` |  |  | The largest settings or hook registration file read when scanning other plugins. |
@@ -7675,6 +7677,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.path_empty` | `PATH is empty; no tool can be found - Fix: export PATH=/usr/bin:/bin:...` |  |  | EV-08. |
 | `doctor_msg.path_empty_entry` | `an empty` |  |  | Words for an empty PATH entry. |
 | `doctor_msg.path_lacks` | `PATH lacks {dirs}; the hook command may not find its tools - Fix: add them to...` |  |  | EV-08. Placeholder: {dirs}. |
+| `doctor_msg.path_link` | `Missing command link. Run: ln -s {source} {directory}/` |  |  | Copyable command to create a missing owner CLI link. Both shell arguments are quoted. |
 | `doctor_msg.path_relative` | `PATH has {entry} entry, resolved against the current directory - Fix: remove ...` |  |  | EV-08. Placeholder: {entry}. |
 | `doctor_msg.pid_gone` | `{file} names pid {pid}, which is gone; the next daemon takes it over` |  |  | DMN-07. Placeholders: {file}, {pid}. |
 | `doctor_msg.pid_reused` | `{file} names pid {pid}, which is now another program ({cmd}), not the engine;...` |  |  | DMN-06. Placeholders: {file}, {pid}, {cmd}. |
@@ -8783,8 +8786,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.result_refused` | `refused` |  |  | Log result of a call the verb refused itself. |
 | `mesh_write.retire_pin_age_ms` | `60000` |  |  | A foreign reader row must be this old before an ack looks for proof that its process ended (RETIRE_PIN_AGE_MS). |
 | `mesh_write.retired_verbs` | `1 entries` |  |  | Verbs of the old Node CLI that moved, by verb word, with what to run instead. A verb word in this table is refused with `retired-verb` and the text naming its replacement; a word that is in neither this table nor the CLI is refused with `unsupported-verb`. |
+| `mesh_write.roles_afk_hint_verbs` | `afk, back` |  |  | Owner verbs whose role refusal includes the AFK prompt and terminal recovery paths (`roles_msg_afk_hint`). |
 | `mesh_write.roles_guarded_env` | `ANTIHALL_HARNESS, DISABLE_ANTIHALL_*, ORCA_*, ANTIHALL_ROLE_GUARD` |  |  | Variables an engine call under a harness with `owner_agent_lock` may not assign or unset inline (`NAME=x ah-engine ...`, `export`, `env`, `unset`, `env -u`): a name, or a prefix ending in `*`. They steer harness detection, the role lookup and the role guard itself, so an agent that sets them could forge a Primary. |
 | `mesh_write.roles_json_flag` | `--json` |  |  | The output flag the command line strips before the store reader takes its id word; the self-only check strips it the same way. |
+| `mesh_write.roles_msg_afk_hint` | `To end AFK, type `back` as the whole chat prompt. For terminal commands, use ...` |  |  | Owner recovery paths appended to the role refusal of a verb in `roles_afk_hint_verbs`. |
 | `mesh_write.roles_msg_agent_owner_lock` | `{verb} is an owner-level verb: under this harness every agent caller is refus...` |  |  | The refusal of an owner-level engine verb to an agent caller of a harness that locks owner verbs against agents (`[role] owner_agent_lock`, Orca) until a non-spoofable Primary proof exists; {verb} is filled in. The owner runs it from a plain terminal. |
 | `mesh_write.roles_msg_env_refused` | `refused: this engine call assigns or unsets {name}, which steers harness dete...` |  |  | The refusal of an engine call that assigns or unsets a guarded variable (`roles_guarded_env`); {name} is the variable. |
 | `mesh_write.roles_self_positional` | `1 entries` |  |  | Per self-only engine verb: the mesh words that take a workspace id as a bare word, and its place among the words after the verb (a flag and its value do not count; 0 is the mesh word itself). A workspace child may only name itself there, as for roles.self_flags. `read` is both the store reader's word and a mesh verb; `inbox`, `plan` and `scope` take a subcommand first, so their id is the third word. |
@@ -9672,9 +9677,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `495 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `496 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
-| `settings_cli.sections` | `23 items` |  |  | The settings sections in display order: key, label, description. |
+| `settings_cli.sections` | `24 items` |  |  | The settings sections in display order: key, label, description. |
 
 ### webapi.toml / webapi
 
@@ -16284,6 +16289,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_wait_arg` | `{file}: op {op}: wait.arg {arg} must be a placeholder of argv and unit_ms at ...` |  |  | A `wait` whose arg is no placeholder of the op's argv, or whose unit_ms is 0. Placeholders: {file}, {op}, {arg}. |
 | `harness.err_wait_missing` | `{file}: op {op}: a wait op needs a `wait` table (arg, unit_ms) or `timeout_ms...` |  |  | A wait op (the safety table marks it `wait`) with neither `wait` nor `timeout_ms`. Placeholders: {file}, {op}. |
 | `harness.err_wait_value` | `op {op}: wait argument {name} = {value} is not a whole number` |  |  | The value of a wait op's wait argument is not a whole number. Placeholders: {op}, {name}, {value}. |
+| `harness.event_hash_chars` | `16` |  |  | Number of SHA-256 hex characters recorded for session and worktree attribution in harness op events. |
 | `harness.events_file` | `harness/events.ndjson` |  |  | One JSON line per harness op (harness, op, caller, outcome, held, latency), relative to the engine state directory. |
 | `harness.events_keep` | `3` |  |  | How many rotated generations of the harness events file are kept. |
 | `harness.events_max_bytes` | `1048576` |  |  | Size past which the harness events file is rotated before an event is appended. |

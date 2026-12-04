@@ -101,6 +101,14 @@ fn owner_level(r: &Row, args: &[String]) -> bool {
     has_owner_argument(r, args) || r.roles.iter().all(|role| owner_roles.contains(role))
 }
 
+fn owner_hint(verb: &str, mut refusal: String) -> String {
+    if defaults::list("mesh_write.roles_afk_hint_verbs").contains(&verb) {
+        refusal.push(' ');
+        refusal.push_str(defaults::text("mesh_write.roles_msg_afk_hint"));
+    }
+    refusal
+}
+
 /// Whether `role` may run `verb` with `args`, and the refusal text when not. A verb with no row is not this module's to
 /// judge (an unknown verb fails elsewhere); the switch `context.roleGuard` is read by the caller.
 pub fn check(role: &str, verb: &str, args: &[String], env: &RequestEnv) -> Result<(), String> {
@@ -119,7 +127,10 @@ pub fn check_for(role: &str, verb: &str, args: &[String], env: &RequestEnv, h: &
     let owner_level = owner_level(&r, args);
     if !r.roles.contains(&role) || (owner && !owner_roles.contains(&role)) || (owner_level && h.require_resolved_lookup && !h.is_primary()) {
         let why = if owner { defaults::text("roles.msg_why_owner") } else { defaults::text("roles.msg_why_other") };
-        return Err(defaults::render("roles.msg_refuse", &[("verb", &verb), ("role", &role), ("allowed", &allowed_list(owner)), ("why", &why)]));
+        return Err(owner_hint(
+            verb,
+            defaults::render("roles.msg_refuse", &[("verb", &verb), ("role", &role), ("allowed", &allowed_list(owner)), ("why", &why)]),
+        ));
     }
     if r.self_only.contains(&role) {
         let me = own_id(env, h);
@@ -208,7 +219,11 @@ fn agent_owner_locked(verb: &str, args: &[String], h: &RequestHarness, agent: bo
 /// Refuses an owner-level verb to an agent caller of a harness that locks them until a non-spoofable Primary proof exists. A human
 /// operator (`agent` false) keeps them.
 pub fn check_agent_owner_lock(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> Result<(), String> {
-    if agent_owner_locked(verb, args, h, agent) { Err(defaults::render("mesh_write.roles_msg_agent_owner_lock", &[("verb", &verb)])) } else { Ok(()) }
+    if agent_owner_locked(verb, args, h, agent) {
+        Err(owner_hint(verb, defaults::render("mesh_write.roles_msg_agent_owner_lock", &[("verb", &verb)])))
+    } else {
+        Ok(())
+    }
 }
 
 /// The command-line gate: `Ok` to run, or the exit status and message to refuse with.
