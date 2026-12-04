@@ -264,6 +264,7 @@ pub fn lookup_in<'a>(
     lookup_fields(h, table, cwd, None, runner, sink)
 }
 
+/// A hook supplies its payload cwd to checks that omit one so the CLI resolves the caller's workspace.
 pub(super) fn lookup_fields<'a>(
     h: &'a Harness,
     table: &'a Table,

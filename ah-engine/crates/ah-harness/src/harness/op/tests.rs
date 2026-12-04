@@ -411,6 +411,9 @@ printf '{{"ok":true,"result":{{"worktree":{{"id":"%s","projectId":"request-proje
     let inherited = for_request_with_cwd(&reg, &env, None, &runner, &sink);
     assert_eq!(inherited.identity["worktree_id"].as_deref(), process_cwd.to_str());
     assert!(!inherited.is_child, "the process checkout has no parent");
+    let from_hook = super::super::lookup_cache::with_hook(request_cwd.to_str(), || for_request_with_cwd(&reg, &env, None, &runner, &sink));
+    assert_eq!(from_hook.identity["worktree_id"].as_deref(), request_cwd.to_str());
+    assert!(from_hook.is_child);
     let missing_cwd = request_cwd.join("absent-directory");
     let failed = for_request_with_cwd(&reg, &env, missing_cwd.to_str(), &runner, &sink);
     assert_eq!(failed.identity["worktree_id"], None, "a failed chdir must not run the lookup in the process checkout");
@@ -455,7 +458,13 @@ fn hook_workspace_lookup_counts_and_fail_closed_roles() {
     assert_eq!(failed.seen.lock().unwrap().len(), 1, "cwd miss; both checks share the failure");
     assert!(with_hook(cwd.to_str(), fail).role_unresolved);
     assert_eq!(failed.seen.lock().unwrap().len(), 2, "the next hook retries");
-    assert!(with_hook(cwd.to_str(), || resolve(&reg, &session, &cwd, &failed)).role_unresolved, "returning to the first cwd cannot restore its Primary");
+    with_hook(cwd.to_str(), || {
+        assert!(resolve(&reg, &session, &cwd, &failed).role_unresolved);
+        let cached = resolve(&reg, &session, &cwd, &runner);
+        assert!(cached.role_unresolved && !cached.is_primary(), "a cached failure cannot restore its Primary");
+    });
+    assert_eq!(failed.seen.lock().unwrap().len(), 3);
+    assert_eq!(runner.seen.lock().unwrap().len(), 3, "the second check used the cached failure");
 
     let partial = scripted(true, r#"{"ok":true,"result":{"worktree":{"id":"partial"}}}"#);
     for _ in 0..2 {

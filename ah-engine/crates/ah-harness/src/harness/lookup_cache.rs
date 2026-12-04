@@ -104,14 +104,14 @@ impl Sessions {
         Flight(self, key)
     }
 
-    fn row(&self, session: Session, context: &Context, complete: impl FnOnce(&Value) -> bool, read: impl FnOnce() -> Answer) -> Answer {
-        let ttl = Duration::from_millis(defaults::num("harness.lookup_cache_ttl_ms"));
+    fn row(&self, session: Session, context: &Context, ttl: Duration, complete: impl FnOnce(&Value) -> bool, read: impl FnOnce() -> Answer) -> Answer {
         let _flight = self.flight(&session);
         if let Some((key, at, answer)) = self.rows.get(&session)
             && key == *context
             && at.elapsed() < ttl
             && context.directory.is_some()
         {
+            crate::metrics::bump("harness_lookup_cache", &[("result", "hit")]);
             return Some(answer);
         }
         self.rows.remove(&session);
@@ -168,6 +168,7 @@ pub(super) fn workspace_row(h: &Harness, env: &EnvMap, cwd: Option<&str>, table:
         return read(); // keep the ordinary refusal and telemetry
     }
     if let Some(hit) = HOOK.with_borrow(|hook| hook.as_ref()?.row.as_ref().filter(|r| r.session == session && r.context == context).map(|r| r.answer.clone())) {
+        crate::metrics::bump("harness_lookup_cache", &[("result", "hit")]);
         return hit;
     }
     // A successful envelope can still lack the fields needed to resolve the role.
@@ -181,8 +182,12 @@ pub(super) fn workspace_row(h: &Harness, env: &EnvMap, cwd: Option<&str>, table:
             .filter_map(|c| c.field.as_deref())
             .all(|f| super::parse::first(row, f).is_some())
     };
+    let read = || {
+        crate::metrics::bump("harness_lookup_cache", &[("result", "miss")]);
+        read()
+    };
     let answer = match session.clone() {
-        Some(key) => sessions().row(key, &context, complete, read),
+        Some(key) => sessions().row(key, &context, Duration::from_millis(defaults::num("harness.lookup_cache_ttl_ms")), complete, read),
         None => read(),
     };
     HOOK.with_borrow_mut(|h| {
@@ -214,11 +219,14 @@ mod tests {
         };
         let key = |id: &str| (String::new(), String::new(), id.to_owned());
         for id in ["first", "second", "third"] {
-            cache.row(key(id), &context, |_| true, || Some(Value::Bool(true)));
+            cache.row(key(id), &context, Duration::MAX, |_| true, || Some(Value::Bool(true)));
         }
         assert_eq!(cache.rows.len(), 2);
         assert!(cache.rows.get(&key("first")).is_none());
         assert!(cache.rows.get(&key("second")).is_some());
         assert!(cache.rows.get(&key("third")).is_some());
+        let refreshed = cache.row(key("third"), &context, Duration::ZERO, |_| true, || Some(Value::Bool(false)));
+        assert_eq!(refreshed, Some(Value::Bool(false)), "zero TTL expires even the newest row");
+        assert!(cache.rows.get(&key("third")).is_none());
     }
 }
