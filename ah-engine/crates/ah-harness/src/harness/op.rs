@@ -138,7 +138,7 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
         }
         return base;
     }
-    let class = table.row(name).map_or(Class::Read, |r| r.class);
+    let class = table.row(name).map_or(Class::Read, |r| r.class_for(&h.name));
     if let Some(p) = op.parse.as_ref().filter(|p| p.format == Format::Sqlite) {
         let src = p.source.clone().unwrap_or_default();
         return match f.sources.get(&src).map(|s| sql::read(&src, s, req.env)) {

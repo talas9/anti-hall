@@ -35,6 +35,40 @@ fn why(f: &hivecontrol::Full) -> String {
     super::cap(e, num("text_cap"))
 }
 
+/// Resolve the mesh digest back to the host id. Only a registered mailbox also present in
+/// that workspace's agent view may receive the prompt.
+fn orca_wake(mesh_id: &str, mailbox: Option<&str>, prompt: &str, call: &impl Fn(&str, &[(&str, &str)]) -> hivecontrol::Full) -> Option<hivecontrol::Full> {
+    let cfg = defaults::raw("agent_tracker.chat_wake");
+    let target = |row: &Value| row["id"].as_str().is_some_and(|id| crate::harness::load::sha256_hex(id.as_bytes()) == mesh_id);
+    let prefix = cfg.str_field("chat_prefix");
+    let mailbox = mailbox.map(|m| m.strip_prefix(prefix).unwrap_or(m)).filter(|m| !m.is_empty());
+    let matches = |agents: &[Value], field: &str| mailbox.filter(|m| agents.iter().any(|a| a[field].as_str() == Some(*m)));
+    let view = call(cfg.str_field("view"), &[]);
+    let row = view.rows.iter().find(|r| view.call.ok && target(r));
+    let id = if let Some(row) = row {
+        row["id"].as_str()?.to_owned()
+    } else {
+        let workspaces = call(cfg.str_field("workspaces"), &[]);
+        workspaces.rows.iter().find(|r| workspaces.call.ok && target(r))?["id"].as_str()?.to_owned()
+    };
+    let selector = format!("{}{id}", cfg.str_field("workspace_prefix"));
+    let chat = mailbox.and_then(|_| {
+        row.and_then(|r| r["agents"].as_array()).and_then(|agents| matches(agents, cfg.str_field("ps_session"))).or_else(|| {
+            let agents = call(cfg.str_field("agents"), &[("worktree", &selector)]);
+            agents.call.ok.then(|| matches(&agents.rows, cfg.str_field("session"))).flatten()
+        })
+    });
+    if let Some(chat) = chat {
+        let sent = call(cfg.str_field("poke"), &[("id", &format!("{prefix}{chat}")), ("prompt", prompt)]);
+        if sent.call.ok {
+            // An accepted send is never repeated. Only agent wait's successful exit proves turn end.
+            let receipt = sent.rows.first().and_then(|r| r[cfg.str_field("request")].as_str()).unwrap_or_default();
+            return Some(call(cfg.str_field("wait"), &[("request_id", receipt)]));
+        }
+    }
+    Some(call(defaults::text("agent_tracker.native_wake_op_wake"), &[("id", &selector)]))
+}
+
 /// Wake workspace `who` (its id or its session id) when the tracker reads it as idle. `env` and `cwd` are the caller's: DevSwarm
 /// answers `reactivate-child` only for the parent of the workspace, and the CLI finds the caller from its environment. `None`: nothing to
 /// do (not a workspace the tracker knows, still working, woken lately, or the switch is off). `Some`: what was attempted.
@@ -70,18 +104,28 @@ pub fn wake(home: &std::path::Path, who: &str, preview: &str, env: &HashMap<Stri
     // GH #845 phase 0: the subprocesses are timed as their own send stage (nothing is recorded outside a timed mesh send). Both
     // steps are uniform harness ops (T-119 #1106): the harness file of the caller's host gives the argv and the bound.
     let call = |op: &str, a: &[(&str, &str)]| crate::meshw::stages::time("hivecontrol", || hivecontrol::op_full(op, a, env, cwd, Caller::Agent));
-    let info = call(defaults::text("agent_tracker.native_wake_op_info"), &[("id", desc.id.as_str())]);
-    // the uniform workspace record (plan §4): the harness file's `[record]` maps the host's own field names onto `branch`
-    let field = defaults::text("agent_tracker.native_wake_branch_field");
-    let branch = info.rows.first().and_then(|r| r.get(field)).and_then(Value::as_str).map(str::to_string).filter(|b| !b.is_empty());
-    let Some(branch) = branch else {
-        return Some(json!({"workspace": desc.id, "woken": false, "step": "info", "error": why(&info)}));
-    };
     let prompt = defaults::render(
         "msg.native_wake_prompt",
         &[("prefix", &defaults::text("agent_tracker.wake_prefix")), ("id", &desc.id), ("text", &super::cap(preview, num("text_cap")))],
     );
-    let done = call(defaults::text("agent_tracker.native_wake_op_wake"), &[("branch", branch.as_str()), ("prompt", prompt.as_str())]);
+    let (branch, done) = if hivecontrol::harness_for(env).is_some_and(|h| h.name == defaults::text("mesh_write.native_harness")) {
+        let descriptor = crate::meshw::ident::read_descriptor(home, &desc.id);
+        let handle = descriptor.as_ref().and_then(|d| d.get(defaults::text("mesh_write.field_mailbox_handle"))).and_then(|v| match v {
+            crate::checks::guardkit::ojson::OVal::Str(s) => Some(s.as_str()),
+            _ => None,
+        });
+        (None, orca_wake(&desc.id, handle, &prompt, &call)?)
+    } else {
+        let info = call(defaults::text("agent_tracker.native_wake_op_info"), &[("id", desc.id.as_str())]);
+        // the uniform workspace record (plan §4): the harness file's `[record]` maps the host's own field names onto `branch`
+        let field = defaults::text("agent_tracker.native_wake_branch_field");
+        let branch = info.rows.first().and_then(|r| r.get(field)).and_then(Value::as_str).map(str::to_string).filter(|b| !b.is_empty());
+        let Some(branch) = branch else {
+            return Some(json!({"workspace": desc.id, "woken": false, "step": "info", "error": why(&info)}));
+        };
+        let done = call(defaults::text("agent_tracker.native_wake_op_wake"), &[("branch", branch.as_str()), ("prompt", prompt.as_str())]);
+        (Some(branch), done)
+    };
     let woken = done.call.ok;
     if woken {
         let stamp = json!({"ts": tr.now_ms}).to_string();
@@ -109,6 +153,65 @@ mod argv_tests {
         for k in ["agent_tracker.native_wake_op_info", "agent_tracker.native_wake_op_wake"] {
             let op = crate::defaults::text(k);
             assert!(table.row(op).is_some(), "{k} = {op} has a row in the engine's safety table");
+        }
+    }
+
+    #[test]
+    fn orca_wake_uses_the_scoped_chat_and_keeps_the_fallbacks() {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+        let prompt = "check the mesh inbox";
+        let ps = "worktree ps --json";
+        let list = "worktree list --json";
+        let agents = "agent list --worktree id:repo::child --json";
+        let send = "agent send orca_session_id:chat check the mesh inbox --now --json";
+        let wait = "agent wait receipt --timeout 60 --json";
+        let wake = "worktree activate --worktree id:repo::child --json";
+        for (mode, expected, ok) in [
+            ("native", vec![ps, send, wait], true),
+            ("no-ps", vec![ps, list, agents, send, wait], true),
+            ("missing-chat", vec![ps, agents, wake], true),
+            ("send-failed", vec![ps, send, wake], true),
+            ("wait-failed", vec![ps, send, wait], false),
+            ("activate-failed", vec![ps, agents, wake], false),
+        ] {
+            let dir = crate::tmpsweep::scratch("ah-orca-wake-", mode);
+            let bin = dir.join("orca");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                &bin,
+                r#"#!/bin/sh
+echo "$*" >> calls
+case "$1 $2" in
+  'worktree ps')
+    [ "$MODE" != no-ps ] || exit 1
+    chat=chat
+    case "$MODE" in missing-chat|activate-failed) chat=other;; esac
+    printf '{"ok":true,"result":{"worktrees":[{"worktreeId":"repo::child","agents":[{"orcaSessionId":"%s"}]}]}}' "$chat";;
+  'worktree list') echo '{"ok":true,"result":{"worktrees":[{"id":"repo::child"}]}}';;
+  'agent list')
+    case "$MODE" in missing-chat|activate-failed) echo '{"ok":true,"result":{"agents":[]}}';;
+      *) echo '{"ok":true,"result":{"agents":[{"orcaSessionId":"chat"}]}}';; esac;;
+  'agent send')
+    [ "$#" = 6 ] && [ "$4" = 'check the mesh inbox' ] && [ "$MODE" != send-failed ] || exit 1
+    echo '{"ok":true,"result":{"status":"accepted","receipt":{"requestId":"receipt"}}}';;
+  'agent wait') [ "$MODE" != wait-failed ] || exit 2; echo '{"ok":true,"result":{}}';;
+  'worktree activate') [ "$MODE" != activate-failed ] || exit 1; echo '{"ok":true,"result":{}}';;
+  *) exit 3;;
+esac
+"#,
+            )
+            .unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let env = HashMap::from([
+                ("ORCA_TERMINAL_HANDLE".into(), "terminal".into()),
+                ("ORCA_CLI_COMMAND".into(), bin.display().to_string()),
+                ("MODE".into(), mode.into()),
+            ]);
+            let digest = crate::harness::load::sha256_hex(b"repo::child");
+            let result = orca_wake(&digest, Some("chat"), prompt, &|op, args| hivecontrol::op_full(op, args, &env, dir.to_str(), Caller::Agent));
+            assert_eq!(std::fs::read_to_string(dir.join("calls")).unwrap().lines().collect::<Vec<_>>(), expected, "{mode}");
+            assert_eq!(result.unwrap().call.ok, ok, "{mode}");
         }
     }
 

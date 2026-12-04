@@ -678,3 +678,6 @@ value = "agent tracker: Do now: arm the wake Monitor ({missing} without one): ca
 doc = "Reminder of the watcher_missing signal once earlier reminders were ignored (order). Placeholders: {command}, {timeout}, {missing}, {sent}."
 value = "agent tracker: Do now, {sent} reminders unanswered, no wake Monitor for {missing}: call `Monitor` with command `{command}` and timeout_ms {timeout} before any other work."
 
+[agent_tracker.chat_wake]
+doc = "Orca wake operations, normalized reply fields, nested ps agent identity and CLI selectors. Resolve the registered workspace and chat before sending. If ps cannot identify the target, use workspace.list and workspace-scoped agent.list."
+value = { view = "workspace.ps", workspaces = "workspace.list", agents = "agent.list", poke = "workspace.poke", wait = "agent.wait", ps_session = "orcaSessionId", session = "session_id", request = "request_id", chat_prefix = "orca_session_id:", workspace_prefix = "id:" }

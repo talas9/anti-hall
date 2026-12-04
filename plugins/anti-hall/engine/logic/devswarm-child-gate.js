@@ -22,17 +22,18 @@ function dgNonEmpty(name) { var v = ah.env.get(name); return v !== null && v.tri
 // The same child definition as the parent gate (spawn.childWorkspace), so exactly one of the two applies to a Stop event.
 function dgChild() { return spawn.childWorkspace(ah.cfg('devswarm_gates.source_branch_env')); }
 
-function dgActive() {
+function dgActive(mailCheck) {
   if (ah.env.get(ah.cfg('devswarm_gates.kill_env')) === ah.cfg('devswarm_gates.kill_env_value')) return false;
   var mode = ah.settings.enum('devswarm_gates.supervisor_mode');
   if (mode === ah.cfg('devswarm_gates.mode_off')) return false;
   if (mode === ah.cfg('devswarm_gates.mode_on')) return true;
+  if (mailCheck && ah.harness.name() === ah.cfg('mesh_write.native_harness')) return ah.harness.workspaceId() !== null;
   return dgNonEmpty(ah.cfg('devswarm_gates.repo_id_env'));
 }
 
 // `devswarm-primary-gate.js` `inert`: the hook would exit silently before doing anything (child role).
 function dgInertForChild(switchKey, guard) {
-  return !ah.settings.bool(switchKey) || (guard !== null && ah.settings.skipped(guard)) || !dgActive() || !dgChild();
+  return !ah.settings.bool(switchKey) || (guard !== null && ah.settings.skipped(guard)) || !dgActive(guard !== null) || !dgChild();
 }
 
 // Only id characters (letters, digits and devswarm_gates.readside_id_extra) and no `..`.
@@ -47,7 +48,10 @@ function dgSafeId(id) { return typeof id === 'string' && id !== '.' && dgIdChars
 
 function cgDirRel() { return ah.cfg('devswarm_role.pg_devswarm_dir'); }
 function cgFinite(v) { return typeof v === 'number' && isFinite(v); }
-function cgBuilder() { return ah.env.get(ah.cfg('devswarm_gates.readside_builder_env')); }
+function cgBuilder() {
+  if (ah.harness.name() === ah.cfg('mesh_write.native_harness')) return ah.harness.workspaceId();
+  return ah.env.get(ah.cfg('devswarm_gates.readside_builder_env'));
+}
 
 // JSON.parse(readFileSync(p)) inside Node's try/catch: undefined when it throws (absent, unreadable, not JSON), else the value. A file
 // over the read cap or a parse the interpreter cannot finish counts as absent (counted).
@@ -426,6 +430,21 @@ function cgNative(ctx) {
 function cgNativeOther(ctx) {
   var args = {}, mb = ah.harness.envIdentity(ah.cfg('harness.field_terminal_handle')); // the env-backed handle only: no other identity field is resolved
   if (mb !== null) args[ah.cfg('devswarm_gates.cg_probe_mailbox_arg')] = mb;
+  if (ah.harness.name() === ah.cfg('mesh_write.native_harness')) {
+    var selector = mb;
+    if (selector === null) {
+      var chat = ah.cfg('agent_tracker.chat_wake'), sid = ah.harness.envIdentity(chat.session);
+      if (sid !== null) selector = chat.chat_prefix + sid;
+    }
+    var inboxArgs = {};
+    if (selector !== null) inboxArgs[ah.cfg('devswarm_gates.cg_probe_mailbox_arg')] = selector;
+    var inbox = selector === null ? null : ah.harness.run(ah.cfg('devswarm_gates.cg_inbox_op'), inboxArgs, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
+    var field = ah.cfg('devswarm_gates.cg_inbox_read_field');
+    if (inbox && inbox.ok && !inbox.truncated && inbox.rows.some(function (row) { return row[field] === false || row[field] === 0; })) {
+      ctx.native = 1; // cgHasUnread only needs evidence of one unread message
+      return ctx.native;
+    }
+  }
   var r = ah.harness.run(ah.cfg('mesh_write.op_msg_count'), args, { timeoutMs: ah.cfgNum('devswarm_gates.cg_probe_timeout_ms') });
   var row = r.ok && !r.truncated && r.rows.length > 0 ? r.rows[0] : null;
   var c = row !== null && typeof row === 'object' ? row[ah.cfg('harness.count_field')] : null;

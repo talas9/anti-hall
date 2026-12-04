@@ -2508,7 +2508,7 @@ doc = "Snoozes or `other` holds refused (#862), by why: no_progress (no outcome 
 value = { kind = "counter", unit = "snoozes", labels = ["why"] }
 |AH-END
 |AH-ENTRY-0
-agent_tracker.toml	87108	fc96c8d416315676f998f35cd2a79a6ece6792c0cc19fea0294b3e1ee3348b09
+agent_tracker.toml	87649	5347db8e991fb2ff26a369d06eb2c3d3afde05e13573cc69681b310e41cb26e3
 # ah-engine shipped defaults for the agent tracker (`src/agents`, `ah-engine agents`, the scheduled job `agent_tick`, the scripted check
 # `agent-reminders`). Format: see the header of engine.toml. The tracker follows every agent it can find (the main sessions, their
 # subagents and background tasks, DevSwarm workspaces), keeps a per-agent progress series, raises signals (hung, looping, token
@@ -3189,4 +3189,7 @@ value = "agent tracker: Do now: arm the wake Monitor ({missing} without one): ca
 doc = "Reminder of the watcher_missing signal once earlier reminders were ignored (order). Placeholders: {command}, {timeout}, {missing}, {sent}."
 value = "agent tracker: Do now, {sent} reminders unanswered, no wake Monitor for {missing}: call `Monitor` with command `{command}` and timeout_ms {timeout} before any other work."
 
+[agent_tracker.chat_wake]
+doc = "Orca wake operations, normalized reply fields, nested ps agent identity and CLI selectors. Resolve the registered workspace and chat before sending. If ps cannot identify the target, use workspace.list and workspace-scoped agent.list."
+value = { view = "workspace.ps", workspaces = "workspace.list", agents = "agent.list", poke = "workspace.poke", wait = "agent.wait", ps_session = "orcaSessionId", session = "session_id", request = "request_id", chat_prefix = "orca_session_id:", workspace_prefix = "id:" }
 |AH-END

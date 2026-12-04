@@ -1247,3 +1247,51 @@ fn child_gate_native_count_skips_a_non_executable_first_hivecontrol_as_dev_did()
     let out = w.child_stop_path(&path, &[]);
     assert_eq!(native_verdict(&w, &out), "unread", "the later executable probe answered, as on dev: {out}");
 }
+
+/// The gate uses the real shipped adapter. Only the host role lookup is supplied by the fixture.
+#[test]
+fn harness_orca_child_checks_its_inbox_then_uses_the_old_peek_on_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    for (mode, fallback, verdict) in [("unread", false, "unread"), ("chat", false, "unread"), ("read", true, "none"), ("failed", true, "none")] {
+        let w = World::new(&format!("orca-inbox-{mode}"));
+        w.fixture("spawn.harness = function () { return {child:true, identity:{}}; }; ah.harness.workspaceId = function () { return 'child'; };");
+        w.write(".anti-hall/devswarm/workspaces/child.json", json!({}));
+        let bin = w.home.join("orca");
+        let log = w.home.join("calls");
+        std::fs::write(
+            &bin,
+            format!(
+                r#"#!/bin/sh
+echo "$*" >> '{}'
+case "$*" in
+  'orchestration inbox --terminal terminal --json'|'orchestration inbox --terminal orca_session_id:child-chat --json')
+    case '{}' in
+      unread|chat) echo '{{"ok":true,"result":{{"messages":[{{"handled":false}}]}}}}';;
+      read) echo '{{"ok":true,"result":{{"messages":[{{"handled":true}}]}}}}';;
+      *) exit 1;;
+    esac;;
+  'orchestration check --peek --terminal terminal --json') echo '{{"ok":true,"result":{{"messages":[]}}}}';;
+  *) exit 2;;
+esac
+"#,
+                log.display(),
+                mode
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let p = json!({"hook_event_name":"Stop","session_id":"parent","cwd":w.home});
+        let identity = if mode == "chat" { ("ORCA_AGENT_SESSION_ID", "child-chat") } else { ("ORCA_TERMINAL_HANDLE", "terminal") };
+        let out = w.check("devswarm-child-gate", p, &[identity, ("ORCA_CLI_COMMAND", bin.to_str().unwrap())]);
+        let mut expected = vec![if mode == "chat" {
+            "orchestration inbox --terminal orca_session_id:child-chat --json"
+        } else {
+            "orchestration inbox --terminal terminal --json"
+        }];
+        if fallback {
+            expected.push("orchestration check --peek --terminal terminal --json");
+        }
+        assert_eq!(std::fs::read_to_string(log).unwrap_or_default().lines().collect::<Vec<_>>(), expected, "{mode}: {out}");
+        assert_eq!(native_verdict(&w, &out), verdict, "{mode}: {out}");
+    }
+}
