@@ -16288,6 +16288,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.fail_exit` | `1` |  |  | Exit status of `harness trust` that could not record. |
 | `harness.fallback` | `devswarm` |  |  | The harness a call uses when harness.active is auto and detection finds none (no host marker in the request environment, e.g. a daemon duty): today's DevSwarm behaviour. TODO(#1106): the per-project record of plan §5 replaces this fallback. Empty: no fallback (core anti-hall only). |
 | `harness.field_repo_id` | `repo_id` |  |  | The uniform identity field (ah.harness.identity) that holds the repository id of the caller's session. |
+| `harness.field_session_id` | `session_id` |  |  | The caller's session identity field used to check a session-addressed mailbox. |
 | `harness.field_source_branch` | `source_branch` |  |  | The uniform identity field (ah.harness.identity) that holds the source branch of the caller's workspace. |
 | `harness.field_terminal_handle` | `terminal_handle` |  |  | The uniform identity field (ah.harness.identity) that holds the terminal handle of the caller's mailbox (the Orca terminal a count is read from). |
 | `harness.field_workspace_id` | `workspace_id` |  |  | The uniform identity field (ah.harness.identity) that holds the caller's own workspace id: what a child workspace may act on. |
@@ -16307,6 +16308,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.lookup_cache_max_entries` | `256` |  |  | Maximum number of completed workspace lookups retained across sessions. At capacity the least recently used row is evicted. |
 | `harness.lookup_cache_ttl_ms` | `5000` |  | ms | Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Changes to Orca workspace metadata may go unseen for this window (5000 ms by default, up to 60000 ms). Zero disables reuse between hooks. |
 | `harness.lookup_path` | `/usr/bin:/bin` |  |  | The PATH used by role / identity lookup ops (#1166). A script CLI interpreter (`#!/usr/bin/env bash`) resolves here. HOME is the account's passwd home and no request variable is forwarded to the process. The request cwd is caller-chosen and the lookup answers for it (#1173). The pinned binary remains account-writable, and its bundle seal and Team ID are not verified (#1174). |
+| `harness.mailbox_cli_aliases` | `orca-dev` |  |  | Additional CLI basenames subject to the same command guards as own_mailbox_cli. Only the canonical CLI qualifies for the caller's mailbox exception. |
+| `harness.mailbox_session_prefix` | `orca_session_id:` |  |  | The terminal selector prefix for addressing the caller's mailbox by session ID. |
 | `harness.notice_code` | `harness` |  |  | The event-log code of a harness notice. |
 | `harness.notice_disabled` | `harness {name}: off until its file is fixed: {detail}` |  |  | A harness file rejected with no copy to fall back to: that harness is off. Placeholders: {name}, {detail}. |
 | `harness.notice_event` | `harness_notice` |  |  | The event-log kind of a harness notice (a fallback or a disabled harness file). |
@@ -16317,6 +16320,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.notice_none` | `no harness serves this call: none was detected from the environment or the ho...` |  |  | No harness serves a call (none detected from its environment or the host's files, or harness.active says none). Placeholder: {env}. |
 | `harness.notice_tie` | `harnesses {names} were all detected; none is used until harness.active (or {e...` |  |  | More than one harness detected for one call. Placeholders: {names}, {env}. |
 | `harness.ops_line` | `{op}: class {class}, automatic {auto}, passthrough {passthrough}, target {tar...` |  |  | One line of `harness ops`. Placeholders: {op}, {class}, {auto}, {passthrough}, {target}. |
+| `harness.own_mailbox_cli` | `orca` |  |  | The canonical CLI basename and serving harness name required for a direct check of the caller's mailbox. |
 | `harness.parse_sample_chars` | `300` |  |  | Most characters of an unparsable output kept in the error (a capped sample, never the whole output). |
 | `harness.path_env` | `PATH` |  |  | The search-path variable a harness CLI name is looked up on. |
 | `harness.probe_cache_file` | `harness/probe-cache.json` |  |  | The capability-probe cache (keyed on the resolved CLI path, its mtime and size), relative to the engine state directory. |
