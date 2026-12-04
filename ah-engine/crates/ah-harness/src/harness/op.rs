@@ -100,7 +100,11 @@ fn event_hash(bytes: &[u8]) -> String {
 }
 
 fn worktree_hash(cwd: Option<&str>) -> Option<String> {
-    let cwd = std::fs::canonicalize(cwd.unwrap_or(".")).ok()?;
+    let cwd = std::path::Path::new(cwd?);
+    if !cwd.is_absolute() {
+        return None;
+    }
+    let cwd = cwd.canonicalize().ok()?;
     let marker = defaults::text("gitcache.dot_git");
     let root = cwd.ancestors().find(|dir| dir.join(marker).exists())?;
     Some(event_hash(root.as_os_str().as_encoded_bytes()))

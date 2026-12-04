@@ -109,6 +109,18 @@ fn a_read_renders_whole_elements_parses_rows_and_emits_one_event() {
 }
 
 #[test]
+fn missing_and_relative_cwd_emit_a_null_worktree_hash() {
+    let (h, env) = setup("worktree-hash", true);
+    let runner = scripted(true, r#"{"ok":true,"result":{"messages":[]}}"#);
+    for cwd in [None, Some(".")] {
+        let sink = MemSink::default();
+        let request = Request { cwd: cwd.map(str::to_owned), ..req("msg.peek", &[("mailbox", "term_1")], Caller::Agent, &env) };
+        assert!(run(&h, &Table::current(), &request, &runner, &sink).ok);
+        assert_eq!(sink.0.lock().unwrap()[0].get("worktree_hash"), Some(&Value::Null), "cwd = {cwd:?}");
+    }
+}
+
+#[test]
 fn the_stdout_cap_flag_is_not_set_by_a_capped_stderr_alone() {
     let (h, env) = setup("capflags", true);
     let ok = r#"{"ok":true,"result":{"messages":[]}}"#;
