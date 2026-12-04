@@ -324,11 +324,11 @@ value = "owner force {what}: {call} in {cwd} (session {session})"
 
 [owner_force.msg_hint]
 doc = "Appended to every engine role refusal: the working path. Placeholders: {flag}, {minutes}."
-value = "If the owner asked for this in chat, re-run the same command with {flag} after the verb (one use, within {minutes} min of their message; no `cd` or variables in front of it). Otherwise ask the owner, or the owner runs it from a plain terminal."
+value = "If the owner asked for this in chat, re-run the same command with {flag} after the verb (one use, within {minutes} min of their message; no variables or substitutions in the command). Otherwise ask the owner, or the owner runs it from a plain terminal."
 
 [owner_force.msg_no_grant]
 doc = "Appended to a refusal of a forced call that found no grant. Placeholders: {flag}, {minutes}."
-value = "{flag} found no grant: it needs a message the owner typed in this session within {minutes} min, the exact same command from the session's working directory, and a running engine daemon. Ask the owner in chat, then re-run it once; or the owner runs it from a plain terminal."
+value = "{flag} found no grant: it needs a message the owner typed in this session within {minutes} min, the exact same command (no variables), and a running engine daemon. Ask the owner in chat, then re-run it once; or the owner runs it from a plain terminal."
 
 [owner_force.msg_hook_refused]
 doc = "The refusal of an agent's `ah-engine hook` call that names a prompt event (it would forge the owner's consent)."

@@ -6,11 +6,11 @@
 //!    nothing). Daemon memory only: a file the account can write is no proof, so a daemon restart forgets consent (the owner asks again).
 //! 2. Grant: the PreToolUse `engine-role-guard` check, about to refuse an engine call that carries the force flag, asks the daemon
 //!    to mint a ONE-SHOT grant for that exact call ([`mint`]). It is minted only when the hook payload's session (never one from the
-//!    environment) has a recorded prompt within `owner_force.prompt_window_ms`, for the exact argument list (the flag removed), the
-//!    canonical working directory and the agent-harness process the hook client runs under (subagents run inside it). The grant lives
+//!    environment) has a recorded prompt within `owner_force.prompt_window_ms`, for the exact argument list (the flag removed) and
+//!    the agent-harness process the hook client runs under (subagents run inside it); the directory is audited, not matched. The grant lives
 //!    `owner_force.grant_ttl_ms`.
 //! 3. Use: the command line, refused by a role gate with the flag present, asks the daemon to consume a grant for the same argument
-//!    list, directory and harness process ([`consume`]); the daemon reads the harness process from the socket peer, never from the
+//!    list and harness process ([`consume`]); the daemon reads the harness process from the socket peer, never from the
 //!    request. No daemon, no grant (fail closed).
 //! 4. Audit: every grant minted and used is logged (`owner_force.log_kind` in the engine log), counted and posted to the owner's
 //!    mailbox through the notifier the daemon installs.
