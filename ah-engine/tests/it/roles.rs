@@ -166,6 +166,10 @@ fn the_default_matrix_keeps_owner_level_verbs_for_the_main_session() {
         let r = roles::row(v).unwrap();
         assert!(!r.roles.contains(&"subagent") && !r.roles.contains(&"workspace"), "{v} must not be open to subagents or workspace children");
     }
+    for verb in ["afk", "back"] {
+        let refusal = roles::check("workspace", verb, &[], &env(&[])).unwrap_err();
+        assert!(refusal.contains("whole chat prompt") && refusal.contains("non-Orca terminal"), "{refusal}");
+    }
     for v in ["version", "status", "metrics", "impact", "docs", "check"] {
         assert!(roles::row(v).unwrap().roles.contains(&"subagent"), "{v} is a read verb every role may use");
     }

@@ -108,6 +108,10 @@ value = "TMPDIR"
 doc = "Directory under the home directory that holds all anti-hall state."
 value = ".anti-hall"
 
+[paths.local_bin]
+doc = "Existing directory relative to the owner's home for command-line links to the installed engine and hook."
+value = ".local/bin"
+
 [paths.state_dir]
 doc = "Engine state directory name inside base_dir (D53)."
 value = "ah-engine"

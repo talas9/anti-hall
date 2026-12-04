@@ -14,15 +14,18 @@ digest ("progress"), or wants AFK settings changed.
 
 | What | Typed prompt | Command line |
 |---|---|---|
-| Start AFK (machine-wide, every session) | `afk` | `ah-engine afk on` |
-| End AFK and print the digest | `back` | `ah-engine back` |
+| Start AFK (machine-wide, every session) | `afk`, `afk on`, `start afk` | `ah-engine afk on` |
+| End AFK and print the digest | `back`, `stop afk`, `afk off`, `end afk`, `exit afk`, `i'm back`, `im back` | `ah-engine back` |
 | Print the digest, stay AFK | `progress` | - |
 | Show the state | - | `ah-engine afk status` |
 | End AFK without a digest | - | `ah-engine afk off` |
 
-A typed `afk` / `back` / `progress` prompt (the whole prompt, any case, surrounding spaces ignored) is answered by the hook and
-not sent to the model. `ah-engine back` is the always-available escape: it works from any terminal, even when a typed `back`
-is not recognised (quoted, or inside a longer prompt). A typed `back` that finds the flag busy says so and the flag stays ON;
+Type a command as the whole chat prompt. The hook ignores case and surrounding spaces and answers it directly.
+In Orca, type `back` to end AFK. Run owner CLI commands from a non-Orca terminal outside the agent session.
+Install and engine-update link `ah-engine` and `ah-hook` into an existing `~/.local/bin`. Include that directory in PATH.
+Run doctor for the exact command to create a missing link.
+
+A typed `back` that finds the flag busy says so and the flag stays ON;
 `ah-engine afk` / `back` wait longer for the flag lock (`afk.cli_lock_wait_ms`), and only if it stays busy that long do they
 exit non-zero, changing nothing: run them again.
 Every flag write is fenced (`afk.fence_infix`): a hook stalled past `afk.lock_stale_ms` whose lock was taken over never

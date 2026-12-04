@@ -689,7 +689,7 @@ doc = "The advisory kind name of the task-list hygiene line (a subject over hand
 value = "tasklist_budget"
 |AH-END
 |AH-ENTRY-0
-afk.toml	34036	b6538cbcd30352cab39f80f309f5c4e474fcae504f6c635ae356b5a0bd6e6e69
+afk.toml	34128	29b9654e930a409f77d7170f399e35269e6a7d321abe813c696214bd3b5a13d8
 # AFK mode (GH #425): silent work with a bullet digest while the owner is away. One check, `afk-mode` (engine-only, no Node twin),
 # runs on UserPromptSubmit, PreToolUse, PostToolUse and Stop (Claude) and on SessionStart, UserPromptSubmit, PostToolUse and Stop
 # (Codex; there Stop only holds a question):
@@ -872,11 +872,11 @@ value = "idle"
 
 [afk.words_on]
 doc = "Prompts (trimmed, compared case-insensitively) that start AFK mode."
-value = ["afk"]
+value = ["afk", "afk on", "start afk"]
 
 [afk.words_off]
 doc = "Prompts that end AFK mode and print the digest."
-value = ["back"]
+value = ["back", "stop afk", "afk off", "end afk", "exit afk", "i'm back", "im back"]
 
 [afk.words_progress]
 doc = "Prompts that print the digest without changing the mode."

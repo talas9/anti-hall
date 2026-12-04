@@ -72,6 +72,8 @@ t_hook_mode_hands_the_call_to_an_installed_client() {
 }
 t_download_installs_both_binaries() {
   newhome dl; write_lock "$good"
+  mkdir -p "$HOME/.local/bin"
+  ln -s "$HOME/owner-hook" "$HOME/.local/bin/ah-hook"
   mkdir -p "$st/retired/previous"
   printf 'user work' >"$st/retired/previous/owner.txt"
   target=$(printf 'missing\n.'); target=${target%.}
@@ -85,6 +87,8 @@ t_download_installs_both_binaries() {
   [ "$(cat "$st/retired/previous/owner.txt")" = 'user work' ] || return 1
   [ -L "$st/retired/previous/owner-link" ] || return 1
   [ "$("$st/bin/ah-engine")" = "$ver" ] && [ -x "$st/bin/ah-hook" ] || return 1
+  [ "$(readlink "$HOME/.local/bin/ah-hook")" = "$HOME/owner-hook" ] || return 1
+  [ "$(readlink "$HOME/.local/bin/ah-engine")" = "$st/bin/ah-engine" ] || return 1
   set -- $(cat "$st/bootstrap.installed")
   [ "$1 $2" = "$ver $good" ] && [ "$3" = "$(sha "$st/bin/ah-engine")" ] && [ "$4" = "$(sha "$st/bin/ah-hook")" ] || return 1
   cp "$tmp/release-engine.toml" "$plug/engine/defaults/engine.toml"

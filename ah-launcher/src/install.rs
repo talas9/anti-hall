@@ -535,6 +535,31 @@ fn parse(args: &[String]) -> Args {
     a
 }
 
+/// Best-effort, no-clobber links for the standard installation in this home.
+pub(crate) fn link_installed(s: &Settings, state: &Path, binaries: &[&Path]) {
+    let Some(home) = env_nonempty(&s.text("env.home")).map(PathBuf::from) else {
+        return;
+    };
+    if state
+        != home
+            .join(s.text("paths.base_dir"))
+            .join(s.text("paths.state_dir"))
+    {
+        return;
+    }
+    let local = home.join(s.text("paths.local_bin"));
+    if local.is_dir() {
+        for bin in binaries {
+            if bin.is_file()
+                && let Some(name) = bin.file_name()
+            {
+                // symlink(2) fails atomically if anything already owns this name.
+                let _ = std::os::unix::fs::symlink(bin, local.join(name));
+            }
+        }
+    }
+}
+
 /// `ah-hook install ...`. Exit code 0 always, except an explicit install (not `--auto`, `install.explicit_ignores_retry` on): that says why on
 /// stderr and exits `install.explicit_fail_exit` when it did not install (anything but "already current").
 pub fn run(
@@ -655,6 +680,7 @@ pub fn run(
         return r.failed("not_replaceable");
     }
     if engine_bin.exists() && format!("{} {}", mark(0), mark(1)) == want {
+        link_installed(s, state, &[&engine_bin, &hook_bin]);
         return 0; // this archive is what is installed
     }
     let attempt = state.join(&c.file_attempt);
@@ -901,6 +927,7 @@ pub fn run(
         // keeps the automatic form from fetching the archive again at every session
         return r.failed("not_replaceable");
     }
+    link_installed(s, state, &[&engine_bin, &hook_bin]);
     if r.verbose {
         crate::util::say(&crate::util::retained_summary(s, state));
     }

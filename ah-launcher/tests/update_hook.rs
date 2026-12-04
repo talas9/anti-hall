@@ -90,6 +90,9 @@ fn setup(tag: &str) -> (Env, PathBuf, PathBuf, Vec<u8>) {
 #[test]
 fn a_good_thin_client_in_the_archive_replaces_the_installed_one_and_the_old_is_kept() {
     let (e, engine, hook, real) = setup("uh-good");
+    let local = e.home.join(".local/bin");
+    std::fs::create_dir_all(&local).unwrap();
+    std::fs::write(local.join("ah-engine"), b"owner").unwrap();
     let mut newhook = real.clone();
     newhook.extend_from_slice(b"\n"); // a different file that is still the real program
     let (tgz, sha) = archive(&e, &newhook);
@@ -104,6 +107,8 @@ fn a_good_thin_client_in_the_archive_replaces_the_installed_one_and_the_old_is_k
         ],
     );
     assert_eq!(code, 0, "{out}");
+    assert_eq!(std::fs::read(local.join("ah-engine")).unwrap(), b"owner");
+    assert_eq!(std::fs::read_link(local.join("ah-hook")).unwrap(), hook);
     assert_eq!(
         std::fs::read(&hook).unwrap(),
         newhook,

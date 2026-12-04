@@ -1016,6 +1016,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `paths.base_dir` | `.anti-hall` |  |  | Directory under the home directory that holds all anti-hall state. |
 | `paths.fallback_tmp` | `/tmp` |  |  | Last-resort base for the short-path socket when TMPDIR is unset or too long. |
 | `paths.live_state_dir` | `ah-engine-live` |  |  | Live-kit state directory name inside base_dir; excluded from scratch-daemon parent/socket orphan handling. |
+| `paths.local_bin` | `.local/bin` |  |  | Existing directory relative to the owner's home for command-line links to the installed engine and hook. |
 | `paths.lock_suffix` | `.lock` |  |  | Suffix appended to the socket path for the singleton lock file. |
 | `paths.plugin_rules_file` | `engine/rules.json` |  |  | The shipped rules file, relative to the plugin root (the engine reads it from the plugin, never from its own install). |
 | `paths.private_dir_prefix` | `anti-hall-` |  |  | Prefix of the private per-user directory that holds a short-path socket (the uid is appended). |
@@ -4604,8 +4605,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `afk.where_pre` | `pre` |  |  | Label of metric.afk_question_present_allowed for a question-tool call that passed because the owner is present. |
 | `afk.where_stop` | `stop` |  |  | Label of metric.afk_question_present_allowed for a turn ending on a question that was not held because the owner is present. |
 | `afk.window_bytes` | `2097152` |  |  | Transcript tail window (bytes) read at Stop to find the turn's assistant entries and their usage. |
-| `afk.words_off` | `back` |  |  | Prompts that end AFK mode and print the digest. |
-| `afk.words_on` | `afk` |  |  | Prompts (trimmed, compared case-insensitively) that start AFK mode. |
+| `afk.words_off` | `7 items` |  |  | Prompts that end AFK mode and print the digest. |
+| `afk.words_on` | `afk, afk on, start afk` |  |  | Prompts (trimmed, compared case-insensitively) that start AFK mode. |
 | `afk.words_progress` | `progress` |  |  | Prompts that print the digest without changing the mode. |
 
 ### agent_controls.toml / agent_scan
@@ -6394,6 +6395,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
+| `roles.afk_hint_verbs` | `afk, back` |  |  | Owner verbs whose refusal includes the AFK prompt and terminal recovery paths. |
 | `roles.bash_re` | `(?:^\|[\s;&\|("'`])(?:\S*/)?ah-engine(?:[\s"'`)]\|$)` |  |  | Finds an engine invocation in a Bash command (engine syntax), also as the first word of a quoted script or a command substitution; the words after the match are the verb and its arguments, up to the next shell operator. A match inside quoted text counts only where the shell runs that text (roles.script_words). |
 | `roles.branch_env` | `DEVSWARM_SOURCE_BRANCH` |  |  | Environment variable that is non-empty in a DevSwarm workspace child (and empty in a Primary). |
 | `roles.builder_env` | `DEVSWARM_BUILDER_ID` |  |  | Environment variable holding the caller's own workspace id: what a workspace child may act on. |
@@ -6410,6 +6412,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `roles.line_max` | `100` |  |  | Longest one-line description of a verb or guard in a skill, in characters (longer ones are cut at a word with an ellipsis; the generated reference has the full text). |
 | `roles.main_skill` | `3 entries` |  |  | The main skill: its name, its description (when to load it) and its intro line. |
 | `roles.matrix` | `67 entries` |  |  | Per engine verb: its feature area (`group`, a key of roles.groups), the roles that may run it (`roles`), the roles limited to acting on themselves (`self_only`: a --id or --workspace naming another workspace is refused) and the arguments that make a run owner-level (`owner_args`: with one of them only the roles in `owner_roles` may run it; `mesh dump` is one, it shows every workspace; a row with `owner_first_word = true` matches them only against the verb, the first word once `--json` and a bare `--` are set aside, so `mesh send --message dump` is not owner-level). Every implemented command has a row; a test fails otherwise. Owner-level work (settings changes, restore, stop, go-live and rollback, reaper kill, update, DevSwarm archive, delete, recover and merge) is main (and the Codex main seat) only. |
+| `roles.msg_afk_hint` | `To end AFK, type `back` as the whole chat prompt. For terminal commands, use ...` |  |  | Owner recovery paths appended to AFK role refusals. |
 | `roles.msg_none` | `none` |  |  | The verb list in the note when the role may run none. |
 | `roles.msg_note` | `anti-hall engine: you are {what} (role: {role}). Engine verbs you may run: {v...` |  |  | The role note injected at SessionStart / SubagentStart. Placeholders: {role}, {what}, {verbs}, {more}, {skill}. |
 | `roles.msg_note_more` | ` (+{n} more, see the guide)` |  |  | Added to the note when the verb list was shortened. Placeholder: {n}. |
@@ -7199,7 +7202,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor.fat_entry_size` | `20` |  |  | Size in bytes of one entry in a universal Mach-O header. |
 | `doctor.fat_first_offset` | `8` |  |  | Byte offset of the first entry in a universal Mach-O header. |
 | `doctor.fat_max_entries` | `8` |  |  | How many entries of a universal Mach-O header are read. |
-| `doctor.fix_ids` | `5 entries` |  |  | The id of each repair step: the id in the repair report and the name `--only <id>` takes. The units heal has its own, units.doctor_id. |
+| `doctor.fix_ids` | `6 entries` |  |  | The id of each repair step: the id in the repair report and the name `--only <id>` takes. The units heal has its own, units.doctor_id. |
 | `doctor.foreign_additive` | `UserPromptSubmit, SessionStart` |  |  | The hook events where a foreign hook only adds to anti-hall's (reported as information). |
 | `doctor.foreign_bash` | `bash` |  |  | A foreign PreToolUse matcher that contains this (any case) counts as matching the shell tool. |
 | `doctor.foreign_max_bytes` | `524288` |  |  | The largest settings or hook registration file read when scanning other plugins. |
@@ -7675,6 +7678,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `doctor_msg.path_empty` | `PATH is empty; no tool can be found - Fix: export PATH=/usr/bin:/bin:...` |  |  | EV-08. |
 | `doctor_msg.path_empty_entry` | `an empty` |  |  | Words for an empty PATH entry. |
 | `doctor_msg.path_lacks` | `PATH lacks {dirs}; the hook command may not find its tools - Fix: add them to...` |  |  | EV-08. Placeholder: {dirs}. |
+| `doctor_msg.path_link` | `Missing command link. Run: ln -s {source} {directory}/` |  |  | Copyable command to create a missing owner CLI link. Both shell arguments are quoted. |
 | `doctor_msg.path_relative` | `PATH has {entry} entry, resolved against the current directory - Fix: remove ...` |  |  | EV-08. Placeholder: {entry}. |
 | `doctor_msg.pid_gone` | `{file} names pid {pid}, which is gone; the next daemon takes it over` |  |  | DMN-07. Placeholders: {file}, {pid}. |
 | `doctor_msg.pid_reused` | `{file} names pid {pid}, which is now another program ({cmd}), not the engine;...` |  |  | DMN-06. Placeholders: {file}, {pid}, {cmd}. |

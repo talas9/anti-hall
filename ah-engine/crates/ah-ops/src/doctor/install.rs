@@ -244,6 +244,18 @@ pub fn section(doc: &mut Doc, fixes: &mut Vec<Fix>, ctx: &Ctx, root: Option<&Pat
     doc.head(defaults::text("doctor_msg.head_install"));
     let dir = engine_dir(&ctx.home);
     let path = dir.join(defaults::text("doctor.bin_dir")).join(defaults::text("doctor.bin_name"));
+    let local = Path::new(&ctx.home).join(defaults::text("paths.local_bin"));
+    if local.is_dir() {
+        for name in [defaults::text("doctor.bin_name"), defaults::text("rollback.client")] {
+            let source = dir.join(defaults::text("doctor.bin_dir")).join(name);
+            let link = local.join(name);
+            if source.is_file() && link.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                let quote = |p: &Path| crate::checks::devswarm_role::text::sh_quote(&p.to_string_lossy());
+                doc.warnl(defaults::render("doctor_msg.path_link", &[("source", &quote(&source)), ("directory", &quote(&local))]));
+                fixes.push(Fix::PathLink(source, link));
+            }
+        }
+    }
     let b = gather(&path);
     let shown = path.display().to_string();
     let boot = bootstrap_cmd(root);

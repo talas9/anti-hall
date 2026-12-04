@@ -134,6 +134,14 @@ value = "ah-engine {verb}"
 doc = "Refusal when the caller's role may not run a verb. Placeholders: {verb}, {role}, {allowed}, {why}."
 value = "anti-hall engine: `{verb}` is not available to {role} sessions. Who may run it: {allowed}. {why}"
 
+[roles.afk_hint_verbs]
+doc = "Owner verbs whose refusal includes the AFK prompt and terminal recovery paths."
+value = ["afk", "back"]
+
+[roles.msg_afk_hint]
+doc = "Owner recovery paths appended to AFK role refusals."
+value = "To end AFK, type `back` as the whole chat prompt. For terminal commands, use a non-Orca terminal outside the agent session."
+
 [roles.msg_why_owner]
 doc = "The reason in msg_refuse when the verb or argument is owner-level."
 value = "It changes or removes state, so it is reserved for the main session; ask it to run this."
