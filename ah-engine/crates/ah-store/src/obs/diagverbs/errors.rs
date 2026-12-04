@@ -107,6 +107,13 @@ struct Sample {
 struct SourceCounts {
     unparsed: u64,
     undated: u64,
+    /// Lines the writer dropped at its hard size, over the file's life (the counter carries no timestamps).
+    #[serde(skip_serializing_if = "is_zero")]
+    dropped: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// Counts and newest samples within the requested window, plus undatable input across retained files.
@@ -229,6 +236,20 @@ pub fn run(dir: &Path, window_ms: u64, now: u64) -> Result<Report, String> {
             }
         }
     }
+    let drops = defaults::text("files.launcher_drops");
+    match std::fs::read_to_string(dir.join(drops)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => {
+            report.read_errors.insert(drops.into(), e.to_string());
+        }
+        Ok(text) => match text.trim().parse::<u64>() {
+            Ok(0) => {}
+            Ok(n) => report.sources.entry(defaults::text("files.launcher_log").into()).or_default().dropped = n,
+            Err(e) => {
+                report.read_errors.insert(drops.into(), e.to_string());
+            }
+        },
+    }
     for row in report.kinds.values_mut().flat_map(BTreeMap::values_mut) {
         row.sample = health::scrub(&row.sample);
     }
@@ -321,6 +342,20 @@ mod tests {
         let report = run(&dir.0, 1000, 10000).unwrap();
         let levels = &report.kinds["dispatch_plan"];
         assert_eq!((levels.len(), levels["warn"].count), (1, 2), "only the budget and max_rules cuts are reported");
+    }
+
+    #[test]
+    fn launcher_drops_past_the_hard_size_are_reported() {
+        let dir = crate::db::TempDir::new("launcher-drops");
+        assert!(run(&dir.0, 1000, 10000).unwrap().sources.is_empty(), "no drop file, no drops");
+        std::fs::write(dir.0.join("launcher.drops"), "0\n").unwrap();
+        assert!(run(&dir.0, 1000, 10000).unwrap().sources.is_empty(), "a zero count adds nothing");
+        std::fs::write(dir.0.join("launcher.drops"), "7\n").unwrap();
+        let report = run(&dir.0, 1000, 10000).unwrap();
+        assert_eq!(report.sources["launcher.log"].dropped, 7);
+        assert!(report.human().contains("dropped: 7"), "{}", report.human());
+        std::fs::write(dir.0.join("launcher.drops"), "seven\n").unwrap();
+        assert!(run(&dir.0, 1000, 10000).unwrap().read_errors.contains_key("launcher.drops"), "a malformed counter is reported");
     }
 
     #[test]
