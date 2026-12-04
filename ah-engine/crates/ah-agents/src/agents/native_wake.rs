@@ -45,10 +45,11 @@ fn orca_wake(
 ) -> Result<hivecontrol::Full, (&'static str, String)> {
     let cfg = defaults::raw("agent_tracker.chat_wake");
     let id_field = cfg.str_field("workspace_id");
-    let target = |row: &Value| row[id_field].as_str().filter(|id| crate::harness::load::sha256_hex(id.as_bytes()) == mesh_id).map(str::to_owned);
+    let target =
+        |row: &Value| row.get(id_field).and_then(Value::as_str).filter(|id| crate::harness::load::sha256_hex(id.as_bytes()) == mesh_id).map(str::to_owned);
     let prefix = cfg.str_field("chat_prefix");
     let mailbox = mailbox.map(|m| m.strip_prefix(prefix).unwrap_or(m)).filter(|m| !m.is_empty());
-    let matches = |agents: &[Value], field: &str| mailbox.filter(|m| agents.iter().any(|a| a[field].as_str() == Some(*m)));
+    let matches = |agents: &[Value], field: &str| mailbox.filter(|m| agents.iter().any(|a| a.get(field).and_then(Value::as_str) == Some(*m)));
     let view = call(cfg.str_field("view"), &[]);
     let matched = view.rows.iter().filter(|_| view.call.ok).find_map(|row| target(row).map(|id| (Some(row), id)));
     let (row, id) = if let Some(pair) = matched {
@@ -65,10 +66,12 @@ fn orca_wake(
     let selector = format!("{}{id}", cfg.str_field("workspace_prefix"));
     let chat = mailbox
         .and_then(|_| {
-            row.and_then(|r| r[cfg.str_field("ps_agents")].as_array()).and_then(|agents| matches(agents, cfg.str_field("ps_session"))).or_else(|| {
-                let agents = call(cfg.str_field("agents"), &[(cfg.str_field("worktree_arg"), &selector)]);
-                agents.call.ok.then(|| matches(&agents.rows, cfg.str_field("session"))).flatten()
-            })
+            row.and_then(|r| r.get(cfg.str_field("ps_agents")).and_then(Value::as_array))
+                .and_then(|agents| matches(agents, cfg.str_field("ps_session")))
+                .or_else(|| {
+                    let agents = call(cfg.str_field("agents"), &[(cfg.str_field("worktree_arg"), &selector)]);
+                    agents.call.ok.then(|| matches(&agents.rows, cfg.str_field("session"))).flatten()
+                })
         })
         .ok_or_else(|| ("chat_not_found", defaults::text("msg.chat_wake_chat_missing").to_owned()))?;
     let sent = call(cfg.str_field("poke"), &[(cfg.str_field("target_arg"), &format!("{prefix}{chat}")), (cfg.str_field("prompt_arg"), prompt)]);
