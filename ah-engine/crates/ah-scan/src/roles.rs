@@ -7,7 +7,7 @@
 //! declare a narrower role in `ANTIHALL_ROLE`; it can never widen what the environment allows.
 use crate::defaults::{self, V};
 use crate::reqenv::RequestEnv;
-use ah_harness::harness::detect::{RequestHarness, for_request_current};
+use ah_harness::harness::detect::{RequestHarness, for_request_current, for_request_current_cli};
 
 /// One verb's row of the matrix.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +50,16 @@ pub fn names() -> Vec<&'static str> {
 /// What the harness serving this request says about the caller. Role and identity come from the harness file (#1106); an op-backed
 /// answer runs the seam's read-only lookup, an env-only one (DevSwarm) runs no op.
 fn resolve(env: &RequestEnv) -> RequestHarness {
-    for_request_current(&env.to_map())
+    let mut map = env.to_map();
+    match env.peer_pid() {
+        // a daemon request: the ancestry walk starts at the sender (0 = unknown, an agent)
+        Some(pid) => {
+            map.insert(defaults::text("request_env.peer_pid_key").to_string(), pid.to_string());
+            for_request_current(&map)
+        }
+        // the command line, in the caller's own process
+        None => for_request_current_cli(&map),
+    }
 }
 
 /// Whether the caller is inside a child workspace: the serving harness's answer, or, when no harness serves the call (none

@@ -234,7 +234,22 @@ fn cond_holds(c: &Cond, env: &EnvMap, lookup: Lookup<'_>, ancestor: &dyn Fn() ->
 /// Whether the caller is a child workspace. The fixed engine rule for every harness: when no condition holds (or none can be
 /// evaluated) this predicate alone supplies no positive Primary evidence.
 pub fn is_child(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> bool {
-    is_child_with(f, env, lookup, &ah_core::procid::agent_ancestor)
+    is_child_with(f, env, lookup, &|| request_ancestor(env))
+}
+
+/// Whether the request's sender has an agent harness among its ancestors. Server side the walk starts at the sender's pid (the
+/// request's `request_env.peer_pid_key`), never at this process: the daemon's own parent is init. A missing, zero or unparsable
+/// peer pid is an agent (fail closed, never a human).
+pub fn request_ancestor(env: &EnvMap) -> bool {
+    request_ancestor_with(env, &ah_core::procid::agent_ancestor_from)
+}
+
+/// [`request_ancestor`] with the walk from a pid injected.
+pub fn request_ancestor_with(env: &EnvMap, walk: &dyn Fn(u32) -> bool) -> bool {
+    match env.get(defaults::text("request_env.peer_pid_key")).and_then(|v| v.parse::<u32>().ok()) {
+        Some(pid) if pid > 0 => walk(pid),
+        _ => true,
+    }
 }
 
 /// [`is_child`] with the agent-ancestry answer injected (`agent_ancestor` conditions ask it).
@@ -354,7 +369,7 @@ pub fn for_request_with_cwd(
     runner: &dyn super::runner::Runner,
     sink: &dyn super::tele::Sink,
 ) -> RequestHarness {
-    for_request_with_ancestry(reg, env, cwd, runner, sink, &ah_core::procid::agent_ancestor)
+    for_request_with_ancestry(reg, env, cwd, runner, sink, &|| request_ancestor(env))
 }
 
 /// [`for_request_with_cwd`] with the agent-ancestry answer injected (asked by `agent_ancestor` role conditions only).
@@ -412,6 +427,19 @@ pub fn for_request_static(reg: &Registry, env: &EnvMap) -> RequestHarness {
 /// [`for_request`] on the running plugin's harnesses.
 pub fn for_request_current(env: &EnvMap) -> RequestHarness {
     for_request(&super::load::current_readonly(), env)
+}
+
+/// [`for_request_current`] for the command line, which runs in the caller's own process: its ancestry is this process's. Never use
+/// it server side.
+pub fn for_request_current_cli(env: &EnvMap) -> RequestHarness {
+    for_request_with_ancestry(
+        &super::load::current_readonly(),
+        env,
+        None,
+        &super::runner::System::configured(),
+        &super::tele::FileSink,
+        &ah_core::procid::agent_ancestor,
+    )
 }
 
 /// [`for_request_current`] with the request's working directory for lookup ops.
@@ -739,6 +767,20 @@ field = "id""#,
             let ds_file = &reg.get("devswarm").unwrap().file;
             assert_eq!(is_child(ds_file, &ds, &none), !branch.is_empty());
             assert_eq!(is_child_with(ds_file, &ds, &none, &|| true), !branch.is_empty(), "DevSwarm verdicts ignore ancestry");
+        }
+    }
+
+    /// Server side the ancestry walk starts at the request's peer pid; a missing, zero or unparsable one is an agent, never a human.
+    #[test]
+    fn the_request_ancestry_walks_from_the_peer_pid_and_a_missing_one_is_an_agent() {
+        crate::defaults::init().unwrap();
+        let key = defaults::text("request_env.peer_pid_key").to_string();
+        let with = |v: Option<&str>| -> EnvMap { v.map(|v| (key.clone(), v.to_string())).into_iter().collect() };
+        let walk = |pid: u32| pid == 42;
+        assert!(request_ancestor_with(&with(Some("42")), &walk), "the peer's own answer");
+        assert!(!request_ancestor_with(&with(Some("7")), &walk), "another pid answers no");
+        for missing in [None, Some("0"), Some("x"), Some("")] {
+            assert!(request_ancestor_with(&with(missing), &walk), "{missing:?}: a child, never a human");
         }
     }
 
