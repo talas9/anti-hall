@@ -301,6 +301,7 @@ pub const STRS: &[(&str, &str)] = &[
     ("env.home", "HOME"),
     ("env.tmpdir", "TMPDIR"),
     ("paths.base_dir", ".anti-hall"),
+    ("paths.link_setting", "install.pathLinks"),
     ("paths.local_bin", ".local/bin"),
     ("paths.state_dir", "ah-engine"),
     ("config.user_file", "config.toml"),

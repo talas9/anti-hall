@@ -540,22 +540,44 @@ pub(crate) fn link_installed(s: &Settings, state: &Path, binaries: &[&Path]) {
     let Some(home) = env_nonempty(&s.text("env.home")).map(PathBuf::from) else {
         return;
     };
-    if state
-        != home
-            .join(s.text("paths.base_dir"))
-            .join(s.text("paths.state_dir"))
-    {
+    let base = home.join(s.text("paths.base_dir"));
+    if state != base.join(s.text("paths.state_dir")) {
         return;
     }
-    let local = home.join(s.text("paths.local_bin"));
-    if local.is_dir() {
-        for bin in binaries {
-            if bin.is_file()
-                && let Some(name) = bin.file_name()
-            {
-                // symlink(2) fails atomically if anything already owns this name.
-                let _ = std::os::unix::fs::symlink(bin, local.join(name));
-            }
+    // An explicitly empty directory disables links. Settings::text would substitute its built-in value.
+    let rel = s
+        .shipped("paths.local_bin")
+        .and_then(toml::Value::as_str)
+        .or_else(|| crate::builtin::text("paths.local_bin"))
+        .unwrap_or_default();
+    if rel.is_empty() {
+        return;
+    }
+    let local = home.join(rel);
+    if !local.is_dir() {
+        return;
+    }
+    let setting = s.text("paths.link_setting");
+    let Some((section, key)) = setting.split_once('.') else {
+        return;
+    };
+    if let Ok(bytes) = fs::read(base.join(s.text("config.settings_file")))
+        && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        && let Some(value) = v.get(section).and_then(|v| v.get(key))
+    {
+        let word = value
+            .as_str()
+            .map_or_else(|| value.to_string(), |s| s.trim().to_lowercase());
+        if value.as_bool() == Some(false) || s.list("install.setting_off").contains(&word) {
+            return;
+        }
+    }
+    for bin in binaries {
+        if bin.is_file()
+            && let Some(name) = bin.file_name()
+        {
+            // symlink(2) fails atomically if anything already owns this name.
+            let _ = std::os::unix::fs::symlink(bin, local.join(name));
         }
     }
 }

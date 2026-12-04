@@ -95,6 +95,23 @@ t_download_installs_both_binaries() {
   grep -q '^doctor --install-check$' "$HOME/engine-checks" || return 1
   grep -q 'integrity record' "$HOME/hook-calls"   # the new client was asked to record the expected sha256
 }
+t_download_respects_path_links_setting() {
+  for enabled in false true; do
+    newhome "links-$enabled"; write_lock "$good"
+    mkdir -p "$HOME/.local/bin" "$HOME/.anti-hall"
+    printf '{
+  "other":{"install":{"pathLinks":false}},
+  "install":{"extra":{"pathLinks":true},"pathLinks":%s}
+}
+' "$enabled" >"$HOME/.anti-hall/settings.json"
+    env_t sh "$plug/hooks/install.sh" --download >/dev/null 2>&1
+    for binary in ah-hook ah-engine; do
+      [ -x "$st/bin/$binary" ] || return 1
+      if [ "$enabled" = true ]; then [ -L "$HOME/.local/bin/$binary" ] || return 1
+      else [ ! -L "$HOME/.local/bin/$binary" ] || return 1; fi
+    done
+  done
+}
 t_download_counts_a_dangling_retired_root_without_following_it() {
   newhome retiredlink; write_lock "$good"
   mkdir -p "$st"
@@ -422,6 +439,7 @@ check t_hook_mode_downloads_nothing_without_opt_in t_hook_mode_downloads_nothing
 check t_hook_mode_opt_in_installs_on_session_start t_hook_mode_opt_in_installs_on_session_start
 check t_hook_mode_setting_opt_in t_hook_mode_setting_opt_in
 check t_hook_mode_hands_the_call_to_an_installed_client t_hook_mode_hands_the_call_to_an_installed_client
+check t_download_respects_path_links_setting t_download_respects_path_links_setting
 check t_download_installs_both_binaries t_download_installs_both_binaries
 check t_download_counts_a_dangling_retired_root_without_following_it t_download_counts_a_dangling_retired_root_without_following_it
 check t_download_refuses_a_wrong_sha t_download_refuses_a_wrong_sha

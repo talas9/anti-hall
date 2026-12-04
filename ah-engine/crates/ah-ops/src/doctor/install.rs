@@ -239,12 +239,18 @@ fn run_version(bin: &Path, root: Option<&Path>) -> Result<String, String> {
     }
 }
 
-/// Everything about the installed engine binary; returns true when it is usable (the "no engine" question of ND-04).
-pub fn section(doc: &mut Doc, fixes: &mut Vec<Fix>, ctx: &Ctx, root: Option<&Path>, host: &Host) -> bool {
-    doc.head(defaults::text("doctor_msg.head_install"));
-    let dir = engine_dir(&ctx.home);
-    let path = dir.join(defaults::text("doctor.bin_dir")).join(defaults::text("doctor.bin_name"));
-    let local = Path::new(&ctx.home).join(defaults::text("paths.local_bin"));
+fn check_path_links(doc: &mut Doc, fixes: &mut Vec<Fix>, ctx: &Ctx, dir: &Path, rel: &str) {
+    use crate::migrate::settings;
+    let setting = defaults::text("paths.link_setting");
+    let Some((section, key)) = setting.split_once('.') else { return };
+    if rel.is_empty() {
+        return;
+    }
+    let enabled = settings::find(section, key).and_then(|entry| settings::get(ctx, entry, None));
+    if !matches!(enabled, Some(crate::checks::jsport::json::J::Bool(true))) {
+        return;
+    }
+    let local = Path::new(&ctx.home).join(rel);
     if local.is_dir() {
         for name in [defaults::text("doctor.bin_name"), defaults::text("rollback.client")] {
             let source = dir.join(defaults::text("doctor.bin_dir")).join(name);
@@ -256,6 +262,14 @@ pub fn section(doc: &mut Doc, fixes: &mut Vec<Fix>, ctx: &Ctx, root: Option<&Pat
             }
         }
     }
+}
+
+/// Everything about the installed engine binary; returns true when it is usable (the "no engine" question of ND-04).
+pub fn section(doc: &mut Doc, fixes: &mut Vec<Fix>, ctx: &Ctx, root: Option<&Path>, host: &Host) -> bool {
+    doc.head(defaults::text("doctor_msg.head_install"));
+    let dir = engine_dir(&ctx.home);
+    let path = dir.join(defaults::text("doctor.bin_dir")).join(defaults::text("doctor.bin_name"));
+    check_path_links(doc, fixes, ctx, &dir, defaults::text("paths.local_bin"));
     let b = gather(&path);
     let shown = path.display().to_string();
     let boot = bootstrap_cmd(root);
@@ -373,6 +387,28 @@ mod tests {
 
     fn init() {
         crate::defaults::init().unwrap();
+    }
+
+    #[test]
+    fn path_links_warn_and_offer_repairs_only_when_enabled_with_a_directory() {
+        init();
+        let home = std::env::temp_dir().join(format!("ah-doctor-links-{}", std::process::id()));
+        let ctx = Ctx::new(home.display().to_string(), String::new(), Default::default(), false, None, None);
+        let dir = engine_dir(&ctx.home);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::write(dir.join("bin/ah-engine"), "").unwrap();
+        std::fs::create_dir_all(home.join(".local/bin")).unwrap();
+        let counts = |rel| {
+            let mut doc = Doc::default();
+            let mut fixes = Vec::new();
+            check_path_links(&mut doc, &mut fixes, &ctx, &dir, rel);
+            (doc.warn, fixes.len())
+        };
+        assert_eq!(counts(""), (0, 0));
+        assert_eq!(counts(".local/bin"), (1, 1));
+        std::fs::write(home.join(".anti-hall/settings.json"), r#"{"install":{"pathLinks":false}}"#).unwrap();
+        assert_eq!(counts(".local/bin"), (0, 0));
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

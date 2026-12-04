@@ -112,6 +112,10 @@ value = ".anti-hall"
 doc = "Existing directory relative to the owner's home for command-line links to the installed engine and hook."
 value = ".local/bin"
 
+[paths.link_setting]
+doc = "Boolean owner setting controlling PATH link creation and doctor repairs."
+value = "install.pathLinks"
+
 [paths.state_dir]
 doc = "Engine state directory name inside base_dir (D53)."
 value = "ah-engine"

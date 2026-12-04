@@ -88,6 +88,44 @@ fn setup(tag: &str) -> (Env, PathBuf, PathBuf, Vec<u8>) {
 }
 
 #[test]
+fn update_skips_links_for_an_empty_directory_or_disabled_setting() {
+    for disabled in [false, true] {
+        let (e, _, _, real) = setup("uh-no-links");
+        let local = e.home.join(".local/bin");
+        std::fs::create_dir_all(&local).unwrap();
+        if disabled {
+            std::fs::write(
+                e.home.join(".anti-hall/settings.json"),
+                r#"{"install":{"pathLinks":false}}"#,
+            )
+            .unwrap();
+        } else {
+            e.set("paths.local_bin", r#""""#);
+        }
+        let (tgz, sha) = archive(&e, &real);
+        let (code, out) = update(
+            &e,
+            &[
+                "--from",
+                tgz.to_str().unwrap(),
+                "--sha256",
+                &sha,
+                "--no-restart",
+            ],
+        );
+        assert_eq!(code, 0, "{out}");
+        for dir in [&e.home, &local] {
+            for name in ["ah-hook", "ah-engine"] {
+                assert_eq!(
+                    dir.join(name).symlink_metadata().unwrap_err().kind(),
+                    std::io::ErrorKind::NotFound
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_good_thin_client_in_the_archive_replaces_the_installed_one_and_the_old_is_kept() {
     let (e, engine, hook, real) = setup("uh-good");
     let local = e.home.join(".local/bin");

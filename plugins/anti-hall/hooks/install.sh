@@ -325,6 +325,32 @@ rollback_install() {
 link_installed() {
   rel=$(c paths.local_bin)
   [ -n "$rel" ] && [ -d "$HOME/$rel" ] || return 0
+  sf=$base/$(c install.settings_file)
+  if [ -f "$sf" ]; then
+    setting=$(c paths.link_setting)
+    [ -n "$setting" ] || return 0
+    # Match only this top-level section and direct member, including in pretty-printed settings.
+    if awk -v section="\"${setting%%.*}\"" -v key="\"${setting#*.}\"" '
+      {
+        while (match($0, /"([^"\\]|\\.)*"|[][{}:,]|[[:alnum:].+-]+/)) {
+          token = substr($0, RSTART, RLENGTH); $0 = substr($0, RSTART + RLENGTH)
+          if (token == "{" || token == "[") {
+            if (depth == 1) active = (token == "{" && prev == ":" && member == section)
+            depth++
+          } else if (token == "}" || token == "]") {
+            depth--
+            if (depth < 2) active = 0
+          } else if (token == ":") member = prev
+          else if (active && depth == 2 && prev == ":" && member == key)
+            off = (tolower(token) ~ /^(false|0|"[[:space:]]*(false|off|no|0)[[:space:]]*")$/)
+          prev = token
+        }
+      }
+      END { exit !off }
+    ' "$sf"; then
+      return 0
+    fi
+  fi
   for name in "$engine_name" "$hook_name"; do
     [ ! -f "$bindir/$name" ] || ln -s "$bindir/$name" "$HOME/$rel/" 2>/dev/null || :
   done

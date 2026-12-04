@@ -1015,6 +1015,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `paths.base_dir` | `.anti-hall` |  |  | Directory under the home directory that holds all anti-hall state. |
 | `paths.fallback_tmp` | `/tmp` |  |  | Last-resort base for the short-path socket when TMPDIR is unset or too long. |
+| `paths.link_setting` | `install.pathLinks` |  |  | Boolean owner setting controlling PATH link creation and doctor repairs. |
 | `paths.live_state_dir` | `ah-engine-live` |  |  | Live-kit state directory name inside base_dir; excluded from scratch-daemon parent/socket orphan handling. |
 | `paths.local_bin` | `.local/bin` |  |  | Existing directory relative to the owner's home for command-line links to the installed engine and hook. |
 | `paths.lock_suffix` | `.lock` |  |  | Suffix appended to the socket path for the singleton lock file. |
@@ -7103,7 +7104,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `migrate.settings_schema` | `481 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
+| `migrate.settings_schema` | `482 items` |  |  | Every settings entry the forward-migration of settings.json reads: section, key, type, bounds, default, environment names, legacy file and key, and plugin option. |
 
 ### doctor.toml / doctor
 
@@ -9676,9 +9677,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 
 | Key | Default | Env override | Unit | What it is |
 |---|---|---|---|---|
-| `settings_cli.items` | `495 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
+| `settings_cli.items` | `496 items` |  |  | Every setting with the fields `settings show` prints: type, default (null kept), advanced, locked, safetyNote and description. |
 | `settings_cli.not_toggleable` | `9 items` |  |  | The parts of anti-hall that deliberately have no switch, with the reason `settings show` prints. |
-| `settings_cli.sections` | `23 items` |  |  | The settings sections in display order: key, label, description. |
+| `settings_cli.sections` | `24 items` |  |  | The settings sections in display order: key, label, description. |
 
 ### webapi.toml / webapi
 

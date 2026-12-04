@@ -22,7 +22,7 @@ digest ("progress"), or wants AFK settings changed.
 
 Type a command as the whole chat prompt. The hook ignores case and surrounding spaces and answers it directly.
 In Orca, type `back` to end AFK. Run owner CLI commands from a non-Orca terminal outside the agent session.
-Install and engine-update link `ah-engine` and `ah-hook` into an existing `~/.local/bin`. Include that directory in PATH.
+Install and engine-update link `ah-engine` and `ah-hook` into an existing `~/.local/bin`. Include that directory in PATH. Set `install.pathLinks` to `false` to skip link creation and doctor’s missing-link warnings and repairs (default `true`).
 Run doctor for the exact command to create a missing link.
 
 A typed `back` that finds the flag busy says so and the flag stays ON;
