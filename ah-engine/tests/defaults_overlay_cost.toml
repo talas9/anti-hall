@@ -1,15 +1,23 @@
 # Thresholds of tests/it/defaults_overlay_cost.rs (#195): what reading a setting through the owner's config overlay may add to one
 # `defaults::num` call. Tuning is an edit here, never in the test source.
 
-# Settings the overlay holds while measuring (a large hand-written config.toml plus settings.json).
-overlay_entries = 64
-# Calls per timed round, and rounds; the best round of each kind is compared (a preempted round is noise, not cost).
+# The overlay holds every integer default while measuring (2386 on 2026-12-04, counted by the test at run time, so no key here): the
+# largest table an owner's config.toml plus settings.json can produce, and the size at which a linear scan stands out (below).
+# Passes, each timing the read without and then with the overlay; calls per timed round, and rounds per pass. The best round of
+# each kind over all passes is compared (a preempted round is noise, not cost). More passes give a slow stretch of the machine more
+# chances to be missed: 2 passes spread correct code over 1.35-2.78x on the efficiency cores, 6 over 1.49-2.56x. (The lowest
+# per-pass ratio was tried and rejected: it let a linear scan pass at 1.85x on the efficiency cores.)
+passes = 6
 calls_per_round = 200000
 rounds = 7
-# The most an overlay lookup may add to one call, in nanoseconds (best round with the overlay minus best round without), for an
-# optimized build (`cargo test --release`, the shipped code: the real limit) and for the unoptimized build `cargo test` makes (a
-# coarse guard against a pathological lookup, wide because an unoptimized loop on a loaded runner is noisy).
-# Release: one snapshot load (~30 ns) and a binary search of the overlay; measured +63 ns at 64 entries on a loaded M-series Mac
-# (2026-10-15). 100 catches what a regression looks like here: a linear scan of the overlay (~300 ns) or a lock that queues.
-max_added_ns_release = 100
-max_added_ns_debug = 1500
+# The most a read with the overlay may cost, as a multiple of the same read without it (best round with / best round without), for
+# an optimized build (`cargo test --release` and CI's `ci-test` profile, the shipped code: the real limit) and for the unoptimized
+# build `cargo test` makes (local only; CI never builds it). A ratio, not added nanoseconds: the overlay adds a roughly constant
+# share of the base read, so an absolute bound fails a slow or starved runner on unchanged code (#1229: +30 ns on a 77 ns base on
+# an M-series Mac, +73 to +165 ns on a 194-374 ns base on its efficiency cores, the CI quick shard 3/3 over 100 ns).
+# Measured 2026-12-04 at 2386 entries and 6 passes, M-series Mac. Correct code (binary search): 1.64-1.75x release; 1.49-2.56x over
+# nine runs on the efficiency cores (`taskpolicy -c background`). A linear scan of the overlay, the regression this test exists for,
+# patched in for the measurement only: 4.58x release, 3.69-4.37x on the efficiency cores. 3.0 sits between the two. At the former
+# 64 entries the same scan was only 1.63x, inside correct code's noise (CI saw 1.97x on correct code there).
+max_ratio_release = 3.0
+max_ratio_debug = 3.0
