@@ -1925,6 +1925,7 @@ fn gh_text_values_are_data_not_commands() {
     let e = Env::new("ghtext");
     let g = format!("git {P}");
     for ok in [
+        format!("gh issue create --body 'a; {g} -f'"),
         format!("gh issue create --title t --body \"a; {g} -f\""),
         format!("gh issue create --title \"x && {g} --force\" --body b"),
         format!("gh pr create --title t --body=\"b; {g} --force\""),

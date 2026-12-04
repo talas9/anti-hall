@@ -96,6 +96,7 @@ fn capacity_word_cfg(cfg: &defaults::V) -> shellwords::Cfg {
         text_subs: strs(text.and_then(|t| t.get("subs"))),
         text_opts: strs(text.and_then(|t| t.get("opts"))),
         git_rule: git.and_then(|g| g.get("rule")).and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+        git_unreadable: one(cfg.get("unreadable")),
         git_known: strs(git.and_then(|g| g.get("known"))),
         git_holds: git
             .and_then(|g| g.get("holds"))

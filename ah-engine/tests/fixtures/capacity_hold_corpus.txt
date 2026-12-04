@@ -715,7 +715,7 @@ P git stash show
 P git branch -d merged
 P git -c user.name="A B" status
 P git -C "git push" status
-P git -c user.name="git push" status
+H git -c user.name="git push" status
 P git clean -ef .
 H git clean -qfeignored .
 P git checkout "branch with -f"
@@ -738,6 +738,9 @@ H git reflog delete HEAD@{0}
 H git worktree remove --force dir
 H git worktree remove dir --force
 H git fetch --prune-tags
+H git fetch -nf origin
+H git fetch -n origin +main:main
+P git fetch --dry-run -f origin
 H git fetch -f origin
 H git fetch origin +topic:topic
 H git push --force
@@ -762,6 +765,7 @@ H psql -c 'DROP TABLE sample'
 H mysql -e 'DELETE FROM sample'
 H espefuse burn_efuse X
 P git stash push
+P git stash save
 P git stash apply
 P git stash pop
 P git clean -n
@@ -769,3 +773,17 @@ P git reset --soft
 P git fetch --prune
 P git tag --list
 P cargo build
+
+# Git configuration values are nested commands regardless of the key.
+H git -c core.editor='git push -f;' commit --amend
+H git -c sequence.editor='git push -f;' rebase -i HEAD~2
+H git -c credential.helper='!git push -f;' credential fill
+H git -c diff.external='git push -f;' diff
+H git -c alias.sync='!git push -f;' status
+H git -c core.hooksPath='git push -f;' commit
+H git -c future.key='echo ready; git push -f' status
+H EDIT_CMD='git push -f;' git --config-env=core.editor=EDIT_CMD commit --amend
+H GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.editor GIT_CONFIG_VALUE_0='git push -f;' git commit --amend
+H git --config-env=core.editor=EDIT_CMD commit --amend
+H GIT_CONFIG_PARAMETERS="'core.editor'='git push -f;'" git commit --amend
+P EDIT_CMD=true git --config-env=core.editor=EDIT_CMD status

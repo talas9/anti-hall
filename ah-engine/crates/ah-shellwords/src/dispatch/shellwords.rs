@@ -92,6 +92,8 @@ pub struct Cfg {
     /// not shadow them), the global options that take their value as the next word, and the words that run another command (a git
     /// behind one of them is still a git command).
     pub git_rule: String,
+    /// Capacity class for a configuration value the command line cannot resolve.
+    pub git_unreadable: String,
     /// The subcommands git itself defines.
     pub git_known: Vec<String>,
     /// The global options that take their value as the next word.
@@ -100,7 +102,7 @@ pub struct Cfg {
     pub git_holds: Vec<GitHold>,
     /// Commands that pass a trailing command line to another shell (ssh).
     pub git_remote_shells: Vec<String>,
-    /// Git options and configuration variables whose value is a shell command.
+    /// Git options whose value is a shell command.
     pub git_shell_values: Vec<String>,
     /// The words that run another command.
     pub git_wrappers: Vec<String>,
@@ -1302,6 +1304,72 @@ fn sub_argv<'a>(argv: &'a [ShellArg], opts: &[String]) -> Option<(&'a str, &'a [
     None
 }
 
+/// Read the Git configuration supplied with this invocation. Return false when an explicit
+/// environment reference is unavailable here (the daemon's own environment is unrelated).
+fn git_config_commands(argv: &[ShellArg], prefix: &[ShellArg], offset: usize, cfg: &Cfg, operands: &mut Vec<usize>, nested: &mut Vec<String>) -> bool {
+    let mut readable = true;
+    let mut command = |value: &str| nested.push(value.strip_prefix('!').unwrap_or(value).to_owned());
+    let assignments = || prefix.iter().filter_map(|(_, _, raw)| raw.split_once('='));
+    for (key, value) in assignments() {
+        if key.strip_prefix("GIT_CONFIG_VALUE_").is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())) {
+            command(value);
+        } else if key == "GIT_CONFIG_PARAMETERS" {
+            // Git quotes its inherited key=value pairs as shell words.
+            if let Some(parameters) = split(value, cfg) {
+                for parameter in parameters {
+                    if let Tok::Word(_, _, pair, _) = parameter
+                        && let Some((_, value)) = pair.split_once('=')
+                    {
+                        command(value);
+                    }
+                }
+            } else {
+                readable = false;
+            }
+        }
+    }
+    let mut globals = argv.iter().enumerate();
+    while let Some((_, (option, _, raw))) = globals.next() {
+        if !option.starts_with('-') {
+            break;
+        }
+        let operand = if cfg.git_opts_with_arg.contains(option) {
+            globals.next().map(|(i, (_, _, raw))| {
+                operands.push(offset + i);
+                (option.as_str(), raw.as_str())
+            })
+        } else {
+            raw.split_once('=')
+        };
+        if let Some((option, pair)) = operand
+            && let Some((_, value)) = pair.split_once('=')
+        {
+            match option {
+                "-c" => command(value),
+                "--config-env" => {
+                    if prefix.iter().all(|(word, ..)| is_assign(word))
+                        && let Some((_, v)) = assignments().rfind(|(key, _)| *key == value)
+                        && !v.contains(['$', '`'])
+                    {
+                        command(v);
+                    } else {
+                        readable = false;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for (_, _, raw) in argv {
+        if let Some((name, value)) = raw.split_once('=')
+            && cfg.git_shell_values.iter().any(|k| name == k)
+        {
+            nested.push(value.to_owned());
+        }
+    }
+    readable
+}
+
 /// The first subcommand of command `cmd` (git, gh) that is not in `known`: `cmd` must be at the start of a command (opened, after
 /// assignments only, or behind a wrapper), its options in `opts` take the next word, any other option is skipped.
 fn unknown_sub(group: &[(String, bool, String)], cmd: &str, known: &[String], opts: &[String], wrappers: &[String]) -> Option<String> {
@@ -2418,37 +2486,24 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
             let commands = command_at(seg, cfg, more);
             for (cmd, at) in commands {
                 let (_, rest) = seg.split_at(at + 1);
-                let git_args = if base(cmd).eq_ignore_ascii_case("git") {
-                    // A literal global option operand (e.g. -C "git push") is one value.
-                    // Config entries that execute a shell command supply that command explicitly below.
-                    let mut globals = rest.iter().enumerate();
-                    while let Some((_, (option, ..))) = globals.next() {
-                        if cfg.git_opts_with_arg.contains(option) {
-                            if let Some((i, _)) = globals.next() {
-                                git_global_operands.push(group.len() - rest.len() + i);
-                            }
-                        } else if !option.starts_with('-') {
-                            break;
-                        }
-                    }
-                    for (key, ..) in rest {
-                        if let Some((name, value)) = key.split_once('=')
-                            && cfg.git_shell_values.iter().any(|k| name == k)
-                        {
-                            nested.push(value.to_owned());
-                        }
-                    }
-                    Some(rest)
+                let git_at = if base(cmd).eq_ignore_ascii_case("git") {
+                    Some(at)
                 } else if cfg.git_remote_shells.iter().any(|name| name == base(cmd)) {
-                    rest.iter().position(|(w, ..)| base(w).eq_ignore_ascii_case("git")).map(|at| &rest[at + 1..])
+                    rest.iter().position(|(w, ..)| base(w).eq_ignore_ascii_case("git")).map(|i| at + 1 + i)
                 } else {
                     None
                 };
-                if let Some(argv) = git_args
-                    && more.git_hold.is_none()
-                    && let Some((sub, args)) = sub_argv(argv, &cfg.git_opts_with_arg)
-                {
-                    more.git_hold = cfg.git_holds.iter().find(|row| row.sub == sub && row.matches(args)).map(|row| row.rule.clone());
+                if let Some(git_at) = git_at {
+                    let argv = &seg[git_at + 1..];
+                    if more.git_hold.is_none()
+                        && let Some((sub, args)) = sub_argv(argv, &cfg.git_opts_with_arg)
+                    {
+                        more.git_hold = cfg.git_holds.iter().find(|row| row.sub == sub && row.matches(args)).map(|row| row.rule.clone());
+                    }
+                    let readable = git_config_commands(argv, &seg[..git_at], group.len() - argv.len(), cfg, &mut git_global_operands, nested);
+                    if !readable && !cfg.git_unreadable.is_empty() {
+                        more.git_hold.get_or_insert_with(|| cfg.git_unreadable.clone());
+                    }
                 }
                 more.shell_heredoc |= cfg.ro_shells.iter().any(|s| s == base(cmd)) && rest.iter().any(|(w, ..)| w.starts_with("<<"));
                 merge(&mut more.cmds, vec![cmd.to_string()]);
@@ -2645,6 +2700,7 @@ mod tests {
             text_subs: v(&["pr", "issue", "release"]),
             text_opts: v(&["--body", "-b", "--title", "-t", "--body-file", "--notes"]),
             git_rule: "git-unknown-subcommand".into(),
+            git_unreadable: "unreadable".into(),
             git_holds: Vec::new(),
             git_remote_shells: Vec::new(),
             git_shell_values: Vec::new(),

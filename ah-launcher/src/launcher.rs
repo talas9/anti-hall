@@ -1240,6 +1240,7 @@ impl L {
             text_subs: strs(text.and_then(|t| t.get("subs"))),
             text_opts: strs(text.and_then(|t| t.get("opts"))),
             git_rule: one(git.and_then(|g| g.get("rule"))),
+            git_unreadable: one(cfg.get("unreadable")),
             git_known: strs(git.and_then(|g| g.get("known"))),
             git_holds: git
                 .and_then(|g| g.get("holds"))

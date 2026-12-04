@@ -1385,7 +1385,7 @@ mod tests {
 
     // Expand the guard's broad remote prefixes only into their configured mutating subcommands.
     // Every other remote-block entry is itself an executable probe, including newly added ones.
-    fn irreversible_guard_commands(remote_block: Vec<&str>) -> Vec<(String, &'static str)> {
+    fn irreversible_guard_commands(remote_block: Vec<&str>, stash_actions: Vec<&str>) -> Vec<(String, &'static str)> {
         let mutations = defaults::raw("command.gh_mutating_subcommands").as_table().unwrap();
         let mut commands = Vec::new();
         for (group, actions) in mutations {
@@ -1399,12 +1399,12 @@ mod tests {
             }
         }
         commands.extend(defaults::list("command.git_fetch_dangerous_flags").into_iter().map(|flag| (format!("git fetch {flag}"), "git-destroy")));
-        // The remaining stash actions alter recoverable local state.
+        // The shared corpus documents recoverable stash actions. Every other action
+        // added to the guard must have a capacity hold, even without a corpus example.
+        let corpus = std::fs::read_to_string(crate::repo::root().join("tests/fixtures/capacity_hold_corpus.txt")).unwrap();
+        let passes: std::collections::HashSet<_> = corpus.lines().filter_map(|line| line.strip_prefix("P ")).collect();
         commands.extend(
-            defaults::list("command.stash_mutating_subs")
-                .into_iter()
-                .filter(|action| !matches!(*action, "push" | "pop" | "apply" | "save"))
-                .map(|action| (format!("git stash {action}"), "git-destroy")),
+            stash_actions.into_iter().map(|action| format!("git stash {action}")).filter(|cmd| !passes.contains(cmd.as_str())).map(|cmd| (cmd, "git-destroy")),
         );
         // Select irreversible push forms with the guard's own deny rule. Its option list
         // also contains read-only flags (e.g. --dry-run), which are not drift probes.
@@ -1414,7 +1414,7 @@ mod tests {
         let denied = regex::Regex::new(force["pattern"].as_str().unwrap()).unwrap();
         let mut pushes = Vec::new();
         for sub in defaults::list("command.classify_push_subs") {
-            for arg in defaults::list("git.push_flag_opts").into_iter().chain(["+src:dst", ":topic"]) {
+            for arg in defaults::list("git.push_flag_opts").into_iter().chain(corpus.lines().filter_map(|line| line.strip_prefix("H git push origin "))) {
                 let probe = format!("git {sub} origin {arg}");
                 if denied.is_match(&probe) {
                     pushes.push((probe, "git-push"));
@@ -1441,7 +1441,7 @@ mod tests {
 
     #[test]
     fn irreversible_guard_classes_retain_their_checks_at_deadline() {
-        assert_guard_classes_held(irreversible_guard_commands(defaults::list("command.remote_block")));
+        assert_guard_classes_held(irreversible_guard_commands(defaults::list("command.remote_block"), defaults::list("command.stash_mutating_subs")));
     }
 
     #[test]
@@ -1449,7 +1449,15 @@ mod tests {
     fn guard_class_drift_rejects_an_unheld_class() {
         let mut source = defaults::list("command.remote_block");
         source.push("gh repo synthetic-write");
-        assert_guard_classes_held(irreversible_guard_commands(source));
+        assert_guard_classes_held(irreversible_guard_commands(source, defaults::list("command.stash_mutating_subs")));
+    }
+
+    #[test]
+    #[should_panic(expected = "unheld guard class: git stash synthetic-discard")]
+    fn guard_class_drift_rejects_an_unheld_stash_action() {
+        let mut actions = defaults::list("command.stash_mutating_subs");
+        actions.push("synthetic-discard");
+        assert_guard_classes_held(irreversible_guard_commands(Vec::new(), actions));
     }
 
     /// #901/#904: the shared corpus (tests/fixtures/capacity_hold_corpus.txt, also run through the ah-hook launcher): every spelling
