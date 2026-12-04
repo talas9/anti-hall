@@ -175,13 +175,13 @@ fn the_request_resolver_matches_todays_role_and_resolves_orca_only_when_active()
     assert_eq!(for_request(&reg, &request_env(&[("ANTIHALL_HARNESS", "devswarm"), ("DISABLE_ANTIHALL_DEVSWARM", "1")])).name, None);
     assert_eq!(for_request(&reg, &request_env(&[("ANTIHALL_HARNESS", "none"), ("DEVSWARM_SOURCE_BRANCH", "b")])).name, None, "none = core only");
 
-    // an Orca chat: orca.toml ships inactive, so auto finds nothing; active, the same environment resolves to it
+    // an Orca chat: orca.toml ships active, so auto resolves it from the session's own environment
     let orca_env = request_env(&[("ORCA_AGENT_SESSION_ID", "s-1"), ("ORCA_STRUCTURED_SESSION", "1"), ("ORCA_ENVIRONMENT", "")]);
-    assert_eq!(for_request(&reg, &orca_env).name, None, "inactive orca is never resolved");
+    assert_eq!(for_request(&reg, &orca_env).name.as_deref(), Some("orca"), "an Orca env resolves to Orca");
     assert_eq!(
-        for_request(&reg, &request_env(&[("ANTIHALL_HARNESS", "orca"), ("ORCA_AGENT_SESSION_ID", "s-1")])).name,
-        None,
-        "naming an inactive harness does not turn it on"
+        for_request(&reg, &request_env(&[("ANTIHALL_HARNESS", "orca"), ("ORCA_AGENT_SESSION_ID", "s-1")])).name.as_deref(),
+        Some("orca"),
+        "naming an active harness selects it"
     );
     let mut live = reg.clone();
     let o = live.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
@@ -359,7 +359,7 @@ fn the_native_watch_is_a_destructive_read_that_waits() {
 /// L3 (#1106 B6): the JS path markers ask `ah.harness.inWorkspace(path)`. An Orca workspace path is a workspace only while orca is
 /// the serving harness; DevSwarm's repos marker keeps recognising its own paths (the scripts also keep the legacy key as a fallback).
 #[test]
-fn an_orca_workspace_path_is_recognised_only_while_orca_is_active() {
+fn an_orca_workspace_path_is_recognised_while_orca_is_active() {
     use ah_engine::harness::detect::for_request_static;
     use ah_engine::reqenv::RequestEnv;
     ah_engine::init();
@@ -370,7 +370,7 @@ fn an_orca_workspace_path_is_recognised_only_while_orca_is_active() {
     let orca = RequestEnv::from_pairs([("ORCA_AGENT_SESSION_ID", "s-1"), ("HOME", "/nonexistent-home")]).to_map();
     let ds = RequestEnv::from_pairs([("DEVSWARM_BUILDER_ID", "b-1"), ("DEVSWARM_SOURCE_BRANCH", "main"), ("HOME", "/nonexistent-home")]).to_map();
     let (orca_path, ds_path) = ("/Users/u/orca/workspaces/r/w", "/Users/u/.devswarm/repos/r/w");
-    assert!(!for_request_static(&reg, &orca).in_workspace(orca_path), "shipped orca is inactive: nothing serves");
+    assert!(for_request_static(&reg, &orca).in_workspace(orca_path), "shipped orca is active: its workspace path is one");
     assert!(for_request_static(&live, &orca).in_workspace(orca_path), "active orca serving: its workspace path is one");
     assert!(!for_request_static(&live, &orca).in_workspace(ds_path), "an Orca session does not claim a DevSwarm path");
     assert!(
