@@ -392,7 +392,8 @@ mod tests {
     #[test]
     fn path_links_warn_and_offer_repairs_only_when_enabled_with_a_directory() {
         init();
-        let home = std::env::temp_dir().join(format!("ah-doctor-links-{}", std::process::id()));
+        let scratch = crate::testkit::TempDir::new("doctor-links");
+        let home = scratch.0.clone();
         let ctx = Ctx::new(home.display().to_string(), String::new(), Default::default(), false, None, None);
         let dir = engine_dir(&ctx.home);
         std::fs::create_dir_all(dir.join("bin")).unwrap();
@@ -408,7 +409,6 @@ mod tests {
         assert_eq!(counts(".local/bin"), (1, 1));
         std::fs::write(home.join(".anti-hall/settings.json"), r#"{"install":{"pathLinks":false}}"#).unwrap();
         assert_eq!(counts(".local/bin"), (0, 0));
-        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
