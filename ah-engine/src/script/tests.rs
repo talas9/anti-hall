@@ -5304,7 +5304,8 @@ mod afk_mode {
         }
         let fp = format!("{h}/.anti-hall/afk.json");
         let on = json!({"on": true, "how": "manual", "since": 1, "epoch": "1", "counted": true}).to_string();
-        for typed in ["  BACK \n", "Back", "back", "  STOP AFK ", "afk off", "end afk", "exit afk", "i'm back", "im back", "i’m back", "i‘m back", "stop  afk"] {
+        for typed in ["  BACK \n", "Back", "back", "  STOP AFK ", "afk off", "end afk", "exit afk", "i'm back", "im back", "i’m back", "i‘m back", "stop  afk"]
+        {
             std::fs::write(&fp, &on).unwrap();
             run(&h, "UserPromptSubmit", json!({"prompt": typed}), &[]);
             assert_eq!(flag(&h)["on"], json!(false), "{typed:?} ends AFK");
