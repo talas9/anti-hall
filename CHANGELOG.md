@@ -8,6 +8,9 @@ the update.
 
 ## Unreleased
 
+- A resolved Orca Primary agent may now run `ah-engine devswarm archive` despite the owner-verb lock. The new `[role] agent_owner_allow` key in `harness/orca.toml` lists the reversible `"verb subverb"` owner forms that the lock lets through; every other owner verb, a child and an unresolved caller stay refused (#1141).
+- An Orca terminal handle now makes the caller a child only when an agent harness is also among its ancestor processes (new `agent_ancestor` field on a `child_when_any` entry). The owner's own terminal tab sets the same handle and now resolves as the main session, so owner commands such as `codex-activate` work there again.
+
 - Updated the Orca harness guards, mailbox check and workspace wake mappings (#1216). After deployment, review the installed adapter and re-run `ah-engine harness trust orca` for its new hash.
 
 ## 0.310.0

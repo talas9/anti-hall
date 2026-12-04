@@ -216,7 +216,7 @@ pub fn identity(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> std::collections:
         .collect()
 }
 
-fn cond_holds(c: &Cond, env: &EnvMap, lookup: Lookup<'_>) -> bool {
+fn cond_holds(c: &Cond, env: &EnvMap, lookup: Lookup<'_>, ancestor: &dyn Fn() -> bool) -> bool {
     let v: Option<Value> = match (&c.env, &c.op, &c.field) {
         (Some(k), _, _) => env.get(k).map(|s| Value::String(s.clone())),
         (None, Some(op), Some(field)) => lookup(op, field),
@@ -228,12 +228,18 @@ fn cond_holds(c: &Cond, env: &EnvMap, lookup: Lookup<'_>) -> bool {
         && (!c.nonblank || text.as_deref().is_some_and(|t| !t.trim().is_empty()))
         && c.equals.as_ref().is_none_or(|e| text.as_deref() == Some(e.as_str()))
         && c.matches.as_ref().is_none_or(|re| regex::Regex::new(re).is_ok_and(|re| text.as_deref().is_some_and(|t| re.is_match(t))))
+        && (!c.agent_ancestor || ancestor()) // last: the process walk runs only when every other test already holds
 }
 
 /// Whether the caller is a child workspace. The fixed engine rule for every harness: when no condition holds (or none can be
 /// evaluated) this predicate alone supplies no positive Primary evidence.
 pub fn is_child(f: &File, env: &EnvMap, lookup: Lookup<'_>) -> bool {
-    f.role.child_when_any.iter().any(|c| cond_holds(c, env, lookup))
+    is_child_with(f, env, lookup, &ah_core::procid::agent_ancestor)
+}
+
+/// [`is_child`] with the agent-ancestry answer injected (`agent_ancestor` conditions ask it).
+pub fn is_child_with(f: &File, env: &EnvMap, lookup: Lookup<'_>, ancestor: &dyn Fn() -> bool) -> bool {
+    f.role.child_when_any.iter().any(|c| cond_holds(c, env, lookup, ancestor))
 }
 
 /// Whether `path` lies inside a child workspace of harness `f`.
@@ -348,11 +354,23 @@ pub fn for_request_with_cwd(
     runner: &dyn super::runner::Runner,
     sink: &dyn super::tele::Sink,
 ) -> RequestHarness {
+    for_request_with_ancestry(reg, env, cwd, runner, sink, &ah_core::procid::agent_ancestor)
+}
+
+/// [`for_request_with_cwd`] with the agent-ancestry answer injected (asked by `agent_ancestor` role conditions only).
+pub fn for_request_with_ancestry(
+    reg: &Registry,
+    env: &EnvMap,
+    cwd: Option<&str>,
+    runner: &dyn super::runner::Runner,
+    sink: &dyn super::tele::Sink,
+    ancestor: &dyn Fn() -> bool,
+) -> RequestHarness {
     let mut r = for_request_static(reg, env);
     let Some(h) = r.name.as_deref().and_then(|n| reg.get(n)) else { return r };
     let table = super::safety::Table::current();
     let lookup = super::op::lookup_fields(h, &table, cwd, Some(env), runner, sink);
-    r.is_child = is_child(&h.file, env, &lookup);
+    r.is_child = is_child_with(&h.file, env, &lookup, ancestor);
     r.role_unresolved = h.file.role.require_resolved_lookup
         && !r.is_child
         && h.file.role.child_when_any.iter().any(|c| match (&c.op, &c.field) {
@@ -718,7 +736,9 @@ field = "id""#,
             let h = for_request_static(&reg, &ds);
             assert_eq!(h.name.as_deref(), Some("devswarm"));
             assert!(!h.role_unresolved && !h.owner_agent_lock && !h.require_resolved_lookup, "DevSwarm never requires lookup evidence or locks owner verbs");
-            assert_eq!(is_child(&reg.get("devswarm").unwrap().file, &ds, &none), !branch.is_empty());
+            let ds_file = &reg.get("devswarm").unwrap().file;
+            assert_eq!(is_child(ds_file, &ds, &none), !branch.is_empty());
+            assert_eq!(is_child_with(ds_file, &ds, &none, &|| true), !branch.is_empty(), "DevSwarm verdicts ignore ancestry");
         }
     }
 
@@ -731,11 +751,23 @@ field = "id""#,
         let none = |_: &str, _: &str| None;
         assert!(orca.role.owner_agent_lock && orca.role.require_resolved_lookup);
         assert_eq!(orca.role.lookup_ignore_env, vec!["ORCA_CLI_COMMAND".to_string(), "ORCA_WORKTREE_ID".to_string()]);
+        let (agent, human) = (|| true, || false);
         for handle in ["term_abc", "t-1", "anything-at-all"] {
-            assert!(is_child(orca, &env(&[("ORCA_TERMINAL_HANDLE", handle)]), &none), "handle {handle}: fail closed until the real pattern is verified live");
+            let e = env(&[("ORCA_TERMINAL_HANDLE", handle)]);
+            assert!(
+                is_child_with(orca, &e, &none, &agent),
+                "handle {handle} with an agent ancestor: a child (fail closed until the real pattern is verified live)"
+            );
+            assert!(!is_child_with(orca, &e, &none, &human), "handle {handle} in a human terminal (no agent ancestor): main");
         }
-        assert!(!is_child(orca, &env(&[("ORCA_TERMINAL_HANDLE", " ")]), &none));
-        assert!(!is_child(orca, &env(&[]), &none));
+        assert!(!is_child_with(orca, &env(&[("ORCA_TERMINAL_HANDLE", " ")]), &none, &agent));
+        assert!(!is_child_with(orca, &env(&[]), &none, &agent));
+        // a parent worktree stays a child whatever the ancestry says
+        let parent = |op: &str, field: &str| (op == "self.workspace" && field == "parentWorktreeId").then(|| serde_json::json!("repo::/main"));
+        for who in [&agent as &dyn Fn() -> bool, &human] {
+            assert!(is_child_with(orca, &env(&[]), &parent, who));
+            assert!(is_child_with(orca, &env(&[("ORCA_TERMINAL_HANDLE", "t-1")]), &parent, who));
+        }
     }
 
     /// #1166: the lookup environment is the engine's own, in a test exactly as in production: `harness.lookup_path` and the passwd

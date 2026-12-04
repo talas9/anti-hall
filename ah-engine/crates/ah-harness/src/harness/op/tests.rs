@@ -504,6 +504,11 @@ fn hook_workspace_lookup_counts_and_fail_closed_roles() {
     }
     assert_eq!(partial.seen.lock().unwrap().len(), 2, "incomplete evidence is retried");
     let terminal = [("ORCA_TERMINAL_HANDLE".to_string(), "cache-count".to_string())].into();
+    // an agent ancestor makes a terminal handle a child (a human terminal has none: see the detect tests)
+    let resolve_agent = |reg: &crate::harness::Registry, env: &EnvMap, path: &std::path::Path, runner: &Scripted| {
+        crate::harness::detect::for_request_with_ancestry(reg, env, path.to_str(), runner, &sink, &|| true)
+    };
+    let resolve = resolve_agent;
     assert!(with_hook(cwd.to_str(), || resolve(&reg, &terminal, &cwd, &runner)).is_child);
     assert!(with_hook(cwd.to_str(), || resolve(&reg, &terminal, &cwd, &runner)).is_child);
     assert_eq!(runner.seen.lock().unwrap().len(), 4, "terminal fallback also hits");

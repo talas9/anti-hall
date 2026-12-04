@@ -339,6 +339,10 @@ pub struct Cond {
     /// Holds when the value matches this regular expression.
     #[serde(default)]
     pub matches: Option<String>,
+    /// ANDed with the tests above: holds only when the caller also has an agent harness among its ancestor processes
+    /// (`mesh_identity.agent_ancestor_names`). A human terminal that carries the same variable has none.
+    #[serde(default)]
+    pub agent_ancestor: bool,
 }
 
 /// `[paths]`.
