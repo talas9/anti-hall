@@ -1,6 +1,7 @@
 [package]
 name = "ah-engine"
 version = "0.3.43"
+publish = false
 edition.workspace = true
 default-run = "ah-engine"
 license.workspace = true
