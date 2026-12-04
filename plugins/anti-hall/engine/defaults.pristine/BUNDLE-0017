@@ -556,7 +556,7 @@ doc = "Settings prefix whose values the agent-scan digests depend on: a change o
 value = "agent_scan."
 |AH-END
 |AH-ENTRY-0
-transcript_protect.toml	17737	33aac82a1980c60861cf55118c0371b53ee07dffb53f6c0ee8651236074ff388
+transcript_protect.toml	17697	ef5edff9f4fa9ae9730c46926bdc1a0a086552c7185453088e6374333caebf2a
 # ---- Transcript protection (GH #802): no agent writes a session transcript ----
 # Every guard that trusts "the latest human prompt" reads the session transcript. An agent that can append a forged
 # human-looking entry to its own transcript (`printf '{"type":"user","origin":{"kind":"human"}...}' >> <transcript>`, `tee -a`, `cp`,
@@ -717,7 +717,7 @@ value = "that write to a session transcript was stopped: transcripts are append-
 
 [transcript_protect.msg_why]
 doc = "Why a write to a session transcript is stopped."
-value = "The transcript is the harness's record; an agent write corrupts it."
+value = "An agent write corrupts it."
 
 [transcript_protect.msg_instead]
 doc = "What to do instead of writing to a session transcript."

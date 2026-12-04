@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-broad_kill.toml	8572	5945634edebd45f1d50b1726dbfc648c7cf54c3c649ce328254527ad5268281a
+broad_kill.toml	8532	977c8d41b587d965640a701c42a627d73d2ddce5187065cebcf8fbe37a47c31f
 # broad-kill-guard (issue #38): PreToolUse on Bash for EVERY agent (main session, workspace child, subagent, Codex). It blocks
 # the kill commands that match processes by name, pattern, port or "everything" (pkill, killall, `kill -9 -1`, `xargs kill`
 # fed by a lookup) because they take down processes the agent does not own (the user's dev servers, other agents' test runs).
@@ -276,14 +276,14 @@ value = "wrapper parse ambiguous: {cmd}"
 
 [broad_kill.msg_why_ambiguous]
 doc = "Why a wrapper parse beyond the configured candidate or depth limit is blocked."
-value = "The configured wrapper grammar cannot bound every possible command within its candidate and depth limits."
+value = "The wrapper grammar cannot bound every command within its limits."
 
 [broad_kill.msg_instead_ambiguous]
 doc = "The step that clears an ambiguous wrapper parse block."
 value = "use explicit wrapper options and command arguments."
 |AH-END
 |AH-ENTRY-0
-burn.toml	25205	bd95f04b8a7a80bde620c35a5b8ee9fc0265fcba1c692c0bda8fe431fcb7e5f9
+burn.toml	25179	77abc68957db0d92cfc51f7341ee4ab7e7bd0da7dfa2aaf8b6478ab982adcf6e
 # Burn breaker (GH #270): tokens spent versus outcome. The agent tracker (src/agents/signals.rs) counts the tokens an agent spent since its
 # last outcome (a commit, a finished step, a passing check, a new file) inside the waste window. Soft line: warn the agent through its
 # next tool-call context and notify the coordinator's wake feed. Hard line: the `burn-breaker` check (engine/logic/burn-breaker.js,
@@ -457,7 +457,7 @@ value = '''^\s*git(?:\s+-C\s+\S+)*\s+(?:commit|push)\b'''
 
 [burn.msg_why]
 doc = "Why the breaker blocks."
-value = "Tokens spent with nothing to show for them are wasted budget; running agents in parallel is fine."
+value = "Tokens spent with nothing to show are wasted; parallel agents are fine."
 
 [burn.msg_instead]
 doc = "What to do instead: the exact actions that lift the block, with the allowed command forms."
@@ -627,7 +627,7 @@ value = [
 ]
 |AH-END
 |AH-ENTRY-0
-claim_evidence.toml	48725	7cb953cef6eb90547c4e437a077cf23d201c92c33b4e12687af74e0d7ac165f3
+claim_evidence.toml	48725	e91c55722b5b85549027e0f259be12f3fd5dc37131a96c4e2b9fcdf7b4ad74f8
 # Claim-evidence guard (GH #313, part of #307), Stop, Claude, engine-only (no Node twin). One check, two rules, each with its own switch:
 #   1. claim needs evidence: a reply that asserts a completed check or outcome ("tests pass", "verified", "deployed", "is fixed") must be
 #      backed by a tool call of THIS turn that could have produced it; a bare assertion is held once.
@@ -1007,7 +1007,7 @@ value = "\"{quote}\" ({claim}) has no matching check run this turn."
 
 [claim_evidence.msg_claim_instead]
 doc = "Rule 1 advice."
-value = "run the check and show its result, or say it was not verified."
+value = "run the check and show the result, or say it was not verified."
 
 [claim_evidence.msg_satisfy]
 doc = "Rule 1 advice when the claim row names a check: says what would satisfy it. Placeholders: {check} (the row's `check` text). The whole advice must stay within 115 characters or the block text moves to a details file."
@@ -1157,7 +1157,7 @@ doc = "The cell separator a table header row must contain."
 value = "|"
 |AH-END
 |AH-ENTRY-0
-codex_handover.toml	36024	eed98a8710be5d82c92514d6050eb5facf728a1959f3e136ce1bba9bdce6d155
+codex_handover.toml	35983	1dedaad6c520a56d16ed973712b439b594996e6a5e9a34049b6fdc0f233d5269
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
 #
@@ -1211,7 +1211,7 @@ value = "Codex binary detected on PATH (per a SessionStart PATH probe)."
 
 [codex_handover.avail_why]
 doc = "Reason line of the availability tip."
-value = "Necessary, not sufficient: it does not prove Codex is authenticated or working, only that a spawn is worth trying. If a Codex spawn returns null, take the Opus or Fable fallback."
+value = "Necessary, not sufficient: it does not prove Codex is authenticated, only that a spawn is worth trying. If a spawn returns null, take the Opus or Fable fallback."
 
 [codex_handover.availability_file]
 doc = "The shared Codex availability and quota file, relative to the home directory."
@@ -1414,7 +1414,7 @@ value = "No session handover found under .anti-hall/handovers/."
 
 [codex_handover.neg_why]
 doc = "Reason line when no handover exists at all."
-value = "If one was written this session, it may be in the wrong location."
+value = "If one was written this session, it may be misplaced."
 
 [codex_handover.not_typed_re]
 doc = "JavaScript source of the harness-injected user entries that are not something the user typed."
@@ -1633,7 +1633,7 @@ value = "codex:codex-rescue reported quota exhaustion ({reason})."
 
 [codex_handover.quota_why]
 doc = "Reason line of the quota advisory; {until} is an ISO time or the cooldown label."
-value = "Recorded to ~/.anti-hall/codex-availability.json until {until}; Codex is unavailable until then."
+value = "Recorded in ~/.anti-hall/codex-availability.json until {until}; Codex is unavailable until then."
 
 [codex_handover.rescue_re]
 doc = "JavaScript source (flag i) of the agent type of the Codex rescue seat."
@@ -1879,7 +1879,7 @@ value = "a snapshot exists, but no session handover was saved."
 
 [codex_handover.snaponly_why]
 doc = "Reason line when only a snapshot exists."
-value = "It holds git state, a task-list snapshot and the last user messages, which may carry rules the summary dropped. A crash dump, not a handover."
+value = "It holds git state, a task-list snapshot and the last user messages, which may carry dropped rules. A crash dump, not a handover."
 
 [codex_handover.state_dir]
 doc = "The per-user state directory, relative to the home directory."
@@ -2067,7 +2067,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	57407	10cf5ba9f7a6f4928b7760324140a5d18d9bced3cfc2ce8fcc4120d25266cee5
+command.toml	57401	64180f194719993735eafdc31976ca48e575bb89996c4565833776dfe07846fc
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -2829,7 +2829,7 @@ value = "a helper tried to drain the DevSwarm mailbox."
 
 [command.msg_mailbox_why]
 doc = "Why a subagent may not touch the mailbox."
-value = "A subagent that acks or reads advances the shared cursor, so the main thread silently misses mail."
+value = "A subagent that acks or reads advances the shared cursor, so the main thread misses mail."
 
 [command.msg_mailbox_instead]
 doc = "What to do instead."
@@ -2925,7 +2925,7 @@ value = "`{cmd}` consumes the host's message queue."
 
 [command.msg_hostcmd_consuming_why]
 doc = "Why a consuming read is blocked."
-value = "It marks messages read, so the durable inbox loses them."
+value = "It marks messages read, losing them from the durable inbox."
 
 [command.msg_hostcmd_destructive_what]
 doc = "Heading of the destructive block of the host-command guard. {cmd} is the matched verb phrase."

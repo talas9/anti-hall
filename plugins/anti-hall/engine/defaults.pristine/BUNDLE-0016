@@ -301,7 +301,7 @@ value = [
 
 |AH-END
 |AH-ENTRY-0
-spawn_guards.toml	40011	9ea9fd0aba0808328480cebef961c1789623bf476bfbe0ec25b4f94aed5ace4f
+spawn_guards.toml	40003	e3e92a377ceed0d210522c989ec41bc5966e0d485927558bf428e081a35a9b5d
 # ah-engine shipped defaults for the spawn and comms guards ported from Node: swarm-guard and
 # devswarm-comms-guard. Format: see the header of engine.toml. Regex sources use
 # JavaScript syntax (the Node guards are the authority) and are translated by `checks::guardkit::jsre`.
@@ -835,7 +835,7 @@ value = "{n} agents are running (limit {cap}, your guards.maxConcurrentAgents ca
 
 [spawn_ceiling.msg_cap_instead]
 doc = "What to do instead of spawning past the owner's cap."
-value = "wait for one of them to finish or stop one you no longer need, then spawn. The cap is guards.maxConcurrentAgents (0 turns it off); to lift it now, tell the agent \"skip spawn-ceiling\"."
+value = "wait for one to finish or stop one you no longer need, then spawn. The cap is guards.maxConcurrentAgents (0 turns it off); to lift it now, tell the agent \"skip spawn-ceiling\"."
 
 [spawn_ceiling.reservation_file]
 doc = "The open spawn reservations of the concurrent-agent cap (GH #494), under swarm_guard.state_dir: one row per allowed spawn whose launch is not yet in the transcript, {id (the tool call id), session, at}."

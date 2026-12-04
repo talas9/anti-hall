@@ -759,7 +759,7 @@ value = "a helper tried to drain the DevSwarm mailbox."
 
 [command.msg_mailbox_why]
 doc = "Why a subagent may not touch the mailbox."
-value = "A subagent that acks or reads advances the shared cursor, so the main thread silently misses mail."
+value = "A subagent that acks or reads advances the shared cursor, so the main thread misses mail."
 
 [command.msg_mailbox_instead]
 doc = "What to do instead."
@@ -855,7 +855,7 @@ value = "`{cmd}` consumes the host's message queue."
 
 [command.msg_hostcmd_consuming_why]
 doc = "Why a consuming read is blocked."
-value = "It marks messages read, so the durable inbox loses them."
+value = "It marks messages read, losing them from the durable inbox."
 
 [command.msg_hostcmd_destructive_what]
 doc = "Heading of the destructive block of the host-command guard. {cmd} is the matched verb phrase."

@@ -171,7 +171,7 @@ value = '''^\s*git(?:\s+-C\s+\S+)*\s+(?:commit|push)\b'''
 
 [burn.msg_why]
 doc = "Why the breaker blocks."
-value = "Tokens spent with nothing to show for them are wasted budget; running agents in parallel is fine."
+value = "Tokens spent with nothing to show are wasted; parallel agents are fine."
 
 [burn.msg_instead]
 doc = "What to do instead: the exact actions that lift the block, with the allowed command forms."

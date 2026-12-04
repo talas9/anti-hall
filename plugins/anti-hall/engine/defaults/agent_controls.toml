@@ -466,7 +466,7 @@ value = "'{name}' (running {dur})"
 
 [silent_nudge.msg_rt_instead]
 doc = "What to do about an escalated agent."
-value = "stop it, or extend it with a stated reason (agents nudge <child> other \"<reason>\"); this block is shown once per session."
+value = "stop it, or extend it with a stated reason (agents nudge <child> other \"<reason>\"); shown once per session."
 
 [silent_nudge.rt_dur_hours]
 doc = "The runtime format when an escalated agent has run for hours; {h} hours, {m} minutes."

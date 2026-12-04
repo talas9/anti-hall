@@ -115,7 +115,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	43845	5a7e6cad2c092da239b629424488e6f34e25fa3e69f62c709a4f1107e909fc99
+ctxbudget.toml	43712	d7d403ccfa44c4e190e3bcb6e945ca18efa76b317f8ff6ebebe216a4369b1e74
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -699,11 +699,11 @@ value = "start the next PR in a fresh session: this workspace's context is ~{use
 
 [ctxbudget.ah_why_workspace]
 doc = "The Why line of the workspace ceiling order."
-value = "Carrying one PR's context into the next costs tokens every turn; a fresh session starts small."
+value = "Carrying one PR's context on costs tokens every turn."
 
 [ctxbudget.ah_instead_workspace]
 doc = "The instructions of the workspace ceiling order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty)."
-value = "(1) finish and push the current PR (or its current step) first; (2) write an anti-hall session handover YOURSELF following {skill}{file}; (3) tell the Primary over the mesh that this workspace hit its context ceiling and the next PR should start in a fresh session (a new workspace, or this one cleared with the handover). Fires once per session."
+value = "(1) finish and push the current PR (or step); (2) write an anti-hall session handover YOURSELF following {skill}{file}; (3) tell the Primary over the mesh this workspace hit its context ceiling, so the next PR starts fresh (new workspace, or this one cleared with the handover). Fires once per session."
 
 [metric.auto_handover_fired]
 doc = "Auto-handover fires (the once-per-arm handover order), by via: pct (the percent line), tokens (autoHandover.maxTokens), workspace (a DevSwarm workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it."
@@ -813,7 +813,7 @@ value = ", and "
 
 [ctxbudget.ca_why]
 doc = "The block's Why line."
-value = '"No background agents running" is not enough; only the auto-handover threshold directive (or genuinely high context) justifies a SAFE TO COMPACT line.'
+value = '"No background agents running" is not enough; only the auto-handover threshold directive (or high context) justifies a SAFE TO COMPACT line.'
 
 [ctxbudget.ca_instead]
 doc = "The block's instructions; {ctx} is the context clause."
@@ -865,7 +865,7 @@ value = 'your reply declares ready to compact/restart ("{phrase}") but the hando
 
 [ctxbudget.hb_why]
 doc = "The Why line of the handover-budget block."
-value = "A restart-ready declaration needs a consolidated task list and memory index, or the next session inherits clutter."
+value = "A restart-ready declaration needs a consolidated task list and memory index."
 
 [ctxbudget.hb_instead]
 doc = "The instructions of the handover-budget block."

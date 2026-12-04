@@ -65,7 +65,7 @@ value = 120
 min = 8
 |AH-END
 |AH-ENTRY-0
-advisor.toml	31980	9e73b87d55e3391469c91ed4c048db6a11428d5b07899c0f67c3f58148b9080e
+advisor.toml	31954	657723fdf009ae60679a896fc5e92d7cd038ff1a2784dc7ccd4b7567db83a1b7
 # Advisor mode (GH #404, phase 1): keeps the hard decisions on the advisor model when the session has an `advisor` tool.
 # Three rules, each with its own switch (guards.advisorReview, guards.advisorPlan, guards.advisorRetry), each silent unless the
 # session shows the advisor tool (an `advisor` tool_use in its transcript, or the tool listed in the hook payload), each blocking
@@ -247,7 +247,7 @@ value = "A review-shaped agent on {model} is not allowed while the advisor is av
 
 [advisor.msg_review_instead]
 doc = "What to do instead for the review rule."
-value = "Spawn anti-hall:AH-reviewer (not a general-purpose agent) or another Opus, Fable or Codex agent, or call the advisor yourself; retry once if the model is deliberate."
+value = "Spawn anti-hall:AH-reviewer (not a general-purpose agent) or another Opus, Fable or Codex agent, or call the advisor yourself; retry once if deliberate."
 
 [advisor.msg_review_instead_implementer]
 doc = "What to do instead when a review brief was sent to the implementation agent (worker, mechanic, deployer or shipper)."
@@ -399,7 +399,7 @@ value = "A second {type} dispatch from a {model} main, still with no advisor cal
 
 [advisor.msg_thinking_instead]
 doc = "What to do instead for the thinking rule."
-value = "Call the advisor tool now, then dispatch. This is blocked once per task; the next dispatch passes."
+value = "Call the advisor tool now, then dispatch. Blocked once per task; the next dispatch passes."
 
 [advisor.msg_say_do_what]
 doc = "Block text of the say-do rule."
@@ -415,7 +415,7 @@ value = "A second fix dispatch for {key} from a non-flagship main, with no advis
 
 [advisor.msg_second_instead]
 doc = "What to do instead for the second-attempt rule."
-value = "Call the advisor on why the first attempt missed, then dispatch. Blocked once per issue."
+value = "Call the advisor on why the first try missed, then dispatch. Blocked once per issue."
 
 [advisor.msg_why_flagship]
 doc = "The reason line of the phase-3 rules."
@@ -573,11 +573,11 @@ value = "A plan is being finalized with no scenarios and error-handling section.
 
 [advisor.msg_scen_why]
 doc = "Why line of the plan-scenarios rule."
-value = "Plans that skip failure paths ship broken."
+value = "Plans without failure paths ship broken."
 
 [advisor.msg_scen_instead]
 doc = "What to do instead for the plan-scenarios rule (the advisory's order, the owner-approved wording)."
-value = "Do now: before finalizing, simulate what could break the plan: concurrency and ordering, boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy), failure mid-way (crash, timeout, half-written state), interaction with other rules and agents. For each, give the expected outcome AND its error handling: detection, what the code does (retry, fail closed or open, roll back), what the user or agent sees, how state recovers. Scale depth with blast radius. Name what you skipped and why."
+value = "Do now: before finalizing, simulate what could break the plan: concurrency and ordering, boundaries (empty, one, max, max+1), bad input (malformed, partial, legacy), failure mid-way (crash, timeout, half-written state), interaction with other rules and agents. For each, give the expected outcome AND its error handling: detection, the code's response (retry, fail closed or open, roll back), what the user or agent sees, how state recovers. Scale depth with blast radius; name what you skipped and why."
 |AH-END
 |AH-ENTRY-0
 advisory.toml	5589	ae28564f1f5fc09d6e637255082534e0696d039203b49f4a945003523e0146a9
@@ -1302,7 +1302,7 @@ min = 100
 max = 100000
 |AH-END
 |AH-ENTRY-0
-agent_controls.toml	44676	760bdb3d89a8615a65da5446263ba0648d220183fa05ce691b3963bb0e0b8522
+agent_controls.toml	44662	443b9e65219e322ce17bd643d9916ab88f8eae7bbf9733e217627a887422f0d7
 # ah-engine shipped defaults for the agent and transcript controls ported from Node: ask-guard, silent-agent-nudge and
 # stale-agent-stop-note, and the transcript agent scan they share. Every pattern, message, setting
 # name and limit of these checks lives here (D17, D30). Regex sources are written as TOML literal strings so no backslash is
@@ -1771,7 +1771,7 @@ value = "'{name}' (running {dur})"
 
 [silent_nudge.msg_rt_instead]
 doc = "What to do about an escalated agent."
-value = "stop it, or extend it with a stated reason (agents nudge <child> other \"<reason>\"); this block is shown once per session."
+value = "stop it, or extend it with a stated reason (agents nudge <child> other \"<reason>\"); shown once per session."
 
 [silent_nudge.rt_dur_hours]
 doc = "The runtime format when an escalated agent has run for hours; {h} hours, {m} minutes."

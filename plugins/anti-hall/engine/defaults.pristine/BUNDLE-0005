@@ -3602,7 +3602,7 @@ doc = "The `source` of the Jev outcome rows the delivery ledger writes."
 value = "delivery"
 |AH-END
 |AH-ENTRY-0
-disk_watch.toml	10302	6357aa57f624f7796c696a4cae8a86cfdf09d578bce9a1ed8a44dded8544e290
+disk_watch.toml	10291	0b0970b7db074006a2f1b7509dff576d7da85cb51e2eaca6d259b893bb4fc722
 # ah-engine shipped defaults for the disk watch: a soft warning when the volumes Claude sessions write to run low on free space
 # (docs/AH-ENGINE.md, "Process watch"). Format: see the header of engine.toml. It never deletes anything. At the critical floor a
 # PreToolUse advisory warns before heavy commands; blocking them is an opt-in setting.
@@ -3720,7 +3720,7 @@ value = "Low disk space: {list}."
 
 [disk_watch.msg_why]
 doc = "Why it matters."
-value = "A full disk fails builds and writes."
+value = "A full disk fails builds."
 
 [disk_watch.msg_instead]
 doc = "What to do; {growth} names the biggest growth or is empty, {reclaim} the known-reclaimable locations (msg_reclaim) or is empty."
