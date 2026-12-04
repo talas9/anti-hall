@@ -500,7 +500,7 @@ fn cmd_diag(p: &Parsed) -> i32 {
     }
     if topic == defaults::text("diagnostics.errors_topic") {
         use crate::obs::diagverbs::errors;
-        let Some(window) = errors::window(&p.rest[1..]) else {
+        let Some(window) = errors::window(p.rest.get(1..).unwrap_or_default()) else {
             let usage = defaults::text("diagnostics.errors_usage");
             emit(p, usage.into(), json!({"error": usage}));
             return 64;

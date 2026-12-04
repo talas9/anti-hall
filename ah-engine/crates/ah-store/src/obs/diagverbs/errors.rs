@@ -75,8 +75,9 @@ impl Source {
             }
             Self::Harness => {
                 let row: Value = serde_json::from_str(line).ok()?;
-                let ts = parse_rfc3339_ms(row["ts"].as_str()?)?;
-                let (harness, op, outcome) = (row["harness"].as_str()?, row["op"].as_str()?, row["outcome"].as_str()?);
+                let field = |key: &str| row.get(key).and_then(Value::as_str);
+                let ts = parse_rfc3339_ms(field("ts")?)?;
+                let (harness, op, outcome) = (field("harness")?, field("op")?, field("outcome")?);
                 if outcome == defaults::text("harness.word_ok") {
                     return Some(Record::Ignored);
                 }

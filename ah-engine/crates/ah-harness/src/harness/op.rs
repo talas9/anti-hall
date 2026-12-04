@@ -147,7 +147,12 @@ fn run_attributed(
     if !out.ok {
         let stderr = out.stderr.trim();
         let error = if stderr.is_empty() { &out.detail } else { stderr };
-        event["error"] = json!(crate::health::scrub(error).chars().take(defaults::num("harness.event_error_chars") as usize).collect::<String>());
+        if let Some(fields) = event.as_object_mut() {
+            fields.insert(
+                "error".into(),
+                json!(crate::health::scrub(error).chars().take(defaults::num("harness.event_error_chars") as usize).collect::<String>()),
+            );
+        }
     }
     if let Some(cache) = cache {
         event["cache"] = json!(cache);
