@@ -50,8 +50,11 @@ impl GitHold {
             let mut flags = word.as_str();
             if let Some(cluster) = word.strip_prefix('-').filter(|s| !s.starts_with('-'))
                 && let Some(at) = cluster.bytes().position(|b| self.value_opts.iter().any(|opt| opt.as_bytes() == [b'-', b]))
+                // `at` indexes `cluster`, one byte behind the leading '-': this is '-' plus the switches before the value
+                // option, ending on a char boundary because the matched byte equals an option's ASCII letter
+                && let Some(prefix) = word.get(..=at)
             {
-                flags = &word[..at + 1];
+                flags = prefix;
                 skip = at + 1 == cluster.len();
             }
             words.push(flags);
@@ -64,11 +67,11 @@ impl GitHold {
                 word == pattern
                     || pattern.strip_suffix('*').is_some_and(|p| word.starts_with(p))
                     || (pattern.len() == 2
-                        && pattern.starts_with('-')
                         && pattern != "--"
-                        && word
-                            .strip_prefix('-')
-                            .is_some_and(|flags| !flags.is_empty() && flags.bytes().all(|b| b.is_ascii_alphabetic()) && flags.contains(&pattern[1..])))
+                        && pattern.strip_prefix('-').is_some_and(|short| {
+                            word.strip_prefix('-')
+                                .is_some_and(|flags| !flags.is_empty() && flags.bytes().all(|b| b.is_ascii_alphabetic()) && flags.contains(short))
+                        }))
             })
         };
         (self.action.is_empty() || words.iter().find(|w| !w.starts_with('-')).copied() == Some(self.action.as_str()))
@@ -989,11 +992,13 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
             // becomes part of the last argument when its command is read again.
             '<' | '>' if next == Some('(') => {
                 let end = sub_end(&cs, i)?;
+                // sub_end returns the index just past the closing ')', so the range lies inside `cs`
+                let sub = cs.get(i..end)?;
                 in_word = true;
                 live = true;
                 exp = Exp::Bare;
-                cur.extend(&cs[i..end]);
-                raw.extend(&cs[i..end]);
+                cur.extend(sub);
+                raw.extend(sub);
                 i = end;
             }
             // $"..." is a (translated) double-quoted word
@@ -1384,7 +1389,7 @@ fn unknown_sub(group: &[(String, bool, String)], cmd: &str, known: &[String], op
         if !at_command {
             continue;
         }
-        if let Some((sub, _)) = sub_argv(&group[j + 1..], opts)
+        if let Some((sub, _)) = group.get(j + 1..).and_then(|rest| sub_argv(rest, opts))
             && !known.iter().any(|s| s == sub)
         {
             return Some(sub.to_owned());
@@ -2493,14 +2498,18 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
                 } else {
                     None
                 };
-                if let Some(git_at) = git_at {
-                    let argv = &seg[git_at + 1..];
+                // `git_at` indexes a word of `seg` (the command or a word after it), so the split succeeds and `upto_git`
+                // ends on that word: `prefix` is everything before git, `argv` everything after it
+                if let Some(git_at) = git_at
+                    && let Some((upto_git, argv)) = seg.split_at_checked(git_at + 1)
+                    && let Some((_, prefix)) = upto_git.split_last()
+                {
                     if more.git_hold.is_none()
                         && let Some((sub, args)) = sub_argv(argv, &cfg.git_opts_with_arg)
                     {
                         more.git_hold = cfg.git_holds.iter().find(|row| row.sub == sub && row.matches(args)).map(|row| row.rule.clone());
                     }
-                    let readable = git_config_commands(argv, &seg[..git_at], group.len() - argv.len(), cfg, &mut git_global_operands, nested);
+                    let readable = git_config_commands(argv, prefix, group.len() - argv.len(), cfg, &mut git_global_operands, nested);
                     if !readable && !cfg.git_unreadable.is_empty() {
                         more.git_hold.get_or_insert_with(|| cfg.git_unreadable.clone());
                     }
@@ -2573,10 +2582,13 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
                 let chars: Vec<char> = r.chars().collect();
                 let mut at = 0;
                 while at + 1 < chars.len() {
-                    if chars[at..].starts_with(&['$', '('])
+                    if chars.get(at..).is_some_and(|rest| rest.starts_with(&['$', '(']))
                         && let Some(end) = sub_end(&chars, at)
                     {
-                        nested.push(chars[at + 2..end - 1].iter().collect());
+                        // sub_end returns the index just past the closing ')': the body sits between "$(" and ')'
+                        if let Some(body) = chars.get(at + 2..end - 1) {
+                            nested.push(body.iter().collect());
+                        }
                         at = end;
                     } else {
                         at += 1;
