@@ -176,6 +176,28 @@ pub fn run_limited(
     grace: Duration,
     poll: Duration,
 ) -> Ran {
+    run_limited_output(argv, envs, out.map(|p| (p, None)), limit, grace, poll)
+}
+
+pub fn run_limited_split(
+    argv: &[String],
+    envs: &[(&str, &Path)],
+    out: (&Path, &Path),
+    limit: Duration,
+    grace: Duration,
+    poll: Duration,
+) -> Ran {
+    run_limited_output(argv, envs, Some((out.0, Some(out.1))), limit, grace, poll)
+}
+
+fn run_limited_output(
+    argv: &[String],
+    envs: &[(&str, &Path)],
+    out: Option<(&Path, Option<&Path>)>,
+    limit: Duration,
+    grace: Duration,
+    poll: Duration,
+) -> Ran {
     let Some((prog, rest)) = argv.split_first() else {
         return Ran::CannotStart;
     };
@@ -184,9 +206,9 @@ pub fn run_limited(
     for (k, v) in envs {
         cmd.env(k, v);
     }
-    match out.map(fs::File::create) {
-        Some(Ok(f)) => {
-            let Ok(g) = f.try_clone() else {
+    match out.map(|(stdout, stderr)| fs::File::create(stdout).map(|f| (f, stderr))) {
+        Some(Ok((f, stderr))) => {
+            let Ok(g) = stderr.map_or_else(|| f.try_clone(), fs::File::create) else {
                 return Ran::CannotStart;
             };
             cmd.stdout(f).stderr(g);
@@ -209,7 +231,7 @@ pub fn run_limited(
                 }));
             }
             Ok(None) => {}
-            Err(_) => return Ran::CannotStart,
+            Err(_) => break,
         }
         if t0.elapsed() >= limit {
             break;
@@ -799,15 +821,18 @@ pub fn run(
         );
         return r.failed("changed_meanwhile");
     }
+    let engine_existed = engine_bin.exists();
+    let hook_existed = hook_bin.exists();
+    if (engine_free && !keep_prev(&engine_bin, &c.prev_suffix))
+        || (have_hook && hook_free && !keep_prev(&hook_bin, &c.prev_suffix))
+    {
+        return fail("cannot_backup", "");
+    }
     let mut hook_sha = String::new();
-    if engine_free {
-        keep_prev(&engine_bin, &c.prev_suffix);
-        if fs::rename(&new_engine, &engine_bin).is_err() {
-            return fail("cannot_install", &engine_bin.display().to_string());
-        }
+    if engine_free && fs::rename(&new_engine, &engine_bin).is_err() {
+        return fail("cannot_install", &engine_bin.display().to_string());
     }
     if have_hook && hook_free {
-        keep_prev(&hook_bin, &c.prev_suffix);
         hook_sha = sha256_file(&new_hook).unwrap_or_default();
         if fs::rename(&new_hook, &hook_bin).is_err() {
             r.rec(
@@ -816,6 +841,36 @@ pub fn run(
             );
             hook_sha.clear();
         }
+    }
+    if (engine_free || !hook_sha.is_empty())
+        && !verify_install(
+            s,
+            &engine_bin,
+            plugin_root.unwrap_or(Path::new("")),
+            state,
+            &vout,
+        )
+    {
+        let mut restored = true;
+        if engine_free {
+            restored =
+                restore_binary(&engine_bin, engine_existed, &c.prev_suffix, &new_engine).is_ok();
+        }
+        if !hook_sha.is_empty() {
+            restored = restore_binary(&hook_bin, hook_existed, &c.prev_suffix, &new_hook).is_ok()
+                && restored;
+        }
+        if let Ok(report) = fs::read_to_string(&vout) {
+            crate::util::say(&report);
+        }
+        return fail(
+            if restored {
+                "doctor_failed"
+            } else {
+                "restore_failed"
+            },
+            "",
+        );
     }
     let engine_sha = sha256_file(&engine_bin).unwrap_or_default();
     let nothing_replaced = !engine_free && hook_sha.is_empty();
@@ -846,6 +901,9 @@ pub fn run(
         // keeps the automatic form from fetching the archive again at every session
         return r.failed("not_replaceable");
     }
+    if r.verbose {
+        crate::util::say(&crate::util::retained_summary(s, state));
+    }
     r.rec(
         "installed",
         &[
@@ -869,18 +927,105 @@ fn skip(r: &Run, why: &str, kv: &[(&str, &str)]) -> i32 {
     r.failed(why)
 }
 
-fn keep_prev(bin: &Path, sfx: &str) {
+fn keep_prev(bin: &Path, sfx: &str) -> bool {
     if bin.exists() {
         let mut o = bin.as_os_str().to_os_string();
         o.push(sfx);
         let prev = PathBuf::from(o);
         let tmp = bin.with_extension(format!("prev.{}", std::process::id()));
-        if fs::copy(bin, &tmp).is_ok() {
-            let _ = fs::rename(&tmp, prev);
-        } else {
+        if fs::copy(bin, &tmp).is_err() || fs::rename(&tmp, prev).is_err() {
             let _ = fs::remove_file(&tmp);
+            return false;
         }
     }
+    true
+}
+
+/// Run the installed engine's scoped installation check.
+pub fn verify_install(s: &Settings, engine: &Path, root: &Path, state: &Path, out: &Path) -> bool {
+    let args = match Settings::install_check_args(root) {
+        Ok(Some(args)) => args,
+        Ok(None) => {
+            rec::append(
+                &state.join(s.text("install.file_log")),
+                s.num("install.log_max_bytes"),
+                s.num("install.log_keep_lines") as usize,
+                "install_check_skipped",
+                &[
+                    ("reason", "pre_contract_release"),
+                    ("count", "1"),
+                    ("root", &root.display().to_string()),
+                ],
+            );
+            return true;
+        }
+        Err(error) => {
+            let _ = fs::write(out, error);
+            return false;
+        }
+    };
+    let mut argv = vec![engine.display().to_string()];
+    argv.extend(args);
+    let root_env = s.text("env.plugin_root");
+    let state_env = s.text("env.dir");
+    matches!(
+        run_limited(
+            &argv,
+            &[(root_env.as_str(), root), (state_env.as_str(), state)],
+            Some(out),
+            Duration::from_secs(s.num("install.run_s").max(1)),
+            Duration::from_secs(s.num("install.kill_grace_s")),
+            Duration::from_millis(s.num("install.poll_ms").max(1)),
+        ),
+        Ran::Done(0)
+    )
+}
+
+/// Restore a binary saved by `keep_prev`; a first installation is moved aside on failure.
+pub fn restore_binary(bin: &Path, existed: bool, sfx: &str, failed: &Path) -> std::io::Result<()> {
+    let mut prev = bin.as_os_str().to_os_string();
+    prev.push(sfx);
+    restore_saved_binary(bin, existed, &PathBuf::from(prev), failed)
+}
+
+pub fn restore_saved_binary(
+    bin: &Path,
+    existed: bool,
+    backup: &Path,
+    failed: &Path,
+) -> std::io::Result<()> {
+    if !existed {
+        if bin.exists() {
+            fs::rename(bin, failed)?;
+        }
+        return Ok(());
+    }
+    // Prepare the replacement beside its destination before touching the live binary.
+    let staged = bin.with_extension(std::process::id().to_string());
+    let mut saved = fs::File::open(backup)?;
+    let mut candidate = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&staged)?;
+    let result = (|| {
+        std::io::copy(&mut saved, &mut candidate)?;
+        candidate.set_permissions(saved.metadata()?.permissions())?;
+        candidate.sync_all()?;
+        if bin.exists() {
+            let mut live = fs::File::open(bin)?;
+            let mut rejected = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(failed)?;
+            std::io::copy(&mut live, &mut rejected)?;
+            rejected.set_permissions(live.metadata()?.permissions())?;
+        }
+        fs::rename(&staged, bin)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(staged); // keep: only our create_new restoration scratch file
+    }
+    result
 }
 
 /// Removes the scratch directory and the installer lock on every way out.
@@ -962,6 +1107,23 @@ pub fn platform_triple(s: &Settings, test: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restore_prepares_the_backup_before_replacing_a_live_binary() {
+        let dir = std::env::temp_dir().join(format!("ah-restore-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("engine");
+        let backup = dir.join("saved");
+        let failed = dir.join("failed");
+        fs::write(&bin, "candidate").unwrap();
+        assert!(restore_saved_binary(&bin, true, &backup, &failed).is_err());
+        assert_eq!(fs::read_to_string(&bin).unwrap(), "candidate");
+        fs::write(&backup, "known good").unwrap();
+        restore_saved_binary(&bin, true, &backup, &failed).unwrap();
+        assert_eq!(fs::read_to_string(&bin).unwrap(), "known good");
+        assert_eq!(fs::read_to_string(&failed).unwrap(), "candidate");
+        assert!(!bin.with_extension(std::process::id().to_string()).exists());
+    }
 
     #[test]
     fn arguments() {

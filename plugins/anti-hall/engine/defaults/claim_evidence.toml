@@ -377,7 +377,7 @@ value = "\"{quote}\" ({claim}) has no matching check run this turn."
 
 [claim_evidence.msg_claim_instead]
 doc = "Rule 1 advice."
-value = "run the check and show its result, or say it was not verified."
+value = "run the check and show the result, or say it was not verified."
 
 [claim_evidence.msg_satisfy]
 doc = "Rule 1 advice when the claim row names a check: says what would satisfy it. Placeholders: {check} (the row's `check` text). The whole advice must stay within 115 characters or the block text moves to a details file."

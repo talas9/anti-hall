@@ -66,6 +66,102 @@ value = "{path} is skipped: the plugin merged that module into its shipped lib f
 doc = "Event-log detail (code script_stale_lib_override) when the owner's override directory holds lib files named after a module the plugin merged into its shipped lib files: the engine skips them, because evaluated beside the merged shipped lib files they would redeclare their top-level names and make every scripted check defer. Placeholders: {files}, {shipped}."
 value = "override lib file(s) {files} skipped: the plugin merged those modules into its shipped lib files. Delete them or merge them into one of: {shipped}"
 
+[script.lib_files]
+doc = "Legacy library list retained to migrate existing owner modules, including explicitly enabled modules merged out of the release. Shipped libraries come from the release inventory. Extra owner libraries use script.owner_lib_files."
+value = ["00-core.js", "60-guards.js", "73-state.js"]
+
+[script.owner_lib_files]
+doc = "Additional library names enabled only in the owner's override directory. Current shipped names remain valid overrides. On the first run without an explicit owner list, existing non-retired owner modules are saved as owner_lib_files in the migration snapshot. Explicit config or settings take precedence. An explicit empty list disables extra owner modules."
+value = []
+
+[script.owner_lib_migration_lock]
+doc = "Cross-process lock file in the state directory for the one-time owner library migration."
+value = "owner-lib-migration.lock"
+
+[script.msg_owner_lib_migration]
+doc = "Logged when existing owner library names could not be persisted. Extra owner modules are skipped and the next call retries. Placeholder: {error}."
+value = "Could not save script.owner_lib_files: {error}"
+
+[doctor_msg.unlisted_lib]
+doc = "A library absent from its release inventory or owner allowlist is skipped. Placeholder: {path}."
+value = "{path} is an unlisted lib file and is skipped. For an intended owner module, add its name to script.owner_lib_files."
+
+[doctor_msg.missing_lib]
+doc = "A listed release or owner library is missing. Placeholder: {path}."
+value = "{path} is a listed lib file but is missing and is not loaded."
+
+[script.release_inventory_file]
+doc = "Plugin-relative path to the generated release file inventory used by the installer and script loader."
+value = "engine/release-inventory.json"
+
+[script.owner_lib_migration_file]
+doc = "State-relative JSON snapshot recording owner_lib_files on the first inventory-aware start, including an empty list when no owner modules exist. Explicit script.owner_lib_files in owner configuration takes precedence."
+value = "owner-lib-files.json"
+
+[script.lib_inventory_cache_soft_bytes]
+doc = "Retained bytes per release/owner library inventory cache before least-recently-used eviction. Both caches register with the process memory registry."
+value = 65536
+min = 1024
+unit = "bytes"
+
+[script.lib_inventory_cache_hard_bytes]
+doc = "Retained bytes per library inventory cache above which an insert is refused. The loader still uses the uncached inventory."
+value = 262144
+min = 1024
+unit = "bytes"
+
+[script.lib_inventory_cache_low_water_pct]
+doc = "Percent of the library inventory cache soft limit retained after an eviction."
+value = 75
+min = 1
+max = 100
+
+[script.lib_inventory_cache_max_entries]
+doc = "Most directory/root inventories kept by each library inventory cache. Expired entries are not returned."
+value = 128
+min = 1
+
+[script.install_lib_label]
+doc = "The install check label for the shared script libraries."
+value = "shared libraries"
+
+[script.msg_install_runtime]
+doc = "Install check failure when a script interpreter could not be created."
+value = "cannot create script runtime"
+
+[script.install_load_limit_ms]
+doc = "CPU-time allowance in milliseconds for loading the libraries or running one scripted guard in the install check."
+value = 10000
+min = 1
+
+[script.install_shipped_lib_label]
+doc = "The install check label for release libraries loaded independently of owner overrides."
+value = "shipped libraries"
+
+[script.lib_inventory_fallback_counter]
+doc = "Advisory counter for uncached shipped-library directory fallback after an unreadable, invalid or empty release library inventory."
+value = "script_release_inventory"
+
+[doctor_msg.lib_inventory_fallback]
+doc = "The release inventory cannot supply shipped libraries, so guards load every shipped library directly until the inventory is repaired. Placeholder: {error}."
+value = "Release library inventory unavailable ({error}); loading every shipped library directly without caching the fallback. Repair the release inventory."
+
+[script.install_probe_check]
+doc = "Scripted guard whose handler must block the routine probe payload during scoped install verification."
+value = "git"
+
+[script.install_probe_label]
+doc = "The scoped install check label for a real guard handler decision."
+value = "guard handler probe"
+
+[script.msg_install_probe]
+doc = "Scoped install verification failure when the guard handler does not block the routine probe."
+value = "guard handler did not block the install probe"
+
+[script.install_probe_home_prefix]
+doc = "Prefix of the private temporary HOME used only for the install handler probe. Its synthetic block details never write into owner state."
+value = "ah-install-probe-"
+
 [script.load_read_tools]
 doc = "Read-only tools a guard that failed to load permits unless listed in script.load_read_exempt_checks (GH #1152). Shell tools are judged separately by dispatch.capacity_hold. Applies to both Claude and Codex dispatch. Loaded guards keep their normal decisions."
 value = ["Read", "Grep", "Glob"]

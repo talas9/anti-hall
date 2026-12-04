@@ -349,7 +349,7 @@ pub fn for_request_with_cwd(
     let mut r = for_request_static(reg, env);
     let Some(h) = r.name.as_deref().and_then(|n| reg.get(n)) else { return r };
     let table = super::safety::Table::current();
-    let lookup = super::op::lookup_in(h, &table, cwd, runner, sink);
+    let lookup = super::op::lookup_fields(h, &table, cwd, Some(env), runner, sink);
     r.is_child = is_child(&h.file, env, &lookup);
     r.role_unresolved = h.file.role.require_resolved_lookup
         && !r.is_child
@@ -572,7 +572,7 @@ field = "id""#,
 
     /// The shipped files, DevSwarm installed (its app database exists under HOME): Orca markers win once Orca is active (an
     /// environment marker outranks an installed file); Orca's markers beside DevSwarm's own ENVIRONMENT markers are a genuine tie;
-    /// while Orca ships inactive the installed DevSwarm serves (an inactive harness never competes).
+    /// Orca ships active, so the shipped files behave the same way; a DevSwarm-only environment still resolves to DevSwarm.
     #[test]
     fn orca_markers_beat_an_installed_devswarm_and_tie_only_with_devswarm_env_markers() {
         crate::defaults::init().unwrap();
@@ -593,7 +593,10 @@ field = "id""#,
         assert_eq!(resolve(&active, &env(&orca)), Resolution::Use("orca".into()), "Orca's session env beats the installed DevSwarm file");
         assert_eq!(resolve(&active, &env(&[("ORCA_AGENT_SESSION_ID", "c-1")])), Resolution::Use("orca".into()));
         assert!(matches!(resolve(&active, &env(&[orca[0], ("DEVSWARM_REPO_ID", "r1")])), Resolution::Tie(..)), "both env marker sets: a real tie");
-        assert_eq!(resolve(&reg, &env(&orca)), Resolution::Use("devswarm".into()), "Orca ships inactive: the installed DevSwarm serves, no tie");
+        assert!(reg.get("orca").unwrap().file.harness.active, "Orca ships active");
+        assert_eq!(resolve(&reg, &env(&orca)), Resolution::Use("orca".into()), "shipped as is, an Orca env resolves to Orca");
+        assert!(matches!(resolve(&reg, &env(&[orca[0], ("DEVSWARM_REPO_ID", "r1")])), Resolution::Tie(..)), "shipped as is, both env marker sets tie");
+        assert_eq!(resolve(&reg, &env(&[("DEVSWARM_REPO_ID", "r1")])), Resolution::Use("devswarm".into()), "a DevSwarm-only env still resolves to DevSwarm");
     }
 
     /// A detection tie never clears the role evidence to the Primary: Orca beside DevSwarm's env markers stays unresolved and locks

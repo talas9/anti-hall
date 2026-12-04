@@ -655,3 +655,16 @@ fn a_semver_named_symlink_to_a_hash_named_codex_dir_takes_part_by_its_own_name()
         "0.9.0 (-> the Node hash dir) is the newest and judged: {out}"
     );
 }
+
+#[test]
+fn builtin_doctor_reports_retired_files_and_bytes_without_pruning_or_following_links() {
+    let k = Kit::new("doctor-retired");
+    let retired = k.e.state.join("retired/previous");
+    std::fs::create_dir_all(&retired).unwrap();
+    std::fs::write(retired.join("owner.txt"), "user work").unwrap();
+    std::os::unix::fs::symlink("owner.txt", retired.join("link")).unwrap();
+    let (_, out) = k.doctor(&["--builtin"]);
+    assert!(out.contains("2 retained files, 18 bytes"), "{out}");
+    assert_eq!(std::fs::read_to_string(retired.join("owner.txt")).unwrap(), "user work");
+    assert_eq!(std::fs::read_link(retired.join("link")).unwrap(), PathBuf::from("owner.txt"));
+}

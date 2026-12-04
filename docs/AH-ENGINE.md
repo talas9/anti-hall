@@ -150,6 +150,20 @@ labelled with how it was measured in the README of `ah-engine/`.
   outcome to the history ledger and delete the task; a subject over `handover.taskSubjectMax` or open tasks over
   `handover.taskListBudget` get one advisory line with the numbers. `handover.taskListEnforce` (`off`, `advisory` default, `block`)
   escalates the same breaches to refusing the call; `handover.taskDoneNote` switches the done line. Texts: `task_guards.toml`.
+  Native task-window projection runs after successful task calls and only displaces pending, unowned tasks with
+  confirmed creation provenance for the current session. Owned, in-progress and other sessions' tasks stay visible.
+  Blocked updates save their blocked state and keep the full native record visible.
+  `guards.taskWindowBlockedKeep` is an advisory threshold, and updates above it still proceed.
+  Full displaced records are archived with their project task store before leaving the native list and are recoverable
+  by their creator. Restore requires a confirmed native ID and an active archived record, so refused creates and tasks
+  deleted without an active archive stay absent. Legacy archives without an active marker remain preserved
+  for explicit owner recovery. Empty-ID reservations expire under `task_window.reserve_ttl_ms`.
+  Shared lists merge each joining session's legacy rows while preserving source files and use one project store and
+  lock. Their ranking disables session-local live-agent slot exemptions. Cross-project projection is refused even
+  when no backlog index exists. If a lock or record check prevents projection, native records stay visible and a
+  reconciliation notice is emitted. `guards.taskWindowSize` is therefore a window target, and the native list may
+  exceed it while tasks are protected or projection fails. Claude/OMC enforce this through task hooks.
+  Codex/OMX follow the same ownership and preservation rules in the manual task plan and store.
 - **DevSwarm role ports.** `devswarm-child-role` (SessionStart) and `devswarm-parent-gate` (Stop) share
   `checks/devswarm_role`. The Stop gate is a guard, so it is never weaker than Node (D74): the engine allows only where
   the Node hook exits silently before reading any mailbox (switch off, user skip, supervisor inactive, a child
@@ -2115,6 +2129,7 @@ Registered metric identifiers: `lane_test_block`, `lane_test_lockfree_allowed`, 
 - `idle_rule_hold_lapsed` (counter; labels `reason`; `task_guards.toml`): Task holds whose exemption lapsed after nudges.hold.hold_max_ms (the normal rule applies again), by exemption kind (owner, blocked_on, parked, clock).
 - `task_window` (counter; labels `action`; `task_guards.toml`): Task-window actions at TaskCreate/TaskUpdate, by action (block_format, block_dup, block_full, block_order, block_owner, block_blocked, blocked_kept, block_drift, block_import, block_backlog_dup, saved_backlog, reserved, adopted, slot_free, store_write_failed, store_unreadable, lock_busy).
 - `script_regex_invalid` (counter; labels none; `telemetry.toml`): Patterns a script handed the engine (`ah.re.*`, `ah.transcript.*` regexes, patterns read from settings) that the engine's regex dialect cannot compile (for example a lookahead).
+- `request_env_non_utf8` counts allowlisted environment variables whose values cannot be represented as UTF-8 (`telemetry.toml`, unit `variables`, no labels). The capture is marked incomplete and checks apply their failure policy. Both Claude/OMC and Codex/OMX use this request capture.
 - `transcript_cache` (counter; labels `result`; `telemetry.toml`): Lookups of the shared incremental transcript view (idle-teammate scan, `ah.fs.tailLines` with needles, `ah.transcript.grep`): hit (nothing appended), append (only the appended bytes were read) or rebuild (the window was read afresh).
 - `transcript_cache_rebuild` (counter; labels `reason`; `telemetry.toml`): Why a transcript-view lookup read its window afresh: none (nothing kept: first call, daemon restart, eviction or idle expiry), file (another file or a shorter one), window (the window moved past the kept lines), digest (the file was rewritten in place) or gen (the settings changed).
 
@@ -2131,6 +2146,8 @@ The shared JS Stop repeat breaker (`agent_controls.toml`, `stop_reblock.*`) cove
 
 
 Registered impact identifiers: `price_table`, `savings_method`, `estimate_label`, `measured_label`, `routing_how_counted`, `net_how_counted`, `spenders_how_counted`, `avoided_waste`, `benchmarks_how_counted`, `unlinked_how_counted`, `routing_unknown_status`, `recorded_label`.
+
+Claude and Codex hooks share the daemon workspace lookup cache. `harness.lookup_cache_ttl_ms` in `harness.toml` controls how long a successful row can serve the same session and cwd (default 5000 ms, maximum 60000 ms, zero disables reuse between hooks). `harness.lookup_cache_max_entries` caps retained rows (default 256, range 1–4096). The daemon evicts the least recently used row first. The memory registry also applies `mem.lookup_cache_soft_bytes`, `mem.lookup_cache_hard_bytes` and `mem.lookup_cache_low_water_pct`.
 
 Additional defaults files: `agent_nudge.toml`, `harness.toml`, `entry_audit.toml`, `io.toml`, `jev_arrival.toml`, `mesh_report.toml`, `post_update.toml`, `routine.toml`, `session_switches.toml`, `web.toml`, `web_graph.toml`, `web_manage.toml`, `web_ops.toml`, `web_tel.toml`, `webapi.toml`.
 

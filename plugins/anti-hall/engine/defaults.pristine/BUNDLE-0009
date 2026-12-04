@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	29677	58d118376e820c5c24752eb1ae3a6a696de97f5a551dbf2e9a2af425f79500b1
+harness.toml	30100	9a4f62e15c4e44ba7de814ae2f711c6a3778be9fc6ca11070c2be1af0ef1468d
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -153,6 +153,19 @@ value = "none"
 [harness.path_env]
 doc = "The search-path variable a harness CLI name is looked up on."
 value = "PATH"
+
+[harness.lookup_cache_ttl_ms]
+doc = "Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Zero disables reuse between hooks."
+value = 5000
+min = 0
+max = 60000
+unit = "ms"
+
+[harness.lookup_cache_max_entries]
+doc = "Maximum number of completed workspace lookups retained across sessions. At capacity the least recently used row is evicted."
+value = 256
+min = 1
+max = 4096
 
 [harness.lookup_path]
 doc = "The PATH used by role / identity lookup ops (#1166). A script CLI interpreter (`#!/usr/bin/env bash`) resolves here. HOME is the account's passwd home and no request variable is forwarded to the process. The request cwd is caller-chosen and the lookup answers for it (#1173). The pinned binary remains account-writable, and its bundle seal and Team ID are not verified (#1174)."
@@ -792,10 +805,10 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	14878	de64a74dda376c881d3fbd910b9a9ca434681be2c5c77c0e7b22f76edc331562
+harness/orca.toml	14836	9091a27d38f7bccab886bca5e7cf618d885b7ceb249f475079a10aa4754ac026
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
-# Experimental: Orca opt-in stays experimental until a non-spoofable Primary proof (#1141) and a hardened envelope decoder (#1144) land; together they gate default-on.
-# Ships INACTIVE (`active = false`); an owner opts in through the trusted override (live harness run: Orca 1.4.287, 2026-12-03).
+# Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
+# Known limitation: a non-spoofable Primary proof (#1141) is still open.
 # Evidence: harness-adapter-orca-findings.md (LIVE = Orca 1.4.285; SRC = orca-src @ 1.4.214).
 # Usage strings below were copied live from `orca agent-context --json` on 2026-12-02.
 # Markers: `# UNVERIFIED: <what>` = not proven live; `# SRC-only` = proven in 1.4.214 source only.
@@ -811,7 +824,7 @@ mailbox_identity = ["terminal_handle", "session_id"]
 [harness]
 name = "orca"
 schema_version = 1
-active = false
+active = true
 state_subdir = "orca"
 
 [harness.bin]

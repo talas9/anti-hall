@@ -34,26 +34,26 @@ value = [
 ]
 
 [command.sudo_value_flags]
-doc = "sudo options that take a value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: sudo options that take a value."
 value = [
   "-u", "-g", "-p", "-C", "-r", "-t", "-U", "-h", "--user", "--group", "--prompt", "--close-from", "--role", "--type",
   "--other-user", "--host",
 ]
 
 [command.env_value_flags]
-doc = "env options that take a separate value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: env options that take a separate value."
 value = ["-u", "-C", "-S", "-P", "--unset", "--chdir", "--split-string"]
 
 [command.timeout_value_flags]
-doc = "timeout options that take a value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: timeout options that take a value."
 value = ["-s", "--signal", "-k", "--kill-after"]
 
 [command.nice_value_flags]
-doc = "nice options that take a value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: nice options that take a value."
 value = ["-n", "--adjustment"]
 
 [command.taskpolicy_value_flags]
-doc = "taskpolicy options that take a value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: taskpolicy options that take a value."
 value = ["-c", "-t", "-p"]
 
 [command.shell_verbs]
@@ -394,6 +394,10 @@ value = "a sub-agent (spawn_agent)"
 [command.codex_cheap]
 doc = "How the block messages name the cheap worker on Codex."
 value = "a sub-agent (spawn_agent, fast-tier model)"
+
+[command.msg_wrapper_ambiguous]
+doc = "Additional denial text when wrapper-option readings exceed the configured candidate or nesting cap."
+value = " wrapper parse ambiguous."
 
 [command.msg_heavy_what]
 doc = "Heading of the heavy-command block ({kind} and {detail} are the next two texts)."
@@ -851,7 +855,7 @@ value = "`{cmd}` consumes the host's message queue."
 
 [command.msg_hostcmd_consuming_why]
 doc = "Why a consuming read is blocked."
-value = "It marks messages read, so the durable inbox loses them."
+value = "It marks messages read, losing them from the durable inbox."
 
 [command.msg_hostcmd_destructive_what]
 doc = "Heading of the destructive block of the host-command guard. {cmd} is the matched verb phrase."

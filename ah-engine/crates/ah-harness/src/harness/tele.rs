@@ -14,6 +14,9 @@ pub trait Sink: Send + Sync {
 
 /// Append one event line to `path`, rotating it first once it passes the configured size.
 fn append(path: &std::path::Path, event: &Value) {
+    if ah_core::clidata::is_read_only() {
+        return;
+    }
     if let Some(d) = path.parent() {
         crate::discard::harmless(std::fs::create_dir_all(d)); // keep: a lost event never changes the op's result
     }

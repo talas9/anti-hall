@@ -55,6 +55,8 @@ test(/^(no_hardcoded_tunables|no_compiled_config|compiled_logic_gate|process_env
 # heavy-sweeps tests the lane regexes do not name. All of it still runs in the full pack (a PR into main, a push to main, the nightly,
 # a manual dispatch, or a PR into dev labelled `full-ci`). The policy gates (mem_guard included), the deterministic unit and invariant
 # tests and the script goldens stay in. `cargo nextest list --profile quick` shows the result.
+# The three real-release rollback fixtures cold-build v0.308.0 in separate nextest processes.
+# Keep them in the full pack, with the historical-build timeout below, outside the quick gate.
 # #1180: load-sensitive; quarantined from the quick gate, still in the full pack
 # dep_budget needs the network (it downloads the Linux-only crates to count them) and fails every run offline, so it is out of the quick gate too.
 [profile.quick]
@@ -72,7 +74,10 @@ not (test(/parity/) | test(/matches_node|match_node|_node_answer|node_silence|wh
 | test(=e2e::concurrent_cold_starts_spawn_one_daemon) | test(=e2e::stale_socket_and_dead_lock_are_recovered)
 | test(=e2e::cold_start_denies_and_stays_resident) | test(=e2e::older_client_does_not_restart_newer_daemon)
 | test(/^transcript_scan_peak::/) | test(/^lane_waste::a_depth_limited_whole_disk_search/)
-| test(=task_reader_open_set::the_consumers_of_the_task_reader_never_decide_less_than_the_base))
+| test(=task_reader_open_set::the_consumers_of_the_task_reader_never_decide_less_than_the_base)
+| test(=deploy_install_e2e::native_rollback_restores_the_real_release_and_validates_without_doctor)
+| test(=deploy_install_e2e::legacy_live_rollback_installs_a_tree_without_the_release_check_file)
+| test(=deploy_install_e2e::legacy_live_rollback_preserves_the_real_old_operator_bundle))
 '''
 
 # #723: retry only these observed timing/memory failures; repeatable failures still fail.
@@ -196,6 +201,8 @@ slow-timeout = { period = "300s", terminate-after = 24 }
 # and over 900 s on the 3-core macOS one, the memory soak 710 s locally; operator_parity::phase_agrees_with_node is 13 states x every
 # phase verb, each run in Node and the engine: 47 s on a 16-core Mac, over the 300 s cut on the 4-core Linux nightly runner, #144); every other test keeps the 180 s default above.
 [test-groups]
+# Historical release fixture builds are independent in nextest processes; serialize their cold builds.
+historical-build = { max-threads = 1 }
 heavy-sweeps = { max-threads = 3 }
 # Long soaks that measure the machine: one at a time, outside the default run.
 soak = { max-threads = 1 }
@@ -241,3 +248,14 @@ slow-timeout = { period = "300s", terminate-after = 6 }
 [[profile.default.overrides]]
 filter = 'test(/parity/) | (binary(it) & test(/^(stop_parity|mesh_group_union|mesh_read_primary_hops|mesh_shipped_commands_never_unable|dssup_recon|dssup_recon_s7|dssup_recon_s8|dssup_recon_w4b)::/)) | test(/^(devswarm_parent_inbox_parity|devswarm_child_turn_parity)::/)'
 slow-timeout = { period = "60s", terminate-after = 5 }
+
+# Real v0.308.0 rollback fixtures build an archived engine on a cold CI runner.
+# The quick pack excludes these three; full runs retain their assertions and allow the cold build to finish.
+[[profile.default.overrides]]
+filter = '''
+test(=deploy_install_e2e::native_rollback_restores_the_real_release_and_validates_without_doctor)
+| test(=deploy_install_e2e::legacy_live_rollback_installs_a_tree_without_the_release_check_file)
+| test(=deploy_install_e2e::legacy_live_rollback_preserves_the_real_old_operator_bundle)
+'''
+test-group = "historical-build"
+slow-timeout = { period = "300s", terminate-after = 6 }

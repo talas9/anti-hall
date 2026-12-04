@@ -241,27 +241,136 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
     std::fs::set_permissions(dst, std::fs::metadata(src)?.permissions())
 }
 
+/// Overlay owner configuration into a fresh release tree. Absent paths belong to the fresh release.
+fn overlay_owner(from: &Path, to: &Path, staging: &Path, owner_root: &Path) -> std::io::Result<()> {
+    if let Ok(rel) = from.strip_prefix(owner_root)
+        && super::routine::unchanged_default(owner_root, rel)
+    {
+        return Ok(());
+    }
+    let source = match std::fs::symlink_metadata(from) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if !to.starts_with(staging) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, to.display().to_string()));
+    }
+    // A release symlink in an ancestor must never redirect owner configuration writes outside the fresh tree.
+    for parent in to.parent().into_iter().flat_map(Path::ancestors).take_while(|p| p.starts_with(staging)) {
+        match std::fs::symlink_metadata(parent) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, parent.display().to_string()));
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    if let Ok(dest) = std::fs::symlink_metadata(to)
+        && (dest.file_type().is_symlink() || source.file_type().is_symlink() || dest.is_dir() != source.is_dir())
+    {
+        if dest.is_dir() {
+            std::fs::remove_dir_all(to)?;
+        } else {
+            std::fs::remove_file(to)?;
+        }
+    }
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if source.file_type().is_symlink() {
+        std::os::unix::fs::symlink(std::fs::read_link(from)?, to)?;
+    } else if source.is_dir() {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            overlay_owner(&entry.path(), &to.join(entry.file_name()), staging, owner_root)?;
+        }
+    } else {
+        std::fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
+/// Keep all owner data when replacing a cache tree, including unknown top-level paths and configured exclusions.
+fn overlay_owner_tree(root: &Path, staging: &Path) -> std::io::Result<()> {
+    fn walk(root: &Path, path: &Path, staging: &Path) -> std::io::Result<()> {
+        let rel = path.strip_prefix(root).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+        if super::routine::owner_data(root, rel) {
+            return overlay_owner(path, &staging.join(rel), staging, root);
+        }
+        if std::fs::symlink_metadata(path)?.is_dir() {
+            for entry in std::fs::read_dir(path)? {
+                walk(root, &entry?.path(), staging)?;
+            }
+        }
+        Ok(())
+    }
+    for entry in std::fs::read_dir(root)? {
+        walk(root, &entry?.path(), staging)?;
+    }
+    Ok(())
+}
+
 /// Copy the plugin into `cache/<version>/` only when the cache root exists and that directory does not; never beside or over
 /// another. Returns whether it copied, and why.
-fn sync_cache(paths: &Paths, version: Option<&str>) -> (bool, String) {
-    let Some(v) = version.filter(|v| !v.is_empty()) else { return (false, t("update_msg.cache_no_target").into()) };
+fn sync_cache(paths: &Paths, version: Option<&str>, home: &str) -> Result<(bool, String), String> {
+    let Some(v) = version.filter(|v| !v.is_empty()) else { return Ok((false, t("update_msg.cache_no_target").into())) };
     if v != basename(v) || v.contains('/') || v.contains('\\') || v.contains("..") {
-        return (false, t("update_msg.cache_unsafe").into());
+        return Err(t("update_msg.cache_unsafe").into());
     }
     if !std::fs::metadata(&paths.cache_root).is_ok_and(|m| m.is_dir()) {
-        return (false, t("update_msg.cache_no_root").into());
+        return Ok((false, t("update_msg.cache_no_root").into()));
     }
-    let target = join(&paths.cache_root, v);
-    if std::fs::metadata(&target).is_ok() {
-        return (false, defaults::render("update_msg.cache_has", &[("version", &v)]));
+    let target = Path::new(&paths.cache_root).join(v);
+    let source = Path::new(&paths.plugin_src);
+    if !source.is_dir() {
+        return Ok((false, t("update_msg.cache_no_src").into()));
     }
-    if !std::fs::metadata(&paths.plugin_src).is_ok_and(|m| m.is_dir()) {
-        return (false, t("update_msg.cache_no_src").into());
+    let replacing = target.exists();
+    if replacing && super::routine::verify_tree(source, &target).is_empty() {
+        return Ok((false, defaults::render("update_msg.cache_has", &[("version", &v)])));
     }
-    match copy_dir(Path::new(&paths.plugin_src), Path::new(&target)) {
-        Ok(()) => (true, defaults::render("update_msg.cache_copied", &[("version", &v)])),
-        Err(e) => (false, defaults::render("update_msg.cache_failed", &[("error", &e)])),
+    // Publish a complete verified tree with one rename. A partial copy can never be selected by the harness.
+    let staging = target.with_file_name(format!("{v}{}{}", t("routine.stage_infix"), std::process::id()));
+    let install = || -> Result<(), String> {
+        copy_dir(source, &staging).map_err(|e| defaults::render("update_msg.cache_failed", &[("error", &e)]))?;
+        if replacing {
+            overlay_owner_tree(&target, &staging).map_err(|e| defaults::render("update_msg.cache_failed", &[("error", &e)]))?;
+        }
+        let problems = super::routine::verify_tree(source, &staging);
+        if !problems.is_empty() {
+            return Err(problems.join("\n"));
+        }
+        let engine = std::env::current_exe().map_err(|e| e.to_string())?;
+        let args: Vec<String> =
+            defaults::list("routine.doctor_args").iter().map(|a| a.replace(t("routine.root_token"), &staging.display().to_string())).collect();
+        let envs =
+            vec![(defaults::env_name("home").to_string(), home.to_string()), (defaults::env_name("plugin_root").to_string(), staging.display().to_string())];
+        let doctor = run_child(&engine.to_string_lossy(), &args, None, &envs, defaults::secs("routine.doctor_timeout_s"));
+        if doctor.status != Some(0) {
+            return Err(defaults::render("routine.problem_doctor", &[("root", &staging.display()), ("out", &format!("{}{}", doctor.stdout, doctor.reason))]));
+        }
+        let backup = staging.with_extension(t("routine.added_dir"));
+        if replacing {
+            if backup.exists() {
+                return Err(defaults::render("update_msg.cache_failed", &[("error", &backup.display())]));
+            }
+            std::fs::rename(&target, &backup).map_err(|e| defaults::render("update_msg.cache_failed", &[("error", &e)]))?;
+        }
+        if let Err(e) = std::fs::rename(&staging, &target) {
+            if replacing {
+                std::fs::rename(&backup, &target).map_err(|restore| defaults::render("update_msg.cache_failed", &[("error", &format!("{e}; {restore}"))]))?;
+            }
+            return Err(defaults::render("update_msg.cache_failed", &[("error", &e)]));
+        }
+        Ok(())
+    };
+    if let Err(e) = install() {
+        crate::discard::harmless(std::fs::remove_dir_all(&staging)); // keep: this run's unpublished staging tree
+        return Err(e);
     }
+    Ok((true, defaults::render("update_msg.cache_copied", &[("version", &v)])))
 }
 
 // ---- child processes --------------------------------------------------------------------------------------------------------
@@ -571,7 +680,10 @@ fn run_core(rx: &Rx, env: &Env, home: &str, paths: &Paths, skip_pull: bool) -> C
         }
     }
     let latest = version_from_marketplace(rx, &paths.plugin_json).or_else(|| installed.clone().filter(|v| is_semver(rx, v)));
-    let (synced, _) = sync_cache(paths, latest.as_deref());
+    let (synced, _) = match sync_cache(paths, latest.as_deref(), home) {
+        Ok(result) => result,
+        Err(reason) => return early(&installed, reason, true),
+    };
     let stages = super::postpull::run(&super::postpull::Run {
         env,
         home,
@@ -810,7 +922,7 @@ fn go(p: &Parsed) -> Result<i32, String> {
     let status = assemble(&core);
     if post_pull_only {
         out(&format!("{}\n", stringify(&obj(vec![("status", status)]))))?;
-        return Ok(0);
+        return Ok(i32::from(core.stop));
     }
     out(&format!("{}\n", render_human(&rx, &status, &core.changelog)))?;
     Ok(i32::from(core.stop))
@@ -819,6 +931,100 @@ fn go(p: &Parsed) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owner_overlay_preserves_links_and_replaces_destination_links_without_following_them() {
+        let lab = crate::testtmp::path(format!("ah-cache-links-{}", std::process::id()));
+        let (owner, staging, outside) = (lab.join("owner"), lab.join("staging"), lab.join("outside"));
+        for path in [&owner, &staging, &outside] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        std::fs::write(outside.join("config.toml"), "outside sentinel").unwrap();
+        std::fs::write(owner.join("config.toml"), "owner settings").unwrap();
+        std::os::unix::fs::symlink("missing-owner-target", owner.join("local-link.toml")).unwrap();
+        std::os::unix::fs::symlink(&outside, staging.join("defaults")).unwrap();
+        overlay_owner(&owner, &staging.join("defaults"), &staging, &owner).unwrap();
+        assert!(!std::fs::symlink_metadata(staging.join("defaults")).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(staging.join("defaults/config.toml")).unwrap(), "owner settings");
+        assert_eq!(std::fs::read_link(staging.join("defaults/local-link.toml")).unwrap(), PathBuf::from("missing-owner-target"));
+        assert_eq!(std::fs::read_to_string(outside.join("config.toml")).unwrap(), "outside sentinel");
+        std::os::unix::fs::symlink(outside.join("config.toml"), staging.join("file.toml")).unwrap();
+        overlay_owner(&owner.join("config.toml"), &staging.join("file.toml"), &staging, &owner).unwrap();
+        assert_eq!(std::fs::read_to_string(staging.join("file.toml")).unwrap(), "owner settings");
+        assert_eq!(std::fs::read_to_string(outside.join("config.toml")).unwrap(), "outside sentinel");
+        std::os::unix::fs::symlink(&outside, staging.join("redirect")).unwrap();
+        assert!(overlay_owner(&owner.join("config.toml"), &staging.join("redirect/config.toml"), &staging, &owner).is_err());
+        assert_eq!(std::fs::read_to_string(outside.join("config.toml")).unwrap(), "outside sentinel");
+    }
+
+    #[test]
+    fn fresh_cache_preserves_unknown_owner_data_and_upgrades_untouched_defaults() {
+        let lab = crate::testtmp::path(format!("ah-cache-owner-tree-{}", std::process::id()));
+        let (owner, staging) = (lab.join("owner"), lab.join("staging"));
+        for dir in [
+            owner.join("engine/logic/lib/node_modules"),
+            owner.join("engine/defaults"),
+            owner.join("engine/defaults.pristine"),
+            staging.join("engine/defaults"),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        for (path, text) in [
+            ("local.txt", "owner data"),
+            ("engine/logic/lib/node_modules/local.js", "private dependency"),
+            ("engine/logic/lib/local.js.bak", "owner backup"),
+            ("engine/logic/lib/dropped.js", "dropped release"),
+            ("engine/defaults/untouched.toml", "old default"),
+            ("engine/defaults.pristine/untouched.toml", "old default"),
+            ("engine/defaults/edited.toml", "owner edit"),
+        ] {
+            std::fs::write(owner.join(path), text).unwrap();
+        }
+        std::fs::write(staging.join("engine/defaults/untouched.toml"), "new default").unwrap();
+        overlay_owner_tree(&owner, &staging).unwrap();
+        for (path, text) in [
+            ("local.txt", "owner data"),
+            ("engine/logic/lib/node_modules/local.js", "private dependency"),
+            ("engine/logic/lib/local.js.bak", "owner backup"),
+            ("engine/defaults/edited.toml", "owner edit"),
+            ("engine/defaults/untouched.toml", "new default"),
+        ] {
+            assert_eq!(std::fs::read_to_string(staging.join(path)).unwrap(), text);
+        }
+        assert!(!staging.join("engine/logic/lib/dropped.js").exists());
+        assert!(!staging.join("engine/defaults.pristine/untouched.toml").exists());
+    }
+
+    #[test]
+    fn cache_verification_failure_leaves_previous_tree_and_owner_edits_intact() {
+        let lab = crate::testtmp::path(format!("ah-cache-rollback-{}", std::process::id()));
+        let (source, cache, home) = (lab.join("source"), lab.join("cache"), lab.join("home"));
+        let target = cache.join("0.1.0");
+        for dir in [source.join("engine/logic/lib"), target.join("engine/logic/lib"), target.join("engine/defaults"), home.clone()] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(source.join("engine/logic/lib/new.js"), "new release").unwrap();
+        std::fs::write(target.join("engine/logic/lib/dropped.js"), "previous release").unwrap();
+        std::fs::write(target.join("engine/defaults/owner.toml"), "owner edit").unwrap();
+        let paths = Paths {
+            marketplace: String::new(),
+            override_ignored: String::new(),
+            cache_root: cache.display().to_string(),
+            installed_json: String::new(),
+            settings_json: String::new(),
+            plugin_json: String::new(),
+            loaded_plugin_json: String::new(),
+            changelog: String::new(),
+            plugin_src: source.display().to_string(),
+        };
+        // This unit-test binary rejects the doctor's arguments, exercising the failed-candidate path before publication.
+        let result = sync_cache(&paths, Some("0.1.0"), home.to_str().unwrap());
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(std::fs::read_to_string(target.join("engine/logic/lib/dropped.js")).unwrap(), "previous release");
+        assert_eq!(std::fs::read_to_string(target.join("engine/defaults/owner.toml")).unwrap(), "owner edit");
+        assert!(!target.join("engine/logic/lib/new.js").exists());
+        assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1, "unpublished staging tree was retired");
+    }
 
     /// #216: the registry version is the ENABLED install's, not the `anti-hall@anti-hall` pin's. A scratch home only.
     #[test]

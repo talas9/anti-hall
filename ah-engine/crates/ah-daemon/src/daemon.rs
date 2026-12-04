@@ -1337,7 +1337,8 @@ fn dispatch(body: &str, sh: &Shared, cfg: &Config) -> Reply {
     let (tool, command) = crate::delivery::call_fields(&p);
     let reply = p.get("last_assistant_message").and_then(|v| v.as_str()).unwrap_or("");
     crate::delivery::observe_full(&sh.telemetry, session, &meta.event, tool, command, reply);
-    let answers = crate::dispatch::native::evaluate(&meta, &p, &over, &observe);
+    let answers =
+        crate::harness::lookup_cache::with_hook(p.get("cwd").and_then(|v| v.as_str()), || crate::dispatch::native::evaluate(&meta, &p, &over, &observe));
     if tripped.get() {
         record_budget_trip(sh, &phash, defaults::text("msg.log_budget"));
     }
@@ -3250,6 +3251,45 @@ mod tests {
         let rs = RuleSet::parse(r#"{"version":1,"rules":[{"pattern":"BAD","action":"deny","message":"no"}]}"#).unwrap();
         Shared::new(Config::from_env(), "0.1.0", rs, "/nonexistent/rules.json".into())
     }
+    #[test]
+    fn codex_hook_shares_one_workspace_lookup_between_script_checks() {
+        if !crate::harness_fixture::activate_orca_with_workspace_lookup() {
+            return;
+        }
+        let root = defaults::root().unwrap();
+        let home = crate::testtmp::path("hook-lookup-home");
+        std::fs::create_dir_all(&home).unwrap();
+        let meta = serde_json::json!({
+            "host":"codex", "event":"SessionStart", "root":root,
+            "env":{"HOME":home, "ORCA_AGENT_SESSION_ID":"lookup-test"},
+            "only":["verify-first-orch","devswarm-child-role"]
+        });
+        let payload = serde_json::json!({"cwd":home,"session_id":"hook-counter","hook_event_name":"SessionStart"});
+        let file = crate::bootstrap::state_dir().unwrap().join(defaults::text("harness.events_file"));
+        let count = || {
+            std::fs::read_to_string(&file)
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .filter(|v| v["op"] == "self.workspace" && v["caller"] == "lookup" && v["outcome"] == "ok")
+                .count()
+        };
+        let sh = shared();
+        let body = format!("{meta}\n{payload}");
+        let baseline = count();
+        // The old dispatch called evaluate directly. Use the very same payload and check selection.
+        let meta = serde_json::from_value(meta).unwrap();
+        let answers = crate::dispatch::native::evaluate(&meta, &payload, &|_| false, &|_, _, _| {});
+        assert_eq!(answers.len(), 2);
+        let uncached = count();
+        assert_eq!(uncached - baseline, 2);
+        assert!(matches!(dispatch(&body, &sh, &Config::from_env()), Reply::Ok(_)));
+        let cold = count();
+        assert_eq!(cold - uncached, 1);
+        assert!(matches!(dispatch(&body, &sh, &Config::from_env()), Reply::Ok(_)));
+        assert_eq!(count() - cold, 0);
+    }
+
     /// A rules edit that lands while `Shared::reload` reads the files is not stamped as seen: the next check differs and reloads it.
     /// (The stamp used to be taken after the read, so such an edit was marked seen and never loaded.)
     #[test]

@@ -12,6 +12,7 @@ fn shipped() -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
     for f in [
         "engine.toml",
+        "routine.toml",
         "messages.toml",
         "dispatch.toml",
         "doctor.toml",
@@ -57,6 +58,7 @@ fn referenced(src: &str, section: &str) -> BTreeSet<String> {
             let lit = &body[start..j.min(body.len())];
             let prefixes = [
                 "updater.",
+                "routine.",
                 "install.",
                 "rollback.",
                 "msg.updater_",

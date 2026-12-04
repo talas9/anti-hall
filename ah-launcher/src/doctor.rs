@@ -663,6 +663,9 @@ impl Doc<'_> {
 
     // ---- State directory -------------------------------------------------------------------------------------------------------------
     fn state(&mut self) {
+        self.head("head_retired");
+        let summary = crate::util::retained_summary(self.s, &self.eng_dir);
+        self.put(&self.m("row_prefix_info", &[]), summary);
         self.head("head_state");
         let dir = self.eng_dir.clone();
         let d = dir.display().to_string();

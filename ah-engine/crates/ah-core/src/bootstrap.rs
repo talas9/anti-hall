@@ -24,6 +24,8 @@ use std::path::{Path, PathBuf};
 
 /// The defaults directory, relative to the plugin root.
 pub const DEFAULTS_DIR: &str = "engine/defaults";
+/// Generated release verification configuration, outside owner-editable defaults.
+pub const INSTALL_CHECK_FILE: &str = "engine/install-check.toml";
 /// The pristine copy of the shipped defaults, relative to the plugin root: a read-only sibling of [`DEFAULTS_DIR`],
 /// byte-identical to it as shipped (a test keeps them equal), the last layer the loader falls back to before Node.
 pub const PRISTINE_DIR: &str = "engine/defaults.pristine";

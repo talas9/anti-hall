@@ -751,6 +751,10 @@ value = [
 doc = "Section heading."
 value = "Engine install"
 
+[doctor_msg.head_retired]
+doc = "Section heading for the read-only retained-file summary."
+value = "Retired files"
+
 [doctor_msg.head_state]
 doc = "Section heading."
 value = "State directory"
@@ -2716,3 +2720,43 @@ value = "bundle entry {path}: size overflow"
 [doctor_msg.pristine_bundle_too_large]
 doc = "The regeneration error for a pristine entry larger than the configured bundle ceiling, including its header."
 value = "bundle entry {path}: exceeds {bytes} bytes"
+
+[doctor.install_check_flag]
+doc = "Run only the release inventory, defaults, library and scripted guard load checks plus a guard handler probe that gate installation."
+value = "--install-check"
+
+[doctor_msg.head_install_scope]
+doc = "Heading for the scoped install check."
+value = "Install integrity"
+
+[doctor_msg.install_inventory_bad]
+doc = "The install check cannot read the release or installed inventory."
+value = "Cannot inventory {root}: {why}"
+
+[doctor_msg.install_missing]
+doc = "A promised release file is absent from the installed tree."
+value = "Missing release file: {path}"
+
+[doctor_msg.install_extra]
+doc = "An owned live tree still contains an unshipped file."
+value = "Unshipped live file: {path}"
+
+[doctor_msg.install_inventory_ok]
+doc = "The installed file inventory matches the release."
+value = "Release inventory matches ({count} files)"
+
+[doctor_msg.install_defaults_ok]
+doc = "The plugin defaults load in the scoped install check."
+value = "Plugin defaults load"
+
+[doctor_msg.install_defaults_bad]
+doc = "The plugin defaults fail to load in the scoped install check."
+value = "Plugin defaults cannot load: {why}"
+
+[doctor_msg.install_script_ok]
+doc = "A library set or scripted guard loaded without invoking its handler."
+value = "Loaded {name}"
+
+[doctor_msg.install_script_bad]
+doc = "A library set or scripted guard failed to load."
+value = "Cannot load {name}: {why}"

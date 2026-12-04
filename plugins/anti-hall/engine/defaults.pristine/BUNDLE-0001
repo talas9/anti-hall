@@ -147,7 +147,7 @@ doc = "The words of the waste block of `ah-engine status`: key (the block's name
 value = { key = "waste", events = "events", tokens = "tokens", total = "total" }
 |AH-END
 |AH-ENTRY-0
-broad_kill.toml	7150	30364cbd83e80cc5823d5ed8841bf157b159b3a68ccc026619ed67f0cfa97142
+broad_kill.toml	8532	977c8d41b587d965640a701c42a627d73d2ddce5187065cebcf8fbe37a47c31f
 # broad-kill-guard (issue #38): PreToolUse on Bash for EVERY agent (main session, workspace child, subagent, Codex). It blocks
 # the kill commands that match processes by name, pattern, port or "everything" (pkill, killall, `kill -9 -1`, `xargs kill`
 # fed by a lookup) because they take down processes the agent does not own (the user's dev servers, other agents' test runs).
@@ -203,19 +203,23 @@ doc = "Commands that run another command with arguments read from standard input
 value = ["xargs"]
 
 [broad_kill.xargs_value_flags]
-doc = "Flags of xargs that take the next word as their value (so it is not the command it runs)."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Flags of xargs that take the next word as their value (so it is not the command it runs)."
 value = ["-I", "-i", "-n", "-L", "-l", "-P", "-d", "-E", "-e", "-s", "-a", "-R", "-S"]
 
 [broad_kill.flag_kill_commands]
 doc = "Commands that kill through a flag: per command, a regular expression (Rust syntax) for the flag word that makes it kill by file, port or image name (fuser -k, taskkill /IM). Blocked."
 value = { fuser = '^-[A-Za-z]*k[A-Za-z]*$', taskkill = '^/[Ii][Mm]$' }
 
+[broad_kill.wrapper_words]
+doc = "Wrapper names recognized by this guard. Their option grammar is shell.wrapper_grammar."
+value = ["sudo", "doas", "env", "nohup", "command", "builtin", "exec", "time", "nice", "ionice", "timeout", "stdbuf", "setsid", "caffeinate"]
+
 [broad_kill.wrappers]
-doc = "Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (sudo pkill, env X=1 killall, nohup pkill)."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Commands that only run the next command: per wrapper, the flags that take the next word as their value. Skipped to find the command that really runs (sudo pkill, env X=1 killall, nohup pkill)."
 value = { sudo = ["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"], doas = ["-u", "-C"], env = ["-u", "-C", "-S"], nohup = [], command = [], builtin = [], exec = ["-a"], time = ["-f", "-o"], nice = ["-n"], ionice = ["-c", "-n", "-p"], timeout = ["-s", "-k"], stdbuf = ["-i", "-o", "-e"], setsid = [], caffeinate = ["-t", "-w"] }
 
 [broad_kill.wrapper_positional]
-doc = "Per wrapper, how many plain words follow its flags before the command (timeout takes a duration)."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: Per wrapper, how many plain words follow its flags before the command (timeout takes a duration)."
 value = { timeout = 1, caffeinate = 0 }
 
 [broad_kill.prefix_words]
@@ -265,9 +269,21 @@ doc = "Characters of the offending command shown in a block message (longer is c
 value = 120
 min = 20
 max = 1000
+
+[broad_kill.msg_what_ambiguous]
+doc = "Block heading when wrapper candidates exceed the configured cap. Placeholder: {cmd}."
+value = "wrapper parse ambiguous: {cmd}"
+
+[broad_kill.msg_why_ambiguous]
+doc = "Why a wrapper parse beyond the configured candidate or depth limit is blocked."
+value = "The wrapper grammar cannot bound every command within its limits."
+
+[broad_kill.msg_instead_ambiguous]
+doc = "The step that clears an ambiguous wrapper parse block."
+value = "use explicit wrapper options and command arguments."
 |AH-END
 |AH-ENTRY-0
-burn.toml	25205	bd95f04b8a7a80bde620c35a5b8ee9fc0265fcba1c692c0bda8fe431fcb7e5f9
+burn.toml	25179	77abc68957db0d92cfc51f7341ee4ab7e7bd0da7dfa2aaf8b6478ab982adcf6e
 # Burn breaker (GH #270): tokens spent versus outcome. The agent tracker (src/agents/signals.rs) counts the tokens an agent spent since its
 # last outcome (a commit, a finished step, a passing check, a new file) inside the waste window. Soft line: warn the agent through its
 # next tool-call context and notify the coordinator's wake feed. Hard line: the `burn-breaker` check (engine/logic/burn-breaker.js,
@@ -441,7 +457,7 @@ value = '''^\s*git(?:\s+-C\s+\S+)*\s+(?:commit|push)\b'''
 
 [burn.msg_why]
 doc = "Why the breaker blocks."
-value = "Tokens spent with nothing to show for them are wasted budget; running agents in parallel is fine."
+value = "Tokens spent with nothing to show are wasted; parallel agents are fine."
 
 [burn.msg_instead]
 doc = "What to do instead: the exact actions that lift the block, with the allowed command forms."
@@ -611,7 +627,7 @@ value = [
 ]
 |AH-END
 |AH-ENTRY-0
-claim_evidence.toml	48725	7cb953cef6eb90547c4e437a077cf23d201c92c33b4e12687af74e0d7ac165f3
+claim_evidence.toml	48725	e91c55722b5b85549027e0f259be12f3fd5dc37131a96c4e2b9fcdf7b4ad74f8
 # Claim-evidence guard (GH #313, part of #307), Stop, Claude, engine-only (no Node twin). One check, two rules, each with its own switch:
 #   1. claim needs evidence: a reply that asserts a completed check or outcome ("tests pass", "verified", "deployed", "is fixed") must be
 #      backed by a tool call of THIS turn that could have produced it; a bare assertion is held once.
@@ -991,7 +1007,7 @@ value = "\"{quote}\" ({claim}) has no matching check run this turn."
 
 [claim_evidence.msg_claim_instead]
 doc = "Rule 1 advice."
-value = "run the check and show its result, or say it was not verified."
+value = "run the check and show the result, or say it was not verified."
 
 [claim_evidence.msg_satisfy]
 doc = "Rule 1 advice when the claim row names a check: says what would satisfy it. Placeholders: {check} (the row's `check` text). The whole advice must stay within 115 characters or the block text moves to a details file."
@@ -1141,7 +1157,7 @@ doc = "The cell separator a table header row must contain."
 value = "|"
 |AH-END
 |AH-ENTRY-0
-codex_handover.toml	36024	eed98a8710be5d82c92514d6050eb5facf728a1959f3e136ce1bba9bdce6d155
+codex_handover.toml	35983	e0b975b1c5497317ffccb20e2e52d6dc048260b6082f1bb260575b78f53976d9
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
 #
@@ -1195,7 +1211,7 @@ value = "Codex binary detected on PATH (per a SessionStart PATH probe)."
 
 [codex_handover.avail_why]
 doc = "Reason line of the availability tip."
-value = "Necessary, not sufficient: it does not prove Codex is authenticated or working, only that a spawn is worth trying. If a Codex spawn returns null, take the Opus or Fable fallback."
+value = "Necessary, not sufficient: it does not prove Codex is authenticated, only that a spawn is worth trying. If a spawn returns null, take the Opus or Fable fallback."
 
 [codex_handover.availability_file]
 doc = "The shared Codex availability and quota file, relative to the home directory."
@@ -1398,7 +1414,7 @@ value = "No session handover found under .anti-hall/handovers/."
 
 [codex_handover.neg_why]
 doc = "Reason line when no handover exists at all."
-value = "If one was written this session, it may be in the wrong location."
+value = "If one was written this session, it may be misplaced."
 
 [codex_handover.not_typed_re]
 doc = "JavaScript source of the harness-injected user entries that are not something the user typed."
@@ -1863,7 +1879,7 @@ value = "a snapshot exists, but no session handover was saved."
 
 [codex_handover.snaponly_why]
 doc = "Reason line when only a snapshot exists."
-value = "It holds git state, a task-list snapshot and the last user messages, which may carry rules the summary dropped. A crash dump, not a handover."
+value = "It holds git state, a task-list snapshot and the last user messages, which may carry dropped rules. A crash dump, not a handover."
 
 [codex_handover.state_dir]
 doc = "The per-user state directory, relative to the home directory."
@@ -2051,7 +2067,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	56240	0b76fbf52eeff660e469da503557622fef03a0d173dd400b235667e199600719
+command.toml	57410	ff5cef118c668f6c05d3c11e13ee85705b66d4baaf39db1c171ab88a9efa96de
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -2088,26 +2104,26 @@ value = [
 ]
 
 [command.sudo_value_flags]
-doc = "sudo options that take a value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: sudo options that take a value."
 value = [
   "-u", "-g", "-p", "-C", "-r", "-t", "-U", "-h", "--user", "--group", "--prompt", "--close-from", "--role", "--type",
   "--other-user", "--host",
 ]
 
 [command.env_value_flags]
-doc = "env options that take a separate value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: env options that take a separate value."
 value = ["-u", "-C", "-S", "-P", "--unset", "--chdir", "--split-string"]
 
 [command.timeout_value_flags]
-doc = "timeout options that take a value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: timeout options that take a value."
 value = ["-s", "--signal", "-k", "--kill-after"]
 
 [command.nice_value_flags]
-doc = "nice options that take a value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: nice options that take a value."
 value = ["-n", "--adjustment"]
 
 [command.taskpolicy_value_flags]
-doc = "taskpolicy options that take a value."
+doc = "Unused compatibility key retained through wrapper grammar PR B. PR C retires it loss-free with retired_keys, shape sub-path checks and doctor reporting of dropped owner values. Previous definition: taskpolicy options that take a value."
 value = ["-c", "-t", "-p"]
 
 [command.shell_verbs]
@@ -2448,6 +2464,10 @@ value = "a sub-agent (spawn_agent)"
 [command.codex_cheap]
 doc = "How the block messages name the cheap worker on Codex."
 value = "a sub-agent (spawn_agent, fast-tier model)"
+
+[command.msg_wrapper_ambiguous]
+doc = "Additional denial text when wrapper-option readings exceed the configured candidate or nesting cap."
+value = " wrapper parse ambiguous."
 
 [command.msg_heavy_what]
 doc = "Heading of the heavy-command block ({kind} and {detail} are the next two texts)."
@@ -2905,7 +2925,7 @@ value = "`{cmd}` consumes the host's message queue."
 
 [command.msg_hostcmd_consuming_why]
 doc = "Why a consuming read is blocked."
-value = "It marks messages read, so the durable inbox loses them."
+value = "It marks messages read, losing them from the durable inbox."
 
 [command.msg_hostcmd_destructive_what]
 doc = "Heading of the destructive block of the host-command guard. {cmd} is the matched verb phrase."

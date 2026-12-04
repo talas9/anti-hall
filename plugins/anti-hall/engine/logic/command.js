@@ -923,18 +923,19 @@ function tokenizeQuoted(segment) {
 }
 // The native scanner (ahHost.shellTokenize) answers; the walk below is the reference it is tested against (scannersReference).
 function tokenizeQuotedRaw(segment) { return ahHost.shellTokenize(segment); }
-function tokenizeQuotedJs(segment) {
+function tokenizeQuotedJs(segment, rawWords) {
   const tokens = [];
-  let cur = []; let q = ''; let any = false;
+  let cur = []; let q = ''; let any = false; let start = 0;
   const str = segment.trim();
   for (let i = 0; i < str.length; i++) {
     const c = str[i];
+    if (!any) start = i;
     if (q) { if (c === q) { q = ''; } else cur.push(c); any = true; continue; }
     if (c === "'" || c === '"') { q = c; any = true; continue; }
-    if (cmdWs(c)) { if (any) { tokens.push(cur.join('')); cur = []; any = false; } continue; }
+    if (cmdWs(c)) { if (any) { tokens.push(rawWords ? str.slice(start, i) : cur.join('')); cur = []; any = false; } continue; }
     cur.push(c); any = true;
   }
-  if (any) tokens.push(cur.join(''));
+  if (any) tokens.push(rawWords ? str.slice(start) : cur.join(''));
   return tokens;
 }
 
@@ -1049,7 +1050,6 @@ function detectHivectlDestructiveRead(command, depth) {
   const d = typeof depth === 'number' ? depth : 0;
   let sawReadMessages = false;
   for (const seg of splitSegments(command)) {
-    const dequoted = dequoteSegment(seg);
     // COMMAND-POSITION ANCHORING: only treat `hivecontrol` as the destructive verb
     // when it is actually THIS segment's command verb (mirrors the heavy path's
     // effectiveVerb discipline — basename + wrapper/assignment skipping), not merely
@@ -1072,9 +1072,12 @@ function detectHivectlDestructiveRead(command, depth) {
     // would need a full shell-expansion simulation, which is out of scope: this
     // guard prevents ACCIDENTAL and quote-obfuscated destructive reads, not a
     // determined shell-expansion bypass. Tests document these as knowingly-allowed.
-    if (T.devswarmVerbs.has(effectiveVerb(dequoted)) && !hivectlSegmentHasHelpFlag(seg)) {
-      if (T.hcMonitor.test(dequoted)) return 'monitor';
-      if (T.hcReadMessages.test(dequoted)) sawReadMessages = true;
+    for (const candidate of commandCandidateSegments(seg)) {
+      const dequoted = dequoteSegment(candidate);
+      if (T.devswarmVerbs.has(effectiveVerb(dequoted)) && !hivectlSegmentHasHelpFlag(candidate)) {
+        if (T.hcMonitor.test(dequoted)) return 'monitor';
+        if (T.hcReadMessages.test(dequoted)) sawReadMessages = true;
+      }
     }
     if (d < T.maxDepth) {
       const payload = extractShellCPayload(seg);
@@ -1086,6 +1089,12 @@ function detectHivectlDestructiveRead(command, depth) {
       const evalPayload = extractEvalPayload(seg);
       if (evalPayload) {
         const inner = detectHivectlDestructiveRead(evalPayload, d + 1);
+        if (inner === 'monitor') return 'monitor';
+        if (inner === 'read-messages') sawReadMessages = true;
+      }
+      const splitPayload = extractEnvSplitPayload(seg);
+      if (splitPayload) {
+        const inner = detectHivectlDestructiveRead(splitPayload, d + 1);
         if (inner === 'monitor') return 'monitor';
         if (inner === 'read-messages') sawReadMessages = true;
       }
@@ -1130,10 +1139,12 @@ function detectHivectlMessageSend(command, depth) {
   if (typeof command !== 'string' || !command.trim()) return null;
   const d = typeof depth === 'number' ? depth : 0;
   for (const seg of splitSegments(command)) {
-    const dequoted = dequoteSegment(seg);
-    if (T.devswarmVerbs.has(effectiveVerb(dequoted)) && !hivectlSegmentHasHelpFlag(seg)) {
-      if (T.hcMessageChild.test(dequoted)) return 'message-child';
-      if (T.hcMessageParent.test(dequoted)) return 'message-parent';
+    for (const candidate of commandCandidateSegments(seg)) {
+      const dequoted = dequoteSegment(candidate);
+      if (T.devswarmVerbs.has(effectiveVerb(dequoted)) && !hivectlSegmentHasHelpFlag(candidate)) {
+        if (T.hcMessageChild.test(dequoted)) return 'message-child';
+        if (T.hcMessageParent.test(dequoted)) return 'message-parent';
+      }
     }
     if (d < T.maxDepth) {
       const payload = extractShellCPayload(seg);
@@ -1144,6 +1155,11 @@ function detectHivectlMessageSend(command, depth) {
       const evalPayload = extractEvalPayload(seg);
       if (evalPayload) {
         const inner = detectHivectlMessageSend(evalPayload, d + 1);
+        if (inner) return inner;
+      }
+      const splitPayload = extractEnvSplitPayload(seg);
+      if (splitPayload) {
+        const inner = detectHivectlMessageSend(splitPayload, d + 1);
         if (inner) return inner;
       }
     }
@@ -1205,19 +1221,22 @@ function detectHostCommandGuard(command, rules, depth) {
   const safe = list('consuming_read_safe_flags'), valueFlags = list('value_flags');
   let found = null;
   for (const seg of splitSegments(command)) {
-    const dequoted = dequoteSegment(seg);
-    if (cli.indexOf(effectiveVerb(dequoted)) >= 0) {
-      const all = tokenizeQuoted(seg);
-      const toks = all.slice(effectiveVerbIndex(all) + 1);
-      if (hostGuardHasFlag(toks, '--help', valueFlags) || hostGuardHasFlag(toks, '-h', valueFlags)) continue;
-      for (const kind of ['destructive', 'focus_steal', 'consuming_read']) {
-        for (const entry of list(kind)) {
-          const m = hostGuardSplit(entry);
-          if (!m.flags.length && !m.pos.length) continue;
-          if (m.pos.length && !hostGuardPhrase(toks, m.pos, valueFlags)) continue;
-          if (!m.flags.every((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
-          if (kind === 'consuming_read' && !m.flags.length && safe.some((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
-          return { kind, entry, flagged: m.flags.length > 0 };
+    const all = tokenizeQuoted(seg);
+    const parsed = effectiveVerbCandidates(all);
+    if (parsed.overflow) return { kind: 'destructive', entry: '', flagged: true };
+    for (const cand of parsed.cands) {
+      if (cand.idx < all.length && cli.indexOf(basename(all[cand.idx]).toLowerCase()) >= 0) {
+        const toks = all.slice(cand.idx + 1);
+        if (hostGuardHasFlag(toks, '--help', valueFlags) || hostGuardHasFlag(toks, '-h', valueFlags)) continue;
+        for (const kind of ['destructive', 'focus_steal', 'consuming_read']) {
+          for (const entry of list(kind)) {
+            const m = hostGuardSplit(entry);
+            if (!m.flags.length && !m.pos.length) continue;
+            if (m.pos.length && !hostGuardPhrase(toks, m.pos, valueFlags)) continue;
+            if (!m.flags.every((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
+            if (kind === 'consuming_read' && !m.flags.length && safe.some((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
+            return { kind, entry, flagged: m.flags.length > 0 };
+          }
         }
       }
     }
@@ -1234,8 +1253,8 @@ function detectHostCommandGuard(command, rules, depth) {
 }
 // Test entry (engine conformance rows, host_seat.rs): wrapperOptionEnd on each row; `grammar`/`max`/`maxDepth` replace the shipped table for the call. No guard calls it.
 function wrapperGrammarCases(args) {
-  if (args.grammar) wgCache = { gen: ah.cfgGen(), g: { rows: new Map(Object.keys(args.grammar).map((n) => [n, args.grammar[n]])), max: args.max, maxDepth: args.maxDepth } };
-  try { return args.rows.map((r) => wrapperOptionEnd(r.words, r.i, r.raws)); } finally { wgCache = { gen: -1, g: null }; }
+  if (args.grammar) wgCache = { gen: ah.cfgGen(), g: { splitAppend: args.splitAppend || ah.cfg('shell.wrapper_split_append'), rows: new Map(Object.keys(args.grammar).map((n) => [n, args.grammar[n]])), max: args.max, maxDepth: args.maxDepth } };
+  try { return args.rows.map((r) => wrapperOptionEnd(r.words, r.i, r.raws, r.wrappers, r.prefixes, r.stopAtSplit, r.denyOptional)); } finally { wgCache = { gen: -1, g: null }; }
 }
 function hostGuardCases(args) { cmdTables(); return args.cmds.map((c) => detectHostCommandGuard(c, args.rules)); }
 
@@ -1601,68 +1620,35 @@ function effectiveVerb(segment) {
   return cmdMemo('verb:' + segment, function () { return effectiveVerbRaw(segment); });
 }
 function effectiveVerbRaw(segment) {
-  const tokens = segment.trim().split(RX28).filter(Boolean);
+  const tokens = tokenizeQuoted(segment);
   const idx = effectiveVerbIndex(tokens);
-  if (idx >= tokens.length) return '';
-  // Strip Windows/Unix path separators on the verb (/usr/bin/npm, \git -> npm/git).
-  return basename(tokens[idx]).toLowerCase();
+  return idx < tokens.length ? basename(tokens[idx]).toLowerCase() : '';
 }
-// The index in `tokens` of the verb effectiveVerb names (tokens.length when there is none).
+function effectiveVerbCandidates(tokens, raws) {
+  const parsed = wrapperCommands(tokens, 0, Array.from(T.wrappers), null, raws, true);
+  if (parsed.overflow && S) S.wrapperOverflow = true;
+  return parsed;
+}
+// Callers that need one verb use the first reading. Deny classifiers walk every reading below.
 function effectiveVerbIndex(tokens) {
-  let idx = 0;
-  // Skip leading VAR=value assignments (FOO=1 docker build .).
-  while (idx < tokens.length && RX29.test(tokens[idx])) idx++;
-  // Skip wrapper words; for env/timeout/nice, skip their leading operands too so
-  // the wrapped verb is found (e.g. `timeout 5 npm test` -> npm).
-  while (idx < tokens.length) {
-    const word = basename(tokens[idx]).toLowerCase();
-    if (!T.wrappers.has(word)) break;
-    idx++;
-    if (word === 'sudo') {
-      // sudo [-flags [value]] command...   Skip option flags so
-      // `sudo -u deploy npm install` resolves to `npm`, not `-u`.
-      const SUDO_VAL = new Set(['-u', '-g', '-p', '-C', '-r', '-t', '-U', '-h',
-        '--user', '--group', '--prompt', '--close-from', '--role', '--type',
-        '--other-user', '--host']);
-      while (idx < tokens.length && tokens[idx].startsWith('-')) {
-        const f = tokens[idx]; idx++;
-        if (f === '--') break;
-        if (SUDO_VAL.has(f) && idx < tokens.length && !tokens[idx].startsWith('-')) idx++;
-      }
-    } else if (word === 'env') {
-      while (idx < tokens.length &&
-             (RX29.test(tokens[idx]) || tokens[idx].startsWith('-'))) {
-        const f = tokens[idx]; idx++;
-        if (f === '--') break;
-        if (T.envValue.has(f) && idx < tokens.length) idx++;
-      }
-    } else if (word === 'timeout') {
-      while (idx < tokens.length && tokens[idx].startsWith('-')) {
-        const f = tokens[idx]; idx++;
-        if ((f === '-s' || f === '--signal' || f === '-k' || f === '--kill-after') &&
-            idx < tokens.length && !tokens[idx].startsWith('-')) idx++;
-      }
-      if (idx < tokens.length) idx++; // DURATION operand
-    } else if (word === 'nice') {
-      while (idx < tokens.length && tokens[idx].startsWith('-')) {
-        const f = tokens[idx]; idx++;
-        if ((f === '-n' || f === '--adjustment') &&
-            idx < tokens.length && !tokens[idx].startsWith('-')) idx++;
-      }
-    } else if (word === 'taskpolicy') {
-      // taskpolicy [-c class] [-b|-B] [-t class] [-p pid] ... command. Skip
-      // option flags, consuming a separated value for -c/-t (the class arg).
-      while (idx < tokens.length && tokens[idx].startsWith('-')) {
-        const f = tokens[idx]; idx++;
-        if ((f === '-c' || f === '-t' || f === '-p') &&
-            idx < tokens.length && !tokens[idx].startsWith('-')) idx++;
-      }
-    } else if (word === 'xargs') {
-      // xargs options: the shared model (git.xargs_*) finds where the wrapped command starts.
-      idx += xargsOptionEnd(tokens.slice(idx), xargsModel()).idx;
-    }
-  }
-  return idx;
+  const parsed = effectiveVerbCandidates(tokens);
+  return parsed.cands.length ? parsed.cands[0].idx : tokens.length;
+}
+// Preserve each shell word as written so candidate suffixes keep quoted arguments as data.
+function commandWrapperWords(segment) {
+  return { words: tokenizeQuoted(segment), raws: tokenizeQuotedJs(segment, true) };
+}
+function commandWrapperCandidates(segment) {
+  return cmdMemo('wrap:' + segment, function () {
+    const t = commandWrapperWords(segment);
+    return { parsed: effectiveVerbCandidates(t.words, t.raws), tokens: t };
+  });
+}
+
+// Each possible command retains the raw spelling of its argv, including quoted data.
+function commandCandidateSegments(segment) {
+  const wrapped = commandWrapperCandidates(segment.replace(T.controlPrefix, ''));
+  return wrapped.parsed.cands.map(function (cand) { return wrapped.tokens.raws.slice(cand.idx).join(' '); }).filter(Boolean);
 }
 
 // Neutralize the CONTENTS of single- and double-quoted string literals in a
@@ -1805,7 +1791,7 @@ function gitSubcommandIndex(tokens, gitIdx) {
 function isSafeGitPull(segment) {
   if (effectiveVerb(segment) !== 'git') return false;
   const tokens = tokenizeQuoted(segment);
-  const gitIdx = tokens.findIndex((t) => basename(t).toLowerCase() === 'git');
+  const gitIdx = effectiveVerbIndex(tokens);
   if (gitIdx === -1) return false;
   const subIdx = gitSubcommandIndex(tokens, gitIdx);
   if (subIdx === -1 || (tokens[subIdx] || '').toLowerCase() !== 'pull') return false;
@@ -1833,7 +1819,7 @@ function isSafeGitPull(segment) {
 function isSafeGitFetch(segment) {
   if (effectiveVerb(segment) !== 'git') return false;
   const tokens = tokenizeQuoted(segment);
-  const gitIdx = tokens.findIndex((t) => basename(t).toLowerCase() === 'git');
+  const gitIdx = effectiveVerbIndex(tokens);
   if (gitIdx === -1) return false;
   const subIdx = gitSubcommandIndex(tokens, gitIdx);
   if (subIdx === -1 || (tokens[subIdx] || '').toLowerCase() !== 'fetch') return false;
@@ -1863,7 +1849,7 @@ function isSafeGitFetch(segment) {
 function isHeavyGitSegment(segment) {
   if (effectiveVerb(segment) !== 'git') return false;
   const tokens = tokenizeQuoted(segment);
-  const gitIdx = tokens.findIndex((t) => basename(t).toLowerCase() === 'git');
+  const gitIdx = effectiveVerbIndex(tokens);
   if (gitIdx === -1) return false;
   const subIdx = gitSubcommandIndex(tokens, gitIdx);
   if (subIdx === -1) return false;
@@ -1879,7 +1865,7 @@ function isHeavyGitSegment(segment) {
 function isGitPushSegment(segment) {
   if (effectiveVerb(segment) !== 'git') return false;
   const tokens = tokenizeQuoted(segment);
-  const gitIdx = tokens.findIndex((t) => basename(t).toLowerCase() === 'git');
+  const gitIdx = effectiveVerbIndex(tokens);
   if (gitIdx === -1) return false;
   const subIdx = gitSubcommandIndex(tokens, gitIdx);
   return subIdx !== -1 && T.classifyPushSubs.has(tokens[subIdx].toLowerCase());
@@ -1891,7 +1877,7 @@ function isGitPushSegment(segment) {
 function isGitPullFetchSegment(segment) {
   if (effectiveVerb(segment) !== 'git') return false;
   const tokens = tokenizeQuoted(segment);
-  const gitIdx = tokens.findIndex((t) => basename(t).toLowerCase() === 'git');
+  const gitIdx = effectiveVerbIndex(tokens);
   if (gitIdx === -1) return false;
   const subIdx = gitSubcommandIndex(tokens, gitIdx);
   const sub = subIdx === -1 ? '' : tokens[subIdx].toLowerCase();
@@ -1941,7 +1927,7 @@ function isSafeSqliteReadonly(segment, wholeCommand) {
   if (RX31.test(neutralizeQuotedContents(segment))) return false;
   if (isPipedIntoSegment(wholeCommand, segment)) return false;
   const tokens = tokenizeQuoted(segment);
-  const verbIdx = tokens.findIndex((t) => basename(t).toLowerCase() === 'sqlite3');
+  const verbIdx = effectiveVerbIndex(tokens);
   if (verbIdx === -1) return false;
   let readonlyIdx = -1;
   let dbPathIdx = -1;
@@ -2221,7 +2207,7 @@ function isConfiguredReadOnlyRemote(segment) {
 function isHeavyGhSegment(segment, command, strict) {
   if (effectiveVerb(segment) !== 'gh') return false;
   const tokens = tokenizeQuoted(segment);
-  const ghIdx = tokens.findIndex((t) => basename(t).toLowerCase() === 'gh');
+  const ghIdx = effectiveVerbIndex(tokens);
   if (ghIdx === -1) return false;
   const path = remoteWords(tokens, ghIdx);
   const group = path[0] || '';
@@ -2303,16 +2289,38 @@ function isChildGitSyncChain(command) {
   if (!segs.length) return false;
   let sawSync = false;
   for (const seg of segs) {
-    const verb = effectiveVerb(seg);
-    if (verb === 'cd') continue;
-    if (verb !== 'git') return false;
-    if (isGitPushSegment(seg) || isGitPullFetchSegment(seg)) { sawSync = true; continue; }
-    if (isHeavySegment(seg, command)) return false;
+    const wrapped = commandWrapperCandidates(seg);
+    if (wrapped.parsed.overflow || !wrapped.parsed.cands.length) return false;
+    for (const cand of wrapped.parsed.cands) {
+      if (cand.splits.length || cand.idx >= wrapped.tokens.words.length) return false;
+      const suffix = wrapped.tokens.raws.slice(cand.idx).join(' ');
+      const verb = basename(wrapped.tokens.words[cand.idx]).toLowerCase();
+      if (verb === 'cd') continue;
+      if (verb !== 'git') return false;
+      if (isGitPushSegment(suffix) || isGitPullFetchSegment(suffix)) { sawSync = true; continue; }
+      if (isHeavySegmentRaw(suffix, command)) return false;
+    }
   }
   return sawSync;
 }
+function commandWrappersCertain(command) {
+  if (S && S.wrapperOverflow) return false;
+  return splitSegments(command).every(function (seg) {
+    const parsed = commandWrapperCandidates(seg.replace(T.controlPrefix, '')).parsed;
+    return !parsed.overflow && parsed.cands.length <= 1;
+  });
+}
 
 function isHeavySegment(segment, command) {
+  const wrapped = commandWrapperCandidates(segment.replace(T.controlPrefix, ''));
+  if (wrapped.parsed.overflow) return true;
+  if (wrapped.parsed.cands.length <= 1) return isHeavySegmentRaw(segment, command);
+  return wrapped.parsed.cands.some(function (cand) {
+    const suffix = wrapped.tokens.raws.slice(cand.idx).join(' ');
+    return suffix !== '' && isHeavySegmentRaw(suffix, command);
+  });
+}
+function isHeavySegmentRaw(segment, command) {
   segment = segment.replace(T.controlPrefix, '');
   const unwrapped = segment.replace(T.timeoutPrefix, '');
   if (isConfiguredReadOnlyRemote(segment)) return false;
@@ -2376,45 +2384,33 @@ function extractShellCPayload(segment) {
   return cmdMemo('shc:' + segment, function () { return extractShellCPayloadRaw(segment); });
 }
 function extractShellCPayloadRaw(segment) {
-  const verb = effectiveVerb(segment);
-  if (!verb || !T.shellVerbs.has(verb)) return '';
-  // Tokenize respecting quotes so the payload (which contains spaces) stays whole.
-  const tokens = tokenizeQuoted(segment);
-  // Find the -c flag; the NEXT token is the command payload.
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i];
-    if (t === '-c' || t === '--command') {
-      return i + 1 < tokens.length ? tokens[i + 1] : '';
-    }
-    // Bundled short flags like -lc / -xc also carry a payload in the next token.
-    if (RX53.test(t)) {
-      return i + 1 < tokens.length ? tokens[i + 1] : '';
+  const tokens = tokenizeQuoted(segment), parsed = effectiveVerbCandidates(tokens), payloads = [];
+  for (const cand of parsed.cands) {
+    if (cand.idx >= tokens.length || !T.shellVerbs.has(basename(tokens[cand.idx]).toLowerCase())) continue;
+    for (let i = cand.idx + 1; i < tokens.length; i++) {
+      const t = tokens[i];
+      if (t === '-c' || t === '--command' || RX53.test(t)) {
+        if (i + 1 < tokens.length) payloads.push(tokens[i + 1]);
+        break;
+      }
     }
   }
-  return '';
+  return payloads.join('\n');
 }
 
 // `env -S VALUE` / `--split-string VALUE` / `-SVALUE` / `--split-string=VALUE`: env splits VALUE
 // into the command it runs (the rest of the words follow it). Returns that command string, or ''.
+function commandSplitText(split) {
+  const words = tokenizeQuoted(split);
+  return words.length === 1 ? words[0] : split;
+}
 function extractEnvSplitPayload(segment) {
   return cmdMemo('envs:' + segment, function () {
-    const tokens = tokenizeQuoted(segment);
-    let i = 0;
-    while (i < tokens.length && basename(tokens[i]).toLowerCase() !== 'env') {
-      if (!(RX29.test(tokens[i]) || tokens[i].startsWith('-') || T.wrappers.has(basename(tokens[i]).toLowerCase()))) return '';
-      i++;
-    }
-    for (i++; i < tokens.length; i++) {
-      const f = tokens[i];
-      if (f === '--' || !(f.startsWith('-') || RX29.test(f))) return '';
-      let val = null;
-      if (f === '-S' || f === '--split-string') val = i + 1 < tokens.length ? tokens[++i] : '';
-      else if (f.startsWith('--split-string=')) val = f.slice('--split-string='.length);
-      else if (f.startsWith('-S')) val = f.slice(2);
-      if (val !== null) return [val].concat(tokens.slice(i + 1)).join(' ');
-      if (T.envValue.has(f)) i++;
-    }
-    return '';
+    const wrapped = commandWrapperCandidates(segment);
+    return wrapped.parsed.cands.flatMap(function (c) {
+      const tail = wrapped.tokens.raws.slice(c.idx).join(' ');
+      return c.splits.map(function (split) { return commandSplitText(split) + (tail ? ' ' + tail : ''); });
+    }).join('\n');
   });
 }
 
@@ -2432,18 +2428,10 @@ function extractEvalPayload(segment) {
   return cmdMemo('evl:' + segment, function () { return extractEvalPayloadRaw(segment); });
 }
 function extractEvalPayloadRaw(segment) {
-  const verb = effectiveVerb(segment);
-  if (verb !== 'eval') return '';
-  // Tokenize respecting quotes; strip quote delimiters so the payload is raw cmd.
-  const tokens = tokenizeQuoted(segment);
-  // Drop everything up to and including the `eval` verb token (basename-aware:
-  // a path like /usr/bin/eval still resolves to eval). Leading wrapper/assignment
-  // prefixes are already accounted for because effectiveVerb confirmed `eval`.
-  let idx = 0;
-  while (idx < tokens.length && basename(tokens[idx]).toLowerCase() !== 'eval') idx++;
-  idx++; // skip the eval token itself
-  const payloadTokens = tokens.slice(idx).filter(t => t.length);
-  return payloadTokens.join(' ');
+  const tokens = tokenizeQuoted(segment), parsed = effectiveVerbCandidates(tokens);
+  return parsed.cands.filter(function (cand) {
+    return cand.idx < tokens.length && basename(tokens[cand.idx]).toLowerCase() === 'eval';
+  }).map(function (cand) { return tokens.slice(cand.idx + 1).filter(Boolean).join(' '); }).join('\n');
 }
 
 // A command is heavy if ANY of its segments is heavy. This fixes the core bug:
@@ -2459,9 +2447,9 @@ function wrapperScriptBody(seg) { return wrapScript.body(seg, S, scriptRunToken,
 function isHeavyCommand(command, depth) {
   if (typeof command !== 'string' || !command.trim()) return false;
   const d = typeof depth === 'number' ? depth : 0;
-  if (d === 0 && isWholeCommandReadOnlyForm(command)) return false;
+  if (d === 0 && commandWrappersCertain(command) && isWholeCommandReadOnlyForm(command)) return false;
   const split = splitSegmentsDetailed(command);
-  const exempt = d === 0 ? readOnlyFormUnits(split) : null;
+  const exempt = d === 0 && commandWrappersCertain(command) ? readOnlyFormUnits(split) : null;
   for (let si = 0; si < split.segments.length; si++) {
     if (exempt && exempt.has(si)) continue;
     const seg = split.segments[si];
@@ -2473,8 +2461,12 @@ function isHeavyCommand(command, depth) {
       // (c) eval payload: unwrap eval's argument(s) and evaluate as command(s).
       const evalPayload = extractEvalPayload(seg);
       if (evalPayload && isHeavyCommand(evalPayload, d + 1)) return true;
-      const wb = wrapperScriptBody(seg);
-      if (wb !== null && wrapScript.note(S, isHeavyCommand(wb, d + 1))) return true;
+      const splitPayload = extractEnvSplitPayload(seg);
+      if (splitPayload && isHeavyCommand(splitPayload, d + 1)) return true;
+      for (const candidate of commandCandidateSegments(seg)) {
+        const wb = wrapperScriptBody(candidate);
+        if (wb !== null && wrapScript.note(S, isHeavyCommand(wb, d + 1))) return true;
+      }
     }
   }
   // (a) command substitution: scan the WHOLE command (substitutions can span
@@ -2531,8 +2523,12 @@ function classifyHeavy(command, depth) {
         const inner = classifyHeavy(evalPayload, d + 1);
         if (inner) return inner;
       }
-      const wb = wrapperScriptBody(seg), wi = wb !== null && classifyHeavy(wb, d + 1);
-      if (wi) return wi;
+      const splitPayload = extractEnvSplitPayload(seg);
+      if (splitPayload) { const inner = classifyHeavy(splitPayload, d + 1); if (inner) return inner; }
+      for (const candidate of commandCandidateSegments(seg)) {
+        const wb = wrapperScriptBody(candidate), wi = wb !== null && classifyHeavy(wb, d + 1);
+        if (wi) return wi;
+      }
     }
   }
   if (d < T.maxDepth) {
@@ -2562,7 +2558,7 @@ const GIT_TAG_LIST_RE = /^(?:-l|--list|-n\d*|--contains|--no-contains|--points-a
 function gitSubAndArgs(segment) {
   if (effectiveVerb(segment) !== 'git') return null;
   const tokens = tokenizeQuoted(segment);
-  const gitIdx = tokens.findIndex((t) => basename(t).toLowerCase() === 'git');
+  const gitIdx = effectiveVerbIndex(tokens);
   if (gitIdx === -1) return null;
   const subIdx = gitSubcommandIndex(tokens, gitIdx);
   if (subIdx === -1) return null;
@@ -3265,7 +3261,7 @@ function classifyBashWorkImpl(command, payload, opts = {}, depth = 0, shared = n
     if (isHeavyGhSegment(seg, command)) { segWork = true; res.labels.add('gh'); }
     const isGit = effectiveVerb(seg) === 'git';
     for (const ctx of ctxs[i]) {
-      if (!o.editOnly && scriptFileRun(seg, ctx, p, o, sh.gitCache, rootOf) && !trusted()) { segWork = true; res.labels.add('script'); }
+      if (!o.editOnly && commandCandidateSegments(seg).some((candidate) => scriptFileRun(candidate, ctx, p, o, sh.gitCache, rootOf)) && !trusted()) { segWork = true; res.labels.add('script'); }
       const inl = o.editOnly ? null : inlineCodeWork(seg, ctx, p, rootOf);
       if (inl) {
         res.work = true;
@@ -3649,35 +3645,37 @@ function mainFlow(payload) {
   const heavyNow = isHeavyCommand(command);
   wrapScript.count(S);
   if (!heavyNow) return 'allow';
-  if (guarded(() => settingsGet('guards', 'allowReadOnlyVerify') !== false && settingsGet('guards', 'allowReadOnlyVerifyScripts') !== false && isBoundedScriptRun(command))) return 'allow';
-  if (guarded(() => settingsGet('guards', 'allowReadOnlyVerify') !== false && isBoundedVerificationCommand(command, { payload: payload }))) return 'allow';
-  if (guarded(() => {
-    if (settingsGet('guards', 'projectCommandAllow') !== false) {
-      const cwd = (payload && payload.cwd) || '';
-      const matched = matchedProjectCommandAllowPattern(command, cwd);
-      if (matched) {
-        let repoTop = '';
-        try { repoTop = LIB['../companion/lib/identity.js'].resolveContext(cwd || process.cwd(), { missingPath: 'ancestor' }).toplevel || ''; } catch (e) { if (cmdFatal(e)) throw e; }
-        appendProjectCommandAllowAudit({ cwd: cwd, repo: repoTop, pattern: matched, command: command });
-        return true;
+  if (commandWrappersCertain(command)) {
+    if (guarded(() => settingsGet('guards', 'allowReadOnlyVerify') !== false && settingsGet('guards', 'allowReadOnlyVerifyScripts') !== false && isBoundedScriptRun(command))) return 'allow';
+    if (guarded(() => settingsGet('guards', 'allowReadOnlyVerify') !== false && isBoundedVerificationCommand(command, { payload: payload }))) return 'allow';
+    if (guarded(() => {
+      if (settingsGet('guards', 'projectCommandAllow') !== false) {
+        const cwd = (payload && payload.cwd) || '';
+        const matched = matchedProjectCommandAllowPattern(command, cwd);
+        if (matched) {
+          let repoTop = '';
+          try { repoTop = LIB['../companion/lib/identity.js'].resolveContext(cwd || process.cwd(), { missingPath: 'ancestor' }).toplevel || ''; } catch (e) { if (cmdFatal(e)) throw e; }
+          appendProjectCommandAllowAudit({ cwd: cwd, repo: repoTop, pattern: matched, command: command });
+          return true;
+        }
       }
-    }
-    return false;
-  })) return 'allow';
-  if (guarded(() => {
-    if (settingsGet('guards', 'allowPlainPush') !== false) {
-      if (isAllowedPlainPushChain(command, (payload && payload.cwd) || '', payload)) return true;
-    }
-    return false;
-  })) return 'allow';
-  if (guarded(() => isAllowedScratchCloneSync(command, payload))) return 'allow'; // issue #55: a pull/fetch in a clone outside the session's tree
-  if (guarded(() => settingsGet('guards', 'allowBackgroundScratchScripts') !== false && isBackgroundScratchScript(command, payload))) return 'allow';
-  if (guarded(() => settingsGet('guards', 'allowGcloudReads') !== false && isAllowedGcloudReadCommand(command))) return 'allow';
+      return false;
+    })) return 'allow';
+    if (guarded(() => {
+      if (settingsGet('guards', 'allowPlainPush') !== false) {
+        if (isAllowedPlainPushChain(command, (payload && payload.cwd) || '', payload)) return true;
+      }
+      return false;
+    })) return 'allow';
+    if (guarded(() => isAllowedScratchCloneSync(command, payload))) return 'allow'; // issue #55: a pull/fetch in a clone outside the session's tree
+    if (guarded(() => settingsGet('guards', 'allowBackgroundScratchScripts') !== false && isBackgroundScratchScript(command, payload))) return 'allow';
+    if (guarded(() => settingsGet('guards', 'allowGcloudReads') !== false && isAllowedGcloudReadCommand(command))) return 'allow';
 
-  // a DevSwarm child worker commits and pushes its own branch inline (hooks/command-guard.js isChildGitSyncChain)
-  if (guarded(() => cmdChildWorker((payload && payload.cwd) || '') && isChildGitSyncChain(command))) return 'allow';
-  const approved = guarded(() => ownerApprovalPass(command, payload));
-  if (approved) return approved;
+    // a DevSwarm child worker commits and pushes its own branch inline (hooks/command-guard.js isChildGitSyncChain)
+    if (guarded(() => cmdChildWorker((payload && payload.cwd) || '') && isChildGitSyncChain(command))) return 'allow';
+    const approved = guarded(() => ownerApprovalPass(command, payload));
+    if (approved) return approved;
+  }
   const cls = classifyHeavy(command);
   const remote = !!cls && cls.kind === 'remote';
   const detail = remote ? '' : cls
@@ -3695,7 +3693,8 @@ function mainFlow(payload) {
   const codexHost = H.isCodex(payload);
   // a remote kind is named as classified: a pull or fetch reads from the remote, only a push or a gh write changes it
   const kindText = remote ? (cls && cls.kind === 'remote' && cls.label ? cls.label : ah.cfg('command.msg_heavy_remote')) : ah.cfg('command.msg_heavy_plain');
-  const heavyWhat = text.render(ah.cfg('command.msg_heavy_what'), { kind: kindText, detail: detail });
+  const heavyWhat = text.render(ah.cfg('command.msg_heavy_what'), { kind: kindText, detail: detail })
+    + (S.wrapperOverflow ? ah.cfg('command.msg_wrapper_ambiguous') : '');
   const SUB = codexHost ? H.CODEX_SUBAGENT : ah.cfg('command.claude_subagent');
   const segNote = guarded(() => heavySegmentNote(command)) || '';
   // the visible block names the rule that fired (the generic brief headline names none): the verb or category label, or the shared remote
@@ -3704,7 +3703,7 @@ function mainFlow(payload) {
   const delegateTo = text.render(ah.cfg('command.msg_heavy_delegate'), { to: codexHost ? H.CODEX_CHEAP : SUB });
   // while spawning is stopped (the usage hard stop) there is nobody to delegate to: a heavy command with bounded output runs inline
   const standStop = guarded(() => sd.applies(payload, ah.cfg('command.guard_name')));
-  if (standStop) {
+  if (standStop && commandWrappersCertain(command)) {
     if (guarded(() => cmdOutputBounded(command))) {
       const standNote = guarded(() => sd.note(payload, standStop)) || '';
       return standNote ? { advisory: text.advisoryJson('PreToolUse', standNote) } : 'allow';
@@ -3735,7 +3734,8 @@ function mainFlow(payload) {
     briefInsteadExtra: ownerRun.text,
     details: ownerRun.long,
     allowed: allowedShapes,
-    briefExtra: ownerRedact(segNote) ? ruleNote + ' ' + ownerRedact(segNote) : ruleNote,
+    briefExtra: (ownerRedact(segNote) ? ruleNote + ' ' + ownerRedact(segNote) : ruleNote)
+      + (S.wrapperOverflow ? ah.cfg('command.msg_wrapper_ambiguous') : ''),
   }, payload && payload.session_id);
   if (ah.settings.bool('inline_rule.sw')) irBlocked(remote ? 'inline_rule.kind_remote' : cls && cls.kind === 'verb' ? 'inline_rule.kind_verb' : 'inline_rule.kind_category');
   return blockExact(reason);
@@ -3744,7 +3744,7 @@ function mainFlow(payload) {
 // the state of one call: the tables, the per-call state `S`, the hooks directory and a fresh heredoc scan
 function cmdBegin(opts) {
   cmdTables();
-  S = { unsure: false, off: false, light: [], pluginRoot: '' };
+  S = { unsure: false, off: false, wrapperOverflow: false, light: [], pluginRoot: '' };
   S.pluginRoot = (opts && typeof opts.plugin_root === 'string' && opts.plugin_root) || ah.env.get(ah.cfg('env.plugin_root')) || '';
   __dirname = S.pluginRoot ? S.pluginRoot.replace(RX8, '') + '/hooks' : '';
   shellScan.reset();

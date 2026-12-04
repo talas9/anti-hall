@@ -275,3 +275,107 @@ fn git_commands_count_only_the_files_they_name() {
         assert_eq!(blocked, blocks, "{row}: {out}");
     }
 }
+
+#[test]
+fn workdetect_wrapper_candidates_count_writes_and_hold_unknown_directories() {
+    for (row, blocks) in [
+        ("sudo '-u' bob rm src/f{i}.js", true),
+        ("env \"-u\" X rm src/f{i}.js", true),
+        ("command -p nice -n 3 rm src/f{i}.js", true),
+        ("sudo --mystery rm src/f{i}.js", true),
+        ("sudo --x --y --z --q echo f{i}", true),
+        ("xargs -i sed -i s/a/b/ {}", true),
+        ("xargs -n 1 sed -i s/a/b/", true),
+        ("xargs --mystery sed -i s/a/b/", true),
+        ("parallel -j 2 sed -i s/a/b/", true),
+        ("xargs --x --y --z --q echo f{i}", true),
+        ("sudo --mystery cd nested; touch src/f{i}.js", true),
+        ("sudo -u bob cat src/f{i}.js", false),
+        ("xargs -n 1 sed -n 1p", false),
+    ] {
+        let h = home("tl-wrapper-candidates");
+        let proj = project(&h);
+        let lines: Vec<String> = (0..3).map(|i| bash_use(i, &row.replace("{i}", &i.to_string()))).collect();
+        let (out, blocked) = text_of(stop(&h, &proj, &lines, &[]));
+        assert_eq!(blocked, blocks, "{row}: {out}");
+    }
+}
+
+// A quoted or escaped redirection character is a wrapper operand. Preserve its raw spelling when an
+// indirect runner or nested wrapper is read, while actual redirects still name their output files.
+#[test]
+fn workdetect_wrapper_operands_keep_quoted_redirection_characters() {
+    for (row, blocks) in [
+        ("xargs -I '>' rm src/f{i}.js", true),
+        ("xargs -I \\> rm src/f{i}.js", true),
+        ("xargs -I '<' touch src/f{i}.js", true),
+        ("xargs -I '2>&1' rm src/f{i}.js", true),
+        ("parallel -a '>' rm src/f{i}.js", true),
+        ("parallel --arg-file '>' rm src/f{i}.js", true),
+        ("A=1 > /dev/null xargs -I '>' rm src/f{i}.js", true),
+        ("A=1 2>&1 sudo -u '>' rm src/f{i}.js", true),
+        ("xargs -I '>' xargs -I '<' rm src/f{i}.js", true),
+        ("find . -exec xargs -I '>' rm src/f{i}.js \\;", true),
+        ("xargs -I '{}' cat src/in.js > src/f{i}.js", true),
+        ("xargs -I '>' cat src/f{i}.js", false),
+        ("parallel -a '>' cat src/f{i}.js", false),
+        ("A=1 > /dev/null sudo -u '>' cat src/f{i}.js", false),
+        ("xargs -I '{}' cat src/f{i}.js > /dev/null", false),
+    ] {
+        let h = home("tl-wrapper-raw-operands");
+        let proj = project(&h);
+        let lines: Vec<String> = (0..3).map(|i| bash_use(i, &row.replace("{i}", &i.to_string()))).collect();
+        let (out, blocked) = text_of(stop(&h, &proj, &lines, &[]));
+        assert_eq!(blocked, blocks, "{row}: {out}");
+    }
+}
+
+#[test]
+fn command_wrapper_grammar_checks_every_candidate_and_split_tail() {
+    let h = home("command-wrapper-grammar");
+    for row in [
+        "sudo '-u' bob npm test",
+        "timeout --mystery 5 npm test",
+        "sudo --mystery ignored npm test",
+        "sudo --x --y --z --q echo harmless",
+        "sudo -u bob env -S 'npm' test",
+        "env --split-string='npm' test",
+        "env -S 'sudo -u bob npm' test",
+        "sudo --mystery ignored bash -c 'npm test'",
+        "sudo --mystery ignored eval 'npm test'",
+    ] {
+        let (out, blocked) = command(&h, row);
+        assert!(blocked, "{row}: {out}");
+        if row == "sudo --x --y --z --q echo harmless" {
+            assert!(out.contains("wrapper parse ambiguous"), "{out}");
+        }
+    }
+    let (out, blocked) = command(&h, "npm test");
+    assert!(blocked, "{out}");
+    assert!(!out.contains("wrapper parse ambiguous"), "overflow state leaked into the next request: {out}");
+    for row in ["sudo '-u' bob echo harmless", "env -S 'echo' harmless", "nice -n 3 cat README.md"] {
+        let (out, blocked) = command(&h, row);
+        assert!(!blocked, "{row}: {out}");
+    }
+}
+
+#[test]
+fn command_wrapper_later_devswarm_candidate_preserves_read_and_send_holds() {
+    let h = home("command-wrapper-devswarm");
+    for (row, label) in [
+        ("sudo --mystery ignored hivecontrol workspace monitor", "workspace monitor"),
+        ("sudo --mystery ignored hivecontrol workspace read-messages", "workspace read-messages"),
+        ("sudo --mystery ignored hivecontrol workspace message-parent hello", "message-parent"),
+        ("sudo --mystery ignored hivecontrol workspace message-child child hello", "message-child"),
+        ("sudo --mystery ignored env -S 'hivecontrol workspace monitor'", "workspace monitor"),
+        ("sudo --mystery ignored env -S 'hivecontrol workspace message-parent' hello", "message-parent"),
+        ("hivecontrol workspace read-messages ; sudo --mystery ignored hivecontrol workspace monitor", "workspace monitor"),
+    ] {
+        let (out, blocked) = command(&h, row);
+        assert!(blocked && out.contains(label), "{row}: {out}");
+    }
+    for row in ["sudo --mystery ignored hivecontrol workspace monitor --help", "sudo --mystery ignored echo 'hivecontrol workspace monitor'"] {
+        let (out, blocked) = command(&h, row);
+        assert!(!blocked, "{row}: {out}");
+    }
+}

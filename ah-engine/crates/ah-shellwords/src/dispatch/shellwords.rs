@@ -58,6 +58,8 @@ pub struct Cfg {
     /// #920: the words that run the command after them, for the unknown-name and script reading (`git_wrappers` without the words
     /// whose next word is no command: `find`'s path, `source`'s script).
     pub cmd_wrappers: Vec<String>,
+    /// Shell control prefixes skipped for command discovery, without executable-wrapper read obligations.
+    pub cmd_keyword_prefixes: Vec<String>,
     /// #920: the words after which another command starts inside the same simple command (`find .. -exec cmd`).
     pub cmd_markers: Vec<String>,
     /// #920: the commands that change the directory the commands after them run in (`cd`, `pushd`): a relative script path is
@@ -75,6 +77,10 @@ pub struct Cfg {
     /// `--opt=VALUE` / `-oVALUE`) whose value is itself a command line (`env -S './x.sh'`): the value is read again as a command,
     /// so a script it names is resolved like a top-level one.
     pub wrapper_split_opts: Vec<(String, Vec<String>)>,
+    /// Shared option grammar. None preserves the programmatic legacy option-list API.
+    pub wrapper_grammar: Option<std::sync::Arc<Grammar>>,
+    /// Wrappers whose split payload is followed by the original trailing argv.
+    pub wrapper_split_append: Vec<String>,
     /// The parsed read exemption ([`read_only_parts`]): the separators that end one command of a list (`&&`, `;`, a newline ...;
     /// empty = the exemption is off). A pipe `|` joins the commands of one pipeline; any other separator exempts nothing.
     pub ro_seps: Vec<String>,
@@ -112,6 +118,14 @@ pub struct Cfg {
     /// #971: the commands that never assign a shell variable (`echo`, `grep`, `git`, `sleep`): after a pipeline every command of
     /// which is one of these, the variables of [`local_spans`]' reading stay known; after any other they are unknown.
     pub ro_inert: Vec<String>,
+}
+
+impl Cfg {
+    /// Keep legacy owner lists from treating a control prefix as an executable wrapper.
+    pub fn without_keyword_wrappers(mut self) -> Self {
+        self.cmd_wrappers.retain(|name| !self.cmd_keyword_prefixes.iter().any(|keyword| keyword.eq_ignore_ascii_case(base(name))));
+        self
+    }
 }
 
 /// What the parsed read exemption ([`read_only_parts`]) made of one pipeline of a command list.
@@ -581,6 +595,23 @@ pub struct Normalised {
     pub cmds: Vec<String>,
     /// #969: the code a shell named in `ro_shells` runs (`bash -c '..'`, `eval ..`), read again by [`normalise`] for its commands.
     pub shell_code: Vec<String>,
+    /// A wrapper parse exceeded its bounds, found no command, or could not read split code.
+    pub wrapper_unsure: bool,
+    /// Every command reading of a wrapper, each requiring the caller's read-only check.
+    pub wrapper_reads: Vec<String>,
+    /// Composed split commands awaiting read-only validation, including env's trailing arguments.
+    pub wrapper_splits: Vec<String>,
+    /// The codes of `wrapper_splits` that came from an ambiguous parse (several candidates): only those make their inner commands
+    /// reads the caller must pass; a split with one clean reading takes the verdict of the command it wraps.
+    pub wrapper_split_amb: Vec<String>,
+    /// Every command leaf of this reading, including unwrapped leaves of split payloads.
+    pub command_reads: Vec<String>,
+    /// Additional candidate branches explored by actual wrapper parses.
+    pub wrapper_forks: usize,
+    /// Script references from executed split payloads, which the caller must inspect successfully.
+    pub wrapper_scripts: Vec<String>,
+    /// Command leaves whose program is a script reference, rather than a plain reader.
+    script_reads: Vec<String>,
 }
 
 enum Tok {
@@ -803,6 +834,16 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
     let (mut cur, mut raw, mut live, mut in_word, mut brace) = (String::new(), String::new(), false, false, false);
     let mut exp = Exp::Lit;
     let mut pending: Vec<(String, bool, bool)> = Vec::new();
+    #[derive(PartialEq, Eq)]
+    enum CasePhase {
+        Head,
+        Pattern,
+        Body,
+    }
+    let mut cases = Vec::new();
+    let mut command_start = true;
+    let mut pattern_parens = 0usize;
+    let mut pattern_params = 0usize;
     let mut arith = 0usize;
     let mut i = 0;
     macro_rules! put {
@@ -816,6 +857,28 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
         () => {
             if in_word {
                 let (w, r) = (std::mem::take(&mut cur), std::mem::take(&mut raw));
+                // Reserved words are syntax only when written literally at their command boundary.
+                let syntax = cs.get(wstart..i).is_some_and(|written| written.iter().copied().eq(w.chars()));
+                let mut case_pattern_start = false;
+                if syntax {
+                    if command_start && w.trim_start_matches('(') == "case" && cases.last().is_none_or(|phase| *phase == CasePhase::Body) {
+                        cases.push(CasePhase::Head);
+                    } else if cases.last() == Some(&CasePhase::Head) && w == "in" {
+                        if let Some(phase) = cases.last_mut() {
+                            *phase = CasePhase::Pattern;
+                        }
+                        pattern_parens = 0;
+                        pattern_params = 0;
+                        case_pattern_start = true;
+                    } else if command_start && w == "esac" {
+                        let _ = cases.pop();
+                    }
+                }
+                // A pattern word cannot open a reserved-word command (including an alternative named esac).
+                command_start = case_pattern_start
+                    || cases.last() != Some(&CasePhase::Pattern)
+                        && syntax
+                        && ((command_start && cfg.cmd_keyword_prefixes.contains(&w)) || matches!(w.as_str(), "(" | "{"));
                 if brace && cfg.brace_cap > 0 {
                     for (k, w) in braces(&w, cfg.brace_cap).into_iter().enumerate() {
                         toks.push(Tok::Word(w, live, if k == 0 { r.clone() } else { String::new() }, exp));
@@ -980,6 +1043,14 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
             ';' | '\n' => {
                 flush!();
                 toks.push(Tok::Sep(if c == ';' { ";" } else { "\n" }));
+                command_start = true;
+                if c == ';' && matches!(next, Some(';' | '&')) && cases.last() == Some(&CasePhase::Body) {
+                    if let Some(phase) = cases.last_mut() {
+                        *phase = CasePhase::Pattern;
+                    }
+                    pattern_parens = 0;
+                    pattern_params = 0;
+                }
                 i += 1;
                 // the bodies of the heredocs this line opened: data up to each delimiter line
                 if c == '\n' {
@@ -996,6 +1067,8 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
                     i += 1;
                 } else {
                     flush!();
+                    // A pattern pipe joins alternatives; it does not begin an esac terminator.
+                    command_start = cases.last() != Some(&CasePhase::Pattern);
                     match next {
                         Some('|') => {
                             toks.push(Tok::Sep("||"));
@@ -1016,6 +1089,7 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
                 if next == Some('&') {
                     flush!();
                     toks.push(Tok::Sep("&&"));
+                    command_start = true;
                     i += 2;
                 } else if (i > 0 && matches!(cs[i - 1], '>' | '<') && in_word) || next == Some('>') {
                     in_word = true;
@@ -1025,10 +1099,32 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
                 } else {
                     flush!();
                     toks.push(Tok::Sep("&"));
+                    command_start = true;
                     i += 1;
                 }
             }
+            ')' if cases.last() == Some(&CasePhase::Pattern) && pattern_parens == 0 && pattern_params == 0 => {
+                flush!();
+                toks.push(Tok::Sep(")"));
+                if let Some(phase) = cases.last_mut() {
+                    *phase = CasePhase::Body;
+                }
+                command_start = true;
+                i += 1;
+            }
             _ => {
+                if cases.last() == Some(&CasePhase::Pattern) {
+                    if c == '{' && (pattern_params > 0 || i > 0 && cs[i - 1] == '$') {
+                        pattern_params += 1;
+                    } else if c == '}' {
+                        pattern_params = pattern_params.saturating_sub(1);
+                    }
+                    if c == '(' && pattern_params == 0 && in_word {
+                        pattern_parens += 1;
+                    } else if c == ')' && pattern_params == 0 {
+                        pattern_parens = pattern_parens.saturating_sub(1);
+                    }
+                }
                 // arithmetic ($(( )) or (( ))): its << is a shift, not a heredoc
                 if c == '(' && next == Some('(') && (!in_word || cur.ends_with('$')) {
                     arith += 1;
@@ -1062,6 +1158,17 @@ fn split_at(cmd: &str, cfg: &Cfg) -> Option<(Vec<Tok>, Vec<Span>)> {
 
 fn base(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
+}
+
+/// A duration word of `timeout`: digits with an optional fraction (`1.5`, `.5`, `1.`) and an optional s, m, h or d. A bare `.` is
+/// no number. Accepted by GNU timeout but rejected here, so held as unparsable: an exponent (`1e3`), `inf`, `nan`.
+fn is_duration(word: &str) -> bool {
+    let num = word.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(word);
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    match num.split_once('.') {
+        Some((whole, frac)) => digits(whole) && digits(frac) && !(whole.is_empty() && frac.is_empty()),
+        None => !num.is_empty() && digits(num),
+    }
 }
 
 fn is_assign(word: &str) -> bool {
@@ -1162,6 +1269,8 @@ enum OptClass {
 /// One row of `shell.wrapper_grammar`: the option grammar of one command that runs another command.
 #[derive(Default, Clone, Debug)]
 pub struct WrapperRow {
+    /// Whether this wrapper changes the inner command's privilege.
+    pub privileged: bool,
     /// Letters of the short options without a value.
     pub short_flag: String,
     /// Letters of the short options that take the attached rest or else the next word.
@@ -1196,10 +1305,15 @@ pub struct WrapperRow {
     pub post_split: Vec<String>,
     /// Options whose value is a replacement string.
     pub repl: Vec<String>,
+    /// Short replacement options for which deny guards retain both the no-value and next-word readings.
+    pub repl_optional: String,
     /// The replacement string an option of `repl` declares when its value is empty or missing (xargs: `{}`).
     pub repl_default: String,
     /// What a bare `-` is: empty = no option, `flag` = a flag, `amb` = unsure.
     pub dash_alone: String,
+    /// What the plain words before the command must be: empty = anything, `duration` = a number with an optional s, m, h or d
+    /// (`timeout 30s`). A word that is not one makes the wrapper unparsable.
+    pub operand: String,
 }
 
 /// The whole `shell.wrapper_grammar` table plus `shell.wrapper_grammar_max_cands`: built once per config generation by the caller.
@@ -1268,6 +1382,10 @@ type Words<'a> = [Word<'a>];
 
 struct Walk<'a> {
     g: &'a Grammar,
+    wrappers: Option<&'a [String]>,
+    stop_at_split: bool,
+    deny_optional: bool,
+    split_append: &'a [String],
     ws: &'a Words<'a>,
     out: Vec<Cand>,
     overflow: bool,
@@ -1380,7 +1498,14 @@ impl Walk<'_> {
     /// The command word is at `idx`: a wrapper with a row is walked through too, in place (no recursion), up to `max_depth`
     /// wrappers; a deeper chain stops the parse with overflow.
     fn nest(&mut self, st: &mut St, idx: usize) -> Nest {
-        let Some(n) = self.ws.get(idx).map(|w| fold(base(w.text))).filter(|n| idx + 1 < self.ws.len() && self.g.rows.contains_key(n)) else { return Nest::No };
+        if self.stop_at_split && !st.acc.splits.is_empty() {
+            return Nest::No;
+        }
+        let Some(n) = self.ws.get(idx).map(|w| fold(base(w.text))).filter(|n| {
+            idx + 1 < self.ws.len() && self.wrappers.map_or_else(|| self.g.rows.contains_key(n), |names| names.iter().any(|name| name.eq_ignore_ascii_case(n)))
+        }) else {
+            return Nest::No;
+        };
         if st.acc.chain.len() >= self.g.max_depth {
             self.overflow = true;
             return Nest::Stop;
@@ -1492,6 +1617,7 @@ impl Walk<'_> {
             match k {
                 OptClass::Flag => st.acc.opts.push(WOpt { name: opt, val_idx: None, attached: None }),
                 OptClass::Amb if rest.is_empty() => return Step::Unsure(opt),
+                OptClass::Req | OptClass::Opt if self.deny_optional && row.repl_optional.contains(c) && rest.is_empty() => return Step::Unsure(opt),
                 _ => {
                     let i = st.i;
                     self.take(st, row, opt, k, Some(rest), i);
@@ -1566,6 +1692,10 @@ impl Walk<'_> {
             }
             let row = g.rows.get(&st.name);
             st.i = skip_redirs(self.ws, st.i);
+            if self.stop_at_split && !st.acc.splits.is_empty() && self.split_append.iter().any(|name| name.eq_ignore_ascii_case(&st.name)) {
+                let at = st.i;
+                return self.emit(&st, at);
+            }
             if st.i >= self.ws.len() {
                 let n = self.ws.len();
                 match self.nest(&mut st, n) {
@@ -1606,15 +1736,24 @@ impl Walk<'_> {
                         }
                         // (A) a flag: parse on from the next word; (B) it takes one word (the next that is not a redirection): parse on after it
                         let mut a = st.clone();
-                        a.acc.opts.push(WOpt { name: name.clone(), val_idx: None, attached: None });
-                        a.i = i + 1;
+                        if self.wrappers.is_some() {
+                            self.take(&mut a, row, name.clone(), OptClass::Flag, None, i);
+                        } else {
+                            // Preserve the original generic interface's unsure-option metadata.
+                            a.acc.opts.push(WOpt { name: name.clone(), val_idx: None, attached: None });
+                            a.i = i + 1;
+                        }
                         let vi = skip_redirs(self.ws, i + 1);
                         self.pending += 1;
                         self.walk(a);
                         self.pending -= 1;
                         if vi < self.ws.len() {
-                            st.acc.opts.push(WOpt { name, val_idx: Some(vi), attached: None });
-                            st.i = vi + 1;
+                            if self.wrappers.is_some() {
+                                self.take(&mut st, row, name, OptClass::Req, None, i);
+                            } else {
+                                st.acc.opts.push(WOpt { name, val_idx: Some(vi), attached: None });
+                                st.i = vi + 1;
+                            }
                             continue;
                         }
                         return;
@@ -1667,6 +1806,26 @@ impl Walk<'_> {
 /// words after `i` yields no reading. Redirections (by their raw form) are skipped (a bare operator takes the next word with it).
 /// Indexes point into `ws`.
 pub fn wrapper_option_end(ws: &[Word], i: usize, g: &Grammar) -> Parsed {
+    wrapper_option_end_in(ws, i, g, None, false, &[])
+}
+
+/// The shared parser restricted to the caller's wrapper names, including wrappers with no grammar row.
+/// None uses the grammar's row names, as [`wrapper_option_end`] does. With `stop_at_split`, a split leaves its trailing argv
+/// unread; wrappers in `split_append` stop immediately after their split option, before any further option or operand.
+pub fn wrapper_option_end_in(ws: &[Word], i: usize, g: &Grammar, wrappers: Option<&[String]>, stop_at_split: bool, split_append: &[String]) -> Parsed {
+    wrapper_option_end_with(ws, i, g, wrappers, stop_at_split, split_append, false)
+}
+
+/// Deny scanners may request both readings of a configured bare replacement option.
+pub fn wrapper_option_end_with(
+    ws: &[Word],
+    i: usize,
+    g: &Grammar,
+    wrappers: Option<&[String]>,
+    stop_at_split: bool,
+    split_append: &[String],
+    deny_optional: bool,
+) -> Parsed {
     let Some(first) = ws.get(i) else { return Parsed::default() };
     if i + 1 >= ws.len() {
         return Parsed::default();
@@ -1674,7 +1833,7 @@ pub fn wrapper_option_end(ws: &[Word], i: usize, g: &Grammar) -> Parsed {
     let name = fold(base(first.text));
     let pos_left = g.rows.get(&name).map_or(0, |r| r.positional);
     let acc = Cand { wrapper: name.clone(), chain: vec![name.clone()], ..Cand::default() };
-    let mut w = Walk { g, ws, out: Vec::new(), overflow: false, pending: 0 };
+    let mut w = Walk { g, wrappers, stop_at_split, deny_optional, split_append, ws, out: Vec::new(), overflow: false, pending: 0 };
     w.walk(St { i: i + 1, opts_done: false, pos_left, name, acc });
     Parsed { cands: w.out, overflow: w.overflow }
 }
@@ -1682,7 +1841,7 @@ pub fn wrapper_option_end(ws: &[Word], i: usize, g: &Grammar) -> Parsed {
 /// The word a simple command runs (assignments, redirections, wrappers and their options skipped), with the words after it.
 /// `None` when it is dynamic (`$x`, which the dynamic-command rule holds) or the group runs nothing. A wrapper's option that takes
 /// a value (`sudo -u bob`, `env -u X`, `timeout -s KILL`; `opts`) skips that value too, counted in `skips` (#928).
-fn command_at<'a>(
+fn legacy_command_at<'a>(
     group: &'a [(String, bool, String)],
     wrappers: &[String],
     opts: &[(String, Vec<String>)],
@@ -1745,6 +1904,92 @@ fn command_at<'a>(
         return Some((w, i));
     }
     None
+}
+
+/// Commands behind the site's wrapper names. Shared rows are restricted to that site's names.
+fn command_at<'a>(group: &'a [(String, bool, String)], cfg: &Cfg, more: &mut Found) -> Vec<(&'a str, usize)> {
+    let Some(grammar) = &cfg.wrapper_grammar else {
+        let mut splits = Vec::new();
+        let command = legacy_command_at(group, &cfg.cmd_wrappers, &cfg.wrapper_opts, &cfg.wrapper_split_opts, &mut more.opt_skips, &mut splits);
+        more.wrapper_splits.extend(splits.iter().cloned());
+        more.shell_code.extend(splits);
+        return command.into_iter().collect();
+    };
+    let mut skip_target = false;
+    let first = group.iter().enumerate().find_map(|(i, (word, _, _))| {
+        if std::mem::take(&mut skip_target) {
+            return None;
+        }
+        if is_redir(word) {
+            skip_target = redir_split(word).1.is_empty();
+            return None;
+        }
+        let (word, _) = opener(word)?;
+        let word = word.trim_end_matches([')', '`', '}']);
+        (!word.is_empty() && !is_assign(word) && !cfg.cmd_keyword_prefixes.iter().any(|keyword| keyword == word)).then_some((word, i))
+    });
+    let Some((word, i)) = first else { return Vec::new() };
+    if !cfg.cmd_wrappers.iter().any(|w| w.eq_ignore_ascii_case(base(word))) {
+        more.command_reads.push(group.iter().skip(i).map(|(w, ..)| w.as_str()).collect::<Vec<_>>().join(" "));
+        return (!word.starts_with('$') || word.starts_with("$(")).then_some((word, i)).into_iter().collect();
+    }
+    let words: Vec<Word> = group.iter().map(|(word, _, raw)| Word { text: word, raw }).collect();
+    let parsed = wrapper_option_end_with(&words, i, grammar, Some(&cfg.cmd_wrappers), true, &cfg.wrapper_split_append, true);
+    more.wrapper_unsure |= parsed.overflow || parsed.cands.is_empty();
+    more.wrapper_forks += parsed.cands.len().saturating_sub(1);
+    let multi = parsed.cands.len() > 1;
+    let mut commands = Vec::new();
+    for cand in parsed.cands {
+        let privileged = cand.chain.iter().any(|name| grammar.rows.get(name).is_some_and(|row| row.privileged));
+        more.opt_skips += cand.opts.iter().filter(|o| o.val_idx.is_some()).count();
+        // #969: a plain word the row types (`timeout banana ..`) that is not of that type is no well-formed wrapper
+        let mut taken = 0;
+        for name in &cand.chain {
+            let Some(row) = grammar.rows.get(name) else { continue };
+            for at in cand.pos.iter().skip(taken).take(row.positional) {
+                // a `$`-word (`timeout "$T" ..`) is a value only the shell knows: unknown type, not unsure (0.3.31 dropped the dynamic-command hold)
+                if row.operand == "duration" && !group.get(*at).is_some_and(|(w, ..)| is_duration(w) || w.starts_with('$')) {
+                    more.wrapper_unsure = true;
+                }
+            }
+            taken += row.positional;
+        }
+        if cand.idx >= group.len() && cand.splits.is_empty() {
+            more.wrapper_unsure = true;
+        }
+        if !cand.splits.is_empty() {
+            let tail = if cand.chain.last().is_some_and(|name| cfg.wrapper_split_append.iter().any(|append| append.eq_ignore_ascii_case(name))) {
+                group.iter().skip(cand.idx).map(|(_, _, raw)| format!("'{}'", raw.replace('\'', "'\\''"))).collect::<Vec<_>>().join(" ")
+            } else {
+                String::new()
+            };
+            let codes = cand.splits.into_iter().map(|code| if tail.is_empty() { code } else { format!("{code} {tail}") }).collect::<Vec<_>>();
+            // Joining trailing argv does not create another reading; inner privilege checks survive normalisation below.
+            if privileged || multi {
+                more.wrapper_split_amb.extend(codes.iter().cloned());
+            }
+            more.wrapper_splits.extend(codes);
+            continue;
+        }
+        let Some((word, _, _)) = group.get(cand.idx) else { continue };
+        if word.starts_with('$') && !word.starts_with("$(") {
+            more.wrapper_unsure = true;
+            continue;
+        }
+        let Some((word, _)) = opener(word) else { continue };
+        let word = word.trim_end_matches([')', '`', '}']);
+        let read = group.iter().skip(cand.idx).map(|(w, ..)| w.as_str()).collect::<Vec<_>>().join(" ");
+        more.command_reads.push(read.clone());
+        // #969: a wrapper that parses to ONE candidate runs exactly that command, which takes the verdict it would get on its own;
+        // privileged wrappers and real ambiguity require each reading to pass as a plain read
+        if privileged || multi {
+            more.wrapper_reads.push(read);
+        }
+        if !commands.contains(&(word, cand.idx)) {
+            commands.push((word, cand.idx));
+        }
+    }
+    commands
 }
 
 /// A plain command name: what an alias or a function is called (no path, no expansion, no punctuation a shell reads).
@@ -1902,6 +2147,10 @@ pub fn glob_match(pat: &str, text: &str) -> bool {
 /// Reads `cmd` the way the shell does. `None` when a quote is left open: the caller then matches the raw text only.
 pub fn normalise(cmd: &str, cfg: &Cfg) -> Option<Normalised> {
     let (mut n, mut nested) = once(cmd, cfg, 0)?;
+    if cfg.wrapper_grammar.as_ref().is_some_and(|g| n.wrapper_forks > 0 && n.wrapper_forks >= g.max_cands) {
+        n.wrapper_unsure = true;
+        return Some(n);
+    }
     // a word with a space in it can be a string a nested shell runs (sh -c '..', eval "...", env -S '..', git -c core.pager='..',
     // "$(..)"): it is read as a command too, `passes` levels deep
     for _ in 0..cfg.passes {
@@ -1934,6 +2183,15 @@ pub fn normalise(cmd: &str, cfg: &Cfg) -> Option<Normalised> {
         let mut next = Vec::new();
         for c in codes.drain(..) {
             if let Some((m, _)) = once(unwrap_sub(&c), cfg, 1) {
+                n.wrapper_unsure |= m.wrapper_unsure;
+                n.wrapper_reads.extend(m.wrapper_reads);
+                n.wrapper_splits.extend(m.wrapper_splits);
+                n.wrapper_split_amb.extend(m.wrapper_split_amb);
+                n.wrapper_forks += m.wrapper_forks;
+                if cfg.wrapper_grammar.as_ref().is_some_and(|g| n.wrapper_forks > 0 && n.wrapper_forks >= g.max_cands) {
+                    n.wrapper_unsure = true;
+                    return Some(n);
+                }
                 merge(&mut n.cmds, m.cmds);
                 next.extend(m.shell_code);
             }
@@ -1943,6 +2201,47 @@ pub fn normalise(cmd: &str, cfg: &Cfg) -> Option<Normalised> {
         }
         codes = next;
     }
+    let mut codes = std::mem::take(&mut n.wrapper_splits);
+    let depth = cfg.wrapper_grammar.as_ref().map_or(cfg.passes, |g| g.max_depth);
+    for _ in 0..depth {
+        let mut next = Vec::new();
+        for code in codes.drain(..) {
+            match once(&code, cfg, 1) {
+                Some((m, _)) => {
+                    n.wrapper_unsure |= m.wrapper_unsure;
+                    n.wrapper_reads.extend(m.wrapper_reads);
+                    n.wrapper_forks += m.wrapper_forks;
+                    // #969: only a split that is ambiguous (its own parse forked, or the wrapper that made it) or runs several commands
+                    // (`env -S 'x.sh; touch y'`) must pass its commands as plain reads; one clean reading takes the verdict of the command it wraps, as the bare form does
+                    let ambiguous = n.wrapper_split_amb.contains(&code) || m.wrapper_forks > 0 || m.command_reads.len() > 1;
+                    if m.command_reads.is_empty() && m.wrapper_splits.is_empty() {
+                        n.wrapper_reads.push(m.text);
+                    } else if ambiguous {
+                        n.wrapper_reads.extend(m.command_reads.into_iter().filter(|command| !m.script_reads.contains(command)));
+                    }
+                    if ambiguous {
+                        n.wrapper_split_amb.extend(m.wrapper_splits.iter().cloned());
+                    } else {
+                        n.wrapper_split_amb.extend(m.wrapper_split_amb);
+                    }
+                    merge(&mut n.wrapper_scripts, m.scripts.clone());
+                    merge(&mut n.scripts, m.scripts);
+                    if cfg.wrapper_grammar.as_ref().is_some_and(|g| n.wrapper_forks > 0 && n.wrapper_forks >= g.max_cands) {
+                        n.wrapper_unsure = true;
+                        return Some(n);
+                    }
+                    merge(&mut n.cmds, m.cmds);
+                    next.extend(m.wrapper_splits);
+                }
+                None => n.wrapper_unsure = true,
+            }
+        }
+        codes = next;
+        if codes.is_empty() {
+            break;
+        }
+    }
+    n.wrapper_unsure |= !codes.is_empty() || cfg.wrapper_grammar.as_ref().is_some_and(|g| n.wrapper_forks > 0 && n.wrapper_forks >= g.max_cands);
     Some(n)
 }
 
@@ -1956,6 +2255,13 @@ struct Found {
     scripts: Vec<String>,
     cds: Vec<String>,
     opt_skips: usize,
+    wrapper_unsure: bool,
+    wrapper_reads: Vec<String>,
+    wrapper_splits: Vec<String>,
+    wrapper_split_amb: Vec<String>,
+    command_reads: Vec<String>,
+    wrapper_forks: usize,
+    script_reads: Vec<String>,
 }
 
 /// One reading of `cmd`, and its words that hold a space (read again by [`normalise`]).
@@ -2014,67 +2320,70 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
         // the commands of the group: the first, and one after each marker word (`find . -exec cmd {} ;`)
         let starts = std::iter::once(0).chain(group.iter().enumerate().filter(|(_, (w, ..))| cfg.cmd_markers.iter().any(|m| m == w)).map(|(i, _)| i + 1));
         for seg in starts.map(|s| &group[s..]) {
-            let mut splits = Vec::new();
-            let at_cmd = command_at(seg, &cfg.cmd_wrappers, &cfg.wrapper_opts, &cfg.wrapper_split_opts, &mut more.opt_skips, &mut splits);
-            // #969 review: a split option's value (`env -S '..'`) is a command line the call runs: its commands count too
-            more.shell_code.extend(splits.iter().cloned());
-            nested.extend(splits);
-            let Some((cmd, at)) = at_cmd else { continue };
-            merge(&mut more.cmds, vec![cmd.to_string()]);
-            // a command name no list knows: what a shell alias or function defined earlier in the session is called
-            if !cfg.unknown_known.is_empty() && plain_name(cmd) && !cfg.unknown_known.iter().any(|k| k == cmd) {
-                merge(&mut more.unknown_cmds, vec![cmd.to_string()]);
-            }
-            // the directory the later commands run in
-            if cfg.cd_cmds.iter().any(|c| c == cmd) {
-                let to = seg[at + 1..].iter().map(|(w, ..)| w.as_str()).find(|w| !w.is_empty() && !w.starts_with('-') && !is_redir(w));
-                if let Some(d) = to.filter(|d| !d.contains(['$', '`'])) {
-                    more.cds.push(d.to_string());
+            let commands = command_at(seg, cfg, more);
+            for (cmd, at) in commands {
+                let (_, rest) = seg.split_at(at + 1);
+                merge(&mut more.cmds, vec![cmd.to_string()]);
+                // a command name no list knows: what a shell alias or function defined earlier in the session is called
+                if !cfg.unknown_known.is_empty() && plain_name(cmd) && !cfg.unknown_known.iter().any(|k| k == cmd) {
+                    merge(&mut more.unknown_cmds, vec![cmd.to_string()]);
                 }
-            }
-            // a script run by path: the first non-option word after an interpreter (one named by its path too: /bin/sh x), or the
-            // command word itself
-            // #969: the code a shell runs is a command line of the call's own (its commands count for engine-unlisted)
-            if cfg.ro_shells.iter().any(|sh| sh == base(cmd)) {
-                let rest = &seg[at + 1..];
-                let code = if cfg.script_inline_flags.is_empty() || base(cmd) == "eval" {
-                    Some(rest.iter().map(|(_, _, r)| r.as_str()).collect::<Vec<_>>().join(" "))
-                } else {
-                    rest.iter().position(|(w, ..)| cfg.script_inline_flags.iter().any(|f| f == w)).and_then(|f| rest.get(f + 1)).map(|(_, _, r)| r.clone())
-                };
-                if let Some(c) = code.filter(|c| !c.trim().is_empty()) {
-                    more.shell_code.push(c);
-                }
-            }
-            // `eval` read as a wrapper (its next word taken for the command): its words are the code it runs
-            if let Some(k) = seg[..at].iter().position(|(w, ..)| base(w) == "eval" && cfg.ro_shells.iter().any(|sh| sh == "eval")) {
-                let c = seg[k + 1..].iter().map(|(_, _, r)| r.as_str()).collect::<Vec<_>>().join(" ");
-                if !c.trim().is_empty() {
-                    more.shell_code.push(c);
-                }
-            }
-            if cfg.script_interps.iter().any(|i| i == base(cmd)) {
-                let rest = &seg[at + 1..];
-                let flag = rest.iter().position(|(w, ..)| cfg.script_inline_flags.iter().any(|f| f == w));
-                let inline = flag.is_some();
-                // the code of a one-liner is read as a command too (a word with no space is not re-read otherwise: `sh -c ./d.sh`)
-                if let Some((_, _, code)) = flag.and_then(|f| rest.get(f + 1)) {
-                    // one that holds a space or a separator is re-read below with every such word already
-                    if !code.is_empty() && !code.contains(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|')) {
-                        nested.push(code.clone());
+                // the directory the later commands run in
+                if cfg.cd_cmds.iter().any(|c| c == cmd) {
+                    let to = rest.iter().map(|(w, ..)| w.as_str()).find(|w| !w.is_empty() && !w.starts_with('-') && !is_redir(w));
+                    if let Some(d) = to.filter(|d| !d.contains(['$', '`'])) {
+                        more.cds.push(d.to_string());
                     }
                 }
-                let script = rest.iter().map(|(w, ..)| w.as_str()).find(|w| !w.is_empty() && !w.starts_with('-') && !is_assign(w) && !is_redir(w));
-                if let (false, Some(sc)) = (inline, script) {
-                    merge(&mut more.scripts, vec![sc.to_string()]);
+                // a script run by path: the first non-option word after an interpreter (one named by its path too: /bin/sh x), or the
+                // command word itself
+                // #969: the code a shell runs is a command line of the call's own (its commands count for engine-unlisted)
+                if cfg.ro_shells.iter().any(|sh| sh == base(cmd)) {
+                    let code = if cfg.script_inline_flags.is_empty() || base(cmd) == "eval" {
+                        Some(rest.iter().map(|(_, _, r)| r.as_str()).collect::<Vec<_>>().join(" "))
+                    } else {
+                        rest.iter().position(|(w, ..)| cfg.script_inline_flags.iter().any(|f| f == w)).and_then(|f| rest.get(f + 1)).map(|(_, _, r)| r.clone())
+                    };
+                    if let Some(c) = code.filter(|c| !c.trim().is_empty()) {
+                        more.shell_code.push(c);
+                    }
                 }
-            } else if cmd.contains('/') && !cmd.ends_with('/') {
-                merge(&mut more.scripts, vec![cmd.to_string()]);
+                // `eval` read as a wrapper (its next word taken for the command): its words are the code it runs
+                if let Some(k) = seg[..at].iter().position(|(w, ..)| base(w) == "eval" && cfg.ro_shells.iter().any(|sh| sh == "eval")) {
+                    let c = seg[k + 1..].iter().map(|(_, _, r)| r.as_str()).collect::<Vec<_>>().join(" ");
+                    if !c.trim().is_empty() {
+                        more.shell_code.push(c);
+                    }
+                }
+                if cfg.script_interps.iter().any(|i| i == base(cmd)) {
+                    let flag = rest.iter().position(|(w, ..)| cfg.script_inline_flags.iter().any(|f| f == w));
+                    let inline = flag.is_some();
+                    // the code of a one-liner is read as a command too (a word with no space is not re-read otherwise: `sh -c ./d.sh`)
+                    if let Some((_, _, code)) = flag.and_then(|f| rest.get(f + 1)) {
+                        // one that holds a space or a separator is re-read below with every such word already
+                        if !code.is_empty() && !code.contains(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|')) {
+                            nested.push(code.clone());
+                        }
+                    }
+                    let script = rest.iter().map(|(w, ..)| w.as_str()).find(|w| !w.is_empty() && !w.starts_with('-') && !is_assign(w) && !is_redir(w));
+                    if let (false, Some(sc)) = (inline, script) {
+                        merge(&mut more.scripts, vec![sc.to_string()]);
+                        more.script_reads.push(seg.iter().skip(at).map(|(w, ..)| w.as_str()).collect::<Vec<_>>().join(" "));
+                    }
+                } else if cmd.contains('/') && !cmd.ends_with('/') {
+                    merge(&mut more.scripts, vec![cmd.to_string()]);
+                    more.script_reads.push(seg.iter().skip(at).map(|(w, ..)| w.as_str()).collect::<Vec<_>>().join(" "));
+                }
             }
         }
-        for (w, _, r) in group.iter() {
+        for (w, live, r) in group.iter() {
             if w.is_empty() {
                 continue;
+            }
+            // Only a live whole substitution is executed code. A single-quoted mention remains data.
+            let body = unwrap_sub(r);
+            if *live && body != r {
+                more.shell_code.push(body.to_string());
             }
             // what a nested shell would read: the value as passed on, its quoted newlines and separators intact
             if r.contains(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|')) {
@@ -2103,6 +2412,11 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
                         if found.gh_unknown.is_none() {
                             found.gh_unknown = m.gh_unknown;
                         }
+                        found.wrapper_unsure |= m.wrapper_unsure;
+                        found.wrapper_reads.extend(m.wrapper_reads);
+                        found.wrapper_splits.extend(m.wrapper_splits);
+                        found.wrapper_split_amb.extend(m.wrapper_split_amb);
+                        found.wrapper_forks += m.wrapper_forks;
                         merge(&mut found.scripts, m.scripts);
                         found.cds.extend(m.cds);
                         extra.push(m.text);
@@ -2125,8 +2439,48 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
         }
     }
     emit(&mut group, &mut text, &mut stripped, &mut git_unknown, &mut nested, &mut found);
-    let Found { cmds, shell_code, gh_unknown, unknown_cmds, scripts, cds, opt_skips } = found;
-    Some((Normalised { text, stripped, git_unknown, extra, gh_unknown, unknown_cmds, scripts, cds, opt_skips, cmds, shell_code }, nested))
+    let Found {
+        cmds,
+        shell_code,
+        gh_unknown,
+        unknown_cmds,
+        scripts,
+        cds,
+        opt_skips,
+        wrapper_unsure,
+        wrapper_reads,
+        wrapper_splits,
+        wrapper_split_amb,
+        command_reads,
+        wrapper_forks,
+        script_reads,
+    } = found;
+    nested.extend(wrapper_splits.iter().cloned());
+    let wrapper_unsure = wrapper_unsure || wrapper_splits.iter().any(|code| split(code, cfg).is_none());
+    Some((
+        Normalised {
+            text,
+            stripped,
+            git_unknown,
+            extra,
+            gh_unknown,
+            unknown_cmds,
+            scripts,
+            cds,
+            opt_skips,
+            cmds,
+            shell_code,
+            wrapper_unsure,
+            wrapper_reads,
+            wrapper_splits,
+            wrapper_split_amb,
+            command_reads,
+            wrapper_forks,
+            wrapper_scripts: Vec::new(),
+            script_reads,
+        },
+        nested,
+    ))
 }
 
 #[cfg(test)]
@@ -2344,6 +2698,18 @@ mod tests {
 
     fn n(c: &str) -> Normalised {
         normalise(c, &cfg()).unwrap_or_else(|| panic!("balanced: {c}"))
+    }
+
+    /// A `timeout` duration: digits, an optional fraction (also with no integer part), an optional s, m, h or d. An exponent, `inf`
+    /// and `nan` (valid to GNU timeout) stay rejected, so they are held as unparsable.
+    #[test]
+    fn a_duration_word_is_a_number_with_an_optional_unit() {
+        for ok in ["30", "30s", "1.5m", "600", "2h", "1d", ".5", ".5s", "1.", "0.25h"] {
+            assert!(is_duration(ok), "{ok}");
+        }
+        for bad in ["", "s", ".", ".s", "banana", "1e3", "inf", "nan", "-5", "1.2.3", "5x"] {
+            assert!(!is_duration(bad), "{bad}");
+        }
     }
 
     /// #920: a gh subcommand outside the known list is a gh alias; a command name outside the known list is what a shell alias or
@@ -2564,6 +2930,176 @@ mod tests {
         assert!(id("ah-engine/test.sh", &repo, 0).is_none(), "off");
         assert!(script_identity("ah-engine/test.sh", std::slice::from_ref(&repo), None, 100, "").is_none(), "off without the marker");
         std::fs::remove_dir_all(&root).unwrap(); // keep: this test's own scratch dir
+    }
+
+    #[test]
+    fn wrapper_control_prefixes_keep_command_indices_within_their_segment() {
+        let mut cfg = cfg();
+        cfg.cmd_keyword_prefixes = vec!["if".into(), "then".into(), "do".into(), "fi".into(), "done".into()];
+        cfg = cfg.without_keyword_wrappers();
+        cfg.wrapper_grammar = Some(std::sync::Arc::new(Grammar {
+            rows: [("sudo".to_string(), WrapperRow { short_req: "u".to_string(), ..WrapperRow::default() })].into(),
+            max_cands: 4,
+            max_depth: 8,
+        }));
+        for command in [
+            "if true; then sudo touch x; fi",
+            "while true; do sudo touch x; done",
+            "for f in a b; do sudo touch x; done",
+            "case x in x) sudo touch x;; esac",
+            "case x in a) echo a;; x) sudo touch x;; esac",
+            "case x in a|x) sudo touch x;; esac",
+            "case x in a|case) sudo touch x;; esac",
+            "case x in a|esac ) sudo touch x;; esac",
+            "( case x in x) sudo touch x;; esac )",
+            "(case x in x) sudo touch x;; esac)",
+            "{ case x in x) sudo touch x;; esac; }",
+            "case x in ${x:-a)}) sudo touch x;; esac",
+            "case x in esac; case y in y) sudo touch x;; esac",
+            "case x in x)sudo touch x;; esac",
+            "case x in 'x')sudo touch x;; esac",
+            "case x in (x) sudo touch x;; esac",
+            "case x in x) case y in y) sudo touch x;; esac;; esac",
+            "case x in a) (case y in y) echo y;; esac);; x) sudo touch x;; esac",
+            "if true; then sudo --mystery ignored touch x; fi",
+        ] {
+            let parsed = normalise(command, &cfg).expect(command);
+            assert!(parsed.cmds.iter().any(|name| name == "touch"), "{command}");
+            assert!(!parsed.cmds.iter().any(|name| cfg.cmd_keyword_prefixes.contains(name)), "{command}");
+        }
+        for command in [
+            "if true; then sudo -u; fi",
+            "if true; then sudo >; fi",
+            "if true; then sudo --mystery; fi",
+            "while true; do sudo -u; done",
+            "for f in a; do sudo -u; done",
+            "case x in x) sudo -u;; esac",
+        ] {
+            assert!(normalise(command, &cfg).expect(command).wrapper_unsure, "{command}");
+        }
+        for command in ["echo case x in 'x)' sudo touch x", "echo 'case x in x) sudo touch x;; esac'"] {
+            assert!(!normalise(command, &cfg).expect(command).cmds.iter().any(|name| name == "touch"), "{command}");
+        }
+    }
+
+    #[test]
+    fn deny_readings_keep_only_configured_optional_replacement_operands() {
+        let mut cfg = cfg();
+        cfg.cmd_wrappers = vec!["wrap".into()];
+        cfg.wrapper_grammar = Some(std::sync::Arc::new(Grammar {
+            rows: [(
+                "wrap".to_string(),
+                WrapperRow {
+                    short_req: "Ii".into(),
+                    repl: vec!["I".into(), "i".into()],
+                    repl_optional: "i".into(),
+                    repl_default: "{}".into(),
+                    ..WrapperRow::default()
+                },
+            )]
+            .into(),
+            max_cands: 4,
+            max_depth: 8,
+        }));
+        let words = ["wrap", "-i", "touch", "x"].map(|word| Word { text: word, raw: word });
+        let grammar = cfg.wrapper_grammar.as_ref().unwrap();
+        let canonical = wrapper_option_end(&words, 0, grammar);
+        assert_eq!(canonical.cands.len(), 1);
+        assert_eq!(canonical.cands[0].idx, 3);
+        assert_eq!(canonical.cands[0].repls, ["touch"]);
+        let deny = normalise("wrap -i touch x", &cfg).unwrap();
+        assert!(deny.cmds.iter().any(|name| name == "touch"));
+        for command in ["wrap -I touch echo x", "wrap -itouch echo x"] {
+            let parsed = normalise(command, &cfg).unwrap();
+            assert!(parsed.cmds.iter().any(|name| name == "echo"), "{command}");
+            assert!(!parsed.cmds.iter().any(|name| name == "touch"), "replacement data: {command}");
+        }
+    }
+
+    #[test]
+    fn privilege_is_a_row_property_and_survives_chains_and_split_payloads() {
+        let mut cfg = cfg();
+        cfg.cmd_wrappers = vec!["priv".into(), "plain".into(), "split".into()];
+        cfg.wrapper_split_append = vec!["split".into()];
+        cfg.wrapper_grammar = Some(std::sync::Arc::new(Grammar {
+            rows: [
+                ("priv".into(), WrapperRow { privileged: true, ..WrapperRow::default() }),
+                ("plain".into(), WrapperRow::default()),
+                ("split".into(), WrapperRow { short_split: "S".into(), ..WrapperRow::default() }),
+            ]
+            .into(),
+            max_cands: 4,
+            max_depth: 8,
+        }));
+        for command in ["priv touch x", "plain priv touch x", "priv split -S 'touch x'", "split -S 'priv touch x'"] {
+            let parsed = normalise(command, &cfg).expect(command);
+            assert!(parsed.wrapper_reads.iter().any(|read| read == "touch x"), "{command}");
+        }
+        for command in ["plain touch x", "split -S 'touch x'"] {
+            assert!(normalise(command, &cfg).expect(command).wrapper_reads.is_empty(), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_wrapper_with_one_clean_reading_adds_no_wrapper_read_and_a_bad_duration_is_unsure() {
+        let mut cfg = cfg();
+        let row = |positional, operand: &str| WrapperRow { short_req: "n".to_string(), positional, operand: operand.to_string(), ..WrapperRow::default() };
+        cfg.wrapper_grammar = Some(std::sync::Arc::new(Grammar {
+            rows: [("timeout".to_string(), row(1, "duration")), ("nice".to_string(), row(0, ""))].into(),
+            max_cands: 4,
+            max_depth: 8,
+        }));
+        cfg.cmd_wrappers = vec!["timeout".into(), "nice".into()];
+        for ok in ["timeout 30s cargo test", "timeout 1.5 cargo test", "nice -n 10 cargo build"] {
+            let n = normalise(ok, &cfg).unwrap();
+            assert!(!n.wrapper_unsure && n.wrapper_reads.is_empty(), "{ok}");
+        }
+        for bad in ["timeout banana cargo test", "timeout 30x cargo test"] {
+            assert!(normalise(bad, &cfg).unwrap().wrapper_unsure, "{bad}");
+        }
+        assert!(normalise("nice -n", &cfg).is_none_or(|n| n.wrapper_unsure), "nice -n with no value");
+    }
+
+    #[test]
+    fn wrapper_later_candidates_keep_script_and_devswarm_reads() {
+        let mut cfg = cfg();
+        cfg.wrapper_grammar = Some(std::sync::Arc::new(Grammar { rows: [("sudo".to_string(), WrapperRow::default())].into(), max_cands: 8, max_depth: 8 }));
+        let script = normalise("sudo --mystery ignored bash heavy.sh", &cfg).unwrap();
+        assert!(script.scripts.iter().any(|path| path == "heavy.sh"));
+        assert!(script.script_reads.iter().any(|read| read == "bash heavy.sh"));
+        for tail in ["hivecontrol workspace monitor", "hivecontrol workspace message-parent hello"] {
+            let parsed = normalise(&format!("sudo --mystery ignored {tail}"), &cfg).unwrap();
+            assert!(parsed.command_reads.iter().any(|read| read == tail), "{tail}");
+            assert!(parsed.wrapper_reads.iter().any(|read| read == tail), "{tail}");
+        }
+    }
+
+    #[test]
+    fn wrapper_split_candidates_share_the_total_branch_bound() {
+        let mut cfg = cfg();
+        cfg.cmd_wrappers = vec!["wrap".to_string()];
+        cfg.wrapper_split_append = vec!["wrap".to_string()];
+        cfg.wrapper_grammar = Some(std::sync::Arc::new(Grammar {
+            rows: [("wrap".to_string(), WrapperRow { short_amb: "x".to_string(), short_split: "S".to_string(), ..WrapperRow::default() })].into(),
+            max_cands: 2,
+            max_depth: 8,
+        }));
+        assert!(!normalise("wrap -S 'ls'", &cfg).unwrap().wrapper_unsure);
+        assert!(normalise("wrap -x -S 'wrap -x ls echo'", &cfg).unwrap().wrapper_unsure, "the nested split may not restart the two-candidate budget");
+    }
+
+    #[test]
+    fn wrapper_option_end_in_keeps_the_sites_names_and_missing_row_fallback() {
+        let g = Grammar { rows: [("sudo".to_string(), WrapperRow { short_req: "u".to_string(), ..WrapperRow::default() })].into(), max_cands: 4, max_depth: 8 };
+        let names = vec!["outer".to_string(), "inner".to_string()];
+        let words = ["outer", "--unknown", "inner", "-z", "sudo", "-u", "bob", "ls"];
+        let words: Vec<Word> = words.iter().map(|word| Word { text: word, raw: word }).collect();
+        let parsed = wrapper_option_end_in(&words, 0, &g, Some(&names), false, &[]);
+        assert!(!parsed.overflow);
+        assert_eq!(parsed.cands.len(), 1);
+        assert_eq!(parsed.cands[0].idx, 4, "sudo has a row but is outside this site's names");
+        assert_eq!(parsed.cands[0].chain, ["outer", "inner"]);
+        assert!(parsed.cands[0].opts.is_empty(), "missing rows skip dash words without forking");
     }
 
     #[test]

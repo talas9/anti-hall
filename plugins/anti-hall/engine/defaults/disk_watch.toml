@@ -115,7 +115,7 @@ value = "Low disk space: {list}."
 
 [disk_watch.msg_why]
 doc = "Why it matters."
-value = "A full disk fails builds and writes."
+value = "A full disk fails builds."
 
 [disk_watch.msg_instead]
 doc = "What to do; {growth} names the biggest growth or is empty, {reclaim} the known-reclaimable locations (msg_reclaim) or is empty."

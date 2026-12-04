@@ -223,13 +223,35 @@ pub fn usage_section(doc: &mut Doc, ctx: &Ctx) {
 /// no longer take effect. One warning per file with the fix.
 pub fn stale_lib_overrides_section(doc: &mut Doc, ctx: &Ctx) {
     let stale = crate::script::stale_lib_overrides(&ctx.home);
-    if stale.is_empty() {
+    let unlisted = crate::script::unlisted_lib_files(&ctx.home);
+    let missing = crate::script::missing_lib_files(&ctx.home);
+    let inventory_problem = crate::script::release_lib_inventory_problem();
+    if stale.is_empty() && unlisted.is_empty() && missing.is_empty() && inventory_problem.is_none() {
         return;
     }
     let shipped = crate::script::shipped_lib_names();
     doc.head(defaults::text("doctor_msg.head_stale_lib"));
-    for (_, path) in stale {
+    if let Some(error) = inventory_problem {
+        doc.warnl(defaults::render("doctor_msg.lib_inventory_fallback", &[("error", &error)]));
+    }
+    let release_dir = defaults::root().map(|root| {
+        root.join(defaults::shipped("script.logic_dir").as_str().unwrap_or_default()).join(defaults::shipped("script.lib_dir").as_str().unwrap_or_default())
+    });
+    for (_, path) in missing {
+        let message = defaults::render("doctor_msg.missing_lib", &[("path", &path.to_string_lossy())]);
+        if path.parent() == release_dir.as_deref() {
+            doc.bad(message);
+        } else {
+            doc.warnl(message);
+        }
+    }
+    for (_, path) in &stale {
         doc.warnl(defaults::render("doctor_msg.stale_lib", &[("path", &path.to_string_lossy()), ("shipped", &shipped)]));
+    }
+    for (_, path) in unlisted {
+        if !stale.iter().any(|(_, retired)| retired == &path) {
+            doc.warnl(defaults::render("doctor_msg.unlisted_lib", &[("path", &path.to_string_lossy())]));
+        }
     }
 }
 
@@ -539,12 +561,15 @@ mod tests {
         std::fs::create_dir_all(&lib).unwrap();
         let ctx = Ctx::new(home.to_string_lossy().into_owned(), String::new(), BTreeMap::new(), true, None, None);
         std::fs::write(lib.join("00-core.js"), "").unwrap(); // a current name: replaces, not stale
-        std::fs::write(lib.join("99-extra.js"), "").unwrap(); // an owner's own extra lib: loads, not stale
+        std::fs::write(lib.join("99-extra.js"), "").unwrap(); // an unlisted owner lib: skipped and reported
+        // An explicit empty owner list keeps this fixture unlisted after first-run owner migration was added.
+        std::fs::write(home.join(".anti-hall/settings.json"), r#"{"script":{"owner_lib_files":[]}}"#).unwrap();
         std::fs::write(lib.join("55-command-parts.js"), "").unwrap();
         let mut doc = Doc::default();
         stale_lib_overrides_section(&mut doc, &ctx);
-        assert_eq!(doc.warn, 1, "{doc:?}");
+        assert_eq!(doc.warn, 2, "{doc:?}");
         let body = format!("{doc:?}");
+        assert!(body.contains("99-extra.js") && body.contains("unlisted lib file"), "{body}");
         assert!(body.contains("55-command-parts.js") && body.contains("delete it or merge it into") && body.contains("00-core.js"), "{body}");
     }
 }

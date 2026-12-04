@@ -41,6 +41,8 @@ toml_value() { # toml_value FILE KEY
   ' "$1"
 }
 c() { toml_value "$cfg" "$1"; }
+# Release-owned bootstrap configuration is regenerated from the shipped defaults.
+v() { toml_value "$root/engine/install-check.toml" "$1"; }
 m() { toml_value "$msgs" "$1"; }
 
 base=$HOME/$(c paths.base_dir)
@@ -302,9 +304,26 @@ subst() { # subst TEXT name value ...: replace {name} placeholders
   printf '%s' "$s"
 }
 fail() {
+  rollback_install
   say "fail why=$1"
   printf '%s\n' "$(subst "$(m msg.install_failed)" why "$1")" >&2
   exit 0
+}
+
+# Only files this bootstrap published are rolled back. The plugin tree and owner data are never copied here.
+rollback_install() {
+  [ "${published_engine:-0}" -eq 0 ] || mv -f "$bindir/$engine_name" "$tmp/failed-engine" 2>/dev/null
+  [ "${published_hook:-0}" -eq 0 ] || mv -f "$bindir/$hook_name" "$tmp/failed-hook" 2>/dev/null
+  [ ! -f "${tmp:-}/previous-engine" ] || mv -f "$tmp/previous-engine" "$bindir/$engine_name" 2>/dev/null
+  [ ! -f "${tmp:-}/previous-hook" ] || mv -f "$tmp/previous-hook" "$bindir/$hook_name" 2>/dev/null
+  if [ "${published_marker:-0}" -eq 1 ]; then
+    if [ -f "$tmp/previous-marker" ]; then mv -f "$tmp/previous-marker" "$marker" 2>/dev/null
+    else mv -f "$marker" "$tmp/failed-marker" 2>/dev/null; fi
+  fi
+  published_engine=0; published_hook=0; published_marker=0
+}
+verify_install() {
+  env "$(c env.plugin_root)=$root" "$bindir/$engine_name" "$(v launcher.cli_doctor_verb)" "$(v install.check_flag)" >>"$log" 2>&1
 }
 
 # the thin client owns install and update once it is installed
@@ -377,9 +396,13 @@ have_hook=0
 if tar -xzOf "$tmp/asset" "$mdir/$hook_name" >"$tmp/$hook_name" 2>/dev/null && [ -s "$tmp/$hook_name" ]; then have_hook=1; chmod 755 "$tmp/$hook_name"; fi
 
 esha=$(sha256_of "$tmp/$engine_name"); hsha=
+published_engine=0; published_hook=0; published_marker=0
+[ ! -f "$marker" ] || cp -p "$marker" "$tmp/previous-marker" || fail cannot_backup
+[ ! -f "$bindir/$engine_name" ] || { cp -p "$bindir/$engine_name" "$tmp/engine-copy" && mv "$tmp/engine-copy" "$tmp/previous-engine"; } || fail cannot_backup
+[ ! -f "$bindir/$hook_name" ] || { cp -p "$bindir/$hook_name" "$tmp/hook-copy" && mv "$tmp/hook-copy" "$tmp/previous-hook"; } || fail cannot_backup
 kept=0
-if [ ! -e "$bindir/$engine_name" ]; then mv -f "$tmp/$engine_name" "$bindir/$engine_name" 2>/dev/null || fail cannot_install; else esha=$(sha256_of "$bindir/$engine_name"); kept=1; fi
-if [ "$have_hook" -eq 1 ]; then mv -f "$tmp/$hook_name" "$bindir/$hook_name" 2>/dev/null && hsha=$(sha256_of "$bindir/$hook_name"); else say "hook_not_in_archive"; fi
+if [ ! -e "$bindir/$engine_name" ]; then mv -f "$tmp/$engine_name" "$bindir/$engine_name" 2>/dev/null || fail cannot_install; published_engine=1; else esha=$(sha256_of "$bindir/$engine_name"); kept=1; fi
+if [ "$have_hook" -eq 1 ]; then mv -f "$tmp/$hook_name" "$bindir/$hook_name" 2>/dev/null || fail cannot_install; published_hook=1; hsha=$(sha256_of "$bindir/$hook_name"); else say "hook_not_in_archive"; fi
 if [ "$kept" -eq 1 ]; then
   # an engine this installer put there earlier stays in place (the one implementation of the managed swap is `ah-hook install`):
   # the marker keeps describing the engine that IS installed (a 2-field 0.300 marker `<ver> <engine sha>` becomes
@@ -388,17 +411,41 @@ if [ "$kept" -eq 1 ]; then
   if [ -n "${3:-}" ]; then oldver=$1; oldasset=$2; oldesha=$3; else oldver=${1:-}; oldasset=-; oldesha=${2:-}; fi
   if [ "$have_hook" -eq 1 ] && [ -x "$bindir/$hook_name" ] && [ -n "$oldver" ]; then
     printf '%s %s %s %s\n' "$oldver" "$oldasset" "$oldesha" "$hsha" >"$marker"
+    published_marker=1
     say "engine_kept version=$oldver handover=ah-hook"
-    rm -rf "$tmp" # exec skips the EXIT trap
-    if [ "$verbose" -eq 1 ]; then exec "$bindir/$hook_name" --plugin-root "$root" install --lock "$lock" -v; fi
-    exec "$bindir/$hook_name" --plugin-root "$root" install --lock "$lock"
+    if [ "$verbose" -eq 1 ]; then "$bindir/$hook_name" --plugin-root "$root" install --lock "$lock" -v || fail verification_failed
+    else "$bindir/$hook_name" --plugin-root "$root" install --lock "$lock" || fail verification_failed; fi
+    verify_install || fail verification_failed
+    exit 0
   fi
   say "skip why=engine_kept_no_client"
   exit 0
 fi
 printf '%s %s %s %s\n' "$version" "$sha" "$esha" "$hsha" >"$marker"
+published_marker=1
+verify_install || fail verification_failed
 # remember this engine as the expected one (the thin client owns the integrity record); best effort
 [ ! -x "$bindir/$hook_name" ] || AH_ENGINE_DIR=$state "$bindir/$hook_name" --plugin-root "$root" integrity record </dev/null >/dev/null 2>&1
 say "installed version=$version triple=$triple path=$bindir"
+retired=$state/$(toml_value "$root/engine/defaults/routine.toml" routine.retired_dir)
+if [ ! -e "$retired" ] && [ ! -L "$retired" ]; then retired_sizes=; retired_ok=1
+elif retired_sizes=$(find "$retired" \( -type f -o -type l \) -exec sh -c '
+  for file do
+    if [ -L "$file" ]; then
+      if bytes=$(stat -f %z "$file" 2>/dev/null); then printf "%s\n" "$bytes"
+      else stat -c %s "$file" || exit 1; fi
+    else
+      wc -c <"$file" || exit 1
+    fi
+  done
+' sh {} + 2>"$tmp/retired-error"); then retired_ok=1
+else retired_ok=0; fi
+if [ "$retired_ok" -eq 1 ]; then
+  retired_usage=$(printf '%s\n' "$retired_sizes" | awk 'NF { files += 1; bytes += $1 } END { printf "%.0f %.0f", files, bytes }')
+  set -- $retired_usage
+  printf '%s\n' "$(subst "$(toml_value "$root/engine/defaults/routine.toml" routine.line_retired_usage)" dir "$retired" files "$1" bytes "$2")"
+else
+  printf '%s\n' "$(subst "$(toml_value "$root/engine/defaults/routine.toml" routine.line_retired_usage_failed)" dir "$retired" why "$(cat "$tmp/retired-error")")"
+fi
 printf '%s\n' "$(subst "$(m msg.install_done)" version "$version" triple "$triple" path "$bindir")"
 exit 0

@@ -1,6 +1,323 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
+overload.toml	9552	a1a90aacd44baa5174f4141f16417ccb2fbd465a5157e2a219cbedd3cba74919
+# Orderly overload on the daemon's request path (#969, T-76): admission classes, the priority queue, worker reservation, the
+# adaptive (AIMD) limit and shed mode. The daemon is thread-based, so these are the semantics of tower's `load_shed`,
+# `concurrency_limit`, a priority buffer and tower-acc's AIMD limiter, implemented natively in `src/overload.rs`. Every
+# limit, class, threshold and label lives here; tuning overload behaviour is editing this file, never the engine source.
+
+[overload.enabled]
+doc = "1 = requests are classed and served by rank (control, guard, turn, advisory), limited classes share an adaptive number of workers and shed mode skips advisory checks under sustained overload; 0 = the plain FIFO queue every request shared before (one class, no limit, no shed mode)."
+value = 1
+min = 0
+max = 1
+
+[overload.classes]
+doc = "The admission classes, highest rank first. A worker always takes the highest-ranked request it may serve; within a class, oldest first."
+value = ["control", "guard", "turn", "advisory"]
+
+[overload.class_by_prefix]
+doc = "The class of a request by its frame prefix (the word before the first space): CTL control verbs and P project-state verbs are local and cheap (status must answer under load), G is the injection gate of a hook call. V (hook) and D (dispatch) requests are classed by their event (overload.class_by_event)."
+value = { CTL = "control", P = "control", G = "guard" }
+
+[overload.event_key_by_prefix]
+doc = "The JSON key that names the event in the first bytes of a V or D request: D carries it in its meta line (`event`, the second field), V in the raw hook payload."
+value = { D = ["event"], V = ["hook_event_name", "hookEventName"] }
+
+[overload.class_by_event]
+doc = "The class of a hook or dispatch request by its event. Events that can block (PreToolUse, PermissionRequest, Stop, SubagentStop) are guard; turn events (UserPromptSubmit, SessionStart, PreCompact) are turn; the rest only advise or record and are advisory."
+value = { PreToolUse = "guard", PermissionRequest = "guard", Stop = "guard", SubagentStop = "guard", UserPromptSubmit = "turn", SessionStart = "turn", PreCompact = "turn", PostToolUse = "advisory", PostToolUseFailure = "advisory", Notification = "advisory", SubagentStart = "advisory", SessionEnd = "advisory" }
+
+[overload.class_unknown]
+doc = "The class of a request whose prefix or event could not be read when it was accepted (nothing sent yet, a truncated peek, an event not listed): guard, so a misread request is never limited or shed as advice."
+value = "guard"
+
+[overload.peek_bytes]
+doc = "How many bytes of a new connection the accept loop (and a worker, for a request that had sent nothing yet) peeks, non-blocking and consuming nothing, to read its class, event and session. Bytes not yet sent are not waited for: the request is then classed overload.class_unknown, and a session beyond the bytes peeked (a D request carries its payload after the forwarded environment; the socket buffer bounds what is visible) leaves the request outside the per-session barrier."
+value = 16384
+min = 16
+max = 65536
+unit = "bytes"
+
+[overload.limited_classes]
+doc = "Classes whose requests share the adaptive worker limit (overload.aimd_*): at most that many of them are served at once, so the workers above it stay free for guard and control requests. Classes not listed may take any free worker."
+value = ["turn", "advisory"]
+
+[overload.reserved_workers]
+doc = "Workers the limited classes may never hold: the upper bound of the adaptive limit is daemon.workers minus this (at least overload.aimd_min)."
+value = 1
+min = 0
+max = 64
+unit = "workers"
+
+[overload.aimd_min]
+doc = "Lowest adaptive limit: at least this many limited-class requests may always be served at once, so advisory work and the recorders in it never starve."
+value = 1
+min = 1
+max = 64
+unit = "workers"
+
+[overload.aimd_backoff_permille]
+doc = "Multiplicative decrease of the adaptive limit (permille of the current limit) when a request finishes slower than its latency target (overload.aimd_target_ms_by_event, else overload.aimd_target_ms_by_class)."
+value = 900
+min = 100
+max = 999
+unit = "permille"
+
+[overload.aimd_increase_permille]
+doc = "Additive increase of the adaptive limit (permille of one worker) when a request finishes within its class target. Applied on every in-target completion, also at low traffic, so the limit recovers once the machine does (the Netflix/tower-acc AIMD only grows while half the limit is in use and can stay low after one slow request)."
+value = 1000
+min = 1
+max = 10000
+unit = "permille"
+
+[overload.aimd_target_ms_by_class]
+doc = "Latency target per class of overload.aimd_signal_classes: a request served (queue wait plus judging) slower than this shrinks the adaptive limit, faster grows it."
+value = { turn = 1500, advisory = 500 }
+unit = "ms"
+
+[overload.aimd_target_ms_by_event]
+doc = "Latency target per event, over its class row (signal classes only): turn events whose normal work is a transcript scan or a turn summary (UserPromptSubmit, SessionStart) are allowed longer, so a normal one does not read as overload."
+value = { UserPromptSubmit = 2500, SessionStart = 3000 }
+unit = "ms"
+
+[overload.shed_at_limit]
+doc = "Shed mode is on while the adaptive limit is at or below this many workers (sustained overload: several slow turn or advisory requests in a row backed it off to its floor). In shed mode a request runs without the checks listed in overload.shed_eligible."
+value = 1
+min = 0
+max = 64
+unit = "workers"
+
+[overload.shed_wait_ms_by_class]
+doc = "A request that waited in the queue longer than this (its class row; a class not listed never) runs in shed mode even when the limit is above overload.shed_at_limit (shed mode skips only overload.shed_eligible). The bounds nest (test the_time_bounds_nest): above a script call's HARD CPU limit (script.time_limit_ms x script.time_hard_factor, capped by script.time_hard_cap_ms), so one full-length script ahead does not make a request late; below the client's deadline at its largest load factor (client.deadline_ms x daemon.load_scale_max_permille), so a shed request still reaches a waiting client."
+value = { guard = 550, turn = 550, advisory = 550 }
+unit = "ms"
+
+[overload.shed_eligible]
+doc = "The checks shed mode may skip: a POSITIVE list of checks proven advice-only (they never return a block or exit 2), shipped EMPTY, so shed mode skips nothing until a check is listed after review. A check's failure mode (script.failure_mode_by_check) says what happens when it errs, never whether it can block, so it does not make a check sheddable. A listed check that fails closed or is a recorder (diagnostics.shed_never) still runs."
+value = []
+
+[overload.session_key]
+doc = "The JSON key of the session in a request's first bytes (the hook payload's session_id): requests of one session are served in arrival order across classes (the per-session barrier), so a Stop never judges before its session's PostToolUse recorders ran."
+value = "session_id"
+
+[overload.session_max_chars]
+doc = "Longest session id kept for the per-session barrier (characters); a longer one is cut."
+value = 128
+min = 8
+max = 1024
+unit = "chars"
+
+[overload.evictable_events]
+doc = "Events whose queued requests a full queue may answer BUSY to make room for a higher class. Shipped EMPTY: PostToolUse, UserPromptSubmit and the others carry recorders (diagnostics.shed_never: task-tracker, devswarm-parent-reply-tracker, git-audit, merge-side-pick, ...) whose state a later Stop or guard reads, and a BUSY request is not replayed. List only events with no recorder entry."
+value = []
+
+[overload.age_promote_ms_by_class]
+doc = "Aging against starvation: a queued request of a listed class that waited longer than this is served before higher classes (when its class may take a worker), so a sustained guard load never starves turn and advisory work. A class not listed is never promoted by age."
+value = { turn = 1000, advisory = 1500 }
+unit = "ms"
+
+[overload.aimd_signal_classes]
+doc = "Classes whose request latency drives the adaptive limit. Only the limited classes: guard latency on a starved machine (PreToolUse judge p95 about 1 s at load 4-5 per core) would pin the limit at its floor and keep shed mode on."
+value = ["turn", "advisory"]
+
+[overload.drop_reason]
+doc = "The reason word a check skipped in shed mode is recorded under (metrics answers_dropped and delivery_lost, budget dropped counts)."
+value = "overload_shed"
+
+[overload.what_evicted]
+doc = "Label of metric overload (what): a queued request of a lower class answered BUSY to make room for a higher-class one at a full queue."
+value = "evicted"
+
+[overload.what_rejected]
+doc = "Label of metric overload (what): a request answered BUSY at a full queue holding nothing of a lower class."
+value = "rejected"
+
+[overload.what_limited]
+doc = "Label of metric overload (what): a limited-class request a worker passed over at least once because the adaptive limit was reached (counted once per request)."
+value = "limited"
+
+[overload.what_shed_mode]
+doc = "Label of metric overload (what): a request served in shed mode because the adaptive limit was at its floor."
+value = "shed_mode"
+
+[overload.what_timed_out]
+doc = "Label of metric overload (what): a request served in shed mode because it waited in the queue past its class bound (overload.shed_wait_ms_by_class)."
+value = "timed_out"
+
+[overload.event_none]
+doc = "The event label of a request whose event was not read when it was accepted (a control verb, or a hook request not yet sent)."
+value = "-"
+|AH-END
+|AH-ENTRY-0
+owner_approval.toml	12313	2ae7f1b96a124cc35324f2861f8f5b6cec1c53e081320e58274e3eda209b774b
+# ---- Owner-approval pass-through (GH #800): command-guard lets a command the owner just approved in their own prompt run ----
+# command-guard stops `gh pr merge` (command.remote_block) and heavy script runs in the main thread and says "hand it to a helper".
+# A helper cannot run what the owner approved in the Primary's chat: the approval reaches it only as a relayed message, which a
+# worker rightly refuses. With guards.ownerApprovalPass on, the main-thread block stands down when the LATEST genuine owner prompt
+# (an entry the host marked as typed by a human: not a tool result, not a cross-session or teammate message, not a system note)
+# approves the action. Conservative on purpose: the assistant message right before the prompt must hold exactly ONE command-shaped code
+# span or block, in its final paragraph, which ends with a question and has no negation near the command, and that is the EXACT command executed; the prompt is a plain short yes (no negation, question, paste or relay marker), 0 <= age <= max_age_ms, ONE
+# single-segment command, one run per approving prompt, and a never-exempt list that no wording can lift. Part C (the `! <cmd>`
+# wording) is unconditional.
+
+[owner_approval.sw]
+doc = "Owner-approval pass-through. Switch guards.ownerApprovalPass (default OFF: it changes a safety guard, the owner turns it on). On: a command-guard main-thread block of an eligible command (owner_approval.kinds) is lifted when the latest genuine owner prompt approves it. Off: every answer is unchanged and nothing is counted."
+value = { section = "guards", key = "ownerApprovalPass", type = "boolean", env = "ANTIHALL_OWNER_APPROVAL_PASS", option = "", default = false }
+
+[owner_approval.kinds]
+doc = "Command shapes the pass can lift. id: the kind; segment_re: the command's ONE shell segment, group 1 captures what it targets (the PR number, the script path); a command whose group 1 is empty (a bare `gh pr merge`) is never eligible. The owner approves the exact command the assistant quoted, so no wording of the owner's prompt names the action."
+value = [
+  { id = "pr_merge", segment_re = '^\s*(?:\S+=\S*\s+)*gh\s+pr\s+merge\b(?:\s+(?:-\S+\s+)*#?([0-9]+))?' },
+  { id = "script_run", segment_re = '^\s*(?:\S+=\S*\s+)*(?:python3?|node|ruby|perl|bash|sh|zsh|tsx|ts-node|bun)\s+(?:-[A-Za-z-]+\s+)*(\S+\.(?:py|js|mjs|cjs|ts|rb|sh|pl))\b' },
+]
+
+[owner_approval.approve_re]
+doc = "An approval in the owner's prompt: any of these whole words or phrases (case-insensitive). Only a plain yes: a noun such as 'merge' never approves. The approval binds only to the command the assistant quoted right before the prompt."
+value = '\b(?:yes|ok|okay|go|approve|approved|do it|run it)\b'
+
+[owner_approval.chain_re]
+doc = "A command that matches is never eligible: a chain or pipe (&&, ||, ;, |, &), a newline, a command or process substitution ($(, backtick, <(, >(), a shell -c payload or eval."
+value = '[;&|\n\r`]|\$\(|<\(|>\(|\b(?:bash|sh|zsh)\s+-c\b|\beval\b'
+
+[owner_approval.ws_re]
+doc = "Whitespace runs collapsed to one space before the executed command is compared with the command the assistant quoted."
+value = '\s+'
+
+[owner_approval.quote_fenced_re]
+doc = "A fenced code block in the assistant's text; group 1 is the quoted command (one block = one command). Also removed from the owner's prompt before it is read."
+value = '```[^\n`]*\n([\s\S]*?)```'
+
+[owner_approval.quote_inline_re]
+doc = "An inline code span in the assistant's text (read after the fenced blocks are removed); group 1 is the quoted command."
+value = '`([^`\n]+)`'
+
+[owner_approval.paragraph_re]
+doc = "Splits the assistant's message into paragraphs (a blank line). The approval binds only to a command quoted in the FINAL paragraph."
+value = '\n[ \t]*\n'
+
+[owner_approval.command_shape_re]
+doc = "A code span or block that counts as a command: at least two whitespace-separated words (after optional VAR=value prefixes), so a single file or identifier in backticks is not a command. The message must hold exactly ONE of these (two = ambiguous = no approval)."
+value = '^\s*(?:\S+=\S*\s+)*[A-Za-z0-9_./~-]+\s+\S'
+
+[owner_approval.question_end_re]
+doc = "The final paragraph must end like a question to the owner: a question mark, then only whitespace or closing markup."
+value = '\?[\s*_)"]*$'
+
+[owner_approval.negation_words]
+doc = "Words that, within negation_window_chars of the quoted command (before or after it), mean the assistant was NOT proposing to run it. Regex fragments, matched as whole words, case-insensitive."
+value = ["not", "won't", "won’t", "will not", "don't", "don’t", "skip"]
+
+[owner_approval.negation_window_chars]
+doc = "How many characters before and after the quoted command are searched for a negation word."
+value = 60
+
+[owner_approval.quote_line_re]
+doc = "A line of the owner's prompt that only quotes (a markdown quote line). A prompt with nothing left after these lines are dropped is not an approval."
+value = '^\s*>'
+
+[owner_approval.uuid_re]
+doc = "The shape of an approving prompt's uuid. Anything else is refused (the uuid names the one-shot claim file)."
+value = '^[A-Za-z0-9-]{8,64}$'
+
+[owner_approval.used_dir]
+doc = "Directory, under the state root (spawn_ctx.state_root), holding one claim file per approving prompt that already lifted a block: an approval lifts ONE run."
+value = "owner-approval-used"
+
+[owner_approval.deny_re]
+doc = "A prompt that matches is never an approval, whatever else it says: a negation, a hold, a condition, a question. Case-insensitive."
+value = "\\b(?:no|not|nope|don'?t|dont|do not|never|stop|wait|hold|hold off|cancel|abort|skip|shouldn'?t|should|if|when|until|unless|after|before|why|what|how|which|can|could|would|status)\\b|\\?"
+
+[owner_approval.reject_markers]
+doc = "Text that marks a prompt as relayed, pasted or system-made even when the host tagged it human (pasted relay or content, teammate message, system note): a prompt containing one is not an approval."
+value = ["<cross-session-message", "<teammate-message", "<system-reminder", "<task-notification", "<pasted_content", "Another Claude session"]
+
+[owner_approval.never_exempt_re]
+doc = "Commands no prompt can lift, tested against the WHOLE command (every chained part): force push, --admin, secrets and credentials, repo delete, a gh api DELETE. Case-insensitive."
+value = [
+  '\bgit\b[^|;&\n]*\bpush\b[^|;&\n]*(?:\s--force\S*|\s-[A-Za-z]*f[A-Za-z]*(?:\s|$)|\s\+\S)',
+  '(?:^|\s)--admin\b',
+  '\bsecrets?\b',
+  '\.env\b|\bid_rsa\b|\.pem\b|\bcredentials?\b|\bservice[-_]?account\b|\bprivate[-_]?key\b',
+  '\bgh\s+repo\s+delete\b',
+  '\bgh\s+api\b[^|;&\n]*(?:-X|--method)[\s=]*DELETE\b',
+]
+
+[owner_approval.max_prompt_chars]
+doc = "A prompt longer than this is not a short approval (a pasted document or plan is not 'yes, run it')."
+value = 400
+
+[owner_approval.max_age_ms]
+doc = "How old (ms) the owner's latest prompt may be and still approve a command: 0 <= now - timestamp <= this. A future timestamp (forged) or an older one (stale) approves nothing."
+value = 900000
+
+[owner_approval.window_bytes]
+doc = "Bytes read from the end of the transcript to find the owner's latest prompt."
+value = 1048576
+
+[owner_approval.line_max_bytes]
+doc = "A transcript line over this size is skipped when looking for the owner's prompt."
+value = 262144
+
+[owner_approval.max_lines]
+doc = "Most transcript lines examined from the end when looking for the owner's prompt."
+value = 600
+
+[owner_approval.prompt_origin_kind]
+doc = "The value of the transcript entry's origin.kind that the host sets for a prompt the owner typed or queued themselves."
+value = "human"
+
+[owner_approval.msg_allowed]
+doc = "The one-line notice when the pass lifts a block. {kind} is the command kind, {ts} the timestamp of the approving prompt."
+value = "Owner approval: allowed this {kind}; approved by the owner's prompt of {ts}."
+
+[owner_approval.msg_owner_run]
+doc = "Part C, appended to the command-guard 'Do instead' text: the owner can run the command themselves. {cmd} is the full command."
+value = "or ask the owner to run it themselves: ! {cmd}"
+
+[owner_approval.msg_owner_run_long]
+doc = "Part C when the full command is too long (or has several lines) for the short visible text; the full command is in the saved details."
+value = "or ask the owner to run it themselves with ! (full command in the details)"
+
+[owner_approval.msg_owner_run_saved]
+doc = "Part C in the saved details file: the full original command, so it can be pasted."
+value = "or ask the owner to run it themselves, pasting this in the prompt: ! {cmd}"
+
+[owner_approval.redact]
+doc = "Secrets masked in a command before it appears in a block text or the saved details file (Part C and the named heavy segment). Applied in order with JS String.replace: re is the pattern, flags its flags, rep the replacement ($1.. are its groups); the placeholder REDACTED is plain text that a shell cannot read as a redirect or a command. Masks `VAR=value` assignments, GitHub/OpenAI/Slack/AWS-style tokens, --token/--password/--pass/--secret/--api-key values, a password glued to -p, the password of -u/--user user:pass, a whole -H/--header value whose name holds key/token/secret/auth/cookie/password (Authorization: Bearer X is masked whole), bearer/basic values, credentials and a bare token in a URL, and a 40-character AWS secret key after an aws command word."
+value = [
+  { re = '''(^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s;&|)]*)''', flags = "g", rep = "$1$2=REDACTED" },
+  { re = '''\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}|\bgithub_pat_[A-Za-z0-9_]{20,}|\bsk-[A-Za-z0-9_-]{16,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b''', flags = "g", rep = "REDACTED" },
+  { re = '''(--?(?:[A-Za-z0-9_-]*(?:token|password|passwd|passphrase|secret|api-?key|auth|credential)[A-Za-z0-9_-]*))([=\s]+)("[^"]*"|'[^']*'|[^\s;&|)]+)''', flags = "gi", rep = "$1$2REDACTED" },
+  { re = '''(^|\s)(--?pass)([=\s]+)("[^"]*"|'[^']*'|[^\s;&|)]+)''', flags = "gi", rep = "$1$2$3REDACTED" },
+  { re = '''(^|\s)(-p)("[^"]*"|'[^']*'|[^\s;&|)-][^\s;&|)]*)''', flags = "g", rep = "$1$2REDACTED" },
+  { re = '''(^|\s)(-u|--user|--proxy-user)([\s=]+)(["']?)([^\s:"';&|)]*:)[^\s"';&|)]*''', flags = "g", rep = "$1$2$3$4$5REDACTED" },
+  { re = '''(-H|--header)([=\s]+)(["'])([^"':]*(?:key|token|secret|auth|cookie|password)[^"':]*)(\s*:\s*)[^\n]*?\3''', flags = "gi", rep = "$1$2$3$4$5REDACTED$3" },
+  { re = '''(-H|--header)([=\s]+)([^\s"':;&|)]*(?:key|token|secret|auth|cookie|password)[^\s"':;&|)]*)(\s*:\s*)[^\s"';&|)]+''', flags = "gi", rep = "$1$2$3$4REDACTED" },
+  { re = '''\b(Bearer|Basic|Authorization:)(\s+)("[^"]*"|'[^']*'|[^\s;&|)"']+)''', flags = "gi", rep = "$1$2REDACTED" },
+  { re = '''(://[^/\s:@]+:)[^@\s/]+@''', flags = "g", rep = "$1REDACTED@" },
+  { re = '''(://)[^/\s:@"']+@''', flags = "g", rep = "$1REDACTED@" },
+  { re = '''(\baws\b[^;&|\n]*?[\s=]["']?)[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])''', flags = "g", rep = "$1REDACTED" },
+]
+
+[owner_approval.msg_owner_run_redacted_long]
+doc = "Part C when the command had secrets masked: the owner must fill in the masked value (REDACTED) before running it; the masked command is in the saved details."
+value = "or ask the owner to run it with ! after filling in REDACTED (see details)"
+
+[owner_approval.msg_owner_run_saved_redacted]
+doc = "Part C in the saved details file when the command had secrets masked: the masked command; the owner replaces REDACTED with the real value before pasting it. {cmd} is the masked command."
+value = "or ask the owner to run it themselves, pasting this in the prompt after replacing each REDACTED with the real value: ! {cmd}"
+
+[owner_approval.owner_run_max_chars]
+doc = "Longest command (chars) shown in the visible 'Do instead' text, which the guard-text rule cuts at 115 chars in all (the helper hint plus this wording take about 77); a longer or multi-line command is named only in the saved details."
+value = 38
+
+[metric.owner_approval_pass]
+doc = "Owner-approval pass decisions (guards.ownerApprovalPass on) for a command-guard block of an eligible command, by result: allowed (the owner's latest prompt approved it), no_approval (no fresh genuine prompt approved it, or the command is not an eligible kind), never_exempt (the command is on the never-exempt list)."
+value = { kind = "counter", unit = "calls", labels = ["result"] }
+|AH-END
+|AH-ENTRY-0
 pair_rule.toml	16872	47cb4fbc1fb7dae70514a53124495b9e700c33851fb1a680769d811e9155d7c0
 # R-pair (plan v3 L11, GH #589; task-id pairing: task #401, issue #595): every task is paired with the agent working on it. Check `task-pair-guard`
 # (PreToolUse and PostToolUse on Agent and Task, Stop; Claude, engine-only, no Node twin). Logic: engine/logic/task-pair-guard.js. Every
@@ -991,7 +1308,7 @@ doc = "Appended to a stop command whose pid list was cut at the bound."
 value = " (list cut at {max} pids; run again for the rest)"
 |AH-END
 |AH-ENTRY-0
-prompt_emit.toml	39715	8f5111e2890e900f1c31f453feec7eefc5c2b6caf994cbc6f9b90405be15f616
+prompt_emit.toml	39685	9cd0e474f9f6773e03e30884566c9911ce1333591af51d75b8cb7b64d73a22ea
 # ah-engine shipped defaults for the prompt-emission checks ported from Node: verify-first, idle-agent-sweep and
 # emit-dedupe-reset, and the per-session emit-dedupe store they share.
 #
@@ -1533,7 +1850,7 @@ value = "idle waste: ~{tokens} tokens saved in {m} min by {cat} rules (level {le
 
 [waste.msg_instead]
 doc = "The order that follows the waste advisory."
-value = "end turns that have no new state; delete a cron only when nothing is running (no agent, no background job): a fallback wake cron stays while agents run."
+value = "end turns that have no new state; delete a cron only when nothing is running: a fallback wake cron stays while agents run."
 
 [emit_dedupe.record_needles]
 doc = "The strings a transcript line must hold to be read when the engine decides whether the prompt now submitted is a scheduled turn (every user and assistant record, so a prompt's record can be told from what follows it)."
@@ -3246,7 +3563,7 @@ doc = "Advisory advice."
 value = "read the full output before reporting the result."
 |AH-END
 |AH-ENTRY-0
-routine.toml	28656	8706be346ba04daa418a851137b0782d81c2d5fa8cd1180513ebbc80fda6feea
+routine.toml	31496	0713dd973b3083d8e1704c340c70433850f8625a9e7eac344ebe434ad7726973
 # ah-engine shipped defaults for the install routine (`ah-engine update --from-local <dir> | --rollback`, src/operator/routine.rs): the ONE
 # install used by the GitHub-release path (the thin client downloads and verifies, then calls it), the local-build path and
 # scripts/engine-deploy.sh. Format: see the header of engine.toml. Every name, limit and text of the routine is here; nothing is compiled in.
@@ -3270,7 +3587,7 @@ doc = "The plugin tree (a directory holding routine.tree_marker) to install, whe
 value = "--tree"
 
 [routine.flag_deploy]
-doc = "With --rollback: the saved copy (a directory under routine.deploys_dir) to restore; default the newest."
+doc = "Install: an absolute, new transaction directory under an existing parent, created exclusively. With --rollback: the exact saved transaction to restore; default the newest. An explicit transaction not yet prepared is a successful no-op rollback."
 value = "--deploy-dir"
 
 [routine.flag_source]
@@ -3344,6 +3661,10 @@ value = [".bak", ".deploy.", ".DS_Store"]
 [routine.env_roots]
 doc = "Environment variable naming the plugin roots to install into (colon separated); when set it replaces the lookup below. Tests and scratch homes use it."
 value = "AH_DEPLOY_ROOTS"
+
+[routine.env_primary_root]
+doc = "Environment variable substituting the runtime plugin root during automatic install-target discovery. Hook, registry and default roots are still discovered. routine.env_roots keeps priority."
+value = "AH_DEPLOY_PRIMARY_ROOT"
 
 [routine.home_token]
 doc = "The placeholder for the home directory in the paths below."
@@ -3549,7 +3870,7 @@ value = "same engine version, older build"
 
 [routine.msg_bad_arg]
 doc = "Unknown argument. {arg}."
-value = "update: unknown argument {arg}\nusage: update --from-local <dir> [--engine-bin F] [--hook-bin F] [--tree D] [--source release|local|manual] [--check] [--yes] [--force] [--allow-entry-leftovers] [--json]\n       update --rollback [--deploy-dir D] [--yes]"
+value = "update: unknown argument {arg}\nusage: update --from-local <dir> [--engine-bin F] [--hook-bin F] [--tree D] [--source release|local|manual] [--deploy-dir D] [--check] [--yes] [--force] [--allow-entry-leftovers] [--json]\n       update --rollback [--deploy-dir D] [--yes]"
 
 [routine.msg_flag_value]
 doc = "A flag lacks its value. {flag}."
@@ -3930,6 +4251,51 @@ value = 2
 [routine.problem_live_root]
 doc = "A live hook runs from a plugin directory the check cannot validate. {root}."
 value = "a live hook runs from {root}, which cannot be validated (unresolved path, missing directory, or no plugin tree there) - Fix: re-register the hooks from the deployed plugin (codex-install)"
+
+[routine.release_owned_trees]
+doc = "Release-owned plugin trees and root files inventoried and reconciled before the new daemon starts. Dropped files are backed up in the install journal and restored on any failed verification. Untouched defaults follow their previous shipped SHA and upgrade with the release. Owner edits and paths outside these trees are retained."
+value = [".claude-plugin", ".codex-plugin", "agents", "assets", "codex", "engine", "hooks", "monitors", "output-styles", "skills", "web", ".codexignore", "LICENSE", "PROTOCOL.md", "README.md", "SECURITY.md", "ah-engine.lock"]
+
+[routine.doctor_args]
+doc = "Scoped post-install verification command on each installed plugin root. A failure rolls back the plugin files and binaries."
+value = ["doctor", "--install-check", "--plugin-root", "{root}"]
+
+[routine.doctor_timeout_s]
+doc = "Longest the installed binary's post-install doctor may run per root."
+value = 120
+unit = "s"
+
+[routine.problem_extra]
+doc = "An extra installed file missing from the source release inventory."
+value = "extra installed release file: {path}"
+
+[routine.problem_changed]
+doc = "A missing or changed installed release file after installation."
+value = "installed release file differs: {path}"
+
+[routine.problem_inventory]
+doc = "A release tree could not be inventoried, so verification failed."
+value = "cannot inventory {root}: {why}"
+
+[routine.problem_doctor]
+doc = "The installed binary's doctor failed after installation."
+value = "post-install doctor failed for {root}: {out}"
+
+[routine.install_check_sections]
+doc = "Settings copied by ah-regen into the release-owned bootstrap file used to verify an installation."
+value = ["install.doctor_args", "install.check_flag", "launcher.cli_doctor_verb", "routine.doctor_args", "routine.flag_force", "doctor.install_check_flag"]
+
+[routine.line_retired_usage]
+doc = "Read-only retained-file count and size in doctor and installation summaries. Placeholders: dir, files, bytes."
+value = "{dir}: {files} retained files, {bytes} bytes"
+
+[routine.line_retired_usage_failed]
+doc = "A retained-file summary could not be read. Placeholders: dir, why."
+value = "{dir}: retained-file summary unavailable: {why}"
+
+[routine.line_doctor_skipped]
+doc = "A release predating the install-check contract uses the routine's guard and daemon validation only."
+value = "post-install doctor skipped for {root}: release has no install-check contract"
 |AH-END
 |AH-ENTRY-0
 schedules.toml	10528	66a23c8838fb2ffe0c156eae4402af47c06580ab14ae5f42916d21117885f82d
@@ -4086,615 +4452,4 @@ value = 50
 doc = "Longest result detail kept with a run in the history (longer text is cut)."
 value = 2000
 unit = "chars"
-|AH-END
-|AH-ENTRY-0
-script_shared.toml	9183	4dd8d6cce71cdc71c29a7e830791c9388db7962ebe473c74f9b2d61da91d2893
-# Shared-include settings, load-failure repair policy and their metrics.
-# Kept in its own file so the pinned pristine script.toml / telemetry.toml stay at their released bytes; this file is
-# mirrored byte for byte in defaults.pristine/, so the failover copy carries the same required keys.
-
-[script.msg_no_evaluator]
-doc = "Reason logged when a shared include (script.shared_includes) does not evaluate to its evaluator function. Placeholder: {module}."
-value = "{module}: the shared include defines no evaluator"
-
-[script.shared_includes]
-doc = "Scripts, among those named in `script.includes` (and checks of the same name), that are compiled ONCE per worker interpreter instead of once per check built on them. Each is evaluated as the body of one function (`script.module_scope`); a check built on it evaluates its own files inside that scope (so it sees every declaration of the include with live bindings, as when the include was spliced in front of it) and the check of the same name answers from the include's own entry. Before this, command.js (231 KB) was compiled into each of the five checks that build on it plus the command check, and git.js (157 KB) into git-audit plus the git check, in each of the worker interpreters, and every reload after the memory limit unloaded one compiled it again. A script is listed here only if it keeps no per-check state other than what a call sets and clears itself (command.js `cmdBegin`/`cmdEnd`, git.js its per-call state)."
-value = ["command", "git"]
-
-[script.module_parts]
-doc = "Further scripts of the logic directory appended to the source of a shared include (`script.shared_includes`), by the include's name, in order: one module split over several files, all in the same scope. A listed script that does not exist makes the include's checks unavailable."
-value = { command = ["inc/command-carveouts"] }
-
-[script.module_scope]
-doc = "How a shared include (`script.shared_includes`) is compiled into a worker interpreter: its source as the body of a function that returns an evaluator, so its declarations stay private to the module and a check's body evaluated through the evaluator sees them. Placeholder: {source}."
-value = "(function () {\n{source}\n;return function (__src) { return eval(__src); };\n}).call(globalThis)"
-
-[script.module_entry]
-doc = "What the check of a shared include's own name evaluates through that include's evaluator: the include's entry function (placeholder {entry}, script.entry)."
-value = "typeof {entry} === 'function' ? {entry} : undefined"
-
-[script.modules_global]
-doc = "Global object in which each worker interpreter keeps the evaluators of its shared includes, by script name."
-value = "__ah_modules"
-
-[metric.script_limit_trips]
-doc = "Times a worker interpreter's memory limit acted: kind `soft` unloaded the least recently called checks down to the low-water mark (mem.quickjs_soft_bytes), kind `hard` recycled the interpreter (mem.quickjs_hard_bytes). Steady load on a limit sized to the working set keeps both at zero."
-value = { kind = "counter", unit = "trips", labels = ["kind"] }
-
-[metric.script_unloads]
-doc = "Checks unloaded from a worker interpreter because its memory limit was reached."
-value = { kind = "counter", unit = "checks", labels = [] }
-
-[metric.script_reloads]
-doc = "Checks rebuilt from their source on the next call after the memory limit unloaded them: the cost of a limit set under the working set (each is a read, parse and compile). Flat at zero under steady load when the limit fits."
-value = { kind = "counter", unit = "checks", labels = [] }
-
-[metric.script_module_loads]
-doc = "Shared includes (script.shared_includes) compiled into a worker interpreter: once per interpreter and file version, not once per check that builds on them."
-value = { kind = "counter", unit = "modules", labels = [] }
-
-[script.msg_config_regex_invalid]
-doc = "Event-log note when a regular expression read from the settings does not compile (the call that used it takes its safe answer). Placeholders: {key} (the settings key, or the pattern text), {error}."
-value = "settings pattern {key} does not compile: {error}"
-
-[script.lib_section_open]
-doc = "Start of the marker line that opens a merged module inside a shipped lib file (`// ==== 55-command-parts ====`); the name after it is the file the module used to be, so an owner override of that name is stale."
-value = "// ==== "
-
-[script.lib_section_close]
-doc = "End of the marker line that opens a merged module inside a shipped lib file."
-value = " ===="
-
-[doctor_msg.head_stale_lib]
-doc = "Heading of the doctor section on owner override lib files the engine skips."
-value = "Script overrides"
-
-[doctor_msg.stale_lib]
-doc = "An owner override lib file is named after a module the plugin merged into its shipped lib files, so the engine skips it. Placeholders: {path}, {shipped}."
-value = "{path} is skipped: the plugin merged that module into its shipped lib files. Fix: delete it or merge it into one of {shipped}."
-
-[script.msg_stale_lib]
-doc = "Event-log detail (code script_stale_lib_override) when the owner's override directory holds lib files named after a module the plugin merged into its shipped lib files: the engine skips them, because evaluated beside the merged shipped lib files they would redeclare their top-level names and make every scripted check defer. Placeholders: {files}, {shipped}."
-value = "override lib file(s) {files} skipped: the plugin merged those modules into its shipped lib files. Delete them or merge them into one of: {shipped}"
-
-[script.load_read_tools]
-doc = "Read-only tools a guard that failed to load permits unless listed in script.load_read_exempt_checks (GH #1152). Shell tools are judged separately by dispatch.capacity_hold. Applies to both Claude and Codex dispatch. Loaded guards keep their normal decisions."
-value = ["Read", "Grep", "Glob"]
-
-[script.load_read_exempt_checks]
-doc = "Checks whose purpose is to gate reads and which keep their closed policy for script.load_read_tools on a load failure. Shared by Claude/OMC and Codex/OMX. While the shared library fails to load, inbox-read-guard holds every Read even when DevSwarm is inactive. Grep, Glob and shell reads still work for repair."
-value = ["inbox-read-guard"]
-
-[script.load_failure_tag]
-doc = "Persistent once-per-session notice stamp prefix for a script load failure, followed by the exact error. Shared-library failures aggregate across checks and processes."
-value = "script-load-failure"
-
-[script.load_notice_key]
-doc = "Internal load-notice marker stripped by dispatch before host output. Lets the final outcome retain the first notice when a sibling guard blocks or context cuts hide its advisory."
-value = "_ah_script_load_notice"
-
-[script.load_repair_verbs]
-doc = "Engine-local repair verbs accepted by the existing parsed read classifier after a load failure, including their repair flags. Program names, trusted binary directories, wrappers, separators, expansions and redirections use dispatch.capacity_hold.parsed."
-value = ["doctor"]
-
-[script.load_repair_programs]
-doc = "Additional launcher program names whose doctor verbs stay available after a guard load failure, alongside dispatch.capacity_hold.parsed.programs. The existing parsed classifier validates paths, arguments and shell composition."
-value = ["ah-hook", "~/.anti-hall/ah-engine/bin/ah-hook"]
-
-[script.load_error_kind]
-doc = "Health log event kind for one aggregated script load failure. Doctor independently probes current library and check loads with interpreter limits."
-value = "script_load_error"
-
-[script.load_error_counter]
-doc = "Telemetry check name and status advisory group for an aggregated script load failure, counted once per session and exact error."
-value = "script_load"
-
-[script.load_error_metric]
-doc = "Status advisory metric of an aggregated script load failure."
-value = "error"
-
-[script.load_error_max_chars]
-doc = "Maximum characters of the first load-error line shown in the aggregated notice. The full error remains in the health log. Doctor checks the current sources."
-value = 400
-min = 80
-max = 4096
-
-[script.msg_load_failure]
-doc = "One notice per session and exact load error, shared by all failing guards. Without a session id each failure produces a notice. Placeholder: why."
-value = "anti-hall: guard scripts failed to load ({why}). Permitted read-only tools and engine repair commands remain available; risky calls remain held. Run `ah-engine doctor --repair` (or `ah-hook doctor --repair`) to check and repair the guards."
-
-[script.msg_load_held]
-doc = "A closed guard's refusal after a load failure, without repeating the aggregated error or repair notice. Placeholder: check."
-value = "anti-hall {check}: BLOCKED. The guard did not load and this action requires its decision. Retry after repairing the guards."
-
-[script.msg_load_doctor]
-doc = "The doctor's single diagnostic for a current library or check load failure, checked in a fresh bounded interpreter. Placeholder: why."
-value = "guard scripts failed to load ({why}). Permitted read-only tools and engine repair commands remain available; risky calls remain held. Run `ah-engine doctor --repair` (or `ah-hook doctor --repair`)."
-|AH-END
-|AH-ENTRY-0
-session.toml	19216	c064af95a9b8551cf8a0c39e3e518fc0ec0844e301109ba5a7a88c3eaf46061e
-# ah-engine shipped defaults for the session-maintenance checks ported from Node (version-alert, devswarm-version,
-# claude-cli-version, repo-self-drift, defect-nudge, progress-prune) and the helpers they share (D17, D30).
-#
-# Every file name, limit, switch, regex and message of these checks lives here. A relative path is under the home
-# directory unless its doc says otherwise. Regex sources use JavaScript syntax (the Node hooks are the authority) and are
-# translated by `checks::guardkit::jsre`; they are written as TOML literal strings so no backslash is doubled. Format: see
-# the header of engine.toml.
-
-# ---- shared ------------------------------------------------------------------------------------------------
-
-[session.event]
-doc = "The only event these hooks run on, and the event name in the advisory envelope they print."
-value = "SessionStart"
-
-[session.judge_child_env]
-doc = "The environment variable that marks the judge child process, inside which every hook is a silent no-op."
-value = "ANTIHALL_JUDGE_CHILD"
-
-[session.judge_child_on]
-doc = "The value of the judge-child variable that turns the no-op on."
-value = "1"
-
-[session.state_dir]
-doc = "The anti-hall state directory, under the home directory."
-value = ".anti-hall"
-
-[session.day_ms]
-doc = "Milliseconds in a day, for the UTC date arithmetic of the hooks."
-value = 86400000
-unit = "ms"
-min = 1000
-
-[session.drift_cache_ttl_ms]
-doc = "How long a drift probe's cache (claude-cli-version, devswarm-version, repo-self-drift) counts as fresh; an older one makes Node refresh it, which defers the engine's answer."
-value = 86400000
-unit = "ms"
-min = 1000
-
-[session.older_suffix]
-doc = "Appended to a drift advisory when the installed version is OLDER than the audited baseline."
-value = " (newer)"
-
-[session.drift_why]
-doc = "The Why line of the DevSwarm and Claude CLI drift advisories."
-value = "Behavior may have drifted."
-
-[session.git_binary]
-doc = "The git program the gitignore probe runs, found on the PATH the client forwarded."
-value = "git"
-
-# ---- switches (resolved like the Node settings: env, settings.json, plugin option, default) -----------------------------
-
-[session.setting_version_alert]
-doc = "Switch: alert when a newer anti-hall release is available (versionAlerts.antiHall)."
-value = { section = "versionAlerts", key = "antiHall", env = "ANTIHALL_VERSION_ALERT", option = "version_alerts_anti_hall", default = true }
-
-[session.setting_claude_cli]
-doc = "Switch: alert when the Claude Code CLI drifted from the audited version (versionAlerts.claudeCli)."
-value = { section = "versionAlerts", key = "claudeCli", env = "ANTIHALL_CLAUDE_CLI_VERSION_ALERT", option = "version_alerts_claude_cli", default = true }
-
-[session.setting_devswarm]
-doc = "Switch: alert when the DevSwarm CLI drifted from the verified version (versionAlerts.devswarm)."
-value = { section = "versionAlerts", key = "devswarm", env = "ANTIHALL_DEVSWARM_VERSION_ALERT", option = "version_alerts_devswarm", default = true }
-
-[session.setting_repo_self_drift]
-doc = "Switch: anti-hall's own repo-drift self-check (guards.repoSelfDrift)."
-value = { section = "guards", key = "repoSelfDrift", env = "ANTIHALL_REPO_SELF_DRIFT", option = "guards_repo_self_drift", default = true }
-
-[session.setting_gitignore_hint]
-doc = "Switch: the weekly reminder to git-ignore .anti-hall/ (guards.gitignoreHint)."
-value = { section = "guards", key = "gitignoreHint", env = "ANTIHALL_GITIGNORE_HINT", option = "guards_gitignore_hint", default = true }
-
-[session.setting_progress_prune]
-doc = "Switch: archive stale per-session progress files into the history ledger (maintenance.progressPrune); it has no environment variable."
-value = { section = "maintenance", key = "progressPrune", env = "", option = "maintenance_progress_prune", default = true }
-
-[session.setting_defect_nudge]
-doc = "Switch: the once-a-day note about the defect channel (context.defectNudge); it has no environment variable."
-value = { section = "context", key = "defectNudge", env = "", option = "context_defect_nudge", default = true }
-
-# ---- version-alert --------------------------------------------------------------------
-
-[session.version_alert_summary]
-doc = "One-line description of the version-alert check in the generated reference."
-value = "SessionStart advisory: a newer anti-hall release is available or already mirrored locally; a stale remote cache defers to Node, which starts the refresh."
-
-[session.version_alert_guard]
-doc = "The guard id of version-alert, in its messages and in the skip file."
-value = "version-alert"
-
-[session.version_alert_ttl_ms]
-doc = "How long the remote-latest cache counts as fresh (a release can ship within a day, so this is short)."
-value = 7200000
-unit = "ms"
-min = 1000
-
-[session.version_check_file]
-doc = "The remote-latest cache the background refresh writes, under the home directory."
-value = ".anti-hall/version-check.json"
-
-[session.reload_mark_file]
-doc = "The once-per-session marker of the reload advisory, under the home directory (separate from the remote-latest cache)."
-value = ".anti-hall/version-alert-reload.json"
-
-[session.plugin_json]
-doc = "The running plugin's manifest, relative to the plugin root."
-value = ".claude-plugin/plugin.json"
-
-[session.mirror_cache_root]
-doc = "Where the update skill mirrors each release, one version-named directory each, under the home directory."
-value = ".claude/plugins/cache/anti-hall/anti-hall"
-
-[session.marketplace_dir]
-doc = "The marketplace clone, under the home directory; the host's plugin registry sits two levels above it."
-value = ".claude/plugins/marketplaces/anti-hall"
-
-[session.marketplace_env]
-doc = "The environment variable that points the update skill at another marketplace directory (used by its tests); honoured only for an absolute path to an existing directory."
-value = "ANTIHALL_MARKETPLACE_DIR"
-
-[session.registry_file]
-doc = "The host's plugin registry, relative to the plugins root."
-value = "installed_plugins.json"
-
-[session.registry_key]
-doc = "The registry key of this plugin."
-value = "anti-hall@anti-hall"
-
-[session.registry_max_bytes]
-doc = "The largest registry file read (a bigger one counts as unreadable)."
-value = 4194304
-unit = "bytes"
-min = 1024
-
-[session.changelog_file]
-doc = "The changelog of a mirrored release, relative to its directory."
-value = "CHANGELOG.md"
-
-[session.headline_max]
-doc = "The longest changelog highlight quoted, in UTF-16 units."
-value = 160
-min = 1
-
-[session.highlight_prefix]
-doc = "The prefix of the changelog highlight line."
-value = "Highlight: "
-
-[session.case_reload]
-doc = "The case name stored in the reload advisory's dedupe key."
-value = "reload"
-
-[session.case_update]
-doc = "The case name stored in the update advisory's dedupe key."
-value = "update"
-
-[session.reload_what]
-doc = "Headline when a newer release is already mirrored and the registry is up to date; {mirrored} and {running} are the two versions."
-value = "v{mirrored} is already downloaded (you are running v{running})."
-
-[session.reload_instead]
-doc = "Advice for that case when the registry does not name a newer build than the running one."
-value = "reload plugins in Claude or restart Codex."
-
-[session.reload_instead_ahead]
-doc = "Advice for that case when the registry already names a newer build than the running one ({running} is the running version)."
-value = "reload plugins in Claude or restart Codex."
-
-[session.unregistered_what]
-doc = "Headline when a newer release is mirrored but the host has not registered it."
-value = "v{mirrored} is downloaded but not registered in Claude."
-
-[session.unregistered_why]
-doc = "Why line for that case."
-value = "A reload alone will not pick it up until the harness registers it."
-
-[session.unregistered_instead]
-doc = "Advice for that case."
-value = "run the anti-hall update skill for your host."
-
-[session.update_what]
-doc = "Headline when the remote-latest cache names a newer release; {latest} and {running} are the two versions."
-value = "v{latest} is available (you are running v{running})."
-
-[session.update_instead]
-doc = "Advice for that case."
-value = "run the anti-hall update skill for your host."
-
-# ---- devswarm-version --------------------------------------
-
-[session.devswarm_summary]
-doc = "One-line description of the devswarm-version check in the generated reference."
-value = "SessionStart advisory: the DevSwarm CLI differs from the verified version (including patch releases); a stale cache requests the native refresh and read-only dependency probe."
-
-[session.devswarm_guard]
-doc = "The guard id of devswarm-version, in its messages and in the skip file."
-value = "devswarm-version"
-
-[session.devswarm_cache]
-doc = "The DevSwarm version cache the background probe writes, under the home directory."
-value = ".anti-hall/devswarm-version.json"
-
-[session.devswarm_baseline]
-doc = "The DevSwarm CLI version anti-hall's integration was verified against; a test keeps the two equal."
-value = "2.5.1"
-
-[session.devswarm_what]
-doc = "Headline of the DevSwarm drift advisory; {installed}, {baseline} and {newer} (the older-suffix or nothing)."
-value = "DevSwarm {installed} differs from KB baseline {baseline}."
-
-[session.devswarm_instead]
-doc = "Advice of the DevSwarm drift advisory."
-value = "see docs/KB-devswarm-hivecontrol.md."
-
-# ---- claude-cli-version --------------------------------
-
-[session.claude_cli_summary]
-doc = "One-line description of the claude-cli-version check in the generated reference."
-value = "SessionStart advisory: the Claude Code CLI drifted by major or minor from the audited version; a stale cache defers to Node, which starts the probe."
-
-[session.claude_cli_guard]
-doc = "The guard id of claude-cli-version, in its messages and in the skip file."
-value = "claude-cli-version"
-
-[session.claude_cli_cache]
-doc = "The Claude CLI version cache the background probe writes, under the home directory."
-value = ".anti-hall/claude-cli-version.json"
-
-[session.claude_cli_baseline]
-doc = "The Claude Code version the harness KB was last audited against; a test keeps the two equal."
-value = "2.1.238"
-
-[session.claude_cli_what]
-doc = "Headline of the Claude CLI drift advisory; {installed}, {baseline} and {newer} (the older-suffix or nothing)."
-value = "Claude CLI {installed} differs from KB baseline {baseline}."
-
-[session.claude_cli_instead]
-doc = "Advice of the Claude CLI drift advisory."
-value = "see docs/KB-claude-code-harness-features.md."
-
-# ---- repo-self-drift ----------------------------------------
-
-[session.repo_self_drift_summary]
-doc = "One-line description of the repo-self-drift check in the generated reference."
-value = "SessionStart advisory: docs/KB.md's claimed hook and skill counts differ from disk, or the model KBs were audited too long ago."
-
-[session.repo_self_drift_guard]
-doc = "The guard id of repo-self-drift, in the skip file."
-value = "repo-self-drift"
-
-[session.repo_self_drift_cache]
-doc = "The repo-self-drift scan cache, under the home directory."
-value = ".anti-hall/repo-self-drift.json"
-
-[session.hooks_dir]
-doc = "The hooks directory, relative to the plugin root."
-value = "hooks"
-
-[session.skills_dir]
-doc = "The skills directory, relative to the plugin root."
-value = "skills"
-
-[session.js_ext]
-doc = "The extension that makes a file in the hooks directory count as a hook."
-value = ".js"
-
-[session.kb_installed]
-doc = "Where docs/KB.md sits in an installed plugin, relative to the plugin root."
-value = "docs/KB.md"
-
-[session.kb_repo]
-doc = "Where docs/KB.md sits in the development repository (three levels above the hooks directory), relative to the plugin root."
-value = "../../docs/KB.md"
-
-[session.hooks_claim_re]
-doc = "Regex source (JavaScript syntax) of the hook count docs/KB.md claims; the first group is the number."
-value = 'Hooks:\s*\*\*(\d+)\*\*\s*`\.js`\s*files'
-
-[session.skills_claim_re]
-doc = "Regex source (JavaScript syntax) of the skill count docs/KB.md claims; the first group is the number."
-value = 'Claude\s*\n?>?\s*skills:\s*\*\*(\d+)\*\*'
-
-[session.model_kb_audit_date]
-doc = "The UTC date (YYYY-MM-DD) the model KBs were last audited; a test keeps the two equal."
-value = "2026-11-04"
-
-[session.staleness_threshold_days]
-doc = "How many days after the audit the model KBs count as stale; a test keeps the two equal."
-value = 60
-min = 1
-
-[session.drift_counts_line]
-doc = "The count-drift advisory line; {parts} are the differing counts."
-value = "anti-hall repo self-drift — {parts} (docs/KB.md)"
-
-[session.drift_hooks_part]
-doc = "The hook-count part of the count-drift line."
-value = "hooks: KB.md claims {claimed}, actual {actual}"
-
-[session.drift_skills_part]
-doc = "The skill-count part of the count-drift line."
-value = "skills: KB.md claims {claimed}, actual {actual}"
-
-[session.parts_sep]
-doc = "Separator between the parts of the count-drift line."
-value = "; "
-
-[session.drift_stale_line]
-doc = "The model-KB staleness advisory line; {date}, {age} and {threshold} are the audit date and the days."
-value = "anti-hall model KBs last audited {date} ({age}d ago, threshold {threshold}d) — re-verify model lineup/pricing"
-
-# ---- defect-nudge -------------------------------------------------
-
-[session.defect_nudge_summary]
-doc = "One-line description of the defect-nudge check in the generated reference."
-value = "SessionStart advisory, at most daily: unfinished defect reports (in the anti-hall repository) or rulings on defects this project reported; counts and ages only."
-
-[session.defect_nudge_guard]
-doc = "The guard id of defect-nudge, in its messages and in the skip file."
-value = "defect-nudge"
-
-[session.defects_dir]
-doc = "The defect store, relative to the state directory."
-value = "defects"
-
-[session.archive_dir]
-doc = "Archived defects, relative to the defect store; one directory per month."
-value = "archive"
-
-[session.history_dir]
-doc = "Backfilled history, relative to the defect store or to the project's .anti-hall directory (the progress ledger)."
-value = "history"
-
-[session.defect_ext]
-doc = "The extension of a defect file."
-value = ".jsonl"
-
-[session.defect_stamp]
-doc = "The once-a-day stamp of the defect sweep, relative to the state directory."
-value = ".defects-nudge-stamp.json"
-
-[session.defect_throttle_ms]
-doc = "The least time between two defect sweeps."
-value = 86400000
-unit = "ms"
-min = 1000
-
-[session.anti_hall_marker]
-doc = "The file whose presence in the working directory marks the anti-hall repository itself (the maintainer's view)."
-value = "plugins/anti-hall/.claude-plugin/plugin.json"
-
-[session.defect_open]
-doc = "The status of a defect nobody has ruled on."
-value = "open"
-
-[session.defect_report]
-doc = "The line type of a report."
-value = "report"
-
-[session.defect_ruling]
-doc = "The line type of a ruling."
-value = "ruling"
-
-[session.defect_backfill]
-doc = "The line type of a defect imported from git history."
-value = "backfill"
-
-[session.defect_fixed]
-doc = "The ruling status that opens the regression cycle."
-value = "fixed"
-
-[session.defect_regressed]
-doc = "The derived status of a fixed defect reported again by a build at or after its fix."
-value = "regressed"
-
-[session.defect_closed]
-doc = "The statuses that mean a defect is finished (everything else is unfinished work)."
-value = ["fixed", "wontfix", "notabug", "dup"]
-
-[session.defect_maintainer_what]
-doc = "Headline of the maintainer's nudge; {active}, {regressed} and {oldest} are counts and days."
-value = "{active} unfinished defect reports ({regressed} regressed), oldest {oldest}d."
-
-[session.defect_maintainer_instead]
-doc = "Advice of the maintainer's nudge."
-value = "run /anti-hall:defects."
-
-[session.defect_reporter_what]
-doc = "Headline of the reporter's nudge; {count} is the number of defects with a later ruling."
-value = "rulings on {count} defects you reported."
-
-[session.defect_reporter_instead]
-doc = "Advice of the reporter's nudge."
-value = "run /anti-hall:defects mine."
-
-# ---- progress-prune -----------------------------------------------
-
-[session.progress_prune_summary]
-doc = "One-line description of the progress-prune check in the generated reference."
-value = "SessionStart maintenance: archives stale per-session progress files into the history ledger before removing them, and reminds weekly to git-ignore .anti-hall/."
-
-[session.progress_state_file]
-doc = "The per-directory prune throttle state, relative to the state directory."
-value = "progress-prune-state.json"
-
-[session.gitignore_state_file]
-doc = "The per-project gitignore reminder state, relative to the state directory."
-value = "gitignore-hint-state.json"
-
-[session.anti_hall_dir]
-doc = "The per-project directory that holds progress, history and handovers."
-value = ".anti-hall"
-
-[session.progress_dir]
-doc = "Per-session progress files, relative to the project's .anti-hall directory; one directory per UTC date."
-value = "progress"
-
-[session.progress_skip]
-doc = "Entries of the progress directory that are never pruned."
-value = ["legacy", "INDEX.md"]
-
-[session.md_ext]
-doc = "The extension of a progress or history file."
-value = ".md"
-
-[session.prune_safety_ms]
-doc = "A progress file modified more recently than this is never archived."
-value = 21600000
-unit = "ms"
-min = 1000
-
-[session.prune_throttle_ms]
-doc = "The least time between two prune passes of one working directory."
-value = 86400000
-unit = "ms"
-min = 1000
-
-[session.cwd_key_prefix]
-doc = "Prefix of the throttle key made from a working directory."
-value = "cwd_"
-
-[session.quote_prefix]
-doc = "Prefix of every archived line (a Markdown block quote)."
-value = "> "
-
-[session.archive_entry]
-doc = "What is appended to the history ledger for one pruned progress file; {pruned_at} is the UTC time and {quote} the quoted content."
-value = "\n## Archived progress (pruned {pruned_at})\n\n{quote}\n"
-
-[session.check_ignore_args]
-doc = "The git arguments (after -C <root>) that ask whether .anti-hall/ is ignored: exit 0 ignored, 1 not ignored."
-value = ["check-ignore", "-q", ".anti-hall/probe"]
-
-[session.git_scrub_env]
-doc = "Environment variables removed before git runs, so the answer derives from the project directory alone."
-value = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX"]
-
-[session.gitignore_probe_ms]
-doc = "The longest the engine waits for the gitignore probe before it hands the hook to Node. Node waits 3000 ms, but the client gives up on the engine after client.deadline_ms, so a longer wait here could answer after the client has already left; a test keeps the shipped value below that deadline."
-value = 1000
-env = "AH_ENGINE_GITIGNORE_PROBE_MS"
-unit = "ms"
-min = 10
-
-[session.gitignore_remind_ms]
-doc = "The least time between two gitignore reminders for one project."
-value = 604800000
-unit = "ms"
-min = 1000
-
-[session.gitignore_guard]
-doc = "The guard id of the gitignore reminder in its message."
-value = "gitignore-hint"
-
-[session.gitignore_what]
-doc = "Headline of the gitignore reminder."
-value = ".anti-hall/ is not git-ignored in this repo."
-
-[session.gitignore_why]
-doc = "Why line of the gitignore reminder."
-value = "Session notes must never be committed."
-
-[session.gitignore_instead]
-doc = "Advice of the gitignore reminder."
-value = "add `.anti-hall/` to .gitignore (or run /anti-hall:doctor --repair)."
 |AH-END

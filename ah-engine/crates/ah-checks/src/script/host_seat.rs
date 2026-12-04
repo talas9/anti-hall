@@ -338,6 +338,8 @@ mod tests {
             ("xargs -J % orca worktree rm --worktree %", Some("destructive")),
             ("xargs -R 1 orca worktree rm --worktree x", Some("destructive")),
             ("xargs -i orca worktree rm --worktree x", Some("destructive")),
+            ("xargs -I orca echo worktree rm --worktree x", None),
+            ("xargs -iorca echo worktree rm --worktree x", None),
             ("xargs -l orca worktree rm --worktree x", Some("destructive")),
             ("xargs -e orca worktree rm --worktree x", Some("destructive")),
             ("xargs -I {} orca worktree rm --worktree {}", Some("destructive")),
@@ -498,7 +500,7 @@ mod tests {
     /// The cap is 4 (`shell.wrapper_grammar_max_cands`).
     #[test]
     fn the_wrapper_option_grammar_reads_every_row_family_the_same_in_rust_and_in_the_script() {
-        use crate::dispatch::shellwords::{Word, wrapper_option_end};
+        use crate::dispatch::shellwords::{Word, wrapper_option_end_with};
         crate::defaults::init().unwrap();
         // (command line, index of the wrapper word, the readings)
         let rows: &[(&str, usize, &str)] = &[
@@ -531,7 +533,7 @@ mod tests {
             ("timeout -f 5 pkill x", 0, "3 o=-f p=2"),
             ("timeout -p 5 pkill x", 0, "3 o=-p p=2"),
             ("timeout 5 >/dev/null cmd", 0, "3 p=1"),
-            // an unsure option forks: read as a flag, then as one that takes a word
+            // an unsure option forks; known required operands keep a single reading
             ("timeout --x 5 cmd", 0, "3 o=--x p=2 ; 4 o=--x@2 p=3"),
             ("timeout --x", 0, "2 o=--x"),
             ("timeout --a --b cmd x", 0, "4 o=--a,--b p=3 ; 5 o=--a,--b@3 p=4 ; 4 o=--a@2 p=3"),
@@ -613,14 +615,14 @@ mod tests {
         let parse = |g: &crate::dispatch::shellwords::Grammar, cmd: &str, i: usize| {
             let w = wg_words(cmd);
             let ws: Vec<Word> = w.iter().map(|(t, r)| Word { text: t, raw: r }).collect();
-            wg_json(&wrapper_option_end(&ws, i, g))
+            wg_json(&wrapper_option_end_with(&ws, i, g, None, false, &[], true))
         };
         let rust: Vec<Value> = rows.iter().map(|(c, i, _)| parse(&grammar, c, *i)).collect();
         let js_rows: Vec<Value> = rows
             .iter()
             .map(|(c, i, _)| {
                 let w = wg_words(c);
-                json!({"words": w.iter().map(|x| &x.0).collect::<Vec<_>>(), "raws": w.iter().map(|x| &x.1).collect::<Vec<_>>(), "i": i})
+                json!({"words": w.iter().map(|x| &x.0).collect::<Vec<_>>(), "raws": w.iter().map(|x| &x.1).collect::<Vec<_>>(), "i": i, "denyOptional": true})
             })
             .collect();
         let js = crate::script::call_fn("command", "wrapperGrammarCases", &json!({"rows": js_rows})).expect("wrapperGrammarCases answered");
@@ -637,18 +639,25 @@ mod tests {
         use crate::dispatch::shellwords::{Grammar, Word, WrapperRow, wrapper_option_end};
         crate::defaults::init().unwrap();
         let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let row =
-            WrapperRow { long_flag: names(&["v", "verbose", "version"]), long_req: names(&["value"]), abbrev: true, abbrev_min: 2, ..WrapperRow::default() };
+        let row = WrapperRow {
+            long_flag: names(&["v", "verbose", "version"]),
+            long_req: names(&["value", "😀value"]),
+            abbrev: true,
+            abbrev_min: 2,
+            ..WrapperRow::default()
+        };
         let g = Grammar { rows: [("tool".to_string(), row)].into(), max_cands: 2, max_depth: 8 };
         let table = json!({"tool": {
             "short_flag": "", "short_req": "", "short_opt": "", "short_split": "", "short_amb": "",
-            "long_flag": ["v", "verbose", "version"], "long_req": ["value"], "long_opt": [], "long_split": [], "long_amb": [],
+            "long_flag": ["v", "verbose", "version"], "long_req": ["value", "😀value"], "long_opt": [], "long_split": [], "long_amb": [],
             "positional": 0, "assign": false, "num_opt": false, "abbrev": true, "abbrev_min": 2, "post_split": [], "repl": [], "repl_default": "", "dash_alone": ""
         }});
         // (command line, readings)
         let rows: &[(&str, &str)] = &[
             ("tool --v x", "2 o=--v"),
             ("tool --verb x", "2 o=--verbose"),
+            ("tool --😀 x", "2 o=--😀 ; 3 o=--😀@2"),
+            ("tool --😀v x", "3 o=--😀value@2"),
             ("tool --val x", "3 o=--value@2"),
             ("tool --ver x", "2 o=--ver ; 3 o=--ver@2"),
             ("tool --va=1 x", "2 o=--value=1"),
@@ -674,6 +683,205 @@ mod tests {
         for (n, (cmd, want)) in rows.iter().enumerate() {
             assert_eq!(wg_sum(&rust[n]), *want, "rust: {cmd}");
             assert_eq!(js[n], rust[n], "the script and Rust read `{cmd}` differently");
+        }
+    }
+
+    #[test]
+    fn the_wrapper_option_grammar_keeps_split_payloads_and_their_trailing_argv_at_the_site_boundary() {
+        use crate::dispatch::shellwords::{Word, wrapper_option_end_in};
+        crate::defaults::init().unwrap();
+        let grammar = crate::capcore::wrapper_grammar();
+        let names: Vec<String> = grammar.rows.keys().cloned().collect();
+        let append: Vec<String> = crate::defaults::list("shell.wrapper_split_append").iter().map(|name| name.to_string()).collect();
+        let rows = [
+            ("xargs -i rm {}", "2 o=-i r={}"),
+            ("xargs -i X rm X", "2 o=-i r={}"),
+            ("xargs -iX rm X", "2 o=-i=X r=X"),
+            ("xargs --replace rm {}", "2 o=--replace r={}"),
+            ("xargs --replace X rm X", "2 o=--replace r={}"),
+            ("xargs --replace=X rm X", "2 o=--replace=X r=X"),
+            ("env -S 'git' status", "3 o=-S@2 s='git'"),
+            ("env -S 'git' > /tmp/out status", "5 o=-S@2 s='git'"),
+            ("env -S 'git' 2>/tmp/err status", "4 o=-S@2 s='git'"),
+            ("env -S 'git' > /tmp/out", "5 o=-S@2 s='git'"),
+            ("env -S 'git' > /tmp/a 2> /tmp/b status", "7 o=-S@2 s='git'"),
+            ("env -S 'git' >/tmp/a 2>/tmp/b <in status", "6 o=-S@2 s='git'"),
+            ("env -S 'git' &> /tmp/out status", "5 o=-S@2 s='git'"),
+            ("env -S 'git' &>/tmp/out status", "4 o=-S@2 s='git'"),
+            ("env -S 'git' 2> /tmp/err status", "5 o=-S@2 s='git'"),
+            ("env -S 'git' >", "5 o=-S@2 s='git'"),
+            ("env -S 'git' '>' status", "3 o=-S@2 s='git'"),
+            ("env -S 'printf' sudo -u bob", "3 o=-S@2 s='printf'"),
+            ("env -S 'printf' -u bob", "3 o=-S@2 s='printf'"),
+            ("sudo env -S 'git status' --short", "4 o=-S@3 s='git status' c=sudo>env"),
+            ("flock -c 'git status' /tmp/l sudo -u bob", "4 o=-c@2 p=3 s='git status'"),
+            ("flock /tmp/l -c 'git status' sudo -u bob", "4 o=-c@3 p=1 s='git status'"),
+        ];
+        let rust: Vec<Value> = rows
+            .iter()
+            .map(|(command, _)| {
+                let words = wg_words(command);
+                let words: Vec<Word> = words.iter().map(|(text, raw)| Word { text, raw }).collect();
+                wg_json(&wrapper_option_end_in(&words, 0, &grammar, Some(&names), true, &append))
+            })
+            .collect();
+        let js_rows: Vec<Value> = rows.iter().map(|(command, _)| {
+            let words = wg_words(command);
+            json!({"words": words.iter().map(|w| &w.0).collect::<Vec<_>>(), "raws": words.iter().map(|w| &w.1).collect::<Vec<_>>(), "i": 0, "wrappers": names, "stopAtSplit": true})
+        }).collect();
+        let js = crate::script::call_fn("command", "wrapperGrammarCases", &json!({"rows": js_rows})).expect("answered");
+        for (i, (command, want)) in rows.iter().enumerate() {
+            assert_eq!(wg_sum(&rust[i]), *want, "rust: {command}");
+            assert_eq!(js[i], rust[i], "the script and Rust read `{command}` differently");
+        }
+    }
+
+    #[test]
+    fn an_if_body_keeps_the_privileged_command_capacity_hold() {
+        crate::defaults::init().unwrap();
+        let env = crate::reqenv::RequestEnv::from(std::collections::BTreeMap::from([
+            ("HOME".to_string(), "/nonexistent-home".to_string()),
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+        ]));
+        let command = "if true; then sudo touch x; fi";
+        let decision = crate::capcore::capacity_decide_in(&json!({"tool_name": "Bash", "tool_input": {"command": command}}), &env);
+        assert!(decision.rule.is_some(), "{command}");
+        assert_eq!(decision.via, Some("wrapper_unsure"));
+    }
+
+    #[test]
+    fn the_wrapper_option_grammar_keeps_control_prefixes_out_of_wrapper_read_checks() {
+        crate::defaults::init().unwrap();
+        let env = crate::reqenv::RequestEnv::from(std::collections::BTreeMap::from([
+            ("HOME".to_string(), "/nonexistent-home".to_string()),
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+        ]));
+        let decide = |command: &str| crate::capcore::capacity_decide_in(&json!({"tool_name": "Bash", "tool_input": {"command": command}}), &env);
+        for command in ["for f in a b; do echo $f; done", "if true; then ls; fi", "if true; then zzalias920; fi", "case x in x) echo x;; esac"] {
+            assert!(decide(command).rule.is_none(), "control syntax: {command}");
+        }
+        for command in [
+            "if true; then sudo touch x; fi",
+            "for f in a b; do sudo touch x; done",
+            "while true; do sudo --a --b --c --d ls; done",
+            "while true; do sudo touch x; done",
+            "case x in x) sudo touch x;; esac",
+            "case x in a|x)sudo touch x;; esac",
+            "case x in a) echo a;; x) sudo touch x;; esac",
+            "case x in x) case y in y) sudo touch x;; esac;; esac",
+        ] {
+            let got = decide(command);
+            assert!(got.rule.is_some(), "wrapped command: {command}");
+            assert_eq!(got.via, Some("wrapper_unsure"), "{command}");
+        }
+    }
+
+    #[test]
+    fn the_wrapper_option_grammar_capacity_requires_every_command_reading_to_be_read_only() {
+        crate::defaults::init().unwrap();
+        let env = crate::reqenv::RequestEnv::from(std::collections::BTreeMap::from([
+            ("HOME".to_string(), "/nonexistent-home".to_string()),
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+        ]));
+        let decide = |command: &str| crate::capcore::capacity_decide_in(&json!({"tool_name": "Bash", "tool_input": {"command": command}}), &env);
+        for command in [
+            "sudo '-u' bob ls",
+            "sudo --mystery ls echo",
+            "env -S 'git status'",
+            "env -S 'touch x'",
+            "env -S 'touch' x",
+            "flock -c 'touch x' /tmp/l",
+            "env -S 'git' status",
+            "env -S 'git status' --short",
+            "env -S 'git log' --output=/tmp/x",
+            "env -S 'printf' sudo -u bob",
+            "env -S 'sudo' -u bob ls",
+            "flock -c 'git status' /tmp/l",
+            "flock /tmp/l -c 'git status'",
+            "flock /tmp/l -c 'sudo ls; echo x'",
+            "echo \"$(sudo ls)\"",
+            "echo '$(sudo touch x)'",
+            "echo 'sudo touch x'",
+        ] {
+            assert!(decide(command).rule.is_none(), "read: {command}");
+        }
+        for command in [
+            "sudo --mystery ls touch x",
+            "sudo -u",
+            "sudo --a --b --c --d ls",
+            "sudo touch x",
+            "env -S 'sudo' -u bob touch x",
+            "flock /tmp/l -c 'sudo ls; touch x'",
+            "flock /tmp/l -c 'sudo ls | touch x'",
+            "echo \"$(sudo touch x)\"",
+            "echo \"`sudo touch x`\"",
+            "env -S \"echo '\"",
+        ] {
+            let got = decide(command);
+            assert!(got.rule.is_some(), "hold: {command}");
+            assert_eq!(got.via, Some("wrapper_unsure"), "{command}");
+        }
+    }
+
+    #[test]
+    fn clean_split_wrapper_tails_keep_the_inner_capacity_verdict() {
+        crate::defaults::init().unwrap();
+        let env = crate::reqenv::RequestEnv::from(std::collections::BTreeMap::from([
+            ("HOME".to_string(), "/nonexistent-home".to_string()),
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+        ]));
+        let decide = |command: &str| crate::capcore::capacity_decide_in(&json!({"tool_name": "Bash", "tool_input": {"command": command}}), &env);
+        let pairs = [("touch x", "env -S 'touch' x"), ("git log --output=/tmp/x", "env -S 'git log' --output=/tmp/x")];
+        let results: Vec<_> = pairs
+            .into_iter()
+            .map(|(inner, wrapped)| {
+                let direct = decide(inner);
+                let split = decide(wrapped);
+                println!("capacity {inner:?}: rule={:?} via={:?}; {wrapped:?}: rule={:?} via={:?}", direct.rule, direct.via, split.rule, split.via);
+                (inner, wrapped, direct.rule.is_none(), split.rule.is_none())
+            })
+            .collect();
+        for (inner, wrapped, direct, split) in results {
+            assert_eq!(direct, split, "{wrapped} must inherit {inner}");
+        }
+    }
+
+    #[test]
+    fn privileged_wrapper_readings_remain_capacity_holds() {
+        crate::defaults::init().unwrap();
+        let env = crate::reqenv::RequestEnv::from(std::collections::BTreeMap::from([
+            ("HOME".to_string(), "/nonexistent-home".to_string()),
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+        ]));
+        for command in ["sudo rm -rf x", "sudo --mystery ls touch x", "env -S 'sudo' -u bob touch x", "doas touch x", "timeout 5 sudo touch x", "sudo touch x"]
+        {
+            let decision = crate::capcore::capacity_decide_in(&json!({"tool_name": "Bash", "tool_input": {"command": command}}), &env);
+            assert!(decision.rule.is_some(), "privileged capacity hold: {command}");
+        }
+    }
+
+    #[test]
+    fn the_wrapper_option_grammar_split_scripts_use_the_existing_content_reader() {
+        crate::defaults::init().unwrap();
+        let env = crate::reqenv::RequestEnv::from(std::collections::BTreeMap::from([
+            ("HOME".to_string(), "/nonexistent-home".to_string()),
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+        ]));
+        let fixtures = crate::repo::root().join("tests/fixtures/capacity_scripts");
+        let decide = |command: &str| crate::capcore::capacity_decide_in(&json!({"tool_name": "Bash", "tool_input": {"command": command}}), &env);
+        let clean = fixtures.join("clean.sh");
+        for command in
+            [format!("cd '{}' && env -S ./clean.sh", fixtures.display()), format!("env -S '{}'", clean.display()), format!("env -S 'bash {}'", clean.display())]
+        {
+            assert!(decide(&command).rule.is_none(), "readable script: {command}");
+        }
+        for command in [
+            format!("env -S '{}'", fixtures.join("push.sh").display()),
+            format!("env -S '{}'", fixtures.join("missing-wrapper-script.sh").display()),
+            "env -S './$WRAPPER_SCRIPT'".to_string(),
+            format!("env -S '{}; touch x'", clean.display()),
+        ] {
+            assert!(decide(&command).rule.is_some(), "unsafe or unresolved script: {command}");
         }
     }
 

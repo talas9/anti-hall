@@ -10,6 +10,11 @@ impl World {
     fn new(tag: &str) -> Self {
         let home = ah_engine::tmpsweep::scratch("ah-reblock-", tag); // removed when the test process exits
         std::fs::create_dir_all(home.join(".anti-hall/agent-tracker")).unwrap();
+        std::fs::write(
+            home.join(".anti-hall/settings.json"),
+            json!({"script":{"owner_lib_files":["99-live-fixture.js", "99-runtime-fixture.js"]}}).to_string(),
+        )
+        .unwrap();
         Self { home }
     }
     fn write(&self, rel: &str, v: Value) {
@@ -188,6 +193,7 @@ fn refreshed_live_tracker_evidence_overrides_stale_persisted_completion() {
     let lib = w.home.join(".anti-hall/logic/lib");
     std::fs::create_dir_all(&lib).unwrap();
     std::fs::write(lib.join("99-live-fixture.js"), "ah.transcript.trackedAgents = function () { return [{id:'child',state:'running',known:true}]; };").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(ah_engine::defaults::num("script.fingerprint_ttl_ms") + 50));
     assert!(w.stop().contains("decision\\\":\\\"block"));
 }
 #[test]
@@ -1084,7 +1090,11 @@ impl World {
 #[test]
 fn child_gate_native_count_is_unknown_when_a_helper_keeps_stdout_open() {
     let w = World::new("native-unread");
-    let dir = w.stub_dir("unread", "printf 0; /bin/sleep 25 &\nexit 0");
+    // Exercise the real probe and its direct fallback with a short, test-local timeout.
+    w.fixture("var cfgNum = ah.cfgNum; ah.cfgNum = function (key) { return key === 'devswarm_gates.cg_probe_timeout_ms' ? 200 : cfgNum(key); };");
+    // Keep stdout open until the runner kills the group, regardless of the probe's timeout scale.
+    let body = format!("printf 0\nwhile kill -0 {} 2>/dev/null; do /bin/sleep 1; done &\nexit 0", std::process::id());
+    let dir = w.stub_dir("unread", &body);
     let out = w.child_stop_path(&dir, &[]);
     assert_eq!(native_verdict(&w, &out), "unknown", "{out}");
 }

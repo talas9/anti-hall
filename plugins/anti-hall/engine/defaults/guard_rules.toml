@@ -18,6 +18,7 @@ value = [
   { id = "broad_kill.pattern", setting = "", tier = "skill", source = "broad_kill.msg_what_pattern" },
   { id = "broad_kill.everyone", setting = "", tier = "skill", source = "broad_kill.msg_what_everyone" },
   { id = "broad_kill.lookup", setting = "", tier = "skill", source = "broad_kill.msg_what_lookup" },
+  { id = "broad_kill.wrapper_ambiguous", setting = "", tier = "skill", source = "broad_kill.msg_what_ambiguous" },
   { id = "burn.msg", setting = "", tier = "skill", source = "burn.msg_what" },
   { id = "burn.waste", setting = "", tier = "skill", source = "burn.msg_what_waste" },
   { id = "claim_evidence.claim", setting = "guards.claimEvidence", tier = "skill", source = "claim_evidence.msg_claim_what" },
@@ -53,6 +54,7 @@ value = [
   { id = "devswarm_role.pg_warning", setting = "devswarm.childRole", tier = "skill", source = "devswarm_role.pg_warning_what" },
   { id = "disk_watch.msg", setting = "diskWatch.enabled", tier = "skill", source = "disk_watch.msg_what" },
   { id = "git.launcher", setting = "", tier = "skill", source = "git.msg_launcher" },
+  { id = "git.wrapper_ambiguous", setting = "", tier = "skill", source = "git.msg_wrapper_ambiguous" },
   { id = "git.reused_message", setting = "", tier = "skill", source = "git.msg_reused_message" },
   { id = "git.gh_credit", setting = "", tier = "skill", source = "git.msg_gh_credit" },
   { id = "git.gh_credit_elsewhere", setting = "", tier = "skill", source = "git.msg_gh_credit_elsewhere" },
@@ -160,6 +162,11 @@ value = [
   { id = "task_window.format", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_format" },
   { id = "task_window.dup", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_dup" },
   { id = "task_window.full", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_full" },
+  { id = "task_window.full_unsaved", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_full_unsaved" },
+  { id = "task_window.existing", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_existing" },
+  { id = "task_window.ranked", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_ranked" },
+  { id = "task_window.projection_failed", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_projection_failed" },
+  { id = "task_window.projection_foreign", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_projection_foreign" },
   { id = "task_window.order", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_order" },
   { id = "task_window.owner", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_owner" },
   { id = "task_window.blocked", setting = "guards.taskWindow", tier = "skill", source = "task_window.what_blocked" },
@@ -295,7 +302,7 @@ value = "Rules the engine enforces"
 
 [guard_rules.skill_intro]
 doc = "Lead-in of the rules section in the engine-guards skill."
-value = "Generated from the same config the engine reads. Tier: essential rules are also in the session-start digest."
+value = "Essential rules appear in the session-start digest. The setting beside each tier controls the rule."
 
 [guard_rules.skill_rule]
 doc = "One rule in the skill. Placeholders: {id}, {tier}, {setting}, {what}, {why}, {instead}."
@@ -303,7 +310,7 @@ value = "- `{id}` ({tier}{setting}): {what} {why} {instead}"
 
 [guard_rules.skill_setting]
 doc = "Appended to the tier of a rule that has a setting. Placeholder: {setting}."
-value = ", switch `{setting}`"
+value = ", `{setting}`"
 
 [guard_rules.skill_why]
 doc = "Label in front of a rule's why. Placeholder: {why}."

@@ -1,6 +1,19 @@
 //! The command line's parsed form and the human rendering of JSON (the core of `cli`, which keeps the registry and
 //! the handlers): every layer's command handlers take a [`Parsed`] without depending on the daemon layer.
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static READ_ONLY: AtomicBool = AtomicBool::new(false);
+
+/// Mark the current command read-only so its diagnostics and telemetry leave no state.
+pub fn set_read_only() {
+    READ_ONLY.store(true, Ordering::SeqCst);
+}
+
+/// Whether the current CLI process was marked read-only.
+pub fn is_read_only() -> bool {
+    READ_ONLY.load(Ordering::SeqCst)
+}
 
 /// A parsed command line: the command, whether `--json` was given, and the remaining arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
