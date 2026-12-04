@@ -805,10 +805,10 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	14878	de64a74dda376c881d3fbd910b9a9ca434681be2c5c77c0e7b22f76edc331562
+harness/orca.toml	14836	9091a27d38f7bccab886bca5e7cf618d885b7ceb249f475079a10aa4754ac026
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
-# Experimental: Orca opt-in stays experimental until a non-spoofable Primary proof (#1141) and a hardened envelope decoder (#1144) land; together they gate default-on.
-# Ships INACTIVE (`active = false`); an owner opts in through the trusted override (live harness run: Orca 1.4.287, 2026-12-03).
+# Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
+# Known limitation: a non-spoofable Primary proof (#1141) is still open.
 # Evidence: harness-adapter-orca-findings.md (LIVE = Orca 1.4.285; SRC = orca-src @ 1.4.214).
 # Usage strings below were copied live from `orca agent-context --json` on 2026-12-02.
 # Markers: `# UNVERIFIED: <what>` = not proven live; `# SRC-only` = proven in 1.4.214 source only.
@@ -824,7 +824,7 @@ mailbox_identity = ["terminal_handle", "session_id"]
 [harness]
 name = "orca"
 schema_version = 1
-active = false
+active = true
 state_subdir = "orca"
 
 [harness.bin]

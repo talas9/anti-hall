@@ -223,7 +223,7 @@ fn detection_identity_and_role_read_the_request_environment_only() {
     let no_op = |_: &str, _: &str| None;
     assert!(detected(&ds.file, &child) && detected(&ds.file, &primary));
     assert!(!detected(&ds.file, &env(&[("DEVSWARM_REPO_ID", "r1"), ("DISABLE_ANTIHALL_DEVSWARM", "1")])), "the kill switch wins");
-    assert!(!detected(&orca.file, &env(&[("ORCA_AGENT_SESSION_ID", "s1")])), "an inactive harness is never detected");
+    assert!(detected(&orca.file, &env(&[("ORCA_AGENT_SESSION_ID", "s1")])), "the shipped Orca is active, so its session env detects it");
     assert_eq!(resolve(&reg, &child), Resolution::Use("devswarm".into()));
     assert_eq!(resolve(&reg, &env(&[("ANTIHALL_HARNESS", "none"), ("DEVSWARM_REPO_ID", "r1")])), Resolution::None);
     assert_eq!(identity(&ds.file, &child, &no_op).get("workspace_id").cloned().flatten().as_deref(), Some("b1"));

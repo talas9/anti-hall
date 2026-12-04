@@ -58,7 +58,7 @@ fn the_runner_treats_a_refused_call_as_a_missing_binary_and_still_runs_a_scratch
 }
 
 /// Plan §2.4: every CLI a harness file declares is guarded by its RESOLVED path, not only its file name: a differently named
-/// link to a declared CLI is still refused outside the stub roots, the shipped harness names (Orca's too, inactive or not) are
+/// link to a declared CLI is still refused outside the stub roots, the shipped harness names (Orca's too) are
 /// guarded, and a broken edited harness file still declares its CLI (its pristine twin and a lenient read keep the guard).
 #[test]
 fn every_declared_harness_cli_is_guarded_by_its_resolved_path() {
@@ -92,7 +92,7 @@ fn every_declared_harness_cli_is_guarded_by_its_resolved_path() {
     assert!(decide(alias.to_str().unwrap(), None, &allowed).is_err(), "a renamed link into the installed CLI is refused");
     // an unrelated program is not guarded
     assert!(!guarded("/bin/sh", "", &names, &paths));
-    // the shipped harness files declare their CLIs (DevSwarm and the inactive Orca draft)
+    // the shipped harness files declare their CLIs (DevSwarm and Orca)
     let shipped = crate::repo::root().join("../plugins/anti-hall");
     let (shipped_names, _) = declared_in(&shipped, &env);
     assert!(shipped_names.iter().any(|n| n == "orca") && shipped_names.iter().any(|n| n == "hivecontrol"), "{shipped_names:?}");

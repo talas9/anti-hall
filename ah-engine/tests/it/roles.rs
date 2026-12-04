@@ -15,7 +15,7 @@ fn plugin() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall")
 }
 
-/// Orca ships inactive, so a test that needs it active takes the opt-in path a user takes: the owner's EDITED `harness/orca.toml`
+/// Orca ships active; a test that needs it trusted as an edited file takes the owner path a user takes: the owner's EDITED `harness/orca.toml`
 /// (`active = true`) in a scratch copy of the plugin, trusted by the owner's record (what `harness trust` writes). Returns the plugin
 /// root and the state directory that holds the record. The in-process record is written to this process's isolated state directory.
 fn orca_activated_by_owner() -> &'static (PathBuf, PathBuf) {
@@ -30,8 +30,8 @@ fn orca_activated_by_owner() -> &'static (PathBuf, PathBuf) {
         let (edited, _) = ah_engine::harness::load::dirs(&root);
         let file = edited.join("orca.toml");
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains("\nactive = false\n"), "the shipped orca.toml is inactive");
-        std::fs::write(&file, text.replacen("\nactive = false\n", "\nactive = true\n", 1)).unwrap();
+        assert!(text.contains("\nactive = true\n"), "the shipped orca.toml is active");
+        std::fs::write(&file, format!("{text}\n# owner copy\n")).unwrap(); // an edited (owner) layer, trusted by the owner record below
         let registry = ah_engine::harness::load::load_from(&root, None);
         let orca = registry.get("orca").unwrap();
         assert!(orca.file.harness.active && orca.rejected.is_none(), "{:?}", orca.rejected);
