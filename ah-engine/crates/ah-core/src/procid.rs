@@ -322,6 +322,12 @@ pub fn agent_ancestor() -> bool {
     !crate::testkit::isolated() && live_agent_ancestor()
 }
 
+/// [`agent_ancestor`] for another process: whether an ancestor of `pid` (the sender of a daemon request, never the daemon itself)
+/// is an agent harness. Unknown outcomes (vanished, unreadable, too deep) count as an agent (fail closed).
+pub fn agent_ancestor_from(pid: u32) -> bool {
+    !crate::testkit::isolated() && classify_ancestry_read(pid, &read_hop, &probe).is_agent()
+}
+
 /// The real ancestry walk of this process, whatever the isolation (the live opt-in test asks it directly).
 fn live_agent_ancestor() -> bool {
     classify_ancestry_read(std::process::id(), &read_hop, &probe).is_agent()

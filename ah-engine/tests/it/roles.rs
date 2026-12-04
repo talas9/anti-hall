@@ -909,6 +909,19 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     // the lookup runs the CLI at the harness's known location only (#1166): the caller's ORCA_CLI_COMMAND below is ignored
     registry.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.bin.known_locations = vec![executable.display().to_string()];
     let e = env(&[("ORCA_AGENT_SESSION_ID", "main-chat"), ("ORCA_CLI_COMMAND", "/usr/bin/false"), ("HOME", "/nonexistent-home")]);
+    struct Child;
+    impl Runner for Child {
+        fn run(&self, _: &RunSpec) -> RunResult {
+            let stdout = r#"{"ok":true,"result":{"worktree":{"id":"repo::/child","projectId":"p","parentWorktreeId":"repo::/main"}}}"#.to_string();
+            RunResult { ok: true, status: Some(0), stdout, ..RunResult::default() }
+        }
+    }
+    struct Failed;
+    impl Runner for Failed {
+        fn run(&self, _: &RunSpec) -> RunResult {
+            RunResult { ok: false, status: Some(1), ..RunResult::default() }
+        }
+    }
     let h = for_request_with(&registry, &e.to_map(), &Primary, &MemSink::default());
     assert_eq!(h.name.as_deref(), Some("orca"));
     assert!(h.is_primary() && h.owner_agent_lock, "the lookup proves a Primary and the harness still locks owner verbs");
@@ -923,11 +936,35 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     }
     for verb in roles::verbs() {
         for owner_arg in roles::row(verb).unwrap().owner_args {
+            if (verb, owner_arg) == ("devswarm", "archive") {
+                continue; // the one reversible form the Orca file lets a resolved Primary run (below)
+            }
             assert!(roles::check_agent_owner_lock(verb, &args(&[owner_arg]), &h, true).is_err(), "agent: {verb} {owner_arg}");
             assert!(roles::check_agent_owner_lock(verb, &args(&[owner_arg]), &h, false).is_ok(), "human: {verb} {owner_arg}");
         }
     }
     assert!(roles::check_agent_owner_lock("mesh", &args(&["dump"]), &h, true).is_err());
+    // `[role] agent_owner_allow = ["devswarm archive"]`: the resolved Primary agent may archive, nothing else owner-level
+    assert_eq!(h.agent_owner_allow, vec!["devswarm archive".to_string()]);
+    assert!(roles::check_agent_owner_lock("devswarm", &args(&["archive", "--id", "w"]), &h, true).is_ok(), "a resolved Primary may archive");
+    for refused in [&["prune"][..], &["plan-prune"], &["recover"], &["skip"], &["archive-ignore"], &["archive", "prune"], &["prune", "archive"]] {
+        assert!(roles::check_agent_owner_lock("devswarm", &args(refused), &h, true).is_err(), "devswarm {refused:?} stays locked");
+    }
+    for (verb, a) in [("settings", &["set"][..]), ("harness", &["trust"]), ("config", &["set"]), ("restore", &[])] {
+        assert!(roles::check_agent_owner_lock(verb, &args(a), &h, true).is_err(), "{verb} {a:?} stays locked");
+    }
+    // a child, a terminal-handle caller and an unresolved caller are refused archive
+    let child = for_request_with(&registry, &e.to_map(), &Child, &MemSink::default());
+    assert!(
+        child.is_child && roles::check_agent_owner_lock("devswarm", &args(&["archive"]), &child, true).is_err(),
+        "a child (parentWorktreeId) is refused archive"
+    );
+    let unresolved = for_request_with(&registry, &e.to_map(), &Failed, &MemSink::default());
+    assert!(
+        !unresolved.is_primary() && roles::check_agent_owner_lock("devswarm", &args(&["archive"]), &unresolved, true).is_err(),
+        "an unresolved caller is refused archive"
+    );
+    assert!(roles::check_agent_owner_lock("devswarm", &args(&["archive"]), &h, false).is_ok(), "a human keeps it");
     assert!(roles::check_agent_owner_lock("mesh", &args(&["dump"]), &h, false).is_ok());
     assert!(roles::check_agent_owner_lock("mesh", &args(&["read", "--id", "x"]), &h, true).is_ok(), "a non-owner run is not locked");
     // the agent test is the engine's own: the markers a declared mesh sender is held to

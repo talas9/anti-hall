@@ -196,6 +196,11 @@ pub struct Role {
     /// (a human operator in a plain terminal keeps them).
     #[serde(default)]
     pub owner_agent_lock: bool,
+    /// Owner-level `"verb subverb"` forms (e.g. `"devswarm archive"`) a RESOLVED Primary agent may run although `owner_agent_lock` is on:
+    /// reversible ones only. Needs `require_resolved_lookup` to have proven the Primary; a child, an unresolved caller and every
+    /// form not listed stay locked. Empty means no exception.
+    #[serde(default)]
+    pub agent_owner_allow: Vec<String>,
     /// Request variables excluded as direct identity sources. A denied source uses its declared lookup fallback.
     /// Lookup ops receive only the engine lookup environment, independent of this list.
     #[serde(default)]
@@ -334,6 +339,10 @@ pub struct Cond {
     /// Holds when the value matches this regular expression.
     #[serde(default)]
     pub matches: Option<String>,
+    /// ANDed with the tests above: holds only when the caller also has an agent harness among its ancestor processes
+    /// (`mesh_identity.agent_ancestor_names`). A human terminal that carries the same variable has none.
+    #[serde(default)]
+    pub agent_ancestor: bool,
 }
 
 /// `[paths]`.

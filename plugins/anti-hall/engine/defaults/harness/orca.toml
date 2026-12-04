@@ -52,6 +52,8 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller until a non-spoofable Primary proof exists (a human in a plain terminal keeps them).
 owner_agent_lock = true
+# Reversible owner forms ("verb subverb") a RESOLVED Primary agent may still run under the lock (`devswarm archive` has `unarchive`). A child, an unresolved caller and every unlisted owner verb stay refused. #1141 (process-based proof) is the hardening that would let the lock go.
+agent_owner_allow = ["devswarm archive"]
 # Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
 # The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
 # The pinned file remains writable by the account. The bundle seal and Team ID are not verified (#1174).
@@ -61,8 +63,9 @@ child_identity_field = "mesh_workspace_id"
 child_when_any = [
   { op = "self.workspace", field = "parentWorktreeId", nonnull = true },  # LIVE field (null on main)
   { op = "self.workspace", field = "lineage.parentWorktreeId|parentWorktreeId", nonnull = true },  # a lineage-only row is a child; a null lineage falls back to parentWorktreeId (null on main), so main stays resolved
-  # TODO(verify live): the real worker terminal-handle pattern is unverified (SRC-only). Until it is, ANY terminal-handle caller is a child (fail closed).
-  { env = "ORCA_TERMINAL_HANDLE", nonblank = true },
+  # Orca sets ORCA_TERMINAL_HANDLE in every terminal tab, the owner's own included. A handle makes the caller a child only when an agent harness is also among its ancestor processes (agent_ancestor); a human shell (ah-engine -> zsh -> Orca) has none and resolves main.
+  # TODO(verify live): the real worker terminal-handle pattern is unverified (SRC-only). Until it is, any terminal-handle caller with an agent ancestor is a child (fail closed).
+  { env = "ORCA_TERMINAL_HANDLE", nonblank = true, agent_ancestor = true },
 ]
 
 [paths]

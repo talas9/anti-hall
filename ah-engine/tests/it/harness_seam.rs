@@ -517,6 +517,20 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
         let out = ask(cmd, orca_primary.clone(), &[]).unwrap_or_else(|| panic!("{cmd}: allowed"));
         assert!(out.contains("until a non-spoofable Primary proof exists"), "{cmd}: {out}");
     }
+    // `[role] agent_owner_allow`: a resolved Primary may archive, still not prune or settings set; a child and an unresolved caller may not archive
+    let allow = json!(["devswarm archive"]);
+    let with_allow = |mut v: serde_json::Value| {
+        v["agentOwnerAllow"] = allow.clone();
+        v
+    };
+    assert!(ask("ah-engine devswarm archive --id w", with_allow(orca_primary.clone()), &[]).is_none(), "a resolved Orca Primary may archive");
+    for cmd in ["ah-engine devswarm prune", "ah-engine settings set a b", "ah-engine harness trust orca", "ah-engine devswarm archive prune"] {
+        let out = ask(cmd, with_allow(orca_primary.clone()), &[]).unwrap_or_else(|| panic!("{cmd}: allowed"));
+        assert!(out.contains("until a non-spoofable Primary proof exists"), "{cmd}: {out}");
+    }
+    for info in [orca_child.clone(), orca_unresolved.clone()] {
+        assert!(ask("ah-engine devswarm archive --id w", with_allow(info.clone()), &[]).is_some(), "{info}: refused archive");
+    }
     // an Orca child (no DevSwarm branch variable) is a workspace; an unresolved role is neither main nor workspace
     let out = ask("ah-engine restore snap", orca_child.clone(), &[]).unwrap();
     assert!(out.contains("until a non-spoofable Primary proof exists"), "{out}");
