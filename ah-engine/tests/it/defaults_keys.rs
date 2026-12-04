@@ -44,6 +44,8 @@ fn the_compiled_key_list_is_the_scanned_one_and_covers_every_call_shape() {
     for k in ["env.done_file", "files.log", "store.kv_cap", "dispatch.msg_no_fallback"] {
         assert!(compiled.contains(k), "{k} is read by the source but not checked at load");
     }
+    assert!(compiled.contains("install.file_defaults_error"));
+    assert!(!compiled.contains("install.json"), "the bootstrap manifest filename is not a setting");
     let kind = |k: &str| ah_engine::defaults::required().iter().find(|(x, _)| *x == k).map(|(_, t)| *t);
     use ah_engine::defaults::Kind;
     assert_eq!(kind("env.done_file"), Some(Kind::Str));

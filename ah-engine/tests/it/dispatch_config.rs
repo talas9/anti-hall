@@ -306,6 +306,10 @@ fn a_non_guard_events_budget_accounts_for_every_entry_exactly_once() {
     assert_eq!(code, 0);
     let (ran, skipped) = (e.plan("ran"), e.plan("skipped_budget"));
     assert_eq!(ran.len() + skipped.len(), POST_BASH.len(), "ran {ran:?} + skipped_budget {skipped:?}: {}", e.log());
+    let log = e.log();
+    let line = log.lines().rfind(|l| l.contains("dispatch_plan")).expect("a plan event");
+    let want = if skipped.is_empty() { "ran" } else { "skipped_budget" };
+    assert_eq!(line.split('\t').nth(2), Some(want), "the code column names the budget cut when there is one: {line}");
     e.config("[events.PostToolUse]\nbudget_ms = 600000\n");
     e.run("PostToolUse", &post("ls", &e.dir), &[]);
     assert_eq!(e.plan("ran").len(), POST_BASH.len(), "a budget that is not reached skips nothing");

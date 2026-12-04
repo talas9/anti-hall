@@ -669,7 +669,7 @@ fn run_inner(raw: &str, args: &Args, payload: Option<&File>, complete: bool) -> 
     crate::telemetry::emit::flush(); // the Node hooks' telemetry events of this call, in one append
     if tele.notable() {
         crate::discard::harmless(crate::limits::ensure_private_dir(&crate::paths::dir())); // keep: a failure surfaces at the next create in that directory
-        health::log_event("dispatch_plan", &args.event, &tele.detail());
+        health::log_event("dispatch_plan", tele.code(), &tele.detail(&args.event));
     }
     o
 }

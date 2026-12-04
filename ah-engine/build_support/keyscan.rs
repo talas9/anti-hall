@@ -279,8 +279,13 @@ pub fn scan_roots(roots: &[PathBuf]) -> BTreeMap<String, Kind> {
         }
     }
     let sections: std::collections::BTreeSet<String> = keys.keys().filter_map(|k| k.split_once('.').map(|(s, _)| s.to_string())).collect();
-    for (_, text) in &texts {
+    let exceptions: Vec<_> = include_str!("keyscan-allowlist.txt").lines().filter_map(|line| line.split_once(' ')).collect();
+    for (path, text) in &texts {
         for (_, k) in literals(text) {
+            // Exceptions apply only to inferred literals. Direct settings reads above are always checked.
+            if exceptions.iter().any(|(suffix, literal)| path.ends_with(suffix) && k == *literal) {
+                continue;
+            }
             if is_key(k) && k.split_once('.').is_some_and(|(s, _)| sections.contains(s)) {
                 add(&mut keys, k.to_string(), Kind::Any);
             }

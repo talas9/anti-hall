@@ -3,6 +3,8 @@
 //! The other topics (cpu, mem, threads, hooks, mesh, jev, trace) are answered by the daemon (`CTL diag <topic>`, built from state it
 //! already keeps); `fs` and `locks` are read here so they work when the daemon is down, which is when they are wanted. None of these
 //! verbs takes a lock or writes: a lock is reported from its file (size, age, the pid it names), never probed.
+pub mod errors;
+
 use crate::{defaults, health, paths};
 use serde_json::{Value, json};
 use std::path::Path;
