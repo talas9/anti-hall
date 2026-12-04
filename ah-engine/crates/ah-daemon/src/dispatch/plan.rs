@@ -261,12 +261,19 @@ impl Tele {
         !self.cfg_hash.is_empty() || self.outcomes.iter().any(|(_, o)| *o != Outcome::Ran)
     }
 
+    /// The event-log code: the most significant outcome word the dispatch had (`hooks.plan_event_code_order`).
+    pub fn code(&self) -> &'static str {
+        let order = defaults::list("hooks.plan_event_code_order");
+        order.into_iter().find(|&word| self.outcomes.iter().any(|(_, o)| o.word() == word)).unwrap_or_else(|| Outcome::Ran.word())
+    }
+
     /// The event-log detail.
-    pub fn detail(&self) -> String {
+    pub fn detail(&self, event: &str) -> String {
         let list = |o: Outcome| self.outcomes.iter().filter(|(_, x)| *x == o).map(|(id, _)| id.as_str()).collect::<Vec<_>>().join(",");
         defaults::render(
             "hooks.msg_plan_event",
             &[
+                ("event", &event),
                 ("cfg", &self.cfg_hash),
                 ("ran", &list(Outcome::Ran)),
                 ("predicate", &list(Outcome::SkippedPredicate)),
@@ -431,9 +438,20 @@ mod tests {
             notice: None,
         };
         assert!(t.notable());
-        let d = t.detail();
-        assert!(d.contains("cfg=abc") && d.contains("ran=[a]") && d.contains("skipped_predicate=[b]") && d.contains("shadowed=[c]"), "{d}");
+        assert_eq!(t.code(), "shadowed");
+        let d = t.detail("Stop");
+        assert!(d.contains("event=Stop") && d.contains("cfg=abc") && d.contains("ran=[a]") && d.contains("skipped_predicate=[b]") && d.contains("shadowed=[c]"), "{d}");
         assert!(!Tele { outcomes: vec![("a".into(), Outcome::Ran)], cfg_hash: String::new(), notice: None }.notable());
+    }
+
+    #[test]
+    fn the_plan_event_code_names_the_most_significant_cut() {
+        let tele = |outcomes: &[Outcome]| Tele { outcomes: outcomes.iter().map(|o| ("e".to_string(), *o)).collect(), ..Default::default() };
+        assert_eq!(tele(&[Outcome::SkippedPredicate, Outcome::SkippedBudget, Outcome::SkippedMaxRules]).code(), "skipped_budget");
+        assert_eq!(tele(&[Outcome::SkippedPredicate, Outcome::SkippedMaxRules]).code(), "skipped_max_rules");
+        assert_eq!(tele(&[Outcome::Ran, Outcome::SkippedPredicate]).code(), "skipped_predicate");
+        assert_eq!(tele(&[Outcome::Ran]).code(), "ran");
+        assert_eq!(tele(&[]).code(), "ran");
     }
 
     fn notice_plan(on: bool, prompt: &str) -> Plan {

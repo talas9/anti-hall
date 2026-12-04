@@ -314,6 +314,16 @@ mod tests {
     }
 
     #[test]
+    fn dispatch_plan_budget_and_max_rules_cuts_surface() {
+        let dir = crate::db::TempDir::new("plan-cuts");
+        let lines = "9000\tdispatch_plan\tskipped_budget\tevent=Stop\n9000\tdispatch_plan\tskipped_max_rules\tevent=Stop\n9000\tdispatch_plan\tskipped_predicate\tevent=Stop\n9000\tdispatch_plan\tshadowed\tevent=Stop\n9000\tdispatch_plan\tran\tcfg=abc\n";
+        std::fs::write(dir.0.join("ah-engine.log"), lines).unwrap();
+        let report = run(&dir.0, 1000, 10000).unwrap();
+        let levels = &report.kinds["dispatch_plan"];
+        assert_eq!((levels.len(), levels["warn"].count), (1, 2), "only the budget and max_rules cuts are reported");
+    }
+
+    #[test]
     fn text_includes_a_severity_outside_the_preferred_order() {
         let mut report = Report::default();
         report.kinds.entry("custom_kind".into()).or_default().insert("notice", Sample { count: 1, ..Default::default() });

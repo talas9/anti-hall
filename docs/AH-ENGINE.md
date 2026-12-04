@@ -1777,7 +1777,8 @@ side of that is wired when a real entry first uses them). Predicates are not att
 **The plan and its telemetry.** For each occurrence the plan applies, in order: the event's mode, its `order`, each entry's
 mode, its `when`, then `max_rules`. Every entry is counted under one outcome: `ran`, `skipped_predicate`, `skipped_max_rules`,
 `skipped_budget`, `shadowed` or `off`. A dispatch that skipped, shadowed or turned anything off, or ran under a non-default
-config, writes one `dispatch_plan` event (with the config hash); the counters are the `dispatch_entries` metric, by event,
+config, writes one `dispatch_plan` event (with the event and the config hash; its code is the most significant outcome, by
+`hooks.plan_event_code_order`, so `diag errors` reports a budget or `max_rules` cut as a warning); the counters are the `dispatch_entries` metric, by event,
 entry and outcome, and `config --json` reports the hash of the user file's hook sections (`hooks_hash`).
 
 **The environment (D76).** A hook runs in its host's environment, not the daemon's. The client forwards the variables on

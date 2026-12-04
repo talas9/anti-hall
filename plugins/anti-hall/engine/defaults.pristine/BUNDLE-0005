@@ -2653,7 +2653,7 @@ doc = "The key of the per-session advisory marker that holds, per workspace, the
 value = "pend"
 |AH-END
 |AH-ENTRY-0
-diagnostics.toml	64562	2d55834563862421b3a714606e21e561c41dcf0b6d1c4a585fc6cbcdc0547d31
+diagnostics.toml	64635	8ae544a4f4c7d8c9e9bcb549cf2c32cdf23ffdf0413110dd2fe682d723e3d058
 # ah-engine shipped defaults for memory diagnostics (issue #21). Format: see the header of engine.toml.
 #
 # Two files in the state directory answer "where does the daemon's memory go": a per-request NDJSON log (resident set and allocator
@@ -3627,7 +3627,7 @@ value = ["dispatch_plan", "debug", "retention", "restore", "dispatch_spill_sweep
 
 [diagnostics.errors_engine_codes]
 doc = "Severity by engine kind and code (the third log column), checked before every other engine rule. The routine severity (diagnostics.errors_source_severity.routine) omits the line. A code not listed falls through to diagnostics.errors_engine_kinds, the failure families, diagnostics.errors_engine_routine and then unclassified, so a new failure code is never silently dropped."
-value = { schedule = { failed = "error", timeout = "error", unknown_action = "error", skipped = "routine" } }
+value = { schedule = { failed = "error", timeout = "error", unknown_action = "error", skipped = "routine" }, dispatch_plan = { skipped_budget = "warn", skipped_max_rules = "warn" } }
 
 [diagnostics.errors_severity_order]
 doc = "Preferred display order. Additional severities present in the report follow alphabetically."

@@ -971,7 +971,7 @@ value = ["dispatch_plan", "debug", "retention", "restore", "dispatch_spill_sweep
 
 [diagnostics.errors_engine_codes]
 doc = "Severity by engine kind and code (the third log column), checked before every other engine rule. The routine severity (diagnostics.errors_source_severity.routine) omits the line. A code not listed falls through to diagnostics.errors_engine_kinds, the failure families, diagnostics.errors_engine_routine and then unclassified, so a new failure code is never silently dropped."
-value = { schedule = { failed = "error", timeout = "error", unknown_action = "error", skipped = "routine" } }
+value = { schedule = { failed = "error", timeout = "error", unknown_action = "error", skipped = "routine" }, dispatch_plan = { skipped_budget = "warn", skipped_max_rules = "warn" } }
 
 [diagnostics.errors_severity_order]
 doc = "Preferred display order. Additional severities present in the report follow alphabetically."
