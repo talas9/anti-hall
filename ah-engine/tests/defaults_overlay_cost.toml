@@ -22,5 +22,7 @@ rounds = 7
 # (`taskpolicy -c background`), one of the nine over 3.0. A linear scan of the overlay, the regression this test exists for,
 # patched in for the measurement only: 12.34x release, 27.10x debug, 12.70-18.98x over three efficiency-core runs. At the former
 # 64 entries and a key in the middle of the table, the same scan was only 1.63x, inside correct code's noise.
-max_ratio_release = 3.0
-max_ratio_debug = 3.0
+# 6.0, because correct code peaked at 3.49x on the efficiency cores, about 4.9x after CI's roughly 1.4x inflation (1.97x in CI
+# against 1.4x locally at 64 entries), while a linear scan measures at least 12.3x: a 3.0 bound failed correct code there.
+max_ratio_release = 6.0
+max_ratio_debug = 6.0
