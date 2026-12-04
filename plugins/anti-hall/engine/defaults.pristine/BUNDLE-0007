@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	162007	fda4d4e01ef6b88d224368a43b880d8b3b7acd41fa769059dfca12294a99aef9
+engine.toml	162073	45a4f1770d25b7cfc5742c043eeaeaf528c83397a08608b25e4e9ee1c3b073cf
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -1451,7 +1451,7 @@ max = 1
 
 [msg.advisory_defaults]
 doc = "Appended to the degraded notice when defaults fell back to another layer. Placeholders: {count} fallbacks in the window, {last} the last one's detail."
-value = " Defaults: {count} setting(s) or file(s) fell back to a safe copy (last: {last}); fix the file or run `ah-engine config heal`."
+value = " Defaults: {count} setting(s) or file(s) fell back to a safe copy (last: {last}); fix the file or the owner runs `ah-engine config heal` from a plain terminal."
 
 [defaults_load.vcs_markers]
 doc = "Entries (a directory or a file) that mark a version-controlled checkout: when the plugin root or a directory above it holds one, missing settings are never written into its files automatically (only `ah-engine config heal` writes there)."
@@ -1471,7 +1471,7 @@ value = "defaults {file}: missing keys {keys}: not written during a deploy hold;
 
 [defaults_load.msg_heal_skipped]
 doc = "Event-log detail when missing settings were not written because the plugin root is a version-controlled checkout. Placeholders: {file}, {keys}."
-value = "defaults {file}: missing keys {keys}: run `ah-engine config heal` to add them"
+value = "defaults {file}: missing keys {keys}: the owner runs `ah-engine config heal` from a plain terminal to add them"
 
 [defaults_load.msg_heal_failed]
 doc = "Event-log detail (and `config heal` output) when missing settings could not be added. Placeholders: {file}, {keys}, {err}."

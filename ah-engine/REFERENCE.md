@@ -643,7 +643,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `defaults_load.msg_heal_failed` | `defaults {file}: could not add missing {keys}: {err}` |  |  | Event-log detail (and `config heal` output) when missing settings could not be added. Placeholders: {file}, {keys}, {err}. |
 | `defaults_load.msg_heal_held` | `defaults {file}: missing keys {keys}: not written during a deploy hold; the n...` |  |  | Event-log detail when missing settings were not written because a deploy hold (the daemon-down marker) is active: a deploy is replacing the plugin files, and a heal from the binary being replaced would write into the half-synced defaults. Placeholders: {file}, {keys}. |
 | `defaults_load.msg_heal_none` | `nothing to heal: the edited defaults have every setting of the pristine copy` |  |  | Printed by `config heal` when no edited defaults file lacks a setting of the pristine copy. |
-| `defaults_load.msg_heal_skipped` | `defaults {file}: missing keys {keys}: run `ah-engine config heal` to add them` |  |  | Event-log detail when missing settings were not written because the plugin root is a version-controlled checkout. Placeholders: {file}, {keys}. |
+| `defaults_load.msg_heal_skipped` | `defaults {file}: missing keys {keys}: the owner runs `ah-engine config heal` ...` |  |  | Event-log detail when missing settings were not written because the plugin root is a version-controlled checkout. Placeholders: {file}, {keys}. |
 | `defaults_load.msg_lkg_failed` | `could not write the last-known-good defaults: {err}` |  |  | Event-log detail when the last-known-good copy of the defaults could not be written. Placeholder: {err}. |
 | `defaults_load.vcs_markers` | `.git` |  |  | Entries (a directory or a file) that mark a version-controlled checkout: when the plugin root or a directory above it holds one, missing settings are never written into its files automatically (only `ah-engine config heal` writes there). |
 
@@ -2642,7 +2642,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `model_routing.msg_steer_instead` | `spawn {agent}: its tools are fenced to the job and it sets its own model.` |  |  | Role-steer advisory advice. Placeholder: {agent}. |
 | `model_routing.msg_steer_what` | `this brief fits the dedicated role agent {agent}, not {from}.` |  |  | Role-steer advisory headline. Placeholders: {agent}, {from}. |
 | `model_routing.msg_steer_why` | `The shipped role agents carry the right tools and model for this work; a gene...` |  |  | Role-steer advisory reason. |
-| `model_routing.msg_update_instead` | `run `ah-engine update ...` directly in the main session.` |  |  | Update-in-session block advice. |
+| `model_routing.msg_update_instead` | `the owner runs `ah-engine update ...` from a plain terminal (agents, the main...` |  |  | Update-in-session block advice. |
 | `model_routing.msg_update_what` | `a subagent spawn that runs the anti-hall update is blocked.` |  |  | Update-in-session block headline. |
 | `model_routing.msg_update_why` | `update.js runs migrations and the main session must judge the result.` |  |  | Update-in-session block reason. |
 | `model_routing.negated_commit_re` | `\b(?:do\s+not\|don'?t\|never\|without\|no)\s+(?:\w+\s+){0,3}?(?:git\s+)?(?:commit...` |  |  | Regex (case-insensitive, global) of a negated commit, push or worktree instruction ('never commit', 'do not push'); removed from the brief before commit_phrase_re is tested. |

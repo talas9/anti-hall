@@ -1046,7 +1046,7 @@ value = "{file}: {detail}; using the {layer} copy instead - Fix: correct the edi
 
 [doctor_msg.config_missing_keys]
 doc = "CF-03. Placeholders: {file}, {n}, {keys}."
-value = "{file} lacks {n} setting(s) the engine reads ({keys}); the shipped value is used - Fix: ah-engine config heal (ah-engine doctor --repair does this)"
+value = "{file} lacks {n} setting(s) the engine reads ({keys}); the shipped value is used - Fix: the owner runs `ah-engine config heal` from a plain terminal (`ah-engine doctor --repair` does this)"
 
 [doctor_msg.config_no_pristine]
 doc = "CF-04. Placeholder: {dir}."
