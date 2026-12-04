@@ -3,6 +3,7 @@
 //! transient or in-doubt outcome goes back to the caller, whose ledger decides (a writing op is never re-run blindly).
 use super::detect::{self, EnvMap};
 use super::load::Harness;
+use super::lookup_cache::{self, Session};
 use super::parse::{self, Parsed};
 use super::render;
 use super::runner::{RunSpec, Runner, at_least, parse_version};
@@ -92,12 +93,39 @@ fn action_id() -> String {
     format!("{t:x}-{:x}", N.fetch_add(1, Ordering::Relaxed))
 }
 
+fn event_hash(bytes: &[u8]) -> String {
+    let mut hash = crate::hex::sha256_hex(bytes);
+    hash.truncate(defaults::num("harness.event_hash_chars") as usize);
+    hash
+}
+
+fn worktree_hash(cwd: Option<&str>) -> Option<String> {
+    let cwd = std::fs::canonicalize(cwd.unwrap_or(".")).ok()?;
+    let marker = defaults::text("gitcache.dot_git");
+    let root = cwd.ancestors().find(|dir| dir.join(marker).exists())?;
+    Some(event_hash(root.as_os_str().as_encoded_bytes()))
+}
+
 /// Run `req` against harness `h`.
 pub fn run(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, sink: &dyn Sink) -> Outcome {
+    let session = lookup_cache::session_key(h, req.env);
+    let cache = (req.caller == Caller::Lookup).then_some("bypass");
+    run_attributed(h, table, req, runner, sink, session.as_ref(), cache)
+}
+
+fn run_attributed(
+    h: &Harness,
+    table: &Table,
+    req: &Request<'_>,
+    runner: &dyn Runner,
+    sink: &dyn Sink,
+    session: Option<&Session>,
+    cache: Option<&str>,
+) -> Outcome {
     let started = Instant::now();
     let out = run_inner(h, table, req, runner, 0);
     let outcome = out.kind.map_or_else(|| defaults::text("harness.word_ok").to_string(), |k| json!(k).as_str().unwrap_or_default().to_string());
-    sink.emit(&json!({
+    let mut event = json!({
         "ts": crate::isotime::iso(crate::health::now_ms() as i64),
         "harness": h.name,
         "op": req.op,
@@ -108,7 +136,14 @@ pub fn run(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, s
         "latency_ms": started.elapsed().as_millis() as u64,
         "argv_len": out.argv.len(),
         "action_id": action_id(),
-    }));
+        "session_key": session.map(|key| event_hash(json!(key).to_string().as_bytes())),
+        "worktree_hash": worktree_hash(req.cwd.as_deref()),
+        "pid": std::process::id(),
+    });
+    if let Some(cache) = cache {
+        event["cache"] = json!(cache);
+    }
+    sink.emit(&event);
     out
 }
 
@@ -282,7 +317,8 @@ pub(super) fn lookup_fields<'a>(
             .borrow_mut()
             .entry(op.to_string())
             .or_insert_with(|| {
-                let read = || {
+                let session = caller.and_then(|env| lookup_cache::session_key(h, env));
+                let read = |cache: &str| {
                     let req = Request {
                         op,
                         args: BTreeMap::new(),
@@ -293,12 +329,12 @@ pub(super) fn lookup_fields<'a>(
                         own_bin: false,
                         known_bin_only: true,
                     };
-                    let out = run(h, table, &req, runner, sink);
+                    let out = run_attributed(h, table, &req, runner, sink, session.as_ref(), Some(cache));
                     out.ok.then(|| out.rows.into_iter().next()).flatten()
                 };
                 match caller {
-                    Some(caller) => super::lookup_cache::workspace_row(h, caller, cwd.as_deref(), table, op, read),
-                    None => read(),
+                    Some(caller) => super::lookup_cache::workspace_row(h, caller, cwd.as_deref(), table, op, session.as_ref(), read),
+                    None => read("bypass"),
                 }
             })
             .clone();

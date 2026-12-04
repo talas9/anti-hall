@@ -428,6 +428,7 @@ fn hook_workspace_lookup_counts_and_fail_closed_roles() {
     let cwd = crate::testtmp::path("workspace-cache");
     let other = cwd.join("child");
     std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(cwd.join(".git"), "gitdir: ../linked-worktree").unwrap();
     let bin = cwd.join("host");
     std::fs::write(&bin, "").unwrap();
     let h = reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
@@ -450,12 +451,29 @@ fn hook_workspace_lookup_counts_and_fail_closed_roles() {
     with_hook(cwd.to_str(), twice);
     assert_eq!(runner.seen.lock().unwrap().len(), 3, "zero warm lookups");
 
+    let prefix = defaults::num("harness.event_hash_chars") as usize;
+    let session_hash = crate::hex::sha256_hex(br#"["orca","session_id","cache-count"]"#);
+    let root_hash = crate::hex::sha256_hex(cwd.canonicalize().unwrap().as_os_str().as_encoded_bytes());
+    {
+        let events = sink.0.lock().unwrap();
+        assert_eq!(events.len(), 3, "hits emit no row");
+        for (event, expected) in events.iter().zip(["bypass", "bypass", "miss"]) {
+            assert_eq!(event["cache"], expected);
+            assert_eq!(event["session_key"], &session_hash[..prefix]);
+            assert_eq!(event["worktree_hash"], &root_hash[..prefix]);
+            assert_eq!(event["pid"], std::process::id());
+            let line = event.to_string();
+            assert!(!line.contains("cache-count") && !line.contains(cwd.to_str().unwrap()));
+        }
+    }
+
     let fail = || resolve(&reg, &session, &other, &failed);
     with_hook(cwd.to_str(), || {
         assert!(fail().role_unresolved);
         assert!(!fail().is_primary());
     });
     assert_eq!(failed.seen.lock().unwrap().len(), 1, "cwd miss; both checks share the failure");
+    assert_eq!(sink.0.lock().unwrap().last().unwrap()["worktree_hash"], &root_hash[..prefix], "nested cwd shares its worktree root");
     assert!(with_hook(cwd.to_str(), fail).role_unresolved);
     assert_eq!(failed.seen.lock().unwrap().len(), 2, "the next hook retries");
     with_hook(cwd.to_str(), || {
