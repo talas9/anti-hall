@@ -261,7 +261,18 @@ pub fn lookup_in<'a>(
     runner: &'a dyn Runner,
     sink: &'a dyn Sink,
 ) -> impl Fn(&str, &str) -> Option<Value> + 'a {
-    let cwd = cwd.map(str::to_string);
+    lookup_fields(h, table, cwd, None, runner, sink)
+}
+
+pub(super) fn lookup_fields<'a>(
+    h: &'a Harness,
+    table: &'a Table,
+    cwd: Option<&str>,
+    caller: Option<&'a EnvMap>,
+    runner: &'a dyn Runner,
+    sink: &'a dyn Sink,
+) -> impl Fn(&str, &str) -> Option<Value> + 'a {
+    let cwd = cwd.map(str::to_string).or_else(super::lookup_cache::hook_cwd);
     let own = lookup_env();
     let rows: RefCell<BTreeMap<String, Option<Value>>> = RefCell::new(BTreeMap::new());
     move |op: &str, field: &str| {
@@ -270,18 +281,24 @@ pub fn lookup_in<'a>(
             .borrow_mut()
             .entry(op.to_string())
             .or_insert_with(|| {
-                let req = Request {
-                    op,
-                    args: BTreeMap::new(),
-                    passthrough: Vec::new(),
-                    caller: Caller::Lookup,
-                    env,
-                    cwd: cwd.clone(),
-                    own_bin: false,
-                    known_bin_only: true,
+                let read = || {
+                    let req = Request {
+                        op,
+                        args: BTreeMap::new(),
+                        passthrough: Vec::new(),
+                        caller: Caller::Lookup,
+                        env,
+                        cwd: cwd.clone(),
+                        own_bin: false,
+                        known_bin_only: true,
+                    };
+                    let out = run(h, table, &req, runner, sink);
+                    out.ok.then(|| out.rows.into_iter().next()).flatten()
                 };
-                let out = run(h, table, &req, runner, sink);
-                out.ok.then(|| out.rows.into_iter().next()).flatten()
+                match caller {
+                    Some(caller) => super::lookup_cache::workspace_row(h, caller, cwd.as_deref(), table, op, read),
+                    None => read(),
+                }
             })
             .clone();
         row.and_then(|r| parse::first(&r, field))

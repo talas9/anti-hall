@@ -150,6 +150,19 @@ value = "none"
 doc = "The search-path variable a harness CLI name is looked up on."
 value = "PATH"
 
+[harness.lookup_cache_ttl_ms]
+doc = "Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Zero disables reuse between hooks."
+value = 5000
+min = 0
+max = 60000
+unit = "ms"
+
+[harness.lookup_cache_max_entries]
+doc = "Maximum number of completed workspace lookups retained across sessions. At capacity the least recently used row is evicted."
+value = 256
+min = 1
+max = 4096
+
 [harness.lookup_path]
 doc = "The PATH used by role / identity lookup ops (#1166). A script CLI interpreter (`#!/usr/bin/env bash`) resolves here. HOME is the account's passwd home and no request variable is forwarded to the process. The request cwd is caller-chosen and the lookup answers for it (#1173). The pinned binary remains account-writable, and its bundle seal and Team ID are not verified (#1174)."
 value = "/usr/bin:/bin"

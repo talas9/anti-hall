@@ -266,6 +266,24 @@ doc = "Spawn-probe answers the cache keeps at most; past it the least recently u
 value = 64
 min = 1
 
+[mem.lookup_cache_soft_bytes]
+doc = "Estimated bytes of cached workspace rows at which the daemon evicts the least recently used rows."
+value = 262144
+min = 4096
+unit = "bytes"
+
+[mem.lookup_cache_hard_bytes]
+doc = "Estimated bytes above which the daemon refuses to cache a workspace row."
+value = 1048576
+min = 4096
+unit = "bytes"
+
+[mem.lookup_cache_low_water_pct]
+doc = "Percentage of the workspace lookup cache soft limit to retain after eviction."
+value = 80
+min = 1
+max = 100
+
 [mem.hook_sessions_soft_bytes]
 doc = "Estimated bytes of hook session condition counters held before idle counters are evicted down to the low-water mark."
 value = 262144

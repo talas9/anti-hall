@@ -15296,6 +15296,9 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mem.leak_window_full_pct` | `90` |  |  | Percent of mem.leak_window_s the samples must span before the trend can be `suspected` (a shorter span can only be `watch`). |
 | `mem.leak_window_s` | `7200` |  | s | Span of the trend window the footprint and heap slopes are fitted over. A steady climb has to last this long to be flagged; shorter climbs only reach `watch`. |
 | `mem.ledger_skew_bytes` | `262144` |  | bytes | Slack in the memory ledger's invariant (the named holders must fit inside the counted Rust heap): the holders and the heap are read a few microseconds apart while other threads allocate, so a holder total up to this much over the heap is not reported as an overcount. |
+| `mem.lookup_cache_hard_bytes` | `1048576` |  | bytes | Estimated bytes above which the daemon refuses to cache a workspace row. |
+| `mem.lookup_cache_low_water_pct` | `80` |  |  | Percentage of the workspace lookup cache soft limit to retain after eviction. |
+| `mem.lookup_cache_soft_bytes` | `262144` |  | bytes | Estimated bytes of cached workspace rows at which the daemon evicts the least recently used rows. |
 | `mem.msg_exit_reason` | `memory: {holder} over its hard limit ({usage} over {limit} bytes) for {secs} ...` |  |  | Exit reason recorded when the daemon restarts because memory stayed over a hard limit. Placeholders: holder, usage, limit, secs. |
 | `mem.msg_hard` | `{holder} crossed its hard memory limit ({usage} over {limit} bytes): inserts ...` |  |  | Event-log line when a holder crosses its hard limit (the insert is refused and the holder recycled). Placeholders: holder, usage, limit. |
 | `mem.msg_restart` | `{holder} stayed over its hard memory limit ({usage} over {limit} bytes) after...` |  |  | Event-log line when a clean restart is requested because memory stayed over a hard limit. Placeholders: holder, usage, limit. |
@@ -16301,6 +16304,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.layer_pristine` | `pristine` |  |  | The word of the pristine layer (engine/defaults.pristine/harness/). |
 | `harness.lkg_subdir` | `harness` |  |  | The subdirectory of the engine's last-known-good directory that keeps the last edited copy of each harness file that validated in full. |
 | `harness.logic_prefix` | `logic/harness/` |  |  | Where a harness derive script must live (relative to engine/); a [logic] path elsewhere is rejected. |
+| `harness.lookup_cache_max_entries` | `256` |  |  | Maximum number of completed workspace lookups retained across sessions. At capacity the least recently used row is evicted. |
+| `harness.lookup_cache_ttl_ms` | `5000` |  | ms | Milliseconds the daemon reuses a successful self.workspace lookup for one session and working directory. Zero disables reuse between hooks. |
 | `harness.lookup_path` | `/usr/bin:/bin` |  |  | The PATH used by role / identity lookup ops (#1166). A script CLI interpreter (`#!/usr/bin/env bash`) resolves here. HOME is the account's passwd home and no request variable is forwarded to the process. The request cwd is caller-chosen and the lookup answers for it (#1173). The pinned binary remains account-writable, and its bundle seal and Team ID are not verified (#1174). |
 | `harness.notice_code` | `harness` |  |  | The event-log code of a harness notice. |
 | `harness.notice_disabled` | `harness {name}: off until its file is fixed: {detail}` |  |  | A harness file rejected with no copy to fall back to: that harness is off. Placeholders: {name}, {detail}. |

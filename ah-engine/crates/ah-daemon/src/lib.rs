@@ -51,6 +51,10 @@ pub mod skillgen;
 #[path = "../../../tests/common/testtmp.rs"]
 pub(crate) mod testtmp;
 
+#[cfg(test)]
+#[path = "../../../tests/common/harness_fixture.rs"]
+mod harness_fixture;
+
 /// Unit-test start-up of this crate: the upward slots a higher crate fills in production stay at their neutral defaults here
 /// (the facade's tests link every crate and exercise the real ones). Idempotent.
 #[cfg(test)]

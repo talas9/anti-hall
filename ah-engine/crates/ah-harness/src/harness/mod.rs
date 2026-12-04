@@ -12,6 +12,7 @@ pub mod cli;
 pub mod detect;
 pub mod errors;
 pub mod load;
+pub mod lookup_cache;
 pub mod op;
 pub mod parse;
 pub mod probe;
