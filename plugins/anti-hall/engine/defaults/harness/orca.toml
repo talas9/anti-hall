@@ -52,6 +52,8 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller until a non-spoofable Primary proof exists (a human in a plain terminal keeps them).
 owner_agent_lock = true
+# Reversible owner forms ("verb subverb") a RESOLVED Primary agent may still run under the lock (`devswarm archive` has `unarchive`). A child, an unresolved caller and every unlisted owner verb stay refused. #1141 (process-based proof) is the hardening that would let the lock go.
+agent_owner_allow = ["devswarm archive"]
 # Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
 # The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
 # The pinned file remains writable by the account. The bundle seal and Team ID are not verified (#1174).

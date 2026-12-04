@@ -564,6 +564,7 @@ ah.harness = {
   workspaceId: function () { return JSON.parse(ahHost.harnessInfo()).workspaceId; },
   role: function () { return JSON.parse(ahHost.harnessInfo()).role; },
   ownerAgentLock: function () { return JSON.parse(ahHost.harnessInfo()).ownerAgentLock === true; },
+  agentOwnerAllow: function () { var a = JSON.parse(ahHost.harnessInfo()).agentOwnerAllow; return Array.isArray(a) ? a : []; },
   guards: function () { return JSON.parse(ahHost.harnessGuards()); },
   inWorkspace: function (path) { return ahHost.harnessInWorkspace(String(path)); },
   // The serving harness's name, null when none serves: static detection only (no op lookup, no process).

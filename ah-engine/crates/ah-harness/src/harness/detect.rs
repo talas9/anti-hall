@@ -286,6 +286,8 @@ pub struct RequestHarness {
     pub require_resolved_lookup: bool,
     /// Owner-level verbs are refused to agent callers of the serving harness (also set when any tied harness locks them).
     pub owner_agent_lock: bool,
+    /// The `"verb subverb"` owner forms a resolved Primary agent may still run under the lock (`[role] agent_owner_allow`).
+    pub agent_owner_allow: Vec<String>,
     /// The configured mapped mesh identity field required before child descriptor fallback.
     pub child_identity_field: Option<String>,
     /// The identity fields the harness file declares (a field only an op can answer comes from the seam's read-only lookup, None where it cannot run).
@@ -382,6 +384,7 @@ pub fn for_request_static(reg: &Registry, env: &EnvMap) -> RequestHarness {
         role_unresolved: h.file.role.require_resolved_lookup,
         require_resolved_lookup: h.file.role.require_resolved_lookup,
         owner_agent_lock: h.file.role.owner_agent_lock,
+        agent_owner_allow: h.file.role.agent_owner_allow.clone(),
         guards: h.file.guards.clone(),
         paths: h.file.paths.clone(),
         ..RequestHarness::default()

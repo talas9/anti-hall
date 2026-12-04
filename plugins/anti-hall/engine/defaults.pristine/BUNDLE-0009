@@ -836,7 +836,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	15950	3ca22972bf6a809635f7de2377d76ec39c222ea806190ddabf0af0a571ebdb58
+harness/orca.toml	16272	022a051cb2cd6565f86e54f1792d018fc34ac96a21da5debb18ae722a1c109f4
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: a non-spoofable Primary proof (#1141) is still open.
@@ -891,6 +891,8 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller until a non-spoofable Primary proof exists (a human in a plain terminal keeps them).
 owner_agent_lock = true
+# Reversible owner forms ("verb subverb") a RESOLVED Primary agent may still run under the lock (`devswarm archive` has `unarchive`). A child, an unresolved caller and every unlisted owner verb stay refused. #1141 (process-based proof) is the hardening that would let the lock go.
+agent_owner_allow = ["devswarm archive"]
 # Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
 # The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
 # The pinned file remains writable by the account. The bundle seal and Team ID are not verified (#1174).

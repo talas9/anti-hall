@@ -480,7 +480,7 @@ var spawn = {
       if (typeof ah.harness === 'undefined' || ah.harness === null) return null;
       var id = ah.harness.identity(), role = ah.harness.role(), unresolved = role === ah.cfg('harness.role_unresolved');
       if (!unresolved && (id === null || typeof id !== 'object' || Object.keys(id).length === 0)) return null;
-      return { child: role === ah.cfg('harness.role_child'), primary: role !== ah.cfg('harness.role_child') && !unresolved, unresolved: unresolved, ownerAgentLock: ah.harness.ownerAgentLock(), identity: id };
+      return { child: role === ah.cfg('harness.role_child'), primary: role !== ah.cfg('harness.role_child') && !unresolved, unresolved: unresolved, ownerAgentLock: ah.harness.ownerAgentLock(), agentOwnerAllow: ah.harness.agentOwnerAllow(), identity: id };
     } catch (e) { return null; }
   },
   // Whether the caller is positively the Primary: the serving harness's role, else (no harness) the legacy variable is not a child. An unresolved role is not the Primary.
@@ -856,7 +856,13 @@ var roles = {
     } else owner = ownerArgs.some(function (o) { return args.indexOf(o) >= 0; });
     // a harness that locks owner-level verbs against agents (Orca, until a non-spoofable Primary proof exists): every hook caller is an agent
     var h = spawn.harness();
-    if (h !== null && h.ownerAgentLock === true && (owner || r.roles.every(function (x) { return ownerRoles.indexOf(x) >= 0; }))) {
+    // `[role] agent_owner_allow` lists the "verb arg" owner forms a resolved Primary may still run (every owner argument present must be listed)
+    var allowed = false;
+    if (h !== null && h.primary === true && owner && ownerArgs.length > 0) {
+      var present = ownerArgs.filter(function (o) { return args.indexOf(o) >= 0; });
+      allowed = present.length > 0 && present.every(function (o) { return h.agentOwnerAllow.indexOf(verb + ' ' + o) >= 0; });
+    }
+    if (h !== null && h.ownerAgentLock === true && !allowed && (owner || r.roles.every(function (x) { return ownerRoles.indexOf(x) >= 0; }))) {
       return text.render(ah.cfg('mesh_write.roles_msg_agent_owner_lock'), { verb: verb });
     }
     if (r.roles.indexOf(role) < 0 || (owner && ownerRoles.indexOf(role) < 0)) {

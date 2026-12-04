@@ -213,7 +213,19 @@ pub fn caller_is_agent(env: &RequestEnv) -> bool {
 
 /// Whether `verb` with `args` is owner-level and the serving harness refuses owner-level verbs to agents (`[role] owner_agent_lock`).
 fn agent_owner_locked(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> bool {
-    h.owner_agent_lock && agent && row(verb).is_some_and(|r| owner_level(&r, args))
+    h.owner_agent_lock && agent && row(verb).is_some_and(|r| owner_level(&r, args) && !agent_owner_allowed(&r, verb, args, h))
+}
+
+/// Whether the harness lets a resolved Primary agent run this owner-level call despite the lock (`[role] agent_owner_allow`): the
+/// Primary was proven by the role lookup (`require_resolved_lookup`, not child, not unresolved), the call is owner-level only through
+/// owner arguments, and every owner argument it carries is listed as `"verb arg"`. Anything else stays locked.
+fn agent_owner_allowed(r: &Row, verb: &str, args: &[String], h: &RequestHarness) -> bool {
+    if !(h.require_resolved_lookup && h.is_primary()) {
+        return false;
+    }
+    let present: Vec<&str> = r.owner_args.iter().copied().filter(|o| args.iter().any(|a| a == o)).collect();
+    // an owner verb with no owner argument is owner-level by its roles alone: never covered
+    has_owner_argument(r, args) && !present.is_empty() && present.iter().all(|o| h.agent_owner_allow.iter().any(|e| e.split_whitespace().eq([verb, *o])))
 }
 
 /// Refuses an owner-level verb to an agent caller of a harness that locks them until a non-spoofable Primary proof exists. A human
