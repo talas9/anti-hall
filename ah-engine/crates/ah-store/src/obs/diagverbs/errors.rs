@@ -10,7 +10,7 @@ use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
 enum Source {
-    Engine { family: Regex, kinds: BTreeMap<&'static str, &'static str> },
+    Engine { family: Regex, routine: Vec<&'static str>, kinds: BTreeMap<&'static str, &'static str> },
     Launcher,
     Defaults,
     Wrapper,
@@ -26,7 +26,11 @@ enum Record<'a> {
 }
 
 fn severity(source: &str) -> &'static str {
-    defaults::raw("diagnostics.errors_source_severity").str_field(source)
+    defaults::raw("diagnostics.errors_source_severity")
+        .get(source)
+        .and_then(defaults::V::as_str)
+        .filter(|level| !level.is_empty())
+        .unwrap_or_else(|| defaults::shipped("diagnostics.errors_source_severity").str_field(source))
 }
 
 impl Source {
@@ -35,7 +39,7 @@ impl Source {
         let mut fields = line.split_whitespace();
         let stamp = fields.next()?;
         let (ts, kind, severity) = match self {
-            Self::Engine { family, kinds } => {
+            Self::Engine { family, routine, kinds } => {
                 let mut cols = line.split('\t');
                 let ts = cols.next()?.parse().ok()?;
                 let kind = cols.next()?.trim();
@@ -45,27 +49,24 @@ impl Source {
                     return None;
                 }
                 let level = kinds.get(kind).copied().or_else(|| family.is_match(kind).then(|| severity("family")));
-                let Some(level) = level else { return Some(Record::Ignored) };
-                (ts, kind.into(), level)
+                if level.is_none() && routine.contains(&kind) {
+                    return Some(Record::Ignored);
+                }
+                (ts, kind.into(), level.unwrap_or_else(|| severity("unknown")))
             }
             Self::Launcher => {
                 let ts = stamp.parse().ok()?;
-                let kind = fields.next()?;
-                let Some(level) = defaults::raw("diagnostics.errors_launcher_kinds").get(kind) else { return Some(Record::Ignored) };
-                (ts, kind.into(), level.as_str()?)
+                let kind = fields.next().unwrap_or(file);
+                let level = defaults::raw("diagnostics.errors_launcher_kinds").get(kind).and_then(defaults::V::as_str);
+                (ts, kind.into(), level.unwrap_or_else(|| severity("launcher")))
             }
             Self::Wrapper | Self::Defaults => {
                 let ts = stamp.parse::<u64>().ok()?.checked_mul(1000)?;
-                let source = match self {
-                    Self::Wrapper if fields.next().is_none() => "wrapper",
-                    Self::Defaults if fields.next().is_some() => "defaults",
-                    _ => return None,
-                };
+                let source = if matches!(self, Self::Wrapper) { "wrapper" } else { "defaults" };
                 (ts, file.into(), severity(source))
             }
             Self::Integrity(benign) => {
                 let ts = parse_rfc3339_ms(stamp)?;
-                fields.next()?;
                 if benign.is_match(line) {
                     return Some(Record::Ignored);
                 }
@@ -122,15 +123,16 @@ impl Report {
     /// Severity-ordered text, with one combined noise count.
     pub fn human(&self) -> String {
         let mut lines = Vec::new();
-        for level in ["error", "warn"] {
-            for (kind, row) in self.kinds.iter().filter(|(_, row)| row.severity == level) {
-                lines.push(defaults::render(
-                    "diagnostics.errors_row",
-                    &[("severity", &level), ("kind", kind), ("count", &row.count), ("latest_ms", &row.latest_ms), ("sample", &row.sample)],
-                ));
-            }
+        let mut rows: Vec<_> = self.kinds.iter().collect();
+        let order = defaults::list("diagnostics.errors_severity_order");
+        rows.sort_by_key(|(_, row)| (order.iter().position(|&level| level == row.severity).unwrap_or(order.len()), row.severity));
+        for (kind, row) in rows {
+            lines.push(defaults::render(
+                "diagnostics.errors_row",
+                &[("severity", &row.severity), ("kind", kind), ("count", &row.count), ("latest_ms", &row.latest_ms), ("sample", &row.sample)],
+            ));
         }
-        lines.push(defaults::render("diagnostics.errors_noise", &[("count", &self.noise)]));
+        lines.push(defaults::render("diagnostics.errors_noise", &[("severity", &severity("noise")), ("count", &self.noise)]));
         for (file, counts) in &self.sources {
             lines.push(format!("{file}: {}", ah_core::clidata::human(&serde_json::json!(counts)).replace('\n', ", ")));
         }
@@ -156,13 +158,15 @@ impl Report {
             match line.and_then(|s| source.classify(s, file)) {
                 None => self.sources.entry(file.into()).or_default().unparsed += 1,
                 Some(Record::Undated) => self.sources.entry(file.into()).or_default().undated += 1,
-                Some(Record::Event { ts, kind, severity }) if ts >= cutoff => {
-                    if severity == "noise" {
+                Some(Record::Event { ts, kind, severity: level }) if ts >= cutoff => {
+                    if level == severity("noise") {
                         self.noise += 1;
                         continue;
                     }
-                    let row = self.kinds.entry(kind.into_owned()).or_default();
-                    row.severity = severity;
+                    // The same kind can have different severity in a mixed log and a failure-only log.
+                    let key = if self.kinds.get(kind.as_ref()).is_some_and(|row| row.severity != level) { format!("{file}/{kind}") } else { kind.into_owned() };
+                    let row = self.kinds.entry(key).or_default();
+                    row.severity = level;
                     row.count += 1;
                     if ts >= row.latest_ms {
                         row.latest_ms = ts;
@@ -202,7 +206,11 @@ pub fn run(dir: &Path, window_ms: u64, now: u64) -> Result<Report, String> {
     }
     let generations = |key| defaults::raw("diagnostics.errors_generations").get(key).and_then(defaults::V::as_integer).unwrap_or_default().max(0) as u64;
     let sources = [
-        (health::log_name(), Source::Engine { family: regex("diagnostics.errors_engine_pattern")?, kinds }, generations("engine")),
+        (
+            health::log_name(),
+            Source::Engine { family: regex("diagnostics.errors_engine_pattern")?, routine: defaults::list("diagnostics.errors_engine_routine"), kinds },
+            generations("engine"),
+        ),
         (defaults::text("files.launcher_log"), Source::Launcher, generations("launcher")),
         (defaults::text("install.file_defaults_error"), Source::Defaults, generations("defaults")),
         (defaults::text("files.wrapper_fail_log"), Source::Wrapper, generations("wrapper")),
@@ -250,7 +258,40 @@ mod tests {
     engine_kind!(start_fail => "error", crash => "error", watchdog => "error", rss => "error",
         crashloop => "error", breaker_open => "error", client_fail => "error", client_hung_kill => "error",
         defaults_invalid => "error", sqlite => "error", storage => "error", dispatch_stop_open => "error",
-        defaults_fallback => "warn", defaults_heal_skipped => "warn");
+        config_invalid => "error", defaults_lkg_failed => "error", dispatch_no_node_open => "error", dispatch_spill_failed => "error",
+        watchdog_load => "error", rss_load => "error", defaults_fallback => "warn", defaults_heal_skipped => "warn");
+
+    #[test]
+    fn launcher_failures_default_to_error() {
+        let dir = crate::db::TempDir::new("launcher-errors");
+        let kinds = ["engine_missing", "engine_spawn_failed", "engine_silent_exit", "engine_timed", "engine_output_overflow", "future_failure"];
+        let lines: String = kinds.iter().map(|kind| format!("9000 {kind} detail\n")).collect();
+        std::fs::write(dir.0.join("launcher.log"), lines).unwrap();
+        let report = run(&dir.0, 1000, 10000).unwrap();
+        for kind in kinds {
+            assert_eq!(report.kinds[kind].severity, "error");
+            assert_eq!(report.kinds[kind].count, 1);
+        }
+    }
+
+    #[test]
+    fn unknown_engine_kind_retains_count_and_latest_sample() {
+        let dir = crate::db::TempDir::new("unknown-engine-kind");
+        std::fs::write(dir.0.join("ah-engine.log"), "9000\tschedule\tc\tjob\n9000\tfuture_kind\tc\tfirst\n9999\tfuture_kind\tc\tsecond\n").unwrap();
+        let report = run(&dir.0, 1000, 10000).unwrap();
+        assert_eq!(report.kinds.len(), 1);
+        let row = &report.kinds["future_kind"];
+        assert_eq!((row.severity, row.count), ("unclassified", 2));
+        assert!(row.sample.ends_with("second"));
+        assert!(report.human().contains("unclassified future_kind: 2"));
+    }
+
+    #[test]
+    fn text_includes_a_severity_outside_the_preferred_order() {
+        let mut report = Report::default();
+        report.kinds.insert("custom_kind".into(), Sample { severity: "notice", count: 1, ..Default::default() });
+        assert!(report.human().contains("notice custom_kind: 1"));
+    }
 
     #[test]
     fn merges_sources_by_kind_and_time() {

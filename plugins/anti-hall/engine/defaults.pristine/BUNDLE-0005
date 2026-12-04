@@ -2653,7 +2653,7 @@ doc = "The key of the per-session advisory marker that holds, per workspace, the
 value = "pend"
 |AH-END
 |AH-ENTRY-0
-diagnostics.toml	63135	85e3c1f529d2485a0abe844d8db1e233b08f028b516bfa83b8e0bb5a098827d1
+diagnostics.toml	63832	19fe2142487bcc97fa7ec9b4de91292d2886e56d0d93bbf61d8338c68954c257
 # ah-engine shipped defaults for memory diagnostics (issue #21). Format: see the header of engine.toml.
 #
 # Two files in the state directory answer "where does the daemon's memory go": a per-request NDJSON log (resident set and allocator
@@ -3619,19 +3619,27 @@ value = "usage: ah-engine diag errors [--since <duration>] [--json]"
 
 [diagnostics.errors_engine_kinds]
 doc = "Severity by engine kind. Explicit entries override health.crashy_kinds, health.degraded_kinds and the fail-open/panic family defaults."
-value = { check_cut = "warn", client_slow = "warn", client_late = "noise", crashloop = "error", breaker_open = "error", client_fail = "error", client_hung_kill = "error", defaults_invalid = "error", sqlite = "error", storage = "error", dispatch_stop_open = "error" }
+value = { check_cut = "warn", client_slow = "warn", client_late = "noise", crashloop = "error", breaker_open = "error", client_fail = "error", client_hung_kill = "error", defaults_invalid = "error", sqlite = "error", storage = "error", dispatch_stop_open = "error", config_invalid = "error", defaults_lkg_failed = "error", dispatch_no_node_open = "error", dispatch_spill_failed = "error", watchdog_load = "error", rss_load = "error" }
+
+[diagnostics.errors_engine_routine]
+doc = "Informational engine kinds omitted unless classified explicitly. All other unmatched kinds retain a count and sample."
+value = ["schedule", "dispatch_plan", "debug", "retention", "restore", "dispatch_spill_sweep", "dispatch_spool_sweep", "supervised_start"]
+
+[diagnostics.errors_severity_order]
+doc = "Preferred display order. Additional severities present in the report follow alphabetically."
+value = ["error", "warn", "unclassified"]
 
 [diagnostics.errors_engine_pattern]
 doc = "Other failure families matched against the complete engine kind column."
 value = '^(?:\w+_)?(?:fail_open|panic)$'
 
 [diagnostics.errors_launcher_kinds]
-doc = "Severity by kind in the bounded launcher log."
-value = { engine_fail_open = "error", soft_limit = "warn", hard_limit = "error", cold_guard_gave_up = "error", engine_handed_back = "error" }
+doc = "Exceptions to the failure-only launcher log severity."
+value = { soft_limit = "warn" }
 
 [diagnostics.errors_source_severity]
-doc = "Severity for crash-loop kinds, degraded kinds, engine failure families, wrapper failures, defaults failures, integrity events, failed harness calls and timestamped unit stderr."
-value = { crashy = "error", degraded = "warn", family = "error", wrapper = "error", defaults = "error", integrity = "error", harness = "error", stderr = "error" }
+doc = "Severity names: the failure-only launcher log default, unclassified engine kinds, retry noise, crash-loop kinds, degraded kinds, engine failure families, wrapper failures, defaults failures, integrity events, failed harness calls and timestamped unit stderr."
+value = { launcher = "error", unknown = "unclassified", noise = "noise", crashy = "error", degraded = "warn", family = "error", wrapper = "error", defaults = "error", integrity = "error", harness = "error", stderr = "error" }
 
 [diagnostics.errors_generations]
 doc = "Number of rotated generations read after the active file. Harness rotation follows harness.events_keep."
@@ -3647,7 +3655,7 @@ value = "{severity} {kind}: {count} (latest {latest_ms}) {sample}"
 
 [diagnostics.errors_noise]
 doc = "Single human summary of retry noise across all kinds in the report window."
-value = "noise: {count}"
+value = "{severity}: {count}"
 
 [diagnostics.errors_integrity_benign]
 doc = "Routine integrity records excluded from the report, including the older text format."
