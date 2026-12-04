@@ -263,9 +263,12 @@ pub fn run(args: &[String]) -> i32 {
     // owner force: a refused call that carries the flag runs only with the one-shot grant the daemon minted for it; the verb then
     // runs with the flag removed (no daemon, no grant: the refusal stands)
     if !hook {
+        // the ask goes to the daemon of the account's own state directory only (an override cannot point it at another daemon), with
+        // the session the caller's environment names (a grant of another session is not used)
         let consume = |verb: &str, args: &[String]| {
             let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
-            client::ctl(&crate::ownerforce::ctl_request(verb, args, &cwd)).is_some_and(|r| r.trim() == defaults::text("owner_force.reply_ok"))
+            let session = crate::ownerforce::session_from(&|n| std::env::var(n).ok());
+            client::ctl_owner(&crate::ownerforce::ctl_request(verb, args, &session, &cwd)).is_some_and(|r| r.trim() == defaults::text("owner_force.reply_ok"))
         };
         if let Err((code, msg)) = crate::roles::gate(&p.command, &p.raw, &consume) {
             if p.json {

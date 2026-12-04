@@ -306,6 +306,62 @@ value = "not_mentioned"
 doc = "Refusal label: the agent-harness process of the request could not be found."
 value = "no_anchor"
 
+[owner_force.reason_other_harness]
+doc = "Refusal label: the mint request comes from another agent-harness process than the one whose hook delivered the session's typed prompt (another session's agent feeding this session's id to the engine)."
+value = "other_harness"
+
+[owner_force.reason_nested]
+doc = "Refusal label: the prompt came from a harness process that itself runs under another agent harness (a headless `claude -p` or `codex exec` an agent started): an agent wrote it, the owner did not type it."
+value = "nested"
+
+[owner_force.reason_event_mismatch]
+doc = "Refusal label: the payload of a prompt event does not name the event it was delivered for (owner_force.event_field), the shape of a payload fed to the engine by hand."
+value = "event_mismatch"
+
+[owner_force.reason_subagent]
+doc = "Refusal label: the prompt event carries a subagent marker (orch_on_spawn.agent_markers)."
+value = "subagent"
+
+[owner_force.reason_unresolved]
+doc = "Refusal label: the sender of the prompt could not be resolved as the main session or a harness's Primary (an incomplete request environment, or a harness that could not prove the role)."
+value = "unresolved"
+
+[owner_force.reason_child]
+doc = "Refusal label: the prompt came from a workspace child or a harness child; a child never gives or gets owner force (it asks its Primary)."
+value = "child"
+
+[owner_force.reason_not_primary]
+doc = "Refusal label: the sender resolves to a role outside roles.owner_roles (a narrower declared role)."
+value = "not_primary"
+
+[owner_force.event_field]
+doc = "The hook payload field that names its event; a prompt event's payload must name the event it was delivered for to count as consent."
+value = "hook_event_name"
+
+[owner_force.session_env]
+doc = "The variables that name the command-line caller's session, in order: the first non-empty one is sent with the grant ask and only a grant minted for that session is used. None set: the session is not matched (the harness process still is)."
+value = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"]
+
+[owner_force.msg_dirs]
+doc = "The directory text of a grant used in another directory than the one it was minted in. Placeholders: {here}, {minted}."
+value = "{here} <- {minted}"
+
+[owner_force.msg_notice_failed]
+doc = "Engine-log detail when the owner's mailbox notice of a grant could not be written. Placeholders: {why}, {cwd}."
+value = "mailbox notice not written: {why} (in {cwd})"
+
+[owner_force.notice_no_home]
+doc = "Why the mailbox notice was not written: the account has no home directory."
+value = "no home directory"
+
+[owner_force.notice_no_project]
+doc = "Why the mailbox notice was not written: the directory belongs to no mesh project."
+value = "no mesh project for the directory"
+
+[owner_force.msg_child]
+doc = "Appended to an engine role refusal of a workspace or harness child: owner force never covers a child. Placeholders: {flag}, {minutes}."
+value = "A workspace or harness child cannot use {flag}: ask your Primary over the mesh to run it (the Primary runs it with {flag} when the owner asked in its chat), or the owner runs it from a plain terminal."
+
 [owner_force.reason_no_grant]
 doc = "Refusal label: the command line found no grant for its call."
 value = "no_grant"

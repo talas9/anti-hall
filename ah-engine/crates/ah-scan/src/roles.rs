@@ -78,6 +78,27 @@ fn own_id(env: &RequestEnv, h: &RequestHarness) -> String {
     }
 }
 
+/// Owner force: why a prompt delivered with the daemon request environment `env` (its sender named, see [`resolve`]) is not the
+/// owner's consent, as the label key of the refusal; `None` when the caller is the main session or a harness's Primary, the same
+/// resolution the command-line gate makes. A workspace child, a harness child, an unresolved caller, an incomplete environment and a
+/// declared role narrower than an owner role never give consent.
+pub fn consent_refusal(env: &RequestEnv) -> Option<&'static str> {
+    if env.is_incomplete() {
+        return Some("owner_force.reason_unresolved");
+    }
+    let h = resolve(env);
+    if h.role_unresolved {
+        return Some("owner_force.reason_unresolved");
+    }
+    if h.is_child || in_workspace(env, &h) {
+        return Some("owner_force.reason_child");
+    }
+    if !defaults::list("roles.owner_roles").contains(&role_for(env, &h)) {
+        return Some("owner_force.reason_not_primary");
+    }
+    None
+}
+
 /// The role of a command-line caller, from its environment.
 pub fn role_from_env(env: &RequestEnv) -> &'static str {
     role_for(env, &resolve(env))
@@ -258,23 +279,38 @@ pub fn gate(verb: &str, args: &[String], consume: &dyn Fn(&str, &[String]) -> bo
     let h = resolve(&env);
     // asked only where the serving harness locks owner verbs (no ancestry walk for anyone else); the process's own environment: the request one drops most markers
     let agent = h.owner_agent_lock && caller_is_agent_with(&RequestEnv::process_has);
-    forced_gate(verb, &args, forced, gate_for(verb, &args, &env, &h, agent), consume)
+    forced_gate(verb, &args, forced, child_caller(&env, &h), gate_for(verb, &args, &env, &h, agent), consume)
+}
+
+/// Whether the command-line caller is positively a child (a DevSwarm workspace child or a harness's resolved child): owner force
+/// never covers it, it asks its Primary. An unresolved caller is not a child here: its grant still needs a typed prompt of a
+/// resolved Primary under the same harness process.
+pub fn child_caller(env: &RequestEnv, h: &RequestHarness) -> bool {
+    !h.role_unresolved && (h.is_child || in_workspace(env, h))
 }
 
 /// What the gate answers once the role gates answered `judged` for `args` (the flag already removed): a refusal of a forced call
-/// stands aside only for a grant `consume` finds; every refusal names the owner-force path.
+/// stands aside only for a grant `consume` finds, and never for a `child` caller (it is told to ask its Primary); every refusal
+/// names the path that works.
 pub fn forced_gate(
     verb: &str,
     args: &[String],
     forced: bool,
+    child: bool,
     judged: Result<(), (i32, String)>,
     consume: &dyn Fn(&str, &[String]) -> bool,
 ) -> Result<(), (i32, String)> {
     match judged {
         Ok(()) => Ok(()),
-        Err(_) if forced && crate::ownerforce::verb_covered(verb) && consume(verb, args) => Ok(()),
+        Err(_) if forced && !child && crate::ownerforce::verb_covered(verb) && consume(verb, args) => Ok(()),
         Err((code, msg)) => {
-            let key = if forced { "owner_force.msg_no_grant" } else { "owner_force.msg_hint" };
+            let key = if child {
+                "owner_force.msg_child"
+            } else if forced {
+                "owner_force.msg_no_grant"
+            } else {
+                "owner_force.msg_hint"
+            };
             Err((code, format!("{msg} {}", force_text(key))))
         }
     }

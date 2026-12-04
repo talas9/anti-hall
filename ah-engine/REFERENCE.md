@@ -6402,6 +6402,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `owner_force.code_notice_failed` | `notice_failed` |  |  | The engine-log code when the mailbox notice could not be written. |
 | `owner_force.code_used` | `used` |  |  | The engine-log code (and mailbox notice word) of a grant used. |
 | `owner_force.ctl_verb` | `owner-force` |  |  | The daemon control verb the command line sends to use its grant (`CTL <verb> <json>`). |
+| `owner_force.event_field` | `hook_event_name` |  |  | The hook payload field that names its event; a prompt event's payload must name the event it was delivered for to count as consent. |
 | `owner_force.flag` | `--owner-force` |  |  | The flag an agent adds to an engine call the owner asked for in chat (after the verb). Distinct from every verb's own flags (`register-primary --force`, `handovers --force`); it is removed before the call is judged or run. |
 | `owner_force.grant_ttl_ms` | `60000` |  |  | How long a minted grant waits for the command line to use it (ms); it is used once. |
 | `owner_force.hook_verb` | `hook` |  |  | The engine verb that feeds a hook event to the engine (refused from an agent's Bash call when it names a prompt event). |
@@ -6410,26 +6411,39 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `owner_force.max_grants` | `64` |  |  | Unused grants the daemon holds at once (the oldest leaves first). |
 | `owner_force.max_sessions` | `256` |  |  | Sessions whose consent the daemon holds at once (the oldest leaves first). |
 | `owner_force.ms_per_minute` | `60000` |  |  | Milliseconds in a minute (the window shown in the hint). |
+| `owner_force.msg_child` | `A workspace or harness child cannot use {flag}: ask your Primary over the mes...` |  |  | Appended to an engine role refusal of a workspace or harness child: owner force never covers a child. Placeholders: {flag}, {minutes}. |
+| `owner_force.msg_dirs` | `{here} <- {minted}` |  |  | The directory text of a grant used in another directory than the one it was minted in. Placeholders: {here}, {minted}. |
 | `owner_force.msg_hint` | `If the owner asked for this in chat, re-run the same command with {flag} afte...` |  |  | Appended to every engine role refusal: the working path. Placeholders: {flag}, {minutes}. |
 | `owner_force.msg_hook_refused` | `An agent may not feed the engine a prompt event: owner consent comes only fro...` |  |  | The refusal of an agent's `ah-engine hook` call that names a prompt event (it would forge the owner's consent). |
 | `owner_force.msg_log` | `{call} in {cwd} (session {session})` |  |  | Engine-log detail of an owner-force line. Placeholders: {call} (the verb and arguments as a JSON list), {cwd}, {session}. |
 | `owner_force.msg_no_grant` | `{flag} found no grant: it needs a message the owner typed in this session wit...` |  |  | Appended to a refusal of a forced call that found no grant. Placeholders: {flag}, {minutes}. |
 | `owner_force.msg_notice` | `owner force {what}: {call} in {cwd} (session {session})` |  |  | The owner's mailbox notice of a grant minted or used. Placeholders: {what} (owner_force.code_minted or code_used), {call}, {cwd}, {session}. |
+| `owner_force.msg_notice_failed` | `mailbox notice not written: {why} (in {cwd})` |  |  | Engine-log detail when the owner's mailbox notice of a grant could not be written. Placeholders: {why}, {cwd}. |
+| `owner_force.notice_no_home` | `no home directory` |  |  | Why the mailbox notice was not written: the account has no home directory. |
+| `owner_force.notice_no_project` | `no mesh project for the directory` |  |  | Why the mailbox notice was not written: the directory belongs to no mesh project. |
 | `owner_force.notice_to` | `admin` |  |  | The mailbox identity (mesh_identity.identities) every grant minted and used is posted to. |
 | `owner_force.notice_urgency` | `normal` |  |  | The urgency of the mailbox notice. |
 | `owner_force.prompt_events` | `UserPromptSubmit` |  |  | The hook events whose prompt is the owner typing (a notice turn of notice_turn.kinds is not); the PreToolUse guard also refuses an agent's `ah-engine hook` call naming one (forged consent). |
 | `owner_force.prompt_keep_chars` | `4000` |  |  | How much of a typed prompt the daemon keeps for strict mode (characters). |
 | `owner_force.prompt_window_ms` | `600000` |  |  | How long a typed prompt of a session counts as the owner's consent for a forced call of that session (ms). |
+| `owner_force.reason_child` | `child` |  |  | Refusal label: the prompt came from a workspace child or a harness child; a child never gives or gets owner force (it asks its Primary). |
+| `owner_force.reason_event_mismatch` | `event_mismatch` |  |  | Refusal label: the payload of a prompt event does not name the event it was delivered for (owner_force.event_field), the shape of a payload fed to the engine by hand. |
+| `owner_force.reason_nested` | `nested` |  |  | Refusal label: the prompt came from a harness process that itself runs under another agent harness (a headless `claude -p` or `codex exec` an agent started): an agent wrote it, the owner did not type it. |
 | `owner_force.reason_no_anchor` | `no_anchor` |  |  | Refusal label: the agent-harness process of the request could not be found. |
 | `owner_force.reason_no_grant` | `no_grant` |  |  | Refusal label: the command line found no grant for its call. |
 | `owner_force.reason_no_prompt` | `no_prompt` |  |  | Refusal label: no typed prompt of the session within the window. |
 | `owner_force.reason_not_mentioned` | `not_mentioned` |  |  | Refusal label: strict mode and the prompt does not name the verb. |
+| `owner_force.reason_not_primary` | `not_primary` |  |  | Refusal label: the sender resolves to a role outside roles.owner_roles (a narrower declared role). |
 | `owner_force.reason_notice_turn` | `notice_turn` |  |  | Refusal label: a prompt event that was a notice turn (a wake, a notification, a teammate), not consent. |
+| `owner_force.reason_other_harness` | `other_harness` |  |  | Refusal label: the mint request comes from another agent-harness process than the one whose hook delivered the session's typed prompt (another session's agent feeding this session's id to the engine). |
+| `owner_force.reason_subagent` | `subagent` |  |  | Refusal label: the prompt event carries a subagent marker (orch_on_spawn.agent_markers). |
 | `owner_force.reason_unarmed` | `unarmed` |  |  | Refusal label: not the daemon (an in-process hook or `ah-engine check`). |
+| `owner_force.reason_unresolved` | `unresolved` |  |  | Refusal label: the sender of the prompt could not be resolved as the main session or a harness's Primary (an incomplete request environment, or a harness that could not prove the role). |
 | `owner_force.reason_verb` | `verb` |  |  | Refusal label: the verb is not in owner_force.verbs. |
 | `owner_force.reply_no` | `refused` |  |  | The daemon's answer when no grant matched. |
 | `owner_force.reply_ok` | `granted` |  |  | The daemon's answer when a grant was used. |
 | `owner_force.require_prompt_mention` | `0` |  |  | Strict mode: 1 = the typed prompt must name the verb as a word (`update`, `config`) for a grant; 0 (the default) = any typed prompt of the session within the window. |
+| `owner_force.session_env` | `CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID` |  |  | The variables that name the command-line caller's session, in order: the first non-empty one is sent with the grant ask and only a grant minted for that session is used. None set: the session is not matched (the harness process still is). |
 | `owner_force.sw_main` | `5 entries` |  |  | Switch context.ownerForce (default on): a refused engine call that carries owner_force.flag runs once when the owner typed a prompt in that session within owner_force.prompt_window_ms (the PreToolUse guard mints a one-shot grant, the command line uses it). Off: every role refusal stands. No environment override: a variable an agent sets cannot turn it on. |
 | `owner_force.verbs` | `*` |  |  | The engine verbs owner force may cover; owner_force.verbs_all means every verb (the default, owner 2026-12-05: the owner can ask anything). |
 | `owner_force.verbs_all` | `*` |  |  | The owner_force.verbs entry that means every verb. |

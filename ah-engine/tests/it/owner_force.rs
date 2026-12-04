@@ -59,14 +59,18 @@ fn paths() -> Vec<(&'static str, RequestEnv, RequestHarness, bool)> {
 /// A consumer that answers from `book` the way the daemon does (the harness process is the request's).
 fn consumer<'a>(book: &'a RefCell<Book>, cwd: &'a str, now: u64) -> impl Fn(&str, &[String]) -> bool + 'a {
     let _ = cwd;
-    move |verb: &str, args: &[String]| book.borrow_mut().consume(verb, args, Some(ME), now).is_some()
+    move |verb: &str, args: &[String]| book.borrow_mut().consume(verb, args, "", Some(ME), now).is_some()
 }
 
+/// Every refused (verb, form, path) case: a Primary-side caller (the main session, an unresolved caller, a resolved Primary agent under
+/// the owner-verb lock) runs once with a fresh prompt and the flag; a child (a DevSwarm workspace child, a harness's resolved child)
+/// never does, it is told to ask its Primary (P1-1: children never get owner force).
 #[test]
 fn every_matrix_verb_on_every_refusal_path_passes_with_a_fresh_prompt_and_the_flag_and_stays_refused_without() {
     init();
     let hint = roles::force_text("owner_force.msg_hint");
     let no_grant = roles::force_text("owner_force.msg_no_grant");
+    let ask_primary = roles::force_text("owner_force.msg_child");
     let cwd = "/";
     let mut refused_cases = 0usize;
     let mut per_path: std::collections::BTreeMap<&str, usize> = Default::default();
@@ -80,23 +84,32 @@ fn every_matrix_verb_on_every_refusal_path_passes_with_a_fresh_prompt_and_the_fl
                 *per_path.entry(name).or_default() += 1;
                 let mut forced_args = args.clone();
                 forced_args.push(ownerforce::flag().to_string());
-                // without the flag: refused, and the refusal names the working path
-                let (code, msg) = roles::forced_gate(verb, &args, false, roles::gate_for(verb, &args, &env, &h, agent), &|_, _| true).unwrap_err();
+                let child = roles::child_caller(&env, &h);
+                assert_eq!(child, name == "matrix_workspace" || name == "harness_child", "{name}");
+                // without the flag: refused, and the refusal names the path that works (a child: ask the Primary)
+                let (code, msg) = roles::forced_gate(verb, &args, false, child, roles::gate_for(verb, &args, &env, &h, agent), &|_, _| true).unwrap_err();
                 assert_eq!(code, defaults::num("roles.refuse_exit") as i32);
-                assert!(msg.ends_with(&hint), "{verb} {args:?} {name}: {msg}");
+                assert!(msg.ends_with(if child { &ask_primary } else { &hint }), "{verb} {args:?} {name}: {msg}");
                 // the flag with no typed prompt: no grant, refused
                 let book = RefCell::new(Book::default());
                 assert!(book.borrow_mut().mint("s1", verb, &forced_args, cwd, Some(ME), T0).is_err());
                 let judged = roles::gate_for(verb, &args, &env, &h, agent);
-                let (_, msg) = roles::forced_gate(verb, &args, true, judged, &consumer(&book, cwd, T0 + 1)).unwrap_err();
-                assert!(msg.ends_with(&no_grant), "{verb} {args:?} {name}: {msg}");
-                // a typed prompt of the session within the window, then the flag: one run, and one only
-                book.borrow_mut().record_prompt("s1", "please do it", T0);
+                let (_, msg) = roles::forced_gate(verb, &args, true, child, judged, &consumer(&book, cwd, T0 + 1)).unwrap_err();
+                assert!(msg.ends_with(if child { &ask_primary } else { &no_grant }), "{verb} {args:?} {name}: {msg}");
+                // a typed prompt of the session within the window, then the flag: one run, and one only; a child: never, even with a grant
+                book.borrow_mut().record_prompt("s1", "please do it", ME, T0);
                 book.borrow_mut().mint("s1", verb, &forced_args, cwd, Some(ME), T0 + 2).unwrap();
                 let judged = roles::gate_for(verb, &args, &env, &h, agent);
-                assert!(roles::forced_gate(verb, &args, true, judged, &consumer(&book, cwd, T0 + 3)).is_ok(), "{verb} {args:?} {name}");
+                let first = roles::forced_gate(verb, &args, true, child, judged, &consumer(&book, cwd, T0 + 3));
+                if child {
+                    let (_, msg) = first.unwrap_err();
+                    assert!(msg.ends_with(&ask_primary), "a child never gets owner force: {verb} {args:?} {name}: {msg}");
+                    assert_eq!(book.borrow().grants(), 1, "a child's refusal does not even use the grant: {verb} {name}");
+                    continue;
+                }
+                assert!(first.is_ok(), "{verb} {args:?} {name}");
                 let judged = roles::gate_for(verb, &args, &env, &h, agent);
-                assert!(roles::forced_gate(verb, &args, true, judged, &consumer(&book, cwd, T0 + 4)).is_err(), "one shot: {verb} {name}");
+                assert!(roles::forced_gate(verb, &args, true, child, judged, &consumer(&book, cwd, T0 + 4)).is_err(), "one shot: {verb} {name}");
             }
         }
     }
@@ -110,19 +123,21 @@ fn every_matrix_verb_on_every_refusal_path_passes_with_a_fresh_prompt_and_the_fl
     }
 }
 
+/// P1-1: a workspace child never gets owner force, even holding a grant: its self-only refusal stands and tells it to ask its Primary.
 #[test]
-fn a_workspace_childs_self_only_refusal_stands_aside_for_a_grant_only() {
+fn a_workspace_childs_self_only_refusal_never_stands_aside_it_asks_its_primary() {
     init();
     let env = RequestEnv::from_pairs([("DEVSWARM_SOURCE_BRANCH", "feat/x"), ("DEVSWARM_BUILDER_ID", "ws-1")]);
     let h = RequestHarness::default();
+    assert!(roles::child_caller(&env, &h));
     let args: Vec<String> = ["read", "--id", "ws-2"].iter().map(|s| s.to_string()).collect();
     let judged = || roles::gate_for("mesh", &args, &env, &h, false);
     assert!(judged().is_err(), "DevSwarm behaviour without the flag is unchanged");
     let book = RefCell::new(Book::default());
-    assert!(roles::forced_gate("mesh", &args, true, judged(), &consumer(&book, "/", T0)).is_err());
-    book.borrow_mut().record_prompt("s1", "read ws-2's mail", T0);
+    book.borrow_mut().record_prompt("s1", "read ws-2's mail", ME, T0);
     book.borrow_mut().mint("s1", "mesh", &args, "/", Some(ME), T0).unwrap();
-    assert!(roles::forced_gate("mesh", &args, true, judged(), &consumer(&book, "/", T0 + 1)).is_ok());
+    let (_, msg) = roles::forced_gate("mesh", &args, true, true, judged(), &consumer(&book, "/", T0 + 1)).unwrap_err();
+    assert!(msg.ends_with(&roles::force_text("owner_force.msg_child")), "{msg}");
 }
 
 /// Run the built binary with a clean environment (no daemon is started: `AH_ENGINE_NOSPAWN`).
@@ -154,11 +169,15 @@ fn the_command_line_refuses_a_forced_call_when_no_daemon_holds_a_grant_and_strip
     // no daemon: fail closed, with the no-grant text
     let (code, _, err) = run(&["restore", "nowhere", "--owner-force"], &ws);
     assert_eq!(code, 77, "{err}");
-    assert!(err.contains("not available to workspace sessions") && err.contains("found no grant"), "{err}");
-    // unforced: the same refusal, with the owner-force path named
+    assert!(err.contains("not available to workspace sessions") && err.contains("ask your Primary"), "a child never gets owner force: {err}");
+    // unforced: the same refusal, with the path that works named
     let (code, _, err) = run(&["restore", "nowhere"], &ws);
     assert_eq!(code, 77, "{err}");
-    assert!(err.contains("--owner-force"), "{err}");
+    assert!(err.contains("ask your Primary"), "{err}");
+    // the main session (no child marker), no daemon: fail closed, with the no-grant text
+    let (code, _, err) = run(&["restore", "nowhere", "--owner-force"], &[("ANTIHALL_ROLE", "subagent")]);
+    assert_eq!(code, 77, "{err}");
+    assert!(err.contains("found no grant"), "{err}");
     // `mesh --owner-force dump` is the owner-level dump, never a verb word of its own
     let (code, _, err) = run(&["mesh", "--owner-force", "dump", "--db", "/nonexistent/x.db"], &ws);
     assert_eq!(code, 77, "{err}");
@@ -214,6 +233,7 @@ fn the_pretooluse_guard_mints_only_for_a_typed_prompt_of_the_payload_session_and
     init();
     arm_capturing();
     ownerforce::set_anchor_override(Some(ME));
+    ownerforce::set_nested_override(Some(false));
     let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("owner-force-guard-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
     let cwd = home.display().to_string();
@@ -240,13 +260,13 @@ fn the_pretooluse_guard_mints_only_for_a_typed_prompt_of_the_payload_session_and
             let (blocked, text) = guard_in_process(&guard_payload(&forced, &me, &cwd, sub.clone()), &home);
             assert!(!blocked, "{line}: {text}");
             ownerforce::set_anchor_override(Some((9, 1)));
-            assert!(!ownerforce::consume(verb, &args, &cwd), "{line}: another session's harness process");
+            assert!(!ownerforce::consume(verb, &args, "", &cwd), "{line}: another session's harness process");
             ownerforce::set_anchor_override(Some(ME));
             let mut other_args = args.clone();
             other_args.push("--extra".into());
-            assert!(!ownerforce::consume(verb, &other_args, &cwd), "{line}: another command");
-            assert!(ownerforce::consume(verb, &args, &cwd), "{line}: the command line's argv is the guard's key");
-            assert!(!ownerforce::consume(verb, &args, &cwd), "{line}: one shot");
+            assert!(!ownerforce::consume(verb, &other_args, "", &cwd), "{line}: another command");
+            assert!(ownerforce::consume(verb, &args, "", &cwd), "{line}: the command line's argv is the guard's key");
+            assert!(!ownerforce::consume(verb, &args, "", &cwd), "{line}: one shot");
         }
     }
     eprintln!("owner force guard: {covered} refused (verb, form) cases for a subagent");
@@ -255,13 +275,13 @@ fn the_pretooluse_guard_mints_only_for_a_typed_prompt_of_the_payload_session_and
     ownerforce::record_prompt(&me, "set it");
     let (blocked, text) = guard_in_process(&guard_payload("ah-engine settings set 'a b' --owner-force", &me, &cwd, sub.clone()), &home);
     assert!(!blocked, "{text}");
-    assert!(ownerforce::consume("settings", &["set".to_string(), "a b".to_string()], &cwd));
+    assert!(ownerforce::consume("settings", &["set".to_string(), "a b".to_string()], "", &cwd));
     // a forced call this hook already lets through (the main session) still gets its grant: the command line judges on its own
     let main = format!("{me}-main");
     ownerforce::record_prompt(&main, "restore it");
     let (blocked, text) = guard_in_process(&guard_payload("ah-engine restore snap --owner-force", &main, &cwd, json!({})), &home);
     assert!(!blocked, "{text}");
-    assert!(ownerforce::consume("restore", &["snap".to_string()], &cwd), "minted although the hook allowed it");
+    assert!(ownerforce::consume("restore", &["snap".to_string()], "", &cwd), "minted although the hook allowed it");
     // the command shapes agents type key the same as the argv the command line receives
     for (cmd, verb, argv) in [
         ("ah-engine update --owner-force 2>&1 | tail -5", "update", &[][..]),
@@ -274,7 +294,7 @@ fn the_pretooluse_guard_mints_only_for_a_typed_prompt_of_the_payload_session_and
         let (blocked, text) = guard_in_process(&guard_payload(cmd, &me, &cwd, sub.clone()), &home);
         assert!(!blocked, "{cmd}: {text}");
         let argv: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
-        assert!(ownerforce::consume(verb, &argv, &cwd), "{cmd}: the command line's argv {argv:?}");
+        assert!(ownerforce::consume(verb, &argv, "", &cwd), "{cmd}: the command line's argv {argv:?}");
     }
     // every grant minted and used is posted to the owner's mailbox (and logged under owner_force.log_kind)
     let posted = CAPTURED.lock().unwrap().clone();

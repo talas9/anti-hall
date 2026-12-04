@@ -28,6 +28,18 @@ pub fn socket() -> PathBuf {
     socket_in(&dir())
 }
 
+/// The socket of the daemon that serves the account's own state directory (`<passwd home>/<base_dir>/<state_dir>`), whatever the
+/// state-directory and home variables say: the owner-force ask of the command line goes only there, so an agent cannot point it at
+/// a daemon of its own that holds forged consent. A test build (this crate's unit tests, the `test-hooks` feature the engine's
+/// tests turn on) keeps the overrides, so no test reaches the real home. `None` when the account has no home.
+pub fn owner_socket() -> Option<PathBuf> {
+    if cfg!(any(test, feature = "test-hooks")) {
+        return Some(socket());
+    }
+    let home = crate::limits::passwd_home()?;
+    Some(socket_in(&PathBuf::from(home).join(defaults::text("paths.base_dir")).join(defaults::text("paths.state_dir"))))
+}
+
 /// The socket path of the daemon whose state directory is `d` (see [`socket`]).
 pub fn socket_in(d: &std::path::Path) -> PathBuf {
     let max = defaults::num("paths.socket_max_len") as usize;

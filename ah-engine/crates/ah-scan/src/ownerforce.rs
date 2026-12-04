@@ -26,11 +26,13 @@ use std::sync::{Mutex, OnceLock};
 /// The agent-harness process a grant is bound to: `(pid, start time)` (the start time tells a reused pid apart).
 pub type Anchor = (u32, u64);
 
-/// One recorded typed prompt.
+/// One recorded typed prompt, with the agent-harness process of the hook client that delivered it: a grant is minted only for a
+/// request from that same process, so a prompt of one session never lends its consent to a call made under another harness.
 #[derive(Debug, Clone)]
 struct Consent {
     at_ms: u64,
     prompt: String,
+    anchor: Anchor,
 }
 
 /// One minted, unused grant.
@@ -56,6 +58,8 @@ pub enum MintRefusal {
     NotMentioned,
     /// The harness process could not be found.
     NoAnchor,
+    /// The request comes from another harness process than the one that delivered the session's typed prompt.
+    OtherHarness,
 }
 
 impl MintRefusal {
@@ -67,6 +71,7 @@ impl MintRefusal {
             MintRefusal::NoPrompt => "owner_force.reason_no_prompt",
             MintRefusal::NotMentioned => "owner_force.reason_not_mentioned",
             MintRefusal::NoAnchor => "owner_force.reason_no_anchor",
+            MintRefusal::OtherHarness => "owner_force.reason_other_harness",
         })
     }
 }
@@ -131,8 +136,8 @@ impl Book {
         self.grants.retain(|g| g.expires_ms > now);
     }
 
-    /// Record a typed prompt of `session` at `now`.
-    pub fn record_prompt(&mut self, session: &str, prompt: &str, now: u64) {
+    /// Record a typed prompt of `session` at `now`, delivered by a hook client under the harness process `anchor`.
+    pub fn record_prompt(&mut self, session: &str, prompt: &str, anchor: Anchor, now: u64) {
         if session.is_empty() {
             return;
         }
@@ -145,7 +150,7 @@ impl Book {
                 self.prompts.remove(&oldest);
             }
         }
-        self.prompts.insert(session.to_string(), Consent { at_ms: now, prompt: prompt.chars().take(keep).collect() });
+        self.prompts.insert(session.to_string(), Consent { at_ms: now, prompt: prompt.chars().take(keep).collect(), anchor });
     }
 
     /// Mint a one-shot grant for `verb args` (the flag is removed) in `cwd` under `anchor`, for the payload's `session`.
@@ -174,6 +179,11 @@ impl Book {
             return Err(MintRefusal::NotMentioned);
         }
         let Some(anchor) = anchor else { return Err(MintRefusal::NoAnchor) };
+        // the consent belongs to the harness process that delivered the prompt: a request from any other (another session's agent
+        // feeding this session's id to the engine) mints nothing
+        if c.anchor != anchor {
+            return Err(MintRefusal::OtherHarness);
+        }
         let key = key_of(verb, args);
         let cwd = canonical_cwd(cwd);
         // the same call minted again replaces its grant (a retried hook), it does not stack a second use
@@ -188,11 +198,13 @@ impl Book {
     /// Consume the grant for `verb args` under `anchor`: `(session, minted cwd)` of the grant, or `None` when there is none. The
     /// directory is not matched: the harness process already binds the grant (anything under it picks its own directory), and the
     /// hook payload's `cwd` can differ from the shell's after a `cd`, which would only refuse the owner's own call. It is audited.
-    pub fn consume(&mut self, verb: &str, args: &[String], anchor: Option<Anchor>, now: u64) -> Option<(String, String)> {
+    /// `session` is the caller's session when its environment names one (`owner_force.session_env`): then only a grant minted for
+    /// that session is used (two sessions served by one harness process do not share grants); empty = not known, not matched.
+    pub fn consume(&mut self, verb: &str, args: &[String], session: &str, anchor: Option<Anchor>, now: u64) -> Option<(String, String)> {
         self.prune(now);
         let anchor = anchor?;
         let key = key_of(verb, args);
-        let at = self.grants.iter().position(|g| g.key == key && g.anchor == anchor)?;
+        let at = self.grants.iter().position(|g| g.key == key && g.anchor == anchor && (session.is_empty() || g.session == session))?;
         let g = self.grants.remove(at);
         Some((g.session, g.cwd))
     }
@@ -213,6 +225,8 @@ thread_local! {
     static PEER: Cell<Option<u32>> = Cell::default();
     /// A test's stand-in for the harness process of this thread's request.
     static ANCHOR_OVERRIDE: Cell<Option<Anchor>> = Cell::default();
+    /// A test's stand-in for whether that harness process runs under another agent harness (`claude -p` from an agent's shell).
+    static NESTED_OVERRIDE: Cell<Option<bool>> = Cell::default();
 }
 
 fn book() -> std::sync::MutexGuard<'static, Book> {
@@ -242,6 +256,18 @@ pub fn set_anchor_override(a: Option<Anchor>) {
     ANCHOR_OVERRIDE.with(|o| o.set(a));
 }
 
+/// A test says whether the harness process of this thread's requests runs under another agent harness (`None` = read the real ancestry).
+pub fn set_nested_override(n: Option<bool>) {
+    NESTED_OVERRIDE.with(|o| o.set(n));
+}
+
+/// Whether the harness process `anchor` itself runs under another agent harness: a headless `claude -p` or `codex exec` an agent
+/// started from its shell. Its prompt was written by that agent, not typed by the owner. An ancestry that cannot be read counts as
+/// nested (fail closed: no consent).
+fn nested(anchor: Anchor) -> bool {
+    NESTED_OVERRIDE.with(Cell::get).unwrap_or_else(|| crate::procid::agent_ancestor_from(anchor.0))
+}
+
 /// The harness process of the request this thread serves: a test's override, else the nearest agent-harness ancestor of the peer.
 pub fn request_anchor() -> Option<Anchor> {
     ANCHOR_OVERRIDE.with(Cell::get).or_else(|| PEER.with(Cell::get).filter(|p| *p > 1).and_then(crate::procid::agent_anchor_from))
@@ -251,21 +277,57 @@ fn now_ms() -> u64 {
     crate::health::now_ms()
 }
 
-fn audit(code_key: &str, verb: &str, args: &[String], cwd: &str, session: &str, metric: &str) {
+/// Log, count and post one grant minted or used. `dir` is a real directory (the mailbox of its project gets the notice); `shown` is
+/// the directory text of the log line and the notice (`<used in> <- <minted in>` when they differ).
+fn audit(code_key: &str, verb: &str, args: &[String], dir: &str, shown: &str, session: &str, metric: &str) {
     let call = key_of(verb, args);
-    let detail = defaults::render("owner_force.msg_log", &[("call", &call), ("cwd", &cwd), ("session", &session)]);
+    let detail = defaults::render("owner_force.msg_log", &[("call", &call), ("cwd", &shown), ("session", &session)]);
     crate::health::log_event(defaults::text("owner_force.log_kind"), defaults::text(code_key), &detail);
     crate::metrics::bump(metric, &[]);
     if let Some(n) = NOTIFIER.get() {
-        let body = defaults::render("owner_force.msg_notice", &[("what", &defaults::text(code_key)), ("call", &call), ("cwd", &cwd), ("session", &session)]);
-        n(cwd, &body);
+        let body = defaults::render("owner_force.msg_notice", &[("what", &defaults::text(code_key)), ("call", &call), ("cwd", &shown), ("session", &session)]);
+        n(dir, &body);
     }
 }
 
-/// Record a typed prompt (the daemon's dispatch path; nothing outside the armed daemon).
+fn refused(reason_key: &str) {
+    crate::metrics::bump("owner_force_refused", &[("reason", defaults::text(reason_key))]);
+}
+
+/// Record a typed prompt of `session` as the owner's consent, bound to the harness process of the request's sender. Nothing outside
+/// the armed daemon records; no harness process, or one that runs under another agent harness (a headless run an agent started),
+/// records nothing. The caller has already ruled out notice turns and non-Primary callers ([`consent_refusal`]).
 pub fn record_prompt(session: &str, prompt: &str) {
-    if armed() {
-        book().record_prompt(session, prompt, now_ms());
+    if !armed() {
+        return;
+    }
+    let Some(anchor) = request_anchor() else { return refused("owner_force.reason_no_anchor") };
+    if nested(anchor) {
+        return refused("owner_force.reason_nested");
+    }
+    book().record_prompt(session, prompt, anchor, now_ms());
+}
+
+/// Why the prompt event `p` delivered for `event` with the request environment `env` (its sender named) is not the owner's consent
+/// (the label key of the refusal), `None` when it may be: the payload must name the event it was sent for (a payload of one event
+/// fed to the engine as another is forged), carry no subagent marker, and come from a caller the command line's role resolver
+/// proves to be the main session or a harness's Primary. A workspace child, a harness child, an unresolved caller or a narrower
+/// declared role never gives consent: a child asks its Primary.
+pub fn consent_refusal(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_json::Value) -> Option<&'static str> {
+    if p.get(defaults::text("owner_force.event_field")).and_then(serde_json::Value::as_str) != Some(event) {
+        return Some("owner_force.reason_event_mismatch");
+    }
+    if crate::checks::spawnctx::subagent_by_payload(p) {
+        return Some("owner_force.reason_subagent");
+    }
+    crate::roles::consent_refusal(env)
+}
+
+/// The daemon's consent path for one prompt event: refused with its counted reason, or recorded ([`record_prompt`]).
+pub fn record_consent(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_json::Value, session: &str, prompt: &str) {
+    match consent_refusal(event, env, p) {
+        Some(why) => refused(why),
+        None => record_prompt(session, prompt),
     }
 }
 
@@ -274,7 +336,8 @@ pub fn mint(session: &str, verb: &str, args: &[String], cwd: &str) -> bool {
     let outcome = if armed() { book().mint(session, verb, args, cwd, request_anchor(), now_ms()) } else { Err(MintRefusal::Unarmed) };
     match outcome {
         Ok(()) => {
-            audit("owner_force.code_minted", verb, args, cwd, session, "owner_force_minted");
+            let at = canonical_cwd(cwd);
+            audit("owner_force.code_minted", verb, args, &at, &at, session, "owner_force_minted");
             true
         }
         Err(why) => {
@@ -284,29 +347,39 @@ pub fn mint(session: &str, verb: &str, args: &[String], cwd: &str) -> bool {
     }
 }
 
-/// The daemon side of the command line's ask: consume the grant for `verb args` in `cwd` under the request's harness process.
-pub fn consume(verb: &str, args: &[String], cwd: &str) -> bool {
+/// The daemon side of the command line's ask: consume the grant for `verb args` of `session` (empty = not known) in `cwd` under
+/// the request's harness process.
+pub fn consume(verb: &str, args: &[String], session: &str, cwd: &str) -> bool {
     if !armed() {
         return false;
     }
-    let used = book().consume(verb, args, request_anchor(), now_ms());
+    let used = book().consume(verb, args, session, request_anchor(), now_ms());
     match used {
         Some((session, minted_cwd)) => {
-            let at = if canonical_cwd(cwd) == minted_cwd { minted_cwd } else { format!("{} <- {minted_cwd}", canonical_cwd(cwd)) };
-            audit("owner_force.code_used", verb, args, &at, &session, "owner_force_used");
+            // the notice goes to the project of the directory the call ran in (a real directory); the text names both when they differ
+            let here = canonical_cwd(cwd);
+            let dir = if here.is_empty() { minted_cwd.clone() } else { here.clone() };
+            let shown =
+                if here == minted_cwd { minted_cwd.clone() } else { defaults::render("owner_force.msg_dirs", &[("here", &here), ("minted", &minted_cwd)]) };
+            audit("owner_force.code_used", verb, args, &dir, &shown, &session, "owner_force_used");
             true
         }
         None => {
-            crate::metrics::bump("owner_force_refused", &[("reason", defaults::text("owner_force.reason_no_grant"))]);
+            refused("owner_force.reason_no_grant");
             false
         }
     }
 }
 
-/// The control request the command line sends: the verb and its argument list (flag removed) and its canonical directory, as one
-/// JSON line after the control verb.
-pub fn ctl_request(verb: &str, args: &[String], cwd: &str) -> String {
-    let body = serde_json::json!({"verb": verb, "args": strip_flag(args), "cwd": canonical_cwd(cwd)});
+/// The caller's session as its environment names it (the first non-empty `owner_force.session_env`), empty when none does.
+pub fn session_from(env: &dyn Fn(&str) -> Option<String>) -> String {
+    defaults::list("owner_force.session_env").iter().find_map(|n| env(n).filter(|v| !v.trim().is_empty())).unwrap_or_default()
+}
+
+/// The control request the command line sends: the verb and its argument list (flag removed), the caller's session (empty when
+/// unknown) and its canonical directory, as one JSON line after the control verb.
+pub fn ctl_request(verb: &str, args: &[String], session: &str, cwd: &str) -> String {
+    let body = serde_json::json!({"verb": verb, "args": strip_flag(args), "session": session, "cwd": canonical_cwd(cwd)});
     format!("{} {body}", defaults::text("owner_force.ctl_verb"))
 }
 
@@ -315,9 +388,10 @@ pub fn ctl_answer(body: &str) -> &'static str {
     let v: serde_json::Value = serde_json::from_str(body.trim()).unwrap_or_default();
     let verb = v.get("verb").and_then(serde_json::Value::as_str).unwrap_or_default();
     let cwd = v.get("cwd").and_then(serde_json::Value::as_str).unwrap_or_default();
+    let session = v.get("session").and_then(serde_json::Value::as_str).unwrap_or_default();
     let args: Vec<String> =
         v.get("args").and_then(serde_json::Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-    if !verb.is_empty() && consume(verb, &args, cwd) { defaults::text("owner_force.reply_ok") } else { defaults::text("owner_force.reply_no") }
+    if !verb.is_empty() && consume(verb, &args, session, cwd) { defaults::text("owner_force.reply_ok") } else { defaults::text("owner_force.reply_no") }
 }
 
 #[cfg(test)]
@@ -341,10 +415,10 @@ mod tests {
         let mut b = Book::default();
         let call = a(&["update", "--owner-force"]);
         assert_eq!(b.mint("s1", "update", &call, "/", Some(ME), T0), Err(MintRefusal::NoPrompt), "no prompt, no grant");
-        b.record_prompt("s1", "please update the engine", T0);
+        b.record_prompt("s1", "please update the engine", ME, T0);
         let late = T0 + defaults::num("owner_force.prompt_window_ms") + 1;
         assert_eq!(b.mint("s1", "update", &call, "/", Some(ME), late), Err(MintRefusal::NoPrompt), "outside the window");
-        b.record_prompt("s1", "please update the engine", T0);
+        b.record_prompt("s1", "please update the engine", ME, T0);
         assert_eq!(b.mint("s2", "update", &call, "/", Some(ME), T0 + 5), Err(MintRefusal::NoPrompt), "another session's prompt is not consent");
         assert_eq!(b.mint("s1", "update", &call, "/", None, T0 + 5), Err(MintRefusal::NoAnchor), "no harness process, no grant");
         assert_eq!(b.mint("s1", "update", &call, "/", Some(ME), T0 + 5), Ok(()));
@@ -354,24 +428,41 @@ mod tests {
     fn a_grant_is_one_shot_bound_to_the_exact_call_and_the_harness_process() {
         init();
         let mut b = Book::default();
-        b.record_prompt("s1", "go", T0);
+        b.record_prompt("s1", "go", ME, T0);
         b.mint("s1", "config", &a(&["heal", "--owner-force"]), "/", Some(ME), T0).unwrap();
-        assert_eq!(b.consume("config", &a(&["heal", "--dry"]), Some(ME), T0 + 1), None, "a different call");
-        assert_eq!(b.consume("config", &a(&["heal"]), Some((4242, 78)), T0 + 1), None, "another harness process (a reused pid)");
-        assert_eq!(b.consume("config", &a(&["heal"]), Some((9, 1)), T0 + 1), None, "another session's harness process");
-        assert_eq!(b.consume("config", &a(&["heal"]), None, T0 + 1), None, "no harness process");
-        let used = b.consume("config", &a(&["heal", "--owner-force"]), Some(ME), T0 + 1).unwrap();
+        assert_eq!(b.consume("config", &a(&["heal", "--dry"]), "", Some(ME), T0 + 1), None, "a different call");
+        assert_eq!(b.consume("config", &a(&["heal"]), "", Some((4242, 78)), T0 + 1), None, "another harness process (a reused pid)");
+        assert_eq!(b.consume("config", &a(&["heal"]), "", Some((9, 1)), T0 + 1), None, "another session's harness process");
+        assert_eq!(b.consume("config", &a(&["heal"]), "", None, T0 + 1), None, "no harness process");
+        let used = b.consume("config", &a(&["heal", "--owner-force"]), "s1", Some(ME), T0 + 1).unwrap();
         assert_eq!(used.0, "s1", "the flag is not part of the key");
-        assert_eq!(b.consume("config", &a(&["heal"]), Some(ME), T0 + 2), None, "one shot: the second use is refused");
+        assert_eq!(b.consume("config", &a(&["heal"]), "", Some(ME), T0 + 2), None, "one shot: the second use is refused");
+    }
+
+    /// P0-1: a session's typed prompt is consent only for requests from the harness process that delivered it; a request from
+    /// another one (another session's agent feeding this session's id to the engine) mints nothing, and a grant is used only by the
+    /// session it was minted for when the caller names its session.
+    #[test]
+    fn consent_is_bound_to_the_harness_process_that_delivered_the_prompt_and_a_grant_to_its_session() {
+        init();
+        let mut b = Book::default();
+        b.record_prompt("a", "update please", ME, T0);
+        assert_eq!(b.mint("a", "update", &[], "/", Some((9, 1)), T0 + 1), Err(MintRefusal::OtherHarness), "a forged request from session B's harness");
+        assert_eq!(b.grants(), 0);
+        assert_eq!(b.mint("a", "update", &[], "/", Some(ME), T0 + 2), Ok(()));
+        assert_eq!(b.consume("update", &[], "b", Some(ME), T0 + 3), None, "another session under the same harness process");
+        assert!(b.consume("update", &[], "a", Some(ME), T0 + 3).is_some(), "the minting session");
+        b.mint("a", "update", &[], "/", Some(ME), T0 + 4).unwrap();
+        assert!(b.consume("update", &[], "", Some(ME), T0 + 5).is_some(), "a caller that names no session");
     }
 
     #[test]
     fn an_expired_grant_is_refused() {
         init();
         let mut b = Book::default();
-        b.record_prompt("s1", "go", T0);
+        b.record_prompt("s1", "go", ME, T0);
         b.mint("s1", "update", &[], "/", Some(ME), T0).unwrap();
-        assert_eq!(b.consume("update", &[], Some(ME), T0 + defaults::num("owner_force.grant_ttl_ms")), None);
+        assert_eq!(b.consume("update", &[], "", Some(ME), T0 + defaults::num("owner_force.grant_ttl_ms")), None);
         assert_eq!(b.grants(), 0);
     }
 
@@ -380,19 +471,19 @@ mod tests {
         init();
         let mut b = Book::default();
         // a subagent's hook payload carries its parent's session id, and it runs inside the parent's harness process
-        b.record_prompt("parent", "update it", T0);
+        b.record_prompt("parent", "update it", ME, T0);
         assert_eq!(b.mint("parent", "update", &[], "/", Some(ME), T0 + 3), Ok(()));
-        assert!(b.consume("update", &[], Some(ME), T0 + 4).is_some());
+        assert!(b.consume("update", &[], "", Some(ME), T0 + 4).is_some());
     }
 
     #[test]
     fn strict_mode_needs_the_verb_named_in_the_prompt() {
         init();
         let mut b = Book::default();
-        b.record_prompt("s1", "deploy the new engine", T0);
+        b.record_prompt("s1", "deploy the new engine", ME, T0);
         assert_eq!(b.mint_with("s1", "update", &[], "/", Some(ME), T0, true), Err(MintRefusal::NotMentioned));
         assert_eq!(b.mint_with("s1", "update", &[], "/", Some(ME), T0, false), Ok(()), "strict mode off (the default)");
-        b.record_prompt("s1", "run ah-engine update please", T0 + 1);
+        b.record_prompt("s1", "run ah-engine update please", ME, T0 + 1);
         assert_eq!(b.mint_with("s1", "update", &[], "/", Some(ME), T0 + 2, true), Ok(()));
     }
 
@@ -421,7 +512,7 @@ mod tests {
         record_prompt("s1", "go");
         set_anchor_override(Some(ME));
         assert!(!mint("s1", "update", &[], "/"));
-        assert!(!consume("update", &[], "/"));
+        assert!(!consume("update", &[], "", "/"));
         set_anchor_override(None);
     }
 }

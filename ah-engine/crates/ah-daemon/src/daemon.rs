@@ -1226,23 +1226,37 @@ fn hook(body: &str, env: &crate::reqenv::RequestEnv, sh: &Shared, cfg: &Config) 
 /// `D <client-version>\n<meta JSON>\n<payload>`: the built-in checks of one event's dispatch table (D58), under the
 /// same rate limits and telemetry as a hook request. The reply lists each check's answer; the client runs the rest.
 /// Owner force: a typed prompt (an event of `owner_force.prompt_events` whose prompt is no notice turn: not a wake, a task
-/// notification, a teammate or another session's message) is the owner's consent for its session, recorded in daemon memory only.
+/// notification, a teammate or another session's message) is the owner's consent for its session, recorded in daemon memory only,
+/// bound to the harness process of the request's sender, and only when the payload names the event it was sent for and the sender
+/// resolves as the main session or a harness's Primary (`ownerforce::record_consent`; the request environment carries the socket peer).
 fn owner_consent(meta: &crate::dispatch::native::Meta, p: &serde_json::Value) {
     if !defaults::list("owner_force.prompt_events").contains(&meta.event.as_str()) {
         return;
     }
     let (Some(session), Some(prompt)) = (p.get("session_id").and_then(|v| v.as_str()), p.get("prompt").and_then(|v| v.as_str())) else { return };
+    if session.is_empty() {
+        return;
+    }
     if crate::dispatch::notice::kind_of(&meta.event, p).is_some() {
         crate::metrics::bump("owner_force_refused", &[("reason", defaults::text("owner_force.reason_notice_turn"))]);
         return;
     }
-    crate::ownerforce::record_prompt(session, prompt);
+    let env = meta.env.clone().with_peer_pid(Some(REQUEST_PEER.with(std::cell::Cell::get).unwrap_or(0)));
+    crate::ownerforce::record_consent(&meta.event, &env, p, session, prompt);
+}
+
+/// Owner force: log why the mailbox notice of a grant could not be posted (the engine log line of the grant is already written).
+fn owner_force_notice_failed(why: &str, cwd: &str) {
+    let detail = defaults::render("owner_force.msg_notice_failed", &[("why", &why), ("cwd", &cwd)]);
+    crate::health::log_event(defaults::text("owner_force.log_kind"), defaults::text("owner_force.code_notice_failed"), &detail);
 }
 
 /// Owner force: post an audit line to the owner's mailbox (`owner_force.notice_to`) in the mesh store of `cwd`'s project, as the
-/// engine. Best effort: the engine log line is already written.
+/// engine. Best effort: the engine log line is already written; every way it can fail is logged (`owner_force.code_notice_failed`).
 fn owner_force_notice(cwd: &str, body: &str) {
-    let Some(home) = crate::limits::passwd_home().map(std::path::PathBuf::from) else { return };
+    let Some(home) = crate::limits::passwd_home().map(std::path::PathBuf::from) else {
+        return owner_force_notice_failed(defaults::text("owner_force.notice_no_home"), cwd);
+    };
     let env: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let inv = crate::meshw::common::Inv {
         home: home.clone(),
@@ -1253,11 +1267,18 @@ fn owner_force_notice(cwd: &str, body: &str) {
         write_home: home,
         store_override: None,
     };
-    let Some(repo_key) = crate::meshw::ident::resolve_context(cwd, true).ok().and_then(|c| c.repo_key) else { return };
-    let Ok(st) = crate::meshw::common::open_store(&inv, &repo_key) else { return };
+    let repo_key = match crate::meshw::ident::resolve_context(cwd, true) {
+        Ok(c) => c.repo_key,
+        Err(e) => return owner_force_notice_failed(&e.0, cwd),
+    };
+    let Some(repo_key) = repo_key else { return owner_force_notice_failed(defaults::text("owner_force.notice_no_project"), cwd) };
+    let st = match crate::meshw::common::open_store(&inv, &repo_key) {
+        Ok(st) => st,
+        Err(e) => return owner_force_notice_failed(&e.0, cwd),
+    };
     let to = defaults::text("owner_force.notice_to");
     if let Err(e) = crate::meshw::senders::append_as_engine(&st, Some(to), body, defaults::text("owner_force.notice_urgency"), inv.now) {
-        crate::health::log_event(defaults::text("owner_force.log_kind"), defaults::text("owner_force.code_notice_failed"), &e);
+        owner_force_notice_failed(&e, cwd);
     }
 }
 
@@ -3450,22 +3471,26 @@ mod tests {
         assert_eq!(sh.stats.probes.load(SeqCst), 1, "a hung-up empty connection is a probe");
         assert_eq!(sh.stats.gone_skipped.load(SeqCst), 1, "and not another skipped request");
     }
-    /// Owner force through the daemon's own request path: a notice-turn prompt is no consent, a typed one is; the command line's
-    /// `CTL owner-force` uses the minted grant once.
+    /// Owner force through the daemon's own request path: a notice-turn prompt is no consent, a typed one of the main session is;
+    /// a workspace child's prompt, a payload that names another event, and a prompt delivered by another harness process (a forged
+    /// `ah-engine hook` call from another session) give no consent; the command line's `CTL owner-force` uses a minted grant once.
     #[test]
     fn owner_force_consent_comes_from_typed_prompts_on_the_dispatch_path_and_the_ctl_verb_uses_a_grant_once() {
         crate::ownerforce::arm(None);
         crate::ownerforce::set_anchor_override(Some((4242, 77)));
+        crate::ownerforce::set_nested_override(Some(false));
         let sh = shared();
         let session = format!("of-daemon-{}", std::process::id());
-        let prompt = |text: &str| {
-            let payload = serde_json::json!({"session_id": session, "cwd": "/", "hook_event_name": "UserPromptSubmit", "prompt": text});
-            let req = format!("D 0.1.0\n{}\n{payload}", serde_json::json!({"host": "claude", "event": "UserPromptSubmit"}));
+        let main_env = serde_json::json!({"HOME": "/nonexistent", "PATH": "/usr/bin:/bin"});
+        let send = |session: &str, env: &serde_json::Value, named: &str, text: &str| {
+            let payload = serde_json::json!({"session_id": session, "cwd": "/", "hook_event_name": named, "prompt": text});
+            let req = format!("D 0.1.0\n{}\n{payload}", serde_json::json!({"host": "claude", "event": "UserPromptSubmit", "env": env}));
             handle_request(req.as_bytes(), &sh)
         };
+        let prompt = |text: &str| send(&session, &main_env, "UserPromptSubmit", text);
         let ctl = |args: &[&str]| {
             let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-            let req = format!("CTL {}\n", crate::ownerforce::ctl_request("update", &args, "/"));
+            let req = format!("CTL {}\n", crate::ownerforce::ctl_request("update", &args, "", "/"));
             ok(&handle_request(req.as_bytes(), &sh).0).to_string()
         };
         let (granted, refused) = (defaults::text("owner_force.reply_ok"), defaults::text("owner_force.reply_no"));
@@ -3477,13 +3502,34 @@ mod tests {
             prompt(notice);
             assert!(!crate::ownerforce::mint(&session, "update", &[], "/"), "a notice turn is not consent: {notice}");
         }
+        // a workspace child's typed prompt is no consent (a child asks its Primary)
+        let ws_env = serde_json::json!({"HOME": "/nonexistent", "PATH": "/usr/bin:/bin", "DEVSWARM_SOURCE_BRANCH": "feat/x", "DEVSWARM_BUILDER_ID": "ws-1"});
+        let ws = format!("{session}-ws");
+        send(&ws, &ws_env, "UserPromptSubmit", "please update the engine");
+        assert!(!crate::ownerforce::mint(&ws, "update", &[], "/"), "a workspace session's prompt records no consent");
+        // a payload that names another event than the one it was delivered for is no consent
+        let odd = format!("{session}-odd");
+        send(&odd, &main_env, "PreToolUse", "please update the engine");
+        assert!(!crate::ownerforce::mint(&odd, "update", &[], "/"), "a payload of another event");
+        // a prompt from a harness process that runs under another agent harness (`claude -p` an agent started) is no consent
+        let nested = format!("{session}-nested");
+        crate::ownerforce::set_nested_override(Some(true));
+        send(&nested, &main_env, "UserPromptSubmit", "please update the engine");
+        crate::ownerforce::set_nested_override(Some(false));
+        assert!(!crate::ownerforce::mint(&nested, "update", &[], "/"), "a nested harness's prompt");
         assert_eq!(ctl(&["--owner-force"]), refused, "no grant");
         prompt("please update the engine");
+        // P0-1: session A's consent, asked for from session B's harness process (a forged hook call naming A), mints nothing
+        crate::ownerforce::set_anchor_override(Some((5151, 88)));
+        assert!(!crate::ownerforce::mint(&session, "update", &["--owner-force".to_string()], "/"), "a cross-session forged mint");
+        assert_eq!(ctl(&["--owner-force"]), refused, "nothing minted for session B's harness process");
+        crate::ownerforce::set_anchor_override(Some((4242, 77)));
         assert!(crate::ownerforce::mint(&session, "update", &["--owner-force".to_string()], "/"));
         assert_eq!(ctl(&["--other"]), refused, "another call");
         assert_eq!(ctl(&["--owner-force"]), granted);
         assert_eq!(ctl(&["--owner-force"]), refused, "one shot");
         crate::ownerforce::set_anchor_override(None);
+        crate::ownerforce::set_nested_override(None);
     }
     fn call(req: &str, own: &str) -> (Reply, After) {
         let mut sh = shared();
