@@ -470,6 +470,16 @@ fn clamped_num(key: &str, value: u64) -> u64 {
     value.max(min).min(max)
 }
 
+/// The fixed text of `msg.client_no_progress` after its last placeholder: what the client logs, and only then, when it stops
+/// waiting for a daemon that shows no progress on the call's request. Read from the config so a reworded message cannot leave a
+/// presence check failing or an absence check passing on text that is no longer logged.
+fn no_progress_note() -> String {
+    let template = ah_engine::defaults::text("msg.client_no_progress");
+    let tail = template.rsplit('}').next().unwrap_or_default().trim().to_string();
+    assert!(tail.len() >= 10, "msg.client_no_progress has no distinctive fixed tail: {template:?}");
+    tail
+}
+
 fn assert_twenty_wrappers_exit(e: &Env) {
     let mut children: Vec<_> = (0..20).map(|_| wrapper_child_in(e, READ_IN)).collect();
     std::thread::sleep(Duration::from_secs(2));
@@ -2289,7 +2299,7 @@ fn a_live_daemon_that_shows_no_progress_fails_the_call_open_within_a_second() {
         assert_eq!(held, 2, "{name}: a force push is held on the ah-hook path: {}", e.health_log());
         assert!(dt < common::scaled(Duration::from_secs(1)), "{name}: failed open after {dt:?}");
         let log = e.health_log();
-        assert!(log.contains("client_slow") && log.contains("not working on the request"), "{name}: the client counted a slow call by itself: {log}");
+        assert!(log.contains("client_slow") && log.contains(&no_progress_note()), "{name}: the client counted a slow call by itself: {log}");
     }
 }
 
@@ -2325,7 +2335,7 @@ fn a_call_whose_own_worker_progresses_is_not_failed_open_by_another_silent_worke
     ah_engine::discard::harmless(stand_in.kill());
     ah_engine::discard::harmless(stand_in.wait());
     assert_eq!(code, 2, "the call's own worker progressed, so its late deny blocks: out={out:?} {}", e.health_log());
-    assert!(!e.health_log().contains("not working on the request"), "no progress-gate fail-open: {}", e.health_log());
+    assert!(!e.health_log().contains(&no_progress_note()), "no progress-gate give-up: {}", e.health_log());
 }
 
 /// #684 (review of #690): the long wait is for Stop and SubagentStop only. SessionEnd (5 s hook timeout) with a daemon that shows
@@ -3092,7 +3102,7 @@ fn an_idle_beat_written_before_the_request_was_picked_up_does_not_fail_a_served_
     // the fake's reply is not a dispatch verdict, so the call ends open either way; what matters is WHEN and WHY: it waited for the
     // worker's reply (600 ms), and never gave up on "no worker busy"
     let log = e.health_log();
-    assert!(!log.contains("not working on the request"), "failed open on a stale idle beat: {out:?} {log}");
+    assert!(!log.contains(&no_progress_note()), "gave up on a stale idle beat: {out:?} {log}");
     assert!(dt >= Duration::from_millis(600), "the call returned before the served reply ({dt:?}): {log}");
     assert_eq!(code, 0, "{out}");
 }
