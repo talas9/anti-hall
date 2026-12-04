@@ -5009,7 +5009,7 @@ doc = "The reason register-primary is refused for an unresolved role."
 value = "role-unresolved"
 |AH-END
 |AH-ENTRY-0
-devswarm_gates.toml	26621	a8236e7a681320c819857f5af794212ab8df9de6e3722c3fb89a642162a16bab
+devswarm_gates.toml	26963	3790577954720ee9d904fb356d8e64bdf513cda7add560e418e36216cbaa6b2f
 # ah-engine shipped defaults for the DevSwarm gate checks (devswarm-child-gate, devswarm-parent-reply-tracker,
 # devswarm-child-drain). Format: see the header of engine.toml. The checks decide natively what the Node hooks decide (the role and
 # switch gates, the child's own mailbox through the mesh store, the stop budgets, the reply records); what they cannot read exactly
@@ -5470,4 +5470,12 @@ value = "Mailbox cron missing: this session has no `inbox tick` cron (none of it
 [devswarm_gates.cg_cron_present_metric]
 doc = "The `source` label of waste_events_total (category forced_turn) for a Stop whose payload cron list holds the mailbox tick job although the tick marker is stale: the age-based check would have warned and sent the model to CronList."
 value = "cron_listed"
+
+[devswarm_gates.cg_inbox_op]
+doc = "Preferred scoped mailbox listing for a child gate on a harness that implements it. A page with no proven unread row falls back to msg.count."
+value = "msg.inbox"
+
+[devswarm_gates.cg_inbox_read_field]
+doc = "Normalized read marker on a native inbox row. False or numeric zero means unread."
+value = "read"
 |AH-END

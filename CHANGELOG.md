@@ -6,6 +6,10 @@ no `version` to avoid the silent-precedence trap where `plugin.json` wins silent
 behavioral change MUST bump `plugin.json` `version` or installed users will not receive
 the update.
 
+## Unreleased
+
+- Updated the Orca harness guards, mailbox check and workspace wake mappings (#1216). After deployment, review the installed adapter and re-run `ah-engine harness trust orca` for its new hash.
+
 ## 0.310.0
 
 Ships engine 0.3.43. Highlights:

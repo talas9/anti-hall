@@ -2512,7 +2512,7 @@ doc = "Immediate reply when the hard token budget prevents a snooze or other hol
 value = "Snooze refused for {kind} '{name}': hard token budget reached. Stop it through the host or re-dispatch it."
 |AH-END
 |AH-ENTRY-0
-agent_tracker.toml	87108	fc96c8d416315676f998f35cd2a79a6ece6792c0cc19fea0294b3e1ee3348b09
+agent_tracker.toml	88403	9d829f5fdf97fd5759c6d3e16f2583d4e6565200849a889769df2df6811596f4
 # ah-engine shipped defaults for the agent tracker (`src/agents`, `ah-engine agents`, the scheduled job `agent_tick`, the scripted check
 # `agent-reminders`). Format: see the header of engine.toml. The tracker follows every agent it can find (the main sessions, their
 # subagents and background tasks, DevSwarm workspaces), keeps a per-agent progress series, raises signals (hung, looping, token
@@ -2907,6 +2907,10 @@ value = "primary-seat"
 doc = "Native wakes not attempted because the target cannot be woken that way (#900), by reason (primary-seat: a send to a Primary seat). Each one is a hivecontrol call and a misleading nativeWake error that no longer happens."
 value = { kind = "counter", unit = "calls", labels = ["reason"] }
 
+[metric.native_wake_fallback]
+doc = "Failed native chat wakes left to the existing mesh watcher or session reminder, grouped by lookup or send failure."
+value = { kind = "counter", unit = "calls", labels = ["reason"] }
+
 [agent_tracker.wake_prefix]
 doc = "The first words of the prompt `workspace reactivate-child` queues. DevSwarm stores that prompt as a direct mesh row from the parent, so the engine recognises a wake row by this prefix and never counts it as mail: not in a workspace's unread count, not in the direct total the wake-watch edge-triggers on. The wake prompt is built from it (`msg.native_wake_prompt`)."
 value = "anti-hall wake:"
@@ -3193,4 +3197,19 @@ value = "agent tracker: Do now: arm the wake Monitor ({missing} without one): ca
 doc = "Reminder of the watcher_missing signal once earlier reminders were ignored (order). Placeholders: {command}, {timeout}, {missing}, {sent}."
 value = "agent tracker: Do now, {sent} reminders unanswered, no wake Monitor for {missing}: call `Monitor` with command `{command}` and timeout_ms {timeout} before any other work."
 
+[msg.chat_wake_workspace_missing]
+doc = "Native wake lookup found no workspace matching the registered mesh id."
+value = "workspace not found"
+
+[msg.chat_wake_chat_missing]
+doc = "Native wake lookup could not verify the registered chat belongs to the target workspace."
+value = "registered chat not found in workspace"
+
+[msg.chat_wake_failure]
+doc = "Native wake failure log. Placeholders: {id}, {reason}, {error}."
+value = "native wake for {id}: {reason}: {error}"
+
+[agent_tracker.chat_wake]
+doc = "Orca wake operations, normalized reply fields, nested ps agent identity and CLI selectors. Resolve the registered workspace and chat before sending. If ps cannot identify the target, use workspace.list and workspace-scoped agent.list."
+value = { view = "workspace.ps", workspaces = "workspace.list", agents = "agent.list", poke = "workspace.poke", workspace_id = "id", ps_agents = "agents", worktree_arg = "worktree", target_arg = "id", prompt_arg = "prompt", ps_session = "orcaSessionId", session = "session_id", chat_prefix = "orca_session_id:", workspace_prefix = "id:" }
 |AH-END

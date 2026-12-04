@@ -540,3 +540,16 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
     );
     assert!(ask("ah-engine mesh read --db x --id c", devswarm_child.clone(), &ws).is_none());
 }
+
+#[test]
+fn orca_watch_and_native_ops_have_host_specific_safety_classes() {
+    use ah_engine::harness::safety::Class::{DestructiveRead, Read, SoftWrite};
+    let table = Table::current();
+    for op in ["msg.watch", "msg.inbox", "agent.wait", "workspace.ps"] {
+        assert_eq!(table.row(op).unwrap().class_for("orca"), Read, "{op}");
+    }
+    for op in ["workspace.wake", "workspace.poke"] {
+        assert_eq!(table.row(op).unwrap().class_for("orca"), SoftWrite, "{op}");
+    }
+    assert_eq!(table.row("msg.watch").unwrap().class_for("devswarm"), DestructiveRead);
+}

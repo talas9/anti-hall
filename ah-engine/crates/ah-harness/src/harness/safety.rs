@@ -36,6 +36,9 @@ pub enum Class {
 pub struct Row {
     /// The class.
     pub class: Class,
+    /// Engine-owned class overrides for host-specific effects.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub by_harness: BTreeMap<String, Class>,
     /// The automatic kinds that may reach it.
     #[serde(default)]
     pub auto: Vec<String>,
@@ -48,6 +51,13 @@ pub struct Row {
     /// Whether the op waits on the host (a long poll): its harness file must say how long, so the call is not killed mid-wait.
     #[serde(default)]
     pub wait: bool,
+}
+
+impl Row {
+    /// Effect on the selected host.
+    pub fn class_for(&self, host: &str) -> Class {
+        self.by_harness.get(host).copied().unwrap_or(self.class)
+    }
 }
 
 /// The table.
@@ -150,7 +160,7 @@ pub fn admit(table: &Table, h: &Harness, op: &str, caller: &Caller) -> Result<()
     use super::ErrorKind::Refused;
     let Some(row) = table.row(op) else { return Err((Refused, defaults::render("harness.err_no_row", &[("op", &op)]))) };
     // deletes: the owner's own request only (an agent, a lookup or an automatic kind never reaches one)
-    if row.class == Class::OwnerDestructive && *caller != Caller::Owner {
+    if row.class_for(&h.name) == Class::OwnerDestructive && *caller != Caller::Owner {
         return Err((Refused, defaults::render("harness.err_owner_destructive", &[("op", &op), ("kind", &caller.word())])));
     }
     if let Caller::Automatic(kind) = caller
@@ -158,10 +168,10 @@ pub fn admit(table: &Table, h: &Harness, op: &str, caller: &Caller) -> Result<()
     {
         return Err((Refused, defaults::render("harness.err_auto_kind", &[("op", &op), ("kind", kind)])));
     }
-    if *caller == Caller::Lookup && row.class != Class::Read {
+    if *caller == Caller::Lookup && row.class_for(&h.name) != Class::Read {
         return Err((Refused, defaults::render("harness.err_lookup_class", &[("op", &op)])));
     }
-    let gated = !row.auto.is_empty() || row.class >= Class::DestructiveRead || *caller == Caller::Lookup;
+    let gated = !row.auto.is_empty() || row.class_for(&h.name) >= Class::DestructiveRead || *caller == Caller::Lookup;
     if gated && !trusted(h) {
         return Err((Refused, defaults::render("harness.err_untrusted", &[("op", &op), ("name", &h.name)])));
     }

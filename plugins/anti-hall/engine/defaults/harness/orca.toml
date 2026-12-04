@@ -73,7 +73,7 @@ probe_argv = ["agent-context", "--json"]      # no envelope: {schemaVersion, com
 format = "agent_context"
 cache_key = ["bin_path", "bin_mtime", "bin_size"]
 version_argv = ["--version"]
-# `orca <cmd> --help` is unsupported ("Unknown command"); never probe with --help.
+# Orca 1.4.290 supports per-command --help; agent-context remains the structured probe.
 
 [record]
 # The uniform workspace record (§4) comes from the worktree JSON (LIVE, 1.4.285).
@@ -123,7 +123,7 @@ parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "reco
 argv = ["worktree", "create", "--name", "{name}", "--repo", "{repo?}", "--agent", "{agent?}", "--surface", "{surface?}", "--base-branch", "{base?}", "--branch", "{branch?}", "--parent-worktree", "{parent?}", "--comment", "{comment?}", "--json"]
 # Send the brief as a follow-up msg.send (stdin), not via --prompt in argv. Never --activate (steals focus).
 timeout_ms = 60000
-# FUTURE (not read by the engine yet, so not a field): idempotency flag --retry-request. UNVERIFIED: retry semantics (also --retry-launch <operationId>)
+# Orca documents --retry-request for replay and --retry-launch for retrying the launch; the adapter never retries a write.
 parse = { format = "json", ok_when = "ok", rows = "result.worktree", map = "record" }   # LIVE (1.4.287): create returns result.worktree.
 
 [ops."workspace.set_title"]
@@ -151,6 +151,25 @@ unavailable = true
 # UNVERIFIED: workspace.merge has not been verified live.
 unavailable = true
 
+[ops."workspace.ps"]
+argv = ["worktree", "ps", "--json"]
+parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.worktrees[]", map = { id = "worktreeId", agents = "agents" }, truncated = "result.truncated" }
+
+[ops."workspace.poke"]
+target = "{id}"
+argv = ["agent", "send", "{id}", "{prompt}", "--json"]
+parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result", map = { request_id = "receipt.requestId" } }
+
+[ops."agent.wait"]
+target = "{request_id}"
+argv = ["agent", "wait", "{request_id}", "--timeout", "{timeout}", "--json"]
+defaults = { timeout = 60 }
+wait = { arg = "timeout", unit_ms = 1000 }
+parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result" }
+
+[ops."workspace.wake"]
+unavailable = true
+
 [ops."agent.list"]
 argv = ["agent", "list", "--worktree", "{worktree?}", "--state", "{state?}", "--json"]
 timeout_ms = 5000
@@ -166,6 +185,11 @@ parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.ag
 # So daemon ingest works for terminal mailboxes by handle, and for a chat only via that chat's own forwarded
 # session id. UNVERIFIED: run:/dispatch: mailboxes; daemon send via forwarded env.
 
+[ops."msg.inbox"]
+target = "{mailbox}"
+argv = ["orchestration", "inbox", "--terminal", "{mailbox}", "--json"]
+parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = { read = "handled" } }
+
 [ops."msg.peek"]
 target = "{mailbox}"
 argv = ["orchestration", "check", "--peek", "--terminal", "{mailbox}", "--json"]
@@ -180,7 +204,7 @@ target = "{mailbox}"
 argv = ["orchestration", "check", "--peek", "--wait", "--timeout-ms", "{timeout_ms}", "--terminal", "{mailbox}", "--json"]
 defaults = { timeout_ms = 120000 }
 wait = { arg = "timeout_ms", unit_ms = 1 }   # the call timeout covers the host wait plus harness.wait_margin_ms
-# FUTURE (not read by the engine yet, so not a field): stderr lines with JSON key _keepalive are keepalives (one every 15 s)
+# Orca emits _keepalive on stderr every 15 s; only stdout carries the result.
 parse = { format = "json", ok_when = "ok", strict_rows = true, rows = "result.messages[]", map = "msg.peek", timed_out = "result.timedOut" }
 # LIVE: --peek --wait with a 2 s timeout returned ok (empty). The SRC code peek_wait_unsupported exists -> map to unsupported.
 
@@ -193,7 +217,7 @@ argv = ["orchestration", "check", "--json"]
 argv = ["orchestration", "send", "--to", "{to}", "--subject", "{subject}", "--type", "{type?}", "--priority", "{priority?}", "--thread-id", "{thread?}", "--from", "{from?}", "--body-file", "-", "--json"]
 body_via = "stdin"
 timeout_ms = 15000
-# FUTURE (not read by the engine yet, so not a field): idempotency flag --retry-request. UNVERIFIED
+# Orca supports replay by --retry-request; the adapter does not retry sends.
 parse = { format = "json", ok_when = "ok", warnings = "warnings[]", held_when_warning = "recipient_delivery_held" }   # UNVERIFIED: warnings path in --json (the plain output showed warnings="...")
 # Sender: inside a chat, omit --from (ORCA_AGENT_SESSION_ID binds it). The daemon has no chat identity -> host send unavailable (§6).
 # UNVERIFIED: whether the daemon may send with --from <terminal handle> (CLI accepts it; host check not verified).
@@ -220,8 +244,8 @@ kind = "unsupported"
 # Command-text guards: host verbs an agent or engine-side watcher must not run by hand.
 # The matcher must be flag-aware: `orchestration check` with --peek/--all is a read; without them it consumes.
 consuming_read = ["orchestration check --ack", "orchestration check"]
-destructive = ["worktree rm", "terminal send --interrupt"]
-focus_steal = ["open", "--activate"]
+destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon"]
+focus_steal = ["open", "worktree activate", "--activate", "--focus", "terminal switch", "terminal focus", "--run-hooks"]
 # Flags that make a consuming read a pure peek (a flag-bearing entry above, such as `--ack`, holds whatever else is present; `--unread` is NOT safe).
 consuming_read_safe_flags = ["--peek", "--all"]
 # Flags that take a separate value (`--types --peek`: --peek is that value, not a peek). A flag only counts outside such a slot and before a `--` separator.
