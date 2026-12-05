@@ -116,8 +116,6 @@ value = [
   { id = "jev_weekly.notice", setting = "", tier = "skill", source = "jev_weekly.notice_what" },
   { id = "standdown.msg", setting = "", tier = "skill", source = "standdown.msg_what" },
   { id = "merge_side_pick.msg", setting = "", tier = "skill", source = "merge_side_pick.msg_what" },
-  { id = "push_cadence.deny", setting = "", tier = "skill", source = "push_cadence.msg_deny_what" },
-  { id = "push_cadence.warn", setting = "", tier = "skill", source = "push_cadence.msg_count_what" },
   { id = "ship_it.block", setting = "", tier = "skill", source = "ship_it.msg_block_what" },
   { id = "ship_it.adv", setting = "", tier = "skill", source = "ship_it.msg_adv_what" },
   { id = "scan_throttle.group", setting = "", tier = "skill", source = "scan_throttle.msg_group_what" },
@@ -214,9 +212,11 @@ value = [
 ]
 
 [guard_rules.exempt]
-doc = "Defaults keys that look like a block text (a key named what, or an inline what table) but are not rows of their own: setup, error-context and diagnostic wording, and the ranked variants of the advisor plan and retry texts (rows advisor.plan and advisor.retry), the block-tier variant of the runtime Stop block (row silent_nudge.runtime), and the overload.what_* metric label names (a label value, not an instruction to the agent)."
+doc = "Defaults keys that look like a block text (a key named what, or an inline what table) but are not rows of their own: setup, error-context and diagnostic wording, and the ranked variants of the advisor plan and retry texts (rows advisor.plan and advisor.retry), the block-tier variant of the runtime Stop block (row silent_nudge.runtime), the overload.what_* metric label names (a label value, not an instruction to the agent), and the push-cadence texts (documented in the ship-it skill, kept out of the size-bounded rules skill)."
 value = [
   "silent_nudge.msg_rt_block_what",
+  "push_cadence.msg_deny_what",
+  "push_cadence.msg_count_what",
   "overload.what_evicted",
   "overload.what_rejected",
   "overload.what_limited",

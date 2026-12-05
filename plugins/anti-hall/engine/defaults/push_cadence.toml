@@ -100,8 +100,8 @@ min = 4
 max = 1024
 
 [push_cadence.gh_pr_prefix]
-doc = "Regex source every gh pr pattern starts with."
-value = '(?:^|\s)gh(?:\s+(?:-R|--repo)\s+\S+)?\s+pr\s+'
+doc = "Regex source every gh pr pattern starts with; it is tested on the command with its first word reduced to its base name (the first entry of gh_words), quotes removed."
+value = '^gh(?:\s+(?:-R|--repo)\s+\S+)?\s+pr\s+'
 
 [push_cadence.gh_pr_create]
 doc = "Regex source appended to gh_pr_prefix that recognises gh pr create."
@@ -130,6 +130,60 @@ value = "origin/"
 [push_cadence.size_args]
 doc = "git arguments that list the changed lines of the branch against its base, {base} filled in (numstat: added, deleted, path)."
 value = ["diff", "--numstat", "{base}...HEAD"]
+
+[push_cadence.git_words]
+doc = "Base names of the git program (any directory in front of it is ignored: /usr/bin/git counts)."
+value = ["git"]
+
+[push_cadence.gh_words]
+doc = "Base names of the GitHub CLI program; the first entry is the word gh_pr_prefix is written against."
+value = ["gh"]
+
+[push_cadence.push_word]
+doc = "The git subcommand that pushes."
+value = "push"
+
+[push_cadence.git_opts_with_value]
+doc = "git options placed before the subcommand that take the next word as their value."
+value = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"]
+
+[push_cadence.git_dir_flag]
+doc = "The git option that moves the directory a command runs in (each one is relative to the one before)."
+value = "-C"
+
+[push_cadence.move_words]
+doc = "Commands that move the directory the following commands run in."
+value = ["cd", "pushd", "popd"]
+
+[push_cadence.dynamic_path_re]
+doc = "Regex source: a cd or -C operand this cannot follow (a variable, a substitution, the home shorthand, the previous directory). The directory is then unknown."
+value = '[$`~]|^-$'
+
+[push_cadence.group_re]
+doc = "Regex source: a command holding a subshell or brace group (not a $( substitution). A cd inside one may not carry on past it, so the directory after a cd is unknown."
+value = '(?:^|[^$])\(|(?:^|[\s;&|])\{(?:\s|$)'
+
+[push_cadence.scope_unknown_re]
+doc = "Regex source: a git command whose checkout is named by the environment or an option (GIT_DIR, GIT_WORK_TREE, --git-dir, --work-tree); its directory is unknown."
+value = '(?:^|\s)(?:GIT_DIR=|GIT_WORK_TREE=|--git-dir|--work-tree)(?:\s|=|$)'
+
+[push_cadence.commondir_file]
+doc = "The file of a linked worktree's git directory that names the shared git directory; push records are kept per shared git directory and branch."
+value = "commondir"
+
+[push_cadence.base_flags]
+doc = "gh pr create options whose next word names the base branch."
+value = ["--base", "-B"]
+
+[push_cadence.base_flag_eq]
+doc = "Prefix of the attached form of the base option (--base=main)."
+value = "--base="
+
+[push_cadence.size_budget_ms]
+doc = "Overall time the PR size check may spend in git calls in one hook run (each call is also cut at git_timeout_ms). When it is spent the size warning is skipped (fail open); keep it under the hook timeout."
+value = 5000
+min = 100
+max = 60000
 
 [push_cadence.git_timeout_ms]
 doc = "Time limit of each git call the check makes."
@@ -215,6 +269,10 @@ value = "a push to {branch} is held: agents never push to this branch."
 [push_cadence.fact_deny_unscoped]
 doc = "The hold on an --all/--mirror push while deny_branches is non-empty."
 value = "this push can update a branch agents never push to."
+
+[push_cadence.fact_deny_unknown]
+doc = "The hold on a push whose target branch cannot be read (an unreadable current branch, a wildcard or odd refspec, an option that takes a separate value) while deny_branches is non-empty."
+value = "the branch this push updates cannot be told, and agents never push to some branches."
 
 [push_cadence.msg_deny_instead]
 doc = "The action line of a hold."

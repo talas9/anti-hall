@@ -10,8 +10,10 @@
 // state says so, or when this check saw `gh pr create` for the branch and no merge/close since (push_cadence.pr_flag_ttl_ms); no
 // network is used. Pushes made while a marker listed in push_cadence.exempt_markers is fresh are neither warned nor counted.
 // Every threshold is read with `ah.cfgProject`, so a repo may tighten it in <root>/.anti-hall/engine.toml (layers.project_settings).
-// The shell-grammar keys (git_prefix, push_tail, masks, HEAD parsing) are the merge_side_pick.* ones. Every pattern, limit and text
-// is in engine/defaults/push_cadence.toml.
+// Commands are read with laneWaste.commands (quotes removed, wrappers and `sh -c` scripts followed), so a quoted branch, `/usr/bin/git`
+// and `bash -c 'git push'` are seen; each push is judged on its own directory (`cd X`, `git -C X`), never on the whole command line.
+// Known limits: a git alias (`git p`) and a push made through `gh api` or a script file are not detected. The HEAD-parsing and
+// branch-name keys are the merge_side_pick.* ones. Every pattern, limit and text is in engine/defaults/push_cadence.toml.
 'use strict';
 
 function isObj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
@@ -21,50 +23,36 @@ function pcLive(k) { return ah.cfgLive(PCK + k); }
 function pcProj(k, cwd) { return ah.cfgProject(PCK + k, cwd); }
 function mspCfg(k) { return ah.cfg(MSP + k); }
 
-// ---- command text -> segments (quotes and heredoc bodies blanked) -----------------------------------------------------------
-function pcBlank(t) { return t.split('\n').map(function (l) { return ' '.repeat(l.length); }).join('\n'); }
-function pcMaskHeredocs(cmd) {
-  var parts = [], at = 0, from = 0, terms = Object.create(null), open = new RegExp(mspCfg('heredoc_open'), 'g');
-  for (;;) {
-    open.lastIndex = from;
-    var m = open.exec(cmd);
-    if (!m) break;
-    if (m.index > 0 && cmd.charAt(m.index - 1) === '<') { from = open.lastIndex; continue; }
-    var nl = cmd.indexOf('\n', open.lastIndex);
-    if (nl < 0) break;
-    var term = terms[m[2]] || (terms[m[2]] = new RegExp('\\n[ \\t]*' + m[2] + '[ \\t]*(?=\\n|$)', 'g'));
-    term.lastIndex = nl;
-    var end = term.exec(cmd), stop = end ? end.index : cmd.length;
-    parts.push(cmd.slice(at, nl + 1), pcBlank(cmd.slice(nl + 1, stop)));
-    at = stop; from = stop;
+// ---- command words -----------------------------------------------------------------------------------------------------------
+function pcBase(w) { return shellScan.basename(w); }
+// { dirs, rest } for a `git [-C d]... push ...` command (dirs = the -C values in order, rest = the words after push), else null.
+function pcGitPush(words) {
+  if (pcCfg('git_words').indexOf(pcBase(words[0])) < 0) return null;
+  var withVal = pcCfg('git_opts_with_value'), flag = pcCfg('git_dir_flag'), dirs = [];
+  for (var i = 1; i < words.length; i++) {
+    var w = words[i];
+    if (withVal.indexOf(w) >= 0) { if (w === flag) dirs.push(i + 1 < words.length ? words[i + 1] : ''); i += 1; continue; }
+    if (w.charAt(0) === '-') continue;
+    return w === pcCfg('push_word') ? { dirs: dirs, rest: words.slice(i + 1) } : null;
   }
-  parts.push(cmd.slice(at));
-  return parts.join('');
+  return null;
 }
-function pcMask(cmd) {
-  var s = pcMaskHeredocs(cmd);
-  mspCfg('quote_masks').forEach(function (src) {
-    var out = [], at = 0;
-    ah.re.findAll(src, '', s).forEach(function (h) { out.push(s.slice(at, h[0]), pcBlank(s.slice(h[0], h[1]))); at = h[1]; });
-    out.push(s.slice(at));
-    s = out.join('');
-  });
-  return s;
-}
-function pcSegments(cmd) {
-  var s = pcMask(cmd), out = [], at = 0;
-  var cut = function (a, b) { var t = s.slice(a, b).trim(); if (t) out.push(t); };
-  ah.re.findAll(mspCfg('segment_split'), '', s).forEach(function (h) { cut(at, h[0]); at = h[1]; });
-  cut(at, s.length);
-  return out;
-}
-function pcWords(s) { return s.split(/\s+/).filter(function (w) { return w !== ''; }); }
-function pcGit(tail) { return mspCfg('git_prefix') + tail; }
-function pcIsPush(s) { return ah.re.test(pcGit(mspCfg('push_tail')), '', s) && !ah.re.test(mspCfg('dry_run'), '', s); }
-// 'create', 'ready' or 'end' (merge/close) for a `gh pr` segment, else ''.
-function pcGhKind(s) {
+// 'create', 'ready' or 'end' (merge/close) for a `gh pr` command, else ''.
+function pcGhKind(words) {
+  if (pcCfg('gh_words').indexOf(pcBase(words[0])) < 0) return '';
+  var t = pcCfg('gh_words')[0] + ' ' + words.slice(1).join(' ');
   var kinds = [['create', pcCfg('gh_pr_create')], ['ready', pcCfg('gh_pr_ready')], ['end', pcCfg('gh_pr_end')]], pre = pcCfg('gh_pr_prefix');
-  for (var i = 0; i < kinds.length; i++) if (ah.re.test(pre + kinds[i][1], '', s)) return kinds[i][0];
+  for (var i = 0; i < kinds.length; i++) if (ah.re.test(pre + kinds[i][1], '', t)) return kinds[i][0];
+  return '';
+}
+// `cur` moved by `d` (a cd or -C operand): '' when either is not a plain path this can follow.
+function pcMoveDir(cur, d) {
+  if (typeof d !== 'string' || d === '' || cur === '' || ah.re.test(pcCfg('dynamic_path_re'), '', d)) return '';
+  return ah.path.isAbsolute(d) ? d : ah.path.join(cur, d);
+}
+// The operand of a cd-like command, or '' when it names none.
+function pcMoveOperand(words) {
+  for (var i = 1; i < words.length; i++) if (words[i].charAt(0) !== '-') return words[i];
   return '';
 }
 
@@ -72,14 +60,14 @@ function pcGhKind(s) {
 function pcCut(t, key) { var m = ah.re.find(mspCfg(key), '', t); return m === null ? t : t.slice(m[1]); }
 // {gitdir, root, branch} of the checkout around `dir` ('' for each when unknown).
 function pcScope(dir) {
-  var none = { gitdir: '', root: '', branch: '' };
+  var none = { gitdir: '', common: '', root: '', branch: '' };
   if (typeof dir !== 'string' || dir === '' || !ah.path.isAbsolute(dir)) return none;
   var d = ah.path.resolveAbs(dir), gitdir = '', root = '';
   for (var i = 0, n = ah.cfgNum(MSP + 'git_dir_levels'); i < n && d !== ''; i++) {
-    var kind = ah.fs.kind(ah.path.join(d, '.git'));
-    if (kind === 'dir') { gitdir = ah.path.join(d, '.git'); root = d; break; }
+    var kind = ah.fs.kind(ah.path.join(d, ah.cfg('taskkit.git_entry')));
+    if (kind === 'dir') { gitdir = ah.path.join(d, ah.cfg('taskkit.git_entry')); root = d; break; }
     if (kind === 'file') {
-      var t = ah.fs.readText(ah.path.join(d, '.git'), ah.cfgNum(MSP + 'git_file_max'));
+      var t = ah.fs.readText(ah.path.join(d, ah.cfg('taskkit.git_entry')), ah.cfgNum(MSP + 'git_file_max'));
       var m = t === null ? null : ah.re.find(mspCfg('gitdir_line_re'), 'm', t);
       if (m === null) return none;
       var g = pcCut(t.slice(m[0], m[1]), 'gitdir_prefix').trim();
@@ -93,25 +81,17 @@ function pcScope(dir) {
   if (gitdir === '') return none;
   var head = ah.fs.readText(ah.path.join(gitdir, 'HEAD'), ah.cfgNum(MSP + 'git_file_max'));
   var r = head === null ? null : ah.re.find(mspCfg('head_ref_re'), '', head);
-  return { gitdir: gitdir, root: root, branch: r === null ? '' : pcCut(head.slice(r[0], r[1]), 'head_ref_prefix') };
+  // a linked worktree names the shared git directory in <gitdir>/commondir: its branches' push records are one, not one per worktree
+  var cd = ah.fs.readText(ah.path.join(gitdir, pcCfg('commondir_file')), ah.cfgNum(MSP + 'git_file_max')), common = gitdir;
+  if (cd !== null && cd.trim() !== '') common = ah.path.resolveAbs(ah.path.join(gitdir, cd.trim()));
+  var real = ah.fs.realpath(common);
+  return { gitdir: gitdir, common: real === null ? common : real, root: root,
+    branch: r === null ? '' : pcCut(head.slice(r[0], r[1]), 'head_ref_prefix') };
 }
-// The directory a segment runs in: the payload cwd moved by one plain `-C <dir>`; '' when that cannot be told.
-function pcSegDir(s, cwd) {
-  var w = pcWords(s), at = -1, n = 0;
-  for (var i = 0; i < w.length; i++) if (w[i] === '-C') { n += 1; if (at < 0) at = i; }
-  if (n === 0) return cwd;
-  if (n > 1 || at + 1 >= w.length) return '';
-  var d = w[at + 1];
-  return ah.path.isAbsolute(d) ? d : (cwd === '' ? '' : ah.path.join(cwd, d));
-}
-function pcCdLike(s) { return ah.re.test(mspCfg('scope_unknown_re'), '', s); }
-
-// The branches a push segment names: {names, unknown, unscoped}. unknown = an argument this cannot read (a ref that is not a plain
+// The branches a push names (rest = the words after `push`): {names, unknown, unscoped}. unknown = an argument this cannot read (a ref that is not a plain
 // branch, an option with a separate value): nothing is counted. unscoped = --all/--mirror style (push_cadence.deny_unscoped_re).
-function pcPushInfo(s, current) {
-  var w = pcWords(s), i = 0;
-  while (i < w.length && w[i] !== 'push') i++;
-  var rest = w.slice(i + 1), args = [], out = { names: [], unknown: false, unscoped: false };
+function pcPushInfo(rest, current) {
+  var args = [], out = { names: [], unknown: false, unscoped: false };
   for (var j = 0; j < rest.length; j++) {
     var a = rest[j];
     if (ah.re.test(pcCfg('deny_unscoped_re'), '', a)) out.unscoped = true;
@@ -157,7 +137,7 @@ function pcLoad(raw) {
   return { pr: +o.pr > 0 ? +o.pr : 0, count: o.count | 0, lastOpen: +o.lastOpen > 0 ? +o.lastOpen : 0,
     pushes: Array.isArray(o.pushes) ? o.pushes.filter(function (t) { return typeof t === 'number'; }) : [] };
 }
-function pcKey(gitdir, branch) { return ah.sessionState.key('b-' + String(ah.fnv(gitdir + '\n' + branch))); }
+function pcKey(common, branch) { return ah.sessionState.key('b-' + String(ah.fnv(common + '\n' + branch))); }
 function pcSave(key, st) {
   var max = +pcCfg('push_log_max');
   ah.sessionState.update(pcCfg('state_ns'), key, function () {
@@ -220,7 +200,7 @@ function pcFill(k, vars) { return text.render(pcCfg(k), vars); }
 
 // One counted push to `branch`: the warnings it earns (strings), state saved.
 function pcOnPush(scope, branch, lim, sw, sid) {
-  var notes = [], now = ah.clock.now(), key = pcKey(scope.gitdir, branch), st = pcLoad(ah.sessionState.get(pcCfg('state_ns'), key));
+  var notes = [], now = ah.clock.now(), key = pcKey(scope.common, branch), st = pcLoad(ah.sessionState.get(pcCfg('state_ns'), key));
   st.pushes.push(now);
   if (sw.rate && Array.isArray(lim.rules)) {
     lim.rules.forEach(function (raw) {
@@ -246,24 +226,31 @@ function pcOnPush(scope, branch, lim, sw, sid) {
   return notes;
 }
 
-function pcBaseCandidates(s, dir) {
-  var w = pcWords(s), base = '';
-  for (var i = 0; i < w.length; i++) {
-    if ((w[i] === '--base' || w[i] === '-B') && i + 1 < w.length) base = w[i + 1];
-    else if (w[i].indexOf('--base=') === 0) base = w[i].slice(7);
+// Time left of the overall git budget of one hook run, at most one git call's own limit.
+function pcLeft(until) { return Math.min(+pcCfg('git_timeout_ms'), until - ah.clock.now()); }
+function pcBaseCandidates(words, dir, until) {
+  var flags = pcCfg('base_flags'), eq = pcCfg('base_flag_eq'), base = '';
+  for (var i = 0; i < words.length; i++) {
+    if (flags.indexOf(words[i]) >= 0 && i + 1 < words.length) base = words[i + 1];
+    else if (words[i].indexOf(eq) === 0) base = words[i].slice(eq.length);
   }
   var out = [];
   if (base !== '') { out.push(pcCfg('remote_prefix') + base); out.push(base); return out; }
-  var r = ah.exec('git', pcCfg('base_probe_args'), { cwd: dir, timeoutMs: +pcCfg('git_timeout_ms') });
-  if (r !== null && r.status === 0 && r.stdout.trim() !== '') out.push(r.stdout.trim());
+  var left = pcLeft(until);
+  if (left > 0) {
+    var r = ah.exec('git', pcCfg('base_probe_args'), { cwd: dir, timeoutMs: left });
+    if (r !== null && r.status === 0 && r.stdout.trim() !== '') out.push(r.stdout.trim());
+  }
   return out.concat(pcCfg('base_fallbacks'));
 }
-// Changed non-test lines of HEAD against its base, or -1 when git cannot tell.
-function pcSize(s, dir) {
-  var cands = pcBaseCandidates(s, dir), globs = pcCfg('test_globs');
+// Changed non-test lines of HEAD against its base, or -1 when git cannot tell or the budget `until` (ms clock) is spent.
+function pcSize(words, dir, until) {
+  var cands = pcBaseCandidates(words, dir, until), globs = pcCfg('test_globs');
   for (var i = 0; i < cands.length; i++) {
+    var left = pcLeft(until);
+    if (left <= 0) return -1;
     var args = pcCfg('size_args').map(function (a) { return a.split('{base}').join(cands[i]); });
-    var r = ah.exec('git', args, { cwd: dir, timeoutMs: +pcCfg('git_timeout_ms') });
+    var r = ah.exec('git', args, { cwd: dir, timeoutMs: left });
     if (r === null || r.status !== 0) continue;
     var total = 0;
     r.stdout.split('\n').forEach(function (l) {
@@ -276,6 +263,11 @@ function pcSize(s, dir) {
   return -1;
 }
 
+function pcHold(what) {
+  pcMetric('push_cadence_denied', []);
+  return { block: text.message('block', pcCfg('guard_name'), { what: what, why: '', instead: pcCfg('msg_deny_instead') }) };
+}
+
 function decide(p, opts, event) {
   if (!isObj(p) || p.tool_name !== 'Bash') return null;
   var ti = p.tool_input, cmd = isObj(ti) && typeof ti.command === 'string' ? ti.command : '';
@@ -285,40 +277,44 @@ function decide(p, opts, event) {
   if (!sw.cadence && !sw.size && !sw.rate && !sw.deny) return 'allow';
   if (!ah.sessionState.homeOk()) return 'allow';
   var cwd = typeof p.cwd === 'string' ? p.cwd : '', sid = typeof p.session_id === 'string' ? ah.sessionState.key(p.session_id.trim()) : '';
-  var segs = pcSegments(cmd), quoted = pcMask(cmd) !== cmd, moved = false, lim = null, notes = [], sizeNotes = [];
-  for (var i = 0; i < segs.length; i++) {
-    var s = segs[i], push = pcIsPush(s), gh = push ? '' : pcGhKind(s);
-    if (push || gh !== '') {
-      if (lim === null) lim = pcLimits(cwd);
-      var unknownScope = moved || quoted || pcCdLike(s), dir = unknownScope ? '' : pcSegDir(s, cwd), scope = pcScope(dir);
-      if (push) {
-        var info = pcPushInfo(s, scope.branch);
-        if (sw.deny && Array.isArray(lim.deny) && lim.deny.length > 0) {
-          var hit = info.names.filter(function (b) { return pcGlobAny(lim.deny, b); })[0];
-          if (hit !== undefined || info.unscoped) {
-            pcMetric('push_cadence_denied', []);
-            var what = hit !== undefined ? pcFill('msg_deny_what', { branch: hit }) : pcCfg('fact_deny_unscoped');
-            return { block: text.message('block', pcCfg('guard_name'), { what: what, why: '', instead: pcCfg('msg_deny_instead') }) };
-          }
-        }
-        if (scope.gitdir !== '' && !info.unknown && (sw.cadence || sw.rate)) {
-          info.names.forEach(function (b) { pcOnPush(scope, b, lim, sw, sid).forEach(function (n) { notes.push(n); }); });
-        }
-      } else if (scope.gitdir !== '' && scope.branch !== '') {
-        var key = pcKey(scope.gitdir, scope.branch), st = pcLoad(ah.sessionState.get(pcCfg('state_ns'), key)), now = ah.clock.now();
-        if (gh === 'end') { st.pr = 0; st.count = 0; st.lastOpen = 0; pcSave(key, st); }
-        else {
-          if (gh === 'create') { st.pr = now; st.count = 0; st.lastOpen = 0; } else if (st.pr === 0) st.pr = now;
-          pcSave(key, st);
-          if (sw.size) {
-            var n = pcSize(s, dir);
-            if (gh === 'create' && n >= 0) pcMetric('push_cadence_pr_size', ['bucket', pcBucket(n, pcCfg('size_buckets'))]);
-            if (n > lim.sizeMax) { sizeNotes.push(pcFill('fact_size', { n: n, max: lim.sizeMax })); pcMetric('push_cadence_warned', ['rule', 'pr_size']); }
-          }
+  var cmds = laneWaste.commands(cmd, 0), grouped = ah.re.test(pcCfg('group_re'), '', cmd), dir = cwd, limsBy = Object.create(null);
+  var until = ah.clock.now() + (+pcCfg('size_budget_ms')), notes = [], sizeNotes = [];
+  var limFor = function (d) { var k = d === '' ? cwd : d; return limsBy[k] || (limsBy[k] = pcLimits(k)); };
+  for (var i = 0; i < cmds.length; i++) {
+    var c = cmds[i], w = c.words;
+    if (w.length === 0) continue;
+    if (pcCfg('move_words').indexOf(pcBase(w[0])) >= 0) { dir = grouped ? '' : pcMoveDir(dir, pcMoveOperand(w)); continue; }
+    var gp = pcGitPush(w), gh = gp === null ? pcGhKind(w) : '';
+    if (gp === null && gh === '') continue;
+    var at = dir;
+    if (gp !== null) for (var d = 0; d < gp.dirs.length; d++) at = pcMoveDir(at, gp.dirs[d]);
+    if (ah.re.test(pcCfg('scope_unknown_re'), '', c.pre.concat(w).join(' '))) at = '';
+    var lim = limFor(at), scope = pcScope(at);
+    if (gp !== null) {
+      if (ah.re.test(mspCfg('dry_run'), '', ' ' + gp.rest.join(' '))) continue;
+      var info = pcPushInfo(gp.rest, scope.branch);
+      if (sw.deny && Array.isArray(lim.deny) && lim.deny.length > 0) {
+        var hit = info.names.filter(function (b) { return pcGlobAny(lim.deny, b); })[0];
+        if (hit !== undefined) return pcHold(pcFill('msg_deny_what', { branch: hit }));
+        if (info.unscoped) return pcHold(pcCfg('fact_deny_unscoped'));
+        if (info.unknown || info.names.length === 0) return pcHold(pcCfg('fact_deny_unknown'));
+      }
+      if (scope.gitdir !== '' && !info.unknown && (sw.cadence || sw.rate)) {
+        info.names.forEach(function (b) { pcOnPush(scope, b, lim, sw, sid).forEach(function (n) { notes.push(n); }); });
+      }
+    } else if (scope.gitdir !== '' && scope.branch !== '') {
+      var key = pcKey(scope.common, scope.branch), st = pcLoad(ah.sessionState.get(pcCfg('state_ns'), key)), now = ah.clock.now();
+      if (gh === 'end') { st.pr = 0; st.count = 0; st.lastOpen = 0; pcSave(key, st); }
+      else {
+        if (gh === 'create') { st.pr = now; st.count = 0; st.lastOpen = 0; } else if (st.pr === 0) st.pr = now;
+        pcSave(key, st);
+        if (sw.size) {
+          var n = pcSize(w, at, until);
+          if (gh === 'create' && n >= 0) pcMetric('push_cadence_pr_size', ['bucket', pcBucket(n, pcCfg('size_buckets'))]);
+          if (n > lim.sizeMax) { sizeNotes.push(pcFill('fact_size', { n: n, max: lim.sizeMax })); pcMetric('push_cadence_warned', ['rule', 'pr_size']); }
         }
       }
     }
-    if (pcCdLike(s)) moved = true;
   }
   if (notes.length === 0 && sizeNotes.length === 0) return 'allow';
   var action = notes.length > 0 ? pcCfg('msg_count_instead') : pcCfg('msg_size_instead');

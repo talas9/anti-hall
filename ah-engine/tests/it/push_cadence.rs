@@ -220,3 +220,78 @@ fn a_fresh_exempt_marker_silences_and_stops_counting() {
     assert!(!v.contains("push #"), "exempt pushes were counted: {v}");
     std::fs::remove_dir_all(&h).ok();
 }
+
+fn held(v: &str) -> bool {
+    v.contains("is held") || v.contains("agents never push")
+}
+
+#[test]
+fn a_denied_branch_push_is_held_in_compound_quoted_and_wrapped_forms() {
+    let h = home("denyforms");
+    let deny = "[push_cadence]\ndeny_branches = [\"release\"]\n";
+    let r = repo(&h, "release", Some(deny));
+    for cmd in [
+        "git commit -m \"wip\" && git push",
+        "git commit -m 'a && b' ; git push origin HEAD",
+        "git push origin \"release\"",
+        "git push origin 'release'",
+        "git push origin 'refs/heads/*:refs/heads/*'",
+        "/usr/bin/git push origin release",
+        "bash -c 'git push origin release'",
+        "git -C . push",
+        "echo hi\ngit push",
+    ] {
+        assert!(held(&run(&h, &r, cmd)), "a push to a denied branch passed: {cmd}");
+    }
+    // the same command from the parent directory: the cd names the repository the push runs in
+    assert!(held(&run(&h, &h, "cd repo && git push origin HEAD")), "cd into the denied branch's repository passed");
+    for cmd in ["git push origin feat", "git commit -m \"release\" && git push origin feat", "git push --dry-run origin release"] {
+        assert!(!held(&run(&h, &r, cmd)), "a push to an allowed branch was held: {cmd}");
+    }
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
+fn compound_pushes_are_counted_for_the_cadence_warning() {
+    let h = home("compound");
+    let r = repo(&h, "feat", None);
+    run(&h, &r, "gh pr create --fill");
+    for _ in 0..5 {
+        let v = run(&h, &r, "git commit -qm \"wip\" --allow-empty && git push origin feat");
+        assert!(!v.contains("push #"), "{v}");
+    }
+    let v = run(&h, &r, "git commit -qm \"wip\" --allow-empty && git push origin feat");
+    assert!(count_warned(&v, 6), "compound pushes were not counted: {v}");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
+fn two_worktrees_pushing_one_branch_share_one_count() {
+    let h = home("wt");
+    let r = repo(&h, "feat", None);
+    let wt = format!("{h}/wt");
+    assert!(git(&r, &["worktree", "add", "--detach", &wt]));
+    run(&h, &r, "gh pr create --fill");
+    for n in 0..5 {
+        let at = if n % 2 == 0 { &r } else { &wt };
+        let v = run(&h, at, "git push origin feat");
+        assert!(!v.contains("push #"), "{v}");
+    }
+    let v = run(&h, &wt, "git push origin feat");
+    assert!(count_warned(&v, 6), "the worktrees kept separate counts: {v}");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
+fn the_limits_come_from_the_directory_the_push_runs_in() {
+    let h = home("limdir");
+    let other = home("limdir2");
+    let deny = "[push_cadence]\ndeny_branches = [\"release\"]\n";
+    let o = repo(&other, "feat", Some(deny));
+    let r = repo(&h, "feat", None);
+    assert!(held(&run(&h, &r, &format!("git -C {o} push origin release"))), "the other project's denylist was not applied");
+    assert!(held(&run(&h, &r, &format!("cd {o} && git push origin release"))), "the cd'd project's denylist was not applied");
+    assert!(!held(&run(&h, &r, "git push origin release")), "this project has no denylist");
+    std::fs::remove_dir_all(&h).ok();
+    std::fs::remove_dir_all(&other).ok();
+}
