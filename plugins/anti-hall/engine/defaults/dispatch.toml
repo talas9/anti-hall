@@ -683,6 +683,7 @@ value = [
   { id = "task-pair-guard:post", matcher = "Agent|Task", timeout = 10, check = "task-pair-guard" },
   { id = "dispatch-tier", matcher = "TaskCreate|TaskUpdate", timeout = 10, check = "dispatch-tier" },
   { id = "tasklist-hygiene:post", matcher = "TaskCreate|TaskUpdate", timeout = 10, check = "tasklist-hygiene" },
+  { id = "uncommitted-guard:post", matcher = "TaskUpdate", timeout = 10, check = "uncommitted-guard" },
   { id = "agent-reminders", matcher = "", timeout = 10, check = "agent-reminders" },
   { id = "advisor-guard:pass", matcher = "Bash", timeout = 10, check = "advisor-guard" },
   { id = "afk-mode:post", matcher = "", timeout = 10, check = "afk-mode", when = { setting = "afk.enabled" } },
