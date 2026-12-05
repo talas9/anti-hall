@@ -8558,6 +8558,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.identity_repo` | `repo_id` |  |  | The uniform identity field naming the caller's host repository; a descriptor a pull writes records it. |
 | `mesh_write.identity_workspace` | `workspace_id` |  |  | The uniform identity field (the harness file's [identity]) naming the caller's host workspace: a pull's descriptor session falls back to it, and a sender carrying one other than the identity it declares is an agent (T-119 #1106). |
 | `mesh_write.inbox_bare_sub` | `read` |  |  | The `inbox` subcommand a bare `inbox` (no sub-verb, no id) runs against the calling session's own box (GH #1306); read-only, one of mesh_write.inbox_self_id_subs. |
+| `mesh_write.inbox_bare_sub_allowed` | `read, count, peek-primary` |  |  | The read-only `inbox` subcommands a bare `inbox` may run (GH #1306). A mesh_write.inbox_bare_sub outside this list is ignored and the first entry runs instead. |
 | `mesh_write.inbox_positionals` | `3` |  |  | The words of `inbox <sub> <id>` that mean something (the command, the subcommand, the id); any further word is ignored, as Node ignores it. |
 | `mesh_write.inbox_read_limit` | `2000` |  |  | DEFAULT_INBOX_READ_LIMIT: the most unread rows one read-primary returns; a larger backlog is truncated by Node's per-source cap, which the engine leaves to Node. |
 | `mesh_write.inbox_self_id_subs` | `10 items` |  |  | The `inbox` subcommands that take a workspace id and read the calling session's own when none is given. |

@@ -3149,6 +3149,10 @@ value = ["count", "read", "ack", "pull", "tick", "messages", "read-primary", "ac
 doc = "The `inbox` subcommand a bare `inbox` (no sub-verb, no id) runs against the calling session's own box (GH #1306); read-only, one of mesh_write.inbox_self_id_subs."
 value = "read"
 
+[mesh_write.inbox_bare_sub_allowed]
+doc = "The read-only `inbox` subcommands a bare `inbox` may run (GH #1306). A mesh_write.inbox_bare_sub outside this list is ignored and the first entry runs instead."
+value = ["read", "count", "peek-primary"]
+
 [mesh_write.msg_inbox_needs_id]
 doc = "The error of an `inbox` subcommand given no workspace id by a caller that has none of its own. Placeholder: {sub}."
 value = "inbox {sub} needs a workspace id: `inbox {sub} <id>`. Run from a DevSwarm workspace session it reads the session's own id (DEVSWARM_BUILDER_ID), or the id of the checkout it is run in; this caller has neither."

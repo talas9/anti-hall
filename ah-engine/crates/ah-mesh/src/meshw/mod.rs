@@ -455,6 +455,12 @@ fn unsupported(json: bool, a: &args::Args) -> i32 {
     code
 }
 
+/// The sub a bare `inbox` runs: the configured one when it is in the read-only allowed list (`mesh_write.inbox_bare_sub_allowed`), else
+/// the list's first entry, so a bare call (which takes no argument to confirm it) can never run a mutating sub.
+fn bare_inbox_sub<'a>(configured: &'a str, allowed: &[&'a str]) -> &'a str {
+    if allowed.contains(&configured) { configured } else { allowed.first().copied().unwrap_or(configured) }
+}
+
 /// An `inbox <sub>` that takes a workspace id, run from a workspace session without one, reads the session's own: the id the serving
 /// harness resolved (DevSwarm's `DEVSWARM_BUILDER_ID`, Orca's mesh digest of the worktree id), else the id its checkout derives. A bare
 /// `inbox` (no sub-verb either) is the same call with the configured default sub (`mesh_write.inbox_bare_sub`, a read-only one).
@@ -463,7 +469,11 @@ fn unsupported(json: bool, a: &args::Args) -> i32 {
 fn with_self_id(inv: &Inv, a: args::Args) -> Result<args::Args, send::Answer> {
     let is_inbox = a.positionals.first().map(String::as_str) == Some(defaults::text("mesh_write.verb_inbox"));
     let bare = is_inbox && a.positionals.len() == 1 && !a.is_help();
-    let sub = if bare { Some(defaults::text("mesh_write.inbox_bare_sub").to_string()) } else { a.positionals.get(1).cloned() };
+    let sub = if bare {
+        Some(bare_inbox_sub(defaults::text("mesh_write.inbox_bare_sub"), &defaults::list("mesh_write.inbox_bare_sub_allowed")).to_string())
+    } else {
+        a.positionals.get(1).cloned()
+    };
     let takes_id = is_inbox
         && (bare || a.positionals.len() == 2)
         && sub.as_deref().is_some_and(|s| defaults::list("mesh_write.inbox_self_id_subs").contains(&s))
@@ -797,6 +807,20 @@ mod tests {
         assert_eq!(a.positionals, ["inbox", "count", own.as_str()]);
         let given = with_self_id(&inv, argv(&["inbox", "count", "someone-else"])).unwrap();
         assert_eq!(given.positionals, ["inbox", "count", "someone-else"]);
+    }
+
+    /// A configured bare sub outside the read-only allowed list never runs: the list's first entry does.
+    #[test]
+    fn a_bare_inbox_sub_outside_the_read_only_list_falls_back() {
+        crate::defaults::init().unwrap();
+        let allowed = defaults::list("mesh_write.inbox_bare_sub_allowed");
+        assert!(allowed.contains(&defaults::text("mesh_write.inbox_bare_sub")), "the shipped default is in the list");
+        for ok in &allowed {
+            assert_eq!(bare_inbox_sub(ok, &allowed), *ok);
+        }
+        for bad in ["ack", "pull", "drain-primary-legacy", "ack-primary", "nonsense"] {
+            assert_eq!(bare_inbox_sub(bad, &allowed), allowed[0], "{bad}");
+        }
     }
 
     /// A bare `inbox` from a caller with no identity of its own is told what is missing, not `invalid or missing workspace id`.
