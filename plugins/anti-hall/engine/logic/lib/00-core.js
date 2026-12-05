@@ -844,9 +844,12 @@ var roles = {
     return Object.keys(m).filter(function (v) { return m[v].roles.indexOf(role) >= 0; });
   },
   // null when the role may run it, else the refusal text.
-  refusal: function (role, verb, args) {
+  refusal: function (role, verb, args) { return roles.judge(role, verb, args).why; },
+  // The role check with how it allowed: `why` is the refusal text (null = allowed); `viaAllow` is true only when the owner-verb lock
+  // would have refused the call and `[role] agent_owner_allow` alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist).
+  judge: function (role, verb, args) {
     var r = roles.row(verb);
-    if (r === null) return null;
+    if (r === null) return { why: null, viaAllow: false };
     var ownerRoles = ah.cfg('roles.owner_roles');
     var ownerArgs = r.owner_args || [];
     var owner;
@@ -862,15 +865,15 @@ var roles = {
       var present = ownerArgs.filter(function (o) { return args.indexOf(o) >= 0; });
       allowed = present.length > 0 && present.every(function (o) { return h.agentOwnerAllow.indexOf(verb + ' ' + o) >= 0; });
     }
-    if (h !== null && h.ownerAgentLock === true && !allowed && (owner || r.roles.every(function (x) { return ownerRoles.indexOf(x) >= 0; }))) {
-      return text.render(ah.cfg('mesh_write.roles_msg_agent_owner_lock'), { verb: verb });
-    }
+    var lockable = h !== null && h.ownerAgentLock === true && (owner || r.roles.every(function (x) { return ownerRoles.indexOf(x) >= 0; }));
+    if (lockable && !allowed) return { why: text.render(ah.cfg('mesh_write.roles_msg_agent_owner_lock'), { verb: verb }), viaAllow: false };
+    var lifted = lockable && allowed;
     if (r.roles.indexOf(role) < 0 || (owner && ownerRoles.indexOf(role) < 0)) {
       var pool = owner ? r.roles.filter(function (x) { return ownerRoles.indexOf(x) >= 0; }) : r.roles;
-      return text.render(ah.cfg('roles.msg_refuse'), {
+      return { why: text.render(ah.cfg('roles.msg_refuse'), {
         verb: verb, role: role, allowed: pool.join(', '),
         why: ah.cfg(owner ? 'roles.msg_why_owner' : 'roles.msg_why_other'),
-      });
+      }), viaAllow: false };
     }
     if ((r.self_only || []).indexOf(role) >= 0) {
       var me = ah.env.get(ah.cfg('roles.builder_env')) || '';
@@ -881,16 +884,16 @@ var roles = {
         if (eq > 0 && flags.indexOf(args[i].slice(0, eq)) >= 0) named = args[i].slice(eq + 1);
         else if (flags.indexOf(args[i]) >= 0 && i + 1 < args.length) named = args[i + 1];
         if (named !== null && named !== me) {
-          return text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: named, self: me });
+          return { why: text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: named, self: me }), viaAllow: false };
         }
       }
       // the same check for a workspace id given as a bare word (`mesh read ws-2`)
       var bare = roles.bareTargets(verb, args);
       for (var j = 0; j < bare.length; j++) {
-        if (bare[j] !== me) return text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: bare[j], self: me });
+        if (bare[j] !== me) return { why: text.render(ah.cfg('roles.msg_refuse_self'), { verb: verb, target: bare[j], self: me }), viaAllow: false };
       }
     }
-    return null;
+    return { why: null, viaAllow: lifted };
   },
   // The words that are not flags, split as the mesh command line splits them (mesh_write.value_required_flags / boolean_only_flags).
   bareWords: function (args) {

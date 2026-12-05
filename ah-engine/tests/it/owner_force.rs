@@ -422,6 +422,88 @@ fn one_prompt_covers_every_forced_call_of_one_command_and_a_needless_flag_spends
     ownerforce::set_nested_override(None);
 }
 
+/// Owner rule (the owner is never locked out): a forced call the PreToolUse guard allows ONLY because of the harness's
+/// `[role] agent_owner_allow` (an Orca Primary's `devswarm archive`) still gets a one-shot grant from the same batch consent, so the
+/// command line's own `require_resolved_lookup`, refusing it when its role lookup times out under load, lets the owner's call through.
+/// A call allowed for any other reason mints nothing. Tested at the seam: the hook side runs the shipped guard with `harnessInfo`
+/// answered by a lib-file stand-in (a resolved Orca Primary), and the command-line side drives `gate_for`/`forced_gate` with an
+/// unresolved Orca harness (the lookup that failed); no in-process resolved Orca end to end.
+#[test]
+fn a_forced_call_allowed_only_by_the_owner_allowlist_is_minted_for_and_survives_a_failed_cli_lookup() {
+    use ah_engine::{checks::Verdict, script};
+    init();
+    arm_capturing();
+    ownerforce::set_anchor_override(Some((9393, 29)));
+    ownerforce::set_nested_override(Some(false));
+    let home = crate::common::testtmp::path(format!("owner-force-allowlist-{}", std::process::id()));
+    let lib = home.join(".anti-hall/logic/lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    let info = json!({"identity": {"worktree_id": "repo::/main"}, "workspaceId": "x", "role": "primary", "ownerAgentLock": true,
+        "agentOwnerAllow": ["devswarm archive", "workspace archive", "workspace unarchive"]});
+    std::fs::write(lib.join("zz-allowlist-test.js"), format!("ahHost.harnessInfo = function () {{ return {:?}; }};", info.to_string())).unwrap();
+    let cwd = home.display().to_string();
+    let me = format!("of-allowlist-{}", std::process::id());
+    let opts = json!({"plugin_root": plugin().display().to_string()});
+    // `(blocked, text)` of the guard for `cmd` from the main session (no agent_id) of a resolved Orca Primary
+    let guard = |cmd: &str| {
+        let p = guard_payload(cmd, &me, &cwd, json!({}));
+        let env = RequestEnv::from_pairs([("HOME", cwd.clone()), ("PATH", std::env::var("PATH").unwrap_or_default())]);
+        match script::run_forced("engine-role-guard", &p, &opts, "PreToolUse", &env).unwrap().unwrap() {
+            Verdict::Exact(x) => (x.code == 2, format!("{}{}", x.out, x.err)),
+            other => (false, format!("{other:?}")),
+        }
+    };
+    let archive: Vec<String> = ["archive", "--id", "w"].map(String::from).to_vec();
+    let used = |verb: &str, a: &[String]| ownerforce::consume(verb, a, "", &cwd);
+    // the premise: the lock refuses an owner verb outside the allowlist, and lifts it for the listed form
+    assert!(guard("ah-engine devswarm prune").0, "prune stays locked");
+    let (blocked, text) = guard("ah-engine devswarm archive --id w");
+    assert!(!blocked, "the allowlisted archive is allowed: {text}");
+    // (a) unforced: allowed, nothing minted (no flag, no grant)
+    ownerforce::record_prompt(&me, "archive w");
+    assert!(!used("devswarm", &archive), "an unforced allowlisted call mints nothing");
+    // (b) forced with a typed prompt: allowed and minted, one use
+    let (blocked, text) = guard("ah-engine devswarm archive --id w --owner-force");
+    assert!(!blocked, "{text}");
+    assert!(used("devswarm", &archive), "the allowlisted forced call is minted for");
+    assert!(!used("devswarm", &archive), "one use");
+    // (c) forced with no prompt left (spent by (b)): still allowed, nothing minted (minting is best effort for it)
+    let (blocked, text) = guard("ah-engine devswarm archive --id w --owner-force");
+    assert!(!blocked, "a spent prompt never blocks an allowlisted call: {text}");
+    assert!(!used("devswarm", &archive), "nothing minted without consent");
+    // (d) a forced plainly allowed call: allowed, nothing minted, the prompt unspent
+    ownerforce::record_prompt(&me, "status then archive");
+    let (blocked, text) = guard("ah-engine status --owner-force");
+    assert!(!blocked, "{text}");
+    assert!(!used("status", &[]), "a plainly allowed forced call mints nothing");
+    let (blocked, text) = guard("ah-engine devswarm archive --id w --owner-force");
+    assert!(!blocked, "{text}");
+    assert!(used("devswarm", &archive), "the prompt was still unspent");
+    // (e) a refused forced call beside an allowlisted forced one: one prompt mints both in one batch
+    ownerforce::record_prompt(&me, "prune and archive");
+    let prune = vec!["prune".to_string()];
+    let (blocked, text) = guard("ah-engine devswarm prune --owner-force && ah-engine devswarm archive --id w --owner-force");
+    assert!(!blocked, "{text}");
+    assert!(used("devswarm", &prune) && used("devswarm", &archive), "both calls of the command are minted");
+    // the command line: its role lookup fails (unresolved under the Orca lock), so it refuses the archive; the grant lets it run once
+    let mut unresolved = RequestHarness::default();
+    unresolved.name = Some("orca".to_string());
+    unresolved.owner_agent_lock = true;
+    unresolved.require_resolved_lookup = true;
+    unresolved.role_unresolved = true;
+    let plain = RequestEnv::from_pairs([("HOME", "/nonexistent")]);
+    let judged = || roles::gate_for("devswarm", &archive, &plain, &unresolved, true);
+    assert!(judged().is_err(), "the failed lookup refuses the allowlisted archive at the command line");
+    let cli = |judged| roles::forced_gate("devswarm", &archive, true, roles::child_caller(&plain, &unresolved), judged, &|v: &str, a: &[String]| used(v, a));
+    ownerforce::record_prompt(&me, "archive w");
+    assert!(!guard("ah-engine devswarm archive --id w --owner-force").0);
+    assert!(cli(judged()).is_ok(), "the grant minted at the hook lets the owner's call through");
+    assert!(cli(judged()).is_err(), "one-shot");
+    std::fs::remove_dir_all(&home).ok();
+    ownerforce::set_anchor_override(None);
+    ownerforce::set_nested_override(None);
+}
+
 /// Review P0-1 (d): an engine call whose name the shell builds from a variable, quotes or escapes is still found: its role refusal
 /// stands, a forced one mints nothing and is refused with the way to spell it, and `ah-hook <verb>` (which runs `ah-engine <verb>`)
 /// is judged and minted for like `ah-engine <verb>`.

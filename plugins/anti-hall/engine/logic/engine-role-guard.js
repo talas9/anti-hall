@@ -45,7 +45,8 @@ function decide(p, opts) {
     var isForced = calls[i].args.indexOf(roles.forceFlag()) >= 0;
     if (isForced) forced++;
     var args = roles.forceStrip(calls[i].args);
-    refusals.push({ verb: calls[i].verb, args: args, forced: isForced, why: roles.refusal(role, calls[i].verb, args) });
+    var judged = roles.judge(role, calls[i].verb, args);
+    refusals.push({ verb: calls[i].verb, args: args, forced: isForced, why: judged.why, viaAllow: judged.viaAllow });
   }
   // a harness that locks owner verbs against agents also refuses a call that assigns or unsets a variable the lookups read (the hook caller is an agent)
   var hh = calls.length > 0 ? spawn.harness() : null;
@@ -54,22 +55,31 @@ function decide(p, opts) {
   // a refused forced call runs only with the grant the daemon mints now (a typed owner prompt of this session within the window).
   // Every refusal is judged before anything is minted: a refused call without the flag, or a child (it asks its Primary), blocks the
   // command and spends nothing. The variable refusal stands aside only when every engine call is forced. Then ONE mint covers every
-  // refused forced call of the command (one prompt, one owner command); a forced call the hook allows anyway is never minted for,
-  // so a needless flag spends nothing.
+  // refused forced call of the command (one prompt, one owner command); a forced call the hook allows for any other reason is never
+  // minted for, so a needless flag spends nothing. A forced call allowed ONLY by the harness's `[role] agent_owner_allow` joins the
+  // same batch: the command line re-judges it and refuses it when its role lookup fails (`require_resolved_lookup`, a timeout under
+  // load), and the grant lets the owner's call through then. It joins only while the whole batch fits the cap, and alone it is minted
+  // best effort: no prompt (or a spent one) mints nothing and the hook still allows it.
   if (envWhy !== null) {
     for (var e = 0; e < refusals.length; e++) if (child || !refusals[e].forced) return block(envWhy + ' ' + tail(forced > 0));
   }
-  var need = [];
+  var need = [], lifted = [];
   for (var j = 0; j < refusals.length; j++) {
     var r = refusals[j];
-    if (r.why === null && envWhy === null) continue;
+    if (r.why === null && envWhy === null) {
+      if (r.forced && r.viaAllow && !child) lifted.push(r);
+      continue;
+    }
     if (child || !r.forced) return block((r.why !== null ? r.why : envWhy) + ' ' + tail(r.forced));
     need.push(r);
   }
-  if (need.length === 0) return 'allow';
-  var first = (need[0].why !== null ? need[0].why : envWhy);
   var cap = Math.min(ah.cfgNum('owner_force.max_calls_per_command'), ah.cfgNum('owner_force.max_grants'));
+  if (need.length === 0) {
+    if (lifted.length > 0 && lifted.length <= cap) roles.forceMintBatch(p, lifted);
+    return 'allow';
+  }
+  var first = (need[0].why !== null ? need[0].why : envWhy);
   if (need.length > cap) return block(first + ' ' + text.render(ah.cfg('owner_force.msg_split'), { count: String(need.length), max: String(cap), flag: roles.forceFlag() }));
-  if (!roles.forceMintBatch(p, need)) return block(first + ' ' + tail(true));
+  if (!roles.forceMintBatch(p, need.length + lifted.length <= cap ? need.concat(lifted) : need)) return block(first + ' ' + tail(true));
   return 'allow';
 }

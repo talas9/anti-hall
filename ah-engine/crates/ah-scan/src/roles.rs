@@ -269,7 +269,22 @@ pub fn caller_is_agent(env: &RequestEnv) -> bool {
 
 /// Whether `verb` with `args` is owner-level and the serving harness refuses owner-level verbs to agents (`[role] owner_agent_lock`).
 fn agent_owner_locked(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> bool {
-    h.owner_agent_lock && agent && row(verb).is_some_and(|r| owner_level(&r, args) && !agent_owner_allowed(&r, verb, args, h))
+    lock_applies(verb, args, h, agent).is_some_and(|r| !agent_owner_allowed(&r, verb, args, h))
+}
+
+/// The row of `verb` when the owner-verb lock applies to this call (`[role] owner_agent_lock`, an agent caller, an owner-level call).
+fn lock_applies(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> Option<Row> {
+    if !(h.owner_agent_lock && agent) {
+        return None;
+    }
+    row(verb).filter(|r| owner_level(r, args))
+}
+
+/// Whether the owner-verb lock would refuse this call and `[role] agent_owner_allow` alone lifts it (the PreToolUse guard's twin is
+/// `roles.judge(...).viaAllow`). Such a forced call gets a one-shot grant at the hook ([`crate::ownerforce`]): the command line
+/// re-judges it and refuses it when the role lookup fails (`require_resolved_lookup`, a timeout under load), and the grant lets it run.
+pub fn allowed_via_owner_allowlist(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> bool {
+    lock_applies(verb, args, h, agent).is_some_and(|r| agent_owner_allowed(&r, verb, args, h))
 }
 
 /// Whether the harness lets a resolved Primary agent run this owner-level call despite the lock (`[role] agent_owner_allow`): the

@@ -527,6 +527,8 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
         v
     };
     assert!(ask("ah-engine devswarm archive --id w", with_allow(orca_primary.clone()), &[]).is_none(), "a resolved Orca Primary may archive");
+    // forced, with no typed prompt for the grant the guard now tries to mint for it: still allowed (minting it is best effort)
+    assert!(ask("ah-engine devswarm archive --id w --owner-force", with_allow(orca_primary.clone()), &[]).is_none(), "a forced allowlisted archive");
     for cmd in ["ah-engine devswarm prune", "ah-engine settings set a b", "ah-engine harness trust orca", "ah-engine devswarm archive prune"] {
         let out = ask(cmd, with_allow(orca_primary.clone()), &[]).unwrap_or_else(|| panic!("{cmd}: allowed"));
         assert!(out.contains("runs it only on the owner's request") && out.contains("--owner-force"), "{cmd}: {out}");
