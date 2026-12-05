@@ -7,7 +7,7 @@ use crate::defaults;
 
 pub(super) fn migrate(inv: &Inv, id: &str) -> R<Option<String>> {
     #[cfg(test)]
-    let (caller, mailbox) = match seam::take() {
+    let (caller, mailbox) = match tests::seam::take() {
         Some(fixed) => fixed,
         None => (crate::harness::detect::for_request_current_in(&inv.env, Some(&inv.cwd)), super::pull::env_mailbox(inv)),
     };
@@ -159,28 +159,27 @@ fn migrate_with(inv: &Inv, id: &str, caller: &crate::harness::detect::RequestHar
     result
 }
 
-/// Test plumbing: the caller and mailbox `migrate` would resolve through the host CLI.
-#[cfg(test)]
-pub(super) mod seam {
-    use crate::harness::detect::RequestHarness;
-    use std::cell::RefCell;
-    thread_local! {
-        static FIXED: RefCell<Option<(RequestHarness, Option<String>)>> = const { RefCell::new(None) };
-    }
-    pub fn set(caller: RequestHarness, mailbox: Option<&str>) {
-        FIXED.with(|f| *f.borrow_mut() = Some((caller, mailbox.map(str::to_string))));
-    }
-    pub fn take() -> Option<(RequestHarness, Option<String>)> {
-        FIXED.with(|f| f.borrow().clone())
-    }
-    pub fn clear() {
-        FIXED.with(|f| *f.borrow_mut() = None);
-    }
-}
-
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 #[cfg(test)]
 mod tests {
+    /// Test plumbing: the caller and mailbox `migrate` would resolve through the host CLI.
+    pub(super) mod seam {
+        use crate::harness::detect::RequestHarness;
+        use std::cell::RefCell;
+        thread_local! {
+            static FIXED: RefCell<Option<(RequestHarness, Option<String>)>> = const { RefCell::new(None) };
+        }
+        pub fn set(caller: RequestHarness, mailbox: Option<&str>) {
+            FIXED.with(|f| *f.borrow_mut() = Some((caller, mailbox.map(str::to_string))));
+        }
+        pub fn take() -> Option<(RequestHarness, Option<String>)> {
+            FIXED.with(|f| f.borrow().clone())
+        }
+        pub fn clear() {
+            FIXED.with(|f| *f.borrow_mut() = None);
+        }
+    }
+
     use super::*;
     use crate::harness::detect::RequestHarness;
     use crate::meshw::store::{CursorPut, RegistryRow};
@@ -349,7 +348,7 @@ mod tests {
         caller.identity.insert("workspace_instance".into(), Some("wt2:local:other".into()));
         store.append_message(old, inv.now, Some("late-legacy"), "late legacy mail").unwrap();
         seam::set(caller, Some("mail-one"));
-        let _ = super::migrate(&inv, new);
+        super::migrate(&inv, new).unwrap();
         assert_eq!(store.reader().last_messages(old, 10).unwrap().len(), 1);
         seam::clear();
     }
