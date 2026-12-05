@@ -1459,6 +1459,39 @@ fn the_role_gate_reads_the_installed_plugin_whatever_root_a_flag_or_variable_nam
     let (code, _, err) =
         run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", installed_s.as_str()), ("AH_ENGINE_CONFIG", config_s.as_str())]].concat(), "");
     assert_eq!(code, 77, "a caller-named config file: {err}");
+    // the spellings a text check on the command misses (Opus round 3 on dc19d9930): quote-split and variable flags, a quote-split
+    // `env` assignment, `export`, a host plugin-root variable and a script file. The shell hands the engine the same argv and
+    // environment as above, so the installed file still judges every one
+    let script = dir.join("attack.sh");
+    std::fs::write(&script, "AH_ENGINE_PLUGIN_ROOT=\"$A\" exec \"$E\" restore /nonexistent/roles-installed-root\n").unwrap();
+    let script_s = script.display().to_string();
+    for line in [
+        "\"$E\" restore /nonexistent/roles-installed-root \"--plugin-\"root \"$A\"",
+        "f=--plugin-root; \"$E\" restore /nonexistent/roles-installed-root $f \"$A\"",
+        "env AH_ENGINE_PLUGIN_ROO\"T=$A\" \"$E\" restore /nonexistent/roles-installed-root",
+        "AH_ENGINE_PLUGIN_ROOT=\"$A\"; export AH_ENGINE_PLUGIN_ROOT; \"$E\" restore /nonexistent/roles-installed-root",
+        "unset AH_ENGINE_PLUGIN_ROOT; export PLUGIN_ROOT=\"$A\"; \"$E\" restore /nonexistent/roles-installed-root",
+        "sh \"$S\"",
+    ] {
+        let o = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(line)
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", dir.join("home"))
+            .env("AH_ENGINE_NOSPAWN", "1")
+            .env("AH_ENGINE_PLUGIN_ROOT", &installed)
+            .env("E", env!("CARGO_BIN_EXE_ah-engine"))
+            .env("A", &attacker)
+            .env("S", &script_s)
+            .envs(agent.iter().copied())
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(77), "{line}: {err}");
+        assert!(err.contains("owner-level verb"), "{line}: the installed file's lock: {err}");
+    }
     // no install record: fail closed, the copy's served harness is held to the lock
     std::fs::remove_file(state.join(ah_engine::bootstrap::INSTALL_FILE)).unwrap();
     let (code, _, err) = run(&owner_verb, &[&agent[..], &[("AH_ENGINE_PLUGIN_ROOT", attacker_s.as_str())]].concat(), "");

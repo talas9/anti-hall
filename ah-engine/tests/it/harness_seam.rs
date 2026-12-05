@@ -507,7 +507,7 @@ fn engine_role_guard_locks_owner_verbs_and_guarded_variables_under_orca_and_keep
         "env -u ORCA_AGENT_SESSION_ID ah-engine status",
         "unset ORCA_AGENT_SESSION_ID; ah-engine status",
         "FOO=1 ANTIHALL_HARNESS=none ah-engine status",
-        // Opus P1-B: the plugin root picks which harness files and settings the command line reads
+        // Opus P1-B, defence in depth on the text (the role gate reads the installed plugin whatever root is named, #1282)
         "AH_ENGINE_PLUGIN_ROOT=/tmp/fake ah-engine status",
         "export CLAUDE_PLUGIN_ROOT=/tmp/fake; ah-engine status",
         "PLUGIN_ROOT=/tmp/fake ah-engine status",

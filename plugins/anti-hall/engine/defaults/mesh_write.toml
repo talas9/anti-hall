@@ -3213,11 +3213,11 @@ doc = "Owner recovery paths appended to the role refusal of a verb in `roles_afk
 value = "To end AFK, type `back` as the whole chat prompt. For terminal commands, use a non-Orca terminal outside the agent session."
 
 [mesh_write.roles_guarded_env]
-doc = "Variables an engine call under a harness with `owner_agent_lock` may not assign or unset inline (`NAME=x ah-engine ...`, `export`, `env`, `unset`, `env -u`): a name, or a prefix ending in `*`. They steer harness detection, the role lookup and the role guard itself, so an agent that sets them could forge a Primary. The plugin-root variables (`AH_ENGINE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT`, `PLUGIN_ROOT`) choose which plugin's harness files and settings the command line reads (#1141 Opus P1-B)."
+doc = "Variables an engine call under a harness with `owner_agent_lock` may not assign or unset inline (`NAME=x ah-engine ...`, `export`, `env`, `unset`, `env -u`): a name, or a prefix ending in `*`. They steer harness detection, the role lookup and the role guard itself, so an agent that sets them could forge a Primary. The plugin-root variables (`AH_ENGINE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT`, `PLUGIN_ROOT`) choose which plugin's files a command runs on. Defence in depth only: a text check on the command misses quote-split, variable, `export` and script-file spellings; the fix is that the role gate and the Primary proof read the INSTALLED plugin whatever root a call names (#1282)."
 value = ["ANTIHALL_HARNESS", "DISABLE_ANTIHALL_*", "ORCA_*", "ANTIHALL_ROLE_GUARD", "AH_ENGINE_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT"]
 
 [mesh_write.roles_guarded_flags]
-doc = "Engine command-line flags an engine call under a harness with `owner_agent_lock` may not carry (`--flag value` or `--flag=value`, anywhere in a command that calls the engine): `--plugin-root` chooses which plugin's harness files and settings the role gate and the Primary proof read (#1141 Opus P1-B)."
+doc = "Engine command-line flags an engine call under a harness with `owner_agent_lock` may not carry (`--flag value` or `--flag=value`, anywhere in a command that calls the engine): `--plugin-root` chooses which plugin's files a command runs on. Defence in depth only: a text check on the command misses quote-split, variable and script-file spellings; the fix is that the role gate and the Primary proof read the INSTALLED plugin whatever root a call names (#1282)."
 value = ["--plugin-root"]
 
 [mesh_write.roles_msg_flag_refused]

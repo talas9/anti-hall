@@ -48,10 +48,12 @@ function decide(p, opts) {
     var judged = roles.judge(role, calls[i].verb, args);
     refusals.push({ verb: calls[i].verb, args: args, forced: isForced, why: judged.why, viaAllow: judged.viaAllow });
   }
-  // a harness that locks owner verbs against agents also refuses a call that assigns or unsets a variable the lookups read (the hook caller is an agent)
+  // a harness that locks owner verbs against agents also refuses a call that assigns or unsets a variable the lookups read (the hook caller is an agent).
+  // Defence in depth on the command TEXT only (quoting, variables and script files get past it): the command line's role gate reads the
+  // installed plugin whatever root a call names (#1282), which is what holds
   var hh = calls.length > 0 ? spawn.harness() : null;
   var envUsed = hh !== null && hh.ownerAgentLock === true ? roles.guardedEnvUse(cmd) : null;
-  // and one that carries a flag choosing which plugin's files the command line reads (--plugin-root)
+  // and one that carries a flag choosing which plugin's files the command runs on (--plugin-root; the same defence in depth)
   var flagUsed = hh !== null && hh.ownerAgentLock === true && envUsed === null ? roles.guardedFlagUse(cmd) : null;
   var envWhy = envUsed !== null ? text.render(ah.cfg('mesh_write.roles_msg_env_refused'), { name: envUsed })
     : flagUsed !== null ? text.render(ah.cfg('mesh_write.roles_msg_flag_refused'), { name: flagUsed }) : null;

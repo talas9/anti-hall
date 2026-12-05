@@ -1020,7 +1020,8 @@ var roles = {
     return null;
   },
   // The first guarded engine flag (`mesh_write.roles_guarded_flags`, e.g. --plugin-root) a Bash command carries as a word of its own or
-  // as `--flag=value`, else null. Read on the whole command (a leading flag is set aside before the verb is picked).
+  // as `--flag=value`, else null. Read on the whole command (a leading flag is set aside before the verb is picked). A text check only,
+  // defence in depth: a quote-split or variable spelling passes it; the role gate reading the installed plugin (#1282) is the fix.
   guardedFlagUse: function (cmd) {
     var flags = ah.cfg('mesh_write.roles_guarded_flags');
     for (var i = 0; i < flags.length; i++) {
