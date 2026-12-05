@@ -1446,6 +1446,18 @@ pub fn is_archived_row(o: &Obj) -> bool {
     str_field(o, "source") == Some(key("devswarm_cli.rr_source_archived")) || hints_of(o).iter().any(|h| h == key("devswarm_cli.rr_hint_archived"))
 }
 
+/// What mail handling needs of one roster row: its id, whether the workspace is archived (the roster's archived row, or the app's
+/// `appArchived`) and its title. Rows without a text id are left out.
+pub fn mail_states(rows: &[Obj]) -> Vec<(String, bool, Option<String>)> {
+    rows.iter()
+        .filter_map(|r| {
+            let id = str_field(r, "id")?.to_string();
+            let archived = is_archived_row(r) || matches!(field(r, "appArchived"), Some(OVal::Bool(true)));
+            Some((id, archived, str_field(r, "wsName").map(str::to_string)))
+        })
+        .collect()
+}
+
 /// `rosterRelative(ts, now)`.
 fn relative(ts: Option<f64>, now: f64) -> String {
     let Some(ts) = ts.filter(|t| t.is_finite() && *t > 0.0) else { return key("devswarm_cli.rr_text_dash").to_string() };

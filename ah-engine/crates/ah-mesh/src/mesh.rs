@@ -461,8 +461,27 @@ impl MeshReader {
     }
 
     /// The direct rows of workspace `id` that need a reply: sender, timestamp and mesh seq (Node's `listNeedsReply`).
+    ///
+    /// A row is not owed when it was settled (the `needs_reply_cleared` side table, `mesh.mail_clear_settled`) or when its recipient already
+    /// answered it (`mesh.mail_clear_replied`); a store without the side table reads as if nothing were settled. The row is never altered.
     pub fn needs_reply(&self, id: &str) -> Res<Vec<Value>> {
-        let mut st = self.conn.prepare_cached(sql::MESH_NEEDS_REPLY)?;
+        let (settled, replied) = (defaults::num("mesh.mail_clear_settled") == 1, defaults::num("mesh.mail_clear_replied") == 1);
+        let build = |settled: bool, replied: bool| {
+            let mut q = sql::MESH_NEEDS_REPLY_HEAD.to_string();
+            if settled {
+                q.push_str(sql::MESH_NEEDS_REPLY_SETTLED);
+            }
+            if replied {
+                q.push_str(sql::MESH_NEEDS_REPLY_REPLIED);
+            }
+            q.push_str(sql::MESH_NEEDS_REPLY_TAIL);
+            q
+        };
+        // a store from before the side table cannot run the settled test: ask again without it
+        let mut st = match self.conn.prepare_cached(&build(settled, replied)) {
+            Ok(st) => st,
+            Err(_) => self.conn.prepare_cached(&build(false, replied))?,
+        };
         let mut rows = st.query(params![id])?;
         let mut out = Vec::new();
         while let Some(r) = rows.next()? {
@@ -759,6 +778,35 @@ fn project_store(p: &Parsed, verb: &str, id: Option<&str>) -> Result<String, i32
     local.map(|l| l.to_string_lossy().into_owned()).ok_or_else(|| fail_text(p, &defaults::render("msg.err_mesh_no_project", &[("cwd", &inv.cwd)])))
 }
 
+/// The roster's view of the project's workspaces for the unread verb, after the owed replies of finished conversations were settled.
+/// `None`: no project store to ask (or the switches are off), so every box reads as live-unknown.
+fn project_mail(_db: &str) -> Option<std::collections::HashMap<String, crate::meshw::mailstate::WsMail>> {
+    let inv = crate::meshw::inv_from_process(None)?;
+    let key = crate::meshw::ident::resolve_context(&inv.cwd, true).ok()?.repo_key?;
+    let st = crate::meshw::common::open_store(&inv, &key).ok()?;
+    let states = crate::meshw::mailstate::states(&inv, &key, &st).ok()?;
+    crate::meshw::mailstate::settle(&inv, &st, &states);
+    Some(states)
+}
+
+/// One `mesh unread` row: the counts plus `live`, `archived` and `title` (null when the roster could not say). The unread of an archived
+/// box is not counted as unread (`archivedUnread` carries it) while `mesh.mail_exclude_archived` is on; no row is touched.
+fn unread_row(u: Unread, mail: Option<&std::collections::HashMap<String, crate::meshw::mailstate::WsMail>>) -> Value {
+    let ws = mail.and_then(|m| m.get(&u.id));
+    let archived = ws.map(|w| w.archived);
+    let mut row = u.to_json();
+    let Some(o) = row.as_object_mut() else { return row };
+    let held = archived == Some(true) && crate::meshw::mailstate::exclude_archived();
+    o.insert("archivedUnread".into(), Value::from(if held { u.unread } else { 0 }));
+    if held {
+        o.insert("unread".into(), Value::from(0));
+    }
+    o.insert("archived".into(), archived.map_or(Value::Null, Value::from));
+    o.insert("live".into(), archived.map_or(Value::Null, |a| Value::from(!a)));
+    o.insert("title".into(), ws.and_then(|w| w.title.clone()).map_or(Value::Null, Value::from));
+    row
+}
+
 /// `ah-engine mesh <verb>`: see `cmd.mesh` in the command registry.
 pub fn run_cmd(p: &Parsed) -> i32 {
     // Without `--db` the words after `mesh` are a `devswarm.js` argv (D45 stage 2, `crate::meshw`).
@@ -797,7 +845,9 @@ pub fn run_cmd(p: &Parsed) -> i32 {
             Ok(())
         }
         "unread" => {
-            let rows: Res<Vec<Value>> = reader.workspace_ids().iter().map(|id| reader.unread(id).map(|u| u.to_json())).collect();
+            // the project's own store: ask the roster who is archived and settle the owed replies of finished conversations first
+            let mail = if own_store { project_mail(&db) } else { None };
+            let rows: Res<Vec<Value>> = reader.workspace_ids().iter().map(|id| reader.unread(id).map(|u| unread_row(u, mail.as_ref()))).collect();
             let v = Value::Array(rows?);
             crate::telemetry::emit::add_items(v.as_array().map_or(0, |a| a.len() as u64));
             crate::discard::harmless(if p.json { writeln!(out, "{v}") } else { writeln!(out, "{}", crate::clidata::human(&json!({"unread": v}))) }); // keep: a closed stdout leaves nobody to tell
@@ -868,6 +918,21 @@ mod tests {
         drop(c);
         let r = MeshReader::open(&db).unwrap();
         (dir, r)
+    }
+
+    #[test]
+    fn an_archived_box_is_not_counted_unread_and_a_live_box_is_unchanged() {
+        use crate::meshw::mailstate::WsMail;
+        let u = Unread { id: "w".into(), count: 3, cursor: 0, unread: 3, needs_reply: 0, last: Value::Null, readers: Vec::new() };
+        let archived = std::collections::HashMap::from([("w".to_string(), WsMail { archived: true, title: Some("Old".into()) })]);
+        let row = unread_row(u.clone(), Some(&archived));
+        assert_eq!((row["unread"].as_u64(), row["archivedUnread"].as_u64()), (Some(0), Some(3)), "kept apart, not dropped");
+        assert_eq!((row["archived"].as_bool(), row["live"].as_bool(), row["title"].as_str()), (Some(true), Some(false), Some("Old")));
+        let live = std::collections::HashMap::from([("w".to_string(), WsMail { archived: false, title: Some("Now".into()) })]);
+        let row = unread_row(u.clone(), Some(&live));
+        assert_eq!((row["unread"].as_u64(), row["archivedUnread"].as_u64(), row["live"].as_bool()), (Some(3), Some(0), Some(true)));
+        let row = unread_row(u, None);
+        assert_eq!((row["unread"].as_u64(), row["live"].clone()), (Some(3), Value::Null), "no roster: counted as before, state unknown");
     }
 
     #[test]

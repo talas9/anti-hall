@@ -8276,6 +8276,18 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh.js_safe_int` | `9007199254740991` |  |  | The largest integer JavaScript represents exactly (2^53 - 1). Node's sqlite binding throws on a larger value, so the reader fails the same way instead of rounding, which keeps the two readers byte-equal. |
 | `mesh.last_default` | `5` |  |  | How many of a workspace's newest messages `mesh read --last` returns when no count is given. |
 | `mesh.last_max` | `100` |  |  | The most messages `mesh read --last` returns whatever count is asked for; the reader never holds more message bodies than this at once. |
+| `mesh.mail_clear_archived` | `1` |  |  | 1 (default): a needs-reply row is settled when its recipient's or its sender's workspace is archived (nobody is left to answer or to wait). 0 leaves such rows owed. |
+| `mesh.mail_clear_replied` | `1` |  |  | 1 (default): a needs-reply row is not owed once its recipient sent a direct row back to the sender's box at or after it. 0 keeps it owed until settled another way. |
+| `mesh.mail_clear_settled` | `1` |  |  | 1 (default): the readers skip needs-reply rows recorded in `needs_reply_cleared`. 0 reads the stored flag alone, as before. |
+| `mesh.mail_event_ctx_count` | `settled` |  |  | The context key that carries the settled count in the settle event. |
+| `mesh.mail_event_msg` | `{count} owed reply row(s) settled: {reasons}` |  |  | The text of the settle event. `{count}` is how many rows were settled and `{reasons}` the per-reason counts. |
+| `mesh.mail_event_op` | `mesh-needs-reply-settled` |  |  | The log operation name of the one event a settle pass writes. |
+| `mesh.mail_exclude_archived` | `1` |  |  | 1 (default): `mesh unread` does not count the unread mail of a box whose workspace is archived (the roster's archived row or the app's `appArchived`); the count is reported apart as `archivedUnread` and the row says `archived: true`. 0 counts it as unread again. |
+| `mesh.mail_reason_recipient_archived` | `recipient_archived` |  |  | The reason word recorded when a needs-reply row is settled because its recipient's workspace is archived. |
+| `mesh.mail_reason_replied` | `replied` |  |  | The reason word recorded when a needs-reply row is settled because the recipient already answered it. |
+| `mesh.mail_reason_sender_archived` | `sender_archived` |  |  | The reason word recorded when a needs-reply row is settled because its sender's workspace is archived. |
+| `mesh.mail_record_cleared` | `1` |  |  | 1 (default): `mesh unread` records the settled needs-reply rows (the side table plus one log event per pass). 0 records nothing; the replied test still applies on read. |
+| `mesh.mail_settle_max_rows` | `5000` |  |  | The most open needs-reply rows one settle pass examines; the rest wait for the next pass, so a store with a huge backlog never stalls a verb. |
 | `mesh.missing_table_error` | `no such table` |  |  | Lower-cased text of the SQLite error for a table the store does not have yet (an older Node schema); a reader that meets it answers with no rows, as Node does. |
 | `mesh.preview_chars` | `120` |  |  | Characters of a pending question's body the reader returns as its preview; the same 120 Node's PREVIEW_MAX keeps. |
 | `mesh.read_byte_cap` | `4194304` |  |  | Most message-body bytes one `mesh read` call prints before it stops and reports where to resume (D45 section 7: bodies are never cached and a batch is capped). |

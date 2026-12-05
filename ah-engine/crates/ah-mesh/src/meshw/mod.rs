@@ -43,6 +43,7 @@ pub mod idlock;
 pub mod inbox;
 pub mod inboxcmd;
 pub mod lifeverbs;
+pub mod mailstate;
 pub mod mboxtool;
 pub mod meshgroup;
 pub mod orphan;

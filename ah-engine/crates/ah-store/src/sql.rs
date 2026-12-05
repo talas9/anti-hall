@@ -387,6 +387,24 @@ pub const MESH_GATE_ROWS: &str = "SELECT gate_name, value, set_by FROM gates WHE
 pub const MESH_REGISTRY_NUDGES: &str = "SELECT id, nudge_command FROM registry ORDER BY id ASC";
 /// The direct rows of a workspace that need a reply, in insertion order.
 pub const MESH_NEEDS_REPLY: &str = "SELECT sender, ts, seq FROM messages WHERE workspace_id = ?1 AND needs_reply = 1 AND mtype = 'direct' ORDER BY id ASC";
+/// The condition that a needs-reply row `m` has been answered: its recipient (the row's partition) sent a direct row to its sender's
+/// partition at or after it. A fragment the reader appends to the needs-reply query.
+pub const MESH_NEEDS_REPLY_REPLIED: &str =
+    " AND NOT EXISTS (SELECT 1 FROM messages r WHERE r.workspace_id = m.sender AND r.sender = m.workspace_id AND r.mtype = 'direct' AND r.ts >= m.ts)";
+/// The head of the needs-reply query that carries the reply and settled conditions: `m` is the row.
+pub const MESH_NEEDS_REPLY_HEAD: &str = "SELECT m.sender, m.ts, m.seq FROM messages m WHERE m.workspace_id = ?1 AND m.needs_reply = 1 AND m.mtype = 'direct'";
+/// The tail of the needs-reply query.
+pub const MESH_NEEDS_REPLY_TAIL: &str = " ORDER BY m.id ASC";
+/// The condition that a needs-reply row `m` was settled by [`MESHW_NEEDS_REPLY_CLEAR`].
+pub const MESH_NEEDS_REPLY_SETTLED: &str = " AND NOT EXISTS (SELECT 1 FROM needs_reply_cleared c WHERE c.msg_id = m.id)";
+/// The open needs-reply rows of every workspace for the settle pass: row id, recipient, sender, and whether a reply exists. Skips rows
+/// already settled; bounded by `?1`. The reply test is [`MESH_NEEDS_REPLY_REPLIED`].
+pub const MESHW_NEEDS_REPLY_OPEN: &str = "SELECT m.id, m.workspace_id, m.sender, EXISTS (SELECT 1 FROM messages r WHERE r.workspace_id = m.sender AND r.sender = m.workspace_id AND r.mtype = 'direct' AND r.ts >= m.ts) FROM messages m WHERE m.needs_reply = 1 AND m.mtype = 'direct' AND NOT EXISTS (SELECT 1 FROM needs_reply_cleared c WHERE c.msg_id = m.id) ORDER BY m.id ASC LIMIT ?1";
+/// The side table that records a needs-reply row as settled (state change; the message row itself is never altered or deleted).
+pub const MESHW_DDL_NEEDS_REPLY_CLEARED: &str = "CREATE TABLE IF NOT EXISTS needs_reply_cleared ( msg_id INTEGER PRIMARY KEY, workspace_id TEXT NOT NULL, sender TEXT, cleared_at INTEGER NOT NULL, reason TEXT NOT NULL);";
+/// Record one needs-reply row as settled (a second pass over the same row changes nothing).
+pub const MESHW_NEEDS_REPLY_CLEAR: &str =
+    "INSERT OR IGNORE INTO needs_reply_cleared (msg_id, workspace_id, sender, cleared_at, reason) VALUES (?1, ?2, ?3, ?4, ?5)";
 /// The first `?3` characters of one needs-reply row's body.
 pub const MESH_PREVIEW: &str =
     "SELECT substr(body, 1, ?3) AS b FROM messages WHERE workspace_id = ?1 AND seq = ?2 AND needs_reply = 1 AND mtype = 'direct' LIMIT 1";

@@ -186,9 +186,47 @@ impl MeshStore {
         conn.execute_batch(sql::MESHW_DDL_READER_CURSORS)?;
         conn.execute_batch(sql::MESHW_DDL_ROOMS)?;
         conn.execute_batch(sql::MESHW_DDL_ROOM_MEMBERS)?;
+        conn.execute_batch(sql::MESHW_DDL_NEEDS_REPLY_CLEARED)?;
         let has_write_seq =
             table_columns(&conn, sql::MESHW_TABLE_INFO_REGISTRY).is_some_and(|c| c.iter().any(|x| x == defaults::text("mesh_write.write_seq_column")));
         Ok(MeshStore { reader: MeshReader::from_conn(conn), has_write_seq })
+    }
+
+    /// Settle the open needs-reply rows whose conversation is over: the recipient's or the sender's workspace is in `archived`, or the
+    /// recipient already answered. Each settled row is recorded in `needs_reply_cleared` with its reason (the message row stays as it
+    /// is; a row is settled once). Returns `(reason, count)` pairs, most numerous first; at most `limit` open rows are looked at.
+    /// Which conditions apply is the caller's choice (`on_archived`, `on_replied`).
+    pub fn settle_needs_reply(
+        &self,
+        archived: &std::collections::HashSet<String>,
+        on_archived: bool,
+        on_replied: bool,
+        now: i64,
+        limit: i64,
+    ) -> Res<Vec<(String, u64)>> {
+        let mut tally: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+        let conn = self.conn();
+        let open: Vec<(i64, String, Option<String>, bool)> = {
+            let mut st = conn.prepare_cached(sql::MESHW_NEEDS_REPLY_OPEN)?;
+            let rows = st.query_map(params![limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0)))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for (id, ws, sender, replied) in open {
+            let reason = if on_archived && archived.contains(&ws) {
+                defaults::text("mesh.mail_reason_recipient_archived")
+            } else if on_archived && sender.as_deref().is_some_and(|s| archived.contains(s)) {
+                defaults::text("mesh.mail_reason_sender_archived")
+            } else if on_replied && replied {
+                defaults::text("mesh.mail_reason_replied")
+            } else {
+                continue;
+            };
+            retry_busy(|| conn.prepare_cached(sql::MESHW_NEEDS_REPLY_CLEAR)?.execute(params![id, ws, sender, now, reason]))?;
+            *tally.entry(reason.to_string()).or_default() += 1;
+        }
+        let mut out: Vec<(String, u64)> = tally.into_iter().collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        Ok(out)
     }
 
     /// The read methods, on this connection.
