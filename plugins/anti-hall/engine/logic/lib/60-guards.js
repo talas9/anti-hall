@@ -1770,9 +1770,10 @@ var tp = {
     }
     return out;
   },
-  // Does a piece of code (a write call's own target argument, a receiver chain, a value a variable is assigned) hold a protected path LITERAL?
+  // Does a piece of code (a write call's own target argument, a receiver chain, a value a variable is assigned) hold a protected path LITERAL,
+  // or a folder holding one (`shutil.move('<the protected file's folder>', ..)`, `rmtree`, `renameSync`: the protected file goes along)?
   litHit: function (text, pat, ctx) {
-    return tp.litPaths(text, ctx, 0).some(function (p) { return tp.isProtected(p, pat); });
+    return tp.litPaths(text, ctx, 0).some(function (p) { return tp.isProtected(p, pat) || tp.isParent(p, pat); });
   },
   // the values the code assigns a variable (`name = <value>`, to the end of the line or statement)
   assigned: function (id, code) {

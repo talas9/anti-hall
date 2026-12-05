@@ -1050,6 +1050,8 @@ var roles = {
     var list = calls.map(function (c) { return [c.verb, c.args]; });
     try { return ahHost.ownerForceMintBatch(session, JSON.stringify(list), cwd) === true; } catch (e) { return false; }
   },
+  // Whether an engine flag in front of the verb takes the next word as its value (owner_force.value_flags; `--flag=value` is one word).
+  takesValue: function (word) { return ah.cfg('owner_force.value_flags').indexOf(word) >= 0; },
   invocations: function (cmd) {
     var out = [], hits = ah.re.findAll(ah.cfg('roles.bash_re'), 'r', cmd), spans = null, progs = ah.cfg('owner_force.engine_programs');
     for (var i = 0; i < hits.length; i++) {
@@ -1064,7 +1066,8 @@ var roles = {
       var end = cmd.length;
       if (q && q.kind !== 'h') end = cmd.charAt(q.e - 1) === q.kind && q.e - 1 >= hits[i][1] ? q.e - 1 : q.e;
       var toks = roles.argWords(cmd.slice(hits[i][1], end));
-      while (toks.length > 0 && toks[0].charAt(0) === '-') toks.shift();
+      // flags in front of the verb, and the value of one that takes a value (`--plugin-root <dir> install`: the verb is `install`)
+      while (toks.length > 0 && toks[0].charAt(0) === '-') if (roles.takesValue(toks.shift())) toks.shift();
       if (toks.length > 0) out.push({ verb: toks[0], args: toks.slice(1) });
     }
     return out;
@@ -1142,10 +1145,10 @@ var roles = {
           continue;
         }
         var rest = laneWaste.stripRedirects(words.slice(1));
-        var launcherEvent = base === launcher && (rest.length === 0 || !ah.re.test(verbRe, 'r', rest[0]));
         var k = 0;
-        while (k < rest.length && rest[k].charAt(0) === '-') k++;
+        while (k < rest.length && rest[k].charAt(0) === '-') k += roles.takesValue(rest[k]) ? 2 : 1;
         var verb = k < rest.length ? rest[k] : '';
+        var launcherEvent = base === launcher && (k >= rest.length || !ah.re.test(verbRe, 'r', verb));
         out.push({ program: prog, verb: verb, args: rest.slice(k + 1), hook: launcherEvent || verb === hookVerb, dynamic: roles.dynamicWord(verb) });
       }
       var subs = ahHost.shellSubstitutions(text).concat(hd.runs);

@@ -525,6 +525,12 @@ fn an_agent_installer_call_that_names_a_plugin_root_is_refused_on_every_harness(
         ("ah-hook install --plugin-root=/evil", sub.clone(), "--plugin-root"),
         ("PLUGIN_ROOT=/evil ah-engine install-codex --global --root /evil", json!({}), "PLUGIN_ROOT"),
         ("CLAUDE_PLUGIN_ROOT=/evil \"ah-hook\" install", json!({}), "CLAUDE_PLUGIN_ROOT"),
+        // round 7: the VALUE of a flag in front of the verb (owner_force.value_flags) is never read as the verb
+        ("CLAUDE_PLUGIN_ROOT=/evil ah-hook --plugin-root /evil install", json!({}), "CLAUDE_PLUGIN_ROOT"),
+        ("CLAUDE_PLUGIN_ROOT=/evil ah-hook --plugin-root /evil install", sub.clone(), "CLAUDE_PLUGIN_ROOT"),
+        ("ah-engine --plugin-root /evil update", json!({}), "--plugin-root"),
+        ("ah-engine --plugin-root /evil update", sub.clone(), "--plugin-root"),
+        ("\"ah-hook\" --plugin-root /evil update", json!({}), "--plugin-root"),
     ] {
         let (code, err) = guard(cmd, who.clone(), &[]);
         assert_eq!(code, 2, "{cmd} ({who}) must be refused: {err}");
@@ -1746,6 +1752,10 @@ fn an_agent_never_writes_moves_or_deletes_the_install_record() {
         ("echo x > ~/.anti-hall/ah-engine/../ah-engine/install.json".to_string(), &home),
         (format!("echo x > {}/bin/../install.json", dir.display()), &home),
         ("echo x > ../ah-engine/install.json".to_string(), &dir),
+        // round 7: interpreter code that moves or removes the record's FOLDER (a parent of the record, not the record itself)
+        ("python3 -c \"import os,shutil; shutil.move(os.path.expanduser('~/.anti-hall/ah-engine'),'/tmp/s')\"".to_string(), &home),
+        (format!("python3 -c \"import shutil; shutil.rmtree('{}')\"", dir.display()), &home),
+        (format!("node -e \"require('fs').renameSync('{}','/tmp/s')\"", dir.display()), &home),
     ] {
         if !record_blocked(bash(&cmd, cwd)) {
             missed.push(format!("{cmd} (cwd {})", cwd.display()));
