@@ -436,6 +436,32 @@ mod tests {
         let other = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": ["orca orchestration check"], "rules": guards, "name": "other"}))
             .expect("answered");
         assert_eq!(other[0]["kind"], "consuming_read");
+        // #1261: a resolved Primary runs Orca's own worker lifecycle; a child (the default above) and an unresolved caller stay refused, and
+        // everything outside `coordinator_allow` (and `terminal close --all`) is refused for the Primary too
+        let role_table: [(&str, &str, Option<&str>); 17] = [
+            ("primary", "orca orchestration worker-stop --dispatch a", None),
+            ("primary", "orca orchestration worker-abandon --dispatch a", None),
+            ("primary", "orca terminal close --terminal x", None),
+            ("primary", "bash -c 'orca orchestration worker-stop --dispatch a'", None),
+            ("primary", "orca terminal close --all", Some("destructive")),
+            ("primary", "orca terminal close --terminal x --all", Some("destructive")),
+            ("primary", "orca worktree rm --worktree x", Some("destructive")),
+            ("primary", "orca workspace cleanup run", Some("destructive")),
+            ("primary", "orca orchestration reset", Some("destructive")),
+            ("primary", "orca terminal send --interrupt --terminal x", Some("destructive")),
+            ("primary", "orca orchestration check --run other", Some("consuming_read")),
+            ("unresolved", "orca orchestration worker-stop --dispatch a", Some("destructive")),
+            ("unresolved", "orca terminal close --terminal x", Some("destructive")),
+            ("child", "orca orchestration worker-abandon --dispatch a", Some("destructive")),
+            ("child", "orca terminal close --terminal x", Some("destructive")),
+            ("child", "bash -c 'orca orchestration worker-stop --dispatch a'", Some("destructive")),
+            ("", "orca orchestration worker-stop --dispatch a", Some("destructive")),
+        ];
+        for (role, cmd, want) in role_table {
+            let args = json!({"cmds": [cmd], "rules": guards, "name": serving.name, "role": role});
+            let got = crate::script::call_fn("command", "hostGuardCases", &args).expect("answered");
+            assert_eq!(got[0]["kind"].as_str(), want, "{role}: {cmd}: {}", got[0]);
+        }
         for (i, (cmd, want)) in table.iter().enumerate() {
             assert_eq!(got[i]["kind"].as_str(), *want, "{cmd}: {}", got[i]);
         }

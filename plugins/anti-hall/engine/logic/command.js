@@ -1178,7 +1178,7 @@ function detectHivectlMessageSend(command, depth) {
 // then matched in order: each entry of `destructive`, `focus_steal` and `consuming_read` is a phrase whose words must follow the cli word
 // directly, separated only by flags (`orca --json orchestration check`), so words inside a message body or later arguments never match. An entry
 // word starting with a dash is a flag that must be present (`--ack`). A consuming read holds unless a `consuming_read_safe_flags` flag is
-// present, except an entry that itself names a flag, which holds whatever else is there. A flag counts only before a `--` separator, never as the
+// present, except an entry that itself names a flag, which holds whatever else is there. A `destructive` entry listed in `coordinator_allow` does not hold a RESOLVED Primary (harness.role() = primary) unless a `coordinator_deny_flags` flag is present (#1261). A flag counts only before a `--` separator, never as the
 // value of a `value_flags` flag, and never as `--flag=false|0|no|off`. A real --help / -h option (same flag rules) never holds.
 // Returns { kind: 'destructive' | 'focus_steal' | 'consuming_read', entry, flagged } or null. Unwraps bash -c, eval and substitutions like the others.
 function hostGuardSplit(entry) {
@@ -1259,6 +1259,10 @@ function detectHostCommandGuard(command, rules, depth, harness) {
             if (m.pos.length && !hostGuardPhrase(toks, m.pos, valueFlags)) continue;
             if (!m.flags.every((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
             if (kind === 'consuming_read' && !m.flags.length && safe.some((f) => hostGuardHasFlag(toks, f, valueFlags))) continue;
+            // #1261: a resolved Primary may run the allowed worker-lifecycle verbs (a child or an unresolved caller never); a deny flag voids it
+            if (kind === 'destructive' && list('coordinator_allow').indexOf(entry) >= 0
+              && !list('coordinator_deny_flags').some((f) => hostGuardHasFlag(toks, f, valueFlags))
+              && guarded(() => !!harness && typeof harness.role === 'function' && harness.role() === ah.cfg('harness.role_primary'))) continue;
             if (kind === 'consuming_read' && entry === 'orchestration check' && d === 0 && cand.idx === 0
               && guarded(() => ownOrcaCheck(command, basename(all[0]), toks, harness))) continue;
             return { kind, entry, flagged: m.flags.length > 0 };
@@ -1268,12 +1272,12 @@ function detectHostCommandGuard(command, rules, depth, harness) {
     }
     if (d < T.maxDepth) {
       for (const payload of [extractShellCPayload(seg), extractEvalPayload(seg), extractEnvSplitPayload(seg)]) {
-        if (payload) { found = detectHostCommandGuard(payload, rules, d + 1); if (found) return found; }
+        if (payload) { found = detectHostCommandGuard(payload, rules, d + 1, harness); if (found) return found; }
       }
     }
   }
   if (d < T.maxDepth) {
-    for (const inner of extractSubstitutions(command)) { found = detectHostCommandGuard(inner, rules, d + 1); if (found) return found; }
+    for (const inner of extractSubstitutions(command)) { found = detectHostCommandGuard(inner, rules, d + 1, harness); if (found) return found; }
   }
   return null;
 }
@@ -1284,7 +1288,7 @@ function wrapperGrammarCases(args) {
 }
 function hostGuardCases(args) {
   cmdTables();
-  const harness = { name: () => args.name, envIdentity: (field) => (args.identity || {})[field] };
+  const harness = { name: () => args.name, envIdentity: (field) => (args.identity || {})[field], role: () => args.role || ah.cfg('harness.role_child') };
   return args.cmds.map((c) => detectHostCommandGuard(c, args.rules, 0, harness));
 }
 

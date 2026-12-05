@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-engine.toml	162306	d585754c7c053a36d9443032677bca3612a0ff4fd47c858eaffa3d31766455fc
+engine.toml	162969	6ef803a918ac2b7907799076e70f0e696f5f855f844b7e041bde1b3c0c4d3816
 # ah-engine shipped defaults: process, paths, limits, timeouts, protocol options and health policy (D17).
 #
 # Format. Every setting is a table `[section.name]` with:
@@ -870,6 +870,13 @@ unit = "ms"
 doc = "#905: the longest run, with no OK reply in it, during which a daemon that is there but unusable (client.down_requires_gone: a failed exchange or a hung daemon whose process is still there, an open breaker with the daemon there; and a daemon that answers late, client.slow_fallback_max_ms: every late reply, whether or not it trips client.slow_down_n, #910) holds risky calls (files.load_hold_since). Past it the daemon is treated as down (the down marker, counted with reason hold_expired; the open breaker passes everything), so a live but broken daemon cannot hold every push forever. 0 = no cap."
 value = 300000
 env = "AH_ENGINE_LOAD_HOLD_MAX_MS"
+unit = "ms"
+
+[client.queue_hold_max_ms]
+doc = "#1257: client.load_hold_max_ms for a call that waited behind a queue the daemon reported (a fresh `queued` or idle beat, so the daemon is answering: accepted work waits for a worker). A deep queue is load and is held at the usual cap's longer bound; a queue that outlasts this (accepted work, no busy worker, a live watchdog: stuck) treats the daemon as down, so the call passes and risky calls are not held for as long as it lasts. The run is the one files.load_hold_since records (a gap longer than client.load_hold_gap_ms starts a new one). 0 = no cap."
+value = 900000
+min = 0
+env = "AH_ENGINE_QUEUE_HOLD_MAX_MS"
 unit = "ms"
 
 [client.load_hold_gap_ms]

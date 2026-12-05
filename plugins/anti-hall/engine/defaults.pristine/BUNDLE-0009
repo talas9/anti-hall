@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-harness.toml	34900	45c585111c966a6433fe31981818ba7948612288b5fb1e09ea431cc77f02f261
+harness.toml	35166	6b31138fb075463bd33a8e3c30c31ed97dbaa4f63ecb3e7a17d1fdd275a534ba
 # ah-engine shipped defaults for the harness seam (crate ah-harness, T-119 #1106): the one route from the engine to a host
 # orchestrator's CLI or database (DevSwarm, Orca, ...). Each host is ONE mapping file in the `harness/` subdirectory of this
 # directory (argv, parsing, error mapping, detection, identity), with a byte-identical twin in `defaults.pristine/harness/`.
@@ -322,16 +322,16 @@ doc = "An op that lists its target slot in allow_dash (a target must never read 
 value = "{file}: op {op}: the target {name} may not be in allow_dash"
 
 [harness.guard_keys]
-doc = "The keys a harness file's [guards] may hold: the verb lists of the command-text guards, the safe flags of a consuming read, the flags that take a separate value and the CLI verbs a guarded command starts with."
-value = ["consuming_read", "consuming_read_safe_flags", "value_flags", "destructive", "focus_steal", "cli_verbs"]
+doc = "The keys a harness file's [guards] may hold: the verb lists of the command-text guards, the safe flags of a consuming read, the flags that take a separate value, the CLI verbs a guarded command starts with, the destructive verbs a resolved Primary may still run (coordinator_allow) and the flags that make one of them refused again (coordinator_deny_flags)."
+value = ["consuming_read", "consuming_read_safe_flags", "value_flags", "destructive", "focus_steal", "cli_verbs", "coordinator_allow", "coordinator_deny_flags"]
 
 [harness.guard_cli_key]
 doc = "The [guards] key that names the CLI verbs a guarded command starts with."
 value = "cli_verbs"
 
 [harness.guard_flag_keys]
-doc = "The [guards] keys whose entries must be flags (a word starting with a dash): the safe flags of a consuming read and the flags that take a separate value."
-value = ["consuming_read_safe_flags", "value_flags"]
+doc = "The [guards] keys whose entries must be flags (a word starting with a dash): the safe flags of a consuming read, the flags that take a separate value and the flags that void a coordinator allowance."
+value = ["consuming_read_safe_flags", "value_flags", "coordinator_deny_flags"]
 
 [harness.guard_rule_keys]
 doc = "The [guards] keys whose entries are verb phrases a command is matched against (each needs cli_verbs)."
@@ -902,7 +902,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	17405	e56c6c0f92cdd83bd0da70fdfbb36fb83d38d6e066a94eb79fe100bedfd26b5b
+harness/orca.toml	18229	ec95070ee7ff5ca84496d727755211c9671014219ca42a23fe4ddd91b8fb0c6a
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: a non-spoofable Primary proof (#1141) is still open.
@@ -1160,6 +1160,10 @@ kind = "unsupported"
 # The matcher must be flag-aware: `orchestration check` with --peek/--all is a read; without them it consumes.
 consuming_read = ["orchestration check --ack", "orchestration check"]
 destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon"]
+# #1261: the worker-lifecycle verbs of `destructive` that Orca's own coordination loop runs (its `orchestration` skill: "stop if needed, then retry"). A RESOLVED Primary (ah.harness.role = primary: neither a child nor an unresolved caller) may run them; a child and an unresolved caller stay refused, and `worktree rm`, `workspace cleanup run`, `orchestration reset` and `terminal send --interrupt` stay refused for everyone. Ownership of the target (its own bound run, a terminal it created) is not checked: no verified Orca field proves it.
+coordinator_allow = ["terminal close", "orchestration worker-stop", "orchestration worker-abandon"]
+# A coordinator_allow verb carrying one of these flags is still refused (`terminal close --all` closes every terminal, the owner's own included).
+coordinator_deny_flags = ["--all"]
 focus_steal = ["open", "worktree activate", "--activate", "--focus", "terminal switch", "terminal focus", "--run-hooks"]
 # Flags that make a consuming read a pure peek (a flag-bearing entry above, such as `--ack`, holds whatever else is present; `--unread` is NOT safe).
 consuming_read_safe_flags = ["--peek", "--all"]

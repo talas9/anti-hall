@@ -255,6 +255,10 @@ kind = "unsupported"
 # The matcher must be flag-aware: `orchestration check` with --peek/--all is a read; without them it consumes.
 consuming_read = ["orchestration check --ack", "orchestration check"]
 destructive = ["worktree rm", "terminal send --interrupt", "workspace cleanup run", "terminal close", "orchestration reset", "orchestration worker-stop", "orchestration worker-abandon"]
+# #1261: the worker-lifecycle verbs of `destructive` that Orca's own coordination loop runs (its `orchestration` skill: "stop if needed, then retry"). A RESOLVED Primary (ah.harness.role = primary: neither a child nor an unresolved caller) may run them; a child and an unresolved caller stay refused, and `worktree rm`, `workspace cleanup run`, `orchestration reset` and `terminal send --interrupt` stay refused for everyone. Ownership of the target (its own bound run, a terminal it created) is not checked: no verified Orca field proves it.
+coordinator_allow = ["terminal close", "orchestration worker-stop", "orchestration worker-abandon"]
+# A coordinator_allow verb carrying one of these flags is still refused (`terminal close --all` closes every terminal, the owner's own included).
+coordinator_deny_flags = ["--all"]
 focus_steal = ["open", "worktree activate", "--activate", "--focus", "terminal switch", "terminal focus", "--run-hooks"]
 # Flags that make a consuming read a pure peek (a flag-bearing entry above, such as `--ack`, holds whatever else is present; `--unread` is NOT safe).
 consuming_read_safe_flags = ["--peek", "--all"]
