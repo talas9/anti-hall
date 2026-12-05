@@ -1263,6 +1263,7 @@ impl L {
                     exact: strs(row.get("exact")),
                     unless_dest: strs(row.get("unless_dest")),
                     dest_deny: strs(row.get("dest_deny")),
+                    dest_has: strs(row.get("dest_has")),
                 })
                 .collect(),
             git_config_holds: git
@@ -1279,6 +1280,8 @@ impl L {
                     unless_dest: strs(row.get("unless_dest")),
                     dest_deny: strs(row.get("dest_deny")),
                     with_any: strs(row.get("with_any")),
+                    with_keys: strs(row.get("with_keys")),
+                    with_off: strs(row.get("with_off")),
                     arg_refspec: row.get("arg_refspec").and_then(|v| v.as_bool()).unwrap_or(false),
                 })
                 .collect(),

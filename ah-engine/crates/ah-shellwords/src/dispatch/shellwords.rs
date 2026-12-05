@@ -42,6 +42,9 @@ pub struct GitHold {
     pub unless_dest: Vec<String>,
     /// Text a destination must not contain (`..`: it climbs out of the prefix).
     pub dest_deny: Vec<String>,
+    /// When set, only a refspec whose destination also contains one of these (`*`: a pattern refspec that can write many refs) counts
+    /// for `unless_dest`.
+    pub dest_has: Vec<String>,
 }
 
 impl GitHold {
@@ -144,7 +147,8 @@ impl GitHold {
         }
         let mut parts = word.split(':');
         let (Some(_), Some(dest), None) = (parts.next(), parts.next(), parts.next()) else { return true };
-        !self.unless_dest.iter().any(|prefix| dest.starts_with(prefix.as_str())) || self.dest_deny.iter().any(|bad| dest.contains(bad.as_str()))
+        (self.dest_has.is_empty() || self.dest_has.iter().any(|h| dest.contains(h.as_str())))
+            && (!self.unless_dest.iter().any(|prefix| dest.starts_with(prefix.as_str())) || self.dest_deny.iter().any(|bad| dest.contains(bad.as_str())))
     }
 }
 
@@ -170,23 +174,54 @@ pub struct GitConfigHold {
     /// When set, the command line must also carry one of these switches (`--prune`, `-p`: a short one may sit in a cluster, a long
     /// one may be abbreviated to at least `--pru`), because the setting is only destructive together with it.
     pub with_any: Vec<String>,
+    /// Key patterns of settings that enable the same behavior as `with_any` (`fetch.prune`): one of them among the invocation's own
+    /// `-c`, `--config-env` or environment settings, with a value outside `with_off`, satisfies `with_any` too.
+    pub with_keys: Vec<String>,
+    /// Values of a `with_keys` setting that leave it off (`false`, `no`, `off`, `0`; any integer zero is off too).
+    pub with_off: Vec<String>,
     /// When set, the command line must also carry a refspec (a positional word after the repository) that `unless_dest` and
     /// `dest_deny` do not clear: a prune setting deletes what an explicit refspec maps onto.
     pub arg_refspec: bool,
 }
 
 impl GitConfigHold {
-    /// Whether the words after the subcommand carry one of `with_any` (and, with `arg_refspec`, an unsafe refspec).
-    fn command_line_matches(&self, rest: &[ShellArg]) -> bool {
+    /// Whether `value` is off for git's boolean parsing beyond the named words: any integer that is zero (`0`, `00`, `+0`, `0x0`, `0k`).
+    fn is_zero_int(value: &str) -> bool {
+        let v = value.trim_start_matches(['+', '-']);
+        let v = v.strip_suffix(['k', 'K', 'm', 'M', 'g', 'G']).unwrap_or(v);
+        let v = v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")).map_or(v, |h| if h.is_empty() { "x" } else { h });
+        !v.is_empty() && v.bytes().all(|b| b == b'0')
+    }
+
+    /// Whether config key `key` matches `pattern` (case-insensitive, one `*` between a prefix and a suffix).
+    fn key_is(pattern: &str, key: &str) -> bool {
+        let key = key.to_ascii_lowercase();
+        match pattern.to_ascii_lowercase().split_once('*') {
+            Some((prefix, suffix)) => key.starts_with(prefix) && key.ends_with(suffix) && key.len() >= prefix.len() + suffix.len(),
+            None => key.eq_ignore_ascii_case(pattern),
+        }
+    }
+
+    /// Whether the words after the subcommand carry one of `with_any` (or the invocation's own settings hold a `with_keys` one that is
+    /// on) and, with `arg_refspec`, an unsafe refspec.
+    fn command_line_matches(&self, rest: &[ShellArg], pairs: &[(String, String)]) -> bool {
         let words: Vec<&str> = rest.iter().map(|(w, ..)| w.as_str()).take_while(|w| *w != "--").collect();
         let switch = |p: &String| {
             words.iter().any(|w| {
                 *w == p
                     || (p.len() == 2 && p.strip_prefix('-').is_some_and(|c| w.strip_prefix('-').is_some_and(|f| !f.starts_with('-') && f.contains(c))))
-                    || (p.starts_with("--") && w.starts_with("--") && w.len() >= 5 && p.starts_with(w.split('=').next().unwrap_or(w)))
+                    // a long switch is matched exactly or with `=value`: git refuses a shorter abbreviation of it as ambiguous
+                    || (p.starts_with("--") && w.split_once('=').is_some_and(|(name, _)| name == p))
             })
         };
-        if !self.with_any.is_empty() && !self.with_any.iter().any(switch) {
+        let configured = || {
+            pairs.iter().any(|(k, v)| {
+                self.with_keys.iter().any(|pattern| Self::key_is(pattern, k))
+                    && !self.with_off.iter().any(|off| Self::value_is(off, v))
+                    && !Self::is_zero_int(v)
+            })
+        };
+        if (!self.with_any.is_empty() || !self.with_keys.is_empty()) && !self.with_any.iter().any(switch) && !configured() {
             return false;
         }
         !self.arg_refspec
@@ -222,17 +257,14 @@ impl GitConfigHold {
 
     /// `sub` is the git subcommand and `action` its first positional word. A `subs` entry is a subcommand (`fetch`) or a subcommand
     /// and action (`remote update`).
-    fn matches(&self, sub: &str, action: &str, key: &str, value: &str, rest: &[ShellArg]) -> bool {
-        let key = key.to_ascii_lowercase();
+    fn matches(&self, sub: &str, action: &str, key: &str, value: &str, rest: &[ShellArg], pairs: &[(String, String)]) -> bool {
         self.subs.iter().any(|s| s == sub || s.split_once(' ').is_some_and(|(s, a)| s == sub && a == action))
-            && self.keys.iter().any(|pattern| match pattern.to_ascii_lowercase().split_once('*') {
-                Some((prefix, suffix)) => key.starts_with(prefix) && key.ends_with(suffix) && key.len() >= prefix.len() + suffix.len(),
-                None => key.eq_ignore_ascii_case(pattern),
-            })
+            && self.keys.iter().any(|pattern| Self::key_is(pattern, key))
             && self.values.iter().any(|pattern| Self::value_is(pattern, value))
             && !self.unless_values.iter().any(|safe| Self::value_is(safe, value))
+            && !(!self.unless_values.is_empty() && Self::is_zero_int(value))
             && !self.dest_is_safe(value)
-            && self.command_line_matches(rest)
+            && self.command_line_matches(rest, pairs)
     }
 
     /// Whether `value` is a refspec whose only possible destination lies under one of `unless_dest` (see the field).
@@ -1489,11 +1521,11 @@ fn git_config_commands(
     let mut readable = true;
     let (sub, action) = sub_argv(argv, &cfg.git_opts_with_arg).map_or(("", ""), |(sub, rest)| (sub, sub_argv(rest, &[]).map_or("", |(a, _)| a)));
     let rest: &[ShellArg] = sub_argv(argv, &cfg.git_opts_with_arg).map_or(&[], |(_, rest)| rest);
+    // every setting of this invocation is collected first: a hold may need another one beside it (`fetch.prune` with a refspec setting)
+    let mut pairs: Vec<(String, String)> = Vec::new();
     let mut command = |key: &str, value: &str| {
         nested.push(value.strip_prefix('!').unwrap_or(value).to_owned());
-        if let Some(row) = cfg.git_config_holds.iter().find(|row| row.matches(sub, action, key, value, rest)) {
-            hold.get_or_insert_with(|| row.rule.clone());
-        }
+        pairs.push((key.to_owned(), value.to_owned()));
     };
     let assignments = || prefix.iter().filter_map(|(_, _, raw)| raw.split_once('='));
     for (key, value) in assignments() {
@@ -1547,6 +1579,11 @@ fn git_config_commands(
                 }
                 _ => {}
             }
+        }
+    }
+    for (key, value) in &pairs {
+        if let Some(row) = cfg.git_config_holds.iter().find(|row| row.matches(sub, action, key, value, rest, &pairs)) {
+            hold.get_or_insert_with(|| row.rule.clone());
         }
     }
     for (_, _, raw) in argv {

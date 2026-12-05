@@ -914,7 +914,7 @@ H git fetch -- origin +a:refs/heads/a
 H git fetch --prune --stdin origin
 H git fetch -p --stdin
 H git fetch --force --stdin origin
-P git fetch --stdin origin
+H git fetch --stdin origin
 H git -c remote.origin.fetch='refs/heads/*:refs/heads/*' fetch -p origin
 H git -c remote.origin.fetch='refs/heads/*:refs/heads/*' fetch --prune
 P git -c remote.origin.fetch='refs/heads/*:refs/remotes/origin/*' fetch -p origin
@@ -923,7 +923,7 @@ H git -c fetch.prune=true fetch origin 'refs/heads/*:refs/heads/*'
 H git -c remote.origin.prune=true fetch origin 'refs/heads/*:refs/heads/*'
 H git -c fetch.prune fetch origin 'refs/heads/*:refs/heads/*'
 P git -c fetch.prune=true fetch origin
-P git -c fetch.prune=false fetch origin 'refs/heads/*:refs/heads/*'
+H git -c fetch.prune=false fetch origin 'refs/heads/*:refs/heads/*'
 P git -c fetch.prune=true fetch origin 'refs/heads/*:refs/remotes/origin/*'
 P git fetch -p git@host:o/r
 P git fetch -p https://github.com/o/r
@@ -936,3 +936,49 @@ P git pull
 P git pull origin main
 P git fetch --all
 P git fetch origin main
+
+# #1257 round 7: prune settings in the same -c list, --stdin, pull force, integer-false values, remote update/prune, glob destinations
+H git -c fetch.prune=true -c remote.origin.fetch='refs/heads/*:refs/heads/*' fetch origin
+H git -c remote.origin.prune=true -c remote.origin.fetch='refs/heads/*:refs/heads/*' fetch origin
+H git -c remote.origin.fetch='refs/heads/*:refs/heads/*' -c fetch.prune=yes pull origin
+P git -c fetch.prune=false -c remote.origin.fetch='refs/heads/*:refs/heads/*' fetch origin
+P git -c fetch.prune=00 -c remote.origin.fetch='refs/heads/*:refs/heads/*' fetch origin
+P git -c fetch.prune=true -c remote.origin.fetch='refs/heads/*:refs/remotes/origin/*' fetch origin
+H git -c fetch.prune=2 fetch origin 'refs/heads/*:refs/heads/*'
+H git -c fetch.prune=0x1 fetch origin 'refs/heads/*:refs/heads/*'
+H git -c fetch.prune=00 fetch origin 'refs/heads/*:refs/heads/*'
+H git -c fetch.prune=0 fetch origin 'refs/heads/*:refs/heads/*'
+H git -c fetch.prune=off fetch origin 'refs/heads/*:refs/heads/*'
+H git -c fetch.pruneTags=2 fetch
+P git -c fetch.pruneTags=00 fetch
+H git pull --stdin origin
+H git pull --stdin --prune
+P git fetch --stdin --dry-run origin
+P git pull --stdin --dry-run origin
+H git pull origin '+refs/heads/main:refs/heads/x'
+H git pull --force origin a:refs/heads/x
+H git pull -f origin
+H git pull --prune-tags
+H git pull -P origin
+H git pull --refmap=+refs/heads/*:refs/heads/* origin
+H git -c remote.origin.fetch='refs/heads/*:refs/heads/*' remote update -p
+H git -c remote.origin.fetch='refs/heads/*:refs/heads/*' remote update --prune
+H git -c fetch.prune=true -c remote.origin.fetch='refs/heads/*:refs/heads/*' remote update
+P git -c remote.origin.fetch='refs/heads/*:refs/heads/*' remote update
+H git -c remote.origin.fetch='refs/heads/*:refs/heads/*' remote prune origin
+P git -c remote.origin.fetch='refs/heads/*:refs/remotes/origin/*' remote prune origin
+P git remote prune origin
+H git fetch origin 'refs/heads/*:refs/heads/*'
+H git fetch origin a:refs/heads/*
+H git pull origin 'refs/heads/*:refs/heads/*'
+H git fetch --prune -- origin 'refs/tags/*:refs/tags/*'
+P git fetch origin 'refs/heads/*:refs/remotes/origin/*'
+P git fetch origin refs/heads/main:refs/heads/main
+P git fetch --prune origin
+P git fetch --dry-run origin 'refs/heads/*:refs/heads/*'
+P git -c fetch.prune=false fetch origin refs/heads/a:refs/heads/a
+P git -c fetch.prune=off fetch origin refs/heads/a:refs/heads/a
+P git -c fetch.prune=0 fetch origin refs/heads/a:refs/heads/a
+P git -c fetch.prune=00 fetch origin refs/heads/a:refs/heads/a
+H git -c fetch.prune=1 fetch origin refs/heads/a:refs/heads/a
+H git -c fetch.prune fetch origin refs/heads/a:refs/heads/a
