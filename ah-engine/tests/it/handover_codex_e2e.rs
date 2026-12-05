@@ -196,7 +196,7 @@ fn rate_limit_event(timestamp: &str, primary: serde_json::Value, secondary: serd
     serde_json::json!({
         "timestamp": timestamp,
         "type": "event_msg",
-        "payload": {"type": "token_count", "rate_limits": {"primary": primary, "secondary": secondary}}
+        "payload": {"type": "token_count", "rate_limits": {"limit_id": "codex", "primary": primary, "secondary": secondary}}
     }).to_string() + "\n"
 }
 
@@ -273,7 +273,7 @@ fn codex_result(e: &Env, response: serde_json::Value, background: bool) {
 fn codex_quota_completed_run_suppresses_the_next_session_notice() {
     let e = Env::new("quota-completed");
     quota_fixture(&e);
-    codex_result(&e, serde_json::json!({"status": "completed", "output": "Review finished."}), false);
+    codex_result(&e, serde_json::json!({"status": 0, "threadId": "thread-success", "rawOutput": "Review finished."}), false);
     assert!(!quota_session_start(&e, false).contains("Codex unavailable until"));
 }
 
@@ -399,7 +399,7 @@ fn codex_quota_finds_newest_rollout_beyond_many_session_directories() {
 fn codex_quota_numeric_success_status_suppresses_notice() {
     let e = Env::new("quota-numeric-success");
     quota_fixture(&e);
-    codex_result(&e, serde_json::json!({"status": 0, "rawOutput": "Review finished."}), false);
+    codex_result(&e, serde_json::json!({"status": 0, "threadId": "thread-success", "rawOutput": "Review finished."}), false);
     assert!(!quota_session_start(&e, false).contains("Codex unavailable until"));
 }
 
@@ -410,6 +410,73 @@ fn codex_quota_numeric_failure_status_overrides_zero_exit_code() {
     codex_result(&e, serde_json::json!({"status": 1, "exit_code": 0, "rawOutput": "Run failed."}), false);
     assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
 }
+
+#[test]
+fn codex_quota_companion_json_stdout_recovers_through_agent_text() {
+    let json = serde_json::json!({"status":0,"threadId":"thread-success","rawOutput":"Review finished."}).to_string();
+    for result in [serde_json::json!(json), serde_json::json!({"status":"completed","output":json}), serde_json::json!({"status":"completed","content":[{"type":"text","text":json}]})] {
+        let e = Env::new("quota-companion-stdout");
+        quota_fixture(&e);
+        codex_result(&e, result, false);
+        assert!(!quota_session_start(&e, false).contains("Codex unavailable until"));
+    }
+}
+
+#[test]
+fn codex_quota_companion_json_prose_does_not_recover() {
+    let e = Env::new("quota-companion-prose");
+    quota_fixture(&e);
+    codex_result(&e, serde_json::json!({"status":"completed","content":[{"type":"text","text":"Example {\"status\":0,\"threadId\":\"example\"}"}]}), false);
+    assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
+
+#[test]
+fn codex_quota_completed_wrapper_failure_keeps_notice() {
+    for failure in ["Authentication failed", "Network connection failed", "codex: command not found"] {
+        let e = Env::new("quota-wrapper-failure");
+        quota_fixture(&e);
+        codex_result(&e, serde_json::json!({"status": "completed", "output": failure}), false);
+        assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
+    }
+}
+
+#[test]
+fn codex_quota_flagged_or_other_bucket_keeps_notice() {
+    for patch in [serde_json::json!({"rate_limit_reached_type":"primary"}), serde_json::json!({"spend_control_reached":true}), serde_json::json!({"limit_id":"other"})] {
+        let e = Env::new("quota-flags");
+        quota_fixture(&e);
+        let mut event: serde_json::Value = serde_json::from_str(&rate_limit_event("2025-01-02T00:00:00Z", serde_json::json!({"used_percent":20}), serde_json::json!({"used_percent":40}))).unwrap();
+        event["payload"]["rate_limits"].as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
+        e.write("home/.codex/sessions/rollout-flags.jsonl", &event.to_string());
+        assert!(quota_session_start(&e, true).contains("Codex unavailable until"));
+    }
+}
+
+#[test]
+fn codex_quota_skips_active_and_empty_rollouts() {
+    let e = Env::new("quota-rollout-fallback");
+    quota_fixture(&e);
+    let old = e.write("home/.codex/sessions/rollout-older.jsonl", &rate_limit_event("2025-01-02T00:00:00Z", serde_json::json!({"used_percent":20}), serde_json::json!({"used_percent":40})));
+    std::fs::File::open(old).unwrap().set_times(std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_735_776_000))).unwrap();
+    e.write("home/.codex/sessions/rollout-empty.jsonl", "{}\n");
+    let active = e.write("home/.codex/sessions/rollout-active.jsonl", &rate_limit_event("2025-01-02T00:01:00Z", serde_json::json!({"used_percent":100}), serde_json::json!({"used_percent":100})));
+    let payload = serde_json::json!({"session_id":"fallback", "cwd":e.dir, "transcript_path":active, "hook_event_name":"SessionStart"});
+    let (code, out, err) = e.run("SessionStart", "codex-availability", true, &payload.to_string(), &[("PATH", "/usr/bin:/bin")]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(!out.contains("Codex unavailable until") && !out.contains("NODE-RAN"), "{out}");
+}
+
+#[test]
+fn codex_quota_foreground_limit_after_recovery_warns_again() {
+    let e = Env::new("quota-new-foreground-hit");
+    quota_fixture(&e);
+    codex_result(&e, serde_json::json!({"status":0,"threadId":"thread-success","rawOutput":"Review finished."}), false);
+    assert!(!quota_session_start(&e, false).contains("Codex unavailable until"));
+    codex_result(&e, serde_json::json!("You've hit your usage limit. Try again later."), false);
+    assert!(quota_session_start(&e, false).contains("Codex unavailable until"));
+}
+
 
 #[test]
 fn handover_resume_points_at_the_newest_handover() {

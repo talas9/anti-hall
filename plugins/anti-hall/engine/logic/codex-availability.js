@@ -108,32 +108,36 @@ function cxRecoverQuota(home, at) {
   return cxWriteRecord(raw);
 }
 
-// Read only the newest rollout and its newest rate-limit observation. Older headroom cannot override later exhaustion.
-function cxRolloutRecovery(home) {
+// Inspect bounded newest rollouts, skipping the active transcript and files without rate-limit observations.
+function cxRolloutRecovery(home, p) {
   var raw = cxReadRaw(home), q = raw && raw.quota;
   if (!jx.isObj(q) || q.available === true || typeof q.until !== 'number' || q.until <= ah.clock.now() || typeof q.recordedAt !== 'number' || !isFinite(q.recordedAt)) return true;
-  var newest = ah.fs.newestFile(home + '/' + cxT('recovery_sessions_dir'), cxT('rollout_prefix'), cxT('rollout_suffix'), cxN('recovery_max_depth'));
-  if (newest === null) return true;
-  var tail = ah.fs.readEnd(newest, cxN('recovery_tail_bytes'));
-  if (tail === null) return true;
-  var lines = tail.split('\n');
-  for (var n = lines.length - 1; n >= 0; n--) {
-    var parsed = jx.parse(lines[n]);
-    if (parsed.invalid || parsed.unsure || !jx.isObj(parsed.v)) continue;
-    var event = parsed.v, payload = event.payload;
-    if (!jx.isObj(payload) || !Object.prototype.hasOwnProperty.call(payload, 'rate_limits')) continue;
-    var limits = payload.rate_limits, windows = cxT('recovery_windows'), seen = false;
-    if (!jx.isObj(limits)) return true;
-    for (var w = 0; w < windows.length; w++) {
-      var win = limits[windows[w]];
-      if (win === undefined || win === null) continue;
-      if (!jx.isObj(win) || typeof win.used_percent !== 'number' || !isFinite(win.used_percent) || win.used_percent < 0 || win.used_percent >= cxN('recovery_limit_percent')) return true;
-      seen = true;
+  var excluded = typeof p.transcript_path === 'string' ? [p.transcript_path] : [];
+  for (var attempt = 0; attempt < cxN('recovery_rollout_count'); attempt++) {
+    var newest = ah.fs.newestFile(home + '/' + cxT('recovery_sessions_dir'), cxT('rollout_prefix'), cxT('rollout_suffix'), cxN('recovery_max_depth'), excluded);
+    if (newest === null) return true;
+    excluded.push(newest);
+    var tail = ah.fs.readEnd(newest, cxN('recovery_tail_bytes'));
+    if (tail === null) return true;
+    var lines = tail.split('\n');
+    for (var n = lines.length - 1; n >= 0; n--) {
+      var parsed = jx.parse(lines[n]);
+      if (parsed.invalid || parsed.unsure || !jx.isObj(parsed.v)) continue;
+      var event = parsed.v, payload = event.payload;
+      if (!jx.isObj(payload) || !Object.prototype.hasOwnProperty.call(payload, 'rate_limits')) continue;
+      var limits = payload.rate_limits, windows = cxT('recovery_windows'), seen = false;
+      if (!jx.isObj(limits) || limits.limit_id !== cxT('recovery_limit_id') || limits.rate_limit_reached_type || limits.spend_control_reached) return true;
+      for (var w = 0; w < windows.length; w++) {
+        var win = limits[windows[w]];
+        if (win === undefined || win === null) continue;
+        if (!jx.isObj(win) || typeof win.used_percent !== 'number' || !isFinite(win.used_percent) || win.used_percent < 0 || win.used_percent >= cxN('recovery_limit_percent')) return true;
+        seen = true;
+      }
+      if (!seen || typeof event.timestamp !== 'string') return true;
+      var at = ah.date.parse(event.timestamp);
+      if (at.unsure || at.ms === undefined || at.ms > ah.clock.now()) return true;
+      return cxRecoverQuota(home, at.ms);
     }
-    if (!seen || typeof event.timestamp !== 'string') return true;
-    var at = ah.date.parse(event.timestamp);
-    if (at.unsure || at.ms === undefined || at.ms > ah.clock.now()) return true;
-    return cxRecoverQuota(home, at.ms);
   }
   return true;
 }
@@ -283,7 +287,7 @@ function decide(p) {
   }
   if (!ok) return 'allow';
   if (ah.settings.bool('codex_handover.setting_quota_detect') && !cxScanJobLogs(home, ah.clock.now())) ah.unable('codex-availability:job_scan_unsure');
-  if (!cxRolloutRecovery(home)) ah.unable('codex-availability:recovery_unsure');
+  if (!cxRolloutRecovery(home, p)) ah.unable('codex-availability:recovery_unsure');
   var prefix = cxQuotaNote(home, codex);
   if (prefix === null) { ah.unable('codex-availability:quota_note_unsure'); prefix = ''; }
   if (!available && prefix === '') return 'allow';

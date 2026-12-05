@@ -60,18 +60,54 @@ function cxStripEcho(blob, p) {
   return blob;
 }
 
-// A completed foreground Agent response is affirmative evidence; a launch receipt or failed result is not.
+// Parse only a complete JSON value at a harness text boundary. Prose and quoted examples are insufficient.
+function cxResultObject(value) {
+  if (jx.isObj(value)) return value;
+  if (typeof value !== 'string') return null;
+  var parsed = jx.parse(value);
+  return !parsed.invalid && !parsed.unsure && jx.isObj(parsed.v) ? parsed.v : null;
+}
+
+// Scan result text values, preserving structured false error flags as successful metadata.
+function cxResultFailure(value) {
+  if (typeof value === 'string') {
+    var object = cxResultObject(value);
+    return object === null ? new RegExp(cxT('recovery_failure_re'), 'i').test(value) : cxResultFailure(object);
+  }
+  if (Array.isArray(value)) return value.some(cxResultFailure);
+  if (jx.isObj(value)) return Object.keys(value).some(function (key) { return cxResultFailure(value[key]); });
+  return false;
+}
+
+// The companion JSON result identifies an actual Codex thread and successful process status.
 function cxSuccessfulResult(p) {
   if (p.is_error === true || p.tool_input.run_in_background === true) return false;
   var values = [p.tool_response, p.tool_output], success = false;
+  if (values.some(cxResultFailure)) return false;
   for (var i = 0; i < values.length; i++) {
-    var r = values[i];
-    if (cxMentions(r)) return false; // a skipped result part must never conceal quota evidence during recovery
-    if (!jx.isObj(r)) continue;
-    if (r.is_error === true || r.error) return false;
-    if (r.status !== undefined && r.status !== cxT('recovery_completed_status') && r.status !== 0) return false;
-    if (r.exit_code !== undefined && r.exit_code !== 0) return false;
-    if (r.status === cxT('recovery_completed_status') || r.status === 0 || r.exit_code === 0) success = true;
+    var value = values[i];
+    if (cxMentions(value)) return false; // a skipped result part must never conceal quota evidence during recovery
+    var wrapper = cxResultObject(value);
+    if (wrapper === null) continue;
+    var results = [wrapper];
+    // Agent output and text content carry the companion's --json stdout. Never search inside arbitrary prose.
+    if (wrapper.status !== 0 && wrapper.threadId === undefined) {
+      results.push(cxResultObject(wrapper.output));
+      if (Array.isArray(wrapper.content)) {
+        for (var c = 0; c < wrapper.content.length; c++) {
+          var block = wrapper.content[c];
+          if (jx.isObj(block) && block.type === 'text') results.push(cxResultObject(block.text));
+        }
+      }
+    }
+    for (var n = 0; n < results.length; n++) {
+      var r = results[n];
+      if (r === null) continue;
+      if (r.is_error === true || r.error) return false;
+      if (r.status !== undefined && r.status !== cxT('recovery_completed_status') && r.status !== 0) return false;
+      if (r.exit_code !== undefined && r.exit_code !== 0) return false;
+      if (r.status === 0 && typeof r.threadId === 'string' && r.threadId.trim() !== '') success = true;
+    }
   }
   return success;
 }
