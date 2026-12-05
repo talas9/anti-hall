@@ -1547,6 +1547,8 @@ mod tests {
             "awk 'BEGIN{system(\"x\")}'",
             "awk '{print > \"f\"}' log.txt",
             "awk '{print | \"cat\"}' log.txt",
+            "awk -i inplace '{print}' log.txt",
+            "awk '@include \"x.awk\"' log.txt",
             "sed -n 'w out' notes.txt",
             "sed -n -i 1p notes.txt",
             "sort -o out notes.txt",
