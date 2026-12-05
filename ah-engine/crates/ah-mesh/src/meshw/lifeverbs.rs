@@ -866,7 +866,7 @@ fn register_locked(inv: &Inv, id: &str, op: &str, f: &RegFlags, require_new: boo
     }
     // `retireWorktreeDuplicates`: another registry row of this physical worktree (a spawn's seed row, a legacy registration) is
     // folded into this id, its unread mail forwarded first; fail-open, as Node's catch is
-    let dup = failure.is_none() && instance_identity.is_none() && has_duplicate_rows(inv, &owner_key, id, wt_text.as_deref()).unwrap_or(false);
+    let dup = failure.is_none() && has_duplicate_rows(inv, &owner_key, id, wt_text.as_deref()).unwrap_or(false);
     if let Some(l) = lock.take() {
         l.release();
     }
