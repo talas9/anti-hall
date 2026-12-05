@@ -37,7 +37,10 @@ use std::io::Write;
 #[cfg(test)]
 #[used]
 #[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
-#[cfg_attr(any(target_os = "linux", target_os = "android"), unsafe(link_section = ".init_array"))]
+#[cfg_attr(
+    any(target_os = "linux", target_os = "android"),
+    unsafe(link_section = ".init_array")
+)]
 static TEST_LOAD_BEFORE_MAIN: extern "C" fn() = {
     extern "C" fn run() {
         ah_loadscale::loadscale::use_test_load();

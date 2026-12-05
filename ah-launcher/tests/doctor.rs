@@ -665,6 +665,12 @@ fn builtin_doctor_reports_retired_files_and_bytes_without_pruning_or_following_l
     std::os::unix::fs::symlink("owner.txt", retired.join("link")).unwrap();
     let (_, out) = k.doctor(&["--builtin"]);
     assert!(out.contains("2 retained files, 18 bytes"), "{out}");
-    assert_eq!(std::fs::read_to_string(retired.join("owner.txt")).unwrap(), "user work");
-    assert_eq!(std::fs::read_link(retired.join("link")).unwrap(), PathBuf::from("owner.txt"));
+    assert_eq!(
+        std::fs::read_to_string(retired.join("owner.txt")).unwrap(),
+        "user work"
+    );
+    assert_eq!(
+        std::fs::read_link(retired.join("link")).unwrap(),
+        PathBuf::from("owner.txt")
+    );
 }

@@ -155,8 +155,18 @@ pub fn retained_summary(s: &crate::cfg::Settings, state: &Path) -> String {
     let dir = state.join(s.text("routine.retired_dir"));
     let shown = dir.display().to_string();
     match retained_usage(&dir) {
-        Ok((files, bytes)) => fill(&s.text("routine.line_retired_usage"), &[("dir", &shown), ("files", &files.to_string()), ("bytes", &bytes.to_string())]),
-        Err(error) => fill(&s.text("routine.line_retired_usage_failed"), &[("dir", &shown), ("why", &error.to_string())]),
+        Ok((files, bytes)) => fill(
+            &s.text("routine.line_retired_usage"),
+            &[
+                ("dir", &shown),
+                ("files", &files.to_string()),
+                ("bytes", &bytes.to_string()),
+            ],
+        ),
+        Err(error) => fill(
+            &s.text("routine.line_retired_usage_failed"),
+            &[("dir", &shown), ("why", &error.to_string())],
+        ),
     }
 }
 

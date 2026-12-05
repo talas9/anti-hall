@@ -582,6 +582,40 @@ pub(crate) fn link_installed(s: &Settings, state: &Path, binaries: &[&Path]) {
     }
 }
 
+/// Whether `root` is a usable plugin root: it holds the plugin's defaults index (what the engine's role gate requires of it).
+pub(crate) fn has_defaults_index(root: &Path) -> bool {
+    root.join(crate::builtin::CFG_REL_DIR)
+        .join(crate::builtin::CFG_MARKER_FILE)
+        .is_file()
+}
+
+/// The install record's names (#1282) from these settings: the shipped record file and atomic-write suffix, and the plugin-root
+/// field the launcher's bootstrap reader already knows. A missing name makes the shared writer write nothing.
+fn with_record_names<R>(s: &Settings, f: impl FnOnce(&ah_installrec::Names) -> R) -> R {
+    let (file, tmp) = (
+        s.text("updater.install_record_file"),
+        s.text("atomic.tmp_suffix"),
+    );
+    f(&ah_installrec::Names {
+        file: &file,
+        root_field: crate::builtin::INSTALL_RECORD_ROOT_FIELD,
+        tmp_suffix: &tmp,
+    })
+}
+
+/// Record `root` as the installed plugin root in `state` through the one shared writer (#1282), keeping the record's other fields:
+/// `ah-hook install` and `ah-hook update` call it once each after a successful install. Only a usable root is recorded.
+pub(crate) fn record_installed_root(
+    s: &Settings,
+    state: &Path,
+    root: &Path,
+) -> std::io::Result<()> {
+    if !has_defaults_index(root) {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    with_record_names(s, |n| ah_installrec::write_root(state, n, root))
+}
+
 /// `ah-hook install ...`. Exit code 0 always, except an explicit install (not `--auto`, `install.explicit_ignores_retry` on): that says why on
 /// stderr and exits `install.explicit_fail_exit` when it did not install (anything but "already current").
 pub fn run(
@@ -950,6 +984,12 @@ pub fn run(
         return r.failed("not_replaceable");
     }
     link_installed(s, state, &[&engine_bin, &hook_bin]);
+    // the install record (#1282): the plugin root this install serves, for the engine's role gate and Primary proof
+    if let Some(p) = plugin_root
+        && let Err(e) = record_installed_root(s, state, p)
+    {
+        r.rec("record_failed", &[("why", &e.to_string())]);
+    }
     if r.verbose {
         crate::util::say(&crate::util::retained_summary(s, state));
     }
@@ -1156,6 +1196,29 @@ pub fn platform_triple(s: &Settings, test: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_install_record_names_match_the_shipped_settings_and_the_engine() {
+        let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/defaults");
+        let s = Settings::load(&d);
+        assert_eq!(
+            s.text("updater.install_record_file"),
+            crate::builtin::INSTALL_RECORD_FILE
+        );
+        assert_eq!(
+            s.text("routine.state_file"),
+            crate::builtin::INSTALL_RECORD_FILE
+        );
+        assert_eq!(
+            crate::builtin::INSTALL_RECORD_FILE,
+            ah_core::bootstrap::INSTALL_FILE
+        );
+        assert_eq!(
+            crate::builtin::INSTALL_RECORD_ROOT_FIELD,
+            ah_core::bootstrap::INSTALL_ROOT_FIELD
+        );
+        assert_eq!(s.text("atomic.tmp_suffix"), ah_core::bootstrap::TMP_SUFFIX);
+    }
 
     #[test]
     fn restore_prepares_the_backup_before_replacing_a_live_binary() {

@@ -1032,6 +1032,14 @@ impl U<'_> {
         let status = self.update();
         if status == 0 && !self.o.dry && self.o.extract_to.is_none() {
             crate::install::link_installed(self.s, &self.dir, &[&self.bin, &self.hook_bin]);
+            // the install record (#1282), merged (a routine's version record stays): the plugin root the daemon loads, which is the
+            // installed live kit's plugin while the kit is live
+            let root = self.kit_plugin_root();
+            if !root.as_os_str().is_empty()
+                && let Err(e) = crate::install::record_installed_root(self.s, &self.dir, &root)
+            {
+                self.vsay(&self.m("routine.msg_record_failed", &[("why", &e.to_string())]));
+            }
         }
         status
     }

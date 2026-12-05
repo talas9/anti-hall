@@ -743,9 +743,21 @@ fn fail_open_markers_follow_the_shipped_template_and_empty_class() {
                  "why={reason} guard={check} id={request_id} class={command_class}"));
     let custom = env.script("custom-fo.sh",
         "cat >/dev/null\nprintf 'guard=command why=busy id=42\\n' >> \"$AH_ENGINE_FAIL_OPEN_FILE\"\n: > \"$AH_ENGINE_DONE_FILE\"\nexit 0");
-    let result = env.run("PreToolUse", br#"{"tool_name":"Bash","tool_input":{"command":"git status"}}"#, Some(&custom), &[]);
+    let result = env.run(
+        "PreToolUse",
+        br#"{"tool_name":"Bash","tool_input":{"command":"git status"}}"#,
+        Some(&custom),
+        &[],
+    );
     assert_eq!(result.code, 0);
-    assert!(env.log().contains("why=busy guard=command id=42 class=read"), "{} {} {}", env.log(), result.err, env.diag());
+    assert!(
+        env.log()
+            .contains("why=busy guard=command id=42 class=read"),
+        "{} {} {}",
+        env.log(),
+        result.err,
+        env.diag()
+    );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -1024,15 +1036,25 @@ fn a_late_wait_past_the_outer_bound_is_shortened_so_the_fallback_runs_inside_it(
     // 9000 ms asked in a 3000 ms bound: cut by 3000 - 400 (two graces) - 500 (the wall margin), never at the bound
     let (env, o) = run("late-cut", "9000");
     assert_eq!(o.code, 0, "{}", o.err);
-    assert!(!o.err.contains("time limit"), "the fallback ran, not the backstop: {}", o.err);
+    assert!(
+        !o.err.contains("time limit"),
+        "the fallback ran, not the backstop: {}",
+        o.err
+    );
     let wall = wall_of(&env);
     // the cut (the late wait, both kill graces) is logged before the 3000 ms bound; before #969 review it came at the bound or later
-    assert!(wall < 3000, "the late wait ends with room for the fallback: wall_ms={wall}");
+    assert!(
+        wall < 3000,
+        "the late wait ends with room for the fallback: wall_ms={wall}"
+    );
     // true negative: a 1200 ms late wait fits and is kept whole
     let (env, o) = run("late-fits", "1200");
     assert_eq!(o.code, 0, "{}", o.err);
     let wall = wall_of(&env);
-    assert!(wall >= 1200, "a late wait that fits is not shortened: wall_ms={wall}");
+    assert!(
+        wall >= 1200,
+        "a late wait that fits is not shortened: wall_ms={wall}"
+    );
 }
 
 /// `launcher.wall_soft_ms` is a per-event table: an event with an entry is judged against it, an event without one against the

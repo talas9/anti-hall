@@ -252,6 +252,120 @@ fn rollback_brings_back_the_previous_engine_and_thin_client() {
 
 /// `update --auto --dry-run` says what it decided; before, a switched-off automatic update printed nothing at all (exit 0), which
 /// read as "broken" next to `--channel stable --dry-run`. A real automatic run (the session start) stays silent.
+/// The install record in the scratch state directory (#1282), parsed.
+fn record(e: &Env) -> serde_json::Value {
+    std::fs::read_to_string(e.state.join("install.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn same(a: &str, b: &Path) -> bool {
+    std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok()
+}
+
+#[test]
+fn a_successful_update_records_the_plugin_root_and_keeps_the_rest_of_the_record() {
+    let (e, _, _, real) = setup("uh-record");
+    std::fs::write(
+        e.state.join("install.json"),
+        r#"{"source":"release","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let (tgz, sha) = archive(&e, &real);
+    // a dry run installs nothing and records nothing
+    let (code, out) = update(
+        &e,
+        &[
+            "--from",
+            tgz.to_str().unwrap(),
+            "--sha256",
+            &sha,
+            "--dry-run",
+        ],
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(record(&e)["plugin_root"].is_null(), "{out}");
+    let (code, out) = update(
+        &e,
+        &[
+            "--from",
+            tgz.to_str().unwrap(),
+            "--sha256",
+            &sha,
+            "--no-restart",
+        ],
+    );
+    assert_eq!(code, 0, "{out}");
+    let rec = record(&e);
+    assert!(
+        same(rec["plugin_root"].as_str().unwrap_or_default(), &e.root),
+        "{rec}\n{out}"
+    );
+    assert_eq!(
+        rec["source"], "release",
+        "merged: the routine's fields stay"
+    );
+    assert!(
+        !std::fs::read_dir(&e.state)
+            .unwrap()
+            .flatten()
+            .any(|f| f.file_name().to_string_lossy().contains("install.json.tmp"))
+    );
+}
+
+#[test]
+fn ah_hook_install_records_the_plugin_root_after_a_successful_install() {
+    let e = Env::new("ih-record");
+    let top = "ah-engine-v3.0.0-x86_64-unknown-linux-gnu";
+    let real = std::fs::read(env!("CARGO_BIN_EXE_ah-hook")).unwrap();
+    let (tgz, sha) = archive(&e, &real);
+    let rel = e.path("rel/ah-engine-v3.0.0");
+    std::fs::create_dir_all(&rel).unwrap();
+    std::fs::copy(&tgz, rel.join(format!("{top}.tar.gz"))).unwrap();
+    std::fs::write(
+        e.root.join("ah-engine.lock"),
+        format!(r#"{{"schema":1,"version":"3.0.0","assets":{{"{top}.tar.gz":"{sha}"}}}}"#),
+    )
+    .unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_ah-hook"))
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &e.home)
+        .env("AH_WRAPPER_TEST", "1")
+        .env("AH_BOOTSTRAP_UNAME_S", "Linux")
+        .env("AH_BOOTSTRAP_UNAME_M", "x86_64")
+        .env("AH_BOOTSTRAP_LIBC", "gnu")
+        .env(
+            "AH_ENGINE_RELEASE_BASE",
+            format!("file://{}", e.path("rel").display()),
+        )
+        .arg("--plugin-root")
+        .arg(&e.root)
+        .arg("install")
+        .output()
+        .unwrap();
+    let out = format!(
+        "{}{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr),
+        e.log()
+    );
+    assert_eq!(o.status.code(), Some(0), "{out}");
+    assert_eq!(
+        std::fs::read_to_string(e.state.join("bin/ah-engine")).unwrap(),
+        ENGINE,
+        "{out}"
+    );
+    assert!(
+        same(
+            record(&e)["plugin_root"].as_str().unwrap_or_default(),
+            &e.root
+        ),
+        "{out}"
+    );
+}
+
 #[test]
 fn a_dry_automatic_update_names_its_decision_and_a_real_one_stays_silent() {
     let (e, _engine, _hook, _real) = setup("uh-auto-off");
@@ -862,6 +976,12 @@ fn live_release_drops_old_files_and_preserves_owner_edits() {
         );
         assert_eq!(code, 0, "{out}");
         assert!(!actual.join("engine/logic/lib/dropped-again.js").exists());
+        // the live kit's path (#1282): the record names the plugin the daemon loads while the kit is live
+        assert!(
+            same(record(&e)["plugin_root"].as_str().unwrap_or_default(), &old),
+            "{}",
+            record(&e)
+        );
     }
 }
 

@@ -1919,11 +1919,7 @@ fn plugin_root(args: &[String], env_names: &[String]) -> Option<PathBuf> {
         .map(canonical)
 }
 
-fn has_defaults_index(root: &Path) -> bool {
-    root.join(builtin::CFG_REL_DIR)
-        .join(builtin::CFG_MARKER_FILE)
-        .is_file()
-}
+use crate::install::has_defaults_index;
 
 /// The plugin root the install record names, for a hook run with no plugin root of its own (no flag, no host variable, and the
 /// binary not inside a plugin): the same fallback the engine uses, so the shipped settings are read instead of the built-in copy.

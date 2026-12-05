@@ -6,6 +6,7 @@ version = 4
 name = "ah-core"
 version = "0.0.0"
 dependencies = [
+ "ah-installrec",
  "ah-loadscale",
  "ah-shellwords",
  "arc-swap",
@@ -27,6 +28,7 @@ name = "ah-hook"
 version = "0.3.1"
 dependencies = [
  "ah-core",
+ "ah-installrec",
  "ah-loadscale",
  "ah-shellwords",
  "libc",
@@ -34,6 +36,13 @@ dependencies = [
  "serde_json",
  "sha2",
  "toml",
+]
+
+[[package]]
+name = "ah-installrec"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
