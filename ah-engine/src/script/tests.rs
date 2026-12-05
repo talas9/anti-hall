@@ -4145,6 +4145,138 @@ mod claim_evidence_guard {
         assert!(held("ce-nc-13", "/nonexistent-dir-for-ce", &[("git push", "ok", false), ("git status", ok_main, false)]));
     }
 
+    /// Review round 3 of #1279: the allowlist design. Every directory form the parser does not read literally is held, a status call may
+    /// hold only the push and plain statuses, redirections after the push do not break the branch, and tag pushes get their own message.
+    #[test]
+    fn the_no_ci_path_is_an_allowlist_unresolved_directories_and_spoofed_status_calls_stay_held() {
+        let reply = "Done, it is all in.";
+        let mk = |calls: &[(&str, &str)]| {
+            let mut v = vec![json!({"type": "user", "message": {"role": "user", "content": "go"}})];
+            for (i, (c, out)) in calls.iter().enumerate() {
+                v.push(assistant(&format!("a{i}"), "", &[c]));
+                v.push(json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": format!("ua{i}0"), "content": out}]}}));
+            }
+            v.push(assistant("z", reply, &[]));
+            v
+        };
+        let repo = |tag: &str, workflow: bool| {
+            let r = home(tag);
+            std::fs::create_dir_all(format!("{r}/.git")).unwrap();
+            std::fs::create_dir_all(format!("{r}/sub/.git")).unwrap();
+            if workflow {
+                std::fs::create_dir_all(format!("{r}/.github/workflows")).unwrap();
+                std::fs::write(format!("{r}/.github/workflows/ci.yml"), "on: push\n").unwrap();
+            }
+            r
+        };
+        let nowf = repo("ce-al-nowf", false);
+        let ci = repo("ce-al-ci", true);
+        let ok_feat = "On branch feat\nYour branch is up to date with 'origin/feat'.\n";
+        let held = |tag: &str, cwd: &str, calls: &[(&str, &str)]| blocked(&stop(tag, &mk(calls), reply, &[], json!({"cwd": cwd})).0).is_some();
+        let pass = |tag: &str, cwd: &str, calls: &[(&str, &str)]| stop(tag, &mk(calls), reply, &[], json!({"cwd": cwd})).0 == ALLOW;
+        // P1: every directory form the parser does not read literally is unresolved (strict), though the session cwd has no CI
+        let push_forms = [
+            format!("cd {ci}; git push origin feat"),
+            format!("cd {ci}\ngit push origin feat"),
+            format!("(cd {ci} && git push origin feat)"),
+            format!("pushd {ci} && git push origin feat"),
+            format!("GIT_DIR={ci}/.git git push origin feat"),
+            format!("git --git-dir={ci}/.git push origin feat"),
+            format!("git --work-tree={ci} push origin feat"),
+            format!("git -C \"{ci} x\" push origin feat"),
+            format!("cd {ci} && cd sub && git push origin feat"),
+            format!("git -c core.x=y -C {ci} push origin feat"),
+            format!("git -C {ci} -C sub push origin feat"),
+        ];
+        for (n, f) in push_forms.iter().enumerate() {
+            assert!(held(&format!("ce-al-p{n}"), &nowf, &[(f, "ok"), ("git status", ok_feat)]), "{f}");
+        }
+        // a literal directory still resolves: the leading cd, -C, relative -C against the cwd, -C against a cd
+        assert!(held("ce-al-l0", &nowf, &[(&format!("cd {ci} && git push origin feat"), "ok"), ("git status", ok_feat)]), "cd into a CI repo: strict");
+        assert!(pass("ce-al-l1", &ci, &[(&format!("cd {nowf} && git push origin feat"), "ok"), (&format!("git -C {nowf} status"), ok_feat)]));
+        assert!(pass("ce-al-l2", &nowf, &[("git -C sub push origin feat", "ok"), ("git -C sub status", ok_feat)]), "relative -C sub");
+        assert!(held("ce-al-l3", &nowf, &[("git -C sub push origin feat", "ok"), ("git status", ok_feat)]), "status of the parent repo, push of the sub repo");
+        assert!(
+            held("ce-al-l4", &ci, &[(&format!("cd {nowf} && git -C sub push origin feat"), "ok"), (&format!("cd {nowf} && git -C sub status"), ok_feat)]),
+            "a cd and a -C name two directories"
+        );
+        // `..`, `~` and `$VAR` are strict, in a -C and in a cd; two named directories are strict
+        for (n, d) in ["../x", "~/x", "$HOME/x", "$(pwd)", "`pwd`", "sub/../sub"].iter().enumerate() {
+            assert!(
+                held(&format!("ce-al-d{n}"), &nowf, &[(&format!("git -C {d} push origin feat"), "ok"), (&format!("git -C {d} status"), ok_feat)]),
+                "-C {d}"
+            );
+            assert!(held(&format!("ce-al-e{n}"), &nowf, &[(&format!("cd {d} && git push origin feat"), "ok"), ("git status", ok_feat)]), "cd {d}");
+        }
+        assert!(held("ce-al-two", &nowf, &[(&format!("cd {nowf} && git -C {nowf} push origin feat"), "ok"), ("git status", ok_feat)]), "two named directories");
+        // P2: the call that supplies the evidence holds only the push and plain statuses
+        let spoofs = [
+            "cat /tmp/status.txt && git status",
+            "git log --format='Your branch is up to date with x' && git status",
+            "git status || true",
+            "git status && ls",
+            "git status > /tmp/s",
+            "git status 2>&1",
+            "git status\ngit status",
+            "git status; git status",
+            "git status | cat",
+            "git status && echo $(git status)",
+            "git status && `echo x`",
+            "git status &",
+            "git -c core.x=y status",
+            "git status src",
+        ];
+        for (n, c) in spoofs.iter().enumerate() {
+            assert!(held(&format!("ce-al-s{n}"), &nowf, &[("git push origin feat", "ok"), (c, ok_feat)]), "{c}");
+        }
+        let combined = "git push origin feat && git status";
+        assert!(pass("ce-al-c0", &nowf, &[(combined, &format!("ok\n{ok_feat}"))]), "push && status in one call");
+        assert!(held("ce-al-c1", &nowf, &[("git push origin feat && cat x && git status", &format!("ok\n{ok_feat}"))]), "a foreign segment between");
+        assert!(
+            held("ce-al-c2", &nowf, &[("git commit -m x && git push origin feat && git status", &format!("ok\n{ok_feat}"))]),
+            "a commit in the evidence call"
+        );
+        assert!(pass("ce-al-c3", &nowf, &[("git push origin feat", "ok"), ("git status -sb", "## feat...origin/feat\n")]));
+        assert!(pass("ce-al-c4", &nowf, &[("git push origin feat", "ok"), ("git status --porcelain=v1 --branch", "## feat...origin/feat\n")]));
+        // P3: redirections after the push are not the branch
+        assert!(pass("ce-al-r0", &nowf, &[("git push origin feat 2>&1", "ok"), ("git status", ok_feat)]), "2>&1");
+        assert!(pass("ce-al-r1", &nowf, &[("git push origin feat > /tmp/push.log", "ok"), ("git status", ok_feat)]), "> file");
+        assert!(pass("ce-al-r2", &nowf, &[("git push origin feat >> /tmp/push.log 2>&1", "ok"), ("git status", ok_feat)]), ">> file 2>&1");
+        assert!(
+            held("ce-al-r3", &nowf, &[("git push origin feat 2>&1", "ok"), ("git status", "On branch main\nYour branch is up to date with 'origin/main'.\n")]),
+            "wrong branch still held"
+        );
+        // P4: refspec forms
+        assert!(pass("ce-al-f0", &nowf, &[("git push origin refs/heads/feat", "ok"), ("git status", ok_feat)]), "refs/heads/feat");
+        assert!(pass("ce-al-f1", &nowf, &[("git push origin HEAD:refs/heads/feat", "ok"), ("git status", ok_feat)]), "HEAD:refs/heads/feat");
+        assert!(pass("ce-al-f2", &nowf, &[("git push origin +feat:feat", "ok"), ("git status", ok_feat)]), "+feat:feat");
+        assert!(pass("ce-al-f3", &nowf, &[("git push -u origin feat", "ok"), ("git status", ok_feat)]), "-u");
+        // a -c (lower case) is not -C
+        assert!(held("ce-al-k0", &nowf, &[("git -c sub push origin feat", "ok"), ("git -c sub status", ok_feat)]), "-c is another option");
+        // an output with no in-sync line proves nothing
+        assert!(held("ce-al-u0", &nowf, &[("git push origin feat", "ok"), ("git status", "On branch feat\nnothing to commit\n")]), "no in-sync line");
+        // a tag push: held with its own message, never backed by a status
+        // the hold text may sit in the block-details file the reason points to: read both
+        let text_of = |v: &(Option<Option<Verdict>>, String)| {
+            let out = blocked(&v.0).unwrap_or_else(|| panic!("held: {v:?}"));
+            format!("{out}{}", std::fs::read_to_string(format!("{}/.anti-hall/block-details/claim-evidence-guard-session.md", v.1)).unwrap_or_default())
+        };
+        let tagged = |name: &str, cmd: &str| text_of(&stop(name, &mk(&[(cmd, "ok"), ("git status", ok_feat)]), reply, &[], json!({"cwd": nowf})));
+        for (n, c) in ["git push --tags", "git push origin refs/tags/v1", "git push origin tag v1", "git push origin feat --tags"].iter().enumerate() {
+            let msg = tagged(&format!("ce-al-t{n}"), c);
+            assert!(msg.contains("does not apply to tag pushes"), "{c}: {msg}");
+        }
+        let wrong = stop(
+            "ce-al-t9",
+            &mk(&[("git push origin feat", "ok"), ("git status", "On branch main\nYour branch is up to date with 'origin/main'.\n")]),
+            reply,
+            &[],
+            json!({"cwd": nowf}),
+        );
+        let plain = text_of(&wrong);
+        assert!(!plain.contains("tag pushes"), "{plain}");
+    }
+
     /// GH #1276 item 3: `gcloud run services describe` of this turn backs a deployed / live claim.
     #[test]
     fn a_gcloud_describe_of_this_turn_backs_a_deployed_claim_and_an_unrelated_command_does_not() {

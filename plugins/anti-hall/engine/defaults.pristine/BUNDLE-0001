@@ -627,7 +627,7 @@ value = [
 ]
 |AH-END
 |AH-ENTRY-0
-claim_evidence.toml	52968	074c2e4031aa061ed176e810460f70d739fd9a70aff283b0d12ebd1f6e76306c
+claim_evidence.toml	55719	e8513e979f2bfac651d68eb30705e27fb3261b883950187971899dfe095604be
 # Claim-evidence guard (GH #313, part of #307), Stop, Claude, engine-only (no Node twin). One check, two rules, each with its own switch:
 #   1. claim needs evidence: a reply that asserts a completed check or outcome ("tests pass", "verified", "deployed", "is fixed") must be
 #      backed by a tool call of THIS turn that could have produced it; a bare assertion is held once.
@@ -1108,8 +1108,8 @@ value = [
 ]
 
 [claim_evidence.push_res]
-doc = "Commands that publish work: matched against each command run this turn (Rust syntax). A hit starts rule 2's clock."
-value = ['\bgit\s+(?:-C\s+\S+\s+)?push\b', '\bgh\s+pr\s+create\b']
+doc = "Commands that publish work: matched against each command run this turn (Rust syntax), with any options before the subcommand (a -C dir, --git-dir, -c k=v). A hit starts rule 2's clock."
+value = ['\bgit\s+(?:(?:-[Cc]|--git-dir|--work-tree|--namespace|--config-env|--exec-path|--super-prefix)\s+(?:"[^"]*"|\x27[^\x27]*\x27|\S+)\s+|-\S*\s+)*push\b', '\bgh\s+pr\s+create\b']
 
 [claim_evidence.state_res]
 doc = "Commands that look at CI or the merge state: matched against the commands run AFTER the last push of the turn. Any hit satisfies rule 2."
@@ -1121,13 +1121,53 @@ value = [
   '\bgit\s+(?:ls-remote|fetch)\b',
 ]
 
-[claim_evidence.state_res_no_ci]
-doc = "Commands that count as the look at a push of rule 2 in a repo with no CI (GH #1276: no GitHub Actions workflow file under claim_evidence.workflows_dir; other CI systems are not detected, so the strict check applies to them only through claim_evidence.state_res). Each must START a command segment (the call's start, or after `&&`), be the status of the same repo as the push, come after the push, and carry its own in-sync output (claim_evidence.in_sync_res; claim_evidence.not_in_sync_res vetoes). 'git ls-remote' is already a look in claim_evidence.state_res. Script regular expressions, case-insensitive."
-value = ['(?:^|&&)\s*git\s+(?:-C\s+\S+\s+)?status\b']
+[claim_evidence.status_seg_re]
+doc = "A `&&` segment that is a plain status look at a no-CI push (GH #1276): `git [-C <dir>] status` with only flags after it (no path, no other word). The `-C` is case-sensitive (`-c` is another option). 'git ls-remote' is already a look in claim_evidence.state_res. Script regular expression, case-sensitive. Every segment of the call that supplies the evidence must be this, the push itself or a leading literal cd; the status must come after the push, name the pushed repo, and carry its own in-sync output (claim_evidence.in_sync_res; claim_evidence.not_in_sync_res vetoes)."
+value = '^\s*git\s+(?:(?-i:-C)\s+\S+\s+)?status(?:\s+-{1,2}[A-Za-z][A-Za-z0-9=_.-]*)*\s*$'
 
 [claim_evidence.no_ci_reject_res]
-doc = "A call that holds any of these cannot be a plain status look: its output could be faked or piped (echo, printf, `;`, `|`). Script regular expressions, case-insensitive."
-value = ['\b(?:echo|printf)\b', ';', '\|']
+doc = "A call that holds any of these cannot supply the evidence of a no-CI push: its output could be faked, piped or redirected, or its segments are not the plain `&&` chain the allowlist reads (a newline, `;`, `|` and `||`, a redirection, a background `&`, `$(` or a backtick). Script regular expressions."
+value = ['\n', ';', '\|', '[<>]', '(?:^|[^&])&(?:[^&]|$)', '\$\(', '`']
+
+[claim_evidence.git_seg_re]
+doc = "The shape of a git push or status segment whose directory can be read: `git`, at most one `-C <dir>` (case-sensitive), then `push` or `status`. Any other option before the subcommand (--git-dir, --work-tree, -c, a second -C), or a quoted path with spaces, does not match, so the directory is unresolved. Script regular expression."
+value = '^\s*git\s+(?:(?-i:-C)\s+\S+\s+)?(?:push|status)(?:\s|$)'
+
+[claim_evidence.other_push_seg_re]
+doc = "A non-git push segment whose directory is the session or cd directory: `gh pr create`. Script regular expression."
+value = '^\s*gh\s+pr\s+create(?:\s|$)'
+
+[claim_evidence.cd_seg_re]
+doc = "A leading `&&` segment that is one plain `cd <dir>` (one word after cd: no option, no second word). A cd/pushd/popd word anywhere else in the call leaves the directory unresolved (git.push_cd_word_re finds them, git.push_cd_literal_re reads the target). Script regular expression."
+value = '^\s*cd\s+\S+\s*$'
+
+[claim_evidence.repo_env_re]
+doc = "Template of the regular expression (JavaScript syntax) that finds an assignment of an environment variable that moves the repository (git.push_repo_env_names), anywhere in a call; {name} is the variable name. A hit leaves the directory unresolved."
+value = '\b{name}\s*='
+
+[claim_evidence.seg_sep]
+doc = "The separator of the segments the no-CI allowlist reads."
+value = "&&"
+
+[claim_evidence.dir_opt]
+doc = "The git option that names the directory a segment runs in (case-sensitive). The other repo-moving options (git.push_repo_opts) leave the directory unresolved."
+value = "-C"
+
+[claim_evidence.redirect_word_re]
+doc = "A word of a push command that is a redirection (`2>&1`, `>`, `>>`, `2>`, `<`, `&>`): dropped before the branch is read. Script regular expression."
+value = '^(?:\d*>>?|\d*<|&>>?)'
+
+[claim_evidence.redirect_bare_re]
+doc = "A redirection word with no target of its own (`>`, `2>>`): the next word is its target and is dropped too. Script regular expression."
+value = '^(?:\d*>>?|\d*<|&>>?)$'
+
+[claim_evidence.tag_push_re]
+doc = "A word of a push command that makes it a tag push (`--tags`, the word `tag`, a `refs/tags/` refspec): the no-CI status path does not apply to it (claim_evidence.msg_pushed_tag_instead). Script regular expression."
+value = '^(?:--tags|tag|\+?(?:[^:\s]*:)?refs/tags/\S*)$'
+
+[claim_evidence.branch_ref_prefix]
+doc = "The prefix of a full branch refspec, removed before the pushed branch is compared with the status output."
+value = "refs/heads/"
 
 [claim_evidence.in_sync_res]
 doc = "Output of a no-CI repo's status look that says the branch is in sync with its upstream: the long form's own line ('Your branch is up to date with ...') or the short form's branch line with an upstream and no ahead/behind bracket ('## main...origin/main'). Script regular expressions, matched with claim_evidence.in_sync_flags."
@@ -1138,8 +1178,8 @@ doc = "The regex flags claim_evidence.in_sync_res is matched with: i (case-insen
 value = "im"
 
 [claim_evidence.not_in_sync_res]
-doc = "Output that vetoes claim_evidence.in_sync_res: the branch is ahead of, behind or diverged from its upstream (a failed push), or has no upstream. Script regular expressions, case-insensitive."
-value = ['\bahead\b', '\bbehind\b', '\bdiverged\b', 'no upstream']
+doc = "Output that vetoes claim_evidence.in_sync_res: the branch is ahead of, behind or diverged from its upstream (a failed push). Script regular expressions, case-insensitive."
+value = ['\bahead\b', '\bbehind\b', '\bdiverged\b']
 
 [claim_evidence.status_branch_res]
 doc = "How the branch is read from a status output: each row finds a line (re, multi-line) and `strip` removes the words around the branch name. The branch must equal the one the push named (when it named one)."
@@ -1149,13 +1189,9 @@ value = [{ re = '^On branch \S+', strip = '^On branch\s+' }, { re = '^##\s+\S+?\
 doc = "Where the words of a push command end (the first match; the rest of the call is another command). Script regular expression."
 value = '&&|;|\||\n'
 
-[claim_evidence.dir_res]
-doc = "How a command names the directory it runs in: each row finds the phrase (re) and `token` is the index of the directory among its whitespace-separated words. `git -C <dir>` and a leading `cd <dir> &&`; a command that matches two rows, or none (then the session cwd is used), is read accordingly."
-value = [{ re = '\bgit\s+-C\s+\S+', token = 2 }, { re = '^\s*cd\s+\S+\s*&&', token = 1 }]
-
 [claim_evidence.dir_unresolved_chars]
 doc = "Characters that make a named directory unresolvable (a variable, a command substitution, a home shortcut, a glob): the strict check then applies."
-value = "$`~*?{"
+value = "$`~*?{[\\!"
 
 [claim_evidence.dir_quote_chars]
 doc = "Quote characters stripped from the ends of a named directory."
@@ -1199,6 +1235,10 @@ value = "pushed this turn, then called done, but CI and merge state were never c
 [claim_evidence.msg_pushed_instead]
 doc = "Rule 2 advice."
 value = "check the run (gh run list, gh pr checks), or report it as pushed, not done."
+
+[claim_evidence.msg_pushed_tag_instead]
+doc = "Rule 2 advice when the last push was a tag push: the no-CI status path (claim_evidence.status_seg_re) does not apply to it."
+value = "the no-CI status path does not apply to tag pushes; check the run (gh run list), look at the remote tag (git ls-remote --tags), or report it as pushed, not done."
 
 [claim_evidence.sw_mask_table_header]
 doc = "Mask genuine table-header labels. Switch guards.claimEvidenceMaskTableHeader (default on): the header row of a markdown table is not scanned for claims, because it only labels the columns (a column named Verified or Merged is not a statement). The body rows are still scanned. Off scans the header like any other line."
