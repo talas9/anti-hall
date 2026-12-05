@@ -831,6 +831,8 @@ pub fn phases_json(t: &crate::telemetry::Telemetry) -> serde_json::Value {
 thread_local! {
     /// The socket peer of the request this thread is serving ([`serve_conn`] sets it, the request parse takes it).
     static REQUEST_PEER: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    /// The start time of [`REQUEST_PEER`], read when the request was accepted (a later read of a reused pid names another process).
+    static REQUEST_PEER_START: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     /// #969: this worker's slot of [`Shared::busy_peer`] (set by [`worker`]).
     static PEER_SLOT: std::cell::RefCell<Option<Arc<AtomicU64>>> = const { std::cell::RefCell::new(None) };
 }
@@ -921,7 +923,9 @@ pub fn handle_request_with(req: &[u8], sh: &Shared, cfg: &crate::cfgstore::Snaps
     }
     if ctl.is_some() && verb == defaults::text("primary_proof.ctl_verb") {
         // the lineage Primary proof (#1141): the caller is the socket peer, never something the request says
-        let answer = crate::primproof::ctl_answer(args, REQUEST_PEER.with(std::cell::Cell::get));
+        // the peer as it was when the request was accepted: its pid and start time (a pid reused since names another process)
+        let peer = REQUEST_PEER.with(std::cell::Cell::get).zip(REQUEST_PEER_START.with(std::cell::Cell::get));
+        let answer = crate::primproof::ctl_answer(args, peer);
         return (Reply::Ok(answer.into()), After::Continue);
     }
     match ctl.map(|_| verb) {
@@ -1815,6 +1819,7 @@ fn serve_conn(mut s: UnixStream, sh: &Shared, wait: Duration, in_flight: u64) ->
     let acked_at = Instant::now();
     let peer = crate::limits::peer_pid(&s);
     REQUEST_PEER.with(|c| c.set(peer));
+    REQUEST_PEER_START.with(|c| c.set(peer.and_then(crate::procid::start)));
     PEER_SLOT.with(|p| {
         if let Some(slot) = p.borrow().as_ref() {
             slot.store(u64::from(peer.unwrap_or(0)), SeqCst);

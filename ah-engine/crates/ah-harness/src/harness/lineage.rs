@@ -38,6 +38,8 @@ pub trait View {
     fn pids(&self) -> Option<Vec<u32>>;
     /// How `pid` was launched (exec path, every argument, which of `env_names` its spawn environment holds), from one read.
     fn launch(&self, pid: u32, env_names: &[String]) -> Option<Launch>;
+    /// A long scan made progress (the live view beats the daemon worker's watchdog).
+    fn beat(&self) {}
 }
 
 /// The kernel's process table.
@@ -58,6 +60,9 @@ impl View for Live {
     }
     fn launch(&self, pid: u32, env_names: &[String]) -> Option<Launch> {
         ah_core::procid::launch(pid, env_names)
+    }
+    fn beat(&self) {
+        ah_core::deadline::beat();
     }
 }
 
@@ -316,14 +321,20 @@ pub fn prove(view: &dyn View, start: u32, role: &Role) -> Result<Proof, Refusal>
 }
 
 /// Whether another provider spawned by a signed host carries `session`. A provider whose parent is not a signed host (the agent
-/// harness's own helper child carries the same session) is not a second session holder.
+/// harness's own helper child carries the same session) is not a second session holder; one that carries it but cannot be read is
+/// counted as one (unknown is not unique).
 fn shared(view: &dyn View, found: &Chain, chain: &ProofChain, sid_env: &str, session: &str) -> Result<bool, Refusal> {
     let pids = view.pids().ok_or(Refusal::SessionShared)?;
-    for q in pids.into_iter().filter(|q| *q != found.provider.0) {
+    let every = (crate::defaults::num("primary_proof.scan_beat_every") as usize).max(1);
+    for (i, q) in pids.into_iter().filter(|q| *q != found.provider.0).enumerate() {
+        if i % every == 0 {
+            view.beat();
+        }
         if view.spawn_env(q, sid_env).as_deref() != Some(session) {
             continue;
         }
-        let Some(probe) = view.probe(q) else { continue };
+        // a process carrying the session that cannot be read: it cannot be shown NOT to be a second holder (fail closed)
+        let Some(probe) = view.probe(q) else { return Ok(true) };
         if !signed(&probe, &chain.provider) {
             continue;
         }

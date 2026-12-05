@@ -28,6 +28,10 @@ struct Table {
     /// pid -> (ppid, start) answered from the second read on (a generation replaced while it was probed).
     swapped: HashMap<u32, (u32, u64)>,
     reads: std::cell::RefCell<HashMap<u32, u32>>,
+    /// pids whose probe is unreadable.
+    unreadable: Vec<u32>,
+    /// How many times a scan beat.
+    beats: std::cell::Cell<u32>,
 }
 
 impl Table {
@@ -53,6 +57,9 @@ impl View for Table {
         self.procs.get(&pid).map(|p| Hop { ppid: p.ppid, start: p.start })
     }
     fn probe(&self, pid: u32) -> Option<Probe> {
+        if self.unreadable.contains(&pid) {
+            return None;
+        }
         let p = self.procs.get(&pid)?;
         Some(Probe {
             path: Some(p.path.clone()),
@@ -69,6 +76,9 @@ impl View for Table {
         let mut v: Vec<u32> = self.procs.keys().copied().collect();
         v.sort_unstable();
         Some(v)
+    }
+    fn beat(&self) {
+        self.beats.set(self.beats.get() + 1);
     }
     fn launch(&self, pid: u32, env_names: &[String]) -> Option<Launch> {
         let p = self.procs.get(&pid)?;
@@ -606,4 +616,20 @@ fn an_untrusted_harness_edit_never_switches_the_proof_or_the_lock_off() {
     safety::trust(h).unwrap();
     assert!(!safety::guarded_role(h).owner_agent_lock && !safety::guarded_active(h));
     std::fs::remove_dir_all(&scratch).ok();
+}
+
+/// P3: a process carrying the session whose probe cannot be read fails uniqueness (unknown is not unique), and the scan beats the
+/// watchdog as it goes.
+#[test]
+fn an_unreadable_process_carrying_the_session_fails_uniqueness_and_the_scan_beats() {
+    init();
+    let mut t = primary();
+    t.add(9000, 2116, 250, "/x/unknown", None).env = vec![("SID", S)];
+    t.unreadable = vec![9000];
+    assert_eq!(prove(&t, 70000, &role()), Err(Refusal::SessionShared));
+    let t = primary();
+    let n = t.procs.len() as u32;
+    assert!(prove(&t, 70000, &role()).is_ok());
+    let every = crate::defaults::num("primary_proof.scan_beat_every") as u32;
+    assert!(t.beats.get() >= 1 && t.beats.get() <= n.div_ceil(every), "beats {} for {n} processes", t.beats.get());
 }

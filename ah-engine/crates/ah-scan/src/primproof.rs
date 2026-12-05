@@ -95,7 +95,7 @@ pub type HarnessRows<'a> = dyn Fn(&ah_harness::harness::Harness, &str, Option<&s
 /// The pure core of the daemon's answer: prove `peer` under `harness` of `reg` over `view`, check its checkout with `rows` (a read
 /// op's rows, see [`lineage::root_holds`]) and bind it in `book` (`alive` says whether a provider generation still runs).
 pub fn answer_with(
-    peer: Option<u32>,
+    peer: Option<Generation>,
     harness: &str,
     reg: &Registry,
     view: &dyn View,
@@ -104,8 +104,12 @@ pub fn answer_with(
     alive: &dyn Fn(Generation) -> bool,
 ) -> Result<(lineage::Proof, Bind), Why> {
     let h = reg.get(harness).filter(|h| safety::trusted(h)).ok_or(Why::Harness)?;
-    let peer = peer.filter(|p| *p > 1).ok_or(Why::NoPeer)?;
+    let (peer, accepted) = peer.filter(|p| p.0 > 1).ok_or(Why::NoPeer)?;
+    // the sender is the process the daemon accepted the request from (its start time then), not a later owner of a reused pid
     let before = view.hop(peer).ok_or(Why::Proof(Refusal::Unknown))?;
+    if before.start != accepted {
+        return Err(Why::Proof(Refusal::Reused));
+    }
     let proof = lineage::prove(view, peer, &h.file.role).map_err(Why::Proof)?;
     let root = h.file.role.proof_root.as_ref().ok_or(Why::Proof(Refusal::Inactive))?;
     lineage::root_check(root, &proof.session, &|op, id| rows(h, op, id)).map_err(Why::Root)?;
@@ -113,15 +117,16 @@ pub fn answer_with(
         return Err(Why::HostPid);
     }
     // the sender is the same process at the end as at the start (it waits for this answer; a changed generation is a reused pid)
-    if view.hop(peer).map(|h| h.start) != Some(before.start) {
+    if view.hop(peer).map(|h| h.start) != Some(accepted) {
         return Err(Why::Proof(Refusal::Reused));
     }
     let bind = book.bind(harness, &proof.session, proof.chain.provider, alive)?;
     Ok((proof, bind))
 }
 
-/// The daemon's answer to [`ctl_request`]'s body for the socket peer `peer`: `primary_proof.reply_ok` or `primary_proof.reply_no`.
-pub fn ctl_answer(body: &str, peer: Option<u32>) -> &'static str {
+/// The daemon's answer to [`ctl_request`]'s body for the socket peer `peer` (its pid and its start time when the request was
+/// accepted): `primary_proof.reply_ok` or `primary_proof.reply_no`.
+pub fn ctl_answer(body: &str, peer: Option<Generation>) -> &'static str {
     let v: serde_json::Value = serde_json::from_str(body.trim()).unwrap_or_default();
     let harness = v.get("harness").and_then(serde_json::Value::as_str).unwrap_or_default();
     let reg = ah_harness::harness::load::current_readonly();
@@ -255,29 +260,31 @@ mod tests {
         let (reg, t) = (registry(), table());
         let mut book = Book::default();
         let alive = |_: Generation| true;
-        let (proof, bind) = answer_with(Some(90), "orca", &reg, &t, &rows, &mut book, &alive).unwrap();
+        let (proof, bind) = answer_with(Some((90, 90)), "orca", &reg, &t, &rows, &mut book, &alive).unwrap();
         assert_eq!((proof.session.as_str(), proof.chain.provider, bind), ("main", (20, 20), Bind::Bound));
-        assert_eq!(answer_with(Some(90), "orca", &reg, &t, &rows, &mut book, &alive).unwrap().1, Bind::Same);
-        assert_eq!(answer_with(Some(95), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Root(RootFail::NotMain), "a workspace chat is no Primary");
+        assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &t, &rows, &mut book, &alive).unwrap().1, Bind::Same);
+        assert_eq!(answer_with(Some((95, 95)), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Root(RootFail::NotMain), "a workspace chat is no Primary");
         // P1-1(a): a FINISHED main-checkout session carried by a provider (a fake host spawned the signed provider with its id)
         let mut done = table();
         done.0.insert(60, (10, 60, Some(PROVIDER), Some("done")));
         done.0.insert(61, (60, 61, Some(CLAUDE), None));
         done.0.insert(96, (61, 96, None, None));
-        assert_eq!(answer_with(Some(96), "orca", &reg, &done, &rows, &mut book, &alive).unwrap_err(), Why::Root(RootFail::NotLive));
+        assert_eq!(answer_with(Some((96, 96)), "orca", &reg, &done, &rows, &mut book, &alive).unwrap_err(), Why::Root(RootFail::NotLive));
         // P1-1(c): a host the app does not report (a fake host launched beside the real one, here the real one is 11), or no answer
         let other = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| match op {
             "proof.daemon" => Some(vec![serde_json::json!({ "pid": 11 })]),
             _ => rows(h, op, id),
         };
-        assert_eq!(answer_with(Some(90), "orca", &reg, &t, &other, &mut book, &alive).unwrap_err(), Why::HostPid);
+        assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &t, &other, &mut book, &alive).unwrap_err(), Why::HostPid);
         let silent = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| if op.starts_with("proof.d") { None } else { rows(h, op, id) };
-        assert_eq!(answer_with(Some(90), "orca", &reg, &t, &silent, &mut book, &alive).unwrap_err(), Why::HostPid, "the app could not say");
+        assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &t, &silent, &mut book, &alive).unwrap_err(), Why::HostPid, "the app could not say");
+        // P3: the peer is the generation accepted: a pid reused since the request was accepted is another process
+        assert_eq!(answer_with(Some((90, 89)), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Proof(Refusal::Reused));
         assert_eq!(answer_with(None, "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::NoPeer);
-        assert_eq!(answer_with(Some(1), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::NoPeer);
-        assert_eq!(answer_with(Some(90), "devswarm", &reg, &t, &rows, &mut book, &alive).unwrap_err().label(), "inactive");
-        assert_eq!(answer_with(Some(90), "nope", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Harness);
-        assert_eq!(answer_with(Some(90), "orca", &reg, &t, &|_, _, _| None, &mut book, &alive).unwrap_err(), Why::Root(RootFail::Unknown), "the host could not say");
+        assert_eq!(answer_with(Some((1, 1)), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::NoPeer);
+        assert_eq!(answer_with(Some((90, 90)), "devswarm", &reg, &t, &rows, &mut book, &alive).unwrap_err().label(), "inactive");
+        assert_eq!(answer_with(Some((90, 90)), "nope", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Harness);
+        assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &t, &|_, _, _| None, &mut book, &alive).unwrap_err(), Why::Root(RootFail::Unknown), "the host could not say");
         // the session's provider was replaced while the bound one still runs (a daemon-held binding outlives the proof)
         let mut moved = table();
         moved.0.insert(20, (10, 20, Some(PROVIDER), Some("old")));
@@ -286,9 +293,9 @@ mod tests {
         moved.0.insert(30, (21, 52, None, None));
         moved.0.insert(90, (30, 53, None, None));
         moved.0.remove(&22);
-        assert_eq!(answer_with(Some(90), "orca", &reg, &moved, &rows, &mut book, &alive).unwrap_err(), Why::Bound);
+        assert_eq!(answer_with(Some((90, 53)), "orca", &reg, &moved, &rows, &mut book, &alive).unwrap_err(), Why::Bound);
         let ended = |g: Generation| g != (20, 20);
-        assert_eq!(answer_with(Some(90), "orca", &reg, &moved, &rows, &mut book, &ended).unwrap().1, Bind::Rebound);
+        assert_eq!(answer_with(Some((90, 53)), "orca", &reg, &moved, &rows, &mut book, &ended).unwrap().1, Bind::Rebound);
     }
 
     #[test]

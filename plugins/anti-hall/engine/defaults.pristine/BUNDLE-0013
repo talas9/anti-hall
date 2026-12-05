@@ -1246,7 +1246,7 @@ doc = "PreToolUse prefilter outcomes (#969 R1, defaults/prefilter.toml), by chec
 value = { kind = "counter", unit = "calls", labels = ["check", "outcome"] }
 |AH-END
 |AH-ENTRY-0
-primary_proof.toml	3207	2423787c3664a3dc2e1504612ecec83a03b0289b81a1eebc9d884e935e9d5023
+primary_proof.toml	3757	731552e37a8ce79590588da12cca2073b0a5a4cd11012bcda62ac117d906a897
 # Process-based Primary proof (#1141): engine-wide values. The per-host chain (which signed processes form a host's session, the
 # session variable, the verbs a proven Primary may run) lives in that host's harness file, `[role]` (harness/orca.toml).
 # Mechanism: ah-engine crates/ah-harness/src/harness/lineage.rs (the proof), crates/ah-scan/src/primproof.rs (the daemon binding).
@@ -1263,6 +1263,18 @@ value = 1
 doc = "Extra slots allocated over the live process count when listing every pid for the proof's one-provider-per-session check (processes started between the count and the list)."
 value = 64
 min = 0
+max = 100000
+
+[primary_proof.pid_list_retries]
+doc = "How many times the pid list is read again into a buffer twice as big when it filled the whole buffer (it may have been cut); after that the proof fails closed."
+value = 3
+min = 0
+max = 16
+
+[primary_proof.scan_beat_every]
+doc = "During the proof's one-provider-per-session scan (one KERN_PROCARGS2 read per live process), the daemon worker beats its watchdog (daemon.stuck_ms) after every this many processes, so a slow scan on a loaded machine is not taken for a hung worker."
+value = 64
+min = 1
 max = 100000
 
 [primary_proof.ctl_verb]

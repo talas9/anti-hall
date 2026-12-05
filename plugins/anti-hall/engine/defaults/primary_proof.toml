@@ -16,6 +16,18 @@ value = 64
 min = 0
 max = 100000
 
+[primary_proof.pid_list_retries]
+doc = "How many times the pid list is read again into a buffer twice as big when it filled the whole buffer (it may have been cut); after that the proof fails closed."
+value = 3
+min = 0
+max = 16
+
+[primary_proof.scan_beat_every]
+doc = "During the proof's one-provider-per-session scan (one KERN_PROCARGS2 read per live process), the daemon worker beats its watchdog (daemon.stuck_ms) after every this many processes, so a slow scan on a loaded machine is not taken for a hung worker."
+value = 64
+min = 1
+max = 100000
+
 [primary_proof.ctl_verb]
 doc = "The daemon control verb the command line sends to ask whether its own process is a proven Primary (`CTL <verb> <json>`). The daemon reads the caller from the socket peer, never from the request."
 value = "primary-proof"
