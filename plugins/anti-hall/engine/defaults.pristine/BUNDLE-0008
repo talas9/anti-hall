@@ -1,7 +1,7 @@
 AH-PRISTINE	2
 |AH-ENTRY-0
 |AH-ENTRY-0
-git.toml	93610	1e98bd14307fd0734d6be43099686870699505e14c47dae7d86b2d01da32759c
+git.toml	93668	869497ffa0743c085a0906d7633a542a8881077bc05523e6021601a98dd750cf
 # ah-engine shipped defaults for the built-in `git` check (a port of the git-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, limit, timeout, setting name and block-message text of the check lives
@@ -812,7 +812,7 @@ max = 100000
 
 [git_audit.msg_published]
 doc = "Block after a commit git stored with an AI credit that a remote already has (committed and pushed in one call). Placeholders: {hits} (short hashes), {remotes} (the remote-tracking refs that have them)."
-value = { what = "the commit(s) just written carry AI credit ({hits}) and are already on a remote ({remotes}).", why = "Commits carry no AI credit; it is published, and rewriting it is the owner's call.", instead = "stop: do not push to {remotes} again or amend or rebase these commits. Report the hashes ({hits}) to the owner and wait; commit without credit from now on.", override = "turn off guards.gitCommitAudit, only after you checked the message." }
+value = { what = "the commit(s) just written carry AI credit ({hits}) and are already on a remote ({remotes}).", why = "Commits carry no AI credit; it is published, an amend or new commit leaves it in the remote's history, and rewriting it is the owner's call.", instead = "stop: do not push to {remotes} again or amend or rebase these commits. Report the hashes ({hits}) to the owner and wait; commit without credit from now on.", override = "turn off guards.gitCommitAudit, only after you checked the message." }
 
 [git_audit.block_reason]
 doc = "The reason label of git_blocked for an audit block."

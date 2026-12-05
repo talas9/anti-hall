@@ -719,7 +719,7 @@ value = "a snapshot exists, but no session handover was saved."
 
 [codex_handover.snaponly_why]
 doc = "Reason line when only a snapshot exists."
-value = "It holds git state, a task-list snapshot and the last user messages. A crash dump, not a handover."
+value = "It holds git state, a task-list snapshot and the last user messages, which may carry dropped rules. A crash dump, not a handover."
 
 [codex_handover.state_dir]
 doc = "The per-user state directory, relative to the home directory."

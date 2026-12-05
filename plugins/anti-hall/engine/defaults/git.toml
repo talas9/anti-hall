@@ -808,7 +808,7 @@ max = 100000
 
 [git_audit.msg_published]
 doc = "Block after a commit git stored with an AI credit that a remote already has (committed and pushed in one call). Placeholders: {hits} (short hashes), {remotes} (the remote-tracking refs that have them)."
-value = { what = "the commit(s) just written carry AI credit ({hits}) and are already on a remote ({remotes}).", why = "Commits carry no AI credit; it is published, and rewriting it is the owner's call.", instead = "stop: do not push to {remotes} again or amend or rebase these commits. Report the hashes ({hits}) to the owner and wait; commit without credit from now on.", override = "turn off guards.gitCommitAudit, only after you checked the message." }
+value = { what = "the commit(s) just written carry AI credit ({hits}) and are already on a remote ({remotes}).", why = "Commits carry no AI credit; it is published, an amend or new commit leaves it in the remote's history, and rewriting it is the owner's call.", instead = "stop: do not push to {remotes} again or amend or rebase these commits. Report the hashes ({hits}) to the owner and wait; commit without credit from now on.", override = "turn off guards.gitCommitAudit, only after you checked the message." }
 
 [git_audit.block_reason]
 doc = "The reason label of git_blocked for an audit block."

@@ -1181,7 +1181,7 @@ doc = "The cell separator a table header row must contain."
 value = "|"
 |AH-END
 |AH-ENTRY-0
-codex_handover.toml	37816	cd40045ae291c3b31dc9a437c6a9efad039233842fa7bcefc2fc1a99a07f2e55
+codex_handover.toml	37847	123edff333c01aea638666008fa3cb4789177674e4421a7db94dadf38f9df201
 # ah-engine shipped defaults for the handover and Codex hooks ported from Node (handover-resume, precompact-snapshot,
 # codex-availability, codex-quota-detect, codex-nudge) and the JavaScript-behavior helpers they share (checks::jsport).
 #
@@ -1903,7 +1903,7 @@ value = "a snapshot exists, but no session handover was saved."
 
 [codex_handover.snaponly_why]
 doc = "Reason line when only a snapshot exists."
-value = "It holds git state, a task-list snapshot and the last user messages. A crash dump, not a handover."
+value = "It holds git state, a task-list snapshot and the last user messages, which may carry dropped rules. A crash dump, not a handover."
 
 [codex_handover.state_dir]
 doc = "The per-user state directory, relative to the home directory."

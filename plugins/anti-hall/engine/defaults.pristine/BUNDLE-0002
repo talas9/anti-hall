@@ -279,7 +279,7 @@ doc = "Events whose pinned contexts alone (priority at or above dispatch.context
 value = { kind = "counter", unit = "events", labels = ["event"] }
 |AH-END
 |AH-ENTRY-0
-ctxbudget.toml	43656	8d892997c6a957cfaf4e829abda99e9e355ce2ab72b6ae13145caf7c043b1dea
+ctxbudget.toml	43684	f38cb5711c9a827b00ad022a28da90347297d731a7618f5bd1a6de22f7b59160
 # ah-engine shipped defaults for the context-budget and handover gates ported from Node (limit-conserve-inject,
 # auto-handover, auto-handover-pause-nag, compact-advice-guard) and the helpers they share (D17, D30, D74).
 #
@@ -867,7 +867,7 @@ value = "Carrying one PR's context on costs tokens every turn."
 
 [ctxbudget.ah_instead_workspace]
 doc = "The instructions of the workspace ceiling order; {skill} names the handover skill, {file} the expected handover file clause (ctxbudget.ah_fire_main_file or empty)."
-value = "(1) finish and push the current PR (or step); (2) write an anti-hall session handover YOURSELF following {skill}{file}; (3) tell the Primary over the mesh this workspace hit its context ceiling, so the next PR starts fresh Fires once per session."
+value = "(1) finish and push the current PR (or step); (2) write an anti-hall session handover YOURSELF following {skill}{file}; (3) tell the Primary over the mesh this workspace hit its context ceiling, so the next PR starts fresh (new workspace or cleared). Fires once per session."
 
 [metric.auto_handover_fired]
 doc = "Auto-handover fires (the once-per-arm handover order), by via: pct (the percent line), tokens (autoHandover.maxTokens), workspace (a DevSwarm workspace past autoHandover.workspaceMaxTokens, GH #884: ordered to a fresh session), and the same words with the Stop-side prefix (ctxbudget.ah_via_stop_prefix) when the Stop check fired it."

@@ -5365,7 +5365,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `codex_handover.snap_ts_sep` | ` · ` |  |  | Separator before a message timestamp. |
 | `codex_handover.snaponly_instead` | `read the snapshot before continuing.` |  |  | Advice line when only a snapshot exists. |
 | `codex_handover.snaponly_what` | `a snapshot exists, but no session handover was saved.` |  |  | Headline when only a snapshot exists; {path} and {written}. |
-| `codex_handover.snaponly_why` | `It holds git state, a task-list snapshot and the last user messages. A crash ...` |  |  | Reason line when only a snapshot exists. |
+| `codex_handover.snaponly_why` | `It holds git state, a task-list snapshot and the last user messages, which ma...` |  |  | Reason line when only a snapshot exists. |
 | `codex_handover.state_dir` | `.anti-hall` |  |  | The per-user state directory, relative to the home directory. |
 | `codex_handover.status_deleted` | `deleted` |  |  | The status that removes a task from the snapshot. |
 | `codex_handover.status_pending` | `pending` |  |  | The status of a task that has none. |
