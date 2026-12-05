@@ -3250,7 +3250,7 @@ doc = "Engine currency: compare the running engine's commit and plugin files wit
 value = { kind = "engine", action = "engine_currency", every_key = "engine_currency.every_ms", jitter_ms = 60000, timeout_ms = 60000, retries = 0, backoff_ms = 60000, backoff_max_ms = 600000, cooldown_ms = 600000, catch_up = "skip", persist = false }
 |AH-END
 |AH-ENTRY-0
-engine_update.toml	3761	260da081f80c52a542b40d1fbed7b696a12a8dd74b1d1650862d960f9f26cb94
+engine_update.toml	4483	38e264a55eddc6e6adf469b8960f70d2c7b81a4f67eff2ce6a87077d595282b5
 # ah-engine shipped defaults for `ah-engine engine-update` and the `engine_update` scheduler job (issue #140). Format: see the header of engine.toml.
 #
 # The engine has no network code. `engine-update` only hands its arguments to the thin client's updater (`ah-engine update`), so a
@@ -3300,6 +3300,10 @@ value = "client_update"
 doc = "The event-log code of that line."
 value = "registered"
 
+[engine_update.msg_client_skipped]
+doc = "The event-log line written when the scheduled client plugin check was skipped. Placeholders: {code}."
+value = "engine-update --auto: the client plugin check was skipped, the updater refused the call (exit {code})"
+
 [engine_update.log_code_failed]
 doc = "The event-log code of the line written when the harness did not accept the re-registration (the line names the command to run by hand)."
 value = "failed"
@@ -3307,6 +3311,14 @@ value = "failed"
 [engine_update.client_checked_file]
 doc = "File in the state directory that holds when the scheduled client plugin check last ran; the check runs at most once per updater.auto_interval_s."
 value = "client-checked"
+
+[engine_update.usage_exit]
+doc = "The updater exit code that means a usage error (a refused call): the scheduled client plugin check does not follow it. Any other exit code (success, a failed or an overdue update, a lock held) still runs the check."
+value = 2
+
+[engine_update.log_code_skipped]
+doc = "The event-log code of the line written when the scheduled client plugin check was skipped because the updater refused the call (a usage error)."
+value = "skipped"
 |AH-END
 |AH-ENTRY-0
 entry_audit.toml	21476	22a458811f4a9e3c02273d019f716cccee8019a3f00c3e5d74955faf3f1f40f5

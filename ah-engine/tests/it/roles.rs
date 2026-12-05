@@ -1188,6 +1188,8 @@ fn quoted_arguments_of_another_program_never_make_an_engine_call() {
         "gh issue create --title \"the sh wrapper\" --body \"run ah-hook update --force\"",
         "gh issue create --title \"fix; bash\" --body \"run ah-engine update\"",
         "gh issue create --title \"a | b\" --body \"run ah-engine update\"",
+        "gh pr create --title \"drop /bin/sh\" --body \"run ah-engine migrate after\"",
+        "gh pr create --title \"the sh wrapper\" --body \"run ah-engine migrate after\"",
     ] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 0, "{cmd}");
     }
@@ -1210,6 +1212,11 @@ fn quoted_arguments_of_another_program_never_make_an_engine_call() {
         "doas \"sh\" -c \"ah-engine migrate\"",
         "xargs sh\"\" -c \"ah-engine migrate\"",
         "xargs \\sh -c \"ah-engine migrate\"",
+        "xargs $'sh' -c \"ah-engine migrate\"",
+        "S=sh; xargs $S -c \"ah-engine migrate\"",
+        "xargs ${X:-sh} -c \"ah-engine migrate\"",
+        "xargs `echo sh` -c \"ah-engine migrate\"",
+        "xargs \"/bin/sh\" -c \"ah-engine migrate\"",
     ] {
         assert_eq!(guard(cmd, sub.clone(), &[]).0, 2, "{cmd}");
     }

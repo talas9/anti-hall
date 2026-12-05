@@ -47,6 +47,10 @@ value = "client_update"
 doc = "The event-log code of that line."
 value = "registered"
 
+[engine_update.msg_client_skipped]
+doc = "The event-log line written when the scheduled client plugin check was skipped. Placeholders: {code}."
+value = "engine-update --auto: the client plugin check was skipped, the updater refused the call (exit {code})"
+
 [engine_update.log_code_failed]
 doc = "The event-log code of the line written when the harness did not accept the re-registration (the line names the command to run by hand)."
 value = "failed"
@@ -54,3 +58,11 @@ value = "failed"
 [engine_update.client_checked_file]
 doc = "File in the state directory that holds when the scheduled client plugin check last ran; the check runs at most once per updater.auto_interval_s."
 value = "client-checked"
+
+[engine_update.usage_exit]
+doc = "The updater exit code that means a usage error (a refused call): the scheduled client plugin check does not follow it. Any other exit code (success, a failed or an overdue update, a lock held) still runs the check."
+value = 2
+
+[engine_update.log_code_skipped]
+doc = "The event-log code of the line written when the scheduled client plugin check was skipped because the updater refused the call (a usage error)."
+value = "skipped"

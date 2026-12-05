@@ -1006,8 +1006,21 @@ var roles = {
     // the same scan over the words as the shell reads them (quotes and backslashes removed): a whole quoted word that is exactly a
     // shell name (`xargs "sh" -c "..."`, `doas 'bash' -c`, `xargs sh"" -c`, `xargs \\sh -c`) is still that shell; a shell name inside a LONGER
     // quoted argument (`--title "the sh wrapper"`) is one word that is not a shell name
+    // A word that had no quotes is read by basename (`/bin/sh`); a quoted word with no blank in it is a path or name the same way
+    // (`"/bin/sh"`); a quoted word WITH a blank is prose, never a shell name (`--title "drop /bin/sh"`).
     var raw = laneWaste.split(cmd.slice(0, q.s)), rawLast = raw[raw.length - 1];
-    if (rawLast && rawLast.words.some(isScript)) return true;
+    if (rawLast) {
+      var isShellWord = function (w, r) { return /['"\\]/.test(r) && /\s/.test(w) ? false : isScript(w); };
+      if (rawLast.words.some(function (w, ix) { return isShellWord(w, rawLast.raws[ix]); })) return true;
+      // Fail closed on a program word the shell resolves at run time: a word still holding `$` or a backtick once the quotes are removed
+      // (`$'sh'`, `$S`, `${X:-sh}`, `` `echo sh` ``) that is followed by a script flag (`-c`) may be a shell reading this quote as its script.
+      // Wrappers are not walked: one the reader does not know (`xargs`) must not hide it.
+      var flagRe = ah.cfg('lane_waste.script_flag_re'), wds = rawLast.words;
+      for (var d = 0; d < wds.length; d++) {
+        if (!/[$`]/.test(wds[d])) continue;
+        for (var f = d + 1; f < wds.length; f++) if (ah.re.test(flagRe, 'r', wds[f])) return true;
+      }
+    }
     // the program word of the command the quote is an argument of, after the wrappers the reader knows
     var segs = laneWaste.split(head), last = segs[segs.length - 1];
     if (!last) return false;

@@ -33,9 +33,20 @@ pub fn run(p: &Parsed) -> i32 {
     then_client(code, &p.raw, &super::update::client_auto_update)
 }
 
-/// The client plugin check after the updater returned `code`: only on a scheduled run whose updater exited 0.
+/// Whether a scheduled run's updater exit `code` is a usage error (a refused call): the one exit the client plugin check does not follow.
+fn refused(code: i32) -> bool {
+    u64::try_from(code).is_ok_and(|c| c == defaults::num("engine_update.usage_exit"))
+}
+
+/// The client plugin check after the updater returned `code`: on a scheduled run, whatever the updater exited with except a usage
+/// error (a refused call), which is logged as skipped.
 fn then_client(code: i32, args: &[String], step: &dyn Fn(&[String]) -> super::update::ClientStep) -> i32 {
-    if code != 0 || !args.iter().any(|a| a == defaults::text("engine_update.auto_flag")) {
+    if !args.iter().any(|a| a == defaults::text("engine_update.auto_flag")) {
+        return code;
+    }
+    if refused(code) {
+        let line = defaults::render("engine_update.msg_client_skipped", &[("code", &code.to_string())]);
+        crate::health::log_event(defaults::text("engine_update.log_kind"), defaults::text("engine_update.log_code_skipped"), &line);
         return code;
     }
     if let super::update::ClientStep::Done(line, ok) = step(args) {
@@ -57,8 +68,8 @@ mod tests {
         a.iter().map(|s| s.to_string()).collect()
     }
 
-    /// #1289: the client check follows a successful scheduled updater run only: a refused call (usage error, exit 2), a failed one and a
-    /// non-scheduled one never reach it.
+    /// #1289: the client check follows a scheduled updater run whatever it exited with except a refused call (usage error, exit 2);
+    /// a non-scheduled run never reaches it.
     #[test]
     fn the_client_step_follows_only_a_successful_scheduled_updater_run() {
         crate::defaults::init().unwrap();
@@ -67,11 +78,13 @@ mod tests {
             called.set(called.get() + 1);
             ClientStep::NotDue
         };
-        assert_eq!(then_client(2, &args(&["--auto", "--force"]), &step), 2);
-        assert_eq!(then_client(1, &args(&["--auto"]), &step), 1);
+        assert!(refused(2) && !refused(0) && !refused(1) && !refused(-1), "only the usage-error exit is refused");
         assert_eq!(then_client(0, &args(&["--channel", "stable"]), &step), 0);
-        assert_eq!(called.get(), 0, "refused, failed and manual runs do not reach the client step");
+        assert_eq!(then_client(1, &args(&["--channel", "stable"]), &step), 1);
+        assert_eq!(called.get(), 0, "a refused call and manual runs do not reach the client step");
         assert_eq!(then_client(0, &args(&["--auto"]), &step), 0);
         assert_eq!(called.get(), 1);
+        assert_eq!(then_client(1, &args(&["--auto"]), &step), 1, "the exit code is the updater's");
+        assert_eq!(called.get(), 2, "a failed or overdue update still checks the client plugin");
     }
 }
