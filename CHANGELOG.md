@@ -13,6 +13,8 @@ the update.
 - Orca turn-interrupt forms are now held for every agent role, with `terminal send --interrupt` back to the full block (#1271, #1259, #1260).
 - One self-identity resolver now lets an Orca child agent heartbeat itself and stop (#1274, #1270).
 - ah-engine version bumped to 0.3.47.
+- Engine fixes folded into ah-engine 0.3.48: test environments are isolated and nudge refusals handled correctly (#1266); the task-pair guard no longer loops against the task window hook (#1278); `gcloud describe` counts as claim evidence and an errored push never does (#1279); `ah.re.find` returns null on no match (#1285); Orca coordinator verbs are scoped to the caller's own Run and exact git options beat prefix expansion (#1269); client auto-update, a real `--force`, help exempt from the owner lock and a quoted-text guard fix (#1291); four pair-rule pairing lib tests repaired (#1293); evidence cache/walk memory accounting and bundle_index holder fixed (#1298).
+- ah-engine version bumped to 0.3.48.
 
 - A resolved Orca Primary agent may now run `ah-engine devswarm archive` despite the owner-verb lock. The new `[role] agent_owner_allow` key in `harness/orca.toml` lists the reversible `"verb subverb"` owner forms that the lock lets through; every other owner verb, a child and an unresolved caller stay refused (#1141).
 - An Orca terminal handle now makes the caller a child only when an agent harness is also among its ancestor processes (new `agent_ancestor` field on a `child_when_any` entry). The owner's own terminal tab sets the same handle and now resolves as the main session, so owner commands such as `codex-activate` work there again.
