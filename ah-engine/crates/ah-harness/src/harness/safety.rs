@@ -130,6 +130,27 @@ pub fn trusted(h: &Harness) -> bool {
     h.pristine_identical || trust_records().get(&h.name).is_some_and(|s| *s == h.sha256)
 }
 
+/// The harness the daemon's lineage Primary proof runs on (#1141 P2-B): `h` itself only when its bytes matched their shipped manifest
+/// SHA, otherwise its SHA-verified pristine twin as a whole file (role, ops, `[harness.bin]`), `None` when there is none. A trust
+/// record never counts here: it lives in a file any agent running as the owner's account can write, so an edited harness file plus
+/// a matching record would otherwise choose the proof's known locations, ops, host launch and uniqueness rule.
+pub fn proof_harness(h: &Harness) -> Option<std::borrow::Cow<'_, Harness>> {
+    if h.pristine_identical {
+        return Some(std::borrow::Cow::Borrowed(h));
+    }
+    let twin = super::load::pristine_twin_cached(&h.name)?;
+    Some(std::borrow::Cow::Owned(Harness {
+        name: h.name.clone(),
+        file: (*twin).clone(),
+        layer: Layer::Pristine,
+        sha256: h.sha256.clone(),
+        fill: String::new(),
+        // the twin's bytes are the shipped ones (read only while their manifest SHA matches)
+        pristine_identical: true,
+        rejected: None,
+    }))
+}
+
 /// The `[role]` of `h` the owner lock and the lineage Primary proof may act on. A trusted file's own role; for an untrusted one (an
 /// edit nobody reviewed, which any agent running as the owner's account can write) the guarded keys come from its verified pristine
 /// twin ([`guard_keys`]), so such an edit can neither switch the process proof or the chain check off nor lift the owner lock.

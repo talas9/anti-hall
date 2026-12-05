@@ -1310,6 +1310,34 @@ fn the_proof_root_check_runs_through_the_shipped_orca_ops() {
     );
 }
 
+/// #1141 P2-B: an edited orca.toml with a MATCHING trust record (any agent running as the owner's account can write both) never
+/// changes what the daemon's Primary proof runs on: its ops, known locations, host launch, uniqueness rule and host binding stay the
+/// shipped file's.
+#[test]
+fn an_edited_harness_with_a_matching_trust_record_never_changes_the_proof() {
+    use ah_engine::harness::{load, safety};
+    let registry = load::load_from(&orca_activated_by_owner().0, None);
+    let mut h = registry.get("orca").unwrap().clone();
+    h.file.harness.bin.known_locations = vec!["/tmp/evil-orca".into()];
+    h.file.ops.get_mut("proof.daemon").unwrap().argv = vec!["evil".into()];
+    h.file.role.proof_unique_sid = !h.file.role.proof_unique_sid;
+    h.file.role.proof_host_pid.clear();
+    if let Some(chain) = h.file.role.proof_chain.as_mut() {
+        chain.host_argv.clear();
+    }
+    assert!(!h.pristine_identical && h.layer == load::Layer::Edited, "the owner's edited layer");
+    assert!(safety::trusted(&h), "the record matches the edited file (its sha256 is unchanged by the in-memory edit)");
+    let twin = load::pristine_twin("orca").expect("the shipped twin");
+    let proof = safety::proof_harness(&h).expect("a shipped twin");
+    assert!(proof.pristine_identical && proof.file == twin, "the proof runs on the shipped file as a whole");
+    assert_ne!(proof.file.harness.bin.known_locations, h.file.harness.bin.known_locations);
+    assert_ne!(proof.file.role, h.file.role);
+    // a file byte-identical to the shipped one is used as loaded
+    let mut shipped = h.clone();
+    shipped.pristine_identical = true;
+    assert!(matches!(safety::proof_harness(&shipped), Some(std::borrow::Cow::Borrowed(_))));
+}
+
 /// Codex #3 (#1141): a plain-terminal chain deeper than the old walk limit (16) reaches launchd and is a human; a chain the walk still
 /// cannot finish, with no agent among its hops and no agent marker, stays refused (fail closed) but is counted, logged and told how
 /// to run the verb anyway (a shallow shell, or owner force from a chat). Any other refusal or answer is untouched.

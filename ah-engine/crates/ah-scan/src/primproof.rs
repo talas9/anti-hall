@@ -6,7 +6,10 @@
 //! (`[role] proof_root`, run on the known-location CLI with no request environment), and holds the binding `{session -> provider
 //! pid+start}` in its own memory: a session bound to a provider process that is still alive is never handed to another one. A daemon
 //! restart forgets the bindings; the next proof binds again (and the one-provider-per-session check still holds). Every binding
-//! change is logged. Nothing here trusts a file the account can write: the harness file must be trusted (pristine or owner-reviewed).
+//! change is logged. The proof runs only on the shipped harness file ([`safety::proof_harness`]: the loaded one when byte-identical
+//! to its manifest SHA, otherwise its SHA-verified pristine twin); an edited file, even with a matching trust record, never chooses
+//! its ops, known locations or proof keys. It still reads files the account can write: the plugin root's pristine copy and its
+//! manifest (#1174), and the host CLI it runs.
 use crate::defaults;
 use ah_harness::harness::lineage::{self, Generation, Refusal, RootFail, View};
 use ah_harness::harness::{Registry, safety};
@@ -29,7 +32,7 @@ pub enum Bind {
 pub enum Why {
     /// The process proof failed.
     Proof(Refusal),
-    /// No such harness, or its file is not trusted.
+    /// No such harness, or neither its file nor a pristine twin is the shipped one.
     Harness,
     /// The socket did not name the sender.
     NoPeer,
@@ -103,7 +106,10 @@ pub fn answer_with(
     book: &mut Book,
     alive: &dyn Fn(Generation) -> bool,
 ) -> Result<(lineage::Proof, Bind), Why> {
-    let h = reg.get(harness).filter(|h| safety::trusted(h)).ok_or(Why::Harness)?;
+    // the shipped file only: a trust record (a file any agent running as the owner's account can write) never selects the proof's
+    // ops, known locations or keys
+    let h = reg.get(harness).and_then(safety::proof_harness).ok_or(Why::Harness)?;
+    let h = &*h;
     let (peer, accepted) = peer.filter(|p| p.0 > 1).ok_or(Why::NoPeer)?;
     // the sender is the process the daemon accepted the request from (its start time then), not a later owner of a reused pid
     let before = view.hop(peer).ok_or(Why::Proof(Refusal::Unknown))?;
@@ -354,6 +360,38 @@ mod tests {
         assert_eq!(answer_with(Some((90, 53)), "orca", &reg, &moved, &rows, &mut book, &alive).unwrap_err(), Why::Bound);
         let ended = |g: Generation| g != (20, 20);
         assert_eq!(answer_with(Some((90, 53)), "orca", &reg, &moved, &rows, &mut book, &ended).unwrap().1, Bind::Rebound);
+    }
+
+    /// #1141 P2-B: an edited harness file (here unreviewed; with a matching trust record see the `it` roles test) never chooses the
+    /// daemon's proof: an edit that would bind a fake host (11) through a rule the app's answer meets still refuses, and the shipped
+    /// rule still proves the real chain.
+    #[test]
+    fn an_edited_harness_file_never_chooses_the_daemon_proof() {
+        crate::defaults::init().unwrap();
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let mut reg = registry();
+        let h = reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
+        h.pristine_identical = false;
+        h.file.role.proof_host_pid = vec![ah_harness::harness::schema::ProofHostPid {
+            op: "proof.daemon".into(),
+            field: "fake".into(),
+            live_field: Some("verdict".into()),
+            live_equals: Some(serde_json::json!("live")),
+        }];
+        h.file.harness.bin.known_locations = vec!["/tmp/evil-orca".into()];
+        let fake = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| match op {
+            "proof.daemon" => Some(vec![serde_json::json!({ "verdict": "live", "pid": 11, "fake": 10 })]),
+            _ => rows(h, op, id),
+        };
+        let (t, alive) = (table(), |_: Generation| true);
+        assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &t, &fake, &mut Book::default(), &alive).unwrap_err(), Why::HostPid);
+        let shipped = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| {
+            assert_eq!(h.file.harness.bin.known_locations, registry().get("orca").unwrap().file.harness.bin.known_locations, "shipped bin");
+            rows(h, op, id)
+        };
+        assert!(answer_with(Some((90, 90)), "orca", &reg, &t, &shipped, &mut Book::default(), &alive).is_ok());
     }
 
     #[test]
