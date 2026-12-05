@@ -1656,7 +1656,9 @@ fn an_agent_never_writes_moves_or_deletes_the_install_record() {
         let got = script::run_forced(guard, &p, &json!({}), "PreToolUse", &env).expect("shipped script");
         match &got {
             Some(Verdict::Block(_)) => true,
-            Some(Verdict::Exact(e)) => serde_json::from_str::<Value>(&e.out).is_ok_and(|v| v["decision"] == "block" || v["hookSpecificOutput"]["permissionDecision"] == "deny"),
+            Some(Verdict::Exact(e)) => {
+                serde_json::from_str::<Value>(&e.out).is_ok_and(|v| v["decision"] == "block" || v["hookSpecificOutput"]["permissionDecision"] == "deny")
+            }
             _ => false,
         }
     };
