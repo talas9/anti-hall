@@ -86,14 +86,18 @@ pub fn consent_refusal(env: &RequestEnv) -> Option<&'static str> {
     if env.is_incomplete() {
         return Some("owner_force.reason_unresolved");
     }
-    let h = resolve(env);
-    if h.role_unresolved {
+    consent_refusal_for(env, &resolve(env))
+}
+
+/// [`consent_refusal`] for an already resolved harness (the pure core; tests drive it with a scripted lookup).
+pub fn consent_refusal_for(env: &RequestEnv, h: &RequestHarness) -> Option<&'static str> {
+    if env.is_incomplete() || h.role_unresolved {
         return Some("owner_force.reason_unresolved");
     }
-    if h.is_child || in_workspace(env, &h) {
+    if h.is_child || in_workspace(env, h) {
         return Some("owner_force.reason_child");
     }
-    if !defaults::list("roles.owner_roles").contains(&role_for(env, &h)) {
+    if !defaults::list("roles.owner_roles").contains(&role_for(env, h)) {
         return Some("owner_force.reason_not_primary");
     }
     None

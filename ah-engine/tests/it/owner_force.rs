@@ -412,3 +412,42 @@ fn a_cross_session_forged_hook_mint_is_refused() {
     assert!(ownerforce::consume("restore", &["snap".to_string()], &a, &cwd));
     ownerforce::set_anchor_override(None);
 }
+
+/// Review P1-1: consent comes only from a caller the role resolver proves to be the main session or a harness's Primary. An Orca
+/// Primary (resolved by its lookup, under the owner-verb lock) still gives consent, so the owner is not locked out there; a DevSwarm
+/// workspace child, an Orca child, an unresolved caller, a narrower declared role and an incomplete environment never do.
+#[test]
+fn only_a_resolved_primary_or_main_session_prompt_is_consent() {
+    init();
+    let plain = RequestEnv::from_pairs([("HOME", "/nonexistent")]);
+    let orca = |f: &dyn Fn(&mut RequestHarness)| {
+        let mut h = RequestHarness::default();
+        h.name = Some("orca".to_string());
+        h.require_resolved_lookup = true;
+        h.owner_agent_lock = true;
+        f(&mut h);
+        h
+    };
+    assert_eq!(roles::consent_refusal_for(&plain, &RequestHarness::default()), None, "the main session, no harness");
+    assert_eq!(roles::consent_refusal_for(&plain, &orca(&|_| {})), None, "a resolved Orca Primary");
+    assert_eq!(roles::consent_refusal_for(&plain, &orca(&|h| h.is_child = true)), Some("owner_force.reason_child"), "an Orca child");
+    assert_eq!(roles::consent_refusal_for(&plain, &orca(&|h| h.role_unresolved = true)), Some("owner_force.reason_unresolved"));
+    let ws = RequestEnv::from_pairs([("HOME", "/nonexistent"), ("DEVSWARM_SOURCE_BRANCH", "feat/x"), ("DEVSWARM_BUILDER_ID", "ws-1")]);
+    assert_eq!(roles::consent_refusal_for(&ws, &RequestHarness::default()), Some("owner_force.reason_child"), "a DevSwarm workspace child");
+    let declared = RequestEnv::from_pairs([("HOME", "/nonexistent"), ("ANTIHALL_ROLE", "subagent")]);
+    assert_eq!(roles::consent_refusal_for(&declared, &RequestHarness::default()), Some("owner_force.reason_not_primary"));
+    assert_eq!(roles::consent_refusal(&RequestEnv::incomplete()), Some("owner_force.reason_unresolved"), "an incomplete request environment");
+    // the payload side: the event it names and a subagent marker
+    let p = |extra: Value| {
+        let mut v = json!({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "go"});
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    };
+    assert_eq!(
+        ownerforce::consent_refusal("UserPromptSubmit", &RequestEnv::incomplete(), &p(json!({"hook_event_name": "PreToolUse"}))),
+        Some("owner_force.reason_event_mismatch")
+    );
+    assert_eq!(ownerforce::consent_refusal("UserPromptSubmit", &RequestEnv::incomplete(), &p(json!({"agent_id": "a1"}))), Some("owner_force.reason_subagent"));
+}
