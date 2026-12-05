@@ -4076,10 +4076,25 @@ mod claim_evidence_guard {
         let mk = |cmd: &str| {
             vec![json!({"type": "user", "message": {"role": "user", "content": "go"}}), assistant("a0", "", &[cmd]), result("ok"), assistant("z", reply, &[])]
         };
-        assert_eq!(stop("ce-gcloud-1", &mk("gcloud run services describe api --region us-east1 --format='value(status.latestReadyRevisionName)'"), reply, &[], json!({})).0, ALLOW);
+        assert_eq!(
+            stop(
+                "ce-gcloud-1",
+                &mk("gcloud run services describe api --region us-east1 --format='value(status.latestReadyRevisionName)'"),
+                reply,
+                &[],
+                json!({})
+            )
+            .0,
+            ALLOW
+        );
         assert_eq!(stop("ce-gcloud-2", &mk("gcloud run revisions describe api-0001 --region r"), reply, &[], json!({})).0, ALLOW);
         let live = "The Cloud Run service is now live.";
-        let lines = vec![json!({"type": "user", "message": {"role": "user", "content": "go"}}), assistant("a0", "", &["gcloud run services describe api --region r"]), result("ok"), assistant("z", live, &[])];
+        let lines = vec![
+            json!({"type": "user", "message": {"role": "user", "content": "go"}}),
+            assistant("a0", "", &["gcloud run services describe api --region r"]),
+            result("ok"),
+            assistant("z", live, &[]),
+        ];
         assert_eq!(stop("ce-gcloud-live", &lines, live, &[], json!({})).0, ALLOW, "the process-live row accepts it too");
         assert!(blocked(&stop("ce-gcloud-3", &mk("gcloud auth list"), reply, &[], json!({})).0).is_some(), "an unrelated gcloud call backs nothing");
     }
