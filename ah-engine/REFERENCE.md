@@ -8557,6 +8557,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.id_mismatch_warning` | `⚠️ anti-hall · devswarm: addressing id "{id}" but this workspace's real DEVSW...` |  |  | The stderr warning of warnIdMismatch: a child workspace addressing an id other than its own builder id; `{id}` is the addressed id, `{env_id}` its builder id. |
 | `mesh_write.identity_repo` | `repo_id` |  |  | The uniform identity field naming the caller's host repository; a descriptor a pull writes records it. |
 | `mesh_write.identity_workspace` | `workspace_id` |  |  | The uniform identity field (the harness file's [identity]) naming the caller's host workspace: a pull's descriptor session falls back to it, and a sender carrying one other than the identity it declares is an agent (T-119 #1106). |
+| `mesh_write.inbox_bare_sub` | `read` |  |  | The `inbox` subcommand a bare `inbox` (no sub-verb, no id) runs against the calling session's own box (GH #1306); read-only, one of mesh_write.inbox_self_id_subs. |
 | `mesh_write.inbox_positionals` | `3` |  |  | The words of `inbox <sub> <id>` that mean something (the command, the subcommand, the id); any further word is ignored, as Node ignores it. |
 | `mesh_write.inbox_read_limit` | `2000` |  |  | DEFAULT_INBOX_READ_LIMIT: the most unread rows one read-primary returns; a larger backlog is truncated by Node's per-source cap, which the engine leaves to Node. |
 | `mesh_write.inbox_self_id_subs` | `10 items` |  |  | The `inbox` subcommands that take a workspace id and read the calling session's own when none is given. |
@@ -14200,7 +14201,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `wake_watch.repos_root_re` | `[\\/]\.devswarm[\\/]repos[\\/]` |  |  | Regex source: a worktree under the DevSwarm repos root, the only kind the supervisor's active list can call archived. |
 | `wake_watch.role_child` | `child` |  |  | The role word of a child workspace in the lines. |
 | `wake_watch.role_primary` | `primary` |  |  | The role word of a Primary in the lines. |
-| `wake_watch.seen_owned_keys` | `7 items` |  |  | The members of a cursor file this build owns and always rewrites; any other member (a newer build's) is carried through untouched. |
+| `wake_watch.seen_key_bc_pending` | `lastBroadcastWakePending` |  |  | The cursor-file member that keeps the unread broadcast count the last wake announced (GH #1306): a re-armed watcher prints its arm line for pending broadcast mail only when more wake the workspace than this. |
+| `wake_watch.seen_owned_keys` | `8 items` |  |  | The members of a cursor file this build owns and always rewrites; any other member (a newer build's) is carried through untouched. |
 | `wake_watch.seen_suffix` | `.seen` |  |  | End of a watcher cursor file's name. |
 | `wake_watch.seen_version` | `2` |  |  | The `seenVersion` this build writes into the cursor file; a file below it has no broadcast watermark yet and is reconciled from field_broadcast_pending. |
 | `wake_watch.session_env` | `CLAUDE_CODE_SESSION_ID, CLAUDE_SESSION_ID, ANTIHALL_SESSION_ID` |  |  | The variables that name the session that armed the watcher, in order; the first non-empty one is stamped into the lock. |

@@ -481,8 +481,12 @@ fn tick_core(state: &State, snap: &Snapshot) -> (State, Vec<String>) {
         // and eligibility that widens from nothing waits for the next arrival or re-arm (documented limit)
         let widened = st.last_bc_pending.is_some_and(|was| was > 0.0 && pending > was);
         if st.bc_seq_missing || st.bc_arm_due {
+            // GH #1306: the arm print is owed for mail the workspace was never told about. A trusted watermark that was saved with
+            // the count it announced (`last_bc_pending`, loaded from the cursor file) already told it of that many unread
+            // broadcasts, so a re-arm prints only when more wake the workspace now, never `0 -> N` for mail it has been woken for.
+            let announced = !st.bc_seq_missing && st.last_bc_pending.is_some_and(|was| pending <= was);
             st.bc_arm_due = false;
-            if pending > 0.0 {
+            if pending > 0.0 && !announced {
                 lines.push(line());
                 st.woke_broadcast += 1;
             }
