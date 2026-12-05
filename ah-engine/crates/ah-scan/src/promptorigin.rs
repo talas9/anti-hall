@@ -58,13 +58,15 @@ pub fn query(db: &std::path::Path, session: &str, now_ms: u64) -> Verdict {
     }
     let from = now_ms.saturating_sub(defaults::num("owner_force.origin_db_window_ms")) as i64;
     let to = now_ms.saturating_add(defaults::num("owner_force.origin_db_skew_ms")) as i64;
-    let row = conn.query_row(defaults::text("owner_force.origin_db_query"), rusqlite::params![session, from, to], |r| r.get::<_, i64>(0)).optional();
+    let row = conn.query_row(defaults::text("owner_force.origin_db_query"), rusqlite::params![session, from, to], |r| r.get::<_, Option<i64>>(0)).optional();
     match row {
         Err(_) => Verdict::Unverified("owner_force.origin_db_why_query"),
         Ok(None) => Verdict::Unverified("owner_force.origin_db_why_no_row"),
-        Ok(Some(v)) if num_listed("owner_force.origin_db_person", v) => Verdict::Person,
-        Ok(Some(v)) if num_listed("owner_force.origin_db_agent", v) => Verdict::Agent,
-        Ok(Some(_)) => Verdict::Unverified("owner_force.origin_db_why_value"),
+        // a row whose admitted_personal is NULL answers nothing: a value the config does not know, not a query failure
+        Ok(Some(None)) => Verdict::Unverified("owner_force.origin_db_why_value"),
+        Ok(Some(Some(v))) if num_listed("owner_force.origin_db_person", v) => Verdict::Person,
+        Ok(Some(Some(v))) if num_listed("owner_force.origin_db_agent", v) => Verdict::Agent,
+        Ok(Some(Some(_))) => Verdict::Unverified("owner_force.origin_db_why_value"),
     }
 }
 
@@ -166,6 +168,48 @@ mod tests {
         for d in [missing, changed, old, odd] {
             crate::discard::harmless(std::fs::remove_dir_all(d)); // keep: cleanup of a scratch directory
         }
+    }
+
+    #[test]
+    fn promptorigin_a_queued_agent_row_older_than_the_window_fails_open_and_is_counted() {
+        crate::defaults::init().unwrap();
+        crate::metrics::reset_this_thread();
+        // an `orca agent send` queued behind a long turn: its submission row is older than the window when the owner's next prompt arrives
+        // (`agent send` timing is NOT verified live), so the store cannot answer and consent stands (today's fail-open behaviour)
+        let dir = scratch("queued");
+        store(&dir, &[(SESSION, NOW - defaults::num("owner_force.origin_db_window_ms") - 1, 1, 0)]);
+        assert_eq!(at(&dir, NOW), Verdict::Unverified("owner_force.origin_db_why_no_row"));
+        assert!(!counted(at(&dir, NOW)), "fail open: not refused");
+        assert_eq!(
+            crate::metrics::bumped_on_this_thread(
+                defaults::text("owner_force.origin_db_metric"),
+                &[("reason", defaults::text("owner_force.origin_db_why_no_row"))]
+            ),
+            1
+        );
+        crate::discard::harmless(std::fs::remove_dir_all(dir)); // keep: cleanup of a scratch directory
+    }
+
+    #[test]
+    fn promptorigin_a_null_admitted_personal_is_an_unknown_value_not_a_query_failure() {
+        crate::defaults::init().unwrap();
+        crate::metrics::reset_this_thread();
+        let dir = scratch("null");
+        let c = rusqlite::Connection::open(dir.join(defaults::text("owner_force.origin_db_file"))).unwrap();
+        c.execute_batch("CREATE TABLE journal_submission_attempts (session_id TEXT, current INTEGER, submitted_at INTEGER, admitted_personal INTEGER);")
+            .unwrap();
+        c.execute("INSERT INTO journal_submission_attempts VALUES (?1, 1, ?2, NULL)", rusqlite::params![SESSION, (NOW - 3) as i64]).unwrap();
+        drop(c);
+        assert_eq!(at(&dir, NOW), Verdict::Unverified("owner_force.origin_db_why_value"));
+        assert!(!counted(at(&dir, NOW)));
+        assert_eq!(
+            crate::metrics::bumped_on_this_thread(
+                defaults::text("owner_force.origin_db_metric"),
+                &[("reason", defaults::text("owner_force.origin_db_why_value"))]
+            ),
+            1
+        );
+        crate::discard::harmless(std::fs::remove_dir_all(dir)); // keep: cleanup of a scratch directory
     }
 
     #[test]

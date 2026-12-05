@@ -2112,7 +2112,7 @@ doc = "Printed after the marker was written; {path} is the file."
 value = "wrote {path}"
 |AH-END
 |AH-ENTRY-0
-command.toml	58422	b77143790073b9489173a4e9e38a87c7c53c634fbb82256d0a89a625ef5f9ccd
+command.toml	58624	63e241e9e98a07b32d835025e54853eff980a097c4ec4db14d0a3d5605c3a885
 # ah-engine shipped defaults for the built-in `command` check (a port of the command-guard hook), D17 and D30.
 #
 # Every table, allowlist, wrapper grammar, heavy-command pattern, light exception and limit of the check lives here;
@@ -2993,16 +2993,16 @@ doc = "Heading of the interrupt block of the host-command guard (a [guards] inte
 value = "`{cmd}` is blocked for this agent."
 
 [command.msg_hostcmd_interrupt_why]
-doc = "Why an interrupting host command is blocked for a caller that is not the Primary."
-value = "It cuts or steers another session's running turn (the Primary's or the owner's); only the Primary may do that."
+doc = "Why an interrupting host command is blocked for a caller whose role is not in command.hostcmd_interrupt_roles."
+value = "It cuts or steers another session's running turn (the Primary's or the owner's); an interrupt is a human action."
 
 [command.msg_hostcmd_interrupt_instead]
 doc = "What to do instead of a blocked interrupting host command."
-value = "send the message without the interrupt flag so it queues behind the running turn, or ask the Primary to interrupt."
+value = "send the message without the interrupt flag so it queues behind the running turn, or ask the owner to interrupt."
 
 [command.hostcmd_interrupt_roles]
-doc = "The serving harness roles (ah.harness.role(): primary, child, unresolved) allowed to run a [guards] interrupt verb. Every other role, an unresolved one included, is refused (fail closed)."
-value = ["primary"]
+doc = "The serving harness roles (ah.harness.role(): primary, child, unresolved) allowed to run a [guards] interrupt verb. Every other role, an unresolved one included, is refused (fail closed). Ships empty: until #1141/#1173 make the Primary role trustworthy (a child that cd's into the main checkout resolves as Primary), no agent may interrupt, and it stays a human action."
+value = []
 
 [command.msg_hostcmd_consuming_instead]
 doc = "What to do instead of a blocked consuming read of the host's queue."

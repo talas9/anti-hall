@@ -425,8 +425,8 @@ mod tests {
             ("sudo -u orca orca worktree rm --worktree x", Some("destructive")),
             ("orca orchestration check --terminal -- --peek", Some("consuming_read")),
             (r#"orca orchestration send --to x --body "--activate""#, None),
-            // #1260: every Orca 1.4.291 form that cuts or steers a running turn; no role given here, so it is refused (fail closed)
-            ("orca terminal send --terminal term_2 --text hi --enter --interrupt", Some("interrupt")),
+            // #1260: every Orca 1.4.291 form that cuts or steers a running turn; terminal send --interrupt is a full (destructive) block, the other two are role-gated and no role is given here (fail closed)
+            ("orca terminal send --terminal term_2 --text hi --enter --interrupt", Some("destructive")),
             ("orca orchestration send --to dispatch:d1 --subject s --interrupt", Some("interrupt")),
             ("orca orchestration send --interrupt --to dispatch:d1 --subject s", Some("interrupt")),
             ("orca agent send orca_session_id:s-2 hi --now", Some("interrupt")),
@@ -448,27 +448,22 @@ mod tests {
         let other = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": ["orca orchestration check"], "rules": guards, "name": "other"}))
             .expect("answered");
         assert_eq!(other[0]["kind"], "consuming_read");
-        // #1260: the interrupt kind is role-gated: a child and an unresolved caller are refused, the Primary is let through, and another kind
-        // later in the same command still holds for the Primary
+        // #1260: no agent role may interrupt, the Primary included (command.hostcmd_interrupt_roles ships empty until #1141/#1173 land: a child that
+        // cd's into the main checkout resolves as Primary). terminal send --interrupt is a full destructive block; the other two are the gated kind.
         let interrupts = [
-            "orca terminal send --terminal term_2 --text hi --interrupt",
-            "orca orchestration send --to dispatch:d1 --subject s --interrupt",
-            "orca agent send orca_session_id:s-2 hi --now",
-            "orca agent send orca_session_id:s-2 hi --now; orca worktree rm --worktree x",
+            ("orca terminal send --terminal term_2 --text hi --interrupt", "destructive"),
+            ("orca orchestration send --to dispatch:d1 --subject s --interrupt", "interrupt"),
+            ("orca agent send orca_session_id:s-2 hi --now", "interrupt"),
+            ("orca agent send orca_session_id:s-2 hi --now; orca worktree rm --worktree x", "interrupt"),
         ];
-        let by_role = |role: &str| {
-            crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": interrupts, "rules": guards, "name": serving.name, "role": role}))
-                .expect("answered")
-        };
-        for role in ["child", "unresolved"] {
-            let got = by_role(role);
-            for i in 0..interrupts.len() {
-                assert_eq!(got[i]["kind"], "interrupt", "{role}: {}", interrupts[i]);
+        let cmds: Vec<&str> = interrupts.iter().map(|(c, _)| *c).collect();
+        for role in ["primary", "child", "unresolved"] {
+            let got = crate::script::call_fn("command", "hostGuardCases", &json!({"cmds": cmds, "rules": guards, "name": serving.name, "role": role}))
+                .expect("answered");
+            for (i, (cmd, kind)) in interrupts.iter().enumerate() {
+                assert_eq!(got[i]["kind"], *kind, "{role}: {cmd}");
             }
         }
-        let primary = by_role("primary");
-        assert!(primary[0].is_null() && primary[1].is_null() && primary[2].is_null(), "{primary}");
-        assert_eq!(primary[3]["kind"], "destructive", "{primary}");
         for (i, (cmd, want)) in table.iter().enumerate() {
             assert_eq!(got[i]["kind"].as_str(), *want, "{cmd}: {}", got[i]);
         }

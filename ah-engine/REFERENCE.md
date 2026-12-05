@@ -1560,7 +1560,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.home_personal_dirs` | `.local/bin, Library, .claude/plugins` |  |  | Directories under the home directory that hold personal tools: an old script run from there is not work. |
 | `command.hostcmd_false_values` | `false, 0, no, off, ` |  |  | Values that turn a `--flag=value` off (`--peek=false` is not a peek). Compared lowercase. |
 | `command.hostcmd_guard` | `host-command-guard` |  |  | The skip id and message id of the host-command guard (a harness other than DevSwarm: its [guards] verb lists). |
-| `command.hostcmd_interrupt_roles` | `primary` |  |  | The serving harness roles (ah.harness.role(): primary, child, unresolved) allowed to run a [guards] interrupt verb. Every other role, an unresolved one included, is refused (fail closed). |
+| `command.hostcmd_interrupt_roles` | `` |  |  | The serving harness roles (ah.harness.role(): primary, child, unresolved) allowed to run a [guards] interrupt verb. Every other role, an unresolved one included, is refused (fail closed). Ships empty: until #1141/#1173 make the Primary role trustworthy (a child that cd's into the main checkout resolves as Primary), no agent may interrupt, and it stays a human action. |
 | `command.inbox_cmd_setting` | `6 entries` |  |  | devswarm.inboxCmd: a consumer-configured command to read pending mesh messages (no default). |
 | `command.inline_other_flags` | `-e, -E` |  |  | The inline-code flags of perl, ruby and node. |
 | `command.inline_python_flags` | `-c` |  |  | The inline-code flag of the python interpreters. |
@@ -1626,7 +1626,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `command.msg_hostcmd_focus_why` | `It pulls the host window to the front and interrupts the owner.` |  |  | Why a focus-stealing host command is blocked. |
 | `command.msg_hostcmd_interrupt_instead` | `send the message without the interrupt flag so it queues behind the running t...` |  |  | What to do instead of a blocked interrupting host command. |
 | `command.msg_hostcmd_interrupt_what` | ``{cmd}` is blocked for this agent.` |  |  | Heading of the interrupt block of the host-command guard (a [guards] interrupt verb run by a caller whose role is not in command.hostcmd_interrupt_roles). {cmd} is the matched verb phrase. |
-| `command.msg_hostcmd_interrupt_why` | `It cuts or steers another session's running turn (the Primary's or the owner'...` |  |  | Why an interrupting host command is blocked for a caller that is not the Primary. |
+| `command.msg_hostcmd_interrupt_why` | `It cuts or steers another session's running turn (the Primary's or the owner'...` |  |  | Why an interrupting host command is blocked for a caller whose role is not in command.hostcmd_interrupt_roles. |
 | `command.msg_hostcmd_override` | `skip the host-command guard only on the owner's explicit instruction` |  |  | The override of the host-command block. |
 | `command.msg_mailbox_allowed` | ``inbox count`, `inbox peek-primary`, `mesh read --peek`, plain `roster`.` |  |  | What stays allowed. |
 | `command.msg_mailbox_guard` | `devswarm-mailbox` |  |  | The message id of the mailbox block. |
