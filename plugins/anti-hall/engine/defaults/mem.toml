@@ -137,7 +137,7 @@ min = 4096
 unit = "bytes"
 
 [mem.evidence_walk_hard_bytes]
-doc = "Bytes of kept evidence walks at which an insert is refused and the cache is recycled; the worker thread still keeps its one walk, so the check never defers for it."
+doc = "Bytes of kept evidence walks at which an insert is refused and the cache is recycled; the worker thread still keeps its one walk until its script run ends, so the check never defers for it."
 value = 25165824
 min = 4096
 unit = "bytes"

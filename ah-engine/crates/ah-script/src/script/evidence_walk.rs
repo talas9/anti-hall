@@ -41,7 +41,7 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 thread_local! {
     /// The walk this thread made last, with its handle in the cache (none: no walk); the questions are about that one. The
     /// thread holds the walk itself, so a cache eviction between the walk and its questions cannot lose it (the cache only
-    /// accounts for the bytes); at most one walk per worker thread stays alive, until that thread walks again.
+    /// accounts for the bytes); the script call that made it releases it when it ends ([`release_thread_walk`]).
     static MINE: RefCell<Option<(u64, Arc<Walk>)>> = const { RefCell::new(None) };
 }
 
@@ -212,6 +212,11 @@ pub fn evidence_walk(path: &str, window: f64, payload: Option<&str>) -> String {
         "evidenceChars": evidence_chars, "withLastChars": with_last_chars,
     })
     .to_string()
+}
+
+/// Drop the walk this thread made in the script call that just ended (its questions are asked inside that call).
+pub(super) fn release_thread_walk() {
+    forget_mine();
 }
 
 /// Drop this thread's previous walk.

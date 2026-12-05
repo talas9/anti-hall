@@ -1438,7 +1438,7 @@ doc = "Printed (stderr) when the reaper script gave no answer (missing, switched
 value = "anti-hall mcp-reaper: the reaper script gave no answer (see the engine log)"
 |AH-END
 |AH-ENTRY-0
-mem.toml	30488	58238a593ae1e43a79e64621698ca42f61dd10935e0670136f939ed35684b4e2
+mem.toml	30514	5585678643552b4529d2dcc91c3e62d7a20591cb2c0f05b78e50e538e69224b5
 # ah-engine shipped defaults for the memory module (issues #21 and #158). Format: see the header of engine.toml.
 #
 # Every long-lived in-memory holder of the daemon registers with the memory registry (src/mem) under a name and gets a SOFT and a
@@ -1578,7 +1578,7 @@ min = 4096
 unit = "bytes"
 
 [mem.evidence_walk_hard_bytes]
-doc = "Bytes of kept evidence walks at which an insert is refused and the cache is recycled; the worker thread still keeps its one walk, so the check never defers for it."
+doc = "Bytes of kept evidence walks at which an insert is refused and the cache is recycled; the worker thread still keeps its one walk until its script run ends, so the check never defers for it."
 value = 25165824
 min = 4096
 unit = "bytes"
