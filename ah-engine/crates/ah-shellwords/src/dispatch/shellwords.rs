@@ -81,6 +81,37 @@ impl GitHold {
     }
 }
 
+/// A configured Git setting that makes a subcommand irreversible even without a shell command value.
+#[derive(Default, Clone)]
+pub struct GitConfigHold {
+    /// Resulting hold class.
+    pub rule: String,
+    /// Subcommands affected by the setting.
+    pub subs: Vec<String>,
+    /// Case-insensitive key patterns, with an optional wildcard between a prefix and suffix.
+    pub keys: Vec<String>,
+    /// Matching values, with an optional trailing wildcard for a prefix match.
+    pub values: Vec<String>,
+    /// Values that prove the setting cannot enable the destructive behavior.
+    pub unless_values: Vec<String>,
+}
+
+impl GitConfigHold {
+    fn matches(&self, sub: &str, key: &str, value: &str) -> bool {
+        let key = key.to_ascii_lowercase();
+        self.subs.iter().any(|s| s == sub)
+            && self.keys.iter().any(|pattern| match pattern.to_ascii_lowercase().split_once('*') {
+                Some((prefix, suffix)) => key.starts_with(prefix) && key.ends_with(suffix) && key.len() >= prefix.len() + suffix.len(),
+                None => key.eq_ignore_ascii_case(pattern),
+            })
+            && self
+                .values
+                .iter()
+                .any(|pattern| pattern.strip_suffix('*').map_or_else(|| value.eq_ignore_ascii_case(pattern), |prefix| value.starts_with(prefix)))
+            && !self.unless_values.iter().any(|safe| value.eq_ignore_ascii_case(safe))
+    }
+}
+
 /// The word lists the normaliser reads, all from the plugin's config (empty = that step does nothing).
 #[derive(Default, Clone)]
 pub struct Cfg {
@@ -103,6 +134,10 @@ pub struct Cfg {
     pub git_opts_with_arg: Vec<String>,
     /// Capacity classes matched against the git subcommand and its argv.
     pub git_holds: Vec<GitHold>,
+    /// Inline configuration values that change an operation into a destructive one.
+    pub git_config_holds: Vec<GitConfigHold>,
+    /// Keys whose unresolved environment value cannot run a command or change a hold class.
+    pub git_config_env_safe: Vec<String>,
     /// Commands that pass a trailing command line to another shell (ssh).
     pub git_remote_shells: Vec<String>,
     /// Git options whose value is a shell command.
@@ -1311,21 +1346,37 @@ fn sub_argv<'a>(argv: &'a [ShellArg], opts: &[String]) -> Option<(&'a str, &'a [
 
 /// Read the Git configuration supplied with this invocation. Return false when an explicit
 /// environment reference is unavailable here (the daemon's own environment is unrelated).
-fn git_config_commands(argv: &[ShellArg], prefix: &[ShellArg], offset: usize, cfg: &Cfg, operands: &mut Vec<usize>, nested: &mut Vec<String>) -> bool {
+fn git_config_commands(
+    argv: &[ShellArg],
+    prefix: &[ShellArg],
+    offset: usize,
+    cfg: &Cfg,
+    operands: &mut Vec<usize>,
+    nested: &mut Vec<String>,
+    hold: &mut Option<String>,
+) -> bool {
     let mut readable = true;
-    let mut command = |value: &str| nested.push(value.strip_prefix('!').unwrap_or(value).to_owned());
+    let sub = sub_argv(argv, &cfg.git_opts_with_arg).map_or("", |(sub, _)| sub);
+    let mut command = |key: &str, value: &str| {
+        nested.push(value.strip_prefix('!').unwrap_or(value).to_owned());
+        if let Some(row) = cfg.git_config_holds.iter().find(|row| row.matches(sub, key, value)) {
+            hold.get_or_insert_with(|| row.rule.clone());
+        }
+    };
     let assignments = || prefix.iter().filter_map(|(_, _, raw)| raw.split_once('='));
     for (key, value) in assignments() {
         if key.strip_prefix("GIT_CONFIG_VALUE_").is_some_and(|index| !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())) {
-            command(value);
+            let index = key.strip_prefix("GIT_CONFIG_VALUE_").unwrap_or_default();
+            let name = format!("GIT_CONFIG_KEY_{index}");
+            let config_key = assignments().rfind(|(key, _)| *key == name).map_or("", |(_, value)| value);
+            command(config_key, value);
         } else if key == "GIT_CONFIG_PARAMETERS" {
             // Git quotes its inherited key=value pairs as shell words.
             if let Some(parameters) = split(value, cfg) {
                 for parameter in parameters {
-                    if let Tok::Word(_, _, pair, _) = parameter
-                        && let Some((_, value)) = pair.split_once('=')
-                    {
-                        command(value);
+                    if let Tok::Word(_, _, pair, _) = parameter {
+                        let (key, value) = pair.split_once('=').unwrap_or((&pair, ""));
+                        command(key, value);
                     }
                 }
             } else {
@@ -1343,21 +1394,22 @@ fn git_config_commands(argv: &[ShellArg], prefix: &[ShellArg], offset: usize, cf
                 operands.push(offset + i);
                 (option.as_str(), raw.as_str())
             })
+        } else if let Some(pair) = raw.strip_prefix("-c").filter(|p| !p.is_empty()) {
+            Some(("-c", pair))
         } else {
             raw.split_once('=')
         };
-        if let Some((option, pair)) = operand
-            && let Some((_, value)) = pair.split_once('=')
-        {
+        if let Some((option, pair)) = operand {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
             match option {
-                "-c" => command(value),
+                "-c" => command(key, value),
                 "--config-env" => {
                     if prefix.iter().all(|(word, ..)| is_assign(word))
                         && let Some((_, v)) = assignments().rfind(|(key, _)| *key == value)
                         && !v.contains(['$', '`'])
                     {
-                        command(v);
-                    } else {
+                        command(key, v);
+                    } else if !cfg.git_config_env_safe.iter().any(|safe| key.eq_ignore_ascii_case(safe)) {
                         readable = false;
                     }
                 }
@@ -2509,7 +2561,7 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
                     {
                         more.git_hold = cfg.git_holds.iter().find(|row| row.sub == sub && row.matches(args)).map(|row| row.rule.clone());
                     }
-                    let readable = git_config_commands(argv, prefix, group.len() - argv.len(), cfg, &mut git_global_operands, nested);
+                    let readable = git_config_commands(argv, prefix, group.len() - argv.len(), cfg, &mut git_global_operands, nested, &mut more.git_hold);
                     if !readable && !cfg.git_unreadable.is_empty() {
                         more.git_hold.get_or_insert_with(|| cfg.git_unreadable.clone());
                     }
@@ -2714,6 +2766,8 @@ mod tests {
             git_rule: "git-unknown-subcommand".into(),
             git_unreadable: "unreadable".into(),
             git_holds: Vec::new(),
+            git_config_holds: Vec::new(),
+            git_config_env_safe: Vec::new(),
             git_remote_shells: Vec::new(),
             git_shell_values: Vec::new(),
             git_known: v(&["status", "log", "commit"]),
@@ -3058,6 +3112,7 @@ mod tests {
     fn gh_text_values_are_blanked_but_the_command_words_stay() {
         let r = n("gh issue create --title t --body \"a; git push -f\"");
         assert!(r.stripped);
+        assert!(r.git_hold.is_none());
         assert_eq!(r.text, "gh issue create --title --body");
         assert_eq!(n("gh pr merge 1 --body=\"x git push\"").text, "gh pr merge 1 --body=");
         assert!(!n("gh api repos/o/r -f body=x").stripped);

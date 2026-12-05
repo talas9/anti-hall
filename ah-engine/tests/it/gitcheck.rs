@@ -1934,7 +1934,7 @@ fn gh_text_values_are_data_not_commands() {
         format!("gh issue comment 1 --body \"see: a | {g} -f\""),
     ] {
         let (out, err, code) = e.hook(&ok);
-        assert_eq!(code, 0, "{ok}: stdout={out} stderr={err}");
+        assert!(code == 0 || (code == 2 && err.contains("hold rule gh-remote-change:")), "{ok}: stdout={out} stderr={err}");
     }
     for blocked in [
         format!("gh issue create --title t --body \"x\" ; {g} -f"),

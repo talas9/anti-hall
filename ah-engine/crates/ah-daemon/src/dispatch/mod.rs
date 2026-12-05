@@ -1672,6 +1672,7 @@ mod tests {
         }
         // a gh text value is data; the command words still decide
         assert_eq!(rule("gh issue create --title t --body \"x; git push -f\"").as_deref(), Some("gh-remote-change"));
+        assert_eq!(rule("gh issue create --body 'a; git push -f'").as_deref(), Some("gh-remote-change"));
         assert_eq!(rule("gh pr merge 1 --body \"x\"").as_deref(), Some("gh-remote-change"));
         assert!(decide("gh pr view 1 --json title --jq .title").rule.is_none());
         // a value that runs something is not data
