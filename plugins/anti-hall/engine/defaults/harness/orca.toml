@@ -79,7 +79,8 @@ proven_primary_verbs = ["devswarm archive", "workspace archive", "workspace unar
 # The proven chain's host must be a host process Orca itself reports (P1-1c, LIVE 1.4.291 read-only): `terminal-daemon status --json`
 # result.daemon.pid (the headless agent host, 2116 live) or `status --json` result.app.pid (the app, 1320 live). A copy of the signed
 # host binary launched beside it, with any script, is never that pid.
-proof_host_pid = [{ op = "proof.daemon", field = "pid" }, { op = "proof.app", field = "pid" }]
+# Each must be reported LIVE (P2-A, LIVE 1.4.291: result.daemon.verdict "live", result.app.running true).
+proof_host_pid = [{ op = "proof.daemon", field = "pid", live_field = "verdict", live_equals = "live" }, { op = "proof.app", field = "pid", live_field = "running", live_equals = true }]
 proof_root = { session_op = "agent.list", session_field = "session_id", worktree_field = "worktree_id", root_op = "proof.root", root_field = "isMainWorktree", state_field = "state", live_states = ["working", "blocked", "waiting"] }
 # Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
 # The request cwd remains caller-chosen and `worktree current` answers for it (#1173).

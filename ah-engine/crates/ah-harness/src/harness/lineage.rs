@@ -428,12 +428,15 @@ pub fn root_check(root: &super::schema::ProofRoot, session: &str, rows: &Rows<'_
     if main == Some(true) { Ok(()) } else { Err(RootFail::NotMain) }
 }
 
-/// Whether `host` is a host process the host app itself reports (`[role] proof_host_pid`: each op's first row names a pid in its
-/// field). A process launched beside the real host (a copy of its signed binary, another script) is never the one the app reports.
+/// Whether `host` is a host process the host app itself reports as LIVE (`[role] proof_host_pid`: each op's first row names a pid in
+/// its field, and its `live_field` equals `live_equals`). A process launched beside the real host (a copy of its signed binary,
+/// another script) is never the one the app reports.
 /// Any op that fails is skipped; none matching (or none configured) is false.
 pub fn host_bound(pids: &[super::schema::ProofHostPid], host: u32, rows: &Rows<'_>) -> bool {
     pids.iter().any(|p| {
-        rows(&p.op, None).and_then(|r| r.into_iter().next()).and_then(|r| r.get(&p.field).and_then(serde_json::Value::as_u64)) == Some(u64::from(host))
+        let (Some(live_field), Some(live_equals)) = (p.live_field.as_deref(), p.live_equals.as_ref()) else { return false };
+        let Some(row) = rows(&p.op, None).and_then(|r| r.into_iter().next()) else { return false };
+        row.get(live_field) == Some(live_equals) && row.get(&p.field).and_then(serde_json::Value::as_u64) == Some(u64::from(host))
     })
 }
 

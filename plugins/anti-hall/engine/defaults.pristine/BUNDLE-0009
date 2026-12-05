@@ -906,7 +906,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	23735	aa426444990e732406f81f5941f57777e64720e276a29ebcb53f597e5f81b5db
+harness/orca.toml	23931	c677f4fad68bc3cb572f10a1bbfce534d181d7bd682ed97acbe5417b9420c057
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: the Primary proof (#1141) is hardened, not unforgeable (see [role]: the user-writable host script residual).
@@ -988,7 +988,8 @@ proven_primary_verbs = ["devswarm archive", "workspace archive", "workspace unar
 # The proven chain's host must be a host process Orca itself reports (P1-1c, LIVE 1.4.291 read-only): `terminal-daemon status --json`
 # result.daemon.pid (the headless agent host, 2116 live) or `status --json` result.app.pid (the app, 1320 live). A copy of the signed
 # host binary launched beside it, with any script, is never that pid.
-proof_host_pid = [{ op = "proof.daemon", field = "pid" }, { op = "proof.app", field = "pid" }]
+# Each must be reported LIVE (P2-A, LIVE 1.4.291: result.daemon.verdict "live", result.app.running true).
+proof_host_pid = [{ op = "proof.daemon", field = "pid", live_field = "verdict", live_equals = "live" }, { op = "proof.app", field = "pid", live_field = "running", live_equals = true }]
 proof_root = { session_op = "agent.list", session_field = "session_id", worktree_field = "worktree_id", root_op = "proof.root", root_field = "isMainWorktree", state_field = "state", live_states = ["working", "blocked", "waiting"] }
 # Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
 # The request cwd remains caller-chosen and `worktree current` answers for it (#1173).

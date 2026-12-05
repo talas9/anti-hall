@@ -571,10 +571,16 @@ fn a_host_launched_with_another_script_or_a_code_loading_option_never_proves() {
 #[test]
 fn the_host_is_one_the_app_reports() {
     use crate::harness::schema::ProofHostPid;
-    let cfg = vec![ProofHostPid { op: "daemon".into(), field: "pid".into() }, ProofHostPid { op: "app".into(), field: "pid".into() }];
+    let entry = |op: &str, live_field: &str, live: serde_json::Value| ProofHostPid {
+        op: op.into(),
+        field: "pid".into(),
+        live_field: Some(live_field.into()),
+        live_equals: Some(live),
+    };
+    let cfg = vec![entry("daemon", "verdict", serde_json::json!("live")), entry("app", "running", serde_json::json!(true))];
     let rows = |op: &str, _: Option<&str>| -> Option<Vec<serde_json::Value>> {
         match op {
-            "daemon" => Some(vec![serde_json::json!({ "pid": 2116 })]),
+            "daemon" => Some(vec![serde_json::json!({ "verdict": "live", "pid": 2116 })]),
             "app" => None,
             _ => None,
         }
@@ -582,8 +588,15 @@ fn the_host_is_one_the_app_reports() {
     assert!(host_bound(&cfg, 2116, &rows));
     assert!(!host_bound(&cfg, 2117, &rows), "another pid");
     assert!(!host_bound(&[], 2116, &rows), "nothing configured");
-    let text = |_: &str, _: Option<&str>| Some(vec![serde_json::json!({ "pid": "2116" })]);
+    let text = |_: &str, _: Option<&str>| Some(vec![serde_json::json!({ "verdict": "live", "pid": "2116" })]);
     assert!(!host_bound(&cfg, 2116, &text), "a non-numeric pid");
+    // P2-A: the app must report the process LIVE; a missing live rule never binds
+    let exited = |_: &str, _: Option<&str>| Some(vec![serde_json::json!({ "verdict": "exited", "pid": 2116 })]);
+    assert!(!host_bound(&cfg, 2116, &exited), "an exited daemon's last pid");
+    let no_field = |_: &str, _: Option<&str>| Some(vec![serde_json::json!({ "pid": 2116 })]);
+    assert!(!host_bound(&cfg, 2116, &no_field), "no live field in the answer");
+    let unruled = vec![ProofHostPid { op: "daemon".into(), field: "pid".into(), live_field: None, live_equals: None }];
+    assert!(!host_bound(&unruled, 2116, &rows), "no live rule configured");
 }
 
 /// P1-2: an unreviewed edit of a shipped harness file (any agent running as the owner's account can write it) never switches the

@@ -116,6 +116,10 @@ pub fn answer_with(
     if !lineage::host_bound(&h.file.role.proof_host_pid, proof.chain.host.0, &|op, id| rows(h, op, id)) {
         return Err(Why::HostPid);
     }
+    // the host the app reported is still the generation the chain read (a pid reused while the host calls ran is another process)
+    if view.hop(proof.chain.host.0).map(|h| h.start) != Some(proof.chain.host.1) {
+        return Err(Why::Proof(Refusal::Reused));
+    }
     // the sender is the same process at the end as at the start (it waits for this answer; a changed generation is a reused pid)
     if view.hop(peer).map(|h| h.start) != Some(accepted) {
         return Err(Why::Proof(Refusal::Reused));
@@ -216,6 +220,31 @@ mod tests {
         }
     }
 
+    /// [`Table`] whose host (10) reports a newer start once `swapped` is set (a host replaced while the host calls ran).
+    struct Swapping<'a> {
+        t: &'a Table,
+        swapped: &'a std::cell::Cell<bool>,
+    }
+
+    impl View for Swapping<'_> {
+        fn hop(&self, pid: u32) -> Option<Hop> {
+            let h = self.t.hop(pid)?;
+            Some(if pid == 10 && self.swapped.get() { Hop { start: 99, ..h } } else { h })
+        }
+        fn probe(&self, pid: u32) -> Option<Probe> {
+            self.t.probe(pid)
+        }
+        fn spawn_env(&self, pid: u32, name: &str) -> Option<String> {
+            self.t.spawn_env(pid, name)
+        }
+        fn pids(&self) -> Option<Vec<u32>> {
+            self.t.pids()
+        }
+        fn launch(&self, pid: u32, names: &[String]) -> Option<ah_harness::harness::lineage::Launch> {
+            self.t.launch(pid, names)
+        }
+    }
+
     /// The live shape: host (ppid 1) -> provider (session "main") -> claude -> shell -> engine (90); a child chat's provider
     /// (session "child") -> claude -> engine (95).
     fn table() -> Table {
@@ -280,10 +309,27 @@ mod tests {
         assert_eq!(answer_with(Some((96, 96)), "orca", &reg, &done, &rows, &mut book, &alive).unwrap_err(), Why::Root(RootFail::NotLive));
         // P1-1(c): a host the app does not report (a fake host launched beside the real one, here the real one is 11), or no answer
         let other = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| match op {
-            "proof.daemon" => Some(vec![serde_json::json!({ "pid": 11 })]),
+            "proof.daemon" => Some(vec![serde_json::json!({ "verdict": "live", "pid": 11 })]),
             _ => rows(h, op, id),
         };
         assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &t, &other, &mut book, &alive).unwrap_err(), Why::HostPid);
+        // P2-A: the app reports the host's pid but not live (an exited daemon's last pid), or the host was replaced meanwhile
+        let exited = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| match op {
+            "proof.daemon" => Some(vec![serde_json::json!({ "verdict": "exited", "pid": 10 })]),
+            _ => rows(h, op, id),
+        };
+        assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &t, &exited, &mut book, &alive).unwrap_err(), Why::HostPid);
+        let mut replaced = table();
+        replaced.0.insert(10, (1, 10, Some(HOST), None));
+        let swap = std::cell::Cell::new(false);
+        let swapping = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| {
+            if op == "proof.daemon" {
+                swap.set(true);
+            }
+            rows(h, op, id)
+        };
+        let view = Swapping { t: &replaced, swapped: &swap };
+        assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &view, &swapping, &mut book, &alive).unwrap_err(), Why::Proof(Refusal::Reused));
         let silent = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| if op.starts_with("proof.d") { None } else { rows(h, op, id) };
         assert_eq!(answer_with(Some((90, 90)), "orca", &reg, &t, &silent, &mut book, &alive).unwrap_err(), Why::HostPid, "the app could not say");
         // P3: the peer is the generation accepted: a pid reused since the request was accepted is another process

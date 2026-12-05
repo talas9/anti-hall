@@ -343,6 +343,13 @@ pub struct ProofHostPid {
     pub op: String,
     /// The numeric pid field of its first row.
     pub field: String,
+    /// The row field that says the reported process is live, and the value it must equal (`verdict = "live"`, `running = true`):
+    /// a pid the app reports for an exited process is never a binding. Both required: a missing one never binds.
+    #[serde(default)]
+    pub live_field: Option<String>,
+    /// See `live_field`.
+    #[serde(default)]
+    pub live_equals: Option<serde_json::Value>,
 }
 
 /// Root worktree lookup used by a lineage proof.
