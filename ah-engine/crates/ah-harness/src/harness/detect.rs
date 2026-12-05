@@ -228,7 +228,8 @@ fn cond_holds(c: &Cond, env: &EnvMap, lookup: Lookup<'_>, ancestor: &dyn Fn() ->
     };
     let Some(v) = v else { return false };
     let text = value_text(&v);
-    (!c.nonnull || !v.is_null())
+    c.bool_equals.is_none_or(|expected| v.as_bool() == Some(expected))
+        && (!c.nonnull || !v.is_null())
         && (!c.nonblank || text.as_deref().is_some_and(|t| !t.trim().is_empty()))
         && c.equals.as_ref().is_none_or(|e| text.as_deref() == Some(e.as_str()))
         && c.matches.as_ref().is_none_or(|re| regex::Regex::new(re).is_ok_and(|re| text.as_deref().is_some_and(|t| re.is_match(t))))
@@ -400,7 +401,7 @@ pub fn for_request_with_ancestry(
     r.role_unresolved = h.file.role.require_resolved_lookup
         && !r.is_child
         && h.file.role.child_when_any.iter().any(|c| match (&c.op, &c.field) {
-            (Some(op), Some(field)) => lookup(op, field).is_none(),
+            (Some(op), Some(field)) => lookup(op, field).is_none_or(|v| c.bool_equals.is_some() && !v.is_boolean()),
             _ => false,
         });
     r.child_identity_field = h.file.role.child_identity_field.clone();
@@ -815,11 +816,11 @@ field = "id""#,
         }
         assert!(!is_child_with(orca, &env(&[("ORCA_TERMINAL_HANDLE", " ")]), &none, &agent));
         assert!(!is_child_with(orca, &env(&[]), &none, &agent));
-        // a parent worktree stays a child whatever the ancestry says
-        let parent = |op: &str, field: &str| (op == "self.workspace" && field == "parentWorktreeId").then(|| serde_json::json!("repo::/main"));
+        // a non-main worktree stays a child whatever the ancestry says
+        let child_flag = |op: &str, field: &str| (op == "self.workspace" && field == "isMainWorktree").then_some(serde_json::json!(false));
         for who in [&agent as &dyn Fn() -> bool, &human] {
-            assert!(is_child_with(orca, &env(&[]), &parent, who));
-            assert!(is_child_with(orca, &env(&[("ORCA_TERMINAL_HANDLE", "t-1")]), &parent, who));
+            assert!(is_child_with(orca, &env(&[]), &child_flag, who));
+            assert!(is_child_with(orca, &env(&[("ORCA_TERMINAL_HANDLE", "t-1")]), &child_flag, who));
         }
     }
 

@@ -809,10 +809,9 @@ fn an_orca_role_lookup_timeout_refuses_owner_operations_and_devswarm_primary_can
     assert!(roles::check_for("main", "mesh", &args(&["dump"]), &primary, &h).is_ok());
 }
 
-/// The Orca role from one `worktree current` answer: a lineage-only row (parent only under `lineage`) is a child, a main worktree
-/// (both parents null) stays a resolved Primary, a normal child (top-level parent) is a child. [role] and the record agree on lineage.
+/// Caller authorization requires a boolean main-worktree flag, including when Orca reports no lineage.
 #[test]
-fn an_orca_lineage_only_caller_is_a_child_refused_owner_verbs_while_main_stays_primary() {
+fn orca_caller_role_uses_main_worktree_evidence() {
     use ah_engine::harness::detect::for_request_with;
     use ah_engine::harness::runner::{RunResult, RunSpec, Runner};
     use ah_engine::harness::tele::MemSink;
@@ -833,18 +832,14 @@ fn an_orca_lineage_only_caller_is_a_child_refused_owner_verbs_while_main_stays_p
     let resolve = |row: &'static str| for_request_with(&registry, &e.to_map(), &Row(row), &MemSink::default());
     let refused = |h: &ah_engine::harness::detect::RequestHarness| roles::check_for("main", "mesh", &args(&["dump"]), &e, h).is_err();
 
-    let lineage_only = resolve(r#"{"id":"r::/w","projectId":"p","parentWorktreeId":null,"lineage":{"parentWorktreeId":"r::/main"}}"#);
-    assert_eq!(lineage_only.name.as_deref(), Some("orca"));
-    assert!(lineage_only.is_child && !lineage_only.is_primary(), "a lineage-only row reads as child");
-    assert!(refused(&lineage_only), "a lineage-only caller is refused owner verbs");
-
-    let main = resolve(r#"{"id":"r::/main","projectId":"p","parentWorktreeId":null,"lineage":null}"#);
-    assert!(!main.is_child && !main.role_unresolved && main.is_primary(), "a main worktree (lineage null) stays a resolved Primary");
-    assert!(!refused(&main));
-
-    let child = resolve(r#"{"id":"r::/w","projectId":"p","parentWorktreeId":"r::/main"}"#);
-    assert!(child.is_child && !child.is_primary(), "a normal child is still a child");
-    assert!(refused(&child));
+    let main = resolve(r#"{"id":"r::/main","isMainWorktree":true}"#);
+    assert!(main.is_primary() && !refused(&main));
+    let child = resolve(r#"{"id":"r::/w","isMainWorktree":false,"parentWorktreeId":null,"lineage":null}"#);
+    assert!(child.is_child && refused(&child));
+    for row in [r#"{"id":"r::/w","parentWorktreeId":"main"}"#, r#"{"id":"r::/w","isMainWorktree":"true"}"#] {
+        let unresolved = resolve(row);
+        assert!(unresolved.role_unresolved && refused(&unresolved));
+    }
 }
 
 #[cfg(unix)]
@@ -900,7 +895,7 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
         fn run(&self, spec: &RunSpec) -> RunResult {
             assert_eq!(spec.args, args(&["worktree", "current", "--json"]));
             assert_eq!(spec.bin.as_deref(), std::env::current_exe().unwrap().to_str(), "the known-location binary must run");
-            let stdout = r#"{"ok":true,"result":{"worktree":{"id":"repo::/main","projectId":"p","parentWorktreeId":null}}}"#.to_string();
+            let stdout = r#"{"ok":true,"result":{"worktree":{"id":"repo::/main","projectId":"p","isMainWorktree":true,"parentWorktreeId":null}}}"#.to_string();
             RunResult { ok: true, status: Some(0), stdout, ..RunResult::default() }
         }
     }
@@ -912,7 +907,8 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     struct Child;
     impl Runner for Child {
         fn run(&self, _: &RunSpec) -> RunResult {
-            let stdout = r#"{"ok":true,"result":{"worktree":{"id":"repo::/child","projectId":"p","parentWorktreeId":"repo::/main"}}}"#.to_string();
+            let stdout = r#"{"ok":true,"result":{"worktree":{"id":"repo::/child","projectId":"p","isMainWorktree":false,"parentWorktreeId":"repo::/main"}}}"#
+                .to_string();
             RunResult { ok: true, status: Some(0), stdout, ..RunResult::default() }
         }
     }
@@ -1004,7 +1000,7 @@ fn the_command_line_refuses_an_orca_agent_dump_whatever_its_own_cli_override_cla
     let stub = dir.join("orca-primary-stub");
     std::fs::write(
         &stub,
-        "#!/bin/sh\nprintf '%s\\n' '{\"ok\":true,\"result\":{\"worktree\":{\"id\":\"repo::/main\",\"projectId\":\"p\",\"parentWorktreeId\":null}}}'\n",
+        "#!/bin/sh\nprintf '%s\\n' '{\"ok\":true,\"result\":{\"worktree\":{\"id\":\"repo::/main\",\"projectId\":\"p\",\"isMainWorktree\":true,\"parentWorktreeId\":null}}}'\n",
     )
     .unwrap();
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1048,7 +1044,8 @@ fn workspace_archive_checks_the_requested_orca_checkout_before_writing() {
         &stub,
         r#"#!/bin/sh
 case "$1 $2" in
-"worktree current") echo '{"ok":true,"result":{"worktree":{"id":"caller","isMainWorktree":true,"parentWorktreeId":null}}}';;
+"worktree current") if [ -f "$0.child" ]; then echo '{"ok":true,"result":{"worktree":{"id":"caller","isMainWorktree":false,"parentWorktreeId":null,"lineage":null}}}'; exit 0; fi
+    echo '{"ok":true,"result":{"worktree":{"id":"caller","isMainWorktree":true,"parentWorktreeId":null}}}';;
 "worktree show")
     id=$4
     case "$id" in
@@ -1081,10 +1078,19 @@ esac
     assert_ne!(updated, text);
     std::fs::write(settings, updated).unwrap();
     let reg = ah_engine::harness::load::load_from(&root, None);
+    let orca = reg.get("orca").unwrap();
+    assert!(orca.file.ops.contains_key("workspace.unarchive"));
+    assert!(!reg.get("devswarm").unwrap().file.ops.contains_key("workspace.unarchive"));
+    assert!(ah_engine::harness::safety::Table::current().row("workspace.unarchive").unwrap().target);
+    for (name, op) in &orca.file.ops {
+        if !op.argv.is_empty() {
+            assert!(op.parse.as_ref().and_then(|p| p.error_text.as_ref()).is_some(), "{name} must surface Orca failures");
+        }
+    }
     let state = dir.join("state");
     let trust = state.join(ah_engine::defaults::text("harness.trust_file"));
     std::fs::create_dir_all(trust.parent().unwrap()).unwrap();
-    std::fs::write(trust, json!({"orca": reg.get("orca").unwrap().sha256}).to_string()).unwrap();
+    std::fs::write(trust, json!({"orca": orca.sha256}).to_string()).unwrap();
     let env = [
         ("AH_ENGINE_PLUGIN_ROOT", root.to_str().unwrap()),
         ("AH_ENGINE_DIR", state.to_str().unwrap()),
@@ -1120,6 +1126,9 @@ esac
         let body: Value = serde_json::from_str(&out).unwrap_or_else(|_| panic!("{out} {err}"));
         assert!(body["error"].as_str().unwrap().contains(why), "{body}");
     }
+    std::fs::write(stub.with_extension("child"), "").unwrap();
+    let (code, out, err) = run(&["workspace", "archive", "--id", "child"], &env, "");
+    assert_eq!(code, 77, "a parentless child cannot archive a sibling: {out} {err}");
     assert_eq!(
         std::fs::read_to_string(stub.with_extension("writes")).unwrap().lines().collect::<Vec<_>>(),
         [

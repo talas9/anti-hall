@@ -902,7 +902,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	17648	18ca698c91a6cce132d8211519bef1568f1f5295bc9bf17f0dc49dcfd1d39ff2
+harness/orca.toml	17405	e56c6c0f92cdd83bd0da70fdfbb36fb83d38d6e066a94eb79fe100bedfd26b5b
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: a non-spoofable Primary proof (#1141) is still open.
@@ -966,8 +966,7 @@ agent_owner_allow = ["devswarm archive", "workspace archive", "workspace unarchi
 lookup_ignore_env = ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID"]
 child_identity_field = "mesh_workspace_id"
 child_when_any = [
-  { op = "self.workspace", field = "parentWorktreeId", nonnull = true },  # LIVE field (null on main)
-  { op = "self.workspace", field = "lineage.parentWorktreeId|parentWorktreeId", nonnull = true },  # a lineage-only row is a child; a null lineage falls back to parentWorktreeId (null on main), so main stays resolved
+  { op = "self.workspace", field = "isMainWorktree", bool_equals = false },
   # Orca sets ORCA_TERMINAL_HANDLE in every terminal tab, the owner's own included. A handle makes the caller a child only when an agent harness is also among its ancestor processes (agent_ancestor); a human shell (ah-engine -> zsh -> Orca) has none and resolves main.
   # TODO(verify live): the real worker terminal-handle pattern is unverified (SRC-only). Until it is, any terminal-handle caller with an agent ancestor is a child (fail closed).
   { env = "ORCA_TERMINAL_HANDLE", nonblank = true, agent_ancestor = true },

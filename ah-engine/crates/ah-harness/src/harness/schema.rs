@@ -333,6 +333,8 @@ pub struct Cond {
     /// Holds when the value is present and not blank.
     #[serde(default)]
     pub nonblank: bool,
+    /// Require a JSON boolean and match its value. A non-boolean is missing evidence.
+    pub bool_equals: Option<bool>,
     /// Holds when the value equals this.
     #[serde(default)]
     pub equals: Option<String>,
