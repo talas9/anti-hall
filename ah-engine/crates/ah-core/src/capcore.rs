@@ -113,6 +113,20 @@ fn capacity_word_cfg(cfg: &defaults::V) -> shellwords::Cfg {
                 value_opts: strs(row.get("value_opts")),
             })
             .collect(),
+        git_config_holds: git
+            .and_then(|g| g.get("config_holds"))
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .map(|row| shellwords::GitConfigHold {
+                rule: one(row.get("rule")),
+                subs: strs(row.get("subs")),
+                keys: strs(row.get("keys")),
+                values: strs(row.get("values")),
+                unless_values: strs(row.get("unless_values")),
+            })
+            .collect(),
+        git_config_env_safe: strs(git.and_then(|g| g.get("config_env_safe"))),
         git_remote_shells: strs(git.and_then(|g| g.get("remote_shells"))),
         git_shell_values: strs(git.and_then(|g| g.get("shell_values"))),
         git_opts_with_arg: strs(git.and_then(|g| g.get("opts_with_arg"))),

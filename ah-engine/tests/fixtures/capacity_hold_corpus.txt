@@ -787,3 +787,45 @@ H GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.editor GIT_CONFIG_VALUE_0='git push -
 H git --config-env=core.editor=EDIT_CMD commit --amend
 H GIT_CONFIG_PARAMETERS="'core.editor'='git push -f;'" git commit --amend
 P EDIT_CMD=true git --config-env=core.editor=EDIT_CMD status
+
+# #1232: option operands are data, including strings spelled like exemptions.
+H git fetch -f -o --dry-run origin +main:main
+H git fetch -fo --dry-run origin +main:main
+H git fetch --force --server-option --dry-run origin
+H git fetch --force --upload-pack --dry-run origin
+H git fetch --force --negotiation-tip --dry-run origin
+H git fetch --force --refmap --dry-run origin
+P git fetch -o --force origin
+P git fetch --server-option=--force origin
+P git fetch --dry-run -f origin +main:main
+H git -c fetch.prune=true -c fetch.pruneTags=true fetch
+H git -c FETCH.PRUNETAGS=On fetch
+H git -c fetch.pruneTags fetch
+H git -cfetch.pruneTags=true fetch
+H git -c remote.origin.fetch='+refs/heads/*:refs/heads/*' fetch
+H git -c remote.some.remote.fetch='+refs/heads/*:refs/heads/*' pull
+H CONFIG=true git --config-env=fetch.pruneTags=CONFIG fetch
+H GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=fetch.pruneTags GIT_CONFIG_VALUE_0=true git fetch
+H GIT_CONFIG_PARAMETERS="'fetch.pruneTags'='true'" git fetch
+P git -c fetch.pruneTags=false fetch
+P git -c remote.origin.fetch='refs/heads/*:refs/remotes/origin/*' fetch
+P git --config-env=http.extraHeader=TOKEN fetch
+H git -c fetch.pruneTags=2 fetch
+H git -c fetch.pruneTags=-2 fetch
+P git -c fetch.pruneTags=0 fetch
+H git fetch --force --filter --dry-run origin
+H git fetch --force --deepen --dry-run origin
+H GIT_CONFIG_PARAMETERS="'fetch.pruneTags'" git fetch
+
+# #1226 review: per-remote pruneTags, remote update, forcing --refmap, and a refspec that maps only into refs/remotes/.
+H git -c remote.origin.pruneTags=true -c fetch.prune=true fetch
+P git -c remote.origin.pruneTags=false fetch
+H git -c fetch.pruneTags=true remote update
+H git -c remote.origin.pruneTags=true remote update origin
+P git -c fetch.pruneTags=false remote update
+P git -c fetch.pruneTags=true remote -v
+H git fetch --refmap=+refs/heads/main:refs/heads/loc origin main
+H git fetch --refmap +refs/heads/main:refs/heads/loc origin main
+P git fetch --refmap=refs/heads/main:refs/remotes/origin/main origin main
+P git -c remote.origin.fetch='+refs/heads/*:refs/remotes/origin/*' fetch
+H git -c remote.origin.fetch='+refs/heads/*:refs/other/*' fetch

@@ -325,7 +325,13 @@ fn wait_out(
     crate::deadline::beat_for(timeout); // a bounded run: the daemon is working on its request until it ends or is killed
     let expired = |child: &mut std::process::Child| {
         kill_group(child);
-        crate::discard::note("proc_timeout", &defaults::render("msg.log_proc_timeout", &[("what", &what), ("ms", &timeout.as_millis())]));
+        crate::discard::note(
+            "proc_timeout",
+            &defaults::render(
+                "msg.log_proc_timeout",
+                &[("what", &what), ("ms", &timeout.as_millis()), ("request_id", &crate::deadline::request_id()), ("check", &crate::crash::current().check)],
+            ),
+        );
         Err(Error::Timeout)
     };
     // The exit is observed WITHOUT reaping (waitid + WNOWAIT): until the child is reaped its pid, and so its group id, stays

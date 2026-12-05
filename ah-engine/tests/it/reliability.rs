@@ -3067,6 +3067,35 @@ fn idle_queue_applies_the_hold_class_in_both_clients() {
     }
 }
 
+/// A heartbeat that is busy only because accepted work is queued (the queued marker, no worker age) is queue depth, not a dead daemon:
+/// a request left unanswered for the whole window, past `client.load_hold_max_ms`, still applies the hold class (a destructive call
+/// is held, a read passes) and never writes the down marker, so later calls are not passed unchecked for `down_marker_ttl_ms`.
+#[test]
+fn a_queue_only_busy_heartbeat_never_marks_the_daemon_down() {
+    let _timing = wrapper_timing_lock();
+    for dispatch in [false, true] {
+        let e = Env::new(if dispatch { "queuedd" } else { "queuedv" }, &[("AH_ENGINE_NOSPAWN", "1")]);
+        let mut stand_in = Command::new("sleep").arg("60").spawn().unwrap();
+        fake_heartbeat_line(&e, stand_in.id(), true, "qqqqqqqqqq\n");
+        fake_server(&e, || None); // accepts, never answers: the request sits in the queue
+        for (cmd, want) in [("git stash clear", 2), ("git stash show", 0)] {
+            let now = ah_engine::health::now_ms();
+            let max = ah_engine::defaults::num("client.load_hold_max_ms");
+            std::fs::write(e.eng().join(ah_engine::defaults::text("files.load_hold_since")), format!("{} {now}", now - max - 1)).unwrap();
+            let input = serde_json::json!({"hook_event_name":"PreToolUse", "tool_name":"Bash","session_id":"queued", "tool_input":{"command":cmd}}).to_string();
+            let code = if dispatch { e.dispatch("PreToolUse", &input).2 } else { e.hook(&input, false).2 };
+            assert_eq!(code, want, "{cmd}: {}", e.health_log());
+            assert!(
+                !e.eng().join(ah_engine::defaults::text("files.daemon_down_marker")).exists() && !e.health_log().contains("hold_expired"),
+                "queue depth marked the daemon down: {}",
+                e.health_log()
+            );
+        }
+        ah_engine::discard::harmless(stand_in.kill());
+        ah_engine::discard::harmless(stand_in.wait());
+    }
+}
+
 /// #684 (review of #690, P1-1): an idle beat written BEFORE a worker picked the request up must not fail the call open. The beat is
 /// fresh and idle when the call is sent, a worker takes the request at once and serves it for 600 ms, and the watchdog's next beat
 /// (now busy) comes 700 ms after the idle one, late as under load. The call waits for the real reply: one idle beat is not progress

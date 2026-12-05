@@ -1445,6 +1445,25 @@ mod tests {
     }
 
     #[test]
+    fn deadline_cuts_hold_destructive_calls_and_report_only_real_fail_opens() {
+        let env = crate::reqenv::RequestEnv::capture();
+        crate::script::set_call_env(&env);
+        for command in ["git stash drop", "git branch -D topic", "git reset --hard", "git clean -f", "rm -rf tree", "git push origin +topic"] {
+            crate::script::set_call(&serde_json::json!({"tool_name":"Bash", "tool_input":{"command":command}}));
+            for check in ["command", "git"] {
+                crate::failopen::take_request();
+                assert!(matches!(crate::script::cut(check, "PreToolUse"), crate::checks::Verdict::Block(_)), "{check}: {command}");
+                assert!(crate::failopen::take_request().is_none(), "a held {command} must not be logged as a fail-open");
+            }
+        }
+        for command in ["git status", "gh pr checks 1", "ls", "rg needle src"] {
+            crate::script::set_call(&serde_json::json!({"tool_name":"Bash", "tool_input":{"command":command}}));
+            assert!(!matches!(crate::script::cut("command", "PreToolUse"), crate::checks::Verdict::Block(_)), "{command}");
+            assert!(crate::failopen::take_request().is_some(), "an unchecked read is reported");
+        }
+    }
+
+    #[test]
     #[should_panic(expected = "unheld guard class: gh repo synthetic-write")]
     fn guard_class_drift_rejects_an_unheld_class() {
         let mut source = defaults::list("command.remote_block");
@@ -1653,6 +1672,7 @@ mod tests {
         }
         // a gh text value is data; the command words still decide
         assert_eq!(rule("gh issue create --title t --body \"x; git push -f\"").as_deref(), Some("gh-remote-change"));
+        assert_eq!(rule("gh issue create --body 'a; git push -f'").as_deref(), Some("gh-remote-change"));
         assert_eq!(rule("gh pr merge 1 --body \"x\"").as_deref(), Some("gh-remote-change"));
         assert!(decide("gh pr view 1 --json title --jq .title").rule.is_none());
         // a value that runs something is not data

@@ -242,6 +242,11 @@ fn stalled(idle_seen: &mut Option<u128>) -> Option<Stall> {
         return Some(Stall::QueueIdle(defaults::render("msg.client_no_progress", &[("age", &"idle"), ("limit", &limit.as_millis())])));
     }
     *idle_seen = None;
+    // accepted work waits for a worker and none is busy yet: the daemon is responsive and this call is queued load. Keep waiting for
+    // the reply inside the window; no worker age exists to judge, and "unknown" would cut the call at once.
+    if hb.as_ref().is_some_and(|h| h.queued) {
+        return None;
+    }
     // #969: the worker serving THIS call's request, when the daemon names it (files.heartbeat_peers); else the longest-silent busy
     // worker's figure (one slow check elsewhere then still fails this call open, as before)
     let age = health::peer_progress(std::process::id()).or_else(|| hb.and_then(|hb| hb.progress_ms.map(|p| Duration::from_millis(p) + hb.age)));
@@ -280,6 +285,13 @@ fn set_read_timeout_if_open(s: &UnixStream, t: Duration) -> std::io::Result<()> 
     }
 }
 
+/// The whole wait window passed with no reply. When the daemon's latest beat says accepted work was queued behind busy workers, the
+/// silence is queue depth, not a dead daemon: the exchange ends as [`Exch::QueueIdle`], which keeps the capacity classifier but never
+/// lets `client.load_hold_max_ms` mark the daemon down. Any other silence stays [`Exch::Slow`].
+fn window_expired(why: String) -> Exch {
+    if health::heartbeat_of_lock_holder().is_some_and(|h| h.queued) { Exch::QueueIdle(why) } else { Exch::Slow(why) }
+}
+
 fn exchange_inner(sock: &Path, payload: &[u8], deadline: Duration, window: Duration) -> Exch {
     let mut s = match connect_checked(sock) {
         Ok(s) => s,
@@ -305,7 +317,7 @@ fn exchange_inner(sock: &Path, payload: &[u8], deadline: Duration, window: Durat
         }
         let left = window.saturating_sub(start.elapsed());
         if left.is_zero() {
-            return Exch::Slow(why);
+            return window_expired(why);
         }
         if !late {
             late = true;
@@ -451,7 +463,7 @@ fn once_ack(sock: &Path, payload: &[u8], deadline: Duration, window: Duration, r
                 }
                 let left = window.saturating_sub(start.elapsed());
                 if left.is_zero() {
-                    return Once::Done(Exch::Slow(why));
+                    return Once::Done(window_expired(why));
                 }
                 if !late {
                     late = true;

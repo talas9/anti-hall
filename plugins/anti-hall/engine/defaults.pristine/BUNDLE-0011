@@ -3221,7 +3221,7 @@ doc = "The harness whose pulls read a native mailbox bound to the caller (the on
 value = "orca"
 |AH-END
 |AH-ENTRY-0
-messages.toml	93414	8a9e8f00f3506ba7e3f236673c46af9f6998abab14e5150c9a1afd72ec9f7852
+messages.toml	93535	e0fa7f3618c2e2eaa715ec6e0c1bd2db151e923098138f929a97e31c265f1697
 # ah-engine shipped message texts (D17): everything a person or an agent can read that the engine produces,
 # except the git check's block messages (git.toml). `{name}` marks a placeholder filled at the call site.
 # Format: see the header of engine.toml. Error codes and event kinds are stable identifiers and live in code.
@@ -3407,7 +3407,7 @@ value = "(no check: the request waited before its first check)"
 
 [msg.log_check_cut]
 doc = "Log detail (kind check_cut) when ONE check ran to its cap (what the request had left less the time reserved for the cut-eligible checks after it: daemon.check_reserve_ms) and was cut there (#763), so the checks after it keep their time. {ran_ms} is how long it ran. Its answer is recorded as a drop (diagnostics.drop_reason_check_cut), not an allow."
-value = "{check} ({event}): ran {ran_ms} ms to its cap and was cut, its answer is dropped; the checks after it still run request_id={request_id} command_class={command_class}"
+value = "{check} ({event}): ran {ran_ms} ms to its cap and was cut, its answer is dropped; the checks after it still run request_id={request_id} command_class={command_class} queue_ms={queue_ms} cpu_us={cpu_us} elapsed_ms={elapsed_ms}"
 
 [msg.script_soft_overrun]
 doc = "Log detail (code script_soft, rate-limited) of a script call that used more thread CPU than its SOFT limit; it was not cut."
@@ -3470,8 +3470,8 @@ doc = "Event-log detail (rate-limited, code proc_spawn_failed) when a helper pro
 value = "could not start {what} ({code}: {err})"
 
 [msg.log_proc_timeout]
-doc = "Event-log detail (rate-limited, code proc_timeout) when a helper process ran past its timeout and its process group was killed. Placeholders: {what}, {ms}."
-value = "{what} ran past {ms} ms; its process group was killed"
+doc = "Event-log detail (rate-limited, code proc_timeout) when a helper process ran past its timeout and its process group was killed. Placeholders: {what}, {ms}, {request_id}, {check}."
+value = "{what} ran past {ms} ms; its process group was killed request_id={request_id} check={check}"
 
 [msg.log_proc_unread]
 doc = "Event-log detail (rate-limited, code proc_unread) when a helper exited but its output did not reach end of file within proc.read_grace_ms (a process it left behind held a pipe); its group was killed. Placeholder: {what}."

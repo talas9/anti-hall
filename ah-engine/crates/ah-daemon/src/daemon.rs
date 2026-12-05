@@ -2253,7 +2253,9 @@ fn watchdog(sh: Arc<Shared>) {
     health::heartbeat_init();
     loop {
         std::thread::sleep(sh.cfg().watchdog_tick);
-        health::heartbeat(oldest_busy_silence(&sh));
+        // Accepted work awaiting a worker is active too: the beat says "queued", never idle. A stalled busy worker still reports its
+        // measured age, and the client keeps its bounded late wait.
+        health::heartbeat(oldest_busy_silence(&sh), sh.depth.load(SeqCst) > 0);
         health::heartbeat_peers(&busy_peers(&sh));
         // the stall and stuck checks keep running while draining: a drain waits for its workers, so one stuck there would
         // otherwise hold the process (and the singleton lock) until the drain timer. Once a forced exit is scheduled there
@@ -3330,6 +3332,22 @@ mod tests {
         let rs = RuleSet::parse(r#"{"version":1,"rules":[{"pattern":"BAD","action":"deny","message":"no"}]}"#).unwrap();
         Shared::new(Config::from_env(), "0.1.0", rs, "/nonexistent/rules.json".into())
     }
+    #[test]
+    fn queued_requests_are_active_without_hiding_a_stuck_worker() {
+        let sh = shared();
+        assert_eq!(oldest_busy_silence(&sh), None);
+        sh.depth.store(1, SeqCst);
+        // queued work with no busy worker has no age; the beat carries the queued marker instead (see health::heartbeat)
+        assert_eq!(oldest_busy_silence(&sh), None);
+        sh.busy_since[0].store(1, SeqCst);
+        let before = sh.ms();
+        let age = oldest_busy_silence(&sh).unwrap();
+        assert!(age >= before && age <= sh.ms());
+        sh.depth.store(0, SeqCst);
+        sh.busy_since[0].store(0, SeqCst);
+        assert_eq!(oldest_busy_silence(&sh), None);
+    }
+
     #[test]
     fn codex_hook_shares_one_workspace_lookup_between_script_checks() {
         if !crate::harness_fixture::activate_orca_with_workspace_lookup() {

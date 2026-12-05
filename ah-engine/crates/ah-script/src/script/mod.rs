@@ -1530,9 +1530,11 @@ pub fn deadline_grace_ms(check: &str) -> u64 {
 /// entry as a drop (`diagnostics.drop_reason_check_cut`), so an open guard's allow here cannot hide the block it might have given.
 pub fn cut(name: &str, event: &str) -> Verdict {
     let at_cap = crate::deadline::cap_passed();
-    crate::failopen::note(defaults::text("fail_open.reason_deadline"), name, event);
     crate::discard::note("script_deadline", &defaults::render("script.msg_deadline_cut", &[("check", &name), ("event", &event)]));
     let v = unanswered(name, event);
+    if !matches!(v, Verdict::Block(_)) {
+        crate::failopen::note(defaults::text("fail_open.reason_deadline"), name, event);
+    }
     let outcome = if at_cap {
         crate::deadline::note_cap_cut();
         defaults::text("diagnostics.deadline_cut_outcome_unsure")
