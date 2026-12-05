@@ -1,6 +1,6 @@
 //! Owner force (owner order 2026-12-05): an engine refusal must never lock the owner out of a request they made in chat.
 //!
-//! The flow, every value in `defaults/roles.toml` (`owner_force.*`):
+//! The flow, every value in `defaults/owner_force.toml` (`owner_force.*`):
 //! 1. Consent: the daemon records `{session, time, prompt}` for each typed prompt the harness delivers (UserPromptSubmit on the
 //!    dispatch path; a notice turn such as a wake, a task notification or a teammate message is not the owner typing and records
 //!    nothing). Daemon memory only: a file the account can write is no proof, so a daemon restart forgets consent (the owner asks again).
@@ -657,7 +657,7 @@ mod tests {
         let mut b = Book::default();
         b.record_prompt("s1", "go", ME, T0);
         b.mint("s1", "config", &a(&["heal", "--owner-force"]), "/", Some(ME), T0).unwrap();
-        assert_eq!(b.consume("config", &a(&["heal", "--dry"]), "", Some(ME), T0 + 1), None, "a different call");
+        assert_eq!(b.consume("config", &a(&["heal", "--limit"]), "", Some(ME), T0 + 1), None, "a different call");
         assert_eq!(b.consume("config", &a(&["heal"]), "", Some((4242, 78)), T0 + 1), None, "another harness process (a reused pid)");
         assert_eq!(b.consume("config", &a(&["heal"]), "", Some((9, 1)), T0 + 1), None, "another session's harness process");
         assert_eq!(b.consume("config", &a(&["heal"]), "", None, T0 + 1), None, "no harness process");
