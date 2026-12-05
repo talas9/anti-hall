@@ -10,8 +10,10 @@
 // state says so, or when this check saw `gh pr create` for the branch and no merge/close since (push_cadence.pr_flag_ttl_ms); no
 // network is used. Pushes made while a marker listed in push_cadence.exempt_markers is fresh are neither warned nor counted.
 // Every threshold is read with `ah.cfgProject`, so a repo may tighten it in <root>/.anti-hall/engine.toml (layers.project_settings).
-// Commands are read with laneWaste.commands (quotes removed, wrappers and `sh -c` scripts followed), so a quoted branch, `/usr/bin/git`
-// and `bash -c 'git push'` are seen; each push is judged on its own directory (`cd X`, `git -C X`), never on the whole command line.
+// Commands are read with laneWaste.commands after heredoc bodies are blanked (quotes removed, wrappers and `sh -c` scripts followed;
+// xargs and find -exec are unwrapped too), so a quoted branch, `/usr/bin/git` and `bash -c 'git push'` are seen. A push is judged on
+// its own directory (`cd X`, `git -C X`) AND on every directory it might run in (a cd can fail, run in a subshell or a pipeline), and
+// with a denylist set a command left with an unclosed quote is held.
 // Known limits: a git alias (`git p`) and a push made through `gh api` or a script file are not detected. The HEAD-parsing and
 // branch-name keys are the merge_side_pick.* ones. Every pattern, limit and text is in engine/defaults/push_cadence.toml.
 'use strict';
@@ -91,11 +93,12 @@ function pcScope(dir) {
 // The branches a push names (rest = the words after `push`): {names, unknown, unscoped}. unknown = an argument this cannot read (a ref that is not a plain
 // branch, an option with a separate value): nothing is counted. unscoped = --all/--mirror style (push_cadence.deny_unscoped_re).
 function pcPushInfo(rest, current) {
-  var args = [], out = { names: [], unknown: false, unscoped: false };
+  var args = [], out = { names: [], unknown: false, unscoped: false }, withVal = pcCfg('push_opts_with_value');
   for (var j = 0; j < rest.length; j++) {
     var a = rest[j];
     if (ah.re.test(pcCfg('deny_unscoped_re'), '', a)) out.unscoped = true;
-    if (ah.re.test(mspCfg('push_unscoped_opts_re'), '', a)) { out.unknown = true; continue; }
+    if (ah.re.test(pcCfg('push_unknown_opts_re'), '', a)) { out.unknown = true; continue; }
+    if (withVal.indexOf(a) >= 0) { j += 1; continue; }
     if (a.charAt(0) === '-') continue;
     args.push(a);
   }
@@ -268,6 +271,77 @@ function pcHold(what) {
   return { block: text.message('block', pcCfg('guard_name'), { what: what, why: '', instead: pcCfg('msg_deny_instead') }) };
 }
 
+// ---- reading the command -----------------------------------------------------------------------------------------------------
+function pcBlank(t) { return t.split('\n').map(function (l) { return ' '.repeat(l.length); }).join('\n'); }
+// `cmd` with heredoc bodies blanked (same length): text a command only carries (a commit message, a note) is neither a push nor a cd and
+// cannot unbalance a quote. An unterminated heredoc runs to the end, as the shell reads it. Opener: merge_side_pick.heredoc_open.
+function pcMaskHeredocs(cmd) {
+  var parts = [], at = 0, from = 0, terms = Object.create(null), open = new RegExp(mspCfg('heredoc_open'), 'g');
+  for (;;) {
+    open.lastIndex = from;
+    var m = open.exec(cmd);
+    if (!m) break;
+    if (m.index > 0 && cmd.charAt(m.index - 1) === '<') { from = open.lastIndex; continue; }
+    var nl = cmd.indexOf('\n', open.lastIndex);
+    if (nl < 0) break;
+    var term = terms[m[2]] || (terms[m[2]] = new RegExp('\\n[ \\t]*' + m[2] + '[ \\t]*(?=\\n|$)', 'g'));
+    term.lastIndex = nl;
+    var end = term.exec(cmd), stop = end ? end.index : cmd.length;
+    parts.push(cmd.slice(at, nl + 1), pcBlank(cmd.slice(nl + 1, stop)));
+    at = stop; from = stop;
+  }
+  parts.push(cmd.slice(at));
+  return parts.join('');
+}
+// True when a ' or " in `s` (heredoc bodies already blanked) is never closed: the shell reads the rest as one word, so what follows cannot be told.
+function pcQuoteOpen(s) {
+  for (var i = 0, n = s.length; i < n;) {
+    var c = s.charAt(i);
+    if (c === '\\') { i += 2; continue; }
+    if (c === '#' && (i === 0 || /[\s;&|(]/.test(s.charAt(i - 1)))) { var nl = s.indexOf('\n', i); if (nl < 0) return false; i = nl; continue; }
+    if (c === "'" || c === '"') {
+      var k = i + 1;
+      while (k < n && s.charAt(k) !== c) k += c === '"' && s.charAt(k) === '\\' ? 2 : 1;
+      if (k >= n) return true;
+      i = k + 1; continue;
+    }
+    i += 1;
+  }
+  return false;
+}
+// `words` and every command it runs for another: wrapper words (push_cadence.wrapper_words: xargs), `find -exec ...`, a shell's -c script.
+function pcExpand(words, depth, out) {
+  out.push(words);
+  if (words.length === 0 || depth >= +pcCfg('expand_depth')) return;
+  var sub = [], names = pcCfg('wrapper_words'), runners = pcCfg('exec_runners'), ends = pcCfg('exec_end_words');
+  [laneWaste.commandAt(words, null).cands, wrapperCommands(words, 0, names, [], null).cands].forEach(function (cs) {
+    for (var i = 0; i < cs.length; i++) if (cs[i].idx > 0 && cs[i].idx < words.length) sub.push(words.slice(cs[i].idx));
+  });
+  var base = pcBase(words[0]), flags = isObj(runners) && Array.isArray(runners[base]) ? runners[base] : null;
+  for (var j = 1; flags !== null && j < words.length; j++) {
+    if (flags.indexOf(words[j]) < 0) continue;
+    var e = j + 1;
+    while (e < words.length && ends.indexOf(words[e]) < 0) e++;
+    if (e > j + 1) sub.push(words.slice(j + 1, e));
+  }
+  if (ah.cfg('lane_waste.shells').indexOf(base) >= 0) {
+    for (var a = 1; a + 1 < words.length; a++) {
+      if (!ah.re.test(ah.cfg('lane_waste.script_flag_re'), 'r', words[a])) continue;
+      laneWaste.commands(words[a + 1], 1).forEach(function (c) { sub.push(c.words); });
+    }
+  }
+  sub.forEach(function (w) { pcExpand(w, depth + 1, out); });
+}
+// The hold for a push (rest = the words after push) judged against the denylist in `lim` at `scope`, or null.
+function pcDenyHold(rest, lim, scope) {
+  var info = pcPushInfo(rest, scope.branch);
+  var hit = info.names.filter(function (b) { return pcGlobAny(lim.deny, b); })[0];
+  if (hit !== undefined) return pcHold(pcFill('msg_deny_what', { branch: hit }));
+  if (info.unscoped) return pcHold(pcCfg('fact_deny_unscoped'));
+  if (info.unknown || info.names.length === 0) return pcHold(pcCfg('fact_deny_unknown'));
+  return null;
+}
+
 function decide(p, opts, event) {
   if (!isObj(p) || p.tool_name !== 'Bash') return null;
   var ti = p.tool_input, cmd = isObj(ti) && typeof ti.command === 'string' ? ti.command : '';
@@ -277,28 +351,47 @@ function decide(p, opts, event) {
   if (!sw.cadence && !sw.size && !sw.rate && !sw.deny) return 'allow';
   if (!ah.sessionState.homeOk()) return 'allow';
   var cwd = typeof p.cwd === 'string' ? p.cwd : '', sid = typeof p.session_id === 'string' ? ah.sessionState.key(p.session_id.trim()) : '';
-  var cmds = laneWaste.commands(cmd, 0), grouped = ah.re.test(pcCfg('group_re'), '', cmd), dir = cwd, limsBy = Object.create(null);
+  var masked = pcMaskHeredocs(cmd), grouped = ah.re.test(pcCfg('group_re'), '', masked), dir = cwd, dirs = [cwd], limsBy = Object.create(null);
   var until = ah.clock.now() + (+pcCfg('size_budget_ms')), notes = [], sizeNotes = [];
   var limFor = function (d) { var k = d === '' ? cwd : d; return limsBy[k] || (limsBy[k] = pcLimits(k)); };
+  var hasDeny = function (l) { return sw.deny && Array.isArray(l.deny) && l.deny.length > 0; };
+  if (hasDeny(limFor('')) && masked.indexOf(pcCfg('push_word')) >= 0 && pcQuoteOpen(masked)) return pcHold(pcCfg('fact_deny_unclosed'));
+  var cmds = laneWaste.commands(masked, 0);
   for (var i = 0; i < cmds.length; i++) {
-    var c = cmds[i], w = c.words;
-    if (w.length === 0) continue;
-    if (pcCfg('move_words').indexOf(pcBase(w[0])) >= 0) { dir = grouped ? '' : pcMoveDir(dir, pcMoveOperand(w)); continue; }
-    var gp = pcGitPush(w), gh = gp === null ? pcGhKind(w) : '';
+    var c = cmds[i], units = [];
+    if (c.words.length === 0) continue;
+    if (pcCfg('move_words').indexOf(pcBase(c.words[0])) >= 0) {
+      // the move may fail, or run in a subshell or a pipeline: every directory it might leave us in stays a candidate
+      var operand = pcMoveOperand(c.words), seen = dirs.slice();
+      dir = grouped ? '' : pcMoveDir(dir, operand);
+      seen.forEach(function (d0) {
+        var m = grouped ? '' : pcMoveDir(d0, operand);
+        if (dirs.indexOf(m) < 0) dirs.push(dirs.length < +pcCfg('max_dirs') ? m : '');
+      });
+      if (dirs.indexOf(dir) < 0) dirs.push('');
+      continue;
+    }
+    pcExpand(c.words, 0, units);
+    for (var ui = 0; ui < units.length; ui++) {
+    var w = units[ui], gp = pcGitPush(w), gh = gp === null ? pcGhKind(w) : '';
     if (gp === null && gh === '') continue;
-    var at = dir;
-    if (gp !== null) for (var d = 0; d < gp.dirs.length; d++) at = pcMoveDir(at, gp.dirs[d]);
-    if (ah.re.test(pcCfg('scope_unknown_re'), '', c.pre.concat(w).join(' '))) at = '';
-    var lim = limFor(at), scope = pcScope(at);
+    var unk = ah.re.test(pcCfg('scope_unknown_re'), '', c.pre.concat(c.words).join(' '));
+    var atOf = function (d) { var a = d; if (gp !== null) for (var x = 0; x < gp.dirs.length; x++) a = pcMoveDir(a, gp.dirs[x]); return unk ? '' : a; };
+    var at = atOf(dir), lim = limFor(at), scope = pcScope(at);
     if (gp !== null) {
       if (ah.re.test(mspCfg('dry_run'), '', ' ' + gp.rest.join(' '))) continue;
-      var info = pcPushInfo(gp.rest, scope.branch);
-      if (sw.deny && Array.isArray(lim.deny) && lim.deny.length > 0) {
-        var hit = info.names.filter(function (b) { return pcGlobAny(lim.deny, b); })[0];
-        if (hit !== undefined) return pcHold(pcFill('msg_deny_what', { branch: hit }));
-        if (info.unscoped) return pcHold(pcCfg('fact_deny_unscoped'));
-        if (info.unknown || info.names.length === 0) return pcHold(pcCfg('fact_deny_unknown'));
+      // the denylist of every directory the push might run in applies, not only the one the moves above landed on
+      var checked = [];
+      for (var di = 0; di < dirs.length; di++) {
+        var a2 = atOf(dirs[di]);
+        if (checked.indexOf(a2) >= 0) continue;
+        checked.push(a2);
+        var l2 = limFor(a2);
+        if (!hasDeny(l2)) continue;
+        var hold = pcDenyHold(gp.rest, l2, pcScope(a2));
+        if (hold !== null) return hold;
       }
+      var info = pcPushInfo(gp.rest, scope.branch);
       if (scope.gitdir !== '' && !info.unknown && (sw.cadence || sw.rate)) {
         info.names.forEach(function (b) { pcOnPush(scope, b, lim, sw, sid).forEach(function (n) { notes.push(n); }); });
       }
@@ -314,6 +407,7 @@ function decide(p, opts, event) {
           if (n > lim.sizeMax) { sizeNotes.push(pcFill('fact_size', { n: n, max: lim.sizeMax })); pcMetric('push_cadence_warned', ['rule', 'pr_size']); }
         }
       }
+    }
     }
   }
   if (notes.length === 0 && sizeNotes.length === 0) return 'allow';

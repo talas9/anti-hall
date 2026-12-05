@@ -6157,8 +6157,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `push_cadence.deny_branches` | `` |  |  | Branch globs an agent never pushes to; such a push is held (blocked) with msg_deny_what. Shipped empty. The branch checked is the pushed destination (an origin a:b push checks b; a bare push checks the current branch). A project may add globs. |
 | `push_cadence.deny_unscoped_re` | `^--(?:all\|mirror\|branches)$` |  |  | Regex source: a push argument that may update every branch (--all, --mirror, --branches). With a non-empty deny_branches such a push is held too, since the branches it touches cannot be told. |
 | `push_cadence.dynamic_path_re` | `[$`~]\|^-$` |  |  | Regex source: a cd or -C operand this cannot follow (a variable, a substitution, the home shorthand, the previous directory). The directory is then unknown. |
+| `push_cadence.exec_end_words` | `;, +` |  |  | The words that end the command of an exec_runners option (the backslash-semicolon of find -exec reaches this check as a lone semicolon). |
+| `push_cadence.exec_runners` | `1 entries` |  |  | Commands that run another command named inside their own arguments, per command the options after which that command starts (find -exec CMD ... ;). |
 | `push_cadence.exempt_marker_re` | `^(.+?)\s+(\d+)$` |  |  | Regex source that reads an exempt_markers entry: capture 1 the path, 2 the max age in seconds. An entry that does not match is ignored. |
 | `push_cadence.exempt_markers` | `` |  |  | Pushes made while one of these markers is fresh are neither warned nor counted. Each entry is a string "<file relative to the home directory, {session} filled in> <max age seconds>"; the file's age is its modification time. Shipped empty: the engine keeps no readable state that says a respawn, handover or session-end order is active, so no default marker can be named (GH #1297). |
+| `push_cadence.expand_depth` | `4` |  |  | Most levels of wrapper, find -exec or shell -c nesting followed to reach the command a runner runs. |
+| `push_cadence.fact_deny_unclosed` | `this command has an unclosed quote, so the pushes in it cannot be told, and a...` |  |  | The hold on a command with an unclosed quote that mentions a push while deny_branches is non-empty. |
 | `push_cadence.fact_deny_unknown` | `the branch this push updates cannot be told, and agents never push to some br...` |  |  | The hold on a push whose target branch cannot be read (an unreadable current branch, a wildcard or odd refspec, an option that takes a separate value) while deny_branches is non-empty. |
 | `push_cadence.fact_deny_unscoped` | `this push can update a branch agents never push to.` |  |  | The hold on an --all/--mirror push while deny_branches is non-empty. |
 | `push_cadence.fact_gap` | `pushed {gap}s after the last push (min {min}s).` |  |  | Fact: a push soon after the last. Placeholders: {gap} seconds since the last push, {min} the configured minimum. |
@@ -6175,6 +6179,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `push_cadence.git_words` | `git` |  |  | Base names of the git program (any directory in front of it is ignored: /usr/bin/git counts). |
 | `push_cadence.group_re` | `(?:^\|[^$])\(\|(?:^\|[\s;&\|])\{(?:\s\|$)` |  |  | Regex source: a command holding a subshell or brace group (not a $( substitution). A cd inside one may not carry on past it, so the directory after a cd is unknown. |
 | `push_cadence.guard_name` | `push-cadence` |  |  | The guard id this check answers to in skip.json and in messages. |
+| `push_cadence.max_dirs` | `16` |  |  | Most directories one command line tracks as places a later push might run in (every cd may fail or run in a subshell, so each adds candidates); past it a candidate is the unknown directory. |
 | `push_cadence.max_pushes_per_pr` | `5` |  |  | A push to a branch with an open PR warns once it is more than this many pushes since the PR opened. A project may lower it. |
 | `push_cadence.min_gap_s` | `120` |  |  | A push to a branch with an open PR warns when it comes within this many seconds of the previous push to that branch. 0 turns the check off. A project may raise it. |
 | `push_cadence.move_words` | `cd, pushd, popd` |  |  | Commands that move the directory the following commands run in. |
@@ -6190,6 +6195,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `push_cadence.pr_size_max_lines` | `700` |  |  | gh pr create / gh pr ready warns when the branch diff against its base has more than this many added plus deleted non-test lines. A project may lower it. |
 | `push_cadence.push_buckets` | `7 items` |  |  | Upper bounds of the pushes-per-PR buckets; a count above the last bound falls in the gt bucket. |
 | `push_cadence.push_log_max` | `64` |  |  | Most push times kept per branch record (the branch_rules windows look back over these). |
+| `push_cadence.push_opts_with_value` | `-o, --push-option, --repo, --receive-pack, --exec` |  |  | git push options whose value is the next word (-o ci.skip), so it is not read as the remote or a branch. A glued form (--push-option=x, -ox) is one word and needs no entry. |
+| `push_cadence.push_unknown_opts_re` | `^--(?:all\|mirror\|tags\|prune\|branches)$` |  |  | Regex source: a push argument that pushes refs beyond the named branches (--all, --mirror, --tags, --prune, --branches); the branches it updates cannot be told. --follow-tags only adds annotated tags to the named branches, so it is not listed. |
 | `push_cadence.push_word` | `push` |  |  | The git subcommand that pushes. |
 | `push_cadence.remote_prefix` | `origin/` |  |  | Prefix put before a --base branch name to name its remote-tracking ref (the bare name is tried second). |
 | `push_cadence.scope_unknown_re` | `(?:^\|\s)(?:GIT_DIR=\|GIT_WORK_TREE=\|--git-dir\|--work-tree)(?:\s\|=\|$)` |  |  | Regex source: a git command whose checkout is named by the environment or an option (GIT_DIR, GIT_WORK_TREE, --git-dir, --work-tree); its directory is unknown. |
@@ -6204,6 +6211,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `push_cadence.sw_metrics` | `6 entries` |  |  | Switch guards.pushCadenceMetrics (default on): count pushes, warnings, holds, the n-th push of a PR and PR size at create (the metric_* names below). |
 | `push_cadence.sw_pr_size` | `6 entries` |  |  | Switch guards.prSizeWarn (default on): warn at gh pr create / gh pr ready when the branch diff has more than pr_size_max_lines changed non-test lines. |
 | `push_cadence.test_globs` | `9 items` |  |  | Globs of test files, left out of the PR size. A star matches within one path part, two stars across parts, and the form two-stars-slash also matches no part. |
+| `push_cadence.wrapper_words` | `xargs` |  |  | Wrapper names, besides lane_waste.wrapper_words, that run the command after their options (xargs); a push behind one is judged like a bare push. Their option grammar is shell.wrapper_grammar. |
 
 ### advisory.toml / advisory
 

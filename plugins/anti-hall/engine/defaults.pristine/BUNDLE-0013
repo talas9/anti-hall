@@ -2473,7 +2473,7 @@ doc = "Archives refused because the workspace's worktree held uncommitted change
 value = { kind = "counter", unit = "archives", labels = ["verb"] }
 |AH-END
 |AH-ENTRY-0
-push_cadence.toml	13823	8b6baff0b4092354e414c9f04c861f9bfe63bc24594ef1e1eb6d160bc71490ac
+push_cadence.toml	15816	fc85835b9afbef29e8043cf4be5a0f9d65c0b6b381d0f85f53d3a8067e7aa15d
 # ah-engine shipped defaults for the "push-cadence" check (GH #1297 part B): PreToolUse on Bash. Warns about push churn on an open PR,
 # about a large PR at "gh pr create" / "gh pr ready", and about a branch pushed faster than a configured rate; holds a push to a
 # branch an agent must never push. Format: see the header of engine.toml. The shell-grammar keys (git_prefix, push_tail, masks, HEAD
@@ -2635,6 +2635,38 @@ value = ["cd", "pushd", "popd"]
 doc = "Regex source: a cd or -C operand this cannot follow (a variable, a substitution, the home shorthand, the previous directory). The directory is then unknown."
 value = '[$`~]|^-$'
 
+[push_cadence.push_opts_with_value]
+doc = "git push options whose value is the next word (-o ci.skip), so it is not read as the remote or a branch. A glued form (--push-option=x, -ox) is one word and needs no entry."
+value = ["-o", "--push-option", "--repo", "--receive-pack", "--exec"]
+
+[push_cadence.push_unknown_opts_re]
+doc = "Regex source: a push argument that pushes refs beyond the named branches (--all, --mirror, --tags, --prune, --branches); the branches it updates cannot be told. --follow-tags only adds annotated tags to the named branches, so it is not listed."
+value = '^--(?:all|mirror|tags|prune|branches)$'
+
+[push_cadence.wrapper_words]
+doc = "Wrapper names, besides lane_waste.wrapper_words, that run the command after their options (xargs); a push behind one is judged like a bare push. Their option grammar is shell.wrapper_grammar."
+value = ["xargs"]
+
+[push_cadence.exec_runners]
+doc = "Commands that run another command named inside their own arguments, per command the options after which that command starts (find -exec CMD ... ;)."
+value = { find = ["-exec", "-execdir", "-ok", "-okdir"] }
+
+[push_cadence.exec_end_words]
+doc = "The words that end the command of an exec_runners option (the backslash-semicolon of find -exec reaches this check as a lone semicolon)."
+value = [";", "+"]
+
+[push_cadence.expand_depth]
+doc = "Most levels of wrapper, find -exec or shell -c nesting followed to reach the command a runner runs."
+value = 4
+min = 1
+max = 16
+
+[push_cadence.max_dirs]
+doc = "Most directories one command line tracks as places a later push might run in (every cd may fail or run in a subshell, so each adds candidates); past it a candidate is the unknown directory."
+value = 16
+min = 2
+max = 256
+
 [push_cadence.group_re]
 doc = "Regex source: a command holding a subshell or brace group (not a $( substitution). A cd inside one may not carry on past it, so the directory after a cd is unknown."
 value = '(?:^|[^$])\(|(?:^|[\s;&|])\{(?:\s|$)'
@@ -2749,6 +2781,10 @@ value = "this push can update a branch agents never push to."
 [push_cadence.fact_deny_unknown]
 doc = "The hold on a push whose target branch cannot be read (an unreadable current branch, a wildcard or odd refspec, an option that takes a separate value) while deny_branches is non-empty."
 value = "the branch this push updates cannot be told, and agents never push to some branches."
+
+[push_cadence.fact_deny_unclosed]
+doc = "The hold on a command with an unclosed quote that mentions a push while deny_branches is non-empty."
+value = "this command has an unclosed quote, so the pushes in it cannot be told, and agents never push to some branches."
 
 [push_cadence.msg_deny_instead]
 doc = "The action line of a hold."

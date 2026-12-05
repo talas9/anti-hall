@@ -295,3 +295,69 @@ fn the_limits_come_from_the_directory_the_push_runs_in() {
     std::fs::remove_dir_all(&h).ok();
     std::fs::remove_dir_all(&other).ok();
 }
+
+#[test]
+fn heredoc_bodies_and_unclosed_quotes_cannot_hide_a_denied_push() {
+    let h = home("heredoc");
+    let deny = "[push_cadence]\ndeny_branches = [\"release\"]\n";
+    let r = repo(&h, "feat", Some(deny));
+    let msg = "git commit -F - <<'EOF'\nDon't push this\nEOF\ngit push origin release";
+    assert!(held(&run(&h, &r, msg)), "a heredoc with an apostrophe hid a denied push");
+    let sub = "x=$(cat <<'EOF'\nsay don't\nEOF\n) && git push origin release";
+    assert!(held(&run(&h, &r, sub)), "a heredoc in a substitution hid a denied push");
+    assert!(held(&run(&h, &r, "echo 'oops; git push origin feat")), "an unclosed quote was not held");
+    // text in a heredoc body is neither a push nor a cd
+    let body = "cat > notes <<EOF\ncd /tmp\ngit push origin release\nEOF\ngit push origin feat";
+    assert!(!held(&run(&h, &r, body)), "a heredoc body was read as a push");
+    assert!(!held(&run(&h, &r, "git push origin feat")), "a plain push was held");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
+fn a_denied_push_is_held_after_a_cd_that_may_not_take_effect() {
+    let h = home("cdfail");
+    let deny = "[push_cadence]\ndeny_branches = [\"release\"]\n";
+    let r = repo(&h, "feat", Some(deny));
+    for cmd in [
+        "bash -c 'cd /tmp'; git push origin release",
+        "cd /tmp | cat; git push origin release",
+        "cd /nonexistent; git push origin release",
+        "cd /tmp && git push origin release",
+        "(cd /tmp); git push origin release",
+    ] {
+        assert!(held(&run(&h, &r, cmd)), "a denied push passed after a cd: {cmd}");
+    }
+    assert!(!held(&run(&h, &r, "cd /tmp; git push origin feat")), "an allowed push was held after a cd");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
+fn a_denied_push_behind_xargs_or_find_exec_is_held() {
+    let h = home("xargs");
+    let deny = "[push_cadence]\ndeny_branches = [\"release\"]\n";
+    let r = repo(&h, "feat", Some(deny));
+    for cmd in [
+        "echo x | xargs git push origin release",
+        "echo x | xargs -n 1 git push origin release",
+        "find . -maxdepth 0 -exec git push origin release \\;",
+        "find . -maxdepth 0 -execdir git push origin release +",
+        "echo x | xargs sudo git push origin release",
+    ] {
+        assert!(held(&run(&h, &r, cmd)), "a denied push passed behind a runner: {cmd}");
+    }
+    assert!(!held(&run(&h, &r, "echo x | xargs git push origin feat")), "an allowed push behind xargs was held");
+    std::fs::remove_dir_all(&h).ok();
+}
+
+#[test]
+fn follow_tags_and_push_options_do_not_hide_the_branch() {
+    let h = home("opts");
+    let deny = "[push_cadence]\ndeny_branches = [\"release\"]\n";
+    let r = repo(&h, "feat", Some(deny));
+    for cmd in ["git push --follow-tags origin feat", "git push -o ci.skip origin feat", "git push --push-option ci.skip origin feat"] {
+        assert!(!held(&run(&h, &r, cmd)), "an allowed push was held: {cmd}");
+    }
+    assert!(held(&run(&h, &r, "git push -o ci.skip origin release")), "a denied push with an option passed");
+    assert!(held(&run(&h, &r, "git push --follow-tags origin release")), "a denied push with --follow-tags passed");
+    std::fs::remove_dir_all(&h).ok();
+}
