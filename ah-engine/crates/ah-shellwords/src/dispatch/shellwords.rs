@@ -35,6 +35,13 @@ pub struct GitHold {
     /// Long options git spells exactly that are also a proper prefix of a longer option of this row (`--prune` of `--prune-tags`):
     /// an exact spelling wins over prefix expansion, so it is never read as an abbreviation of the longer one.
     pub exact: Vec<String>,
+    /// When set, the row also needs a refspec among the arguments (a word `src:dst` that is no option) whose destination is NOT under
+    /// one of these prefixes (`refs/remotes/`) or holds one of `dest_deny` (`..`): `fetch --prune` deletes what the refspec
+    /// maps onto, which is harmless under `refs/remotes/` and a local branch anywhere else. A plain `fetch --prune origin` has no
+    /// refspec and passes.
+    pub unless_dest: Vec<String>,
+    /// Text a destination must not contain (`..`: it climbs out of the prefix).
+    pub dest_deny: Vec<String>,
 }
 
 impl GitHold {
@@ -111,7 +118,7 @@ impl GitHold {
                         && pattern != "--"
                         && pattern.strip_prefix('-').is_some_and(|short| {
                             word.strip_prefix('-')
-                                .is_some_and(|flags| !flags.is_empty() && flags.bytes().all(|b| b.is_ascii_alphabetic()) && flags.contains(short))
+                                .is_some_and(|flags| !flags.is_empty() && flags.bytes().all(|b| b.is_ascii_alphanumeric()) && flags.contains(short))
                         }))
             })
         };
@@ -119,6 +126,18 @@ impl GitHold {
             && (self.any.is_empty() || self.any.iter().any(has))
             && self.all.iter().all(has)
             && !self.unless.iter().any(has)
+            && (self.unless_dest.is_empty() || words.iter().any(|w| !w.starts_with('-') && self.unsafe_refspec(w)))
+    }
+
+    /// Whether `word` is a refspec (`[+]src:dst`) that may write outside `unless_dest`: a destination that is not exactly one
+    /// `:`-separated part under an allowed prefix, or one that climbs out of it.
+    fn unsafe_refspec(&self, word: &str) -> bool {
+        if !word.contains(':') {
+            return false;
+        }
+        let mut parts = word.split(':');
+        let (Some(_), Some(dest), None) = (parts.next(), parts.next(), parts.next()) else { return true };
+        !self.unless_dest.iter().any(|prefix| dest.starts_with(prefix.as_str())) || self.dest_deny.iter().any(|bad| dest.contains(bad.as_str()))
     }
 }
 
@@ -2829,6 +2848,22 @@ fn once(cmd: &str, cfg: &Cfg, depth: usize) -> Option<(Normalised, Vec<String>)>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1257: git runs the value of `--upload-pack` / `--exec` as a command and takes any unambiguous prefix of a long option, so the
+    /// attached `--opt=value` spelling gives the value as a nested command, abbreviated or not. A separate-word value gives none here
+    /// (the holds rows judge it: `--upload-pack=*` is matched for both spellings).
+    #[test]
+    fn git_config_commands_reads_the_attached_value_of_a_shell_option_and_its_abbreviations() {
+        let cfg = Cfg { git_shell_values: vec!["--upload-pack".into(), "--exec".into()], ..cfg() };
+        let nested = |c: &str| once(c, &cfg, 0).unwrap().1;
+        assert_eq!(nested("git ls-remote --u=x origin"), ["x"], "a one-letter prefix");
+        assert_eq!(nested("git ls-remote --upl=x origin"), ["x"]);
+        assert_eq!(nested("git ls-remote --upload-pack=x origin"), ["x"]);
+        assert_eq!(nested("git ls-remote --exe=x origin"), ["x"]);
+        assert!(nested("git ls-remote --upload-pack x origin").is_empty(), "a separate-word value is an operand, left to the holds rows");
+        assert!(nested("git ls-remote --heads origin").is_empty());
+        assert!(nested("git fetch --unshallow origin").is_empty(), "not a prefix of an option that runs a command");
+    }
 
     fn cfg() -> Cfg {
         let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();

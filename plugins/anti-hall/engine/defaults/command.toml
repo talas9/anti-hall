@@ -71,8 +71,8 @@ value = ["grep", "sed", "awk"]
 # ---- heavy commands -----------------------------------------------------------------------------------------------
 
 [command.read_only_subcommands]
-doc = "Exact gh/git argv prefixes exempt from heavy-command delegation, including broad remote_block groups. Each shell segment and substitution is still checked; clone, builds, suites and wide scans keep their existing rules."
-value = { gh = ["release view", "release list", "run list", "run view", "pr checks"], git = ["ls-remote"] }
+doc = "Exact gh argv prefixes exempt from heavy-command delegation, including broad remote_block groups. Each shell segment and substitution is still checked; clone, builds, suites and wide scans keep their existing rules."
+value = { gh = ["release view", "release list", "run list", "run view", "pr checks"] }
 
 [command.read_only_global_value_flags]
 doc = "gh global options taking a value before a read-only subcommand; git uses its existing global-option parser."

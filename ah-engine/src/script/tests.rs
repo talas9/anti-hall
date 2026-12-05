@@ -984,6 +984,16 @@ fn a_command_over_the_classify_cap_is_blocked_within_the_runtime_budget() {
     crate::discard::harmless(std::fs::remove_dir_all(&h)); // keep: cleanup
 }
 
+/// #1257: `git ls-remote` is no read-only argv prefix of command.read_only_subcommands: the exemption matches the prefix whatever
+/// follows, and git runs the value of `--upload-pack` (and its hidden alias `--exec`, or any unambiguous prefix such as `--u=`) as a
+/// command, so it was not proven read-only. The capacity-hold rows of dispatch.toml (git.holds) judge those spellings instead.
+#[test]
+fn ls_remote_is_not_a_read_only_subcommand_exemption() {
+    let list = defaults::raw("command.read_only_subcommands");
+    assert!(list.get("git").is_none(), "no git argv prefix is exempt: a prefix match ignores the options that follow it");
+    assert!(list.get("gh").is_some(), "the gh prefixes stay");
+}
+
 /// A plain `git fetch` only reads from the remote and is allowed in the main thread (command.read_only_subcommands no longer lists it, so
 /// isSafeGitFetch judges every fetch); one that rewrites local refs (`--force`, a `+` or `:` refspec) is still held; `--prune` only drops remote-tracking refs and passes.
 #[test]

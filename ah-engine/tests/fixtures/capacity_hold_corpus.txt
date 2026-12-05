@@ -883,3 +883,27 @@ P git -c remote.origin.fetch='+refs/heads/*:refs/remotes/origin/*' remote update
 H git -c fetch.pruneTags=true remote -v update
 H git -c remote.origin.pruneTags=true remote -v update origin
 P git -c fetch.pruneTags=false remote -v update
+
+# #1257 pivot: fetch and ls-remote are no read-only exemption (fetch writes refs, both can run a command through upload-pack); git.holds judges them.
+H git fetch -4pP origin
+H git fetch -pP4 origin
+H git fetch -4P origin
+H git ls-remote -o 'a|cat' --u='touch x' origin
+H git fetch -o 'a|cat' --u='touch x' origin
+H git fetch -p origin 'refs/heads/*:refs/heads/*'
+H git fetch --prune origin 'refs/heads/*:refs/heads/*'
+H git fetch --prun origin +refs/heads/x:refs/heads/x
+H git fetch --prune origin refs/heads/*:refs/remotes/origin/../../heads/*
+H git fetch --upload-pack 'git push' origin
+H git fetch --upl 'git push' origin
+H git ls-remote --upload-pack 'git push' origin
+H git ls-remote --upload-pack='git push' origin
+H git ls-remote --exec 'git push' origin
+P git fetch origin
+P git fetch --prune origin
+P git fetch -p origin
+P git fetch -p origin refs/heads/*:refs/remotes/origin/*
+P git fetch --unshallow
+P git ls-remote origin
+P git ls-remote --heads origin
+P git log --grep=ls-remote --until=x
