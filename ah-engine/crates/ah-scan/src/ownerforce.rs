@@ -223,10 +223,36 @@ static NOTIFIER: OnceLock<fn(&str, &str)> = OnceLock::new();
 thread_local! {
     /// The socket peer of the request this thread serves (the daemon sets it for a dispatch request).
     static PEER: Cell<Option<u32>> = Cell::default();
+}
+
+// Test stand-ins: compiled into test builds only (`scripts/build.sh` fails a shipped build that carries the `test-hooks` feature), so
+// a release binary has no path that names a harness process or a nesting answer from anything but the real process ancestry.
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
     /// A test's stand-in for the harness process of this thread's request.
     static ANCHOR_OVERRIDE: Cell<Option<Anchor>> = Cell::default();
     /// A test's stand-in for whether that harness process runs under another agent harness (`claude -p` from an agent's shell).
     static NESTED_OVERRIDE: Cell<Option<bool>> = Cell::default();
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+fn anchor_override() -> Option<Anchor> {
+    ANCHOR_OVERRIDE.with(Cell::get)
+}
+
+#[cfg(not(any(test, feature = "test-hooks")))]
+fn anchor_override() -> Option<Anchor> {
+    None
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+fn nested_override() -> Option<bool> {
+    NESTED_OVERRIDE.with(Cell::get)
+}
+
+#[cfg(not(any(test, feature = "test-hooks")))]
+fn nested_override() -> Option<bool> {
+    None
 }
 
 fn book() -> std::sync::MutexGuard<'static, Book> {
@@ -251,12 +277,15 @@ pub fn set_request_peer(pid: Option<u32>) {
     PEER.with(|p| p.set(pid));
 }
 
-/// A test names the harness process of this thread's requests (`None` = read the real ancestry again).
+/// A test names the harness process of this thread's requests (`None` = read the real ancestry again). Test builds only.
+#[cfg(any(test, feature = "test-hooks"))]
 pub fn set_anchor_override(a: Option<Anchor>) {
     ANCHOR_OVERRIDE.with(|o| o.set(a));
 }
 
-/// A test says whether the harness process of this thread's requests runs under another agent harness (`None` = read the real ancestry).
+/// A test says whether the harness process of this thread's requests runs under another agent harness (`None` = read the real
+/// ancestry). Test builds only.
+#[cfg(any(test, feature = "test-hooks"))]
 pub fn set_nested_override(n: Option<bool>) {
     NESTED_OVERRIDE.with(|o| o.set(n));
 }
@@ -265,12 +294,12 @@ pub fn set_nested_override(n: Option<bool>) {
 /// started from its shell. Its prompt was written by that agent, not typed by the owner. An ancestry that cannot be read counts as
 /// nested (fail closed: no consent).
 fn nested(anchor: Anchor) -> bool {
-    NESTED_OVERRIDE.with(Cell::get).unwrap_or_else(|| crate::procid::agent_ancestor_from(anchor.0))
+    nested_override().unwrap_or_else(|| crate::procid::agent_ancestor_from(anchor.0))
 }
 
 /// The harness process of the request this thread serves: a test's override, else the nearest agent-harness ancestor of the peer.
 pub fn request_anchor() -> Option<Anchor> {
-    ANCHOR_OVERRIDE.with(Cell::get).or_else(|| PEER.with(Cell::get).filter(|p| *p > 1).and_then(crate::procid::agent_anchor_from))
+    anchor_override().or_else(|| PEER.with(Cell::get).filter(|p| *p > 1).and_then(crate::procid::agent_anchor_from))
 }
 
 fn now_ms() -> u64 {

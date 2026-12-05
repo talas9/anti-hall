@@ -451,3 +451,50 @@ fn only_a_resolved_primary_or_main_session_prompt_is_consent() {
     );
     assert_eq!(ownerforce::consent_refusal("UserPromptSubmit", &RequestEnv::incomplete(), &p(json!({"agent_id": "a1"}))), Some("owner_force.reason_subagent"));
 }
+
+/// Review 2 P3: the test stand-ins (`ownerforce::set_anchor_override` / `set_nested_override`, and every other `test-hooks` item) never
+/// reach a shipped build. `test-hooks` is enabled by dev-dependencies only: no normal or target dependency names it and no feature
+/// turns it on, in this workspace or in the thin client's, so `cargo build --release` of the binaries never compiles them in (and
+/// `scripts/build.sh`, which builds every shipped engine binary, fails a build whose artifacts carry it).
+#[test]
+fn the_test_hooks_feature_is_enabled_by_dev_dependencies_only() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut manifests = vec![root.join("Cargo.toml"), root.join("../ah-launcher/Cargo.toml")];
+    for e in std::fs::read_dir(root.join("crates")).unwrap() {
+        let m = e.unwrap().path().join("Cargo.toml");
+        if m.is_file() {
+            manifests.push(m);
+        }
+    }
+    let names_hooks = |v: &toml::Value| {
+        v.get("features").and_then(toml::Value::as_array).is_some_and(|f| f.iter().any(|x| x.as_str().is_some_and(|s| s.ends_with("test-hooks"))))
+    };
+    let mut checked = 0usize;
+    for m in &manifests {
+        let t: toml::Value = toml::from_str(&std::fs::read_to_string(m).unwrap()).unwrap();
+        let mut tables: Vec<&toml::Value> = t.get("dependencies").into_iter().chain(t.get("build-dependencies")).collect();
+        if let Some(targets) = t.get("target").and_then(toml::Value::as_table) {
+            for spec in targets.values() {
+                tables.extend(spec.get("dependencies").into_iter().chain(spec.get("build-dependencies")));
+            }
+        }
+        for deps in tables {
+            for (name, d) in deps.as_table().unwrap() {
+                checked += 1;
+                assert!(!names_hooks(d), "{}: the normal dependency {name} enables test-hooks", m.display());
+            }
+        }
+        if let Some(features) = t.get("features").and_then(toml::Value::as_table) {
+            for (f, list) in features {
+                if f == "test-hooks" {
+                    continue;
+                }
+                let on = list.as_array().unwrap().iter().filter_map(toml::Value::as_str).any(|s| s.ends_with("test-hooks"));
+                assert!(!on, "{}: the feature {f} turns test-hooks on", m.display());
+            }
+        }
+    }
+    assert!(manifests.len() > 10 && checked > 50, "the manifests were read: {} manifests, {checked} dependencies", manifests.len());
+    let build = std::fs::read_to_string(root.join("scripts/build.sh")).unwrap();
+    assert!(build.contains("\"test-hooks\"") && build.contains("compiler-artifact"), "build.sh fails a shipped build that carries test-hooks");
+}
