@@ -24,8 +24,7 @@ use rquickjs::{Ctx, Function, Object};
 use serde_json::json;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -77,47 +76,21 @@ fn run_cmd(argv: &[String], timeout_ms: u64, max_bytes: u64) -> rquickjs::Result
 }
 
 fn run_bounded(prog: &str, args: &[String], env: &HashMap<String, String>, timeout_ms: u64, max_bytes: u64) -> Run {
+    let until = Instant::now() + crate::deadline::share(Duration::from_millis(timeout_ms));
     let mut cmd = Command::new(crate::proc::resolve_git(prog, env.get("PATH").map(String::as_str)));
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).env_clear();
+    cmd.args(args).env_clear();
     for (k, v) in env {
         cmd.env(k, v);
     }
-    crate::proc::apply_git_env(&mut cmd);
-    let Ok(mut child) = cmd.spawn() else { return Run::Failed };
-    let Some(mut out) = child.stdout.take() else { return Run::Failed };
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut b = Vec::new();
-        crate::discard::harmless((&mut out).take(max_bytes + 1).read_to_end(&mut b)); // keep: a short read is judged by the size below
-        // keep draining so the child is never blocked on a full pipe before it is reaped
-        crate::discard::harmless(std::io::copy(&mut out, &mut std::io::sink()));
-        crate::discard::harmless(tx.send(b)); // keep: the receiver is gone; nobody is waiting for the result
-    });
-    let start = Instant::now();
-    let timeout = Duration::from_millis(timeout_ms);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break st,
-            Ok(None) if start.elapsed() < timeout => std::thread::sleep(defaults::millis("hostproc.poll_ms")),
-            _ => {
-                crate::discard::harmless(child.kill()); // keep: reaping a child that already ended
-                crate::discard::harmless(child.wait()); // keep: reaping a child that already ended
-                return Run::Failed;
-            }
-        }
-    };
-    // The output is collected until the pipe closes, within what is left of the timeout (never less than `read_ms`). An output
-    // that did not arrive is a failed run, never an empty listing: an empty service-manager listing would leave every
-    // candidate unprotected.
-    let left = timeout.saturating_sub(start.elapsed()).max(defaults::millis("hostproc.read_ms"));
-    let Ok(bytes) = rx.recv_timeout(left) else { return Run::Failed };
-    if !status.success() {
+    let Ok(captured) = crate::proc::run_by_flagged(cmd, prog, until, defaults::millis("hostproc.poll_ms")) else { return Run::Failed };
+    let output = captured.output;
+    if !output.status.success() {
         return Run::Failed;
     }
-    if bytes.len() as u64 > max_bytes {
+    if captured.stdout_cut || output.stdout.len() as u64 > max_bytes {
         return Run::TooBig;
     }
-    Run::Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Run::Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn argv_of(key: &str) -> Vec<String> {
@@ -386,4 +359,21 @@ pub fn install<'a>(c: &Ctx<'a>, h: &Object<'a>) -> rquickjs::Result<()> {
     h.set("procSignal", Function::new(c.clone(), |pid: f64, forced: bool| proc_signal(pid, forced))?)?;
     h.set("sleep", Function::new(c.clone(), sleep)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    #[test]
+    fn expired_process_listing_starts_nothing_and_truncated_output_is_unverified() {
+        crate::deadline::begin(Instant::now());
+        crate::deadline::client_deadline(0);
+        let marker = crate::testtmp::path(format!("ah-proclist-expired-{}", std::process::id()));
+        let args = vec!["-c".into(), format!("echo ran > '{}'", marker.display())];
+        assert!(matches!(run_bounded("/bin/sh", &args, &HashMap::new(), 5000, 100), Run::Failed));
+        crate::deadline::end();
+        assert!(!marker.exists());
+        assert!(matches!(run_bounded("/bin/sh", &["-c".into(), "printf abcd".into()], &HashMap::new(), 5000, 3), Run::TooBig));
+    }
 }

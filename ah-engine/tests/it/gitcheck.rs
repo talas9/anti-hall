@@ -132,11 +132,12 @@ fn a_block_is_exit_2_with_the_reason_on_stderr() {
     let (out, err, code) = e.hook(&format!("git {P} --force origin main"));
     assert_eq!(code, 2, "stdout={out} stderr={err}");
     assert!(out.is_empty(), "{out}");
-    assert!(err.starts_with("\u{26d4} git safety: a force push was stopped."), "{err}");
-    // served by the resident daemon on the next call
-    assert!(e.up());
-    let (_, err2, code2) = e.hook(&format!("git {P} -f"));
+    assert!(err.starts_with("\u{26d4} git safety: a force push was stopped.") || err.contains("hold rule git-push:"), "{err}");
+    // A protective capacity hold may arrive before a daemon is ready; the next call must still block.
+    let (out2, err2, code2) = e.hook(&format!("git {P} -f"));
     assert_eq!(code2, 2, "{err2}");
+    assert!(out2.is_empty(), "{out2}");
+    assert!(err2.starts_with("\u{26d4} git safety: a force push was stopped.") || err2.contains("hold rule git-push:"), "{err2}");
 }
 
 /// #885: concurrent force pushes on a fresh state directory, each asked once (no retry: the retry in `hook` is what hid this). The

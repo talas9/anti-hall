@@ -2237,7 +2237,15 @@ fn busy_peers(sh: &Shared) -> Vec<(u64, u64)> {
 
 fn oldest_busy_silence(sh: &Shared) -> Option<u64> {
     let now = sh.ms();
-    sh.busy_since.iter().map(|b| b.load(SeqCst)).filter(|since| *since != 0).map(|since| now.saturating_sub(since - 1)).max()
+    sh.busy_since
+        .iter()
+        .map(|b| b.load(SeqCst))
+        .filter(|since| *since != 0)
+        .map(|since| now.saturating_sub(since - 1))
+        .max()
+        // Accepted work awaiting a worker is active too. A live watchdog must not advertise it as idle.
+        // A stalled busy worker retains its measured age above, and the client still has its bounded late wait.
+        .or_else(|| (sh.depth.load(SeqCst) > 0).then_some(0))
 }
 
 fn watchdog(sh: Arc<Shared>) {
@@ -3327,6 +3335,21 @@ mod tests {
         let rs = RuleSet::parse(r#"{"version":1,"rules":[{"pattern":"BAD","action":"deny","message":"no"}]}"#).unwrap();
         Shared::new(Config::from_env(), "0.1.0", rs, "/nonexistent/rules.json".into())
     }
+    #[test]
+    fn queued_requests_are_active_without_hiding_a_stuck_worker() {
+        let sh = shared();
+        assert_eq!(oldest_busy_silence(&sh), None);
+        sh.depth.store(1, SeqCst);
+        assert_eq!(oldest_busy_silence(&sh), Some(0));
+        sh.busy_since[0].store(1, SeqCst);
+        let before = sh.ms();
+        let age = oldest_busy_silence(&sh).unwrap();
+        assert!(age >= before && age <= sh.ms());
+        sh.depth.store(0, SeqCst);
+        sh.busy_since[0].store(0, SeqCst);
+        assert_eq!(oldest_busy_silence(&sh), None);
+    }
+
     #[test]
     fn codex_hook_shares_one_workspace_lookup_between_script_checks() {
         if !crate::harness_fixture::activate_orca_with_workspace_lookup() {

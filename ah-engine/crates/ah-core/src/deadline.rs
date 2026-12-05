@@ -30,6 +30,7 @@ type Staged = (PathBuf, PathBuf, crate::atomic::Style);
 struct Req {
     id: u64,
     arrived: Instant,
+    queued: Duration,
     /// When the client's fail-fast wait ends (after the reply slack): warn only.
     soft: Option<Instant>,
     /// When the request is cut (after the reply slack).
@@ -245,6 +246,11 @@ pub fn elapsed_ms() -> Option<u64> {
     REQ.with(|r| r.get()).map(|req| req.arrived.elapsed().as_millis() as u64)
 }
 
+/// Time the request waited before a worker began serving it, in milliseconds.
+pub fn queue_wait_ms() -> u64 {
+    REQ.with(|r| r.get()).map_or(0, |r| r.queued.as_millis() as u64)
+}
+
 /// How many writes the current request has staged so far: [`discard_staged_since`] drops the ones staged after this mark.
 pub fn staged_mark() -> usize {
     STAGED.with(|s| s.borrow().len())
@@ -276,7 +282,9 @@ pub fn request_id() -> String {
 pub fn begin(arrived: Instant) {
     discard_staged(); // nothing a previous request left can belong to this one
     EVENT.with(|e| *e.borrow_mut() = None);
-    REQ.with(|r| r.set(Some(Req { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), arrived, soft: None, hard: None, noted: false, cut: false })));
+    REQ.with(|r| {
+        r.set(Some(Req { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), arrived, queued: arrived.elapsed(), soft: None, hard: None, noted: false, cut: false }))
+    });
     client_window(crate::defaults::num("client.deadline_ms"));
 }
 
