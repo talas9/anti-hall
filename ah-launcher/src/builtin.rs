@@ -532,23 +532,6 @@ pub const CFG_NODEBACK_FILE: &str = "nodeback.toml";
 /// The install record in the state directory and its plugin-root field (read before any settings exist, like the file names above).
 pub const INSTALL_RECORD_FILE: &str = "install.json";
 pub const INSTALL_RECORD_ROOT_FIELD: &str = "plugin_root";
-/// Where the hosts keep the hook configuration naming the plugin root their hooks run from: the ONE source of the root the install
-/// record may name (#1282). Equal to the engine's `bootstrap::LIVE_HOOKS` (a test keeps them equal, and the engine's own test keeps
-/// those equal to the shipped settings); built in because it decides which plugin is trusted, so no plugin's settings can name it.
-pub const LIVE_HOOKS: ah_installrec::LiveHooks<'static> = ah_installrec::LiveHooks {
-    hook_files: &[".codex/hooks.json"],
-    command_key: "command",
-    marker: "/hooks/install.sh",
-    home_vars: &["${HOME}", "$HOME"],
-    tilde: "~",
-    depth: 2,
-    registry: ".claude/plugins/installed_plugins.json",
-    registry_plugins: "plugins",
-    registry_path: "installPath",
-    plugin_name: "anti-hall",
-    enabled_file: ".claude/settings.json",
-    enabled_key: "enabledPlugins",
-};
 /// The one key of `files.*` that `nodeback.toml` (not `engine.toml`) holds.
 pub const NODEBACK_LEDGER_KEY: &str = "files.shadow_ledger";
 /// The plugin's hooks directory below the plugin root.

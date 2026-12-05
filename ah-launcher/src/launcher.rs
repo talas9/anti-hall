@@ -2030,10 +2030,6 @@ pub fn run() -> i32 {
         rotate_min_s: s.num("launcher.log_rotate_min_s"),
     };
     let _ = LOG.set(log);
-    // #1282: the install record is kept in step with the host's live hook root (the one source of truth), so a record made before it
-    // existed, one planted with another root and one left by an older plugin version all heal here. Never a root a caller names
-    // (`--plugin-root`, a plugin-root variable); deletes nothing, and a failure never fails the launch.
-    let _ = crate::install::sync_install_record(&s, &state_dir, home.as_deref());
     if !s.bad_files.is_empty() {
         limits::bump(Ctr::ConfigFallback);
         if let Some(l) = LOG.get() {
@@ -2111,7 +2107,6 @@ pub fn run() -> i32 {
                 &state_dir,
                 &base,
                 cfg_root.as_deref().or(root.as_deref()),
-                home.as_deref(),
                 &cli::forwarded(&args)[1..],
             );
         }
@@ -2125,7 +2120,6 @@ pub fn run() -> i32 {
                 &state_dir,
                 &base,
                 cfg_root.as_deref().or(root.as_deref()),
-                home.as_deref(),
                 &cli::forwarded(&args)[1..],
             );
         }

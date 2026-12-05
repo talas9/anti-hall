@@ -589,40 +589,6 @@ pub(crate) fn has_defaults_index(root: &Path) -> bool {
         .is_file()
 }
 
-/// The install record's names (#1282) from these settings: the shipped record file and atomic-write suffix, and the plugin-root
-/// field the launcher's bootstrap reader already knows. A missing name makes the shared writer write nothing.
-fn with_record_names<R>(s: &Settings, f: impl FnOnce(&ah_installrec::Names) -> R) -> R {
-    let (file, tmp) = (
-        s.text("updater.install_record_file"),
-        s.text("atomic.tmp_suffix"),
-    );
-    f(&ah_installrec::Names {
-        file: &file,
-        root_field: crate::builtin::INSTALL_RECORD_ROOT_FIELD,
-        tmp_suffix: &tmp,
-    })
-}
-
-/// Bring the install record in `state` in step with the live hook root ([`crate::builtin::LIVE_HOOKS`], the same resolver and names as the engine's `bootstrap::recorded_root`; never a plugin-root variable, a `--plugin-root` flag, the binary's own place or a live kit) through the one shared writer (#1282), keeping the record's
-/// other fields: the thin client's install and update verbs and every thin-client start call it. A record naming another root
-/// (planted, or left by an older plugin version) is replaced by a root a hook file names, never by one only the plugin registry chose
-/// (`ah_installrec::sync_root_from`); nothing resolving writes nothing. True when it wrote.
-pub(crate) fn sync_install_record(
-    s: &Settings,
-    state: &Path,
-    home: Option<&Path>,
-) -> std::io::Result<bool> {
-    if state.as_os_str().is_empty() {
-        return Ok(false);
-    }
-    let live = home.and_then(|h| {
-        ah_installrec::live_root_source(&crate::builtin::LIVE_HOOKS, h, &has_defaults_index)
-    });
-    with_record_names(s, |n| {
-        ah_installrec::sync_root_from(state, n, live.as_ref().map(|(r, src)| (r.as_path(), *src)))
-    })
-}
-
 /// `ah-hook install ...`. Exit code 0 always, except an explicit install (not `--auto`, `install.explicit_ignores_retry` on): that says why on
 /// stderr and exits `install.explicit_fail_exit` when it did not install (anything but "already current").
 pub fn run(
@@ -630,7 +596,6 @@ pub fn run(
     state: &Path,
     base: &Path,
     plugin_root: Option<&Path>,
-    home: Option<&Path>,
     args: &[String],
 ) -> i32 {
     crate::limits::restore_cpu_limit(); // a maintenance verb, not a hook call
@@ -992,10 +957,6 @@ pub fn run(
         return r.failed("not_replaceable");
     }
     link_installed(s, state, &[&engine_bin, &hook_bin]);
-    // the install record (#1282): the host's live hook root, for the engine's role gate and Primary proof; never a root a caller names
-    if let Err(e) = sync_install_record(s, state, home) {
-        r.rec("record_failed", &[("why", &e.to_string())]);
-    }
     if r.verbose {
         crate::util::say(&crate::util::retained_summary(s, state));
     }
@@ -1224,81 +1185,6 @@ mod tests {
             ah_core::bootstrap::INSTALL_ROOT_FIELD
         );
         assert_eq!(s.text("atomic.tmp_suffix"), ah_core::bootstrap::TMP_SUFFIX);
-        assert_eq!(crate::builtin::LIVE_HOOKS, ah_core::bootstrap::LIVE_HOOKS);
-    }
-
-    #[test]
-    fn the_sync_records_only_the_live_hook_root_and_heals_any_other() {
-        let dir = std::env::temp_dir().join(format!("ah-sync-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let s = Settings::load(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/anti-hall/engine/defaults"),
-        );
-        let (home, state, live, planted) = (
-            dir.join("home"),
-            dir.join("state"),
-            dir.join("live"),
-            dir.join("planted"),
-        );
-        for r in [&live, &planted] {
-            fs::create_dir_all(r.join(crate::builtin::CFG_REL_DIR)).unwrap();
-            fs::write(
-                r.join(crate::builtin::CFG_REL_DIR)
-                    .join(crate::builtin::CFG_MARKER_FILE),
-                "",
-            )
-            .unwrap();
-        }
-        let rec = state.join(crate::builtin::INSTALL_RECORD_FILE);
-        let root_of = || -> Option<PathBuf> {
-            serde_json::from_str::<serde_json::Value>(&fs::read_to_string(&rec).ok()?).ok()?
-                [crate::builtin::INSTALL_RECORD_ROOT_FIELD]
-                .as_str()
-                .and_then(|p| fs::canonicalize(p).ok())
-        };
-        // no state directory, no home, or no host hook configuration: nothing is written
-        assert!(!sync_install_record(&s, Path::new(""), Some(&home)).unwrap());
-        assert!(!sync_install_record(&s, &state, None).unwrap());
-        assert!(!sync_install_record(&s, &state, Some(&home)).unwrap());
-        assert!(!rec.exists());
-        // the host's own hook file names the live root: recorded
-        let hooks = home.join(crate::builtin::LIVE_HOOKS.hook_files[0]);
-        fs::create_dir_all(hooks.parent().unwrap()).unwrap();
-        let cmd = format!(
-            "exec sh \"{}{}\" Stop",
-            live.display(),
-            crate::builtin::LIVE_HOOKS.marker
-        );
-        fs::write(
-            &hooks,
-            serde_json::json!({"hooks": [{"command": cmd}]}).to_string(),
-        )
-        .unwrap();
-        assert!(sync_install_record(&s, &state, Some(&home)).unwrap());
-        assert_eq!(root_of(), fs::canonicalize(&live).ok());
-        assert!(
-            !sync_install_record(&s, &state, Some(&home)).unwrap(),
-            "in step: nothing to write"
-        );
-        // a planted root is replaced by the live one, the other fields kept
-        fs::write(
-            &rec,
-            format!(
-                r#"{{"plugin_root":"{}","source":"release"}}"#,
-                planted.display()
-            ),
-        )
-        .unwrap();
-        assert!(sync_install_record(&s, &state, Some(&home)).unwrap());
-        assert_eq!(root_of(), fs::canonicalize(&live).ok());
-        let v: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&rec).unwrap()).unwrap();
-        assert_eq!(v["source"], "release");
-        // a broken record (not a JSON object) is replaced too
-        fs::write(&rec, "not json").unwrap();
-        assert!(sync_install_record(&s, &state, Some(&home)).unwrap());
-        assert_eq!(root_of(), fs::canonicalize(&live).ok());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

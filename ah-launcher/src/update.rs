@@ -397,8 +397,6 @@ struct U<'a> {
     lockdir: PathBuf,
     have_lock: bool,
     proot: PathBuf,
-    /// The account's home directory, where the host hook configuration naming the recorded plugin root lives (#1282).
-    home: Option<PathBuf>,
     live: bool,
     kit: PathBuf,
     integ: Option<Integ>,
@@ -828,7 +826,6 @@ pub fn run(
     state: &Path,
     base: &Path,
     plugin_root: Option<&Path>,
-    home: Option<&Path>,
     args: &[String],
 ) -> i32 {
     crate::limits::restore_cpu_limit(); // a maintenance verb, not a hook call
@@ -889,7 +886,6 @@ pub fn run(
         lockdir: state.join(&c.lock_dir),
         have_lock: false,
         proot,
-        home: home.map(Path::to_path_buf),
         live: false,
         kit,
         integ: Integ::new(s, state),
@@ -1036,12 +1032,6 @@ impl U<'_> {
         let status = self.update();
         if status == 0 && !self.o.dry && self.o.extract_to.is_none() {
             crate::install::link_installed(self.s, &self.dir, &[&self.bin, &self.hook_bin]);
-            // the install record (#1282), merged (a routine's version record stays): the host's live hook root, the one source of truth
-            if let Err(e) =
-                crate::install::sync_install_record(self.s, &self.dir, self.home.as_deref())
-            {
-                self.vsay(&self.m("routine.msg_record_failed", &[("why", &e.to_string())]));
-            }
         }
         status
     }
