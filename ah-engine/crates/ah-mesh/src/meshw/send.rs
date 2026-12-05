@@ -747,14 +747,16 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
     // GH #845 item 0: `--reply-to <seq>` answers a stored message: the send goes to its sender (admin's rows to admin's mailbox)
     let reply_to = a.one(defaults::text("mesh_identity.flag_reply_to"));
     let mut reply_seq: Option<i64> = None;
+    // a refused link on a direct question row: counted once the reply is stored, never for a plan pass or a refused send
+    let mut link_refused = false;
     let replied: Option<String> = match reply_to {
         Some(q) => match q.trim().parse::<i64>().ok().and_then(|n| crate::meshw::senders::sender_of_seq(st.reader(), n).map(|s| (n, s))) {
             Some((n, sender)) => {
                 // only the question's addressee links its answer: anyone else still sends, but the question stays owed
                 if crate::meshw::senders::seq_addressed_to(st.reader(), n, &from) {
                     reply_seq = Some(n);
-                } else if !plan {
-                    crate::metrics::bump_shared("mesh_reply_link_refused", &[("reason", defaults::text("mesh_identity.reply_link_not_addressee"))]);
+                } else {
+                    link_refused = crate::meshw::senders::seq_is_direct_question(st.reader(), n);
                 }
                 Some(sender)
             }
@@ -1022,6 +1024,7 @@ pub(crate) fn cmd_send_mode(inv: &Inv, a: &Args, plan: bool) -> R<Obj> {
         sender_kind: crate::meshw::senders::stored_kind(declared),
         room,
         reply_to_seq: reply_seq,
+        link_refused,
     };
     if broadcast || mailbox_to.is_some() {
         if mailbox_to.is_some() {
@@ -1156,6 +1159,8 @@ struct AppendCtx<'a> {
     room: Option<&'a str>,
     /// The mesh seq a `--reply-to` send answers, stored on the row so the question counts as answered (GH #1303).
     reply_to_seq: Option<i64>,
+    /// The reply's link was refused on a direct question row (counted once the row is stored).
+    link_refused: bool,
 }
 
 /// `doAppend()`: append, read it back, build the result, write the receipt. A failed INSERT wrote nothing (SQLite
@@ -1176,6 +1181,9 @@ fn do_append(c: &AppendCtx<'_>) -> R<Obj> {
             Err(e) => return ident::unavailable("mesh_write.what_append", &e),
         };
     crate::meshw::mark_committed();
+    if inserted && c.link_refused {
+        crate::metrics::bump_shared("mesh_reply_link_refused", &[("reason", defaults::text("mesh_identity.reply_link_not_addressee"))]);
+    }
     if inserted && c.ack_only {
         crate::metrics::bump_shared("mesh_chat_ack", &[]);
         // the native wake that follows is skipped only while suppression is on (contract §7)

@@ -813,6 +813,12 @@ fn unread_row(u: Unread, owed: u64, mail: Option<&std::collections::HashMap<Stri
     row
 }
 
+/// Whether the store path is absent for certain (`NotFound`). A dangling symlink or any other metadata error is not "empty": it falls
+/// through to the open, which reports it.
+fn store_not_created(db: &str) -> bool {
+    matches!(std::fs::symlink_metadata(db), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// `ah-engine mesh <verb>`: see `cmd.mesh` in the command registry.
 pub fn run_cmd(p: &Parsed) -> i32 {
     // Without `--db` the words after `mesh` are a `devswarm.js` argv (D45 stage 2, `crate::meshw`).
@@ -838,7 +844,7 @@ pub fn run_cmd(p: &Parsed) -> i32 {
         db
     };
     // the project's own store not created yet (no mail was ever sent or registered): nothing is unread, an empty result in the normal shape
-    if own_store && verb == "unread" && !Path::new(&db).exists() {
+    if own_store && verb == "unread" && store_not_created(&db) {
         let v = Value::Array(Vec::new());
         crate::discard::harmless(if p.json {
             writeln!(std::io::stdout(), "{v}")
@@ -926,6 +932,22 @@ pub fn run_cmd(p: &Parsed) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GH #1314 P2-1: only a path that is absent (`NotFound`) takes the empty-unread shortcut; a dangling symlink at the store path is an
+    /// error the open reports, never a silent empty result.
+    #[cfg(unix)]
+    #[test]
+    fn a_broken_symlink_store_path_is_an_error_not_an_empty_unread() {
+        let dir = crate::testtmp::path(format!("ah-mesh-symlink-{}", std::process::id()));
+        crate::discard::harmless(std::fs::remove_dir_all(&dir)); // keep: a stale directory of an earlier run of this test
+        std::fs::create_dir_all(&dir).unwrap();
+        let absent = dir.join("absent.db");
+        assert!(store_not_created(absent.to_str().unwrap()), "a missing path is the empty case");
+        let link = dir.join("dangling.db");
+        std::os::unix::fs::symlink(dir.join("nowhere.db"), &link).unwrap();
+        assert!(!store_not_created(link.to_str().unwrap()), "a dangling symlink is not an absent store");
+        assert!(MeshReader::open(&link).is_err(), "the open reports the dangling store path");
+    }
 
     /// A store in Node's schema with `n` messages of workspace `w`, each body `len` bytes.
     fn store(n: usize, len: usize) -> (PathBuf, MeshReader) {

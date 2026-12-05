@@ -387,6 +387,8 @@ pub const MESH_GATE_ROWS: &str = "SELECT gate_name, value, set_by FROM gates WHE
 pub const MESH_REGISTRY_NUDGES: &str = "SELECT id, nudge_command FROM registry ORDER BY id ASC";
 /// The direct rows of a workspace that need a reply, in insertion order.
 pub const MESH_NEEDS_REPLY: &str = "SELECT sender, ts, seq FROM messages WHERE workspace_id = ?1 AND needs_reply = 1 AND mtype = 'direct' ORDER BY id ASC";
+/// Whether row `?1` is a direct question (needs a reply).
+pub const MESH_SEQ_IS_DIRECT_QUESTION: &str = "SELECT 1 FROM messages WHERE seq = ?1 AND needs_reply = 1 AND mtype = 'direct' LIMIT 1";
 /// The first `?3` characters of one needs-reply row's body.
 pub const MESH_PREVIEW: &str =
     "SELECT substr(body, 1, ?3) AS b FROM messages WHERE workspace_id = ?1 AND seq = ?2 AND needs_reply = 1 AND mtype = 'direct' LIMIT 1";

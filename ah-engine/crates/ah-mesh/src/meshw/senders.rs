@@ -71,6 +71,11 @@ pub fn seq_addressed_to(r: &crate::mesh::MeshReader, seq: i64, who: &str) -> boo
     r.conn().prepare_cached(crate::sql::MESH_SEQ_ADDRESSED_TO).ok().is_some_and(|mut s| s.exists(rusqlite::params![seq, who]).unwrap_or(false))
 }
 
+/// Whether the stored row `seq` is a direct question (needs a reply, not a broadcast).
+pub fn seq_is_direct_question(r: &crate::mesh::MeshReader, seq: i64) -> bool {
+    r.conn().prepare_cached(crate::sql::MESH_SEQ_IS_DIRECT_QUESTION).ok().is_some_and(|mut s| s.exists(rusqlite::params![seq]).unwrap_or(false))
+}
+
 /// The declared identity whose stored kind is `kind`, if any.
 pub fn by_kind(kind: &str) -> Option<Declared> {
     all().into_iter().find(|d| d.kind == kind)
