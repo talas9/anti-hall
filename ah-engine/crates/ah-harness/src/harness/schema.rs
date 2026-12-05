@@ -208,6 +208,9 @@ pub struct Role {
     /// The mapped mesh identity field a child must resolve before using any descriptor.
     #[serde(default)]
     pub child_identity_field: Option<String>,
+    /// Raw host workspace address identity used by self-target checks when mesh ids are instance digests.
+    #[serde(default)]
+    pub workspace_address_field: Option<String>,
     /// Any one holding makes the caller a child.
     #[serde(default)]
     pub child_when_any: Vec<Cond>,

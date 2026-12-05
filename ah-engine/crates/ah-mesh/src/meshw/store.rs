@@ -341,6 +341,26 @@ impl MeshStore {
         Ok(true)
     }
 
+    /// Move an instance-proven legacy identity in one transaction, preserving every row and cursor.
+    /// A destination with independent state is refused. Replays after the source registry moved are harmless.
+    pub fn migrate_instance_id(&self, old: &str, new: &str) -> Res<()> {
+        retry_busy(|| {
+            let tx = self.conn().unchecked_transaction()?;
+            let source: bool = tx.query_row(defaults::text("mesh_write.instance_source_sql"), [old], |r| r.get(0))?;
+            if source {
+                let occupied: bool = tx.query_row(defaults::text("mesh_write.instance_destination_sql"), [new], |r| r.get(0))?;
+                if occupied {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+                for statement in defaults::list("mesh_write.instance_rekey_sql") {
+                    tx.execute(statement, params![old, new])?;
+                }
+            }
+            tx.commit()
+        })?;
+        Ok(())
+    }
+
     /// `setGate({ workspaceId, name, value, setBy })`: one more row of the gate history (`set_at` is the clock).
     pub fn set_gate(&self, id: &str, name: &str, value: bool, set_by: &str, now: i64) -> Res<()> {
         retry_busy(|| self.conn().prepare_cached(sql::MESHW_SET_GATE)?.execute(params![id, name, i64::from(value), now, set_by]))?;

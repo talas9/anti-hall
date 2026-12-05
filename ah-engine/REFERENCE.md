@@ -8522,6 +8522,18 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `mesh_write.ingest_owner_engine` | `engine` |  |  | The owner word of that file when the engine owns the ingest. |
 | `mesh_write.ingest_owner_file` | `ingest-owner.json` |  |  | The file under the DevSwarm state directory that says which process owns the ingest of the projects. |
 | `mesh_write.ingest_owner_name` | `engine` |  |  | The `owner` word of that marker while the engine drains ingest. |
+| `mesh_write.instance_destination_sql` | `SELECT EXISTS(SELECT 1 FROM registry WHERE id = ?1 UNION ALL SELECT 1 FROM me...` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_from_field` | `migratedFrom` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_id_field` | `id` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_identity` | `workspace_instance` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_key_field` | `workspaceInstance` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_legacy_identity` | `legacy_mesh_workspace_id` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_migration_busy` | `instance identity migration is busy or could not persist its alias; retry reg...` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_owner_field` | `ownerKey` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_protected_status` | `instance-protected` |  |  | An automatic archived-orphan forward is held because path equality does not prove the same Orca instance. |
+| `mesh_write.instance_rekey_sql` | `11 items` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_source_sql` | `SELECT EXISTS(SELECT 1 FROM registry WHERE id = ?1 UNION ALL SELECT 1 FROM me...` |  |  | Loss-free instance identity migration configuration. |
+| `mesh_write.instance_to_field` | `migratedTo` |  |  | Loss-free instance identity migration configuration. |
 | `mesh_write.io_errors` | `7 entries` |  |  | Node's error code and description of each filesystem failure a receipt write can report: [code, description]. |
 | `mesh_write.jev_answered_type` | `answered` |  |  | The `type` of the Jev triage log row written when a labeled message is answered. |
 | `mesh_write.jev_cache_file` | `jev-triage.json` |  |  | Jev triage's label cache file under anti-hall's cache directory. |

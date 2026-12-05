@@ -906,7 +906,7 @@ cli_verbs = ["hivecontrol", "devswarm"]
 ANTIHALL_DEVSWARM_HIVECONTROL = "harness.bin.env_override"
 |AH-END
 |AH-ENTRY-0
-harness/orca.toml	17776	77cefff309bdfa7de83ca98d69819846d1718a250a0d4ea120145a9489eee2c5
+harness/orca.toml	18007	1c502b90a22d4548772fd4165356981fdf262ae73a460393ce9c511ba7e7f805
 # orca.toml v2 (T-119 #1106), aligned to harness-adapter.md v2.
 # Ships ACTIVE (`active = true`) alongside DevSwarm (owner decision 2026-12-04); each session picks its harness from its own environment (live harness run: Orca 1.4.287, 2026-12-03).
 # Known limitation: a non-spoofable Primary proof (#1141) is still open.
@@ -949,7 +949,10 @@ names = ["ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID", "O
 [identity]
 session_id      = { env = "ORCA_AGENT_SESSION_ID" }                       # chat only (LIVE)
 terminal_handle = { env = "ORCA_TERMINAL_HANDLE" }                        # terminal agents + structured workers (SRC-only)
-mesh_workspace_id = { env = "ORCA_WORKTREE_ID", fallback_op = "self.workspace", fallback_field = "id", encoding = "sha256" } # mesh-safe digest of the host worktree id
+mesh_workspace_id = { op = "self.workspace", field = "identity.key|instanceId|id", encoding = "sha256" }
+legacy_mesh_workspace_id = { op = "self.workspace", field = "id", encoding = "sha256" }
+workspace_instance = { op = "self.workspace", field = "identity.key|instanceId" }
+# Keep the CLI address separate. The instance digest changes when a path is reused.
 worktree_id     = { env = "ORCA_WORKTREE_ID", fallback_op = "self.workspace", fallback_field = "id" }   # env deleted in chats (LIVE)
 # Per-project key for the §5 record (LIVE). It is the same for every worktree of one repo:
 project_key     = { op = "self.workspace", field = "projectId" }          # e.g. "github:talas9/anti-hall"; stable across worktrees
@@ -969,6 +972,7 @@ agent_owner_allow = ["devswarm archive", "workspace archive", "workspace unarchi
 # Ignore these direct identity env sources as well. Worktree identity comes from self.workspace.
 lookup_ignore_env = ["ORCA_CLI_COMMAND", "ORCA_WORKTREE_ID"]
 child_identity_field = "mesh_workspace_id"
+workspace_address_field = "worktree_id"
 child_when_any = [
   { op = "self.workspace", field = "isMainWorktree", bool_equals = false },
   # Orca sets ORCA_TERMINAL_HANDLE in every terminal tab, the owner's own included. A handle makes the caller a child only when an agent harness is also among its ancestor processes (agent_ancestor); a human shell (ah-engine -> zsh -> Orca) has none and resolves main.
