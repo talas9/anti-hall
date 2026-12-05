@@ -458,7 +458,7 @@ const ORCA_CHILD: &str = r#"{"ok":true,"result":{"worktree":{"id":"repo::/child"
 
 /// A scratch Orca host CLI whose answer is the content of `<dir>/answer` (`fail` = exit 1, `slow` = sleep past the op timeout),
 /// and the SHIPPED `orca.toml` with only its known location pointed at it (never the host's real install) and its role-lookup op
-/// timeout cut so a slow answer costs the test well under a second.
+/// timeout cut to 3 s (a loaded test machine still answers well inside it) so a hung CLI costs the test seconds, not the 20 s it sleeps.
 struct OrcaStub {
     dir: PathBuf,
     reg: ah_engine::harness::load::Registry,
@@ -476,7 +476,7 @@ impl OrcaStub {
         std::fs::write(
             &bin,
             format!(
-                "#!/bin/sh\n[ \"$1 $2 $3\" = 'worktree current --json' ] || exit 2\na=$(cat '{a}')\ncase \"$a\" in\n fail) printf '%s\\n' '{{\"ok\":false,\"error\":{{\"code\":\"runtime_unavailable\"}}}}'; exit 1;;\n slow) sleep 3; exit 1;;\n *) printf '%s\\n' \"$a\";;\nesac\n",
+                "#!/bin/sh\n[ \"$1 $2 $3\" = 'worktree current --json' ] || exit 2\na=$(cat '{a}')\ncase \"$a\" in\n fail) printf '%s\\n' '{{\"ok\":false,\"error\":{{\"code\":\"runtime_unavailable\"}}}}'; exit 1;;\n slow) sleep 20; exit 1;;\n *) printf '%s\\n' \"$a\";;\nesac\n",
                 a = answer.display()
             ),
         )
@@ -486,7 +486,7 @@ impl OrcaStub {
         let orca = reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
         assert!(orca.file.harness.active, "the shipped orca.toml ships active");
         orca.file.harness.bin.known_locations = vec![bin.display().to_string()];
-        orca.file.ops.get_mut("self.workspace").unwrap().timeout_ms = Some(300);
+        orca.file.ops.get_mut("self.workspace").unwrap().timeout_ms = Some(3000);
         let stub = OrcaStub { dir, reg };
         stub.answer(ORCA_PRIMARY);
         stub
@@ -567,7 +567,7 @@ fn an_orca_primary_whose_role_lookup_fails_or_times_out_reuses_its_last_primary_
         stub.answer(answer);
         let t = std::time::Instant::now();
         prompt(&session, "update it again");
-        assert!(t.elapsed() < std::time::Duration::from_secs(3), "{answer}: the lookup is bounded by the op timeout");
+        assert!(t.elapsed() < std::time::Duration::from_secs(15), "{answer}: the lookup is bounded by the op timeout, not the 20 s hang");
         assert!(forced(&session), "{answer}: the last Primary resolution is reused");
     }
     // a fresh child answer is never overridden by the remembered Primary
