@@ -2203,7 +2203,7 @@ doc = "Bounded plugin-owned publisher observation clocks under the tracker direc
 value = { file = "runtime-stop-first-seen.json", max_bytes = 32768, max_rows = 256, ttl_ms = 86400000, skew_ms = 2000, initial_window_ms = 5000, future_allowance_ms = 2000, backdate_max_ms = 60000 }
 |AH-END
 |AH-ENTRY-0
-agent_nudge.toml	33133	8aea2a09ff91ab61666f3909f79de32778b5d92acffd473b147c05ecbe6ef186
+agent_nudge.toml	33219	75bb98005cc6e97a169295de35938b3b6ed512626dbdd332c512cbe2145667b3
 # ah-engine shipped defaults for the nudge loop (`src/agents/nudge.rs`, task #207). Format: see the header of engine.toml.
 # When a child agent (subagent, teammate, DevSwarm workspace, one-shot Codex run) looks unhealthy, its DIRECT parent is asked in
 # plain words whether to do something about it; the parent answers with one verb (or prose, classified by Jev); the engine
@@ -2517,7 +2517,7 @@ value = "⚠️ your answer about {kind} '{name}' was not applied: that nudge wa
 
 [msg.agent_nudge_answer_wrong_session]
 doc = "Sent to the session that answered when the open nudge belongs to another session."
-value = "Your answer about {kind} '{name}' was not applied because the open nudge belongs to another session."
+value = "Your answer about {kind} '{name}' was not applied because the open nudge belongs to another session. Do now: leave it to the session it was sent to; answer only a nudge addressed to you."
 
 [metric.agent_nudge_answer_dropped]
 doc = "Answers the verb recorded but the engine did not apply, because the child's nudge changed (another nudge time or session) before the tick read the row."

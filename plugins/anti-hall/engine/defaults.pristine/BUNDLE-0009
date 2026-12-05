@@ -1418,7 +1418,7 @@ doc = "The `cfg` label of the dispatch_entries metric when the hook configuratio
 value = "default"
 |AH-END
 |AH-ENTRY-0
-host_proc.toml	5594	c36b619b1a6d91e9e0710c714dc41a0cd9449e4f2633584d53ee55306ed87348
+host_proc.toml	5577	b17a17bf8656f4d387a85382b3d0c0d7dee00b50bd711ba44721a10aaa7553b4
 # ah-engine defaults of the generic process primitives a check script calls (`ah.proc.*`, D88 batch 7): the bounded process
 # listing, the age and service-manager probes, the bounded signal and the bounded sleep. Format: see the header of engine.toml.
 #
@@ -1518,7 +1518,7 @@ min = 1
 unit = "ms"
 
 [hostproc.read_ms]
-doc = "The least time to wait for a finished command's output after it exits; it may also use what is left of the command's timeout. Output that never arrives fails the command (never an empty listing)."
+doc = "Retired, no longer read: a finished command's output is now collected by the shared bounded runner within the request deadline. Kept only because the pristine schema requires it."
 value = 1000
 min = 1
 unit = "ms"

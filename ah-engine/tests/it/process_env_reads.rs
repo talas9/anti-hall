@@ -177,17 +177,44 @@ fn lists_env(code: &str) -> bool {
     use std::sync::LazyLock;
     static DIRECT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\benv\s*::\s*(?:vars(?:_os)?\b|\*|\{[^}]*?(?:\bvars(?:_os)?\b|\*))").unwrap());
     static ALIAS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\benv\s+as\s+(\w+)").unwrap());
-    let code = code.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
-    DIRECT.is_match(&code) || ALIAS.captures_iter(&code).any(|m| Regex::new(&format!(r"\b{}\s*::\s*vars(?:_os)?\b", &m[1])).unwrap().is_match(&code))
+    // `use std::env::{self as e}` (the alias hides inside the braces)
+    static SELF_ALIAS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\benv\s*::\s*\{[^}]*?\bself\s+as\s+(\w+)").unwrap());
+    let code = code.lines().map(strip_line_comment).collect::<Vec<_>>().join("\n");
+    let lists_through = |m: regex::Captures| Regex::new(&format!(r"\b{}\s*::\s*vars(?:_os)?\b", &m[1])).unwrap().is_match(&code);
+    DIRECT.is_match(&code) || ALIAS.captures_iter(&code).any(lists_through) || SELF_ALIAS.captures_iter(&code).any(lists_through)
+}
+
+/// The line without its trailing `//` comment; a `//` inside a string literal (`"https://x"`) or a char literal is not a comment.
+fn strip_line_comment(line: &str) -> &str {
+    let b = line.as_bytes();
+    let (mut i, mut in_str) = (0, false);
+    while i < b.len() {
+        match b[i] {
+            b'\\' if in_str => i += 1,
+            b'"' => in_str = !in_str,
+            b'\'' if !in_str && b.get(i + 2) == Some(&b'\'') => i += 2, // 'x' (a quote or slash char literal)
+            b'/' if !in_str && b.get(i + 1) == Some(&b'/') => return &line[..i],
+            _ => {}
+        }
+        i += 1;
+    }
+    line
 }
 
 #[test]
 fn listing_the_environment_is_confined() {
     assert!(lists_env("std::env::vars_os().filter_map(f)") && lists_env("std::env::vars().any(f)") && lists_env("use std::env::{args, vars};"));
-    for form in ["use std::env as e;\ne::vars_os()", "use std::env::*;", "use std::env::{\n args,\n vars as entries,\n};"] {
+    for form in [
+        "use std::env as e;\ne::vars_os()",
+        "use std::env::*;",
+        "use std::env::{\n args,\n vars as entries,\n};",
+        "use std::env::{self as e};\ne::vars()",
+        "let u = \"https://x\"; std::env::vars()",
+    ] {
         assert!(lists_env(form), "{form}");
     }
     assert!(!lists_env("std::env::var(\"A\")") && !lists_env("env::var_os(\"A\")") && !lists_env("env::VarsOs"));
+    assert!(!lists_env("use std::env::{self}; // e::vars()") && !lists_env("// std::env::vars()"));
     let mut bad = Vec::new();
     for (rel, f) in crate::common::srcroots::rs_files() {
         let text = fs::read_to_string(&f).unwrap();

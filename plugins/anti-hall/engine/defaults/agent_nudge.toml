@@ -311,7 +311,7 @@ value = "⚠️ your answer about {kind} '{name}' was not applied: that nudge wa
 
 [msg.agent_nudge_answer_wrong_session]
 doc = "Sent to the session that answered when the open nudge belongs to another session."
-value = "Your answer about {kind} '{name}' was not applied because the open nudge belongs to another session."
+value = "Your answer about {kind} '{name}' was not applied because the open nudge belongs to another session. Do now: leave it to the session it was sent to; answer only a nudge addressed to you."
 
 [metric.agent_nudge_answer_dropped]
 doc = "Answers the verb recorded but the engine did not apply, because the child's nudge changed (another nudge time or session) before the tick read the row."

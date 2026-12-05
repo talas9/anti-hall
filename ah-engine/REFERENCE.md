@@ -9638,7 +9638,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `hostproc.poll_ms` | `2` |  | ms | How often a running command is checked for completion. |
 | `hostproc.probe_max_bytes` | `1048576` |  | bytes | The largest age-probe or service-manager output read; a bigger one is reported as unsure. |
 | `hostproc.probe_timeout_ms` | `2000` |  | ms | How long an age probe or the service-manager listing may take (an age probe that times out leaves the age unknown; a service-manager listing that times out leaves every pid unverifiable). |
-| `hostproc.read_ms` | `1000` |  | ms | The least time to wait for a finished command's output after it exits; it may also use what is left of the command's timeout. Output that never arrives fails the command (never an empty listing). |
+| `hostproc.read_ms` | `1000` |  | ms | Retired, no longer read: a finished command's output is now collected by the shared bounded runner within the request deadline. Kept only because the pristine schema requires it. |
 | `hostproc.service_header_re` | `^PID\s` |  |  | JavaScript regex source (case-insensitive) of the header line of the service-manager listing. |
 | `hostproc.service_list_command` | `launchctl, list` |  |  | The command that lists the processes the macOS service manager owns. |
 | `hostproc.signal_max_per_call` | `512` |  |  | The most signals one script call may send, polite and forced together; the rest are refused. |
