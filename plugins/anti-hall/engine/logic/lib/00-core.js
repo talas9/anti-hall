@@ -861,10 +861,11 @@ var roles = {
     var h = spawn.harness();
     // `agentOwnerAllow` lists the "verb arg" owner forms a Primary may still run (every owner argument present must be listed). Mirrors ah-engine
     // roles::allowed_via_owner_allowlist: under an active lineage proof (`proofActive`, #1141) the list is `[role] proven_primary_verbs` and any
-    // caller that is not a child passes here, since the hook cannot run the daemon's process proof and the command line does (an unproven
-    // caller is refused there); otherwise the role lookup must have resolved the Primary (`require_resolved_lookup`)
+    // caller that is neither a child nor unresolved passes here, since the hook cannot run the daemon's process proof and the command line
+    // does (an unproven caller is refused there); otherwise the role lookup must have resolved the Primary (`require_resolved_lookup`). An
+    // unresolved caller is never lifted: its forced call is a refused one and needs the owner's grant like any other
     var allowed = false;
-    var mayLift = h !== null && (h.proofActive === true ? h.child !== true : h.primary === true && h.requireResolvedLookup === true);
+    var mayLift = h !== null && (h.proofActive === true ? h.child !== true && h.unresolved !== true : h.primary === true && h.requireResolvedLookup === true);
     if (mayLift && owner && ownerArgs.length > 0) {
       var present = ownerArgs.filter(function (o) { return args.indexOf(o) >= 0; });
       allowed = present.length > 0 && present.every(function (o) { return h.agentOwnerAllow.indexOf(verb + ' ' + o) >= 0; });

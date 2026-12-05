@@ -290,8 +290,8 @@ fn lock_applies(verb: &str, args: &[String], h: &RequestHarness, agent: bool) ->
 /// (`require_resolved_lookup`, a timeout under load) or the proof does, and the grant lets it run.
 ///
 /// Under an active lineage proof the hook cannot run the daemon's process proof, so this twin takes it as given (`proven` true): any
-/// caller that is not a child and names a listed form passes the hook, and the command line asks the daemon and refuses an unproven
-/// one. A lift at the hook mints a grant only for a forced call backed by a typed owner prompt, so it opens nothing by itself.
+/// caller that is neither a child nor unresolved and names a listed form passes the hook, and the command line asks the daemon and
+/// refuses an unproven one. An unresolved caller's forced call is a plain refusal that needs the owner's grant. A lift at the hook mints a grant only for a forced call backed by a typed owner prompt, so it opens nothing by itself.
 pub fn allowed_via_owner_allowlist(verb: &str, args: &[String], h: &RequestHarness, agent: bool) -> bool {
     allowed_via_owner_allowlist_proven(verb, args, h, agent, &|| true)
 }
@@ -305,15 +305,15 @@ pub fn allowed_via_owner_allowlist_proven(verb: &str, args: &[String], h: &Reque
 /// arguments, and every owner argument it carries is listed as `"verb arg"`. While the harness's lineage proof is active on this
 /// system (`[role] primary_proof`, #1141) the list is `[role] proven_primary_verbs` and the Primary must be PROVEN by the daemon's
 /// process proof (`proven`; a lookup child stays refused); the role lookup, which answers for a caller-chosen directory, is not
-/// enough. Otherwise the list is `[role] agent_owner_allow` and the Primary is the role lookup's (`require_resolved_lookup`, not
-/// child, not unresolved). Anything else stays locked.
+/// enough, and an unresolved caller is never lifted. Otherwise the list is `[role] agent_owner_allow` and the Primary is the role
+/// lookup's (`require_resolved_lookup`, not child, not unresolved). Anything else stays locked.
 fn agent_owner_allowed(r: &Row, verb: &str, args: &[String], h: &RequestHarness, proven: &dyn Fn() -> bool) -> bool {
     let list = if h.proof_active { &h.proven_primary_verbs } else { &h.agent_owner_allow };
     let present: Vec<&str> = r.owner_args.iter().copied().filter(|o| args.iter().any(|a| a == o)).collect();
     // an owner verb with no owner argument is owner-level by its roles alone: never covered
     let listed = has_owner_argument(r, args) && !present.is_empty() && present.iter().all(|o| list.iter().any(|e| e.split_whitespace().eq([verb, *o])));
     // the form is checked first: an unlisted form never costs a daemon round trip
-    listed && if h.proof_active { !h.is_child && proven() } else { h.require_resolved_lookup && h.is_primary() }
+    listed && if h.proof_active { !h.is_child && !h.role_unresolved && proven() } else { h.require_resolved_lookup && h.is_primary() }
 }
 
 /// Refuses an owner-level verb to an agent caller of a harness that locks them (only the hardened process proof lifts a listed form).

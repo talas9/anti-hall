@@ -993,8 +993,28 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     }
     assert!(!roles::allowed_via_owner_allowlist("devswarm", &args(&["archive"]), &h, false), "a human is never locked: nothing lifted");
     assert!(!roles::allowed_via_owner_allowlist("devswarm", &args(&["archive"]), &child, true), "a child");
-    // an unresolved caller: refused without a proof; under an active proof the hook defers to the command line's process proof
-    assert_eq!(roles::allowed_via_owner_allowlist("devswarm", &args(&["archive"]), &unresolved, true), unresolved.proof_active, "an unresolved caller");
+    // an unresolved caller is never lifted, with or without an active proof (Opus round 3 P2: the hook's twin matches 00-core.js)
+    assert!(!roles::allowed_via_owner_allowlist("devswarm", &args(&["archive"]), &unresolved, true), "an unresolved caller");
+    let mut unresolved_proof = unresolved.clone();
+    unresolved_proof.proof_active = true;
+    unresolved_proof.proven_primary_verbs = h.proven_primary_verbs.clone();
+    assert!(unresolved_proof.role_unresolved && !unresolved_proof.is_child);
+    assert!(!roles::allowed_via_owner_allowlist("devswarm", &args(&["archive", "--id", "w"]), &unresolved_proof, true), "unresolved, under a proof");
+    assert!(
+        roles::check_agent_owner_lock_proven("devswarm", &args(&["archive", "--id", "w"]), &unresolved_proof, true, &|| true).is_err(),
+        "an unresolved caller stays locked even when the proof answers yes"
+    );
+    // its forced call is a refused one: the owner's grant lets it run, so owner force still works
+    let judged = roles::gate_for_proven("devswarm", &args(&["archive", "--id", "w"]), &e, &unresolved_proof, true, &|| true);
+    assert!(judged.is_err());
+    assert!(roles::forced_gate("devswarm", &args(&["archive", "--id", "w"]), true, false, judged.clone(), &|_, _| true).is_ok(), "granted");
+    assert!(roles::forced_gate("devswarm", &args(&["archive", "--id", "w"]), true, false, judged, &|_, _| false).is_err(), "no grant");
+    // a proven Primary's forced listed form under a proof passes the gate on the proof alone, and without it needs a grant
+    let mut primary_proof = h.clone();
+    primary_proof.proof_active = true;
+    assert!(roles::gate_for_proven("devswarm", &args(&["archive", "--id", "w"]), &e, &primary_proof, true, &|| true).is_ok(), "proven");
+    let unproven = roles::gate_for_proven("devswarm", &args(&["archive", "--id", "w"]), &e, &primary_proof, true, &|| false);
+    assert!(roles::forced_gate("devswarm", &args(&["archive", "--id", "w"]), true, false, unproven, &|_, _| true).is_ok(), "forced, granted");
     assert!(roles::check_agent_owner_lock("mesh", &args(&["dump"]), &h, false).is_ok());
     assert!(roles::check_agent_owner_lock("mesh", &args(&["read", "--id", "x"]), &h, true).is_ok(), "a non-owner run is not locked");
     // the agent test is the engine's own: the markers a declared mesh sender is held to
