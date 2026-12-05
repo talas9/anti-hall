@@ -289,6 +289,13 @@ pub struct ProofRoot {
     pub root_op: String,
     /// Boolean field of that row: the main checkout.
     pub root_field: String,
+    /// State field of the `session_op` rows.
+    #[serde(default)]
+    pub state_field: String,
+    /// The `state_field` values of a LIVE session (an allowlist: a missing or unlisted state fails, empty = nothing is live). A
+    /// finished session has no caller, so a process carrying its id was not spawned for it.
+    #[serde(default)]
+    pub live_states: Vec<String>,
 }
 
 /// Root worktree lookup used by a lineage proof.

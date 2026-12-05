@@ -311,6 +311,8 @@ fn the_root_check_needs_exactly_one_session_row_on_the_main_checkout() {
         worktree_field: "wt".into(),
         root_op: "show".into(),
         root_field: "main".into(),
+        state_field: "st".into(),
+        live_states: vec!["working".into(), "waiting".into()],
     };
     let rows = |sessions: serde_json::Value, main: serde_json::Value| {
         move |op: &str, id: Option<&str>| -> Option<Vec<serde_json::Value>> {
@@ -322,13 +324,24 @@ fn the_root_check_needs_exactly_one_session_row_on_the_main_checkout() {
             }
         }
     };
-    let one = serde_json::json!([{ "sid": S, "wt": "wt-main" }, { "sid": "other", "wt": "wt-child" }]);
+    let one = serde_json::json!([{ "sid": S, "wt": "wt-main", "st": "working" }, { "sid": "other", "wt": "wt-child", "st": "waiting" }]);
     assert!(root_holds(&root, S, &rows(one.clone(), serde_json::json!(true))));
     assert!(!root_holds(&root, "other", &rows(one.clone(), serde_json::json!(true))), "a child checkout");
     assert!(!root_holds(&root, S, &rows(one.clone(), serde_json::json!("true"))), "a non-boolean answer");
-    assert!(!root_holds(&root, "gone", &rows(one, serde_json::json!(true))), "a session the host does not list");
-    let twice = serde_json::json!([{ "sid": S, "wt": "wt-main" }, { "sid": S, "wt": "wt-main" }]);
+    assert!(!root_holds(&root, "gone", &rows(one.clone(), serde_json::json!(true))), "a session the host does not list");
+    let twice = serde_json::json!([{ "sid": S, "wt": "wt-main", "st": "working" }, { "sid": S, "wt": "wt-main", "st": "working" }]);
     assert!(!root_holds(&root, S, &rows(twice, serde_json::json!(true))), "a session shown twice is ambiguous");
+    // P1-1(a): a finished, unknown-state or state-less session on the main checkout is not live, so it never proves
+    for st in [serde_json::json!("done"), serde_json::json!("exploded"), serde_json::Value::Null, serde_json::json!(1)] {
+        let s = serde_json::json!([{ "sid": S, "wt": "wt-main", "st": st }]);
+        assert_eq!(root_check(&root, S, &rows(s, serde_json::json!(true))), Err(RootFail::NotLive), "state {st}");
+    }
+    let none = serde_json::json!([{ "sid": S, "wt": "wt-main" }]);
+    assert_eq!(root_check(&root, S, &rows(none, serde_json::json!(true))), Err(RootFail::NotLive), "no state field");
+    let mut empty = root.clone();
+    empty.live_states.clear();
+    assert_eq!(root_check(&empty, S, &rows(one.clone(), serde_json::json!(true))), Err(RootFail::NotLive), "an empty allowlist: nothing is live");
+    assert_eq!(root_check(&root, S, &rows(one.clone(), serde_json::json!(true))), Ok(()));
     assert!(!root_holds(&root, S, &|_: &str, _: Option<&str>| None), "the host could not say");
 }
 

@@ -1257,8 +1257,9 @@ fn the_proof_root_check_runs_through_the_shipped_orca_ops() {
             let stdout = match spec.args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
                 ["agent", "list", "--json"] => json!({"id": "x", "ok": true, "result": {"agents": [
                     {"orcaSessionId": "91d97d5d-a9b4-4e6c-9607-ad179880feb2", "kind": "chat", "agent": "claude", "state": "working", "worktreeId": MAIN, "repo": "anti-hall", "paneKey": "p1", "title": "t", "updatedAt": 1},
-                    {"orcaSessionId": "b30b2f79-deca-448f-bad4-1888d9a69bdc", "kind": "chat", "agent": "claude", "state": "idle", "worktreeId": WS, "repo": "skycrew", "paneKey": "p2", "title": "t", "updatedAt": 2},
-                    {"orcaSessionId": "58f81627-0000-4000-8000-000000000000", "kind": "chat", "agent": "claude", "state": "idle", "worktreeId": "folder:6322a71c", "repo": "", "paneKey": "p3", "title": "t", "updatedAt": 3}
+                    {"orcaSessionId": "b30b2f79-deca-448f-bad4-1888d9a69bdc", "kind": "chat", "agent": "claude", "state": "working", "worktreeId": WS, "repo": "skycrew", "paneKey": "p2", "title": "t", "updatedAt": 2},
+                    {"orcaSessionId": "58f81627-0000-4000-8000-000000000000", "kind": "chat", "agent": "claude", "state": "waiting", "worktreeId": "folder:6322a71c", "repo": "", "paneKey": "p3", "title": "t", "updatedAt": 3},
+                    {"orcaSessionId": "d0e1a2b3-0000-4000-8000-000000000004", "kind": "chat", "agent": "claude", "state": "done", "worktreeId": MAIN, "repo": "anti-hall", "paneKey": "p4", "title": "t", "updatedAt": 4}
                 ]}}),
                 ["worktree", "show", "--worktree", id, "--json"] if *id == MAIN || *id == WS => json!({"id": "y", "ok": true, "result": {"worktree": {
                     "id": id, "path": "/p", "isMainWorktree": *id == MAIN, "parentWorktreeId": null
@@ -1277,7 +1278,7 @@ fn the_proof_root_check_runs_through_the_shipped_orca_ops() {
     let table = ah_engine::harness::safety::Table::current();
     let rows = |op: &str, id: Option<&str>| ah_engine::harness::op::lookup_rows(orca, &table, op, id, &Live, &MemSink::default());
     let sessions = rows(&root.session_op, None).expect("agent.list runs as a lookup");
-    assert_eq!(sessions.len(), 3);
+    assert_eq!(sessions.len(), 4);
     assert_eq!(sessions[0][&root.session_field], "91d97d5d-a9b4-4e6c-9607-ad179880feb2", "the mapped session field");
     assert_eq!(sessions[0][&root.worktree_field], MAIN, "the mapped checkout field");
     assert!(rows(&root.root_op, Some(MAIN)).is_some_and(|r| r[0][&root.root_field] == true), "proof.root renders {{id}} and keeps the host field");
@@ -1285,4 +1286,13 @@ fn the_proof_root_check_runs_through_the_shipped_orca_ops() {
     assert!(!root_holds(&root, "b30b2f79-deca-448f-bad4-1888d9a69bdc", &rows), "a workspace chat");
     assert!(!root_holds(&root, "58f81627-0000-4000-8000-000000000000", &rows), "a folder chat (no checkout)");
     assert!(!root_holds(&root, "no-such-session", &rows));
+    // P1-1(a): the shipped live states and the mapped state field: a finished main-checkout chat never proves
+    assert_eq!(root.state_field, "state");
+    assert_eq!(root.live_states, ["working", "blocked", "waiting"]);
+    assert_eq!(sessions[0][&root.state_field], "working", "the mapped state field");
+    assert_eq!(
+        ah_engine::harness::lineage::root_check(&root, "d0e1a2b3-0000-4000-8000-000000000004", &rows),
+        Err(ah_engine::harness::lineage::RootFail::NotLive),
+        "a finished chat on the main checkout"
+    );
 }

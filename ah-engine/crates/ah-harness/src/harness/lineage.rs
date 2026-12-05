@@ -287,15 +287,48 @@ pub fn harness_of_chain(reg: &super::Registry, view: &dyn View, start: u32) -> C
 /// A read op's rows: `(op, target id)` -> the rows, `None` when it failed.
 pub type Rows<'a> = dyn Fn(&str, Option<&str>) -> Option<Vec<serde_json::Value>> + 'a;
 
-/// Whether the daemon-side root check holds for `session` under `root`: the session row of `root.session_op` names a checkout whose
-/// `root.root_field` is true. `rows(op, id)` runs a read op (with target `{id}` when given) and returns its rows; any failure is false.
+/// Why the daemon-side root check failed (each is "not proven"; the label is counted).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootFail {
+    /// The host could not say, or did not list the session exactly once.
+    Unknown,
+    /// The session is listed but not live (`root.live_states`: a finished chat is not a caller, so a process carrying its id is
+    /// not that chat).
+    NotLive,
+    /// The session's checkout is not the main one.
+    NotMain,
+}
+
+impl RootFail {
+    /// The metric label.
+    pub fn label(self) -> &'static str {
+        match self {
+            RootFail::Unknown => "root_unknown",
+            RootFail::NotLive => "not_live",
+            RootFail::NotMain => "root",
+        }
+    }
+}
+
+/// Whether the daemon-side root check holds for `session` under `root` ([`root_check`]).
 pub fn root_holds(root: &super::schema::ProofRoot, session: &str, rows: &Rows<'_>) -> bool {
-    let Some(sessions) = rows(&root.session_op, None) else { return false };
+    root_check(root, session, rows).is_ok()
+}
+
+/// The daemon-side root check for `session` under `root`: the session row of `root.session_op` (exactly one) is in a live state
+/// (`root.state_field` names one of `root.live_states`; a missing or unknown state is not live) and names a checkout whose
+/// `root.root_field` is true. `rows(op, id)` runs a read op (with target `{id}` when given) and returns its rows; any failure fails.
+pub fn root_check(root: &super::schema::ProofRoot, session: &str, rows: &Rows<'_>) -> Result<(), RootFail> {
+    let sessions = rows(&root.session_op, None).ok_or(RootFail::Unknown)?;
     let mut hits = sessions.iter().filter(|r| r.get(&root.session_field).and_then(serde_json::Value::as_str) == Some(session));
-    let (Some(row), None) = (hits.next(), hits.next()) else { return false };
-    let Some(worktree) = row.get(&root.worktree_field).and_then(serde_json::Value::as_str).filter(|w| !w.is_empty()) else { return false };
-    rows(&root.root_op, Some(worktree)).and_then(|r| r.into_iter().next()).and_then(|r| r.get(&root.root_field).and_then(serde_json::Value::as_bool))
-        == Some(true)
+    let (Some(row), None) = (hits.next(), hits.next()) else { return Err(RootFail::Unknown) };
+    let state = row.get(&root.state_field).and_then(serde_json::Value::as_str);
+    if !state.is_some_and(|s| root.live_states.iter().any(|l| l == s)) {
+        return Err(RootFail::NotLive);
+    }
+    let worktree = row.get(&root.worktree_field).and_then(serde_json::Value::as_str).filter(|w| !w.is_empty()).ok_or(RootFail::NotMain)?;
+    let main = rows(&root.root_op, Some(worktree)).ok_or(RootFail::Unknown)?.into_iter().next().and_then(|r| r.get(&root.root_field).and_then(serde_json::Value::as_bool));
+    if main == Some(true) { Ok(()) } else { Err(RootFail::NotMain) }
 }
 
 #[cfg(test)]

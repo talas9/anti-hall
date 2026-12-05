@@ -74,7 +74,9 @@ proof_host_ppid = 1
 proof_unique_sid = true
 proof_sid_env = "ORCA_AGENT_SESSION_ID"
 proven_primary_verbs = ["devswarm archive", "workspace archive", "workspace unarchive"]
-proof_root = { session_op = "agent.list", session_field = "session_id", worktree_field = "worktree_id", root_op = "proof.root", root_field = "isMainWorktree" }
+# The session must be LIVE (`agent list --help`, 1.4.291: states working, blocked, waiting, done): a finished chat has no caller, so a
+# provider carrying its id was spawned by something else (P1-1). LIVE 2026-12-05: a chat mid tool call lists as working.
+proof_root = { session_op = "agent.list", session_field = "session_id", worktree_field = "worktree_id", root_op = "proof.root", root_field = "isMainWorktree", state_field = "state", live_states = ["working", "blocked", "waiting"] }
 # Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
 # The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
 # The pinned file remains writable by the account. The bundle seal and Team ID are not verified (#1174).

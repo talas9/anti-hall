@@ -8,7 +8,7 @@
 //! restart forgets the bindings; the next proof binds again (and the one-provider-per-session check still holds). Every binding
 //! change is logged. Nothing here trusts a file the account can write: the harness file must be trusted (pristine or owner-reviewed).
 use crate::defaults;
-use ah_harness::harness::lineage::{self, Generation, Refusal, View};
+use ah_harness::harness::lineage::{self, Generation, Refusal, RootFail, View};
 use ah_harness::harness::{Registry, safety};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -33,8 +33,8 @@ pub enum Why {
     Harness,
     /// The socket did not name the sender.
     NoPeer,
-    /// The session's checkout is not the main one, or the host could not say.
-    Root,
+    /// The session is not live, its checkout is not the main one, or the host could not say.
+    Root(RootFail),
     /// The session is bound to another provider process that is still alive.
     Bound,
 }
@@ -46,7 +46,7 @@ impl Why {
             Why::Proof(r) => r.label(),
             Why::Harness => "harness",
             Why::NoPeer => "no_peer",
-            Why::Root => "root",
+            Why::Root(r) => r.label(),
             Why::Bound => "bound_elsewhere",
         }
     }
@@ -105,9 +105,7 @@ pub fn answer_with(
     let before = view.hop(peer).ok_or(Why::Proof(Refusal::Unknown))?;
     let proof = lineage::prove(view, peer, &h.file.role).map_err(Why::Proof)?;
     let root = h.file.role.proof_root.as_ref().ok_or(Why::Proof(Refusal::Inactive))?;
-    if !lineage::root_holds(root, &proof.session, &|op, id| rows(h, op, id)) {
-        return Err(Why::Root);
-    }
+    lineage::root_check(root, &proof.session, &|op, id| rows(h, op, id)).map_err(Why::Root)?;
     // the sender is the same process at the end as at the start (it waits for this answer; a changed generation is a reused pid)
     if view.hop(peer).map(|h| h.start) != Some(before.start) {
         return Err(Why::Proof(Refusal::Reused));
@@ -220,8 +218,9 @@ mod tests {
     fn rows(_: &ah_harness::harness::Harness, op: &str, id: Option<&str>) -> Option<Vec<serde_json::Value>> {
         match (op, id) {
             ("agent.list", None) => Some(vec![
-                serde_json::json!({"session_id": "main", "worktree_id": "r::/main"}),
-                serde_json::json!({"session_id": "child", "worktree_id": "r::/ws"}),
+                serde_json::json!({"session_id": "main", "worktree_id": "r::/main", "state": "working"}),
+                serde_json::json!({"session_id": "child", "worktree_id": "r::/ws", "state": "working"}),
+                serde_json::json!({"session_id": "done", "worktree_id": "r::/main", "state": "done"}),
             ]),
             ("proof.root", Some(id)) => Some(vec![serde_json::json!({ "isMainWorktree": id == "r::/main" })]),
             _ => None,
@@ -240,12 +239,18 @@ mod tests {
         let (proof, bind) = answer_with(Some(90), "orca", &reg, &t, &rows, &mut book, &alive).unwrap();
         assert_eq!((proof.session.as_str(), proof.chain.provider, bind), ("main", (20, 20), Bind::Bound));
         assert_eq!(answer_with(Some(90), "orca", &reg, &t, &rows, &mut book, &alive).unwrap().1, Bind::Same);
-        assert_eq!(answer_with(Some(95), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Root, "a workspace chat is no Primary");
+        assert_eq!(answer_with(Some(95), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Root(RootFail::NotMain), "a workspace chat is no Primary");
+        // P1-1(a): a FINISHED main-checkout session carried by a provider (a fake host spawned the signed provider with its id)
+        let mut done = table();
+        done.0.insert(60, (10, 60, Some(PROVIDER), Some("done")));
+        done.0.insert(61, (60, 61, Some(CLAUDE), None));
+        done.0.insert(96, (61, 96, None, None));
+        assert_eq!(answer_with(Some(96), "orca", &reg, &done, &rows, &mut book, &alive).unwrap_err(), Why::Root(RootFail::NotLive));
         assert_eq!(answer_with(None, "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::NoPeer);
         assert_eq!(answer_with(Some(1), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::NoPeer);
         assert_eq!(answer_with(Some(90), "devswarm", &reg, &t, &rows, &mut book, &alive).unwrap_err().label(), "inactive");
         assert_eq!(answer_with(Some(90), "nope", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::Harness);
-        assert_eq!(answer_with(Some(90), "orca", &reg, &t, &|_, _, _| None, &mut book, &alive).unwrap_err(), Why::Root, "the host could not say");
+        assert_eq!(answer_with(Some(90), "orca", &reg, &t, &|_, _, _| None, &mut book, &alive).unwrap_err(), Why::Root(RootFail::Unknown), "the host could not say");
         // the session's provider was replaced while the bound one still runs (a daemon-held binding outlives the proof)
         let mut moved = table();
         moved.0.insert(20, (10, 20, Some(PROVIDER), Some("old")));
