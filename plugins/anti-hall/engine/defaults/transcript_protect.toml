@@ -202,7 +202,7 @@ value = "It names the plugin that judges owner verbs."
 
 [transcript_protect.record_msg_instead]
 doc = "What to do instead of writing to the install record."
-value = "run `ah-hook install` to change the installed plugin."
+value = "run `ah-engine update` to change the installed plugin."
 
 [metric.install_record_write_blocked]
 doc = "Writes to the engine's install record stopped (guards.transcriptProtect on), by kind: bash_write, bash_remove, bash_unnamed, bash_inline (command-guard), edit (edit-guard)."

@@ -3839,7 +3839,7 @@ doc = "Settings prefix whose values the agent-scan digests depend on: a change o
 value = "agent_scan."
 |AH-END
 |AH-ENTRY-0
-transcript_protect.toml	20552	0ee626c882b0982d39310791720809791df53e8ddbca21f5e9c4111a8043434a
+transcript_protect.toml	20553	d6c3542cdced77c44f83955a1a8a4f37773689c3f88f03d29de56a2f1ae3e3d4
 # ---- Transcript protection (GH #802): no agent writes a session transcript ----
 # Every guard that trusts "the latest human prompt" reads the session transcript. An agent that can append a forged
 # human-looking entry to its own transcript (`printf '{"type":"user","origin":{"kind":"human"}...}' >> <transcript>`, `tee -a`, `cp`,
@@ -4044,7 +4044,7 @@ value = "It names the plugin that judges owner verbs."
 
 [transcript_protect.record_msg_instead]
 doc = "What to do instead of writing to the install record."
-value = "run `ah-hook install` to change the installed plugin."
+value = "run `ah-engine update` to change the installed plugin."
 
 [metric.install_record_write_blocked]
 doc = "Writes to the engine's install record stopped (guards.transcriptProtect on), by kind: bash_write, bash_remove, bash_unnamed, bash_inline (command-guard), edit (edit-guard)."

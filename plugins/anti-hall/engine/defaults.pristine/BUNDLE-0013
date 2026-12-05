@@ -1246,7 +1246,7 @@ doc = "PreToolUse prefilter outcomes (#969 R1, defaults/prefilter.toml), by chec
 value = { kind = "counter", unit = "calls", labels = ["check", "outcome"] }
 |AH-END
 |AH-ENTRY-0
-primary_proof.toml	4933	06814056afcffa363c4d4fb29c36544e676a80b50e482e751a4d7c77c935e67b
+primary_proof.toml	4934	180f5e8759ad0b94c368b0e136b58401120d41c18e8ddfb1aa039a29da83e25e
 # Process-based Primary proof (#1141): engine-wide values. The per-host chain (which signed processes form a host's session, the
 # session variable, the verbs a proven Primary may run) lives in that host's harness file, `[role]` (harness/orca.toml).
 # Mechanism: ah-engine crates/ah-harness/src/harness/lineage.rs (the proof), crates/ah-scan/src/primproof.rs (the daemon binding).
@@ -1332,7 +1332,7 @@ value = "install_record_broken"
 
 [primary_proof.msg_record_broken]
 doc = "The warning (engine log detail and stderr) of a broken install record; {path} is the record."
-value = "WARNING: the anti-hall install record {path} is broken (not a JSON object); owner verbs are judged as with no record until `ah-hook install` or the next session start replaces it."
+value = "WARNING: the anti-hall install record {path} is broken (not a JSON object); owner verbs are judged as with no record until `ah-engine update` or the next session start replaces it."
 |AH-END
 |AH-ENTRY-0
 procwatch.toml	18769	7fdb71a1623e5bf965f11a00d384f90d2f0684e82d097b4850761f3b3688a1f4

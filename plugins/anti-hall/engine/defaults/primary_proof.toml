@@ -83,4 +83,4 @@ value = "install_record_broken"
 
 [primary_proof.msg_record_broken]
 doc = "The warning (engine log detail and stderr) of a broken install record; {path} is the record."
-value = "WARNING: the anti-hall install record {path} is broken (not a JSON object); owner verbs are judged as with no record until `ah-hook install` or the next session start replaces it."
+value = "WARNING: the anti-hall install record {path} is broken (not a JSON object); owner verbs are judged as with no record until `ah-engine update` or the next session start replaces it."
