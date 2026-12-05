@@ -21,7 +21,7 @@ struct Harness {
 
 impl Harness {
     fn cmd(&self) -> Command {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.env("HOME", self.dir.join("home"))
             .env("AH_ENGINE_DIR", self.dir.join("eng"))
             .env("AH_ENGINE_VERSION", "0.1.0")

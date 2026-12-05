@@ -34,7 +34,7 @@ impl Env {
         self.eng().join("e.sock")
     }
     fn cmd(&self) -> Command {
-        let mut c = Command::new(BIN);
+        let mut c = crate::common::engine_command(BIN);
         c.env("HOME", self.dir.join("home"))
             .env("AH_ENGINE_DIR", self.eng())
             .env("AH_ENGINE_RULES", self.dir.join("rules.json"))

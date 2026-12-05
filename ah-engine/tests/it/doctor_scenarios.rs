@@ -274,7 +274,7 @@ impl Sc {
 
 /// The built-in doctor of the thin client (`ah-hook --plugin-root <plugin> doctor --builtin`): the launcher of `common::launcher_bin`.
 fn builtin_doctor(plugin: &Path) -> Command {
-    let mut c = Command::new(crate::common::launcher_bin());
+    let mut c = crate::common::engine_command(crate::common::launcher_bin());
     c.arg("--plugin-root").arg(plugin).arg("doctor").arg("--builtin").env("AH_WRAPPER_TEST", "1");
     c
 }

@@ -21,7 +21,7 @@ fn scratch_root(name: &str) -> std::path::PathBuf {
 fn run(root: &std::path::Path, args: &[&str]) -> (i32, String, String) {
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
-    let out = Command::new(BIN)
+    let out = crate::common::engine_command(BIN)
         .arg("engine-update")
         .args(args)
         .env("HOME", &home)
@@ -75,7 +75,7 @@ fn every_failure_message_of_the_verb_says_what_failed_the_state_and_the_next_ste
 #[test]
 fn an_unknown_command_names_it_and_prints_the_usage_hint() {
     let root = scratch_root("unknown");
-    let out = Command::new(BIN)
+    let out = crate::common::engine_command(BIN)
         .arg("no-such-verb")
         .env("HOME", root.join("home"))
         .env("AH_ENGINE_DIR", root.join("state"))
@@ -108,7 +108,7 @@ fn selftest_run(tag: &str, launcher_body: &str) -> (i32, String, std::path::Path
         let o = Command::new("shasum").args(["-a", "256"]).arg(&engine).output().unwrap();
         String::from_utf8_lossy(&o.stdout).split_whitespace().next().unwrap().to_string()
     };
-    let out = Command::new(launcher_bin())
+    let out = crate::common::engine_command(launcher_bin())
         .arg("--plugin-root")
         .arg(&plugin)
         .arg("update")

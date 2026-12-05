@@ -279,7 +279,9 @@ mod tests {
                 RunResult {
                     ok: true,
                     status: Some(0),
-                    stdout: r#"{"ok":true,"result":{"worktree":{"id":"r::/w","projectId":"github:o/r","parentWorktreeId":"wt-parent"}}}"#.into(),
+                    stdout:
+                        r#"{"ok":true,"result":{"worktree":{"id":"r::/w","projectId":"github:o/r","isMainWorktree":false,"parentWorktreeId":"wt-parent"}}}"#
+                            .into(),
                     ..RunResult::default()
                 }
             }

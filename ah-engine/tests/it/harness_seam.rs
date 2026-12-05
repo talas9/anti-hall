@@ -217,7 +217,8 @@ fn harness_env_names_survive_the_capture_filter_and_resolve_through_the_lookup()
             RunResult {
                 ok: true,
                 status: Some(0),
-                stdout: r#"{"ok":true,"result":{"worktree":{"id":"r::/w","projectId":"github:o/r","parentWorktreeId":"wt-parent"}}}"#.into(),
+                stdout: r#"{"ok":true,"result":{"worktree":{"id":"r::/w","projectId":"github:o/r","isMainWorktree":false,"parentWorktreeId":"wt-parent"}}}"#
+                    .into(),
                 ..RunResult::default()
             }
         }
@@ -242,7 +243,7 @@ fn harness_env_names_survive_the_capture_filter_and_resolve_through_the_lookup()
     let r = for_request_with(&live, &env.to_map(), &runner, &MemSink::default());
     assert_eq!(r.name.as_deref(), Some("orca"));
     assert_eq!(r.identity["project_key"].as_deref(), Some("github:o/r"), "op-sourced identity comes from the Lookup op");
-    assert!(r.is_child, "an op-based child condition (parentWorktreeId) holds");
+    assert!(r.is_child, "the caller is outside the main worktree");
     assert_eq!(runner.0.lock().unwrap().len(), 1, "one host call serves every op-backed field of the request");
     // DevSwarm's builder id passes the same filter and resolves
     let ds = RequestEnv::from_pairs([("DEVSWARM_BUILDER_ID", "b-1"), ("DEVSWARM_SOURCE_BRANCH", "main"), ("HOME", "/nonexistent-home")]);
@@ -262,7 +263,7 @@ fn harness_env_names_survive_the_capture_filter_and_resolve_through_the_lookup()
 }
 
 /// L3 (#1106): the B1 role / identity sites read the harness resolver. An Orca chat (orca set active in the registry) is a child
-/// or the Primary by `parentWorktreeId`, through the scripted lookup; DevSwarm answers are what the legacy variables gave.
+/// or the Primary by `isMainWorktree`, through the scripted lookup; DevSwarm answers are what the legacy variables gave.
 #[test]
 fn the_role_and_identity_sites_honour_an_orca_chat_and_keep_devswarm_as_it_was() {
     use ah_engine::checks::git::util::Settings;
@@ -282,7 +283,11 @@ fn the_role_and_identity_sites_honour_an_orca_chat_and_keep_devswarm_as_it_was()
             RunResult {
                 ok: true,
                 status: Some(0),
-                stdout: format!(r#"{{"ok":true,"result":{{"worktree":{{"id":"r::/w","projectId":"github:o/r","parentWorktreeId":{}}}}}}}"#, self.0),
+                stdout: format!(
+                    r#"{{"ok":true,"result":{{"worktree":{{"id":"r::/w","projectId":"github:o/r","isMainWorktree":{},"parentWorktreeId":{}}}}}}}"#,
+                    self.0 == "null",
+                    self.0
+                ),
                 ..RunResult::default()
             }
         }
@@ -305,7 +310,7 @@ fn the_role_and_identity_sites_honour_an_orca_chat_and_keep_devswarm_as_it_was()
         let h = for_request_with(&live, &env.to_map(), &Scripted(parent), &MemSink::default());
         assert_eq!((h.name.as_deref(), h.is_child), (Some("orca"), child));
         assert_eq!(h.role(), if child { "child" } else { "primary" });
-        assert_eq!(ah_engine::roles::role_for(&env, &h), if child { "workspace" } else { "main" }, "roles.rs: role from parentWorktreeId");
+        assert_eq!(ah_engine::roles::role_for(&env, &h), if child { "workspace" } else { "main" }, "roles.rs: role from isMainWorktree");
         assert_eq!(child_workspace_for(&proc_of(&env), &h), child, "who.rs: the same answer");
         assert_eq!(builder_id_for(&proc_of(&env), &h), None, "orca declares no workspace_id: no DevSwarm builder id is invented");
         assert!(!repo_marked(&env.to_map(), &h) && !devswarm_active_for(&proc_of(&env).st, &h), "an Orca session is not a DevSwarm one");

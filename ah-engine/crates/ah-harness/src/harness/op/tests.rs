@@ -33,7 +33,7 @@ name = "tcli"
 [ops."msg.peek"]
 target = "{mailbox}"
 argv = ["check", "--peek", "--terminal", "{mailbox}", "--json"]
-parse = { format = "json", ok_when = "ok", rows = "result.messages[]", map = { id = "id", body = "body" } }
+parse = { format = "json", ok_when = "ok", error_text = "error.message|error.code", rows = "result.messages[]", map = { id = "id", body = "body" } }
 [ops."msg.send"]
 argv = ["send", "--to", "{to}", "--type", "{type?}", "--body-file", "-", "--json"]
 body_via = "stdin"
@@ -211,6 +211,13 @@ fn host_errors_map_onto_the_closed_kinds_and_a_bad_output_is_a_parse_error_with_
     let fenced = scripted(false, r#"{"ok":false,"error":{"code":"consumer_fenced"}}"#);
     let out = run(&h, &table, &req("msg.peek", &[("mailbox", "t")], Caller::Agent, &env), &fenced, &MemSink::default());
     assert_eq!(out.kind, Some(ErrorKind::Refused));
+    assert!(out.detail.contains("consumer_fenced"), "{}", out.detail);
+    for (stdout, expected) in [(r#"{"ok":false,"error":{"message":"archive refused","code":"denied"}}"#, "archive refused"), ("{}", "fallback")] {
+        let mut host = scripted(false, stdout);
+        host.reply.stderr = "fallback".into();
+        let out = run(&h, &table, &req("msg.peek", &[("mailbox", "t")], Caller::Agent, &env), &host, &MemSink::default());
+        assert!(out.detail.ends_with(expected), "{}", out.detail);
+    }
     let garbage = scripted(true, &"x".repeat(5000));
     let out = run(&h, &table, &req("msg.peek", &[("mailbox", "t")], Caller::Agent, &env), &garbage, &MemSink::default());
     assert_eq!(out.kind, Some(ErrorKind::Parse));
@@ -244,8 +251,8 @@ fn detection_identity_and_role_read_the_request_environment_only() {
     assert!(is_child(&ds.file, &child, &no_op) && !is_child(&ds.file, &primary, &no_op));
     // an op-backed field asks the lookup; nothing evaluable means Primary
     let oenv = env(&[("ORCA_AGENT_SESSION_ID", "s1")]);
-    let parent = |op: &str, field: &str| (op == "self.workspace" && field == "parentWorktreeId").then(|| json!("wt-parent"));
-    assert!(is_child(&orca.file, &oenv, &parent));
+    let child_flag = |op: &str, field: &str| (op == "self.workspace" && field == "isMainWorktree").then_some(json!(false));
+    assert!(is_child(&orca.file, &oenv, &child_flag));
     assert!(!is_child(&orca.file, &oenv, &no_op));
     assert_eq!(identity(&orca.file, &env(&[("ORCA_ENVIRONMENT", "")]), &no_op).get("environment").cloned().flatten().as_deref(), Some("local"));
     // two detected harnesses: none is used, with a notice
@@ -400,8 +407,9 @@ fn identity_and_role_lookup_use_the_request_cwd_and_none_keeps_the_process_cwd()
         r#"#!/bin/sh
 [ "$1" = worktree ] && [ "$2" = current ] && [ "$3" = --json ] || exit 2
 parent=null
-if [ "$PWD" != '{}' ]; then parent='"request-parent"'; fi
-printf '{{"ok":true,"result":{{"worktree":{{"id":"%s","projectId":"request-project","parentWorktreeId":%s}}}}}}' "$PWD" "$parent"
+main=true
+if [ "$PWD" != '{}' ]; then parent='"request-parent"'; main=false; fi
+printf '{{"ok":true,"result":{{"worktree":{{"id":"%s","projectId":"request-project","isMainWorktree":%s,"parentWorktreeId":%s}}}}}}' "$PWD" "$main" "$parent"
 "#,
         process_cwd.display()
     );
@@ -448,7 +456,7 @@ fn hook_workspace_lookup_counts_and_fail_closed_roles() {
     let h = reg.harnesses.iter_mut().find(|h| h.name == "orca").unwrap();
     h.file.harness.bin.known_locations = vec![bin.display().to_string()];
     let session: EnvMap = [("ORCA_AGENT_SESSION_ID".into(), "cache-count".into())].into();
-    let runner = scripted(true, r#"{"ok":true,"result":{"worktree":{"id":"w","parentWorktreeId":null}}}"#);
+    let runner = scripted(true, r#"{"ok":true,"result":{"worktree":{"id":"w","isMainWorktree":true,"parentWorktreeId":null}}}"#);
     let failed = scripted(false, "");
     let sink = MemSink::default();
     let resolve =
