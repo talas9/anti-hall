@@ -16442,7 +16442,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.err_placeholder` | `{file}: op {op}: argv element {elem} mixes a placeholder with text (a placeho...` |  |  | An argv element that mixes a placeholder with text. Placeholders: {file}, {op}, {elem}. |
 | `harness.err_regex` | `{file}: {at}: bad regular expression: {detail}` |  |  | A regular expression that does not compile. Placeholders: {file}, {at}, {detail}. |
 | `harness.err_resolve` | `refused: {op} could not resolve {arg} from exactly one matching host row` |  |  | A write argument could not be resolved uniquely by a complete read-only lookup. |
-| `harness.err_retire_eligibility` | `refused: retirement requires a finished child checkout, exact instance identi...` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.err_retire_eligibility` | `refused: retirement requires the owner's request, a child checkout, exact ins...` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.err_retire_marker` | `retirement marker could not be persisted: {detail}` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.err_row_not_object` | ``{path}`: every row must be an object` |  |  | A strict mapping whose rows list holds an element that is not an object (null, a number, a string, a list). Placeholders: {path}. |
 | `harness.err_rows_not_list` | ``{path}`: `{key}` is present but is not a list` |  |  | A rows path whose field is present but is not a list. Placeholders: {path}, {key}. |
@@ -16526,7 +16526,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.retire_git_cap_bytes` | `65536` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.retire_git_head` | `rev-parse, --verify, HEAD` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.retire_git_head_ref` | `symbolic-ref, --quiet, HEAD` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
-| `harness.retire_git_ignored` | `ls-files, --others, --ignored, --exclude-standard` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
+| `harness.retire_git_ignored` | `ls-files, --others, --ignored, --exclude-standard, --` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
 | `harness.retire_git_pushed` | `merge-base, --is-ancestor, HEAD, @{upstream}` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.retire_git_remote` | `for-each-ref, --format=%(upstream:remotename) %(upstream:remoteref), {ref}` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
 | `harness.retire_git_root` | `rev-parse, --show-toplevel` |  |  | Destructive retirement configuration and audit vocabulary. |
@@ -16539,6 +16539,8 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `harness.retire_local_remote` | `.` |  |  | Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal. |
 | `harness.retire_marker_suffix` | `.jsonl` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.retire_pending` | `pending` |  |  | Destructive retirement configuration and audit vocabulary. |
+| `harness.retire_regenerable_ignored` | `7 items` |  |  | Ignored directories of regenerable build output that never keep a checkout from retirement (excluded at any depth by `harness.retire_regenerable_pathspec`). Any other ignored file or directory refuses the removal. |
+| `harness.retire_regenerable_pathspec` | `:(exclude,glob)**/{name}/**` |  |  | The git pathspec that excludes one `harness.retire_regenerable_ignored` directory, at any depth, from the ignored-files probe (`{name}` is the directory name). |
 | `harness.retire_remote_prefix` | `refs/remotes/` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.retire_removed` | `removed` |  |  | Destructive retirement configuration and audit vocabulary. |
 | `harness.role_child` | `child` |  |  | The role name a caller inside a child workspace reports (ah.harness.role). |

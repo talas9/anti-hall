@@ -609,7 +609,7 @@ fn orca_poke_resolves_one_chat_session_and_refuses_incomplete_or_ambiguous_reads
 }
 
 #[test]
-fn orca_retirement_requires_finished_clean_pushed_child_and_keeps_instance_audit() {
+fn orca_retirement_requires_owner_clean_pushed_child_and_keeps_instance_audit() {
     let (mut h, mut env) = setup("orca-retire", true);
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/anti-hall/engine/defaults/harness/orca.toml");
     let mut file = read_text("orca", &std::fs::read_to_string(root).unwrap()).unwrap();
@@ -649,6 +649,9 @@ fn orca_retirement_requires_finished_clean_pushed_child_and_keeps_instance_audit
                 "ignored.local\n".into()
             } else if key.contains("ls-files") && self.failure == Some("ignored") {
                 "nested/ignored.local\n".into()
+            } else if key.contains("ls-files") && !key.contains("submodule") && self.failure == Some("regenerable") {
+                assert!(key.contains("node_modules"), "the probe excludes regenerable build directories: {key}");
+                String::new()
             } else if key.contains("--verify") {
                 if self.failure == Some("empty-head") { String::new() } else { "abc123\n".into() }
             } else if key.contains("status") && self.failure == Some("dirty") {
@@ -661,7 +664,7 @@ fn orca_retirement_requires_finished_clean_pushed_child_and_keeps_instance_audit
     }
     let row = json!({"id":"repo::/work/child","path":"/work/child","identity":{"key":"wt2:local:one"},"workspaceStatus":"completed","isMainWorktree":false});
     let table = Table::current();
-    for field in ["isMainWorktree", "workspaceStatus", "identity", "path"] {
+    for field in ["isMainWorktree", "identity", "path"] {
         let mut malformed = row.clone();
         malformed.as_object_mut().unwrap().remove(field);
         let runner = RetireRunner { row: malformed, failure: None, seen: Mutex::new(Vec::new()) };
@@ -684,18 +687,19 @@ fn orca_retirement_requires_finished_clean_pushed_child_and_keeps_instance_audit
         Some("missing-remote"),
         Some("stale-remote"),
         Some("ls-remote"),
+        Some("regenerable"),
         None,
     ] {
         let runner = RetireRunner { row: row.clone(), failure, seen: Mutex::new(Vec::new()) };
         let out = run(&h, &table, &req("workspace.archive", &[("id", "repo::/work/child")], Caller::Owner, &env), &runner, &MemSink::default());
-        assert_eq!(out.ok, failure.is_none(), "{failure:?}: {out:?}");
+        assert_eq!(out.ok, matches!(failure, None | Some("regenerable")), "{failure:?}: {out:?}");
         if out.ok {
             assert_eq!(out.argv, ["worktree", "rm", "--worktree", "identity:wt2:local:one", "--json"]);
         }
     }
     let file = home.join(".anti-hall/orca/archives").join(format!("{}.jsonl", crate::harness::load::sha256_hex(b"wt2:local:one")));
     let marker = std::fs::read_to_string(&file).unwrap();
-    assert_eq!(marker.lines().count(), 2);
+    assert_eq!(marker.lines().count(), 4, "two eligible removals, each pending then removed");
     assert!(marker.contains("pending") && marker.contains("removed"));
     let mut recreated = row.clone();
     recreated["identity"]["key"] = json!("wt2:local:two");
@@ -717,4 +721,16 @@ fn orca_retirement_requires_finished_clean_pushed_child_and_keeps_instance_audit
     let out =
         run(&h, &table, &req("workspace.archive", &[("id", "repo::/work/child")], Caller::Automatic("auto-archive".into()), &env), &auto, &MemSink::default());
     assert!(!out.ok && auto.seen.lock().unwrap().is_empty());
+    // the board column is never eligibility: an in-progress or column-less checkout that is clean and pushed is removed
+    h.file.ops.get_mut("workspace.archive").unwrap().retire.as_mut().unwrap().marker_dir = home.join("board").display().to_string();
+    for status in [Some("in-progress"), None] {
+        let mut board = auto.row.clone();
+        match status {
+            Some(s) => board["workspaceStatus"] = json!(s),
+            None => drop(board.as_object_mut().unwrap().remove("workspaceStatus")),
+        }
+        let runner = RetireRunner { row: board, failure: None, seen: Mutex::new(Vec::new()) };
+        let out = run(&h, &table, &req("workspace.archive", &[("id", "repo::/work/child")], Caller::Owner, &env), &runner, &MemSink::default());
+        assert!(out.ok, "{status:?}: {out:?}");
+    }
 }

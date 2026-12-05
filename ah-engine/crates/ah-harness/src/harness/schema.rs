@@ -464,7 +464,7 @@ pub struct Op {
     /// Arguments resolved from exactly one matching row of a read op before a write.
     #[serde(default)]
     pub resolve: BTreeMap<String, Resolve>,
-    /// Retire a finished, clean, fully pushed checkout and keep a separate audit marker.
+    /// Retire a clean, fully pushed child checkout at the owner's request and keep a separate audit marker.
     #[serde(default)]
     pub retire: Option<Retire>,
 }
@@ -487,10 +487,6 @@ pub struct Retire {
     pub selector_prefix: String,
     /// Boolean main-worktree field.
     pub main_field: String,
-    /// Field proving the workspace is finished.
-    pub finished_field: String,
-    /// Configured finished value.
-    pub finished_value: String,
     /// ah-owned directory of append-only instance audit markers.
     pub marker_dir: String,
 }

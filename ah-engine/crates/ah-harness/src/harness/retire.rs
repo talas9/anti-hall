@@ -52,6 +52,14 @@ fn git_args(runner: &dyn Runner, env: &EnvMap, path: &str, args: Vec<String>) ->
     (out.ok && out.status == Some(0) && !out.timed_out && !out.truncated && !out.stderr_truncated).then_some(out.stdout)
 }
 
+/// The ignored-files probe with every regenerable build directory (`harness.retire_regenerable_ignored`, at any depth) excluded
+/// by pathspec (`harness.retire_regenerable_pathspec`): what it still lists keeps the checkout.
+fn ignored_args() -> Vec<String> {
+    let template = defaults::text("harness.retire_regenerable_pathspec");
+    let names = defaults::list("harness.retire_regenerable_ignored");
+    defaults::list("harness.retire_git_ignored").into_iter().map(str::to_owned).chain(names.into_iter().map(|n| template.replace("{name}", n))).collect()
+}
+
 pub(super) fn prepare(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize, policy: &Retire) -> Result<Retirement, String> {
     let refused = || defaults::text("harness.err_retire_eligibility").to_string();
     if depth >= h.file.ops.len() || req.caller != Caller::Owner {
@@ -80,10 +88,8 @@ pub(super) fn prepare(h: &Harness, table: &Table, req: &Request<'_>, runner: &dy
         return Err(refused());
     };
     let text = |field: &str| parse::first(row, field).and_then(|v| v.as_str().filter(|s| !s.trim().is_empty()).map(str::to_owned));
-    if text(&policy.id_field).as_deref() != Some(id.as_str())
-        || parse::first(row, &policy.main_field).and_then(|v| v.as_bool()) != Some(false)
-        || text(&policy.finished_field).as_deref() != Some(policy.finished_value.as_str())
-    {
+    // Eligibility never reads the board column: the owner's own request (checked above) on a clean, pushed child checkout.
+    if text(&policy.id_field).as_deref() != Some(id.as_str()) || parse::first(row, &policy.main_field).and_then(|v| v.as_bool()) != Some(false) {
         return Err(refused());
     }
     let path = text(&policy.path_field).filter(|p| Path::new(p).is_absolute()).ok_or_else(refused)?;
@@ -92,10 +98,10 @@ pub(super) fn prepare(h: &Harness, table: &Table, req: &Request<'_>, runner: &dy
     if root.trim() != path || !git(runner, req.env, &path, "harness.retire_git_status").ok_or_else(refused)?.is_empty() {
         return Err(refused());
     }
-    for key in ["harness.retire_git_ignored", "harness.retire_git_submodules"] {
-        if !git(runner, req.env, &path, key).ok_or_else(refused)?.is_empty() {
-            return Err(refused());
-        }
+    if !git_args(runner, req.env, &path, ignored_args()).ok_or_else(refused)?.is_empty()
+        || !git(runner, req.env, &path, "harness.retire_git_submodules").ok_or_else(refused)?.is_empty()
+    {
+        return Err(refused());
     }
     let upstream = git(runner, req.env, &path, "harness.retire_git_upstream").ok_or_else(refused)?;
     if !upstream.trim().starts_with(defaults::text("harness.retire_remote_prefix")) {
@@ -167,11 +173,26 @@ mod tests {
         command(&repo, &["commit", "-qam", "submodule"]);
         let runner = super::super::runner::System::configured();
         let path = repo.to_str().unwrap();
-        assert_eq!(git(&runner, &env, path, "harness.retire_git_ignored").unwrap(), "");
+        let ignored = || git_args(&runner, &env, path, ignored_args()).unwrap();
+        assert_eq!(ignored(), "");
         assert_eq!(git(&runner, &env, path, "harness.retire_git_submodules").unwrap(), "");
         std::fs::create_dir_all(repo.join("nested/ignored.local")).unwrap();
         std::fs::write(repo.join("nested/ignored.local/content"), "preserve me").unwrap();
-        assert!(!git(&runner, &env, path, "harness.retire_git_ignored").unwrap().is_empty());
+        assert!(!ignored().is_empty());
+        std::fs::remove_dir_all(repo.join("nested/ignored.local")).unwrap();
+        std::fs::write(repo.join(".gitignore"), "*.local\ntarget/\nnode_modules/\n").unwrap();
+        command(&repo, &["commit", "-qam", "ignore build output"]);
+        for dir in ["target/debug/deps", "web/node_modules/pkg"] {
+            std::fs::create_dir_all(repo.join(dir)).unwrap();
+            std::fs::write(repo.join(dir).join("artifact"), "regenerable").unwrap();
+        }
+        assert_eq!(ignored(), "", "regenerable build output alone never keeps a checkout");
+        std::fs::write(repo.join("web/keep.local"), "preserve me").unwrap();
+        assert_eq!(ignored(), "web/keep.local\n");
+        std::fs::remove_file(repo.join("web/keep.local")).unwrap();
+        std::fs::create_dir_all(repo.join("nested/ignored.local")).unwrap();
+        std::fs::write(repo.join("nested/ignored.local/content"), "preserve me").unwrap();
+        assert!(!ignored().is_empty());
         std::fs::write(repo.join("nested/module/ignored.local"), "preserve ignored submodule content").unwrap();
         assert!(!git(&runner, &env, path, "harness.retire_git_submodules").unwrap().is_empty());
         std::fs::write(repo.join("nested/module/.gitignore"), "changed tracked submodule file\n").unwrap();

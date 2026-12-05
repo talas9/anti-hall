@@ -138,10 +138,12 @@ parse = { format = "json", error_text = "error.message|error.code", ok_when = "o
 
 [ops."workspace.archive"]
 # Owner archive removes an eligible checkout, keeping its Git branch. No automatic deletion.
+# Eligible = the owner's own request on a clean, fully pushed child checkout; the board column is never read. Ignored
+# build output (harness.retire_regenerable_ignored) is regenerable and does not keep a checkout.
 # The append-only ah marker is keyed by the unique Orca identity, independent of the board.
 target = "{id}"
 argv = ["worktree", "rm", "--worktree", "{id}", "--json"]
-retire = { info_op = "workspace.info", rows = "result.worktree", id_field = "id", path_field = "path", identity_field = "identity.key", selector_prefix = "identity:", main_field = "isMainWorktree", finished_field = "workspaceStatus", finished_value = "completed", marker_dir = "~/.anti-hall/orca/archives" }
+retire = { info_op = "workspace.info", rows = "result.worktree", id_field = "id", path_field = "path", identity_field = "identity.key", selector_prefix = "identity:", main_field = "isMainWorktree", marker_dir = "~/.anti-hall/orca/archives" }
 timeout_ms = 60000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
