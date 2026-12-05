@@ -1,0 +1,60 @@
+# Process-based Primary proof (#1141): engine-wide values. The per-host chain (which signed processes form a host's session, the
+# session variable, the verbs a proven Primary may run) lives in that host's harness file, `[role]` (harness/orca.toml).
+# Mechanism: ah-engine crates/ah-harness/src/harness/lineage.rs (the proof), crates/ah-scan/src/primproof.rs (the daemon binding).
+
+[primary_proof.cs_op_status]
+doc = "CS_OPS_STATUS from Apple's xnu bsd/sys/codesign.h (0, get the code-signing status flags of a running process). A system ABI value, kept here so no number is compiled in."
+value = 0
+
+[primary_proof.cs_valid_flag]
+doc = "CS_VALID from Apple's xnu bsd/sys/codesign.h (0x1): the kernel still holds the running code's signature as valid. A chain hop of the Primary proof must carry it; a team and identifier alone are not enough."
+value = 1
+
+[primary_proof.pid_list_slack]
+doc = "Extra slots allocated over the live process count when listing every pid for the proof's one-provider-per-session check (processes started between the count and the list)."
+value = 64
+min = 0
+max = 100000
+
+[primary_proof.ctl_verb]
+doc = "The daemon control verb the command line sends to ask whether its own process is a proven Primary (`CTL <verb> <json>`). The daemon reads the caller from the socket peer, never from the request."
+value = "primary-proof"
+
+[primary_proof.reply_ok]
+doc = "The daemon's answer when the socket peer is a proven Primary of the named harness."
+value = "proven"
+
+[primary_proof.reply_no]
+doc = "The daemon's answer when the proof failed or could not run (fail closed)."
+value = "refused"
+
+[primary_proof.log_kind]
+doc = "Engine log kind of a Primary binding change."
+value = "primary_proof"
+
+[primary_proof.code_bound]
+doc = "Engine log code: a session was bound to its provider process for the first time (no earlier binding in this daemon)."
+value = "bound"
+
+[primary_proof.code_rebound]
+doc = "Engine log code: a session's earlier provider process had ended and the session was bound to its new one."
+value = "rebound"
+
+[primary_proof.msg_log]
+doc = "Engine log detail of a binding change: the harness, the session and the provider process."
+value = "harness={harness} session={session} provider={pid}:{start}"
+
+[primary_proof.chain_detect]
+doc = "When the command line judges an agent by the harness its real process chain runs under (`[role] proof_chain`), whatever its environment detects: `auto` = in a release build (a debug build is what `cargo test` spawns, and a test suite run from an agent chat must keep judging the harness its fixture environment names, as devswarm_act.hc_guard does), `on` = always. There is no `off`: a release engine always applies it."
+value = "auto"
+
+[primary_proof.chain_detect_on]
+doc = "The primary_proof.chain_detect value that applies the chain harness in every build."
+value = "on"
+
+[primary_proof.ctl_timeout_ms]
+doc = "How long the command line waits for the daemon's Primary proof answer (the daemon scans the process table and runs two read-only host CLI calls, about 0.7 s on an idle machine, Orca 1.4.291). A late answer is not proven: the owner lock stands and owner force still works."
+value = 8000
+unit = "ms"
+min = 500
+max = 60000

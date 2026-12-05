@@ -730,3 +730,7 @@ value = "refused: could not confirm {id} is a child workspace (lookup unresolved
 [workspace.refuse_lookup]
 doc = "The target workspace lookup failed before a write. Placeholders: {id}, {detail}."
 value = "refused: could not confirm {id} is a child workspace: {detail}"
+
+[harness.proof_target_arg]
+doc = "The placeholder name the lineage Primary proof fills with a checkout id when it runs `[role] proof_root.root_op` (`{id}` in that op's argv)."
+value = "id"

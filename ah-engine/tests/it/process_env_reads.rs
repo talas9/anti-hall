@@ -13,6 +13,10 @@ const ALLOW: &[(&str, &str)] = &[
     ("src/operator/routine.rs", "one-shot install/update commands locate caller PATH tools and explicitly configured roots"),
     ("src/doctor/mod.rs", "degraded doctor runs before defaults load and locates the callers installed thin client from HOME"),
     ("src/audit/mod.rs", "the one-shot audit CLI selects the callers HOME when --home was not supplied"),
+    (
+        "src/harness/lineage/tests.rs",
+        "the opt-in live Primary proof test (#1141, ignored by default): its own switch, expected session and a second pid to probe, given by whoever runs it",
+    ),
     ("src/hcguard.rs", "the test-build guard: the scratch-stub roots and HOME of the process it guards (read only while the guard is active, a test build)"),
     (
         "src/daemonenv.rs",

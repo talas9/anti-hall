@@ -942,17 +942,28 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     assert!(roles::check_agent_owner_lock("mesh", &args(&["dump"]), &h, true).is_err());
     // `[role] agent_owner_allow`: the resolved Primary agent may archive (and unarchive a host workspace), nothing else owner-level
     assert_eq!(h.agent_owner_allow, ["devswarm archive", "workspace archive", "workspace unarchive"].map(String::from).to_vec());
-    assert!(roles::check_agent_owner_lock("devswarm", &args(&["archive", "--id", "w"]), &h, true).is_ok(), "a resolved Primary may archive");
+    // #1141: where the shipped lineage proof is active (macOS), the lookup's Primary is not enough: the daemon's process proof lifts it
+    assert_eq!(h.proof_active, cfg!(target_os = "macos"), "the shipped proof_chain names macOS only");
+    assert_eq!(h.proven_primary_verbs, h.agent_owner_allow, "the same reversible forms");
+    let lifted = |verb: &str, a: &[String], h: &ah_engine::harness::detect::RequestHarness| {
+        if h.proof_active {
+            assert!(roles::check_agent_owner_lock(verb, a, h, true).is_err(), "{verb} {a:?}: unproven stays locked");
+            roles::check_agent_owner_lock_proven(verb, a, h, true, &|| true).is_ok()
+        } else {
+            roles::check_agent_owner_lock(verb, a, h, true).is_ok()
+        }
+    };
+    assert!(lifted("devswarm", &args(&["archive", "--id", "w"]), &h), "a resolved (proven) Primary may archive");
     for refused in [&["prune"][..], &["plan-prune"], &["recover"], &["skip"], &["archive-ignore"], &["archive", "prune"], &["prune", "archive"]] {
-        assert!(roles::check_agent_owner_lock("devswarm", &args(refused), &h, true).is_err(), "devswarm {refused:?} stays locked");
+        assert!(roles::check_agent_owner_lock_proven("devswarm", &args(refused), &h, true, &|| true).is_err(), "devswarm {refused:?} stays locked");
     }
     for (verb, a) in [("settings", &["set"][..]), ("harness", &["trust"]), ("config", &["set"]), ("restore", &[])] {
-        assert!(roles::check_agent_owner_lock(verb, &args(a), &h, true).is_err(), "{verb} {a:?} stays locked");
+        assert!(roles::check_agent_owner_lock_proven(verb, &args(a), &h, true, &|| true).is_err(), "{verb} {a:?} stays locked, proven or not");
     }
     // a child, a terminal-handle caller and an unresolved caller are refused archive
     let child = for_request_with(&registry, &e.to_map(), &Child, &MemSink::default());
     assert!(
-        child.is_child && roles::check_agent_owner_lock("devswarm", &args(&["archive"]), &child, true).is_err(),
+        child.is_child && roles::check_agent_owner_lock_proven("devswarm", &args(&["archive"]), &child, true, &|| true).is_err(),
         "a child (parentWorktreeId) is refused archive"
     );
     let unresolved = for_request_with(&registry, &e.to_map(), &Failed, &MemSink::default());
@@ -963,7 +974,8 @@ fn an_orca_agent_caller_is_refused_every_owner_verb_and_a_human_plain_terminal_c
     assert!(roles::check_agent_owner_lock("devswarm", &args(&["archive"]), &h, false).is_ok(), "a human keeps it");
     // "allowed via the owner allowlist" (the hook mints a grant for such a forced call): only a resolved Primary agent's listed form
     for (verb, a) in [("devswarm", &["archive", "--id", "w"][..]), ("workspace", &["archive"]), ("workspace", &["unarchive"])] {
-        assert!(roles::allowed_via_owner_allowlist(verb, &args(a), &h, true), "{verb} {a:?}: lifted by the allowlist");
+        assert!(roles::allowed_via_owner_allowlist_proven(verb, &args(a), &h, true, &|| true), "{verb} {a:?}: lifted by the allowlist");
+        assert_eq!(roles::allowed_via_owner_allowlist(verb, &args(a), &h, true), !h.proof_active, "{verb} {a:?}: unproven under an active proof");
     }
     for (verb, a) in [("status", &[][..]), ("mesh", &["read", "--id", "x"]), ("devswarm", &["prune"]), ("mesh", &["dump"])] {
         assert!(!roles::allowed_via_owner_allowlist(verb, &args(a), &h, true), "{verb} {a:?}: plainly allowed or locked, not lifted");
@@ -1070,7 +1082,11 @@ esac
     let file = edited.join("orca.toml");
     let adapter = std::fs::read_to_string(&file).unwrap();
     let known = adapter.lines().find(|line| line.starts_with("known_locations =")).unwrap();
-    std::fs::write(&file, adapter.replace(known, &format!("known_locations = [{}]", json!(stub)))).unwrap();
+    // this test is about the checkout id check, not who the caller is: run from an agent chat, the spawned engine is a real agent, and
+    // the lineage proof (#1141) would need a daemon; the role lookup's Primary (the stub) answers as it did before the proof
+    let adapter = adapter.replace(known, &format!("known_locations = [{}]", json!(stub)));
+    assert!(adapter.contains("primary_proof = \"lineage\""));
+    std::fs::write(&file, adapter.replace("primary_proof = \"lineage\"", "primary_proof = \"none\"")).unwrap();
     // The owner guard must still require an id if the editable id_verbs list omits writes.
     let settings = root.join("engine/defaults/harness.toml");
     let text = std::fs::read_to_string(&settings).unwrap();
@@ -1148,4 +1164,125 @@ fn workspace_reads_are_open_and_writes_require_main() {
             assert_eq!(roles::check(role, "workspace", &args(&[verb, "--id", "child"]), &e).is_ok(), role == "main");
         }
     }
+}
+
+/// #1141 baseline bypass: `env -i` (or the Orca kill variable) leaves no harness in the environment, so the env-detected harness used
+/// to skip the owner lock and the ancestry walk. The command line now judges an agent by the harness its real process chain runs under
+/// (`roles::chain_harness`): the Orca rules and lock apply, and only the daemon's process proof lifts the lock for a listed form. A
+/// human (no agent ancestor) keeps the environment's answer and every owner verb; owner force still covers a forced call.
+#[test]
+fn an_env_stripped_orca_agent_is_judged_by_its_process_chain_and_only_a_proof_lifts_the_lock() {
+    use ah_engine::harness::detect::{RequestHarness, for_named_with_ancestry, for_request_with};
+    use ah_engine::harness::runner::{RunResult, RunSpec, Runner};
+    use ah_engine::harness::tele::MemSink;
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    struct Primary;
+    impl Runner for Primary {
+        fn run(&self, _: &RunSpec) -> RunResult {
+            let stdout = r#"{"ok":true,"result":{"worktree":{"id":"repo::/main","projectId":"p","isMainWorktree":true,"parentWorktreeId":null}}}"#.to_string();
+            RunResult { ok: true, status: Some(0), stdout, ..RunResult::default() }
+        }
+    }
+    let mut registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None);
+    registry.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.bin.known_locations =
+        vec![std::env::current_exe().unwrap().display().to_string()];
+    let named = |name: &str| for_named_with_ancestry(&registry, name, &Default::default(), None, &Primary, &MemSink::default(), &|| true);
+    // `env -i ah-engine ...`: nothing in the environment; `DISABLE_ANTIHALL_ORCA=1` with the session variables: Orca switched off
+    for stripped in [env(&[]), env(&[("ORCA_AGENT_SESSION_ID", "s"), ("DISABLE_ANTIHALL_ORCA", "1")])] {
+        let by_env = for_request_with(&registry, &stripped.to_map(), &Primary, &MemSink::default());
+        assert_eq!(by_env.name, None, "the environment no longer detects Orca");
+        assert!(!by_env.owner_agent_lock, "which used to lift the lock (the baseline bypass)");
+        assert!(roles::gate_for("mesh", &args(&["dump"]), &stripped, &by_env, true).is_ok(), "the bypass: judged by the environment alone");
+        let orca = || Some(roles::ChainHarness::Hosted("orca".into()));
+        // a human at a plain terminal: no agent ancestor, the chain is never asked, the environment's answer stands
+        let human = roles::chain_harness(false, by_env.clone(), &|| panic!("a human's chain is never read"), &named);
+        assert_eq!(human, by_env);
+        assert!(roles::gate_for("mesh", &args(&["dump"]), &stripped, &human, false).is_ok(), "the owner keeps every owner verb");
+        // an agent under the Orca chain: Orca's rules, whatever the environment says
+        let h: RequestHarness = roles::chain_harness(true, by_env.clone(), &orca, &named);
+        assert_eq!(h.name.as_deref(), Some("orca"));
+        assert!(h.owner_agent_lock && h.is_primary());
+        assert_eq!(h.proof_active, cfg!(target_os = "macos"));
+        assert!(roles::gate_for("mesh", &args(&["dump"]), &stripped, &h, true).is_err(), "an owner verb is locked again");
+        if h.proof_active {
+            let archive = args(&["archive", "--id", "w"]);
+            assert!(roles::gate_for("devswarm", &archive, &stripped, &h, true).is_err(), "the lookup's Primary is not a proof");
+            assert!(roles::gate_for_proven("devswarm", &archive, &stripped, &h, true, &|| true).is_ok(), "the daemon's proof lifts a listed form");
+            assert!(roles::gate_for_proven("mesh", &args(&["dump"]), &stripped, &h, true, &|| true).is_err(), "an unlisted owner verb stays locked");
+        }
+        // the role-guard switch (context.roleGuard=0) never lifts the lock of a chain-detected agent
+        let switch = ah_engine::defaults::get("roles.sw_guard").and_then(|s| s.value.get("env").and_then(|v| v.as_str().map(str::to_string)));
+        if let Some(name) = switch {
+            let off = env(&[(name.as_str(), "0")]);
+            assert!(roles::gate_for("mesh", &args(&["dump"]), &off, &h, true).is_err(), "{name}=0 does not lift the owner lock");
+        }
+        // owner force: a forced call with a grant runs, without one the refusal stands (the flag is never the way around the proof)
+        let judged = || roles::gate_for("mesh", &args(&["dump"]), &stripped, &h, true);
+        assert!(roles::forced_gate("mesh", &args(&["dump"]), true, roles::child_caller(&stripped, &h), judged(), &|_, _| true).is_ok());
+        assert!(roles::forced_gate("mesh", &args(&["dump"]), true, roles::child_caller(&stripped, &h), judged(), &|_, _| false).is_err());
+        // a chain that matches no harness (plain Claude Code, a reparented process): the environment's answer stands
+        assert_eq!(roles::chain_harness(true, by_env.clone(), &|| Some(roles::ChainHarness::NotHosted), &named), by_env);
+        assert_eq!(roles::chain_harness(true, by_env.clone(), &|| None, &named), by_env, "not asked (a debug build)");
+        // a chain the walk could not finish (made unreadable, or deeper than agent_ancestor_depth): the lock holds, nothing lifts it
+        let unknown = roles::chain_harness(true, by_env.clone(), &|| Some(roles::ChainHarness::Unknown("orca".into())), &|_| panic!("not built"));
+        assert!(unknown.owner_agent_lock && unknown.name.is_none());
+        assert!(roles::gate_for_proven("mesh", &args(&["dump"]), &stripped, &unknown, true, &|| true).is_err());
+        assert!(roles::gate_for_proven("devswarm", &args(&["archive"]), &stripped, &unknown, true, &|| true).is_err(), "no allowlist lifts it");
+        assert!(roles::gate_for("status", &[], &stripped, &unknown, true).is_ok(), "a non-owner verb is not affected");
+    }
+    // an environment that already names the chain's harness is kept as resolved (no second lookup)
+    let orca_env = env(&[("ORCA_AGENT_SESSION_ID", "s")]);
+    let resolved = for_request_with(&registry, &orca_env.to_map(), &Primary, &MemSink::default());
+    let kept = roles::chain_harness(true, resolved.clone(), &|| Some(roles::ChainHarness::Hosted("orca".into())), &|_| panic!("not rebuilt"));
+    assert_eq!(kept, resolved);
+}
+
+/// #1141: the daemon's session -> checkout check runs through the real op path (the safety table's `proof.root` read row under
+/// `Caller::Lookup`, `{id}` rendering, `agent.list`'s field map, `proof.root`'s raw rows) on the shipped Orca file, answering from the
+/// JSON Orca 1.4.291 printed live on 2026-12-05 (`agent list --json`, `worktree show --worktree <id> --json`, trimmed): the Primary
+/// chat on the main checkout holds, a workspace chat does not.
+#[test]
+fn the_proof_root_check_runs_through_the_shipped_orca_ops() {
+    use ah_engine::harness::lineage::root_holds;
+    use ah_engine::harness::runner::{RunResult, RunSpec, Runner};
+    use ah_engine::harness::tele::MemSink;
+    ah_engine::init();
+    ah_engine::defaults::init().unwrap();
+    const MAIN: &str = "5820072a-b31b-4f57-b860-0bef3245b502::/Users/u/Projects/anti-hall";
+    const WS: &str = "9d0f2c1e-0000-4000-8000-000000000001::/Users/u/orca/workspaces/skycrew/x-autoban";
+    struct Live;
+    impl Runner for Live {
+        fn run(&self, spec: &RunSpec) -> RunResult {
+            let stdout = match spec.args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+                ["agent", "list", "--json"] => json!({"id": "x", "ok": true, "result": {"agents": [
+                    {"orcaSessionId": "91d97d5d-a9b4-4e6c-9607-ad179880feb2", "kind": "chat", "agent": "claude", "state": "working", "worktreeId": MAIN, "repo": "anti-hall", "paneKey": "p1", "title": "t", "updatedAt": 1},
+                    {"orcaSessionId": "b30b2f79-deca-448f-bad4-1888d9a69bdc", "kind": "chat", "agent": "claude", "state": "idle", "worktreeId": WS, "repo": "skycrew", "paneKey": "p2", "title": "t", "updatedAt": 2},
+                    {"orcaSessionId": "58f81627-0000-4000-8000-000000000000", "kind": "chat", "agent": "claude", "state": "idle", "worktreeId": "folder:6322a71c", "repo": "", "paneKey": "p3", "title": "t", "updatedAt": 3}
+                ]}}),
+                ["worktree", "show", "--worktree", id, "--json"] if *id == MAIN || *id == WS => json!({"id": "y", "ok": true, "result": {"worktree": {
+                    "id": id, "path": "/p", "isMainWorktree": *id == MAIN, "parentWorktreeId": null
+                }}}),
+                _ => json!({"ok": false, "error": {"code": "not_found", "message": "no such worktree"}}),
+            };
+            let ok = stdout["ok"] == true;
+            RunResult { ok, status: Some(if ok { 0 } else { 1 }), stdout: stdout.to_string(), ..RunResult::default() }
+        }
+    }
+    let mut registry = ah_engine::harness::load::load_from(&orca_activated_by_owner().0, None);
+    registry.harnesses.iter_mut().find(|h| h.name == "orca").unwrap().file.harness.bin.known_locations =
+        vec![std::env::current_exe().unwrap().display().to_string()];
+    let orca = registry.get("orca").unwrap();
+    let root = orca.file.role.proof_root.clone().expect("the shipped proof_root");
+    let table = ah_engine::harness::safety::Table::current();
+    let rows = |op: &str, id: Option<&str>| ah_engine::harness::op::lookup_rows(orca, &table, op, id, &Live, &MemSink::default());
+    let sessions = rows(&root.session_op, None).expect("agent.list runs as a lookup");
+    assert_eq!(sessions.len(), 3);
+    assert_eq!(sessions[0][&root.session_field], "91d97d5d-a9b4-4e6c-9607-ad179880feb2", "the mapped session field");
+    assert_eq!(sessions[0][&root.worktree_field], MAIN, "the mapped checkout field");
+    assert!(rows(&root.root_op, Some(MAIN)).is_some_and(|r| r[0][&root.root_field] == true), "proof.root renders {{id}} and keeps the host field");
+    assert!(root_holds(&root, "91d97d5d-a9b4-4e6c-9607-ad179880feb2", &rows), "the Primary chat on the main checkout");
+    assert!(!root_holds(&root, "b30b2f79-deca-448f-bad4-1888d9a69bdc", &rows), "a workspace chat");
+    assert!(!root_holds(&root, "58f81627-0000-4000-8000-000000000000", &rows), "a folder chat (no checkout)");
+    assert!(!root_holds(&root, "no-such-session", &rows));
 }

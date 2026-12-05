@@ -11,6 +11,7 @@
 pub mod cli;
 pub mod detect;
 pub mod errors;
+pub mod lineage;
 pub mod load;
 pub mod lookup_cache;
 pub mod op;

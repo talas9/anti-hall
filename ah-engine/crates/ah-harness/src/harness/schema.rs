@@ -201,6 +201,26 @@ pub struct Role {
     /// form not listed stay locked. Empty means no exception.
     #[serde(default)]
     pub agent_owner_allow: Vec<String>,
+    /// `primary_proof = "lineage"`: the signed process chain a Primary agent runs under (agent -> provider -> host), and the operating
+    /// systems the proof runs on. Elsewhere the role resolution and `agent_owner_allow` apply as before.
+    #[serde(default)]
+    pub proof_chain: Option<ProofChain>,
+    /// The parent pid the chain's host process must have (launchd / init).
+    #[serde(default)]
+    pub proof_host_ppid: Option<u32>,
+    /// Refuse the proof when another host-spawned provider process carries the same session.
+    #[serde(default)]
+    pub proof_unique_sid: bool,
+    /// The variable of the provider's SPAWN environment (read from the kernel, never from the agent's own environment) naming the session.
+    #[serde(default)]
+    pub proof_sid_env: Option<String>,
+    /// Owner-level `"verb subverb"` forms a PROVEN Primary agent may run under `owner_agent_lock` (replaces `agent_owner_allow` while the
+    /// proof is active on this system). Reversible forms only; everything else goes through owner force.
+    #[serde(default)]
+    pub proven_primary_verbs: Vec<String>,
+    /// How the daemon maps a proven session to its checkout and checks it is the main one.
+    #[serde(default)]
+    pub proof_root: Option<ProofRoot>,
     /// Request variables excluded as direct identity sources. A denied source uses its declared lookup fallback.
     /// Lookup ops receive only the engine lookup environment, independent of this list.
     #[serde(default)]
@@ -232,6 +252,43 @@ pub struct ProofSignature {
     pub team: String,
     /// Signing identifier.
     pub identifier: String,
+}
+
+/// The process chain of a `lineage` Primary proof. Every hop is matched by the code-signing identity the kernel holds for the running
+/// process (with a valid signature), never by path: a path under the account's own directories is writable by any agent.
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ProofChain {
+    /// `std::env::consts::OS` names the proof runs on; elsewhere the earlier resolution applies.
+    #[serde(default)]
+    pub os: Vec<String>,
+    /// The agent harness (the caller's nearest agent ancestor).
+    #[serde(default)]
+    pub agent: Vec<ProofSignature>,
+    /// The host's per-session launcher, the agent's parent.
+    #[serde(default)]
+    pub provider: Vec<ProofSignature>,
+    /// The host process, the provider's parent (the app or its headless daemon).
+    #[serde(default)]
+    pub host: Vec<ProofSignature>,
+}
+
+/// The daemon's session -> checkout check of a `lineage` proof: `session_op` (a read op) lists sessions, the row whose `session_field`
+/// equals the proven session names its checkout in `worktree_field`; `root_op` (a read op, target `{id}`) shows it, and `root_field`
+/// must be true (the main checkout). Host lineage fields are agent-writable and never used.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProofRoot {
+    /// Read op listing the host's sessions.
+    pub session_op: String,
+    /// Session id field of its rows.
+    pub session_field: String,
+    /// Checkout id field of its rows.
+    pub worktree_field: String,
+    /// Read op showing one checkout (`{id}`).
+    pub root_op: String,
+    /// Boolean field of that row: the main checkout.
+    pub root_field: String,
 }
 
 /// Root worktree lookup used by a lineage proof.
