@@ -1015,19 +1015,21 @@ var roles = {
   // Every engine invocation in a Bash command as { verb, args }, leading flags such as --json skipped. An engine name inside
   // quoted text counts only where the shell would run it (quotedRuns).
   // Owner force (roles.toml owner_force.*): the flag, a call's arguments without it, the refusal hint with the flag and window filled in,
-  // and the one-shot grant the daemon mints for this exact call of the payload's session (never the environment's). The host function
-  // is missing on an older engine binary: no grant then.
+  // and the one-shot grants the daemon mints for one command's exact forced calls of the payload's session (never the environment's).
   forceFlag: function () { return ah.cfg('owner_force.flag'); },
   forceStrip: function (args) { var f = roles.forceFlag(); return args.filter(function (a) { return a !== f; }); },
   forceText: function (key) {
     var minutes = Math.floor(ah.cfgNum('owner_force.prompt_window_ms') / Math.max(1, ah.cfgNum('owner_force.ms_per_minute')));
     return text.render(ah.cfg(key), { flag: roles.forceFlag(), minutes: String(minutes) });
   },
-  forceMint: function (p, verb, args) {
-    if (!ah.settings.bool('owner_force.sw_main') || typeof ahHost === 'undefined' || typeof ahHost.ownerForceMint !== 'function') return false;
+  // One agent command's forced calls ({ verb, args } each, the flag removed) minted together: a grant for each, all or none, spending
+  // ONE consent (one prompt, one owner command). An engine binary without the batch host function mints nothing (fail closed).
+  forceMintBatch: function (p, calls) {
+    if (!ah.settings.bool('owner_force.sw_main') || typeof ahHost === 'undefined' || typeof ahHost.ownerForceMintBatch !== 'function') return false;
     var session = p && typeof p.session_id === 'string' ? p.session_id : '', cwd = p && typeof p.cwd === 'string' ? p.cwd : '';
-    if (session === '' || cwd === '') return false;
-    try { return ahHost.ownerForceMint(session, verb, JSON.stringify(args), cwd) === true; } catch (e) { return false; }
+    if (session === '' || cwd === '' || calls.length === 0) return false;
+    var list = calls.map(function (c) { return [c.verb, c.args]; });
+    try { return ahHost.ownerForceMintBatch(session, JSON.stringify(list), cwd) === true; } catch (e) { return false; }
   },
   invocations: function (cmd) {
     var out = [], hits = ah.re.findAll(ah.cfg('roles.bash_re'), 'r', cmd), spans = null, progs = ah.cfg('owner_force.engine_programs');

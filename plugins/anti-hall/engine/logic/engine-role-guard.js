@@ -51,25 +51,25 @@ function decide(p, opts) {
   var hh = calls.length > 0 ? spawn.harness() : null;
   var envUsed = hh !== null && hh.ownerAgentLock === true ? roles.guardedEnvUse(cmd) : null;
   var envWhy = envUsed !== null ? text.render(ah.cfg('mesh_write.roles_msg_env_refused'), { name: envUsed }) : null;
-  // a refused forced call runs only with the grant the daemon mints now (a typed owner prompt of this session within the window),
-  // minted once per call; never for a child (it asks its Primary); the variable refusal comes first and stands aside only when every
-  // engine call is a granted forced one
-  var grants = [];
-  var granted = function (j) {
-    if (grants[j] === undefined) grants[j] = !child && refusals[j].forced && roles.forceMint(p, refusals[j].verb, refusals[j].args);
-    return grants[j];
-  };
+  // a refused forced call runs only with the grant the daemon mints now (a typed owner prompt of this session within the window).
+  // Every refusal is judged before anything is minted: a refused call without the flag, or a child (it asks its Primary), blocks the
+  // command and spends nothing. The variable refusal stands aside only when every engine call is forced. Then ONE mint covers every
+  // refused forced call of the command (one prompt, one owner command); a forced call the hook allows anyway is never minted for,
+  // so a needless flag spends nothing.
   if (envWhy !== null) {
-    var all = refusals.length > 0;
-    for (var e = 0; e < refusals.length && all; e++) all = granted(e);
-    if (!all) return block(envWhy + ' ' + tail(forced > 0));
+    for (var e = 0; e < refusals.length; e++) if (child || !refusals[e].forced) return block(envWhy + ' ' + tail(forced > 0));
   }
+  var need = [];
   for (var j = 0; j < refusals.length; j++) {
     var r = refusals[j];
-    if (r.why !== null && !granted(j)) return block(r.why + ' ' + tail(r.forced));
-    // a forced call this hook lets through still gets its grant: the command line resolves its caller on its own (process
-    // environment, real directory, its own lookup) and may refuse what the hook allowed; the grant still needs a typed prompt
-    if (r.forced) granted(j);
+    if (r.why === null && envWhy === null) continue;
+    if (child || !r.forced) return block((r.why !== null ? r.why : envWhy) + ' ' + tail(r.forced));
+    need.push(r);
   }
+  if (need.length === 0) return 'allow';
+  var first = (need[0].why !== null ? need[0].why : envWhy);
+  var cap = Math.min(ah.cfgNum('owner_force.max_calls_per_command'), ah.cfgNum('owner_force.max_grants'));
+  if (need.length > cap) return block(first + ' ' + text.render(ah.cfg('owner_force.msg_split'), { count: String(need.length), max: String(cap), flag: roles.forceFlag() }));
+  if (!roles.forceMintBatch(p, need)) return block(first + ' ' + tail(true));
   return 'allow';
 }

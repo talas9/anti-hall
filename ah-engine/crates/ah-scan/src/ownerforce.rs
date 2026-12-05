@@ -12,8 +12,10 @@
 //!    to mint a ONE-SHOT grant for that exact call ([`mint`]). It is minted only when the hook payload's session (never one from the
 //!    environment) has a recorded prompt within `owner_force.prompt_window_ms`, for the exact argument list (the flag removed) and
 //!    the agent-harness process the hook client runs under (subagents run inside it); the directory is audited, not matched. Each
-//!    prompt allows `owner_force.mints_per_prompt` grants (one prompt, one owner command); a retried mint of the same call while its
-//!    grant is unused re-arms that grant and spends nothing. The grant lives `owner_force.grant_ttl_ms`.
+//!    prompt covers `owner_force.mints_per_prompt` agent commands (one prompt, one owner command): every refused forced call of one
+//!    command is minted in ONE request, all or none, for one consent ([`mint_batch`], at most `owner_force.max_calls_per_command`);
+//!    a retried mint of the same command while its grants are unused re-arms them and spends nothing. A grant lives
+//!    `owner_force.grant_ttl_ms`.
 //! 3. Use: the command line, refused by a role gate with the flag present, asks the daemon to consume a grant for the same argument
 //!    list and harness process ([`consume`]); the daemon reads the harness process from the socket peer, never from the
 //!    request. No daemon, no grant (fail closed).
@@ -68,6 +70,8 @@ pub enum MintRefusal {
     OtherHarness,
     /// The prompt's grants are all minted already (one prompt, one owner command).
     Spent,
+    /// One command carries more forced calls than `owner_force.max_calls_per_command`.
+    TooMany,
 }
 
 impl MintRefusal {
@@ -81,6 +85,7 @@ impl MintRefusal {
             MintRefusal::NoAnchor => "owner_force.reason_no_anchor",
             MintRefusal::OtherHarness => "owner_force.reason_other_harness",
             MintRefusal::Spent => "owner_force.reason_spent",
+            MintRefusal::TooMany => "owner_force.reason_too_many",
         })
     }
 }
@@ -121,6 +126,11 @@ pub fn has_flag(args: &[String]) -> bool {
 /// `args` without the force flag, the order of the rest kept.
 pub fn strip_flag(args: &[String]) -> Vec<String> {
     args.iter().filter(|a| *a != flag()).cloned().collect()
+}
+
+/// The most forced calls one agent command may carry (`owner_force.max_calls_per_command`, never above `owner_force.max_grants`).
+pub fn max_calls_per_command() -> usize {
+    defaults::num("owner_force.max_calls_per_command").min(defaults::num("owner_force.max_grants")) as usize
 }
 
 /// Whether owner force may cover `verb` (`owner_force.verbs`; `*` = every verb).
@@ -200,8 +210,33 @@ impl Book {
         now: u64,
         strict: bool,
     ) -> Result<(), MintRefusal> {
+        self.mint_batch_with(session, &[(verb.to_string(), args.to_vec())], cwd, anchor, now, strict)
+    }
+
+    /// Mint one grant per forced call of ONE agent command (`calls`: verb and argument list each, the flag removed), all or none,
+    /// for the payload's `session` in `cwd` under `anchor`: the command spends ONE of the prompt's mints however many forced calls it
+    /// carries (one prompt, one owner command). A call that occurs twice gets two grants. When every call already holds an unused
+    /// grant of this session and harness process (a retried hook for the same command), those grants are re-armed and nothing is
+    /// spent. More than `owner_force.max_calls_per_command` calls mint nothing.
+    pub fn mint_batch(&mut self, session: &str, calls: &[(String, Vec<String>)], cwd: &str, anchor: Option<Anchor>, now: u64) -> Result<(), MintRefusal> {
+        self.mint_batch_with(session, calls, cwd, anchor, now, defaults::num("owner_force.require_prompt_mention") == 1)
+    }
+
+    /// [`Book::mint_batch`] with strict mode given.
+    pub fn mint_batch_with(
+        &mut self,
+        session: &str,
+        calls: &[(String, Vec<String>)],
+        cwd: &str,
+        anchor: Option<Anchor>,
+        now: u64,
+        strict: bool,
+    ) -> Result<(), MintRefusal> {
         self.prune(now);
-        if !verb_covered(verb) {
+        if calls.len() > max_calls_per_command() {
+            return Err(MintRefusal::TooMany);
+        }
+        if calls.iter().any(|(verb, _)| !verb_covered(verb)) {
             return Err(MintRefusal::Verb);
         }
         let has_session = self.prompts.keys().any(|(s, _)| s == session);
@@ -211,26 +246,46 @@ impl Book {
         let Some(c) = self.prompts.get_mut(&(session.to_string(), anchor)) else {
             return Err(if has_session { MintRefusal::OtherHarness } else { MintRefusal::NoPrompt });
         };
-        if strict && !mentions(&c.prompt, verb) {
+        if strict && calls.iter().any(|(verb, _)| !mentions(&c.prompt, verb)) {
             return Err(MintRefusal::NotMentioned);
         }
-        let key = key_of(verb, args);
+        // how many grants each distinct call needs (a call named twice in the command runs twice)
+        let mut need: Vec<(String, usize)> = Vec::new();
+        for (verb, args) in calls {
+            let key = key_of(verb, args);
+            match need.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, n)) => *n += 1,
+                None => need.push((key, 1)),
+            }
+        }
+        let mine = |g: &Grant, key: &str| g.key == key && g.anchor == anchor && g.session == session;
+        let held = |grants: &[Grant], key: &str| grants.iter().filter(|g| mine(g, key)).count();
+        let missing: usize = need.iter().map(|(k, n)| n.saturating_sub(held(&self.grants, k))).sum();
+        // one prompt, one owner command (`owner_force.mints_per_prompt`): the consent is spent at mint, once per command; the same
+        // command minted again while its grants are unused (a retried hook) re-arms them: no second use, nothing spent
+        if missing > 0 {
+            if c.mints_left == 0 {
+                return Err(MintRefusal::Spent);
+            }
+            c.mints_left -= 1;
+        }
         let expires_ms = now + defaults::num("owner_force.grant_ttl_ms");
-        // the same call minted again while its grant is unused (a retried hook) re-arms that grant: no second use, nothing spent
-        if let Some(g) = self.grants.iter_mut().find(|g| g.key == key && g.anchor == anchor && g.session == session) {
+        let at = canonical_cwd(cwd);
+        for g in self.grants.iter_mut().filter(|g| need.iter().any(|(k, _)| mine(g, k))) {
             g.expires_ms = expires_ms;
-            g.cwd = canonical_cwd(cwd);
-            return Ok(());
+            g.cwd.clone_from(&at);
         }
-        // one prompt, one owner command (`owner_force.mints_per_prompt`): the consent is spent at mint
-        if c.mints_left == 0 {
-            return Err(MintRefusal::Spent);
+        // room for the new grants: the oldest grants of other commands leave first, never one this command holds
+        let max = defaults::num("owner_force.max_grants") as usize;
+        while self.grants.len() + missing > max {
+            let Some(i) = self.grants.iter().position(|g| !need.iter().any(|(k, _)| mine(g, k))) else { break };
+            self.grants.remove(i);
         }
-        c.mints_left -= 1;
-        if self.grants.len() >= defaults::num("owner_force.max_grants") as usize {
-            self.grants.remove(0);
+        for (key, n) in &need {
+            for _ in held(&self.grants, key)..*n {
+                self.grants.push(Grant { session: session.to_string(), key: key.clone(), cwd: at.clone(), anchor, expires_ms });
+            }
         }
-        self.grants.push(Grant { session: session.to_string(), key, cwd: canonical_cwd(cwd), anchor, expires_ms });
         Ok(())
     }
 
@@ -460,11 +515,19 @@ pub fn record_consent_with(event: &str, env: &crate::reqenv::RequestEnv, p: &ser
 
 /// The hook side: mint a grant for this call of `session` when its consent holds. `true` = minted (the guard lets the call run).
 pub fn mint(session: &str, verb: &str, args: &[String], cwd: &str) -> bool {
-    let outcome = if armed() { book().mint(session, verb, args, cwd, request_anchor(), now_ms()) } else { Err(MintRefusal::Unarmed) };
+    mint_batch(session, &[(verb.to_string(), args.to_vec())], cwd)
+}
+
+/// The hook side for one agent command: mint a grant for every forced call it carries, all or none, spending one consent
+/// ([`Book::mint_batch`]). `true` = minted (the guard lets the command run).
+pub fn mint_batch(session: &str, calls: &[(String, Vec<String>)], cwd: &str) -> bool {
+    let outcome = if armed() { book().mint_batch(session, calls, cwd, request_anchor(), now_ms()) } else { Err(MintRefusal::Unarmed) };
     match outcome {
         Ok(()) => {
             let at = canonical_cwd(cwd);
-            audit("owner_force.code_minted", verb, args, &at, &at, session, "owner_force_minted");
+            for (verb, args) in calls {
+                audit("owner_force.code_minted", verb, args, &at, &at, session, "owner_force_minted");
+            }
             true
         }
         Err(why) => {
@@ -615,6 +678,28 @@ mod tests {
         assert_eq!(b.mint("s1", "update", &[], "/", Some(ME), T0 + 6), Err(MintRefusal::Spent), "the same call again needs another prompt");
         b.record_prompt("s1", "and once more", ME, T0 + 7);
         assert_eq!(b.mint("s1", "update", &[], "/", Some(ME), T0 + 8), Ok(()), "a new prompt, a new command");
+    }
+
+    /// Review 3 P2: one command's forced calls are minted together, all or none, for ONE consent; a retry re-arms; past the cap
+    /// nothing is minted or spent.
+    #[test]
+    fn one_commands_forced_calls_spend_one_consent_all_or_none() {
+        init();
+        let mut b = Book::default();
+        let call = |v: &str, x: &[&str]| (v.to_string(), a(x));
+        b.record_prompt("s1", "go", ME, T0);
+        let batch = [call("update", &[]), call("config", &["heal"]), call("update", &[])];
+        assert_eq!(b.mint_batch("s1", &batch, "/", Some(ME), T0 + 1), Ok(()));
+        assert_eq!(b.grants(), 3, "a grant per occurrence");
+        assert_eq!(b.mint_batch("s1", &batch, "/", Some(ME), T0 + 2), Ok(()), "a retried hook re-arms");
+        assert_eq!(b.grants(), 3, "re-armed, not stacked");
+        assert_eq!(b.mint_batch("s1", &[call("restore", &[])], "/", Some(ME), T0 + 3), Err(MintRefusal::Spent), "one consent, one command");
+        // all or none: an uncovered verb or too many calls mint nothing and spend nothing
+        b.record_prompt("s2", "go", ME, T0 + 4);
+        let too_many = vec![call("update", &[]); max_calls_per_command() + 1];
+        assert_eq!(b.mint_batch("s2", &too_many, "/", Some(ME), T0 + 5), Err(MintRefusal::TooMany));
+        assert_eq!(b.grants(), 3);
+        assert_eq!(b.mint_batch("s2", &[call("update", &[])], "/", Some(ME), T0 + 6), Ok(()), "unspent");
     }
 
     /// The role-lookup fallback is per (session, harness process) and ages out after `owner_force.primary_reuse_ms`.

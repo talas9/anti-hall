@@ -193,10 +193,16 @@ min = 1000
 max = 86400000
 
 [owner_force.mints_per_prompt]
-doc = "Grants one typed prompt may mint (one prompt, one owner command): the consent is spent at mint. A retried mint of the same call while its grant is still unused re-arms that grant and spends nothing, so a lost hook reply never locks the owner out. Another forced command needs another message from the owner."
+doc = "Forced commands one typed prompt may mint grants for (one prompt, one owner command): the consent is spent at mint, once per agent Bash command however many forced calls it carries (owner_force.max_calls_per_command). A retried mint of the same command while its grants are still unused re-arms them and spends nothing, so a lost hook reply never locks the owner out. Another forced command needs another message from the owner."
 value = 1
 min = 1
 max = 100
+
+[owner_force.max_calls_per_command]
+doc = "Forced engine calls one agent Bash command may carry (never above owner_force.max_grants). The command spends ONE consent for all of them (one prompt, one owner command): the guard mints a grant for each refused forced call in one request, all or none. A command with more is refused before anything is minted (owner_force.msg_split)."
+value = 8
+min = 1
+max = 64
 
 [owner_force.primary_reuse_ms]
 doc = "The role-lookup fallback (ms): when the host's role lookup for a prompt fails or times out (the Orca CLI slow or down), the prompt is still consent if the same session under the same harness process was resolved as the Primary within this time. A fresh child answer is never overridden, and another harness process never inherits it. Without it a failing lookup would lock the owner out of the Primary."
@@ -346,6 +352,10 @@ value = "no_anchor"
 doc = "Refusal label: the mint request comes from another agent-harness process than the one whose hook delivered the session's typed prompt (another session's agent feeding this session's id to the engine)."
 value = "other_harness"
 
+[owner_force.reason_too_many]
+doc = "Refusal label: one command carries more forced calls than owner_force.max_calls_per_command."
+value = "too_many"
+
 [owner_force.reason_spent]
 doc = "Refusal label: the session's typed prompt has minted its grants already (owner_force.mints_per_prompt): one prompt, one owner command."
 value = "spent"
@@ -421,6 +431,10 @@ value = "owner force {what}: {call} in {cwd} (session {session})"
 [owner_force.msg_hint]
 doc = "Appended to every engine role refusal: the working path. Placeholders: {flag}, {minutes}."
 value = "If the owner asked for this in chat, re-run the same command with {flag} after the verb (one use, within {minutes} min of their message; no variables or substitutions in the command). Otherwise ask the owner, or the owner runs it from a plain terminal."
+
+[owner_force.msg_split]
+doc = "Appended to the refusal of a command carrying more forced engine calls than owner_force.max_calls_per_command; nothing was minted or spent. Placeholders: {count}, {max}, {flag}."
+value = "This command carries {count} calls with {flag}; one owner message covers at most {max} in one command. Split it into commands of at most {max} forced calls (each one needs its own message from the owner), or the owner runs it from a plain terminal."
 
 [owner_force.msg_no_grant]
 doc = "Appended to a refusal of a forced call that found no grant. Placeholders: {flag}, {minutes}."

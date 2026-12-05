@@ -280,12 +280,16 @@ fn the_pretooluse_guard_mints_only_for_a_typed_prompt_of_the_payload_session_and
     let (blocked, text) = guard_in_process(&guard_payload("ah-engine settings set 'a b' --owner-force", &me, &cwd, sub.clone()), &home);
     assert!(!blocked, "{text}");
     assert!(ownerforce::consume("settings", &["set".to_string(), "a b".to_string()], "", &cwd));
-    // a forced call this hook already lets through (the main session) still gets its grant: the command line judges on its own
+    // a forced call this hook lets through anyway (the main session) is never minted for: a needless flag spends nothing, so the
+    // same prompt still covers the refused forced command that follows
     let main = format!("{me}-main");
     ownerforce::record_prompt(&main, "restore it");
     let (blocked, text) = guard_in_process(&guard_payload("ah-engine restore snap --owner-force", &main, &cwd, json!({})), &home);
     assert!(!blocked, "{text}");
-    assert!(ownerforce::consume("restore", &["snap".to_string()], "", &cwd), "minted although the hook allowed it");
+    assert!(!ownerforce::consume("restore", &["snap".to_string()], "", &cwd), "nothing minted for a call the hook allows");
+    let (blocked, text) = guard_in_process(&guard_payload("ah-engine restore snap --owner-force", &main, &cwd, sub.clone()), &home);
+    assert!(!blocked, "the prompt is unspent: {text}");
+    assert!(ownerforce::consume("restore", &["snap".to_string()], "", &cwd));
     // the command shapes agents type key the same as the argv the command line receives
     for (cmd, verb, argv) in [
         ("ah-engine update --owner-force 2>&1 | tail -5", "update", &[][..]),
@@ -341,6 +345,81 @@ fn the_pretooluse_guard_mints_only_for_a_typed_prompt_of_the_payload_session_and
         assert!(!blocked, "{fine}: {text}");
     }
     ownerforce::set_anchor_override(None);
+}
+
+/// Review 3 P2: one agent Bash command may carry several forced calls. The command spends ONE consent for all of them (one owner
+/// prompt, one agent command): a grant for each refused forced call is minted in one request, all or none; a forced call the hook
+/// allows anyway is never minted for; a retried hook for the same command spends nothing; a command past
+/// `owner_force.max_calls_per_command` is refused with "split it" before anything is minted.
+#[test]
+fn one_prompt_covers_every_forced_call_of_one_command_and_a_needless_flag_spends_nothing() {
+    init();
+    arm_capturing();
+    ownerforce::set_anchor_override(Some((5353, 17)));
+    ownerforce::set_nested_override(Some(false));
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("owner-force-batch-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let cwd = home.display().to_string();
+    let sub = json!({"agent_id": "a1", "agent_type": "general-purpose"});
+    let me = format!("of-batch-{}", std::process::id());
+    let heal = vec!["heal".to_string()];
+    let guard = |cmd: &str| guard_in_process(&guard_payload(cmd, &me, &cwd, sub.clone()), &home);
+    // each call alone is refused to a subagent (the premise)
+    for one in ["ah-engine update", "ah-engine config heal"] {
+        assert!(guard(one).0, "{one} is refused to a subagent");
+    }
+    // two forced calls, one prompt: both pass, both are used once
+    ownerforce::record_prompt(&me, "update and heal it");
+    let both = "ah-engine update --owner-force && ah-engine config heal --owner-force";
+    let (blocked, text) = guard(both);
+    assert!(!blocked, "{text}");
+    // the hook retried for the same command re-arms its grants and spends nothing
+    let (blocked, text) = guard(both);
+    assert!(!blocked, "a retried hook: {text}");
+    assert!(ownerforce::consume("update", &[], "", &cwd), "the first call");
+    assert!(ownerforce::consume("config", &heal, "", &cwd), "the second call");
+    assert!(!ownerforce::consume("update", &[], "", &cwd) && !ownerforce::consume("config", &heal, "", &cwd), "one use each");
+    // the same call twice in one command runs twice
+    ownerforce::record_prompt(&me, "update twice");
+    let (blocked, text) = guard("ah-engine update --owner-force; ah-engine update --owner-force");
+    assert!(!blocked, "{text}");
+    assert!(ownerforce::consume("update", &[], "", &cwd) && ownerforce::consume("update", &[], "", &cwd), "two grants");
+    assert!(!ownerforce::consume("update", &[], "", &cwd));
+    // the prompt is spent by that one command: the next forced command needs another message
+    let (blocked, text) = guard("ah-engine config heal --owner-force");
+    assert!(blocked && text.contains("found no grant"), "spent: {text}");
+    // a needless flag on a call the hook allows spends nothing and mints nothing, alone or beside a refused forced call
+    ownerforce::record_prompt(&me, "status then update");
+    let (blocked, text) = guard("ah-engine status --owner-force");
+    assert!(!blocked, "{text}");
+    assert!(!ownerforce::consume("status", &[], "", &cwd), "nothing minted for an allowed call");
+    let (blocked, text) = guard("ah-engine status --owner-force && ah-engine update --owner-force");
+    assert!(!blocked, "the prompt was not spent by the needless flag: {text}");
+    assert!(!ownerforce::consume("status", &[], "", &cwd), "the allowed call is not in the batch");
+    assert!(ownerforce::consume("update", &[], "", &cwd));
+    // a refused call WITHOUT the flag blocks the whole command before anything is minted or spent
+    ownerforce::record_prompt(&me, "update it");
+    let (blocked, text) = guard("ah-engine update --owner-force && ah-engine config heal");
+    assert!(blocked, "the unforced refused call stands: {text}");
+    assert!(!ownerforce::consume("update", &[], "", &cwd), "nothing minted");
+    let (blocked, text) = guard("ah-engine update --owner-force");
+    assert!(!blocked, "the prompt is still unspent: {text}");
+    assert!(ownerforce::consume("update", &[], "", &cwd));
+    // more forced calls than owner_force.max_calls_per_command: "split it", nothing minted or spent
+    let cap = ownerforce::max_calls_per_command();
+    ownerforce::record_prompt(&me, "update a lot");
+    let many = vec!["ah-engine update --owner-force"; cap + 1].join(" && ");
+    let (blocked, text) = guard(&many);
+    assert!(blocked && text.contains("Split it"), "{text}");
+    assert!(!ownerforce::consume("update", &[], "", &cwd), "nothing minted");
+    let at_cap = vec!["ah-engine update --owner-force"; cap].join(" && ");
+    let (blocked, text) = guard(&at_cap);
+    assert!(!blocked, "at the cap, the unspent prompt covers the command: {text}");
+    for k in 0..cap {
+        assert!(ownerforce::consume("update", &[], "", &cwd), "grant {k}");
+    }
+    ownerforce::set_anchor_override(None);
+    ownerforce::set_nested_override(None);
 }
 
 /// Review P0-1 (d): an engine call whose name the shell builds from a variable, quotes or escapes is still found: its role refusal

@@ -6414,9 +6414,10 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `owner_force.launcher_program` | `ah-hook` |  |  | The hook launcher program: with a first word that is not an engine verb (owner_force.launcher_verb_re) it delivers a hook event, which an agent's Bash call may never do. |
 | `owner_force.launcher_verb_re` | `\A[a-z]` |  |  | A first argument of the hook launcher that is an engine verb (the launcher's own rule, launcher.cli_lowercase_verbs: a verb starts lowercase); any other first argument, or none, is a hook event. Rust regex syntax. |
 | `owner_force.log_kind` | `owner_force` |  |  | The engine-log kind of every owner-force line. |
+| `owner_force.max_calls_per_command` | `8` |  |  | Forced engine calls one agent Bash command may carry (never above owner_force.max_grants). The command spends ONE consent for all of them (one prompt, one owner command): the guard mints a grant for each refused forced call in one request, all or none. A command with more is refused before anything is minted (owner_force.msg_split). |
 | `owner_force.max_grants` | `64` |  |  | Unused grants the daemon holds at once (the oldest leaves first). |
 | `owner_force.max_sessions` | `256` |  |  | Sessions whose consent the daemon holds at once (the oldest leaves first). |
-| `owner_force.mints_per_prompt` | `1` |  |  | Grants one typed prompt may mint (one prompt, one owner command): the consent is spent at mint. A retried mint of the same call while its grant is still unused re-arms that grant and spends nothing, so a lost hook reply never locks the owner out. Another forced command needs another message from the owner. |
+| `owner_force.mints_per_prompt` | `1` |  |  | Forced commands one typed prompt may mint grants for (one prompt, one owner command): the consent is spent at mint, once per agent Bash command however many forced calls it carries (owner_force.max_calls_per_command). A retried mint of the same command while its grants are still unused re-arms them and spends nothing, so a lost hook reply never locks the owner out. Another forced command needs another message from the owner. |
 | `owner_force.ms_per_minute` | `60000` |  |  | Milliseconds in a minute (the window shown in the hint). |
 | `owner_force.msg_child` | `A workspace or harness child cannot use {flag}: ask your Primary over the mes...` |  |  | Appended to an engine role refusal of a workspace or harness child: owner force never covers a child. Placeholders: {flag}, {minutes}. |
 | `owner_force.msg_dirs` | `{here} <- {minted}` |  |  | The directory text of a grant used in another directory than the one it was minted in. Placeholders: {here}, {minted}. |
@@ -6427,6 +6428,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `owner_force.msg_no_grant` | `{flag} found no grant: it needs a message the owner typed in this session wit...` |  |  | Appended to a refusal of a forced call that found no grant. Placeholders: {flag}, {minutes}. |
 | `owner_force.msg_notice` | `owner force {what}: {call} in {cwd} (session {session})` |  |  | The owner's mailbox notice of a grant minted or used. Placeholders: {what} (owner_force.code_minted or code_used), {call}, {cwd}, {session}. |
 | `owner_force.msg_notice_failed` | `mailbox notice not written: {why} (in {cwd})` |  |  | Engine-log detail when the owner's mailbox notice of a grant could not be written. Placeholders: {why}, {cwd}. |
+| `owner_force.msg_split` | `This command carries {count} calls with {flag}; one owner message covers at m...` |  |  | Appended to the refusal of a command carrying more forced engine calls than owner_force.max_calls_per_command; nothing was minted or spent. Placeholders: {count}, {max}, {flag}. |
 | `owner_force.notice_no_home` | `no home directory` |  |  | Why the mailbox notice was not written: the account has no home directory. |
 | `owner_force.notice_no_project` | `no mesh project for the directory` |  |  | Why the mailbox notice was not written: the directory belongs to no mesh project. |
 | `owner_force.notice_to` | `admin` |  |  | The mailbox identity (mesh_identity.identities) every grant minted and used is posted to. |
@@ -6447,6 +6449,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `owner_force.reason_other_harness` | `other_harness` |  |  | Refusal label: the mint request comes from another agent-harness process than the one whose hook delivered the session's typed prompt (another session's agent feeding this session's id to the engine). |
 | `owner_force.reason_spent` | `spent` |  |  | Refusal label: the session's typed prompt has minted its grants already (owner_force.mints_per_prompt): one prompt, one owner command. |
 | `owner_force.reason_subagent` | `subagent` |  |  | Refusal label: the prompt event carries a subagent marker (orch_on_spawn.agent_markers). |
+| `owner_force.reason_too_many` | `too_many` |  |  | Refusal label: one command carries more forced calls than owner_force.max_calls_per_command. |
 | `owner_force.reason_unarmed` | `unarmed` |  |  | Refusal label: not the daemon (an in-process hook or `ah-engine check`). |
 | `owner_force.reason_unresolved` | `unresolved` |  |  | Refusal label: the sender of the prompt could not be resolved as the main session or a harness's Primary (an incomplete request environment, or a harness that could not prove the role). |
 | `owner_force.reason_verb` | `verb` |  |  | Refusal label: the verb is not in owner_force.verbs. |
