@@ -111,6 +111,7 @@ fn capacity_word_cfg(cfg: &defaults::V) -> shellwords::Cfg {
                 all: strs(row.get("all")),
                 unless: strs(row.get("unless")),
                 value_opts: strs(row.get("value_opts")),
+                exact: strs(row.get("exact")),
             })
             .collect(),
         git_config_holds: git

@@ -32,17 +32,23 @@ pub struct GitHold {
     pub unless: Vec<String>,
     /// Options consuming a value that must not be mistaken for a flag or action.
     pub value_opts: Vec<String>,
+    /// Long options git spells exactly that are also a proper prefix of a longer option of this row (`--prune` of `--prune-tags`):
+    /// an exact spelling wins over prefix expansion, so it is never read as an abbreviation of the longer one.
+    pub exact: Vec<String>,
 }
 
 impl GitHold {
     /// Git accepts any unambiguous prefix of a long option (`--forc` is `--force`, `--refm=x` is `--refmap=x`). `word` is a long
     /// option, optionally with `=value`; this returns its spelling under each long option of the row (its `any`, `all`, `unless`
     /// and `value_opts` entries) that the option name is a proper prefix of. A prefix two options share is ambiguous: git refuses
-    /// it, and every candidate is returned here, so a refused spelling is held rather than passed. Short options, `--` and an exact
-    /// option name return nothing (the word matches as itself).
+    /// it, and every candidate is returned here, so a refused spelling is held rather than passed. Short options, `--`, an exact
+    /// option name and an option the row lists under `exact` return nothing (the word matches as itself).
     fn expand_long(&self, word: &str) -> Vec<String> {
         let Some(body) = word.strip_prefix("--").filter(|b| !b.is_empty()) else { return Vec::new() };
         let (name, tail) = body.split_once('=').map_or((body, ""), |(n, _)| (n, &word[2 + n.len()..]));
+        if self.exact.iter().any(|e| e.strip_prefix("--") == Some(name)) {
+            return Vec::new();
+        }
         let mut found: Vec<String> = Vec::new();
         for pattern in self.any.iter().chain(&self.all).chain(&self.unless).chain(&self.value_opts) {
             let Some(long) = pattern.strip_prefix("--") else { continue };

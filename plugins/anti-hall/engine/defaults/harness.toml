@@ -517,6 +517,42 @@ value = "session_id"
 doc = "The canonical CLI basename and serving harness name required for a direct check of the caller's mailbox."
 value = "orca"
 
+[harness.coordinator_target_flag]
+doc = "The flag that names the target of a coordinator_allow verb (the Dispatch a worker verb acts on); the verb runs only when that target resolves to the caller's own Run."
+value = "--dispatch"
+
+[harness.coordinator_scoped_flags]
+doc = "The only flags a scoped coordinator_allow command may carry; any other flag (a remote server, a different selector) leaves the target unproven and the verb held."
+value = ["--dispatch", "--json", "--full", "--retry-request"]
+
+[harness.coordinator_scoped_value_flags]
+doc = "The flags of coordinator_scoped_flags that take a value."
+value = ["--dispatch", "--retry-request"]
+
+[harness.coordinator_op_own_run]
+doc = "The read op that answers the Run bound to the calling coordinator (row field coordinator_run_field)."
+value = "run.current"
+
+[harness.coordinator_op_target_run]
+doc = "The read op that answers the Run a target Dispatch belongs to (row field coordinator_run_field)."
+value = "worker.run"
+
+[harness.coordinator_run_field]
+doc = "The row field of the two Run ops that holds the Run id."
+value = "run_id"
+
+[harness.coordinator_from_arg]
+doc = "The arg of the own-Run op that carries the caller's terminal handle."
+value = "from"
+
+[harness.coordinator_target_arg]
+doc = "The arg of the target-Run op that carries the target id."
+value = "id"
+
+[harness.coordinator_probe_timeout_ms]
+doc = "The time bound of one Run lookup of the coordinator ownership check, in ms."
+value = 5000
+
 [harness.mailbox_cli_aliases]
 doc = "Additional CLI basenames subject to the same command guards as own_mailbox_cli. Only the canonical CLI qualifies for the caller's mailbox exception."
 value = ["orca-dev"]

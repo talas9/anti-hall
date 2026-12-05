@@ -771,6 +771,10 @@ P git stash pop
 P git clean -n
 P git reset --soft
 P git fetch --prune
+P git fetch --prune && git log --oneline
+P git -C x fetch --prune
+P git fetch --prune origin && git status
+H git fetch --prune-t && git status
 P git tag --list
 P cargo build
 
