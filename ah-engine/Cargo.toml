@@ -1,6 +1,6 @@
 [package]
 name = "ah-engine"
-version = "0.3.45"
+version = "0.3.46"
 publish = false
 edition.workspace = true
 default-run = "ah-engine"
