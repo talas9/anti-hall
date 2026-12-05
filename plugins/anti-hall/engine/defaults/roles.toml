@@ -193,7 +193,7 @@ min = 1000
 max = 86400000
 
 [owner_force.mints_per_prompt]
-doc = "Forced commands one typed prompt may mint grants for (one prompt, one owner command): the consent is spent at mint, once per agent Bash command however many forced calls it carries (owner_force.max_calls_per_command). A retried mint of the same command while its grants are still unused re-arms them and spends nothing, so a lost hook reply never locks the owner out. Another forced command needs another message from the owner."
+doc = "Forced commands one typed prompt may mint grants for (one prompt, one owner command): the consent is spent at mint, once per agent Bash command however many forced calls it carries (owner_force.max_calls_per_command). A retried mint of the same command while its grants are still unused re-arms them and spends nothing, so a lost hook reply never locks the owner out. Another forced command needs another message from the owner. A forced call the owner lock refuses but `[role] agent_owner_allow` lifts is minted for too (best effort, so a failed command-line role lookup never locks the owner out): minted alone it spends the prompt's one consent even when the command line would have resolved it, and a second forced command from the same message then needs another message."
 value = 1
 min = 1
 max = 100

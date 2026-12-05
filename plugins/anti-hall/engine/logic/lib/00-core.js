@@ -480,7 +480,7 @@ var spawn = {
       if (typeof ah.harness === 'undefined' || ah.harness === null) return null;
       var id = ah.harness.identity(), role = ah.harness.role(), unresolved = role === ah.cfg('harness.role_unresolved');
       if (!unresolved && (id === null || typeof id !== 'object' || Object.keys(id).length === 0)) return null;
-      return { child: role === ah.cfg('harness.role_child'), primary: role !== ah.cfg('harness.role_child') && !unresolved, unresolved: unresolved, ownerAgentLock: ah.harness.ownerAgentLock(), agentOwnerAllow: ah.harness.agentOwnerAllow(), identity: id };
+      return { child: role === ah.cfg('harness.role_child'), primary: role !== ah.cfg('harness.role_child') && !unresolved, unresolved: unresolved, ownerAgentLock: ah.harness.ownerAgentLock(), agentOwnerAllow: ah.harness.agentOwnerAllow(), requireResolvedLookup: ah.harness.requireResolvedLookup(), identity: id };
     } catch (e) { return null; }
   },
   // Whether the caller is positively the Primary: the serving harness's role, else (no harness) the legacy variable is not a child. An unresolved role is not the Primary.
@@ -846,7 +846,7 @@ var roles = {
   // null when the role may run it, else the refusal text.
   refusal: function (role, verb, args) { return roles.judge(role, verb, args).why; },
   // The role check with how it allowed: `why` is the refusal text (null = allowed); `viaAllow` is true only when the owner-verb lock
-  // would have refused the call and `[role] agent_owner_allow` alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist).
+  // would have refused the call and `[role] agent_owner_allow` alone lifted it (mirrors ah-engine roles::allowed_via_owner_allowlist, which has no runtime caller: a test twin).
   judge: function (role, verb, args) {
     var r = roles.row(verb);
     if (r === null) return { why: null, viaAllow: false };
@@ -860,8 +860,9 @@ var roles = {
     // a harness that locks owner-level verbs against agents (Orca, until a non-spoofable Primary proof exists): every hook caller is an agent
     var h = spawn.harness();
     // `[role] agent_owner_allow` lists the "verb arg" owner forms a resolved Primary may still run (every owner argument present must be listed)
+    // the command line needs the harness to prove the Primary (`require_resolved_lookup`, ah-engine roles::agent_owner_allowed): the same condition here
     var allowed = false;
-    if (h !== null && h.primary === true && owner && ownerArgs.length > 0) {
+    if (h !== null && h.primary === true && h.requireResolvedLookup === true && owner && ownerArgs.length > 0) {
       var present = ownerArgs.filter(function (o) { return args.indexOf(o) >= 0; });
       allowed = present.length > 0 && present.every(function (o) { return h.agentOwnerAllow.indexOf(verb + ' ' + o) >= 0; });
     }
