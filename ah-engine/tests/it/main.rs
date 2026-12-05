@@ -22,6 +22,7 @@ mod event_budgets;
 mod funnel_delivery;
 mod fw1_command;
 mod guard_conflicts;
+mod host_env;
 mod install_codex_agents;
 mod invisible_channel;
 mod jev_sweep_host;

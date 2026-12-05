@@ -21,7 +21,7 @@ use ah_engine::dispatch::table;
 use serde_json::Value;
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 /// What the dispatcher reads from stdin.
@@ -524,7 +524,7 @@ fn run_kept(case: &Case, row: &Row, first: &str, second: &str) -> Run {
     } else if row.runnable {
         args.extend(["--fallback-map".into(), map.to_string_lossy().to_string()]);
     }
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(&args)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -948,7 +948,7 @@ fn an_engine_only_advisory_whose_script_fails_on_a_guard_event_allows() {
             "last_assistant_message": "Root cause: `read_window` holds the file twice. Fixed by streaming.",
             "tool_name": "Bash", "tool_input": input,
         });
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"))
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"))
             .args(["check", check])
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())

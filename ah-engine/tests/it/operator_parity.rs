@@ -210,13 +210,13 @@ fn install_reports_a_settings_file_it_cannot_parse_and_writes_nothing() -> R {
     for body in ["{bad", "", "null", "[1]", "5", "\u{feff}{}", "{\"a\":\"\\ud800\"}"] {
         let seed = home_with(Some(body), &[])?;
         let before = snapshot(seed.path())?;
-        let mut cmd = Command::new(BIN);
+        let mut cmd = crate::common::engine_command(BIN);
         cmd.arg("install-statusline");
         let o = run(cmd, seed.path(), seed.path(), &[], "")?;
         assert_eq!(o.code, 0, "{body:?}: {}", o.stderr);
         assert!(o.stdout.contains("statusline installation has been retired"), "{body:?}: {}", o.stdout);
         assert_eq!(before, snapshot(seed.path())?, "{body:?}: retired installer writes nothing");
-        let mut cmd = Command::new(BIN);
+        let mut cmd = crate::common::engine_command(BIN);
         cmd.arg("uninstall-statusline");
         let o = run(cmd, seed.path(), seed.path(), &[], "")?;
         assert_eq!(o.code, 1, "{body:?} uninstall: {}", o.stderr);
@@ -226,7 +226,7 @@ fn install_reports_a_settings_file_it_cannot_parse_and_writes_nothing() -> R {
     // an unreadable base or backup file falls through to the next strategy, as the script does
     let seed = home_with(Some("{\"statusLine\":{\"type\":\"command\",\"command\":\"x\"}}"), &[(".anti-hall/base-statusline.json", "{bad")])?;
     fs::write(seed.path().join(".claude/settings.json.bak-antihall"), "{bad")?;
-    let mut cmd = Command::new(BIN);
+    let mut cmd = crate::common::engine_command(BIN);
     cmd.arg("uninstall-statusline");
     let o = run(cmd, seed.path(), seed.path(), &[], "")?;
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
@@ -245,7 +245,7 @@ fn the_installers_keep_the_mode_and_the_link_of_the_settings_file() -> R {
     let link = h.path().join(".claude/settings.json");
     fs::remove_file(&link)?;
     std::os::unix::fs::symlink(&real, &link)?;
-    let mut cmd = Command::new(BIN);
+    let mut cmd = crate::common::engine_command(BIN);
     cmd.arg("install-statusline");
     let o = run(cmd, h.path(), h.path(), &[], "")?;
     assert_eq!(o.code, 0, "{}", o.stderr);
@@ -284,7 +284,7 @@ fn settings_and_defect_runs_never_start_node() -> R {
 }
 
 fn engine_shadowed(home: &Path, cwd: &Path, node: Option<&Path>, extra: &[(&str, &Path)], args: &[&str]) -> R<Out> {
-    let mut c = Command::new(BIN);
+    let mut c = crate::common::engine_command(BIN);
     c.args(args)
         .env_clear()
         .env("PATH", std::env::var("PATH")?)
@@ -339,7 +339,7 @@ fn trust_commands_refuse_instead_of_deferring_on_unclassifiable_input() -> R {
     repo(&r)?;
     write(&r, ".anti-hall/command-allow.json", r#"{"patterns":["^ls$","\ud800"]}"#)?;
     let go = |dir: &Path, args: &[&str]| -> R<Out> {
-        let mut e = Command::new(BIN);
+        let mut e = crate::common::engine_command(BIN);
         e.arg("settings").args(args);
         run(e, home.path(), dir, &[], "")
     };
@@ -380,7 +380,7 @@ fn statusline_with_a_cut_base_command_still_exits_clean_under_a_short_deadline()
     fs::create_dir_all(home.path().join("tmp"))?;
     copy_dir(seed.path(), home.path())?;
     let cwd = Scratch::new("slcut-cwd")?;
-    let mut e = Command::new(BIN);
+    let mut e = crate::common::engine_command(BIN);
     e.arg("statusline");
     let o = run(e, home.path(), cwd.path(), &[("AH_ENGINE_STATUSLINE_DEADLINE_MS", "700")], "{}")?;
     // the timing proof is the unit test in ops/statusline/util.rs (a wall-clock bound here would flake under load)

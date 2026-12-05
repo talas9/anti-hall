@@ -29,7 +29,7 @@ fn verdict_on(dir: &Path, home: &Path, cwd: &Path, command: &str, codex: bool) -
         payload["turn_id"] = json!("t1");
         payload["model"] = json!("gpt-5");
     }
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(["check", "command"])
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())

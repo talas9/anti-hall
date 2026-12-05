@@ -97,7 +97,7 @@ min = 1
 unit = "ms"
 
 [hostproc.read_ms]
-doc = "The least time to wait for a finished command's output after it exits; it may also use what is left of the command's timeout. Output that never arrives fails the command (never an empty listing)."
+doc = "Retired, no longer read: a finished command's output is now collected by the shared bounded runner within the request deadline. Kept only because the pristine schema requires it."
 value = 1000
 min = 1
 unit = "ms"

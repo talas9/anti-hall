@@ -81,7 +81,7 @@ pub(crate) fn spawn_input(home: &Path, tu: &str, input: serde_json::Value) -> (i
     if !tu.is_empty() {
         payload["tool_use_id"] = json!(tu);
     }
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.arg("check")
         .arg("swarm-guard")
         .env_clear()

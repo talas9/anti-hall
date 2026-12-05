@@ -343,7 +343,7 @@ fn an_orca_child_self_only_guard_uses_its_mapped_mesh_digest() {
 fn run(argv: &[&str], extra: &[(&str, &str)], stdin: &str) -> (i32, String, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("roles-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("home")).unwrap();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     c.args(argv)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -569,7 +569,7 @@ fn settings_tunables_lists_every_shipped_default_key() {
     std::fs::remove_dir_all(&dir).ok(); // this test owns the directory: start from a fresh one, never a PID-reused leftover
     std::fs::create_dir_all(dir.join("home")).unwrap();
     let go = |a: &[&str]| {
-        let o = Command::new(bin)
+        let o = crate::common::engine_command(bin)
             .args(a)
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())

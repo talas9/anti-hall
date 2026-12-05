@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -76,7 +76,7 @@ fn ask(noul: f64, model_reply: &str, extra: &[(&str, &str)]) -> Run {
     let reply = home.join("reply.txt");
     std::fs::write(&reply, json!({"type": "result", "is_error": false, "result": model_reply}).to_string()).unwrap();
     let port = jev_server(json!({"decision": {"noul": noul}}));
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut cmd = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     cmd.args(["jev", "ask", "--json"])
         .env_clear()
         .env("PATH", format!("{}:{}", home.join("bin").display(), std::env::var("PATH").unwrap_or_default()))
@@ -199,7 +199,7 @@ fn triage_with_the_cascade_backend_rejudges_a_label_jev_was_unsure_of() {
     std::fs::write(&reply, json!({"type": "result", "is_error": false, "result": r#"{"answer":"blocker","confidence":0.97}"#}).to_string()).unwrap();
     // kind: Jev is unsure (0.5 < 0.85); urgency: confident normal (noul 0.01 -> false at 0.98)
     let port = jev_server(json!({"kind": {"choice": "fyi", "confidence": 0.5}, "urgency": {"noul": 0.01}}));
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+    let mut cmd = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
     cmd.args(["jev", "triage"])
         .env_clear()
         .env("PATH", format!("{}:{}", home.join("bin").display(), std::env::var("PATH").unwrap_or_default()))

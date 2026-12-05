@@ -13,7 +13,7 @@
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const MARKER: &str = "Reply too long:";
 
@@ -107,7 +107,7 @@ impl Rig {
 
     /// One Stop through `hook --event Stop --host <host>`, the switch on or off: (exit code, stdout, stderr).
     fn run(&self, host: &str, payload: &Value, on: bool) -> (i32, String, String) {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ah-engine"));
+        let mut c = crate::common::engine_command(env!("CARGO_BIN_EXE_ah-engine"));
         c.args(["hook", "--event", "Stop", "--host", host])
             .env_clear()
             .env("AH_ENGINE_PLUGIN_ROOT", &self.plugin)

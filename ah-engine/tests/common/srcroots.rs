@@ -79,3 +79,15 @@ pub fn walk_roots<T>(out: &mut Vec<T>, floor: usize, mut walker: impl FnMut(&Pat
     }
     assert!(out.len() >= floor, "a source walk found only {} entries (floor {floor}) under {:?}", out.len(), source_roots());
 }
+
+/// Every `.rs` file under `dir`, recursively.
+pub fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            collect_rs_files(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+}

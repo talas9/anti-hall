@@ -7731,7 +7731,8 @@ fn ledger_rows(e: &Env) -> Vec<Value> {
 fn n1235_a_refused_snooze_leaves_a_refused_note_in_the_ledger() {
     let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
     let (h, n, child, mut st) = rt_open_nudge("n1235-ledger");
-    let e = rt_tick(&h, &child, &mut st, n + 47 * MIN, 3);
+    let mut e = rt_tick(&h, &child, &mut st, n + 47 * MIN, 3);
+    e.now_ms = n + 48 * MIN + 1; // the verb appended after the tick sampled its clock
     answer_snooze_reason(&e, 30, "still working on it");
     rt_tick(&h, &child, &mut st, n + 48 * MIN, 4);
     assert_eq!(st.nudges.get("abc").expect("open").snoozes, 0, "no progress: refused");
@@ -7777,6 +7778,13 @@ fn n1235_an_answer_for_a_replaced_nudge_is_counted_and_the_parent_is_told() {
     assert_eq!(crate::metrics::bumped_on_this_thread("agent_nudge_answer_dropped", &[]), 1, "the dropped answer is counted");
     assert!(queue(&h, "parent").iter().any(|r| r["text"].as_str().is_some_and(|t| t.contains("was not applied"))), "the parent is told");
     assert!(st.nudges.get("abc").expect("open").answer_class.is_empty(), "nothing was applied");
+    let nudge = st.nudges.get_mut("abc").unwrap();
+    nudge.parent = "another-parent".into();
+    let row = json!({"ts": e.now_ms, "child": "abc", "answer": "stop", "session": "parent", "nudge_at": nudge.sent_at});
+    sinks::append(&path, &row).unwrap();
+    rt_tick(&h, &child, &mut st, n + 49 * MIN, 5);
+    assert!(queue(&h, "parent").iter().any(|r| r["text"].as_str().is_some_and(|t| t.contains("belongs to another session"))));
+    assert!(st.nudges.get("abc").expect("open").answer_class.is_empty());
 }
 
 /// #1235 P2-1: the owner notice after the last allowed snooze can fire: the shipped `snoozes_escalate` is not above `snooze_max`, and
@@ -7786,7 +7794,26 @@ fn n1235_the_snooze_owner_notice_fires_when_the_second_hold_runs_out() {
     let _g = NUDGE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
     let budget = defaults::raw("agent_nudge.budget").get("snooze_max").and_then(V::as_integer).unwrap() as u64;
     assert!(lim_n("snoozes_escalate") <= budget, "the notice must be reachable under the shipped cap");
-    let (h, n, child, mut st) = rt_open_nudge("n1235-escalate");
+    snooze_until_notice("n1235-escalate");
+    // The overlay is process-wide. Exercise the uncapped configuration in a separate process.
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "agents::tests::n1235_uncapped_snooze_notice_fixture"])
+        .output()
+        .unwrap();
+    assert!(run.status.success() && String::from_utf8_lossy(&run.stdout).contains("1 passed"), "{run:?}");
+}
+
+#[test]
+#[ignore = "runs in isolation from the owner-notice test"]
+fn n1235_uncapped_snooze_notice_fixture() {
+    let mut budget = defaults::raw("agent_nudge.budget").to_json();
+    budget["snooze_max"] = json!(0);
+    defaults::set_overlay(&[("agent_nudge.budget", budget)]);
+    snooze_until_notice("n1235-uncapped");
+}
+
+fn snooze_until_notice(tag: &str) {
+    let (h, n, child, mut st) = rt_open_nudge(tag);
     let mut t = n + 46 * MIN;
     let mut e = rt_tick(&h, &child, &mut st, t, 10);
     for i in 0..lim_n("snoozes_escalate") {

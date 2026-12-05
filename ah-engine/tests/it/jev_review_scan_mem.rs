@@ -6,7 +6,7 @@ use crate::common::TempDir;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ah-engine");
 
@@ -44,7 +44,7 @@ fn home_with_rows(dir: &Path, rows: usize) {
 /// Peak resident bytes of one `jev-setup review-due` run in `home` (wait4 on that one child, so other tests' children do not
 /// count), and its stdout.
 fn review_due_peak(home: &Path) -> (u64, String) {
-    let child = Command::new(BIN)
+    let child = crate::common::engine_command(BIN)
         .args(["jev-setup", "review-due"])
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap())
