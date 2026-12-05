@@ -315,10 +315,10 @@ fn parse_launch(buf: &[u8], env_names: &[String]) -> Option<Launch> {
     // exec-path padding and shifts the parse by one, so the first environment entry would be taken for an argument; scanning the
     // arguments too keeps a shifted entry visible (a real argument shaped `NAME=value` with a denied name only refuses)
     for e in argv.iter().map(String::as_bytes).chain(parts.filter(|e| !e.is_empty())) {
-        if let Some(n) = env_names.iter().find(|n| env_name_matches(n, e)) {
-            if !env_present.contains(n) {
-                env_present.push(n.clone());
-            }
+        if let Some(n) = env_names.iter().find(|n| env_name_matches(n, e))
+            && !env_present.contains(n)
+        {
+            env_present.push(n.clone());
         }
     }
     Some(Launch { exec, argv, env_present })
