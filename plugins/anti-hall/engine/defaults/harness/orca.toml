@@ -76,6 +76,10 @@ proof_sid_env = "ORCA_AGENT_SESSION_ID"
 proven_primary_verbs = ["devswarm archive", "workspace archive", "workspace unarchive"]
 # The session must be LIVE (`agent list --help`, 1.4.291: states working, blocked, waiting, done): a finished chat has no caller, so a
 # provider carrying its id was spawned by something else (P1-1). LIVE 2026-12-05: a chat mid tool call lists as working.
+# The proven chain's host must be a host process Orca itself reports (P1-1c, LIVE 1.4.291 read-only): `terminal-daemon status --json`
+# result.daemon.pid (the headless agent host, 2116 live) or `status --json` result.app.pid (the app, 1320 live). A copy of the signed
+# host binary launched beside it, with any script, is never that pid.
+proof_host_pid = [{ op = "proof.daemon", field = "pid" }, { op = "proof.app", field = "pid" }]
 proof_root = { session_op = "agent.list", session_field = "session_id", worktree_field = "worktree_id", root_op = "proof.root", root_field = "isMainWorktree", state_field = "state", live_states = ["working", "blocked", "waiting"] }
 # Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
 # The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
@@ -174,6 +178,18 @@ target = "{id}"
 argv = ["worktree", "show", "--worktree", "{id}", "--json"]
 timeout_ms = 5000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.worktree" }
+
+[ops."proof.daemon"]
+# The lineage Primary proof's host binding (daemon, known-location CLI, read only): the agent host pid Orca reports.
+argv = ["terminal-daemon", "status", "--json"]
+timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.daemon" }
+
+[ops."proof.app"]
+# The same for the app's own pid.
+argv = ["status", "--json"]
+timeout_ms = 5000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", rows = "result.app" }
 
 [ops."workspace.create"]
 argv = ["worktree", "create", "--name", "{name}", "--repo", "{repo?}", "--agent", "{agent?}", "--surface", "{surface?}", "--base-branch", "{base?}", "--branch", "{branch?}", "--parent-worktree", "{parent?}", "--comment", "{comment?}", "--json"]

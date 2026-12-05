@@ -519,3 +519,22 @@ fn a_host_launched_with_another_script_or_a_code_loading_option_never_proves() {
     bad.proof_chain.as_mut().unwrap().host_argv[0].script_like = Some("(".into());
     assert_eq!(prove(&primary(), 70000, &bad), Err(Refusal::HostArgv), "an invalid pattern matches nothing");
 }
+
+/// P1-1(c): the host is bound to a pid the host app reports; a failing op is skipped, nothing configured or nothing matching fails.
+#[test]
+fn the_host_is_one_the_app_reports() {
+    use crate::harness::schema::ProofHostPid;
+    let cfg = vec![ProofHostPid { op: "daemon".into(), field: "pid".into() }, ProofHostPid { op: "app".into(), field: "pid".into() }];
+    let rows = |op: &str, _: Option<&str>| -> Option<Vec<serde_json::Value>> {
+        match op {
+            "daemon" => Some(vec![serde_json::json!({ "pid": 2116 })]),
+            "app" => None,
+            _ => None,
+        }
+    };
+    assert!(host_bound(&cfg, 2116, &rows));
+    assert!(!host_bound(&cfg, 2117, &rows), "another pid");
+    assert!(!host_bound(&[], 2116, &rows), "nothing configured");
+    let text = |_: &str, _: Option<&str>| Some(vec![serde_json::json!({ "pid": "2116" })]);
+    assert!(!host_bound(&cfg, 2116, &text), "a non-numeric pid");
+}

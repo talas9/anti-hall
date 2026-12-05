@@ -1264,6 +1264,9 @@ fn the_proof_root_check_runs_through_the_shipped_orca_ops() {
                 ["worktree", "show", "--worktree", id, "--json"] if *id == MAIN || *id == WS => json!({"id": "y", "ok": true, "result": {"worktree": {
                     "id": id, "path": "/p", "isMainWorktree": *id == MAIN, "parentWorktreeId": null
                 }}}),
+                // `terminal-daemon status --json` / `status --json`, Orca 1.4.291, 2026-12-05 (trimmed)
+                ["terminal-daemon", "status", "--json"] => json!({"id": "z", "ok": true, "result": {"severed": null, "daemon": {"verdict": "live", "pid": 2116, "detail": "it answered its health check"}}}),
+                ["status", "--json"] => json!({"id": "local-status", "ok": true, "result": {"target": {"kind": "local"}, "app": {"running": true, "pid": 1320}}}),
                 _ => json!({"ok": false, "error": {"code": "not_found", "message": "no such worktree"}}),
             };
             let ok = stdout["ok"] == true;
@@ -1286,6 +1289,11 @@ fn the_proof_root_check_runs_through_the_shipped_orca_ops() {
     assert!(!root_holds(&root, "b30b2f79-deca-448f-bad4-1888d9a69bdc", &rows), "a workspace chat");
     assert!(!root_holds(&root, "58f81627-0000-4000-8000-000000000000", &rows), "a folder chat (no checkout)");
     assert!(!root_holds(&root, "no-such-session", &rows));
+    // P1-1(c): the host binding through the shipped ops: the agent host and the app Orca reports bind, any other pid does not
+    let pids = &orca.file.role.proof_host_pid;
+    assert!(ah_engine::harness::lineage::host_bound(pids, 2116, &rows), "the headless agent host");
+    assert!(ah_engine::harness::lineage::host_bound(pids, 1320, &rows), "the app");
+    assert!(!ah_engine::harness::lineage::host_bound(pids, 4242, &rows), "a host launched beside them");
     // P1-1(a): the shipped live states and the mapped state field: a finished main-checkout chat never proves
     assert_eq!(root.state_field, "state");
     assert_eq!(root.live_states, ["working", "blocked", "waiting"]);

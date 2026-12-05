@@ -402,5 +402,14 @@ pub fn root_check(root: &super::schema::ProofRoot, session: &str, rows: &Rows<'_
     if main == Some(true) { Ok(()) } else { Err(RootFail::NotMain) }
 }
 
+/// Whether `host` is a host process the host app itself reports (`[role] proof_host_pid`: each op's first row names a pid in its
+/// field). A process launched beside the real host (a copy of its signed binary, another script) is never the one the app reports.
+/// Any op that fails is skipped; none matching (or none configured) is false.
+pub fn host_bound(pids: &[super::schema::ProofHostPid], host: u32, rows: &Rows<'_>) -> bool {
+    pids.iter().any(|p| {
+        rows(&p.op, None).and_then(|r| r.into_iter().next()).and_then(|r| r.get(&p.field).and_then(serde_json::Value::as_u64)) == Some(u64::from(host))
+    })
+}
+
 #[cfg(test)]
 mod tests;

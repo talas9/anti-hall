@@ -221,6 +221,10 @@ pub struct Role {
     /// How the daemon maps a proven session to its checkout and checks it is the main one.
     #[serde(default)]
     pub proof_root: Option<ProofRoot>,
+    /// Where the host app reports its OWN host processes (each a read op and the pid field of its first row): the proven chain's host
+    /// must be one of them. Empty = no host is bound, nothing proves.
+    #[serde(default)]
+    pub proof_host_pid: Vec<ProofHostPid>,
     /// Request variables excluded as direct identity sources. A denied source uses its declared lookup fallback.
     /// Lookup ops receive only the engine lookup environment, independent of this list.
     #[serde(default)]
@@ -325,6 +329,16 @@ pub struct ProofRoot {
     /// finished session has no caller, so a process carrying its id was not spawned for it.
     #[serde(default)]
     pub live_states: Vec<String>,
+}
+
+/// One read op the host app answers with a pid of its own host process (`[role] proof_host_pid`).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProofHostPid {
+    /// The read op (no target).
+    pub op: String,
+    /// The numeric pid field of its first row.
+    pub field: String,
 }
 
 /// Root worktree lookup used by a lineage proof.

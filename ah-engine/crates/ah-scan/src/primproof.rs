@@ -37,6 +37,8 @@ pub enum Why {
     Root(RootFail),
     /// The session is bound to another provider process that is still alive.
     Bound,
+    /// The chain's host is not a host process the host app reports (`[role] proof_host_pid`), or the app could not say.
+    HostPid,
 }
 
 impl Why {
@@ -48,6 +50,7 @@ impl Why {
             Why::NoPeer => "no_peer",
             Why::Root(r) => r.label(),
             Why::Bound => "bound_elsewhere",
+            Why::HostPid => "host_pid",
         }
     }
 }
@@ -106,6 +109,9 @@ pub fn answer_with(
     let proof = lineage::prove(view, peer, &h.file.role).map_err(Why::Proof)?;
     let root = h.file.role.proof_root.as_ref().ok_or(Why::Proof(Refusal::Inactive))?;
     lineage::root_check(root, &proof.session, &|op, id| rows(h, op, id)).map_err(Why::Root)?;
+    if !lineage::host_bound(&h.file.role.proof_host_pid, proof.chain.host.0, &|op, id| rows(h, op, id)) {
+        return Err(Why::HostPid);
+    }
     // the sender is the same process at the end as at the start (it waits for this answer; a changed generation is a reused pid)
     if view.hop(peer).map(|h| h.start) != Some(before.start) {
         return Err(Why::Proof(Refusal::Reused));
@@ -234,6 +240,8 @@ mod tests {
                 serde_json::json!({"session_id": "done", "worktree_id": "r::/main", "state": "done"}),
             ]),
             ("proof.root", Some(id)) => Some(vec![serde_json::json!({ "isMainWorktree": id == "r::/main" })]),
+            ("proof.daemon", None) => Some(vec![serde_json::json!({ "verdict": "live", "pid": 10 })]),
+            ("proof.app", None) => Some(vec![serde_json::json!({ "running": true, "pid": 3 })]),
             _ => None,
         }
     }
@@ -257,6 +265,14 @@ mod tests {
         done.0.insert(61, (60, 61, Some(CLAUDE), None));
         done.0.insert(96, (61, 96, None, None));
         assert_eq!(answer_with(Some(96), "orca", &reg, &done, &rows, &mut book, &alive).unwrap_err(), Why::Root(RootFail::NotLive));
+        // P1-1(c): a host the app does not report (a fake host launched beside the real one, here the real one is 11), or no answer
+        let other = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| match op {
+            "proof.daemon" => Some(vec![serde_json::json!({ "pid": 11 })]),
+            _ => rows(h, op, id),
+        };
+        assert_eq!(answer_with(Some(90), "orca", &reg, &t, &other, &mut book, &alive).unwrap_err(), Why::HostPid);
+        let silent = |h: &ah_harness::harness::Harness, op: &str, id: Option<&str>| if op.starts_with("proof.d") { None } else { rows(h, op, id) };
+        assert_eq!(answer_with(Some(90), "orca", &reg, &t, &silent, &mut book, &alive).unwrap_err(), Why::HostPid, "the app could not say");
         assert_eq!(answer_with(None, "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::NoPeer);
         assert_eq!(answer_with(Some(1), "orca", &reg, &t, &rows, &mut book, &alive).unwrap_err(), Why::NoPeer);
         assert_eq!(answer_with(Some(90), "devswarm", &reg, &t, &rows, &mut book, &alive).unwrap_err().label(), "inactive");
