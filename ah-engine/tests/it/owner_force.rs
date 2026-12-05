@@ -436,7 +436,7 @@ fn only_a_resolved_primary_or_main_session_prompt_is_consent() {
     assert_eq!(roles::consent_refusal_for(&ws, &RequestHarness::default()), Some("owner_force.reason_child"), "a DevSwarm workspace child");
     let declared = RequestEnv::from_pairs([("HOME", "/nonexistent"), ("ANTIHALL_ROLE", "subagent")]);
     assert_eq!(roles::consent_refusal_for(&declared, &RequestHarness::default()), Some("owner_force.reason_not_primary"));
-    assert_eq!(roles::consent_refusal(&RequestEnv::incomplete()), Some("owner_force.reason_unresolved"), "an incomplete request environment");
+    assert_eq!(roles::consent_refusal(&RequestEnv::incomplete(), None), Some("owner_force.reason_unresolved"), "an incomplete request environment");
     // the payload side: the event it names and a subagent marker
     let p = |extra: Value| {
         let mut v = json!({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "go"});

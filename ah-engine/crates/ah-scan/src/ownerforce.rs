@@ -320,7 +320,7 @@ pub fn consent_refusal(event: &str, env: &crate::reqenv::RequestEnv, p: &serde_j
     if crate::checks::spawnctx::subagent_by_payload(p) {
         return Some("owner_force.reason_subagent");
     }
-    crate::roles::consent_refusal(env)
+    crate::roles::consent_refusal(env, p.get("cwd").and_then(serde_json::Value::as_str))
 }
 
 /// The daemon's consent path for one prompt event: refused with its counted reason, or recorded ([`record_prompt`]).

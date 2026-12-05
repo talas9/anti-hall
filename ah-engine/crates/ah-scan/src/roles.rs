@@ -7,7 +7,7 @@
 //! declare a narrower role in `ANTIHALL_ROLE`; it can never widen what the environment allows.
 use crate::defaults::{self, V};
 use crate::reqenv::RequestEnv;
-use ah_harness::harness::detect::{RequestHarness, for_request_current, for_request_current_cli};
+use ah_harness::harness::detect::{RequestHarness, for_request_current, for_request_current_cli, for_request_current_in};
 
 /// One verb's row of the matrix.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,15 +78,19 @@ fn own_id(env: &RequestEnv, h: &RequestHarness) -> String {
     }
 }
 
-/// Owner force: why a prompt delivered with the daemon request environment `env` (its sender named, see [`resolve`]) is not the
-/// owner's consent, as the label key of the refusal; `None` when the caller is the main session or a harness's Primary, the same
-/// resolution the command-line gate makes. A workspace child, a harness child, an unresolved caller, an incomplete environment and a
-/// declared role narrower than an owner role never give consent.
-pub fn consent_refusal(env: &RequestEnv) -> Option<&'static str> {
+/// Owner force: why a prompt delivered with the daemon request environment `env` (its sender named, see [`resolve`]) from the
+/// session directory `cwd` (the payload's) is not the owner's consent, as the label key of the refusal; `None` when the caller is the
+/// main session or a harness's Primary, the same resolution the command-line gate makes (which runs its lookups in the caller's own
+/// directory: a lookup such as Orca's `worktree current` answers for the directory it runs in, so the daemon runs it in the
+/// session's). A workspace child, a harness child, an unresolved caller, an incomplete environment and a declared role narrower than
+/// an owner role never give consent.
+pub fn consent_refusal(env: &RequestEnv, cwd: Option<&str>) -> Option<&'static str> {
     if env.is_incomplete() {
         return Some("owner_force.reason_unresolved");
     }
-    consent_refusal_for(env, &resolve(env))
+    let mut map = env.to_map();
+    map.insert(defaults::text("request_env.peer_pid_key").to_string(), env.peer_pid().unwrap_or(0).to_string());
+    consent_refusal_for(env, &for_request_current_in(&map, cwd.filter(|c| !c.is_empty())))
 }
 
 /// [`consent_refusal`] for an already resolved harness (the pure core; tests drive it with a scripted lookup).
