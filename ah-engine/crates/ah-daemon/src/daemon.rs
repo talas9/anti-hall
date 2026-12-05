@@ -1241,8 +1241,7 @@ fn owner_consent(meta: &crate::dispatch::native::Meta, p: &serde_json::Value) {
         crate::metrics::bump("owner_force_refused", &[("reason", defaults::text("owner_force.reason_notice_turn"))]);
         return;
     }
-    let env = meta.env.clone().with_peer_pid(Some(REQUEST_PEER.with(std::cell::Cell::get).unwrap_or(0)));
-    crate::ownerforce::record_consent(&meta.event, &env, p, session, prompt);
+    crate::ownerforce::record_consent(&meta.event, &meta.env, p, session, prompt);
 }
 
 /// Owner force: log why the mailbox notice of a grant could not be posted (the engine log line of the grant is already written).
@@ -1285,12 +1284,16 @@ fn owner_force_notice(cwd: &str, body: &str) {
 fn dispatch(body: &str, sh: &Shared, cfg: &Config) -> Reply {
     let started = Instant::now();
     let (meta, raw) = body.split_once('\n').unwrap_or((body, ""));
-    let (Ok(meta), Ok(p)) = (serde_json::from_str::<crate::dispatch::native::Meta>(meta), serde_json::from_str::<serde_json::Value>(raw)) else {
+    let (Ok(mut meta), Ok(p)) = (serde_json::from_str::<crate::dispatch::native::Meta>(meta), serde_json::from_str::<serde_json::Value>(raw)) else {
         sh.stats.errors.fetch_add(1, SeqCst);
         sh.telemetry.with_metrics(|m| m.inc("errors", &[]));
         sh.telemetry.fallback("malformed", "");
         return Reply::Err(defaults::text("msg.reply_malformed").into());
     };
+    // the sender is the socket peer, never anything the request says; 0 = the socket did not name it, so an ancestry walk must not
+    // start at the daemon itself (it fails safe: the sender counts as an agent, no reader key). Every later read of `meta.env`
+    // (the checks, the recorders that run after the reply, the owner-force consent) sees it.
+    meta.env = meta.env.with_peer_pid(Some(REQUEST_PEER.with(std::cell::Cell::get).unwrap_or(0)));
     if let Some(root) = meta.root.as_deref() {
         sh.config.offer_root(root);
     }
@@ -3606,6 +3609,40 @@ mod tests {
                 assert_eq!((blocked_v, blocked_d), (i == 0, i == 0), "round {round}, client {i}: {git}");
             }
         }
+    }
+
+    /// #1241: a dispatch (`D`) request reaches its checks with the socket peer as the sender, like a `V` request does, so every
+    /// ancestry walk (the agent test, the reader nonce) starts at the hook client and never at the daemon. A socket that names no
+    /// peer answers 0, never nothing (an absent key would make the walk start at the daemon itself).
+    #[test]
+    fn a_dispatch_request_carries_the_socket_peer_to_its_checks() {
+        let sh = shared();
+        let meta = crate::dispatch::native::Meta {
+            host: "claude".into(),
+            event: "Stop".into(),
+            tool: None,
+            root: None,
+            env: crate::reqenv::RequestEnv::from_pairs([("HOME", "/nonexistent")]),
+            only: Some(vec!["claim-evidence-guard".into()]),
+            plan: vec![],
+            cfg: String::new(),
+            payload_sha1: None,
+            deadline_ms: None,
+            load_permille: None,
+            notice: None,
+        };
+        let key = defaults::text("request_env.peer_pid_key");
+        for (round, (peer, want)) in [(Some(4242), 4242), (None, 0)].into_iter().enumerate() {
+            let payload = format!(r#"{{"session_id":"s-1241-{round}","cwd":"/","hook_event_name":"Stop","last_assistant_message":"hi"}}"#);
+            let d = format!("D 0.1.0\n{}\n{payload}", serde_json::to_string(&meta).unwrap());
+            crate::script::set_call_env(&crate::reqenv::RequestEnv::incomplete());
+            REQUEST_PEER.with(|c| c.set(peer));
+            let _ = handle_request(d.as_bytes(), &sh);
+            let seen = crate::script::call_env();
+            assert_eq!(seen.peer_pid(), Some(want), "peer {peer:?}: the checks' request names its sender");
+            assert_eq!(crate::checks::git::util::Settings::from_env(&seen).env.get(key).map(String::as_str), Some(want.to_string().as_str()));
+        }
+        REQUEST_PEER.with(|c| c.set(None));
     }
 
     /// B1: a check cut at the hard deadline answers by its failure policy (here its guard-down notice). Its answer is counted lost once,

@@ -1143,6 +1143,23 @@ pub fn reader_nonce(home: &Path) -> Option<String> {
     reader_nonce_from(home, i64::from(std::process::id()))
 }
 
+/// Where a reader-nonce walk starts for a call carrying `env`: the request's sender when the daemon named it
+/// (`request_env.peer_pid_key`), this process when the key is absent (the command line and a one-shot `check` run in the caller's
+/// own process), and `None` when the key is there but names no process (0 or unparsable: the socket did not say, so the walk must
+/// not fall back to the daemon itself).
+pub fn walk_start(env: &Env) -> Option<i64> {
+    match env.get(defaults::text("request_env.peer_pid_key")) {
+        None => Some(i64::from(std::process::id())),
+        Some(v) => v.parse::<i64>().ok().filter(|p| *p > 0),
+    }
+}
+
+/// [`reader_nonce`] for a call carrying `env`, walked from [`walk_start`]: the sender's nonce for a daemon request, `None` (no
+/// reader identity) when the sender is unknown.
+pub fn reader_nonce_in(home: &Path, env: &Env) -> Option<String> {
+    reader_nonce_from(home, walk_start(env)?)
+}
+
 /// [`reader_nonce`] starting at `start` instead of this process: the daemon starts at the hook client that sent the request
 /// (its peer on the socket), which is where the Node hook would have started, one process below the host.
 pub fn reader_nonce_from(home: &Path, start: i64) -> Option<String> {
@@ -1216,6 +1233,22 @@ pub mod fifo_kit {
 mod tests {
     use super::fifo_kit::*;
     use super::*;
+
+    /// #1241: a call that carries the sender's pid walks from it, a call that carries a key naming no process (0, junk) has no
+    /// start and so no reader identity (never the daemon itself), and only a call with no key at all (the command line) walks from
+    /// its own process.
+    #[test]
+    fn the_reader_walk_starts_at_the_sender_never_at_the_daemon() {
+        defaults::init().unwrap();
+        let key = defaults::text("request_env.peer_pid_key");
+        let env = |v: Option<&str>| -> Env { v.map(|v| (key.to_string(), v.to_string())).into_iter().collect() };
+        assert_eq!(walk_start(&env(Some("4242"))), Some(4242));
+        for bad in ["0", "-3", "x", ""] {
+            assert_eq!(walk_start(&env(Some(bad))), None, "{bad:?} names no process");
+            assert_eq!(reader_nonce_in(Path::new("/nonexistent"), &env(Some(bad))), None, "{bad:?}: no reader identity");
+        }
+        assert_eq!(walk_start(&env(None)), Some(i64::from(std::process::id())), "the command line walks from itself");
+    }
 
     /// `main` only on positive evidence: an Orca caller whose role lookup cannot answer is neither Primary nor child, and DevSwarm /
     /// no-harness callers keep exactly `!child` as their Primary answer (the DevSwarm parity of every site that asks).

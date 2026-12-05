@@ -151,11 +151,14 @@ pub(crate) fn open_reader_creating(inv: &Inv, repo_key: &str) -> R<MeshReader> {
     }
 }
 
-/// The reader nonce of this process, derived once (it walks the process table): the tick reads it and the background
-/// verifier is handed the same value.
-pub fn reader_nonce_cached(home: &Path) -> Option<String> {
+/// The reader nonce of the caller of `inv`: a daemon request's sender (its walk differs per request, so it is never cached), else
+/// this process, derived once (it walks the process table): the tick reads it and the background verifier is handed the same value.
+pub fn reader_nonce_cached(inv: &Inv) -> Option<String> {
+    if inv.env.contains_key(defaults::text("request_env.peer_pid_key")) {
+        return ident::reader_nonce_in(&inv.home, &inv.env);
+    }
     static NONCE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    NONCE.get_or_init(|| ident::reader_nonce(home)).clone()
+    NONCE.get_or_init(|| ident::reader_nonce(&inv.home)).clone()
 }
 
 /// The project's open reader and its registry rows, as `resolveWorkspaceStoreForRead` settles them for a read of `id`.
@@ -338,7 +341,7 @@ pub(crate) fn open_partition(inv: &Inv, id: &str, desc: &OVal) -> R<Opened> {
 
 /// `positions()`: the floor rows, then this reader's own rows when it is a declared reader: `(store base, nd base)`.
 pub(crate) fn read_bases(inv: &Inv, reader: &MeshReader, id: &str, cursor_file: Option<&str>) -> R<(f64, f64)> {
-    let me = crate::meshw::cursors::reader_key(reader_nonce_cached(&inv.home).as_deref());
+    let me = crate::meshw::cursors::reader_key(reader_nonce_cached(inv).as_deref());
     union::read_bases(reader, &inv.home, id, cursor_file, me.as_deref())
 }
 
@@ -546,7 +549,7 @@ pub(crate) fn count_mail(inv: &Inv, id: &str, desc: &OVal, limit: usize) -> R<Co
         }
         PartitionOpen::Unavailable { why, store_key, repo_key } => (None, store_key, repo_key, Some(why)),
     };
-    let me = crate::meshw::cursors::reader_key(reader_nonce_cached(&inv.home).as_deref());
+    let me = crate::meshw::cursors::reader_key(reader_nonce_cached(inv).as_deref());
     // the union at the reader's bases; a store read that fails is the store side unknown (`store-read-error`), counted without it
     let mut counted = None;
     // devswarm.noiseProvenance of this request (GH #429), not of the process that serves it
