@@ -3839,7 +3839,7 @@ doc = "Settings prefix whose values the agent-scan digests depend on: a change o
 value = "agent_scan."
 |AH-END
 |AH-ENTRY-0
-transcript_protect.toml	20690	6d9c25c1f1f25bd32cb7a4cbc5e338cb69856a215e3688ff5b2bf22d5432a243
+transcript_protect.toml	20552	0ee626c882b0982d39310791720809791df53e8ddbca21f5e9c4111a8043434a
 # ---- Transcript protection (GH #802): no agent writes a session transcript ----
 # Every guard that trusts "the latest human prompt" reads the session transcript. An agent that can append a forged
 # human-looking entry to its own transcript (`printf '{"type":"user","origin":{"kind":"human"}...}' >> <transcript>`, `tee -a`, `cp`,
@@ -4036,15 +4036,15 @@ value = "{state_file}"
 
 [transcript_protect.record_msg_what]
 doc = "The one-line block text for a write, move or delete of the engine's install record, for a Bash command and for an edit."
-value = "that write to the anti-hall install record was stopped: only the engine's installers write it, never an agent."
+value = "that write to the install record was stopped: only the engine's installers write it."
 
 [transcript_protect.record_msg_why]
 doc = "Why a write to the install record is stopped."
-value = "It names the plugin whose files judge owner verbs; an agent edit or delete would choose its own judge."
+value = "It names the plugin that judges owner verbs."
 
 [transcript_protect.record_msg_instead]
 doc = "What to do instead of writing to the install record."
-value = "run `ah-hook install` (or `ah-engine update`) to change the installed plugin; ask the owner if it is wrong."
+value = "run `ah-hook install` to change the installed plugin."
 
 [metric.install_record_write_blocked]
 doc = "Writes to the engine's install record stopped (guards.transcriptProtect on), by kind: bash_write, bash_remove, bash_unnamed, bash_inline (command-guard), edit (edit-guard)."
