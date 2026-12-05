@@ -464,6 +464,35 @@ pub struct Op {
     /// Arguments resolved from exactly one matching row of a read op before a write.
     #[serde(default)]
     pub resolve: BTreeMap<String, Resolve>,
+    /// Retire a finished, clean, fully pushed checkout and keep a separate audit marker.
+    #[serde(default)]
+    pub retire: Option<Retire>,
+}
+
+/// Configured host fields and state path for destructive retirement.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Retire {
+    /// Read op returning the host workspace.
+    pub info_op: String,
+    /// Raw JSON path of the workspace row.
+    pub rows: String,
+    /// Host workspace address field.
+    pub id_field: String,
+    /// Checkout path field.
+    pub path_field: String,
+    /// Unique instance identity field.
+    pub identity_field: String,
+    /// Host exact-identity selector prefix.
+    pub selector_prefix: String,
+    /// Boolean main-worktree field.
+    pub main_field: String,
+    /// Field proving the workspace is finished.
+    pub finished_field: String,
+    /// Configured finished value.
+    pub finished_value: String,
+    /// ah-owned directory of append-only instance audit markers.
+    pub marker_dir: String,
 }
 
 /// A read-only lookup supplying a write argument. Missing or ambiguous answers refuse the write.

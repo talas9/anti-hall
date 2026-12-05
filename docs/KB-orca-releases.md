@@ -166,3 +166,13 @@ Quotes are from the release body of the cited tag. PR numbers refer to stablyai/
 `worktree list --json` `result` keys: `hostScope{hostIds, omittedHostIds}`, `totalCount`, `truncated`, `worktrees[]`.
 
 Orca mail as a chat sees it (`agent read --json`, `role:"user"`): `──── From: ORCA_SESSION_ID:<ID> (orca_session_id:<id>) (<type>) ────`, then `Subject: <subject>`, then the body.
+
+## 6. Adapter migration for #1262–#1264
+
+The shared Rust harness and defaults serve both Claude/OMC and Codex/OMX. Orca board columns no longer determine ah's archive lifecycle: a present `completed` card reads as active. Existing mesh archive descriptors and their mail remain readable; this change neither rewrites the owner's board nor automatically unarchives old mesh records.
+
+Explicit owner `workspace archive` now removes only a finished child checkout whose Git contents are clean (including ignored files and recursive submodules), whose commits are contained in its remote upstream, and whose cached upstream tip still matches a read-only remote advertisement. Missing evidence refuses removal. Orca keeps the branch; no force or hook flags are used. Automatic archive cannot remove an Orca checkout. The `[ops."workspace.archive"].retire` table in `harness/orca.toml` configures the finished value and ah marker directory. Its default `~/.anti-hall/orca/archives/<sha256(identity.key)>.jsonl` is an append-only pending/result audit. It preserves the owner's comment/display metadata and cannot collide with a recreated path. Removed checkouts have no host unarchive operation; reversible mesh archive remains separate.
+
+Mesh ids prefer `identity.key`, then `instanceId`, then the legacy path address. Registration migrates legacy state only with matching recorded instance identity or a matching current Orca mailbox witness. It transactionally rekeys registry, messages and sender/recipient references, gates, all cursor families and room references; retains descriptor files and inbox/cursor paths; and records an alias. Retries are idempotent and occupied targets refuse. Unproven legacy records remain accessible under their old ids; path equality never adopts or forwards their history into a new Orca instance.
+
+`workspace.poke` reads `agent list`, requires exactly one matching chat, and sends to its `orcaSessionId`. Missing, ambiguous, truncated or terminal-only answers refuse delivery. `--now` is denied. The automatic poke template remains unwired pending #1259's consent fix.

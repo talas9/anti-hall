@@ -55,8 +55,8 @@ environment     = { env = "ORCA_ENVIRONMENT", empty_means = "local" }     # '' i
 require_resolved_lookup = true
 # Owner-level verbs are refused to every agent caller until a non-spoofable Primary proof exists (a human in a plain terminal keeps them).
 owner_agent_lock = true
-# Reversible owner forms ("verb subverb") a RESOLVED Primary agent may still run under the lock (`devswarm archive` has `unarchive`). A child, an unresolved caller and every unlisted owner verb stay refused. #1141 (process-based proof) is the hardening that would let the lock go.
-agent_owner_allow = ["devswarm archive", "workspace archive", "workspace unarchive"]
+# Mesh archive retains its state and remains reversible. Host archive removes a checkout and requires the human owner.
+agent_owner_allow = ["devswarm archive"]
 # Role and identity lookup ops use [harness.bin] known_locations with PATH = harness.lookup_path and HOME = passwd home.
 # The request cwd remains caller-chosen and `worktree current` answers for it (#1173).
 # The pinned file remains writable by the account. The bundle seal and Team ID are not verified (#1174).
@@ -92,13 +92,12 @@ pr        = "linkedPR"
 # The derive script reads the configured main-worktree boolean as the protected workspace role.
 # Parent metadata is independent of whether this checkout can be archived.
 # A leftover is_primary mapping in an old owner copy is ignored by the engine whenever a derive script is named.
-# lifecycle: archived if isArchived or workspaceStatus is record_words.archived_status; otherwise active. No idle / paused source
+# lifecycle: archived only on the host archive flag. Board columns are owner-managed. No idle / paused source
 # in the worktree JSON (agent state lives in `agent list`).
 lifecycle_derive = "logic/harness/orca-derive.js"
 
 [record_words]
 main_worktree = "isMainWorktree"
-archived_status = "completed"    # LIVE: `worktree set --workspace-status completed` leaves isArchived false
 branch_prefix   = "refs/heads/"
 
 # ---------------- ops ----------------
@@ -137,18 +136,17 @@ timeout_ms = 5000
 parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."workspace.archive"]
+# Owner archive removes an eligible checkout, keeping its Git branch. No automatic deletion.
+# The append-only ah marker is keyed by the unique Orca identity, independent of the board.
 target = "{id}"
-argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}", "--json"]
-defaults = { status = "completed" }    # LIVE. Returns workspaceStatus=completed and isArchived=false. Harness lifecycle treats completed as archived.
-timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "result.warnings[]" }   # LIVE (1.4.287): unknown status warnings are at result.warnings[].
+argv = ["worktree", "rm", "--worktree", "{id}", "--json"]
+retire = { info_op = "workspace.info", rows = "result.worktree", id_field = "id", path_field = "path", identity_field = "identity.key", selector_prefix = "identity:", main_field = "isMainWorktree", finished_field = "workspaceStatus", finished_value = "completed", marker_dir = "~/.anti-hall/orca/archives" }
+timeout_ms = 60000
+parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok" }
 
 [ops."workspace.unarchive"]
-target = "{id}"
-argv = ["worktree", "set", "--worktree", "{id}", "--workspace-status", "{status}", "--json"]
-defaults = { status = "in-progress" }    # LIVE (orca 1.4.x `worktree set --help`): --workspace-status takes a board status id (todo, in-progress, in-review, completed); archive sets completed, this sets it back to in-progress.
-timeout_ms = 5000
-parse = { format = "json", error_text = "error.message|error.code", ok_when = "ok", warnings = "result.warnings[]" }
+# Removed checkouts cannot be revived. Old mesh archive records remain readable.
+unavailable = true
 
 [ops."workspace.delete"]
 target = "{id}"

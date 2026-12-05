@@ -62,6 +62,11 @@ fn op_ok(file: &str, name: &str, op: &Op, f: &File, table: &Table) -> Result<(),
             return Err(defaults::render("harness.err_derive_class", &[("file", &file), ("op", &name), ("from", &d.op)]));
         }
     }
+    if let Some(r) = &op.retire
+        && (!f.ops.contains_key(&r.info_op) || table.row(&r.info_op).is_none_or(|row| row.class_for(&f.harness.name) != Class::Read))
+    {
+        return Err(defaults::render("harness.err_lookup_op", &[("file", &file), ("at", &name), ("op", &r.info_op)]));
+    }
     for r in op.resolve.values() {
         if !f.ops.contains_key(&r.op) || table.row(&r.op).is_none_or(|row| row.class_for(&f.harness.name) != Class::Read) {
             return Err(defaults::render("harness.err_lookup_op", &[("file", &file), ("at", &name), ("op", &r.op)]));

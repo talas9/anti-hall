@@ -734,3 +734,99 @@ value = "refused: could not confirm {id} is a child workspace: {detail}"
 [harness.err_resolve]
 doc = "A write argument could not be resolved uniquely by a complete read-only lookup."
 value = "refused: {op} could not resolve {arg} from exactly one matching host row"
+
+[harness.retire_id_arg]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "id"
+
+[harness.retire_git_bin]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "git"
+
+[harness.retire_git_timeout_ms]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = 5000
+
+[harness.retire_git_cap_bytes]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = 65536
+
+[harness.retire_git_root]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["rev-parse", "--show-toplevel"]
+
+[harness.retire_git_status]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"]
+
+[harness.retire_git_upstream]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["rev-parse", "--symbolic-full-name", "@{upstream}"]
+
+[harness.retire_git_head]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["rev-parse", "--verify", "HEAD"]
+
+[harness.retire_git_pushed]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ["merge-base", "--is-ancestor", "HEAD", "@{upstream}"]
+
+[harness.retire_remote_prefix]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "refs/remotes/"
+
+[harness.retire_marker_suffix]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = ".jsonl"
+
+[harness.retire_pending]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "pending"
+
+[harness.retire_removed]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "removed"
+
+[harness.retire_in_doubt]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "in_doubt"
+
+[harness.err_retire_eligibility]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "refused: retirement requires a finished child checkout, exact instance identity, clean Git status and all HEAD commits on a confirmed remote upstream"
+
+[harness.err_retire_marker]
+doc = "Destructive retirement configuration and audit vocabulary."
+value = "retirement marker could not be persisted: {detail}"
+
+[harness.retire_git_ignored]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["ls-files", "--others", "--ignored", "--exclude-standard"]
+
+[harness.retire_git_submodules]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["submodule", "foreach", "--quiet", "--recursive", "git status --porcelain=v1 --untracked-files=all --ignore-submodules=none && git ls-files --others --ignored --exclude-standard"]
+
+[harness.retire_git_head_ref]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["symbolic-ref", "--quiet", "HEAD"]
+
+[harness.retire_git_remote]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["for-each-ref", "--format=%(upstream:remotename) %(upstream:remoteref)", "{ref}"]
+
+[harness.retire_git_advertised]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["ls-remote", "--exit-code", "{remote}", "{ref}"]
+
+[harness.retire_git_cached]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = ["rev-parse", "--verify", "@{upstream}"]
+
+[harness.retire_local_remote]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = "."
+
+[harness.retire_branch_prefix]
+doc = "Read-only retirement eligibility evidence; unavailable, ambiguous or stale answers refuse removal."
+value = "refs/heads/"

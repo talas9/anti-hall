@@ -163,7 +163,7 @@ fn run_attributed(
 
 /// `depth` counts the derive hops taken so far: a chain longer than the file has ops is a cycle the validator missed, refused
 /// instead of recursing until the stack overflows.
-fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize) -> Outcome {
+pub(super) fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner, depth: usize) -> Outcome {
     let name = req.op;
     let f = &h.file;
     if !f.harness.active {
@@ -240,6 +240,14 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
         };
         args.insert(arg.clone(), resolved);
     }
+    let retirement = match op.retire.as_ref().map(|policy| super::retire::prepare(h, table, req, runner, depth, policy)) {
+        Some(Ok(retirement)) => {
+            args.insert(defaults::text("harness.retire_id_arg").into(), retirement.selector.clone());
+            Some(retirement)
+        }
+        Some(Err(why)) => return err(ErrorKind::Refused, why),
+        None => None,
+    };
     let rendered = match render::render(table, name, op, &args, &req.passthrough) {
         Ok(r) => r,
         Err((kind, why)) => return err(kind, why),
@@ -264,6 +272,11 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
                 ..err(ErrorKind::Unsupported, defaults::render("harness.err_version_low", &[("op", &name), ("want", &w), ("have", &hv)]))
             };
         }
+    }
+    if let Some(retirement) = &retirement
+        && let Err(why) = retirement.record(defaults::text("harness.retire_pending"))
+    {
+        return err(ErrorKind::Refused, why);
     }
     let res = runner.run_env(
         &RunSpec {
@@ -322,6 +335,12 @@ fn run_inner(h: &Harness, table: &Table, req: &Request<'_>, runner: &dyn Runner,
                 &[("status", &res.status.map_or_else(String::new, |s| s.to_string())), ("stderr", &detail.as_deref().unwrap_or(res.stderr.trim()))],
             )
         });
+    }
+    if let Some(retirement) = retirement {
+        let state = if kind.is_none() { defaults::text("harness.retire_removed") } else { defaults::text("harness.retire_in_doubt") };
+        if let Err(why) = retirement.record(state) {
+            return Outcome { ok: false, kind: Some(ErrorKind::InDoubt), detail: why, ..out };
+        }
     }
     Outcome { ok: kind.is_none(), kind, ..out }
 }
