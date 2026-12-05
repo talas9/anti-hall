@@ -6450,7 +6450,7 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 | `owner_force.reply_no` | `refused` |  |  | The daemon's answer when no grant matched. |
 | `owner_force.reply_ok` | `granted` |  |  | The daemon's answer when a grant was used. |
 | `owner_force.require_prompt_mention` | `0` |  |  | Strict mode: 1 = the typed prompt must name the verb as a word (`update`, `config`) for a grant; 0 (the default) = any typed prompt of the session within the window. |
-| `owner_force.session_env` | `CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID` |  |  | The variables that name the command-line caller's session, in order: the first non-empty one is sent with the grant ask and only a grant minted for that session is used. None set: the session is not matched (the harness process still is). |
+| `owner_force.session_env` | `CLAUDE_CODE_SESSION_ID` |  |  | The variables that name the command-line caller's session, in order: the first non-empty one is sent with the grant ask and only a grant minted for that session is used. None set: the session is not matched (the harness process still is). Only a variable known to equal the hook payload's session_id belongs here (Claude Code's, checked live 2026-12-05); Codex's thread variable is not listed until that is checked, since a mismatch would refuse the owner's own call. |
 | `owner_force.sw_main` | `5 entries` |  |  | Switch context.ownerForce (default on): a refused engine call that carries owner_force.flag runs once when the owner typed a prompt in that session within owner_force.prompt_window_ms (the PreToolUse guard mints a one-shot grant, the command line uses it). Off: every role refusal stands. No environment override: a variable an agent sets cannot turn it on. |
 | `owner_force.verbs` | `*` |  |  | The engine verbs owner force may cover; owner_force.verbs_all means every verb (the default, owner 2026-12-05: the owner can ask anything). |
 | `owner_force.verbs_all` | `*` |  |  | The owner_force.verbs entry that means every verb. |
@@ -16473,6 +16473,12 @@ Defaults ship with the plugin in `engine/defaults/*.toml` and are read at run ti
 |---|---|---|---|---|
 | `harness_ops.deny_argv` | `--force, --delete-branch, --allow-failed-archive-hook, --run-hooks, --activat...` |  |  | Arguments never sent to a host, checked on the FULLY rendered argv (passthrough included): an element equal to one, or one followed by `=`, refuses the call before any process starts. A short flag may be listed too (`-x`): it is also caught inside a single-dash bundle (`-ax`) or with its value attached (`-xvalue`). List a host's short alias next to its long flag when the host has one (none verified for the shipped hosts yet). |
 | `harness_ops.ops` | `23 entries` |  |  | Per uniform op (`by_harness` overrides the class for the named host): `class` (read \| soft_write \| destructive_read \| owner_destructive), `auto` (the automatic dsact kinds, devswarm_act.automatic_kinds, that may reach it, or an engine duty's own kind word: `ingest` is the native drain, devswarm_ingest.caller_kind, never a dsact kind; empty = owner or agent request only), `passthrough` (the caller's own trailing arguments may follow the rendered argv) `wait` (the op long-polls the host: its harness file must declare `wait = { arg, unit_ms }` or a `timeout_ms`, so the call is not killed mid-wait) and `target` (the op acts on a named workspace: the harness file must declare a required target slot, because a host may act on the CURRENT workspace when no id is given). An op with no row here loads but never runs. owner_destructive ops run for the owner's own request only (never an agent, a lookup or an automatic kind), whatever this table says. |
+
+### roles.toml / roles
+
+| Key | Default | Env override | Unit | What it is |
+|---|---|---|---|---|
+| `roles.engine_bin` | `ah-engine` |  |  | The engine's executable name, as an agent types it in a Bash command. |
 
 ## Messages
 

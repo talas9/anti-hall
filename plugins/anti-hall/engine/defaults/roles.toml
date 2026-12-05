@@ -363,8 +363,8 @@ doc = "The hook payload field that names its event; a prompt event's payload mus
 value = "hook_event_name"
 
 [owner_force.session_env]
-doc = "The variables that name the command-line caller's session, in order: the first non-empty one is sent with the grant ask and only a grant minted for that session is used. None set: the session is not matched (the harness process still is)."
-value = ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"]
+doc = "The variables that name the command-line caller's session, in order: the first non-empty one is sent with the grant ask and only a grant minted for that session is used. None set: the session is not matched (the harness process still is). Only a variable known to equal the hook payload's session_id belongs here (Claude Code's, checked live 2026-12-05); Codex's thread variable is not listed until that is checked, since a mismatch would refuse the owner's own call."
+value = ["CLAUDE_CODE_SESSION_ID"]
 
 [owner_force.msg_dirs]
 doc = "The directory text of a grant used in another directory than the one it was minted in. Placeholders: {here}, {minted}."
